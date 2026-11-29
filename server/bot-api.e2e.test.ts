@@ -3,7 +3,7 @@
 // and, on a bot that asks before acting, a call that stops at the approval nobody outside may give.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -302,3 +302,53 @@ it("a Retry in the app on a caller's line runs it again as the call: the caller'
   await expect.poll(() => JSON.stringify(read().prompt).includes("persons-edit-marker"), { timeout: hostTimeout(20_000) }).toBe(true);
   expect(JSON.stringify(read().prompt)).not.toContain("[UNTRUSTED BOT API MESSAGE]");
 }, hostTimeout(120_000));
+
+
+it("runs a structured professional task in an isolated server and persists the validated receipt", async () => {
+  fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284",
+    FAKE_CLAUDE_REPLIES: JSON.stringify(['{"ok":true,"summary":"fixture result"}']) });
+  const { url, dataDir } = fixture.info;
+  const api = appApi(url);
+  const bot = (await runControlOmb(["new-bot", "--name", "Research fixture", "--url", url]) as any).bot;
+  const saved = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === bot.id);
+  const selection = saved.modelSelection;
+  expect(selection).toMatchObject({ instanceId: "claude", model: expect.any(String) });
+  const model = { instance_id: selection.instanceId, model: selection.model, context_limit_tokens: 120000,
+    max_output_tokens: 4096, context_overhead_tokens: 8192 };
+  writeFileSync(join(dataDir, "professional-task-bindings.json"), JSON.stringify({
+    [bot.id]: { role: "research", normal: model, complex: model },
+  }), { mode: 0o600 });
+  const on = await api("POST", `/api/bots/${bot.id}/bot-api`, { enabled: true });
+  const endpoint = on.url.replace(/messages$/, "professional-tasks");
+  const request = {
+    protocol: "omb.professional-task.v1", task_id: "isolated-research-1", role: "research",
+    complexity: "complex", expected_model: selection.model, output_reserve_tokens: 1024,
+    messages: [{ role: "user", content: "START" + "x".repeat(25000) + "END-OF-EVIDENCE" }],
+    response_schema: { type: "object", properties: { ok: { type: "boolean" }, summary: { type: "string" } },
+      required: ["ok", "summary"], additionalProperties: false },
+  };
+  const submitted = await call(endpoint, on.key, request);
+  expect(submitted.status).toBeLessThan(300);
+  const get = async () => {
+    const response = await fetch(endpoint + "?task_id=isolated-research-1", { headers: { authorization: `Bearer ${on.key}` } });
+    return response.json() as Promise<any>;
+  };
+  await expect.poll(async () => (await get()).state, { timeout: hostTimeout(30000) }).toBe("completed");
+  const receipt = await get();
+  expect(receipt).toMatchObject({ state: "completed", selected_model: selection.model, routed_model: selection.model,
+    actual_model: null, result: { ok: true, summary: "fixture result" } });
+  const launch = JSON.parse(readFileSync(join(dataDir, "fake-claude-dump.json"), "utf8"));
+  expect(JSON.stringify(launch.prompt)).toContain("END-OF-EVIDENCE");
+  expect(JSON.stringify(launch.prompt)).toContain("START");
+  expect(launch.argv).toContain("--restricted");
+  expect(Object.keys(launch.mcpConfig.mcpServers)).toEqual(["ogb"]);
+  expect((await call(endpoint, on.key, request)).body).toEqual(receipt);
+  const persisted = () => {
+    try { return JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")); } catch { return null; }
+  };
+  await expect.poll(() => JSON.stringify(persisted()).includes('"taskId":"isolated-research-1"')).toBe(true);
+  expect(JSON.stringify(persisted())).toContain("fixture result");
+  const tasks = (await api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === bot.id).tasks;
+  expect(tasks.filter((task: any) => task.threadId === receipt.thread)).toHaveLength(1);
+  expect(tasks.find((task: any) => task.threadId === receipt.thread)).not.toHaveProperty("professionalTask");
+}, hostTimeout(90000));

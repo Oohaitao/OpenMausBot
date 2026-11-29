@@ -17,7 +17,11 @@ import { personKey } from "./person-key.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { PASS, type RouteHandler } from "./routes/table.ts";
 import { parseJson, schemaIssue } from "./schema.ts";
-import type { Message, Store } from "./store.ts";
+import type { Message, Store, TaskRecord } from "./store.ts";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { PROFESSIONAL_TASK_MAX_BODY_BYTES, professionalTaskSchema, prepareProfessionalTask,
+  professionalDigest, professionalReceipt, type ProfessionalBindings, type ProfessionalTaskRecord } from "./professional-task.ts";
+import type { ModelSelection } from "./contracts.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 
 /** How long a call waits by default before answering "working" with its thread id. Under the 60 s that Fly's proxy is reported
@@ -25,7 +29,7 @@ import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./web
 export const BOT_API_DEFAULT_WAIT_MS = 50_000;
 const BOT_API_MAX_WAIT_MS = 5 * 60_000;
 const POLL_MS = 250;
-const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/messages$/;
+const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/(messages|professional-tasks)$/;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner))?$/;
 
 const callSchema = z.object({
@@ -48,7 +52,7 @@ export interface BotApiTurnOptions {
 }
 
 export interface BotApiHostDeps {
-  store: Pick<Store, "bot" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf">;
+  store: Pick<Store, "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf">;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   /** Whether a new turn would start now, before anything is written. */
@@ -75,6 +79,10 @@ export interface BotApiHostDeps {
     available(): boolean;
     /** Why this person may not mark a key; null for the owner. */
     refusal(auth: RequestAuth): string | null;
+  };
+  professional?: {
+    bindings(): ProfessionalBindings;
+    checkSelection(selection: ModelSelection): boolean;
   };
   manager?: BotApiManager;
   waitMs?: number;
@@ -162,7 +170,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (threadId !== undefined) {
       const task = store.taskByThread(botId, threadId);
       // Only a thread this API opened: the caller never writes into the person's own conversations.
-      if (!task || task.botApi !== true) fail(404, "no such thread");
+      if (!task || task.botApi !== true || task.professionalTask) fail(404, "no such thread");
       owned = task.botApiAsOwner === true;
       if (owned && !keyAsOwner) fail(403, NO_LONGER_OWNER);
       if (deps.threadBusy(botId, threadId)) return { status: 409, body: { thread: threadId, status: "working" } };
@@ -219,7 +227,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   async function retry(botId: string, threadId: string, source: Message, sendId?: string): Promise<Message | null> {
     const store = deps.store;
     const task = store.taskByThread(botId, threadId);
-    if (source.via !== "api" || source.role !== "user" || typeof source.text !== "string" || task?.botApi !== true) return null;
+    if (source.via !== "api" || source.role !== "user" || typeof source.text !== "string" || task?.botApi !== true || task.professionalTask) return null;
     // Never upgraded: a thread opened as the owner's work runs as theirs only while the key still acts as the owner.
     const owned = task.botApiAsOwner === true && asOwner(botId);
     const message = source.text.trim();
@@ -243,6 +251,109 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       throw error;
     }
     return userMessage;
+  }
+
+  const professionalStarting = new Set<string>();
+
+  function professionalState(botId: string, task: TaskRecord) {
+    const record = task.professionalTask!;
+    if (record.state !== "running") return professionalReceipt(record, task.threadId);
+    if (pendingCard(deps.store.messagesFor(task.threadId))) return professionalReceipt(record, task.threadId, "needs_approval");
+    if (professionalStarting.has(task.threadId) || deps.threadBusy(botId, task.threadId)) return professionalReceipt(record, task.threadId);
+    const interrupted = { ...record, state: "failed" as const, error: "professional_execution_unconfirmed" };
+    deps.store.patchTask(botId, task.threadId, { professionalTask: interrupted });
+    return professionalReceipt(interrupted, task.threadId);
+  }
+
+  async function professionalCall(botId: string, req: IncomingMessage, res: ServerResponse, url: URL) {
+    let binding: ProfessionalBindings[string] | undefined;
+    try { binding = deps.professional?.bindings()[botId]; }
+    catch { return json(res, 503, { error: "professional_binding_invalid" }); }
+    if (!binding) return json(res, 403, { error: "professional_tasks_not_enabled" });
+    const find = (id: string) => deps.store.tasks(botId).find(task => task.professionalTask?.taskId === id);
+    if (req.method === "GET") {
+      if (url.searchParams.get("capabilities") === "1") {
+        const tier = (model: ProfessionalBindings[string]["normal"]) => ({
+          ...model, available: deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model }),
+        });
+        return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role,
+          normal: tier(binding.normal), complex: tier(binding.complex),
+          max_body_bytes: PROFESSIONAL_TASK_MAX_BODY_BYTES, provider_native_schema: false,
+          provider_output_limit_enforced: false, actual_model_reported: false });
+      }
+      const task = find(url.searchParams.get("task_id") ?? "");
+      if (!task) return json(res, 404, { error: "professional_task_not_found" });
+      const receipt = professionalState(botId, task);
+      return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
+    }
+    let request: ReturnType<typeof professionalTaskSchema.parse>;
+    try {
+      if (!header(req, "content-type")?.toLowerCase().includes("json")) return json(res, 415, { error: "professional_json_required" });
+      const raw = await readRawBody(req, PROFESSIONAL_TASK_MAX_BODY_BYTES);
+      request = professionalTaskSchema.parse(parseJson(raw));
+    } catch (error) {
+      return json(res, statusOf(error) === 413 ? 413 : 400, { error: "professional_invalid_request" });
+    }
+    const existing = find(request.task_id);
+    if (existing) {
+      if (existing.professionalTask!.digest !== professionalDigest(request)) return json(res, 409, { error: "professional_task_conflict" });
+      const receipt = professionalState(botId, existing);
+      return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
+    }
+    let prepared: ReturnType<typeof prepareProfessionalTask>;
+    try {
+      prepared = prepareProfessionalTask(request, binding);
+    } catch (error) {
+      const code = z.object({ professionalCode: z.string() }).safeParse(error);
+      return json(res, code.success ? statusOf(error) : 400, { error: code.success ? code.data.professionalCode : "professional_invalid_request" });
+    }
+    if (!deps.professional!.checkSelection(prepared.record.selection)) return json(res, 409, { error: "professional_model_unavailable" });
+    if (!deps.canStart(botId, "") || pendingFor(botId) >= BOT_API_MAX_PENDING) return json(res, 409, { error: "professional_bot_busy" });
+    if (!manager.admit(botId)) return json(res, 429, { error: "professional_rate_limited" });
+
+    const task = deps.store.createTask(botId, request.role + " " + request.task_id, false, undefined, undefined,
+      "ask", prepared.record.selection, undefined, created => deps.opened?.(created.threadId));
+    if (!task) return json(res, 404, { error: "professional_bot_not_found" });
+    const thread = task.threadId;
+    deps.store.patchTask(botId, thread, { botApi: true, outside: true, modelSelection: prepared.record.selection, professionalTask: prepared.record });
+    professionalStarting.add(thread);
+    markRunning(botId, thread, true);
+    const settle = (ok: boolean, text: string) => {
+      professionalStarting.delete(thread);
+      markRunning(botId, thread, false);
+      const current = deps.store.taskByThread(botId, thread)?.professionalTask;
+      if (!current || current.state !== "running" || pendingCard(deps.store.messagesFor(thread))) return;
+      const next = { ...current, state: "failed" as ProfessionalTaskRecord["state"] };
+      if (!ok) next.error = "professional_execution_failed";
+      else if (current.routedModel && current.routedModel !== current.selection.model) next.error = "professional_routed_model_mismatch";
+      else {
+        try {
+          next.result = prepared.validateReply(redactSecretsInText(text));
+          next.state = "completed";
+        } catch (error) {
+          const code = z.object({ professionalCode: z.string() }).safeParse(error);
+          next.error = code.success ? code.data.professionalCode : "professional_invalid_result";
+        }
+      }
+      deps.store.patchTask(botId, thread, { professionalTask: next });
+    };
+    try {
+      const message = withoutAttachmentTags(prepared.prompt);
+      const userMessage = deps.store.appendMessage(thread, { role: "user", kind: "text", text: message, via: "api" });
+      await deps.startTurn(botId, botApiPrompt(message, Date.now()), {
+        threadId: thread, automationSource: "api", unattended: true, userMessage,
+        onSettled: outcome => queueMicrotask(() => settle(outcome.ok, outcome.text)),
+        onDispatchError: () => settle(false, ""),
+      });
+    } catch {
+      settle(false, "");
+    } finally {
+      professionalStarting.delete(thread);
+    }
+    const receipt = professionalState(botId, deps.store.taskByThread(botId, thread) ?? task);
+    manager.record(botId, { outcome: "accepted", statusCode: receipt.state === "running" ? 202 : 200,
+      threadId: thread, reason: "Professional task " + receipt.state, preview: request.role + " " + request.task_id });
+    return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
   }
 
   const door: IngressDoor = async (req, res, url) => {
@@ -275,6 +386,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         json(res, 403, { error: BOT_API_UPGRADE });
         return true;
       }
+      if (match[2] === "professional-tasks") {
+        try { await professionalCall(botId, req, res, url); }
+        catch { if (!res.headersSent) json(res, 502, { error: "professional_execution_unconfirmed" }); }
+        return true;
+      }
       const keyAsOwner = asOwner(botId);
       // A key acting as the owner opens threads that run unconfined; a thread it continues that was opened fenced still
       // runs confined, and an AI that can't be is refused when its turn starts.
@@ -286,7 +402,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (req.method === "GET") {
         const threadId = url.searchParams.get("thread") ?? "";
         const task = /^[\w-]{1,128}$/.test(threadId) ? deps.store.taskByThread(botId, threadId) : undefined;
-        if (!task || task.botApi !== true) { json(res, 404, { error: "no such thread" }); return true; }
+        if (!task || task.botApi !== true || task.professionalTask) { json(res, 404, { error: "no such thread" }); return true; }
         const state = threadState(botId, threadId);
         json(res, "reply" in state ? 200 : 202, state);
         return true;

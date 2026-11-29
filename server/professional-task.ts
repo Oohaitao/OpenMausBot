@@ -1,0 +1,149 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Ajv } from "ajv";
+import { z } from "zod";
+import type { ModelSelection } from "./contracts.ts";
+import type { JsonValue } from "./schema.ts";
+
+export const PROFESSIONAL_TASK_PROTOCOL = "omb.professional-task.v1";
+export const PROFESSIONAL_TASK_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const roleSchema = z.enum(["analysis", "decision", "reflection", "news", "research", "approval"]);
+const tierSchema = z.enum(["normal", "complex"]);
+const modelBindingSchema = z.strictObject({
+  instance_id: z.string().min(1),
+  model: z.string().min(1),
+  context_limit_tokens: z.number().int().positive(),
+  max_output_tokens: z.number().int().positive(),
+  context_overhead_tokens: z.number().int().nonnegative(),
+});
+const bindingsSchema = z.record(z.string(), z.strictObject({
+  role: roleSchema,
+  normal: modelBindingSchema,
+  complex: modelBindingSchema,
+}));
+export type ProfessionalBindings = z.infer<typeof bindingsSchema>;
+export type ProfessionalBinding = z.infer<typeof modelBindingSchema>;
+
+export const professionalTaskSchema = z.strictObject({
+  protocol: z.literal(PROFESSIONAL_TASK_PROTOCOL),
+  task_id: z.string().regex(/^[\w-]{1,128}$/),
+  role: roleSchema,
+  complexity: tierSchema,
+  expected_model: z.string().min(1),
+  messages: z.array(z.strictObject({
+    role: z.enum(["system", "user", "assistant"]),
+    content: z.string(),
+  })).min(1),
+  response_schema: z.record(z.string(), z.json()),
+  output_reserve_tokens: z.number().int().positive(),
+});
+export type ProfessionalRequest = z.infer<typeof professionalTaskSchema>;
+
+export interface ProfessionalTaskRecord {
+  taskId: string;
+  digest: string;
+  role: ProfessionalRequest["role"];
+  complexity: ProfessionalRequest["complexity"];
+  selection: ModelSelection;
+  state: "running" | "completed" | "failed";
+  budget: {
+    inputBytes: number;
+    estimatedInputTokens: number;
+    contextLimitTokens: number;
+    contextOverheadTokens: number;
+    outputReserveTokens: number;
+  };
+  error?: string;
+  result?: JsonValue;
+  routedModel?: string;
+  terminalUsage?: { input: number; output: number; cachedInput?: number };
+}
+
+export function loadProfessionalBindings(raw: string | undefined): ProfessionalBindings {
+  return raw ? bindingsSchema.parse(JSON.parse(raw)) : {};
+}
+
+export function readProfessionalBindings(dataDir: string): ProfessionalBindings {
+  try {
+    return loadProfessionalBindings(readFileSync(join(dataDir, "professional-task-bindings.json"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+export function professionalDigest(request: ProfessionalRequest): string {
+  return createHash("sha256").update(JSON.stringify(request)).digest("hex");
+}
+
+function refusal(code: string, status = 400): never {
+  throw Object.assign(new Error(code), { status, professionalCode: code });
+}
+
+function promptJson(request: ProfessionalRequest): string {
+  // Preserve values that the outside-message marker sanitiser would otherwise
+  // rewrite. Escape only inside JSON strings; keep the document parseable.
+  return JSON.stringify(request).replace(/"(?:\\.|[^"\\])*"/g, literal =>
+    literal.replace(/[<\[\u007f-\u009f\u00ad\u034f\u061c\u115f\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\ufe00-\ufe0f［【〔〖〘〚⟦⁅⦋]/g,
+      ch => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0")).replace(/[\u{e0000}-\u{e007f}]/gu,
+      ch => ch.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join("")));
+}
+
+export function prepareProfessionalTask(request: ProfessionalRequest, binding: ProfessionalBindings[string] | undefined) {
+  if (!binding || binding.role !== request.role) refusal("professional_role_not_bound", 403);
+  const model = binding[request.complexity];
+  if (request.expected_model !== model.model) refusal("professional_model_mismatch", 409);
+  if (request.output_reserve_tokens > model.max_output_tokens) refusal("professional_output_reserve_exceeded");
+  const prompt = [
+    "Execute the professional task from the JSON data below. Follow the business contract and return only a JSON value conforming to response_schema. Return typed business tool actions as data; do not execute business actions here.",
+    promptJson(request),
+  ].join("\n");
+  const inputBytes = Buffer.byteLength(prompt, "utf8");
+  // Byte count is a conservative estimate for caller-supplied text, not a provider tokenizer.
+  // The operator's explicit overhead reserve covers the host's own context.
+  const estimatedInputTokens = inputBytes;
+  if (estimatedInputTokens + model.context_overhead_tokens + request.output_reserve_tokens > model.context_limit_tokens) {
+    refusal("professional_context_budget_exceeded", 413);
+  }
+  let validate: ReturnType<Ajv["compile"]>;
+  try {
+    validate = new Ajv({ strict: false, validateFormats: false }).compile(request.response_schema);
+  } catch {
+    refusal("professional_invalid_response_schema");
+  }
+  const selection: ModelSelection = { instanceId: model.instance_id, model: model.model };
+  const record: ProfessionalTaskRecord = {
+    taskId: request.task_id, digest: professionalDigest(request), role: request.role,
+    complexity: request.complexity, selection, state: "running",
+    budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
+      contextOverheadTokens: model.context_overhead_tokens, outputReserveTokens: request.output_reserve_tokens },
+  };
+  return { prompt, record, validateReply(text: string): JsonValue {
+    let value: JsonValue;
+    try { value = JSON.parse(text); } catch { return refusal("professional_invalid_json", 502); }
+    if (!validate(value)) refusal("professional_schema_mismatch", 502);
+    return value;
+  } };
+}
+
+export function professionalReceipt(record: ProfessionalTaskRecord, threadId: string, state: string = record.state) {
+  return {
+    protocol: PROFESSIONAL_TASK_PROTOCOL, task_id: record.taskId, thread: threadId,
+    role: record.role, complexity: record.complexity, state,
+    selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
+    routed_model: record.routedModel ?? null,
+    actual_model: null,
+    usage: record.terminalUsage ? {
+      input_tokens: record.terminalUsage.input, output_tokens: record.terminalUsage.output,
+      ...(record.terminalUsage.cachedInput === undefined ? {} : { cached_input_tokens: record.terminalUsage.cachedInput }),
+    } : null,
+    usage_scope: record.terminalUsage ? "provider_reported_terminal_turn" : "unknown",
+    budget: { input_bytes: record.budget.inputBytes, estimated_input_tokens: record.budget.estimatedInputTokens,
+      estimate_method: "utf8_bytes_upper_estimate", context_limit_tokens: record.budget.contextLimitTokens,
+      context_overhead_tokens: record.budget.contextOverheadTokens, output_reserve_tokens: record.budget.outputReserveTokens,
+      provider_output_limit_enforced: false, provider_native_schema: false },
+    ...(record.state === "completed" ? { result: record.result ?? null } : {}),
+    ...(record.error ? { error: record.error } : {}),
+  };
+}

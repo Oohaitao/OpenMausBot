@@ -8,6 +8,8 @@ import { BotApiManager } from "./bot-api.ts";
 import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
+import type { ProfessionalBindings, ProfessionalTaskRecord } from "./professional-task.ts";
+import type { ModelSelection } from "./contracts.ts";
 import { assertWithinBudget, resetSpendCacheForTests } from "./spend.ts";
 import { appendUsage } from "./usage-ledger.ts";
 import { createWebhookIngressHandler } from "./webhook-ingress.ts";
@@ -20,7 +22,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type Task = { threadId: string; title: string; busy: boolean; botApi?: true; botApiAsOwner?: true; outside?: true; approvalMode?: string };
+type Task = { threadId: string; title: string; busy: boolean; botApi?: true; botApiAsOwner?: true; outside?: true; approvalMode?: string; professionalTask?: ProfessionalTaskRecord; modelSelection?: ModelSelection };
 
 /** The slice of the store the host reads and writes, in memory. */
 function fakeStore() {
@@ -31,6 +33,7 @@ function fakeStore() {
   const listeners: Array<(change: { type: string; botId: string }) => void> = [];
   const store = {
     bot: (id: string) => bots.get(id) as never,
+    tasks: (botId: string) => bots.get(botId)?.tasks ?? [],
     taskByThread: (botId: string, threadId: string) => bots.get(botId)?.tasks.find((task) => task.threadId === threadId) as never,
     createTask: (botId: string, title?: string, _activate?: boolean, _project?: string, _openedBy?: unknown, approvalMode?: string) => {
       const bot = bots.get(botId);
@@ -78,7 +81,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; professional?: ProfessionalBindings; modelUnavailable?: boolean; owner?: { available(): boolean } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -100,6 +103,7 @@ async function harness(script: Script, options: { waitMs?: number; full?: boolea
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
     canStart: () => !options.full,
     canConfine: () => !options.noConfine,
+    ...(options.professional ? { professional: { bindings: () => options.professional!, checkSelection: () => !options.modelUnavailable } } : {}),
     discard: (botId, threadId) => { const bot = fake.bots.get(botId)!; bot.tasks = bot.tasks.filter((task) => task.threadId !== threadId); },
     ...(options.included ? { included: options.included } : {}),
     hooksBaseUrl: () => "https://bots.example.test",
@@ -114,8 +118,8 @@ async function harness(script: Script, options: { waitMs?: number; full?: boolea
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   const base = `http://127.0.0.1:${port}`;
-  const call = async (botId: string, key: string, body: unknown, init: { method?: string; query?: string; contentType?: string } = {}) => {
-    const response = await fetch(`${base}/hooks/api/bots/${botId}/messages${init.query ?? ""}`, {
+  const call = async (botId: string, key: string, body: unknown, init: { method?: string; query?: string; contentType?: string; professional?: boolean } = {}) => {
+    const response = await fetch(`${base}/hooks/api/bots/${botId}/${init.professional ? "professional-tasks" : "messages"}${init.query ?? ""}`, {
       method: init.method ?? "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": init.contentType ?? "application/json" },
       ...(init.method === "GET" ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
@@ -629,5 +633,63 @@ describe("Retry in the app on a line a caller sent", () => {
     expect(h.fake.store.activeLeaf(threadId)).toBe(leaf);
     expect(h.fake.bots.get("b1")!.tasks[0]!).not.toHaveProperty("rewound", true);
     expect(await h.call("b1", key, undefined, { method: "GET", query: `?thread=${threadId}` })).toEqual({ status: 200, body: { reply: "", thread: threadId } });
+  });
+});
+
+
+describe("professional task door", () => {
+  const binding = { instance_id: "codex", model: "normal-model", context_limit_tokens: 100000,
+    max_output_tokens: 4096, context_overhead_tokens: 4096 };
+  const professional: ProfessionalBindings = { b1: { role: "research", normal: binding, complex: { ...binding, model: "complex-model" } } };
+  const request = {
+    protocol: "omb.professional-task.v1", task_id: "research-1", role: "research", complexity: "complex",
+    expected_model: "complex-model", output_reserve_tokens: 1024,
+    messages: [{ role: "user", content: "x".repeat(25000) + "END" }],
+    response_schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+  };
+  const init = { professional: true };
+  it("accepts structured long work, pins the tier, validates output and deduplicates", async () => {
+    const h = await harness(replies('{"ok":true}'), { professional });
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    expect((await h.call("b1", key + "wrong", request, init)).status).toBe(401);
+    const caps = await h.call("b1", key, null, { ...init, method: "GET", query: "?capabilities=1" });
+    expect(caps.body).toMatchObject({ role: "research", normal: { model: "normal-model", available: true },
+      complex: { model: "complex-model", available: true }, provider_output_limit_enforced: false });
+
+    expect((await h.call("b1", key, { message: "x".repeat(25000) })).status).toBe(400);
+    const first = await h.call("b1", key, request, init);
+    expect(first.status).toBe(202);
+    expect(first.body).toMatchObject({ state: "running", task_id: "research-1", selected_model: "complex-model" });
+    const thread = first.body.thread as string;
+    const get = () => h.call("b1", key, null, { ...init, method: "GET", query: "?task_id=research-1" });
+    await expect.poll(async () => (await get()).body.state).toBe("completed");
+    const result = await get();
+    expect(result.body).toMatchObject({ task_id: "research-1", result: { ok: true }, actual_model: null });
+    expect(h.turns).toHaveLength(1);
+    expect(h.turns[0]!.prompt).toContain("END");
+    expect(h.fake.bots.get("b1")!.tasks[0]).toMatchObject({ botApi: true, outside: true, approvalMode: "ask", modelSelection: { instanceId: "codex", model: "complex-model" } });
+    expect((await h.call("b1", key, request, init)).body).toEqual(result.body);
+    expect((await h.call("b1", key, { ...request, messages: [{ role: "user", content: "changed" }] }, init)).status).toBe(409);
+    expect((await h.call("b1", key, null, { method: "GET", query: "?thread=" + thread })).status).toBe(404);
+    expect((await h.call("b1", key, { message: "continue", thread })).status).toBe(404);
+    expect(h.turns).toHaveLength(1);
+  });
+  it("refuses missing roles and unavailable models without creating a task", async () => {
+    const h = await harness(replies("not used"), { professional, modelUnavailable: true });
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    expect((await h.call("b1", key, { ...request, role: "analysis" }, init)).status).toBe(403);
+    expect((await h.call("b1", key, { ...request, expected_model: "unapproved-model" }, init)).status).toBe(409);
+    expect((await h.call("b1", key, request, init)).body.error).toBe("professional_model_unavailable");
+    expect(h.turns).toHaveLength(0);
+    expect(h.fake.bots.get("b1")!.tasks).toHaveLength(0);
+  });
+  it("never treats invalid JSON or a schema mismatch as a completed result", async () => {
+    const h = await harness(replies('{"ok":"yes"}'), { professional });
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    await h.call("b1", key, request, init);
+    const get = () => h.call("b1", key, null, { ...init, method: "GET", query: "?task_id=research-1" });
+    await expect.poll(async () => (await get()).body.state).toBe("failed");
+    expect((await get()).body).toMatchObject({ error: "professional_schema_mismatch" });
+    expect((await get()).body).not.toHaveProperty("result");
   });
 });

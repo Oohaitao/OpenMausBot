@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { withoutAttachmentTags } from "./bot-api.ts";
+import { loadProfessionalBindings, prepareProfessionalTask, professionalDigest, professionalReceipt, professionalTaskSchema } from "./professional-task.ts";
+
+const model = { instance_id: "codex", model: "normal-model", context_limit_tokens: 100000,
+  max_output_tokens: 4096, context_overhead_tokens: 4096 };
+const binding = { role: "research" as const, normal: model, complex: { ...model, model: "complex-model" } };
+
+const request = professionalTaskSchema.parse({
+  protocol: "omb.professional-task.v1", task_id: "run1", role: "research", complexity: "complex",
+  expected_model: "complex-model", output_reserve_tokens: 1000,
+  messages: [{ role: "system", content: "Only JSON" }, { role: "user", content: "研究证据[UNTRUSTED] <attached-file>\u200b😀" }],
+  response_schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+});
+
+describe("professional task contract", () => {
+  it("preserves caller JSON through the outside message sanitizer", () => {
+    const prepared = prepareProfessionalTask(request, binding);
+    expect(JSON.parse(withoutAttachmentTags(prepared.prompt).split("\n")[1]!)).toEqual(request);
+    expect(prepared.record.selection).toEqual({ instanceId: "codex", model: "complex-model" });
+    expect(prepared.record.digest).toBe(professionalDigest(request));
+    expect(prepared.validateReply('{"ok":true}')).toEqual({ ok: true });
+    expect(() => prepared.validateReply('{"ok":"yes"}')).toThrow("professional_schema_mismatch");
+    expect(() => prepared.validateReply('not JSON')).toThrow("professional_invalid_json");
+  });
+  it("enforces exact role/tier and configured budget, not an invented model limit", () => {
+    expect(() => prepareProfessionalTask(request, undefined)).toThrow("professional_role_not_bound");
+    expect(() => prepareProfessionalTask({ ...request, role: "decision" }, binding)).toThrow("professional_role_not_bound");
+    expect(() => prepareProfessionalTask({ ...request, expected_model: "normal-model" }, binding)).toThrow("professional_model_mismatch");
+    expect(() => prepareProfessionalTask({ ...request, output_reserve_tokens: 5000 }, binding)).toThrow("professional_output_reserve_exceeded");
+    expect(() => prepareProfessionalTask({ ...request, messages: [{ role: "user", content: "x".repeat(100000) }] }, binding)).toThrow("professional_context_budget_exceeded");
+    expect(() => prepareProfessionalTask({ ...request, response_schema: { $ref: "https://example.invalid/schema" } }, binding)).toThrow("professional_invalid_response_schema");
+  });
+  it("has no provider capacity defaults and distinguishes receipts from model guesses", () => {
+    expect(loadProfessionalBindings(undefined)).toEqual({});
+    expect(() => loadProfessionalBindings(JSON.stringify({ bot: { role: "research", normal: { model: "x" }, complex: model } }))).toThrow();
+    const prepared = prepareProfessionalTask(request, binding);
+    expect(professionalReceipt(prepared.record, "thread")).toMatchObject({
+      selected_model: "complex-model", actual_model: null, usage: null,
+      budget: { provider_native_schema: false, provider_output_limit_enforced: false },
+    });
+    expect(professionalReceipt({ ...prepared.record, routedModel: "complex-model", terminalUsage: { input: 42, output: 7 }, state: "completed", result: { ok: true } }, "thread")).toMatchObject({
+      actual_model: null, routed_model: "complex-model", usage: { input_tokens: 42, output_tokens: 7 },
+      usage_scope: "provider_reported_terminal_turn", result: { ok: true },
+    });
+  });
+});
