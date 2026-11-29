@@ -1,5 +1,9 @@
 # OpenMausBot agent notes
 
+## Personal integration development baseline
+
+For Alpha-X / X-Brain / GBrain integration, the sole development repository is [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. Fetch the latest fork `origin/main` before implementation; use `milind-soni/OpenMausBot` only as `upstream` for synchronization and official release references. See [integration development baseline](docs/integration/DEVELOPMENT_BASELINE.md). Do not mistake the upstream-sync anchor for the deployed version or a permanent version pin.
+
 Before claiming a server or conversation change works, follow
 [`docs/verification/README.md`](docs/verification/README.md). Always launch an
 isolated fixture; never verify mutations against the user's live app or data.

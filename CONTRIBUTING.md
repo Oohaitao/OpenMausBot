@@ -425,3 +425,7 @@ lists every source file over 1,000 lines and only lets a count go down, and
 `scripts/testing/index-route-ratchet.test.ts` counts the route guards left in
 index.ts. A move changes no behaviour (review it with
 `git diff --color-moved=dimmed-zebra`); a behaviour change is its own PR.
+
+## Personal integration development baseline
+
+For Alpha-X / X-Brain / GBrain integration, the sole development repository is [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. Fetch the latest fork `origin/main` before implementation; use `milind-soni/OpenMausBot` only as `upstream` for synchronization and official release references. See [integration development baseline](docs/integration/DEVELOPMENT_BASELINE.md). Do not mistake the upstream-sync anchor for the deployed version or a permanent version pin.
