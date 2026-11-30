@@ -62,7 +62,7 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
         }else if(e.event==="step_update"){
           const step=e.step_update;
           if(!step||step.tool_name||step.tool_info||step.subagent_info||
-              !["user_input","agent_response","checkpoint","reasoning","thinking"].includes(step.step_type))
+              !["user_input","agent_response","checkpoint","reasoning","thinking","finish"].includes(step.step_type))
             invalid??="professional_native_tool_or_unknown_step";
         }else if(e.event==="result"){
           if(terminal){invalid??="professional_native_multiple_results";return;}
@@ -70,7 +70,8 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
           const usage=count(u?.input_tokens)&&count(u?.output_tokens)?
             {input:u.input_tokens,output:u.output_tokens,...(count(u.cache_read_tokens)?{cachedInput:u.cache_read_tokens}:{})}:undefined;
           terminal={text:"",usage};
-          if(!seenInit||r?.status!=="SUCCESS"||r?.num_turns!==1)terminal.error="professional_native_execution_failed";
+          if(!seenInit||r?.status!=="SUCCESS")terminal.error="professional_native_execution_failed";
+          else if(r?.num_turns!==1)terminal.error="professional_native_multiple_turns_unverified";
           else if(!usage)terminal.error="professional_provider_usage_unreported";
           else if(u.total_tokens!==undefined && (!count(u.total_tokens)||u.total_tokens!==usage.input+usage.output))terminal.error="professional_provider_usage_inconsistent";
           else if(usage.output>input.request.outputReserveTokens)terminal.error="professional_provider_output_budget_exceeded";

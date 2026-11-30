@@ -43,7 +43,7 @@ describe("Antigravity experimental native inference",()=>{
     expect(antigravityProfessionalArgs(request.model,"schema","settings","low")).toContain("--sandbox");
   });
   it("accepts exactly one successful structured turn without inventing provider identity",async()=>{
-    expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10}});
+    expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},{event:"step_update",step_update:{step_type:"finish"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10}});
   });
   it.each([
     [[{event:"init",init:{model:"different",permission_mode:"strict"}},result],"professional_native_config_mismatch"],
@@ -55,11 +55,18 @@ describe("Antigravity experimental native inference",()=>{
     [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:129,total_tokens:149}}}],"professional_provider_output_budget_exceeded"],
     [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:10,total_tokens:200}}}],"professional_provider_usage_inconsistent"],
     [[init,{...result,result:{...result.result,structured_output:undefined}}],"professional_invalid_json"],
-    [[init,{...result,result:{...result.result,num_turns:2}}],"professional_native_execution_failed"],
+    [[init,{...result,result:{...result.result,num_turns:2}}],"professional_native_multiple_turns_unverified"],
   ] as const)("rejects invalid native evidence %#",async(events,error)=>{
     const reply=await run([...events]);
     expect(reply.error).toBe(error);
     expect(reply.text).toBe("");
+  });
+  it("preserves actual 1.5.20 two-turn receipt as unverified, even with a successful structured result",async()=>{
+    const response=await run([init,...["user_input","agent_response","agent_response","agent_response","user_input","agent_response","finish"].map(step_type=>({event:"step_update",step_update:{step_type}})),
+      {...result,result:{...result.result,num_turns:2,usage:{input_tokens:11515,output_tokens:26,thinking_tokens:0,cache_read_tokens:7320,total_tokens:11541}}}]);
+    expect(response.error).toBe("professional_native_multiple_turns_unverified");
+    expect(response.usage).toEqual({input:11515,output:26,cachedInput:7320});
+    expect(response.text).toBe("");
   });
   it("does not accept a success event followed by process failure",async()=>{
     expect((await run([init,result],1)).error).toBe("professional_native_execution_failed");

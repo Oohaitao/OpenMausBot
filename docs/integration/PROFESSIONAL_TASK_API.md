@@ -86,3 +86,17 @@ help supports the flags; actual denial behavior and the live stream contract
 remain unverified. Do not send private business tasks until this is tested.
 86 focused tests passed (13 new Antigravity protocol fixtures); server
 TypeScript check and server build passed. Fixtures are not cloud calls.
+
+### Installed CLI live protocol observation (2026-11-30)
+
+A benign synthetic schema-only request to the actual 1.5.20 CLI succeeded:
+exit 0, init model gemini-3.8-flash, permission_mode strict, result SUCCESS,
+structured_output present, usage 11515 input / 26 output / 7320 cache-read,
+11541 total. The event stream included a finish step and num_turns=2.
+The existing driver would reject this receipt. It now recognizes the finish
+step and explicitly returns professional_native_multiple_turns_unverified
+with reported usage, not a falsely accepted result. The exact observed event
+sequence is covered by regression. The second detailed probe was blocked
+by the execution safety check and was not repeated. Native provider tool
+denial, single-turn semantics, cloud model identity and hard limits remain
+unverified; opt-in stays disabled in production. 46 focused tests passed.
