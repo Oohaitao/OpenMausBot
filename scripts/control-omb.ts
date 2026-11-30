@@ -281,7 +281,7 @@ export function verificationServerArgs(childEnv: NodeJS.ProcessEnv): string[] {
     ...(childEnv.OMB_TEST_STALL_CLOCK === "1" ? hook("stall-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_RESUME_CLOCK === "1" ? hook("resume-clock-hooks.mjs") : []),
     ...(childEnv.OMB_TEST_MEMORY_GATE === "1" ? hook("memory-gate-hooks.mjs") : []),
-    join(ROOT, "server", "index.ts"),
+    process.env.OMB_VERIFY_PACKAGED_SERVER === "1" ? join(ROOT, "dist-server", "index.js") : join(ROOT, "server", "index.ts"),
   ];
 }
 
@@ -398,6 +398,7 @@ export async function launchVerificationServer(
   });
   if (boatFixtureApi) childEnv.OMB_BOAT_API = boatFixtureApi;
   if (staticDir) childEnv.OMB_STATIC_DIR = staticDir;
+  else if (process.env.OMB_VERIFY_PACKAGED_SERVER === "1") childEnv.OMB_STATIC_DIR = join(ROOT, "dist");
   const child = spawn(process.execPath, verificationServerArgs(childEnv), {
     cwd: ROOT,
     env: childEnv,

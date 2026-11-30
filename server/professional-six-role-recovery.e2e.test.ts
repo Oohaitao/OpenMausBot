@@ -37,6 +37,16 @@ it("routes six roles and two tiers through real HTTP, then recovers persisted re
   let restarted:ChildProcess|undefined;
   try{
     const {url,dataDir}=fixture.info;
+    if (process.env.OMB_VERIFY_PACKAGED_SERVER === "1") {
+      const page=await fetch(url+"/");
+      expect(page.ok).toBe(true);
+      const html=await page.text();
+      const asset=html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+      expect(asset).toBeTruthy();
+      const script=await fetch(url+asset);
+      expect(script.ok).toBe(true);
+      expect((await script.text()).length).toBeGreaterThan(100);
+    }
     const api=async(method:string,path:string,body?:unknown)=>{
       const r=await fetch(url+path,{method,headers:{origin:url,"content-type":"application/json"},
         ...(body===undefined?{}:{body:JSON.stringify(body)})});

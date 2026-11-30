@@ -131,3 +131,31 @@ receipts remain rejected. The previous detailed live probe was blocked and
 was not retried. Isolated fixture regression: 91 tests, typecheck and server
 build passed, including six-role/two-tier HTTP and receipt restart tests.
 No actual cloud inference or production configuration change in this batch.
+
+### Full release build and packaged-server acceptance (2026-11-30)
+
+The locked dependencies are React 19.2.8 and @types/react 19.2.18.
+In the home server's symlinked pnpm dependency layout, the compiler traced
+React imports in lucide-react and ag-grid-react to untyped react/index.js
+instead of the installed declarations. Pin frontend TypeScript's React
+type resolution to the project-installed @types/react/index.d.ts. No
+component casts, ignored type errors or dependency upgrades.
+
+Use the standard frozen dependency install and build. On this host, Vite's
+default roughly 2 GiB Node heap was insufficient; with available memory
+checked, a per-build 4 GiB heap completed the full build:
+
+    pnpm install --frozen-lockfile
+    NODE_OPTIONS=--max-old-space-size=4096 pnpm build
+    pnpm build:server
+    OMB_VERIFY_PACKAGED_SERVER=1 pnpm exec vitest run server/professional-six-role-recovery.e2e.test.ts
+
+The explicit test-only flag uses dist-server/index.js and dist/ in the
+existing isolated fixture, not the live server or credentials. It verifies
+the compiled HTML and JavaScript asset are served, six roles x two model
+tiers with structured HTTP output, and interrupted request/restart receipt
+behavior without duplicate inference. Upstream remains a deterministic
+loopback fixture, not actual cloud inference. Full typecheck, frontend
+production build, server bundle and packaged end-to-end test passed.
+Vite reports large-chunk optimization warnings; these do not prevent
+the build. No production service switch or model binding change.
