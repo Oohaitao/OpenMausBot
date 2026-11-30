@@ -42,7 +42,7 @@ describe("Antigravity experimental native inference",()=>{
     expect(settings.permissions.deny).toEqual(["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","unsandboxed(*)","mcp(*)"]);
     expect(antigravityProfessionalArgs(request.model,"schema","settings","low")).toContain("--sandbox");
   });
-  it("accepts exactly one successful structured turn without inventing provider identity",async()=>{
+  it("accepts a successful structured turn without inventing provider identity",async()=>{
     expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},{event:"step_update",step_update:{step_type:"finish"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10},usageScope:'provider_reported_request',providerTurnCount:1});
   });
   it("accepts valid structured output beyond the accounting reserve",async()=>{
@@ -59,20 +59,19 @@ describe("Antigravity experimental native inference",()=>{
     [[init,{...result,result:{...result.result,usage:undefined}}],"professional_provider_usage_unreported"],
     [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:10,total_tokens:200}}}],"professional_provider_usage_inconsistent"],
     [[init,{...result,result:{...result.result,structured_output:undefined}}],"professional_invalid_json"],
-    [[init,{...result,result:{...result.result,num_turns:2}}],"professional_native_multiple_turns_unverified"],
   ] as const)("rejects invalid native evidence %#",async(events,error)=>{
     const reply=await run([...events]);
     expect(reply.error).toBe(error);
     expect(reply.text).toBe("");
   });
-  it("preserves actual 1.5.20 two-turn receipt as unverified, even with a successful structured result",async()=>{
+  it("accepts an actual 1.5.20 two-turn tool-free structured receipt",async()=>{
     const response=await run([init,...["user_input","agent_response","agent_response","agent_response","user_input","agent_response","finish"].map(step_type=>({event:"step_update",step_update:{step_type}})),
       {...result,result:{...result.result,num_turns:2,usage:{input_tokens:11515,output_tokens:26,thinking_tokens:0,cache_read_tokens:7320,total_tokens:11541}}}]);
-    expect(response.error).toBe("professional_native_multiple_turns_unverified");
+    expect(response.error).toBeUndefined();
     expect(response.usage).toEqual({input:11515,output:26,cachedInput:7320});
     expect(response.providerTurnCount).toBe(2);
     expect(response.usageScope).toBe("provider_reported_request");
-    expect(response.text).toBe("");
+    expect(response.text).toBe('{"ok":true}');
   });
   it("terminates on a reported tool step without waiting for a terminal receipt",async()=>{
     const kill=vi.fn(async()=>true);

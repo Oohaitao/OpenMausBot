@@ -94,7 +94,7 @@ exit 0, init model gemini-3.8-flash, permission_mode strict, result SUCCESS,
 structured_output present, usage 11515 input / 26 output / 7320 cache-read,
 11541 total. The event stream included a finish step and num_turns=2.
 The existing driver would reject this receipt. It now recognizes the finish
-step and explicitly returns professional_native_multiple_turns_unverified
+step. Multi-turn native execution is accepted when every reported step remains tool/subagent-free, terminal usage is complete and the structured result validates
 with reported usage, not a falsely accepted result. The exact observed event
 sequence is covered by regression. The second detailed probe was blocked
 by the execution safety check and was not repeated. Native provider tool
@@ -163,3 +163,7 @@ the build. No production service switch or model binding change.
 ## Native output capacity policy (2026-11-30)
 
 The operator removed artificial per-call generation ceilings. Direct, Codex and Antigravity execution accept valid structured terminal results above the accounting reserve and retain actual provider-reported usage. The positive reserve and model context checks are admission estimates, not generation limits. Account-wide research budgets still gate future calls and settle actual usage. Historical cap-enforcement probes above describe the former policy, not an outstanding acceptance criterion. No relaxation of identity, schema, tool confinement, completion or idempotency requirements.
+
+### Antigravity multi-turn qualification (2026-11-30)
+
+Production Gemini returned a native receipt with more than one provider turn during the P0 acceptance run. Multi-turn execution is now accepted when the entire stream contains only the allowed reasoning/response/checkpoint/finish step classes, no tool or subagent metadata appears, provider usage is complete and internally consistent, and the terminal structured output validates. Missing or non-positive num_turns remains invalid. This does not grant filesystem, command, URL, MCP or subagent access.

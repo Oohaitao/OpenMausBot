@@ -74,7 +74,7 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
           if(!seenInit||r?.status!=="SUCCESS")terminal.error="professional_native_execution_failed";
           else if(!usage)terminal.error="professional_provider_usage_unreported";
           else if(u.total_tokens!==undefined && (!count(u.total_tokens)||u.total_tokens!==usage.input+usage.output))terminal.error="professional_provider_usage_inconsistent";
-          else if(r?.num_turns!==1)terminal.error="professional_native_multiple_turns_unverified";
+          else if(!count(r?.num_turns)||r.num_turns<1)terminal.error="professional_native_turn_count_unreported";
           else if(!Object.prototype.hasOwnProperty.call(r,"structured_output"))terminal.error="professional_invalid_json";
           else terminal.text=JSON.stringify(r.structured_output);
           // init.model reflects the pinned local selection, not independently
