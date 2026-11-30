@@ -66,3 +66,23 @@ Role tiers may set `execution_mode: "native"` for the Codex driver. The existing
 The professional result uses the CLI's terminal reported token counts, refuses missing usage or output beyond the requested reserve, and still validates the result with the professional API Schema. Codex JSONL does not independently attest upstream model identity or expose a provider-side output limit; actual_model remains null, model_identity_status is configured_selection, routed_model is the explicitly selected model, and provider_output_limit_enforced remains false. Do not infer actual upstream identity from the CLI command line. No provider-native output-limit claim is made. Alpha-X verifies routed selection and usage for native receipts separately from strict direct-mode provider-reported identities.
 
 Installed CLI 0.172.0 confirms the output-schema, sandbox and ephemeral options. 73 targeted OpenMausBot tests passed (including native Codex CLI fixtures and prior direct/API regression); server typecheck and bundle build passed. Native cloud inference has not been verified. Antigravity CLI 1.5.20 advertises native model/schema and sandbox flags, but its existing ACP background helper cannot attest the prevention of engine-local tool actions; no unsupported professional capability was enabled. Real model capacity, hard generation limits, native Antigravity isolation and live professional acceptance remain open.
+
+### Antigravity native candidate (2026-11-30)
+
+The native headless driver uses CLI 1.5.20, exact catalog model, isolated
+temporary working directory, session-only strict permissions with deny rules
+for read/write files, read/execute URL, command, unsandboxed and MCP,
+structured response schema and stream-json events. It rejects unexpected
+model/permission mode, tool/subagent/unknown step, failed or multiple turns,
+unreported/inconsistent usage, missing structured output and output over the
+reserved budget. No fallback; no invented cloud model identity. Native
+provider hard output limits are not attested.
+
+The candidate is disabled by default. OMB_ANTIGRAVITY_PROFESSIONAL_ENABLED=1
+is only appropriate after acceptance on the installed version with a benign
+synthetic deny-rule canary; it does not by itself prove isolation. A tool event
+can invalidate a result but cannot undo an executed action. The installed CLI
+help supports the flags; actual denial behavior and the live stream contract
+remain unverified. Do not send private business tasks until this is tested.
+86 focused tests passed (13 new Antigravity protocol fixtures); server
+TypeScript check and server build passed. Fixtures are not cloud calls.

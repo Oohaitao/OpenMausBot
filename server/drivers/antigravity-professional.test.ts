@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { existsSync, readFileSync } from "node:fs";
+import { antigravityProfessionalArgs, antigravityProfessionalSettings, runAntigravityProfessional } from "./antigravity-professional.ts";
+import type { ProfessionalInferenceInput } from "../professional-task.ts";
+import type { spawnCli, killCliTree } from "../procs.ts";
+
+const request: ProfessionalInferenceInput = {
+  model:"gemini-3.8-flash", messages:[{role:"user",content:"fixture only"}],
+  responseSchema:{type:"object"},outputReserveTokens:128,outputTokenParameter:"max_tokens",reasoningEffort:"low",
+};
+const init={event:"init",init:{model:request.model,permission_mode:"strict"}};
+const result={event:"result",result:{status:"SUCCESS",num_turns:1,structured_output:{ok:true},usage:{input_tokens:20,output_tokens:10,total_tokens:30}}};
+
+async function run(events: unknown[], code=0) {
+  let cwd="", prompt="", argv: string[]=[];
+  const kill=vi.fn(async()=>true);
+  const spawn=vi.fn((_cli:string,args:string[],options:any)=>{
+    argv=args;cwd=options.cwd;
+    expect(JSON.parse(readFileSync(args[args.indexOf("--settings")+1],"utf8"))).toEqual(antigravityProfessionalSettings());
+    expect(JSON.parse(readFileSync(args[args.indexOf("--json-schema")+1],"utf8"))).toEqual(request.responseSchema);
+    const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),stdin:new PassThrough()});
+    child.stdin.on("data",b=>{prompt+=b.toString()});
+    child.stdin.on("end",()=>{
+      child.stdout.write(events.map(e=>JSON.stringify(e)).join("\n")+"\n");
+      child.emit("close",code);
+    });
+    return child;
+  });
+  const reply=await runAntigravityProfessional({spawn:spawn as unknown as typeof spawnCli,kill:kill as unknown as typeof killCliTree,
+    cli:"fixture",env:{},request});
+  expect(existsSync(cwd)).toBe(false);
+  expect(argv).not.toContain("fixture only");
+  expect(JSON.parse(prompt).message.content).toContain("fixture only");
+  return reply;
+}
+
+describe("Antigravity experimental native inference",()=>{
+  it("uses exact model, schema and session-only deny rules",()=>{
+    const settings=antigravityProfessionalSettings();
+    expect(settings.permissions.deny).toEqual(["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","unsandboxed(*)","mcp(*)"]);
+    expect(antigravityProfessionalArgs(request.model,"schema","settings","low")).toContain("--sandbox");
+  });
+  it("accepts exactly one successful structured turn without inventing provider identity",async()=>{
+    expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10}});
+  });
+  it.each([
+    [[{event:"init",init:{model:"different",permission_mode:"strict"}},result],"professional_native_config_mismatch"],
+    [[{event:"init",init:{model:request.model,permission_mode:"auto"}},result],"professional_native_config_mismatch"],
+    [[init,{event:"step_update",step_update:{step_type:"tool_call",tool_name:"command"}},result],"professional_native_tool_or_unknown_step"],
+    [[init,{event:"step_update",step_update:{step_type:"agent_response",subagent_info:{}}},result],"professional_native_tool_or_unknown_step"],
+    [[init,result,result],"professional_native_multiple_results"],
+    [[init,{...result,result:{...result.result,usage:undefined}}],"professional_provider_usage_unreported"],
+    [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:129,total_tokens:149}}}],"professional_provider_output_budget_exceeded"],
+    [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:10,total_tokens:200}}}],"professional_provider_usage_inconsistent"],
+    [[init,{...result,result:{...result.result,structured_output:undefined}}],"professional_invalid_json"],
+    [[init,{...result,result:{...result.result,num_turns:2}}],"professional_native_execution_failed"],
+  ] as const)("rejects invalid native evidence %#",async(events,error)=>{
+    const reply=await run([...events]);
+    expect(reply.error).toBe(error);
+    expect(reply.text).toBe("");
+  });
+  it("does not accept a success event followed by process failure",async()=>{
+    expect((await run([init,result],1)).error).toBe("professional_native_execution_failed");
+  });
+});

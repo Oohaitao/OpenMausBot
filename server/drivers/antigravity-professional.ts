@@ -1,0 +1,105 @@
+// One headless turn through the native CLI. Tool-deny rules are passed as
+// session-only settings; a reported tool/subagent step invalidates the result.
+// This is opt-in until the installed version's permission enforcement is tested.
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { spawnCli, killCliTree } from "../procs.ts";
+import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
+
+const DENY = ["read_file", "write_file", "read_url", "execute_url", "command", "unsandboxed", "mcp"].map(action => action + "(*)");
+const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+export function antigravityProfessionalSettings() {
+  return { agentMode: "", toolPermission: "strict", enableTerminalSandbox: true,
+    permissions: { allow: [], ask: [], deny: DENY } };
+}
+
+export function antigravityProfessionalArgs(model: string, schemaFile: string, settingsFile: string, effort?: string): string[] {
+  return ["--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", schemaFile,
+    "--settings", settingsFile, "--sandbox", "--disable-slash-commands", "--model", model,
+    ...(effort ? ["--effort", effort] : []), "--print-timeout", "120s"];
+}
+
+interface NativeInput {
+  spawn: typeof spawnCli;
+  kill: typeof killCliTree;
+  cli: string;
+  env: NodeJS.ProcessEnv;
+  request: ProfessionalInferenceInput;
+  onProcess?: (child: ReturnType<typeof spawnCli>) => void;
+  timeoutMs?: number;
+}
+
+export async function runAntigravityProfessional(input: NativeInput): Promise<ProfessionalInferenceResult> {
+  const cwd=mkdtempSync(join(tmpdir(),"omb-agy-professional-"));
+  try {
+    const schemaFile=join(cwd,"schema.json"), settingsFile=join(cwd,"settings.json");
+    writeFileSync(schemaFile,JSON.stringify(input.request.responseSchema),{mode:0o600});
+    writeFileSync(settingsFile,JSON.stringify(antigravityProfessionalSettings()),{mode:0o600});
+    const argv=antigravityProfessionalArgs(input.request.model,schemaFile,settingsFile,input.request.reasoningEffort);
+    return await new Promise<ProfessionalInferenceResult>((resolve)=>{
+      const child=input.spawn(input.cli,argv,{cwd,env:input.env,stdio:["pipe","pipe","pipe"],botWork:true});
+      input.onProcess?.(child);
+      let done=false, closed=false, buffer="", bytes=0, seenInit=false, invalid: string|undefined;
+      let terminal: ProfessionalInferenceResult|undefined;
+      const finish=async (result: ProfessionalInferenceResult)=>{
+        if(done)return;
+        done=true;clearTimeout(timer);
+        if(!closed)await input.kill(child).catch(()=>false);
+        resolve(result);
+      };
+      const timer=setTimeout(()=>void finish({text:"",error:"professional_native_timeout"}),input.timeoutMs??125000);
+      timer.unref?.();
+      const event=(line:string)=>{
+        if(!line.trim())return;
+        let e: any;
+        try { e=JSON.parse(line); }catch{invalid??="professional_native_invalid_stream";return;}
+        if(e.event==="init"){
+          if(seenInit||e.init?.permission_mode!=="strict"||
+              e.init?.model!==input.request.model)invalid??="professional_native_config_mismatch";
+          seenInit=true;
+        }else if(e.event==="step_update"){
+          const step=e.step_update;
+          if(!step||step.tool_name||step.tool_info||step.subagent_info||
+              !["user_input","agent_response","checkpoint","reasoning","thinking"].includes(step.step_type))
+            invalid??="professional_native_tool_or_unknown_step";
+        }else if(e.event==="result"){
+          if(terminal){invalid??="professional_native_multiple_results";return;}
+          const r=e.result, u=r?.usage;
+          const usage=count(u?.input_tokens)&&count(u?.output_tokens)?
+            {input:u.input_tokens,output:u.output_tokens,...(count(u.cache_read_tokens)?{cachedInput:u.cache_read_tokens}:{})}:undefined;
+          terminal={text:"",usage};
+          if(!seenInit||r?.status!=="SUCCESS"||r?.num_turns!==1)terminal.error="professional_native_execution_failed";
+          else if(!usage)terminal.error="professional_provider_usage_unreported";
+          else if(u.total_tokens!==undefined && (!count(u.total_tokens)||u.total_tokens!==usage.input+usage.output))terminal.error="professional_provider_usage_inconsistent";
+          else if(usage.output>input.request.outputReserveTokens)terminal.error="professional_provider_output_budget_exceeded";
+          else if(!Object.prototype.hasOwnProperty.call(r,"structured_output"))terminal.error="professional_invalid_json";
+          else terminal.text=JSON.stringify(r.structured_output);
+          // init.model reflects the pinned local selection, not independently
+          // attested cloud model identity. Do not set actualModel.
+        }else invalid??="professional_native_invalid_stream";
+      };
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data",(chunk:string)=>{
+        if(done)return;
+        bytes+=Buffer.byteLength(chunk);
+        if(bytes>4_000_000)return void finish({text:"",error:"professional_native_output_too_large"});
+        buffer+=chunk;
+        let n:number;
+        while((n=buffer.indexOf("\n"))!==-1){event(buffer.slice(0,n));buffer=buffer.slice(n+1);}
+      });
+      child.stderr.resume(); // never persist provider/profile/credential diagnostics
+      child.on("error",()=>void finish({text:"",error:"professional_native_execution_failed"}));
+      child.on("close",code=>{
+        closed=true;if(done)return;
+        if(buffer.trim())event(buffer);
+        const result=terminal??{text:"",error:"professional_native_execution_failed"};
+        if(invalid||code!==0)return void finish({...result,text:"",error:invalid??"professional_native_execution_failed"});
+        void finish(result);
+      });
+      child.stdin.on("error",()=>{});
+      child.stdin.end(JSON.stringify({event:"user",message:{content:"Return only schema-conforming JSON. No tools or subagents. Return business actions as data.\n"+JSON.stringify(input.request.messages)}})+"\n");
+    });
+  }finally{try{rmSync(cwd,{recursive:true,force:true,maxRetries:5,retryDelay:100});}catch{}}
+}

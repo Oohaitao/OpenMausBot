@@ -62,7 +62,8 @@ import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
 import { augmentedPath } from "../env-path.ts";
-import { killCliTree } from "../procs.ts";
+import { killCliTree, spawnCli } from "../procs.ts";
+import { runAntigravityProfessional } from "./antigravity-professional.ts";
 import { bundledEngineCatalog } from "../model-manifest/bundled.ts";
 import { currentEngineCatalog } from "../model-manifest/manifest.ts";
 
@@ -420,6 +421,23 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     };
     return {
       ...base,
+      // Experimental native path requires explicit operator opt-in after the
+      // installed CLI has passed the deny-rule acceptance probe.
+      ...(process.env.OMB_ANTIGRAVITY_PROFESSIONAL_ENABLED === "1" ? {
+        professionalExecutionMode: "native" as const,
+        professionalInference: async (request: import("../professional-task.ts").ProfessionalInferenceInput) => {
+          try {
+            const {runtime,profile}=await runtimeAndProfile();
+            if(runtime.harnessPath!==null||runtime.version!=="1.5.20")
+              return {text:"",error:"professional_native_runtime_unverified"};
+            if(!base.models.options.some(option=>option.id===request.model))
+              return {text:"",error:"professional_model_unavailable"};
+            await nativeSignOutDone(input.instanceId);
+            return await runAntigravityProfessional({spawn:spawnCli,kill:killCliTree,cli:runtime.executablePath,
+              env:profile.environment,request,onProcess:tracked(input.instanceId)});
+          }catch{return {text:"",error:"professional_native_execution_failed"};}
+        },
+      } : {}),
       adapter: {
         ...base.adapter,
         sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
