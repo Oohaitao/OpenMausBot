@@ -16,6 +16,8 @@ const modelBindingSchema = z.strictObject({
   context_limit_tokens: z.number().int().positive(),
   max_output_tokens: z.number().int().positive(),
   context_overhead_tokens: z.number().int().nonnegative(),
+  execution_mode: z.enum(["bot_turn", "direct"]).optional(),
+  output_token_parameter: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
 });
 const bindingsSchema = z.record(z.string(), z.strictObject({
   role: roleSchema,
@@ -40,6 +42,22 @@ export const professionalTaskSchema = z.strictObject({
 });
 export type ProfessionalRequest = z.infer<typeof professionalTaskSchema>;
 
+export interface ProfessionalInferenceInput {
+  model: string;
+  messages: ProfessionalRequest["messages"];
+  responseSchema: ProfessionalRequest["response_schema"];
+  outputReserveTokens: number;
+  outputTokenParameter: "max_tokens" | "max_completion_tokens";
+}
+
+export interface ProfessionalInferenceResult {
+  text: string;
+  actualModel?: string;
+  finishReason?: string;
+  usage?: { input: number; output: number; cachedInput?: number };
+  error?: string;
+}
+
 export interface ProfessionalTaskRecord {
   taskId: string;
   digest: string;
@@ -57,6 +75,9 @@ export interface ProfessionalTaskRecord {
   error?: string;
   result?: JsonValue;
   routedModel?: string;
+  actualModel?: string;
+  executionMode?: "bot_turn" | "direct";
+  finishReason?: string;
   terminalUsage?: { input: number; output: number; cachedInput?: number };
 }
 
@@ -115,7 +136,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   const selection: ModelSelection = { instanceId: model.instance_id, model: model.model };
   const record: ProfessionalTaskRecord = {
     taskId: request.task_id, digest: professionalDigest(request), role: request.role,
-    complexity: request.complexity, selection, state: "running",
+    complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",
     budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
       contextOverheadTokens: model.context_overhead_tokens, outputReserveTokens: request.output_reserve_tokens },
   };
@@ -133,7 +154,9 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     role: record.role, complexity: record.complexity, state,
     selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
     routed_model: record.routedModel ?? null,
-    actual_model: null,
+    actual_model: record.actualModel ?? null,
+    execution_mode: record.executionMode ?? "bot_turn",
+    finish_reason: record.finishReason ?? null,
     usage: record.terminalUsage ? {
       input_tokens: record.terminalUsage.input, output_tokens: record.terminalUsage.output,
       ...(record.terminalUsage.cachedInput === undefined ? {} : { cached_input_tokens: record.terminalUsage.cachedInput }),
@@ -142,7 +165,9 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     budget: { input_bytes: record.budget.inputBytes, estimated_input_tokens: record.budget.estimatedInputTokens,
       estimate_method: "utf8_bytes_upper_estimate", context_limit_tokens: record.budget.contextLimitTokens,
       context_overhead_tokens: record.budget.contextOverheadTokens, output_reserve_tokens: record.budget.outputReserveTokens,
-      provider_output_limit_enforced: false, provider_native_schema: false },
+      provider_output_limit_enforced: false, provider_native_schema: false,
+      provider_native_schema_requested: record.executionMode === "direct",
+      provider_output_limit_requested: record.executionMode === "direct" },
     ...(record.state === "completed" ? { result: record.result ?? null } : {}),
     ...(record.error ? { error: record.error } : {}),
   };

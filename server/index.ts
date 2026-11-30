@@ -9357,6 +9357,26 @@ const webhooks = new WebhookManager({
   }, ...createWebhookRoomPost({ store, cfg, roomTalks }) });
 const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, professional: {
   bindings: () => readProfessionalBindings(DATA_DIR),
+  canDirect: selection => {
+    const instance = registry.get(selection.instanceId);
+    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && !policyModelRefusal(instance);
+  },
+  runDirect: async (botId, threadId, selection, input) => {
+    const bot = store.bot(botId), instance = registry.get(selection.instanceId);
+    if (!bot || bot.home || !instance?.professionalInference || policyModelRefusal(instance) || botHolds.held(botId)) {
+      return { text: "", error: "professional_model_unavailable" };
+    }
+    assertWithinBudget(cfg, DATA_DIR);
+    usageCapGate.assertTurn(botId, false, threadLanguage(threadId));
+    const result = await instance.professionalInference(input);
+    if (result.usage) {
+      store.addTaskUsage(botId, threadId, { ...result.usage, costUsd: null });
+      bookTurnUsage({ botId, botName: bot.name, threadId, instanceId: selection.instanceId,
+        driverKind: instance.driverKind, model: result.actualModel ?? selection.model,
+        ...result.usage, costUsd: null, trigger: { kind: "owner" } });
+    }
+    return result;
+  },
   checkSelection: selection => {
     const checked = checkedModelSelection(selection, undefined, true);
     const instance = registry.get(selection.instanceId);

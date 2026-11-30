@@ -659,6 +659,8 @@ export interface ProviderInstance {
   readonly forgetAuthentication?: () => void;
   readonly adapter: ProviderAdapter;
   snapshot(): Promise<ProviderSnapshot>;
+  /** Explicit tool-free professional inference. Never inferred from a generic text helper. */
+  professionalInference?(input: import("./professional-task.ts").ProfessionalInferenceInput): Promise<import("./professional-task.ts").ProfessionalInferenceResult>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */

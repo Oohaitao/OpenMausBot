@@ -20,7 +20,7 @@ import { parseJson, schemaIssue } from "./schema.ts";
 import type { Message, Store, TaskRecord } from "./store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PROFESSIONAL_TASK_MAX_BODY_BYTES, professionalTaskSchema, prepareProfessionalTask,
-  professionalDigest, professionalReceipt, type ProfessionalBindings, type ProfessionalTaskRecord } from "./professional-task.ts";
+  professionalDigest, professionalReceipt, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 
@@ -83,6 +83,9 @@ export interface BotApiHostDeps {
   professional?: {
     bindings(): ProfessionalBindings;
     checkSelection(selection: ModelSelection): boolean;
+    canDirect?(selection: ModelSelection): boolean;
+    runDirect?(botId: string, threadId: string, selection: ModelSelection, input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult>;
+
   };
   manager?: BotApiManager;
   waitMs?: number;
@@ -133,6 +136,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   const waitMs = deps.waitMs ?? BOT_API_DEFAULT_WAIT_MS;
   /** Turns the API started that have not settled, per bot: the pending cap counts these. */
   const running = new Map<string, Set<string>>();
+  const professionalStarting = new Set<string>();
   deps.store.onChange((change) => { if (change.type === "bot.deleted") manager.removeForBot(change.botId); });
 
   const included = () => deps.included?.() !== false;
@@ -140,7 +144,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   const asOwner = (botId: string) => manager.actsAsOwner(botId) && deps.actsAsOwner?.available() === true;
   const pendingFor = (botId: string) => {
     const set = running.get(botId);
-    for (const threadId of set ?? []) if (!deps.threadBusy(botId, threadId)) set!.delete(threadId);
+    for (const threadId of set ?? []) if (!professionalStarting.has(threadId) && !deps.threadBusy(botId, threadId)) set!.delete(threadId);
     return set?.size ?? 0;
   };
   const markRunning = (botId: string, threadId: string, on: boolean) => {
@@ -253,8 +257,6 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return userMessage;
   }
 
-  const professionalStarting = new Set<string>();
-
   function professionalState(botId: string, task: TaskRecord) {
     const record = task.professionalTask!;
     if (record.state !== "running") return professionalReceipt(record, task.threadId);
@@ -274,7 +276,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (req.method === "GET") {
       if (url.searchParams.get("capabilities") === "1") {
         const tier = (model: ProfessionalBindings[string]["normal"]) => ({
-          ...model, available: deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model }),
+          ...model, available: (model.execution_mode === "direct" ? deps.professional!.canDirect?.({ instanceId: model.instance_id, model: model.model }) : deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model })) === true,
+          provider_native_schema_requested: model.execution_mode === "direct",
+          provider_output_limit_requested: model.execution_mode === "direct",
+          provider_model_identity_required: model.execution_mode === "direct",
+          provider_usage_required: model.execution_mode === "direct",
         });
         return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role,
           normal: tier(binding.normal), complex: tier(binding.complex),
@@ -307,7 +313,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const code = z.object({ professionalCode: z.string() }).safeParse(error);
       return json(res, code.success ? statusOf(error) : 400, { error: code.success ? code.data.professionalCode : "professional_invalid_request" });
     }
-    if (!deps.professional!.checkSelection(prepared.record.selection)) return json(res, 409, { error: "professional_model_unavailable" });
+    const direct = prepared.record.executionMode === "direct";
+    const available = direct ? deps.professional!.runDirect && deps.professional!.canDirect?.(prepared.record.selection) : deps.professional!.checkSelection(prepared.record.selection);
+    if (!available) return json(res, 409, { error: "professional_model_unavailable" });
     if (!deps.canStart(botId, "") || pendingFor(botId) >= BOT_API_MAX_PENDING) return json(res, 409, { error: "professional_bot_busy" });
     if (!manager.admit(botId)) return json(res, 429, { error: "professional_rate_limited" });
 
@@ -337,6 +345,34 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       }
       deps.store.patchTask(botId, thread, { professionalTask: next });
     };
+    if (direct) {
+      try {
+        deps.store.appendMessage(thread, { role: "user", kind: "text", text: withoutAttachmentTags(prepared.prompt), via: "api" });
+        const tier = binding[request.complexity];
+        void deps.professional!.runDirect!(botId, thread, prepared.record.selection, {
+          model: request.expected_model, messages: request.messages, responseSchema: request.response_schema,
+          outputReserveTokens: request.output_reserve_tokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
+        }).then(result => {
+          const current = deps.store.taskByThread(botId, thread)?.professionalTask;
+          if (!current || current.state !== "running") return;
+          deps.store.patchTask(botId, thread, { professionalTask: {
+            ...current, routedModel: request.expected_model, actualModel: result.actualModel, finishReason: result.finishReason,
+            terminalUsage: result.usage, ...(result.error ? { state: "failed", error: result.error } : {}),
+          } });
+          if (!result.error) {
+            deps.store.appendMessage(thread, { role: "bot", kind: "text", text: redactSecretsInText(result.text) });
+            settle(true, result.text);
+          }
+        }).catch(() => settle(false, "")).finally(() => {
+          professionalStarting.delete(thread);
+          markRunning(botId, thread, false);
+        });
+      } catch { settle(false, ""); }
+      const receipt = professionalState(botId, deps.store.taskByThread(botId, thread) ?? task);
+      manager.record(botId, { outcome: "accepted", statusCode: receipt.state === "running" ? 202 : 200,
+        threadId: thread, reason: "Professional direct task", preview: request.role + " " + request.task_id });
+      return json(res, receipt.state === "running" ? 202 : 200, receipt);
+    }
     try {
       const message = withoutAttachmentTags(prepared.prompt);
       const userMessage = deps.store.appendMessage(thread, { role: "user", kind: "text", text: message, via: "api" });

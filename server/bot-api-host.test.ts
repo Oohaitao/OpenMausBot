@@ -8,7 +8,7 @@ import { BotApiManager } from "./bot-api.ts";
 import { BOT_API_DEFAULT_WAIT_MS, createBotApiHost, type BotApiHostDeps, type BotApiTurnOptions } from "./bot-api-host.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import type { Message } from "./store.ts";
-import type { ProfessionalBindings, ProfessionalTaskRecord } from "./professional-task.ts";
+import type { ProfessionalBindings, ProfessionalTaskRecord, ProfessionalInferenceResult } from "./professional-task.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { assertWithinBudget, resetSpendCacheForTests } from "./spend.ts";
 import { appendUsage } from "./usage-ledger.ts";
@@ -81,7 +81,7 @@ const replies = (text: string): Script => (fake, _botId, _prompt, opts) => {
   }, 30);
 };
 
-async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; professional?: ProfessionalBindings; modelUnavailable?: boolean; owner?: { available(): boolean } } = {}) {
+async function harness(script: Script, options: { waitMs?: number; full?: boolean; included?: () => boolean; noConfine?: boolean; professional?: ProfessionalBindings; direct?: () => Promise<ProfessionalInferenceResult>; modelUnavailable?: boolean; owner?: { available(): boolean } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-bot-api-host-"));
   dirs.push(dir);
   const fake = fakeStore();
@@ -103,7 +103,7 @@ async function harness(script: Script, options: { waitMs?: number; full?: boolea
     threadBusy: (botId, threadId) => fake.bots.get(botId)?.tasks.find((task) => task.threadId === threadId)?.busy === true,
     canStart: () => !options.full,
     canConfine: () => !options.noConfine,
-    ...(options.professional ? { professional: { bindings: () => options.professional!, checkSelection: () => !options.modelUnavailable } } : {}),
+    ...(options.professional ? { professional: { bindings: () => options.professional!, checkSelection: () => !options.modelUnavailable, canDirect: () => !!options.direct, runDirect: options.direct } } : {}),
     discard: (botId, threadId) => { const bot = fake.bots.get(botId)!; bot.tasks = bot.tasks.filter((task) => task.threadId !== threadId); },
     ...(options.included ? { included: options.included } : {}),
     hooksBaseUrl: () => "https://bots.example.test",
@@ -683,6 +683,30 @@ describe("professional task door", () => {
     expect(h.turns).toHaveLength(0);
     expect(h.fake.bots.get("b1")!.tasks).toHaveLength(0);
   });
+  it("persists direct provider identity and usage, including failed over-budget results", async () => {
+    const bindings: ProfessionalBindings = { b1: { ...professional.b1!, complex: {
+      ...professional.b1!.complex, execution_mode: "direct",
+    } } };
+    let count = 0;
+    const h = await harness(replies("must not start"), { professional: bindings, direct: async () => {
+      count++;
+      return { text: '{"ok":true}', actualModel: "complex-model", usage: { input: 267, output: 1500 },
+        finishReason: "stop", error: "professional_provider_output_budget_exceeded" };
+    } });
+    const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
+    await h.call("b1", key, request, init);
+    const get = () => h.call("b1", key, null, { ...init, method: "GET", query: "?task_id=research-1" });
+    await expect.poll(async () => (await get()).body.state).toBe("failed");
+    const result = await get();
+    expect(result.body).toMatchObject({ actual_model: "complex-model", execution_mode: "direct",
+      usage: { input_tokens: 267, output_tokens: 1500 }, error: "professional_provider_output_budget_exceeded",
+      budget: { provider_output_limit_requested: true, provider_output_limit_enforced: false } });
+    expect(result.body).not.toHaveProperty("result");
+    expect((await h.call("b1", key, request, init)).body).toEqual(result.body);
+    expect(count).toBe(1);
+    expect(h.turns).toHaveLength(0);
+  });
+
   it("never treats invalid JSON or a schema mismatch as a completed result", async () => {
     const h = await harness(replies('{"ok":"yes"}'), { professional });
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;

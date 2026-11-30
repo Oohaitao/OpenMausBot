@@ -7,6 +7,7 @@ import { lmStudioV1Catalog } from "./local-inject.ts";
 import { isContextName, isOllama, pickedName, serveWithWindow } from "./ollama-context.ts";
 import { isOllamaServer, OLLAMA_PLACEHOLDER_KEY, ollamaOrigin, ollamaUnavailable, onOllamaPort, probeOllama, thinkingEffort, type OllamaModel, type OllamaStatus } from "./ollama.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
+import { openAIProfessionalInference } from "./openai-professional.ts";
 import { decodeReasoningEfforts, reasoningBody, reasoningCatalog, reasoningChoices, rememberReasoning, waitForCatalog, type ReasoningChoices } from "./compat-reasoning.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
@@ -452,6 +453,12 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
         }),
       },
     });
-    return openRouter && loading ? withOpenRouterTurns(runtime, loading) : runtime;
+    const instance = openRouter && loading ? withOpenRouterTurns(runtime, loading) : runtime;
+    // A fixed, explicitly configured endpoint only. Do not silently
+    // switch local served models or use the ordinary agent tool loop.
+    if (apiKey && config.managedModels && config.catalog !== "ollama" && !isOllamaServer(config) && !openRouter) {
+      instance.professionalInference = openAIProfessionalInference(config.url, apiKey, config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs());
+    }
+    return instance;
   },
 };

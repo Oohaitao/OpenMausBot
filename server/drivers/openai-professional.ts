@@ -1,0 +1,49 @@
+// A single provider request, with no tools, session history, retries or model
+// fallback. Only an operator-bound professional task can select this path.
+import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
+
+const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number) {
+  return async (input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult> => {
+    const request = {
+      model: input.model, stream: false,
+      messages: [
+        { role: "system", content: "Return only JSON matching the supplied response schema. Return typed business actions as data; do not execute tools." },
+        ...input.messages,
+      ],
+      [input.outputTokenParameter]: input.outputReserveTokens,
+      response_format: { type: "json_schema", json_schema: { name: "professional_result", schema: input.responseSchema, strict: true } },
+    };
+    const response = await fetch(apiUrl + "/chat/completions", {
+      method: "POST", redirect: "error",
+      headers: { authorization: "Bearer " + apiKey, "content-type": "application/json" },
+      body: JSON.stringify(request), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) return { text: "", error: "professional_provider_http_" + response.status };
+    const body = await response.json() as {
+      model?: unknown;
+      usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; prompt_tokens_details?: { cached_tokens?: unknown } };
+      choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown; tool_calls?: unknown[]; function_call?: unknown } }>;
+    };
+    const usage = body?.usage;
+    const choice = body?.choices?.[0];
+    const result: ProfessionalInferenceResult = {
+      text: typeof choice?.message?.content === "string" ? choice.message.content : "",
+      actualModel: typeof body?.model === "string" && body.model.trim() ? body.model : undefined,
+      finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : undefined,
+      ...(count(usage?.prompt_tokens) && count(usage?.completion_tokens) ? { usage: {
+        input: usage.prompt_tokens, output: usage.completion_tokens,
+        ...(count(usage?.prompt_tokens_details?.cached_tokens) ? { cachedInput: usage.prompt_tokens_details.cached_tokens } : {}),
+      } } : {}),
+    };
+    if (!result.actualModel) result.error = "professional_provider_model_unreported";
+    else if (result.actualModel !== input.model) result.error = "professional_provider_model_mismatch";
+    else if (choice?.message?.tool_calls?.length || choice?.message?.function_call) result.error = "professional_provider_tool_call";
+    else if (result.finishReason !== "stop") result.error = "professional_provider_incomplete";
+    else if (!result.usage) result.error = "professional_provider_usage_unreported";
+    else if (result.usage.output > input.outputReserveTokens) result.error = "professional_provider_output_budget_exceeded";
+    else if (!result.text.trim()) result.error = "professional_provider_empty_result";
+    return result;
+  };
+}

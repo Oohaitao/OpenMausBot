@@ -44,3 +44,17 @@ Receipts distinguish selected_model and routed_model from actual_model. Actual u
 Reproduce the historical envelope/Schema audit by piping read-only NDJSON records of role and payload into scripts/audit-professional-task-history.ts using Node 24. No historical business input is committed.
 
 The source repository's running service and persistent data are independent; preserve OMB_DATA_DIR and its SQLite/registry data during upgrade. Keeping the old executable running is not a release requirement.
+
+## Direct fixed-model provider execution (second stage, 2026-11-30)
+
+A role tier may explicitly select `execution_mode: "direct"` and optionally `output_token_parameter: "max_tokens"` or `"max_completion_tokens"`. The default remains the existing confined Bot turn. Direct mode is currently implemented by registered OpenAI-compatible endpoints with explicitly managed models (including the Grok Sub2API instance). It sends a single native JSON Schema request with the original role messages, no tools, no history, no redirects, no repair, no alternate model or retry. Existing provider credentials stay with that provider. Actual gateway-reported model and complete token usage are mandatory. Reject mismatched/unknown model, unreported usage, tool call, incomplete stop reason, invalid structured result or actual reported output over the requested reserve. Persist rejected usage and book it in the existing usage ledger.
+
+The receipt distinguishes requested native schema/token limits from proven enforcement. `provider_output_limit_enforced` and `provider_native_schema` remain false; `provider_output_limit_requested` and `provider_native_schema_requested` identify the direct request. This deliberately does not claim that a gateway enforces the parameters.
+
+### Evidence
+
+Read-only inspection of the current installation verified all six Alpha-X Bot identities and their existing model selections. Two synthetic live requests to its configured Grok Sub2API returned HTTP 200 and exact reported model names with valid JSON. For a requested output cap of 128, Grok 4.6 reported 267 input / 278 output tokens (14.48 s); Grok 4.7 reported 265 input / 443 output (29.20 s). Both exceeded the requested cap. These were provider-interface probes, not a live run through the new server. No private business evidence was sent. The tool security check blocked copying production provider credentials into an isolated integration process; no such copy was made.
+
+The new server and Python client completed an isolated cross-language HTTP test against a synthetic provider: two distinct tasks generated exactly two upstream requests; identical replay did not dispatch again; the over-budget task failed with persisted output usage 300 for a reserve of 128. 96 targeted OpenMausBot tests (including direct real-server fixture), server typecheck and server bundle passed; Alpha-X 103 tests passed. The fixtures do not constitute real cloud inference acceptance.
+
+Antigravity CLI 1.5.20 advertises model selection, JSON Schema and sandbox flags, but the driver does not yet prove prevention of native local tool execution. The ACP background helper is not promoted to a professional confinement capability merely because it rejects reported tool calls. Codex terminal model identity and provider-side output enforcement, actual capacity of each provider, live professional endpoint acceptance and sustained four-system research are pending. Production services and trading configuration have not been changed.
