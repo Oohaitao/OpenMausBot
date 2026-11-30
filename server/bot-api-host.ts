@@ -268,11 +268,19 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   }
 
   async function professionalCall(botId: string, req: IncomingMessage, res: ServerResponse, url: URL) {
+    const find = (id: string) => deps.store.tasks(botId).find(task => task.professionalTask?.taskId === id);
+    // Existing receipts belong to the authenticated bot, not its current
+    // model bindings. Disabling/changing a binding must not erase auditability.
+    if (req.method === "GET" && url.searchParams.get("capabilities") !== "1") {
+      const task = find(url.searchParams.get("task_id") ?? "");
+      if (!task) return json(res, 404, { error: "professional_task_not_found" });
+      const receipt = professionalState(botId, task);
+      return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
+    }
     let binding: ProfessionalBindings[string] | undefined;
     try { binding = deps.professional?.bindings()[botId]; }
     catch { return json(res, 503, { error: "professional_binding_invalid" }); }
     if (!binding) return json(res, 403, { error: "professional_tasks_not_enabled" });
-    const find = (id: string) => deps.store.tasks(botId).find(task => task.professionalTask?.taskId === id);
     if (req.method === "GET") {
       if (url.searchParams.get("capabilities") === "1") {
         const tier = (model: ProfessionalBindings[string]["normal"]) => ({
@@ -287,10 +295,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           max_body_bytes: PROFESSIONAL_TASK_MAX_BODY_BYTES, provider_native_schema: false,
           provider_output_limit_enforced: false, actual_model_reported: false });
       }
-      const task = find(url.searchParams.get("task_id") ?? "");
-      if (!task) return json(res, 404, { error: "professional_task_not_found" });
-      const receipt = professionalState(botId, task);
-      return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
+      return json(res, 400, { error: "professional_invalid_request" });
     }
     let request: ReturnType<typeof professionalTaskSchema.parse>;
     try {
@@ -357,13 +362,28 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         }).then(result => {
           const current = deps.store.taskByThread(botId, thread)?.professionalTask;
           if (!current || current.state !== "running") return;
-          deps.store.patchTask(botId, thread, { professionalTask: {
-            ...current, routedModel: request.expected_model, actualModel: result.actualModel, finishReason: result.finishReason,
-            terminalUsage: result.usage, ...(result.error ? { state: "failed", error: result.error } : {}),
-          } });
-          if (!result.error) {
+          // The terminal result and its usage must be persisted together.
+          // A crash between writing usage and settling used to lose a valid
+          // provider receipt. Transcript materialization is secondary.
+          const next: ProfessionalTaskRecord = {
+            ...current, routedModel: request.expected_model, actualModel: result.actualModel,
+            finishReason: result.finishReason, terminalUsage: result.usage,
+            usageScope: result.usageScope, providerTurnCount: result.providerTurnCount,
+            state: "failed",
+          };
+          if (result.error) next.error = result.error;
+          else {
+            try {
+              next.result = prepared.validateReply(redactSecretsInText(result.text));
+              next.state = "completed";
+            } catch (error) {
+              const code = z.object({ professionalCode: z.string() }).safeParse(error);
+              next.error = code.success ? code.data.professionalCode : "professional_invalid_result";
+            }
+          }
+          deps.store.patchTask(botId, thread, { professionalTask: next });
+          if (next.state === "completed") {
             deps.store.appendMessage(thread, { role: "bot", kind: "text", text: redactSecretsInText(result.text) });
-            settle(true, result.text);
           }
         }).catch(() => settle(false, "")).finally(() => {
           professionalStarting.delete(thread);

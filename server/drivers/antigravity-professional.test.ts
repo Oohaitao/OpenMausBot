@@ -43,7 +43,7 @@ describe("Antigravity experimental native inference",()=>{
     expect(antigravityProfessionalArgs(request.model,"schema","settings","low")).toContain("--sandbox");
   });
   it("accepts exactly one successful structured turn without inventing provider identity",async()=>{
-    expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},{event:"step_update",step_update:{step_type:"finish"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10}});
+    expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},{event:"step_update",step_update:{step_type:"finish"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10},usageScope:'provider_reported_request',providerTurnCount:1});
   });
   it.each([
     [[{event:"init",init:{model:"different",permission_mode:"strict"}},result],"professional_native_config_mismatch"],
@@ -66,6 +66,8 @@ describe("Antigravity experimental native inference",()=>{
       {...result,result:{...result.result,num_turns:2,usage:{input_tokens:11515,output_tokens:26,thinking_tokens:0,cache_read_tokens:7320,total_tokens:11541}}}]);
     expect(response.error).toBe("professional_native_multiple_turns_unverified");
     expect(response.usage).toEqual({input:11515,output:26,cachedInput:7320});
+    expect(response.providerTurnCount).toBe(2);
+    expect(response.usageScope).toBe("provider_reported_request");
     expect(response.text).toBe("");
   });
   it("does not accept a success event followed by process failure",async()=>{

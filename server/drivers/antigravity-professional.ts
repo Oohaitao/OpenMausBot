@@ -69,12 +69,13 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
           const r=e.result, u=r?.usage;
           const usage=count(u?.input_tokens)&&count(u?.output_tokens)?
             {input:u.input_tokens,output:u.output_tokens,...(count(u.cache_read_tokens)?{cachedInput:u.cache_read_tokens}:{})}:undefined;
-          terminal={text:"",usage};
+          terminal={text:"",usage,usageScope:usage ? "provider_reported_request" : undefined,
+            providerTurnCount:count(r?.num_turns) ? r.num_turns : undefined};
           if(!seenInit||r?.status!=="SUCCESS")terminal.error="professional_native_execution_failed";
-          else if(r?.num_turns!==1)terminal.error="professional_native_multiple_turns_unverified";
           else if(!usage)terminal.error="professional_provider_usage_unreported";
           else if(u.total_tokens!==undefined && (!count(u.total_tokens)||u.total_tokens!==usage.input+usage.output))terminal.error="professional_provider_usage_inconsistent";
           else if(usage.output>input.request.outputReserveTokens)terminal.error="professional_provider_output_budget_exceeded";
+          else if(r?.num_turns!==1)terminal.error="professional_native_multiple_turns_unverified";
           else if(!Object.prototype.hasOwnProperty.call(r,"structured_output"))terminal.error="professional_invalid_json";
           else terminal.text=JSON.stringify(r.structured_output);
           // init.model reflects the pinned local selection, not independently

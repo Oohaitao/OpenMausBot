@@ -707,6 +707,51 @@ describe("professional task door", () => {
     expect(h.turns).toHaveLength(0);
   });
 
+  it("persists a terminal direct receipt before materializing the transcript", async () => {
+    const bindings: ProfessionalBindings = {b1:{...professional.b1!,complex:{...professional.b1!.complex,execution_mode:"direct"}}};
+    const h=await harness(replies("unused"),{professional:bindings,direct:async()=>({
+      text:'{"ok":true}',actualModel:"complex-model",usage:{input:100,output:20}
+    })});
+    const append=h.fake.store.appendMessage.bind(h.fake.store);
+    h.fake.store.appendMessage=((threadId:string,message:any)=>{
+      if(message.role==="bot"){
+        expect(h.fake.bots.get("b1")!.tasks[0]!.professionalTask).toMatchObject({
+          state:"completed",result:{ok:true},terminalUsage:{input:100,output:20}
+        });
+        throw new Error("fixture transcript write failed");
+      }
+      return append(threadId,message);
+    }) as typeof h.fake.store.appendMessage;
+    const key=(await h.app("POST","/api/bots/b1/bot-api",{enabled:true})).body.key as string;
+    await h.call("b1",key,request,init);
+    const get=()=>h.call("b1",key,null,{...init,method:"GET",query:"?task_id=research-1"});
+    await expect.poll(async()=>(await get()).body.state).toBe("completed");
+    expect((await get()).body).toMatchObject({result:{ok:true},usage:{input_tokens:100,output_tokens:20}});
+  });
+
+  it("retains authenticated historical receipts when the model binding is removed", async () => {
+    const bindings: ProfessionalBindings = { b1: { ...professional.b1!, complex: {
+      ...professional.b1!.complex, execution_mode: "native",
+    } } };
+    let calls=0;
+    const h=await harness(replies("unused"),{professional:bindings,direct:async()=>{
+      calls++;
+      return {text:"",error:"professional_native_multiple_turns_unverified",
+        usage:{input:11515,output:26,cachedInput:7320},
+        usageScope:"provider_reported_request",providerTurnCount:2};
+    }});
+    const key=(await h.app("POST","/api/bots/b1/bot-api",{enabled:true})).body.key as string;
+    await h.call("b1",key,request,init);
+    const get=()=>h.call("b1",key,null,{...init,method:"GET",query:"?task_id=research-1"});
+    await expect.poll(async()=>(await get()).body.state).toBe("failed");
+    delete bindings.b1;
+    expect((await get()).body).toMatchObject({state:"failed",provider_turn_count:2,
+      usage_scope:"provider_reported_request",usage:{input_tokens:11515,output_tokens:26}});
+    expect((await h.call("b1",key,request,init)).status).toBe(403);
+    expect((await h.call("b1",key+"wrong",null,{...init,method:"GET",query:"?task_id=research-1"})).status).toBe(401);
+    expect(calls).toBe(1);
+  });
+
   it("never treats invalid JSON or a schema mismatch as a completed result", async () => {
     const h = await harness(replies('{"ok":"yes"}'), { professional });
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;

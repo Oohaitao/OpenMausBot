@@ -57,6 +57,8 @@ export interface ProfessionalInferenceResult {
   actualModel?: string;
   finishReason?: string;
   usage?: { input: number; output: number; cachedInput?: number };
+  usageScope?: "provider_reported_request" | "provider_reported_terminal_turn";
+  providerTurnCount?: number;
   error?: string;
 }
 
@@ -81,6 +83,8 @@ export interface ProfessionalTaskRecord {
   executionMode?: "bot_turn" | "direct" | "native";
   finishReason?: string;
   terminalUsage?: { input: number; output: number; cachedInput?: number };
+  usageScope?: ProfessionalInferenceResult["usageScope"];
+  providerTurnCount?: number;
 }
 
 export function loadProfessionalBindings(raw: string | undefined): ProfessionalBindings {
@@ -164,7 +168,8 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
       input_tokens: record.terminalUsage.input, output_tokens: record.terminalUsage.output,
       ...(record.terminalUsage.cachedInput === undefined ? {} : { cached_input_tokens: record.terminalUsage.cachedInput }),
     } : null,
-    usage_scope: record.terminalUsage ? "provider_reported_terminal_turn" : "unknown",
+    usage_scope: record.terminalUsage ? record.usageScope ?? "provider_reported_terminal_turn" : "unknown",
+    provider_turn_count: record.providerTurnCount ?? null,
     budget: { input_bytes: record.budget.inputBytes, estimated_input_tokens: record.budget.estimatedInputTokens,
       estimate_method: "utf8_bytes_upper_estimate", context_limit_tokens: record.budget.contextLimitTokens,
       context_overhead_tokens: record.budget.contextOverheadTokens, output_reserve_tokens: record.budget.outputReserveTokens,

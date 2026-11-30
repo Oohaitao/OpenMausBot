@@ -100,3 +100,22 @@ sequence is covered by regression. The second detailed probe was blocked
 by the execution safety check and was not repeated. Native provider tool
 denial, single-turn semantics, cloud model identity and hard limits remain
 unverified; opt-in stays disabled in production. 46 focused tests passed.
+
+### Durable professional receipts and six-role process acceptance (2026-11-30)
+
+Direct/native structured result, terminal state and provider usage are stored
+in one task patch before transcript materialization. An authenticated Bot API
+key can GET existing receipts even when the current professional model binding
+is removed; new work remains disabled. Antigravity's CLI result usage is
+reported as provider_reported_request, with provider_turn_count when supplied.
+This is not proof that tools were prevented. Unverified multiple turns are
+still rejected; the candidate remains opt-in and disabled in production.
+
+Actual isolated server E2E: all six Alpha-X roles, normal/complex tiers, twelve
+structured HTTP requests using the approved model labels through a deterministic
+loopback OpenAI-compatible fixture. A thirteenth request was held pending and
+the test server forcibly terminated. Restart with the same test data dir
+preserved completed receipts, marked uncertain work failed and did not repeat
+the upstream request on duplicate submission. Exactly thirteen fixture calls.
+90 focused tests, server typecheck and build passed. This is not cloud-model
+or native CLI acceptance; no production service was changed.
