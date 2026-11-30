@@ -9357,9 +9357,9 @@ const webhooks = new WebhookManager({
   }, ...createWebhookRoomPost({ store, cfg, roomTalks }) });
 const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, professional: {
   bindings: () => readProfessionalBindings(DATA_DIR),
-  canDirect: selection => {
+  canDirect: (selection, mode) => {
     const instance = registry.get(selection.instanceId);
-    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && !policyModelRefusal(instance);
+    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && instance.professionalExecutionMode === mode && !policyModelRefusal(instance);
   },
   runDirect: async (botId, threadId, selection, input) => {
     const bot = store.bot(botId), instance = registry.get(selection.instanceId);

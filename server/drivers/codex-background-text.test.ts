@@ -280,6 +280,38 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([{ model: "gpt-6-luna", input: 120, output: 7, cachedInput: 20 }]);
   });
 
+  it("uses the exact professional model and output schema without the small-model fallback", async () => {
+    apiKeyLogin();
+    const codex = await create({ FAKE_CODEX_LUNA: "1", FAKE_CODEX_ASTRA: "1", FAKE_CODEX_TEXT_REPLY: '{"ok":true}' });
+    const request = { model: "gpt-fake-default", messages: [{ role: "user" as const, content: "synthetic" }],
+      responseSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+      outputReserveTokens: 128, outputTokenParameter: "max_tokens" as const, reasoningEffort: "high" as const };
+    expect(codex.professionalExecutionMode).toBe("native");
+    const result = await codex.professionalInference!(request);
+    expect(result).toMatchObject({ text: '{"ok":true}', usage: { input: 120, output: 7, cachedInput: 20 } });
+    expect(result.actualModel).toBeUndefined();
+    expect(modelsRun()).toEqual(["gpt-fake-default"]);
+    const [call] = calls();
+    expect(call!.argv).toContain("--output-schema");
+    expect(call!.argv).toContain('model_reasoning_effort="high"');
+    expect(call!.argv).toContain("--ephemeral");
+    expect(call!.argv).toContain("--ignore-user-config");
+    expect(call!.prompt).toContain("synthetic");
+    expect(existsSync(call!.cwd)).toBe(false);
+    const over = await codex.professionalInference!({ ...request, outputReserveTokens: 2 });
+    expect(over).toMatchObject({ error: "professional_provider_output_budget_exceeded", usage: { output: 7 } });
+    expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default"]);
+  });
+
+  it("never switches to another model after a professional model refusal", async () => {
+    apiKeyLogin();
+    const codex = await create({ FAKE_CODEX_LUNA: "1", FAKE_CODEX_ASTRA: "1", FAKE_CODEX_TEXT_REFUSE: "gpt-6-luna" });
+    const result = await codex.professionalInference!({ model: "gpt-6-luna", messages: [{ role: "user", content: "synthetic" }],
+      responseSchema: { type: "object" }, outputReserveTokens: 128, outputTokenParameter: "max_tokens" });
+    expect(result.error).toBe("professional_native_execution_failed");
+    expect(modelsRun()).toEqual(["gpt-6-luna"]);
+  });
+
   it("falls back to the account's default model when no small one is listed", async () => {
     const codex = await create();
     await codex.generateMemoryText!("hello");

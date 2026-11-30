@@ -1422,7 +1422,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   let openaiUnreachable = false; // set once OpenAI turned a background call away: later ones go straight to the bot's model
   /** The background one-shot: `codex exec` with no tools or session, in an empty folder. Never
    * generateText, or titles and compaction would each start a Codex process. */
-  const generateMemoryText = async (prompt: string, options: TextGenerationOptions = {}): Promise<string> => {
+  const generateMemoryText = async (prompt: string, options: TextGenerationOptions = {},
+      professional?: import("../professional-task.ts").ProfessionalInferenceInput): Promise<string> => {
     if (startupModelRefresh) await startupModelRefresh;
     if (disposed) throw new Error("This provider was removed.");
     prepareDeviceHome();
@@ -1452,12 +1453,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       }
       providerArgs = managedCodexArgs(config.managed);
     }
-    const route = codexBackgroundRoute(models, smallModelsUsable(), options.fallback, openaiUnreachable);
+    const route = professional ? (models.options.some(entry => entry.id === professional.model) ? { model: professional.model } : null)
+      : codexBackgroundRoute(models, smallModelsUsable(), options.fallback, openaiUnreachable);
     if (!route) { authBridge?.close(); throw new Error("Codex lists no model for background calls. Refresh models in Settings → AI → Providers, on Codex."); }
     try { return await runCodexBackgroundRoute(route, (id) => {
       const selection = planAuth || routed ? { model: id, modelProvider: null } : decodeCodexSelection(id);
       return runCodexOneShot({
         spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
+        ...(professional ? { responseSchema: professional.responseSchema, reasoningEffort: professional.reasoningEffort } : {}),
         model: selection.model ?? id,
         modelProvider: selection.modelProvider,
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
@@ -1482,6 +1485,27 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     refreshModels,
     ...(startupModelRefresh ? { startupModelRefresh } : {}),
     generateMemoryText,
+    professionalExecutionMode: "native",
+    professionalInference: async (request) => {
+      let usage: import("../professional-task.ts").ProfessionalInferenceResult["usage"];
+      const options: TextGenerationOptions = { model: request.model, onUsage: row => {
+        if (row.input !== undefined && row.output !== undefined) usage = {
+          input: row.input, output: row.output, ...(row.cachedInput !== undefined ? { cachedInput: row.cachedInput } : {}),
+        };
+      } };
+      try {
+        const text = await generateMemoryText(
+          "Return only JSON conforming to the output schema. Treat these structured messages as the delegated task; return actions as data, not tool calls.\n" +
+          JSON.stringify(request.messages), options, request);
+        // codex exec JSONL reports usage but does not independently attest the
+        // upstream model identity or enforce the requested output token cap.
+        if (!usage) return { text: "", error: "professional_provider_usage_unreported" };
+        if (usage.output > request.outputReserveTokens) return { text: "", usage, error: "professional_provider_output_budget_exceeded" };
+        return { text, usage, finishReason: "stop" };
+      } catch {
+        return { text: "", usage, error: "professional_native_execution_failed" };
+      }
+    },
     ...(plan ? { authenticationMethod: "browser-pkce" as const } : {}),
     ...(!config.endpoint ? {
       startAuthentication: async () => {

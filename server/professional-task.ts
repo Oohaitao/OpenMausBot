@@ -16,8 +16,9 @@ const modelBindingSchema = z.strictObject({
   context_limit_tokens: z.number().int().positive(),
   max_output_tokens: z.number().int().positive(),
   context_overhead_tokens: z.number().int().nonnegative(),
-  execution_mode: z.enum(["bot_turn", "direct"]).optional(),
+  execution_mode: z.enum(["bot_turn", "direct", "native"]).optional(),
   output_token_parameter: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
+  reasoning_effort: z.enum(["low", "medium", "high"]).optional(),
 });
 const bindingsSchema = z.record(z.string(), z.strictObject({
   role: roleSchema,
@@ -48,6 +49,7 @@ export interface ProfessionalInferenceInput {
   responseSchema: ProfessionalRequest["response_schema"];
   outputReserveTokens: number;
   outputTokenParameter: "max_tokens" | "max_completion_tokens";
+  reasoningEffort?: "low" | "medium" | "high";
 }
 
 export interface ProfessionalInferenceResult {
@@ -76,7 +78,7 @@ export interface ProfessionalTaskRecord {
   result?: JsonValue;
   routedModel?: string;
   actualModel?: string;
-  executionMode?: "bot_turn" | "direct";
+  executionMode?: "bot_turn" | "direct" | "native";
   finishReason?: string;
   terminalUsage?: { input: number; output: number; cachedInput?: number };
 }
@@ -155,6 +157,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
     routed_model: record.routedModel ?? null,
     actual_model: record.actualModel ?? null,
+    model_identity_status: record.actualModel ? "provider_reported" : "configured_selection",
     execution_mode: record.executionMode ?? "bot_turn",
     finish_reason: record.finishReason ?? null,
     usage: record.terminalUsage ? {
@@ -166,7 +169,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
       estimate_method: "utf8_bytes_upper_estimate", context_limit_tokens: record.budget.contextLimitTokens,
       context_overhead_tokens: record.budget.contextOverheadTokens, output_reserve_tokens: record.budget.outputReserveTokens,
       provider_output_limit_enforced: false, provider_native_schema: false,
-      provider_native_schema_requested: record.executionMode === "direct",
+      provider_native_schema_requested: record.executionMode === "direct" || record.executionMode === "native",
       provider_output_limit_requested: record.executionMode === "direct" },
     ...(record.state === "completed" ? { result: record.result ?? null } : {}),
     ...(record.error ? { error: record.error } : {}),

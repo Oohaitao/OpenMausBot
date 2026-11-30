@@ -3,7 +3,7 @@
 // servers, plugins, notify or profiles; still signed in from CODEX_HOME), tools off, a read-only
 // sandbox, an empty temp folder, `--ephemeral`, the prompt on stdin. Any item besides text or
 // reasoning ends the call.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -99,6 +99,8 @@ export interface CodexBackgroundArgsInput {
   modelProvider?: string | null;
   providerArgs: readonly string[];
   cwd: string;
+  schemaPath?: string;
+  reasoningEffort?: "low" | "medium" | "high";
 }
 
 export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
@@ -111,7 +113,8 @@ export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
     "--sandbox", "read-only",
     "--cd", input.cwd,
     "--model", input.model,
-    "-c", `model_reasoning_effort=${JSON.stringify(CODEX_BACKGROUND_EFFORT)}`,
+    ...(input.schemaPath ? ["--output-schema", input.schemaPath] : []),
+    "-c", `model_reasoning_effort=${JSON.stringify(input.reasoningEffort ?? CODEX_BACKGROUND_EFFORT)}`,
     "-c", 'approval_policy="never"',
     "-c", 'web_search="disabled"',
     ...(input.modelProvider ? ["-c", `model_provider=${JSON.stringify(input.modelProvider)}`] : []),
@@ -136,6 +139,8 @@ export interface CodexOneShotInput {
   options?: TextGenerationOptions;
   timeoutMs?: number;
   describeError?: (message: string) => string;
+  responseSchema?: Record<string, unknown>;
+  reasoningEffort?: "low" | "medium" | "high";
 }
 
 export async function runCodexOneShot(input: CodexOneShotInput): Promise<string> {
@@ -143,8 +148,10 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
   if (signal?.aborted) throw new Error("Codex background call aborted");
   const cwd = mkdtempSync(join(tmpdir(), "omb-codex-background-"));
   try {
+    const schemaPath = input.responseSchema ? join(cwd, "response-schema.json") : undefined;
+    if (schemaPath) writeFileSync(schemaPath, JSON.stringify(input.responseSchema), { mode: 0o600 });
     return await new Promise<string>((resolve, reject) => {
-      const argv = codexBackgroundArgs({ model: input.model, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd });
+      const argv = codexBackgroundArgs({ model: input.model, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd, schemaPath, reasoningEffort: input.reasoningEffort });
       const child = input.spawn(input.cli, argv, { cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"], botWork: true });
       const describe = input.describeError ?? ((message: string) => message.slice(0, 400));
       let settled = false;
@@ -165,7 +172,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
         signal?.removeEventListener("abort", abort);
         // Windows keeps the folder locked until the process is gone.
         if (!closed) await input.kill(child).catch(() => undefined);
-        if (!error && usage) {
+        if (usage && (!error || input.responseSchema)) {
           try {
             onUsage?.(usage);
           } catch {
@@ -252,6 +259,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
           const said = stderr.trim().split("\n").filter(Boolean).at(-1);
           return void finish(new Error(`Codex background call exited ${code ?? "on a signal"}${said ? `: ${describe(said)}` : ""}`));
         }
+        if (input.responseSchema && code !== 0) return void finish(new Error("Codex professional process did not exit successfully"));
         void finish();
       });
       signal?.addEventListener("abort", abort, { once: true });

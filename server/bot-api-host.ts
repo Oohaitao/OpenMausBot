@@ -83,7 +83,7 @@ export interface BotApiHostDeps {
   professional?: {
     bindings(): ProfessionalBindings;
     checkSelection(selection: ModelSelection): boolean;
-    canDirect?(selection: ModelSelection): boolean;
+    canDirect?(selection: ModelSelection, mode?: "direct" | "native"): boolean;
     runDirect?(botId: string, threadId: string, selection: ModelSelection, input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult>;
 
   };
@@ -276,11 +276,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (req.method === "GET") {
       if (url.searchParams.get("capabilities") === "1") {
         const tier = (model: ProfessionalBindings[string]["normal"]) => ({
-          ...model, available: (model.execution_mode === "direct" ? deps.professional!.canDirect?.({ instanceId: model.instance_id, model: model.model }) : deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model })) === true,
-          provider_native_schema_requested: model.execution_mode === "direct",
+          ...model, available: (model.execution_mode && model.execution_mode !== "bot_turn" ? deps.professional!.canDirect?.({ instanceId: model.instance_id, model: model.model }, model.execution_mode) : deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model })) === true,
+          provider_native_schema_requested: model.execution_mode === "direct" || model.execution_mode === "native",
           provider_output_limit_requested: model.execution_mode === "direct",
           provider_model_identity_required: model.execution_mode === "direct",
-          provider_usage_required: model.execution_mode === "direct",
+          provider_usage_required: model.execution_mode === "direct" || model.execution_mode === "native",
         });
         return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role,
           normal: tier(binding.normal), complex: tier(binding.complex),
@@ -313,8 +313,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const code = z.object({ professionalCode: z.string() }).safeParse(error);
       return json(res, code.success ? statusOf(error) : 400, { error: code.success ? code.data.professionalCode : "professional_invalid_request" });
     }
-    const direct = prepared.record.executionMode === "direct";
-    const available = direct ? deps.professional!.runDirect && deps.professional!.canDirect?.(prepared.record.selection) : deps.professional!.checkSelection(prepared.record.selection);
+    const mode = prepared.record.executionMode;
+    const direct = mode === "direct" || mode === "native";
+    const available = direct ? deps.professional!.runDirect && deps.professional!.canDirect?.(prepared.record.selection, mode) : deps.professional!.checkSelection(prepared.record.selection);
     if (!available) return json(res, 409, { error: "professional_model_unavailable" });
     if (!deps.canStart(botId, "") || pendingFor(botId) >= BOT_API_MAX_PENDING) return json(res, 409, { error: "professional_bot_busy" });
     if (!manager.admit(botId)) return json(res, 429, { error: "professional_rate_limited" });
@@ -352,6 +353,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         void deps.professional!.runDirect!(botId, thread, prepared.record.selection, {
           model: request.expected_model, messages: request.messages, responseSchema: request.response_schema,
           outputReserveTokens: request.output_reserve_tokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
+          reasoningEffort: tier.reasoning_effort ?? (request.complexity === "complex" ? "high" : "low"),
         }).then(result => {
           const current = deps.store.taskByThread(botId, thread)?.professionalTask;
           if (!current || current.state !== "running") return;

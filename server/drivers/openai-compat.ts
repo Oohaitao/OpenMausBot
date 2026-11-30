@@ -457,6 +457,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     // A fixed, explicitly configured endpoint only. Do not silently
     // switch local served models or use the ordinary agent tool loop.
     if (apiKey && config.managedModels && config.catalog !== "ollama" && !isOllamaServer(config) && !openRouter) {
+      instance.professionalExecutionMode = "direct";
       instance.professionalInference = openAIProfessionalInference(config.url, apiKey, config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs());
     }
     return instance;
