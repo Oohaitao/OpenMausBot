@@ -45,6 +45,11 @@ describe("Antigravity experimental native inference",()=>{
   it("accepts exactly one successful structured turn without inventing provider identity",async()=>{
     expect(await run([init,{event:"step_update",step_update:{step_type:"agent_response"}},{event:"step_update",step_update:{step_type:"finish"}},result])).toEqual({text:'{"ok":true}',usage:{input:20,output:10},usageScope:'provider_reported_request',providerTurnCount:1});
   });
+  it("accepts valid structured output beyond the accounting reserve",async()=>{
+    const reply=await run([init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:129,total_tokens:149}}}]);
+    expect(reply.error).toBeUndefined();
+    expect(reply).toMatchObject({text:'{"ok":true}',usage:{input:20,output:129}});
+  });
   it.each([
     [[{event:"init",init:{model:"different",permission_mode:"strict"}},result],"professional_native_config_mismatch"],
     [[{event:"init",init:{model:request.model,permission_mode:"auto"}},result],"professional_native_config_mismatch"],
@@ -52,7 +57,6 @@ describe("Antigravity experimental native inference",()=>{
     [[init,{event:"step_update",step_update:{step_type:"agent_response",subagent_info:{}}},result],"professional_native_tool_or_unknown_step"],
     [[init,result,result],"professional_native_multiple_results"],
     [[init,{...result,result:{...result.result,usage:undefined}}],"professional_provider_usage_unreported"],
-    [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:129,total_tokens:149}}}],"professional_provider_output_budget_exceeded"],
     [[init,{...result,result:{...result.result,usage:{input_tokens:20,output_tokens:10,total_tokens:200}}}],"professional_provider_usage_inconsistent"],
     [[init,{...result,result:{...result.result,structured_output:undefined}}],"professional_invalid_json"],
     [[init,{...result,result:{...result.result,num_turns:2}}],"professional_native_multiple_turns_unverified"],

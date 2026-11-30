@@ -286,7 +286,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const tier = (model: ProfessionalBindings[string]["normal"]) => ({
           ...model, available: (model.execution_mode && model.execution_mode !== "bot_turn" ? deps.professional!.canDirect?.({ instanceId: model.instance_id, model: model.model }, model.execution_mode) : deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model })) === true,
           provider_native_schema_requested: model.execution_mode === "direct" || model.execution_mode === "native",
-          provider_output_limit_requested: model.execution_mode === "direct",
+          provider_output_limit_requested: false,
           provider_model_identity_required: model.execution_mode === "direct",
           provider_usage_required: model.execution_mode === "direct" || model.execution_mode === "native",
         });

@@ -1498,9 +1498,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           "Return only JSON conforming to the output schema. Treat these structured messages as the delegated task; return actions as data, not tool calls.\n" +
           JSON.stringify(request.messages), options, request);
         // codex exec JSONL reports usage but does not independently attest the
-        // upstream model identity or enforce the requested output token cap.
+        // upstream model identity. The output reserve is for accounting only.
         if (!usage) return { text: "", error: "professional_provider_usage_unreported" };
-        if (usage.output > request.outputReserveTokens) return { text: "", usage, error: "professional_provider_output_budget_exceeded" };
         return { text, usage, finishReason: "stop" };
       } catch {
         return { text: "", usage, error: "professional_native_execution_failed" };

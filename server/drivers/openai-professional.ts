@@ -12,7 +12,6 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
         { role: "system", content: "Return only JSON matching the supplied response schema. Return typed business actions as data; do not execute tools." },
         ...input.messages,
       ],
-      [input.outputTokenParameter]: input.outputReserveTokens,
       response_format: { type: "json_schema", json_schema: { name: "professional_result", schema: input.responseSchema, strict: true } },
     };
     const response = await fetch(apiUrl + "/chat/completions", {
@@ -42,7 +41,6 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
     else if (choice?.message?.tool_calls?.length || choice?.message?.function_call) result.error = "professional_provider_tool_call";
     else if (result.finishReason !== "stop") result.error = "professional_provider_incomplete";
     else if (!result.usage) result.error = "professional_provider_usage_unreported";
-    else if (result.usage.output > input.outputReserveTokens) result.error = "professional_provider_output_budget_exceeded";
     else if (!result.text.trim()) result.error = "professional_provider_empty_result";
     return result;
   };

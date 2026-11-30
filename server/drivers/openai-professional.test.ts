@@ -20,15 +20,22 @@ describe("direct professional inference", () => {
     expect(url).toBe("https://fixture.invalid/v1/chat/completions");
     expect(init.redirect).toBe("error");
     const payload = JSON.parse(String(init.body));
-    expect(payload).toMatchObject({ model: input.model, max_tokens: 128, stream: false,
+    expect(payload).toMatchObject({ model: input.model, stream: false,
       response_format: { type: "json_schema", json_schema: { schema: input.responseSchema, strict: true } } });
     expect(payload).not.toHaveProperty("tools");
+    expect(payload).not.toHaveProperty("max_tokens");
+    expect(payload).not.toHaveProperty("max_completion_tokens");
     expect(payload.messages.at(-1)).toEqual(input.messages[0]);
+  });
+  it("accepts valid results beyond the accounting reserve", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...reply, usage: { prompt_tokens: 267, completion_tokens: 278 } })));
+    const out = await openAIProfessionalInference("https://fixture.invalid/v1", "fixture", 5000)(input);
+    expect(out.error).toBeUndefined();
+    expect(out).toMatchObject({ text: '{"ok":true}', usage: { input: 267, output: 278 } });
   });
   it.each([
     [{ ...reply, model: "another-model" }, "professional_provider_model_mismatch"],
     [{ ...reply, model: undefined }, "professional_provider_model_unreported"],
-    [{ ...reply, usage: { prompt_tokens: 267, completion_tokens: 278 } }, "professional_provider_output_budget_exceeded"],
     [{ ...reply, choices: [{ ...reply.choices[0], finish_reason: "length" }] }, "professional_provider_incomplete"],
     [{ ...reply, choices: [{ finish_reason: "stop", message: { content: "{}", tool_calls: [{ id: "x" }] } }] }, "professional_provider_tool_call"],
   ])("refuses invalid terminal provider receipts without retry", async (body, error) => {

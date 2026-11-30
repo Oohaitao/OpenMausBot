@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
-it("executes exactly one direct request per professional task and persists rejected usage", async () => {
+it("executes exactly one direct request per professional task and persists actual usage above reserve", async () => {
   const bodies: Record<string, unknown>[] = [];
   const upstream = createServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
@@ -50,13 +50,15 @@ it("executes exactly one direct request per professional task and persists rejec
     expect(await poll("normal")).toMatchObject({ actual_model: "fixture-normal", result: { ok: true }, usage: { input_tokens: 100, output_tokens: 24 } });
     expect(await submit("normal")).toEqual(await poll("normal"));
     await submit("complex");
-    await expect.poll(async () => (await poll("complex")).state, { timeout: hostTimeout(10000) }).toBe("failed");
-    expect(await poll("complex")).toMatchObject({ actual_model: "fixture-complex", error: "professional_provider_output_budget_exceeded", usage: { output_tokens: 300 } });
+    await expect.poll(async () => (await poll("complex")).state, { timeout: hostTimeout(10000) }).toBe("completed");
+    expect(await poll("complex")).toMatchObject({ actual_model: "fixture-complex", result: { ok: true }, usage: { output_tokens: 300 } });
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {
       expect(body).not.toHaveProperty("tools");
-      expect(body).toMatchObject({ max_tokens: 128, stream: false, response_format: { type: "json_schema" } });
+      expect(body).not.toHaveProperty("max_tokens");
+      expect(body).not.toHaveProperty("max_completion_tokens");
+      expect(body).toMatchObject({ stream: false, response_format: { type: "json_schema" } });
     }
-    await expect.poll(() => JSON.stringify(JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))).includes("professional_provider_output_budget_exceeded")).toBe(true);
+    await expect.poll(() => JSON.stringify(JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8"))).includes('"output":300')).toBe(true);
   } finally { await fixture.close(); await new Promise<void>(resolve => upstream.close(() => resolve())); }
 }, hostTimeout(60000));

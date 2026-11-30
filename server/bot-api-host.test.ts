@@ -683,7 +683,7 @@ describe("professional task door", () => {
     expect(h.turns).toHaveLength(0);
     expect(h.fake.bots.get("b1")!.tasks).toHaveLength(0);
   });
-  it("persists direct provider identity and usage, including failed over-budget results", async () => {
+  it("persists direct provider identity and usage, including successful results above reserve", async () => {
     const bindings: ProfessionalBindings = { b1: { ...professional.b1!, complex: {
       ...professional.b1!.complex, execution_mode: "direct",
     } } };
@@ -691,17 +691,17 @@ describe("professional task door", () => {
     const h = await harness(replies("must not start"), { professional: bindings, direct: async () => {
       count++;
       return { text: '{"ok":true}', actualModel: "complex-model", usage: { input: 267, output: 1500 },
-        finishReason: "stop", error: "professional_provider_output_budget_exceeded" };
+        finishReason: "stop" };
     } });
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
     await h.call("b1", key, request, init);
     const get = () => h.call("b1", key, null, { ...init, method: "GET", query: "?task_id=research-1" });
-    await expect.poll(async () => (await get()).body.state).toBe("failed");
+    await expect.poll(async () => (await get()).body.state).toBe("completed");
     const result = await get();
     expect(result.body).toMatchObject({ actual_model: "complex-model", execution_mode: "direct",
-      usage: { input_tokens: 267, output_tokens: 1500 }, error: "professional_provider_output_budget_exceeded",
-      budget: { provider_output_limit_requested: true, provider_output_limit_enforced: false } });
-    expect(result.body).not.toHaveProperty("result");
+      usage: { input_tokens: 267, output_tokens: 1500 }, result: { ok: true },
+      budget: { provider_output_limit_requested: false, provider_output_limit_enforced: false } });
+    expect(result.body).not.toHaveProperty("error");
     expect((await h.call("b1", key, request, init)).body).toEqual(result.body);
     expect(count).toBe(1);
     expect(h.turns).toHaveLength(0);

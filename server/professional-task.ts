@@ -175,7 +175,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
       context_overhead_tokens: record.budget.contextOverheadTokens, output_reserve_tokens: record.budget.outputReserveTokens,
       provider_output_limit_enforced: false, provider_native_schema: false,
       provider_native_schema_requested: record.executionMode === "direct" || record.executionMode === "native",
-      provider_output_limit_requested: record.executionMode === "direct" },
+      provider_output_limit_requested: false },
     ...(record.state === "completed" ? { result: record.result ?? null } : {}),
     ...(record.error ? { error: record.error } : {}),
   };

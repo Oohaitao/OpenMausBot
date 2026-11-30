@@ -299,7 +299,8 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(call!.prompt).toContain("synthetic");
     expect(existsSync(call!.cwd)).toBe(false);
     const over = await codex.professionalInference!({ ...request, outputReserveTokens: 2 });
-    expect(over).toMatchObject({ error: "professional_provider_output_budget_exceeded", usage: { output: 7 } });
+    expect(over).toMatchObject({ text: '{"ok":true}', usage: { output: 7 } });
+    expect(over.error).toBeUndefined();
     expect(modelsRun()).toEqual(["gpt-fake-default", "gpt-fake-default"]);
   });
 
