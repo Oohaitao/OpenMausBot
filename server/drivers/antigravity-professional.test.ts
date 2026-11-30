@@ -70,6 +70,22 @@ describe("Antigravity experimental native inference",()=>{
     expect(response.usageScope).toBe("provider_reported_request");
     expect(response.text).toBe("");
   });
+  it("terminates on a reported tool step without waiting for a terminal receipt",async()=>{
+    const kill=vi.fn(async()=>true);
+    const spawn=vi.fn(()=>{
+      const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),stdin:new PassThrough()});
+      child.stdin.on("data",()=>{});
+      child.stdin.on("end",()=>{
+        child.stdout.write(JSON.stringify(init)+"\n");
+        child.stdout.write(JSON.stringify({event:"step_update",step_update:{step_type:"tool_call",tool_name:"command"}})+"\n");
+      });
+      return child;
+    });
+    const reply=await runAntigravityProfessional({spawn:spawn as unknown as typeof spawnCli,
+      kill:kill as unknown as typeof killCliTree,cli:"fixture",env:{},request,timeoutMs:5000});
+    expect(reply.error).toBe("professional_native_tool_or_unknown_step");
+    expect(kill).toHaveBeenCalledTimes(1);
+  });
   it("does not accept a success event followed by process failure",async()=>{
     expect((await run([init,result],1)).error).toBe("professional_native_execution_failed");
   });

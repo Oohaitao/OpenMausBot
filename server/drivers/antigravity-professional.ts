@@ -89,7 +89,10 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
         if(bytes>4_000_000)return void finish({text:"",error:"professional_native_output_too_large"});
         buffer+=chunk;
         let n:number;
-        while((n=buffer.indexOf("\n"))!==-1){event(buffer.slice(0,n));buffer=buffer.slice(n+1);}
+        while((n=buffer.indexOf("\n"))!==-1){
+          event(buffer.slice(0,n));buffer=buffer.slice(n+1);
+          if(invalid)return void finish({...terminal,text:"",error:invalid});
+        }
       });
       child.stderr.resume(); // never persist provider/profile/credential diagnostics
       child.on("error",()=>void finish({text:"",error:"professional_native_execution_failed"}));

@@ -119,3 +119,15 @@ preserved completed receipts, marked uncertain work failed and did not repeat
 the upstream request on duplicate submission. Exactly thirteen fixture calls.
 90 focused tests, server typecheck and build passed. This is not cloud-model
 or native CLI acceptance; no production service was changed.
+
+### Native stream fail-fast and regression (2026-11-30)
+
+An invalid stream, model/permission mismatch or reported tool/subagent event
+now terminates the native child immediately rather than waiting for a terminal
+response. This bounds additional execution after detection; it cannot undo
+a tool action and does not prove native tool prevention. The experimental
+Antigravity capability remains disabled by default and unverified multi-turn
+receipts remain rejected. The previous detailed live probe was blocked and
+was not retried. Isolated fixture regression: 91 tests, typecheck and server
+build passed, including six-role/two-tier HTTP and receipt restart tests.
+No actual cloud inference or production configuration change in this batch.
