@@ -20,5 +20,6 @@
       "react": ["./node_modules/@types/react/index.d.ts"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts"],
+  "exclude": ["src/locales/source-hashes.json"]
 }
