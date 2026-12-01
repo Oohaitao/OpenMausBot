@@ -16,6 +16,7 @@ const grantSchema = z.object({
   token: z.string().min(32),
   sessionId: z.string().min(1),
   botIds: z.array(z.string().min(1)).min(1),
+  includeSamples: z.boolean().optional(),
 }).strict();
 const hash = (value: string) => createHash("sha256").update(value).digest();
 export const xbrainAppOrigins = () => (process.env.OMB_XBRAIN_APP_ORIGINS ?? "").split(",").map((value) => webOrigin(value.trim()))
@@ -63,7 +64,7 @@ export function createXBrainApplicationRoutes(deps: {
         json(res, 200, { url: found.url, status, allowed: status === "allowed" });
         return true;
       }
-      const local = deps.local(auth).filter((app) => grant.botIds.includes(app.botId)).map((app) => ({
+      const local = deps.local(auth).filter((app) => grant.botIds.includes(app.botId) || (app.sample === true && grant.includeSamples === true)).map((app) => ({
         id: app.id, name: app.name, botId: app.botId, updatedAt: app.updatedAt, rev: app.rev,
         pinnedRev: app.pinnedRev, versions: app.versions, manifest: { description: app.manifest.description },
       }));

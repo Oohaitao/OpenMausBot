@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, Copy, Eye, MessageSquare, Settings2, Trash2 } from "lucide-react";
 
 import type { PublishedApp } from "../../../shared/published-apps";
@@ -20,8 +20,9 @@ const STATUS: Record<NonNullable<PublishedApp["status"]>, LocaleKey> = { taken_d
 
 export type DeleteProblem = { text: string; manageUrl?: string };
 
-export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
+export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete, integration }: {
   app: PublishedApp;
+  integration?: ReactNode;
   onOpen: (url: string) => void;
   onPreview: () => void;
   /** Absent when the bot is gone. */
@@ -78,6 +79,7 @@ export function PublishedAppCard({ app, onOpen, onPreview, onAsk, onDelete }: {
             {app.canDelete && <button type="button" className={`${icon} hover:text-danger`} onClick={() => { setProblem(null); setConfirming(true); }} aria-label={t("publishedApps.card.delete", { name: app.title })} title={t("common.delete")}><Trash2 size={15} /></button>}
           </span>
         </div>
+        {integration}
         {problem && (
           <p role="alert" className="text-[12px] leading-snug text-danger">
             {problem.text}{" "}

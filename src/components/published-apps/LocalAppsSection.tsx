@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ApplicationTargets, type ApplicationTargetsState } from "./ApplicationTargets";
 import { Grid2x2Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 
@@ -42,7 +43,7 @@ type Line = { kind: "removed"; app: LocalApp; undo(): void } | { kind: "failed";
 
 /** "On this computer" (or "In this Cloud"): the apps saved here, as tiles, each opening in its own view. */
 /** `alone`: the published list is empty too, so an empty section speaks for the whole page. */
-export function LocalAppsSection({ place, alone = false }: { place: "computer" | "cloud"; alone?: boolean }) {
+export function LocalAppsSection({ place, alone = false, integration }: { place: "computer" | "cloud"; alone?: boolean; integration?: ApplicationTargetsState }) {
   const bots = useStoreSelector((state) => state.bots);
   const dispatch = useStoreDispatch();
   const { apps, status } = useLocalApps();
@@ -124,7 +125,7 @@ export function LocalAppsSection({ place, alone = false }: { place: "computer" |
           {apps.map((app) => (
             <LocalAppCard key={app.id} app={app} bot={bots.find((bot) => bot.id === app.botId)}
               onOpen={() => openLocalApp(app.id)} onOpenWindow={openAppWindow(app.id)} onRename={(name) => rename(app, name)}
-              onGoToChat={goToChat(app)} onRemove={() => remove(app)} install={installOf(app)} />
+              onGoToChat={goToChat(app)} onRemove={() => remove(app)} install={installOf(app)} integration={integration && <ApplicationTargets state={integration} kind="local" id={app.id} />} />
           ))}
         </ul>
       ) : <div aria-hidden="true" className="mt-3 h-24" />}

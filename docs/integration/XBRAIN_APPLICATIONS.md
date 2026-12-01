@@ -11,3 +11,7 @@
 配置模板：[原生服务环境](examples/xbrain-applications.env.example)、[只读目录授权](examples/xbrain-app-catalog.json.example)。目录授权与发布令牌分开，实际文件留在服务外部私有目录。目录 grant 绑定已有有效客户端会话，失效后需按原授权方式更新，不会自动提权。发布工具只在 Bot 的执行环境已按授权挂载发布凭据时可用；不要将令牌写入应用前端、对话或 manifest。
 
 静态发布需要明确 `visibility: "public"`。发布回执包括服务端实际入口校验与客户端公开入口回读。失败保留现有版本；回读不确认时不得宣称已回退。完整浏览器运行和业务结果不由入口校验代替。
+
+## Bot 应用卡片直接集成
+
+设置 `OMB_XBRAIN_BIND_TOKEN_FILE`（独立于只读目录及静态发布凭据）与既有 `XBRAIN_APP_PUBLISH_URL`。仅 Bot owner/admin 会话可调用绑定代理，X-Brain 重新读取已授权来源目录并管理该应用的全局目标绑定。应用卡片显示两个目标的实际绑定状态、集成、解除和目标入口。不会给引用应用授予 SDK 写权限，项目绑定保留原管理流程。目录 grant 可选择 `"includeSamples": true` 以显式允许内置样例，默认不纳入。私有 Local App 继续使用原登录会话。
