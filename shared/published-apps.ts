@@ -24,8 +24,16 @@ export interface PublishedApp {
   canDelete: boolean;
 }
 
+/** Configured first-party system consoles. Unlike published bot sites, these
+ * are independent applications with their own authentication and navigation. */
+export interface IntegratedSystem {
+  id: "x-brain" | "alpha-x";
+  url: string;
+}
+
 export interface PublishedAppsList {
   apps: PublishedApp[];
+  systems?: IntegratedSystem[];
   /** How many of the apps the Cloud plan includes are in use (a team's, for the whole team). Absent where the plan's
    * included hosting doesn't reach this server. */
   included?: { used: number; max: number };

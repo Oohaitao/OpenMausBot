@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { AppWindowMac, MessageSquare, MonitorDown, MonitorUp, MoreHorizontal, Pencil, SquareMinus, SquarePlus, Trash2 } from "lucide-react";
 
@@ -63,9 +62,8 @@ export function InstalledMark() {
   return <span data-local-app-installed="" className="shrink-0 rounded-full bg-ink/[0.06] px-1.5 text-[11px] leading-4 text-ink-secondary">{t("localApps.install.installed")}</span>;
 }
 
-export function LocalAppCard({ app, bot, onOpen, onOpenWindow, onRename, onGoToChat, onRemove, install, integration }: {
+export function LocalAppCard({ app, bot, onOpen, onOpenWindow, onRename, onGoToChat, onRemove, install }: {
   app: LocalApp;
-  integration?: ReactNode;
   bot?: Bot;
   onOpen: () => void;
   /** Absent outside the desktop app. */
@@ -117,7 +115,6 @@ export function LocalAppCard({ app, bot, onOpen, onOpenWindow, onRename, onGoToC
           <span dir="auto" className="min-w-0 truncate text-[13px] leading-[18px] text-ink-secondary" title={facts}>{facts}</span>
           {install?.installed && <InstalledMark />}
         </span>
-        {integration}
       </div>
     </li>
   );

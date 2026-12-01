@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe } from "lucide-react";
 
-import type { PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList } from "../../../shared/published-apps";
+import type { PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList, IntegratedSystem } from "../../../shared/published-apps";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
@@ -14,7 +14,7 @@ import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
 import { chatOfApp, LocalAppsSection, openAppWindow, SECTION_TITLE } from "./LocalAppsSection";
 import { LocalAppView } from "./LocalAppView";
 import { openLocalApp, useLocalApps, useOpenLocalApp } from "@/lib/local-apps";
-import { ApplicationTargets, ApplicationTargetsHeader, useApplicationTargets } from "./ApplicationTargets";
+import { IntegratedSystems, IntegratedSystemView } from "./IntegratedSystems";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
@@ -53,8 +53,9 @@ function AppsList() {
   const [apps, setApps] = useState<PublishedApp[] | null>(null);
   const [included, setIncluded] = useState<PublishedAppsList["included"]>();
   const saved = useLocalApps().apps;
-  const integration = useApplicationTargets();
-  const nothingYet = apps?.length === 0 && saved?.length === 0;
+  const [systems, setSystems] = useState<IntegratedSystem[]>([]);
+  const [system, setSystem] = useState<IntegratedSystem | null>(null);
+  const nothingYet = apps?.length === 0 && saved?.length === 0 && systems.length === 0;
   const [failed, setFailed] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const loading = useRef<AbortController | null>(null);
@@ -68,6 +69,7 @@ function AppsList() {
       if (controller.signal.aborted) return;
       rememberPublishedApps(list.apps);
       setApps(list.apps);
+      setSystems(list.systems ?? []);
       setIncluded(list.included);
       setFailed(false);
     } catch {
@@ -100,6 +102,7 @@ function AppsList() {
     return null;
   };
 
+  if (system) return <IntegratedSystemView key={system.id} app={system} onBack={() => setSystem(null)} />;
   return (
     <ToolPage label={t("publishedApps.title")}>
       <ToolPageHeader backLabel={t("automations.back")} onBack={() => dispatch({ type: "showChat" })} backRef={back}>
@@ -107,8 +110,8 @@ function AppsList() {
       </ToolPageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto" data-published-apps={apps ? apps.length : "loading"}>
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 p-4 sm:p-6">
-          <ApplicationTargetsHeader state={integration} />
-          <LocalAppsSection integration={integration} place={state.config?.cloudHome === true ? "cloud" : "computer"} alone={apps?.length === 0} />
+          <IntegratedSystems apps={systems} onOpen={setSystem} />
+          <LocalAppsSection place={state.config?.cloudHome === true ? "cloud" : "computer"} alone={apps?.length === 0 && systems.length === 0} />
           {!nothingYet && <section aria-labelledby="published-apps-title">
           <h2 id="published-apps-title" className={`${SECTION_TITLE} mb-3`}>{t("publishedApps.section.published")}</h2>
           {apps && included && <p data-included-apps={`${included.used}/${included.max}`} className="mb-3 text-[13px] text-ink-secondary">{t("publishedApps.included.used", included)}</p>}
@@ -127,7 +130,7 @@ function AppsList() {
             <ul aria-label={t("publishedApps.title")} className="grid grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))] gap-4">
               {apps.map((app) => (
                 <PublishedAppCard key={app.id} app={app} onOpen={openUrl} onPreview={() => preview(app)}
-                  onAsk={app.bot.name && chatFor(app, state) ? () => void openChat(app) : undefined} onDelete={() => remove(app)} integration={<ApplicationTargets state={integration} kind="published" id={app.id} online={!app.status && Boolean(app.url)} />} />
+                  onAsk={app.bot.name && chatFor(app, state) ? () => void openChat(app) : undefined} onDelete={() => remove(app)} />
               ))}
             </ul>
           ) : null}

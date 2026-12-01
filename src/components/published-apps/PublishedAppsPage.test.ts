@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { PublishedApp } from "../../../shared/published-apps";
+import type { PublishedApp, IntegratedSystem } from "../../../shared/published-apps";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,12 +47,14 @@ let included: { used: number; max: number } | undefined;
 let deleteAnswer: () => Promise<unknown>;
 /** The apps saved on this computer: the page shows one empty state when there are none and nothing is published. */
 let saved: unknown[] = [];
+let systems: IntegratedSystem[] = [];
 const SAVED = { id: "la_saved0000000000000", name: "Sales board", botId: "mira", bot: { name: "Mira", color: "blue" }, threadId: "main", messageId: "m1",
   versions: [{ rev: 0, at: 1 }], rev: 0, createdAt: 1, updatedAt: 1, manifest: { name: "Sales board" }, chat: true };
 const deletes: string[] = [];
 
 beforeEach(() => {
   saved = [];
+  systems = [];
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
   apps = [SITE, PAGE, TEAM_ONLY, ORPHAN];
   included = undefined;
@@ -63,7 +65,7 @@ beforeEach(() => {
   fixture.dispatch.mockReset();
   fixture.api.mockReset();
   fixture.api.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
-    if (path === "/api/published-apps") return { apps, ...(included ? { included } : {}) };
+    if (path === "/api/published-apps") return { apps, systems, ...(included ? { included } : {}) };
     if (path === "/api/local-apps") return { apps: saved };
     if (path === "/api/published-apps/delete" && init?.method === "POST") {
       const { id } = JSON.parse(init.body!) as { id: string };
@@ -87,6 +89,29 @@ const button = (within: ParentNode, name: string) => [...within.querySelectorAll
 const dialog = () => document.body.querySelector<HTMLElement>('[role="alertdialog"]');
 
 describe("the Published apps page", () => {
+  it("opens the configured complete systems inside Published apps, without external navigation, and returns to the list", async () => {
+    systems = [
+      { id: "x-brain", url: "https://xbrain.example.test:18088/" },
+      { id: "alpha-x", url: "https://alpha.example.test:18088/" },
+    ];
+    apps = [];
+    saved = [SAVED];
+    await show();
+    expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(2);
+    expect(host.querySelector("[data-app-integration]")).toBeNull();
+    for (const system of systems) {
+      const card = host.querySelector<HTMLButtonElement>(`[data-integrated-system="${system.id}"]`)!;
+      await act(async () => card.click());
+      const frame = host.querySelector<HTMLIFrameElement>("[data-integrated-system-frame]")!;
+      expect(frame.getAttribute("src")).toBe(system.url);
+      expect(frame.getAttribute("sandbox")).toContain("allow-same-origin");
+      expect(frame.getAttribute("sandbox")).not.toContain("allow-top-navigation");
+      expect(fixture.opened).toEqual([]);
+      await act(async () => button(host, "返回已发布的应用").click());
+      expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(2);
+    }
+  });
+
   it("says in one empty state how to get the first app when nothing is saved or published", async () => {
     apps = [];
     saved = [];

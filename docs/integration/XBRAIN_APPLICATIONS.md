@@ -15,3 +15,7 @@
 ## Bot 应用卡片直接集成
 
 设置 `OMB_XBRAIN_BIND_TOKEN_FILE`（独立于只读目录及静态发布凭据）与既有 `XBRAIN_APP_PUBLISH_URL`。仅 Bot owner/admin 会话可调用绑定代理，X-Brain 重新读取已授权来源目录并管理该应用的全局目标绑定。应用卡片显示两个目标的实际绑定状态、集成、解除和目标入口。不会给引用应用授予 SDK 写权限，项目绑定保留原管理流程。目录 grant 可选择 `"includeSamples": true` 以显式允许内置样例，默认不纳入。私有 Local App 继续使用原登录会话。
+
+## 系统应用（X-Brain / Alpha-X → Bot）
+
+在既有 Bot 环境配置 `OMB_XBRAIN_SYSTEM_ORIGIN` 和 `OMB_ALPHA_X_SYSTEM_ORIGIN`，使用 HTTPS Origin（包含实际端口，不含路径）。Bot 的已发布应用页面在本地应用上方显示两个系统卡片。点击后在完整 ToolPage 内通过 iframe 打开各自原始站点，支持返回应用列表、刷新和可选浏览器打开。系统自身的登录、Cookie、菜单、数据和权限仍独立，Bot 不注入凭据，不代理业务请求。现有反向绑定 API 与 X-Brain 应用管理功能保持兼容，Bot 本地/发布卡片不再展示反向绑定操作。若目标站点未来新增 frame-ancestors/CSP 限制，应允许配置的 Bot Origin，而非取消所有嵌入安全策略。
