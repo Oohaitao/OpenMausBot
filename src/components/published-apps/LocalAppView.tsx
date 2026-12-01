@@ -91,8 +91,8 @@ export function LocalAppView({ id, revision, embedOrigin, botOf, onBack, onGoToC
   const failed = loaded && loaded.key === key && "failed" in loaded;
   useEffect(() => {
     if (!embedOrigin) return;
-    const status = problem ? problem.kind : failed || statusUnavailable(status, apps, app) ? "unavailable" : current ? "ready" : "loading";
-    window.parent.postMessage({ protocol: "xbrain.native.v1", status }, embedOrigin);
+    const embedStatus = problem ? problem.kind : failed || statusUnavailable(status, apps, app) ? "unavailable" : current ? "ready" : "loading";
+    window.parent.postMessage({ protocol: "xbrain.native.v1", status: embedStatus }, embedOrigin);
   }, [embedOrigin, failed, current, problem, status, apps, app]);
   const goToChat = app ? onGoToChat?.(app) : undefined;
   const title = app?.name ?? "";
