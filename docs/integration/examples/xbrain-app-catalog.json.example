@@ -1,0 +1,5 @@
+{
+  "token": "replace-with-dedicated-catalog-token",
+  "sessionId": "replace-with-existing-authorized-client-session-id",
+  "botIds": ["replace-with-authorized-bot-id"]
+}

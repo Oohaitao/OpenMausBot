@@ -7,3 +7,7 @@
 配置 `OMB_XBRAIN_WEB_ORIGIN` 为 OpenMausBot 网页 Origin，并将受信任的 X-Brain 与 Alpha-X 网页 Origin 加入 `OMB_XBRAIN_APP_ORIGINS`。原生嵌入页面为 `/local-app/embed?id=...&rev=...&parentOrigin=...`，CSP 只允许当前请求选中的受信任父页面。父页面只接收原生状态通知。OpenMausBot 使用其会话和原有文档端点加载指定版本，App Frame 的文件边界及页面声明继续生效。嵌入支持已授权数据查询和状态读取。发送消息、写状态及连接器调用可使用原始应用页面。
 
 当浏览器阻断嵌入会话或版本不再保留时，使用 `/local-app?id=...&rev=...` 在 OpenMausBot 打开。发布静态应用时使用 [发布 Skill](../../skills/xbrain-app-publish/SKILL.md) 的独立目录、manifest 和上传客户端。
+
+配置模板：[原生服务环境](examples/xbrain-applications.env.example)、[只读目录授权](examples/xbrain-app-catalog.json.example)。目录授权与发布令牌分开，实际文件留在服务外部私有目录。目录 grant 绑定已有有效客户端会话，失效后需按原授权方式更新，不会自动提权。发布工具只在 Bot 的执行环境已按授权挂载发布凭据时可用；不要将令牌写入应用前端、对话或 manifest。
+
+静态发布需要明确 `visibility: "public"`。发布回执包括服务端实际入口校验与客户端公开入口回读。失败保留现有版本；回读不确认时不得宣称已回退。完整浏览器运行和业务结果不由入口校验代替。

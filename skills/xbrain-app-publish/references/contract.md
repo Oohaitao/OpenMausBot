@@ -5,6 +5,7 @@ The client requires Node.js 24 and a `tar` executable with ustar support. Set `X
 ```json
 {
   "schemaVersion": 1,
+  "visibility": "public",
   "key": "btc-flow-dashboard",
   "name": "BTC 资金流分析",
   "description": "使用 Alpha-X 市场数据",
@@ -39,3 +40,9 @@ Responses carry `protocol`, `type: "response"`, `id`, and `ok`. Successful respo
 | `xbrain.tasks.write` | `xbrain.task.submit` with `idempotencyKey`, `xbrain.task.status` with `taskId`, `xbrain.task.cancel` with `taskId` and `version`, `xbrain.task.recover` with `taskId`, `version` and a new `idempotencyKey` |
 
 Task and idempotency identifiers are UUIDs. X-Brain analysis requires a project binding and an enabled managed analysis target. Alpha-X research uses the selected host account's saved lab settings. The host asks the user to confirm task changes.
+
+## Verification and memory receipts
+
+Static packages are explicitly public code and assets. Do not include account data, credentials, private snapshots or source workspaces. Keep private Local Apps in OpenMausBot. The server checks the staged entry through the configured HTTPS Origin before registering or activating a version; a failed check leaves the previous version unchanged. The release receipt includes verification.status, observedAt, httpStatus and entrySha256. The client performs an unauthenticated entry readback for an active version. A pending version is not publicly readable until activation; an unconfirmed readback is not proof of failure or rollback. Use the existing application center to inspect the version or explicitly retry verification.
+
+After a verified version is active and bound to a project, X-Brain can queue a single release evidence reference under its existing default memory policy. Do not separately write that receipt to GBrain. Alpha-X owns private research findings and delivers only a bounded completed-job reference through the existing bridge when memory is authorized. Queued is not published; actual readback belongs to the existing memory publisher.
