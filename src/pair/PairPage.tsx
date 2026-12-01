@@ -70,6 +70,10 @@ export function teamPage(environment: EnvironmentDescriptor | null, remembered: 
   } catch { return null; }
 }
 
+export function defaultPairMode(selected: "email" | "code" | null, emailOffered: boolean): "email" | "code" {
+  return selected ?? (emailOffered ? "email" : "code");
+}
+
 export function pairTitle(environment: EnvironmentDescriptor | null, mode: "email" | "code" | null): string {
   if (environment?.capabilities.cloudTeam) return environment.label;
   if (environment?.capabilities.cloudHome) return t("pair.myCloud");
@@ -91,7 +95,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attemptId, setAttemptId] = useState(() => newAttemptId());
-  const [mode, setMode] = useState<"email" | "code">(initialEmail && !initialCode ? "email" : "code");
+  const [selectedMode, setMode] = useState<"email" | "code" | null>(initialCode ? "code" : initialEmail ? "email" : null);
   const [email, setEmail] = useState(initialEmail ?? "");
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
@@ -124,6 +128,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
 
   const connected = isConnected(session);
   const emailOffered = environment?.capabilities.emailSignIn === true;
+  const mode = defaultPairMode(selectedMode, emailOffered);
   const cloudHome = environment?.capabilities.cloudHome === true;
   const ownServer = !cloudHome && environment?.capabilities.cloudTeam !== true;
   const problem = codeProblem(code);

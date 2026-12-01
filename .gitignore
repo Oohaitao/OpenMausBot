@@ -43,3 +43,12 @@ deploy/podman/.env
 deploy/podman/.env.*
 !deploy/podman/.env.example
 /.env
+
+# Personal native deployment: only source and sanitized examples are tracked.
+/integration/
+/local-test/
+/native/release/
+/native/edge/caddy
+/native/edge/Caddyfile
+/native/bridge/secrets/
+/native/bridge/state/
