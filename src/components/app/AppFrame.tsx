@@ -42,6 +42,7 @@ export interface AppFrameProps {
   onDraft?(text: string): void;
   /** Why the page's data and state calls can't be answered here (a saved app whose chat is gone): they fail with it. */
   pageRefusal?: string;
+  embeddedReadOnly?: boolean;
 }
 
 const refusal = (message: string): JsonRpcError => ({ code: RPC_HOST_REFUSED, message });
@@ -73,6 +74,10 @@ export function AppFrame(props: AppFrameProps) {
       onHeading: (heading) => latest.current.onHeading?.(heading),
       adapter: {
         async callRpc(method, params) {
+          if (latest.current.embeddedReadOnly &&
+              !["mausbot/data/query", "mausbot/state/get", "mausbot/state/keys"].includes(method)) {
+            throw refusal("This host allows read-only page data and state.");
+          }
           const refused = latest.current.pageRefusal;
           if (refused && (PAGE_RPC_METHODS as readonly string[]).includes(method)) throw refusal(refused);
           const outcome = await callAppRpc({ botId, threadId, messageId, method, params });
@@ -86,14 +91,21 @@ export function AppFrame(props: AppFrameProps) {
           throw outcome.error;
         },
         async sendMessage(text) {
+          if (latest.current.embeddedReadOnly) throw refusal("Open the app in OpenMausBot to send a message.");
           const draft = latest.current.onDraft;
           if (draft) return draft(text);
           // A bot setting just changed is saved before the message starts a turn.
           await latest.current.flushBotPatches(botId);
           await sendAppMessage({ botId, threadId, messageId, text, sendId: newAppSendId() });
         },
-        openLink: (url) => openExternalLink(url),
-        setContext: (update) => postAppContext({ botId, threadId, messageId, update }),
+        openLink: (url) => {
+          if (latest.current.embeddedReadOnly) throw refusal("Open this link from OpenMausBot.");
+          return openExternalLink(url);
+        },
+        setContext: (update) => {
+          if (latest.current.embeddedReadOnly) throw refusal("Use OpenMausBot to change the conversation context.");
+          return postAppContext({ botId, threadId, messageId, update });
+        },
         resize: (height) => latest.current.onHeight(height),
         teardownRequested: () => latest.current.onTeardownRequested(),
       },

@@ -44,8 +44,10 @@ function VersionMenu({ app }: { app: LocalApp }) {
 type Loaded = { key: string; doc: AppDocument } | { key: string; failed: true };
 
 /** One saved app filling the content area: the same frame, policy and bridge as the page in its chat, under a slim header. */
-export function LocalAppView({ id, botOf, onBack, onGoToChat, onOpenWindow }: {
+export function LocalAppView({ id, revision, embedOrigin, botOf, onBack, onGoToChat, onOpenWindow }: {
   id: string;
+  revision?: number;
+  embedOrigin?: string;
   botOf?: (botId: string) => Bot | undefined;
   /** Absent in the app's own window, which has nothing to go back to. */
   onBack?: () => void;
@@ -72,7 +74,7 @@ export function LocalAppView({ id, botOf, onBack, onGoToChat, onOpenWindow }: {
   }, []);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
-  const appId = app?.id, rev = app?.rev;
+  const appId = app?.id, rev = revision ?? app?.rev;
   const key = appId === undefined ? "" : `${appId}:${rev}:${reload}`;
   useEffect(() => {
     if (!key || appId === undefined) return;
@@ -87,6 +89,11 @@ export function LocalAppView({ id, botOf, onBack, onGoToChat, onOpenWindow }: {
   const maker = (app && botOf?.(app.botId)) ?? app?.bot ?? undefined;
   const current = loaded && loaded.key === key && "doc" in loaded ? loaded.doc : null;
   const failed = loaded && loaded.key === key && "failed" in loaded;
+  useEffect(() => {
+    if (!embedOrigin) return;
+    const status = problem ? problem.kind : failed || statusUnavailable(status, apps, app) ? "unavailable" : current ? "ready" : "loading";
+    window.parent.postMessage({ protocol: "xbrain.native.v1", status }, embedOrigin);
+  }, [embedOrigin, failed, current, problem, status, apps, app]);
   const goToChat = app ? onGoToChat?.(app) : undefined;
   const title = app?.name ?? "";
   const installed = Boolean(app && install?.ids.has(app.id));
@@ -110,7 +117,7 @@ export function LocalAppView({ id, botOf, onBack, onGoToChat, onOpenWindow }: {
           : maker?.name && <span dir="auto" className="shrink-0 truncate text-[13px] text-ink-tertiary max-sm:hidden">{t("localApps.view.by", { bot: maker.name })}</span>}
         {installed && <span className="max-sm:hidden"><InstalledMark /></span>}
       </div>
-      {app && (
+        {app && !embedOrigin && (
         <ToolPageActions>
           <span className="flex items-center gap-1.5">
             <VersionMenu app={app} />
@@ -146,6 +153,7 @@ export function LocalAppView({ id, botOf, onBack, onGoToChat, onOpenWindow }: {
   ) : current ? (
     <AppFrame key={key} doc={current} botId={app.botId} threadId={app.threadId} title={app.name} height={600} handle={handle}
       onHeight={() => {}} onProblem={setProblem} onTeardownRequested={() => onBack?.()} fill
+      embeddedReadOnly={Boolean(embedOrigin)}
       {...(app.chat ? {} : { pageRefusal: t("localApps.view.chatGoneData") })} />
   ) : (
     <Centered><Loader2 size={18} className="animate-spin text-ink-tertiary motion-reduce:animate-none" aria-hidden="true" /></Centered>
@@ -170,6 +178,10 @@ export function LocalAppView({ id, botOf, onBack, onGoToChat, onOpenWindow }: {
       )}
     </ToolPage>
   );
+}
+
+function statusUnavailable(status: string, apps: readonly LocalApp[] | null, app: LocalApp | undefined) {
+  return status === "failed" || Boolean(apps && !app);
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

@@ -41,7 +41,7 @@ const ownerOf = (auth: RequestAuth) => (auth.kind === "session" ? personKey(auth
  * whose conversation, while it exists, they can still read, plus the sample apps, which come from no bot or conversation.
  * Saving asks the same of the page's conversation, so another bot's or another conversation's page reads as one that is
  * not there. Each app listed says whether this viewer may change it (`canChange`). */
-export function createLocalAppsRoutes(deps: LocalAppsRouteDeps): RouteHandler {
+export function createLocalAppsRoutes(deps: LocalAppsRouteDeps, catalog?: { list?: (auth: RequestAuth) => LocalApp[] }): RouteHandler {
   const { apps, store } = deps;
   const chatHas = (threadId: string) => Boolean(store.botByThread(threadId) || store.groupByThread(threadId));
   const sees = (auth: RequestAuth, record: LocalAppRecord, visible = deps.visibleFor(auth)) => {
@@ -56,13 +56,17 @@ export function createLocalAppsRoutes(deps: LocalAppsRouteDeps): RouteHandler {
     return chatHas(record.threadId) ? deps.threadRefusal?.(auth, record.threadId) ?? null : null;
   };
   const shown = (auth: RequestAuth, record: LocalAppRecord): LocalApp => ({ ...apps.view(record), canChange: mayChange(auth, record) === null });
+  const list = (auth: RequestAuth) => {
+    const visible = deps.visibleFor(auth);
+    return apps.list().filter((record) => sees(auth, record, visible)).map((record) => shown(auth, record));
+  };
+  if (catalog) catalog.list = list;
 
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === LIST) {
       if (method === "GET") {
-        const visible = deps.visibleFor(auth);
         res.setHeader("cache-control", "private, no-store");
-        return json(res, 200, { apps: apps.list().filter((record) => sees(auth, record, visible)).map((record) => shown(auth, record)) } satisfies LocalAppsList);
+        return json(res, 200, { apps: list(auth) } satisfies LocalAppsList);
       }
       if (method !== "POST") return PASS;
       const body = saveBody.safeParse(await readBody(req, 4_096));

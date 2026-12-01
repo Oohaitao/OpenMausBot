@@ -1,0 +1,9 @@
+# X-Brain 应用目录集成
+
+共享目录提供 `GET /api/integrations/xbrain/applications` 和 `GET /api/integrations/xbrain/applications/framing?id=...&origin=...`。两者使用相同的只读专用 Bearer。配置 `OMB_XBRAIN_CATALOG_GRANT_FILE` 指向仅服务可读的 JSON 文件，字段为 `token`、`sessionId` 和 `botIds`。从现有会话中选择可读取这些 Bot 的客户端会话。目录同时约束于该会话当前的可见性、有效期和 Bot allowlist。
+
+目录只返回发布与 Local App 元数据，包括保留版本和 pinned revision。嵌入检查按已授权的应用 ID 找来源地址，父 Origin 来自明确配置的 `OMB_XBRAIN_APP_ORIGINS`。线上发布的删除、变更和完整 Local App 管理沿用原有入口。
+
+配置 `OMB_XBRAIN_WEB_ORIGIN` 为 OpenMausBot 网页 Origin，并将受信任的 X-Brain 与 Alpha-X 网页 Origin 加入 `OMB_XBRAIN_APP_ORIGINS`。原生嵌入页面为 `/local-app/embed?id=...&rev=...&parentOrigin=...`，CSP 只允许当前请求选中的受信任父页面。父页面只接收原生状态通知。OpenMausBot 使用其会话和原有文档端点加载指定版本，App Frame 的文件边界及页面声明继续生效。嵌入支持已授权数据查询和状态读取。发送消息、写状态及连接器调用可使用原始应用页面。
+
+当浏览器阻断嵌入会话或版本不再保留时，使用 `/local-app?id=...&rev=...` 在 OpenMausBot 打开。发布静态应用时使用 [发布 Skill](../../skills/xbrain-app-publish/SKILL.md) 的独立目录、manifest 和上传客户端。

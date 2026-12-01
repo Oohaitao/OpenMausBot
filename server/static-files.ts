@@ -96,6 +96,7 @@ function sendStatic(
   file: string,
   cache: string | null,
   req?: Pick<IncomingMessage, "headers">,
+  pageHeaders: Record<string, string> = PAGE_HEADERS,
 ): boolean {
   const loaded = readCachedFile(file);
   if (!loaded) return false;
@@ -103,7 +104,7 @@ function sendStatic(
   const headers: Record<string, string | number> = {
     "content-type": type,
     etag: loaded.etag,
-    ...(type === "text/html" ? PAGE_HEADERS : {}),
+    ...(type === "text/html" ? pageHeaders : {}),
     ...(cache ? { "cache-control": cache } : {}),
   };
   if (etagMatches(req?.headers["if-none-match"], loaded.etag)) {
@@ -135,4 +136,11 @@ export function serveStatic(
   }
   // SPA fallback, never immutable: a missing chunk answered with the page must not stay cached under the chunk's URL.
   return sendStatic(res, join(staticDir, "index.html"), "no-cache", req);
+}
+
+export function serveLocalAppEmbed(res: ServerResponse, staticDir: string | null, ancestor: string) {
+  return staticDir ? sendStatic(res, join(staticDir, "index.html"), "private, no-store", undefined, {
+    "content-security-policy": "frame-ancestors " + ancestor,
+    "referrer-policy": "no-referrer",
+  }) : false;
 }

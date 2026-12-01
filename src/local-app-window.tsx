@@ -11,7 +11,7 @@ function chatLink(threadId: string, botId: string): string {
   return `openmausbot://thread/${encodeURIComponent(threadId)}?bot=${encodeURIComponent(botId)}`;
 }
 
-export function LocalAppWindow({ id }: { id: string }) {
+export function LocalAppWindow({ id, revision, embedOrigin }: { id: string; revision?: number; embedOrigin?: string }) {
   const value = useMemo(() => ({
     state: initialState, dispatch: () => {}, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {},
   }) as unknown as ReturnType<typeof useStore>, []);
@@ -22,7 +22,7 @@ export function LocalAppWindow({ id }: { id: string }) {
   return (
     <BotEditorStore value={value}>
       <div data-local-app-window={id} className="flex h-dvh min-h-0 flex-col bg-app">
-        <LocalAppView id={id}
+        <LocalAppView id={id} revision={revision} embedOrigin={embedOrigin}
           onGoToChat={(app) => (openChat && app.chat ? () => void openChat(chatLink(app.threadId, app.botId)).catch(() => undefined) : undefined)} />
       </div>
     </BotEditorStore>
