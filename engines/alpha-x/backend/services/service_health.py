@@ -56,5 +56,6 @@ async def store_health():
                                 worker('worker', COLLECTION_WORKER_KEY), worker('researchWorker', RESEARCH_WORKER_KEY), worker('matchingWorker', 'quant:worker:matching'),
                                 worker('shadowCycleWorker', 'quant:worker:shadow-cycle'), worker('shadowRiskWorker', 'quant:worker:shadow-risk'),
                                 worker('liveReconciliationWorker', 'quant:worker:live-reconciliation'),
+                                worker('liveRiskObservationWorker', 'quant:worker:live-risk-observation'),
                                 worker('newsWorker', 'quant:worker:news'), worker('signalWorker', 'quant:worker:signal'),
                                 worker('factorWorker', 'quant:worker:factor'), worker('memoryWorker', 'quant:worker:memory'))

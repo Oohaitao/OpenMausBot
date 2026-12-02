@@ -148,6 +148,9 @@ export interface TradingTrader {
 
 export interface TradingRisk {
   engine_type: string;
+  native_live_observation?: { scope: string; current: boolean; checks_passed: boolean;
+    blockers: string[]; completed_at: number; orders_authorized: false;
+    protections?: unknown[]; account_risk?: unknown } | null;
   local_authorization?: { scope: string; local_blockers: string[]; authorized_symbols: string[];
     unresolved_orders: number; versions: { strategy_version_id: string; blockers: string[] }[];
     checked_at: string; orders_authorized: false; remaining_gates: string[] };

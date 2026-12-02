@@ -13,6 +13,7 @@ const SERVICE: Record<ProjectServiceId, LocaleKey> = {
   researchWorker: "monitoring.service.researchWorker", matchingWorker: "monitoring.service.matchingWorker",
   shadowCycleWorker: "monitoring.service.shadowCycleWorker", shadowRiskWorker: "monitoring.service.shadowRiskWorker",
   liveReconciliationWorker: "monitoring.service.liveReconciliationWorker",
+  liveRiskObservationWorker: "monitoring.service.liveRiskObservationWorker",
   newsWorker: "monitoring.service.newsWorker", signalWorker: "monitoring.service.signalWorker",
   factorWorker: "monitoring.service.factorWorker", memoryWorker: "monitoring.service.memoryWorker",
   gbrain: "monitoring.service.gbrain", postgres: "monitoring.service.postgres", clickhouse: "monitoring.service.clickhouse", redis: "monitoring.service.redis",

@@ -818,6 +818,17 @@ export function RiskWorkspace() {
           ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
         ]} />
       </Panel>
+      {data.native_live_observation && <Panel title="trading.nativeLiveObservation">
+        <Fields fields={[
+          ["trading.observedAt", formatTime(data.native_live_observation.completed_at)],
+          ["trading.nativeObservationCurrent", status(data.native_live_observation.current)],
+          ["trading.nativeObservationPassed", status(data.native_live_observation.current && data.native_live_observation.checks_passed)],
+          ["trading.reason", data.native_live_observation.blockers.join(", ")],
+        ]} />
+        <details><summary className="cursor-pointer">{t("trading.executionEvidence")}</summary>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.native_live_observation, null, 2)}</pre>
+        </details>
+      </Panel>}
       {data.local_authorization && <Panel title="trading.localAuthorization">
         <Fields fields={[
           ["trading.state", data.local_authorization.scope],

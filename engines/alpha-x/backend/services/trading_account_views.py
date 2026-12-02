@@ -21,6 +21,7 @@ from services.trading_plans.shadow_risk_evidence import heartbeat_key as shadow_
 from services.strategy_review import _policy as review_policy
 from services.trading_venue_positions import observe_connection, observe_open_orders, observe_positions
 from services.trading_engines.live_mandate import authorization_evidence
+from services.trading_engines.live_risk_observation import heartbeat_key as live_observation_key, frozen_context as live_context
 from services.trading_engines.live_protection_evidence import protection_evidence
 
 
@@ -173,6 +174,32 @@ def risk(owner, account_id):
         ''', scope)
         account = row(connection, 'SELECT engine_type, execution_mode, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
         local_authorization=authorization_evidence(connection,owner,account_id) if account['engine_type']=='FACTOR_DRIVEN' else None
+        live_observation=None
+        if account['execution_mode']=='LIVE' and mandate and os.getenv('QUANT_LIVE_RISK_OBSERVATION_OWNER')=='openmausbot':
+            observed=read_cache(live_observation_key(account_id))
+            if observed:
+                live_observation={**observed,'current':False}
+                try:
+                    context=live_context(connection,owner,account_id)
+                    age=time.time()-observed['completed_at']
+                    live_observation['current']=(observed.get('scope')=='NATIVE_LIVE_OBSERVATION'
+                        and observed.get('account_id')==account_id
+                        and observed.get('context_identity')==context['identity']
+                        and 0<=age<=context['rules'].risk_heartbeat_timeout_seconds)
+                except (ValueError,KeyError,TypeError):
+                    pass
+                live_observation['orders_authorized']=False
+        if local_authorization is not None:
+            # A current observation can explain the remaining risk prerequisite,
+            # but never satisfy an execution fence that is not migrated yet.
+            local_authorization['native_risk_observation']={
+                'current':bool(live_observation and live_observation['current']),
+                'checks_passed':bool(live_observation and live_observation['current']
+                                    and live_observation['checks_passed']),
+                'orders_authorized':False,
+                'blockers':live_observation['blockers'] if live_observation else ['LIVE_RISK_OBSERVATION_UNAVAILABLE']}
+
+
         native_shadow = account['execution_mode'] == 'SHADOW' and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER') == 'openmausbot'
         adaptive = row(connection, "SELECT revision, values->>'market_source' AS source FROM adaptive_account_settings WHERE account_id = :account", scope) if native_shadow else None
         runtime_limits = configured_limits(connection, account_id, adaptive['source'] if adaptive else mandate['exchange'] if mandate else 'hyperliquid',
@@ -285,7 +312,8 @@ def risk(owner, account_id):
                   'policy_hash': heartbeat.get('policy_hash')}
     return {'engine_type': account['engine_type'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
-            'review_snapshots': review_snapshots,'local_authorization':local_authorization}
+            'review_snapshots': review_snapshots,'local_authorization':local_authorization,
+            'native_live_observation':live_observation}
 
 
 def _performance(history):
