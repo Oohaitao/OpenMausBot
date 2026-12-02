@@ -12,7 +12,7 @@
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
 | B02 | AI_PYTHON 初始化及策略生成 | DOING | DOING | B02-R01 |
-| B03 | 完整研究工作流、实验与续跑 | DOING | DOING | — |
+| B03 | 完整研究工作流、实验与续跑 | DOING | DOING | B03-R01 |
 | B04 | Campaign 批次、回测评估 | DOING | TODO | — |
 | B05 | Campaign 批量验证与审批 | DOING | TODO | — |
 | B09 | 自动研究调度 | DOING | DOING | B09-R01 |
@@ -21,7 +21,7 @@
 
 ## 当前任务
 
-- 接入 B03 分步 Python 研究及续跑，再接通 B02 初始化、B09 调度。
+- 已完成 B03-R01 核心分步 Python 研究与续跑内核，继续接入 Worker、Campaign、经典回测、UI 与工具链。
 
 ## 跨组契约与依赖
 
@@ -82,4 +82,17 @@
 - 真实剩余问题及阻塞：B03 Python 执行入口、计划结果页面和复盘交接尚需接续。
 - Git commit：本条随源码提交，提交标题包含 `B09-R01`。
 - 下一任务：B03 Worker、原生研究入口及恢复。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 02:12:00 +08:00 · [B03-R01] AI_PYTHON 分步研究工作流、冻结回放与续跑日志
+
+- 父任务：B03。
+- 状态：CODE_DONE（分步工作流、统计与续跑内核子项）。
+- 原源码来源：Alpha-X `research_workflow.py`、`research_orchestrator.py`、`research_continuation.py`、`research_pending_action.py`、`research_iteration.py`、`research_tools.py`、`factor_screening_service.py`。
+- 实际变更文件：`engines/alpha-x/backend/services/{research_python_workflow,research_workflow_contract,research_workflow_inputs,research_workflow_journal,research_workflow_model,research_workflow_selection,research_frozen_replay,research_training_statistics}.py`。
+- 完成的业务与原生适配：串联冻结数据、因果因子筛选、GBrain 记忆召回、历史可复用脚本校验、Bound Professional Task 结构化轮次（含 HTTP 200/202 挂起回执恢复及 `direct`/`bot_turn` 用量口径）、受限子进程 Python 实验、规则基线对照与移动块自助法统计、一次冻结候选批次与冻结数据正式回放；续跑校验严格核对检查点哈希、步骤哈希、进行中实验、剩余时长/Token 预算及父 Campaign 冻结状态。
+- 跨组接口、字段或依赖：复用 `adaptive_strategy_research_jobs`、`adaptive_research_steps`、`adaptive_research_experiments` 与 Bot `omb.professional-task.v1` 协议；明确区分同窗训练回放与独立样本外证据（`out_of_sample: false`）。
+- 真实剩余问题及阻塞：待接通 `research_jobs.py` 调度、恢复入口及前端历史页。
+- Git commit：随本条提交，标题包含 `B03-R01`。
+- 下一任务：B04/B05 Campaign、经典回测引擎与 `research_jobs.py` / `quant_api.py` 接入。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。

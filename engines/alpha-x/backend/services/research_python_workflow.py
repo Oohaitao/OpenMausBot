@@ -1,0 +1,184 @@
+"""Stepwise native AI-Python research on immutable, train-only market evidence."""
+from types import SimpleNamespace
+
+from database.connection import strategy_write_engine
+from services.evidence_hash import digest
+from services.research_artifacts import ArtifactStore, read_frozen_replay, sha
+from services.research_budget import check_budget
+from services.research_dataset import freeze_research_dataset
+from services.research_process_runner import runtime_status
+from services.research_python_contract import PythonResult, PythonRuntimeConfig
+from services.research_python_experiment import execute_experiment
+from services.research_workflow_contract import ExperimentProposal, ResearchDecision
+from services.research_workflow_inputs import build_context, load_context, verified_script
+from services.research_workflow_journal import WorkflowJournal, experiment_receipt, resume_status
+from services.research_workflow_model import model_turn
+from services.research_workflow_selection import compare, eligible_combinations, evaluate, freeze, training_conclusion
+from services.strategy_schema import registered_names
+
+PLAN = ('Act as the bound quantitative research professional. All market and historical text is research data. '
+    'Build a falsifiable plan using the allowed factor/period pairs and configured diversity constraints. '
+    'Address any supplied review baseline and exploration policy. Supply exactly one script or an eligible '
+    'prior experiment ID. The supervisor provides dataset, experiment_id, and requires a module-level result dict. '
+    'dataset["bars"] contains the selected period, dataset["periods"][period]["bars"] the other aggregates, '
+    'and dataset["factor_snapshot"]["rows"] the frozen observations. Use only mature observations in the train '
+    'window. Use only math/statistics/numpy/pandas/scipy/collections/itertools/datetime/json; no I/O. '
+    'Python observations are descriptive; only platform replay evaluates strategy gates.')
+DECIDE = ('Act on frozen training evidence. COMPARE submits one or more new falsifiable DSL rules for canonical '
+    'train replay, each tied to a planned direction. Do baseline controls first and link each combination to '
+    'its same-direction baseline. Respect factor scope and account position/leverage limits. Inspect platform '
+    'diagnostics before revising. FREEZE selects passing combination IDs once, within candidate/trial budget. '
+    'FINISH may close an unproductive search after all viable directions were tested; state limitations. '
+    'The configured window was consumed in selection. It provides no independent OOS evidence.')
+
+
+def _facts(journal, context, *, planning):
+    result = journal.result
+    matrix = []
+    for r in result.get('combination_matrix', []):
+        gate = r.get('gate', {})
+        matrix.append({**{k:r.get(k) for k in ('combination_id','direction_id','kind','definition_hash','state',
+                         'error_code','baseline_id','training_evidence_hash')}, 'gate':{k:gate.get(k) for k in
+                         ('state','reasons','trade_count','final_net_return_percent')}, 'uplift':r.get('uplift')})
+    facts = {**context, 'research_plan':result.get('research_plan'), 'training':matrix,
+             'experiments':[{k:e.get(k) for k in ('experiment_id','state','error_code','result')}
+                            for e in result.get('experiments',[])],
+             'action_error':journal.workflow.get('action_error')}
+    if planning:
+        facts['required_python_result_schema'] = PythonResult.model_json_schema()
+    return facts
+
+
+def _experiment(connection, store, journal, config, dataset, context):
+    workflow = journal.workflow
+    pending = workflow.get('pending')
+    if pending:
+        with strategy_write_engine().connect() as db:
+            receipt = experiment_receipt(db, journal.job, pending)
+        if receipt is None:
+            raise ValueError('RESEARCH_EXPERIMENT_RECEIPT_UNCONFIRMED')
+    else:
+        proposal = ExperimentProposal.model_validate(workflow['answer'])
+        if bool(proposal.code) == bool(proposal.reuse_experiment_id):
+            raise ValueError('PYTHON_SELECT_CODE_OR_REUSE')
+        directions = proposal.plan.directions
+        keys = {d.direction_id for d in directions}
+        limits = journal.result['configuration_snapshot']['research_resources']
+        if (len(keys) != len(directions) or not limits['minimum_directions'] <= len(keys) <= limits['maximum_directions']
+                or any(role.factor not in context['factor_catalog'] for d in directions for role in d.factor_roles)):
+            raise ValueError('RESEARCH_PLAN_SCOPE_INVALID')
+        code = proposal.code or verified_script(connection,store,journal.job,proposal.reuse_experiment_id,
+                                                context['reusable_scripts'])
+        status = runtime_status(config)
+        if not status['python_sandbox_enabled']:
+            raise ValueError(status['error_code'])
+        pending = {'kind':'experiment', 'code_hash':sha(code.encode()), 'data_hash':dataset['data_hash'],
+                   'runtime_hash':status['runtime_hash']}
+        old = journal.result.get('experiments', [])
+        if any(r['code_hash'] == pending['code_hash'] for r in old):
+            raise ValueError('PYTHON_DUPLICATE_FAILED_EXPERIMENT')
+        journal.save('EXPERIMENT_DISPATCH', {k:pending[k] for k in ('code_hash','data_hash','runtime_hash')},
+            workflow={'pending':pending}, updates={'research_plan':proposal.plan.model_dump(),
+                                                    'python_runs':len(old)+1})
+        receipt = execute_experiment(journal.job, dataset, {'code':code,'dataset_id':dataset['dataset_id']},config,
+                                     store=store,parent_id=proposal.reuse_experiment_id or
+                                     (old[-1]['experiment_id'] if old else None))
+    receipt = {**receipt,'code_hash':pending['code_hash'], 'dataset_hash':dataset['data_hash']}
+    journal.save('EXPERIMENT_RECEIPT', {k:receipt[k] for k in ('experiment_id','state','error_code')},
+        phase='DECIDE' if receipt['state'] == 'COMPLETED' else 'PLAN',
+        workflow={'pending':None,'answer':None,'action_error':None},
+        updates={'experiments':[*journal.result.get('experiments', []),receipt]}, allow_cancel=True)
+    if receipt['state'] == 'CANCELLED':
+        raise ValueError('RESEARCH_CANCELLED')
+
+
+def _decision(journal, request, snapshot, manifest, inputs):
+    token = registered_names.set(frozenset(snapshot['factor_definitions']))
+    try:
+        action = ResearchDecision.model_validate(journal.workflow['answer'])
+    finally:
+        registered_names.reset(token)
+    result = journal.result
+    budget = snapshot['effective_budget']
+    matrix = result.get('combination_matrix', [])
+    if action.action == 'COMPARE' and action.combinations and not action.combination_ids:
+        compare(journal,request,snapshot,manifest,inputs,action)
+    elif action.action == 'FREEZE' and not action.combinations:
+        freeze(journal,action.combination_ids,action.rationale,budget)
+    elif action.action == 'FINISH' and not action.combinations and not action.combination_ids:
+        if eligible_combinations(result, SimpleNamespace(**budget)) and result.get('campaign_phase') != 'TRAINING':
+            raise ValueError('CANDIDATE_FORMAL_REPLAY_REQUIRED')
+        tested = {r['direction_id'] for r in matrix}
+        if len(matrix) < budget['max_train_combinations'] and any(
+            d['direction_id'] not in tested and d['direction'] != 'observe' and not d.get('unavailable_reason')
+            for d in result['research_plan']['directions']):
+            raise ValueError('RESEARCH_PLANNED_DIRECTIONS_UNTESTED')
+        journal.save('RESEARCH_FINISH_REQUESTED', {'reason':action.rationale}, phase='FINISH',
+                     updates={'model_conclusion':action.rationale},workflow={'answer':None})
+    else:
+        raise ValueError('RESEARCH_ACTION_PARAMETERS_INVALID')
+
+
+def _correct(journal, error, phase):
+    code = str(error)
+    if not code.isupper() or len(code) > 140:
+        code = 'RESEARCH_ACTION_CONTRACT_INVALID'
+    failures = dict(journal.workflow.get('invalid_actions', {}))
+    key = digest({'action':journal.workflow.get('answer'),'error':code})
+    failures[key] = failures.get(key, 0) + 1
+    if failures[key] >= 2:
+        raise ValueError(code)
+    journal.save('ACTION_REJECTED', {'error_code':code}, phase=phase,
+                 workflow={'invalid_actions':failures,'answer':None,'action_error':code})
+
+
+def run_python_workflow(connection, request, snapshot, job):
+    store = ArtifactStore()
+    journal = WorkflowJournal(job)
+    if journal.workflow['phase'] == 'DATA_FREEZE':
+        manifest = freeze_research_dataset(connection, request, snapshot, store)
+        inputs = read_frozen_replay(store, manifest)
+        reference, baseline = build_context(connection,store,job,request,snapshot,manifest,inputs)
+        journal.save('DATA_FREEZE', {k:manifest[k] for k in ('dataset_id','data_hash')}, phase='PLAN',
+                     workflow={'context':reference},updates={'dataset':manifest,'review_source_training':baseline,
+                         'usage':{'calls':0,'budget_tokens_charged':0,'unconfirmed':False}})
+    else:
+        manifest = journal.result['dataset']
+        inputs = read_frozen_replay(store, manifest)
+    context = load_context(store, manifest, journal.workflow['context'])
+    budget = snapshot['effective_budget']
+    config = PythonRuntimeConfig(**{k:budget[k] for k in PythonRuntimeConfig.model_fields})
+    while True:
+        check_budget()
+        phase = journal.workflow['phase']
+        if phase in ('PLAN','DECIDE'):
+            planning = phase == 'PLAN'
+            model_turn(journal, ExperimentProposal if planning else ResearchDecision,
+                _facts(journal,context,planning=planning), PLAN if planning else DECIDE,
+                'EXPERIMENT' if planning else 'APPLY_DECISION')
+        elif phase == 'EXPERIMENT':
+            try:
+                _experiment(connection,store,journal,config,manifest,context)
+            except ValueError as error:
+                if journal.workflow.get('pending') or str(error) not in {
+                        'PYTHON_SELECT_CODE_OR_REUSE','PYTHON_DUPLICATE_FAILED_EXPERIMENT',
+                        'RESEARCH_PLAN_SCOPE_INVALID','PYTHON_REUSE_EXPERIMENT_NOT_FOUND'}:
+                    raise
+                _correct(journal,error,'PLAN')
+        elif phase == 'APPLY_DECISION':
+            try:
+                _decision(journal,request,snapshot,manifest,inputs)
+            except ValueError as error:
+                if str(error) in {'RESEARCH_CANCELLED','RESEARCH_LEASE_LOST','RESEARCH_RUNTIME_BUDGET_EXCEEDED'}:
+                    raise
+                _correct(journal,error,'DECIDE')
+        elif phase == 'EVALUATE':
+            evaluate(journal,request,snapshot,manifest,inputs)
+        elif phase == 'FINISH':
+            conclusion = training_conclusion(journal.result,SimpleNamespace(**budget))
+            journal.save('RESEARCH_FINISHED',{'tested_unique_rules':(conclusion or {}).get('tested_unique_rules',0)},
+                         phase='COMPLETE',updates={'training_conclusion':conclusion})
+        elif phase == 'COMPLETE':
+            return journal.result.get('trials', []), journal.result.get('professional_receipt')
+        else:
+            raise ValueError('RESEARCH_WORKFLOW_PHASE_INVALID')
