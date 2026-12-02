@@ -48,6 +48,7 @@ from services.research_jobs import cancel_job, submit_job, submit_replay
 from services.service_health import store_health
 from services.strategy_evidence import strategy_evidence
 from services.strategy_match_preview import match_preview, publish_match
+from services.entry_candidate_service import preview as entry_pool_preview
 from services.strategy_review import readiness as review_readiness, submit_review
 from services.review_research import request_revision
 from services.strategy_initializations import initialization_detail, list_initializations
@@ -352,6 +353,15 @@ def strategy_draft(request: StrategyDraft, x_quant_user_id: QuantUserId):
 def read_strategy_evidence(account_id: AccountId, x_quant_user_id: QuantUserId,
                            source: MarketSource | None = None, symbol: Symbol | None = None):
     return strategy_evidence(x_quant_user_id, account_id, source, symbol)
+
+
+@app.get('/strategy/entry-pool')
+def strategy_entry_pool(account_id: AccountId,x_quant_user_id: QuantUserId,source: MarketSource,
+                        symbol: Annotated[str, Query(pattern=r'^[A-Z0-9]{1,20}$')]):
+    try:
+        return entry_pool_preview(x_quant_user_id,account_id,symbol,source)
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
 
 
 @app.get('/strategy/match-preview')

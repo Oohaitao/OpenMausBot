@@ -67,7 +67,7 @@ def _policy(connection, account):
     return ApprovalPolicy.model_validate(policy)
 
 
-def _evidence(connection, owner, account, version_id, *, lock=False):
+def _evidence(connection, owner, account, version_id, *, lock=False, approved=False):
     require_owned_account(account, owner, connection=connection)
     params = {'owner': owner, 'account': account, 'version': version_id}
     if lock:
@@ -96,7 +96,7 @@ def _evidence(connection, owner, account, version_id, *, lock=False):
         blockers.append('FACTOR_DRIVEN_ACCOUNT_REQUIRED')
     if account_research_fenced(connection, account):
         blockers.append('RESEARCH_ACCOUNT_FENCED')
-    if evidence['version_state'] != 'SHADOW_VALIDATED' or evidence['evaluation_state'] != 'SUPPORTED':
+    if evidence['version_state'] != ('APPROVED' if approved else 'SHADOW_VALIDATED') or evidence['evaluation_state'] != 'SUPPORTED':
         blockers.append('REVIEW_VALIDATION_REQUIRED')
     definition, report = evidence['definition'], evidence['report']
     if digest(definition) != evidence['definition_hash']:

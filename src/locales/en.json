@@ -7957,6 +7957,7 @@
   "strategy.reviewSubmit": "Submit approval review",
   "strategy.reviewCheck": "Check review readiness",
   "strategy.submitValidation": "Submit for formal replay",
+  "strategy.entryPoolPreview": "Entry opportunity pool preview",
   "strategy.previewMatch": "Preview match",
   "strategy.publishMatch": "Publish match",
   "strategy.matchSource": "Market source",

@@ -7881,6 +7881,7 @@
   "strategy.reviewSubmit": "提交审批",
   "strategy.reviewCheck": "查看审批条件",
   "strategy.submitValidation": "提交正式验证",
+  "strategy.entryPoolPreview": "入场机会池预览",
   "strategy.previewMatch": "预览匹配",
   "strategy.publishMatch": "发布匹配",
   "strategy.matchSource": "行情来源",

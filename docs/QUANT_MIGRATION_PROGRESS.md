@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 23:42:30 +08:00
+- 最后更新时间：2026-12-02 23:51:19 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
 - 当前任务：继续研究与交易业务源码迁移
-- 必做源码任务：145 项
+- 必做源码任务：150 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：86 / 145
+- CODE_DONE：91 / 150
 - EXCLUDED：7 / 7
 - DOING：51
 - BLOCKED：1
 - TODO：7
-- 下一任务：B03 完整 AI_PYTHON 工作流、B06 入场池和信号消费、B07 连续影子调度、B05 整改正式复核、C02-C09 交易与独立风控（尚未完成）
+- 下一任务：B03 完整 AI_PYTHON 工作流、B06 模型决策与影子计划创建、B07 连续调度、B05 整改正式复核、C02-C09 实盘与独立风控（尚未完成）
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -90,8 +90,8 @@
 | B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史、冻结数据及独立执行组件已迁移；完整工作流、续跑和任务接入待迁移 |
 | B04 | 回测与评估 | DOING | 已接配置窗口回放及正式验证暴露账本；原批量预留及经典回测待迁移。原窗口回放不是独立样本外证据 |
 | B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。自动审批、研究答辩及手动整改已接；整改自动正式复核及再次送审待迁移 |
-| B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker 已接；入场机会消费待迁移 |
-| B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。持续影子模拟待迁移 |
+| B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker、入场机会池预览与信号预留组件已接；信号预留事务已绑定因子快照，完整模型决策消费及计划创建待接 |
+| B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。原入场/退出、加减仓及分钟对账组件已迁移；完整调度、独立风险 Worker 待接 |
 | B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；已接原影子观察计算及只读准入预览，实际观察记账和状态转换仍待接 |
 | B09 | 研究调度与复盘 | DOING | 读取原研究计划并串行调度，持久化课题证据、执行及回执。已接计划编辑与启停；来源与 Python 调度完整核对仍待完成 |
 
@@ -101,7 +101,7 @@
 |---|---|---|---|
 | C01 | 交易账户及 Trader | CODE_DONE | trading_account_views.py、trader 配置及原账户创建、匹配配置和状态 |
 | C02 | 交易周期 | DOING | AI Trader 展示原 Worker 心跳和已保存周期事件。原生自动交易周期待迁移 |
-| C03 | 交易计划及持仓管理 | DOING | 计划和仓位历史、计划事件及未成交影子入场取消已接入。连续计划管理待迁移 |
+| C03 | 交易计划及持仓管理 | DOING | 计划和仓位历史、计划事件及未成交影子入场取消已接入。原状态机、已有计划加减仓及分钟游标已迁；保护修改及模型周期待接 |
 | C04 | 交易执行器 | TODO | — |
 | C05 | 订单及成交 | DOING | 原订单、成交、交易所持仓和保护委托，以及原订单状态核对已接入。自动对账及恢复待迁移 |
 | C06 | 资产及收益 | CODE_DONE | trading_portfolio.py；账户资产与冻结余额、两所原权益快照和真实账本收益 |
@@ -251,12 +251,17 @@
 | B05-05 | B05 | 手动整改研究与原规则基线证据 | CODE_DONE | review_research.py、research_candidates.py、quant_api.py、quant.ts、StrategyEvidence.tsx |
 | B06-02 | B06 | 确定性匹配预览和影子账户手动发布 | CODE_DONE | strategy_match_preview.py、factor_snapshot.py、StrategyEvidence.tsx |
 | B06-03 | B06 | 原影子账户闭合周期自动匹配及 Worker 心跳 | CODE_DONE | matching_worker.py、strategy_match_preview.py、service_health.py、项目监控 |
+| B06-04 | B06 | 正式席位入场机会池、完整比较校验及信号预留组件 | CODE_DONE | entry_candidate_service.py、strategy_review.py、quant_api.py、quant.ts、StrategyEvidence.tsx |
+| B06-05 | B06 | 入场候选因子快照与信号预留事务绑定 | CODE_DONE | entry_candidate_service.py |
 | B09-01 | B09 | 既有定时计划的串行调度与回执 | CODE_DONE | native_research_schedule.py、research_worker.py |
 | B09-02 | B09 | 原研究计划的间隔、课题数量、启停和 revision 编辑 | CODE_DONE | native_research_schedule.py、quant_api.py、quant.ts、StrategyResearchHistory.tsx、三语文案 |
 | C03-01 | C03 | 原影子入场取消与计划事件 | CODE_DONE | trading_plan_settings.py、TradingWorkspaces.tsx |
 | C03-02 | C03 | 影子计划通用状态转换与事件事务 | CODE_DONE | trading_plans/plan_state.py、trading_plan_settings.py |
 | B07-01 | B07 | 影子资金费结算与官方区间证据组件 | CODE_DONE | trading_plans/shadow_funding.py |
 | B07-02 | B07 | 影子入场成交、保护触发及退出账本 | CODE_DONE | trading_plans/shadow_fills.py |
+| B07-03 | B07 | 已有影子计划闭合分钟对账与持久化游标组件 | CODE_DONE | trading_plans/shadow_reconciliation.py |
+| C03-03 | C03 | 按原持仓归属与策略约束模拟减仓 | CODE_DONE | trading_plans/shadow_reconciliation.py、position_kernel.py |
+| C03-04 | C03 | 影子加仓、信号消费及无效持仓动作拒绝 | CODE_DONE | trading_plans/shadow_reconciliation.py、entry_candidate_service.py |
 | B08-01 | B08 | 影子观察区间及准入证据预览 | CODE_DONE | shadow_admission.py、trading_account_views.py、TradingWorkspaces.tsx、shared/quant-trading.ts |
 | C07-02 | C07 | 原账户敞口、保证金及未成交预留风险计算 | CODE_DONE | trading_plans/portfolio_risk.py、shadow_portfolio.py |
 | C07-01 | C07 | 既有决策的确定性风控复核 | CODE_DONE | trading_risk_review.py、trading_risk_engine.py |
@@ -991,3 +996,40 @@
 
 - 补齐自动审批原账户角色启用条件；审批 round_count 只计算审批轮次；整改基线摘要持久化到现有 job 结果，不新增存储体系。
 - 本批已完成八项组件/子任务，所有父任务按剩余实际业务保持 DOING。未执行测试、构建、部署、模型调用或数据库业务写入。
+
+### 2026-12-02 23:47:12 +08:00 · [B06-04] 原正式席位入场机会池
+
+- 状态：CODE_DONE（候选池预览、比较校验及内部信号预留组件源码）。
+- 来源：Alpha-X entry_candidate_service.build_entry_pool/reserve_signal/validate_selection。
+- 内容：区分正式策略资格与当前闭合信号就绪；每个信号周期独立因子证据、原审批身份、完整候选比较校验及幂等预留；页面只读预览。
+- 尚未接真实决策调用、持久化因子快照与计划创建，不暴露独立预留写入入口，不授权实盘。
+- 未执行任何业务调用、测试、构建、部署或交易。
+
+### 2026-12-02 23:49:02 +08:00 · [B07-03] 已有影子计划的闭合分钟对账
+
+- 状态：CODE_DONE（对账组件源码，不含运行 Worker）。
+- 来源：Alpha-X shadow_execution.reconcile_plan/reconcile_account。
+- 内容：原账户及计划事务、连续闭合分钟、持久化游标、当前风控心跳约束、原入场及保护退出。未接通 ADD 的计划保留原状态与待执行动作，不制造已成交或跳过历史记录。
+- 当前未注册 Worker，不运行、不改变任何现存计划。
+
+### 2026-12-02 23:49:02 +08:00 · [C03-03] 已有持仓减仓组件
+
+- 状态：CODE_DONE（REDUCE 源码）。
+- 来源：Alpha-X shadow_execution.apply_pending_action。
+- 内容：下一闭合分钟的减仓成交、原归属与管理规则、实际资金费证据、统一有符号账本及计划状态事件；不跨零。
+- 剩余：ADD、保护变更、完整周期、独立风控、准入记账。未进行测试、构建、部署或交易。
+
+### 2026-12-02 23:50:14 +08:00 · [C03-04] 原影子加仓与持仓动作拒绝
+
+- 状态：CODE_DONE（加仓及拒绝事件源码组件）。
+- 来源：Alpha-X shadow_execution.apply_pending_action/reconcile_plan。
+- 内容：复用原持仓策略、当前风险证据、入场信号、账户现金与资本敞口、禁止放宽止损、资金费和成交账本；在同一事务内预留信号和更新计划。无效动作经子事务撤销并持久化拒绝原因，再继续保护退出。
+- 仍未注册连续影子 Worker，未接通真实模型决策与保护修改；不授权、不运行实盘。
+- 未进行测试、构建、部署或任何真实业务。
+
+### 2026-12-02 23:51:19 +08:00 · [B06-05] 入场因子快照持久化
+
+- 状态：CODE_DONE（原快照表及信号预留事务适配）。
+- 来源：Alpha-X entry_candidate_service、FactorSnapshotService、原 adaptive_factor_snapshots。
+- 内容：预览只读；内部消费时将重新核对的因子证据按账户、周期、时点和内容哈希保存到原快照表，信号事件引用已落库快照，失败与计划事务一起撤销。
+- 尚无完整模型比较执行与新计划创建；不运行任何业务或真实交易。

@@ -12159,6 +12159,7 @@
   "strategy.reviewSubmit": "提交審批",
   "strategy.reviewCheck": "查看審批條件",
   "strategy.submitValidation": "提交正式驗證",
+  "strategy.entryPoolPreview": "入場機會池預覽",
   "strategy.previewMatch": "預覽配對",
   "strategy.publishMatch": "發布配對",
   "strategy.matchSource": "行情來源",

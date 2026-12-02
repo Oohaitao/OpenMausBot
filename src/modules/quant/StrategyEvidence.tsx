@@ -122,6 +122,7 @@ function MatchControls({ account, onPublished }: { account: number; onPublished:
   const [symbol, setSymbol] = useState("");
   const [result, setResult] = useState<{ state: string; reason?: string }>();
   const [busy, setBusy] = useState(false);
+  const [pool, setPool] = useState<unknown>(null);
   const normalized = symbol.trim().toUpperCase();
   const control = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
@@ -142,6 +143,18 @@ function MatchControls({ account, onPublished }: { account: number; onPublished:
     }
   }
 
+  async function inspectPool() {
+    setBusy(true);
+    setPool(null);
+    try {
+      setPool(await api("/api/quant/strategy/entry-pool?" + new URLSearchParams({
+        account_id: String(account), source, symbol: normalized
+      })));
+    } catch (error) {
+      setPool({ reason: error instanceof ApiError ? error.message : t("quant.unavailable") });
+    } finally { setBusy(false); }
+  }
+
   const ready = /^[A-Z0-9]{1,20}$/.test(normalized) && !busy;
   return <form className="space-y-3 rounded-lg border border-hairline p-3"
     onSubmit={(event) => { event.preventDefault(); if (ready) void match(false); }}>
@@ -150,15 +163,17 @@ function MatchControls({ account, onPublished }: { account: number; onPublished:
         <select className={control} value={source} disabled={busy} onChange={(event) => {
           const venue = QUANT_SOURCES.find((item) => item === event.target.value);
           if (venue) setSource(venue);
-          setResult(undefined);
+          setResult(undefined); setPool(null);
         }}>
           {QUANT_SOURCES.map((item) => <option value={item} key={item}>{item}</option>)}
         </select>
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.matchSymbol")}
         <input className={control + " w-36"} value={symbol} maxLength={20} disabled={busy}
-          onChange={(event) => { setSymbol(event.target.value); setResult(undefined); }} />
+          onChange={(event) => { setSymbol(event.target.value); setResult(undefined); setPool(null); }} />
       </label>
+      <button type="button" className={control} disabled={!ready} onClick={() => void inspectPool()}>
+        {t("strategy.entryPoolPreview")}</button>
       <button type="submit" className={control} disabled={!ready}>{t("strategy.previewMatch")}</button>
       <button type="button" className={control} disabled={!ready || !result || Boolean(result.reason)}
         onClick={() => void match(true)}>{t("strategy.publishMatch")}</button>
@@ -167,6 +182,9 @@ function MatchControls({ account, onPublished }: { account: number; onPublished:
       {result.reason ? <p className="text-sm text-danger">{result.reason}</p> :
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(result, null, 2)}</pre>}
     </div>}
+    {pool !== null && <details open><summary className="cursor-pointer">{t("strategy.entryPoolPreview")}</summary>
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(pool,null,2)}</pre>
+    </details>}
   </form>;
 }
 
