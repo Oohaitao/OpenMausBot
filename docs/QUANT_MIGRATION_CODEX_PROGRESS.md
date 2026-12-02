@@ -16,7 +16,7 @@
 | B04 | Campaign 批次、回测评估 | DOING | TODO | — |
 | B05 | Campaign 批量验证与审批 | DOING | TODO | — |
 | B09 | 自动研究调度 | DOING | TODO | — |
-| R06 | 研究机器人适配 | DOING | TODO | — |
+| R06 | 研究机器人适配 | DOING | DOING | R06-R01 |
 | T06 | 回测评估工具 | DOING | TODO | — |
 
 ## 当前任务
@@ -56,4 +56,17 @@
 - 真实剩余问题及阻塞：AI_PYTHON 初始化启动及其候选生成依赖 B03 执行链。
 - Git commit：本条随源码提交，提交标题包含 `B02-R01`。
 - 下一任务：B03 Python 分步执行、预算及续跑。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 · [R06-R01] 研究机器人读取原生任务与实验上下文
+
+- 父任务：R06。
+- 状态：CODE_DONE（读取子项）。
+- 原源码来源：Alpha-X `adaptive_research_routes.py`、`research_experiment_history.py` 与现有 OpenMausBot Professional Task。
+- 实际变更文件：`strategy_research_history.py`、`server/routes/quant.ts`、`agents-quant-workbench.ts`、`quant-role-context.ts`。
+- 完成的业务与原生适配：原生工具可按当前授权账户和实验 ID 读取已有实验及其来源；研究详情关联任务模式、触发、冻结数据、初始化、Campaign 和专业回执。
+- 跨组接口、字段或依赖：复用已有量化工具能力令牌与 Python 账户检查。
+- 真实剩余问题及阻塞：待 B03 工作流生成真实的逐步 Professional Task 回执及预算记录。
+- Git commit：本条随源码提交，提交标题包含 `R06-R01`。
+- 下一任务：B03 工作流执行、恢复及共享入口。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。

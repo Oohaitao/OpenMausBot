@@ -384,6 +384,7 @@ const workbenchReads = {
   match_preview: "/api/quant/strategy/match-preview",
   research_jobs: "/api/quant/strategy/research-jobs",
   research_job: "/api/quant/strategy/research-job",
+  python_experiment: "/api/quant/strategy/python-experiment",
 } as const;
 const workbenchWrites = {
   research_submit: "/api/quant/strategy/research-submit",

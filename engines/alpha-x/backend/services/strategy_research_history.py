@@ -9,6 +9,7 @@ from services.account_scope import require_owned_account
 JOB_FIELDS = """
     id, account_id, kind, state, error_code, created_at, finished_at,
     request ->> 'symbol' AS symbol, request ->> 'market_source' AS market_source,
+    request ->> 'research_mode' AS research_mode, result ->> 'trigger' AS trigger,
     result ->> 'phase' AS phase, result ->> 'conclusion' AS conclusion,
     result ->> 'dispatcher' = 'openmausbot' AS native
 """
@@ -39,6 +40,8 @@ def research_job_detail(owner_id, account_id, job_id):
                    result -> 'report' ->> 'replay_hash' AS replay_hash,
                    result -> 'report' ->> 'funding_status' AS funding_status,
                    result -> 'bot_origin' AS bot_origin, result -> 'professional_receipt' AS professional_receipt,
+                   result -> 'usage' AS usage, result -> 'dataset' ->> 'data_hash' AS dataset_hash,
+                   result ->> 'initialization_id' AS initialization_id, result ->> 'campaign_id' AS campaign_id,
                    result -> 'review_research' AS review_research, result ->> 'revision_parent_job_id' AS revision_parent_job_id
             FROM adaptive_strategy_research_jobs
             WHERE id = :job AND owner_id = :owner AND account_id = :account

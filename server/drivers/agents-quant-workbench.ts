@@ -5,13 +5,13 @@ import type { Json } from "./agents-client.ts";
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
 export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution",
   "strategy_versions", "strategy_evidence", "match_preview", "research_jobs", "research_job", "research_links", "research_submit", "research_cancel",
-  "backtest_submit", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
+  "backtest_submit", "python_experiment", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
 
 export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
   description: "Read the authorized quant workspace and its saved records. Start with accounts to resolve the trader ID. "
     + "Strategy evidence includes formal seats, active versions, matching reasons, approvals and admission. Match preview scores the formal pool for the supplied market source and symbol. "
-    + "Research job reads progress and results, including backtest costs and the recorded validation window. Research links lists jobs filed from this task. "
+    + "Research job reads progress, professional receipts, frozen dataset hash, experiments, saved strategy versions and validation evidence. Research links lists jobs filed from this task. "
     + "The research role can submit and cancel jobs. For submissions use one request_id per intent and reuse it on retry. "
     + "Set account_id inside request for submissions. Pass strategy_version_id for backtest_submit. "
     + "The research role can use factor_freeze with account_id, source, symbol, period, bar_end, requirements and request_id to preserve a closed-bar factor snapshot. "
@@ -25,6 +25,7 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
       symbol: { type: "string", maxLength: 48 },
       source: { type: "string", enum: [...QUANT_SOURCES] },
       job_id: { type: "string", format: "uuid" },
+      experiment_id: { type: "string", format: "uuid", description: "Use the experiment ID from research_job with python_experiment." },
       request_id: { type: "string", format: "uuid" },
       strategy_version_id: { type: "string", format: "uuid" },
       validate: { type: "boolean", description: "Set only on backtest_submit to persist a formal validation for a draft." },
