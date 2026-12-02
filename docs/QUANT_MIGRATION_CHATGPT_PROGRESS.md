@@ -16,17 +16,17 @@
 | B08 | 准入及再验证 | DOING | DOING | B08-T01 |
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
-| C04 | 交易执行器 | TODO | DOING | C04-T01 |
+| C04 | 交易执行器 | TODO | DOING | C04-T01/T02 |
 | C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04 |
 | C07 | 独立风控 | DOING | DOING | C07-T01/T02/T03 |
 | C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02 |
-| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02/T03 |
+| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02/T03/T04 |
 | R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
 | T07 | 交易执行工具 | DOING | TODO | — |
 
 ## 当前任务
 
-- 当前任务：实盘风险观测、原生监控及保护恢复证据；未完成交易所写入、资本状态管理和 LIVE 执行门禁。
+- 当前任务：C04/C09 原订单持久化与实际账户执行模式契约；交易所写入、LIVE 信号预留和动态执行 fence 尚未接通。
 
 ## 跨组契约与依赖
 
@@ -296,4 +296,24 @@
 - 内容：真实保护订单必须能对应原持仓日志；无法归属的挂单阻塞风险观测通过。原授权证据增加当前风险观测状态及阻塞原因；观测通过仍不授予实盘许可，不替换原执行 heartbeat。
 - 剩余：C04 真实交易所写入适配及订单提交事务、C09 LIVE 配置与执行前门禁、C08 保护恢复写入、C07 资本状态管理。没有实施实盘执行。
 - Git commit：411da07c95a00c4796d99c93e3f47f16f7960934。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:32:04+08:00 · [C09-T04] 修正原匹配配置与资本执行模式契约
+
+- 状态：CODE_DONE（本地授权证据契约修正）。
+- 来源：Alpha-X strategy_schema.MatchSettings、engine_router.resolve_engine_context、adaptive_live_executor.authorize/submit。
+- 文件：trading_engines/live_mandate.py。
+- 原源码 MatchSettings.execution_mode 也限定 SHADOW；它不是资本执行模式。原 accounts.execution_mode 才是 LIVE/SHADOW 的账户执行模式。本方此前预览额外要求 MatchSettings.execution_mode 为 LIVE，属于错误阻塞，已移除；账户 LIVE、原 mandate、资本绑定、审批及风险证明仍需检查。
+- 原 live signal reservation 和动态授权 fence 未迁完。仍只返回本地证据，orders_authorized=false。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:32:04+08:00 · [C04-T02] 原订单提交前持久化契约
+
+- 状态：CODE_DONE（内部提交记录组件，非完整执行器）。
+- 来源：Alpha-X adaptive_live_executor.submit 的 intent_id/client_order_id、原日志、持仓 revision 和先落库后发送流程。
+- 文件：trading_engines/live_submission_record.py。
+- 内容：冻结已规范化的请求、资本绑定、授权版本、策略、持仓来源和风险证据，原账户/intent_id 唯一幂等；旧日志拥有原 intent ID，不能重发；新日志写入 SUBMITTED 仅表示待确认结果；UNKNOWN 写回仅作用于匹配原请求的 SUBMITTED/UNKNOWN 行，不覆盖已对账结果，不自动重试。
+- 仅持久化组件，没有注册执行入口或调用者，不连接交易所写入，不授予发送权限。后续需要原 LIVE 决策/风险/信号同事务、动态执行 fence 与两家实际交易所写入适配，才能形成完整执行闭环。
+- Git commit：待提交。
 - 测试/构建/部署/生产业务：未执行。

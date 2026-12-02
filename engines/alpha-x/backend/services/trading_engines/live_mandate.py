@@ -84,8 +84,8 @@ def authorization_evidence(connection, owner, account):
     elif saved['values'].get('execution_exchange') not in (None,saved['exchange']):
         reasons.append('LIVE_EXECUTION_EXCHANGE_CHANGED')
     symbols=sorted(set(settings.symbols)&set(mandate.symbols)) if settings and mandate else []
-    if settings and settings.execution_mode!='LIVE':
-        reasons.append('LIVE_SETTINGS_CONTRACT_NOT_MIGRATED')
+    # MatchSettings.execution_mode is the original matching mode (SHADOW).
+    # Capital execution mode belongs to accounts.execution_mode, checked above.
     if not symbols:
         reasons.append('LIVE_SYMBOL_NOT_AUTHORIZED')
     unresolved=connection.execute(text("""
