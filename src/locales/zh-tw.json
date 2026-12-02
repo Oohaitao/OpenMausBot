@@ -12117,6 +12117,7 @@
   "strategy.pythonDetail": "實驗詳情",
   "strategy.pythonContext": "凍結研究上下文",
   "strategy.pythonArtifactUnavailable": "工件不可用或雜湊不相符",
+  "strategy.pythonDownload": "下載工件",
   "strategy.pythonArtifacts": "工件清單",
   "strategy.schedule": "研究排程",
   "monitoring.host": "Bot 主機資源",

@@ -8,16 +8,16 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 21:51:44 +08:00
+- 最后更新时间：2026-12-02 22:26:25 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
 - 当前任务：继续研究与交易业务源码迁移
-- 必做源码任务：130 项
+- 必做源码任务：133 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：70 / 130
+- CODE_DONE：73 / 133
 - EXCLUDED：7 / 7
 - DOING：50
 - BLOCKED：1
@@ -87,7 +87,7 @@
 |---|---|---|---|
 | B01 | 策略定义及版本 | CODE_DONE | strategy_schema.py、holding_schema.py、strategy_versions.py、StrategyWorkspace.tsx |
 | B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
-| B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史和冻结工件已接；执行与继续研究待迁移 |
+| B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史、冻结数据及独立执行组件已迁移；完整工作流、续跑和任务接入待迁移 |
 | B04 | 回测与评估 | DOING | B04-01 已接入配置窗口回放；样本外评估和经典回测继续 |
 | B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。原自动审批与复议待迁移 |
 | B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker 已接；入场机会消费待迁移 |
@@ -232,6 +232,9 @@
 | B02-02 | B02 | 串行初始化、取消、证据计数与预算边界 | CODE_DONE | native_initialization.py、研究 Worker、初始化页面 |
 | B03-04 | B03 | 模板与 AI DSL 候选、回放和专业任务回执 | CODE_DONE | research_candidates.py、professional_quant.py、research_jobs.py |
 | B03-05 | B03 | Python 实验历史、源码证据、工件清单及原生页面 | CODE_DONE | python_laboratory.py、research_artifacts.py、research_experiment_source.py、PythonLaboratory.tsx、量化路由 |
+| B03-06 | B03 | Python 冻结数据及原工件读写契约 | CODE_DONE | research_dataset.py、research_artifacts.py、research_record_encoding.py |
+| B03-07 | B03 | Python 实验子进程与实验记录执行组件 | CODE_DONE | research_python_launcher.py、research_python_policy.py、research_process_runner.py、research_python_contract.py、research_python_experiment.py |
+| B03-08 | B03 | 已记录实验工件下载 | CODE_DONE | python_laboratory.py、quant_api.py、quant.ts、PythonLaboratory.tsx、三语文案 |
 
 | B05-01 | B05 | 原生审批预检、结构化审批及原策略席位事务 | CODE_DONE | strategy_review.py、StrategyEvidence.tsx、研究 Worker |
 | B06-01 | B06 | 策略池、匹配、激活及准入证据 | CODE_DONE | strategy_evidence.py、StrategyEvidence.tsx、原生工具 |
@@ -834,3 +837,32 @@
 - 静态核对：现有实验与任务表字段、工件标识及前端路由引用。未运行测试、构建、部署或业务请求。
 - 剩余：Python 生成及执行、研究续跑、完整诊断、下载和删除尚未迁移；不将历史展示等同于执行完成。
 - 下一任务：继续研究执行和交易计划消费链。
+
+### 2026-12-02 22:23:43 +08:00 · [B03-06] Python 研究冻结输入源码
+
+- 状态：CODE_DONE（冻结数据组件源码）；B03 父任务仍为 DOING。
+- 来源：Alpha-X research_artifacts.py、lab_configuration.py 的 factor_snapshot_metadata/coverage、agents/record_encoding.py。
+- 完成内容：复用原 v1/v2 工件格式、按时点可得的因子记录、闭合分钟与周期聚合、缺失率和资金费证据、哈希读取。
+- 适配内容：原 ORM 因子查询改用 native SQLAlchemy Core；复用已迁入的 MarketDataRepository、freeze_periods 与资金费读取。
+- 静态核对：工件路径、数据库字段、时间戳及证据边界。未调用冻结函数，未进行测试、构建、部署或生产数据写入。
+- 剩余：尚未接入完整实验执行；新闻因子独立发布时间证据及研究续跑仍需补齐；已按原研究窗口恢复可得的指标预热区间，不自动修复历史缺口。
+- 下一任务：Python 子进程执行契约和任务适配。
+
+### 2026-12-02 22:24:46 +08:00 · [B03-07] Python 实验独立执行组件
+
+- 状态：CODE_DONE（执行组件源码）；B03 父任务仍为 DOING。
+- 来源：Alpha-X research_python_launcher.py、research_python_policy.py、research_process_runner.py、research_schemas.py、ResearchTools.python。
+- 完成内容：复用原子进程与工件回执，接入原实验表、任务租约、同任务结果复用、源码归档及状态更新。
+- 适配内容：使用 native 数据库 Core；保留必要的进程边界、资源限制和证据校验，明确独立 UID/GID；不迁移旧模型平台。
+- 静态核对：实验表字段、原 runner 调用签名、输入输出与依赖声明。未运行任何 Python 实验、探针、测试、构建或部署。
+- 剩余：完整模型分步研究、实验复用跨任务因果核对、正式回放绑定、继续研究与自动调度；尚不开放 AI_PYTHON 入口。
+- 下一任务：继续研究任务业务适配。
+
+### 2026-12-02 22:26:25 +08:00 · [B03-08] 实验工件下载适配
+
+- 状态：CODE_DONE（源码）。
+- 来源：Alpha-X adaptive_research_routes.py 的 experiment artifacts 接口与 PythonExperimentDetail.tsx。
+- 完成内容：按账户与实验 ID 读取已记录的源码、结果、回执及日志工件，按原哈希校验后通过现有 Bot JSON 代理下载。
+- 适配内容：复用原生请求与页面组件；只支持原实验输出工件，不开放任意文件路径、大体积冻结数据或删除操作。
+- 静态核对：文件名、原 manifest、账户范围、API 与页面引用；未进行下载、运行测试、构建或部署。
+- 下一任务：完整 AI_PYTHON 分步工作流、研究续跑与正式回放绑定。

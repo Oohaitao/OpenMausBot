@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { QuantPythonDetail, QuantPythonHistory } from "../../../shared/quant-strategy";
 import { intlLocale, t } from "@/lib/i18n";
 import { useQuantQuery } from "./query";
+import { api, ApiError } from "@/state/api";
 
 const ITEMS = ["items"] as const;
 const NO_LISTS = [] as const;
@@ -9,6 +10,7 @@ const STATES = ["ALL", "RUNNING", "COMPLETED", "FAILED"] as const;
 const STATE_LABELS = { ALL: "strategy.pythonState.ALL", RUNNING: "strategy.pythonState.RUNNING",
   COMPLETED: "strategy.pythonState.COMPLETED", FAILED: "strategy.pythonState.FAILED" } as const;
 const PAGE_SIZE = 40;
+const DOWNLOADABLE = new Set(["research.py", "manifest.json", "result.json", "stdout.log", "stderr.log", "done.json", "diagnostics.json"]);
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
 export function PythonLaboratory({ accountId, revision }: { accountId: number; revision: number }) {
@@ -17,6 +19,8 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
   const [state, setState] = useState<typeof STATES[number]>("ALL");
   const [offset, setOffset] = useState(0);
   const [experiment, setExperiment] = useState("");
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const scope = { account_id: String(accountId) };
   const history = useQuantQuery<QuantPythonHistory>("/api/quant/strategy/python-lab?" + new URLSearchParams({
     ...scope, offset: String(offset), limit: String(PAGE_SIZE), query: search, state,
@@ -28,6 +32,26 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
   }) : null, revision, NO_LISTS);
   const evidence = detail?.data;
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
+  async function download(name: string, experimentId: string) {
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const artifact = await api<{ name: string; content_base64: string }>("/api/quant/strategy/python-artifact?" +
+        new URLSearchParams({ ...scope, experiment_id: experimentId, name }), { timeoutMs: 40_000 });
+      const binary = atob(artifact.content_base64);
+      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = artifact.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (error) {
+      setDownloadError(error instanceof ApiError ? error.message : t("strategy.pythonArtifactUnavailable"));
+    } finally {
+      setDownloading(false);
+    }
+  }
   return <div className="space-y-3 text-sm">
     <p className="text-xs text-ink-secondary">{t("strategy.pythonEvidenceOnly")}</p>
     <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setSearch(query); setOffset(0); setExperiment(""); }}>
@@ -77,7 +101,16 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{content ?? t("strategy.pythonArtifactUnavailable")}</pre>
       </details>)}
       <details><summary className="cursor-pointer">{t("strategy.pythonArtifacts")}</summary>
-        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{JSON.stringify(evidence.artifact_manifest_json.artifacts ?? [], null, 2)}</pre>
+        <ul className="space-y-2">
+          {[...new Set([...(evidence.previews["research.py"] !== null ? ["research.py"] : []),
+            ...(evidence.artifact_manifest_json.artifacts ?? []).map((item) => item.name)])].filter((name) => DOWNLOADABLE.has(name))
+            .map((name) => <li key={name} className="flex flex-wrap items-center gap-2">
+              <span translate="no">{name}</span>
+              <button type="button" className={CONTROL} disabled={downloading}
+                onClick={() => void download(name, evidence.id)}>{t("strategy.pythonDownload")}</button>
+            </li>)}
+        </ul>
+        {downloadError && <p role="alert" className="text-danger">{downloadError}</p>}
       </details>
     </section>}
   </div>;

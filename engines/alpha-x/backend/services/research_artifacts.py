@@ -25,7 +25,7 @@ def encoded(value):
 
 class ArtifactStore:
     def __init__(self, root=None):
-        self.root = Path(root or os.getenv('RESEARCH_ARTIFACT_ROOT', '/app/data/research-experiments')).absolute()
+        self.root = Path(root or os.getenv('RESEARCH_ARTIFACT_ROOT') or '/app/data/research-experiments').absolute()
         if any(p.is_symlink() for p in [self.root, *self.root.parents]):
             raise ValueError('PYTHON_ARTIFACT_PATH_INVALID')
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -83,3 +83,128 @@ class ArtifactStore:
         for path in entries:
             path.unlink()
         directory.rmdir()
+
+
+def freeze_dataset(store, request, bars, funding, *, factor_catalog=None, funding_coverage=None,
+                   factor_snapshot=None, configuration_snapshot=None):
+    from .strategy_backtester import verify_minutes
+    from services.factor_registry import FACTOR_BY_NAME
+    definitions = factor_catalog if factor_catalog is not None else FACTOR_BY_NAME
+    configured_names = {name for combo in request.factor_combinations for name in combo.factors}
+    names = sorted(configured_names or (definitions if request.factor_selection == 'AUTO' else request.factors))
+    from .strategy_schema import digest
+    import time
+    verify_minutes(bars)
+    if request.end > int(time.time()) or any(int(b['timestamp']) + 60 > request.end for b in bars):
+        raise ValueError('RESEARCH_FUTURE_DATA_REJECTED')
+    inside = [b for b in bars if request.start <= int(b['timestamp']) < request.end]
+    expected = (request.end // 60 - (request.start + 59) // 60)
+    if not inside or len(inside) < expected:
+        raise ValueError('RESEARCH_DATA_INCOMPLETE')
+    # The entire configured window is historical research evidence, not an OOS split.
+    cutoff = request.end
+    train = [b for b in bars if int(b['timestamp']) + 60 <= cutoff]
+    payload = {'research_start':request.start,
+        'warmup_policy':'Bars before research_start are indicator warmup only; never count them as events, returns or samples.',
+        'bars': [dict(b) for b in train],
+        'funding': {str(k): v for k, v in (funding or {}).items() if int(k) <= cutoff},
+        'configured_funding_rate': request.funding_rate,
+        'training_cutoff': cutoff, 'oos_included': False,
+        'evidence_kind': 'CONFIGURED_WINDOW_ROLLING_REPLAY', 'cost_basis': 'POSITION_MARGIN'}
+    if (not factor_snapshot or not factor_snapshot.get('snapshot_hash')
+            or not factor_snapshot.get('rows')):
+        raise ValueError('FACTOR_SNAPSHOT_REQUIRED')
+    payload['factor_snapshot'] = {
+        'source': factor_snapshot.get('source', 'postgresql.factor_values'),
+        'snapshot_hash': factor_snapshot['snapshot_hash'],
+        'factor_names': list(factor_snapshot.get('factor_names', [])),
+        'rows': [dict(row) for row in factor_snapshot.get('rows', [])],
+    }
+    if hasattr(bars, 'period_bars'):
+        from .research_period_data import ResearchMinutes
+        from .strategy_backtester import aggregate
+        from services.research_record_encoding import encode_record_groups
+        training_minutes = ResearchMinutes(train, bars.period_bars)
+        selected_periods = list(dict.fromkeys([*request.factor_periods, request.matching_timeframe]))
+        default_period = request.matching_timeframe
+        payload['periods'] = {period: {'interval': period,
+            'source': request.market_source, 'aggregation_engine': 'CLICKHOUSE',
+            'bars': encode_record_groups(aggregate(training_minutes, period))}
+            for period in selected_periods}
+        payload.pop('bars')
+        payload.update(schema_version='research_period_dataset_v2', bars_period=default_period,
+            bars_contract='Runtime dataset is a dict: dataset["bars"] aliases the selected period; dataset["periods"][period]["bars"] holds each selected timeframe. No minute bars are included. Canonical minute replay remains platform-only.')
+    raw = encoded(payload)
+    identifier = str(uuid4())
+    store.directory(identifier, create=True)
+    entry = store.write(identifier, 'dataset.json', raw)
+    # v2 exposes period aggregates to Python. Canonical minute inputs remain
+    # a separate immutable evidence file, never part of the model payload.
+    canonical = None
+    if 'periods' in payload:
+        canonical = store.write(identifier, 'canonical_minutes.json', {
+            'schema_version':'alpha_canonical_minutes_v1',
+            'training_cutoff':cutoff, 'bars':[dict(b) for b in train]})
+    manifest = {'schema_version': 'alpha_research_dataset_v1', 'dataset_id': identifier,
+        'account_id': request.account_id, 'symbol': request.symbol, 'market_source': request.market_source,
+        'start': request.start, 'end': request.end, 'observed_asof': int(time.time()),
+        'evidence_kind': 'CONFIGURED_WINDOW_ROLLING_REPLAY', 'cost_basis': 'POSITION_MARGIN',
+        'training_cutoff': cutoff, 'rows': len(train), 'data_hash': sha(raw),
+        'factor_definitions': [{'name': n, 'definition_hash': digest(definitions[n])}
+            for n in names],
+        'funding_coverage':funding_coverage, 'configured_funding_rate': request.funding_rate,
+        'funding_source': 'FROZEN_ACCOUNT_RESEARCH_CONFIGURATION' if request.funding_rate is not None else 'FROZEN_MARKET_EVIDENCE_IF_AVAILABLE',
+        'factor_catalog_hash': digest({n:definitions[n] for n in names}),
+        'factor_snapshot_hash': factor_snapshot['snapshot_hash'],
+        'factor_snapshot_row_count': len(factor_snapshot.get('rows', [])),
+         'factor_catalog': {n:definitions[n] for n in names}, 'files': [entry], 'quality': 'COMPLETE', 'oos_included': False}
+    if configuration_snapshot:
+        manifest.update(config_revision=configuration_snapshot.get('revision'),
+                       risk_version=configuration_snapshot.get('risk_policy_version'),
+                       factor_snapshot_id=configuration_snapshot.get('factor_snapshot_hash'),
+                       data_cutoff=request.end)
+    if 'periods' in payload:
+        manifest.update(schema_version='alpha_research_dataset_v2',
+            aggregation_engine='CLICKHOUSE', bars_period=payload['bars_period'],
+            rows=len(aggregate(training_minutes, default_period)), training_minute_rows=len(train),
+            period_rows={period:len(group['bars']['data']) if isinstance(group['bars'],dict) else len(group['bars']) for period,group in payload['periods'].items()},
+            minute_rows_for_platform_replay=len(bars))
+    manifest['retention_policy'] = 'DURABLE_RESEARCH_EVIDENCE'
+    if canonical:
+        manifest['canonical_minutes'] = canonical
+        manifest['files'].append(canonical)
+    store.write(identifier, 'manifest.json', manifest)
+    return manifest
+
+
+def read_frozen_replay(store, manifest):
+    """Reopen the exact frozen input, without requesting newer market data."""
+    raw=store.read(manifest['dataset_id'],'dataset.json')
+    if sha(raw)!=manifest['data_hash']:
+        raise ValueError('PYTHON_INPUT_HASH_MISMATCH')
+    payload=json.loads(raw)
+    if payload.get('training_cutoff')!=manifest['training_cutoff'] or payload.get('oos_included') is not False:
+        raise ValueError('RESEARCH_FROZEN_EVIDENCE_MISMATCH')
+    if 'periods' in payload:
+        proof=manifest.get('canonical_minutes')
+        if not proof or proof.get('name')!='canonical_minutes.json':
+            raise ValueError('RESEARCH_CANONICAL_MINUTES_NOT_ARCHIVED')
+        minute_raw=store.read(manifest['dataset_id'],proof['name'])
+        if sha(minute_raw)!=proof['sha256'] or len(minute_raw)!=proof['bytes']:
+            raise ValueError('RESEARCH_CANONICAL_MINUTES_HASH_MISMATCH')
+        canonical=json.loads(minute_raw)
+        if canonical.get('training_cutoff')!=manifest['training_cutoff']:
+            raise ValueError('RESEARCH_FROZEN_EVIDENCE_MISMATCH')
+        from .research_period_data import ResearchMinutes
+        periods={}
+        for period,group in payload['periods'].items():
+            rows=group['bars']
+            periods[period]=[dict(zip(rows['columns'],r)) for r in rows['data']] if isinstance(rows,dict) else rows
+        bars=ResearchMinutes(canonical['bars'],periods)
+    else:
+        bars=payload['bars']
+    from .strategy_backtester import verify_minutes
+    verify_minutes(bars)
+    if any(int(row['timestamp'])+60>manifest['training_cutoff'] for row in bars):
+        raise ValueError('RESEARCH_FUTURE_DATA_REJECTED')
+    return bars,{int(k):v for k,v in payload['funding'].items()},payload['factor_snapshot']

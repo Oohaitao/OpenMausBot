@@ -7839,6 +7839,7 @@
   "strategy.pythonDetail": "实验详情",
   "strategy.pythonContext": "冻结研究上下文",
   "strategy.pythonArtifactUnavailable": "工件不可用或哈希不匹配",
+  "strategy.pythonDownload": "下载工件",
   "strategy.pythonArtifacts": "工件清单",
   "strategy.schedule": "研究调度",
   "monitoring.host": "Bot 主机资源",

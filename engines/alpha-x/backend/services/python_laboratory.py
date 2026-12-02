@@ -1,4 +1,5 @@
 """Native read-only laboratory history using the original research evidence tables."""
+from base64 import b64encode
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -6,7 +7,7 @@ from sqlalchemy import text
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
-from services.research_artifacts import ArtifactStore, sha
+from services.research_artifacts import ArtifactStore, MAX_ARTIFACT, sha
 from services.research_experiment_source import load_verified_source
 
 
@@ -97,3 +98,32 @@ def experiment_detail(owner, account, experiment):
                      'bars_period', 'period_rows', 'rows', 'oos_included', 'aggregation_engine') if key in dataset},
     }
     return result
+
+
+def read_experiment_artifact(owner, account, experiment, name):
+    with read_engine().connect() as connection:
+        require_owned_account(account, owner, connection=connection)
+        row = connection.execute(text("""
+            SELECT e.id,e.code_sha256,e.artifact_manifest_json FROM adaptive_research_experiments AS e
+            JOIN adaptive_strategy_research_jobs AS j ON j.id=e.job_id AND j.account_id=e.account_id
+            WHERE e.id=:experiment AND j.owner_id=:owner AND j.account_id=:account
+        """), {'experiment':experiment,'owner':owner,'account':account}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, 'Research experiment not found')
+    manifest = row['artifact_manifest_json']
+    files = {item['name']: item for item in manifest.get('artifacts', [])}
+    if name not in files and not (name == 'research.py' and manifest.get('source_archive')):
+        raise HTTPException(404, 'Artifact not found')
+    try:
+        store = ArtifactStore()
+        if name == 'research.py':
+            raw = load_verified_source(SimpleNamespace(**dict(row)), store).encode()
+            expected = row['code_sha256']
+        else:
+            raw = store.read(experiment, name, MAX_ARTIFACT)
+            expected = files[name]['sha256']
+        if sha(raw) != expected:
+            raise ValueError('PYTHON_ARTIFACT_HASH_MISMATCH')
+    except (ValueError, OSError) as error:
+        raise HTTPException(409, 'Artifact unavailable or hash mismatch') from error
+    return {'name':name,'sha256':expected,'bytes':len(raw),'content_base64':b64encode(raw).decode('ascii')}

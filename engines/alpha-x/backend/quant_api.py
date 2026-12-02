@@ -36,7 +36,7 @@ from services.market_regime import market_regime
 from services.native_initialization import cancel as cancel_initialization, initialize
 from services.native_research_schedule import ResearchScheduleWrite, read_schedule, save_schedule
 from services.quant_diagnostics import diagnostics
-from services.python_laboratory import listing as list_python_experiments, experiment_detail
+from services.python_laboratory import listing as list_python_experiments, experiment_detail, read_experiment_artifact
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
@@ -436,6 +436,12 @@ def python_lab(account_id: AccountId, x_quant_user_id: QuantUserId,
 @app.get('/strategy/python-experiment')
 def python_experiment(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID):
     return experiment_detail(x_quant_user_id, account_id, str(experiment_id))
+
+
+@app.get('/strategy/python-artifact')
+def python_artifact(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID,
+                    name: Literal['research.py','manifest.json','result.json','stdout.log','stderr.log','done.json','diagnostics.json']):
+    return read_experiment_artifact(x_quant_user_id, account_id, str(experiment_id), name)
 
 
 @app.get('/strategy/research-job')

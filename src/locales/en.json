@@ -7915,6 +7915,7 @@
   "strategy.pythonDetail": "Experiment detail",
   "strategy.pythonContext": "Frozen research context",
   "strategy.pythonArtifactUnavailable": "Artifact unavailable or hash mismatch",
+  "strategy.pythonDownload": "Download artifact",
   "strategy.pythonArtifacts": "Artifact manifest",
   "strategy.schedule": "Research schedule",
   "monitoring.host": "Bot host resources",
