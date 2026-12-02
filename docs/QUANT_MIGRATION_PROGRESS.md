@@ -14,15 +14,15 @@
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S04（M01、M04、M06、M11、M12）
-- 当前任务：S04 部分交付；M12 源码完成，M01/M04/M06 继续，M11 手动委托写入源码操作受工具限制阻塞。
+- 当前任务：S04 继续交付；M01/M06/M12 源码完成，M04 剩余跨存储账户删除与模型专属配置，M11 手动委托写入受工具限制阻塞。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：114 / 153
+- CODE_DONE：116 / 153
 - EXCLUDED：7 / 7
-- DOING：32
+- DOING：30
 - BLOCKED：2
 - TODO：5
-- 下一任务：继续 M01/M04/M06 的原业务覆盖；M11 保留明确阻塞；其余按 S05-S10 推进。
+- 下一任务：M04 账户删除跨存储依赖与模型专属配置映射；M11 保留工具阻塞；其余按 S05-S10 推进。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -51,12 +51,12 @@
 
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
-| M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | DOING | S04：双交易所当前权益与历史权益分列、近期分析/决策、账户快照时间线及行情回放入口已接；原连续事件播放与全账户总览仍待收口。 |
+| M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | CODE_DONE | S04：全账户资产总览（分来源、时间及账户钻取）、原新旧账户快照证据、逐事件播放/暂停/步进与历史行情回放已接。沿用统一头像，不复制旧 sprite。仅源码完成。 |
 | M02 | 市场行情（`klines`） | DOING | 已接市场与行情时间线、实时观测和已选账户持仓，继续核对与原行情页的观测范围 |
 | M03 | 宏观情报（`macro-intelligence`） | CODE_DONE | MacroWorkspace.tsx、news_signal_routes.py；原生宏观摘要、同期市场、来源、计划和历史任务 |
-| M04 | AI Trader（`trader-management`） | DOING | S04：账户重命名、自动匹配/记忆、标的周期、账户行情配置、六角色设置、原生运行回执已接；Classic 创建/运行设置编辑、原账户删除及完整旧配置映射未收口。 |
+| M04 | AI Trader（`trader-management`） | DOING | S04：Classic/Adaptive 创建、暂停后 Classic 运行参数与信号池编辑、旧模型行情配置只读、角色及运行证据已接；原跨库/GBrain 依赖删除和旧模型专属配置映射仍待收口。Classic 执行归属仍为 Alpha-X。 |
 | M05 | 因子中心（`factor-library`） | DOING | 表达式维护、历史、有效性和冻结已接入。原完整研究视图待核对 |
-| M06 | 策略实验室（`strategy-lab`） | DOING | S04：统一账户跳转，已合入的研究、审批、影子准入和再验证证据已接页面；策略排名/因子评分及记忆视图仍须完成原功能覆盖。 |
+| M06 | 策略实验室（`strategy-lab`） | CODE_DONE | S04：策略历史回放净收益排名、因子评分（IC/ICIR、符号一致率、7日IC）、账户策略记忆及回执接入；复用原研究、审批、策略池与再验证页面。仅源码完成。 |
 | M07 | 信号中心（`signal-management`） | DOING | SignalWorkspace.tsx；市场及钱包信号池、真实状态和回放，原盘中节奏待适配 |
 | M08 | 交易分析（`attribution`） | DOING | 账户及策略版本级的实际账本和对账状态已接，原决策归因流程继续 |
 | M09 | 交易所管理（`exchange-management`） | CODE_DONE | TradingWorkspaces.tsx；加密维护、账户绑定、删除、连接能力及余额检查 |
@@ -1160,3 +1160,19 @@
 原源码核对范围：Alpha-X steady-trader/SteadyTrader.tsx、TraderManagement.tsx、strategy-lab 页面，api/hyperliquid_routes.py、api/binance_routes.py、agent_config_routes.py、trader_runtime_routes.py、services/market_context/configuration.py。S04 尚未全部完成，不将只读页面视为手动交易交付。
 
 静态核对：Python AST、三语 JSON 唯一键及页面国际化引用、Git diff 检查。首次补丁生成脚本引号错误已修正。未测试、构建、启动、部署、实际业务调用、模型调用、交易及生产数据修改。
+
+
+## 2026-12-03 · S04 第二批：交易中心、策略实验室、Classic 配置
+
+基线：main `63cce7339`。本轮仅源码。
+
+| 子任务 | 父任务 | 状态 | 实现 |
+|---|---|---|---|
+| M01-S04-02 | M01 | CODE_DONE | trading_portfolio.portfolio_overview：所有所属账户的最新独立账本/Binance/Hyperliquid 权益及观测时间，账户钻取、隐藏账户筛选。避免重复汇总同一资本。 |
+| M01-S04-03 | M01 | CODE_DONE | market_evidence、CollectionTimeline：旧 ClickHouse 快照及新 agent_runs 的已保存原生事实和回执，关联真实周期完成事件，播放/暂停/步进，按事件可见性呈现历史回执。 |
+| M06-S04-02 | M06 | CODE_DONE | strategy_evidence.research_rankings、StrategyRankings：复用原 rolling_replay 扣费净收益，最近200个所属评估取前20，标注不同窗口不可作共同窗口比较。因子最新 IC/ICIR、原始符号一致率、样本量、7日IC趋势；限定注册因子。 |
+| M06-S04-03 | M06 | CODE_DONE | 复用 QuantMemoryHistory，以当前策略账户显示本地证据、远端GBrain引用与投递回执，无新记忆库。 |
+| M04-S04-02 | M04 | CODE_DONE | Classic/Adaptive 创建及原账户运行配置：Classic 默认停用；原执行器暂停后才能编辑价格阈值、定时周期、交易所和信号池，不接执行器启停写入。 |
+| M04-S04-03 | M04 | DOING | 原账户/模型行情配置已只读展示；尚未完成旧模型到统一 Bot 角色的明确映射及实际消费、跨库账户删除及GBrain依赖核对。 |
+
+M01/M06 页面源码收口；不将全账户独立权益重复相加，不复制旧 sprite；Classic 不切换执行器。M04 仍 DOING，M11 先前工具阻塞未解决，本轮没有再次尝试被拦截的手动委托写入。未执行测试、构建、部署、实际 API、数据库写入、交易或模型调用。Python AST、国际化键引用、JSON唯一键及 git diff --check 静态检查。

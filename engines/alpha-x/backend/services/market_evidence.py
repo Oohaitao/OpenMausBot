@@ -23,6 +23,93 @@ TIMELINE_EVENTS = {
 }
 
 
+def _native_snapshots(account_id,source,symbol=None):
+    with read_engine().connect() as connection:
+        rows=connection.execute(text("""
+            SELECT * FROM (SELECT DISTINCT ON (snapshot_id) snapshot_id,
+              prompt_metadata->'request_facts'->>'symbol' AS symbol,
+              prompt_metadata->'request_facts'->'cycle_envelope'->>'market_asof' AS asof,
+              COALESCE(started_at,created_at) AS started_at
+            FROM agent_runs WHERE account_id=:account AND snapshot_id IS NOT NULL
+              AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
+              AND prompt_metadata->'request_facts'->'market'->>'market_source'=:source
+              AND (CAST(:symbol AS text) IS NULL OR prompt_metadata->'request_facts'->>'symbol'=:symbol)
+            ORDER BY snapshot_id,COALESCE(started_at,created_at),run_id) AS snapshots
+            ORDER BY started_at DESC,snapshot_id DESC LIMIT 50
+        """),{'account':account_id,'source':source,'symbol':symbol}).mappings().all()
+    return sorted([{'snapshot_id':r['snapshot_id'],'symbol':r['symbol'],
+                    'observed_at':int(r['asof']) if r['asof'] else _run_time(r['started_at']),
+                    'cycle_status':None,'basis':'native_receipt'} for r in rows],
+                  key=lambda r:(r['observed_at'],r['snapshot_id']),reverse=True)[:50]
+
+
+def _native_evidence(account_id,symbol,source,snapshot_id):
+    with read_engine().connect() as connection:
+        rows=connection.execute(text("""
+            SELECT run_id,agent_key,status,latency_ms,error_code,prompt_metadata,
+                   COALESCE(started_at,created_at) AS started_at,finished_at
+            FROM agent_runs WHERE account_id=:account AND snapshot_id=:snapshot
+              AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
+              AND prompt_metadata->'request_facts'->>'symbol'=:symbol
+              AND prompt_metadata->'request_facts'->'market'->>'market_source'=:source
+            ORDER BY COALESCE(started_at,created_at),run_id LIMIT 100
+        """),{'account':account_id,'snapshot':snapshot_id,'symbol':symbol,'source':source}).mappings().all()
+        cycle_events=connection.execute(text("""
+            SELECT id,event_type,occurred_at,payload FROM adaptive_engine_events
+            WHERE account_id=:account AND symbol=:symbol
+              AND event_type IN ('LIVE_CYCLE_COMPLETED','SHADOW_CYCLE_COMPLETED')
+              AND payload->>'market_source'=:source
+              AND jsonb_exists_any(COALESCE(payload::jsonb->'agent_run_ids','[]'::jsonb),CAST(:ids AS text[]))
+            ORDER BY occurred_at,id
+        """),{'account':account_id,'symbol':symbol,'source':source,
+              'ids':[row['run_id'] for row in rows]}).mappings().all() if rows else []
+    if not rows:
+        return None
+    first=rows[0]['prompt_metadata']['request_facts']
+    result={'snapshot_id':snapshot_id,'observed_at':int(first['cycle_envelope']['market_asof']),
+            'basis':'native_receipt','analysis':None,'decision':None,'reflection':None,'runs':[],'events':[]}
+    for row in rows:
+        at=_run_time(row['started_at'])
+        finished=_run_time(row['finished_at'])
+        fields=('run_id','agent_key','status','latency_ms','error_code')
+        result['runs'].append({**{key:row[key] for key in fields},'started_at':at,'finished_at':finished})
+        role=row['agent_key']
+        meta=row['prompt_metadata']
+        result['events'].append({'run_id':row['run_id'],'type':role.upper()+'_STARTED',
+            'timestamp':row['started_at'].replace(tzinfo=row['started_at'].tzinfo or timezone.utc).isoformat(),'approved':None})
+        if finished is not None:
+            value=meta.get('result') or {}
+            result['events'].append({'run_id':row['run_id'],'type':role.upper()+'_'+row['status'].upper(),
+                'timestamp':row['finished_at'].replace(tzinfo=row['finished_at'].tzinfo or timezone.utc).isoformat(),
+                'approved':None,'result':value if row['status']=='completed' else None})
+            if row['status']=='completed':
+                ref={'run_id':row['run_id'],'observed_at':finished}
+                if role=='analysis':
+                    result['analysis']={**ref,'summary':value.get('summary'),'direction':None,'confidence':None}
+                elif role=='decision':
+                    intent=value.get('intent') or {}
+                    result['decision']={**ref,'operation':intent.get('operation') or value.get('plan_action'),
+                        'direction':intent.get('direction'),'confidence':intent.get('confidence'),
+                        'entry':_price(intent,'entry_plan'),'stop_loss':_price(intent,'stop_loss'),
+                        'take_profit':_price(intent,'take_profit'),'shadow':meta.get('execution_mode')=='SHADOW'}
+                elif role=='reflection':
+                    result['reflection']=ref
+    from datetime import datetime
+    for event in cycle_events:
+        result['events'].append({'run_id':event['id'],'type':event['event_type'],
+            'timestamp':datetime.fromtimestamp(event['occurred_at'],timezone.utc).isoformat(),
+            'approved':None,'result':event['payload']})
+    result['events'].sort(key=lambda event:(int(datetime.fromisoformat(event['timestamp']).timestamp()),
+        event['type'].endswith('CYCLE_COMPLETED'),event['timestamp'],event['run_id']))
+    return result
+
+
+def _combine_snapshots(legacy,native):
+    by_id={item['snapshot_id']:item for item in legacy}
+    by_id.update({item['snapshot_id']:item for item in native})
+    return sorted(by_id.values(),key=lambda item:(item['observed_at'],item['snapshot_id']),reverse=True)[:50]
+
+
 def list_market_snapshots(account_id, symbol, source):
     rows = get_clickhouse_client().query(
         f'''SELECT snapshot_id, max(ts) FROM decision_context_snapshots FINAL
@@ -30,7 +117,8 @@ def list_market_snapshots(account_id, symbol, source):
         GROUP BY snapshot_id ORDER BY max(ts) DESC, snapshot_id DESC LIMIT 50''',
         parameters={'account': account_id, 'symbol': symbol, 'source': source},
     ).result_rows
-    return [{'snapshot_id': snapshot_id, 'observed_at': int(utc_seconds(ts))} for snapshot_id, ts in rows]
+    return _combine_snapshots([{'snapshot_id': snapshot_id, 'observed_at': int(utc_seconds(ts))} for snapshot_id, ts in rows],
+                              _native_snapshots(account_id,source,symbol))
 
 
 def _latest_result(client, table, parameters):
@@ -51,6 +139,9 @@ def _price(intent, key):
 
 
 def read_market_evidence(account_id, symbol, source, snapshot_id):
+    native=_native_evidence(account_id,symbol,source,snapshot_id)
+    if native is not None:
+        return {key:value for key,value in native.items() if key not in ('runs','events','reflection')}
     client = get_clickhouse_client()
     parameters = {'account': account_id, 'symbol': symbol, 'source': source, 'snapshot': snapshot_id}
     rows = client.query(
@@ -90,8 +181,8 @@ def list_account_timeline(account_id, source):
           AND JSONExtractString(payload, 'market_source') = {source:String}
         GROUP BY snapshot_id ORDER BY max(ts) DESC, snapshot_id DESC LIMIT 50
     ''', parameters={'account': account_id, 'source': source}).result_rows
-    return [{'snapshot_id': snapshot_id, 'symbol': symbol, 'observed_at': int(utc_seconds(ts)),
-             'cycle_status': status or None} for snapshot_id, symbol, ts, status in rows]
+    return _combine_snapshots([{'snapshot_id': snapshot_id, 'symbol': symbol, 'observed_at': int(utc_seconds(ts)),
+             'cycle_status': status or None} for snapshot_id, symbol, ts, status in rows],_native_snapshots(account_id,source))
 
 
 def _run_time(value):
@@ -99,6 +190,9 @@ def _run_time(value):
 
 
 def read_account_timeline(account_id, symbol, source, snapshot_id):
+    native=_native_evidence(account_id,symbol,source,snapshot_id)
+    if native is not None:
+        return native
     result = read_market_evidence(account_id, symbol, source, snapshot_id)
     reflection, _ = _latest_result(get_clickhouse_client(), 'trade_reflections',
                                    {'account': account_id, 'symbol': symbol, 'snapshot': snapshot_id})

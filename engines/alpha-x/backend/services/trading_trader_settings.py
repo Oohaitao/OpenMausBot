@@ -15,19 +15,30 @@ from services.trading_settings import trading_write_engine
 
 def create_trader(owner, draft):
     values = MatchSettings(default_timeframe=draft.matching_timeframe, market_source=draft.exchange)
+    engine=draft.engine_type
     with trading_write_engine().begin() as connection:
+        connection.execute(text("SELECT id FROM users WHERE id=:owner FOR UPDATE"),{'owner':owner})
+        if connection.execute(text("SELECT EXISTS(SELECT 1 FROM accounts WHERE user_id=:owner AND name=:name AND NOT is_deleted AND is_active='true')"),{'owner':owner,'name':draft.name}).scalar_one():
+            raise HTTPException(409,'TRADER_NAME_ALREADY_EXISTS')
         account = connection.execute(text('''
             INSERT INTO accounts (user_id, version, name, account_type, engine_type, execution_mode,
                 auto_trading_enabled, is_active, model, base_url, api_key, initial_capital, current_cash,
                 frozen_cash, hyperliquid_enabled, max_leverage, default_leverage, show_on_dashboard)
-            SELECT id, 'v1', :name, 'AI', 'FACTOR_DRIVEN', 'SHADOW', 'false', 'true', '', '', '',
+            SELECT id, 'v1', :name, 'AI', :engine, :mode, 'false', 'true', '', '', '',
                 :capital, :capital, 0, 'false', 3, 1, true
             FROM users WHERE id = :owner AND is_active = 'true'
             RETURNING id
-        '''), {'owner': owner, 'name': draft.name, 'capital': draft.initial_capital}).scalar_one_or_none()
+        '''), {'owner': owner, 'name': draft.name, 'capital': draft.initial_capital,'engine':engine,'mode':'SHADOW' if engine=='FACTOR_DRIVEN' else 'LIVE'}).scalar_one_or_none()
         if account is None:
             raise HTTPException(404, 'Trader identity not found')
-        _save_settings(connection, account, 0, values)
+        if engine=='FACTOR_DRIVEN':
+            _save_settings(connection, account, 0, values)
+        else:
+            connection.execute(text("""
+                INSERT INTO account_strategy_configs(account_id,price_threshold,trigger_interval,enabled,
+                    scheduled_trigger_enabled,exchange)
+                VALUES (:account,1,150,'false',true,:exchange)
+            """),{'account':account,'exchange':draft.exchange})
     return {'id': account}
 
 
@@ -123,3 +134,35 @@ def save_role(owner,draft):
               memory_write_enabled=EXCLUDED.memory_write_enabled,updated_at=CURRENT_TIMESTAMP
         """),values)
     return {'account_id':draft.account_id,'role':draft.role,'saved':True}
+
+def save_classic_settings(owner,draft):
+    """Edit existing Classic settings while the original executor retains ownership."""
+    with trading_write_engine().begin() as connection:
+        require_owned_account(draft.account_id,owner,connection=connection)
+        args={'account':draft.account_id,'owner':owner}
+        account=connection.execute(text("""
+            SELECT engine_type,auto_trading_enabled FROM accounts
+            WHERE id=:account AND user_id=:owner AND NOT is_deleted FOR UPDATE
+        """),args).mappings().one()
+        if account['engine_type']!='CONFIG_DRIVEN':
+            raise HTTPException(409,'CLASSIC_ACCOUNT_REQUIRED')
+        if account['auto_trading_enabled']=='true':
+            raise HTTPException(409,'CLASSIC_PAUSE_IN_ORIGINAL_EXECUTOR_REQUIRED')
+        ids=sorted(set(draft.signal_pool_ids))
+        if ids:
+            valid=connection.execute(text("""
+                SELECT id FROM signal_pools WHERE id=ANY(:ids) AND NOT is_deleted AND exchange=:exchange
+            """),{'ids':ids,'exchange':draft.exchange}).scalars().all()
+            if set(valid)!=set(ids):
+                raise HTTPException(422,'CLASSIC_SIGNAL_POOL_SCOPE_INVALID')
+        connection.execute(text("""
+            INSERT INTO account_strategy_configs(account_id,price_threshold,trigger_interval,enabled,
+                scheduled_trigger_enabled,signal_pool_id,signal_pool_ids,exchange)
+            VALUES (:account,:price_threshold,:trigger_interval,'false',:scheduled_trigger_enabled,NULL,:ids,:exchange)
+            ON CONFLICT(account_id) DO UPDATE SET price_threshold=EXCLUDED.price_threshold,
+              trigger_interval=EXCLUDED.trigger_interval,enabled='false',
+              scheduled_trigger_enabled=EXCLUDED.scheduled_trigger_enabled,
+              signal_pool_id=NULL,signal_pool_ids=EXCLUDED.signal_pool_ids,
+              exchange=EXCLUDED.exchange,updated_at=CURRENT_TIMESTAMP
+        """),{**args,**draft.model_dump(),'ids':json.dumps(ids)})
+    return {'id':draft.account_id,'saved':True,'enabled':False}

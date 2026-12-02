@@ -5,6 +5,8 @@ import { intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { StrategyRankings } from "./StrategyRankings";
+import { QuantMemoryHistory } from "../memory/QuantMemoryHistory";
 import { quantAccountId,quantHref } from "./location";
 
 interface Evidence {
@@ -31,6 +33,8 @@ const NO_LISTS = [] as const;
 export function StrategyEvidence({ revision, versionId }: { revision: number; versionId?: string }) {
   const [accountId, setAccountId] = useState(quantAccountId);
   const [refresh, setRefresh] = useState(0);
+  const [rankings,setRankings]=useState(false);
+  const [memory,setMemory]=useState(false);
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const evidence = useQuantQuery<Evidence>(
@@ -49,6 +53,14 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
     </label>}
     {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
     {account && <a className="inline-flex min-h-10 items-center rounded-lg border border-hairline px-3 text-sm hover:bg-raised" href={quantHref("risk",account.id)}>{t("trading.admissions")}</a>}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={event=>setRankings(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("strategy.replayRanking")}</summary>
+      {rankings && <StrategyRankings key={account.id} account={account.id} revision={revision+refresh}/>}
+    </details>}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={event=>setMemory(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("strategy.memoryEvidence")}</summary>
+      {memory && <QuantMemoryHistory key={account.id} fixedAccount={account.id}/>}
+    </details>}
     {account && versionId && <ReviewControls key={account.id + ":" + versionId} account={account.id}
       version={versionId} onSubmitted={() => setRefresh((value) => value + 1)} />}
     {account && <MatchControls key={account.id} account={account.id}

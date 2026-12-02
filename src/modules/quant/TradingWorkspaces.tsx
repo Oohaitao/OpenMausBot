@@ -7,7 +7,7 @@ import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
   FillAttribution, PortfolioSource, PositionCoverage, TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
-  TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun,
+  TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun, TradingOverview,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -286,12 +286,33 @@ function FillRecords({ fills }: { fills: TradingFill[] }) {
     ] }))} />;
 }
 
+const OVERVIEW_LISTS=["items"] as const;
+function AllAccountOverview({revision,select}:{revision:number;select:(id:string)=>void}) {
+  const [all,setAll]=useState(false);
+  const overview=useQuantQuery<TradingOverview>("/api/quant/trading/overview",revision,OVERVIEW_LISTS,60_000);
+  const data=overview?.data;
+  return <Panel title="trading.allAccounts">
+    <QueryStatus error={overview?.error} loading={!overview}/>
+    <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={all} onChange={event=>setAll(event.target.checked)}/>{t("trading.showHiddenAccounts")}</label>
+    <p className="text-xs text-ink-secondary">{t("trading.separateEquityHelp")}</p>
+    {data && <Records columns={["quant.account","trading.executionMode","trading.ledger","trading.binanceEquity","trading.hyperliquidEquity"]}
+      records={data.items.filter(item=>all||item.show_on_dashboard).map(item=>({key:item.id,cells:[
+        <button className="text-start underline underline-offset-2" onClick={()=>select(String(item.id))}>{item.name}</button>,item.execution_mode,
+        ...(["ledger","binance","hyperliquid"] as const).map(source=><div key={source}>
+          <div>{formatNumber(item.equity[source]?.equity)}</div><time className="text-xs text-ink-secondary">{formatTime(item.equity[source]?.observed_at)}</time>
+        </div>)
+      ]}))}/>}
+    {data?.hyperliquid_equity!=="available" && data && <p className="text-xs text-ink-secondary">{t("trading.snapshotUnavailable")} · Hyperliquid</p>}
+  </Panel>;
+}
+
 export function PortfolioWorkspace() {
   const [timelineSource,setTimelineSource]=useState<QuantSource>("binance");
   const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000);
   const data = workspace.query?.data;
   return <section className={PAGE}>
     <AccountToolbar title="trading.portfolio" {...workspace} />
+    <AllAccountOverview revision={workspace.revision} select={workspace.selectAccount}/>
     <PortfolioAccountStatus {...workspace} />
     {data && <>
       <AccountLinks accountId={data.account.id}/>
@@ -435,13 +456,13 @@ export function TraderWorkspace() {
       </Panel>
       {workspace.account && <RenameTrader key={workspace.account.id+":"+workspace.account.name}
         account={workspace.account.id} name={workspace.account.name} onSaved={workspace.refresh}/>}
-      {data.classic_strategy && <Panel title="trading.classicSettings">
-        <Fields fields={[
-          ["trading.source", venue(data.classic_strategy.exchange)], ["trading.state", status(data.classic_strategy.enabled)],
-          ["trading.triggerInterval", formatNumber(data.classic_strategy.trigger_interval)],
-          ["trading.scheduledTrigger", status(data.classic_strategy.scheduled_trigger_enabled)],
-          ["trading.signalPools", data.classic_strategy.signal_pool_ids ?? data.classic_strategy.signal_pool_id],
-        ]} />
+      {data.account.engine_type==="CONFIG_DRIVEN" && <Panel title="trading.classicSettings">
+        {data.classic_strategy && <Fields fields={[
+          ["trading.state",status(data.classic_strategy.enabled)],
+          ["trading.triggerInterval",formatNumber(data.classic_strategy.trigger_interval)],
+          ["trading.source",venue(data.classic_strategy.exchange)]
+        ]}/>}
+        <ClassicSettingsEditor key={data.account.id+":"+JSON.stringify(data.classic_strategy)} data={data} onSaved={workspace.refresh}/>
       </Panel>}
       {data.account.engine_type === "FACTOR_DRIVEN" && <Panel title="trading.adaptiveSettings">
         {data.adaptive_settings && <Fields fields={[
@@ -469,6 +490,13 @@ export function TraderWorkspace() {
               stored={data.agents.find(agent=>agent.agent_key===role)} onSaved={workspace.refresh}/>)}
         </div>
       </Panel>
+      {!!data.legacy_profiles?.length && <Panel title="trading.legacyProfiles">
+        <p className="text-sm text-ink-secondary">{t("trading.legacyProfilesHelp")}</p>
+        {data.legacy_profiles.map(profile=><details key={profile.key}>
+          <summary className="cursor-pointer break-all text-xs">{profile.key}</summary>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(profile.value,null,2)}</pre>
+        </details>)}
+      </Panel>}
       <Panel title="trading.runHistory"><RunRecords runs={data.runs??[]}/></Panel>
       <Panel title="trading.agentBindings">
         <p className="text-sm text-ink-secondary">{t("trading.modelBindingHelp")}</p>
@@ -507,6 +535,55 @@ type MarketProfile = {
   config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[]};
 };
 const PROFILE_LISTS=["supported_points","counts"] as const;
+
+function ClassicSettingsEditor({data,onSaved}:{data:TradingTrader;onSaved:()=>void}) {
+  const stored=data.classic_strategy;
+  const [source,setSource]=useState<QuantSource>(stored?.exchange??"hyperliquid");
+  const [selected,setSelected]=useState<number[]>(()=>{
+    try {
+      const ids=JSON.parse(stored?.signal_pool_ids??"null");
+      return Array.isArray(ids)?ids.filter(id=>Number.isInteger(id)):stored?.signal_pool_id?[stored.signal_pool_id]:[];
+    } catch {return stored?.signal_pool_id?[stored.signal_pool_id]:[];}
+  });
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function save(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();setPending(true);setError("");
+    const fields=new FormData(event.currentTarget);
+    try{
+      await api("/api/quant/trading/classic-settings",{method:"POST",body:JSON.stringify({
+        account_id:data.account.id,exchange:source,price_threshold:Number(fields.get("price_threshold")),
+        trigger_interval:Number(fields.get("trigger_interval")),scheduled_trigger_enabled:fields.get("scheduled")==="on",
+        signal_pool_ids:selected})});
+      onSaved();
+    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setPending(false);}
+  }
+  return <form className="space-y-3" onSubmit={event=>void save(event)}>
+    <p className="text-sm text-ink-secondary">{t("trading.classicOwnerHelp")}</p>
+    <fieldset disabled={pending||data.account.auto_trading_enabled} className="grid gap-2 sm:grid-cols-2">
+      <label className="grid gap-1 text-sm">{t("trading.source")}
+        <select className={CONTROL} value={source} onChange={event=>{setSource(event.target.value as QuantSource);setSelected([]);}}>
+          <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm">{t("trading.triggerInterval")}
+        <input className={CONTROL} name="trigger_interval" type="number" min={30} max={86400} defaultValue={stored?.trigger_interval??150} required/>
+      </label>
+      <label className="grid gap-1 text-sm">{t("trading.priceThreshold")}
+        <input className={CONTROL} name="price_threshold" type="number" step="any" min={0.0001} max={10} defaultValue={stored?.price_threshold??1} required/>
+      </label>
+      <label className="flex gap-2 items-center text-sm"><input name="scheduled" type="checkbox" defaultChecked={stored?.scheduled_trigger_enabled??true}/>{t("trading.scheduledTrigger")}</label>
+      <fieldset className="space-y-1 sm:col-span-2"><legend>{t("trading.signalPools")}</legend>
+        {(data.signal_pools??[]).filter(pool=>pool.exchange===source).map(pool=><label key={pool.id} className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={selected.includes(pool.id)} onChange={event=>setSelected(old=>event.target.checked?[...old,pool.id]:old.filter(id=>id!==pool.id))}/>{pool.pool_name}
+        </label>)}
+      </fieldset>
+      <button className={CONTROL} type="submit">{t("trading.saveTraderSettings")}</button>
+    </fieldset>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+  </form>;
+}
 
 function MarketProfilePanel({account}:{account:number}) {
   const [revision,setRevision]=useState(0);
@@ -672,7 +749,7 @@ function CreateTrader({ onCreated }: { onCreated: (id: number) => void }) {
     try {
       const { id } = await api<{ id: number }>("/api/quant/trading/trader-create", {
         method: "POST", body: JSON.stringify({ name: values.get("name"), initial_capital: Number(values.get("initial_capital")),
-          exchange: values.get("exchange"), matching_timeframe: values.get("matching_timeframe") }),
+          exchange: values.get("exchange"), matching_timeframe: values.get("matching_timeframe"),engine_type:values.get("engine_type") }),
       });
       setOpen(false);
       onCreated(id);
@@ -694,6 +771,12 @@ function CreateTrader({ onCreated }: { onCreated: (id: number) => void }) {
           <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.initialCapital")}
             <input name="initial_capital" className={CONTROL} type="number" min="0.01" step="0.01"
               max={100_000_000} defaultValue={10_000} required />
+          </label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.engineType")}
+            <select className={CONTROL} name="engine_type" defaultValue="FACTOR_DRIVEN">
+              <option value="FACTOR_DRIVEN">Adaptive · SHADOW</option>
+              <option value="CONFIG_DRIVEN">Classic · CONFIG_DRIVEN</option>
+            </select>
           </label>
           <TraderMarketSelect name="exchange" />
           <PeriodSelect name="matching_timeframe" label="trading.matchingTimeframe" values={MATCH_PERIODS} />

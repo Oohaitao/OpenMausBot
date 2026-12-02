@@ -5,11 +5,13 @@ export type QuantStreamId = "klines" | "flow" | "asset" | "orderbook";
 export interface QuantTimelineItem extends QuantMarketSnapshot {
   symbol: string;
   cycle_status: string | null;
+  basis?: "native_receipt";
 }
 
 export interface QuantTimelineDetail extends QuantMarketEvidence {
+  basis?: "native_receipt";
   reflection: { run_id: string; observed_at: number } | null;
-  events: Array<{ run_id: string; type: string; timestamp: string; approved: boolean | null }>;
+  events: Array<{ run_id: string; type: string; timestamp: string; approved: boolean | null; result?:unknown }>;
   runs: Array<{
     run_id: string;
     agent_key: string;

@@ -75,6 +75,12 @@ interface TraderAccount {
   auto_trading_enabled: boolean;
 }
 
+export interface TradingOverview {
+  items:Array<TraderAccount & {name:string;show_on_dashboard:boolean;
+    equity:Record<PortfolioSource,TradingEquity|null>}>;
+  hyperliquid_equity:SnapshotAvailability;
+}
+
 export interface TradingRun {
   run_id:string;agent_key:string;status:string;started_at:string|null;finished_at:string|null;
   latency_ms?:number|null;error_code?:string|null;actual_model?:string|null;task_id?:string|null;
@@ -130,12 +136,14 @@ export interface TradingTrader {
   account: TraderAccount & { max_leverage: number | null; default_leverage: number | null };
   worker_heartbeat_at: number | null;
   runs?:TradingRun[];
+  signal_pools?:Array<{id:number;pool_name:string;exchange:QuantSource;enabled:boolean}>;
+  legacy_profiles?:Array<{key:string;value:unknown}>;
   cycles: {
     id: string; symbol: string | null; occurred_at: number; event_type: string; status: string | null;
     reason: string | null; market_source: QuantSource | null;
   }[];
   classic_strategy: {
-    exchange: QuantSource; enabled: boolean; trigger_interval: number; scheduled_trigger_enabled: boolean;
+    exchange: QuantSource; enabled: boolean; trigger_interval: number; price_threshold?:number; scheduled_trigger_enabled: boolean;
     signal_pool_id: number | null; signal_pool_ids: string | null; last_trigger_at: string | null;
   } | null;
   adaptive_settings: {

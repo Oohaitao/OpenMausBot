@@ -49,10 +49,23 @@ def trader(owner, account_id):
             FROM accounts WHERE id = :account
         ''', scope)
         legacy = row(connection, '''
-            SELECT exchange, enabled = 'true' AS enabled, trigger_interval,
+            SELECT exchange, enabled = 'true' AS enabled, trigger_interval, price_threshold,
                 scheduled_trigger_enabled, signal_pool_id, signal_pool_ids, last_trigger_at
             FROM account_strategy_configs WHERE account_id = :account
         ''', scope)
+        signal_pools=rows(connection,"""
+            SELECT id,pool_name,exchange,enabled FROM signal_pools WHERE NOT is_deleted ORDER BY pool_name,id
+        """,scope) if account['engine_type']=='CONFIG_DRIVEN' else []
+        legacy_profiles=rows(connection,"""
+            SELECT key,value FROM system_configs
+            WHERE key=:legacy OR key LIKE :prefix ORDER BY key
+        """,{**scope,'legacy':f'market_context.{account_id}',
+              'prefix':f'market_context.{account_id}.'})
+        for profile in legacy_profiles:
+            try:
+                profile['value']=json.loads(profile['value'])
+            except (TypeError,ValueError):
+                profile['value']=None
         adaptive = row(connection, '''
             SELECT revision, effective_at, values->'symbols' AS symbols, values->>'market_source' AS market_source,
                 values->>'execution_exchange' AS execution_exchange, values->'auto_match' AS auto_match,
@@ -102,7 +115,7 @@ def trader(owner, account_id):
         ''', scope)
     return {'account': account, 'classic_strategy': legacy, 'adaptive_settings': adaptive,
             'agents': agents, 'bindings': bindings, 'active_strategies': strategies,
-            'cycles': cycles,'runs':runs, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
+            'cycles': cycles,'runs':runs,'signal_pools':signal_pools,'legacy_profiles':legacy_profiles, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
 
 
 def _execution_bindings(connection, scope):

@@ -52,7 +52,7 @@ from services.research_jobs import (
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
 from services.service_health import store_health
-from services.strategy_evidence import strategy_evidence
+from services.strategy_evidence import strategy_evidence, research_rankings
 from services.strategy_match_preview import match_preview, publish_match
 from services.entry_candidate_service import preview as entry_pool_preview
 from services.strategy_review import readiness as review_readiness, submit_review
@@ -379,6 +379,14 @@ def strategy_draft(request: StrategyDraft, x_quant_user_id: QuantUserId):
 def read_strategy_evidence(account_id: AccountId, x_quant_user_id: QuantUserId,
                            source: MarketSource | None = None, symbol: Symbol | None = None):
     return strategy_evidence(x_quant_user_id, account_id, source, symbol)
+
+
+@app.get('/strategy/rankings')
+def read_rankings(account_id:AccountId,x_quant_user_id:QuantUserId,source:MarketSource,symbol:Symbol,
+                  period:Literal['3m','15m','1h','4h']='1h',
+                  forward_period:Literal['1h','4h','12h','24h']='4h',
+                  sort_by:Literal['icir','ic_mean','win_rate','sample_count']='icir'):
+    return research_rankings(x_quant_user_id,account_id,source,symbol.upper(),period,forward_period,sort_by)
 
 
 @app.get('/strategy/entry-pool')

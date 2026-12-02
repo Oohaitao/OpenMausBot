@@ -120,7 +120,7 @@ const connectionSave = z.object({
 const traderPeriod = z.enum(["3m", "5m", "15m", "1h", "4h", "1d"]);
 const traderCreate = z.object({
   name: z.string().trim().min(1).max(100), initial_capital: z.number().positive().max(100_000_000),
-  matching_timeframe: traderPeriod, exchange: source,
+  matching_timeframe: traderPeriod, exchange: source,engine_type:z.enum(["FACTOR_DRIVEN","CONFIG_DRIVEN"]).optional(),
 }).strict();
 const traderSettings = z.object({
   account_id: signalId, expected_revision: z.number().int().nonnegative(),
@@ -160,6 +160,9 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
     data_points:z.array(z.string()).min(1).max(64)}).strict() },
   "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
+  "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
+    account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),
+    scheduled_trigger_enabled:z.boolean(),signal_pool_ids:z.array(signalId).max(100),exchange:source}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -246,6 +249,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
 
 const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
   "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount,account:true },
+  "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
@@ -254,6 +258,9 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/positions": { upstream: "/trading/positions", query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
   "/api/quant/strategy/templates": { upstream: "/strategy/templates", query: emptyQuery },
   "/api/quant/strategy/versions": { upstream: "/strategy/versions", query: strategyVersions, account: true },
+  "/api/quant/strategy/rankings": { upstream:"/strategy/rankings",account:true,
+    query:strategyAccount.extend({source,symbol,period:z.enum(["3m","15m","1h","4h"]),
+      forward_period:z.enum(["1h","4h","12h","24h"]),sort_by:z.enum(["icir","ic_mean","win_rate","sample_count"])}) },
   "/api/quant/strategy/evidence": { upstream: "/strategy/evidence",
     query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
   "/api/quant/strategy/entry-pool": { upstream: "/strategy/entry-pool",

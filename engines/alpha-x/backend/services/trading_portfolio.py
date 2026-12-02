@@ -212,3 +212,48 @@ def portfolio(owner, account_id):
             'positions': held, 'position_coverage': coverage,
             'orders': orders, 'open_orders': open_orders, 'fills': fills, 'exchange_fills': exchange_fills(account_id),
             'venue_balances':balances,'decisions':decisions}
+
+
+def portfolio_overview(owner):
+    """Owned dashboard accounts, with each venue and ledger shown separately."""
+    with read_engine().connect() as connection:
+        accounts=rows(connection,"""
+            SELECT a.id,a.name,a.engine_type,a.execution_mode,a.is_active='true' AS is_active,
+                   a.initial_capital,a.show_on_dashboard
+            FROM accounts a JOIN users u ON u.id=a.user_id
+            WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true'
+            ORDER BY a.id
+        """,{'owner':owner})
+        ids=[item['id'] for item in accounts]
+        if not ids:
+            return {'items':[],'hyperliquid_equity':'not_configured'}
+        ledgers=rows(connection,"""
+            SELECT DISTINCT ON (account_id) account_id,event_time AS observed_at,
+                total_assets AS equity,cash AS available_balance
+            FROM account_asset_snapshots WHERE account_id=ANY(:ids)
+            ORDER BY account_id,event_time DESC,id DESC
+        """,{'ids':ids})
+        binance=rows(connection,"""
+            SELECT DISTINCT ON (account_id) account_id,snapshot_time AS observed_at,
+                total_margin_balance AS equity,available_balance,total_initial_margin AS used_margin
+            FROM binance_account_snapshots WHERE account_id=ANY(:ids) AND environment='mainnet'
+            ORDER BY account_id,snapshot_time DESC,id DESC
+        """,{'ids':ids})
+    hyperliquid=[]
+    status='not_configured'
+    if os.environ.get('SNAPSHOT_DATABASE_URL'):
+        try:
+            with snapshot_engine().connect() as connection:
+                hyperliquid=rows(connection,"""
+                    SELECT DISTINCT ON (account_id) account_id,created_at AS observed_at,total_equity AS equity,
+                        available_balance,used_margin FROM hyperliquid_account_snapshots
+                    WHERE account_id=ANY(:ids) AND environment='mainnet'
+                    ORDER BY account_id,created_at DESC,id DESC
+                """,{'ids':ids})
+            status='available'
+        except SQLAlchemyError:
+            status='unavailable'
+    observations={source:{row['account_id']:row for row in data}
+                  for source,data in [('ledger',ledgers),('binance',binance),('hyperliquid',hyperliquid)]}
+    return {'items':[{**account,'equity':{source:records.get(account['id']) for source,records in observations.items()}}
+                     for account in accounts],'hyperliquid_equity':status}

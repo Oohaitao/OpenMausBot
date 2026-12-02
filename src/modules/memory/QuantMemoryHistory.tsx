@@ -8,14 +8,15 @@ const LISTS = ["items", "episodes", "legacy_receipts"] as const;
 const ACCOUNTS = ["accounts"] as const;
 const FIELD = "min-h-11 min-w-0 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
-export function QuantMemoryHistory() {
+export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
   const [accountId, setAccountId] = useState("");
   const [memoryId, setMemoryId] = useState("");
   const [revision, refresh] = useState(0);
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(fixedAccount == null ? "/api/quant/accounts" : null, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
-  const history = useQuantQuery<History>(account ? "/api/quant/memory/history?" +
-    new URLSearchParams({ account_id: String(account.id) }) : null, revision, LISTS);
+  const selectedAccount = fixedAccount ?? account?.id;
+  const history = useQuantQuery<History>(selectedAccount != null ? "/api/quant/memory/history?" +
+    new URLSearchParams({ account_id: String(selectedAccount) }) : null, revision, LISTS);
   const data = history?.data;
   const selected = data?.items.find((item) => item.id === memoryId) ?? data?.items[0];
   const format = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" });
@@ -24,13 +25,13 @@ export function QuantMemoryHistory() {
 
   return <section className="mt-3 space-y-3 text-sm">
     <div className="flex flex-wrap items-end gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
+      {fixedAccount == null && <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
         <select className={FIELD} value={account?.id ?? ""} disabled={!account}
           onChange={(event) => { setAccountId(event.target.value); setMemoryId(""); }}>
           {!account && <option value="">—</option>}
           {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-      </label>
+      </label>}
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("sharedMemory.quantRecord")}
         <select className={FIELD} value={selected?.id ?? ""} disabled={!selected} onChange={(event) => setMemoryId(event.target.value)}>
           {!selected && <option value="">—</option>}
@@ -44,7 +45,7 @@ export function QuantMemoryHistory() {
       </button>
     </div>
     {error && <p role="alert" className="break-words text-danger">{error}</p>}
-    {!error && (!accounts || (account && !history)) && <p role="status" className="text-ink-secondary">{t("sharedMemory.loading")}</p>}
+    {!error && ((fixedAccount == null && !accounts) || (selectedAccount != null && !history)) && <p role="status" className="text-ink-secondary">{t("sharedMemory.loading")}</p>}
     {!error && accounts?.data?.accounts.length === 0 && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
     {!error && data && !data.items.length && !data.episodes.length && !data.legacy_receipts.length &&
       <p className="text-ink-secondary">{t("sharedMemory.empty")}</p>}

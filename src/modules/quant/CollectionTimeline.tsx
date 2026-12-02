@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { QuantTimelineDetail, QuantTimelineItem } from "../../../shared/quant-collection";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
@@ -15,6 +15,8 @@ const STAGES = { analysis: "collection.timelineAnalysis", decision: "collection.
 export function CollectionTimeline({ source, revision, fixedAccount }: { source: QuantSource; revision: number; fixedAccount?: number }) {
   const [accountId, setAccountId] = useState(quantAccountId);
   const [snapshotId, setSnapshotId] = useState("");
+  const [step,setStep]=useState<number|null>(null);
+  const [playing,setPlaying]=useState(false);
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(fixedAccount == null ? "/api/quant/accounts" : null, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const selectedAccountId = fixedAccount ?? account?.id;
@@ -33,6 +35,21 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
   };
   const error = accounts?.error ?? timeline?.error ?? detail?.error;
   const evidence = detail?.data;
+  const events=evidence?.events??[];
+  const eventCount=events.length;
+  useEffect(()=>{setStep(null);setPlaying(false);},[snapshot?.snapshot_id,source,selectedAccountId]);
+  useEffect(()=>{
+    if(!playing) return;
+    if(step==null || step>=eventCount-1){setPlaying(false);return;}
+    const timer=setTimeout(()=>setStep(value=>value==null?0:value+1),1800);
+    return ()=>clearTimeout(timer);
+  },[playing,step,eventCount]);
+  const currentStep=step==null?null:Math.min(step,Math.max(0,eventCount-1));
+  const cutoff=currentStep==null?Infinity:Math.floor(eventTimeEpoch(events[currentStep]?.timestamp));
+  const visible=currentStep==null?events:events.slice(0,currentStep+1);
+  function eventTimeEpoch(value?:string){
+    return value?Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value)?value:value+"Z")/1000:-Infinity;
+  }
 
   return <div className="space-y-3 text-sm">
     <div className="flex flex-wrap items-end gap-2">
@@ -63,9 +80,17 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
       <p className="text-ink-secondary">{t("collection.timelineEmpty")}</p>}
     {snapshot?.cycle_status && <p className="text-ink-secondary">{t("collection.timelineCycle", { status: snapshot.cycle_status })}</p>}
     {evidence && <>
+      {eventCount>0 && <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={CONTROL} onClick={()=>{setStep(null);setPlaying(false);}}>{t("collection.replayLatest")}</button>
+        <button type="button" className={CONTROL} disabled={step===0} onClick={()=>{setPlaying(false);setStep(value=>value==null?eventCount-1:Math.max(0,value-1));}}>{t("strategy.previous")}</button>
+        <button type="button" className={CONTROL} onClick={()=>{if(playing){setPlaying(false);return;}if(step==null||step>=eventCount-1)setStep(0);setPlaying(true);}}>{t(playing?"collection.replayPause":"collection.replayPlay")}</button>
+        <button type="button" className={CONTROL} disabled={step==null||step>=eventCount-1} onClick={()=>{setPlaying(false);setStep(value=>(value??-1)+1);}}>{t("strategy.next")}</button>
+        <span className="tabular-nums">{step==null?eventCount:step+1} / {eventCount}</span>
+      </div>}
       <dl className="grid gap-2 rounded-lg border border-hairline p-3 sm:grid-cols-3">
         {(["analysis", "decision", "reflection"] as const).map((stage) => {
-          const record = evidence[stage];
+          const candidate=evidence[stage];
+          const record=candidate && candidate.observed_at<=cutoff && (step==null||evidence.basis!=="native_receipt"||visible.some(event=>event.run_id===candidate.run_id&&event.type===stage.toUpperCase()+"_COMPLETED"))?candidate:null;
           return <div className="min-w-0" key={stage}>
             <dt className="text-xs text-ink-secondary">{t(STAGES[stage])}</dt>
             <dd>{time(record?.observed_at ?? null)}</dd>
@@ -73,22 +98,23 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
           </div>;
         })}
       </dl>
-      {evidence.analysis?.summary && <p className="break-words">{evidence.analysis.summary}</p>}
+      {evidence.analysis?.summary && evidence.analysis.observed_at<=cutoff && (step==null||evidence.basis!=="native_receipt"||visible.some(event=>event.run_id===evidence.analysis?.run_id&&event.type==="ANALYSIS_COMPLETED")) && <p className="break-words">{evidence.analysis.summary}</p>}
       {evidence.runs === null ? <p className="text-ink-secondary">{t("collection.timelineRunsUnavailable")}</p> :
         evidence.runs.length > 0 && <ol className="divide-y divide-hairline">
-          {evidence.runs.map((run) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={run.run_id}>
+          {evidence.runs.filter(run=>run.started_at!=null && run.started_at<=cutoff).map((run) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={run.run_id}>
             <span className="tabular-nums">{time(run.started_at)}</span>
-            <span translate="no">{run.agent_key} · {run.status}</span>
-            {run.error_code && <span className="break-all text-danger" translate="no">{run.error_code}</span>}
+            <span translate="no">{run.agent_key} · {run.finished_at!=null&&run.finished_at<=cutoff?run.status:"running"}</span>
+            {run.error_code && run.finished_at!=null && run.finished_at<=cutoff && <span className="break-all text-danger" translate="no">{run.error_code}</span>}
           </li>)}
         </ol>}
-      {evidence.events.length > 0 && <details className="rounded-lg border border-hairline p-3">
+      {evidence.events.length > 0 && <details open={step!=null||undefined} className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer font-medium">{t("collection.timelineEvents")}</summary>
         <ol className="mt-2 max-h-72 divide-y divide-hairline overflow-y-auto">
-          {evidence.events.map((event, index) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={event.run_id + ":" + index}>
+          {visible.map((event, index) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={event.run_id + ":" + index}>
             <span className="tabular-nums">{eventTime(event.timestamp)}</span>
             <span className="break-all" translate="no">{event.type}</span>
             {event.approved !== null && <span>{t(event.approved ? "collection.timelineRiskApproved" : "collection.timelineRiskRejected")}</span>}
+            {event.result!=null && <details className="w-full"><summary className="cursor-pointer">{t("strategy.evidence")}</summary><pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(event.result,null,2)}</pre></details>}
           </li>)}
         </ol>
       </details>}

@@ -64,3 +64,65 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             'active': [dict(row) for row in active],
             'reviews': [dict(row) for row in reviews],
         }
+
+
+def research_rankings(owner, account, source, symbol, period, forward_period, sort_by):
+    """Original historical replay ranking, separate from live matcher fit."""
+    import math
+    from datetime import date, timedelta
+    from services.factor_reads import factor_catalog
+
+    args={'owner':owner,'account':account,'source':source,'symbol':symbol,
+          'period':period,'forward':forward_period,'cutoff':date.today()-timedelta(days=7)}
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account,owner,connection=connection)
+        versions=connection.execute(text("""
+            SELECT v.id,v.definition,v.version,e.id AS evaluation_id,e.state,e.report,e.created_at
+            FROM adaptive_strategy_versions v JOIN adaptive_strategy_validation_runs e
+              ON e.id=v.evaluation_id AND e.owner_id=v.owner_id AND e.strategy_version_id=v.id
+            WHERE v.owner_id=:owner AND v.deleted_at IS NULL AND e.strategy_hash=v.definition_hash
+            ORDER BY e.created_at DESC,e.id LIMIT 200
+        """),args).mappings().all()
+        registered={item['name'] for item in factor_catalog(owner,connection=connection)['factors']}
+        factors=connection.execute(text("""
+            WITH latest AS (
+              SELECT DISTINCT ON (factor_name) factor_name,factor_category AS category,ic_mean,ic_std,
+                  icir,win_rate,decay_half_life,sample_count,calc_date
+              FROM factor_effectiveness WHERE exchange=:source AND symbol=:symbol
+                AND period=:period AND forward_period=:forward
+              ORDER BY factor_name,calc_date DESC
+            ), recent AS (
+              SELECT factor_name,AVG(ic_mean) AS ic_7d FROM factor_effectiveness
+              WHERE exchange=:source AND symbol=:symbol AND period=:period AND forward_period=:forward
+                AND calc_date>=:cutoff GROUP BY factor_name
+            )
+            SELECT latest.*,recent.ic_7d FROM latest LEFT JOIN recent USING(factor_name)
+        """),args).mappings().all()
+    items=[]
+    for row in versions:
+        definition,report=row['definition'],row['report'] or {}
+        if symbol not in definition.get('symbols',[]) or source not in definition.get('market_sources',[]):
+            continue
+        metrics=report.get('segments',{}).get('rolling_replay',{}).get('metrics',{})
+        value=metrics.get('net_return')
+        if not isinstance(value,(int,float)) or not math.isfinite(value):
+            continue
+        items.append({'strategy_version_id':row['id'],'name':definition['name'],'family':definition.get('family'),
+            'version':row['version'],'evaluation_id':row['evaluation_id'],'state':row['state'],
+            'replay_metrics':metrics,'replay_window':report.get('windows',{}).get('rolling_replay'),
+            'created_at':row['created_at']})
+    items.sort(key=lambda item:(-item['replay_metrics']['net_return'],item['strategy_version_id']))
+    scores=[]
+    for row in factors:
+        if row['factor_name'] not in registered:
+            continue
+        value={key:(None if isinstance(val,float) and not math.isfinite(val) else val) for key,val in row.items()}
+        recent,baseline=value['ic_7d'],value['ic_mean']
+        value['ic_trend']=round(float(recent)/float(baseline),2) if recent is not None and baseline is not None and abs(baseline)>1e-6 else None
+        value['raw_sign_agreement_rate']=value['win_rate']
+        value['direction_hit_rate']=None
+        scores.append(value)
+    scores.sort(key=lambda item:(item[sort_by] is None,-abs(item[sort_by] or 0),item['factor_name']))
+    return {'items':items[:20],'factors':scores,'ranking_metric':'CONFIGURED_WINDOW_REPLAY_NET_RETURN_AFTER_COSTS',
+            'comparison_policy':'RESEARCH_WINDOWS_MAY_DIFFER_NOT_A_COMMON_WINDOW_COMPARISON',
+            'coverage':'LATEST_200_OWNED_EVALUATED_VERSIONS','win_rate_semantics':'RAW_FACTOR_SIGN_AGREEMENT_NOT_RULE_DIRECTION_HIT_RATE'}

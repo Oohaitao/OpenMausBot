@@ -15,12 +15,12 @@ from services.trading_engines.live_mandate import MandateWrite,save_mandate,emer
 from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
 from services.trading_plans.account_market_profile import read_profile,save_profile
-from services.trading_portfolio import account_positions, portfolio
+from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
 from services.trading_risk_policy import RiskLimits
 from services.trading_risk_review import review_risk
 from services.trading_settings import save_risk_limits
-from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role
+from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings
 
 router = APIRouter(prefix='/trading')
 Source = Literal['hyperliquid', 'binance']
@@ -49,6 +49,7 @@ class TraderCreate(BaseModel):
     initial_capital: float = Field(gt=0, le=100000000)
     matching_timeframe: MatchingTimeframe
     exchange: Source
+    engine_type: Literal["FACTOR_DRIVEN","CONFIG_DRIVEN"]="FACTOR_DRIVEN"
 
 
 class TraderSettingsWrite(BaseModel):
@@ -257,3 +258,22 @@ def write_market_profile(x_quant_user_id:OwnerId,draft:TraderProfileWrite):
 @router.post('/role-settings')
 def write_role_settings(x_quant_user_id:OwnerId,draft:TraderRoleWrite):
     return save_role(x_quant_user_id,draft)
+
+class ClassicSettingsWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    account_id:int=Field(gt=0,le=2147483647)
+    price_threshold:float=Field(gt=0,le=10)
+    trigger_interval:int=Field(ge=30,le=86400)
+    scheduled_trigger_enabled:bool
+    signal_pool_ids:list[Annotated[int,Field(gt=0)]]=Field(max_length=100)
+    exchange:Source
+
+
+@router.get('/overview')
+def read_portfolio_overview(x_quant_user_id:OwnerId):
+    return portfolio_overview(x_quant_user_id)
+
+
+@router.post('/classic-settings')
+def write_classic_settings(x_quant_user_id:OwnerId,draft:ClassicSettingsWrite):
+    return save_classic_settings(x_quant_user_id,draft)
