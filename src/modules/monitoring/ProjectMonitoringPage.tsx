@@ -10,7 +10,7 @@ import { useStoreDispatch } from "@/state/store-select";
 
 const SERVICE: Record<ProjectServiceId, LocaleKey> = {
   bot: "monitoring.service.bot", quant: "monitoring.service.quant", worker: "monitoring.service.worker",
-  researchWorker: "monitoring.service.researchWorker",
+  researchWorker: "monitoring.service.researchWorker", matchingWorker: "monitoring.service.matchingWorker",
   newsWorker: "monitoring.service.newsWorker", signalWorker: "monitoring.service.signalWorker",
   factorWorker: "monitoring.service.factorWorker", memoryWorker: "monitoring.service.memoryWorker",
   gbrain: "monitoring.service.gbrain", postgres: "monitoring.service.postgres", clickhouse: "monitoring.service.clickhouse", redis: "monitoring.service.redis",

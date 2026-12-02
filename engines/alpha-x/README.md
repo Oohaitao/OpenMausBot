@@ -22,6 +22,7 @@
 - 因子中心的已保存快照需要账户绑定。快照查询读取 `adaptive_factor_snapshots`，并按账户归属、行情来源、标的、周期与可得时点过滤。
 - 冻结写入使用同一账户归属检查。请求包含匹配周期、闭合时间、因子及各自周期和请求 UUID。重试相同输入返回同一快照。证据保留因子值 ID、定义哈希、可得时间和数据缺失原因。新闻因子按匹配决策时间选择当前账户当时可用的摘要和因子版本。
 - 表达式维护需要 `custom_factors` 的查询、插入、更新及删除权限，并查询策略依赖和历史记录。删除未被策略使用的自定义定义时一并清理对应的观测及有效性，因此需要两张表的删除权限。已有历史的定义可用新名称建立后续表达式。冻结需要 `adaptive_factor_snapshots` 的查询和插入权限、账户归属表的查询权限，以及读取 `macro_digest_versions`、`news_factor_definitions`、`news_factor_snapshots` 的只读权限。
+- 研究角色的原生 `quant_workbench` 还可调用 `factor_materialize` 和 `factor_recompute`，直接复用历史物化及有效性计算业务接口；沿用当前会话的研究角色权限、数据账户绑定和引擎配置。
 - 因子中心可手动重算选中标的和因素，数据库写入角色需要 `factor_effectiveness` 的插入和更新权限。计算保持日步长、30 日或日线 180 日统计窗与前瞻周期，沿用旧表 `lookback_days` 字段存放 K 线根数。统计历史用于观察诊断。当前账户冻结契约仍只使用有时点证明的因子证据。
 - 「数据中心」按日查看两种主网来源的覆盖、时效和原回填记录，也可查看采集心跳、当前回填和交易所订阅。配置维护使用原有主源、观察列表和保留期字段。历史回填使用当前主源和观察列表，返回原任务表 ID。独立 `backend/market_worker.py` 执行任务。
 - 近期采集与确认后的超期清理使用同一任务表及 Worker 回执。近期采集补取闭合的最近 5 分钟。清理按提交时的来源和留存截止时间处理 `market_klines_1m` 与 `market_flow_1m`，分表记录进度。只有启用清理的采集进程需要这两张表的 ClickHouse `ALTER DELETE` 权限。
@@ -35,9 +36,11 @@
 - 私有引擎的 `QUANT_STRATEGY_WRITE_DATABASE_URL` 指向现有 PostgreSQL，授权读取并写入 `adaptive_strategy_templates` 与 `adaptive_strategy_versions`，读取 `adaptive_strategy_deletions` 及 `users`。查询角色需要读取版本表、用户和因子目录。Bot 复用人员身份绑定。
 - 初始化和研究历史按所选账户读取原任务、批次、步骤、实验和候选。研究窗口预览接收 Alpha-X 研究请求 JSON，返回 UTC 闭合范围及缺口。原生提交支持配置窗口回放、模板和 AI DSL 研究，`backend/research_worker.py` 领取任务并写回结果。策略初始化依次处理每个标的，以当前版本及其通过训练门槛的评估为计数依据。
 - 同一数据库的研究任务表只能由一个部署调度。旧 Alpha-X 通过 `ADAPTIVE_RESEARCH_ENABLED` 控制内嵌研究扫描及提交，扫描器会读取所有 `REQUESTED` 研究行。切换时须先关闭原研究调度和写入入口，结清旧执行中的任务，再为私有 API 和研究 Worker 配置 `QUANT_RESEARCH_DISPATCH_OWNER=openmausbot`。该值声明已完成切换，无法远程检查旧进程状态。历史查询无需此配置。
+- 研究历史中的调度编辑复用原账户预设与 `adaptive_research_schedules`。支持保存间隔、课题数、启停，按计划 revision 拒绝旧版本写入；暂停不取消现有研究任务，修改预设或调度参数时清理尚未领取的旧课题队列。调度写入同样要求研究调度归属交接。
 - 研究写入连接沿用上述策略连接，另需原初始化、初始化批次、批次关联、研究任务、研究步骤和评估表的所需读写权限，以及研究配置、账户和因子目录的查询权限。配置窗口回放记录 `out_of_sample=false`。研究候选保持 `DRAFT`。
 - 正式验证以草稿及其当前评估 ID 为并发校验条件，通过既有训练门槛后写入 `SHADOW_VALIDATED`。策略审批另外核对评估、策略哈希、风险与成本，获批后在同一事务内更新正式席位及影子观察资格。研究 Worker 接收原表中已启用的定时计划。
 - 匹配预览读取正式席位、闭合因子和账户配置。发布需要配置 `QUANT_MATCHING_DISPATCH_OWNER=openmausbot`，复用原 Redis 账户锁，并限制在影子账户。切换前需明确原匹配器的账户归属。发布会写入原匹配、快照、激活和版本历史表。
+- 独立 `backend/matching_worker.py` 每 15 秒读取自动匹配开启的影子账户和标的，复用原生匹配发布、闭合周期、Redis 账户锁及数据库已有周期证据。启动前需完成旧匹配器归属交接。项目监控显示其独立 Redis 心跳。不会执行影子成交或实盘订单。
 - `QUANT_PROFESSIONAL_BINDINGS` 由私有引擎环境注入，值为以现有稳定角色 ID 为键的 JSON，例如 `{"research":{"url":"http://127.0.0.1:7655/hooks/api/bots/research-bot/professional-tasks","token":"<secret>"}}`。URL 中的机器人标识和密钥来自该机器人已有的 Professional Task 配置。密钥保存在服务的凭据配置中。非本机地址使用 HTTPS。
 
 ## 宏观情报与信号中心

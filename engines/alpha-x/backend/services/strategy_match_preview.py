@@ -82,7 +82,7 @@ def _match(owner, account, source, symbol, *, lease=None):
         if not settings:
             raise ValueError('ADAPTIVE_SETTINGS_REQUIRED')
         if lease and connection.execute(text('''
-            SELECT account.execution_mode='LIVE' OR EXISTS (
+            SELECT account.execution_mode IS DISTINCT FROM 'SHADOW' OR account.is_active IS DISTINCT FROM 'true' OR EXISTS (
                 SELECT 1 FROM adaptive_live_mandates WHERE account_id=:account AND enabled IS TRUE)
             FROM accounts AS account WHERE account.id=:account
         '''), args).scalar_one():

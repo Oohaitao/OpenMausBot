@@ -3,13 +3,17 @@ import json
 import time
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
+from fastapi import HTTPException
+from pydantic import Field
 from sqlalchemy import text
 
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.native_initialization import saved_submissions
-from services.research_jobs import ACTIVE_INITIALIZATION, DISPATCHER, insert_job, prepare_job
+from services.research_jobs import ACTIVE_INITIALIZATION, DISPATCHER, insert_job, prepare_job, require_research_dispatch_owner
+from services.professional_quant import binding
+from services.strategy_schema import Strict
 from services.research_topics import TOPIC_DEFAULT_FACTORS, TOPIC_KEYS
 from services.research_window import ResearchSubmission
 
@@ -22,6 +26,72 @@ def read_schedule(owner, account):
             WHERE account_id=:account AND owner_id=:owner
         '''), {'account': account, 'owner': owner}).mappings().one_or_none()
     return {'items': [dict(schedule)] if schedule else []}
+
+
+
+class ResearchScheduleWrite(Strict):
+    account_id: int = Field(gt=0, le=2147483647)
+    expected_revision: int = Field(ge=0)
+    enabled: bool
+    interval_hours: int = Field(ge=1, le=168)
+    research_topic_count: int = Field(ge=1, le=8)
+
+
+def save_schedule(owner, request):
+    require_research_dispatch_owner()
+    account = request.account_id
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection)
+        engine = connection.execute(text("""
+            SELECT engine_type FROM accounts WHERE id=:account AND user_id=:owner FOR UPDATE
+        """), {'account': account, 'owner': owner}).scalar_one()
+        if engine != 'FACTOR_DRIVEN':
+            raise HTTPException(422, 'FACTOR_DRIVEN_ACCOUNT_REQUIRED')
+        previous = connection.execute(text("""
+            SELECT account_id,owner_id,enabled,revision,values,next_run_at,last_job_id
+            FROM adaptive_research_schedules WHERE account_id=:account FOR UPDATE
+        """), {'account': account}).mappings().one_or_none()
+        if previous and previous['owner_id'] != owner:
+            raise HTTPException(404, 'RESEARCH_SCHEDULE_NOT_FOUND')
+        revision = previous['revision'] if previous else 0
+        if revision != request.expected_revision:
+            raise HTTPException(409, 'RESEARCH_SCHEDULE_REVISION_CONFLICT')
+        values = dict(previous['values']) if previous else {}
+        preset = _saved_setting(connection, f'adaptive.research.preset.{account}')
+        config = _saved_setting(connection, f'adaptive.research.v25.{account}')
+        options = _saved_setting(connection, f'adaptive.research.topics.{account}')
+        if not preset and (request.enabled or not previous):
+            raise HTTPException(422, 'RESEARCH_PRESET_REQUIRED')
+        if request.enabled:
+            if not config.get('enabled'):
+                raise HTTPException(409, 'RESEARCH_CONFIGURATION_DISABLED')
+            if config.get('python_enabled'):
+                raise HTTPException(409, 'RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+            binding('research')
+        interval = request.interval_hours * 3600
+        if preset:
+            requests = [item.model_dump() for item in saved_submissions(account, preset, options)]
+            if not requests:
+                raise HTTPException(422, 'RESEARCH_PRESET_REQUIRED')
+            changed = (values.get('preset') != preset or values.get('increment_seconds') != interval
+                       or values.get('research_topic_count') != request.research_topic_count)
+            values.update(autonomous=True, preset=preset, requests=requests, request=requests[0],
+                          end_mode=preset.get('end_mode'), migration_source='UNIFIED_CONFIGURATION_V1')
+            if changed:
+                for key in ('pending_requests', 'topic_queue', 'topic_selection', 'selected_topic_keys'):
+                    values.pop(key, None)
+        values.update(increment_seconds=interval, research_topic_count=request.research_topic_count,
+                      status='SCHEDULED' if request.enabled else 'PAUSED')
+        row = connection.execute(text("""
+            INSERT INTO adaptive_research_schedules
+                (account_id,owner_id,enabled,revision,values,next_run_at)
+            VALUES (:account,:owner,:enabled,:revision,CAST(:values AS json),:due)
+            ON CONFLICT (account_id) DO UPDATE SET enabled=EXCLUDED.enabled,revision=EXCLUDED.revision,
+                values=EXCLUDED.values,next_run_at=EXCLUDED.next_run_at
+            RETURNING account_id,enabled,revision,values,next_run_at,last_job_id
+        """), {'account': account, 'owner': owner, 'enabled': request.enabled, 'revision': revision + 1,
+                'values': canonical_json(values), 'due': int(time.time()) if request.enabled else None}).mappings().one()
+    return {'items': [dict(row)]}
 
 
 def _save_position(connection, row, values, due, job=None):

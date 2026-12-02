@@ -53,6 +53,6 @@ async def store_health():
                 'observedAt': heartbeat.get('observed_at') or heartbeat.get('timestamp')}
 
     return await asyncio.gather(*(observe(*service) for service in services),
-                                worker('worker', COLLECTION_WORKER_KEY), worker('researchWorker', RESEARCH_WORKER_KEY),
+                                worker('worker', COLLECTION_WORKER_KEY), worker('researchWorker', RESEARCH_WORKER_KEY), worker('matchingWorker', 'quant:worker:matching'),
                                 worker('newsWorker', 'quant:worker:news'), worker('signalWorker', 'quant:worker:signal'),
                                 worker('factorWorker', 'quant:worker:factor'), worker('memoryWorker', 'quant:worker:memory'))

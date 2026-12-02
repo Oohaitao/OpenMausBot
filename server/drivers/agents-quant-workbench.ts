@@ -5,7 +5,7 @@ import type { Json } from "./agents-client.ts";
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
 export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution",
   "strategy_versions", "strategy_evidence", "match_preview", "research_jobs", "research_job", "research_links", "research_submit", "research_cancel",
-  "backtest_submit", "factor_freeze"] as const;
+  "backtest_submit", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
 
 export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
@@ -14,7 +14,8 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
     + "Research job reads progress and results, including backtest costs and the recorded validation window. Research links lists jobs filed from this task. "
     + "The research role can submit and cancel jobs. For submissions use one request_id per intent and reuse it on retry. "
     + "Set account_id inside request for submissions. Pass strategy_version_id for backtest_submit. "
-    + "The research role can use factor_freeze with account_id, source, symbol, period, bar_end, requirements and request_id to preserve a closed-bar factor snapshot.",
+    + "The research role can use factor_freeze with account_id, source, symbol, period, bar_end, requirements and request_id to preserve a closed-bar factor snapshot. "
+    + "The research role can use factor_materialize with source, symbol, period, names, start and end to materialize closed historical factors; factor_recompute with source, symbol, period and name refreshes factor effectiveness.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -28,6 +29,10 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
       strategy_version_id: { type: "string", format: "uuid" },
       validate: { type: "boolean", description: "Set only on backtest_submit to persist a formal validation for a draft." },
       period: { type: "string", enum: ["3m", "5m", "15m", "1h", "4h", "1d"] },
+      names: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 100 } },
+      name: { type: "string", minLength: 1, maxLength: 80 },
+      start: { type: "integer", minimum: 1, description: "Historical window start in Unix seconds." },
+      end: { type: "integer", minimum: 1, description: "Historical window end in Unix seconds." },
       bar_end: { type: "integer", minimum: 1, maximum: 2_147_483_647, description: "Closed matching bar end in Unix seconds." },
       requirements: { type: "array", minItems: 1, maxItems: 64, items: {
         type: "object", additionalProperties: false, required: ["name", "period"], properties: {

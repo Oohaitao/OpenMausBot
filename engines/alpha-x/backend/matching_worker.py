@@ -1,0 +1,76 @@
+"""Independent shadow strategy matching on the original closed-bar cycle."""
+import logging
+import os
+import time
+
+from clickhouse_connect.driver.exceptions import ClickHouseError
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from database.connection import read_engine
+from services.canonical_market.realtime_cache import write_cache
+from services.strategy_match_preview import publish_match
+from services.strategy_schema import MatchSettings
+
+
+log = logging.getLogger(__name__)
+HEARTBEAT = 'quant:worker:matching'
+
+
+def tick():
+    with read_engine().connect() as connection:
+        accounts = connection.execute(text("""
+            SELECT account.id,account.user_id,settings.values
+            FROM adaptive_account_settings AS settings
+            JOIN accounts AS account ON account.id=settings.account_id
+            JOIN users AS owner ON owner.id=account.user_id
+            WHERE account.engine_type='FACTOR_DRIVEN'
+              AND account.execution_mode='SHADOW'
+              AND account.is_active='true'
+              AND account.is_deleted IS FALSE
+              AND owner.is_active='true'
+              AND NOT EXISTS (SELECT 1 FROM adaptive_live_mandates AS mandate
+                  WHERE mandate.account_id=account.id AND mandate.enabled IS TRUE)
+            ORDER BY account.id
+        """)).mappings().all()
+    failures = 0
+    published = 0
+    for account in accounts:
+        try:
+            values = MatchSettings.model_validate(account['values'])
+        except ValueError as error:
+            failures += 1
+            log.warning('Matching settings unavailable for account %s (%s)', account['id'], type(error).__name__)
+            continue
+        if not values.auto_match:
+            continue
+        for symbol in values.symbols:
+            try:
+                publish_match(account['user_id'], account['id'], values.market_source, symbol)
+                published += 1
+            except (ValueError, SQLAlchemyError, ClickHouseError) as error:
+                failures += 1
+                log.warning('Matching unavailable for account %s/%s (%s)', account['id'], symbol, str(error) if isinstance(error, ValueError) else type(error).__name__)
+    return {'accounts': len(accounts), 'processed': published, 'failures': failures}
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    if os.getenv('QUANT_MATCHING_DISPATCH_OWNER') != 'openmausbot':
+        raise SystemExit('Native matching dispatcher does not own the schedule')
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL'):
+        raise SystemExit('Strategy writer is not configured')
+    while True:
+        started = time.monotonic()
+        try:
+            result = tick()
+            write_cache(HEARTBEAT, {'observed_at': int(time.time()), **result,
+                                   'error': 'MATCHING_PARTIAL_FAILURE' if result['failures'] else None}, 90)
+        except SQLAlchemyError as error:
+            log.warning('Matching account directory unavailable (%s)', type(error).__name__)
+            write_cache(HEARTBEAT, {'observed_at': int(time.time()), 'error': type(error).__name__}, 90)
+        time.sleep(max(1, 15 - (time.monotonic() - started)))
+
+
+if __name__ == '__main__':
+    main()

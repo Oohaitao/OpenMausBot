@@ -15,7 +15,7 @@ type ResearchSchedule = {
   revision: number;
   next_run_at: number | null;
   last_job_id: string | null;
-  values: { status?: string; increment_seconds?: number; selected_topic_keys?: string[] };
+  values: { status?: string; increment_seconds?: number; research_topic_count?: number; selected_topic_keys?: string[] };
 };
 
 export function StrategyResearchHistory({ revision }: { revision: number }) {
@@ -30,7 +30,7 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
   const jobs = useQuantQuery<{ items: QuantStrategyResearchJob[] }>(
     scope ? "/api/quant/strategy/research-jobs?" + new URLSearchParams(scope) : null, revision + localRevision, ITEMS, 5_000);
   const scheduleQuery = useQuantQuery<{ items: ResearchSchedule[] }>(
-    scope ? "/api/quant/strategy/research-schedule?" + new URLSearchParams(scope) : null, revision, ITEMS, 15_000);
+    scope ? "/api/quant/strategy/research-schedule?" + new URLSearchParams(scope) : null, revision + localRevision, ITEMS, 15_000);
   const schedule = scheduleQuery?.data?.items[0];
   const selected = jobs?.data?.items.find((item) => item.id === jobId) ?? jobs?.data?.items[0];
   const detail = useQuantQuery<QuantStrategyResearchDetail>(
@@ -89,6 +89,9 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         <p className="break-words text-ink-secondary" translate="no">{schedule.values.selected_topic_keys.join(" · ")}</p>}
       {schedule.last_job_id && <p className="break-all text-ink-secondary" translate="no">{schedule.last_job_id}</p>}
     </div>}
+    {account && scheduleQuery?.data && <ResearchScheduleEditor
+      key={account.id + ":" + (schedule?.revision ?? 0)} accountId={account.id} schedule={schedule}
+      saved={() => refresh((value) => value + 1)} />}
     {!error && (!accounts || (account && !jobs) || (selected && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
     {!error && accounts?.data?.accounts.length === 0 && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
@@ -145,6 +148,53 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
       </details>}
     </>}
   </div>;
+}
+
+function ResearchScheduleEditor({ accountId, schedule, saved }: {
+  accountId: number; schedule?: ResearchSchedule; saved: () => void;
+}) {
+  const [enabled, setEnabled] = useState(schedule?.enabled ?? false);
+  const [interval, setInterval] = useState((schedule?.values.increment_seconds ?? 86400) / 3600);
+  const [topics, setTopics] = useState(schedule?.values.research_topic_count ?? 1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await api<{ items: ResearchSchedule[] }>("/api/quant/strategy/research-schedule", {
+        method: "POST", body: JSON.stringify({ account_id: accountId, expected_revision: schedule?.revision ?? 0,
+          enabled, interval_hours: interval, research_topic_count: topics }),
+      });
+      saved();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <form className="space-y-3 rounded-lg border border-hairline p-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+    <h4 className="font-medium">{t("strategy.scheduleEdit")}</h4>
+    <p className="text-xs text-ink-secondary">{t("strategy.schedulePreset")}</p>
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.scheduleInterval")}
+        <input className={CONTROL + " w-28"} type="number" min={1} max={168} required value={interval}
+          disabled={busy} onChange={(event) => setInterval(Number(event.target.value))} />
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.scheduleTopics")}
+        <input className={CONTROL + " w-24"} type="number" min={1} max={8} required value={topics}
+          disabled={busy} onChange={(event) => setTopics(Number(event.target.value))} />
+      </label>
+      <label className="flex min-h-11 items-center gap-2">
+        <input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} />
+        {t("strategy.scheduleEnabled")}
+      </label>
+      <button className={CONTROL + " hover:bg-raised disabled:opacity-60"} type="submit" disabled={busy}>
+        {t(busy ? "strategy.saving" : "strategy.save")}
+      </button>
+    </div>
+    {error && <p role="alert" className="text-danger">{error}</p>}
+  </form>;
 }
 
 type WindowReply = { state: "UNAVAILABLE"; reason: string } | { state: "AVAILABLE"; window: {

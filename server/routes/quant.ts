@@ -154,6 +154,10 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/research-window-preview": { upstream: "/strategy/research-window-preview", body: researchWindowPreview, account: true },
   "/api/quant/strategy/backtest": { upstream: "/strategy/backtest", body: strategyReplay, account: true },
   "/api/quant/strategy/research-cancel": { upstream: "/strategy/research-cancel", body: researchCancel, account: true },
+  "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule",
+    body: z.object({ account_id: signalId, expected_revision: z.number().int().nonnegative(),
+      enabled: z.boolean(), interval_hours: z.number().int().min(1).max(168),
+      research_topic_count: z.number().int().min(1).max(8) }).strict(), account: true },
   "/api/quant/strategy/research-submit": { upstream: "/strategy/research-submit", body: strategyResearch, account: true },
   "/api/quant/strategy/review": { upstream: "/strategy/review",
     body: z.object({ account_id: signalId, strategy_version_id: z.uuid() }).strict(), account: true },
@@ -362,6 +366,8 @@ const workbenchWrites = {
   research_cancel: "/api/quant/strategy/research-cancel",
   backtest_submit: "/api/quant/strategy/backtest",
   factor_freeze: "/api/quant/factors/snapshot-freeze",
+  factor_materialize: "/api/quant/factors/materialize",
+  factor_recompute: "/api/quant/factors/effectiveness-recompute",
 } as const;
 
 export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
@@ -390,7 +396,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       if (!emptyQuery.safeParse(input).success) return json(res, 400, invalidQuery().body);
       return json(res, 200, { items: deps.linkedResearch(owner) });
     }
-    if (action === "research_submit" || action === "research_cancel" || action === "backtest_submit" || action === "factor_freeze") {
+    if (action === "research_submit" || action === "research_cancel" || action === "backtest_submit" || action === "factor_freeze" || action === "factor_materialize" || action === "factor_recompute") {
       if (!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change quant research records." });
       const route = quantWrites[workbenchWrites[action]]!;
       const parsed = route.body.safeParse(input);

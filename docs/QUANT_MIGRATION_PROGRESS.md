@@ -8,18 +8,18 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 19:57:36 +08:00
+- 最后更新时间：2026-12-02 21:48:48 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
-- 当前任务：提交当前源码与已知问题
-- 必做源码任务：127 项
+- 当前任务：继续研究与交易业务源码迁移
+- 必做源码任务：129 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：66 / 127
+- CODE_DONE：69 / 129
 - EXCLUDED：7 / 7
-- DOING：51
+- DOING：50
 - BLOCKED：1
 - TODO：9
 - 下一任务：继续迁移 AI_PYTHON、独立样本外评估及原交易周期，见已知问题
@@ -90,10 +90,10 @@
 | B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验与继续研究待迁移 |
 | B04 | 回测与评估 | DOING | B04-01 已接入配置窗口回放；样本外评估和经典回测继续 |
 | B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。原自动审批与复议待迁移 |
-| B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配和入场机会消费待迁移 |
+| B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker 已接；入场机会消费待迁移 |
 | B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。持续影子模拟待迁移 |
 | B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；独立观察判定和状态转换继续 |
-| B09 | 研究调度与复盘 | DOING | 读取原研究计划并串行调度，持久化课题证据、执行及回执。计划编辑和来源完整核对待完成 |
+| B09 | 研究调度与复盘 | DOING | 读取原研究计划并串行调度，持久化课题证据、执行及回执。已接计划编辑与启停；来源与 Python 调度完整核对仍待完成 |
 
 ### 交易与风控
 
@@ -141,7 +141,7 @@
 |---|---|---|---|
 | T01 | system / trader | CODE_DONE | quant_workbench 的模块状态、账户列表与交易员运行配置 |
 | T02 | market | CODE_DONE | agents MCP、server/routes/quant.ts 与 Alpha-X canonical 行情/分类抽取 |
-| T03 | factor | DOING | 因子查询、预览和研究角色冻结已接入，工具端的历史物化与有效性重算待接 |
+| T03 | factor | CODE_DONE | 因子查询、预览、冻结、历史物化及有效性重算均有原生工具；使用既有量化路由 |
 | T04 | strategy | CODE_DONE | quant_workbench 的策略版本、席位、当前匹配、审批及准入证据 |
 | T05 | research | CODE_DONE | quant_workbench 的研究提交、读取、取消及真实回执；使用现有绑定和账户身份 |
 | T06 | backtest | DOING | quant_workbench 已接回放提交、成本及结果，独立样本外评估继续 |
@@ -239,7 +239,9 @@
 
 | B05-02 | B05 | 草稿正式验证与评估证据入库 | CODE_DONE | research_jobs.py、StrategyResearchHistory.tsx |
 | B06-02 | B06 | 确定性匹配预览和影子账户手动发布 | CODE_DONE | strategy_match_preview.py、factor_snapshot.py、StrategyEvidence.tsx |
+| B06-03 | B06 | 原影子账户闭合周期自动匹配及 Worker 心跳 | CODE_DONE | matching_worker.py、strategy_match_preview.py、service_health.py、项目监控 |
 | B09-01 | B09 | 既有定时计划的串行调度与回执 | CODE_DONE | native_research_schedule.py、research_worker.py |
+| B09-02 | B09 | 原研究计划的间隔、课题数量、启停和 revision 编辑 | CODE_DONE | native_research_schedule.py、quant_api.py、quant.ts、StrategyResearchHistory.tsx、三语文案 |
 | C03-01 | C03 | 原影子入场取消与计划事件 | CODE_DONE | trading_plan_settings.py、TradingWorkspaces.tsx |
 | C07-01 | C07 | 既有决策的确定性风控复核 | CODE_DONE | trading_risk_review.py、trading_risk_engine.py |
 
@@ -750,7 +752,7 @@
 | 范围 | 已知缺口或部署依赖 |
 |---|---|
 | B02、B03、B04、T06、R06 | AI_PYTHON 实验运行、专业研究续跑、经典回测和独立样本外评估尚未迁移。配置窗口回放明确记录 out_of_sample=false。 |
-| B05 至 B09 | 自动审批与研究复议、自动匹配、持续影子模拟及成熟判定、再验证和实盘准入状态机待迁移。 |
+| B05 至 B09 | 自动审批与研究复议、入场机会消费、持续影子模拟及成熟判定、再验证和实盘准入状态机待迁移。 |
 | C02 至 C09、M11 | 已保存证据及只读核对已接入。原生自动交易、交易所下单、自动对账和保护恢复、实盘授权变更和经典手动下单仍缺少原引擎调用链。 |
 | D03、D05、F07、T12、H02 至 H05 | 原盘中信号节奏、交易周期消费、经典自动复盘、完整任务回调及产物关联、桥接历史映射和旧平台清理还有未覆盖路径。 |
 | G02、G04、G05 | 当前部署的 GBrain 服务端源码及精确版本未确认。语义去重、冲突管理及版本写操作需要该契约。跨来源归并还需要历史来源清单。 |
@@ -794,3 +796,30 @@
 - V06 CODE_DONE（源码）：新增通知职责快照字段及 SQLite 向后兼容升级源码、通知入库与读取、基于事件种类的静态头像渲染；新通知在机器人当前状态或职责改变后仍保留原事件角色，历史缺失快照的通知保留兼容。前端接入已有 no-signal / dead 活动字段；实际交易盈亏和风险的数据接入尚待实施。未执行数据库升级、测试、构建、测速或部署。
 
 - V07 CODE_DONE（源码）：两个现有头像编辑入口接入共享职责选择器；标准化机器人不再显示旧材质、照片、造型控件；专业绑定角色显示只读身份，普通机器人可以修改语义角色。原有非交易自定义头像界面保持不变。尚需总体静态覆盖核对、移动/导入及手机端适配、交易指标与完整业务状态绑定、最终统一验收。未执行测试、构建、测速或部署。
+
+### 2026-12-02 21:47:09 +08:00 · [B09-02] 研究调度原生编辑
+
+- 状态：CODE_DONE（源码）。
+- 来源：Alpha-X lab_configuration.py 的 schedule 配置、adaptive_research_routes.py 的 schedule-enabled 契约。
+- 完成内容：复用已保存的账户研究预设，保存间隔、每轮课题数和启停；原计划表 revision、账户所有权、调度归属及运行中的任务保持原有约束。
+- 适配内容：私有 Python API、Bot 既有量化代理、研究历史内的表单和三语文案；不增加第二套调度系统。
+- 静态核对：原表字段、请求字段、路由及页面调用对应。未执行测试、构建、部署、业务调用或交易操作。
+- 下一任务：继续原生研究业务与因子工具覆盖。
+
+### 2026-12-02 21:48:05 +08:00 · [T03] 原生因子计算工具
+
+- 状态：CODE_DONE（源码）。
+- 来源：Alpha-X 因子历史计算及有效性重算业务，已迁入 materialize 与 effectiveness-recompute 接口。
+- 变更：agents-quant-workbench.ts、server/routes/quant.ts、引擎说明。
+- 完成内容：研究角色可直接物化闭合历史因子及重新计算有效性；不重复实现计算引擎，不开放给无研究权限的普通机器人。
+- 静态核对：工具输入字段对应现有 Zod、Python 接口与会话角色检查。未执行测试、构建或业务调用。
+- 下一任务：原生自动策略匹配调度。
+
+### 2026-12-02 21:48:48 +08:00 · [B06-03] 自动策略匹配源码迁移
+
+- 状态：CODE_DONE（源码）；B06 父任务仍为 DOING。
+- 来源：Alpha-X adaptive_worker.py 的自动匹配周期及已迁入的 strategy_match_preview.py。
+- 完成内容：独立匹配 Worker 扫描已启用自动匹配的影子账户，复用闭合分桶、账户锁、证据发布与现有幂等逻辑；监控页新增独立心跳。
+- 适配内容：使用已有策略写库配置和调度归属，不进入实盘执行链。仅允许 SHADOW 账户发布匹配，启用实盘授权的账户排除。
+- 静态核对：账户及配置表字段、匹配调用和监控 ID；未执行 Worker、测试、构建、部署或业务调用。
+- 下一任务：继续迁移研究实验及交易计划消费链。
