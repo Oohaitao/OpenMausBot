@@ -15,6 +15,10 @@ everyone else's work.
 Several rules are enforced by tests and scripts; [section 15](#15-what-the-checks-enforce)
 lists them. The rest rely on review.
 
+## 0. P0 agent and robot interaction design standard
+
+[Agent Robot Interaction Standard — ALPHA-X / Trading Intelligence · 01](docs/design/AGENT_ROBOT_INTERACTION_STANDARD.md) is mandatory for every newly added agent or bot and all new or changed trading-bot avatar surfaces. In that scope it takes precedence over conflicting generic avatar styling, mascot shape defaults or older design proposals. The required flat mascot, status ring, centered role logo, shared renderer and event-driven expressions must be preserved across chat, roster, notifications and detail views. The standard defines the narrow avatar-brand-art exception; surrounding UI still uses the existing tokens, typography, layout and accessibility rules. Existing non-trading bots are not bulk-restyled. Apply the P0 checklist before claiming completion; exceptions require explicit owner approval.
+
 ## 1. Principles
 
 1. **Calm by default.** The resting screen is quiet. Nothing blinks, counts

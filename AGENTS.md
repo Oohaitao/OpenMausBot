@@ -1,5 +1,9 @@
 # OpenMausBot agent notes
 
+## P0 mandatory agent and robot interaction design
+
+Every newly added agent or bot, and new or changed trading-bot avatar surfaces, MUST follow [Agent Robot Interaction Standard](docs/design/AGENT_ROBOT_INTERACTION_STANDARD.md) before implementation. It is the highest-priority project design rule for robot identity, avatar, state expressions and related interactions. Use the ALPHA-X flat mascot, status ring and centered role logo in compact and full variants; share the renderer across chat, list, notifications and detail views. Follow the standard's P0 acceptance checklist; incomplete compliance is not a completed design. No lower-level design note may waive this requirement without explicit owner approval. Existing non-trading bots are not subject to an unrelated bulk restyle; other UI and engineering rules continue to apply.
+
 ## Personal integration development baseline
 
 For Alpha-X / X-Brain / GBrain integration, the sole development repository is [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. Fetch the latest fork `origin/main` before implementation; use `milind-soni/OpenMausBot` only as `upstream` for synchronization and official release references. See [integration development baseline](docs/integration/DEVELOPMENT_BASELINE.md). Do not mistake the upstream-sync anchor for the deployed version or a permanent version pin.
@@ -30,4 +34,4 @@ name, a type, an extracted function, one shared helper. A rule ("never X",
 "must match Y") belongs in a type, a test or a lint rule. Never suppress a lint
 rule that guards correctness; fix the code.
 
-More specific `AGENTS.md` files override this note within their directories.
+More specific `AGENTS.md` files override this note within their directories, except they may not waive the P0 agent and robot interaction design standard.
