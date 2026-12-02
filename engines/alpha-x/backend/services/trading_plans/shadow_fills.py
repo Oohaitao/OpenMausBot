@@ -94,7 +94,7 @@ def close_fill(connection,owner,account,plan,price,at,reason):
     if plan['state']!='EXIT_PENDING':
         plan=transition(connection,owner,account,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
                         {'exit_reason':reason},expected_revision=plan['revision'])
-    changes={**funding,'position':None,'simulated_exit_price':exit_price,'closed_at':at,'fees':fees,
+    changes={**funding,'position':None,'pending_protection':None,'pending_position_action':None,'simulated_exit_price':exit_price,'closed_at':at,'fees':fees,
         'realized_pnl':pnl,'exit_reason':reason,'fill_model':'CAUSAL_MINUTE_MARKET_V1',
         'evidence_origin':'SHADOW','cost_basis':COST_BASIS,
         'performance_eligible':bool(ledger and fee_rate is not None and payload.get('slippage') is not None

@@ -11,7 +11,8 @@ from services.evidence_hash import canonical_json,digest
 from services.factor_reads import factor_catalog,lock_factor_catalog
 from services.factor_snapshot import collect_evidence
 from services.strategy_match_preview import score_strategy
-from services.strategy_review import _evidence
+from services.trading_approval import approved_evidence
+from services.trading_risk_policy import configured_limits
 from services.strategy_schema import MatchSettings,StrategyDSL,TIMEFRAMES,registered_names
 
 READINESS_REASONS={'MISSING_REQUIRED_FACTOR','FACTOR_CONDITION_FAILED','REGIME_NOT_ALLOWED'}
@@ -22,7 +23,7 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None):
     require_owned_account(account,owner,connection=connection)
     args={'owner':owner,'account':account,'source':source,'symbol':symbol}
     config=connection.execute(text("""
-        SELECT s.revision,s.values,s.effective_at FROM adaptive_account_settings s
+        SELECT s.revision,s.values,s.effective_at,a.max_leverage FROM adaptive_account_settings s
         JOIN accounts a ON a.id=s.account_id
         WHERE a.id=:account AND a.user_id=:owner AND a.engine_type='FACTOR_DRIVEN'
           AND a.execution_mode='SHADOW' AND a.is_deleted IS FALSE
@@ -34,6 +35,8 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None):
     settings=MatchSettings.model_validate(config['values'])
     if symbol not in settings.symbols or source!=settings.market_source:
         raise ValueError('POOL_OUTSIDE_ACCOUNT_CONFIGURATION')
+    limits=configured_limits(connection,account,source,config['max_leverage'])
+    risk_hash=digest(limits.model_dump())
     timeframe=settings.symbol_overrides.get(symbol,settings.default_timeframe)
     lock_factor_catalog(connection)
     versions=connection.execute(text("""
@@ -80,23 +83,9 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None):
                 eligibility.add('APPROVAL_NOT_AVAILABLE_ASOF')
             if datetime.fromisoformat(config['effective_at']).timestamp()>bucket:
                 readiness.add('CONFIGURATION_NOT_EFFECTIVE_FOR_BUCKET')
-            proof=_evidence(connection,owner,account,version['id'],approved=True)
-            eligibility.update(proof['blockers'])
-            review=connection.execute(text("""
-                SELECT definition_hash,evaluation_id,evaluation_hash,policy_version,closed_at
-                FROM strategy_review_sessions
-                WHERE owner_id=:owner AND account_id=:account AND strategy_version_id=:version AND state='APPROVED'
-                ORDER BY closed_at DESC LIMIT 1
-            """),{**args,'version':version['id']}).mappings().one_or_none()
-            if not review:
-                eligibility.add('ACCOUNT_APPROVAL_REQUIRED')
-            elif (review['definition_hash']!=version['definition_hash']
-                  or review['evaluation_id']!=version['evaluation_id']
-                  or review['evaluation_hash']!=digest(version['report'])
-                  or review['policy_version']!=proof['bundle_hash']):
-                eligibility.add('APPROVAL_POLICY_OR_EVIDENCE_CHANGED')
-            elif not review['closed_at'] or datetime.fromisoformat(review['closed_at']).timestamp()>at:
-                eligibility.add('APPROVAL_NOT_AVAILABLE_ASOF')
+            eligibility.update(approved_evidence(connection,owner,account,version['id'],as_of=at)['blockers'])
+            if (version['report'] or {}).get('risk_policy_version')!=risk_hash:
+                eligibility.add('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
             if dsl.direction=='observe':
                 readiness.add('OBSERVATION_ONLY')
             signal_id=digest([account,source,symbol,'SHADOW',version['id'],bucket])

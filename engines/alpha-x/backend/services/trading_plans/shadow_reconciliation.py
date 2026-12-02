@@ -149,11 +149,30 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
         if at!=cursor+60:
             raise ValueError('SHADOW_RECONCILIATION_HISTORY_GAP')
         if plan['state']=='ENTRY_PENDING':
+            if at>=payload['expires_at']:
+                return transition(connection,owner,account,plan,'BLOCKED','SHADOW_ENTRY_BLOCKED',
+                    {'reason':'SHADOW_ENTRY_EXPIRED','margin_budget':0,'last_reconciled_at':at},
+                    expected_revision=plan['revision'])
             if not allow_new_risk or not current_risk_proof(account,rules,configuration_revision=configuration_revision):
-                return plan
+                return transition(connection,owner,account,plan,'BLOCKED','SHADOW_ENTRY_BLOCKED',
+                    {'reason':'SHADOW_ENTRY_RISK_NOT_READY','margin_budget':0,'last_reconciled_at':at},
+                    expected_revision=plan['revision'])
             plan=entry_fill(connection,owner,account,plan,bar,rules,initial_capital)
             if plan['state']=='BLOCKED':
                 return plan
+        pending=plan['payload'].get('pending_protection')
+        if pending and at>=pending['effective_from']:
+            position=plan['payload']['position']
+            # The preceding closed bars have already used the old protection.
+            # A gap through the old stop/target at the activation open is not erased.
+            sign=1 if position['quantity']>0 else -1
+            if (bar['open']-position['stop_loss'])*sign<=0:
+                return close_fill(connection,owner,account,plan,bar['open'],at,'STOP')
+            if (position['take_profit']-bar['open'])*sign<=0:
+                return close_fill(connection,owner,account,plan,position['take_profit'],at,'TAKE_PROFIT')
+            plan=transition(connection,owner,account,plan,'POSITION_MANAGING','PLAN_PROTECTION_UPDATED',
+                {'position':{**position,'stop_loss':pending['stop_loss'],'take_profit':pending['take_profit']},
+                 'pending_protection':None,'protection_effective_at':at},expected_revision=plan['revision'])
         action=plan['payload'].get('pending_position_action')
         if action and at>action['at'] and plan['state'] in ('PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING'):
             try:
@@ -209,9 +228,18 @@ def reconcile_account(connection,owner,account,*,observed_at=None,allow_new_risk
         repository=MarketDataRepository(source=payload['market_source'])
         bars=repository.read_1m(plan['symbol'],begin+60,min(current,begin+86400+60))
         if not bars or int(bars[0]['timestamp'])!=begin+60:
-            raise ValueError('SHADOW_RECONCILIATION_HISTORY_GAP')
-        result=reconcile_plan(connection,owner,account,plan,bars,rules,row['initial_capital'],observed_at=now,configuration_revision=row['revision'],allow_new_risk=allow_new_risk)
-        if result['state'] in ('PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING','EXIT_PENDING') and result['payload'].get('last_reconciled_at',0)<current-60:
+            caught_up=False
+            continue
+        try:
+            with connection.begin_nested():
+                result=reconcile_plan(connection,owner,account,plan,bars,rules,row['initial_capital'],
+                    observed_at=now,configuration_revision=row['revision'],allow_new_risk=allow_new_risk and caught_up)
+        except ValueError as error:
+            if str(error) not in ('SHADOW_RECONCILIATION_HISTORY_GAP','INCOMPLETE_MINUTE_HISTORY','INVALID_OHLC','SHADOW_BAR_NOT_CLOSED'):
+                raise
+            caught_up=False
+            continue
+        if result['state'] in ('ENTRY_PENDING','PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING','EXIT_PENDING') and result['payload'].get('last_reconciled_at',0)<current-60:
             caught_up=False
         processed+=int(result['payload']!=payload or result['state']!=plan['state'])
     return {'account_id':account,'plans':len(plans),'processed':processed,'observed_at':now,

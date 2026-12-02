@@ -13,13 +13,13 @@
 | --- | --- | --- | --- | --- |
 | B06 | 候选机会池与决策消费 | DOING | DOING | 见本方流水 |
 | B07 | 连续影子交易 | DOING | DOING | B07-T01 |
-| B08 | 准入及再验证 | DOING | TODO | — |
+| B08 | 准入及再验证 | DOING | DOING | B08-T01 |
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
 | C04 | 交易执行器 | TODO | TODO | — |
 | C05 | 订单及成交对账 | DOING | TODO | — |
 | C07 | 独立风控 | DOING | DOING | C07-T01 |
-| C08 | 持仓保护及恢复 | DOING | TODO | — |
+| C08 | 持仓保护及恢复 | DOING | DOING | C08-T01 |
 | C09 | 实盘授权及门禁 | DOING | TODO | — |
 | R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
 | T07 | 交易执行工具 | DOING | TODO | — |
@@ -32,6 +32,7 @@
 
 | 编号 | 请求方 | 所需接口/字段与调用场景 | 负责方 | 状态 | 对应提交 |
 | --- | --- | --- | --- | --- | --- |
+| XT02 | ChatGPT | 研究端提供原 REVALIDATE 提交与结果契约：owner/account/version/expected_evaluation_id/风险版本及配置窗口，幂等任务回执；失败 SUSPENDED，成功仍须匹配新的正式审批证据，不复用旧审批；现 submit_replay(validate=True) 只支持草稿。 | Codex | BLOCKED | 待接口 |
 | XT01 | ChatGPT | strategy_review._evidence(connection,owner,account,version_id,approved=True) 与 bundle_hash、blockers；评估 report 的 holding_policy/risk_policy_version 保持兼容，供机会池和准入读取 | Codex | DOING | 基线 5ebc2da30 |
 
 ## 实时开发流水
@@ -159,3 +160,28 @@
 - Git commit：86fc9a741b1aeebf09914bc80a7c9bb9cb0ab340。
 - 下一项：完善 B08、C04/C05/C08/C09、T07 及既有六项的剩余依赖。
 - 测试 / 构建 / 部署 / 业务操作：未执行。
+
+
+### 2026-12-03 · [B08-T01] 原审批证据复用与正式影子观察准入
+
+- 状态：CODE_DONE（准入观察与持久化组件，父任务仍 DOING）。
+- 原源码：adaptive_live_executor.update_admission/observe_shadow，原策略审批 gate。
+- 变更：trading_approval.py、entry_candidate_service.py、shadow_admission.py、shadow_risk_worker.py。
+- 复用原正式审批与报告哈希；风险策略版本变化直接排除入场资格；原 active strategy 观察在完成独立风控检查后记录，配置/评估变更不继承旧观察时间；原准入表写入 SHADOW_PROBATION 或 LIVE_ELIGIBLE（仅资格，不是实际交易授权）。
+- 阻塞：已移除的实验室 max_drawdown 不再读取，仅使用现有有效 mandate 配置；缺失时影子要求不能通过。XT02 再验证提交及结果消费尚待 Codex 提供，禁止使用会改变已批准版本状态的草稿验证入口。
+- Git commit：待提交。
+- 下一项：保护调整的真实闭合分钟因果顺序、只读订单恢复证据。
+- 测试/构建/部署/生产业务：未执行。
+
+
+### 2026-12-03 · [C08-T01] 影子保护调整与历史缺口边界
+
+- 状态：CODE_DONE（影子保护调整与对账边界组件，实盘保护仍待迁）。
+- 原源码：trading_plans/plan_service.py、shadow_execution.py。
+- 变更：position_management.py、shadow_reconciliation.py、shadow_fills.py。
+- 保护调整以下一完整分钟开始时刻生效，旧分钟仍使用原保护；生效时原保护的跳空触发优先；退出清理待处理动作。隔离已识别的闭合分钟缺口，不回滚其他计划已完成的保护退出。
+- 未成交计划在到期或执行时风险证明不可用时释放预留并记入 BLOCKED，不在历史分钟补造未经授权的入场。
+- 决策：上述分钟生效规则属于修复原直接修改保护值的因果缺口；与原即时更新实现有差异，待统一验收。
+- 剩余：实际保护订单核对、恢复、实盘订单执行适配、完整历史缺口回填。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。

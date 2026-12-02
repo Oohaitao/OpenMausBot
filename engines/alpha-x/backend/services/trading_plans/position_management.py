@@ -16,6 +16,7 @@ def management_context(version, plan):
         'opened_at':payload.get('filled_at'),'last_action_at':payload.get('last_action_at'),
         'additions':payload.get('additions',0),'fill_ledger':payload.get('fill_ledger'),
         'pending_position_action':payload.get('pending_position_action'),
+        'pending_protection':payload.get('pending_protection'),
         'authority':'OWNED_POSITION_MANAGEMENT',
         'rules':'HOLD, REDUCE, CLOSE and tighter protection do not require new-entry eligibility. '
                 'ADD requires current entry evidence. A different strategy cannot take over this position.'}
@@ -48,8 +49,10 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
         if intent.operation!='close':
             raise ValueError('EXIT_REQUIRES_CLOSE_OPERATION')
         return move('EXIT_PENDING','PLAN_ACTION_APPROVED',{'exit_intent':intent.model_dump(),
-                    'exit_requested_at':now,'pending_position_action':None})
+                    'exit_requested_at':now,'pending_position_action':None,'pending_protection':None})
     if action in ('MOVE_STOP','ADJUST_TAKE_PROFIT'):
+        if payload.get('pending_protection') or payload.get('pending_position_action'):
+            raise ValueError('POSITION_ACTION_ALREADY_PENDING')
         updated=dict(position)
         if not price or price<=0:
             raise ValueError('MANAGEMENT_PRICE_UNAVAILABLE')
@@ -66,10 +69,12 @@ def apply_management(connection,owner,account,plan,version,decision,limits,*,sna
             if not result['approved']:
                 raise ValueError(result['reason'])
             updated['take_profit']=take
-        return move('POSITION_MANAGING','PLAN_PROTECTION_UPDATED',{'position':updated})
+        return move('POSITION_MANAGING','PLAN_PROTECTION_PENDING',{'pending_protection':{
+            'stop_loss':updated['stop_loss'],'take_profit':updated['take_profit'],
+            'effective_from':(now//60+1)*60,'decision_id':decision_id}})
     if action not in ('ADD_POSITION','REDUCE_POSITION'):
         raise ValueError('UNSUPPORTED_POSITION_ACTION')
-    if payload.get('pending_position_action'):
+    if payload.get('pending_position_action') or payload.get('pending_protection'):
         raise ValueError('POSITION_ACTION_ALREADY_PENDING')
     policy=payload.get('holding_policy')
     if not policy or policy_identity(version['definition'],policy)!=policy_identity(version['definition']):

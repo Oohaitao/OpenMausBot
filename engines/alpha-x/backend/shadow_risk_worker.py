@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis, write_cache
 from services.evidence_hash import digest
+from services.shadow_admission import record_observation
 from services.strategy_schema import MatchSettings
 from services.trading_plans.shadow_reconciliation import reconcile_account
 from services.trading_plans.shadow_risk_evidence import assess, heartbeat_key
@@ -35,7 +36,7 @@ def owns_dispatch():
     return os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'
 
 
-def tick_account(owner,account,previous_completed):
+def tick_account(owner,account,previous_completed,previous_observation):
     client=market_redis()
     if client is None:
         raise ValueError('SHADOW_RISK_LEASE_UNAVAILABLE')
@@ -69,8 +70,21 @@ def tick_account(owner,account,previous_completed):
                'configuration_revision':str(row['revision']),'duration_seconds':elapsed,'completed_check_gap_seconds':gap,'policy_hash':digest(rules.model_dump()),
                'ready':bool(allow_new and reconciled['caught_up'] and max(elapsed,gap)<=rules.risk_max_delay_seconds),
                'reconciliation':reconciled,'capital':evidence}
+        observation=previous_observation
+        if proof['ready'] and (observation is None or completed-observation>=rules.reconcile_interval_seconds):
+            with trading_write_engine().begin() as connection:
+                record_observation(connection,owner,account,observed_at=int(proof['completed_at']),
+                    continuous=observation is not None and completed-observation<=120,
+                    expected_revision=row['revision'],expected_policy_hash=proof['policy_hash'])
+                if not lease.owned():
+                    raise ValueError('SHADOW_RISK_LEASE_LOST')
+                if time.monotonic()-started>rules.risk_max_delay_seconds:
+                    raise ValueError('SHADOW_RISK_OBSERVATION_EXPIRED')
+            observation=completed
+        elif not proof['ready']:
+            observation=None
         write_cache(heartbeat_key(account),proof,max(1,int(rules.risk_heartbeat_timeout_seconds)))
-        return completed,rules.risk_tick_interval_seconds,proof['ready']
+        return completed,rules.risk_tick_interval_seconds,proof['ready'],observation
 
 
 class ShadowRiskRuntime:
@@ -82,12 +96,14 @@ class ShadowRiskRuntime:
 
     def account_loop(self,owner,account):
         last=None
+        observation=None
         interval=1
         while not self.stopped.is_set() and owns_dispatch():
             try:
-                last,interval,ready=tick_account(owner,account,last)
+                last,interval,ready,observation=tick_account(owner,account,last,observation)
                 state={'account_id':account,'ready':ready,'observed_at':time.time()}
             except FAILURES as error:
+                observation=None
                 state={'account_id':account,'ready':False,'error':type(error).__name__,'observed_at':time.time()}
                 write_cache(heartbeat_key(account),{**state,'scope':'NATIVE_SHADOW','completed_at':time.time()},5)
                 log.warning('Shadow risk account %s unavailable (%s)',account,type(error).__name__)
