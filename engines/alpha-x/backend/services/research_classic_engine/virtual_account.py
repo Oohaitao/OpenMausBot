@@ -365,4 +365,3 @@ class VirtualAccount:
             "max_drawdown": self.max_drawdown,
             "max_drawdown_percent": self.max_drawdown_percent,
         }
-

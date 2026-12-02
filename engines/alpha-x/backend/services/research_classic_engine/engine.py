@@ -378,4 +378,3 @@ class ProgramBacktestEngine:
             start_time=config.start_time,
             end_time=config.end_time,
         )
-

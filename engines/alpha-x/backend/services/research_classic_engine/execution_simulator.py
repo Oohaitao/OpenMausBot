@@ -693,4 +693,3 @@ class ExecutionSimulator:
             pool_name=pool_name,
             triggered_signals=triggered_signals or [],
         )
-
