@@ -32,6 +32,7 @@
 
 ## 策略实验室
 
+- 原生 Python 实验室复用历史实验、研究任务和工件清单，支持账户内过滤、分页、源码和日志证据预览。源码优先读取原实验工件，缺失时按旧数据库归档哈希校验；日志按原工件清单校验。配置 `RESEARCH_ARTIFACT_ROOT` 指向已有工件目录。当前仅迁移历史和读取，不开放 Python 执行、诊断重算、工件删除或下载。
 - 「策略实验室」提供内置模板目录、当前用户的策略版本和定义浏览。可用 Alpha-X 的策略定义 JSON 创建草稿，或基于已有版本另存。新版本使用原有不可变摘要及递增版本号。相同请求 ID 和定义重试时返回原版本。
 - 私有引擎的 `QUANT_STRATEGY_WRITE_DATABASE_URL` 指向现有 PostgreSQL，授权读取并写入 `adaptive_strategy_templates` 与 `adaptive_strategy_versions`，读取 `adaptive_strategy_deletions` 及 `users`。查询角色需要读取版本表、用户和因子目录。Bot 复用人员身份绑定。
 - 初始化和研究历史按所选账户读取原任务、批次、步骤、实验和候选。研究窗口预览接收 Alpha-X 研究请求 JSON，返回 UTC 闭合范围及缺口。原生提交支持配置窗口回放、模板和 AI DSL 研究，`backend/research_worker.py` 领取任务并写回结果。策略初始化依次处理每个标的，以当前版本及其通过训练门槛的评估为计数依据。

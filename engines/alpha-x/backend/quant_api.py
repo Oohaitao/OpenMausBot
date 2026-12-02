@@ -36,6 +36,7 @@ from services.market_regime import market_regime
 from services.native_initialization import cancel as cancel_initialization, initialize
 from services.native_research_schedule import ResearchScheduleWrite, read_schedule, save_schedule
 from services.quant_diagnostics import diagnostics
+from services.python_laboratory import listing as list_python_experiments, experiment_detail
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
@@ -422,6 +423,19 @@ def strategy_research_schedule_save(payload: ResearchScheduleWrite, x_quant_user
         return save_schedule(x_quant_user_id, payload)
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
+
+
+@app.get('/strategy/python-lab')
+def python_lab(account_id: AccountId, x_quant_user_id: QuantUserId,
+               offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 40,
+               query: Annotated[str, Query(max_length=200)] = '',
+               state: Literal['ALL','RUNNING','COMPLETED','FAILED'] = 'ALL'):
+    return list_python_experiments(x_quant_user_id, account_id, offset, limit, query, state)
+
+
+@app.get('/strategy/python-experiment')
+def python_experiment(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID):
+    return experiment_detail(x_quant_user_id, account_id, str(experiment_id))
 
 
 @app.get('/strategy/research-job')

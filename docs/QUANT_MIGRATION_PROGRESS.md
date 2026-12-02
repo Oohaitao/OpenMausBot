@@ -8,16 +8,16 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 21:48:48 +08:00
+- 最后更新时间：2026-12-02 21:51:44 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
 - 当前任务：继续研究与交易业务源码迁移
-- 必做源码任务：129 项
+- 必做源码任务：130 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：69 / 129
+- CODE_DONE：70 / 130
 - EXCLUDED：7 / 7
 - DOING：50
 - BLOCKED：1
@@ -87,7 +87,7 @@
 |---|---|---|---|
 | B01 | 策略定义及版本 | CODE_DONE | strategy_schema.py、holding_schema.py、strategy_versions.py、StrategyWorkspace.tsx |
 | B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
-| B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验与继续研究待迁移 |
+| B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史和冻结工件已接；执行与继续研究待迁移 |
 | B04 | 回测与评估 | DOING | B04-01 已接入配置窗口回放；样本外评估和经典回测继续 |
 | B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。原自动审批与复议待迁移 |
 | B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker 已接；入场机会消费待迁移 |
@@ -231,6 +231,7 @@
 
 | B02-02 | B02 | 串行初始化、取消、证据计数与预算边界 | CODE_DONE | native_initialization.py、研究 Worker、初始化页面 |
 | B03-04 | B03 | 模板与 AI DSL 候选、回放和专业任务回执 | CODE_DONE | research_candidates.py、professional_quant.py、research_jobs.py |
+| B03-05 | B03 | Python 实验历史、源码证据、工件清单及原生页面 | CODE_DONE | python_laboratory.py、research_artifacts.py、research_experiment_source.py、PythonLaboratory.tsx、量化路由 |
 
 | B05-01 | B05 | 原生审批预检、结构化审批及原策略席位事务 | CODE_DONE | strategy_review.py、StrategyEvidence.tsx、研究 Worker |
 | B06-01 | B06 | 策略池、匹配、激活及准入证据 | CODE_DONE | strategy_evidence.py、StrategyEvidence.tsx、原生工具 |
@@ -823,3 +824,13 @@
 - 适配内容：使用已有策略写库配置和调度归属，不进入实盘执行链。仅允许 SHADOW 账户发布匹配，启用实盘授权的账户排除。
 - 静态核对：账户及配置表字段、匹配调用和监控 ID；未执行 Worker、测试、构建、部署或业务调用。
 - 下一任务：继续迁移研究实验及交易计划消费链。
+
+### 2026-12-02 21:51:44 +08:00 · [B03-05] Python 实验历史原生迁移
+
+- 状态：CODE_DONE（源码）；B03 父任务仍为 DOING。
+- 来源：Alpha-X python_laboratory.py、research_artifacts.py、research_experiment_history.py、PythonExperimentDetail.tsx。
+- 完成内容：账户内历史列表、状态筛选、关键词搜索、分页、实验元数据、冻结研究上下文、源码与日志哈希验证、工件清单。
+- 适配内容：Bot 私有 API、原生页面、三语文案；保留原数据库与工件目录，不新增独立业务系统。
+- 静态核对：现有实验与任务表字段、工件标识及前端路由引用。未运行测试、构建、部署或业务请求。
+- 剩余：Python 生成及执行、研究续跑、完整诊断、下载和删除尚未迁移；不将历史展示等同于执行完成。
+- 下一任务：继续研究执行和交易计划消费链。

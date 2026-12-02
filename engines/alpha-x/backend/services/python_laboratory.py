@@ -1,0 +1,99 @@
+"""Native read-only laboratory history using the original research evidence tables."""
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from database.connection import read_engine
+from services.account_scope import require_owned_account
+from services.research_artifacts import ArtifactStore, sha
+from services.research_experiment_source import load_verified_source
+
+
+HISTORY = """
+    FROM adaptive_research_experiments AS e
+    JOIN adaptive_strategy_research_jobs AS j ON j.id=e.job_id AND j.account_id=e.account_id
+    WHERE j.owner_id=:owner AND j.account_id=:account
+      AND NOT EXISTS (SELECT 1 FROM system_configs AS config WHERE
+          config.key='adaptive.python.history.deleted.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id)
+"""
+STATE = {
+    'ALL': '',
+    'RUNNING': " AND e.state IN ('QUEUED','REQUESTED','RUNNING')",
+    'COMPLETED': " AND e.state='COMPLETED'",
+    'FAILED': " AND e.state NOT IN ('QUEUED','REQUESTED','RUNNING','COMPLETED')",
+}
+
+
+def listing(owner, account, offset, limit, query, state):
+    args = {'owner': owner, 'account': account, 'offset': offset, 'limit': limit}
+    scope = HISTORY
+    if query:
+        args['query'] = '%' + query.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+        scope += """
+          AND (e.id ILIKE :query ESCAPE '!' OR j.result -> 'research_topic' ->> 'hypothesis' ILIKE :query ESCAPE '!'
+              OR j.result -> 'research_topic' ->> 'reason' ILIKE :query ESCAPE '!' OR j.request ->> 'symbol' ILIKE :query ESCAPE '!')
+        """
+    with read_engine().connect() as connection:
+        require_owned_account(account, owner, connection=connection)
+        counts = {key: connection.execute(text('SELECT count(*) ' + HISTORY + condition), args).scalar_one()
+                  for key, condition in STATE.items()}
+        scope += STATE[state]
+        total = connection.execute(text('SELECT count(*) ' + scope), args).scalar_one()
+        rows = connection.execute(text("""
+            SELECT e.id,e.job_id,e.state,e.created_at,e.wall_seconds,e.error_code,j.state AS job_state,
+                   j.request ->> 'symbol' AS symbol,
+                   COALESCE(j.result -> 'research_topic' ->> 'hypothesis', j.request ->> 'symbol') AS title,
+                   j.result -> 'research_topic' ->> 'reason' AS description
+        """ + scope + ' ORDER BY e.created_at DESC,e.id DESC OFFSET :offset LIMIT :limit'), args).mappings().all()
+        pending = connection.execute(text("""
+            SELECT count(*) FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND state IN ('QUEUED','REQUESTED','RUNNING')
+              AND request ->> 'research_mode'='AI_PYTHON'
+        """), args).scalar_one()
+    return {'items': [dict(row) for row in rows], 'total': total, 'counts': counts,
+            'next_offset': offset + len(rows) if offset + len(rows) < total else None,
+            'pending_research_count': pending}
+
+
+def experiment_detail(owner, account, experiment):
+    with read_engine().connect() as connection:
+        require_owned_account(account, owner, connection=connection)
+        row = connection.execute(text("""
+            SELECT e.id,e.job_id,e.account_id,e.strategy_version_id,e.parent_experiment_id,
+                e.code_sha256,e.dataset_sha256,e.python_runtime_hash,e.state,e.result_summary_json,
+                e.artifact_manifest_json,e.exit_code,e.error_code,e.wall_seconds,e.created_at,e.finished_at,
+                j.request,j.result AS job_result
+            FROM adaptive_research_experiments AS e
+            JOIN adaptive_strategy_research_jobs AS j ON j.id=e.job_id AND j.account_id=e.account_id
+            WHERE e.id=:experiment AND j.owner_id=:owner AND j.account_id=:account
+        """), {'experiment': experiment, 'owner': owner, 'account': account}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, 'Research experiment not found')
+    result = dict(row)
+    job = result.pop('job_result')
+    manifest = result['artifact_manifest_json']
+    files = {item['name']: item for item in manifest.get('artifacts', [])}
+    previews = {}
+    store = None
+    try:
+        store = ArtifactStore()
+        previews['research.py'] = load_verified_source(SimpleNamespace(**result), store)
+    except (OSError, ValueError):
+        previews['research.py'] = None
+    for name in ('stdout.log', 'stderr.log'):
+        try:
+            raw = store.read(experiment, name, 262144) if store is not None else None
+            previews[name] = raw.decode('utf-8', errors='replace') if raw is not None and name in files and sha(raw) == files[name]['sha256'] else None
+        except (OSError, ValueError):
+            previews[name] = None
+    result['artifact_manifest_json'] = {**manifest, 'source_archive': {k: v for k, v in manifest.get('source_archive', {}).items() if k != 'code'}}
+    result['previews'] = previews
+    dataset = job.get('dataset') or {}
+    result['context'] = {
+        'research_topic': job.get('research_topic'),
+        'effective_budget': job.get('effective_budget'),
+        'dataset': {key: dataset[key] for key in ('dataset_id', 'data_hash', 'training_cutoff', 'start', 'end',
+                     'bars_period', 'period_rows', 'rows', 'oos_included', 'aggregation_engine') if key in dataset},
+    }
+    return result

@@ -4,6 +4,7 @@ import type { QuantStrategyResearchDetail, QuantStrategyResearchJob, QuantStrate
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { PythonLaboratory } from "./PythonLaboratory";
 
 const ACCOUNTS = ["accounts"] as const;
 const ITEMS = ["items"] as const;
@@ -24,6 +25,7 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
   const [localRevision, refresh] = useState(0);
   const [jobAction, setJobAction] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [showPython, setShowPython] = useState(false);
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const scope = account ? { account_id: String(account.id) } : null;
@@ -92,6 +94,10 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
     {account && scheduleQuery?.data && <ResearchScheduleEditor
       key={account.id + ":" + (schedule?.revision ?? 0)} accountId={account.id} schedule={schedule}
       saved={() => refresh((value) => value + 1)} />}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowPython(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("strategy.pythonLab")}</summary>
+      {showPython && <PythonLaboratory key={account.id} accountId={account.id} revision={revision + localRevision} />}
+    </details>}
     {!error && (!accounts || (account && !jobs) || (selected && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
     {!error && accounts?.data?.accounts.length === 0 && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}

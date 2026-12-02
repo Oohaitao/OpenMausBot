@@ -76,3 +76,41 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   candidates: Array<{ strategy_version_id: string | null; evaluation_id: string | null;
     status: string | null; state: string | null }>;
 }
+
+export interface QuantPythonExperiment {
+  id: string;
+  job_id: string;
+  state: string;
+  created_at: string;
+  wall_seconds: number | null;
+  error_code: string | null;
+  job_state: string;
+  symbol: string | null;
+  title: string | null;
+  description: string | null;
+}
+
+export interface QuantPythonHistory {
+  items: QuantPythonExperiment[];
+  total: number;
+  counts: Record<"ALL" | "RUNNING" | "COMPLETED" | "FAILED", number>;
+  next_offset: number | null;
+  pending_research_count: number;
+}
+
+export interface QuantPythonDetail {
+  id: string;
+  job_id: string;
+  state: string;
+  parent_experiment_id: string | null;
+  code_sha256: string;
+  dataset_sha256: string;
+  python_runtime_hash: string;
+  error_code: string | null;
+  wall_seconds: number | null;
+  exit_code: number | null;
+  result_summary_json: Record<string, unknown>;
+  context: Record<string, unknown>;
+  previews: Record<string, string | null>;
+  artifact_manifest_json: { artifacts?: Array<{ name: string; sha256: string; bytes: number }> };
+}

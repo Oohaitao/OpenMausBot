@@ -210,6 +210,12 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
   "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount, account: true },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule", query: strategyAccount, account: true },
+  "/api/quant/strategy/python-lab": { upstream: "/strategy/python-lab", query: strategyAccount.extend({
+    offset: numericQuery.optional(), limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(),
+    query: z.string().max(200).optional(), state: z.enum(["ALL", "RUNNING", "COMPLETED", "FAILED"]).optional(),
+  }), account: true },
+  "/api/quant/strategy/python-experiment": { upstream: "/strategy/python-experiment",
+    query: strategyAccount.extend({ experiment_id: z.uuid() }), account: true },
   "/api/quant/strategy/research-job": { upstream: "/strategy/research-job", query: strategyResearchJob, account: true },
   "/api/quant/market/catalog": { upstream: "/market/catalog", query: catalogQuery },
   "/api/quant/collection/status": { upstream: "/collection/status", query: collectionQuery },
