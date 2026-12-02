@@ -159,7 +159,7 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     if leverage < 1 or leverage > policy['leverage_cap'] or exceeds_portion_limit(total_portion,policy['max_position_portion'],portion_tolerance):
                         raise ValueError('REPLAY_POSITION_RISK_EXCEEDED')
                     if risk_policy is not None:
-                        from services.trading_engines.portfolio_risk import check_limits
+                        from services.trading_plans.portfolio_risk import check_limits
                         held=[{'symbol':strategies[source]['definition']['symbols'][0],
                             'quantity':position['quantity'],'reference_price':price,'stop_loss':position['stop_loss']}] if position else []
                         check_limits(risk_policy,equity=balance,

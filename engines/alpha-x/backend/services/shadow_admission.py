@@ -1,6 +1,5 @@
 """Compute original shadow gate evidence without granting capital execution."""
 import math
-import json
 import time
 
 
@@ -73,9 +72,6 @@ def record_observation(connection,owner,account,*,observed_at,continuous,expecte
     if not scope or not scope['values'].get('auto_match'):
         return 0
     policy=_policy(connection,account)
-    saved_policy=connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
-        {'key':f'adaptive.ecosystem.{account}'}).scalar_one_or_none()
-    explicit_policy=json.loads(saved_policy) if saved_policy else {}
     limits=configured_limits(connection,account,scope['values']['market_source'],scope['max_leverage'])
     if str(scope['revision'])!=str(expected_revision) or digest(runtime_policy(limits,scope['max_leverage']).model_dump())!=expected_policy_hash:
         raise ValueError('SHADOW_OBSERVATION_CONFIGURATION_CHANGED')
@@ -87,8 +83,10 @@ def record_observation(connection,owner,account,*,observed_at,continuous,expecte
         SELECT d.id,d.strategy_version_id,d.state,d.evidence,v.state AS version_state,v.evaluation_id
         FROM adaptive_execution_admissions d JOIN adaptive_strategy_versions v ON v.id=d.strategy_version_id
         WHERE d.account_id=:account AND v.owner_id=:owner AND v.deleted_at IS NULL
-          AND EXISTS (SELECT 1 FROM adaptive_account_active_strategies a
+          AND (EXISTS (SELECT 1 FROM adaptive_account_active_strategies a
               WHERE a.account_id=:account AND a.strategy_version_id=v.id)
+            OR EXISTS (SELECT 1 FROM adaptive_strategy_pool_seats p
+              WHERE p.account_id=:account AND p.owner_id=:owner AND p.strategy_version_id=v.id))
         FOR UPDATE OF d
     """),args).mappings().all()
     changed=0
@@ -97,8 +95,6 @@ def record_observation(connection,owner,account,*,observed_at,continuous,expecte
         saved=admission['evidence']
         proof=approved_evidence(connection,owner,account,version,as_of=observed_at)
         blockers=list(proof['blockers'])
-        if not policy.shadow_required and not (explicit_policy.get('shadow_required') is False or explicit_policy.get('auto_review') is True):
-            blockers.append('SHADOW_POLICY_UNCONFIGURED')
         if (proof['report'] or {}).get('risk_policy_version')!=risk_hash:
             blockers.append('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
         identity=digest([proof['definition_hash'],proof['evaluation_id'],proof['bundle_hash'],risk_hash,scope['revision']])
@@ -128,3 +124,83 @@ def record_observation(connection,owner,account,*,observed_at,continuous,expecte
              'stamp':datetime.fromtimestamp(observed_at,timezone.utc).isoformat()})
         changed+=1
     return changed
+
+def sync_revalidation(owner,account):
+    """Use the research-owned XT02 contract, then consume the current approval.
+
+    Called by the existing matching scheduler, outside the risk heartbeat.
+    """
+    from datetime import datetime,timezone
+    from sqlalchemy import text
+    from database.connection import read_engine
+    from services.evidence_hash import canonical_json,digest
+    from services.research_jobs import submit_revalidation,revalidation_status
+    from services.strategy_review import _policy
+    from services.trading_approval import approved_evidence
+    from services.trading_risk_policy import configured_limits
+    from services.trading_settings import trading_write_engine
+
+    args={'owner':owner,'account':account}
+    with read_engine().connect() as connection:
+        scope=connection.execute(text("""
+            SELECT a.execution_mode,a.max_leverage,s.values,m.exchange,m.enabled
+            FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
+            LEFT JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
+            WHERE a.id=:account AND a.user_id=:owner AND a.is_active='true'
+              AND a.engine_type='FACTOR_DRIVEN' AND NOT a.is_deleted
+        """),args).mappings().one_or_none()
+        if not scope:
+            return []
+        venue=scope['exchange'] if scope['execution_mode']=='LIVE' and scope['exchange'] else scope['values']['market_source']
+        risk_version=digest(configured_limits(connection,account,venue,scope['max_leverage']).model_dump())
+        versions=connection.execute(text("""
+            SELECT v.id,v.state,v.evaluation_id,e.report
+            FROM adaptive_strategy_versions v
+            LEFT JOIN adaptive_strategy_validation_runs e ON e.id=v.evaluation_id AND e.owner_id=v.owner_id
+            WHERE v.owner_id=:owner AND v.deleted_at IS NULL AND v.state IN ('APPROVED','SUSPENDED','SHADOW_VALIDATED')
+              AND EXISTS (SELECT 1 FROM adaptive_strategy_pool_seats p WHERE p.strategy_version_id=v.id
+                          AND p.owner_id=:owner AND p.account_id=:account)
+        """),args).mappings().all()
+    results=[]
+    for version in versions:
+        status=revalidation_status(owner,account,version['id'])
+        job=status['job']
+        active=job and job['state'] in ('REQUESTED','RUNNING','WAITING')
+        stale=(version['report'] or {}).get('risk_policy_version')!=risk_version
+        if stale and version['state'] in ('APPROVED','SUSPENDED') and not active:
+            key=digest([account,version['id'],version['evaluation_id'],risk_version])
+            # An identical failed job is returned by the original idempotent
+            # research API; no automatic retry under a new request ID.
+            submitted=submit_revalidation(owner,account,version['id'],key,
+                expected_evaluation_id=version['evaluation_id'],expected_risk_policy_version=risk_version)
+            job={**(job or {}),**submitted}
+        # The research branch owns state and approval renewal. Here we record
+        # its actual receipt and update only the execution admission.
+        with trading_write_engine().begin() as connection:
+            current=connection.execute(text("""
+                SELECT d.id,d.state,d.evidence,v.state AS version_state,v.evaluation_id
+                FROM adaptive_execution_admissions d JOIN adaptive_strategy_versions v ON v.id=d.strategy_version_id
+                WHERE d.account_id=:account AND v.owner_id=:owner AND v.id=:version
+                FOR UPDATE OF d
+            """),{**args,'version':version['id']}).mappings().one_or_none()
+            if not current:
+                continue
+            evidence={**current['evidence'],'revalidation_job':job,'revalidation_required':stale}
+            state=current['state']
+            if stale or active or current['version_state']!='APPROVED' or not status['approval_current']:
+                state='SHADOW_PROBATION'
+            elif status['approval_current'] and status['evaluation_id']==current['evaluation_id']:
+                proof=approved_evidence(connection,owner,account,version['id'])
+                if not proof['blockers'] and (proof['report'] or {}).get('risk_policy_version')==risk_version:
+                    if not _policy(connection,account).shadow_required:
+                        state='LIVE_ELIGIBLE'
+                        evidence.update(evaluation_id=proof['evaluation_id'],approval_review_id=proof['review_id'],
+                            risk_policy_version=risk_version,shadow_gate_blockers=[],revalidation_required=False)
+            if state!=current['state'] or evidence!=current['evidence']:
+                connection.execute(text("""
+                    UPDATE adaptive_execution_admissions SET state=:state,evidence=CAST(:evidence AS json),updated_at=:stamp
+                    WHERE id=:id AND account_id=:account
+                """),{**args,'id':current['id'],'state':state,'evidence':canonical_json(evidence),
+                      'stamp':datetime.now(timezone.utc).isoformat()})
+            results.append({'strategy_version_id':version['id'],'state':state,'job':job})
+    return results

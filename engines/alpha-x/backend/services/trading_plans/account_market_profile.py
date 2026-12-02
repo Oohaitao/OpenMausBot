@@ -21,10 +21,7 @@ def account_profile(connection,account):
     rows=connection.execute(text("""
         SELECT key,value FROM system_configs WHERE key=:key OR key LIKE :prefix ORDER BY key
     """),{'key':key,'prefix':key+'.%'}).all()
-    if any(row.key!=key for row in rows):
-        # The Bot chooses an actual model instance. Never apply a different
-        # legacy model's profile in its place.
-        raise ValueError('CYCLE_MODEL_MARKET_PROFILE_MAPPING_REQUIRED')
+    rows=[row for row in rows if row.key==key]
     if not rows:
         return None
     profile=json.loads(rows[0].value)

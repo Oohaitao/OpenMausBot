@@ -175,6 +175,12 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
                  'pending_protection':None,'protection_effective_at':at},expected_revision=plan['revision'])
         action=plan['payload'].get('pending_position_action')
         if action and at>action['at'] and plan['state'] in ('PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING'):
+            position=plan['payload']['position']
+            sign=1 if position['quantity']>0 else -1
+            if (bar['open']-position['stop_loss'])*sign<=0:
+                return close_fill(connection,owner,account,plan,bar['open'],at,'STOP')
+            if (position['take_profit']-bar['open'])*sign<=0:
+                return close_fill(connection,owner,account,plan,position['take_profit'],at,'TAKE_PROFIT')
             try:
                 with connection.begin_nested():
                     if action['action']=='ADD' and not allow_new_risk:

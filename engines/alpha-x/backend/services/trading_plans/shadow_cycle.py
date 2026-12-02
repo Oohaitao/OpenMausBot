@@ -18,6 +18,7 @@ from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
 from .account_market_profile import account_profile,project_market
+from .role_memory import recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
 from .recorded_agent import recorded_agent
@@ -114,10 +115,6 @@ def _facts(connection,owner,account,symbol,source,claim):
     plan=cycle_guard.owned_plan(connection,account,symbol)
     if plan and (plan['payload']['market_source']!=source or plan['state'] in ('EXIT_PENDING','RECONCILIATION_REQUIRED')):
         raise ValueError('PENDING_POSITION_RECONCILIATION')
-    if config.memory_enabled:
-        # Role-scoped memory recall is still separate from the research-only
-        # recall contract. Do not use a different role's memory permission.
-        raise ValueError('CYCLE_ROLE_MEMORY_MIGRATION_REQUIRED')
     market=_market(connection,account,symbol,source)
     pool=_pool(connection,owner,account,symbol,source,plan)
     envelope=cycle_guard.freeze(connection,owner,account,symbol,source,market['snapshot_id'],pool,plan)
@@ -155,10 +152,14 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
                 'allowed_evidence_refs':refs}
         if owned:
             common['position_management_context']=management_context(owned,plan)
-        analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,common,
+        analysis_memory=recall_role_memory(owner,account,'analysis',symbol,source,
+            [owned['id']] if owned else pool['ready_ids'],as_of=envelope['market_asof'])
+        analysis_refs=set(refs)|{item['memory_id'] for item in analysis_memory['items']}
+        analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,
+            {**common,'memory':analysis_memory,'allowed_evidence_refs':sorted(analysis_refs)},
             ThesisUpdate if owned else PoolSelection,token_budget=token_budget)
         ids.append(analysis_id)
-        if not set(analysis.supporting_evidence)<=set(refs):
+        if not set(analysis.supporting_evidence)<=analysis_refs:
             raise ValueError('ANALYSIS_EVIDENCE_REFERENCE_NOT_FROZEN')
         if not owned:
             coverage=validate_selection(pool,analysis.model_dump())
@@ -177,8 +178,10 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
                 SELECT payload FROM adaptive_trading_theses WHERE account_id=:account AND symbol=:symbol
                   AND strategy_version_id=:version ORDER BY created_at DESC,id DESC LIMIT 1
             """),{'account':account,'symbol':symbol,'version':selected}).scalar_one_or_none()
+        memory=recall_role_memory(owner,account,'decision',symbol,source,[selected],as_of=envelope['market_asof'])
+        memory_ids={item['memory_id'] for item in memory['items']}
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,
-            {**common,'analysis':analysis.model_dump(),'strategy':version['definition'],
+            {**common,'memory':memory,'allowed_evidence_refs':sorted(set(refs)|memory_ids),'analysis':analysis.model_dump(),'strategy':version['definition'],
              'strategy_version_id':selected,'previous_thesis':prior,'position':plan['payload'] if plan else None,
              'entry_allowed':selected in pool['ready_ids']},PlanDecision,token_budget=token_budget)
         ids.append(decision_id)
@@ -186,7 +189,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
             raise ValueError('DECISION_STRATEGY_MISMATCH')
         if decision.intent and (decision.intent.snapshot_id,decision.intent.symbol)!=(market['snapshot_id'],symbol):
             raise ValueError('DECISION_SNAPSHOT_SCOPE_MISMATCH')
-        if decision.intent and decision.intent.memory_refs:
+        if decision.intent and not set(decision.intent.memory_refs)<=memory_ids:
             raise ValueError('DECISION_MEMORY_REFERENCE_NOT_FROZEN')
         with trading_write_engine().begin() as connection:
             require_dispatch()

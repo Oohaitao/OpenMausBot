@@ -89,6 +89,8 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
         raise ValueError('ENTRY_PROTECTION_REQUIRED')
     margin=min(assets['cash'],(assets['total_assets'] if source=='binance' else assets['cash'])
                *result.decision['target_portion_of_balance'])
+    if margin<=0:
+        raise ValueError('SHADOW_MARGIN_UNAVAILABLE')
     leverage=result.decision['leverage']
     exposure=check_new_risk(plans,scope['initial_capital'],rules,symbol=symbol,
         quantity=margin*leverage/price,price=price,stop=intent.stop_loss.price,leverage=leverage)
@@ -111,7 +113,10 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
         SELECT payload FROM adaptive_engine_events WHERE event_key=:key AND account_id=:account
     """),{'key':'entry-signal:'+signal,'account':account}).scalar_one()
     now=int(time.time())
-    payload={'intent':intent.model_dump(),'risk':result.model_dump(),'snapshot_id':envelope['snapshot_id'],
+    normalized=intent.model_dump()
+    normalized['requested_risk']['leverage']=leverage
+    normalized['requested_risk']['target_portion']=result.decision['target_portion_of_balance']
+    payload={'intent':normalized,'risk':result.model_dump(),'snapshot_id':envelope['snapshot_id'],
         'cycle_id':envelope['cycle_id'],'decision_id':decision_id,'created_at_epoch':now,'market_source':source,
         'factor_snapshot_id':evidence['factor_snapshot_id'],'entry_signal_id':signal,'reservation_price':price,
         'account_risk':exposure,'risk_runtime_policy_hash':digest(rules.model_dump()),

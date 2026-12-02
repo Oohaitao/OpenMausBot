@@ -28,8 +28,10 @@ def tick():
         raise ValueError('LIVE_RECONCILIATION_LEASE_UNAVAILABLE')
     with read_engine().connect() as connection:
         roots=connection.execute(text("""
-            SELECT a.user_id,a.id AS account_id,j.id,
-                j.payload->>'native_submission_request_hash' AS native_request_hash
+            SELECT a.user_id,a.id AS account_id,j.id,j.state,
+                (j.payload->>'position_closed_observed_at' IS NOT NULL
+                 AND j.payload->'native_closed_result' IS NOT NULL
+                 AND COALESCE(j.payload->>'capital_outcome_status','')<>'RECORDED') AS capital_pending
             FROM adaptive_execution_journal j JOIN accounts a ON a.id=j.account_id
             JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
             WHERE a.engine_type='FACTOR_DRIVEN' AND NOT a.is_deleted
@@ -37,7 +39,7 @@ def tick():
               AND j.payload->>'closing' IS DISTINCT FROM 'true'
               AND j.payload->>'exchange'=m.exchange
               AND (j.state IN ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED')
-                OR (j.payload->>'native_submission_request_hash' IS NOT NULL AND j.state='RECONCILED'
+                OR (j.payload->'native_closed_result' IS NOT NULL AND j.state='RECONCILED'
                     AND j.payload->>'position_closed_observed_at' IS NOT NULL
                     AND COALESCE(j.payload->>'capital_outcome_status','')<>'RECORDED')
                 OR EXISTS (SELECT 1 FROM adaptive_execution_journal child
@@ -61,7 +63,7 @@ def tick():
             if not lease.acquire(blocking=False):
                 continue
             try:
-                if root['native_request_hash'] and dispatch_enabled():
+                if dispatch_enabled() and (root['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED') or root['capital_pending']):
                     result=recover_native_family(root['user_id'],root['account_id'],root['id'],lease=lease)
                     recovered+=int(result['state']!='RECONCILIATION_REQUIRED')
                     incomplete+=int(result['state']=='RECONCILIATION_REQUIRED')

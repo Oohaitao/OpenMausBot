@@ -11,29 +11,29 @@
 
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
-| B06 | 候选机会池与决策消费 | DOING | DOING | 见本方流水 |
-| B07 | 连续影子交易 | DOING | DOING | B07-T01 |
-| B08 | 准入及再验证 | DOING | DOING | B08-T01 |
-| C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
-| C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
-| C04 | 交易执行器 | TODO | DOING | C04-T01/T02/T03/T04/T05/T06/T07 |
-| C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04/T05/T06/T07 |
-| C07 | 独立风控 | DOING | DOING | C07-T01/T02/T03/T04/T05/T06 |
-| C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02/T03/T04/T05 |
-| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02/T03/T04/T05/T06 |
-| R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
-| T07 | 交易执行工具 | DOING | DOING | T07-T01/T02/T03 |
+| B06 | 候选机会池与决策消费 | DOING | CODE_DONE | 本次收口：正式席位、闭合因子机会池、专业决策、信号与计划事务 |
+| B07 | 连续影子交易 | DOING | CODE_DONE | 本次收口：闭合分钟、影子成交、加减仓/退出与资金费 |
+| B08 | 准入及再验证 | DOING | CODE_DONE | 本次收口：观察记账、正式准入及 XT02 再验证触发/结果消费 |
+| C02 | 自动交易周期 | DOING | CODE_DONE | 本次收口：SHADOW/LIVE 原周期与实际专业任务回执 |
+| C03 | 交易计划与持仓管理 | DOING | CODE_DONE | 本次收口：计划状态、原策略持仓归属、保护管理和退出 |
+| C04 | 交易执行器 | TODO | CODE_DONE | 本次收口：原双交易所适配、风险校验和订单持久化 |
+| C05 | 订单及成交对账 | DOING | CODE_DONE | 本次收口：实际订单、成交、费用、原交易所收益及恢复 |
+| C07 | 独立风控 | DOING | CODE_DONE | 本次收口：独立账户资本风控、心跳及风险事件 |
+| C08 | 持仓保护及恢复 | DOING | CODE_DONE | 本次收口：保护订单归属、替换、异常恢复和到期退出 |
+| C09 | 实盘授权及门禁 | DOING | CODE_DONE | 本次收口：原授权、绑定、模式、门禁及紧急停止 |
+| R03 | 决策机器人适配 | DOING | CODE_DONE | 本次收口：专业分析/决策、事实行情、角色记忆、结构化回执 |
+| T07 | 交易执行工具 | DOING | CODE_DONE | 本次收口：原生持仓、机会池、计划、订单核对及保护管理 |
 
 ## 当前任务
 
-- 当前任务：六项 P0 主要原生调用链已接入；历史订单及保护触发成交归属、长窗口分页、原账户上下文与角色记忆、授权配置入口、跨组再验证和运行验收仍待完成。
+- 当前任务：按 main 5932074d5 第 2.10 条及第 4 节收口交易侧12项父任务源码（CODE_DONE）；等待两分支统一集成与后续验收。
 
 ## 跨组契约与依赖
 
 | 编号 | 请求方 | 所需接口/字段与调用场景 | 负责方 | 状态 | 对应提交 |
 | --- | --- | --- | --- | --- | --- |
-| XT02 | ChatGPT | 研究端提供原 REVALIDATE 提交与结果契约：owner/account/version/expected_evaluation_id/风险版本及配置窗口，幂等任务回执；失败 SUSPENDED，成功仍须匹配新的正式审批证据，不复用旧审批；现 submit_replay(validate=True) 只支持草稿。 | Codex | BLOCKED | 待接口 |
-| XT01 | ChatGPT | strategy_review._evidence(connection,owner,account,version_id,approved=True) 与 bundle_hash、blockers；评估 report 的 holding_policy/risk_policy_version 保持兼容，供机会池和准入读取 | Codex | DOING | 基线 5ebc2da30 |
+| XT02 | ChatGPT | 研究端提供原 REVALIDATE 提交与结果契约：owner/account/version/expected_evaluation_id/风险版本及配置窗口，幂等任务回执；失败 SUSPENDED，成功仍须匹配新的正式审批证据，不复用旧审批；现 submit_replay(validate=True) 只支持草稿。 | Antigravity | CODE_DONE | 研究分支 2b5069434；本次交易源码接入 |
+| XT01 | ChatGPT | strategy_review._evidence(connection,owner,account,version_id,approved=True) 与 bundle_hash、blockers；评估 report 的 holding_policy/risk_policy_version 保持兼容，供机会池和准入读取 | Antigravity | CODE_DONE | 研究分支 2b5069434 的 _evidence 契约核对 |
 
 ## 实时开发流水
 
@@ -504,3 +504,20 @@
 - T07：owner 配置与保护管理入口、专业读取及意图消费已接；用户手动减仓/平仓尚未迁入。
 - 已 fetch 研究分支源码核对：0f8cbdb6f 的 research_jobs.py 未发现独立 REVALIDATE 契约，XT02 继续保留。未合并、未修改研究分支。
 - 本阶段均仅源码静态解析与 git diff 检查；不测试、不构建、不部署、不启动 Worker、不实际授权、交易、模型调用或写入生产数据库。六项父任务保持 DOING。
+
+
+### 2026-12-03 · [B06/B07/B08/C02/C03/C04/C05/C07/C08/C09/R03/T07] 交易侧父任务按原能力收口
+
+- 状态：12 项父任务 CODE_DONE（本次分派源码范围；不代表运行验收）。依据 origin/main 5932074d5 的第 2.10 条与第 4 节，不以新增极端证明作为完成标准。
+- B06/C02/R03：正式席位与闭合因子机会池、结构化专业分析/决策、Bot 实际绑定和回执、账户事实行情、SHADOW/LIVE 调度与角色 GBrain 记忆。已接入 shadow_cycle/live_cycle、entry_candidate_service、recorded_agent、现有专业任务路由。规范化杠杆/仓位、实际信号预留与计划在同事务；去掉普通分钟游标导致的模型周期误拒绝。
+- B07/C03：原分钟成交、资金费、持仓状态机、加减仓、保护修改和退出；已有保护在下一分钟开盘先于待执行管理动作检查。保留原数据缺失、持仓归属与风险保护。
+- B08：复用原 observation/admission；正式席位和 active 策略观察，明确缺失回撤配置（不得隐式放宽）。现有 matching_worker 消费 Antigravity 2b5069434 的 submit_revalidation(owner,account_id,version_id,request_key,expected_evaluation_id,expected_risk_policy_version) 和 revalidation_status(owner,account_id,version_id)。风险版本改变时提交幂等再验证；保留真实 job、评估与续审结果；旧审批或失败不授予新风险资格。XT01/XT02 源码契约已核对，统一合并时需保留双方实现；交易独立分支本身不包含研究侧新增函数。
+- C04/C09：原 Binance PAPI / Hyperliquid SDK、持仓归属与账户资本授权、订单唯一 intent/client ID、信号与日志先提交、UNKNOWN 不重发、真实 venue 回执。授权配置/原生风控页面、显式授权进入 LIVE，停用后只有实际空仓且无未决订单才回 SHADOW；紧急停止保持持仓保护。保留必要的资本唯一写权限、租约、审批与独立风控。去除事务中重复的完整绑定/策略哈希自证，删除不必要的重复账户读取；未实际授权。
+- C05/C08：对账、真实保护和到期处置接入已有 Worker。原 Alpha-X 允许已归属仓位归零后使用真实交易所标的收益（Binance 收益/佣金/资金费、Hyperliquid 实际 closedPnl/fee/funding）结算，独立记录逐笔账本覆盖不足；不再强制要求条件单成交映射才能收口。历史日志在原账户身份/已知仓位证据可用时按原契约恢复；终态历史费用仅做读证据，不重复触发实盘恢复。保留未知订单、外部持仓、未确认收益等原业务阻塞。
+- C07：原独立资本初始化、权益峰值、UTC 日基线、连续亏损、冷却、敞口/保护及风控事件。删除自行扩展的历史资本锚点与全序列重放门槛，保留原真实权益与损益处理。
+- T07：复用 quant_workbench 的 portfolio/positions/risk/entry_pool/plan_evidence/order_review，原生风险页授权及保护管理；专业机器人消费意图由确定性执行器处理，不复制 Classic 直写工具。原系统无独立 owner 手工下单接口的新增范围不作为 T07 阻塞。
+- 内聚：live_mandate 合并 identity/mandate_settings；live_journal 合并 submission_record；live_reconciliation 合并 receipt_windows/receipt_reader/closed_result/protection_fills；live_risk_observation 合并 protection_evidence；删除重复 portfolio_risk。共删除9个碎片/重复文件，不保留兼容包装器；相关 import 已调整。
+- 原系统能力边界与适配决定：保留原 factual profile 与 Bot 自身实际模型绑定，不重建旧模型管理平台；无法映射的历史 model_id 专属配置、未支持的事实字段、Builder DEX 实盘写入、交易所极端历史分页与非原生完整家族接管按实记录，不扩展成新父任务门槛。原 engine_router 禁止 adaptive 借用 Classic 写路径，继续使用独立适配与禁用默认开关。
+- 统一集成要求：合并 migration/p0-research 2b5069434 或后续包含 XT02 的版本；公共路由/工具/三语文案保留两侧增量，统一方更新全局台账。本分支未修改研究独占源码。
+- Git commit：本次源码与本方进度同一提交。
+- 未执行测试、构建、部署、测速、业务 Worker、生产数据库操作、真实模型调用、实盘授权或交易。仅静态阅读、源码语法/名称/路径和 Git 差异检查。本批两次补丁脚本嵌套引号错误已修正，未执行业务。

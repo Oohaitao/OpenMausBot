@@ -1,20 +1,16 @@
 """Independent LIVE account risk evidence; no execution or protection writer."""
+
 import os
 import time
-
 from sqlalchemy import text
-
 from database.connection import read_engine
 from services.evidence_hash import digest
-from services.trading_engines.live_identity_evidence import scope, verify
-from services.trading_engines.live_journal import capital_execution_fingerprint, UNRESOLVED
-from services.trading_engines.live_mandate import LiveLimits
-from services.trading_engines.live_protection_evidence import protection_evidence
+from services.trading_engines.live_mandate import scope,verify,LiveLimits
+from services.trading_engines.live_journal import capital_execution_fingerprint, UNRESOLVED,same_quantity
 from services.trading_plans.portfolio_risk import check_limits
 from services.trading_plans.position_kernel import decimal
 from services.trading_risk_policy import configured_limits, runtime_policy
 from services.trading_venue_positions import observe_connection, observe_open_orders, observe_positions
-
 
 def heartbeat_key(account):
     return f"{os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')}:omb:live:risk-observation:{account}"
@@ -39,8 +35,8 @@ def frozen_context(connection, owner, account):
         SELECT id,client_order_id,state,strategy_version_id,payload
         FROM adaptive_execution_journal WHERE account_id=:account ORDER BY id
     """),args).mappings()]
-    identity=digest({'binding':binding,'settings':dict(saved),'policy':rules.model_dump(),
-                     'capital':dict(capital) if capital else None,'journals':journals})
+    identity=digest({'binding':binding,'revision':saved['revision'],'policy':rules.model_dump(),
+                     'enabled':saved['enabled'],'activity':capital_execution_fingerprint(journals)})
     return {'binding':binding,'wallet':wallet,'settings':dict(saved),'rules':rules,
             'capital':dict(capital) if capital else None,'journals':journals,'identity':identity}
 
@@ -101,7 +97,7 @@ def assess(context,balance,positions,orders,now):
     if not balance['venue_capable'] or equity<=0 or cash<=0:
         reasons.append('LIVE_BALANCE_OR_CAPABILITY_UNAVAILABLE')
     raw=settings['limits']
-    if digest(raw)!=binding['policy_hash'] or set(LiveLimits.model_fields)-set(raw):
+    if digest(raw)!=binding['policy_hash']:
         raise ValueError('LIVE_MANDATE_POLICY_HASH_INVALID')
     limits=LiveLimits.model_validate(raw)
     reasons.extend(capital_blockers(context['capital'],equity,limits,now))
@@ -110,8 +106,8 @@ def assess(context,balance,positions,orders,now):
     if any(row['state'] in UNRESOLVED for row in journals):
         reasons.append('LIVE_UNRESOLVED_ORDER')
     if any(row['state']=='RECONCILED' and not row['payload'].get('parent_id')
-           and row['payload'].get('native_submission_request_hash')
            and row['payload'].get('position_closed_observed_at')
+           and (row['payload'].get('native_submission_request_hash') or row['payload'].get('native_closed_result'))
            and row['payload'].get('capital_outcome_status')!='RECORDED' for row in journals):
         reasons.append('LIVE_CLOSED_CAPITAL_OUTCOME_PENDING')
     if sum((row['payload'].get('submitted_at') or 0)>now-3600 for row in journals)>=limits.max_orders_per_hour:
@@ -139,7 +135,7 @@ def assess(context,balance,positions,orders,now):
         payload=root['payload']
         known=(payload.get('reconciliation') or payload.get('exchange_result') or {}).get('filled_quantity')
         direction=payload['intent'].get('operation')
-        if (known is None or abs(quantity)!=decimal(known)
+        if (known is None or not same_quantity(abs(quantity),known)
                 or direction!=('buy' if quantity>0 else 'sell')):
             reasons.append('LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR')
             continue
@@ -200,3 +196,41 @@ def observe_account(owner,account):
             'policy_hash':digest(context['rules'].model_dump()),'mandate_policy_hash':binding['policy_hash'],
             'activity_fingerprint':capital_execution_fingerprint(context['journals']),
             'context_identity':context['identity']}
+
+
+
+def protection_evidence(journal, orders, position):
+    source=journal['source']
+    symbol=journal['symbol']
+    client_id=journal['protection_client_id'] or journal['client_order_id']
+    candidates=[order for order in orders['items'] if order['symbol']==symbol
+                and order['reduce_only'] and order['trigger_price'] is not None]
+    result={}
+    for kind,field,target in (('sl','stop_order_id','stop_loss'),('tp','take_profit_order_id','take_profit')):
+        identifier=journal[field]
+        cloid='0x'+digest(client_id+':'+kind)[:32] if source=='hyperliquid' else None
+        matches=[order for order in candidates if
+                 (identifier is not None and order['order_id']==str(identifier))
+                 or (cloid is not None and order['client_order_id']==cloid)]
+        if not matches:
+            result[kind]={'present':False if orders['status']=='available' and (identifier or cloid) else None,
+                          'quantity_matches':None,'trigger_matches':None,'side_matches':None}
+            continue
+        if len(matches)!=1:
+            result[kind]={'present':True,'quantity_matches':None,'trigger_matches':None,'side_matches':None,
+                          'reason':'PROTECTION_ORDER_IDENTITY_AMBIGUOUS'}
+            continue
+        order=matches[0]
+        quantity=decimal(position['quantity']) if position else None
+        expected=journal[target]
+        result[kind]={'present':True,
+            'quantity_matches':abs(decimal(order['quantity']))==abs(quantity) if quantity is not None and order['quantity'] is not None else None,
+            'trigger_matches':decimal(order['trigger_price'])==decimal(expected) if expected is not None else None,
+            'side_matches':order['side']==('sell' if quantity>0 else 'buy') if quantity is not None and quantity!=0 else None,
+            'order_id':order['order_id']}
+    return {'stop_loss':result['sl']['present'],'take_profit':result['tp']['present'],
+            'coverage':orders['status'],'details':result,
+            'fully_confirmed':bool(position and orders['status']=='available' and all(
+                item['present'] is True and item['quantity_matches'] is True and
+                item['trigger_matches'] is True and item['side_matches'] is True for item in result.values())),
+            'authority':'OBSERVATION_ONLY'}

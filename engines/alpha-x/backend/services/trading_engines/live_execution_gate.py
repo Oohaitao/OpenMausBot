@@ -10,8 +10,7 @@ from services.entry_candidate_service import validate_selection
 from services.strategy_schema import MatchSettings
 from services.trading_approval import approved_evidence
 from services.trading_risk_policy import configured_limits
-from services.trading_engines.live_identity_evidence import scope
-from services.trading_engines.live_mandate import LiveLimits
+from services.trading_engines.live_mandate import scope,LiveLimits
 from services.trading_engines.live_risk_observation import frozen_context,heartbeat_key
 from services.trading_engines.live_journal import UNRESOLVED
 
@@ -35,7 +34,7 @@ def gate(connection,owner,account,version_id,symbol,*,closing,lease,exclude_id=N
     """),{'account':account,'owner':owner}).mappings().one()
     if row['execution_mode']!='LIVE' or not row['write_enabled'] or (not closing and (not row['enabled'] or row['is_active']!='true')):
         raise ValueError('LIVE_EXECUTION_SCOPE_DISABLED')
-    if digest(row['limits'])!=binding['policy_hash'] or set(LiveLimits.model_fields)-set(row['limits']):
+    if digest(row['limits'])!=binding['policy_hash']:
         raise ValueError('LIVE_MANDATE_POLICY_HASH_INVALID')
     limits=LiveLimits.model_validate(row['limits'])
     settings=MatchSettings.model_validate(row['values'])

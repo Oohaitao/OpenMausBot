@@ -18,7 +18,7 @@ from services.trading_engines.live_execution_gate import gate
 from services.trading_engines.live_executor import _owned,owned_protections
 from services.trading_engines.live_exchange_adapters import exchange_adapter
 from services.trading_engines.live_risk_observation import frozen_context
-from services.trading_engines.live_submission_record import existing
+from services.trading_engines.live_journal import existing
 from services.trading_plans.position_kernel import decimal
 from services.trading_risk_engine import require_take_profit_distance
 from services.trading_risk_policy import configured_limits
@@ -49,8 +49,8 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
     if binding['exchange']=='hyperliquid' and not position['id'].startswith(':'):
         raise ValueError('LIVE_BUILDER_DEX_EXECUTION_NOT_MIGRATED')
     root=_owned(context['journals'],position,symbol,version_id)
-    if root['payload'].get('native_submission_request_hash') is None or root['payload'].get('identity_binding_id')!=binding['identity_binding_id']:
-        raise ValueError('LIVE_HISTORICAL_EXECUTION_FAMILY_READ_ONLY')
+    if root['payload'].get('identity_binding_id',binding['identity_binding_id'])!=binding['identity_binding_id']:
+        raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
     if intent.get('expected_root_id',root['id'])!=root['id'] or intent['expected_position_revision']!=root['payload'].get('position_revision',0):
         raise ValueError('LIVE_POSITION_REVISION_CHANGED')
     if any(row['state'] in ('SUBMITTED','UNKNOWN','INTENT_READY','RECONCILIATION_REQUIRED')

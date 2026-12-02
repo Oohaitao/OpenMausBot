@@ -842,7 +842,7 @@ function LiveMandateEditor({accountId,data,onSaved}: {accountId:number;data:Trad
         </label>)}
       </fieldset>
       <label className="flex gap-2 items-center text-sm">
-        <input type="checkbox" checked={enabled} disabled={pending||data.execution_mode!=="LIVE"}
+        <input type="checkbox" checked={enabled} disabled={pending}
           onChange={event=>setEnabled(event.target.checked)}/>{t("trading.explicitLiveAuthorization")}
       </label>
       <div className="flex flex-wrap gap-2">

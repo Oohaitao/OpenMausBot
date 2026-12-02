@@ -4,22 +4,24 @@ The original execution journal state is authoritative until the full LIVE writer
 and position reconciliation are migrated. Native evidence lives in its existing
 JSON payload, separately from original execution receipts.
 """
+
 import os
 import time
 from datetime import datetime,timezone
-
 from sqlalchemy import text
-
 from database.connection import read_engine
 from services.evidence_hash import canonical_json,digest
-from services.trading_engines.live_identity_evidence import scope,verify
+from services.trading_engines.live_mandate import scope,verify
 from services.trading_engines.live_journal import order_evidence
-from services.trading_engines.live_receipt_reader import fill_receipts
 from services.trading_plans.live_fill_ledger import ingest,rebuild
-from services.trading_plans.position_kernel import decimal
 from services.trading_settings import trading_write_engine
 from services.trading_venue_positions import observe_order
-
+import requests
+from services.trading_venue_positions import (
+    BINANCE_PORTFOLIO_URL, HYPERLIQUID_INFO, REQUEST_TIMEOUT,
+    _binance_reader, _hyperliquid_address, _payload,
+)
+from services.trading_plans.position_kernel import apply_fill,decimal
 
 def owns_dispatch():
     return os.getenv('QUANT_LIVE_RECONCILIATION_OWNER')=='openmausbot'
@@ -130,3 +132,235 @@ def reconcile_family(owner,account,root_id,*,lease):
             raise ValueError('LIVE_RECONCILIATION_LEASE_LOST')
     return {'root_id':root_id,'observed_orders':len(rows),
             'receipt_status':projection['status'],'orders_submitted':0}
+
+def read_windows(fetch,begin,end,*,limit,window_ms=6*86400*1000):
+    """Inclusive millisecond windows, bisect saturated pages.
+
+    A saturated single millisecond cannot be resolved by a time cursor.
+    Return None instead of asserting complete coverage.
+    """
+    if begin<0 or end<begin:
+        raise ValueError('LIVE_RECEIPT_WINDOW_INVALID')
+    pending=[]
+    cursor=begin
+    while cursor<=end:
+        right=min(end,cursor+window_ms-1)
+        pending.append((cursor,right))
+        cursor=right+1
+    output=[]
+    while pending:
+        left,right=pending.pop()
+        page=fetch(left,right)
+        if not isinstance(page,list):
+            return None
+        if len(page)<limit:
+            if any(not left<=int(row['time'])<=right for row in page):
+                return None
+            output.extend(page)
+        elif left==right:
+            return None
+        else:
+            middle=(left+right)//2
+            pending.extend(((middle+1,right),(left,middle)))
+    return sorted(output,key=lambda row:int(row['time']))
+
+
+
+
+
+def fill_receipts(source, wallet, journal, observed):
+    order_id = observed.get('order_id')
+    if order_id is None:
+        return None
+    payload = journal['payload']
+    symbol = payload['intent']['symbol']
+    if source == 'binance':
+        pair = symbol if symbol.endswith('USDT') else symbol+'USDT'
+        get = _binance_reader(wallet, synchronize=True)
+        trades = get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+                     symbol=pair, orderId=order_id, limit=1000)
+        if not isinstance(trades,list):
+            return None
+        if len(trades)>=1000:
+            trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+                symbol=pair,startTime=left,endTime=right,limit=1000),
+                int(payload['submitted_at']*1000),int(time.time()*1000),limit=1000)
+            if trades is None:
+                return None
+        matched = [row for row in trades if str(row.get('orderId'))==str(order_id)]
+        if any(row['symbol']!=pair or row.get('commissionAsset')!='USDT' for row in matched):
+            return None
+        return [{'fill_id':f"binance:{pair}:{row['id']}",'quantity':str(row['qty']),
+                 'price':str(row['price']),'fee':str(row['commission']),'at':int(row['time'])/1000}
+                for row in matched]
+    if source != 'hyperliquid':
+        raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
+    def fetch(left,right):
+        return _payload(requests.post(HYPERLIQUID_INFO,json={
+            'type':'userFillsByTime','user':_hyperliquid_address(wallet),
+            'startTime':left,'endTime':right,'aggregateByTime':False},
+            timeout=REQUEST_TIMEOUT,allow_redirects=False))
+    reply=read_windows(fetch,int(payload['submitted_at']*1000),int(time.time()*1000),limit=500)
+    if reply is None:
+        return None
+    matched=[row for row in reply if str(row.get('oid'))==str(order_id) and row.get('coin')==symbol]
+    if any(row.get('feeToken')!='USDC' for row in matched):
+        return None
+    return [{'fill_id':f"hyperliquid:{symbol}:{row['tid']}",'quantity':str(row['sz']),
+             'price':str(row['px']),'fee':str(row['fee']),'at':int(row['time'])/1000}
+            for row in matched]
+
+
+
+
+def closed_result(source,wallet,symbol,ledger):
+    if decimal(ledger['quantity'])!=0 or not ledger.get('fills'):
+        return {'status':'POSITION_NOT_CLOSED'}
+    fills=ledger['fills']
+    begin=int(min(f['at'] for f in fills)*1000)
+    end=int(max(f['at'] for f in fills)*1000)+1
+    expected={f['fill_id'] for f in fills}
+    if source=='binance':
+        pair=symbol if symbol.endswith('USDT') else symbol+'USDT'
+        get=_binance_reader(wallet,synchronize=True)
+        trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+            symbol=pair,startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+        records=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/income',
+            symbol=pair,incomeType='FUNDING_FEE',startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+        if trades is None or records is None:
+            return {'status':'FUNDING_OR_FILL_COVERAGE_INCOMPLETE'}
+        ids=[f"binance:{pair}:{r['id']}" for r in trades if r['symbol']==pair]
+        actual=set(ids)
+        if any(r.get('asset')!='USDT' or r.get('symbol')!=pair or r.get('incomeType')!='FUNDING_FEE' for r in records):
+            return {'status':'FUNDING_CURRENCY_OR_SCOPE_UNCONFIRMED'}
+        funding=[{'id':str(r['tranId']),'at':int(r['time']),'amount':str(decimal(r['income']))}
+                 for r in records]
+    elif source=='hyperliquid':
+        address=_hyperliquid_address(wallet)
+        def read(kind,left,right,**extra):
+            return _payload(requests.post(HYPERLIQUID_INFO,json={'type':kind,'user':address,
+                'startTime':left,'endTime':right,**extra},timeout=REQUEST_TIMEOUT,allow_redirects=False))
+        trades=read_windows(lambda left,right:read('userFillsByTime',left,right,aggregateByTime=False),
+                            begin,end,limit=500)
+        records=read_windows(lambda left,right:read('userFunding',left,right),begin,end,limit=500)
+        if trades is None or records is None:
+            return {'status':'FUNDING_OR_FILL_COVERAGE_INCOMPLETE'}
+        ids=[f"hyperliquid:{symbol}:{r['tid']}" for r in trades if r['coin']==symbol]
+        actual=set(ids)
+        funding=[{'id':str(r['hash']),'at':int(r['time']),'amount':str(decimal(r['delta']['usdc']))}
+                 for r in records if r.get('delta',{}).get('coin')==symbol]
+    else:
+        raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
+    if actual!=expected or len(ids)!=len(actual) or len({r['id'] for r in funding})!=len(funding):
+        return {'status':'FUNDING_OR_FILL_LINEAGE_UNCONFIRMED'}
+    # Exact fill-time boundary settlements cannot be assigned without the
+    # original settlement sequencing. Keep them unresolved.
+    if any(not begin<r['at']<end-1 for r in funding):
+        return {'status':'FUNDING_BOUNDARY_UNCONFIRMED'}
+    net=decimal(ledger['realized_gross_pnl'])-decimal(ledger['fees'])+sum(
+        (decimal(r['amount']) for r in funding),decimal(0))
+    result={'status':'COMPLETE','market_source':source,'symbol':symbol,'begin_ms':begin,'end_ms':end,
+            'closed_at':(end-1)/1000,'fill_ids':sorted(expected),
+            'funding':sorted(funding,key=lambda r:(r['at'],r['id'])),
+            'realized_net_pnl':str(net)}
+    return {**result,'outcome_hash':digest(result)}
+
+
+
+
+
+def confirmed_flat_exit(binding,wallet,root,ledger,owned_order_ids):
+    """Only final closes with verified order IDs; no inferred external trades.
+
+    Binance algoId-to-executed-order mapping is not present in the original
+    reader, so that venue remains unresolved rather than guessing identity.
+    """
+    if binding['exchange']!='hyperliquid' or not owned_order_ids or not ledger.get('fills'):
+        return None
+    symbol=root['payload']['intent']['symbol']
+    quantity=decimal(ledger['quantity'])
+    if not quantity:
+        return None
+    last=max(f['at'] for f in ledger['fills'])
+    begin=int(last*1000)+1
+    previous=root['payload'].get('native_protection_exit_receipts')
+    end=int(max(item['at'] for item in previous)*1000) if previous else int(time.time()*1000)
+    if end<begin:
+        return None
+    def fetch(left,right):
+        return _payload(requests.post(HYPERLIQUID_INFO,json={
+            'type':'userFillsByTime','user':_hyperliquid_address(wallet),
+            'startTime':left,'endTime':right,'aggregateByTime':False},
+            timeout=REQUEST_TIMEOUT,allow_redirects=False))
+    raw=read_windows(fetch,begin,end,limit=500)
+    if raw is None:
+        return None
+    matched=[r for r in raw if r.get('coin')==symbol]
+    if not matched or any(str(r.get('oid')) not in owned_order_ids for r in matched):
+        return None
+    # The actual venue start position must agree with the current reconstructed
+    # quantity at every step, and no fill may cross zero or open new risk.
+    state=ledger
+    receipts=[]
+    seen={f['fill_id'] for f in state['fills']}
+    for item in sorted(matched,key=lambda r:(int(r['time']),int(r['tid']))):
+        current=decimal(state['quantity'])
+        identifier=f"hyperliquid:{symbol}:{item['tid']}"
+        size=decimal(item['sz'])
+        if (not current or identifier in seen or item.get('feeToken')!='USDC'
+                or item.get('dir')!=('Close Long' if current>0 else 'Close Short')
+                or item.get('side')!=('A' if current>0 else 'B')
+                or decimal(item['startPosition'])!=current or not 0<size<=abs(current)):
+            return None
+        receipt={'fill_id':identifier,'order_id':str(item['oid']),'quantity':str(size),
+                 'price':str(item['px']),'fee':str(item['fee']),'at':int(item['time'])/1000}
+        state=apply_fill(state,action='CLOSE' if size==abs(current) else 'REDUCE',
+                         quantity=size,price=receipt['price'],fee=receipt['fee'],at=receipt['at'],
+                         fill_id=identifier,source_id=root['strategy_version_id'],
+                         action_id='protection:'+receipt['order_id'])
+        receipts.append(receipt)
+        seen.add(identifier)
+    if decimal(state['quantity'])!=0:
+        return None
+    old=root['payload'].get('native_protection_exit_receipts')
+    if old is not None and old!=receipts:
+        raise ValueError('LIVE_PROTECTION_EXIT_RECEIPTS_CHANGED')
+    return {'ledger':state,'receipts':receipts}
+
+def venue_closed_result(source,wallet,root):
+    symbol=root['payload']['intent']['symbol']
+    begin=int(root['payload']['submitted_at']*1000)
+    end=int(time.time()*1000)
+    if source=='binance':
+        pair=symbol if symbol.endswith('USDT') else symbol+'USDT'
+        get=_binance_reader(wallet,synchronize=True)
+        records=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/income',
+            symbol=pair,startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+        if records is None:
+            return None
+        relevant=[r for r in records if r.get('symbol')==pair and
+                  r.get('incomeType') in ('REALIZED_PNL','COMMISSION','FUNDING_FEE')]
+        if not any(r.get('incomeType')=='REALIZED_PNL' for r in relevant) or any(r.get('asset')!='USDT' for r in relevant):
+            return None
+        pnl=sum((decimal(r['income']) for r in relevant),decimal(0))
+        at=max(int(r['time']) for r in relevant)
+    else:
+        address=_hyperliquid_address(wallet)
+        def read(kind,left,right,**extra):
+            return _payload(requests.post(HYPERLIQUID_INFO,json={'type':kind,'user':address,
+                'startTime':left,'endTime':right,**extra},timeout=REQUEST_TIMEOUT,allow_redirects=False))
+        fills=read_windows(lambda left,right:read('userFillsByTime',left,right,aggregateByTime=False),
+                            begin,end,limit=500)
+        funding=read_windows(lambda left,right:read('userFunding',left,right),begin,end,limit=500)
+        if fills is None or funding is None:
+            return None
+        fills=[f for f in fills if f['coin']==symbol]
+        if not any('Close' in f.get('dir','') for f in fills):
+            return None
+        pnl=sum((decimal(f.get('closedPnl',0))-decimal(f['fee']) for f in fills),decimal(0))
+        pnl+=sum((decimal(f['delta']['usdc']) for f in funding if f['delta'].get('coin')==symbol),decimal(0))
+        at=max(int(f['time']) for f in fills)
+    result={'status':'COMPLETE','scope':'VENUE_SYMBOL_INCOME','market_source':source,
+            'symbol':symbol,'begin_ms':begin,'closed_at':at/1000,
+            'realized_net_pnl':str(pnl),'fill_lineage':'NOT_REQUIRED_FOR_ORIGINAL_VENUE_PNL'}
+    return {**result,'outcome_hash':digest(result)}

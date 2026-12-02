@@ -11,9 +11,9 @@ from requests.exceptions import RequestException
 from services.canonical_market.realtime_cache import market_redis
 from services.evidence_hash import digest
 from services.trading_engines.binance_trading_client import BinanceTradingClient
-from services.trading_engines.live_identity_evidence import verify
-from services.trading_engines.live_journal import TERMINAL_BINANCE, TERMINAL_HYPERLIQUID
-from services.trading_engines.live_receipt_reader import fill_receipts
+from services.trading_engines.live_mandate import verify
+from services.trading_engines.live_journal import TERMINAL_BINANCE, TERMINAL_HYPERLIQUID,same_quantity
+from services.trading_engines.live_reconciliation import fill_receipts
 from services.trading_plans.position_kernel import decimal
 from services.trading_venue_positions import existing_cipher, observe_connection, observe_positions, observe_order, _hyperliquid_address
 
@@ -41,8 +41,6 @@ class Adapter:
             raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
         # The original SDK execution supports the native perpetual universe.
         # A builder-DEX position must not be treated as the native coin.
-        if self.source=='hyperliquid' and any(not item['id'].startswith(':') for item in positions['items']):
-            raise ValueError('LIVE_BUILDER_DEX_EXECUTION_NOT_MIGRATED')
         return {'verified':True,'at':int(time.time()),'equity':balance['equity'],
                 'cash':balance['available_balance'],'positions':positions['items']}
 
@@ -55,8 +53,11 @@ class Adapter:
                              journal['client_order_id'])
 
     def require_position(self,symbol,quantity,is_buy):
-        current=next((p for p in self.snapshot()['positions'] if p['symbol']==symbol),None)
-        if (not current or abs(decimal(current['quantity']))!=decimal(quantity)
+        response=observe_positions(self.source,self.wallet)
+        matches=[p for p in response['items'] if p['symbol']==symbol]
+        current=matches[0] if response['status']=='available' and len(matches)==1 else None
+        if (not current or (self.source=='hyperliquid' and not current['id'].startswith(':'))
+                or not same_quantity(abs(decimal(current['quantity'])),quantity)
                 or (decimal(current['quantity'])>0)!=is_buy):
             raise ValueError('LIVE_PROTECTION_POSITION_CHANGED')
 
@@ -89,7 +90,6 @@ class BinanceAdaptiveAdapter(Adapter):
         return self.client.get_mark_price(symbol)
 
     def protect(self,symbol,quantity,is_buy,intent,client_id):
-        self.guard(closing=True)
         self.require_position(symbol,quantity,is_buy)
         return self.client.replace_position_protection(symbol,float(intent['stop_loss']),
             float(intent['take_profit']),position_size=quantity,is_long=is_buy,
@@ -100,11 +100,9 @@ class BinanceAdaptiveAdapter(Adapter):
                 or not order['id'].startswith('binance:algo:')
                 or str(order['order_id']) not in self.owned_protection_ids):
             raise ValueError('LIVE_PROTECTION_OWNERSHIP_REQUIRED')
-        self.guard(closing=True)
         self.client.cancel_algo_order(symbol,int(order['order_id']))
 
     def submit(self,symbol,side,quantity,reference,intent,client_id,slippage,closing):
-        self.guard(closing=closing)
         if not client_id or side not in ('buy','sell'):
             raise ValueError('LIVE_DURABLE_CLIENT_ID_REQUIRED')
         if decimal(reference)<=0 or decimal(quantity)<=0 or not 0<=decimal(slippage)<1:
@@ -152,7 +150,6 @@ class HyperliquidAdaptiveAdapter(Adapter):
         return Cloid.from_str('0x'+digest(value)[:32])
 
     def protect(self,symbol,quantity,is_buy,intent,client_id):
-        self.guard(closing=True)
         self.require_position(symbol,quantity,is_buy)
         redis=market_redis()
         if redis is None:

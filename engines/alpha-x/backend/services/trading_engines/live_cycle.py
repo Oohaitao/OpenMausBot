@@ -19,7 +19,7 @@ from services.strategy_schema import MatchSettings,TIMEFRAMES
 from services.trading_engines.live_execution_gate import dispatch_enabled
 from services.trading_engines.live_executor import execute_intent
 from services.trading_engines.live_protection_management import request_protection_change
-from services.trading_engines.live_identity_evidence import scope,verify
+from services.trading_engines.live_mandate import scope,verify
 from services.trading_engines.live_journal import capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,_balance
 from services.trading_plans.decision_contract import PlanDecision,PoolSelection
@@ -193,6 +193,8 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                 'take_profit':intent.take_profit.price,'snapshot_id':market['snapshot_id'],'decision_id':decision_id,
                 'position_action':action,'expected_position_revision':envelope['position_revision'],'memory_refs':intent.memory_refs}
             if action in ('OPEN','ADD'):
+                normalized['leverage']=risk.decision['leverage']
+                normalized['portion']=risk.decision['target_portion_of_balance']
                 normalized['model_reference_price']=str(intent.entry_plan.price or quote['trade']['price'])
             if management:
                 row=request_protection_change(owner,account,selected,cycle_id,normalized,lease=capital_lease,

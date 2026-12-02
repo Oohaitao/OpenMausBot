@@ -16,10 +16,9 @@ from services.account_scope import require_owned_account
 from services.entry_candidate_service import reserve_signal
 from services.trading_engines.live_execution_gate import gate,current_risk,require_selection
 from services.trading_engines.live_exchange_adapters import exchange_adapter
-from services.trading_engines.live_identity_evidence import verify
-from services.trading_engines.live_journal import position_fingerprint
+from services.trading_engines.live_journal import same_quantity,position_fingerprint,capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,assess,_balance
-from services.trading_engines.live_submission_record import prepare,existing,persist_before_dispatch,persist_unknown_outcome
+from services.trading_engines.live_journal import prepare,existing,persist_before_dispatch,persist_unknown_outcome
 from services.trading_plans.portfolio_risk import check_limits
 from services.trading_plans.position_kernel import (decimal,authorize_action,validate_management_intent,
     evaluated_policy,exceeds_portion_limit)
@@ -41,7 +40,7 @@ def _owned(journals,position,symbol,version_id):
     root=roots[0]
     saved=root['payload']
     known=(saved.get('reconciliation') or saved.get('exchange_result') or {}).get('filled_quantity')
-    if known is None or abs(decimal(position['quantity']))!=decimal(known) or (
+    if known is None or not same_quantity(abs(decimal(position['quantity'])),known) or (
             decimal(position['quantity'])>0)!=(saved['intent']['operation']=='buy'):
         raise ValueError('LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR')
     return root
@@ -160,12 +159,11 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
             closing=closing,lease=lease)
         context=frozen_context(connection,owner,account)
         if not closing:
-            _,risk_proof=current_risk(connection,owner,account)
+            current_risk(connection,owner,account)
             candidate=require_selection(pool,selection,version_id,account,symbol,settings,settings_row['revision'])
             deadline=min(deadline,candidate['signal_valid_until'])
         trader=configured_limits(connection,account,binding['exchange'],settings_row['max_leverage'])
         rules=runtime_policy(trader,settings_row['max_leverage'])
-    verify(binding,wallet)
     # No account DB lock spans exchange network reads.
     balance=_balance(binding['exchange'],wallet)
     observed=observe_positions(binding['exchange'],wallet)
@@ -173,7 +171,7 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
     if observed['status']!='available' or not balance['venue_capable']:
         raise ValueError('LIVE_ACCOUNT_STATE_UNAVAILABLE')
     positions=observed['items']
-    if binding['exchange']=='hyperliquid' and any(not p['id'].startswith(':') for p in positions):
+    if binding['exchange']=='hyperliquid' and any(p['symbol']==symbol and not p['id'].startswith(':') for p in positions):
         raise ValueError('LIVE_BUILDER_DEX_EXECUTION_NOT_MIGRATED')
     if len({p['symbol'] for p in positions})!=len(positions):
         raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
@@ -181,44 +179,25 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
     if any(j['state'] in ('INTENT_READY','SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED') and j['payload'].get('intent',{}).get('symbol')==symbol for j in context['journals']):
         raise ValueError('LIVE_SYMBOL_ORDER_UNRESOLVED')
     root=_owned(context['journals'],position,symbol,version_id)
-    if root and (not root['payload'].get('native_submission_request_hash')
-                 or root['payload'].get('identity_binding_id')!=binding['identity_binding_id']
-                 or root['payload'].get('capital_identity_digest')!=binding['canonical_identity_digest']):
-        raise ValueError('LIVE_HISTORICAL_EXECUTION_FAMILY_READ_ONLY')
+    if root and (root['payload'].get('identity_binding_id',binding['identity_binding_id'])!=binding['identity_binding_id']
+                 or root['payload'].get('capital_identity_digest',binding['canonical_identity_digest'])!=binding['canonical_identity_digest']):
+        raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
     expected_positions=position_fingerprint(positions)
-    frozen_digest=context['identity']
     owned=owned_protections(context['journals'],root['id']) if root else set()
-    # Guard is bound to the durable row, original binding, risk revision and
-    # the live lease; never accept an arbitrary guard supplied by a model.
     def guard(*,closing):
-        if row is None:
-            raise ValueError('LIVE_DURABLE_ORDER_REQUIRED')
+        if not lease.owned():
+            raise ValueError('LIVE_LEASE_LOST')
+        if not closing and time.time()>=deadline:
+            raise ValueError('LIVE_CYCLE_EXPIRED')
         with engine.begin() as connection:
-            latest_binding,latest_wallet,latest,latest_version,_,_=gate(connection,owner,account,version_id,symbol,
+            latest_binding,latest_wallet,latest,_,_,_=gate(connection,owner,account,version_id,symbol,
                 closing=closing,lease=lease,exclude_id=row['id'],expected_binding=binding)
-            if latest_wallet!=wallet or latest['revision']!=settings_row['revision'] or (
-                    latest_version['definition_hash']!=version['definition_hash']):
+            if latest_wallet!=wallet or latest['revision']!=settings_row['revision']:
                 raise ValueError('LIVE_EXECUTION_CONTEXT_CHANGED')
-            durable=existing(connection,account,intent_id,lock=True)
-            if not durable or durable['id']!=row['id'] or durable['state']!='SUBMITTED':
-                raise ValueError('LIVE_DURABLE_ORDER_CHANGED')
-            if not closing:
-                if time.time()>=deadline:
-                    raise ValueError('LIVE_CYCLE_EXPIRED')
-                current=frozen_context(connection,owner,account)
-                others=[j for j in current['journals'] if j['id']!=row['id']]
-                if (digest(others)!=digest(context['journals'])
-                        or current['settings']!=context['settings'] or current['capital']!=context['capital']
-                        or current['rules'].model_dump()!=rules.model_dump()
-                        or time.time()-risk_proof['completed_at']>rules.risk_heartbeat_timeout_seconds):
-                    raise ValueError('LIVE_CAPITAL_ACTIVITY_CHANGED')
-        verify(binding,wallet)
-        if not closing or intent['operation']=='close':
+        if not closing:
             fresh=observe_positions(binding['exchange'],wallet)
             if fresh['status']!='available' or position_fingerprint(fresh['items'])!=expected_positions:
                 raise ValueError('LIVE_POSITION_CHANGED_DURING_RISK_CHECK')
-        if not lease.owned():
-            raise ValueError('LIVE_LEASE_LOST')
     adapter=exchange_adapter(binding,wallet,guard,owned_protection_ids=owned,
                               timeout=rules.exchange_request_timeout_seconds)
     price=decimal(adapter.price(symbol))
@@ -241,12 +220,14 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
     with engine.begin() as connection:
         latest,latest_wallet,_,_,_,_=gate(connection,owner,account,version_id,symbol,
             closing=closing,lease=lease,expected_binding=binding)
-        if latest_wallet!=wallet or frozen_context(connection,owner,account)['identity']!=frozen_digest:
-            raise ValueError('LIVE_CAPITAL_ACTIVITY_CHANGED')
+        if latest_wallet!=wallet:
+            raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
         if time.time()>=deadline:
             raise ValueError('LIVE_CYCLE_EXPIRED')
         if not closing:
-            current_risk(connection,owner,account)
+            latest_context,_=current_risk(connection,owner,account)
+            if capital_execution_fingerprint(latest_context['journals'])!=capital_execution_fingerprint(context['journals']):
+                raise ValueError('LIVE_CAPITAL_ACTIVITY_CHANGED')
             signal_id=reserve_signal(connection,owner,account,symbol,settings.market_source,version_id,pool=pool)
             record['payload']['entry_signal_id']=signal_id
             record['request_hash']=digest(record['payload'])
@@ -254,8 +235,7 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
         if not row['new_record']:
             return row
     try:
-        guard(closing=closing)
-        # Reduce orders additionally require the unchanged original owned position.
+        # Reduce orders require the unchanged owned position.
         if closing:
             adapter.require_position(symbol,abs(decimal(position['quantity'])),decimal(position['quantity'])>0)
         result=adapter.submit(symbol,side,quantity,price,normalized,row['client_order_id'],limits.max_slippage,closing)

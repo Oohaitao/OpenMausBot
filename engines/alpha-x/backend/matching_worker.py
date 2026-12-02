@@ -11,6 +11,7 @@ from database.connection import read_engine
 from services.canonical_market.realtime_cache import write_cache
 from services.strategy_match_preview import publish_match
 from services.strategy_schema import MatchSettings
+from services.shadow_admission import sync_revalidation
 
 
 log = logging.getLogger(__name__)
@@ -20,17 +21,15 @@ HEARTBEAT = 'quant:worker:matching'
 def tick():
     with read_engine().connect() as connection:
         accounts = connection.execute(text("""
-            SELECT account.id,account.user_id,settings.values
+            SELECT account.id,account.user_id,account.execution_mode,settings.values
             FROM adaptive_account_settings AS settings
             JOIN accounts AS account ON account.id=settings.account_id
             JOIN users AS owner ON owner.id=account.user_id
             WHERE account.engine_type='FACTOR_DRIVEN'
-              AND account.execution_mode='SHADOW'
+              AND account.execution_mode IN ('SHADOW','LIVE')
               AND account.is_active='true'
               AND account.is_deleted IS FALSE
               AND owner.is_active='true'
-              AND NOT EXISTS (SELECT 1 FROM adaptive_live_mandates AS mandate
-                  WHERE mandate.account_id=account.id AND mandate.enabled IS TRUE)
             ORDER BY account.id
         """)).mappings().all()
     failures = 0
@@ -43,6 +42,13 @@ def tick():
             log.warning('Matching settings unavailable for account %s (%s)', account['id'], type(error).__name__)
             continue
         if not values.auto_match:
+            continue
+        try:
+            sync_revalidation(account['user_id'],account['id'])
+        except (ValueError,SQLAlchemyError,ClickHouseError) as error:
+            failures+=1
+            log.warning('Revalidation unavailable for account %s (%s)',account['id'],str(error))
+        if account['execution_mode']!='SHADOW':
             continue
         for symbol in values.symbols:
             try:

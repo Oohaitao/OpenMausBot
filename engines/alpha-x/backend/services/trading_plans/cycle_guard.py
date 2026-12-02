@@ -87,7 +87,7 @@ def freeze(connection,owner,account,symbol,source,snapshot_id,pool,position=None
         'market_asof':at,'deadline':(at//width+1)*width,'configuration_revision':str(scope['revision']),
         'runtime_identity':runtime_identity(connection,account,source,scope),
         'position_id':position['id'] if position else None,'position_revision':position['revision'] if position else 0,
-        'position_hash':digest(position['payload']) if position else None,'pool_hash':pool['pool_hash'],
+        'position_hash':digest({k:v for k,v in position['payload'].items() if k!='last_reconciled_at'}) if position else None,'pool_hash':pool['pool_hash'],
         'strategy_evidence':evidence}
     return {**value,'cycle_id':digest(value)}
 
@@ -117,6 +117,6 @@ def check(connection,envelope,*,lock=False):
     plan=owned_plan(connection,account,envelope['symbol'],lock=lock)
     if ((plan['id'] if plan else None)!=envelope['position_id']
             or (plan['revision'] if plan else 0)!=envelope['position_revision']
-            or (digest(plan['payload']) if plan else None)!=envelope['position_hash']):
+            or (digest({k:v for k,v in plan['payload'].items() if k!='last_reconciled_at'}) if plan else None)!=envelope['position_hash']):
         raise ValueError('CYCLE_POSITION_REVISION_CHANGED')
     return scope,plan

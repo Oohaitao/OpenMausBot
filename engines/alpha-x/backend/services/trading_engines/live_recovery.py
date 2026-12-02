@@ -1,8 +1,4 @@
-"""Formal native journal reconciliation and owned-position protection recovery.
-
-Only native execution families are written by this path. Historical Alpha-X
-families retain their existing evidence-only reconciliation.
-"""
+"""Order reconciliation and protection recovery for the authorized capital account."""
 import time
 from datetime import datetime,timezone
 
@@ -13,15 +9,14 @@ from redis.exceptions import RedisError
 from services.evidence_hash import canonical_json,digest
 from services.trading_engines.live_execution_gate import dispatch_enabled,gate
 from services.trading_engines.live_capital import apply_closed_result,disable_mandate
-from services.trading_engines.live_closed_result import closed_result
-from services.trading_engines.live_protection_fills import confirmed_flat_exit
 from services.trading_engines.live_mandate import LiveLimits
 from services.trading_engines.live_exchange_adapters import exchange_adapter
 from services.trading_engines.live_executor import owned_protections
-from services.trading_engines.live_identity_evidence import scope,verify
-from services.trading_engines.live_reconciliation import family,observe_receipt,project_ledger
+from services.trading_engines.live_mandate import scope,verify
+from services.trading_engines.live_reconciliation import family,observe_receipt,project_ledger,closed_result,confirmed_flat_exit,venue_closed_result
 from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_plans.position_kernel import decimal
+from services.trading_engines.live_journal import same_quantity
 from services.trading_settings import trading_write_engine
 from services.trading_venue_positions import observe_positions,observe_open_orders
 
@@ -36,11 +31,10 @@ def _write(connection,account,row,state,payload):
 
 
 
-def _native(rows,binding):
-    return all(row['payload'].get('native_submission_request_hash')
-               and row['payload'].get('identity_binding_id')==binding['identity_binding_id']
-               and row['payload'].get('capital_identity_digest')==binding['canonical_identity_digest']
-               and row['payload'].get('exchange')==binding['exchange'] for row in rows)
+def compatible_binding(rows,binding):
+    return all(row['payload'].get('identity_binding_id',binding['identity_binding_id'])==binding['identity_binding_id']
+               and row['payload'].get('capital_identity_digest',binding['canonical_identity_digest'])==binding['canonical_identity_digest']
+               and row['payload'].get('exchange',binding['exchange'])==binding['exchange'] for row in rows)
 
 
 def _expected(root,rows,observations,quantity):
@@ -65,8 +59,8 @@ def recover_native_family(owner,account,root_id,*,lease):
         rows=[row for row in all_rows if not row['payload'].get('management_action')]
         management=[row for row in all_rows if row['payload'].get('management_action')
                     and row['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED')]
-        if not _native(all_rows,binding):
-            raise ValueError('LIVE_HISTORICAL_EXECUTION_FAMILY_READ_ONLY')
+        if not compatible_binding(all_rows,binding):
+            raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
         symbol=root['payload']['intent']['symbol']
         if any(row['strategy_version_id']!=root['strategy_version_id'] or
                row['payload']['intent']['symbol']!=symbol for row in all_rows):
@@ -97,6 +91,7 @@ def recover_native_family(owner,account,root_id,*,lease):
     intent=None
     cost_pending=False
     protection_exit=None
+    venue_exit=None
     children=[]
     owned=owned_protections(all_rows,root_id)
     if projection['status']=='NO_CONFIRMED_FILLS':
@@ -121,26 +116,41 @@ def recover_native_family(owner,account,root_id,*,lease):
             signed=total*(1 if root['payload']['intent']['operation']=='buy' else -1)
             quantity,intent,children=_expected(root,rows,observations,signed)
             cost_pending=True
-            if actual!=quantity:
+            if not same_quantity(actual,quantity):
                 reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
         else:
             reason='LIVE_FILL_LEDGER_RECONCILIATION_REQUIRED'
     else:
         quantity,intent,children=_expected(root,rows,observations,ledger['quantity'])
-        if actual!=quantity and actual==0 and quantity:
+        if not same_quantity(actual,quantity) and actual==0 and quantity:
             protection_exit=confirmed_flat_exit(binding,wallet,root,ledger,owned)
             if protection_exit:
                 ledger=protection_exit['ledger']
                 projection={**projection,'ledger':ledger,'protection_exit_receipts':protection_exit['receipts']}
                 quantity=decimal(ledger['quantity'])
-        if actual!=quantity:
+        if not same_quantity(actual,quantity):
             reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
+    # Original Alpha-X closes an owned protected position using actual venue
+    # symbol income when the position is flat. Preserve incomplete ledger evidence.
+    known_flat=not actual and (root['state']=='PROTECTED' or root['payload'].get('position_closed_observed_at')
+                       or (root['payload'].get('exchange_result') or {}).get('protected'))
+    if known_flat:
+        if reason or cost_pending or (quantity and not protection_exit):
+            venue_exit=root['payload'].get('native_closed_result') if root['payload'].get('capital_outcome_hash') else venue_closed_result(binding['exchange'],wallet,root)
+            if venue_exit and venue_exit.get('status')=='COMPLETE':
+                quantity=decimal(0)
+                intent=root['payload']['intent']
+                reason=None
+                cost_pending=False
+                projection={**projection,'funding_coverage':'VENUE_SYMBOL_INCOME','ledger_coverage':'INCOMPLETE'}
+    if reason is None and quantity:
+        quantity=actual
     if len(management)>1:
         reason='LIVE_PROTECTION_CHANGE_CONFLICT'
     change=management[0] if len(management)==1 else None
     if change and reason is None:
         p=change['payload']
-        if p['expected_parent_revision']!=root['payload'].get('position_revision',0) or (quantity and decimal(p['quantity'])!=abs(quantity)):
+        if p.get('expected_parent_revision',root['payload'].get('position_revision',0))!=root['payload'].get('position_revision',0) or (quantity and decimal(p['quantity'])!=abs(quantity)):
             reason='LIVE_PROTECTION_CHANGE_REVISION_CHANGED'
         elif quantity:
             intent=p['intent']
@@ -154,10 +164,8 @@ def recover_native_family(owner,account,root_id,*,lease):
             with engine.begin() as connection:
                 current_binding,current_wallet,_,_,_,_=gate(connection,owner,account,root['strategy_version_id'],
                     symbol,closing=True,lease=lease,expected_binding=binding)
-                _,current_rows=family(connection,account,root_id,lock=True,include_management=True)
-                if current_wallet!=wallet or digest(current_rows)!=frozen:
-                    raise ValueError('LIVE_RECOVERY_CONTEXT_CHANGED')
-            verify(binding,wallet)
+                if current_wallet!=wallet:
+                    raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
             fresh=observe_positions(binding['exchange'],wallet)
             positions=[p for p in fresh['items'] if p['symbol']==symbol]
             if (fresh['status']!='available' or len(positions)>1
@@ -182,14 +190,17 @@ def recover_native_family(owner,account,root_id,*,lease):
                     raise ValueError('LIVE_FLAT_POSITION_PROTECTION_CLEANUP_UNCONFIRMED')
         except (ValueError,RuntimeError,KeyError,TypeError,RequestException,RedisError) as error:
             reason=type(error).__name__
-    if reason is None and cost_pending:
-        reason='LIVE_FILL_COST_RECONCILIATION_REQUIRED'
-    outcome=None
-    if reason is None and ledger and quantity==0:
+    outcome=venue_exit or (root['payload'].get('native_closed_result') if root['payload'].get('capital_outcome_hash') else None)
+    if reason is None and ledger and quantity==0 and not outcome:
         try:
             outcome=closed_result(binding['exchange'],wallet,symbol,ledger)
         except (ValueError,KeyError,TypeError,RequestException) as error:
             outcome={'status':'FUNDING_OBSERVATION_UNAVAILABLE','error':type(error).__name__}
+        if outcome.get('status')!='COMPLETE':
+            fallback=venue_closed_result(binding['exchange'],wallet,root)
+            if fallback:
+                outcome=fallback
+    root_state=None
     with engine.begin() as connection:
         current_binding,current_wallet=scope(connection,owner,account,lock=True)
         _,current_rows=family(connection,account,root_id,lock=True,include_management=True)
@@ -213,6 +224,8 @@ def recover_native_family(owner,account,root_id,*,lease):
             payload={**row['payload'],'native_reconciliation':receipt}
             if receipt.get('fill_cost_status')=='COMPLETE':
                 payload.update(fill_receipts=receipt.get('fill_receipts',[]),fill_cost_status='COMPLETE')
+            if row['id']==root_id and known_flat:
+                payload['position_closed_observed_at']=payload.get('position_closed_observed_at') or int(time.time())
             if reason:
                 if row['id']==root_id or row['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED'):
                     state='RECONCILIATION_REQUIRED'
@@ -226,8 +239,31 @@ def recover_native_family(owner,account,root_id,*,lease):
                             'proof':protection,'client_order_id':latest['client_order_id'],
                             'quantity':str(abs(quantity))}
 
+                if row['id']==root_id:
+                    root_state=state
                 _write(connection,account,row,state,payload)
                 continue
+            if row['id']==root_id and venue_exit:
+                payload.update(native_fill_ledger=projection,native_closed_result=venue_exit,
+                               realized_pnl=venue_exit['realized_net_pnl'],
+                               reconciliation={**(payload.get('reconciliation') or {}),'filled_quantity':'0','protected':False})
+                payload=apply_closed_result(connection,owner,account,payload,
+                    LiveLimits.model_validate(context['settings']['limits']),venue_exit)
+                payload.pop('reconcile_error',None)
+                root_state='RECONCILED'
+                _write(connection,account,row,root_state,payload)
+                continue
+            if receipt['filled_quantity'] is None or receipt['assessment']['blockers']:
+                if row['id']!=root_id or not venue_exit:
+                    payload['reconcile_error']='LIVE_ORDER_RECEIPT_UNAVAILABLE'
+                    _write(connection,account,row,'RECONCILIATION_REQUIRED',payload)
+                    continue
+                # Use the recorded original acknowledgement without fabricating a fill.
+                receipt={**receipt,**(payload.get('exchange_result') or {})}
+                if receipt.get('filled_quantity') is None:
+                    payload['reconcile_error']='LIVE_ORIGINAL_FILL_UNAVAILABLE'
+                    _write(connection,account,row,'RECONCILIATION_REQUIRED',payload)
+                    continue
             filled=decimal(receipt['filled_quantity'])
             result={'order_id':receipt['order_id'],'filled_quantity':str(filled),'terminal':True}
             if row['id']==root_id:
@@ -239,7 +275,9 @@ def recover_native_family(owner,account,root_id,*,lease):
                 payload.update(exchange_result=original,reconciliation={**result,'filled_quantity':str(abs(quantity)),
                     'protection':protection},native_fill_ledger=projection,applied_position_changes=applied,
                     position_revision=payload.get('position_revision',0)+int(changed or bool(change and quantity)))
-                if ledger:
+                if intent is not None:
+                    payload['intent']=intent
+                if ledger and not venue_exit:
                     payload.update(fill_ledger=ledger,additions=ledger.get('additions',0),
                         last_action_at=ledger['last_action_at'],intent=intent)
                 if protection:
@@ -250,7 +288,7 @@ def recover_native_family(owner,account,root_id,*,lease):
                     elif new_children:
                         payload['protection_revision']=new_children[-1]['id']
                     payload['reconciliation']['protected']=True
-                if not quantity and filled:
+                if not quantity and (filled or venue_exit):
                     if protection_exit:
                         payload['native_protection_exit_receipts']=protection_exit['receipts']
                     payload['position_closed_observed_at']=payload.get('position_closed_observed_at') or int(time.time())
@@ -260,17 +298,19 @@ def recover_native_family(owner,account,root_id,*,lease):
                             payload['realized_pnl']=outcome['realized_net_pnl']
                             payload=apply_closed_result(connection,owner,account,payload,
                                 LiveLimits.model_validate(context['settings']['limits']),outcome)
-                state='PROTECTED' if quantity else 'RECONCILED' if filled else 'CANCELLED'
+                state='PROTECTED' if quantity else ('RECONCILED' if outcome and outcome.get('status')=='COMPLETE' else 'RECONCILIATION_REQUIRED') if filled or venue_exit else 'CANCELLED'
             else:
                 payload['reconciliation']=result
                 state='RECONCILED' if filled else 'CANCELLED'
             payload.pop('reconcile_error',None)
             _write(connection,account,row,state,payload)
+            if row['id']==root_id:
+                root_state=state
         if reason:
             disable_mandate(connection,owner,account,reason,symbol=symbol)
         if not lease.owned():
             raise ValueError('LIVE_RECOVERY_LEASE_LOST')
-    return {'root_id':root_id,'state':'RECONCILIATION_REQUIRED' if reason else 'PROTECTED' if quantity else 'RECONCILED' if ledger else 'CANCELLED',
+    return {'root_id':root_id,'state':root_state or 'RECONCILIATION_REQUIRED',
             'reason':reason,'receipt_status':projection['status'],
             'closed_result_status':outcome['status'] if outcome else None}
 
@@ -279,11 +319,11 @@ def recover_native_family(owner,account,root_id,*,lease):
 def close_expired_position(owner,account,root_id,*,lease):
     """Original deterministic holding expiry, independent of model inference."""
     from services.trading_engines.live_executor import execute_intent
-    from services.trading_engines.live_submission_record import existing
+    from services.trading_engines.live_journal import existing
     with trading_write_engine().begin() as connection:
         binding,_=scope(connection,owner,account,lock=True)
         root,rows=family(connection,account,root_id,lock=True,include_management=True)
-        if root['state']!='PROTECTED' or not _native(rows,binding):
+        if root['state']!='PROTECTED' or not compatible_binding(rows,binding):
             return None
         payload=root['payload']
         holding=payload.get('holding_policy')

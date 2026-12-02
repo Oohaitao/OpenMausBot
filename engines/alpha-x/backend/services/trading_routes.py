@@ -11,7 +11,7 @@ from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
 from services.trading_execution_identity import verify_identity
-from services.trading_engines.live_mandate_settings import MandateWrite,save_mandate,emergency_stop
+from services.trading_engines.live_mandate import MandateWrite,save_mandate,emergency_stop
 from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
 from services.trading_portfolio import account_positions, portfolio
