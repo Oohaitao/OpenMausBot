@@ -4,15 +4,15 @@
 - 全局台账：QUANT_MIGRATION_PROGRESS.md
 - 分派时源码基线：5ebc2da30
 - 开发分支：`migration/p0-research`
-- 本次分派尚未开始；本文件为初始分组台账，不重置此前已完成的子任务。
+- 本次独立工作树从 `origin/main` 的 `1f1c34b` 开始，Alpha-X 来源为 `48e41c6`。
 - 测试 / 构建 / 部署 / 生产业务调用：本阶段禁止执行。
 
 ## 分派任务
 
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
-| B02 | AI_PYTHON 初始化及策略生成 | DOING | TODO | — |
-| B03 | 完整研究工作流、实验与续跑 | DOING | TODO | — |
+| B02 | AI_PYTHON 初始化及策略生成 | DOING | DOING | B02-R01 |
+| B03 | 完整研究工作流、实验与续跑 | DOING | DOING | — |
 | B04 | Campaign 批次、回测评估 | DOING | TODO | — |
 | B05 | Campaign 批量验证与审批 | DOING | TODO | — |
 | B09 | 自动研究调度 | DOING | TODO | — |
@@ -21,7 +21,7 @@
 
 ## 当前任务
 
-- 尚未领取；启动时先核对分支及最新源码。
+- 接入 B03 分步 Python 研究及续跑，再接通 B02 初始化、B09 调度。
 
 ## 跨组契约与依赖
 
@@ -43,4 +43,17 @@
 - 真实剩余问题及阻塞：
 - Git commit：待提交 / 实际 SHA
 - 下一任务：
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 · [B02-R01] 初始化串行回合与历史证据
+
+- 父任务：B02。
+- 状态：CODE_DONE（初始化回合证据子项）。
+- 原源码来源：Alpha-X `strategy_initialization.py` 的 `start_next_batch`、`initialization_stop`、`complete_batch`。
+- 实际变更文件：`engines/alpha-x/backend/services/native_initialization.py`。
+- 完成的业务与原生适配：按原初始化策略校验资源，冻结因子偏好修订及每轮研究输入；记录往期课题、结论、失败和真实任务 ID；计入前排除初始化前已存在的相同策略与超额候选；取消及用量结算保留原回执。
+- 跨组接口、字段或依赖：研究结果可消费 `usage.calls`、`usage.budget_tokens_charged`、`usage.unconfirmed`；既存 DSL 任务沿用其专业回执。
+- 真实剩余问题及阻塞：AI_PYTHON 初始化启动及其候选生成依赖 B03 执行链。
+- Git commit：本条随源码提交，提交标题包含 `B02-R01`。
+- 下一任务：B03 Python 分步执行、预算及续跑。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。
