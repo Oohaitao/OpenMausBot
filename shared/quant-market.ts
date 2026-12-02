@@ -15,6 +15,24 @@ export interface QuantLiveMarket {
     sample_age_ms: number } | null;
 }
 
+export interface QuantMarketTicker {
+  source: QuantSource;
+  environment: "mainnet";
+  symbol: string;
+  observed_at: number;
+  exchange_observed_at: number | null;
+  price: number;
+  price_kind: "LAST_TRADE" | "MARK_PRICE";
+  mark_price: number;
+  oracle_price: number;
+  change24h: number | null;
+  percentage24h: number | null;
+  volume24h: number;
+  open_interest: number;
+  open_interest_notional: number;
+  funding_rate: number;
+}
+
 export interface QuantMarketCatalog {
   source: QuantSource;
   sources: QuantSource[];

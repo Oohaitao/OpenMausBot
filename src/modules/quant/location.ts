@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { QUANT_PERIODS, QUANT_SOURCES, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import type { Action, AppState } from "@/state/store";
 
-export const QUANT_PAGES = ["portfolio", "market", "macro", "trader", "factors", "strategy", "signals", "attribution", "exchanges", "risk", "collection", "diagnostics"] as const;
+export const QUANT_PAGES = ["portfolio", "market", "macro", "trader", "factors", "strategy", "signals", "attribution", "exchanges", "risk", "collection", "diagnostics", "settings"] as const;
 type QuantPageId = typeof QUANT_PAGES[number];
 
 export const quantHref = (page: QuantPageId) => `#quant/${page}`;

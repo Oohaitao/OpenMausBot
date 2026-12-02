@@ -14,7 +14,8 @@ from services.native_initialization import saved_submissions
 from services.research_jobs import ACTIVE_INITIALIZATION, DISPATCHER, insert_job, prepare_job, require_research_dispatch_owner
 from services.professional_quant import binding
 from services.strategy_schema import Strict
-from services.research_topics import TOPIC_DEFAULT_FACTORS, TOPIC_KEYS
+from services.research_topics import TOPIC_KEYS
+from services.research_configuration import topic_factors
 from services.research_window import ResearchSubmission
 
 
@@ -60,6 +61,7 @@ def save_schedule(owner, request):
         preset = _saved_setting(connection, f'adaptive.research.preset.{account}')
         config = _saved_setting(connection, f'adaptive.research.v25.{account}')
         options = _saved_setting(connection, f'adaptive.research.topics.{account}')
+        factor_pool = _saved_setting(connection, f'adaptive.research.factors.{account}')
         if not preset and (request.enabled or not previous):
             raise HTTPException(422, 'RESEARCH_PRESET_REQUIRED')
         if request.enabled:
@@ -70,7 +72,7 @@ def save_schedule(owner, request):
             binding('research')
         interval = request.interval_hours * 3600
         if preset:
-            requests = [item.model_dump() for item in saved_submissions(account, preset, options)]
+            requests = [item.model_dump() for item in saved_submissions(account, preset, options, factor_pool=factor_pool, config=config)]
             if not requests:
                 raise HTTPException(422, 'RESEARCH_PRESET_REQUIRED')
             changed = (values.get('preset') != preset or values.get('increment_seconds') != interval
@@ -113,6 +115,7 @@ def _topic_requests(connection, row, values, current):
     preset = _saved_setting(connection, f'adaptive.research.preset.{account}')
     options = _saved_setting(connection, f'adaptive.research.topics.{account}')
     config = _saved_setting(connection, f'adaptive.research.v25.{account}')
+    factor_pool = _saved_setting(connection, f'adaptive.research.factors.{account}')
     if not preset:
         raise ValueError('RESEARCH_PRESET_REQUIRED')
     if config.get('python_enabled'):
@@ -125,10 +128,12 @@ def _topic_requests(connection, row, values, current):
         ) AS recent GROUP BY factor_name
     '''), {'source': preset['source'], 'symbols': preset['symbols'], 'now': current}).tuples().all())
     configured = {name for combination in preset.get('factorCombinations', []) for name in combination.get('factors', [])}
+    if preset.get('selection') == 'MANUAL':
+        configured.update(name.strip() for name in preset.get('factors','').split(',') if name.strip())
     scored = []
     for topic in TOPIC_KEYS:
         policy = options.get(topic, {})
-        allowed = set(policy.get('allowed_factor_names', TOPIC_DEFAULT_FACTORS[topic]))
+        allowed = set(topic_factors(topic,options,factor_pool))
         outside = configured - allowed
         timestamps = [latest[name] for name in allowed if name in latest]
         newest = max(timestamps, default=None)
@@ -142,7 +147,7 @@ def _topic_requests(connection, row, values, current):
     audit = {'selector': 'AUTONOMOUS_QUANT_RESEARCHER_CONTEXT_V1', 'as_of': current,
              'selected_topic_keys': selected, 'candidates': ranked, 'context_hash': digest(ranked)}
     requests = [request.model_dump() for topic in selected
-                for request in saved_submissions(account, preset, options, topic_override=topic)]
+                for request in saved_submissions(account, preset, options, topic_override=topic, factor_pool=factor_pool, config=config)]
     return requests, audit
 
 

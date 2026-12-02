@@ -12,7 +12,7 @@ from services.evidence_hash import canonical_json, digest
 from services.research_jobs import (
     ACTIVE_INITIALIZATION, DISPATCHER, account_research_fenced, insert_job, prepare_job, require_research_dispatch_owner,
 )
-from services.research_topics import TOPIC_DEFAULT_FACTORS
+from services.research_configuration import topic_factors
 from services.research_window import ResearchSubmission
 
 
@@ -36,18 +36,24 @@ def _presets(connection, account_id):
     return preset, config, policy, options
 
 
-def saved_submissions(account_id, preset, options, *, max_candidates=None, topic_override=None):
+def saved_submissions(account_id, preset, options, *, max_candidates=None, topic_override=None, factor_pool=None, config=None):
     keys = {'FIXED_DATE': 'EXPLICIT', 'LAST_N_DAYS': 'LAST_N_DAYS', 'LAST_N_HOURS': 'LAST_N_HOURS'}
     mode = keys[preset.get('windowMode', 'FIXED_DATE')]
     topic = topic_override or preset.get('topicKey', 'MULTI_FACTOR')
-    topic_options = options.get(topic, {})
-    factors = topic_options.get('allowed_factor_names', TOPIC_DEFAULT_FACTORS[topic])
+    factors = topic_factors(topic,options,factor_pool or {})
+    if not factors:
+        raise ValueError('RESEARCH_TOPIC_FACTOR_NOT_ALLOWED')
+    selection = preset.get('selection','AUTO')
+    manual = [name.strip() for name in preset.get('factors','').split(',') if name.strip()] if selection == 'MANUAL' else []
+    if selection == 'MANUAL' and (not manual or set(manual)-set(factors)):
+        raise ValueError('MANUAL_FACTOR_DISABLED_OR_UNAVAILABLE')
     combinations = preset.get('factorCombinations') or [{'period': period} for period in preset.get('factorPeriods', [])]
     for symbol in dict.fromkeys(preset['symbols']):
         values = {'account_id': account_id, 'symbol': symbol, 'market_source': preset['source'],
                   'execution_exchange': preset.get('executionExchange'), 'matching_timeframe': preset['period'],
                   'factor_combinations': [{'period': row['period'], 'factors': list(factors)} for row in combinations],
-                  'topic_key': topic, 'family': topic, 'research_mode': 'AI_DSL',
+                  'topic_key': topic, 'family': topic, 'factor_selection':selection,'factors':manual,
+                  'research_mode': 'AI_PYTHON' if (config or {}).get('python_enabled',preset.get('python',False)) else 'AI_DSL',
                   'use_ai': True, 'max_candidates': max_candidates,
                   'research_goal': f"研究风险偏好：{preset.get('risk', '')}。{preset.get('goal', '')}",
                   'window_mode': mode, 'recent_days': preset.get('recentDays') if mode == 'LAST_N_DAYS' else None,
@@ -95,7 +101,8 @@ def initialize(owner, account, target, key):
             raise ValueError('INITIALIZATION_POLICY_AND_PRESET_REQUIRED')
         if config.get('python_enabled'):
             raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
-        inputs = list(saved_submissions(account, preset, options, max_candidates=1))
+        factor_pool = _setting(connection,f'adaptive.research.factors.{account}')
+        inputs = list(saved_submissions(account, preset, options, max_candidates=1, factor_pool=factor_pool, config=config))
         if not inputs:
             raise ValueError('RESEARCH_PRESET_REQUIRED')
         frozen = []

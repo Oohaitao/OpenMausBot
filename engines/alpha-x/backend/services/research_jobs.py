@@ -19,8 +19,9 @@ from services.research_backtest import backtest, configuration, prepare_factor_h
 from services.research_candidates import build_candidates
 from services.research_budget import cancel_check, deadline
 from services.research_request import ResearchRequest
-from services.research_topics import TOPIC_DEFAULT_FACTORS
+from services.research_configuration import topic_factors
 from services.research_window import resolve
+from services.validation_exposure import register as register_validation_exposure
 from services.quant_memory import publish_research_memory
 
 
@@ -105,10 +106,16 @@ def prepare_job(connection, owner, account, submission, version=None):
         names = {name for combo in request.factor_combinations for name in combo.factors}
         preference = connection.execute(text('SELECT value FROM system_configs WHERE key = :key'),
             {'key': f'adaptive.research.topics.{account.id}'}).scalar_one_or_none()
-        policy = (json.loads(preference) if preference else {}).get(request.topic_key)
-        allowlist = policy.get('allowed_factor_names', []) if policy else TOPIC_DEFAULT_FACTORS[request.topic_key]
-        if (policy and not policy.get('enabled', True)) or names.difference(allowlist):
+        options = json.loads(preference) if preference else {}
+        factor_pool = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+            {'key':f'adaptive.research.factors.{account.id}'}).scalar_one_or_none()
+        allowlist = set(topic_factors(request.topic_key,options,json.loads(factor_pool) if factor_pool else {}))
+        if names.difference(allowlist) or not allowlist:
             raise ValueError('RESEARCH_TOPIC_FACTOR_NOT_ALLOWED')
+        if request.factor_selection=='MANUAL' and (not request.factors or set(request.factors)-allowlist):
+            raise ValueError('MANUAL_FACTOR_DISABLED_OR_UNAVAILABLE')
+        if request.research_mode=='AI_PYTHON':
+            raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
     lock_factor_catalog(connection)
     definitions = {row['name']: row for row in factor_catalog(owner, connection=connection)['factors'] if row['name'] in names}
     if names.difference(definitions):
@@ -246,11 +253,14 @@ def run_once():
         request = ResearchRequest.model_validate(job['request'])
         saved = job['result']
         require_owned_account(job['account_id'], job['owner_id'])
+        exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
         prepare_factor_history(request, saved['configuration_snapshot'], saved['strategy'])
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
             require_owned_account(job['account_id'], job['owner_id'], connection=connection)
             if saved.get('operation') == 'CONFIGURED_REPLAY':
                 report = backtest(connection, request, saved['configuration_snapshot'], saved['strategy'], owner_id=job['owner_id'])
+                if exposure is not None:
+                    report['validation_independence'] = exposure
             else:
                 candidates, receipt = build_candidates(connection, request, saved['configuration_snapshot'], job,
                     lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),

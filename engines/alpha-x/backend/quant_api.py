@@ -29,6 +29,7 @@ from services.factor_snapshot_reads import list_factor_snapshots
 from services.factor_expression_engine import factor_expression_engine
 from services.factor_expression_preview import preview
 from services.live_market import live_market
+from services.market_ticker import market_ticker
 from services.market_chart import chart_workspace
 from services.market_context import market_context
 from services.market_evidence import list_account_timeline, list_market_snapshots, read_account_timeline, read_market_evidence
@@ -41,6 +42,8 @@ from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
+from services.research_configuration import read_configuration, save_configuration
+from services.research_configuration_contract import ResearchConfigurationWrite
 from services.research_jobs import cancel_job, submit_job, submit_replay
 from services.service_health import store_health
 from services.strategy_evidence import strategy_evidence
@@ -286,6 +289,11 @@ def market_live(symbol: Symbol, source: MarketSource):
     return live_market(symbol, source)
 
 
+@app.get('/market/ticker')
+def market_ticker_read(symbol: Symbol, source: MarketSource):
+    return market_ticker(source, symbol)
+
+
 @app.get('/market/context')
 def market_context_read(symbol: Symbol, source: MarketSource, end_time: Annotated[int | None, Query(gt=0)] = None):
     return market_context(symbol, source, end_time)
@@ -423,6 +431,19 @@ def strategy_research_schedule_save(payload: ResearchScheduleWrite, x_quant_user
         return save_schedule(x_quant_user_id, payload)
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
+
+
+@app.get('/strategy/research-configuration')
+def research_configuration(account_id: AccountId, x_quant_user_id: QuantUserId):
+    return read_configuration(x_quant_user_id, account_id)
+
+
+@app.post('/strategy/research-configuration')
+def write_research_configuration(payload: ResearchConfigurationWrite, x_quant_user_id: QuantUserId):
+    try:
+        return save_configuration(x_quant_user_id, payload)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @app.get('/strategy/python-lab')

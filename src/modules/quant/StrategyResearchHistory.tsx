@@ -128,6 +128,11 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         {data.funding_status && <div className="col-span-full break-all" translate="no">{data.funding_status}</div>}
         {!!data.gate_reasons?.length && <div className="col-span-full break-all text-danger" translate="no">{data.gate_reasons.join(", ")}</div>}
       </dl>}
+      {data.validation_independence && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer">{t("strategy.validationExposure")}</summary>
+        {data.validation_independence.independent === false && <p className="text-xs text-ink-secondary">{t("strategy.replayNotOos")}</p>}
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.validation_independence, null, 2)}</pre>
+      </details>}
       {data.steps.length > 0 && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.researchSteps")}</summary>
         <ol className="divide-y divide-hairline">

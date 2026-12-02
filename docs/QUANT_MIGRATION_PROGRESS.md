@@ -8,20 +8,20 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 22:26:25 +08:00
+- 最后更新时间：2026-12-02 23:05:54 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
 - 当前任务：继续研究与交易业务源码迁移
-- 必做源码任务：133 项
+- 必做源码任务：137 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：73 / 133
+- CODE_DONE：78 / 137
 - EXCLUDED：7 / 7
-- DOING：50
+- DOING：51
 - BLOCKED：1
-- TODO：9
+- TODO：7
 - 下一任务：继续迁移 AI_PYTHON、独立样本外评估及原交易周期，见已知问题
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
@@ -64,7 +64,7 @@
 | M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | TODO | — |
 | M12 | 风险管理（AI Trader / 策略实验室中的风控页面） | DOING | 账户风控设置及保护风险状态已接，独立执行守卫与恢复继续 |
 | M13 | 量化模块日志 + 项目监控（`system-logs`） | DOING | 量化原生运行诊断和公共监控入口；剩余日志源待接入 |
-| M14 | 量化模块设置（`settings` 中量化专用部分） | TODO | — |
+| M14 | 量化模块设置（`settings` 中量化专用部分） | DOING | 原账户研究配置 API、原生设置菜单和调度消费已接；服务连接及未迁业务设置待核对 |
 | M15 | 公共共享记忆入口（`gbrain-memory`） | CODE_DONE | Bot 设置概览、src/modules/memory、GBrain default 直连路由 |
 | M16 | 公共项目监控入口（X-Brain 已有系统总览） | CODE_DONE | server/routes/project-monitoring.ts；src/modules/monitoring；engines/.../service_health.py |
 
@@ -72,7 +72,7 @@
 
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
-| A01 | 交易所市场数据 | TODO | — |
+| A01 | 交易所市场数据 | CODE_DONE | 原 Binance/Hyperliquid 公共行情客户端、canonical 历史采集、报价/24h/资金费/OI 原生 API、市场页及 quant_market_read ticker |
 | A02 | K 线采集 | CODE_DONE | 主源分钟 Worker、真实 Binance 校验归档、Hyperliquid 补齐、原任务回执和闭合缺口 |
 | A03 | 资金流及微观结构 | CODE_DONE | flow.py、trade_flow.py、market_chart.py；开发流水 A03 |
 | A04 | 市场上下文及状态 | DOING | A04-01/02；实时切片、状态阈值与公共分析上下文已接入，账户配置、冻结与研究调用继续 |
@@ -88,7 +88,7 @@
 | B01 | 策略定义及版本 | CODE_DONE | strategy_schema.py、holding_schema.py、strategy_versions.py、StrategyWorkspace.tsx |
 | B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
 | B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史、冻结数据及独立执行组件已迁移；完整工作流、续跑和任务接入待迁移 |
-| B04 | 回测与评估 | DOING | B04-01 已接入配置窗口回放；样本外评估和经典回测继续 |
+| B04 | 回测与评估 | DOING | 已接配置窗口回放及正式验证暴露账本；原批量预留及经典回测待迁移。原窗口回放不是独立样本外证据 |
 | B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。原自动审批与复议待迁移 |
 | B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker 已接；入场机会消费待迁移 |
 | B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。持续影子模拟待迁移 |
@@ -228,6 +228,10 @@
 
 | B03-03 | B03 | 闭合窗口回放任务、取消与租约 | CODE_DONE | research_jobs.py、research_worker.py、Bot 与 Python 路由 |
 | B04-01 | B04 | 原内核的历史回放、成本及回撤回执 | CODE_DONE | research_backtest.py、policy_replay.py、策略实验室 |
+| B04-02 | B04 | 正式回放的 owner 级窗口暴露账本 | CODE_DONE | validation_exposure.py、research_jobs.py、shared/quant-strategy.ts |
+| M14-01 | M14 | 原研究资源、预设、课题、因子偏好和初始化配置 API | CODE_DONE | research_configuration.py、research_configuration_contract.py、quant_api.py、quant.ts |
+| M14-02 | M14 | 量化专用原生配置菜单和审批策略编辑 | CODE_DONE | QuantResearchSettings.tsx、QuantPage.tsx、location.ts、research_configuration.py、三语文案 |
+| B09-03 | B09 | 原账户预设、因子偏好和调度配置消费统一 | CODE_DONE | native_initialization.py、native_research_schedule.py、research_configuration.py、research_jobs.py |
 
 | B02-02 | B02 | 串行初始化、取消、证据计数与预算边界 | CODE_DONE | native_initialization.py、研究 Worker、初始化页面 |
 | B03-04 | B03 | 模板与 AI DSL 候选、回放和专业任务回执 | CODE_DONE | research_candidates.py、professional_quant.py、research_jobs.py |
@@ -866,3 +870,50 @@
 - 适配内容：复用原生请求与页面组件；只支持原实验输出工件，不开放任意文件路径、大体积冻结数据或删除操作。
 - 静态核对：文件名、原 manifest、账户范围、API 与页面引用；未进行下载、运行测试、构建或部署。
 - 下一任务：完整 AI_PYTHON 分步工作流、研究续跑与正式回放绑定。
+
+### 2026-12-02 22:58:05 +08:00 · [B04-02] 正式回放暴露账本
+
+- 状态：CODE_DONE（单个正式验证的原暴露记录组件）；B04 父任务仍为 DOING。
+- 来源：Alpha-X validation_exposure.py、原 adaptive_validation_exposures 表。
+- 完成内容：按 owner、行情源、标的、窗口交集查询既有暴露及历史评估；在正式验证回放前独立事务记录真实暴露，失败回放不抹除记录，重试沿用同一任务身份。
+- 适配：原 ORM 改为 native SQLAlchemy Core，保持同窗训练回放不属于独立样本外验证的原有语义。
+- 剩余：原冻结候选批次预留、真正独立的未来样本评估、经典回测不在本项完成范围。
+- 未执行测试、构建、部署或数据库写入。
+- 下一任务：量化专用研究配置。
+
+### 2026-12-02 22:59:53 +08:00 · [M14-01] 账户研究配置 API
+
+- 状态：CODE_DONE（配置 API 源码），M14 父任务 DOING。
+- 来源：Alpha-X lab_configuration.py、research_schemas.py、ResearchPreset、InitializationPolicy。
+- 完成内容：原 system_configs 五类账户配置读写，原 Pydantic 业务契约、修订摘要、因子与课题范围控制、保留 null 成本及统一 Python 配置来源；不另建配置表。
+- 适配：Bot 私有业务代理，研究准备消费原因子启停和新闻许可。
+- 尚未迁移：审批策略编辑、完整预设消费与原生页面、Python 工作流。未执行任何业务请求、测试、构建、部署或数据库写入。
+- 下一任务：原生研究配置页面。
+
+### 2026-12-02 23:01:40 +08:00 · [M14-02] 原生量化专用配置菜单
+
+- 状态：CODE_DONE（原生页面及审批配置读写源码），M14 父任务仍为 DOING。
+- 内容：在原量化工作区内部新增设置菜单；按账户提供研究资源、预设、八类课题、因子偏好、初始化和审批六组结构化编辑。原生 Bot 模型、智能体、登录及应用菜单不改动。
+- 适配：复用原系统配置 key、审批策略类型及 revision；不自动保存或启动任何业务，Python 入口未开放。
+- 剩余：原调度和初始化消费配置的细节、量化独立服务连接配置与未迁业务对应设置；字段名暂保留原配置契约。
+- 未执行测试、构建、部署或业务调用。
+- 下一任务：预设和调度一致性适配。
+
+### 2026-12-02 23:04:07 +08:00 · [B09-03] 账户配置与调度消费统一
+
+- 状态：CODE_DONE（预设消费与配置修订源码），B09 父任务仍 DOING。
+- 来源：原 lab_configuration.saved_requests、autonomous_schedule.requests_from_preset。
+- 内容：研究预设、手动因子选择、课题范围、因子启停和新闻许可由同一配置读取；初始化及定时研究使用同一预设转换，显式修改配置时仅重建尚未入队的计划请求，保留已运行任务冻结证据。
+- 原生页面增加窗口暴露证据显示。
+- 剩余：Python 自动调度及原完整研究工作流；未开启 Python 任务。
+- 未运行任何研究任务、测试、构建、部署或数据库写入。
+- 下一任务：交易所市场数据及业务工作区。
+
+### 2026-12-02 23:05:54 +08:00 · [A01] 交易所市场数据完整原生入口
+
+- 状态：CODE_DONE（市场数据源码）。
+- 来源：Alpha-X market_data.py、BinanceAdapter 公开行情及 Hyperliquid metaAndAssetCtxs。
+- 内容：保留两所独立来源，沿用原分钟采集和聚合；补齐实时公开报价、24小时涨跌与成交额、资金费、原始持仓量与名义价值。区分 last trade、mark price 及 index/oracle，不用伪造零值掩盖缺失。
+- 适配：私有 Python API、Bot 原生代理、市场页及 quant_market_read ticker；历史快照不读取当前报价。
+- 未发起任何交易所请求、测试、构建或部署。
+- 下一任务：继续完整研究工作流及影子交易业务。

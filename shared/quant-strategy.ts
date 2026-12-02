@@ -69,6 +69,8 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   metrics: { net_return: number; net_pnl: number; max_drawdown: number; trade_count: number; fees: number; funding: number } | null;
   gate_reasons: string[] | null;
   replay_hash: string | null;
+  out_of_sample?: boolean | null;
+  validation_independence?: { independent: boolean; selection_consumed?: boolean; prior_exposure_ids?: string[]; exposure_count?: number; exposure_id?: string; state?: string } | null;
   funding_status: string | null;
   steps: Array<{ id: string; seq: number; step_type: string; status: string; error_code: string | null }>;
   experiments: Array<{ id: string; state: string; strategy_version_id: string | null; error_code: string | null;

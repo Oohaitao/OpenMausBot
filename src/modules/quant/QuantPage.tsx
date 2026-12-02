@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCw } from "lucide-react";
-import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
+import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot, type QuantMarketTicker, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "@/components/ToolPageShell";
 import { MessageBoundary } from "@/components/MessageBoundary";
 import { intlLocale, t } from "@/lib/i18n";
@@ -13,6 +13,7 @@ import { StrategyWorkspace } from "./StrategyWorkspace";
 import { MacroWorkspace } from "./MacroWorkspace";
 import { SignalWorkspace } from "./SignalWorkspace";
 import { QuantDiagnostics } from "./QuantDiagnostics";
+import { QuantResearchSettings } from "./QuantResearchSettings";
 import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
 import { useQuantQuery } from "./query";
 
@@ -27,7 +28,7 @@ const SNAPSHOT_LISTS = ["items"] as const;
 const NO_LISTS = [] as const;
 const PAGE_LABELS = { portfolio: "trading.portfolio", market: "quant.market", macro: "quant.macro",
   trader: "trading.trader", factors: "factor.title", strategy: "strategy.title", signals: "quant.signals", attribution: "trading.attribution",
-  exchanges: "trading.exchanges", risk: "trading.risk", collection: "collection.title", diagnostics: "quant.diagnostics" } as const;
+  exchanges: "trading.exchanges", risk: "trading.risk", collection: "collection.title", diagnostics: "quant.diagnostics", settings: "quant.researchSettings" } as const;
 
 function marketReplay() {
   const query = new URLSearchParams(location.hash.split("?")[1]);
@@ -64,6 +65,7 @@ export function QuantPage() {
         {page === "exchanges" && <ExchangeWorkspace />}
         {page === "risk" && <RiskWorkspace />}
         {page === "diagnostics" && <QuantDiagnostics />}
+        {page === "settings" && <QuantResearchSettings />}
       </MessageBoundary>
     </div>
   </ToolPage>;
@@ -114,6 +116,9 @@ function MarketWorkspace() {
   const liveMarketPath = catalog && selectedSymbol && !snapshotId ? MARKET_API + "/live?" +
     new URLSearchParams({ source: catalog.source, symbol: selectedSymbol }) : null;
   const liveMarket = useQuantQuery<QuantLiveMarket>(liveMarketPath, revision, NO_LISTS, 10_000);
+  const ticker = useQuantQuery<QuantMarketTicker>(catalog && selectedSymbol && !snapshotId
+    ? MARKET_API + "/ticker?" + new URLSearchParams({ source: catalog.source, symbol: selectedSymbol })
+    : null, revision, NO_LISTS, 60_000);
   const chart = chartQuery?.data;
   const book = chart?.market_metrics.orderbook;
   const largeOrders = chart?.market_metrics.large_orders;
@@ -271,6 +276,19 @@ function MarketWorkspace() {
       {!snapshotId && <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
         <h3 className="font-semibold text-ink">{t("quant.liveMarket")}</h3>
         {liveMarket?.error && <p role="alert" className="text-sm text-danger">{liveMarket.error}</p>}
+        {ticker?.error && <p role="alert" className="text-sm text-danger">{ticker.error}</p>}
+        {ticker?.data && <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-4">
+          <div><dt className="text-xs text-ink-secondary">{t("quant.publicTicker")}</dt>
+            <dd>{number(ticker.data.price)}</dd><dd className="text-xs text-ink-secondary" translate="no">{ticker.data.price_kind}</dd>
+            <dd className="text-xs text-ink-secondary">{time(ticker.data.observed_at)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.change24h")}</dt>
+            <dd>{number(ticker.data.change24h)} · {ticker.data.percentage24h === null ? "—" : percentage.format(ticker.data.percentage24h / 100)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.volume24h")}</dt><dd>{compact.format(ticker.data.volume24h)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.oiNotional")}</dt><dd>{compact.format(ticker.data.open_interest_notional)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.markPrice")}</dt><dd>{number(ticker.data.mark_price)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.oraclePrice")}</dt><dd>{number(ticker.data.oracle_price)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.funding")}</dt><dd>{percentage.format(ticker.data.funding_rate)}</dd></div>
+        </dl>}
         {liveMarket?.data && <dl className="grid gap-2 text-sm tabular-nums sm:grid-cols-3">
           <div><dt className="text-xs text-ink-secondary">{t("quant.liveTrade")}</dt>
             <dd>{number(liveMarket.data.trade?.price ?? null)}</dd>

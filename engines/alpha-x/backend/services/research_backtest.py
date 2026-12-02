@@ -51,7 +51,8 @@ def configuration(connection, account, exchange, request):
     resolved = ResearchRequest.model_validate({**request.model_dump(),
         'initial_equity': budget['training_initial_equity'], 'fee_rate': budget['research_fee_rate'],
         'slippage': budget['research_slippage'], 'funding_rate': budget['research_funding_rate']})
-    return resolved, {'account_id': account.id, 'effective_budget': budget, 'trader_risk_constraints': risk}
+    return resolved, {'account_id': account.id, 'effective_budget': budget, 'trader_risk_constraints': risk,
+                      'revision':digest({'resources':settings,'risk':risk})}
 
 
 def _available_samples(connection, request, rule, definition, beginning):

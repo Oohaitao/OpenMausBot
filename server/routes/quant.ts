@@ -158,6 +158,11 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     body: z.object({ account_id: signalId, expected_revision: z.number().int().nonnegative(),
       enabled: z.boolean(), interval_hours: z.number().int().min(1).max(168),
       research_topic_count: z.number().int().min(1).max(8) }).strict(), account: true },
+  "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration",
+    body: z.object({ account_id: signalId, expected_revision: z.string().regex(/^[0-9a-f]{64}$/),
+      resources: z.record(z.string(),z.unknown()).optional(), research: z.record(z.string(),z.unknown()).optional(),
+      topics: z.record(z.string(),z.unknown()).optional(), factor_pool: z.record(z.string(),z.unknown()).optional(),
+      initialization: z.record(z.string(),z.unknown()).optional(), approval: z.record(z.string(),z.unknown()).optional() }).strict(), account: true },
   "/api/quant/strategy/research-submit": { upstream: "/strategy/research-submit", body: strategyResearch, account: true },
   "/api/quant/strategy/review": { upstream: "/strategy/review",
     body: z.object({ account_id: signalId, strategy_version_id: z.uuid() }).strict(), account: true },
@@ -210,6 +215,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
   "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount, account: true },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration", query: strategyAccount, account: true },
   "/api/quant/strategy/python-lab": { upstream: "/strategy/python-lab", query: strategyAccount.extend({
     offset: numericQuery.optional(), limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(),
     query: z.string().max(200).optional(), state: z.enum(["ALL", "RUNNING", "COMPLETED", "FAILED"]).optional(),
@@ -228,6 +234,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/chart": { upstream: "/market/chart", query: chartQuery },
   "/api/quant/market/regime": { upstream: "/market/regime", query: regimeQuery },
   "/api/quant/market/live": { upstream: "/market/live", query: liveMarketQuery },
+  "/api/quant/market/ticker": { upstream: "/market/ticker", query: liveMarketQuery },
   "/api/quant/market/context": { upstream: "/market/context", query: regimeQuery },
   "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
   "/api/quant/diagnostics": { upstream: "/diagnostics", query: strategyAccount.extend({
@@ -349,10 +356,11 @@ const marketToolQuery = z.discriminatedUnion("action", [
   chartQuery.extend({ action: z.literal("candles"), limit: z.number().int().min(1).max(100).optional() }),
   regimeQuery.extend({ action: z.literal("regime") }),
   regimeQuery.extend({ action: z.literal("context") }),
+  liveMarketQuery.extend({ action: z.literal("ticker") }),
 ]);
 
 const marketToolPaths = { symbols: "/market/catalog", candles: "/market/chart", regime: "/market/regime",
-  context: "/market/context" } as const;
+  context: "/market/context", ticker: "/market/ticker" } as const;
 
 type QuantToolScope = { allowed: () => boolean; read: () => Promise<unknown>; active: () => void; signal: AbortSignal };
 

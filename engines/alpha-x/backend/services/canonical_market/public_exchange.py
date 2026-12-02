@@ -62,6 +62,18 @@ class BinancePublic:
         return {row['symbol'][:-4]: row['symbol'] for row in rows if row['status'] == 'TRADING'
                 and row['contractType'] == 'PERPETUAL' and row['quoteAsset'] == 'USDT' and row['symbol'].endswith('USDT')}
 
+    def fetch_ticker(self, symbol):
+        raw = self._get('/fapi/v1/ticker/24hr', {'symbol': symbol + 'USDT'})
+        premium = self.fetch_premium_index(symbol)
+        price = float(raw['lastPrice'])
+        oi = float(self.fetch_open_interest(symbol))
+        return {'price': price, 'price_kind': 'LAST_TRADE',
+                'mark_price': float(premium['mark_price']), 'oracle_price': float(premium['index_price']),
+                'change24h': float(raw['priceChange']), 'percentage24h': float(raw['priceChangePercent']),
+                'volume24h': float(raw['quoteVolume']), 'open_interest': oi,
+                'open_interest_notional': oi * price, 'funding_rate': float(premium['funding_rate']),
+                'exchange_observed_at': int(raw['closeTime']) / 1000}
+
     def fetch_klines(self, symbol, interval, *, limit, start_time, end_time):
         rows = self._get('/fapi/v1/klines', {'symbol': symbol + 'USDT', 'interval': interval,
                                             'limit': min(limit, 1500), 'startTime': start_time, 'endTime': end_time})
@@ -98,6 +110,30 @@ class HyperliquidPublic:
         symbols = {row['name'].split(':', 1)[-1].upper(): row['name'] for row in hip3 if not row.get('isDelisted')}
         symbols.update({row['name'].upper(): row['name'] for row in primary if not row.get('isDelisted')})
         return symbols
+
+    def fetch_ticker(self, symbol):
+        # The canonical symbol registry uses the primary perpetual before a
+        # matching xyz symbol, exactly as the original collector.
+        for dex in (None, 'xyz'):
+            query = {'type': 'metaAndAssetCtxs'}
+            if dex:
+                query['dex'] = dex
+            meta, contexts = self._info(query)
+            for index, row in enumerate(meta['universe']):
+                name = row['name']
+                if name.split(':', 1)[-1].upper() != symbol or row.get('isDelisted'):
+                    continue
+                raw = contexts[index]
+                price, previous = float(raw['markPx']), float(raw['prevDayPx'])
+                oi = float(raw['openInterest'])
+                change = price - previous if previous > 0 else None
+                return {'price':price,'price_kind':'MARK_PRICE','mark_price':price,
+                        'oracle_price':float(raw['oraclePx']),'change24h':change,
+                        'percentage24h':change / previous * 100 if change is not None else None,
+                        'volume24h':float(raw['dayNtlVlm']),'open_interest':oi,
+                        'open_interest_notional':oi*price,'funding_rate':float(raw['funding']),
+                        'exchange_observed_at':None,'venue_symbol':name}
+        raise ValueError('MARKET_SYMBOL_NOT_FOUND')
 
     def fetch_klines(self, symbol, start_ms, end_ms):
         remote_symbol = self.symbol_map.get(symbol, symbol)
