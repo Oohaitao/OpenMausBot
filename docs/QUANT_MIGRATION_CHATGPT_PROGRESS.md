@@ -169,7 +169,7 @@
 - 变更：trading_approval.py、entry_candidate_service.py、shadow_admission.py、shadow_risk_worker.py。
 - 复用原正式审批与报告哈希；风险策略版本变化直接排除入场资格；原 active strategy 观察在完成独立风控检查后记录，配置/评估变更不继承旧观察时间；原准入表写入 SHADOW_PROBATION 或 LIVE_ELIGIBLE（仅资格，不是实际交易授权）。
 - 阻塞：已移除的实验室 max_drawdown 不再读取，仅使用现有有效 mandate 配置；缺失时影子要求不能通过。XT02 再验证提交及结果消费尚待 Codex 提供，禁止使用会改变已批准版本状态的草稿验证入口。
-- Git commit：待提交。
+- Git commit：0eec0fa53817d3e65678e8268e994d29327e5deb。
 - 下一项：保护调整的真实闭合分钟因果顺序、只读订单恢复证据。
 - 测试/构建/部署/生产业务：未执行。
 
@@ -183,5 +183,5 @@
 - 未成交计划在到期或执行时风险证明不可用时释放预留并记入 BLOCKED，不在历史分钟补造未经授权的入场。
 - 决策：上述分钟生效规则属于修复原直接修改保护值的因果缺口；与原即时更新实现有差异，待统一验收。
 - 剩余：实际保护订单核对、恢复、实盘订单执行适配、完整历史缺口回填。
-- Git commit：待提交。
+- Git commit：0eec0fa53817d3e65678e8268e994d29327e5deb。
 - 测试/构建/部署/生产业务：未执行。
