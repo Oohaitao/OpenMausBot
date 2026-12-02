@@ -12,6 +12,7 @@ export type BotUpdatePatch = Partial<
     | "cloudBackend"
     | "autoStartVps"
     | "color"
+    | "robotVisualRole"
     | "mascotExpression"
     | "mascotBody"
     | "mascotFaceColor"

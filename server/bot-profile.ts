@@ -13,6 +13,7 @@ import {
 } from "../shared/bot-avatar.ts";
 import { BOT_PROFILE_LIMITS, fitsOnOneLine } from "../shared/bot-profile.ts";
 import { REPLY_STYLES } from "../shared/reply-style.ts";
+import { ROBOT_VISUAL_ROLES } from "../packages/phone-protocol/src/robot-visual.ts";
 import { BOT_BODY_IDS, botBodySchema } from "../shared/bot-body.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../shared/voice-playback.ts";
 
@@ -31,6 +32,7 @@ export const BOT_PROFILE_PATCH_FIELDS = [
   "avatarZoom",
   "avatarFocusX",
   "avatarFocusY",
+  "robotVisualRole",
   "mascotBody",
   "mascotFaceColor",
   "mascotBodyColor",
@@ -73,6 +75,7 @@ export const profilePatchSchema = z.object({
   avatarZoom: z.number({ error: "avatarZoom must be a number from 1 to 3" }).finite().min(AVATAR_ZOOM_MIN).max(AVATAR_ZOOM_MAX).optional(),
   avatarFocusX: z.number({ error: "avatarFocusX must be a number from 0 to 1" }).finite().min(0).max(1).optional(),
   avatarFocusY: z.number({ error: "avatarFocusY must be a number from 0 to 1" }).finite().min(0).max(1).optional(),
+  robotVisualRole: z.enum(ROBOT_VISUAL_ROLES).optional(),
   mascotBody: botBodySchema.optional(),
   mascotFaceColor: mascotFaceColorSchema.nullable().optional(),
   mascotBodyColor: mascotBodyColorSchema.nullable().optional(),
@@ -101,6 +104,7 @@ export type BotProfilePatch = Partial<
     | "avatarZoom"
     | "avatarFocusX"
     | "avatarFocusY"
+    | "robotVisualRole"
     | "mascotBody"
     | "mascotFaceColor"
     | "mascotBodyColor"
