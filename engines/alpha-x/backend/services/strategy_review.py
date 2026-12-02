@@ -96,7 +96,8 @@ def _evidence(connection, owner, account, version_id, *, lock=False, approved=Fa
         blockers.append('FACTOR_DRIVEN_ACCOUNT_REQUIRED')
     if account_research_fenced(connection, account):
         blockers.append('RESEARCH_ACCOUNT_FENCED')
-    if evidence['version_state'] != ('APPROVED' if approved else 'SHADOW_VALIDATED') or evidence['evaluation_state'] != 'SUPPORTED':
+    allowed_states = {'APPROVED'} if approved else {'SHADOW_VALIDATED', 'APPROVED'}
+    if evidence['version_state'] not in allowed_states or evidence['evaluation_state'] != 'SUPPORTED':
         blockers.append('REVIEW_VALIDATION_REQUIRED')
     definition, report = evidence['definition'], evidence['report']
     if digest(definition) != evidence['definition_hash']:
@@ -122,12 +123,17 @@ def _evidence(connection, owner, account, version_id, *, lock=False, approved=Fa
         if (report.get('dataset_hash') != evidence['dataset_hash']
                 or report.get('evaluator_version') != evidence['evaluator_version']):
             blockers.append('EVALUATION_DATASET_MISMATCH')
-        linkage = connection.execute(text('''
-            SELECT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs
-              WHERE id=:job AND owner_id=:owner AND account_id=:account AND state='COMPLETED')
-        '''), {**params, 'job': report.get('research_job_id')}).scalar_one()
-        if not linkage:
+        linked = connection.execute(text('''
+            SELECT result->>'campaign_id' AS campaign FROM adaptive_strategy_research_jobs
+            WHERE id=:job AND owner_id=:owner AND account_id=:account AND state='COMPLETED'
+        '''), {**params, 'job': report.get('research_job_id')}).mappings().one_or_none()
+        if linked is None:
             blockers.append('ACCOUNT_RESEARCH_EVIDENCE_REQUIRED')
+        elif linked['campaign']:
+            from services.research_campaign import reviewable
+            if not reviewable(connection, owner, account, linked['campaign'], version_id,
+                              evidence['evaluation_id'], evidence['definition_hash'], report):
+                blockers.append('CAMPAIGN_QUALIFIED_EVALUATION_REQUIRED')
         provenance = report.get('factor_provenance', [])
         if report.get('factor_provenance_hash') and digest(provenance) != report['factor_provenance_hash']:
             blockers.append('FACTOR_PROVENANCE_HASH_MISMATCH')
@@ -228,19 +234,31 @@ def dispatch_automatic_reviews():
               AND CAST(cfg.value AS json) ->> 'auto_review'='true'
               AND EXISTS (SELECT 1 FROM account_agent_configs role WHERE role.account_id=a.id
                   AND role.agent_key='approval' AND role.enabled IS TRUE)
-              AND j.state='COMPLETED' AND e.state='SUPPORTED' AND v.state='SHADOW_VALIDATED'
+              AND j.state='COMPLETED' AND e.state='SUPPORTED'
+              AND (v.state='SHADOW_VALIDATED' OR (j.kind='REVALIDATE' AND v.state='APPROVED'))
               AND v.deleted_at IS NULL
-              AND COALESCE(j.result ->> 'campaign_id','')=''
               AND (
-                COALESCE(j.result ->> 'research_only','false')='false'
-                OR EXISTS (
+                j.kind='REVALIDATE'
+                OR (COALESCE(j.result ->> 'campaign_id','') <> '' AND EXISTS (
+                  SELECT 1 FROM system_configs c
+                  WHERE c.key='adaptive.research.campaign.' || (j.result ->> 'campaign_id')
+                    AND CAST(c.value AS json) ->> 'state'='COMPLETE'
+                    AND CAST(c.value AS json) ->> 'owner_id'=CAST(a.user_id AS text)
+                    AND CAST(c.value AS json) ->> 'account_id'=CAST(a.id AS text)
+                    AND CAST(c.value AS json) -> 'freeze' ->> 'hash'=e.report ->> 'global_freeze_hash'
+                    AND EXISTS (
+                      SELECT 1 FROM json_array_elements(CAST(c.value AS json) -> 'evaluations') AS member
+                      WHERE member ->> 'evaluation_id'=e.id AND member ->> 'strategy_version_id'=v.id
+                        AND member ->> 'state'='SUPPORTED')))
+                OR (COALESCE(j.result ->> 'campaign_id','')='' AND (
+                COALESCE(j.result ->> 'research_only','false')='false' OR EXISTS (
                   SELECT 1 FROM adaptive_strategy_initialization_jobs l
                   JOIN adaptive_strategy_initializations i ON i.id=l.initialization_id
                   JOIN adaptive_strategy_initialization_batches b ON b.id=l.batch_id AND b.initialization_id=i.id
                   CROSS JOIN LATERAL json_array_elements(COALESCE(b.metrics -> 'accepted','[]'::json)) accepted
                   WHERE l.job_id=j.id AND i.owner_id=a.user_id AND i.account_id=a.id
                     AND b.status='COMPLETED' AND accepted ->> 'strategy_version_id'=v.id
-                )
+                )))
               )
               AND NOT EXISTS (SELECT 1 FROM strategy_review_sessions r
                 WHERE r.account_id=a.id AND r.owner_id=a.user_id
@@ -296,12 +314,14 @@ def _binding_blockers(job, evidence):
 def _approve(connection, evidence, args):
     connection.execute(text('''
         UPDATE adaptive_strategy_versions SET state='APPROVED',approved_at=:stamp
-        WHERE id=:version AND owner_id=:owner AND state='SHADOW_VALIDATED'
+        WHERE id=:version AND owner_id=:owner AND state IN ('SHADOW_VALIDATED','APPROVED')
     '''), args)
     connection.execute(text('''
         INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
         VALUES (:id,:account,:version,'SHADOW_PROBATION',CAST(:proof AS json),:stamp)
-        ON CONFLICT (account_id,strategy_version_id) DO NOTHING
+        ON CONFLICT (account_id,strategy_version_id) DO UPDATE
+        SET state='SHADOW_PROBATION',evidence=EXCLUDED.evidence,updated_at=EXCLUDED.updated_at
+        WHERE adaptive_execution_admissions.evidence ->> 'review_id' IS DISTINCT FROM :review
     '''), {**args, 'id': str(uuid4()), 'proof': canonical_json({
         'review_id': args['review'], 'approved_at': args['now'], 'policy_hash': evidence['bundle_hash']})})
     for topic in TOPIC_KEYS:

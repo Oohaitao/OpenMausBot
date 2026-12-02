@@ -424,6 +424,10 @@ def _replay_config(values):
 def replay(values):
     _bounds(values.start, values.end)
     logic, definitions = _replay_config(values)
+    return replay_definitions(values, logic, definitions, limit=250)
+
+
+def replay_definitions(values, logic, definitions, *, limit=None):
     timeline = {}
     widths = {}
     for signal_id, condition in definitions:
@@ -450,4 +454,4 @@ def replay(values):
         active = current
     samples = sum(boundary >= values.start for boundary in timeline)
     return {'state': 'AVAILABLE' if samples else 'NO_DATA', 'logic': logic,
-            'samples': samples, 'total': len(triggers), 'items': triggers[:250]}
+            'samples': samples, 'total': len(triggers), 'items': triggers[:limit]}

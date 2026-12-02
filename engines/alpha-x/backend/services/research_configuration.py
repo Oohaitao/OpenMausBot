@@ -65,6 +65,8 @@ def topic_factors(topic, options, factor_pool):
             if name not in disabled and (policy.get('news_enabled',True) or not name.startswith('NEWS_'))]
 
 def projection(connection, owner, account):
+    from services.research_jobs import python_dispatch_configured
+
     require_owned_account(account,owner,connection=connection)
     raw = _read(connection,account)
     groups = _groups(raw)
@@ -74,7 +76,7 @@ def projection(connection, owner, account):
             'topics':topic_catalog(),
             'factors':[{key:row.get(key) for key in ('name','category','display_name','display_name_zh')}
                        for row in factor_catalog(owner,connection=connection)['factors']],
-            'python_dispatch_available':False,
+            'python_dispatch_available':python_dispatch_configured(),
             'research_dispatch_configured':os.getenv('QUANT_RESEARCH_DISPATCH_OWNER')=='openmausbot'}
 
 

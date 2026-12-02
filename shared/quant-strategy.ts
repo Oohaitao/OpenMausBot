@@ -41,9 +41,11 @@ export interface QuantStrategyInitializationDetail extends QuantStrategyInitiali
     status: string;
     requested_count: number;
     completed_count: number;
+    metrics?: { accepted?: unknown[]; rejected?: unknown[]; not_counted_over_target?: unknown[]; job_state?: string | null; error_code?: string | null } | null;
     jobs: Array<{
       id: string;
       symbol: string | null;
+      research_mode?: string | null;
       state: string;
       phase: string | null;
       conclusion: string | null;
@@ -55,6 +57,7 @@ export interface QuantStrategyInitializationDetail extends QuantStrategyInitiali
 export interface QuantStrategyResearchJob {
   id: string;
   kind: string;
+  research_mode?: string | null;
   state: string;
   symbol: string | null;
   market_source: string | null;
@@ -75,7 +78,24 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   revision_parent_job_id?: string | null;
   review_research?: { state: string; validation_jobs?: Record<string,string>; review_ids?: string[];
     outcomes?: Record<string,{ state: string; review_id?: string; reasons?: string[] }>; rejected?: unknown[] } | null;
-  steps: Array<{ id: string; seq: number; step_type: string; status: string; error_code: string | null }>;
+  resume?: { available: boolean; reason: string | null; remaining_runtime_seconds?: number } | null;
+  usage?: { calls: number; budget_tokens_charged: number; unconfirmed: boolean } | null;
+  dataset_hash?: string | null;
+  classic_backtest?: {
+    evidence_kind: string;
+    out_of_sample: false;
+    run_id: number;
+    final_equity: number;
+    total_pnl: number;
+    total_pnl_percent: number;
+    max_drawdown_percent: number;
+    total_triggers: number;
+    total_trades: number;
+    win_rate: number;
+    decision_errors: number;
+  } | null;
+  steps: Array<{ id: string; seq: number; step_type: string; status: string; error_code: string | null;
+    task_id?: string | null; selected_model?: string | null; experiment_id?: string | null; charged_tokens?: string | null }>;
   experiments: Array<{ id: string; state: string; strategy_version_id: string | null; error_code: string | null;
     code_sha256: string; dataset_sha256: string }>;
   candidates: Array<{ strategy_version_id: string | null; evaluation_id: string | null;

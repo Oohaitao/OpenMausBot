@@ -36,12 +36,13 @@ def initialization_detail(owner_id, account_id, initialization_id):
         if row is None:
             raise HTTPException(404, 'Initialization not found')
         batches = connection.execute(text('''
-            SELECT id, batch_number, status, requested_count, completed_count, started_at, finished_at
+            SELECT id, batch_number, status, requested_count, completed_count, metrics, started_at, finished_at
             FROM adaptive_strategy_initialization_batches
             WHERE initialization_id = :initialization ORDER BY batch_number
         '''), parameters).mappings().all()
         jobs = connection.execute(text('''
-            SELECT batch.id AS batch_id, job.id, job.request ->> 'symbol' AS symbol, job.state, job.error_code,
+            SELECT batch.id AS batch_id, job.id, job.request ->> 'symbol' AS symbol,
+                   job.request ->> 'research_mode' AS research_mode, job.state, job.error_code,
                    job.result ->> 'phase' AS phase, job.result ->> 'conclusion' AS conclusion
             FROM adaptive_strategy_initialization_batches AS batch
             JOIN adaptive_strategy_initialization_jobs AS link

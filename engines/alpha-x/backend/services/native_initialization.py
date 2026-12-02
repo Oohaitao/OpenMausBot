@@ -13,6 +13,7 @@ from services.research_jobs import (
     ACTIVE_INITIALIZATION, DISPATCHER, account_research_fenced, insert_job, prepare_job, require_research_dispatch_owner,
 )
 from services.research_configuration import topic_factors
+from services.research_configuration_contract import InitializationPolicy
 from services.research_window import ResearchSubmission
 
 
@@ -33,7 +34,8 @@ def _presets(connection, account_id):
     config = _setting(connection, f'adaptive.research.v25.{account_id}')
     policy = _setting(connection, f'adaptive.initialization.{account_id}')
     options = _setting(connection, f'adaptive.research.topics.{account_id}')
-    return preset, config, policy, options
+    factor_pool = _setting(connection, f'adaptive.research.factors.{account_id}')
+    return preset, config, policy, options, factor_pool
 
 
 def saved_submissions(account_id, preset, options, *, max_candidates=None, topic_override=None, factor_pool=None, config=None):
@@ -95,13 +97,11 @@ def initialize(owner, account, target, key):
         '''), args).scalar_one()
         if occupied:
             raise ValueError('RESEARCH_ALREADY_RUNNING')
-        preset, config, policy, options = _presets(connection, account)
-        required = ('max_attempts', 'max_consecutive_failures', 'max_total_tokens', 'max_total_duration')
-        if not preset or any(type(policy.get(name)) is not int or policy[name] <= 0 for name in required):
+        preset, config, policy, options, factor_pool = _presets(connection, account)
+        if not preset or not policy:
             raise ValueError('INITIALIZATION_POLICY_AND_PRESET_REQUIRED')
-        if config.get('python_enabled'):
-            raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
-        factor_pool = _setting(connection,f'adaptive.research.factors.{account}')
+        policy_revision = digest([preset, config, policy, options])
+        policy = InitializationPolicy.model_validate(policy).model_dump()
         inputs = list(saved_submissions(account, preset, options, max_candidates=1, factor_pool=factor_pool, config=config))
         if not inputs:
             raise ValueError('RESEARCH_PRESET_REQUIRED')
@@ -114,8 +114,9 @@ def initialize(owner, account, target, key):
             frozen.append({'request': request.model_dump(), 'window': window, 'snapshot': snapshot})
         identifier = str(uuid4())
         args.update(id=identifier, target=target, maximum=policy['max_attempts'], now=_now(),
-                    revision=digest([preset, config, policy, options]), inputs=canonical_json(frozen),
-                    frozen=canonical_json({'dispatcher': DISPATCHER, 'groups': {'initialization': policy}}))
+                    revision=policy_revision, inputs=canonical_json(frozen),
+                    frozen=canonical_json({'dispatcher': DISPATCHER, 'groups': {'initialization': policy},
+                        'factor_pool_hash': digest(factor_pool)}))
         connection.execute(text('''
             INSERT INTO adaptive_strategy_initializations
                 (id, owner_id, account_id, status, target_template_count, completed_template_count,
@@ -183,6 +184,10 @@ def _qualify(connection, row, candidates):
     '''), {'id': row['id']}).scalars()
     seen = {item['semantic_hash'] for metrics in prior for item in metrics.get('accepted', [])
             if 'semantic_hash' in item}
+    earlier = connection.execute(text('''
+        SELECT definition FROM adaptive_strategy_versions WHERE owner_id=:owner AND created_at<:created
+    '''), {'owner': row['owner_id'], 'created': row['created_at']}).scalars()
+    seen.update(_semantic_hash(definition) for definition in earlier)
     accepted, rejected = [], []
     for candidate in candidates:
         version, evaluation = candidate.get('strategy_version_id'), candidate.get('evaluation_id')
@@ -236,7 +241,7 @@ def _advance_one(connection, row):
     exhausted = elapsed >= policy['max_total_duration']
     args = {'id': row['id'], 'now': _now()}
     batch = connection.execute(text('''
-        SELECT batch.id,batch.status,job.state,job.result,job.error_code
+        SELECT batch.id,batch.status,job.id AS job_id,job.state,job.result,job.error_code
         FROM adaptive_strategy_initialization_batches AS batch
         JOIN adaptive_strategy_initialization_jobs AS link ON link.batch_id=batch.id
         JOIN adaptive_strategy_research_jobs AS job ON job.id=link.job_id
@@ -249,15 +254,24 @@ def _advance_one(connection, row):
         return
     completed = row['completed_template_count']
     if batch and batch['status'] == 'REQUESTED':
-        metrics = {'accepted': [], 'rejected': [], 'job_state': batch['state'], 'error_code': batch['error_code']}
+        metrics = {'accepted': [], 'rejected': [], 'job_state': batch['state'], 'error_code': batch['error_code'],
+                   'jobs': [{'id': batch['job_id'], 'state': batch['state'], 'error_code': batch['error_code']}]}
+        if connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM adaptive_research_experiments
+            WHERE job_id=:job AND account_id=:account AND state IN ('QUEUED','RUNNING'))
+        '''), {'job': batch['job_id'], 'account': row['account_id']}).scalar_one():
+            return
         if not stopped and batch['state'] == 'COMPLETED':
             metrics.update(_qualify(connection, row, batch['result'].get('candidates', [])))
+        limit = min(1, row['target_template_count'] - completed)
+        metrics['not_counted_over_target'] = metrics['accepted'][limit:]
+        metrics['accepted'] = metrics['accepted'][:limit]
         qualified = len(metrics['accepted'])
         completed += qualified
         connection.execute(text('''
             UPDATE adaptive_strategy_initialization_batches SET status=:status,completed_count=:qualified,
                 metrics=CAST(:metrics AS json),finished_at=:now WHERE id=:batch
-        '''), {**args, 'batch': batch['id'], 'status': 'COMPLETED' if qualified else 'REJECTED',
+        '''), {**args, 'batch': batch['id'], 'status': 'CANCELLED' if row['status'] == 'CANCELLING' else 'COMPLETED' if qualified else 'REJECTED',
                'qualified': qualified, 'metrics': canonical_json(metrics)})
         connection.execute(text('''
             UPDATE adaptive_strategy_initializations SET completed_template_count=:completed WHERE id=:id
@@ -272,20 +286,29 @@ def _advance_one(connection, row):
     if account_research_fenced(connection, row['account_id']):
         _finish(connection, row, 'FAILED', 'RESEARCH_ACCOUNT_FENCED')
         return
-    if digest(list(_presets(connection, row['account_id']))) != row['configuration_revision']:
+    preset, config, current_policy, options, factor_pool = _presets(connection, row['account_id'])
+    frozen_factor_pool = row['frozen_configuration'].get('factor_pool_hash')
+    if (digest([preset, config, current_policy, options]) != row['configuration_revision']
+            or frozen_factor_pool is not None and digest(factor_pool) != frozen_factor_pool):
         _finish(connection, row, 'FAILED', 'LAB_CONFIGURATION_REVISION_CONFLICT')
         return
     previous_batches = connection.execute(text('''
-        SELECT batch.completed_count, job.result, job.state FROM adaptive_strategy_initialization_batches AS batch
+        SELECT batch.completed_count, job.id, job.request, job.result, job.state, job.error_code
+        FROM adaptive_strategy_initialization_batches AS batch
         JOIN adaptive_strategy_initialization_jobs AS link ON link.batch_id=batch.id
         JOIN adaptive_strategy_research_jobs AS job ON job.id=link.job_id
         WHERE batch.initialization_id=:id ORDER BY batch.batch_number DESC
     '''), args).mappings().all()
-    if any(previous['result'].get('professional_dispatch') and not previous['result'].get('professional_receipt')
-           for previous in previous_batches):
+    usage = [previous['result'].get('usage') for previous in previous_batches]
+    if any((meter.get('unconfirmed') or meter.get('calls', 0) and 'budget_tokens_charged' not in meter)
+           if meter is not None else
+           previous['result'].get('professional_dispatch') and not previous['result'].get('professional_receipt')
+           for previous, meter in zip(previous_batches, usage)):
         _finish(connection, row, 'PARTIAL' if completed else 'FAILED', 'INITIALIZATION_USAGE_UNCONFIRMED')
         return
-    charged = sum((previous['result'].get('professional_receipt') or {}).get('charged_tokens', 0) for previous in previous_batches)
+    charged = sum(meter.get('budget_tokens_charged', 0) if meter is not None else
+                  (previous['result'].get('professional_receipt') or {}).get('charged_tokens', 0)
+                  for previous, meter in zip(previous_batches, usage))
     attempts = row['current_batch_number']
     base = row['base_requests'][attempts % len(row['base_requests'])]
     failures = 0
@@ -306,7 +329,11 @@ def _advance_one(connection, row):
         {'dispatcher': DISPATCHER, 'operation': 'CANDIDATE_RESEARCH', 'phase': 'QUEUED',
          'configuration_snapshot': base['snapshot'], 'window_resolution': base['window'], 'initialization_id': row['id'],
          'initialization_batch_id': batch_id, 'initialization_batch_number': attempts + 1,
-         'trigger': 'STRATEGY_INITIALIZATION', 'research_only': True},
+         'trigger': 'STRATEGY_INITIALIZATION', 'research_only': True, 'knowledge_asof': int(time.time()),
+         'initialization_exploration': {'policy': policy, 'independence': 'ADAPTIVE_SEQUENCE_WITH_PRIOR_EXPOSURE',
+             'prior_topics': [{'job_id': previous['id'], 'goal': previous['request'].get('research_goal'),
+                               'conclusion': previous['result'].get('conclusion'), 'error_code': previous['error_code']}
+                              for previous in reversed(previous_batches)]}},
         f'omb:initialize:{row["id"]}:{attempts + 1}')
     values = {**args, 'batch': batch_id, 'number': attempts + 1, 'job': job}
     connection.execute(text('''

@@ -130,6 +130,8 @@ def _advance_validation(identity):
                 'review_revision_of': result['review_revision_of'], 'review_feedback_hash': result['review_feedback_hash']}
             if group:
                 frozen['validation_group'] = group
+            if parent['request'].get('research_mode') == 'AI_PYTHON':
+                frozen['frozen_dataset'] = result['dataset']
             key = f"omb:review-validation:{parent['id']}:{version_id}"
             children[version_id] = insert_job(connection, owner, account, 'VALIDATION', parent['request'], frozen, key)
             _save(connection, parent, {**followup, 'state': 'VALIDATING',

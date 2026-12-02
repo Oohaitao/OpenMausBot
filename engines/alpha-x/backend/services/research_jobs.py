@@ -20,6 +20,8 @@ from services.research_candidates import build_candidates
 from services.research_budget import cancel_check, deadline
 from services.research_request import ResearchRequest
 from services.research_configuration import topic_factors
+from services.research_configuration_contract import ResearchConfig
+from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
 from services.quant_memory import publish_research_memory
@@ -35,6 +37,11 @@ def require_research_dispatch_owner():
         raise ValueError('NATIVE_RESEARCH_DISPATCH_DISABLED')
 
 
+def python_dispatch_configured():
+    return (deployment_enabled('RESEARCH_PYTHON_ENABLED') and bool(os.getenv('RESEARCH_PYTHON_UID'))
+            and bool(os.getenv('RESEARCH_PYTHON_GID')))
+
+
 def _utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -43,11 +50,132 @@ def submit_replay(owner, submission, version_id, request_key, *, origin=None, va
     return submit_job(owner, submission, request_key, version_id=version_id, origin=origin, validate=validate)
 
 
+def submit_revalidation(owner, account_id, version_id, request_key, *, submission=None,
+                        expected_evaluation_id=None, expected_risk_policy_version=None, origin=None):
+    from services.native_initialization import _presets, saved_submissions
+
+    require_research_dispatch_owner()
+    intent = digest({'account_id': account_id, 'version_id': version_id,
+                     'expected_evaluation_id': expected_evaluation_id,
+                     'expected_risk_policy_version': expected_risk_policy_version,
+                     'request': submission.model_dump() if submission else None})
+    key = 'omb:revalidate:' + request_key
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account_id, owner, connection=connection)
+        connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))'),
+                           {'key': f'{owner}:{key}'})
+        account = connection.execute(text('''
+            SELECT id, engine_type, max_leverage FROM accounts
+            WHERE id = :account AND user_id = :owner AND is_deleted IS FALSE FOR UPDATE
+        '''), {'account': account_id, 'owner': owner}).one()
+        existing = connection.execute(text('''
+            SELECT id, account_id, state, result FROM adaptive_strategy_research_jobs
+            WHERE owner_id = :owner AND idempotency_key = :key
+        '''), {'owner': owner, 'key': key}).mappings().one_or_none()
+        if existing is not None:
+            if (existing['account_id'] != account.id or existing['result'].get('intent_hash') != intent
+                    or existing['result'].get('bot_origin') != origin):
+                raise ValueError('RESEARCH_REQUEST_CONFLICT')
+            return {'state': existing['state'], 'job_id': existing['id'], 'strategy_version_id': version_id,
+                    'expected_evaluation_id': existing['result'].get('expected_evaluation_id'),
+                    'risk_policy_version': existing['result'].get('risk_policy_version')}
+        if account.engine_type != 'FACTOR_DRIVEN':
+            raise ValueError('FACTOR_DRIVEN_ACCOUNT_REQUIRED')
+        if connection.execute(text(f'''
+            SELECT EXISTS (SELECT 1 FROM adaptive_strategy_initializations
+            WHERE account_id = :account AND status IN ({ACTIVE_INITIALIZATION}))
+        '''), {'account': account.id}).scalar_one():
+            raise ValueError('STRATEGY_INITIALIZATION_IN_PROGRESS')
+        version = connection.execute(text('''
+            SELECT id, definition, definition_hash, state, evaluation_id FROM adaptive_strategy_versions
+            WHERE id = :version AND owner_id = :owner AND deleted_at IS NULL FOR SHARE
+        '''), {'version': version_id, 'owner': owner}).mappings().one_or_none()
+        if version is None:
+            raise ValueError('STRATEGY_VERSION_NOT_FOUND')
+        if version['state'] not in {'APPROVED', 'SUSPENDED'}:
+            raise ValueError('REVALIDATION_REQUIRES_APPROVED_OR_SUSPENDED')
+        if expected_evaluation_id is not None and version['evaluation_id'] != expected_evaluation_id:
+            raise ValueError('CURRENT_EVALUATION_CHANGED')
+        if submission is None:
+            preset, config, _, options, factor_pool = _presets(connection, account.id)
+            if not preset:
+                raise ValueError('RESEARCH_PRESET_REQUIRED')
+            matches = [item for item in saved_submissions(account.id, preset, options,
+                         topic_override=version['definition']['family'], factor_pool=factor_pool, config=config)
+                       if item.symbol in version['definition']['symbols']
+                       and item.market_source in version['definition']['market_sources']]
+            if not matches:
+                raise ValueError('REVALIDATION_PRESET_SCOPE_MISMATCH')
+            submission = matches[0]
+        elif submission.account_id != account.id:
+            raise ValueError('RESEARCH_REQUEST_CONFLICT')
+        request, window, snapshot = prepare_job(connection, owner, account, submission, version)
+        risk_version = digest(snapshot['trader_risk_constraints'])
+        if expected_risk_policy_version is not None and risk_version != expected_risk_policy_version:
+            raise ValueError('REVALIDATION_RISK_POLICY_CHANGED')
+        result = {'dispatcher': DISPATCHER, 'operation': 'CONFIGURED_REPLAY', 'phase': 'QUEUED',
+                  'intent_hash': intent, 'window_resolution': window, 'configuration_snapshot': snapshot,
+                  'strategy': dict(version), 'formal_validation': True, 'revalidation': True,
+                  'expected_evaluation_id': version['evaluation_id'], 'risk_policy_version': risk_version,
+                  'trigger': 'STRATEGY_REVALIDATION'}
+        if origin:
+            result['bot_origin'] = origin
+        job_id = insert_job(connection, owner, account.id, 'REVALIDATE', request.model_dump(), result, key)
+    return {'state': 'REQUESTED', 'job_id': job_id, 'strategy_version_id': version_id,
+            'expected_evaluation_id': version['evaluation_id'], 'risk_policy_version': risk_version}
+
+
+def revalidation_status(owner, account_id, version_id):
+    params = {'owner': owner, 'account': account_id, 'version': version_id}
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account_id, owner, connection=connection)
+        version = connection.execute(text('''
+            SELECT id, state, definition_hash, evaluation_id FROM adaptive_strategy_versions
+            WHERE id=:version AND owner_id=:owner AND deleted_at IS NULL
+        '''), params).mappings().one_or_none()
+        if version is None:
+            raise HTTPException(404, 'Strategy version not found')
+        job = connection.execute(text('''
+            SELECT id, state, error_code, created_at, finished_at, result
+            FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND kind='REVALIDATE'
+              AND result -> 'strategy' ->> 'id' = :version
+            ORDER BY created_at DESC, id DESC LIMIT 1
+        '''), params).mappings().one_or_none()
+        review = connection.execute(text('''
+            SELECT id, evaluation_id, definition_hash FROM strategy_review_sessions
+            WHERE owner_id=:owner AND account_id=:account AND strategy_version_id=:version AND state='APPROVED'
+            ORDER BY closed_at DESC, id DESC LIMIT 1
+        '''), params).mappings().one_or_none() if version['evaluation_id'] else None
+    report = (job['result'].get('report') or {}) if job else {}
+    approval_current = bool(version['state'] == 'APPROVED' and review
+                            and review['evaluation_id'] == version['evaluation_id']
+                            and review['definition_hash'] == version['definition_hash'])
+    return {
+        'strategy_version_id': version_id,
+        'version_state': version['state'],
+        'evaluation_id': version['evaluation_id'],
+        'approval_current': approval_current,
+        'review_id': review['id'] if approval_current else None,
+        'job': {
+            'job_id': job['id'],
+            'state': job['state'],
+            'error_code': job['error_code'],
+            'conclusion': job['result'].get('conclusion'),
+            'expected_evaluation_id': job['result'].get('expected_evaluation_id'),
+            'risk_policy_version': report.get('risk_policy_version') or job['result'].get('risk_policy_version'),
+            'evaluation_id': report.get('evaluation_id'),
+            'evaluation_state': report.get('state'),
+            'out_of_sample': False,
+            'created_at': job['created_at'],
+            'finished_at': job['finished_at'],
+        } if job else None,
+    }
+
+
 def submit_job(owner, submission, request_key, *, version_id=None, origin=None, validate=False):
     require_research_dispatch_owner()
     operation = 'CONFIGURED_REPLAY' if version_id else 'CANDIDATE_RESEARCH'
-    if not version_id and submission.research_mode == 'AI_PYTHON':
-        raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
     intent = digest({'request': submission.model_dump(), 'version_id': version_id})
     key = 'omb:' + ('validate:' if validate else 'replay:' if version_id else 'research:') + request_key
     with strategy_write_engine().begin() as connection:
@@ -80,6 +208,10 @@ def submit_job(owner, submission, request_key, *, version_id=None, origin=None, 
         '''), {'version': version_id, 'owner': owner}).mappings().one_or_none() if version_id else None
         if version_id and version is None:
             raise ValueError('STRATEGY_VERSION_NOT_FOUND')
+        if version:
+            from services.research_campaign import require_public_replay
+
+            require_public_replay(connection, owner, version_id)
         if validate and version['state'] not in {'DRAFT', 'BACKTESTED'}:
             raise ValueError('REVIEW_VALIDATION_REQUIRES_DRAFT')
         request, window, snapshot = prepare_job(connection, owner, account, submission, version)
@@ -114,8 +246,18 @@ def prepare_job(connection, owner, account, submission, version=None):
             raise ValueError('RESEARCH_TOPIC_FACTOR_NOT_ALLOWED')
         if request.factor_selection=='MANUAL' and (not request.factors or set(request.factors)-allowlist):
             raise ValueError('MANUAL_FACTOR_DISABLED_OR_UNAVAILABLE')
-        if request.research_mode=='AI_PYTHON':
-            raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+        if request.research_mode == 'AI_PYTHON':
+            resources = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                {'key': f'adaptive.research.v25.{account.id}'}).scalar_one_or_none()
+            if not resources:
+                raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+            saved = json.loads(resources)
+            config = ResearchConfig.model_validate({key: value for key, value in saved.items()
+                                                   if key in ResearchConfig.model_fields})
+            if not config.python_enabled or not python_dispatch_configured():
+                raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+            snapshot['research_resources'] = config.model_dump()
+            snapshot['effective_budget'] = {**snapshot['research_resources'], **snapshot['effective_budget']}
     lock_factor_catalog(connection)
     definitions = {row['name']: row for row in factor_catalog(owner, connection=connection)['factors'] if row['name'] in names}
     if names.difference(definitions):
@@ -162,6 +304,43 @@ def cancel_job(owner, account, job_id):
     return {'state': state, 'job_id': job_id}
 
 
+def resume_job(owner, account, job_id):
+    from services.research_python_workflow import resume_status
+
+    require_research_dispatch_owner()
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection)
+        connection.execute(text('SELECT id FROM accounts WHERE id=:account FOR UPDATE'), {'account': account}).one()
+        job = connection.execute(text('''
+            SELECT id,owner_id,account_id,state,request,result,error_code,finished_at
+            FROM adaptive_strategy_research_jobs
+            WHERE id=:job AND owner_id=:owner AND account_id=:account FOR UPDATE
+        '''), {'job': job_id, 'owner': owner, 'account': account}).mappings().one_or_none()
+        if job is None or job['result'].get('dispatcher') != DISPATCHER:
+            raise ValueError('RESEARCH_NATIVE_JOB_NOT_FOUND')
+        if job['state'] in ('REQUESTED', 'RUNNING') and job['result'].get('resume_count'):
+            return {'state': job['state'], 'job_id': job_id}
+        if job['state'] != 'FAILED':
+            raise ValueError('RESEARCH_CONTINUATION_NOT_CONFIRMED')
+        if account_research_fenced(connection, account):
+            raise ValueError('RESEARCH_ACCOUNT_FENCED')
+        campaign = job['result'].get('campaign_id')
+        if connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs
+            WHERE account_id=:account AND state IN ('REQUESTED','RUNNING') AND id<>:job
+              AND (:campaign IS NULL OR COALESCE(result ->> 'campaign_id', '') <> :campaign))
+        '''), {'account': account, 'job': job_id, 'campaign': campaign}).scalar_one():
+            raise ValueError('RESEARCH_ALREADY_RUNNING')
+        status = resume_status(connection, job)
+        if not status['available']:
+            raise ValueError(status['reason'])
+        result = job['result']
+        _update(connection, job_id, 'REQUESTED', {**result, 'phase': 'QUEUED_RESUME',
+                'continuation_available': False, 'resume_count': result.get('resume_count', 0) + 1,
+                'lease_token': None, 'resume_remaining_runtime_seconds': status['remaining_runtime_seconds']})
+    return {'state': 'REQUESTED', 'job_id': job_id}
+
+
 def _update(connection, job_id, state, result, error=None):
     connection.execute(text('''
         UPDATE adaptive_strategy_research_jobs
@@ -173,7 +352,7 @@ def _update(connection, job_id, state, result, error=None):
 
 def _recover_and_claim(connection):
     abandoned = connection.execute(text('''
-        SELECT id, result FROM adaptive_strategy_research_jobs WHERE state = 'RUNNING'
+        SELECT id, owner_id, account_id, kind, request, result FROM adaptive_strategy_research_jobs WHERE state = 'RUNNING'
           AND result ->> 'dispatcher' = :dispatcher
           AND CAST(result ->> 'lease_expires_at' AS double precision) <= :now
         FOR UPDATE SKIP LOCKED
@@ -183,11 +362,14 @@ def _recover_and_claim(connection):
         state = 'CANCELLED' if cancelled else 'FAILED'
         phase = 'CANCELLED' if cancelled else 'INTERRUPTED'
         error = 'RESEARCH_CANCELLED' if cancelled else 'RESEARCH_LEASE_LOST'
-        _update(connection, row['id'], state, {**row['result'], 'phase': phase, 'lease_token': None}, error)
+        result = {**row['result'], 'phase': phase, 'lease_token': None}
+        if not cancelled:
+            _record_continuation(connection, row, result, error)
+        _update(connection, row['id'], state, result, error)
         if row['result'].get('step_id'):
             _finish_step(connection, row['result']['step_id'], state, error)
     row = connection.execute(text('''
-        SELECT id, owner_id, account_id, request, result FROM adaptive_strategy_research_jobs
+        SELECT id, owner_id, account_id, kind, request, result FROM adaptive_strategy_research_jobs
         WHERE state = 'REQUESTED' AND result ->> 'dispatcher' = :dispatcher
         ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
     '''), {'dispatcher': DISPATCHER}).mappings().one_or_none()
@@ -197,20 +379,35 @@ def _recover_and_claim(connection):
     if account_research_fenced(connection, row['account_id']):
         _update(connection, row['id'], 'FAILED', {**result, 'phase': 'FAILED'}, 'RESEARCH_ACCOUNT_FENCED')
         return None
-    seconds = result['configuration_snapshot']['effective_budget']['max_runtime_seconds']
+    seconds = (result['resume_remaining_runtime_seconds'] if result.get('resume_count') else
+               result['configuration_snapshot']['effective_budget']['max_runtime_seconds'])
     step_id, lease = str(uuid4()), str(uuid4())
     started = time.time()
-    phase = 'REPLAY' if result.get('operation') == 'CONFIGURED_REPLAY' else 'GENERATE_CANDIDATES'
-    result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': started,
+    phase = ('CLASSIC_BACKTEST' if result.get('operation') == 'CLASSIC_PROGRAM_REPLAY' else
+             'REPLAY' if result.get('operation') == 'CONFIGURED_REPLAY' else
+             'PYTHON_RESEARCH' if row['request'].get('research_mode') == 'AI_PYTHON' else 'GENERATE_CANDIDATES')
+    result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': result.get('started_at', started),
               'lease_token': lease, 'lease_expires_at': started + seconds + 30}
     _update(connection, row['id'], 'RUNNING', result)
     connection.execute(text('''
         INSERT INTO adaptive_research_steps
           (id, job_id, account_id, seq, step_type, status, input_hash, output_ref, started_at, usage_json)
-        VALUES (:id, :job, :account, 1, :phase, 'RUNNING', :input, '{}', :started, '{}')
+        VALUES (:id, :job, :account,
+            (SELECT COALESCE(MAX(seq),0)+1 FROM adaptive_research_steps WHERE job_id=:job),
+            :phase, 'RUNNING', :input, '{}', :started, '{}')
     '''), {'id': step_id, 'job': row['id'], 'account': row['account_id'],
            'phase': phase, 'input': digest(row['request']), 'started': _utc()})
     return {**dict(row), 'result': result, 'deadline': time.monotonic() + seconds}
+
+
+def _record_continuation(connection, job, result, error):
+    if job['request'].get('research_mode') != 'AI_PYTHON' or 'python_workflow' not in result:
+        return
+    from services.research_workflow_journal import resume_status
+
+    status = resume_status(connection, {**job, 'state': 'FAILED', 'result': result,
+                            'error_code': error, 'finished_at': _utc()})
+    result['continuation_available'] = status['available']
 
 
 def _finish_step(connection, step_id, state, error, output=None):
@@ -248,24 +445,42 @@ def run_once():
         return False
     budget_token = deadline.set(job['deadline'])
     cancel_token = cancel_check.set(_cooperative_check(job))
-    report, candidates, receipt, error = None, None, None, None
+    report, candidates, receipt, classic, error = None, None, None, None, None
     try:
-        request = ResearchRequest.model_validate(job['request'])
         saved = job['result']
         require_owned_account(job['account_id'], job['owner_id'])
-        exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
-        prepare_factor_history(request, saved['configuration_snapshot'], saved['strategy'])
-        with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
-            require_owned_account(job['account_id'], job['owner_id'], connection=connection)
-            if saved.get('operation') == 'CONFIGURED_REPLAY':
-                report = backtest(connection, request, saved['configuration_snapshot'], saved['strategy'], owner_id=job['owner_id'])
-                if exposure is not None:
-                    report['validation_independence'] = exposure
-            else:
-                candidates, receipt = build_candidates(connection, request, saved['configuration_snapshot'], job,
-                    lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
-                    lambda receipt: _record_professional(job, 'professional_receipt', receipt),
-                    lambda field,evidence: _record_professional(job,field,evidence))
+        if saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
+            from services.research_classic_backtest import execute_classic
+
+            classic = execute_classic(job)
+        else:
+            request = ResearchRequest.model_validate(job['request'])
+            exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
+            frozen = saved.get('frozen_dataset')
+            if not saved.get('python_workflow') and not frozen:
+                prepare_factor_history(request, saved['configuration_snapshot'], saved.get('strategy'))
+            with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+                require_owned_account(job['account_id'], job['owner_id'], connection=connection)
+                if saved.get('operation') == 'CONFIGURED_REPLAY':
+                    if frozen:
+                        from services.research_frozen_replay import replay_candidate
+
+                        report = replay_candidate(request, saved['configuration_snapshot'], frozen, saved['strategy'])
+                    else:
+                        report = backtest(connection, request, saved['configuration_snapshot'], saved['strategy'], owner_id=job['owner_id'])
+                    if saved.get('campaign_id'):
+                        report.update(campaign_id=saved['campaign_id'], global_freeze_hash=saved['global_freeze_hash'])
+                    if exposure is not None:
+                        report['validation_independence'] = exposure
+                elif request.research_mode == 'AI_PYTHON':
+                    from services.research_python_workflow import run_python_workflow
+
+                    candidates, receipt = run_python_workflow(connection, request, saved['configuration_snapshot'], job)
+                else:
+                    candidates, receipt = build_candidates(connection, request, saved['configuration_snapshot'], job,
+                        lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
+                        lambda receipt: _record_professional(job, 'professional_receipt', receipt),
+                        lambda field,evidence: _record_professional(job,field,evidence))
     except (ValueError, TypeError, KeyError, HTTPException, ClickHouseError, SQLAlchemyError) as exc:
         error = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').replace(':', '').isalnum() else type(exc).__name__
         log.warning('Quant research job %s interrupted (%s)', job['id'], error)
@@ -280,8 +495,14 @@ def run_once():
             return True
         result = {**latest['result'], 'lease_token': None}
         if result.get('cancel_requested'):
-            error, report, candidates = 'RESEARCH_CANCELLED', None, None
+            error, report, candidates, classic = 'RESEARCH_CANCELLED', None, None, None
         state = 'CANCELLED' if error == 'RESEARCH_CANCELLED' else 'FAILED' if error else 'COMPLETED'
+        classic_summary = None
+        if classic is not None:
+            from services.research_classic_backtest import persist_classic
+
+            classic_summary = persist_classic(connection, job, classic)
+            result.update(classic_backtest=classic_summary, conclusion='COMPLETED')
         if report is not None and result.get('formal_validation'):
             try:
                 report = _persist_validation(connection, job, report)
@@ -295,12 +516,18 @@ def run_once():
             supported = [row for row in candidates if row['state'] == 'SUPPORTED']
             conclusion = 'CANDIDATES_READY' if supported else 'NO_SUPPORTED_CANDIDATES'
             reports = [row['report']['dataset_hash'] for row in candidates if 'report' in row]
-            result.update(candidates=candidates, professional_receipt=receipt, conclusion=conclusion,
+            result.update(candidates=candidates, conclusion=result.get('conclusion') or conclusion,
                           qualified_count=len(supported))
-            if reports:
+            if receipt is not None:
+                result['professional_receipt'] = receipt
+            if reports and 'dataset' not in result:
                 result['dataset'] = {'data_hash': digest(reports), 'training_cutoff': job['request']['end']}
+        if state == 'FAILED':
+            _record_continuation(connection, job, result, error)
         _update(connection, job['id'], state, {**result, 'phase': state}, error)
-        _finish_step(connection, result['step_id'], state, error, {'replay_hash': report['replay_hash']} if report else None)
+        step_output = ({'replay_hash': report['replay_hash']} if report else
+                       {'run_id': classic_summary['run_id']} if classic_summary else None)
+        _finish_step(connection, result['step_id'], state, error, step_output)
     if 'dataset' in result and state == 'COMPLETED':
         try:
             publish_research_memory(job['owner_id'], job['account_id'], job['id'])
@@ -323,20 +550,39 @@ def _persist_validation(connection, job, report):
     if not version or any(version[field] != frozen[field] for field in ('state', 'definition_hash', 'evaluation_id')):
         raise ValueError('CURRENT_EVALUATION_CHANGED')
     evaluation = str(uuid4())
-    result = {**report, 'research_job_id': job['id'], 'evaluation_id': evaluation}
+    revalidate = job.get('kind') == 'REVALIDATE' or bool(job['result'].get('revalidation'))
+    next_state = (
+        ('APPROVED' if frozen['state'] == 'APPROVED' else 'SHADOW_VALIDATED') if report['state'] == 'SUPPORTED' else 'SUSPENDED'
+    ) if revalidate else ('SHADOW_VALIDATED' if report['state'] == 'SUPPORTED' else 'BACKTESTED')
+    result = {**report, 'research_job_id': job['id'], 'evaluation_id': evaluation, 'version_state': next_state}
     values.update(evaluation=evaluation, dataset=report['dataset_hash'], costs=report['cost_model_hash'],
-                  evaluator=report['evaluator_version'], state=report['state'], report=canonical_json(result), created=_utc())
+                  evaluator=report['evaluator_version'], state=report['state'], next_state=next_state,
+                  report=canonical_json(result), created=_utc())
     connection.execute(text('''
         INSERT INTO adaptive_strategy_validation_runs (id,owner_id,strategy_version_id,strategy_hash,dataset_hash,
              cost_model_hash,evaluator_version,state,report,created_at)
         VALUES (:evaluation,:owner,:version,:hash,:dataset,:costs,:evaluator,:state,CAST(:report AS json),:created)
     '''), values)
     connection.execute(text('''
-        UPDATE adaptive_strategy_versions SET evaluation_id=:evaluation,
-            state=CASE WHEN :state='SUPPORTED' THEN 'SHADOW_VALIDATED' ELSE 'BACKTESTED' END
+        UPDATE adaptive_strategy_versions SET evaluation_id=:evaluation, state=:next_state
         WHERE id=:version AND owner_id=:owner
     '''), values)
     now = int(time.time())
+    if revalidate and next_state == 'SUSPENDED':
+        connection.execute(text('''
+            INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,
+                 event_key,occurred_at,available_at,payload)
+            VALUES (:id,:owner,:account,:symbol,'STRATEGY_SUSPENDED','strategy_version',:version,
+                 :key,:now,:now,CAST(:payload AS json))
+            ON CONFLICT (event_key) DO NOTHING
+        '''), {**values, 'id': str(uuid4()), 'symbol': job['request']['symbol'],
+               'key': f'revalidation:{evaluation}', 'now': now,
+               'payload': canonical_json({'reason': 'PERIODIC_REVALIDATION_FAILED', 'evaluation_id': evaluation})})
+        connection.execute(text('''
+            UPDATE adaptive_memory_records SET revoked_at=:now
+            WHERE account_id=:account AND strategy_version_id=:version
+              AND verification_status='SUPPORTED' AND revoked_at IS NULL
+        '''), {**values, 'now': now})
     connection.execute(text('''
         INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,
              event_key,occurred_at,available_at,payload)
@@ -345,7 +591,7 @@ def _persist_validation(connection, job, report):
     '''), {**values, 'id': str(uuid4()), 'job': job['id'], 'symbol': job['request']['symbol'],
            'key': f"research:{job['id']}:{frozen['id']}", 'now': now,
            'payload': canonical_json({'strategy_version_id': frozen['id'], 'evaluation_id': evaluation,
-              'state': 'SHADOW_VALIDATED' if report['state'] == 'SUPPORTED' else 'BACKTESTED'})})
+              'state': next_state})})
     return result
 
 

@@ -19,19 +19,38 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
   const [state, setState] = useState<typeof STATES[number]>("ALL");
   const [offset, setOffset] = useState(0);
   const [experiment, setExperiment] = useState("");
+  const [localRevision, refresh] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   const scope = { account_id: String(accountId) };
   const history = useQuantQuery<QuantPythonHistory>("/api/quant/strategy/python-lab?" + new URLSearchParams({
     ...scope, offset: String(offset), limit: String(PAGE_SIZE), query: search, state,
-  }), revision, ITEMS, 15_000);
+  }), revision + localRevision, ITEMS, 15_000);
   const data = history?.data;
   const selected = data?.items.find((item) => item.id === experiment);
   const detail = useQuantQuery<QuantPythonDetail>(selected ? "/api/quant/strategy/python-experiment?" + new URLSearchParams({
     ...scope, experiment_id: selected.id,
-  }) : null, revision, NO_LISTS);
+  }) : null, revision + localRevision, NO_LISTS);
   const evidence = detail?.data;
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
+  async function hide(experimentId: string) {
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const reply = await api<{ deleted?: boolean; reason?: string }>("/api/quant/strategy/python-experiment-hide", {
+        method: "POST", body: JSON.stringify({ account_id: accountId, experiment_id: experimentId }),
+      });
+      if (reply.reason) setDownloadError(reply.reason);
+      else {
+        setExperiment("");
+        refresh((value) => value + 1);
+      }
+    } catch (error) {
+      setDownloadError(error instanceof ApiError ? error.message : t("quant.unavailable"));
+    } finally {
+      setDownloading(false);
+    }
+  }
   async function download(name: string, experimentId: string) {
     setDownloading(true);
     setDownloadError("");
@@ -83,7 +102,13 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
     </>}
     {selected && !detail && <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
     {evidence && <section className="space-y-3 rounded-lg border border-hairline p-3">
-      <h4 className="font-medium">{t("strategy.pythonDetail")} · {evidence.state}</h4>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-medium">{t("strategy.pythonDetail")} · {evidence.state}</h4>
+        {!["QUEUED", "REQUESTED", "RUNNING"].includes(evidence.state) &&
+          <button type="button" className={CONTROL} disabled={downloading} onClick={() => void hide(evidence.id)}>
+            {t("strategy.pythonHide")}
+          </button>}
+      </div>
       <dl className="grid gap-2 break-all text-xs sm:grid-cols-2">
         {Object.entries({ experiment: evidence.id, job: evidence.job_id, parent: evidence.parent_experiment_id,
           code_sha256: evidence.code_sha256, dataset_sha256: evidence.dataset_sha256,

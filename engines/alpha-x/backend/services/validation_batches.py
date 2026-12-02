@@ -96,3 +96,16 @@ def require_member(connection, group, job, request, version):
     reserve(connection, group)
     return {'validation_group_id': group['group_id'], 'manifest_hash': group['manifest_hash'],
             'joint_test_member_count': len(group['members']), 'reservation_id': _reservation_id(group, expected)}
+
+
+def group_for_campaign(value, members):
+    freeze = value['freeze']
+    selected = freeze['candidates']
+    if (digest(selected) != freeze['hash'] or not selected
+            or [(item['job_id'], item['definition_hash']) for item in selected]
+            != [(item['job_id'], item['definition_hash']) for item in members]):
+        raise ValueError('CAMPAIGN_GLOBAL_MEMBERSHIP_REQUIRED')
+    identity = ['campaign', value['campaign_id'], freeze['hash']]
+    manifest = {'owner_id': value['owner_id'], 'account_id': value['account_id'], 'identity': identity,
+                'members': sorted(members, key=lambda item: (item['job_id'], item['definition_hash']))}
+    return {**manifest, 'group_id': digest(identity), 'manifest_hash': digest(manifest)}

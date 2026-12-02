@@ -153,7 +153,23 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/draft": { upstream: "/strategy/draft", body: strategyDraft, account: true },
   "/api/quant/strategy/research-window-preview": { upstream: "/strategy/research-window-preview", body: researchWindowPreview, account: true },
   "/api/quant/strategy/backtest": { upstream: "/strategy/backtest", body: strategyReplay, account: true },
+  "/api/quant/strategy/revalidate": { upstream: "/strategy/revalidate", account: true,
+    body: z.object({ account_id: signalId, strategy_version_id: z.uuid(), request_id: z.uuid(),
+      expected_evaluation_id: z.uuid().optional(), expected_risk_policy_version: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+      request: researchWindowPreview.optional() }).strict() },
+  "/api/quant/strategy/python-experiment-hide": { upstream: "/strategy/python-experiment-hide", account: true,
+    body: z.object({ account_id: signalId, experiment_id: z.uuid() }).strict() },
   "/api/quant/strategy/research-cancel": { upstream: "/strategy/research-cancel", body: researchCancel, account: true },
+  "/api/quant/strategy/research-resume": { upstream: "/strategy/research-resume", body: researchCancel, account: true },
+  "/api/quant/strategy/research-campaign-start": { upstream: "/strategy/research-campaign-start", account: true,
+    body: researchCancel.omit({ job_id: true }).extend({ request_key: z.uuid() }) },
+  "/api/quant/strategy/research-campaign-finalize": { upstream: "/strategy/research-campaign-finalize", account: true,
+    body: researchCancel.omit({ job_id: true }).extend({ campaign_id: z.uuid(), accept_interrupted: z.boolean().optional() }) },
+  "/api/quant/strategy/classic-backtest": { upstream: "/strategy/classic-backtest", account: true,
+    body: z.object({ account_id: signalId, binding_id: signalId,
+      start_time_ms: z.number().int().positive(), end_time_ms: z.number().int().positive(),
+      initial_balance: z.number().positive(), slippage_percent: z.number().min(0).lt(100),
+      fee_rate: z.number().min(0).lt(100), request_key: z.string().min(1).max(120) }).strict() },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule",
     body: z.object({ account_id: signalId, expected_revision: z.number().int().nonnegative(),
       enabled: z.boolean(), interval_hours: z.number().int().min(1).max(168),
@@ -217,9 +233,17 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/review-discussion": { upstream: "/strategy/review-discussion",
     query: strategyAccount.extend({ review_id: z.uuid() }), account: true },
   "/api/quant/strategy/review-readiness": { upstream: "/strategy/review-readiness", query: strategyReviewVersion, account: true },
+  "/api/quant/strategy/revalidation": { upstream: "/strategy/revalidation", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
   "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-campaigns": { upstream: "/strategy/research-campaigns", query: strategyAccount, account: true },
+  "/api/quant/strategy/classic-bindings": { upstream: "/strategy/classic-bindings", query: strategyAccount, account: true },
+  "/api/quant/strategy/classic-backtests": { upstream: "/strategy/classic-backtests",
+    query: strategyAccount.extend({ limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(), offset: numericQuery.optional() }), account: true },
+  "/api/quant/strategy/classic-backtest": { upstream: "/strategy/classic-backtest",
+    query: strategyAccount.extend({ run_id: z.string().regex(/^[1-9][0-9]{0,9}$/),
+      limit: z.string().regex(/^(?:[1-9]|[1-9]\d|1\d\d|200)$/).optional(), offset: numericQuery.optional() }), account: true },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule", query: strategyAccount, account: true },
   "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration", query: strategyAccount, account: true },
   "/api/quant/strategy/python-lab": { upstream: "/strategy/python-lab", query: strategyAccount.extend({
@@ -381,14 +405,25 @@ const workbenchReads = {
   attribution: "/api/quant/trading/attribution",
   strategy_versions: "/api/quant/strategy/versions",
   strategy_evidence: "/api/quant/strategy/evidence",
+  strategy_revalidation: "/api/quant/strategy/revalidation",
   match_preview: "/api/quant/strategy/match-preview",
   research_jobs: "/api/quant/strategy/research-jobs",
   research_job: "/api/quant/strategy/research-job",
+  research_campaigns: "/api/quant/strategy/research-campaigns",
+  python_experiment: "/api/quant/strategy/python-experiment",
+  classic_bindings: "/api/quant/strategy/classic-bindings",
+  classic_backtests: "/api/quant/strategy/classic-backtests",
+  classic_backtest: "/api/quant/strategy/classic-backtest",
 } as const;
 const workbenchWrites = {
   research_submit: "/api/quant/strategy/research-submit",
   research_cancel: "/api/quant/strategy/research-cancel",
+  research_resume: "/api/quant/strategy/research-resume",
+  research_campaign_start: "/api/quant/strategy/research-campaign-start",
+  research_campaign_finalize: "/api/quant/strategy/research-campaign-finalize",
   backtest_submit: "/api/quant/strategy/backtest",
+  revalidate_submit: "/api/quant/strategy/revalidate",
+  classic_backtest_submit: "/api/quant/strategy/classic-backtest",
   factor_freeze: "/api/quant/factors/snapshot-freeze",
   factor_materialize: "/api/quant/factors/materialize",
   factor_recompute: "/api/quant/factors/effectiveness-recompute",
@@ -420,13 +455,15 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       if (!emptyQuery.safeParse(input).success) return json(res, 400, invalidQuery().body);
       return json(res, 200, { items: deps.linkedResearch(owner) });
     }
-    if (action === "research_submit" || action === "research_cancel" || action === "backtest_submit" || action === "factor_freeze" || action === "factor_materialize" || action === "factor_recompute") {
+    if (Object.hasOwn(workbenchWrites, action)) {
       if (!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change quant research records." });
-      const route = quantWrites[workbenchWrites[action]]!;
+      const route = quantWrites[workbenchWrites[action as keyof typeof workbenchWrites]]!;
       const parsed = route.body.safeParse(input);
       if (!parsed.success) return json(res, 400, invalidQuery().body);
       const submission = action === "research_submit" || action === "backtest_submit"
-        ? researchWindowPreview.safeParse(input.request) : undefined;
+        ? researchWindowPreview.safeParse(input.request)
+        : action === "classic_backtest_submit" || action === "revalidate_submit"
+          ? researchWindowPreview.safeParse(input) : undefined;
       const body = submission?.success ? { ...parsed.data, origin: deps.origin } : parsed.data;
       const reply = await requestQuantEngine(process.env, route.upstream, {}, owner, deps.signal, body);
       deps.active();
@@ -436,8 +473,14 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       }
       return json(res, reply.status, reply.body);
     }
-    const route = quantPaths[workbenchReads[action]]!;
-    const query = { ...input, ...(typeof input.account_id === "number" ? { account_id: String(input.account_id) } : {}) };
+    const route = quantPaths[workbenchReads[action as keyof typeof workbenchReads]]!;
+    const query = {
+      ...input,
+      ...(typeof input.account_id === "number" ? { account_id: String(input.account_id) } : {}),
+      ...(typeof input.run_id === "number" ? { run_id: String(input.run_id) } : {}),
+      ...(typeof input.limit === "number" ? { limit: String(input.limit) } : {}),
+      ...(typeof input.offset === "number" ? { offset: String(input.offset) } : {}),
+    };
     const parsed = route.query.safeParse(query);
     if (!parsed.success) return json(res, 400, invalidQuery().body);
     const reply = await readQuantEngine(process.env, route.upstream, parsed.data, owner, deps.signal);
