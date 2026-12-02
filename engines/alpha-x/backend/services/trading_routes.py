@@ -14,13 +14,13 @@ from services.trading_execution_identity import verify_identity
 from services.trading_engines.live_mandate import MandateWrite,save_mandate,emergency_stop
 from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
-from services.trading_plans.account_market_profile import read_profile,save_profile
+from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
 from services.trading_risk_policy import RiskLimits
 from services.trading_risk_review import review_risk
 from services.trading_settings import save_risk_limits
-from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings
+from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings,account_deletion_dependencies
 
 router = APIRouter(prefix='/trading')
 Source = Literal['hyperliquid', 'binance']
@@ -242,17 +242,18 @@ class TraderProfileWrite(BaseModel):
     expected_revision:int=Field(ge=0)
     timeframes:dict[str,ProfilePeriod]
     data_points:list[str]=Field(min_length=1,max_length=64)
+    role:Literal['analysis','decision']|None=None
 
 
 @router.get('/market-profile')
-def read_market_profile(x_quant_user_id:OwnerId,account_id:AccountId):
-    return read_profile(x_quant_user_id,account_id)
+def read_market_profile(x_quant_user_id:OwnerId,account_id:AccountId,role:Literal["analysis","decision"]|None=None):
+    return read_profile(x_quant_user_id,account_id,role)
 
 
 @router.post('/market-profile')
 def write_market_profile(x_quant_user_id:OwnerId,draft:TraderProfileWrite):
     return save_profile(x_quant_user_id,draft.account_id,draft.expected_revision,
-        {tf:values.model_dump() for tf,values in draft.timeframes.items()},draft.data_points)
+        {tf:values.model_dump() for tf,values in draft.timeframes.items()},draft.data_points,draft.role)
 
 
 @router.post('/role-settings')
@@ -277,3 +278,19 @@ def read_portfolio_overview(x_quant_user_id:OwnerId):
 @router.post('/classic-settings')
 def write_classic_settings(x_quant_user_id:OwnerId,draft:ClassicSettingsWrite):
     return save_classic_settings(x_quant_user_id,draft)
+
+class ImportModelProfile(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    role:Literal['analysis','decision']
+    model_id:int|None=Field(gt=0)
+    expected_revision:int=Field(ge=0)
+
+
+@router.post('/market-profile-import')
+def write_profile_import(x_quant_user_id:OwnerId,draft:ImportModelProfile):
+    return import_model_profile(x_quant_user_id,draft.account_id,draft.role,draft.model_id,draft.expected_revision)
+
+@router.get('/account-deletion-dependencies')
+def read_deletion_dependencies(x_quant_user_id:OwnerId,account_id:AccountId):
+    return account_deletion_dependencies(x_quant_user_id,account_id)

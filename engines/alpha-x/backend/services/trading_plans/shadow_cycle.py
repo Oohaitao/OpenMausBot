@@ -17,7 +17,7 @@ from services.strategy_schema import MatchSettings, TIMEFRAMES
 from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
-from .account_market_profile import account_profile,project_market
+from .account_market_profile import cycle_profiles,project_market
 from .role_memory import recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
@@ -32,7 +32,7 @@ def require_dispatch():
 
 
 def _market(connection,account,symbol,source):
-    selection=account_profile(connection,account)
+    selection,role_profiles=cycle_profiles(connection,account)
     cutoff=datetime.now(timezone.utc)
     at=cutoff.timestamp()
     end=int(at)//60*60
@@ -49,7 +49,7 @@ def _market(connection,account,symbol,source):
             'market_context':data,'data_quality':_quality(data,quote),
             'realtime':{'price':quote['trade']['price'] if quote['trade'] else None,
                         'mark_price':data['market']['mark'],'oracle_price':data['market']['oracle']},
-            'quote':quote,'context_selection':selection}
+            'quote':quote,'context_selection':selection,'role_profiles':role_profiles}
 
 
 def _quality(data,quote):
@@ -147,7 +147,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
             result['reason']='NO_READY_OPPORTUNITY'
             return result
         common={'account_id':account,'symbol':symbol,'execution_mode':'SHADOW',
-                'snapshot_id':market['snapshot_id'],'market':project_market(market),'entry_candidate_pool':pool,
+                'snapshot_id':market['snapshot_id'],'market':project_market(market,'analysis'),'entry_candidate_pool':pool,
                 'cycle_envelope':envelope,'portfolio':assets,'account_risk_constraints':limits.model_dump(),
                 'allowed_evidence_refs':refs}
         if owned:
@@ -181,7 +181,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         memory=recall_role_memory(owner,account,'decision',symbol,source,[selected],as_of=envelope['market_asof'])
         memory_ids={item['memory_id'] for item in memory['items']}
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,
-            {**common,'memory':memory,'allowed_evidence_refs':sorted(set(refs)|memory_ids),'analysis':analysis.model_dump(),'strategy':version['definition'],
+            {**common,'market':project_market(market,'decision'),'memory':memory,'allowed_evidence_refs':sorted(set(refs)|memory_ids),'analysis':analysis.model_dump(),'strategy':version['definition'],
              'strategy_version_id':selected,'previous_thesis':prior,'position':plan['payload'] if plan else None,
              'entry_allowed':selected in pool['ready_ids']},PlanDecision,token_budget=token_budget)
         ids.append(decision_id)

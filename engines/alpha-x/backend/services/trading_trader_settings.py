@@ -166,3 +166,120 @@ def save_classic_settings(owner,draft):
               exchange=EXCLUDED.exchange,updated_at=CURRENT_TIMESTAMP
         """),{**args,**draft.model_dump(),'ids':json.dumps(ids)})
     return {'id':draft.account_id,'saved':True,'enabled':False}
+
+
+def account_deletion_dependencies(owner,account):
+    """Inspect original account-owned storage before destructive cleanup.
+
+    No credentials, model contents or memory texts are returned. This is a
+    dependency inventory, not an executable replacement for DeletionPlan.
+    """
+    import os
+    from sqlalchemy.exc import SQLAlchemyError
+    from database.connection import read_engine
+    from database.clickhouse_connection import get_clickhouse_client
+    from services.trading_portfolio import snapshot_engine
+    from services.gbrain_client import call_memory_tool,MemoryUnavailable
+    from clickhouse_connect.driver.exceptions import ClickHouseError
+
+    entries=[]
+    blockers=[]
+    args={'account':account,'owner':owner}
+    with read_engine().connect() as connection:
+        require_owned_account(account,owner,connection=connection)
+        state=connection.execute(text("""
+            SELECT is_active,auto_trading_enabled,engine_type,execution_mode FROM accounts
+            WHERE id=:account AND user_id=:owner
+        """),args).mappings().one()
+        if state['auto_trading_enabled']=='true':
+            blockers.append('ACCOUNT_AUTO_TRADING_ENABLED')
+        # Account ownership comes from existing database columns, not request table names.
+        names=connection.execute(text("""
+            SELECT c.table_name FROM information_schema.columns c
+            JOIN information_schema.tables t USING(table_catalog,table_schema,table_name)
+            WHERE c.table_schema=current_schema() AND c.column_name='account_id'
+              AND t.table_type='BASE TABLE' ORDER BY c.table_name
+        """)).scalars().all()
+        quote=connection.dialect.identifier_preparer.quote_identifier
+        for name in names:
+            count=connection.execute(text(f"SELECT count(*) FROM {quote(name)} WHERE account_id=:account"),args).scalar_one()
+            if count:
+                entries.append({'store':'postgresql','table':name,'count':count})
+        # The original model graph also has children keyed by the parent ID,
+        # rather than a direct account_id.
+        for child,parent,link in (
+            ('account_agent_model_bindings','account_agent_configs','agent_config_id'),
+            ('adaptive_strategy_initialization_batches','adaptive_strategy_initializations','initialization_id'),
+            ('adaptive_strategy_initialization_jobs','adaptive_strategy_initializations','initialization_id'),
+        ):
+            count=connection.execute(text(f"""
+                SELECT count(*) FROM {child} c JOIN {parent} p ON p.id=c.{link}
+                WHERE p.account_id=:account
+            """),args).scalar_one()
+            if count:
+                entries.append({'store':'postgresql','table':child,'count':count})
+        configs=connection.execute(text("""
+            SELECT count(*) FROM system_configs
+            WHERE key=:base OR key LIKE :profiles OR key LIKE :adaptive
+        """),{'base':f'market_context.{account}','profiles':f'market_context.{account}.%',
+              'adaptive':f'adaptive.account.{account}.%'}).scalar_one()
+        if configs:
+            entries.append({'store':'postgresql','table':'system_configs','count':configs})
+        for name,query in {
+            'LIVE_ORDERS_UNRESOLVED':"SELECT EXISTS(SELECT 1 FROM adaptive_execution_journal WHERE account_id=:account AND state NOT IN ('RECONCILED','CANCELLED','REJECTED','EXPIRED'))",
+            'LIVE_MANDATE_ENABLED':"SELECT EXISTS(SELECT 1 FROM adaptive_live_mandates WHERE account_id=:account AND enabled)",
+            'ACTIVE_STRATEGY_PRESENT':"SELECT EXISTS(SELECT 1 FROM adaptive_account_active_strategies WHERE account_id=:account)",
+            'LIVE_ADMISSION_PRESENT':"SELECT EXISTS(SELECT 1 FROM adaptive_execution_admissions WHERE account_id=:account AND state NOT IN ('REVOKED','REJECTED','EXPIRED','CANCELLED'))",
+            'OPEN_LEDGER_POSITION':"SELECT EXISTS(SELECT 1 FROM positions WHERE account_id=:account AND quantity<>0)",
+            'OPEN_HYPERLIQUID_POSITION_SNAPSHOT':"SELECT EXISTS(SELECT 1 FROM hyperliquid_positions WHERE account_id=:account AND position_size<>0 AND snapshot_time=(SELECT max(snapshot_time) FROM hyperliquid_positions WHERE account_id=:account))",
+            'BINANCE_ACTIVE_PLAN':"SELECT EXISTS(SELECT 1 FROM binance_strategy_states WHERE account_id=:account AND (active_plan_id IS NOT NULL OR upper(position_stage)<>'FLAT'))",
+            'REVIEW_RUNNING':"SELECT EXISTS(SELECT 1 FROM strategy_review_sessions WHERE account_id=:account AND closed_at IS NULL)",
+            'RESEARCH_RUNNING':"SELECT EXISTS(SELECT 1 FROM adaptive_strategy_research_jobs WHERE account_id=:account AND state IN ('REQUESTED','QUEUED','RUNNING','CANCELLING','WAITING_NEXT_BATCH','WAITING_CONTINUATION'))",
+        }.items():
+            if connection.execute(text(query),args).scalar_one():
+                blockers.append(name)
+    coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable'}
+    if os.getenv('SNAPSHOT_DATABASE_URL'):
+        try:
+            with snapshot_engine().connect() as connection:
+                for name in ('hyperliquid_account_snapshots','hyperliquid_trades'):
+                    count=connection.execute(text(f"SELECT count(*) FROM {name} WHERE account_id=:account"),args).scalar_one()
+                    if count:
+                        entries.append({'store':'snapshot','table':name,'count':count})
+            coverage['snapshot']='available'
+        except SQLAlchemyError:
+            coverage['snapshot']='unavailable'
+    if coverage['snapshot']!='available':
+        blockers.append('SNAPSHOT_DEPENDENCIES_UNVERIFIED')
+    try:
+        client=get_clickhouse_client()
+        for name in ('agent_llm_traces','agent_run_traces','analysis_results','trade_decisions',
+                     'trade_reflections','decision_context_snapshots','market_snapshots'):
+            if not client.query('EXISTS TABLE '+name).result_rows[0][0]:
+                continue
+            count=client.query('SELECT count() FROM '+name+' FINAL WHERE account_id={account:UInt64}',
+                               parameters={'account':account}).result_rows[0][0]
+            if count:
+                entries.append({'store':'clickhouse','table':name,'count':count})
+        coverage['clickhouse']='available'
+    except (ClickHouseError,OSError):
+        blockers.append('CLICKHOUSE_DEPENDENCIES_UNVERIFIED')
+    try:
+        entities={f'alpha-arena-account-{account}',
+                  os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive').replace(':','-')+f'-account-{account}'}
+        for entity in sorted(entities):
+            result=call_memory_tool('recall',{'entity':entity,'limit':100})
+            facts=result.get('facts')
+            if not isinstance(facts,list):
+                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+            facts=[fact for fact in facts if isinstance(fact,dict) and fact.get('entity_slug')==entity
+                   and not (fact.get('expired_at') or fact.get('superseded_by'))]
+            # Match the original entity predicate. The remote total can include
+            # unfiltered results; only count the returned scoped, active facts.
+            entries.append({'store':'gbrain','table':entity,'count':len(facts),'count_basis':'returned_only'})
+        coverage['gbrain']='observed_default_source'
+    except MemoryUnavailable:
+        blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
+    blockers.append('ORIGINAL_CASCADE_DELETE_NOT_MIGRATED')
+    return {'account_id':account,'account':dict(state),'items':entries,'coverage':coverage,
+            'blockers':blockers,'can_delete':False}

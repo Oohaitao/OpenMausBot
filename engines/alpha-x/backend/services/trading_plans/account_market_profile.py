@@ -20,15 +20,21 @@ MARKET_FIELDS={'price.last':('price',),'price.mark':('mark',),'price.oracle':('o
 SUPPORTED=set(BAR_FIELDS)|set(MARKET_FIELDS)|{'relationships','orderbook.spread','orderbook.imbalance','events'}
 
 
-def account_profile(connection,account):
+ROLES=('analysis','decision')
+
+
+def account_profile(connection,account,role=None):
     key=f'market_context.{account}.FACTOR_DRIVEN'
-    rows=connection.execute(text("""
-        SELECT key,value FROM system_configs WHERE key=:key OR key LIKE :prefix ORDER BY key
-    """),{'key':key,'prefix':key+'.%'}).all()
-    rows=[row for row in rows if row.key==key]
-    if not rows:
-        return None
-    profile=json.loads(rows[0].value)
+    if role is not None:
+        if role not in ROLES:
+            raise ValueError('CYCLE_MARKET_PROFILE_ROLE_INVALID')
+        key+=f'.role.{role}'
+    value=connection.execute(text("SELECT value FROM system_configs WHERE key=:key"),{'key':key}).scalar_one_or_none()
+    return decode_profile(value) if value is not None else None
+
+
+def decode_profile(value):
+    profile=json.loads(value)
     revision=profile.pop('revision',None)
     if type(revision) is not int or revision<1 or profile.get('schema_version')!='market_context_config_v2':
         raise ValueError('CYCLE_MARKET_PROFILE_VERSION_UNSUPPORTED')
@@ -45,8 +51,26 @@ def account_profile(connection,account):
     return {'revision':revision,'config':profile,'hash':digest(profile),'source':'saved'}
 
 
-def project_market(market):
-    selection=market.get('context_selection')
+def cycle_profiles(connection,account):
+    common=account_profile(connection,account)
+    roles={role:account_profile(connection,account,role) for role in ROLES}
+    if not any(roles.values()):
+        return common,roles
+    profiles=[(roles[role] or common or {'config':default_profile()})['config'] for role in ROLES]
+    merged=deepcopy(common['config'] if common else default_profile())
+    merged['timeframes']={tf:{
+        'enabled':any(p['timeframes'][tf]['enabled'] for p in profiles),
+        'kline_count':max(p['timeframes'][tf]['kline_count'] for p in profiles if p['timeframes'][tf]['enabled'])
+            if any(p['timeframes'][tf]['enabled'] for p in profiles) else 1
+        } for tf in TIMEFRAMES}
+    merged['data_points']=sorted({point for p in profiles for point in p['data_points']})
+    return {'config':merged,'hash':digest(merged),'revision':common['revision'] if common else 0},{
+        role:roles[role] or common or {'config':default_profile(),'hash':digest(default_profile()),'revision':0}
+        for role in ROLES}
+
+
+def project_market(market,role=None):
+    selection=(market.get('role_profiles') or {}).get(role) or market.get('context_selection')
     if not selection:
         return market
     config=selection['config']
@@ -61,6 +85,10 @@ def project_market(market):
             data['relationships'].pop(timeframe,None)
             continue
         bars=values['candles'][-tf['kline_count']:]
+        observed_selection=market.get('context_selection')
+        if observed_selection and tf['kline_count']!=observed_selection['config']['timeframes'][timeframe]['kline_count']:
+            data['relationships'][timeframe]={'price':'unknown','cvd':'unknown','oi':'unknown',
+                'price_vs_cvd':'unknown','price_vs_oi':'unknown'}
         values['gaps']=[{'timestamp':bar['ts'],
             'missing_kline_minutes':bar['coverage']['missing_1m_count'],
             **({'missing_flow_minutes':bar['coverage']['flow_missing_1m_count']} if points&{'flow.cvd','flow.taker'} else {})}
@@ -97,7 +125,7 @@ def project_market(market):
     return {'snapshot_id':market['snapshot_id'],'symbol':market['symbol'],
             'market_source':market['market_source'],'environment':market['environment'],
             'market_context':data,'data_quality':market['data_quality'],
-            'context_selection':{'revision':selection['revision'],'hash':selection['hash'],'source':'saved'}}
+            'context_selection':{'revision':selection['revision'],'hash':selection['hash'],'source':selection.get('source','saved'),'role':role}}
 
 def default_profile():
     counts={'3m':3,'1h':1,'4h':6,'1d':7,'15m':2,'1m':3}
@@ -109,19 +137,26 @@ def default_profile():
     return config
 
 
-def read_profile(owner,account):
+def read_profile(owner,account,role=None):
     with read_engine().connect() as connection:
         require_owned_account(account,owner,connection=connection)
         engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account'),{'account':account}).scalar_one()
         if engine!='FACTOR_DRIVEN':
             raise HTTPException(409,'ADAPTIVE_ACCOUNT_REQUIRED')
-        saved=account_profile(connection,account)
-    config=default_profile()
-    return {**(saved or {'revision':0,'config':config,'hash':digest(config),'source':'default'}),
-            'supported_points':sorted(SUPPORTED),'counts':sorted(COUNTS)}
+        saved=account_profile(connection,account,role)
+        common=account_profile(connection,account) if role else None
+        legacy=connection.execute(text("""
+            SELECT c.key,m.id,m.model_key FROM system_configs c
+            JOIN llm_models m ON c.key=:prefix || CAST(m.id AS text)
+            WHERE c.key LIKE :pattern ORDER BY m.model_key,m.id
+        """),{'prefix':f'market_context.{account}.FACTOR_DRIVEN.',
+              'pattern':f'market_context.{account}.FACTOR_DRIVEN.%'}).mappings().all() if role else []
+    config=common['config'] if common else default_profile()
+    return {**(saved or {'revision':0,'config':config,'hash':digest(config),'source':'inherited' if common else 'default'}),
+            'supported_points':sorted(SUPPORTED),'counts':sorted(COUNTS),'legacy_models':[dict(row) for row in legacy]}
 
 
-def save_profile(owner,account,expected_revision,timeframes,data_points):
+def save_profile(owner,account,expected_revision,timeframes,data_points,role=None):
     if set(timeframes)!=set(TIMEFRAMES) or not any(tf['enabled'] for tf in timeframes.values()):
         raise HTTPException(422,'CYCLE_MARKET_PROFILE_TIMEFRAMES_INVALID')
     if any(tf['kline_count'] not in COUNTS for tf in timeframes.values()) or not data_points:
@@ -131,16 +166,45 @@ def save_profile(owner,account,expected_revision,timeframes,data_points):
         engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account FOR UPDATE'),{'account':account}).scalar_one()
         if engine!='FACTOR_DRIVEN':
             raise HTTPException(409,'ADAPTIVE_ACCOUNT_REQUIRED')
-        saved=account_profile(connection,account)
+        saved=account_profile(connection,account,role)
         revision=saved['revision'] if saved else 0
         if revision!=expected_revision:
             raise HTTPException(409,'CYCLE_MARKET_PROFILE_REVISION_CONFLICT')
-        old=saved['config'] if saved else default_profile()
+        common=account_profile(connection,account) if role else None
+        old=saved['config'] if saved else common['config'] if common else default_profile()
         if set(data_points)-SUPPORTED-set(old.get('data_points',[])):
             raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINTS_INVALID')
         config={**old,'timeframes':timeframes,'data_points':sorted(set(data_points))}
         connection.execute(text("""
             INSERT INTO system_configs(key,value) VALUES (:key,:value)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP
-        """),{'key':f'market_context.{account}.FACTOR_DRIVEN','value':canonical_json({**config,'revision':revision+1})})
+        """),{'key':f'market_context.{account}.FACTOR_DRIVEN'+(f'.role.{role}' if role else ''),'value':canonical_json({**config,'revision':revision+1})})
     return {'revision':revision+1,'config':config,'hash':digest(config),'source':'saved'}
+
+def import_model_profile(owner,account,role,model_id,expected_revision):
+    """Explicitly map one original model profile to a Bot role, not a model override."""
+    with trading_write_engine().begin() as connection:
+        require_owned_account(account,owner,connection=connection)
+        engine=connection.execute(text("SELECT engine_type FROM accounts WHERE id=:account FOR UPDATE"),{'account':account}).scalar_one()
+        if engine!='FACTOR_DRIVEN':
+            raise HTTPException(409,'ADAPTIVE_ACCOUNT_REQUIRED')
+        current=account_profile(connection,account,role)
+        revision=current['revision'] if current else 0
+        if revision!=expected_revision:
+            raise HTTPException(409,'CYCLE_MARKET_PROFILE_REVISION_CONFLICT')
+        key=f'market_context.{account}.FACTOR_DRIVEN'
+        if model_id is None:
+            connection.execute(text("DELETE FROM system_configs WHERE key=:key"),{'key':key+f'.role.{role}'})
+            return {'revision':0,'source':'inherited'}
+        original=connection.execute(text("SELECT value FROM system_configs WHERE key=:key"),{'key':key+f'.{model_id}'}).scalar_one_or_none()
+        if original is None:
+            raise HTTPException(404,'LEGACY_MODEL_PROFILE_NOT_FOUND')
+        try:
+            profile=decode_profile(original)
+        except (TypeError,ValueError,KeyError) as error:
+            raise HTTPException(422,str(error)) from None
+        connection.execute(text("""
+            INSERT INTO system_configs(key,value) VALUES (:key,:value)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP
+        """),{'key':key+f'.role.{role}','value':canonical_json({**profile['config'],'revision':revision+1})})
+        return {'revision':revision+1,'source':'saved','legacy_model_id':model_id}

@@ -155,10 +155,12 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/role-settings": { upstream:"/trading/role-settings",account:true,body:z.object({
     account_id:signalId,role:z.enum(["analysis","decision","news","reflection","research","approval"]),
     enabled:z.boolean(),timeout_seconds:z.number().int().min(1).max(3600),memory_read_enabled:z.boolean(),memory_write_enabled:z.boolean()}).strict() },
+  "/api/quant/trading/market-profile-import": {upstream:"/trading/market-profile-import",account:true,body:z.object({
+    account_id:signalId,role:z.enum(["analysis","decision"]),model_id:signalId.nullable(),expected_revision:z.number().int().nonnegative()}).strict()},
   "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",account:true,body:z.object({
     account_id:signalId,expected_revision:z.number().int().nonnegative(),
     timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
-    data_points:z.array(z.string()).min(1).max(64)}).strict() },
+    data_points:z.array(z.string()).min(1).max(64),role:z.enum(["analysis","decision"]).optional()}).strict() },
   "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
   "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
     account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),
@@ -248,7 +250,8 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
 };
 
 const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
-  "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount,account:true },
+  "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount.extend({role:z.enum(["analysis","decision"]).optional()}),account:true },
+  "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },

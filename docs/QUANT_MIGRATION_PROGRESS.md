@@ -14,7 +14,7 @@
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S04（M01、M04、M06、M11、M12）
-- 当前任务：S04 继续交付；M01/M06/M12 源码完成，M04 剩余跨存储账户删除与模型专属配置，M11 手动委托写入受工具限制阻塞。
+- 当前任务：S04 M01/M06/M12 源码完成；M04 分角色行情配置已接，账户物理删除仍待迁入；M11 手动委托写入受工具限制阻塞。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
 - CODE_DONE：116 / 153
@@ -22,7 +22,7 @@
 - DOING：30
 - BLOCKED：2
 - TODO：5
-- 下一任务：M04 账户删除跨存储依赖与模型专属配置映射；M11 保留工具阻塞；其余按 S05-S10 推进。
+- 下一任务：M04 原依赖图、物理删除及 GBrain/ClickHouse/独立快照清理；M11 保留既有工具阻塞；其他 S05-S10 独立推进。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -54,7 +54,7 @@
 | M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | CODE_DONE | S04：全账户资产总览（分来源、时间及账户钻取）、原新旧账户快照证据、逐事件播放/暂停/步进与历史行情回放已接。沿用统一头像，不复制旧 sprite。仅源码完成。 |
 | M02 | 市场行情（`klines`） | DOING | 已接市场与行情时间线、实时观测和已选账户持仓，继续核对与原行情页的观测范围 |
 | M03 | 宏观情报（`macro-intelligence`） | CODE_DONE | MacroWorkspace.tsx、news_signal_routes.py；原生宏观摘要、同期市场、来源、计划和历史任务 |
-| M04 | AI Trader（`trader-management`） | DOING | S04：Classic/Adaptive 创建、暂停后 Classic 运行参数与信号池编辑、旧模型行情配置只读、角色及运行证据已接；原跨库/GBrain 依赖删除和旧模型专属配置映射仍待收口。Classic 执行归属仍为 Alpha-X。 |
+| M04 | AI Trader（`trader-management`） | DOING | S04：完成 Classic/Adaptive 配置管理、六角色与运行证据；原模型专属事实行情显式导入分析/决策角色并接入 SHADOW/LIVE；跨库账户删除依赖预览已接，物理级联删除与远端记忆清理仍未完成。 |
 | M05 | 因子中心（`factor-library`） | DOING | 表达式维护、历史、有效性和冻结已接入。原完整研究视图待核对 |
 | M06 | 策略实验室（`strategy-lab`） | CODE_DONE | S04：策略历史回放净收益排名、因子评分（IC/ICIR、符号一致率、7日IC）、账户策略记忆及回执接入；复用原研究、审批、策略池与再验证页面。仅源码完成。 |
 | M07 | 信号中心（`signal-management`） | DOING | SignalWorkspace.tsx；市场及钱包信号池、真实状态和回放，原盘中节奏待适配 |
@@ -1176,3 +1176,13 @@
 | M04-S04-03 | M04 | DOING | 原账户/模型行情配置已只读展示；尚未完成旧模型到统一 Bot 角色的明确映射及实际消费、跨库账户删除及GBrain依赖核对。 |
 
 M01/M06 页面源码收口；不将全账户独立权益重复相加，不复制旧 sprite；Classic 不切换执行器。M04 仍 DOING，M11 先前工具阻塞未解决，本轮没有再次尝试被拦截的手动委托写入。未执行测试、构建、部署、实际 API、数据库写入、交易或模型调用。Python AST、国际化键引用、JSON唯一键及 git diff --check 静态检查。
+
+
+## 2026-12-03 · S04 第三批：旧模型行情配置与账户删除依赖
+
+基线 main `ed9c221fb`。本轮继续 M04，未调用实际业务服务。
+
+- M04-S04-03（部分 CODE_DONE）：原 `market_context.{account}.FACTOR_DRIVEN.{model_id}` 显式复制至 `.role.analysis` / `.role.decision` 配置，可编辑、继承账户配置。保留原模型配置，Bot 仍统一选择实际模型，不新增模型路由。账户与角色配置共用既有版本字段；采集端合并两角色所需周期/窗口，SHADOW 与 LIVE 专业任务分别投影自己的事实输入；既有运行身份覆盖角色配置键。较短角色窗口不借用较长窗口的价格/资金流聚合关系，标为 unknown。仅支持既有 v2 事实行情点，原尚未迁入的数据点与其它旧配置仍按实际能力显示，不宣称全部模型专属配置等价。
+- M04-S04-04（DOING）：交易员页增加账户删除依赖检查 API，依据原 `data_deletion.py`、`snapshot_deletion.py` 和 `trader_runtime_routes.py`，按所属账户查看 PostgreSQL 直接引用及部分原逻辑子引用、独立 Hyperliquid 快照库、ClickHouse 原七类运行证据及默认来源 GBrain 原账户实体的返回事实；区分不可用和返回数量。保留原实盘订单/持仓/准入/研究等依赖原因。该 API 只读，不暴露凭据或记忆正文，不能作为完整级联删除计划。原目标尚缺 ORM/逻辑删除图、跨存储工件和远端记忆清理，因此未开放物理删除，不伪造成功。
+- M04 父任务仍 DOING；M11 原工具限制未绕过，仍 BLOCKED；原153项统计不变。G02 仍缺与部署对应的 GBrain 服务端基线。
+- 静态核对：Python AST、全局名称、三语 JSON 与页面键、Git 差异；未执行测试、构建、部署、实际账户读取/删除、模型调用、GBrain 调用或交易。

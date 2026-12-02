@@ -490,6 +490,7 @@ export function TraderWorkspace() {
               stored={data.agents.find(agent=>agent.agent_key===role)} onSaved={workspace.refresh}/>)}
         </div>
       </Panel>
+      <AccountDeletionPanel key={data.account.id} account={data.account.id}/>
       {!!data.legacy_profiles?.length && <Panel title="trading.legacyProfiles">
         <p className="text-sm text-ink-secondary">{t("trading.legacyProfilesHelp")}</p>
         {data.legacy_profiles.map(profile=><details key={profile.key}>
@@ -532,6 +533,7 @@ const TRADER_NUMBERS = [
 
 type MarketProfile = {
   revision:number; source:string; supported_points:string[]; counts:number[];
+  legacy_models?:Array<{id:number;model_key:string;key:string}>;
   config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[]};
 };
 const PROFILE_LISTS=["supported_points","counts"] as const;
@@ -585,17 +587,28 @@ function ClassicSettingsEditor({data,onSaved}:{data:TradingTrader;onSaved:()=>vo
   </form>;
 }
 
+type ProfileRole="analysis"|"decision";
 function MarketProfilePanel({account}:{account:number}) {
   const [revision,setRevision]=useState(0);
-  const query=useQuantQuery<MarketProfile>("/api/quant/trading/market-profile?account_id="+account,revision,PROFILE_LISTS);
+  const [role,setRole]=useState<ProfileRole|"">("");
+  const query=useQuantQuery<MarketProfile>("/api/quant/trading/market-profile?"+new URLSearchParams({
+    account_id:String(account),...(role?{role}:{})}),revision,PROFILE_LISTS);
   return <Panel title="trading.marketProfile">
+    <label className="grid gap-1 text-sm">{t("trading.profileScope")}
+      <select className={CONTROL} value={role} onChange={event=>setRole(event.target.value as ProfileRole|"")}>
+        <option value="">{t("trading.accountProfile")}</option>
+        <option value="analysis">{t("collection.timelineAnalysis")}</option>
+        <option value="decision">{t("collection.timelineDecision")}</option>
+      </select>
+    </label>
+    <p className="text-sm text-ink-secondary">{t("trading.roleProfileHelp")}</p>
     <QueryStatus error={query?.error} loading={!query}/>
-    {query?.data && <MarketProfileEditor key={query.data.revision} account={account} data={query.data}
+    {query?.data && <MarketProfileEditor key={role+":"+query.data.revision} account={account} role={role||undefined} data={query.data}
       onSaved={()=>setRevision(value=>value+1)}/>}
   </Panel>;
 }
 
-function MarketProfileEditor({account,data,onSaved}:{account:number;data:MarketProfile;onSaved:()=>void}) {
+function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:ProfileRole;data:MarketProfile;onSaved:()=>void}) {
   const [timeframes,setTimeframes]=useState(data.config.timeframes);
   const [points,setPoints]=useState(data.config.data_points);
   const [pending,setPending]=useState(false);
@@ -604,12 +617,35 @@ function MarketProfileEditor({account,data,onSaved}:{account:number;data:MarketP
     event.preventDefault();setPending(true);setError("");
     try {
       await api("/api/quant/trading/market-profile",{method:"POST",body:JSON.stringify({
-        account_id:account,expected_revision:data.revision,timeframes,data_points:points})});
+        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points})});
       onSaved();
     } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
     finally{setPending(false);}
   }
+  async function importProfile(modelId:number|null) {
+    if(!role)return;
+    setPending(true);setError("");
+    try{
+      await api("/api/quant/trading/market-profile-import",{method:"POST",body:JSON.stringify({
+        account_id:account,role,model_id:modelId,expected_revision:data.revision})});
+      onSaved();
+    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setPending(false);}
+  }
   return <form className="space-y-3" onSubmit={event=>void save(event)}>
+    {role && <div className="flex flex-wrap gap-2 items-end">
+      <label className="grid gap-1 text-sm">{t("trading.importLegacyProfile")}
+        <select className={CONTROL} disabled={pending} value="" onChange={event=>{
+          if(event.target.value)void importProfile(Number(event.target.value));
+        }}>
+          <option value="">—</option>
+          {(data.legacy_models??[]).map(model=><option value={model.id} key={model.id}>{model.model_key}</option>)}
+        </select>
+      </label>
+      <button className={CONTROL} type="button" disabled={pending||data.revision===0} onClick={()=>void importProfile(null)}>
+        {t("trading.inheritAccountProfile")}
+      </button>
+    </div>}
     <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       {Object.entries(timeframes).map(([period,selection])=><div key={period} className="flex items-center gap-2">
         <label className="flex items-center gap-2"><input type="checkbox" checked={selection.enabled}
@@ -661,6 +697,31 @@ function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;
     <button className={CONTROL} disabled={pending} type="submit">{t("trading.saveRole")}</button>
     {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
   </form>;
+}
+
+type AccountDeletionDependencies={
+  items:Array<{store:string;table:string;count:number;count_basis?:string}>;
+  blockers:string[];coverage:Record<string,string>;can_delete:boolean;
+};
+const DELETION_LISTS=["items","blockers"] as const;
+function AccountDeletionPanel({account}:{account:number}){
+  const [open,setOpen]=useState(false);
+  const [revision,refresh]=useState(0);
+  const query=useQuantQuery<AccountDeletionDependencies>(open?"/api/quant/trading/account-deletion-dependencies?account_id="+account:null,revision,DELETION_LISTS);
+  return <Panel title="trading.accountDeletion">
+    <p className="text-sm text-ink-secondary">{t("trading.accountDeletionHelp")}</p>
+    <button type="button" className={CONTROL} onClick={()=>{setOpen(true);refresh(value=>value+1);}}>{t("trading.inspectDeletionDependencies")}</button>
+    {open&&<QueryStatus error={query?.error} loading={!query}/>}
+    {query?.data&&<>
+      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+        {Object.entries(query.data.coverage).map(([store,state])=><div key={store}><dt className="text-ink-secondary">{store}</dt><dd>{state}</dd></div>)}
+      </dl>
+      <Records columns={["trading.source","trading.dependency","trading.recordCount"]}
+        records={query.data.items.map(item=>({key:item.store+":"+item.table,cells:[item.store,item.table,
+          String(item.count)+(item.count_basis==="returned_only"?" (≥)":"")]}))}/>
+      <ul className="space-y-1 text-sm text-ink-secondary">{query.data.blockers.map(reason=><li key={reason} className="break-all">{reason}</li>)}</ul>
+    </>}
+  </Panel>;
 }
 
 function RenameTrader({account,name,onSaved}:{account:number;name:string;onSaved:()=>void}) {

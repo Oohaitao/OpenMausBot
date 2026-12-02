@@ -117,7 +117,7 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         assets={'total_assets':float(balance['equity']),'cash':float(balance['available_balance']),
                 'frozen_cash':float(balance['used_margin']),
                 'positions':{p['symbol']:p for p in positions}}
-        facts={'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market),
+        facts={'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market,'analysis'),
                'snapshot_id':market['snapshot_id'],'portfolio':assets,'entry_candidate_pool':pool,
                'cycle_envelope':envelope,'position':position,'prior_plan':prior['payload'] if prior else None,
                'account_risk_constraints':trader.model_dump(),'allowed_evidence_refs':sorted(refs)}
@@ -142,7 +142,7 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                                            as_of=envelope['market_asof'])
         memory_ids={item['memory_id'] for item in decision_memory['items']}
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,
-            'memory':decision_memory,'allowed_evidence_refs':sorted(refs|memory_ids),
+            'market':project_market(market,'decision'),'memory':decision_memory,'allowed_evidence_refs':sorted(refs|memory_ids),
             'analysis':analysis.model_dump(),'strategy':version['definition'],'strategy_version_id':selected},
             PlanDecision,token_budget=token_budget)
         ids.append(decision_id)
