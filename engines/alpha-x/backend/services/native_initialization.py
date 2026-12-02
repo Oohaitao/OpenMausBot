@@ -102,8 +102,6 @@ def initialize(owner, account, target, key):
             raise ValueError('INITIALIZATION_POLICY_AND_PRESET_REQUIRED')
         policy_revision = digest([preset, config, policy, options])
         policy = InitializationPolicy.model_validate(policy).model_dump()
-        if config.get('python_enabled'):
-            raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
         inputs = list(saved_submissions(account, preset, options, max_candidates=1, factor_pool=factor_pool, config=config))
         if not inputs:
             raise ValueError('RESEARCH_PRESET_REQUIRED')
@@ -258,6 +256,11 @@ def _advance_one(connection, row):
     if batch and batch['status'] == 'REQUESTED':
         metrics = {'accepted': [], 'rejected': [], 'job_state': batch['state'], 'error_code': batch['error_code'],
                    'jobs': [{'id': batch['job_id'], 'state': batch['state'], 'error_code': batch['error_code']}]}
+        if connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM adaptive_research_experiments
+            WHERE job_id=:job AND account_id=:account AND state IN ('QUEUED','RUNNING'))
+        '''), {'job': batch['job_id'], 'account': row['account_id']}).scalar_one():
+            return
         if not stopped and batch['state'] == 'COMPLETED':
             metrics.update(_qualify(connection, row, batch['result'].get('candidates', [])))
         limit = min(1, row['target_template_count'] - completed)

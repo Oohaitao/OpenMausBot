@@ -20,6 +20,8 @@ from services.research_candidates import build_candidates
 from services.research_budget import cancel_check, deadline
 from services.research_request import ResearchRequest
 from services.research_configuration import topic_factors
+from services.research_configuration_contract import ResearchConfig
+from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
 from services.quant_memory import publish_research_memory
@@ -35,6 +37,11 @@ def require_research_dispatch_owner():
         raise ValueError('NATIVE_RESEARCH_DISPATCH_DISABLED')
 
 
+def python_dispatch_configured():
+    return (deployment_enabled('RESEARCH_PYTHON_ENABLED') and bool(os.getenv('RESEARCH_PYTHON_UID'))
+            and bool(os.getenv('RESEARCH_PYTHON_GID')))
+
+
 def _utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -46,8 +53,6 @@ def submit_replay(owner, submission, version_id, request_key, *, origin=None, va
 def submit_job(owner, submission, request_key, *, version_id=None, origin=None, validate=False):
     require_research_dispatch_owner()
     operation = 'CONFIGURED_REPLAY' if version_id else 'CANDIDATE_RESEARCH'
-    if not version_id and submission.research_mode == 'AI_PYTHON':
-        raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
     intent = digest({'request': submission.model_dump(), 'version_id': version_id})
     key = 'omb:' + ('validate:' if validate else 'replay:' if version_id else 'research:') + request_key
     with strategy_write_engine().begin() as connection:
@@ -80,6 +85,10 @@ def submit_job(owner, submission, request_key, *, version_id=None, origin=None, 
         '''), {'version': version_id, 'owner': owner}).mappings().one_or_none() if version_id else None
         if version_id and version is None:
             raise ValueError('STRATEGY_VERSION_NOT_FOUND')
+        if version:
+            from services.research_campaign import require_public_replay
+
+            require_public_replay(connection, owner, version_id)
         if validate and version['state'] not in {'DRAFT', 'BACKTESTED'}:
             raise ValueError('REVIEW_VALIDATION_REQUIRES_DRAFT')
         request, window, snapshot = prepare_job(connection, owner, account, submission, version)
@@ -114,8 +123,18 @@ def prepare_job(connection, owner, account, submission, version=None):
             raise ValueError('RESEARCH_TOPIC_FACTOR_NOT_ALLOWED')
         if request.factor_selection=='MANUAL' and (not request.factors or set(request.factors)-allowlist):
             raise ValueError('MANUAL_FACTOR_DISABLED_OR_UNAVAILABLE')
-        if request.research_mode=='AI_PYTHON':
-            raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+        if request.research_mode == 'AI_PYTHON':
+            resources = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                {'key': f'adaptive.research.v25.{account.id}'}).scalar_one_or_none()
+            if not resources:
+                raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+            saved = json.loads(resources)
+            config = ResearchConfig.model_validate({key: value for key, value in saved.items()
+                                                   if key in ResearchConfig.model_fields})
+            if not config.python_enabled or not python_dispatch_configured():
+                raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+            snapshot['research_resources'] = config.model_dump()
+            snapshot['effective_budget'] = {**snapshot['research_resources'], **snapshot['effective_budget']}
     lock_factor_catalog(connection)
     definitions = {row['name']: row for row in factor_catalog(owner, connection=connection)['factors'] if row['name'] in names}
     if names.difference(definitions):
@@ -162,6 +181,43 @@ def cancel_job(owner, account, job_id):
     return {'state': state, 'job_id': job_id}
 
 
+def resume_job(owner, account, job_id):
+    from services.research_python_workflow import resume_status
+
+    require_research_dispatch_owner()
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection)
+        connection.execute(text('SELECT id FROM accounts WHERE id=:account FOR UPDATE'), {'account': account}).one()
+        job = connection.execute(text('''
+            SELECT id,owner_id,account_id,state,request,result,error_code,finished_at
+            FROM adaptive_strategy_research_jobs
+            WHERE id=:job AND owner_id=:owner AND account_id=:account FOR UPDATE
+        '''), {'job': job_id, 'owner': owner, 'account': account}).mappings().one_or_none()
+        if job is None or job['result'].get('dispatcher') != DISPATCHER:
+            raise ValueError('RESEARCH_NATIVE_JOB_NOT_FOUND')
+        if job['state'] in ('REQUESTED', 'RUNNING') and job['result'].get('resume_count'):
+            return {'state': job['state'], 'job_id': job_id}
+        if job['state'] != 'FAILED':
+            raise ValueError('RESEARCH_CONTINUATION_NOT_CONFIRMED')
+        if account_research_fenced(connection, account):
+            raise ValueError('RESEARCH_ACCOUNT_FENCED')
+        campaign = job['result'].get('campaign_id')
+        if connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs
+            WHERE account_id=:account AND state IN ('REQUESTED','RUNNING') AND id<>:job
+              AND (:campaign IS NULL OR COALESCE(result ->> 'campaign_id', '') <> :campaign))
+        '''), {'account': account, 'job': job_id, 'campaign': campaign}).scalar_one():
+            raise ValueError('RESEARCH_ALREADY_RUNNING')
+        status = resume_status(connection, job)
+        if not status['available']:
+            raise ValueError(status['reason'])
+        result = job['result']
+        _update(connection, job_id, 'REQUESTED', {**result, 'phase': 'QUEUED_RESUME',
+                'continuation_available': False, 'resume_count': result.get('resume_count', 0) + 1,
+                'lease_token': None, 'resume_remaining_runtime_seconds': status['remaining_runtime_seconds']})
+    return {'state': 'REQUESTED', 'job_id': job_id}
+
+
 def _update(connection, job_id, state, result, error=None):
     connection.execute(text('''
         UPDATE adaptive_strategy_research_jobs
@@ -173,7 +229,7 @@ def _update(connection, job_id, state, result, error=None):
 
 def _recover_and_claim(connection):
     abandoned = connection.execute(text('''
-        SELECT id, result FROM adaptive_strategy_research_jobs WHERE state = 'RUNNING'
+        SELECT id, owner_id, account_id, request, result FROM adaptive_strategy_research_jobs WHERE state = 'RUNNING'
           AND result ->> 'dispatcher' = :dispatcher
           AND CAST(result ->> 'lease_expires_at' AS double precision) <= :now
         FOR UPDATE SKIP LOCKED
@@ -183,7 +239,10 @@ def _recover_and_claim(connection):
         state = 'CANCELLED' if cancelled else 'FAILED'
         phase = 'CANCELLED' if cancelled else 'INTERRUPTED'
         error = 'RESEARCH_CANCELLED' if cancelled else 'RESEARCH_LEASE_LOST'
-        _update(connection, row['id'], state, {**row['result'], 'phase': phase, 'lease_token': None}, error)
+        result = {**row['result'], 'phase': phase, 'lease_token': None}
+        if not cancelled:
+            _record_continuation(connection, row, result, error)
+        _update(connection, row['id'], state, result, error)
         if row['result'].get('step_id'):
             _finish_step(connection, row['result']['step_id'], state, error)
     row = connection.execute(text('''
@@ -197,20 +256,35 @@ def _recover_and_claim(connection):
     if account_research_fenced(connection, row['account_id']):
         _update(connection, row['id'], 'FAILED', {**result, 'phase': 'FAILED'}, 'RESEARCH_ACCOUNT_FENCED')
         return None
-    seconds = result['configuration_snapshot']['effective_budget']['max_runtime_seconds']
+    seconds = (result['resume_remaining_runtime_seconds'] if result.get('resume_count') else
+               result['configuration_snapshot']['effective_budget']['max_runtime_seconds'])
     step_id, lease = str(uuid4()), str(uuid4())
     started = time.time()
-    phase = 'REPLAY' if result.get('operation') == 'CONFIGURED_REPLAY' else 'GENERATE_CANDIDATES'
-    result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': started,
+    phase = ('CLASSIC_BACKTEST' if result.get('operation') == 'CLASSIC_PROGRAM_REPLAY' else
+             'REPLAY' if result.get('operation') == 'CONFIGURED_REPLAY' else
+             'PYTHON_RESEARCH' if row['request'].get('research_mode') == 'AI_PYTHON' else 'GENERATE_CANDIDATES')
+    result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': result.get('started_at', started),
               'lease_token': lease, 'lease_expires_at': started + seconds + 30}
     _update(connection, row['id'], 'RUNNING', result)
     connection.execute(text('''
         INSERT INTO adaptive_research_steps
           (id, job_id, account_id, seq, step_type, status, input_hash, output_ref, started_at, usage_json)
-        VALUES (:id, :job, :account, 1, :phase, 'RUNNING', :input, '{}', :started, '{}')
+        VALUES (:id, :job, :account,
+            (SELECT COALESCE(MAX(seq),0)+1 FROM adaptive_research_steps WHERE job_id=:job),
+            :phase, 'RUNNING', :input, '{}', :started, '{}')
     '''), {'id': step_id, 'job': row['id'], 'account': row['account_id'],
            'phase': phase, 'input': digest(row['request']), 'started': _utc()})
     return {**dict(row), 'result': result, 'deadline': time.monotonic() + seconds}
+
+
+def _record_continuation(connection, job, result, error):
+    if job['request'].get('research_mode') != 'AI_PYTHON' or 'python_workflow' not in result:
+        return
+    from services.research_workflow_journal import resume_status
+
+    status = resume_status(connection, {**job, 'state': 'FAILED', 'result': result,
+                            'error_code': error, 'finished_at': _utc()})
+    result['continuation_available'] = status['available']
 
 
 def _finish_step(connection, step_id, state, error, output=None):
@@ -248,24 +322,42 @@ def run_once():
         return False
     budget_token = deadline.set(job['deadline'])
     cancel_token = cancel_check.set(_cooperative_check(job))
-    report, candidates, receipt, error = None, None, None, None
+    report, candidates, receipt, classic, error = None, None, None, None, None
     try:
-        request = ResearchRequest.model_validate(job['request'])
         saved = job['result']
         require_owned_account(job['account_id'], job['owner_id'])
-        exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
-        prepare_factor_history(request, saved['configuration_snapshot'], saved['strategy'])
-        with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
-            require_owned_account(job['account_id'], job['owner_id'], connection=connection)
-            if saved.get('operation') == 'CONFIGURED_REPLAY':
-                report = backtest(connection, request, saved['configuration_snapshot'], saved['strategy'], owner_id=job['owner_id'])
-                if exposure is not None:
-                    report['validation_independence'] = exposure
-            else:
-                candidates, receipt = build_candidates(connection, request, saved['configuration_snapshot'], job,
-                    lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
-                    lambda receipt: _record_professional(job, 'professional_receipt', receipt),
-                    lambda field,evidence: _record_professional(job,field,evidence))
+        if saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
+            from services.research_classic_backtest import execute_classic
+
+            classic = execute_classic(job)
+        else:
+            request = ResearchRequest.model_validate(job['request'])
+            exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
+            frozen = saved.get('frozen_dataset')
+            if not saved.get('python_workflow') and not frozen:
+                prepare_factor_history(request, saved['configuration_snapshot'], saved.get('strategy'))
+            with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+                require_owned_account(job['account_id'], job['owner_id'], connection=connection)
+                if saved.get('operation') == 'CONFIGURED_REPLAY':
+                    if frozen:
+                        from services.research_frozen_replay import replay_candidate
+
+                        report = replay_candidate(request, saved['configuration_snapshot'], frozen, saved['strategy'])
+                    else:
+                        report = backtest(connection, request, saved['configuration_snapshot'], saved['strategy'], owner_id=job['owner_id'])
+                    if saved.get('campaign_id'):
+                        report.update(campaign_id=saved['campaign_id'], global_freeze_hash=saved['global_freeze_hash'])
+                    if exposure is not None:
+                        report['validation_independence'] = exposure
+                elif request.research_mode == 'AI_PYTHON':
+                    from services.research_python_workflow import run_python_workflow
+
+                    candidates, receipt = run_python_workflow(connection, request, saved['configuration_snapshot'], job)
+                else:
+                    candidates, receipt = build_candidates(connection, request, saved['configuration_snapshot'], job,
+                        lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
+                        lambda receipt: _record_professional(job, 'professional_receipt', receipt),
+                        lambda field,evidence: _record_professional(job,field,evidence))
     except (ValueError, TypeError, KeyError, HTTPException, ClickHouseError, SQLAlchemyError) as exc:
         error = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').replace(':', '').isalnum() else type(exc).__name__
         log.warning('Quant research job %s interrupted (%s)', job['id'], error)
@@ -280,8 +372,14 @@ def run_once():
             return True
         result = {**latest['result'], 'lease_token': None}
         if result.get('cancel_requested'):
-            error, report, candidates = 'RESEARCH_CANCELLED', None, None
+            error, report, candidates, classic = 'RESEARCH_CANCELLED', None, None, None
         state = 'CANCELLED' if error == 'RESEARCH_CANCELLED' else 'FAILED' if error else 'COMPLETED'
+        classic_summary = None
+        if classic is not None:
+            from services.research_classic_backtest import persist_classic
+
+            classic_summary = persist_classic(connection, job, classic)
+            result.update(classic_backtest=classic_summary, conclusion='COMPLETED')
         if report is not None and result.get('formal_validation'):
             try:
                 report = _persist_validation(connection, job, report)
@@ -295,12 +393,18 @@ def run_once():
             supported = [row for row in candidates if row['state'] == 'SUPPORTED']
             conclusion = 'CANDIDATES_READY' if supported else 'NO_SUPPORTED_CANDIDATES'
             reports = [row['report']['dataset_hash'] for row in candidates if 'report' in row]
-            result.update(candidates=candidates, professional_receipt=receipt, conclusion=conclusion,
+            result.update(candidates=candidates, conclusion=result.get('conclusion') or conclusion,
                           qualified_count=len(supported))
-            if reports:
+            if receipt is not None:
+                result['professional_receipt'] = receipt
+            if reports and 'dataset' not in result:
                 result['dataset'] = {'data_hash': digest(reports), 'training_cutoff': job['request']['end']}
+        if state == 'FAILED':
+            _record_continuation(connection, job, result, error)
         _update(connection, job['id'], state, {**result, 'phase': state}, error)
-        _finish_step(connection, result['step_id'], state, error, {'replay_hash': report['replay_hash']} if report else None)
+        step_output = ({'replay_hash': report['replay_hash']} if report else
+                       {'run_id': classic_summary['run_id']} if classic_summary else None)
+        _finish_step(connection, result['step_id'], state, error, step_output)
     if 'dataset' in result and state == 'COMPLETED':
         try:
             publish_research_memory(job['owner_id'], job['account_id'], job['id'])

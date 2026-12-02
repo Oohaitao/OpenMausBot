@@ -44,7 +44,9 @@ from services.trading_routes import router as trading_router
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
-from services.research_jobs import cancel_job, submit_job, submit_replay
+from services.research_jobs import cancel_job, resume_job, submit_job, submit_replay
+from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
+from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
 from services.service_health import store_health
 from services.strategy_evidence import strategy_evidence
 from services.strategy_match_preview import match_preview, publish_match
@@ -157,6 +159,10 @@ class StrategyResearch(BaseModel):
 class StrategyReplay(StrategyResearch):
     strategy_version_id: UUID
     validate: bool = False
+
+
+class ClassicSubmit(ClassicRequest):
+    origin: ResearchOrigin | None = None
 
 
 class ResearchCancel(BaseModel):
@@ -450,6 +456,62 @@ def strategy_research_jobs(account_id: AccountId, x_quant_user_id: QuantUserId):
     return list_research_jobs(x_quant_user_id, account_id)
 
 
+@app.get('/strategy/research-campaigns')
+def strategy_research_campaigns(account_id: AccountId, x_quant_user_id: QuantUserId):
+    return list_campaigns(x_quant_user_id, account_id)
+
+
+@app.post('/strategy/research-campaign-start')
+def strategy_research_campaign_start(payload: CampaignStart, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return start_campaign(x_quant_user_id, payload)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/research-campaign-finalize')
+def strategy_research_campaign_finalize(payload: CampaignFinalize, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return finalize_campaign(x_quant_user_id, payload)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/classic-bindings')
+def strategy_classic_bindings(account_id: AccountId, x_quant_user_id: QuantUserId):
+    return classic_bindings(x_quant_user_id, account_id)
+
+
+@app.get('/strategy/classic-backtests')
+def strategy_classic_backtests(account_id: AccountId, x_quant_user_id: QuantUserId,
+                               limit: Annotated[int, Query(ge=1, le=100)] = 25,
+                               offset: Annotated[int, Query(ge=0)] = 0):
+    return classic_history(x_quant_user_id, account_id, limit=limit, offset=offset)
+
+
+@app.get('/strategy/classic-backtest')
+def strategy_classic_backtest_detail(account_id: AccountId, x_quant_user_id: QuantUserId,
+                                     run_id: Annotated[int, Query(gt=0, le=2147483647)],
+                                     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+                                     offset: Annotated[int, Query(ge=0)] = 0):
+    return classic_detail(x_quant_user_id, account_id, run_id, limit=limit, offset=offset)
+
+
+@app.post('/strategy/classic-backtest')
+def strategy_classic_backtest_submit(payload: ClassicSubmit, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        request = ClassicRequest.model_validate(payload.model_dump(exclude={'origin'}))
+        return submit_classic(x_quant_user_id, request, origin=payload.origin.model_dump() if payload.origin else None)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
 @app.get('/strategy/research-schedule')
 def strategy_research_schedule(account_id: AccountId, x_quant_user_id: QuantUserId):
     return read_schedule(x_quant_user_id, account_id)
@@ -527,6 +589,16 @@ def strategy_research_cancel(payload: ResearchCancel, x_quant_user_id: QuantUser
         raise HTTPException(503, 'Strategy writer is not configured')
     try:
         return cancel_job(x_quant_user_id, payload.account_id, str(payload.job_id))
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/research-resume')
+def strategy_research_resume(payload: ResearchCancel, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return resume_job(x_quant_user_id, payload.account_id, str(payload.job_id))
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
 

@@ -12,21 +12,23 @@
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
 | B02 | AI_PYTHON 初始化及策略生成 | DOING | DOING | B02-R01 |
-| B03 | 完整研究工作流、实验与续跑 | DOING | DOING | B03-R01 |
-| B04 | Campaign 批次、回测评估 | DOING | TODO | — |
-| B05 | Campaign 批量验证与审批 | DOING | TODO | — |
+| B03 | 完整研究工作流、实验与续跑 | DOING | DOING | B03-R01（`ef8a785`）、B03-R02 |
+| B04 | Campaign 批次、回测评估 | DOING | DOING | B04-R01 |
+| B05 | Campaign 批量验证与审批 | DOING | CODE_DONE | B05-R01 |
 | B09 | 自动研究调度 | DOING | DOING | B09-R01 |
 | R06 | 研究机器人适配 | DOING | DOING | R06-R01 |
 | T06 | 回测评估工具 | DOING | TODO | — |
 
 ## 当前任务
 
-- 已完成 B03-R01 核心分步 Python 研究与续跑内核，继续接入 Worker、Campaign、经典回测、UI 与工具链。
+- 已完成 B03/B04/B05 后端执行链、Campaign、经典回测引擎及审批闭环，继续收口 B02/B09 与前端页面、工具链。
 
 ## 跨组契约与依赖
 
 | 编号 | 请求方 | 所需接口/字段与调用场景 | 负责方 | 状态 | 对应提交 |
 | --- | --- | --- | --- | --- | --- |
+| X-R01 | Codex | `server/professional-task.ts` `business_ref.kind` 新增 `research_campaign`（用于 Campaign 课题规划专业任务回执） | 共享入口增量 | CODE_DONE | 本提交 |
+| X-R02 | Codex | `engines/alpha-x/backend/services/signal_workbench.py` 拆出 `replay_definitions` 供经典回测复用同一市场信号回放算法 | 共享公共模块 | CODE_DONE | 本提交 |
 
 ## 实时开发流水
 
@@ -93,6 +95,22 @@
 - 完成的业务与原生适配：串联冻结数据、因果因子筛选、GBrain 记忆召回、历史可复用脚本校验、Bound Professional Task 结构化轮次（含 HTTP 200/202 挂起回执恢复及 `direct`/`bot_turn` 用量口径）、受限子进程 Python 实验、规则基线对照与移动块自助法统计、一次冻结候选批次与冻结数据正式回放；续跑校验严格核对检查点哈希、步骤哈希、进行中实验、剩余时长/Token 预算及父 Campaign 冻结状态。
 - 跨组接口、字段或依赖：复用 `adaptive_strategy_research_jobs`、`adaptive_research_steps`、`adaptive_research_experiments` 与 Bot `omb.professional-task.v1` 协议；明确区分同窗训练回放与独立样本外证据（`out_of_sample: false`）。
 - 真实剩余问题及阻塞：待接通 `research_jobs.py` 调度、恢复入口及前端历史页。
-- Git commit：随本条提交，标题包含 `B03-R01`。
+- Git commit：`ef8a785`（`feat(quant): B03-R01 migrate stepwise AI_PYTHON workflow and continuation journal [skip ci]`）。
 - 下一任务：B04/B05 Campaign、经典回测引擎与 `research_jobs.py` / `quant_api.py` 接入。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 02:13:00 +08:00 · [B04-R01 / B05-R01 / B03-R02] Campaign 全局冻结、经典程序回测引擎、批量审批闭环及 Worker/API 接入
+
+- 父任务：B03、B04、B05。
+- 状态：B05 CODE_DONE；B03/B04 后端与 API CODE_DONE（待前端页面收口）。
+- 原源码来源：Alpha-X `campaign_runner.py`、`validation_batches.py`、`ecosystem_worker.py`、`review_research.py`、`backtest/` 经典程序回测引擎、`adaptive_research_routes.py`。
+- 实际变更文件：`engines/alpha-x/backend/services/{campaign_planning,campaign_selection,research_campaign,research_classic_backtest,validation_batches,strategy_review,review_followup,signal_workbench,native_initialization,research_configuration,research_jobs,strategy_research_history}.py`、`engines/alpha-x/backend/services/research_classic_engine/*`、`engines/alpha-x/backend/{research_worker,quant_api}.py`、`server/professional-task.ts`。
+- 完成的业务与原生适配：
+  - B03 后端收口：`research_jobs.py` 接入 `AI_PYTHON` 调度、中断边界续跑（含同 Campaign 兄弟任务兼容、已消耗预算与状态校验）及 `python_dispatch_configured()`；`research_configuration.py` 统一暴露 `python_dispatch_available`；`strategy_research_history.py` 输出续跑状态、步骤任务/实验/Token 回执、冻结数据哈希与经典回测摘要。
+  - B04 后端：迁入 Campaign 四批课题规划、20-30 课题去重校验、全局训练筛选与一次冻结、`group_for_campaign` 全成员窗口预留及冻结数据正式回放；迁入经典绑定程序回测（独立无凭据子进程执行、规范 K 线/资金流/状态/因子及新闻因子元组解包、结果写入原 `backtest_results` 与 `backtest_trigger_logs`）；所有证据明确保留 `out_of_sample: false`、`independent: false`、`ranking_claim: EXPLORATORY_SAME_WINDOW_RANKING_NOT_INDEPENDENT_VALIDATION` 与 `evidence_kind: CLASSIC_PROGRAM_REPLAY`，不将同窗回放包装为独立样本外验证（源系统缺少真正独立未来样本评估的缺口保持显式记录）。
+  - B05 完整闭环：`strategy_review.py` 在审批预检与自动审批发现中校验 Campaign `COMPLETE` 状态、`global_freeze_hash` 与合格成员；`review_followup.py` 对 `AI_PYTHON` 整改复核传递 `frozen_dataset`；复用既有自动审批、研究答辩、手动整改与讨论时间线，不重复开发。
+- 跨组接口、字段或依赖：`server/professional-task.ts` 扩展 `research_campaign`；`signal_workbench.py` 抽出 `replay_definitions`。
+- 真实剩余问题及阻塞：源 Alpha-X 缺少真正独立未来样本外（OOS）评估能力，已按实际证据类型显式标注缺口；前端 Campaign/经典回测面板、B02/B09 调度及 R06/T06 工具链在后续提交完成。
+- Git commit：随本条提交，标题包含 `B04-R01`、`B05`、`B03-R02`。
+- 下一任务：B02/B09 调度收口及 B03/B04/B09 原生页面与多语文案。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。

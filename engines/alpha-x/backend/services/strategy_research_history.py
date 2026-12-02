@@ -31,7 +31,7 @@ def research_job_detail(owner_id, account_id, job_id):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection)
         job = connection.execute(text(f'''
-            SELECT {JOB_FIELDS}, result -> 'candidates' AS candidates,
+            SELECT {JOB_FIELDS}, owner_id, request, result, result -> 'candidates' AS candidates,
                    result -> 'report' -> 'segments' -> 'rolling_replay' -> 'metrics' AS metrics,
                    result -> 'report' -> 'train_gate' -> 'reasons' AS gate_reasons,
                    result -> 'report' -> 'windows' AS evaluation_windows,
@@ -42,14 +42,22 @@ def research_job_detail(owner_id, account_id, job_id):
                    result -> 'bot_origin' AS bot_origin, result -> 'professional_receipt' AS professional_receipt,
                    result -> 'usage' AS usage, result -> 'dataset' ->> 'data_hash' AS dataset_hash,
                    result ->> 'initialization_id' AS initialization_id, result ->> 'campaign_id' AS campaign_id,
-                   result -> 'review_research' AS review_research, result ->> 'revision_parent_job_id' AS revision_parent_job_id
+                   result -> 'review_research' AS review_research, result ->> 'revision_parent_job_id' AS revision_parent_job_id,
+                   result -> 'classic_backtest' AS classic_backtest
             FROM adaptive_strategy_research_jobs
             WHERE id = :job AND owner_id = :owner AND account_id = :account
         '''), parameters).mappings().one_or_none()
         if job is None:
             raise HTTPException(404, 'Research job not found')
+        resume = None
+        if job['native'] and job['research_mode'] == 'AI_PYTHON' and job['state'] == 'FAILED':
+            from services.research_python_workflow import resume_status
+
+            resume = resume_status(connection, job)
         steps = connection.execute(text('''
-            SELECT id, seq, step_type, status, agent_run_id, error_code, started_at, finished_at
+            SELECT id, seq, step_type, status, agent_run_id, error_code, started_at, finished_at,
+                   output_ref ->> 'task_id' AS task_id, output_ref ->> 'experiment_id' AS experiment_id,
+                   output_ref ->> 'selected_model' AS selected_model, output_ref ->> 'charged_tokens' AS charged_tokens
             FROM adaptive_research_steps WHERE job_id = :job AND account_id = :account
             ORDER BY seq
         '''), parameters).mappings().all()
@@ -62,5 +70,6 @@ def research_job_detail(owner_id, account_id, job_id):
     candidates = job['candidates']
     records = ([{key: row.get(key) for key in ('strategy_version_id', 'evaluation_id', 'status', 'state')}
                 for row in candidates if isinstance(row, dict)] if isinstance(candidates, list) else [])
-    return {**dict(job), 'candidates': records, 'steps': [dict(row) for row in steps],
+    item = {key: value for key, value in job.items() if key not in {'owner_id', 'request', 'result'}}
+    return {**item, 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
             'experiments': [dict(row) for row in experiments]}
