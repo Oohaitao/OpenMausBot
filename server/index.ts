@@ -509,6 +509,7 @@ import { computerFreeAfterText, computerParkedRefusal, computerParkedText, compu
 import { modelContextWindow } from "./model-context-window.ts";
 import { readProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
+import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
 import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
 import { createQuantNewsSignalToolRoute } from "./routes/quant-news-signal-tool.ts";
@@ -2885,7 +2886,9 @@ const wireBot = (bot: BotRecord, onlyThreadId?: string): WireBot => {
     ? { ...rest, approvalMode: "ask" as const, autoApprove: false }
     : { ...rest, approvalMode: approvalModeFor(rest) };
   const awaiting = threadsAwaitingTeammates();
-  return { ...visible, waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
+  const professional = quantEngineConnection() && !bot.home ? quantProfessionalRole(bot.id) : undefined;
+  const visualRole = professional ? PROFESSIONAL_VISUAL_ROLES[professional] : bot.chiefOfStaff && quantEngineConnection() ? "alpha" : robotVisualRole(bot.robotVisualRole);
+  return { ...visible, ...(visualRole ? { robotVisualRole: visualRole } : {}), waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
     mainThreadId: botMainThread(bot.id),
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: (onlyThreadId === undefined ? tasks : tasks.filter((task) => task.threadId === onlyThreadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)) } : {}) };
 };

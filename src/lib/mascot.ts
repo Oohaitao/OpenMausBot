@@ -144,6 +144,7 @@ export type MascotBotProfile = {
   title?: string;
   description?: string;
   mascotExpression?: string | null;
+  robotVisualRole?: string;
   busy?: boolean;
   unread?: boolean;
   tasks?: Array<{ unread?: boolean; routineRunId?: string }> | null;
@@ -167,6 +168,7 @@ export function stateForBot(bot: MascotBotProfile): MausState {
   if (bot.busy) return "working";
   if (botShowsUnread(bot)) return "notifying";
   if (last?.kind === "options") return "curious";
+  if (bot.robotVisualRole) return "idle";
 
   const profile = `${bot.name} ${bot.title ?? ""} ${bot.description ?? ""}`.toLowerCase();
   const matches = (words: RegExp) => words.test(profile);

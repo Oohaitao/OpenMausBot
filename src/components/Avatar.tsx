@@ -21,6 +21,8 @@ import { useFestivalDress, wornBody } from "@/lib/festival-dress";
 import { t } from "@/lib/i18n";
 import { CarvedAvatar, vivid } from "./CarvedAvatar";
 import { ObjectAvatar } from "./ObjectAvatar";
+import { AgentRobotAvatar } from "./AgentRobotAvatar";
+import { robotVisualRole, type RobotVisualRole } from "../../packages/phone-protocol/src/robot-visual";
 import { steelBodyImage } from "@/lib/steel-body";
 
 export const EYE_SCALE = 1.12;
@@ -220,6 +222,7 @@ export type BotAvatarProps = Omit<MausAvatarProps, "color" | "gradient"> & {
   readable?: boolean;
   bot: {
     name?: string;
+    robotVisualRole?: RobotVisualRole;
     color: MausColor;
     avatarUrl?: string | null;
     avatarCrop?: BotAvatarCrop;
@@ -260,6 +263,11 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
     hasUrl: Boolean(profile.avatarUrl),
     imageFailed,
   });
+
+  const role = robotVisualRole(bot.robotVisualRole);
+  if (role) {
+    return <AgentRobotAvatar role={role} size={size} label={label ?? bot.name} state={mascotProps.state} animated={mascotProps.animated} />;
+  }
 
   if (outcome !== "flatImage") {
     return (

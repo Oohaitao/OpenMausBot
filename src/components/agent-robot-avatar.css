@@ -1,0 +1,12 @@
+.agent-robot-avatar { vertical-align: middle; }
+.agent-robot-orbit { transform-origin: 90px 76px; }
+.agent-robot-eyes { transform-box: fill-box; transform-origin: center; }
+.agent-robot-avatar[data-robot-active="true"] .agent-robot-orbit { animation: agent-robot-orbit 8s linear infinite; }
+.agent-robot-avatar[data-robot-active="true"] .agent-robot-face { animation: agent-robot-breathe 4s ease-in-out infinite; }
+.agent-robot-avatar[data-robot-active="true"] .agent-robot-eyes { animation: agent-robot-blink 5.5s infinite; }
+.agent-robot-avatar[data-robot-risk="warning"][data-robot-active="true"] .agent-robot-orbit { animation: agent-robot-pulse 2s ease-in-out infinite; }
+@keyframes agent-robot-orbit { to { transform: rotate(360deg); } }
+@keyframes agent-robot-breathe { 50% { transform: translateY(-3px); } }
+@keyframes agent-robot-blink { 0%, 46%, 50%, 100% { transform: scaleY(1); } 48% { transform: scaleY(.08); } }
+@keyframes agent-robot-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .agent-robot-avatar * { animation: none !important; } }

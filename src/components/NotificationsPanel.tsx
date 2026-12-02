@@ -266,7 +266,7 @@ function NotificationRow({ entry, title, now, bot, threadName, onOpen }: { entry
       )}
     >
       {bot ? (
-        <span className="mt-px shrink-0" aria-hidden="true"><BotAvatar bot={bot} state="happy" size={24} animated={false} /></span>
+        <span className="mt-px shrink-0" aria-hidden="true"><BotAvatar bot={bot} state={entry.kind === "incident" || entry.kind === "turn-failed" || entry.kind === "routine-failed" ? "alerting" : entry.kind === "approval" || entry.kind === "question" ? "curious" : "happy"} size={32} animated={false} /></span>
       ) : (
         <Icon size={16} aria-hidden="true" className={cn("mt-0.5 shrink-0", className)} />
       )}
