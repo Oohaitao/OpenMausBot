@@ -10,13 +10,14 @@ from database.connection import read_engine
 from services.account_scope import require_owned_account
 from services.trading_portfolio import _wallets, row
 from services.trading_venue_positions import observe_order
+from services.trading_engines.live_journal import order_evidence
 
 
 def review_order(owner, account_id, identifier):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection)
         evidence = row(connection, '''
-            SELECT j.id, j.client_order_id, j.state,
+            SELECT j.id, j.client_order_id, j.state, j.payload,
                 j.payload->>'exchange' AS source,
                 j.payload->'intent'->>'symbol' AS symbol,
                 CASE WHEN j.payload->>'parent_id' IS NULL AND j.payload->>'applied_position_changes' IS NOT NULL THEN
@@ -41,5 +42,11 @@ def review_order(owner, account_id, identifier):
                    if observed_quantity is not None and recorded_quantity is not None else None)
     except (RequestException, InvalidToken, KeyError, TypeError, ValueError, OSError, InvalidOperation):
         raise HTTPException(502, 'Venue order status could not be observed') from None
-    return {**observed, 'journal_state': evidence['state'], 'recorded_quantity': recorded_quantity,
+    try:
+        assessment=order_evidence(evidence,observed)
+    except (ValueError,KeyError,TypeError) as error:
+        assessment={'suggested_state':'RECONCILIATION_REQUIRED',
+            'blockers':[str(error) if isinstance(error,ValueError) else 'LIVE_ORDER_EVIDENCE_INCOMPLETE'],
+            'authority':'ORDER_OBSERVATION_ONLY'}
+    return {**observed, 'assessment':assessment,'journal_state': evidence['state'], 'recorded_quantity': recorded_quantity,
             'quantity_differs': differs, 'source': source, 'observed_at': datetime.now(timezone.utc).isoformat()}

@@ -29,6 +29,8 @@ def entry_fill(connection,owner,account,plan,bar,rules,initial_capital):
     def blocked(reason):
         return transition(connection,owner,account,plan,'BLOCKED','SHADOW_ENTRY_BLOCKED',
                           {'reason':reason,'last_reconciled_at':at,'margin_budget':0},expected_revision=plan['revision'])
+    if at>=payload['expires_at']:
+        return blocked('SHADOW_ENTRY_EXPIRED')
     if (price-stop)*sign<=0 or (take-price)*sign<=0:
         return blocked('PROTECTION_INVALID_AFTER_GAP')
     quantity=sign*budget*leverage/price
@@ -44,7 +46,8 @@ def entry_fill(connection,owner,account,plan,bar,rules,initial_capital):
     changes={'position':{'quantity':quantity,'entry_price':price,'avg_cost':price,'leverage':leverage,
                          'stop_loss':stop,'take_profit':take},
         'filled_at':at,'fill_model':'NEXT_CLOSED_MINUTE_OPEN','last_reconciled_at':at,
-        'funding_status':'UNAVAILABLE','fill_account_risk':risk,'fill_ledger':ledger}
+        'funding_status':'UNAVAILABLE','fill_account_risk':risk,'fill_ledger':ledger,
+        'realized_pnl':float(ledger['realized_net_pnl'])}
     if payload.get('holding_policy'):
         changes['expires_at']=at+payload['holding_policy']['max_holding_seconds']
     return transition(connection,owner,account,plan,'POSITION_OPEN','SHADOW_ORDER_SIMULATED',changes,
@@ -91,7 +94,7 @@ def close_fill(connection,owner,account,plan,price,at,reason):
     if plan['state']!='EXIT_PENDING':
         plan=transition(connection,owner,account,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
                         {'exit_reason':reason},expected_revision=plan['revision'])
-    changes={**funding,'position':None,'simulated_exit_price':exit_price,'closed_at':at,'fees':fees,
+    changes={**funding,'position':None,'pending_protection':None,'pending_position_action':None,'simulated_exit_price':exit_price,'closed_at':at,'fees':fees,
         'realized_pnl':pnl,'exit_reason':reason,'fill_model':'CAUSAL_MINUTE_MARKET_V1',
         'evidence_origin':'SHADOW','cost_basis':COST_BASIS,
         'performance_eligible':bool(ledger and fee_rate is not None and payload.get('slippage') is not None

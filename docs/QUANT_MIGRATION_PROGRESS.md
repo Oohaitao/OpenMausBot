@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-03 00:13:50 +08:00
-- OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
+- 最后更新时间：2026-12-03（P0 统一源码集成）
+- OpenMausBot 最初迁移基线：main @ 58dec20；统一集成基线 origin/main @ 5932074d5；研究 @ 2b5069434、交易 @ e4faaacf5
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
-- 当前批次：S02 与 S03
-- 当前任务：继续研究与交易业务源码迁移
+- 当前批次：P0 研究/交易双分支统一源码集成
+- 当前任务：双方19项已合入统一源码，继续未分派父任务的业务等价迁移
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：94 / 153
+- CODE_DONE：113 / 153
 - EXCLUDED：7 / 7
-- DOING：51
+- DOING：33
 - BLOCKED：1
-- TODO：7
-- 下一任务：B03 完整 AI_PYTHON 工作流、B04/B05 原 campaign 批次、B06 模型决策与影子计划创建、B07 连续调度、C02-C09 实盘与独立风控（尚未完成）
+- TODO：6
+- 下一任务：未分派的交易中心/手动交易、行情和因子、归因复盘、任务引用、实时传输、监控及 GBrain/X-Brain 依赖清理；最终 F08-F10 核对仍待完成。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -86,28 +86,28 @@
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
 | B01 | 策略定义及版本 | CODE_DONE | strategy_schema.py、holding_schema.py、strategy_versions.py、StrategyWorkspace.tsx |
-| B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
-| B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史、冻结数据及独立执行组件已迁移；完整工作流、续跑和任务接入待迁移 |
-| B04 | 回测与评估 | DOING | 已接配置窗口回放及正式验证暴露账本；已接整改候选全成员正式回放预留；原 campaign 全局批次与经典回测待迁移。原窗口回放不是独立样本外证据 |
-| B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。自动审批、研究答辩及手动整改已接；显式整改请求后的串行正式复核及再次送审源码已接；已接审批讨论线程；原 campaign 批次待迁移 |
-| B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker、入场机会池预览与信号预留组件已接；信号预留事务已绑定因子快照，完整模型决策消费及计划创建待接 |
-| B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。原入场/退出、加减仓及分钟对账组件已迁移；完整调度、独立风险 Worker 待接 |
-| B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；已接原影子观察计算及只读准入预览，实际观察记账和状态转换仍待接 |
-| B09 | 研究调度与复盘 | DOING | 读取原研究计划并串行调度，持久化课题证据、执行及回执。已接计划编辑与启停；来源与 Python 调度完整核对仍待完成 |
+| B02 | 初始化及策略生成 | CODE_DONE | 并行源码集成：AI_PYTHON 初始化及策略生成；B02-R01（`1cf626e`）、B02-R02（`89b672d`）；分支 2b5069434 |
+| B03 | 研究任务引擎 | CODE_DONE | 并行源码集成：完整研究工作流、实验与续跑；B03-R01（`ef8a785`）、B03-R02（`c8944af`）、B03-R03（`89b672d`）、B03-R04；分支 2b5069434 |
+| B04 | 回测与评估 | CODE_DONE | 并行源码集成：Campaign 批次、回测评估；B04-R01（`c8944af`）、B04-R02（`89b672d`）、B04-R03；分支 2b5069434 |
+| B05 | 验证与审批 | CODE_DONE | 并行源码集成：Campaign 批量验证与审批；B05-R01（`c8944af`）、B05-R02；分支 2b5069434 |
+| B06 | 策略池及匹配 | CODE_DONE | 并行源码集成：候选机会池与决策消费；本次收口：正式席位、闭合因子机会池、专业决策、信号与计划事务；分支 e4faaacf5 |
+| B07 | 影子交易 | CODE_DONE | 并行源码集成：连续影子交易；本次收口：闭合分钟、影子成交、加减仓/退出与资金费；分支 e4faaacf5 |
+| B08 | 准入及再验证 | CODE_DONE | 并行源码集成：准入及再验证；本次收口：观察记账、正式准入及 XT02 再验证触发/结果消费；分支 e4faaacf5 |
+| B09 | 研究调度与复盘 | CODE_DONE | 并行源码集成：自动研究调度；B09-R01（`66cdaee`）、B09-R02（`89b672d`）；分支 2b5069434 |
 
 ### 交易与风控
 
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
 | C01 | 交易账户及 Trader | CODE_DONE | trading_account_views.py、trader 配置及原账户创建、匹配配置和状态 |
-| C02 | 交易周期 | DOING | AI Trader 展示原 Worker 心跳和已保存周期事件。原生自动交易周期待迁移 |
-| C03 | 交易计划及持仓管理 | DOING | 计划和仓位历史、计划事件及未成交影子入场取消已接入。原状态机、已有计划加减仓及分钟游标已迁；保护修改及模型周期待接 |
-| C04 | 交易执行器 | TODO | — |
-| C05 | 订单及成交 | DOING | 原订单、成交、交易所持仓和保护委托，以及原订单状态核对已接入。自动对账及恢复待迁移 |
+| C02 | 交易周期 | CODE_DONE | 并行源码集成：自动交易周期；本次收口：SHADOW/LIVE 原周期与实际专业任务回执；分支 e4faaacf5 |
+| C03 | 交易计划及持仓管理 | CODE_DONE | 并行源码集成：交易计划与持仓管理；本次收口：计划状态、原策略持仓归属、保护管理和退出；分支 e4faaacf5 |
+| C04 | 交易执行器 | CODE_DONE | 并行源码集成：交易执行器；本次收口：原双交易所适配、风险校验和订单持久化；分支 e4faaacf5 |
+| C05 | 订单及成交 | CODE_DONE | 并行源码集成：订单及成交对账；本次收口：实际订单、成交、费用、原交易所收益及恢复；分支 e4faaacf5 |
 | C06 | 资产及收益 | CODE_DONE | trading_portfolio.py；账户资产与冻结余额、两所原权益快照和真实账本收益 |
-| C07 | 独立风控 | DOING | 账户风控限制、风险日志与用原风控引擎复核已保存决策的入口已接入。连续独立风控待迁移 |
-| C08 | 持仓保护及异常处理 | DOING | 原保护日志、实盘订单比对和异常可见；原自动修复与对账继续 |
-| C09 | 实盘授权及准入 | DOING | 交易所身份验证、现有准入及观测数据已接入。实盘授权写入与动态交易门禁待迁移 |
+| C07 | 独立风控 | CODE_DONE | 并行源码集成：独立风控；本次收口：独立账户资本风控、心跳及风险事件；分支 e4faaacf5 |
+| C08 | 持仓保护及异常处理 | CODE_DONE | 并行源码集成：持仓保护及恢复；本次收口：保护订单归属、替换、异常恢复和到期退出；分支 e4faaacf5 |
+| C09 | 实盘授权及准入 | CODE_DONE | 并行源码集成：实盘授权及门禁；本次收口：原授权、绑定、模式、门禁及紧急停止；分支 e4faaacf5 |
 | C10 | 经典交易引擎兼容 | CODE_DONE | docs/QUANT_CLASSIC_COMPATIBILITY.md；原经典交易所有权及兼容矩阵 |
 
 ### 新闻、信号与公共业务
@@ -129,10 +129,10 @@
 |---|---|---|---|
 | R01 | 大总管 | CODE_DONE | Chief 原生角色说明、工作区工具和现有任务委派 |
 | R02 | 分析 | CODE_DONE | analysis 稳定角色上下文及行情、策略池、风险查询 |
-| R03 | 决策 | DOING | decision 稳定角色上下文及工具已接，自动周期内的规范化意图仍待接 |
+| R03 | 决策 | CODE_DONE | 并行源码集成：决策机器人适配；本次收口：专业分析/决策、事实行情、角色记忆、结构化回执；分支 e4faaacf5 |
 | R04 | 新闻 | CODE_DONE | news 稳定角色上下文、新闻工具及已有普通与复杂模型绑定 |
 | R05 | 复盘 | DOING | reflection 稳定角色上下文、成交与账本证据、成熟影子结果复盘已接。经典复盘生产待迁移 |
-| R06 | 量化研究 | DOING | research 稳定角色上下文及候选、回放、因子冻结工具已接，AI_PYTHON 继续 |
+| R06 | 量化研究 | CODE_DONE | 并行源码集成：研究机器人适配；R06-R01（`5e24148`）、R06-R02（`0f8cbdb`）、R06-R03；分支 2b5069434 |
 | R07 | 审批 | CODE_DONE | approval 稳定角色上下文、专业审批和证据读取 |
 
 ### 原生业务工具
@@ -144,8 +144,8 @@
 | T03 | factor | CODE_DONE | 因子查询、预览、冻结、历史物化及有效性重算均有原生工具；使用既有量化路由 |
 | T04 | strategy | CODE_DONE | quant_workbench 的策略版本、席位、当前匹配、审批及准入证据 |
 | T05 | research | CODE_DONE | quant_workbench 的研究提交、读取、取消及真实回执；使用现有绑定和账户身份 |
-| T06 | backtest | DOING | quant_workbench 已接回放提交、成本及结果，独立样本外评估继续 |
-| T07 | portfolio / execution | DOING | quant_workbench 已接资产、持仓及保存的计划、订单和归因查询；意图链继续 |
+| T06 | backtest | CODE_DONE | 并行源码集成：回测评估工具；T06-R01（`0f8cbdb`）、T06-R02；分支 2b5069434 |
+| T07 | portfolio / execution | CODE_DONE | 并行源码集成：交易执行工具；本次收口：原生持仓、机会池、计划、订单核对及保护管理；分支 e4faaacf5 |
 | T08 | risk | CODE_DONE | quant_workbench 的账户风险约束、准入状态、实盘及保护订单的真实风险证据 |
 | T09 | news / signal | CODE_DONE | agents-quant-news-signals.ts、quant-news-signal-tool.ts、news_signal_routes.py；新闻、宏观及信号证据查询 |
 | T10 | reflection | DOING | 已对账收益、成熟影子复盘及现有影子、经典结果的经验候选已接。经典报告生成待迁移 |
@@ -193,6 +193,7 @@
 | X05 | `premium-features`、无关商业/排名功能 | EXCLUDED | 开发流水 X05 |
 | X06 | X-Brain Agent/模型/任务/工作流/邮箱/应用中心 | EXCLUDED | 开发流水 X06 |
 | X07 | 标准 A2A、OpenAgents 等 | EXCLUDED | 开发流水 X07 |
+
 
 ## 依赖及真实阻塞
 
@@ -775,19 +776,19 @@
 
 | 范围 | 已知缺口或部署依赖 |
 |---|---|
-| B02、B03、B04、T06、R06 | AI_PYTHON 实验运行、专业研究续跑、经典回测和独立样本外评估尚未迁移。配置窗口回放明确记录 out_of_sample=false。 |
-| B05 至 B09 | 自动审批与研究复议、入场机会消费、持续影子模拟及成熟判定、再验证和实盘准入状态机待迁移。 |
-| C02 至 C09、M11 | 已保存证据及只读核对已接入。原生自动交易、交易所下单、自动对账和保护恢复、实盘授权变更和经典手动下单仍缺少原引擎调用链。 |
+| B02、B03、B04、T06、R06 | 原 AI_PYTHON、续跑、Campaign、经典回测与原生工具已集成源码；配置窗口回放不是独立样本外评估，保留 out_of_sample=false；运行验收待授权。 |
+| B05 至 B09 | 自动审批、机会池、影子模拟与再验证源码已集成；原配置若要求影子且缺回撤阈值，不授予实盘资格。 |
+| C02 至 C09、M11 | 原生自动周期、双交易所执行、对账、保护、独立风险和授权源码已集成；原经典手动交易 M11 仍待迁移。写入与实盘开关默认禁用，运行验收待授权。 |
 | D03、D05、F07、T12、H02 至 H05 | 原盘中信号节奏、交易周期消费、经典自动复盘、完整任务回调及产物关联、桥接历史映射和旧平台清理还有未覆盖路径。 |
 | G02、G04、G05 | 当前部署的 GBrain 服务端源码及精确版本未确认。语义去重、冲突管理及版本写操作需要该契约。跨来源归并还需要历史来源清单。 |
-| A07、P02 至 P04、M13、M14 | RANK 和 ZSCORE 的因果历史尚未支持。容器、网络和连续风险指标、原日志源、量化专用设置仍有缺口。 |
+| A07、P02 至 P04、M13、M14 | RANK 和 ZSCORE 的因果历史尚未支持。连续风险 Worker 指标已接入；容器、网络、原日志源、量化专用设置仍有缺口。 |
 | 部署验证 | 本次仅执行源码静态检查。涉及共享表的原研究、匹配与生态 Worker 需先完成归属交接，才能启用对应原生写入。 |
 
 ## 恢复信息
 
 - 现有产物：量化工作区、市场、因子、数据中心及策略实验室。包含私有 Python API、账户快照和市场上下文、原生行情工具、两家主网的采集、策略版本、初始化和研究历史、项目监控以及 GBrain 共享记忆。
 - 静态复查：核对新增页面和服务端模块的导入、路由、账户归属及凭据继承，核对三种语言包中的新增字面量引用，检查 Git diff 空白错误。Alpha-X 与 X-Brain 工作区干净。未验证运行结果。
-- 可继续实施：依台账优先迁移定时研究、AI_PYTHON、样本外评估与既有匹配、影子和交易引擎，还需补齐基础设施观测、业务设置、运维证据与最终核对。
+- 可继续实施：依更新后的台账继续未分派的业务、页面、基础设施观测、设置、运维证据及最终核对；原系统无独立样本外证明不作为本次 P0 收口条件。
 - 需要补齐 GBrain 实际部署对应的源码基线，才能完成服务端通用记忆管理的差异核对与迁入。
 - 配置与说明见 [引擎说明](../engines/alpha-x/README.md)、[配置示例](../engines/alpha-x/quant.env.example) 和 [共享记忆说明](integration/SHARED_MEMORY.md)。
 
@@ -1061,3 +1062,80 @@
 - 内容：在第一个正式验证子任务入队前固定父任务与候选成员、窗口、哈希；沿用原 system_configs 和 adaptive_validation_exposures，在 owner 锁内预留全成员；正式回放重新核对预留记录和成员身份。
 - 语义：仅正式回放前预留，训练数据已被消费；不把同批次成员当成独立复验，不回填旧在途子任务的预留时间。原跨任务 campaign 全局冻结尚未接。
 - 补齐 native 研究任务 started_at 供讨论时间线读取；没有执行任何测试、构建、部署、任务或交易。
+
+## 2026-12-03 · 双分支统一源码集成（原153项统计口径不变）
+
+研究侧 `2b5069434`（7项），交易侧 `e4faaacf5`（12项）。集成基线 `5932074d5`。两侧父任务合计19项源码 CODE_DONE，保留7项 EXCLUDED。原153项内的58项已有子任务不重复计算；下面新增子任务记录仅追溯实际代码，不另加完成率。
+
+| 子任务 ID | 父任务 | 实际功能（原分支流水标题） | 状态 | 来源 |
+|---|---|---|---|---|
+| B02-R01 | B02 | 初始化串行回合与历史证据 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B02-R02 | B02 | AI_PYTHON 初始化/自动调度收口及原生页面与三语文案 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B03-R01 | B03 | AI_PYTHON 分步研究工作流、冻结回放与续跑日志 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B03-R02 | B03 | Campaign 全局冻结、经典程序回测引擎、批量审批闭环及 Worker/API 接入 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B03-R03 | B03 | AI_PYTHON 初始化/自动调度收口及原生页面与三语文案 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B03-R04 | B03 | 原生策略再验证（REVALIDATE）、重审续期与 Python 实验室诊断/隐藏收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B04-R01 | B04 | Campaign 全局冻结、经典程序回测引擎、批量审批闭环及 Worker/API 接入 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B04-R02 | B04 | AI_PYTHON 初始化/自动调度收口及原生页面与三语文案 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B04-R03 | B04 | 原生策略再验证（REVALIDATE）、重审续期与 Python 实验室诊断/隐藏收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B05-R01 | B05 | Campaign 全局冻结、经典程序回测引擎、批量审批闭环及 Worker/API 接入 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B05-R02 | B05 | 原生策略再验证（REVALIDATE）、重审续期与 Python 实验室诊断/隐藏收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B06-T01 | B06 | Shadow 入场计划事务 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| B06-T02 | B06 | 原 Shadow 模型到计划周期 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| B07-T01 | B07 | 已有影子计划连续对账调用 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| B07-T02 | B07 | 连续影子周期入口与监控 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| B08-T01 | B08 | 原审批证据复用与正式影子观察准入 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| B09-R01 | B09 | 自动研究串行课题与终态回执 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| B09-R02 | B09 | AI_PYTHON 初始化/自动调度收口及原生页面与三语文案 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| C02-T01 | C02 | Shadow 周期身份及 post-model 校验 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C03-T01 | C03 | 原持仓管理动作消费 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T01 | C04 | 原订单身份与状态契约 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T02 | C04 | 原订单提交前持久化契约 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T03 | C04 | Binance 原 PAPI 交易客户端与适配器 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T04 | C04 | Hyperliquid 原官方 SDK 交易适配器 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T05 | C04 | 原提交事务连接双交易适配器 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T06 | C04 | 现有交易周期调用链及业务工具 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C04-T07 | C04 | 账户级事实行情投影与交易角色记忆 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T01 | C05 | 原真实成交账本 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T02 | C05 | 原交易所实际成交回执读取 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T03 | C05 | 真实回执对账持久化 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T04 | C05 | 实盘回执证据调度及原生展示 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T05 | C05 | 正式订单家族状态与闭仓对账 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T06 | C05 | 实际保护调整、恢复与费用解耦 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C05-T07 | C05 | 长成交/资金费窗口分段覆盖 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C07-T01 | C07 | 独立影子风险证据与账户 Lane | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C07-T02 | C07 | 独立实盘风险观测组件 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C07-T03 | C07 | 独立风险观测 Lane 及原生展示 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C07-T04 | C07 | 原实盘资本状态管理及独立风险处置 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C07-T05 | C07 | 原持仓到期确定性处置 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C07-T06 | C07 | 新原生资本的迟到闭仓结果顺序恢复 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C08-T01 | C08 | 影子保护调整与历史缺口边界 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C08-T02 | C08 | 实盘保护订单观测证据 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C08-T03 | C08 | 实际保护恢复核心 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C08-T04 | C08 | 实际保护调整、恢复与费用解耦 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C08-T05 | C08 | 已归属的 Hyperliquid 保护触发完全平仓 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C09-T01 | C09 | 实盘授权静态证据契约 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C09-T02 | C09 | 已绑定资本身份真实复核组件 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C09-T03 | C09 | 实盘风险观测与本地授权证据联动 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C09-T04 | C09 | 修正原匹配配置与资本执行模式契约 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C09-T05 | C09 | LIVE 正式机会池及内部动态门禁 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| C09-T06 | C09 | 原生实盘授权配置、风险限额及紧急停止入口 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| R03-T01 | R03 | 原分析与决策结构化契约 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| R03-T02 | R03 | 专业分析/决策任务回执 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| R03-T03 | R03 | Bot 专业任务业务引用 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| R06-R01 | R06 | 研究机器人读取原生任务与实验上下文 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| R06-R02 | R06 | 研究机器人原生工具上下文及回测评估工具收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| R06-R03 | R06 | 原生策略再验证（REVALIDATE）、重审续期与 Python 实验室诊断/隐藏收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| T06-R01 | T06 | 研究机器人原生工具上下文及回测评估工具收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| T06-R02 | T06 | 原生策略再验证（REVALIDATE）、重审续期与 Python 实验室诊断/隐藏收口 | CODE_DONE | 2b5069434；[原记录](QUANT_MIGRATION_CODEX_PROGRESS.md) |
+| T07-T01 | T07 | 原生机会池、交易计划及订单核对工具 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| T07-T02 | T07 | 现有交易周期调用链及业务工具 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+| T07-T03 | T07 | 用户明确持仓保护管理 | CODE_DONE | e4faaacf5；[原记录](QUANT_MIGRATION_CHATGPT_PROGRESS.md) |
+
+新增独立子任务追溯记录：62项（唯一 ID，未计入原153项分母）。
+
+共享接口：逐处解决 agents-quant-workbench.ts 与 professional-task.ts 两个内容冲突，保留研究与交易共33个动作及 research_campaign/trading_cycle 两种新增业务引用。Python API、Node 代理、三语资源、页面与类型合并后静态核对。XT01/XT02 原函数及消费者同时存在，按同一账户实际执行交易所和有效杠杆对齐研究/交易风险摘要；缺失配置、失败或未重审不授予新风险资格。修正闭仓原收益路径在账本不完整时的终态回执。
+
+源码边界：保留研究配置窗口回放非独立 OOS、未映射旧模型专属配置、Builder DEX 写入、极端历史分页和非原生家族完整接管等已知限制。没有新增生产 schema 迁移文件，继续复用既有表及 JSON 字段；未验证实际数据库权限、依赖安装或运行行为。未测试、构建、部署、调用模型、启动 Worker、迁移生产数据、修改实盘配置或实际交易。
+
+剩余工作以本文件主任务表为准；F08-F10 全项目验收/交付仍未完成。统一集成提交同时包含本台账；后续通过 Git 记录获取实际提交身份。

@@ -146,14 +146,27 @@ export interface TradingTrader {
   }[];
 }
 
+export interface LiveMandateLimits {
+  symbols: string[]; max_trade_risk: number; max_daily_loss: number; max_drawdown: number;
+  max_slippage: number; max_positions: number; max_orders_per_hour: number;
+  max_consecutive_losses: number; cooldown_seconds: number;
+}
+
 export interface TradingRisk {
+  execution_mode?: string;
   engine_type: string;
+  native_live_observation?: { scope: string; current: boolean; checks_passed: boolean;
+    blockers: string[]; completed_at: number; orders_authorized: false;
+    protections?: unknown[]; account_risk?: unknown } | null;
+  local_authorization?: { scope: string; local_blockers: string[]; authorized_symbols: string[];
+    unresolved_orders: number; versions: { strategy_version_id: string; blockers: string[] }[];
+    checked_at: string; orders_authorized: false; remaining_gates: string[] };
   review_snapshots: { snapshot_id: string; symbol: string; source: QuantSource; observed_at: string | null }[];
   limits: {
     max_leverage: number; margin_per_entry: number; margin_total: number; position_portion_tolerance: number;
     entry_deviation: number; stop_min: number; take_profit_min: number; stop_risk: number;
   };
-  mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string;
+  mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string; limits?: LiveMandateLimits;
     identity_status: string | null; identity_write_enabled: boolean; identity_verified_at: string | null;
     max_positions: number | null; max_daily_loss_ratio: number | null; max_drawdown_ratio: number | null } | null;
   capital: { peak_equity: Money; day_start_equity: Money; last_equity: Money; consecutive_losses: number;
@@ -172,8 +185,14 @@ export interface TradingRisk {
     stop_order_id: string | null; take_profit_order_id: string | null; protection_status: string | null;
     ledger_status: string | null; fill_cost_status: string | null; reconcile_error: string | null;
     can_review_order: boolean;
+    position_revision?: number; can_manage_protection?: boolean;
+    native_receipt_status?: string | null; native_receipt_observed_at?: string | null;
+    native_historical_binding_recorded?: boolean | null;
+    native_order_assessment?: { suggested_state: string; blockers: string[] } | null;
+    native_ledger_status?: string | null; native_funding_coverage?: string | null;
     observed_protection?: { stop_loss: boolean | null; take_profit: boolean | null;
-      coverage: NonNullable<PositionCoverage[QuantSource]>; checked_at: number } }[];
+      coverage: NonNullable<PositionCoverage[QuantSource]>; checked_at: number; fully_confirmed?: boolean;
+      details?: Record<string,{ present: boolean | null; quantity_matches: boolean | null; trigger_matches: boolean | null; side_matches: boolean | null }> } }[];
   bindings: TradingBinding[];
 }
 
@@ -185,6 +204,7 @@ export interface TradingRiskReview {
 
 export interface TradingOrderReview {
   status: string; order_id: string | null; filled_quantity: Money; journal_state: string;
+  assessment?: { suggested_state: string; blockers: string[]; authority: string };
   recorded_quantity: Money; quantity_differs: boolean | null; source: QuantSource; observed_at: string;
 }
 

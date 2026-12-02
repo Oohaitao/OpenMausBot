@@ -383,9 +383,10 @@ def read_strategy_evidence(account_id: AccountId, x_quant_user_id: QuantUserId,
 
 @app.get('/strategy/entry-pool')
 def strategy_entry_pool(account_id: AccountId,x_quant_user_id: QuantUserId,source: MarketSource,
-                        symbol: Annotated[str, Query(pattern=r'^[A-Z0-9]{1,20}$')]):
+                        symbol: Annotated[str, Query(pattern=r'^[A-Z0-9]{1,20}$')],
+                        execution_mode: Literal['SHADOW','LIVE'] = 'SHADOW'):
     try:
-        return entry_pool_preview(x_quant_user_id,account_id,symbol,source)
+        return entry_pool_preview(x_quant_user_id,account_id,symbol,source,execution_mode)
     except ValueError as error:
         raise HTTPException(422,str(error)) from None
 

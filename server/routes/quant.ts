@@ -130,7 +130,26 @@ const traderSettings = z.object({
   min_improvement: z.number().min(0).max(1), cooldown_seconds: z.number().int().min(0).max(86400),
 }).strict();
 
+const liveMandate = z.object({
+  account_id: signalId, expected_revision: z.number().int().nonnegative(), exchange: source,
+  enabled: z.boolean(), authorization: z.enum(["AUTO_LIVE","SHADOW_ONLY"]),
+  limits: z.object({
+    symbols: z.array(z.string().regex(/^[A-Z0-9]{1,20}$/)).min(1).max(20),
+    max_trade_risk: z.number().positive().max(.05), max_daily_loss: z.number().positive().max(.2),
+    max_drawdown: z.number().positive().max(.5), max_slippage: z.number().positive().max(.02),
+    max_positions: z.number().int().min(1).max(20), max_orders_per_hour: z.number().int().min(1).max(100),
+    max_consecutive_losses: z.number().int().min(1).max(20), cooldown_seconds: z.number().int().min(0).max(86400),
+  }).strict(),
+}).strict();
+
 const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; account?: true }> = {
+  "/api/quant/trading/live-mandate": { upstream: "/trading/live-mandate", body: liveMandate, account: true },
+  "/api/quant/trading/protection-change": { upstream: "/trading/protection-change", account:true,
+    body:z.object({account_id:signalId,root_id:z.uuid(),request_id:z.uuid(),
+      expected_revision:z.number().int().nonnegative(),
+      action:z.enum(["MOVE_STOP","ADJUST_TAKE_PROFIT"]),price:z.number().positive()}).strict() },
+  "/api/quant/trading/emergency-stop": { upstream: "/trading/emergency-stop",
+    body: z.object({account_id: signalId}).strict(), account: true },
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -227,7 +246,11 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/evidence": { upstream: "/strategy/evidence",
     query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
   "/api/quant/strategy/entry-pool": { upstream: "/strategy/entry-pool",
-    query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/) }), account: true },
+    query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
+      execution_mode: z.enum(["SHADOW","LIVE"]).optional() }), account: true },
+  "/api/quant/trading/plan-evidence": { upstream: "/trading/plan-evidence", query: strategyAccount, account: true },
+  "/api/quant/trading/review-order": { upstream: "/trading/review-order",
+    query: strategyAccount.extend({ id: z.uuid() }), account: true },
   "/api/quant/strategy/match-preview": { upstream: "/strategy/match-preview",
     query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/) }), account: true },
   "/api/quant/strategy/review-discussion": { upstream: "/strategy/review-discussion",
@@ -407,6 +430,9 @@ const workbenchReads = {
   strategy_evidence: "/api/quant/strategy/evidence",
   strategy_revalidation: "/api/quant/strategy/revalidation",
   match_preview: "/api/quant/strategy/match-preview",
+  entry_pool: "/api/quant/strategy/entry-pool",
+  plan_evidence: "/api/quant/trading/plan-evidence",
+  order_review: "/api/quant/trading/review-order",
   research_jobs: "/api/quant/strategy/research-jobs",
   research_job: "/api/quant/strategy/research-job",
   research_campaigns: "/api/quant/strategy/research-campaigns",

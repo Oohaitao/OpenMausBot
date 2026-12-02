@@ -60,3 +60,19 @@
 
 - Python 研究冻结数据源代码：`research_dataset.py` 从原 ClickHouse 分钟行情及 PostgreSQL 因子记录生成账户范围的冻结数据，复用原 `alpha_research_dataset_v2` 工件格式与哈希重读协议。冻结模块尚未绑定完整 AI_PYTHON 调度，原运行入口仍保持禁用。
 - Python 实验执行源码已复用原 AST 约束、子进程时限、资源额度、哈希回执、单槽锁与实验表。新适配要求独立非 root UID/GID，不允许模型生成的代码以 Bot/API 身份运行；该执行模式不构成强恶意代码隔离。实验记录只作为研究证据。完整 AI_PYTHON 任务调度仍未接通，本轮不执行。
+
+### Native shadow cycle (source migration)
+
+The separate shadow_cycle_worker.py and shadow_risk_worker.py are opt-in source entrypoints. Their dispatch owner flags must remain unset until exclusive ownership is confirmed and migration validation is authorized. The cycle requires an explicit positive QUANT_SHADOW_CYCLE_TOKEN_BUDGET. Risk evidence has a native-only Redis scope and configuration revision; it is not live order authorization. Account-specific market profile projection, role memory recall, live execution and admission/revalidation remain incomplete. Do not deploy or start these workers during source-only migration.
+
+### Native live receipt observation (source migration)
+
+The opt-in live_reconciliation_worker.py reads authenticated order and fill evidence using the existing capital binding and wallet. It saves native_reconciliation and native_fill_ledger in the original journal payload, without replacing original execution state, position ownership, protection proof, or mandate. A successful receipt observation is not execution permission, and funding coverage is not inferred from trade receipts. QUANT_LIVE_RECONCILIATION_OWNER must remain empty until the existing writer handoff and runtime validation are authorized. No exchange order writer or protection recovery is enabled by this worker.
+
+### Independent live risk observation (source migration)
+
+The optional live_risk_observation_worker.py reads authenticated account balance, positions, protections and existing capital/risk records. It produces a distinct native observation, never the original execution-ready heartbeat. Observations are invalidated by changed account/journal/capital context or expiry. Leave QUANT_LIVE_RISK_OBSERVATION_OWNER unset during source migration. It does not create capital baselines, change mandates, send or recover orders, or grant execution permission.
+
+### Native LIVE execution integration (source migration only)
+
+The existing cycle worker has an opt-in LIVE lane, using the native execution gate, durable entry signal/journal transaction, and the two venue adapters. Existing receipt reconciliation consumes native protection-management records, performs owned protection recovery and holding-expiry actions, and retains unresolved history and incomplete cost coverage. The existing risk lane manages native capital state. All LIVE execution and owner settings remain disabled/unset in quant.env.example. Historical execution families, venue-triggered protection fill lineage, long receipt windows, account-specific model/market context and runtime acceptance are not complete. Do not deploy or start these workers during source-only migration.

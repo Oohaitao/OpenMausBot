@@ -107,6 +107,16 @@ def submit_revalidation(owner, account_id, version_id, request_key, *, submissio
             if not matches:
                 raise ValueError('REVALIDATION_PRESET_SCOPE_MISMATCH')
             submission = matches[0]
+            if expected_risk_policy_version is not None:
+                venue = connection.execute(text("""
+                    SELECT CASE WHEN a.execution_mode='LIVE' AND m.exchange IS NOT NULL
+                                THEN m.exchange ELSE s.values->>'market_source' END
+                    FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
+                    LEFT JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
+                    WHERE a.id=:account
+                """), {'account': account.id}).scalar_one_or_none()
+                if venue:
+                    submission = submission.model_copy(update={'execution_exchange': venue})
         elif submission.account_id != account.id:
             raise ValueError('RESEARCH_REQUEST_CONFLICT')
         request, window, snapshot = prepare_job(connection, owner, account, submission, version)

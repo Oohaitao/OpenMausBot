@@ -37,6 +37,8 @@ def configured_limits(connection, account_id, source, account_leverage):
         saved.pop('max_leverage', None)
         defaults.update(saved)
         defaults['max_leverage'] = account_leverage or defaults['max_leverage']
+    if account_leverage:
+        defaults['max_leverage'] = min(defaults['max_leverage'], account_leverage)
     return RiskLimits.model_validate(defaults)
 
 

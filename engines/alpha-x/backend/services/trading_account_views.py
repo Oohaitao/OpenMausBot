@@ -17,11 +17,17 @@ from services.evidence_hash import digest
 from services.trading_portfolio import _wallets, equity_series, row, rows
 from services.trading_risk_policy import configured_limits, runtime_policy
 from services.shadow_admission import evaluate_shadow_gate
+from services.trading_plans.shadow_risk_evidence import heartbeat_key as shadow_heartbeat_key
 from services.strategy_review import _policy as review_policy
-from services.trading_venue_positions import observe_connection, observe_open_orders
+from services.trading_venue_positions import observe_connection, observe_open_orders, observe_positions
+from services.trading_engines.live_mandate import authorization_evidence
+from services.trading_engines.live_risk_observation import heartbeat_key as live_observation_key, frozen_context as live_context
+from services.trading_engines.live_risk_observation import protection_evidence
 
 
-def _worker_heartbeat():
+def _worker_heartbeat(execution_mode):
+    if execution_mode == 'SHADOW' and os.getenv('QUANT_SHADOW_DISPATCH_OWNER') == 'openmausbot':
+        return read_cache('quant:worker:shadow-cycle').get('observed_at')
     client = market_redis()
     if client is None:
         return None
@@ -87,7 +93,7 @@ def trader(owner, account_id):
         ''', scope)
     return {'account': account, 'classic_strategy': legacy, 'adaptive_settings': adaptive,
             'agents': agents, 'bindings': bindings, 'active_strategies': strategies,
-            'cycles': cycles, 'worker_heartbeat_at': _worker_heartbeat() if account['engine_type'] == 'FACTOR_DRIVEN' else None}
+            'cycles': cycles, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
 
 
 def _execution_bindings(connection, scope):
@@ -138,27 +144,15 @@ def connection_probe(owner, identifier):
 def _protection_observations(mandate, wallet, journals):
     source = mandate['exchange']
     orders = observe_open_orders(source, wallet)
-    candidates = [order for order in orders['items'] if order['reduce_only'] and order['trigger_price'] is not None]
-    checked_at = int(time.time())
+    positions=observe_positions(source,wallet)
+    checked_at=int(time.time())
     for journal in journals:
-        if journal['state'] != 'PROTECTED':
+        if journal['state']!='PROTECTED':
             continue
-        client_id = journal['protection_client_id'] or journal['client_order_id']
-        matching = [order for order in candidates if order['symbol'] == journal['symbol']]
-        expected = {}
-        for kind, field in (('sl', 'stop_order_id'), ('tp', 'take_profit_order_id')):
-            identifier = journal[field]
-            if identifier is not None:
-                expected[kind] = any(order['order_id'] == identifier for order in matching)
-            elif source == 'hyperliquid':
-                cloid = '0x' + digest(client_id + ':' + kind)[:32]
-                expected[kind] = any(order['client_order_id'] == cloid for order in matching)
-        if orders['status'] != 'available':
-            expected = {kind: True for kind, present in expected.items() if present}
-        journal['observed_protection'] = {
-            'stop_loss': expected.get('sl'), 'take_profit': expected.get('tp'),
-            'coverage': orders['status'], 'checked_at': checked_at,
-        }
+        matches=[item for item in positions['items'] if item['symbol']==journal['symbol']]
+        position=matches[0] if len(matches)==1 and positions['status']=='available' else None
+        journal['observed_protection']={**protection_evidence({**journal,'source':source},orders,position),
+            'checked_at':checked_at,'position_coverage':positions['status']}
 
 
 def risk(owner, account_id):
@@ -167,7 +161,7 @@ def risk(owner, account_id):
         require_owned_account(account_id, owner, connection=connection)
         mandate = row(connection, '''
             SELECT mandate.enabled, mandate.revision, mandate.exchange, mandate.identity_binding_id,
-                mandate.policy_hash, mandate.updated_at, binding.status AS identity_status,
+                mandate.policy_hash, mandate.updated_at, mandate.limits, binding.status AS identity_status,
                 COALESCE(binding.write_enabled, false) AS identity_write_enabled,
                 binding.verified_at AS identity_verified_at,
                 mandate.limits->'max_positions' AS max_positions,
@@ -178,8 +172,37 @@ def risk(owner, account_id):
                 AND binding.exchange = mandate.exchange AND binding.environment = 'mainnet'
             WHERE mandate.account_id = :account AND mandate.owner_id = :owner
         ''', scope)
-        account = row(connection, 'SELECT engine_type, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
-        runtime_limits = configured_limits(connection, account_id, mandate['exchange'] if mandate else 'hyperliquid',
+        account = row(connection, 'SELECT engine_type, execution_mode, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
+        local_authorization=authorization_evidence(connection,owner,account_id) if account['engine_type']=='FACTOR_DRIVEN' else None
+        live_observation=None
+        if account['execution_mode']=='LIVE' and mandate and os.getenv('QUANT_LIVE_RISK_OBSERVATION_OWNER')=='openmausbot':
+            observed=read_cache(live_observation_key(account_id))
+            if observed:
+                live_observation={**observed,'current':False}
+                try:
+                    context=live_context(connection,owner,account_id)
+                    age=time.time()-observed['completed_at']
+                    live_observation['current']=(observed.get('scope')=='NATIVE_LIVE_OBSERVATION'
+                        and observed.get('account_id')==account_id
+                        and observed.get('context_identity')==context['identity']
+                        and 0<=age<=context['rules'].risk_heartbeat_timeout_seconds)
+                except (ValueError,KeyError,TypeError):
+                    pass
+                live_observation['orders_authorized']=False
+        if local_authorization is not None:
+            # A current observation can explain the remaining risk prerequisite,
+            # but never satisfy an execution fence that is not migrated yet.
+            local_authorization['native_risk_observation']={
+                'current':bool(live_observation and live_observation['current']),
+                'checks_passed':bool(live_observation and live_observation['current']
+                                    and live_observation['checks_passed']),
+                'orders_authorized':False,
+                'blockers':live_observation['blockers'] if live_observation else ['LIVE_RISK_OBSERVATION_UNAVAILABLE']}
+
+
+        native_shadow = account['execution_mode'] == 'SHADOW' and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER') == 'openmausbot'
+        adaptive = row(connection, "SELECT revision, values->>'market_source' AS source FROM adaptive_account_settings WHERE account_id = :account", scope) if native_shadow else None
+        runtime_limits = configured_limits(connection, account_id, adaptive['source'] if adaptive else mandate['exchange'] if mandate else 'hyperliquid',
                                            account['max_leverage'])
         classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
         limits = configured_limits(connection, account_id, classic['exchange'] if classic else 'hyperliquid',
@@ -221,9 +244,13 @@ def risk(owner, account_id):
             SELECT j.id, j.strategy_version_id, j.state, j.updated_at, j.client_order_id,
                 revision.client_order_id AS protection_client_id,
                 j.payload->'intent'->>'symbol' AS symbol,
+                COALESCE(CAST(j.payload->>'position_revision' AS integer),0) AS position_revision,
+                (j.state='PROTECTED' AND j.payload->>'parent_id' IS NULL) AS can_manage_protection,
                 COALESCE(j.payload->>'position_action', j.payload->>'management_action') AS position_action,
-                j.payload->'intent'->>'stop_loss' AS stop_loss,
-                j.payload->'intent'->>'take_profit' AS take_profit,
+                COALESCE(revision.payload->'protection_result'->>'stop_loss_trigger',
+                    j.payload->'protection_result'->>'stop_loss_trigger',j.payload->'intent'->>'stop_loss') AS stop_loss,
+                COALESCE(revision.payload->'protection_result'->>'take_profit_trigger',
+                    j.payload->'protection_result'->>'take_profit_trigger',j.payload->'intent'->>'take_profit') AS take_profit,
                 COALESCE(j.payload->'reconciliation'->>'order_id', j.payload->'exchange_result'->>'order_id') AS order_id,
                 COALESCE(j.payload->'reconciliation'->>'filled_quantity',
                     j.payload->'exchange_result'->>'filled_quantity') AS filled_quantity,
@@ -237,6 +264,12 @@ def risk(owner, account_id):
                     j.payload->'exchange_result'->'protection'->>'tp_order_id') AS take_profit_order_id,
                 j.payload->>'ledger_status' AS ledger_status, j.payload->>'fill_cost_status' AS fill_cost_status,
                 j.payload->>'reconcile_error' AS reconcile_error,
+                j.payload->'native_reconciliation'->>'fill_cost_status' AS native_receipt_status,
+                j.payload->'native_reconciliation'->>'observed_at' AS native_receipt_observed_at,
+                j.payload->'native_reconciliation'->'historical_binding_recorded' AS native_historical_binding_recorded,
+                j.payload->'native_reconciliation'->'assessment' AS native_order_assessment,
+                j.payload->'native_fill_ledger'->>'status' AS native_ledger_status,
+                j.payload->'native_fill_ledger'->>'funding_coverage' AS native_funding_coverage,
                 j.payload->>'management_action' IS NULL AND COALESCE(j.payload->>'exchange', '') IN ('binance', 'hyperliquid')
                     AS can_review_order
             FROM adaptive_execution_journal j LEFT JOIN adaptive_execution_journal revision
@@ -268,17 +301,23 @@ def risk(owner, account_id):
         journal.pop('protection_client_id', None)
     policy = runtime_policy(runtime_limits, account['max_leverage']) if account['engine_type'] == 'FACTOR_DRIVEN' else None
     heartbeat = read_cache(f'{os.environ.get("ADAPTIVE_NAMESPACE", "alpha:adaptive")}:risk:heartbeat:{account_id}') if policy else {}
+    if native_shadow:
+        heartbeat = read_cache(shadow_heartbeat_key(account_id))
     completed = heartbeat.get('completed_at')
     report = None
     if policy and isinstance(completed, (int, float)) and math.isfinite(completed):
         age = time.time() - completed
         verified = (heartbeat.get('ready') is True and heartbeat.get('policy_hash') == digest(policy.model_dump())
-                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds)
+                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds
+                    and (not native_shadow or (adaptive is not None and heartbeat.get('scope') == 'NATIVE_SHADOW'
+                         and heartbeat.get('account_id') == account_id
+                         and heartbeat.get('configuration_revision') == str(adaptive['revision']))))
         report = {'reported_ready': verified, 'completed_at': completed, 'age_seconds': age,
                   'policy_hash': heartbeat.get('policy_hash')}
-    return {'engine_type': account['engine_type'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
+    return {'engine_type': account['engine_type'], 'execution_mode':account['execution_mode'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
-            'review_snapshots': review_snapshots}
+            'review_snapshots': review_snapshots,'local_authorization':local_authorization,
+            'native_live_observation':live_observation}
 
 
 def _performance(history):
@@ -374,3 +413,16 @@ def attribution(owner, account_id):
             'hyperliquid_equity': snapshot_status,
             'strategy_performance': _strategy_performance(plans, live_ledgers),
             'performance': {source: _performance(items) for source, items in history.items()}}
+
+def plan_evidence(owner,account_id):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id,owner,connection=connection)
+        params={'account':account_id}
+        plans=rows(connection, """SELECT id,symbol,origin_strategy_version_id,state,revision,execution_mode,
+            created_at,payload FROM adaptive_trading_plans
+            WHERE account_id=:account ORDER BY created_at DESC,id DESC LIMIT 100""",params)
+        journals=rows(connection, """SELECT id,strategy_version_id,intent_id,client_order_id,state,
+            updated_at,payload FROM adaptive_execution_journal
+            WHERE account_id=:account ORDER BY updated_at DESC,id DESC LIMIT 100""",params)
+    return {'plans':plans,'execution_journal':journals,'limit_per_collection':100,
+            'authority':'READ_ONLY','orders_authorized':False}

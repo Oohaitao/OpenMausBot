@@ -1,0 +1,75 @@
+"""Original agent-run records backed by the Bot's professional task receipt."""
+from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid5
+import time
+
+from sqlalchemy import text
+
+from services.evidence_hash import canonical_json, digest
+from services.professional_quant import run_professional
+from services.research_budget import deadline
+from services.trading_settings import trading_write_engine
+from .cycle_guard import remaining_deadline
+
+
+def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
+    if role not in ('analysis','decision'):
+        raise ValueError('CYCLE_ROLE_INVALID')
+    run_id=str(uuid5(NAMESPACE_URL,f"openmausbot:quant-cycle:{envelope['cycle_id']}:{role}"))
+    mode=envelope['execution_mode']
+    if mode not in ('SHADOW','LIVE'):
+        raise ValueError('CYCLE_EXECUTION_MODE_INVALID')
+    args={'run':run_id,'account':account,'owner':owner,'role':role,'snapshot':envelope['snapshot_id'],'mode':mode}
+    metadata={'engine_type':'FACTOR_DRIVEN','execution_mode':mode,'cycle_id':envelope['cycle_id'],
+              'snapshot_hash':digest(facts),'request_facts':facts}
+    started=time.monotonic()
+    with trading_write_engine().begin() as connection:
+        timeout=connection.execute(text("""
+            SELECT c.timeout_seconds FROM account_agent_configs c JOIN accounts a ON a.id=c.account_id
+            WHERE c.account_id=:account AND a.user_id=:owner AND a.execution_mode=:mode
+              AND a.is_deleted IS FALSE AND c.agent_key=:role AND c.enabled IS TRUE
+        """),args).scalar_one_or_none()
+        if timeout is None or timeout<=0:
+            raise ValueError('CYCLE_AGENT_DISABLED')
+        inserted=connection.execute(text("""
+            INSERT INTO agent_runs (run_id,account_id,agent_key,snapshot_id,status,started_at,prompt_metadata)
+            VALUES (:run,:account,:role,:snapshot,'running',:started,CAST(:metadata AS json))
+            ON CONFLICT(run_id) DO NOTHING
+        """),{**args,'started':datetime.now(timezone.utc),'metadata':canonical_json(metadata)}).rowcount
+        if not inserted:
+            previous=connection.execute(text("""
+                SELECT status,prompt_metadata FROM agent_runs
+                WHERE run_id=:run AND account_id=:account AND agent_key=:role
+            """),args).mappings().one()
+            saved=previous['prompt_metadata']
+            if previous['status']=='completed' and saved['snapshot_hash']==metadata['snapshot_hash']:
+                return schema.model_validate(saved['result']),run_id
+            raise ValueError('CYCLE_AGENT_RECEIPT_UNRESOLVED')
+    status,error='failed','CYCLE_AGENT_INTERRUPTED'
+    clock=deadline.set(min(remaining_deadline(envelope),time.monotonic()+timeout))
+    try:
+        result,receipt=run_professional(role,f'quant-cycle-{run_id}',
+            'Return the original adaptive structured contract. Use only supplied evidence and approved strategy rules. '
+            f'This is a {mode} account. The platform alone evaluates intents and controls execution. '
+            'Return WAIT or no selection when evidence is insufficient.',
+            facts,schema.model_json_schema(),token_budget,
+            business_ref={'module':'quant','kind':'trading_cycle','id':run_id})
+        parsed=schema.model_validate(result)
+        status,error='completed',None
+        metadata.update(result=parsed.model_dump(),professional_receipt=receipt)
+    except (ValueError,KeyError,TypeError) as exc:
+        status,error='failed',str(exc)[:100]
+        metadata['error_code']=error
+        raise ValueError('CYCLE_AGENT_FAILED') from exc
+    finally:
+        deadline.reset(clock)
+        # Keep the original role/run identifier; the Bot receipt contains the real
+        # selected and actual model. Do not invent a legacy provider/model id.
+        with trading_write_engine().begin() as connection:
+            connection.execute(text("""
+                UPDATE agent_runs SET status=:status,error_code=:error,finished_at=:finished,
+                    latency_ms=:latency,prompt_metadata=CAST(:metadata AS json)
+                WHERE run_id=:run AND account_id=:account AND agent_key=:role AND status='running'
+            """),{**args,'status':status,'error':error,'finished':datetime.now(timezone.utc),
+                    'latency':int((time.monotonic()-started)*1000),'metadata':canonical_json(metadata)})
+    return parsed,run_id

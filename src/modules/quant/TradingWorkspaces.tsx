@@ -7,7 +7,7 @@ import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
   FillAttribution, PortfolioSource, PositionCoverage, TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
-  TradingRiskReview, TradingTrader,
+  TradingRiskReview, TradingTrader, LiveMandateLimits,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -780,6 +780,86 @@ function ConnectionLinks({ connection, revision, onChanged, onRemoved }: {
   </div>;
 }
 
+const MANDATE_DEFAULTS: LiveMandateLimits = {
+  symbols: ["BTC", "ETH"], max_trade_risk: .005, max_daily_loss: .02, max_drawdown: .1,
+  max_slippage: .002, max_positions: 2, max_orders_per_hour: 4, max_consecutive_losses: 3, cooldown_seconds: 3600,
+};
+const MANDATE_FIELDS = [
+  ["max_trade_risk","trading.mandateTradeRisk",.000001,.05,.000001],
+  ["max_daily_loss","trading.dailyLossLimit",.000001,.2,.000001],
+  ["max_drawdown","trading.drawdownLimit",.000001,.5,.000001],
+  ["max_slippage","trading.mandateSlippage",.000001,.02,.000001],
+  ["max_positions","trading.mandatePositions",1,20,1],
+  ["max_orders_per_hour","trading.mandateOrderRate",1,100,1],
+  ["max_consecutive_losses","trading.mandateLossStreak",1,20,1],
+  ["cooldown_seconds","trading.mandateCooldown",0,86400,1],
+] as const;
+
+function LiveMandateEditor({accountId,data,onSaved}: {accountId:number;data:TradingRisk;onSaved:()=>void}) {
+  const [exchange,setExchange]=useState<QuantSource>(data.mandate?.exchange ?? "binance");
+  const [draft,setDraft]=useState<LiveMandateLimits>(data.mandate?.limits ?? MANDATE_DEFAULTS);
+  const [symbols,setSymbols]=useState(draft.symbols.join(", "));
+  const [enabled,setEnabled]=useState(false);
+  const [confirm,setConfirm]=useState<"save"|"stop"|null>(null);
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function submit(action:"save"|"stop") {
+    setPending(true);setError("");
+    try {
+      const body=action==="stop"?{account_id:accountId}:{
+        account_id:accountId,expected_revision:data.mandate?.revision??0,exchange,enabled,
+        authorization:enabled?"AUTO_LIVE":"SHADOW_ONLY",
+        limits:{...draft,symbols:symbols.split(",").map(value=>value.trim().toUpperCase()).filter(Boolean)},
+      };
+      await api("/api/quant/trading/"+(action==="stop"?"emergency-stop":"live-mandate"),{
+        method:"POST",body:JSON.stringify(body),
+      });
+      setEnabled(false);onSaved();
+    } catch (failure) {
+      setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));
+    } finally {setPending(false);setConfirm(null);}
+  }
+  return <Panel title="trading.mandateSettings">
+    <p className="text-sm text-ink-secondary">{t("trading.mandateSettingsHelp")}</p>
+    <form className="space-y-3" onSubmit={event=>{
+      event.preventDefault();
+      if(enabled || data.mandate?.enabled)setConfirm("save");else void submit("save");
+    }}>
+      <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.source")}
+          <select className={CONTROL} value={exchange} disabled={Boolean(data.mandate)}
+            onChange={event=>setExchange(event.target.value as QuantSource)}>
+            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.mandateSymbols")}
+          <input className={CONTROL} value={symbols} required onChange={event=>setSymbols(event.target.value)} />
+        </label>
+        {MANDATE_FIELDS.map(([key,label,min,max,step])=><label key={key} className="grid gap-1 text-xs text-ink-secondary">
+          {t(label)}
+          <input className={CONTROL} type="number" min={min} max={max} step={step} required
+            value={draft[key]} onChange={event=>setDraft(old=>({...old,[key]:Number(event.target.value)}))}/>
+        </label>)}
+      </fieldset>
+      <label className="flex gap-2 items-center text-sm">
+        <input type="checkbox" checked={enabled} disabled={pending}
+          onChange={event=>setEnabled(event.target.checked)}/>{t("trading.explicitLiveAuthorization")}
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button className={CONTROL} type="submit" disabled={pending}>{t("trading.saveMandate")}</button>
+        {data.mandate && <button className={CONTROL+" text-danger"} type="button" disabled={pending}
+          onClick={()=>setConfirm("stop")}>{t("trading.emergencyStop")}</button>}
+      </div>
+    </form>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    <ConfirmDialog open={confirm!==null} pending={pending}
+      title={t(confirm==="stop"?"trading.emergencyStop":"trading.saveMandate")}
+      body={t(confirm==="stop"||!enabled?"trading.emergencyStopHelp":"trading.explicitLiveHelp")}
+      confirmLabel={t(confirm==="stop"?"trading.emergencyStop":"trading.saveMandate")}
+      onConfirm={()=>{if(confirm)void submit(confirm);}} onCancel={()=>{if(!pending)setConfirm(null);}}/>
+  </Panel>;
+}
+
 export function RiskWorkspace() {
   const workspace = useAccountWorkspace<TradingRisk>("risk", RISK_LISTS, 30_000);
   const data = workspace.query?.data;
@@ -818,6 +898,30 @@ export function RiskWorkspace() {
           ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
         ]} />
       </Panel>
+      {workspace.account && data.engine_type==="FACTOR_DRIVEN" && <LiveMandateEditor
+        key={workspace.account.id+":"+ (data.mandate?.revision??0)} accountId={workspace.account.id}
+        data={data} onSaved={workspace.refresh}/>}
+      {data.native_live_observation && <Panel title="trading.nativeLiveObservation">
+        <Fields fields={[
+          ["trading.observedAt", formatTime(data.native_live_observation.completed_at)],
+          ["trading.nativeObservationCurrent", status(data.native_live_observation.current)],
+          ["trading.nativeObservationPassed", status(data.native_live_observation.current && data.native_live_observation.checks_passed)],
+          ["trading.reason", data.native_live_observation.blockers.join(", ")],
+        ]} />
+        <details><summary className="cursor-pointer">{t("trading.executionEvidence")}</summary>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.native_live_observation, null, 2)}</pre>
+        </details>
+      </Panel>}
+      {data.local_authorization && <Panel title="trading.localAuthorization">
+        <Fields fields={[
+          ["trading.state", data.local_authorization.scope],
+          ["trading.reason", [...data.local_authorization.local_blockers, ...data.local_authorization.remaining_gates].join(", ")],
+          ["trading.observedAt", formatTime(data.local_authorization.checked_at)],
+        ]} />
+        <details><summary className="cursor-pointer">{t("trading.executionEvidence")}</summary>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.local_authorization, null, 2)}</pre>
+        </details>
+      </Panel>}
       <Panel title="trading.bindings"><BindingRecords bindings={data.bindings} /></Panel>
       <Panel title="trading.admissions">
         <Records columns={["trading.strategy", "trading.state", "trading.reason", "trading.shadowObservedSeconds",
@@ -851,14 +955,30 @@ export function RiskWorkspace() {
                 ["trading.ledgerStatus", item.ledger_status ?? item.fill_cost_status],
                 ["trading.reason", item.reconcile_error],
               ]} />
+              {item.native_receipt_observed_at && <details className="py-1">
+                <summary className="cursor-pointer">{t("trading.nativeReceiptEvidence")}</summary>
+                <Fields fields={[
+                  ["trading.nativeReceiptStatus", item.native_receipt_status],
+                  ["trading.ledgerStatus", item.native_ledger_status],
+                  ["trading.nativeFundingCoverage", item.native_funding_coverage],
+                  ["trading.nativeHistoricalBinding", item.native_historical_binding_recorded == null ? null : status(item.native_historical_binding_recorded)],
+                  ["trading.orderAssessment", item.native_order_assessment?.suggested_state],
+                  ["trading.reason", item.native_order_assessment?.blockers.join(", ")],
+                  ["trading.observedAt", formatTime(Number(item.native_receipt_observed_at))],
+                ]} />
+              </details>}
               {item.observed_protection && <Fields fields={[
                 ["trading.venueObservation", t(POSITION_STATES[item.observed_protection.coverage])],
                 ["trading.observedAt", formatTime(item.observed_protection.checked_at)],
                 ["trading.venueStopOrder", protectionPresence(item.observed_protection.stop_loss)],
                 ["trading.venueTakeProfitOrder", protectionPresence(item.observed_protection.take_profit)],
+                ["trading.protectionStatus", item.observed_protection.fully_confirmed == null ? null : status(item.observed_protection.fully_confirmed)],
               ]} />}
               {workspace.account && item.can_review_order &&
                 <OrderReview account={workspace.account.id} id={item.id} />}
+              {workspace.account && item.can_manage_protection && item.position_revision!=null &&
+                <ProtectionChangeEditor key={item.id+":"+item.position_revision} account={workspace.account.id}
+                  item={item} onSaved={workspace.refresh}/> }
             </details>,
             formatTime(item.updated_at),
           ] }))} />
@@ -871,6 +991,51 @@ export function RiskWorkspace() {
       </Panel>
     </>}
   </section>;
+}
+
+function ProtectionChangeEditor({account,item,onSaved}:{
+  account:number;item:TradingRisk["journals"][number];onSaved:()=>void;
+}) {
+  const [action,setAction]=useState<"MOVE_STOP"|"ADJUST_TAKE_PROFIT">("MOVE_STOP");
+  const [price,setPrice]=useState(String(item.stop_loss??""));
+  const [pending,setPending]=useState(false);
+  const [confirm,setConfirm]=useState(false);
+  const [error,setError]=useState("");
+  const [requestId,setRequestId]=useState(()=>crypto.randomUUID());
+  async function submit() {
+    setPending(true);setError("");
+    try {
+      await api("/api/quant/trading/protection-change",{method:"POST",body:JSON.stringify({
+        account_id:account,root_id:item.id,expected_revision:item.position_revision,
+        request_id:requestId,action,price:Number(price),
+      })});
+      setRequestId(crypto.randomUUID());setConfirm(false);onSaved();
+    } catch (failure) {setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally {setPending(false);}
+  }
+  return <div className="space-y-2 border-t border-hairline pt-2">
+    <form className="flex flex-wrap gap-2 items-end" onSubmit={event=>{event.preventDefault();setConfirm(true);}}>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.protectionChange")}
+        <select className={CONTROL} value={action} disabled={pending} onChange={event=>{
+          const next=event.target.value as typeof action;setAction(next);
+          setPrice(String((next==="MOVE_STOP"?item.stop_loss:item.take_profit)??""));
+          setRequestId(crypto.randomUUID());
+        }}>
+          <option value="MOVE_STOP">{t("trading.stopPrice")}</option>
+          <option value="ADJUST_TAKE_PROFIT">{t("trading.takeProfitPrice")}</option>
+        </select>
+      </label>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.protectionNewPrice")}
+        <input className={CONTROL+" w-32"} type="number" min={Number.MIN_VALUE} step="any" value={price}
+          disabled={pending} required onChange={event=>{setPrice(event.target.value);setRequestId(crypto.randomUUID());}}/>
+      </label>
+      <button className={CONTROL} disabled={pending} type="submit">{t("trading.protectionSubmit")}</button>
+    </form>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    <ConfirmDialog open={confirm} pending={pending} title={t("trading.protectionChange")}
+      body={t("trading.protectionChangeHelp")} confirmLabel={t("trading.protectionSubmit")}
+      onConfirm={()=>void submit()} onCancel={()=>{if(!pending)setConfirm(false);}}/>
+  </div>;
 }
 
 function OrderReview({ account, id }: { account: number; id: string }) {
@@ -900,6 +1065,8 @@ function OrderReview({ account, id }: { account: number; id: string }) {
       ["trading.order", result.order_id], ["trading.venueOrderStatus", result.status],
       ["trading.executedQuantity", formatNumber(result.filled_quantity)],
       ["trading.journalFilledQuantity", formatNumber(result.recorded_quantity)],
+      ["trading.orderAssessment", result.assessment?.suggested_state],
+      ["trading.reason", result.assessment?.blockers.join(", ")],
       ["trading.observedAt", formatTime(result.observed_at)],
     ]} /></div>}
     {result?.quantity_differs && <p className="text-sm text-warning">{t("trading.orderQuantityDiffers")}</p>}

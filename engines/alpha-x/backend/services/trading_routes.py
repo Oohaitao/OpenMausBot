@@ -6,11 +6,13 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from services.strategy_schema import ExecutionTimeframe, MatchingTimeframe
-from services.trading_account_views import attribution, connection_probe, connections, risk, trader
+from services.trading_account_views import attribution, connection_probe, connections, risk, trader, plan_evidence
 from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
 from services.trading_execution_identity import verify_identity
+from services.trading_engines.live_mandate import MandateWrite,save_mandate,emergency_stop
+from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
 from services.trading_portfolio import account_positions, portfolio
 from services.trading_plan_settings import cancel_pending_entry
@@ -157,6 +159,16 @@ def review_recorded_risk(x_quant_user_id: OwnerId, draft: RiskReview):
     return review_risk(x_quant_user_id, draft)
 
 
+@router.get('/plan-evidence')
+def read_plan_evidence(x_quant_user_id: OwnerId,account_id: AccountId):
+    return plan_evidence(x_quant_user_id,account_id)
+
+
+@router.get('/review-order')
+def read_order_review_tool(x_quant_user_id: OwnerId, account_id: AccountId, id: UUID):
+    return review_order(x_quant_user_id, account_id, id)
+
+
 @router.post('/review-order')
 def read_order_review(x_quant_user_id: OwnerId, draft: OrderReview):
     return review_order(x_quant_user_id, draft.account_id, draft.id)
@@ -170,3 +182,23 @@ def read_attribution(x_quant_user_id: OwnerId, account_id: AccountId):
 @router.post('/cancel-entry')
 def cancel_entry(x_quant_user_id: OwnerId, draft: CancelShadowEntry):
     return cancel_pending_entry(x_quant_user_id, draft)
+
+
+class EmergencyStop(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+
+
+@router.post('/live-mandate')
+def write_live_mandate(x_quant_user_id:OwnerId,draft:MandateWrite):
+    return save_mandate(x_quant_user_id,draft)
+
+
+@router.post('/emergency-stop')
+def stop_live_mandate(x_quant_user_id:OwnerId,draft:EmergencyStop):
+    return emergency_stop(x_quant_user_id,draft.account_id)
+
+
+@router.post('/protection-change')
+def write_protection_change(x_quant_user_id:OwnerId,draft:UserProtectionChange):
+    return user_protection_change(x_quant_user_id,draft)

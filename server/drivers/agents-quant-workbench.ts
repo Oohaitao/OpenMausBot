@@ -4,7 +4,7 @@ import type { Json } from "./agents-client.ts";
 
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
 export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution",
-  "strategy_versions", "strategy_evidence", "strategy_revalidation", "match_preview", "research_jobs", "research_job", "research_links", "research_campaigns",
+  "strategy_versions", "strategy_evidence", "strategy_revalidation", "match_preview", "entry_pool", "plan_evidence", "order_review", "research_jobs", "research_job", "research_links", "research_campaigns",
   "research_submit", "research_cancel", "research_resume", "research_campaign_start", "research_campaign_finalize",
   "backtest_submit", "revalidate_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
   "python_experiment", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
@@ -13,6 +13,7 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
   description: "Read the authorized quant workspace and its saved records. Start with accounts to resolve the trader ID. "
     + "Strategy evidence includes formal seats, active versions, matching reasons, approvals and admission; strategy_revalidation reads the latest REVALIDATE status and approval currency for an approved or suspended version. Match preview scores the formal pool for the supplied market source and symbol. "
+    + "Entry pool reads formal ready opportunities for the specified SHADOW/LIVE account mode. Plan evidence reads durable plans and execution journals; order_review reads actual venue evidence for a journal id. These actions do not submit orders. "
     + "Research job reads progress, professional receipts, frozen dataset hash, experiments, saved strategy versions and validation evidence. Research links lists jobs filed from this task. "
     + "Research campaigns lists account campaigns, global freeze membership, formal replay evaluations and linked reviews. "
     + "Classic bindings, classic backtests and classic backtest read saved bound-program backtest configurations, histories and trigger logs (same-window replay, not independent OOS). "
@@ -29,6 +30,8 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
       account_id: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
       symbol: { type: "string", maxLength: 48 },
       source: { type: "string", enum: [...QUANT_SOURCES] },
+      id: { type: "string", format: "uuid", description: "Execution journal ID for order_review." },
+      execution_mode: { type: "string", enum: ["SHADOW","LIVE"] },
       job_id: { type: "string", format: "uuid" },
       campaign_id: { type: "string", format: "uuid" },
       accept_interrupted: { type: "boolean", description: "Exclude interrupted campaign topics when finalizing a WAITING_CONTINUATION campaign." },
