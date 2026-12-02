@@ -357,7 +357,7 @@
 - 文件：entry_candidate_service.py、live_execution_gate.py、live_submission_record.py。
 - 内容：真实账户 LIVE mode、授权交易所、审批及准入、风险版本、全池比较、LIVE 专属信号 ID 与原事件事务预留；独立风险观测必须与当前资本上下文一致。实际写入入口默认禁用。
 - 剩余：与实际执行事务、恢复及完整专业模型周期联动；运行验收未执行。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 2026-12-03 · [C04-T05] 原提交事务连接双交易适配器
 
@@ -365,7 +365,7 @@
 - 文件：live_executor.py、live_submission_record.py。
 - 内容：真实身份、原持仓归属、风险预算/止损/保护/管理动作、全池比较、信号预留与订单日志同事务；提交后由绑定原日志与租约的 guard 执行单次交易所调用，保存真实结果或 UNKNOWN，不重发。交易所返回成交仍须实际回执及持仓确认，暂不标为 PROTECTED。
 - 剩余：原专业 LIVE 周期调用、完整恢复与资金费、运行验收；实盘开关默认禁用，不启动任何业务。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 2026-12-03 · [C05-T05] 正式订单家族状态与闭仓对账
 
@@ -373,7 +373,7 @@
 - 文件：live_recovery.py、live_closed_result.py、live_reconciliation_worker.py。
 - 内容：真实累计成交、费用及原账本重建；实际仓位与账本吻合后按原状态机写回 PROTECTED/RECONCILED/CANCELLED，否则保留 RECONCILIATION_REQUIRED；订单原始成交与净仓位分别保存；闭仓资金费、全标的成交覆盖与原资本结果回执。历史日志仍按原只读证据路径。
 - 剩余：长窗口分页、外部保护触发成交归属、历史资本绑定迁移、残留保护清理及运行验收。不得把不完整资金费当作已确认净收益。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 2026-12-03 · [C08-T03] 实际保护恢复核心
 
@@ -381,7 +381,7 @@
 - 文件：live_recovery.py、live_reconciliation_worker.py。
 - 内容：新家族的终态真实回执与实际仓位完全一致后，原身份、租约、持仓归属与稳定 client ID 约束下调用对应交易所 protect，确认完整保护对才写回；失败保留原对账阻塞并关闭新增风险授权。默认不启用。
 - 剩余：历史家族、保护触发平仓、残留保护撤除、完整 MOVE_STOP/ADJUST_TAKE_PROFIT 实盘周期及超时风险处置。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 2026-12-03 · [C07-T04] 原实盘资本状态管理及独立风险处置
 
@@ -389,7 +389,7 @@
 - 文件：live_capital.py、live_risk_observation_worker.py、live_recovery.py、quant.env.example。
 - 内容：原资本表、实际权益峰值、UTC 日首次真实观察基线、亏损冷却、闭仓已确认费用/资金费结果恰好一次记账，独立风险 Lane 超出真实亏损/回撤限制时关闭新增风险授权。仅无历史日志的新账户可从认证权益初始化资本基线，不重置历史丢失基线。资金费未核实不计为已实现净收益。
 - 剩余：旧资本基线恢复、迟到历史盈亏排序、完整风险保护及自动持仓到期处置；默认不开启，不启动 Worker。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 
 ### 2026-12-03 · [T07-T01] 原生机会池、交易计划及订单核对工具
@@ -398,7 +398,7 @@
 - 文件：entry_candidate_service.py、quant_api.py、trading_account_views.py、trading_routes.py、server/routes/quant.ts、server/drivers/agents-quant-workbench.ts。
 - 内容：原 quant_workbench 增量接入 entry_pool、plan_evidence、order_review；原账户鉴权、实际记录、LIVE/SHADOW 范围，原 risk、portfolio、positions 保留。专业工具不能直接发送订单或授权资本；执行仍通过内部确定性业务事务。
 - 剩余：专业 LIVE 模型周期与用户明确管理动作适配；全部源码未做运行验收。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 
 ### 2026-12-03 · [C04-T06 / T07-T02] 现有交易周期调用链及业务工具
@@ -408,7 +408,7 @@
 - 现有周期 Worker 区分 SHADOW 和 LIVE，LIVE 要求显式所有权及关闭默认开关、原资本/风控/恢复 Lane 与独立预算；使用原专业分析、决策回执、LIVE 机会池、持仓原策略、风险与信号预留、提交事务、双交易所适配器，禁止通过工具直接发送订单。
 - 真实行情与资金数据中的 Decimal 转为原数值字符串供模型证据；执行报价重新检查模型参考价，保留实际可用资金、已用保证金、仓位及止损风险限制。
 - 仍缺账户专用行情投影、角色 GBrain 记忆召回及完整模型绑定；原用户管理动作 UI 未迁完。未部署或运行。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 2026-12-03 · [C08-T04 / C05-T06] 实际保护调整、恢复与费用解耦
 
@@ -417,7 +417,7 @@
 - 原 MOVE_STOP / ADJUST_TAKE_PROFIT 用独立管理日志提交，核对根订单 revision、保护只收紧、实际止盈距离及原身份；复用既有对账 Lane 实际恢复，确认完整保护对后更新持仓 revision。无原生请求标记的历史家族保留只读。
 - 确认真实终态累计数量与实际持仓吻合时，即使费用回执尚不完整，也可恢复已归属保护并保存独立真实保护证据；正式成交账本和资本损益继续保持未完成，不借此开放新增风险。
 - 已知剩余：交易所保护触发生成的实际成交 ID 与原条件订单归属、历史家族完整接管、长窗口分页；这些不能以净持仓变化或全标的汇总替代。若保护恢复无法确认，关闭新增风险授权并保留待对账。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 2026-12-03 · [C07-T05] 原持仓到期确定性处置
 
@@ -425,7 +425,7 @@
 - 文件：live_recovery.py、live_reconciliation_worker.py。
 - 原资本亏损阈值及异常恢复禁用 mandate 时，在同事务写入原 adaptive_engine_events 风险事件；复用原风控中心事件读取。按原冻结 holding_policy 最大持有时间处理，不依赖模型；调用已迁原执行事务，仅使用已确认归属、真实仓位、reduce-only、当前绑定及租约。仅在确认上一尝试终态零成交时、且原重试次数允许时，允许另一个确定性 intent；未知结果永不重发。
 - 仍缺历史家族接管、非原生保护触发成交证明、未确认持仓的完整独立风险处置。已记录跨日资本、历史损益排序等阻塞。
-- Git commit：待提交。
+- Git commit：301bf53ceb9c510d390b7c61fdb6eb5f0f06ade9。
 
 ### 本批范围核对
 
