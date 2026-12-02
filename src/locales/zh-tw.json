@@ -12117,6 +12117,8 @@
   "quant.largeOrders": "大單成交",
   "strategy.title": "策略實驗室",
   "monitoring.service.matchingWorker": "影子策略配對 Worker",
+  "monitoring.service.shadowCycleWorker": "影子交易週期 Worker",
+  "monitoring.service.shadowRiskWorker": "影子風控 Worker",
   "monitoring.service.researchWorker": "研究程序",
   "monitoring.service.newsWorker": "新聞程序",
   "monitoring.service.signalWorker": "訊號程序",

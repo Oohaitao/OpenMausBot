@@ -198,7 +198,7 @@ def reserve_signal(connection,owner,account,symbol,source,version_id,*,pool):
     now=int(time.time())
     if now>=candidate['signal_valid_until']:
         raise ValueError('ENTRY_SIGNAL_EXPIRED')
-    snapshots=persist_pool_evidence(connection,owner,account,current)
+    snapshots=persist_pool_evidence(connection,owner,account,pool)
     changed=connection.execute(text("""
         INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,
             event_key,occurred_at,available_at,payload)

@@ -17,11 +17,14 @@ from services.evidence_hash import digest
 from services.trading_portfolio import _wallets, equity_series, row, rows
 from services.trading_risk_policy import configured_limits, runtime_policy
 from services.shadow_admission import evaluate_shadow_gate
+from services.trading_plans.shadow_risk_evidence import heartbeat_key as shadow_heartbeat_key
 from services.strategy_review import _policy as review_policy
 from services.trading_venue_positions import observe_connection, observe_open_orders
 
 
-def _worker_heartbeat():
+def _worker_heartbeat(execution_mode):
+    if execution_mode == 'SHADOW' and os.getenv('QUANT_SHADOW_DISPATCH_OWNER') == 'openmausbot':
+        return read_cache('quant:worker:shadow-cycle').get('observed_at')
     client = market_redis()
     if client is None:
         return None
@@ -87,7 +90,7 @@ def trader(owner, account_id):
         ''', scope)
     return {'account': account, 'classic_strategy': legacy, 'adaptive_settings': adaptive,
             'agents': agents, 'bindings': bindings, 'active_strategies': strategies,
-            'cycles': cycles, 'worker_heartbeat_at': _worker_heartbeat() if account['engine_type'] == 'FACTOR_DRIVEN' else None}
+            'cycles': cycles, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
 
 
 def _execution_bindings(connection, scope):
@@ -178,8 +181,10 @@ def risk(owner, account_id):
                 AND binding.exchange = mandate.exchange AND binding.environment = 'mainnet'
             WHERE mandate.account_id = :account AND mandate.owner_id = :owner
         ''', scope)
-        account = row(connection, 'SELECT engine_type, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
-        runtime_limits = configured_limits(connection, account_id, mandate['exchange'] if mandate else 'hyperliquid',
+        account = row(connection, 'SELECT engine_type, execution_mode, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
+        native_shadow = account['execution_mode'] == 'SHADOW' and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER') == 'openmausbot'
+        adaptive = row(connection, "SELECT revision, values->>'market_source' AS source FROM adaptive_account_settings WHERE account_id = :account", scope) if native_shadow else None
+        runtime_limits = configured_limits(connection, account_id, adaptive['source'] if adaptive else mandate['exchange'] if mandate else 'hyperliquid',
                                            account['max_leverage'])
         classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
         limits = configured_limits(connection, account_id, classic['exchange'] if classic else 'hyperliquid',
@@ -268,12 +273,17 @@ def risk(owner, account_id):
         journal.pop('protection_client_id', None)
     policy = runtime_policy(runtime_limits, account['max_leverage']) if account['engine_type'] == 'FACTOR_DRIVEN' else None
     heartbeat = read_cache(f'{os.environ.get("ADAPTIVE_NAMESPACE", "alpha:adaptive")}:risk:heartbeat:{account_id}') if policy else {}
+    if native_shadow:
+        heartbeat = read_cache(shadow_heartbeat_key(account_id))
     completed = heartbeat.get('completed_at')
     report = None
     if policy and isinstance(completed, (int, float)) and math.isfinite(completed):
         age = time.time() - completed
         verified = (heartbeat.get('ready') is True and heartbeat.get('policy_hash') == digest(policy.model_dump())
-                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds)
+                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds
+                    and (not native_shadow or (adaptive is not None and heartbeat.get('scope') == 'NATIVE_SHADOW'
+                         and heartbeat.get('account_id') == account_id
+                         and heartbeat.get('configuration_revision') == str(adaptive['revision']))))
         report = {'reported_ready': verified, 'completed_at': completed, 'age_seconds': age,
                   'policy_hash': heartbeat.get('policy_hash')}
     return {'engine_type': account['engine_type'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,

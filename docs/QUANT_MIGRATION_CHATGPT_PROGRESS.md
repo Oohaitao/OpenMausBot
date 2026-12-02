@@ -4,34 +4,35 @@
 - 全局台账：QUANT_MIGRATION_PROGRESS.md
 - 分派时源码基线：5ebc2da30
 - 开发分支：`migration/p0-trading`
-- 本次分派尚未开始；本文件为初始分组台账，不重置此前已完成的子任务。
+- 本次分派已开始；工作树 /tmp/omb-p0-trading，实际分支起点 1f1c34b0d。
 - 测试 / 构建 / 部署 / 生产业务调用：本阶段禁止执行。
 
 ## 分派任务
 
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
-| B06 | 候选机会池与决策消费 | DOING | TODO | — |
-| B07 | 连续影子交易 | DOING | TODO | — |
+| B06 | 候选机会池与决策消费 | DOING | DOING | 见本方流水 |
+| B07 | 连续影子交易 | DOING | DOING | B07-T01 |
 | B08 | 准入及再验证 | DOING | TODO | — |
-| C02 | 自动交易周期 | DOING | TODO | — |
-| C03 | 交易计划与持仓管理 | DOING | TODO | — |
+| C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
+| C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
 | C04 | 交易执行器 | TODO | TODO | — |
 | C05 | 订单及成交对账 | DOING | TODO | — |
-| C07 | 独立风控 | DOING | TODO | — |
+| C07 | 独立风控 | DOING | DOING | C07-T01 |
 | C08 | 持仓保护及恢复 | DOING | TODO | — |
 | C09 | 实盘授权及门禁 | DOING | TODO | — |
-| R03 | 决策机器人适配 | DOING | TODO | — |
+| R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
 | T07 | 交易执行工具 | DOING | TODO | — |
 
 ## 当前任务
 
-- 尚未领取；启动时先核对分支及最新源码。
+- 当前任务：B07/C07 连续影子调度与独立风控；完整模型账户上下文依赖仍需接入。
 
 ## 跨组契约与依赖
 
 | 编号 | 请求方 | 所需接口/字段与调用场景 | 负责方 | 状态 | 对应提交 |
 | --- | --- | --- | --- | --- | --- |
+| XT01 | ChatGPT | strategy_review._evidence(connection,owner,account,version_id,approved=True) 与 bundle_hash、blockers；评估 report 的 holding_policy/risk_policy_version 保持兼容，供机会池和准入读取 | Codex | DOING | 基线 5ebc2da30 |
 
 ## 实时开发流水
 
@@ -49,3 +50,112 @@
 - Git commit：待提交 / 实际 SHA
 - 下一任务：
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:48:48+08:00 · [R03-T01] 原分析与决策结构化契约
+
+- 父任务：R03 / B06
+- 状态：CODE_DONE（契约组件）
+- 原源码：agents/schemas.py、trading_plans/plan_service.py、pool_comparison.py。
+- 实际变更：trading_plans/decision_contract.py、pool_comparison.py。
+- 完成：原分析论点、全池选择、分批比较覆盖、计划动作与完整结构化意图；复用现有 RecordedIntent 与风险字段。尚未接入完整模型周期。
+- Git commit：随本批提交。
+- 下一任务：周期版本与持仓边界。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:48:48+08:00 · [C02-T01] Shadow 周期身份及 post-model 校验
+
+- 父任务：C02
+- 状态：CODE_DONE（周期契约组件）
+- 原源码：trading_plans/cycle_guard.py。
+- 实际变更：trading_plans/cycle_guard.py。
+- 完成：账户 SHADOW 范围、配置 revision、风险配置、角色及模型绑定、策略定义与评估身份、持仓 revision 与 payload 哈希、闭合执行周期截止时间；无模型调用跨事务锁。
+- 剩余：Bot 实际模型选择/身份变更证明、账户专用行情上下文、周期回执及调度接入；本组件不授权 LIVE。
+- Git commit：随本批提交。
+- 下一任务：持仓动作处理与审计。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:50:01+08:00 · [C03-T01] 原持仓管理动作消费
+
+- 父任务：C03
+- 状态：CODE_DONE（内部动作组件）
+- 来源：Alpha-X trading_plans/plan_service.py、position_management.py。
+- 文件：trading_plans/position_management.py。
+- 内容：持仓原策略归属、等待/持有、取消未成交计划、止损只收紧、止盈合法性、加减仓及退出意图，复用 plan_state 与 position_kernel；保护与减仓不要求新入场资格。
+- 剩余：完整周期调用、下一闭合分钟成交及风控连续调度联动。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:50:01+08:00 · [R03-T02] 专业分析/决策任务回执
+
+- 父任务：R03 / C02
+- 状态：CODE_DONE（专业调用记录组件）
+- 来源：Alpha-X plan_service.recorded_agent。
+- 文件：trading_plans/recorded_agent.py。
+- 内容：复用 Bot Professional Task 结构化协议、原 agent_runs、任务 ID、请求证据、模型真实回执及时间；数据库事务不跨模型网络调用。不伪造旧模型 ID。
+- 剩余：完整模型周期及账户模型/预算契约接入；模型调用尚未运行。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:53:55+08:00 · [B06-T01] Shadow 入场计划事务
+
+- 父任务：B06 / C03
+- 状态：CODE_DONE（内部计划创建源码）
+- 原源码：Alpha-X ShadowCycleService 的原入场、论点、风险与计划持久化分支。
+- 实际文件：trading_plans/shadow_plan_creation.py、entry_candidate_service.py。
+- 内容：原策略方向、持仓策略、已评估风险配置、真实匹配 ID、风险心跳、确定性风控、信号及准确冻结因子快照、原计划和状态事件同事务。仅 Shadow，未接实盘。
+- 跨组契约：原 strategy_review._evidence 的 approved 模式及 evaluation report/risk_policy_version/holding_policy 必须继续保留；不修改 Codex 独占文件。
+- 剩余：模型周期、连续影子调度、账户行情配置完整投影、风险心跳所有权、完整复盘。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:53:55+08:00 · [R03-T03] Bot 专业任务业务引用
+
+- 父任务：R03
+- 状态：CODE_DONE（共享入口增量）
+- 文件：server/professional-task.ts、trading_plans/recorded_agent.py。
+- 内容：允许 trading_cycle 类型的原生专业任务引用，复用现有协议与权限；与 research_job、strategy_review、shadow_outcome 并存。
+- 剩余：专业任务页面关联与完整模型周期。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:55:28+08:00 · [B06-T02] 原 Shadow 模型到计划周期
+
+- 父任务：B06 / C02 / R03
+- 状态：CODE_DONE（内部基础周期源码）
+- 来源：Alpha-X ShadowCycleService.run、pool_analysis.select_opportunity、recorded_agent、cycle_guard。
+- 实际文件：trading_plans/shadow_cycle.py、recorded_agent.py、shadow_plan_creation.py。
+- 内容：稳定闭合周期领取、全机会池分析、已有持仓原策略、Bot 分析与决策回执、完整比较校验、账户和计划版本重核、确定性风控与影子计划同事务，原周期事件与持仓动作。
+- 剩余：原账户与模型专用行情投影、按角色共享记忆召回、模型实际身份和预算契约、连续调度和独立风险心跳。保存了非默认行情配置或启用记忆的账户暂不使用该基础周期，不能静默替换用户配置；周期入口未注册、未启用。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:58:07+08:00 · [C07-T01] 独立影子风险证据与账户 Lane
+
+- 父任务：C07 / B07
+- 状态：CODE_DONE（独立 SHADOW 风控组件及 Worker 源码）
+- 原源码：Alpha-X risk_runtime.py、portfolio_risk.py、shadow_execution.py。
+- 实际文件：shadow_risk_worker.py、trading_plans/shadow_risk_evidence.py、shadow_reconciliation.py、shadow_fills.py、quant.env.example。
+- 内容：账户级独立串行风险检查，真实闭合分钟保护处理、当前报价、保证金、预留、敞口与止损风险，只有完成的检查才能产生独立 Shadow 心跳；不将旧 Worker 心跳复用为新执行许可。新增风险默认不启用，保留保护退出。
+- 剩余：实盘保护/对账 Lane、风险恢复、源切换及所有权验收；本 Worker 不参与 LIVE，不部署、不运行。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03T00:58:07+08:00 · [B07-T01] 已有影子计划连续对账调用
+
+- 父任务：B07
+- 状态：CODE_DONE（风险 Lane 到既有影子对账组件的源码连接）
+- 内容：独立调用原入场/加减仓/保护退出，停止自动匹配或账户停用时不新增影子风险；计划到期后不模拟新入场，既有持仓闭合分钟游标落后时不冒称风险已完成。
+- 剩余：模型周期 Worker、复盘、观察记账、补全历史缺口处理。
+- Git commit：随本批提交。
+- 测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-02T17:01:53+00:00 · [B07-T02] 连续影子周期入口与监控
+
+- 父任务：B07 / C02 / C07
+- 状态：CODE_DONE（独立调度入口、监控与配置版本证据源码）
+- 实际文件：shadow_cycle_worker.py、shadow_risk_worker.py、shadow_risk_evidence.py、shadow_reconciliation.py、shadow_plan_creation.py、trading_account_views.py、service_health.py、项目监控共享类型与页面及语言资源、quant.env.example、README.md。
+- 完成：原账户锁及闭合周期领取、每周期事件、独立 Shadow 风控心跳与配置 revision 绑定、项目监控两类 Worker、源与账户绑定读取。默认不启用，明确配置模型预算。
+- 剩余：账户专用行情投影、角色记忆、完整模型绑定、历史保护修改的因果边界、跨组再验证、实盘执行与订单恢复。独立 Worker 仅有源码，未验证运行。
+- Git commit：随本批提交。
+- 下一项：完善 B08、C04/C05/C08/C09、T07 及既有六项的剩余依赖。
+- 测试 / 构建 / 部署 / 业务操作：未执行。

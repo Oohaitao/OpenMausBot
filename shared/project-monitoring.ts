@@ -1,5 +1,5 @@
 export const PROJECT_STORE_IDS = ["postgres", "clickhouse", "redis"] as const;
-export const PROJECT_WORKER_IDS = ["worker", "researchWorker", "matchingWorker", "newsWorker", "signalWorker", "factorWorker", "memoryWorker"] as const;
+export const PROJECT_WORKER_IDS = ["worker", "researchWorker", "matchingWorker", "shadowCycleWorker", "shadowRiskWorker", "newsWorker", "signalWorker", "factorWorker", "memoryWorker"] as const;
 export type ProjectServiceId = "bot" | "quant" | "gbrain" | typeof PROJECT_STORE_IDS[number] | typeof PROJECT_WORKER_IDS[number];
 export type ServiceStatus = "available" | "notConfigured" | "unavailable" | "unknown";
 

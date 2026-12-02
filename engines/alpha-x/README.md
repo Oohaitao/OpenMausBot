@@ -60,3 +60,7 @@
 
 - Python 研究冻结数据源代码：`research_dataset.py` 从原 ClickHouse 分钟行情及 PostgreSQL 因子记录生成账户范围的冻结数据，复用原 `alpha_research_dataset_v2` 工件格式与哈希重读协议。冻结模块尚未绑定完整 AI_PYTHON 调度，原运行入口仍保持禁用。
 - Python 实验执行源码已复用原 AST 约束、子进程时限、资源额度、哈希回执、单槽锁与实验表。新适配要求独立非 root UID/GID，不允许模型生成的代码以 Bot/API 身份运行；该执行模式不构成强恶意代码隔离。实验记录只作为研究证据。完整 AI_PYTHON 任务调度仍未接通，本轮不执行。
+
+### Native shadow cycle (source migration)
+
+The separate shadow_cycle_worker.py and shadow_risk_worker.py are opt-in source entrypoints. Their dispatch owner flags must remain unset until exclusive ownership is confirmed and migration validation is authorized. The cycle requires an explicit positive QUANT_SHADOW_CYCLE_TOKEN_BUDGET. Risk evidence has a native-only Redis scope and configuration revision; it is not live order authorization. Account-specific market profile projection, role memory recall, live execution and admission/revalidation remain incomplete. Do not deploy or start these workers during source-only migration.

@@ -3,15 +3,13 @@
 This module has no exchange client. The caller holds the account lease and
 transaction. New risk must use the account's existing current risk proof.
 """
-import os
 import time
 
 from sqlalchemy import text
 from uuid import uuid4
 
 from services.canonical_market.repository import MarketDataRepository
-from services.canonical_market.realtime_cache import read_cache
-from services.evidence_hash import canonical_json,digest
+from services.evidence_hash import canonical_json
 from services.entry_candidate_service import build_entry_pool,reserve_signal
 from services.strategy_backtester import verify_minutes
 from services.trading_risk_policy import configured_limits,runtime_policy
@@ -25,11 +23,7 @@ from .simulation_costs import fee_amount,fill_price
 OPEN_STATES=('ENTRY_PENDING','PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING','EXIT_PENDING')
 
 
-def current_risk_proof(account,rules):
-    key=f"{os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')}:risk:heartbeat:{account}"
-    proof=read_cache(key)
-    return (proof.get('ready') is True and proof.get('policy_hash')==digest(rules.model_dump())
-            and 0<=time.time()-proof.get('completed_at',0)<=rules.risk_heartbeat_timeout_seconds)
+from .shadow_risk_evidence import ready as current_risk_proof
 
 
 def _update_payload(connection,plan,changes):
@@ -44,7 +38,7 @@ def _update_payload(connection,plan,changes):
     return {**plan,'payload':payload}
 
 
-def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital):
+def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital,*,configuration_revision):
     action=plan['payload'].get('pending_position_action')
     at=int(bar['timestamp'])
     if not action or at<=action['at']:
@@ -75,7 +69,7 @@ def apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital
     price=float(fill_price(bar['open'],sign,payload.get('slippage') or 0,leverage,opening=kind=='ADD'))
     stop,take=position['stop_loss'],position['take_profit']
     if kind=='ADD':
-        if not current_risk_proof(account,rules):
+        if not current_risk_proof(account,rules,configuration_revision=configuration_revision):
             raise ValueError('RISK_RUNTIME_NOT_READY')
         if (price-stop)*sign<=0 or (take-price)*sign<=0:
             raise ValueError('SHADOW_EXISTING_PROTECTION_TRIGGERED')
@@ -137,7 +131,7 @@ def reject_pending_action(connection,owner,account,plan,at,reason):
            'payload':canonical_json(event)})
     return result
 
-def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,observed_at):
+def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,observed_at,configuration_revision,allow_new_risk=False):
     if not bars:
         return plan
     verify_minutes(bars)
@@ -155,7 +149,7 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
         if at!=cursor+60:
             raise ValueError('SHADOW_RECONCILIATION_HISTORY_GAP')
         if plan['state']=='ENTRY_PENDING':
-            if not current_risk_proof(account,rules):
+            if not allow_new_risk or not current_risk_proof(account,rules,configuration_revision=configuration_revision):
                 return plan
             plan=entry_fill(connection,owner,account,plan,bar,rules,initial_capital)
             if plan['state']=='BLOCKED':
@@ -164,7 +158,9 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
         if action and at>action['at'] and plan['state'] in ('PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING'):
             try:
                 with connection.begin_nested():
-                    plan=apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital)
+                    if action['action']=='ADD' and not allow_new_risk:
+                        raise ValueError('SHADOW_NEW_RISK_DISABLED')
+                    plan=apply_pending_action(connection,owner,account,plan,bar,rules,initial_capital,configuration_revision=configuration_revision)
             except ValueError as error:
                 if str(error)=='plan_revision_conflict':
                     raise
@@ -180,12 +176,12 @@ def reconcile_plan(connection,owner,account,plan,bars,rules,initial_capital,*,ob
     return plan
 
 
-def reconcile_account(connection,owner,account,*,observed_at=None):
+def reconcile_account(connection,owner,account,*,observed_at=None,allow_new_risk=False):
     now=int(time.time()) if observed_at is None else int(observed_at)
     current=now//60*60
     scope={'owner':owner,'account':account}
     row=connection.execute(text("""
-        SELECT a.initial_capital,a.max_leverage,s.values
+        SELECT a.initial_capital,a.max_leverage,s.values,s.revision
         FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
         WHERE a.id=:account AND a.user_id=:owner AND a.engine_type='FACTOR_DRIVEN'
           AND a.execution_mode='SHADOW' AND a.is_deleted IS FALSE
@@ -201,6 +197,7 @@ def reconcile_account(connection,owner,account,*,observed_at=None):
           AND state=ANY(:states) ORDER BY created_at,id FOR UPDATE
     """),{**scope,'states':list(OPEN_STATES)}).mappings().all()
     processed=0
+    caught_up=True
     for saved in plans:
         plan=dict(saved)
         payload=plan['payload']
@@ -213,7 +210,9 @@ def reconcile_account(connection,owner,account,*,observed_at=None):
         bars=repository.read_1m(plan['symbol'],begin+60,min(current,begin+86400+60))
         if not bars or int(bars[0]['timestamp'])!=begin+60:
             raise ValueError('SHADOW_RECONCILIATION_HISTORY_GAP')
-        result=reconcile_plan(connection,owner,account,plan,bars,rules,row['initial_capital'],observed_at=now)
+        result=reconcile_plan(connection,owner,account,plan,bars,rules,row['initial_capital'],observed_at=now,configuration_revision=row['revision'],allow_new_risk=allow_new_risk)
+        if result['state'] in ('PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANAGING','EXIT_PENDING') and result['payload'].get('last_reconciled_at',0)<current-60:
+            caught_up=False
         processed+=int(result['payload']!=payload or result['state']!=plan['state'])
     return {'account_id':account,'plans':len(plans),'processed':processed,'observed_at':now,
-            'scope':'EXISTING_SHADOW_PLANS','orders_submitted':0}
+            'scope':'EXISTING_SHADOW_PLANS','caught_up':caught_up,'orders_submitted':0}

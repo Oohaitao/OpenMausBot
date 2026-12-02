@@ -7839,6 +7839,8 @@
   "quant.largeOrders": "大单成交",
   "strategy.title": "策略实验室",
   "monitoring.service.matchingWorker": "影子策略匹配 Worker",
+  "monitoring.service.shadowCycleWorker": "影子交易周期 Worker",
+  "monitoring.service.shadowRiskWorker": "影子风控 Worker",
   "monitoring.service.researchWorker": "研究进程",
   "monitoring.service.newsWorker": "新闻进程",
   "monitoring.service.signalWorker": "信号进程",
