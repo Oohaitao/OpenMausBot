@@ -223,6 +223,8 @@ export type BotAvatarProps = Omit<MausAvatarProps, "color" | "gradient"> & {
   bot: {
     name?: string;
     robotVisualRole?: RobotVisualRole;
+    busy?: boolean;
+    activity?: string;
     color: MausColor;
     avatarUrl?: string | null;
     avatarCrop?: BotAvatarCrop;
@@ -266,7 +268,7 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
 
   const role = robotVisualRole(bot.robotVisualRole);
   if (role) {
-    return <AgentRobotAvatar role={role} size={size} label={label ?? bot.name} state={mascotProps.state} animated={mascotProps.animated} />;
+    return <AgentRobotAvatar role={role} size={size} label={label ?? bot.name} state={bot.activity === "dead" ? "alerting" : mascotProps.state ?? (bot.busy ? "working" : "idle")} offline={bot.activity === "no-signal"} animated={mascotProps.animated} />;
   }
 
   if (outcome !== "flatImage") {

@@ -284,6 +284,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   notifications: boolean;
   color: MausColor;
   robotVisualRole?: RobotVisualRole;
+  robotVisualRoleLocked?: boolean;
   mascotExpression?: MausExpression | null;
   mascotBody?: BotBodyId | null;
   /** Overrides both eyes and mouth. Absent or null preserves the body's default inks. */

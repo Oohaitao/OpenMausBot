@@ -16,6 +16,7 @@ import { attentionSelect } from "./message-db-attention.ts";
 import { MessageSearchWorker } from "./message-search-worker.ts"; import { messageWritten } from "./message-writes.ts";
 import { searchMessagesInDatabase, type SearchHit } from "./message-search-query.ts";
 import type { Notification, NotificationLogEntry } from "../shared/notification.ts";
+import { robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
 export type { SearchHit } from "./message-search-query.ts";
 export { workingGoalRunMessages } from "./message-db-goals.ts";
 
@@ -105,12 +106,13 @@ function open(): DatabaseSync {
       title TEXT NOT NULL,
       body TEXT NOT NULL,
       avatar_url TEXT,
+      robot_visual_role TEXT,
       read INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS notification_log_at ON notification_log(at);
   `);
   const notificationColumns = db.prepare("PRAGMA table_info(notification_log)").all() as Array<{ name: string }>;
-  for (const added of ["for_person", "read_by", "cleared_by"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
+  for (const added of ["for_person", "read_by", "cleared_by", "robot_visual_role"]) if (!notificationColumns.some((column) => column.name === added)) db.exec(`ALTER TABLE notification_log ADD COLUMN ${added} TEXT`);
   ensureRecallIndex(db);
   ensureMemoryIndex(db);
   return db;
@@ -275,7 +277,7 @@ const NOTIFICATION_LOG_LIMIT = 500;
 
 const rowToNotificationLogEntry = (row: {
   id: string; at: number; kind: string; bot_id: string; bot_name: string; thread_id: string;
-  group_id: string | null; title: string; body: string; avatar_url: string | null; read: number; for_person: string | null;
+  group_id: string | null; title: string; body: string; avatar_url: string | null; robot_visual_role: string | null; read: number; for_person: string | null;
 }): NotificationLogEntry => ({
   id: row.id,
   at: row.at,
@@ -287,6 +289,7 @@ const rowToNotificationLogEntry = (row: {
   title: row.title,
   body: row.body,
   ...(row.avatar_url ? { avatarUrl: row.avatar_url } : {}),
+  ...(robotVisualRole(row.robot_visual_role) ? { robotVisualRole: robotVisualRole(row.robot_visual_role) } : {}),
   ...(row.for_person ? { forPerson: row.for_person } : {}),
   read: row.read !== 0,
 });
@@ -294,8 +297,8 @@ const rowToNotificationLogEntry = (row: {
 export function insertNotificationLog(entry: NotificationLogEntry): void {
   transaction((database) => {
     preparedOn(database,
-      "INSERT INTO notification_log(id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
-    ).run(entry.id, entry.at, entry.kind, entry.botId, entry.botName, entry.threadId, entry.groupId ?? null, entry.title, entry.body, entry.avatarUrl ?? null, entry.forPerson ?? null);
+      "INSERT INTO notification_log(id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, robot_visual_role, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+    ).run(entry.id, entry.at, entry.kind, entry.botId, entry.botName, entry.threadId, entry.groupId ?? null, entry.title, entry.body, entry.avatarUrl ?? null, entry.forPerson ?? null, entry.robotVisualRole ?? null);
     preparedOn(database,
       "DELETE FROM notification_log WHERE id NOT IN (SELECT id FROM notification_log ORDER BY at DESC, rowid DESC LIMIT ?)",
     ).run(NOTIFICATION_LOG_LIMIT);
@@ -315,7 +318,7 @@ export function logNotification(notification: Notification): NotificationLogEntr
 
 export function recentNotificationLog(limit = NOTIFICATION_LOG_LIMIT, reader?: string): NotificationLogEntry[] {
   const [read, kept] = reader === undefined ? ["read", ""] : ["(read = 1 OR EXISTS (SELECT 1 FROM json_each(coalesce(read_by, '[]')) WHERE value = ?1)) AS read", "WHERE NOT EXISTS (SELECT 1 FROM json_each(coalesce(cleared_by, '[]')) WHERE value = ?1)"];
-  const rows = prepared(`SELECT id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, ${read} FROM notification_log ${kept} ORDER BY at DESC, rowid DESC LIMIT ${reader === undefined ? "?1" : "?2"}`).all(...(reader === undefined ? [] : [reader]), limit) as Array<Parameters<typeof rowToNotificationLogEntry>[0]>;
+  const rows = prepared(`SELECT id, at, kind, bot_id, bot_name, thread_id, group_id, title, body, avatar_url, for_person, robot_visual_role, ${read} FROM notification_log ${kept} ORDER BY at DESC, rowid DESC LIMIT ${reader === undefined ? "?1" : "?2"}`).all(...(reader === undefined ? [] : [reader]), limit) as Array<Parameters<typeof rowToNotificationLogEntry>[0]>;
   return rows.map(rowToNotificationLogEntry);
 }
 export function markNotificationLogRead(ids: readonly string[], reader?: string): void {

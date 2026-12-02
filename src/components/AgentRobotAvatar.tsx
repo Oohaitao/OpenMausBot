@@ -50,7 +50,8 @@ export const AgentRobotAvatar = memo(function AgentRobotAvatar({
 }: Props) {
   const id = useId();
   const identity = roles[role];
-  const face = offline ? "sleep" : risk ? "alert" : faceFor(state, role);
+  const runtimeFace = faceFor(state, role);
+  const face = offline ? "sleep" : risk ? "alert" : state === "idle" && pnl ? (pnl === "loss" ? "sad" : "happy") : runtimeFace;
   const active = !offline && face !== "sleep" && (animated ?? (face === "think" || face === "focus" && state !== "idle" || state === "uploading" || state === "loading"));
   const ringColor = offline ? "#71717A" : risk === "danger" || state === "alerting" ? "#EF4444" : risk === "warning" ? "#FBBF24" : pnl === "loss" ? "#FB7185" : pnl === "profit" ? "#A3E635" : identity.color;
   const small = size <= 40;

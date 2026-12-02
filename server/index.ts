@@ -1812,6 +1812,14 @@ function quantProfessionalRole(botId: string) {
   }
 }
 
+function robotVisualIdentity(bot: BotRecord): Pick<WireBot, "robotVisualRole" | "robotVisualRoleLocked"> {
+  const quant = !bot.home && Boolean(quantEngineConnection());
+  const professional = quant ? quantProfessionalRole(bot.id) : undefined;
+  if (professional) return { robotVisualRole: PROFESSIONAL_VISUAL_ROLES[professional], robotVisualRoleLocked: true };
+  if (quant && bot.chiefOfStaff) return { robotVisualRole: "alpha", robotVisualRoleLocked: true };
+  return { robotVisualRole: robotVisualRole(bot.robotVisualRole), robotVisualRoleLocked: false };
+}
+
 function agentsIntegration(
   botId: string,
   threadId: string,
@@ -2886,9 +2894,7 @@ const wireBot = (bot: BotRecord, onlyThreadId?: string): WireBot => {
     ? { ...rest, approvalMode: "ask" as const, autoApprove: false }
     : { ...rest, approvalMode: approvalModeFor(rest) };
   const awaiting = threadsAwaitingTeammates();
-  const professional = quantEngineConnection() && !bot.home ? quantProfessionalRole(bot.id) : undefined;
-  const visualRole = professional ? PROFESSIONAL_VISUAL_ROLES[professional] : bot.chiefOfStaff && quantEngineConnection() ? "alpha" : robotVisualRole(bot.robotVisualRole);
-  return { ...visible, ...(visualRole ? { robotVisualRole: visualRole } : {}), waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
+  return { ...visible, ...robotVisualIdentity(bot), waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
     mainThreadId: botMainThread(bot.id),
     avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: (onlyThreadId === undefined ? tasks : tasks.filter((task) => task.threadId === onlyThreadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)) } : {}) };
 };
@@ -2904,7 +2910,7 @@ function toolScopeForTurn(botId: string) {
 const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
   const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, mainThreadKept: _mainThreadKept, home: _home, ...rest } = bot;
   const awaiting = threadsAwaitingTeammates();
-  return { ...rest, approvalMode: approvalModeFor(rest), mainThreadId: botMainThread(bot.id), avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)) } : {}) };
+  return { ...rest, ...robotVisualIdentity(bot), approvalMode: approvalModeFor(rest), mainThreadId: botMainThread(bot.id), avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)) } : {}) };
 };
 
 function previewSystemPrompt(bot: BotRecord) {
@@ -4934,6 +4940,11 @@ const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "tur
 
 function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
   if (notification && QUIET_TURN_NEWS.has(notification.kind) && quietTurnThreads.has(notification.threadId)) return;
+  if (notification && notification.robotVisualRole === undefined) {
+    const source = store.bot(notification.botId);
+    const role = source && robotVisualIdentity(source).robotVisualRole;
+    if (role) notification = { ...notification, robotVisualRole: role };
+  }
   const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }); teamAway.notified(notification, routed, how);
 }
 

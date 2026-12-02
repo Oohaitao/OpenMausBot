@@ -7,6 +7,8 @@ import { setNotificationTrayPinned } from "@/lib/notification-preferences";
 import { useShowThreads } from "@/lib/thread-preferences";
 import type { LocaleKey } from "@/locales";
 import { BotAvatar, type BotAvatarProps } from "./Avatar";
+import { AgentRobotAvatar } from "./AgentRobotAvatar";
+import { robotVisualRole } from "../../packages/phone-protocol/src/robot-visual";
 import { threadUpdatedLabel } from "./SidebarThreadRow";
 import type { NotificationLogEntry, NotifyKind } from "../../shared/notification";
 import { plainPreviewText } from "../../shared/plain-preview";
@@ -255,6 +257,8 @@ export function NotificationsPanel() {
 
 function NotificationRow({ entry, title, now, bot, threadName, onOpen }: { entry: NotificationLogEntry; title: string; now: number; bot: BotAvatarProps["bot"] | null; threadName: string | null; onOpen: () => void }) {
   const { Icon, className, status } = KIND_LOOK[entry.kind] ?? KIND_LOOK.done;
+  const role = robotVisualRole(entry.robotVisualRole);
+  const eventState = entry.kind === "incident" || entry.kind === "turn-failed" || entry.kind === "routine-failed" ? "alerting" : entry.kind === "approval" || entry.kind === "question" ? "curious" : "happy";
   return (
     <button
       type="button"
@@ -265,8 +269,10 @@ function NotificationRow({ entry, title, now, bot, threadName, onOpen }: { entry
         !entry.read && "bg-accent/5",
       )}
     >
-      {bot ? (
-        <span className="mt-px shrink-0" aria-hidden="true"><BotAvatar bot={bot} state={entry.kind === "incident" || entry.kind === "turn-failed" || entry.kind === "routine-failed" ? "alerting" : entry.kind === "approval" || entry.kind === "question" ? "curious" : "happy"} size={32} animated={false} /></span>
+      {role ? (
+        <span className="mt-px shrink-0" aria-hidden="true"><AgentRobotAvatar role={role} state={eventState} size={32} animated={false} /></span>
+      ) : bot ? (
+        <span className="mt-px shrink-0" aria-hidden="true"><BotAvatar bot={{ ...bot, activity: undefined, busy: false }} state={eventState} size={32} animated={false} /></span>
       ) : (
         <Icon size={16} aria-hidden="true" className={cn("mt-0.5 shrink-0", className)} />
       )}

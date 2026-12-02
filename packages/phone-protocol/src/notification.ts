@@ -1,5 +1,7 @@
 /** The notification wire shape: what the harness decides is worth
  * interrupting someone for, emitted as the `notify` live frame. */
+import type { RobotVisualRole } from "./robot-visual.ts";
+
 export type NotifyKind =
   | "approval"
   | "question"
@@ -46,6 +48,7 @@ export interface Notification {
   /** The bot's stored profile image, when it has one; clients show it as
    * the OS notification's icon so every banner carries its bot's face. */
   avatarUrl?: string;
+  robotVisualRole?: RobotVisualRole;
   /** The room this came out of, when the bot was speaking in one. Routing
    * already works off `threadId` alone; this is what lets a client say which
    * room, and stack a room's banners together instead of under the bot. */
