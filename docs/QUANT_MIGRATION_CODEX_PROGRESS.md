@@ -15,7 +15,7 @@
 | B03 | 完整研究工作流、实验与续跑 | DOING | DOING | — |
 | B04 | Campaign 批次、回测评估 | DOING | TODO | — |
 | B05 | Campaign 批量验证与审批 | DOING | TODO | — |
-| B09 | 自动研究调度 | DOING | TODO | — |
+| B09 | 自动研究调度 | DOING | DOING | B09-R01 |
 | R06 | 研究机器人适配 | DOING | DOING | R06-R01 |
 | T06 | 回测评估工具 | DOING | TODO | — |
 
@@ -69,4 +69,17 @@
 - 真实剩余问题及阻塞：待 B03 工作流生成真实的逐步 Professional Task 回执及预算记录。
 - Git commit：本条随源码提交，提交标题包含 `R06-R01`。
 - 下一任务：B03 工作流执行、恢复及共享入口。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 · [B09-R01] 自动研究串行课题与终态回执
+
+- 父任务：B09。
+- 状态：CODE_DONE（计划调度证据子项）。
+- 原源码来源：Alpha-X `autonomous_schedule.py` 的 `select_context_topics`、`schedule_autonomous`。
+- 实际变更文件：`engines/alpha-x/backend/services/native_research_schedule.py`。
+- 完成的业务与原生适配：保留课题可得证据、不可用原因和待调度请求；历史数据缺失时保持原批次待项；保存上一研究任务的真实终态及结论，同一窗口与同一冻结配置重试复用原身份。
+- 跨组接口、字段或依赖：仍沿用 `adaptive_research_schedules`、原账户锁和研究任务。
+- 真实剩余问题及阻塞：B03 Python 执行入口、计划结果页面和复盘交接尚需接续。
+- Git commit：本条随源码提交，提交标题包含 `B09-R01`。
+- 下一任务：B03 Worker、原生研究入口及恢复。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。

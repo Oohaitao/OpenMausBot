@@ -141,6 +141,8 @@ def _topic_requests(connection, row, values, current):
         scored.append({'topic_key': topic, 'eligible': bool(allowed) and policy.get('enabled', True) and not outside,
                        'score': round(len(timestamps) * 100 - age, 6), 'latest_factor_at': newest,
                        'available_factor_count': len(timestamps), 'allowlist_count': len(allowed),
+                       'reason': 'CONFIGURED_FACTOR_OUTSIDE_TOPIC_ALLOWLIST' if outside else
+                       'RECENT_FACTOR_COVERAGE' if timestamps else 'NO_RECENT_FACTOR_EVIDENCE',
                        'invalid_factors': sorted(outside)})
     ranked = sorted(scored, key=lambda item: -item['score'])
     selected = [item['topic_key'] for item in ranked if item['eligible']][:values.get('research_topic_count', 1)]
@@ -154,7 +156,13 @@ def _topic_requests(connection, row, values, current):
 def _advance(connection, row, account, current):
     values = dict(row['values'])
     interval = values['increment_seconds']
-    params = {'account': row['account_id']}
+    params = {'account': row['account_id'], 'owner': row['owner_id'], 'job': row['last_job_id']}
+    previous = connection.execute(text('''
+        SELECT state, error_code, result ->> 'conclusion' AS conclusion
+        FROM adaptive_strategy_research_jobs WHERE id=:job AND owner_id=:owner AND account_id=:account
+    '''), params).mappings().one_or_none()
+    if previous and previous['state'] in {'COMPLETED', 'FAILED', 'CANCELLED'}:
+        values['last_completed_job'] = {'id': row['last_job_id'], **dict(previous)}
     busy = connection.execute(text(f'''
         SELECT EXISTS (SELECT 1 FROM adaptive_strategy_initializations WHERE account_id=:account
             AND status IN ({ACTIVE_INITIALIZATION})) OR EXISTS (
@@ -172,7 +180,8 @@ def _advance(connection, row, account, current):
         bases = [base for base in values.get('requests', [values.get('request')]) if base]
         audit = None
     if not bases:
-        _save_position(connection, row, {**values, 'status': 'NO_ELIGIBLE_RESEARCH_TOPIC', 'topic_selection': audit},
+        _save_position(connection, row, {**values, 'status': 'NO_ELIGIBLE_RESEARCH_TOPIC', 'topic_selection': audit,
+                       'selected_topic_keys': []},
                        current + interval)
         return
     base = bases[0]
@@ -183,9 +192,21 @@ def _advance(connection, row, account, current):
         raise ValueError('SCHEDULE_RESEARCH_ACCOUNT_MISMATCH')
     if submission.research_mode == 'AI_PYTHON':
         raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
-    request, window, snapshot = prepare_job(connection, row['owner_id'], account, submission)
-    identity = digest({'request': request.model_dump(), 'effective_budget': snapshot['effective_budget'],
-                       'risk': snapshot['trader_risk_constraints'], 'factor_definitions': snapshot['factor_definitions']})
+    try:
+        request, window, snapshot = prepare_job(connection, row['owner_id'], account, submission)
+    except ValueError as error:
+        code = str(error)
+        if code == 'RESEARCH_WINDOW_BUDGET_EXCEEDED_180_DAYS':
+            _save_position(connection, row, {**values, 'status': 'WAITING_FOR_RANGE_UPDATE'}, current + interval)
+        elif code in {'RESEARCH_CLOSED_HISTORY_UNAVAILABLE', 'RESEARCH_DATA_BEFORE_START', 'INCOMPLETE_MINUTE_HISTORY'}:
+            _save_position(connection, row, {**values, 'status': 'WAITING_FOR_DATA', 'pending_requests': bases,
+                'topic_queue': [base['topic_key'] for base in bases], 'topic_selection': audit,
+                'selected_topic_keys': audit['selected_topic_keys'] if audit else []}, current + 60)
+        else:
+            raise
+        return
+    identity = digest({'request': request.model_dump(), 'configuration_revision': snapshot['revision'],
+                       'factor_definitions': snapshot['factor_definitions']})
     key = f'autonomous:{row["account_id"]}:{identity}'
     job = connection.execute(text('''
         SELECT id FROM adaptive_strategy_research_jobs WHERE owner_id=:owner AND idempotency_key=:key
@@ -201,8 +222,9 @@ def _advance(connection, row, account, current):
     remaining = bases[1:]
     _save_position(connection, row, {**values, 'status': 'QUEUED_NEXT_TOPIC' if remaining else status,
         'pending_requests': remaining, 'topic_queue': [item['topic_key'] for item in remaining],
-        'last_job_ids': [job], 'selected_topic_keys': audit['selected_topic_keys'] if audit else [],
-        'topic_selection': audit}, current + (1 if remaining else interval if status == 'RUNNING' else 60), job)
+        'last_job_ids': [job] if status == 'RUNNING' else values.get('last_job_ids', []), 'selected_topic_keys': audit['selected_topic_keys'] if audit else [],
+        'topic_selection': audit}, current + (1 if remaining else interval if status == 'RUNNING' else 60),
+        job if status == 'RUNNING' else None)
 
 
 def dispatch_due_research():
@@ -229,6 +251,6 @@ def dispatch_due_research():
                 continue
             try:
                 _advance(connection, schedule, account, current)
-            except (ValueError, ClickHouseError) as error:
-                code = str(error) if isinstance(error, ValueError) and str(error).replace('_', '').isalnum() else type(error).__name__
+            except (ValueError, ClickHouseError, HTTPException) as error:
+                code = error.detail if isinstance(error, HTTPException) else str(error) if isinstance(error, ValueError) and str(error).replace('_', '').isalnum() else type(error).__name__
                 _save_position(connection, schedule, {**schedule['values'], 'status': code}, current + 60)
