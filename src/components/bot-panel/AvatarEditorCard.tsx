@@ -11,6 +11,7 @@ import { mayRename, useTeamPeople } from "@/state/team-people";
 import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, isCarvedBody, type BotBodyId } from "../../../shared/bot-body";
 import { useFestivalDress, wornBody } from "@/lib/festival-dress";
 import { MausAvatar } from "../Avatar";
+import { RobotVisualRolePicker } from "../RobotVisualRolePicker";
 import { AvatarImageGenerator } from "../AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "../avatar-editing";
 import { Segmented } from "./rows";
@@ -66,7 +67,7 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
   const tabsRef = useRef<HTMLDivElement>(null);
   // The card is a dialog: focus moves into it, onto the tab it opened on, so Escape and Tab work from the start.
   useEffect(() => {
-    tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"], select, [data-robot-avatar-close]')?.focus();
   }, []);
   const pickMascot = (patch: AvatarPatch) => onPatch(crop === "mascot" ? patch : { ...patch, avatarCrop: "mascot" });
   const body = bot.mascotBody ?? "cursor";
@@ -102,6 +103,13 @@ export function AvatarEditorCard({ bot, activeState, onPatch, onClose }: {
     event.stopPropagation();
     onClose();
   };
+
+  if (bot.robotVisualRole) {
+    return <div ref={tabsRef} role="dialog" aria-label={t("botPanel.avatar.edit")} data-panel-avatar-editor data-look="popover" onKeyDown={onKeyDown} className="popover-surface absolute inset-x-[-5px] top-[80px] z-30 overflow-hidden rounded-2xl border border-hairline bg-menu">
+      <RobotVisualRolePicker role={bot.robotVisualRole} locked={bot.robotVisualRoleLocked} state={activeState} onChange={robotVisualRole => onPatch({ robotVisualRole })} />
+      <button data-robot-avatar-close type="button" onClick={onClose} className="mx-auto mb-3 block rounded-lg px-3 py-1 text-sm text-ink-secondary hover:bg-control">{t("common.close")}</button>
+    </div>;
+  }
 
   return (
     <div

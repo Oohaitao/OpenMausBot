@@ -13,6 +13,7 @@ import {
 import { BOT_AVATAR_CROPS } from "../../shared/bot-avatar";
 import { EVERYDAY_BODY_IDS, FESTIVAL_IDS, FESTIVALS, type BotBodyId } from "../../shared/bot-body";
 import { BotAvatar, MausAvatar } from "./Avatar";
+import { RobotVisualRolePicker } from "./RobotVisualRolePicker";
 import { AvatarImageGenerator } from "./AvatarImageGenerator";
 import { AvatarFraming, OrganizationAvatarIcons, RESET_MASCOT_PATCH, useAvatarImage, type AvatarPatch } from "./avatar-editing";
 import { t } from "@/lib/i18n";
@@ -33,6 +34,10 @@ export function BotProfileAvatarCard({
   onPatch: (patch: AvatarPatch) => void;
 }) {
   const { fileRef, crop, uploading, generating, busy, error, upload, removeImage, generate } = useAvatarImage(bot, onPatch);
+
+  if (bot.robotVisualRole) {
+    return <div className="overflow-hidden rounded-xl border border-hairline/40 bg-card"><RobotVisualRolePicker role={bot.robotVisualRole} locked={bot.robotVisualRoleLocked} state={activeState} onChange={robotVisualRole => onPatch({ robotVisualRole })} /></div>;
+  }
 
   return (
     <div className="overflow-hidden rounded-xl border border-hairline/40 bg-card">
