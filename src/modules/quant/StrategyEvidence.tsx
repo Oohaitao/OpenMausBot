@@ -3,7 +3,7 @@ import type { QuantAccount } from "../../../shared/quant-market";
 import { QUANT_SOURCES, type QuantSource } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { api } from "@/state/api";
+import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 
 interface Evidence {
@@ -82,12 +82,38 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
         {data.reviews.map((review) => <li key={review.id} className="space-y-1 p-3">
           <p translate="no">{review.state}{review.admission_state ? " · " + review.admission_state : ""}</p>
           <p className="break-all text-xs text-ink-secondary" translate="no">{review.strategy_version_id}</p>
+          {account && review.state === "REVISION_REQUIRED" &&
+            <RevisionControl account={account.id} review={review.id} />}
           <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(review, null, 2)}</pre>
           </details>
         </li>)}
       </EvidenceList>
     </>}
+  </div>;
+}
+
+function RevisionControl({ account, review }: { account: number; review: string }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState("");
+  async function submit() {
+    setBusy(true);
+    setResult("");
+    try {
+      const reply = await api<{ job_id: string; state: string }>("/api/quant/strategy/review-research", {
+        method: "POST", body: JSON.stringify({ account_id: account, review_id: review }),
+      });
+      setResult(reply.state + " · " + reply.job_id);
+    } catch (error) {
+      setResult(error instanceof ApiError ? error.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="space-y-1">
+    <button type="button" disabled={busy} className="min-h-10 rounded-lg border border-hairline px-3 text-sm"
+      onClick={() => void submit()}>{t("strategy.reviewRevisionResearch")}</button>
+    {result && <p role="status" className="break-all text-xs">{result}</p>}
   </div>;
 }
 

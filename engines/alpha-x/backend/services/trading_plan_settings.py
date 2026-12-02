@@ -1,13 +1,12 @@
 """Cancel a pending SHADOW entry using the Alpha-X plan and event contracts."""
-import json
 import time
-from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
 from services.account_scope import require_owned_account
 from services.trading_settings import trading_write_engine
+from services.trading_plans.plan_state import transition
 
 
 def cancel_pending_entry(owner, request):
@@ -21,7 +20,7 @@ def cancel_pending_entry(owner, request):
         if engine != 'FACTOR_DRIVEN':
             raise HTTPException(409, 'Adaptive account required')
         plan = connection.execute(text('''
-            SELECT state, revision, execution_mode, payload, symbol
+            SELECT id,account_id,state, revision, execution_mode, payload, symbol
             FROM adaptive_trading_plans WHERE id = :id AND account_id = :account FOR UPDATE
         '''), scope).mappings().one_or_none()
         if plan is None:
@@ -31,27 +30,10 @@ def cancel_pending_entry(owner, request):
         if (plan['state'] != 'ENTRY_PENDING' or plan['execution_mode'] != 'SHADOW'
                 or plan['payload'].get('position') or plan['payload'].get('fill_ledger')):
             raise HTTPException(409, 'Unfilled pending shadow entry required')
-        previous = plan['revision']
-        revision = previous + 1
-        now = int(time.time())
-        changes = {'margin_budget': 0, 'cancelled_at': now, 'cancellation_reason': request.reason}
-        updated = connection.execute(text('''
-            UPDATE adaptive_trading_plans SET state = 'CANCELLED', revision = :revision,
-                payload = CAST(:payload AS json)
-            WHERE id = :id AND account_id = :account AND revision = :previous
-        '''), {**scope, 'previous': previous, 'revision': revision,
-               'payload': json.dumps({**plan['payload'], **changes})})
-        if updated.rowcount != 1:
-            raise HTTPException(409, 'Trading plan revision conflict')
-        connection.execute(text('''
-            INSERT INTO adaptive_engine_events (
-                id, owner_id, account_id, symbol, event_type, target_type, target_id, event_key,
-                occurred_at, available_at, payload
-            ) VALUES (
-                :event, :owner, :account, :symbol, 'PENDING_ENTRY_CANCELLED', 'plan', :id, :key,
-                :now, :now, CAST(:payload AS json)
-            )
-        '''), {**scope, 'event': str(uuid4()), 'symbol': plan['symbol'], 'key': f"plan:{scope['id']}:{revision}",
-               'now': now, 'payload': json.dumps({'old_state': plan['state'], 'new_state': 'CANCELLED',
-                                                 'prior_revision': previous, 'revision': revision, **changes})})
-    return {'id': scope['id'], 'revision': revision, 'state': 'CANCELLED'}
+        try:
+            updated = transition(connection,owner,request.account_id,dict(plan),'CANCELLED','PENDING_ENTRY_CANCELLED',
+                {'margin_budget':0,'cancelled_at':int(time.time()),'cancellation_reason':request.reason},
+                expected_revision=request.expected_revision)
+        except ValueError as error:
+            raise HTTPException(409,str(error)) from None
+    return {'id':updated['id'],'revision':updated['revision'],'state':updated['state']}

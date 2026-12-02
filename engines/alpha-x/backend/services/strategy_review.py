@@ -48,6 +48,13 @@ class ReviewOutput(Strict):
     limitations: list[str] = Field(default_factory=list, max_length=20)
 
 
+
+class ReviewResponse(Strict):
+    response: str = Field(min_length=1,max_length=6000)
+    evidence_refs: list[str] = Field(max_length=50)
+    new_experiment_required: bool
+    proposed_research_goal: str = Field(max_length=2000)
+
 def _clock():
     return datetime.now(timezone.utc).isoformat()
 
@@ -162,11 +169,13 @@ def readiness(owner, account, version_id):
     }
 
 
-def submit_review(owner, account, version_id):
+def submit_review(owner, account, version_id, *, automatic=False):
     if not owns_ecosystem_dispatch():
         raise ValueError('ECOSYSTEM_DISPATCH_DISABLED')
     with strategy_write_engine().begin() as connection:
         evidence = _evidence(connection, owner, account, version_id, lock=True)
+        if automatic and not evidence['policy'].auto_review:
+            return {'state':'UNAVAILABLE','gate_blockers':['AUTO_REVIEW_DISABLED']}
         if evidence['blockers']:
             return {'state': 'UNAVAILABLE', 'gate_blockers': evidence['blockers']}
         args = {'id': str(uuid4()), 'owner': owner, 'account': account, 'version': version_id,
@@ -193,6 +202,47 @@ def submit_review(owner, account, version_id):
                'payload': canonical_json({'review_id': args['id'], 'strategy_version_id': version_id})})
     return {'review_id': args['id'], 'state': 'REQUESTED'}
 
+
+
+def dispatch_automatic_reviews():
+    """Discover only completed, account-owned validation evidence under the saved auto-review policy."""
+    if not owns_ecosystem_dispatch():
+        return
+    with read_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT DISTINCT a.user_id AS owner,a.id AS account,v.id AS version
+            FROM accounts a
+            JOIN system_configs cfg ON cfg.key='adaptive.ecosystem.' || CAST(a.id AS text)
+            JOIN adaptive_strategy_research_jobs j ON j.account_id=a.id AND j.owner_id=a.user_id
+            JOIN adaptive_strategy_validation_runs e ON e.owner_id=a.user_id AND e.report ->> 'research_job_id'=j.id
+            JOIN adaptive_strategy_versions v ON v.id=e.strategy_version_id AND v.evaluation_id=e.id
+                AND v.owner_id=a.user_id
+            WHERE a.is_deleted IS FALSE AND a.engine_type='FACTOR_DRIVEN'
+              AND CAST(cfg.value AS json) ->> 'auto_review'='true'
+              AND EXISTS (SELECT 1 FROM account_agent_configs role WHERE role.account_id=a.id
+                  AND role.agent_key='approval' AND role.enabled IS TRUE)
+              AND j.state='COMPLETED' AND e.state='SUPPORTED' AND v.state='SHADOW_VALIDATED'
+              AND v.deleted_at IS NULL
+              AND COALESCE(j.result ->> 'campaign_id','')=''
+              AND (
+                COALESCE(j.result ->> 'research_only','false')='false'
+                OR EXISTS (
+                  SELECT 1 FROM adaptive_strategy_initialization_jobs l
+                  JOIN adaptive_strategy_initializations i ON i.id=l.initialization_id
+                  JOIN adaptive_strategy_initialization_batches b ON b.id=l.batch_id AND b.initialization_id=i.id
+                  CROSS JOIN LATERAL json_array_elements(COALESCE(b.metrics -> 'accepted','[]'::json)) accepted
+                  WHERE l.job_id=j.id AND i.owner_id=a.user_id AND i.account_id=a.id
+                    AND b.status='COMPLETED' AND accepted ->> 'strategy_version_id'=v.id
+                )
+              )
+              AND NOT EXISTS (SELECT 1 FROM strategy_review_sessions r
+                WHERE r.account_id=a.id AND r.owner_id=a.user_id
+                  AND r.strategy_version_id=v.id AND r.evaluation_id=e.id)
+            ORDER BY a.id,v.id LIMIT 20
+        """)).mappings().all()
+    for row in rows:
+        # The regular submission path locks the strategy and checks the immutable evidence.
+        submit_review(row['owner'],row['account'],row['version'],automatic=True)
 
 def _claim(connection):
     connection.execute(text('''
@@ -299,11 +349,32 @@ def _evaluate(job, evidence, turns):
             turns.append({'speaker': 'approval', 'round': round_no, 'at': _clock(),
                           'output': output, 'professional_receipt': receipt})
             decision = output
-            if output['decision'] not in {'PASS_SHADOW', 'PASS_LIVE_ELIGIBLE'}:
+            if output['decision'] in {'REJECT','INSUFFICIENT_EVIDENCE'}:
                 break
-            if not output['objections'] and not output['requested_checks']:
+            if output['decision'] in {'PASS_SHADOW','PASS_LIVE_ELIGIBLE'} and not output['objections'] and not output['requested_checks']:
                 break
-            decision = {**output, 'gate_blockers': ['UNRESOLVED_REVIEW_OBJECTIONS']}
+            decision = {**output,'gate_blockers':['UNRESOLVED_REVIEW_OBJECTIONS']}
+            if remaining < 500:
+                break
+            response, answer_receipt = run_professional('research',f'quant-review-{review_id}-response-{round_no}',
+                'Answer the approval challenge using the supplied immutable evidence. '
+                'Request a new research job when an experiment or rule revision is required. '
+                'Do not claim to have executed experiments or grant execution authorization.',
+                {**facts,'challenge':output,'discussion':turns}, ReviewResponse.model_json_schema(), remaining,
+                business_ref={'module':'quant','kind':'strategy_review','id':review_id})
+            response = ReviewResponse.model_validate(response).model_dump()
+            if not set(response['evidence_refs']) <= known:
+                raise ValueError('RESEARCH_RESPONSE_REFERENCE_INVALID')
+            remaining -= answer_receipt['charged_tokens']
+            turns.append({'speaker':'research','round':round_no,'at':_clock(),
+                          'output':response,'professional_receipt':answer_receipt})
+            if response['new_experiment_required']:
+                decision = {**output,'decision':'REVISE','response':response,
+                            'research_followup':'MANUAL_ACTION_REQUIRED'}
+                break
+            # Only a subsequent approval round can remove unresolved objections.
+            if round_no == policy.max_rounds:
+                decision = {**decision,'decision':'INSUFFICIENT_EVIDENCE'}
     finally:
         deadline.reset(clock)
     return decision
@@ -355,7 +426,7 @@ def run_review_once():
             UPDATE strategy_review_sessions SET state=:state,round_count=:rounds,turns=CAST(:turns AS json),
                 decision=CAST(:decision AS json),closed_at=:stamp
             WHERE id=:review AND closed_at IS NULL
-        '''), {**args, 'state': state, 'rounds': len(turns), 'turns': canonical_json(turns),
+        '''), {**args, 'state': state, 'rounds': sum(turn['speaker']=='approval' for turn in turns), 'turns': canonical_json(turns),
                'decision': canonical_json(decision)})
         connection.execute(text('''
             UPDATE ecosystem_agent_jobs SET state=:state,result=CAST(:result AS json),error_code=:error,finished_at=:stamp

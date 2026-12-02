@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 23:05:54 +08:00
+- 最后更新时间：2026-12-02 23:42:30 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
 - 当前任务：继续研究与交易业务源码迁移
-- 必做源码任务：137 项
+- 必做源码任务：145 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：78 / 137
+- CODE_DONE：86 / 145
 - EXCLUDED：7 / 7
 - DOING：51
 - BLOCKED：1
 - TODO：7
-- 下一任务：继续迁移 AI_PYTHON、独立样本外评估及原交易周期，见已知问题
+- 下一任务：B03 完整 AI_PYTHON 工作流、B06 入场池和信号消费、B07 连续影子调度、B05 整改正式复核、C02-C09 交易与独立风控（尚未完成）
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -89,10 +89,10 @@
 | B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
 | B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史、冻结数据及独立执行组件已迁移；完整工作流、续跑和任务接入待迁移 |
 | B04 | 回测与评估 | DOING | 已接配置窗口回放及正式验证暴露账本；原批量预留及经典回测待迁移。原窗口回放不是独立样本外证据 |
-| B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。原自动审批与复议待迁移 |
+| B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。自动审批、研究答辩及手动整改已接；整改自动正式复核及再次送审待迁移 |
 | B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker 已接；入场机会消费待迁移 |
 | B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。持续影子模拟待迁移 |
-| B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；独立观察判定和状态转换继续 |
+| B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；已接原影子观察计算及只读准入预览，实际观察记账和状态转换仍待接 |
 | B09 | 研究调度与复盘 | DOING | 读取原研究计划并串行调度，持久化课题证据、执行及回执。已接计划编辑与启停；来源与 Python 调度完整核对仍待完成 |
 
 ### 交易与风控
@@ -246,11 +246,19 @@
 | M13-01 | M13 | 量化业务历史运行诊断 | CODE_DONE | quant_diagnostics.py、QuantDiagnostics.tsx |
 
 | B05-02 | B05 | 草稿正式验证与评估证据入库 | CODE_DONE | research_jobs.py、StrategyResearchHistory.tsx |
+| B05-03 | B05 | 原自动审批候选发现与入队 | CODE_DONE | strategy_review.py、research_worker.py |
+| B05-04 | B05 | 研究角色对审批异议答辩及多轮裁决 | CODE_DONE | strategy_review.py、strategy_evidence.py |
+| B05-05 | B05 | 手动整改研究与原规则基线证据 | CODE_DONE | review_research.py、research_candidates.py、quant_api.py、quant.ts、StrategyEvidence.tsx |
 | B06-02 | B06 | 确定性匹配预览和影子账户手动发布 | CODE_DONE | strategy_match_preview.py、factor_snapshot.py、StrategyEvidence.tsx |
 | B06-03 | B06 | 原影子账户闭合周期自动匹配及 Worker 心跳 | CODE_DONE | matching_worker.py、strategy_match_preview.py、service_health.py、项目监控 |
 | B09-01 | B09 | 既有定时计划的串行调度与回执 | CODE_DONE | native_research_schedule.py、research_worker.py |
 | B09-02 | B09 | 原研究计划的间隔、课题数量、启停和 revision 编辑 | CODE_DONE | native_research_schedule.py、quant_api.py、quant.ts、StrategyResearchHistory.tsx、三语文案 |
 | C03-01 | C03 | 原影子入场取消与计划事件 | CODE_DONE | trading_plan_settings.py、TradingWorkspaces.tsx |
+| C03-02 | C03 | 影子计划通用状态转换与事件事务 | CODE_DONE | trading_plans/plan_state.py、trading_plan_settings.py |
+| B07-01 | B07 | 影子资金费结算与官方区间证据组件 | CODE_DONE | trading_plans/shadow_funding.py |
+| B07-02 | B07 | 影子入场成交、保护触发及退出账本 | CODE_DONE | trading_plans/shadow_fills.py |
+| B08-01 | B08 | 影子观察区间及准入证据预览 | CODE_DONE | shadow_admission.py、trading_account_views.py、TradingWorkspaces.tsx、shared/quant-trading.ts |
+| C07-02 | C07 | 原账户敞口、保证金及未成交预留风险计算 | CODE_DONE | trading_plans/portfolio_risk.py、shadow_portfolio.py |
 | C07-01 | C07 | 既有决策的确定性风控复核 | CODE_DONE | trading_risk_review.py、trading_risk_engine.py |
 
 ## 实时开发流水
@@ -917,3 +925,69 @@
 - 适配：私有 Python API、Bot 原生代理、市场页及 quant_market_read ticker；历史快照不读取当前报价。
 - 未发起任何交易所请求、测试、构建或部署。
 - 下一任务：继续完整研究工作流及影子交易业务。
+
+### 2026-12-02 23:35:30 +08:00 · [B05-03] 自动审批入队
+
+- 状态：CODE_DONE（原自动审批发现与入队源码）。
+- 来源：Alpha-X ecosystem_worker.tick/reviewable_candidate_ids。
+- 内容：按账户已保存 auto_review、已完成研究和当前正式验证识别可送审版本；初始化仅消费已完成批次的 accepted，沿用原审批预检和事务。旧 campaign 批次未迁移时不冒充已验收。
+- 未运行 Worker、审批、模型调用、测试、构建或部署。
+- 剩余：研究者答辩与复议、campaign 冻结成员消费。
+
+### 2026-12-02 23:36:03 +08:00 · [B05-04] 专业审批与研究答辩
+
+- 状态：CODE_DONE（原多轮答辩组件源码）。
+- 来源：Alpha-X ecosystem.ReviewResponse/run_review。
+- 内容：审批异议交由 Bot research 角色回应；共用审批总时限与 Token 预算，保留原证据引用、角色和专业任务回执；下一轮审批才能解除阻断；需新实验时标记整改，不直接授权交易。审批详情返回原 turns。
+- 未执行模型调用、测试、构建或部署。
+- 剩余：整改研究入队、后续正式复核和再次送审。
+
+### 2026-12-02 23:36:57 +08:00 · [B05-05] 整改研究任务源码
+
+- 状态：CODE_DONE（手动整改入队及 AI_DSL 基线证据组件）；B05 父任务仍 DOING。
+- 来源：Alpha-X review_research.request_research/seed_source_training。
+- 内容：从关闭的 REVISION_REQUIRED 审批绑定原策略、评估及异议哈希；按当前保存预设和账户范围入队；在当前窗口回放原规则基线并作为研究机器人输入；原生审批页可发起整改。
+- 暂不自动再次送审，保留正式复核与后续独立验证任务；AI_PYTHON 工作流仍未接通。
+- 未发起任务、回放、模型调用、测试、构建或部署。
+
+### 2026-12-02 23:38:25 +08:00 · [C03-02] 影子计划原状态机
+
+- 状态：CODE_DONE（共用状态转换组件）。
+- 来源：Alpha-X plan_service.transition_plan/cancel_pending_entry。
+- 内容：复用原状态迁移矩阵，SQL Core 更新 revision 和事件证据同一事务；原生取消未成交入场改为复用此组件，避免重复状态代码。
+- 连续影子成交、资金费结算、计划动作仍待接。没有改变真实交易状态或执行任何业务。
+
+### 2026-12-02 23:40:27 +08:00 · [B07-01] 影子资金费历史证据
+
+- 状态：CODE_DONE（只读结算计算组件源码）。
+- 来源：Alpha-X shadow_execution.settle_funding、funding_history.verified_coverage。
+- 内容：按交易所、标的和实际结算时点读取原表，重新核对已保存范围哈希；按成交账本的历史敞口计算结算成本，旧无账本计划不冒称具备完整官方证据。
+- 未调用交易所、数据库业务、测试、构建或部署；等待连续影子成交接入。
+
+### 2026-12-02 23:41:11 +08:00 · [C07-02] 账户级资本风险组件
+
+- 状态：CODE_DONE（原确定性风险聚合源码）；来源 portfolio_risk.check_limits、shadow_execution.portfolio/check_new_risk。
+- 复用交易员现有风控策略，计算持仓、未成交预留、总敞口、保证金和止损风险；已接入影子入场成交组件。
+- 独立风险 Worker、实时核对及保护恢复仍待迁移，未调用。
+
+### 2026-12-02 23:41:11 +08:00 · [B07-02] 影子成交与保护触发组件
+
+- 状态：CODE_DONE（入场、退出与保护触发组件源码），B07 父任务仍 DOING。
+- 来源：Alpha-X shadow_execution.reconcile_plan/close_position，复用原 position_kernel 和 simulation_costs。
+- 内容：闭合分钟后入场、跳空后的保护合法性、账户风险聚合、先止损后止盈、最大持有期、原资金费证据及统一账本。
+- 剩余：连续调度、加减仓、原策略信号消费及真实风险心跳接入；本次不注册/启动影子 Worker。
+- 未执行任何业务、功能测试、构建、部署或交易。
+
+### 2026-12-02 23:41:49 +08:00 · [B08-01] 影子准入证据预览
+
+- 状态：CODE_DONE（计算及只读展示），B08 父任务仍 DOING。
+- 来源：Alpha-X adaptive_live_executor.observe_shadow/update_admission。
+- 内容：观察时长、新鲜度、闭合交易、对账、正净收益、成本证据与回撤；复用已存账户审批政策。
+- 原源码缺陷：AgentPolicy 已删除 max_drawdown，但 update_admission 仍读取 rules.max_drawdown。迁移预览只使用原已存在的 mandate 回撤值，缺失明确为 SHADOW_DRAWDOWN_POLICY_UNCONFIGURED，不新增隐式阈值。
+- 预览不改写准入状态，也不授权订单；成功影子周期观察记账和正式准入转换仍待迁移。
+- 未执行数据库业务、测试、构建、部署或交易。
+
+### 2026-12-02 23:42:30 +08:00 · 本批 P0 源码收口
+
+- 补齐自动审批原账户角色启用条件；审批 round_count 只计算审批轮次；整改基线摘要持久化到现有 job 结果，不新增存储体系。
+- 本批已完成八项组件/子任务，所有父任务按剩余实际业务保持 DOING。未执行测试、构建、部署、模型调用或数据库业务写入。

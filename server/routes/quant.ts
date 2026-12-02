@@ -164,6 +164,8 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
       topics: z.record(z.string(),z.unknown()).optional(), factor_pool: z.record(z.string(),z.unknown()).optional(),
       initialization: z.record(z.string(),z.unknown()).optional(), approval: z.record(z.string(),z.unknown()).optional() }).strict(), account: true },
   "/api/quant/strategy/research-submit": { upstream: "/strategy/research-submit", body: strategyResearch, account: true },
+  "/api/quant/strategy/review-research": { upstream: "/strategy/review-research",
+    body: z.object({ account_id: signalId, review_id: z.uuid() }).strict(), account: true },
   "/api/quant/strategy/review": { upstream: "/strategy/review",
     body: z.object({ account_id: signalId, strategy_version_id: z.uuid() }).strict(), account: true },
   "/api/quant/strategy/match": { upstream: "/strategy/match", body: z.object({

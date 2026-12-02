@@ -16,6 +16,8 @@ from services.canonical_market.realtime_cache import market_redis, read_cache
 from services.evidence_hash import digest
 from services.trading_portfolio import _wallets, equity_series, row, rows
 from services.trading_risk_policy import configured_limits, runtime_policy
+from services.shadow_admission import evaluate_shadow_gate
+from services.strategy_review import _policy as review_policy
 from services.trading_venue_positions import observe_connection, observe_open_orders
 
 
@@ -176,7 +178,7 @@ def risk(owner, account_id):
                 AND binding.exchange = mandate.exchange AND binding.environment = 'mainnet'
             WHERE mandate.account_id = :account AND mandate.owner_id = :owner
         ''', scope)
-        account = row(connection, 'SELECT engine_type, max_leverage FROM accounts WHERE id = :account', scope)
+        account = row(connection, 'SELECT engine_type, max_leverage, initial_capital FROM accounts WHERE id = :account', scope)
         runtime_limits = configured_limits(connection, account_id, mandate['exchange'] if mandate else 'hyperliquid',
                                            account['max_leverage'])
         classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
@@ -188,7 +190,7 @@ def risk(owner, account_id):
         ''', scope)
         admissions = rows(connection, '''
             SELECT admission.id, strategy.id AS strategy_version_id, strategy.definition->>'name' AS strategy_name,
-                admission.state, admission.updated_at, admission.evidence->>'reason' AS reason,
+                admission.state, admission.updated_at, admission.evidence AS gate_evidence, admission.evidence->>'reason' AS reason,
                 admission.evidence->'shadow_gate_blockers' AS shadow_blockers,
                 admission.evidence->'observed_seconds' AS observed_seconds,
                 admission.evidence->'last_observed_at' AS last_observed_at,
@@ -198,6 +200,16 @@ def risk(owner, account_id):
                 ON strategy.id = admission.strategy_version_id AND strategy.owner_id = :owner
             WHERE admission.account_id = :account ORDER BY admission.updated_at DESC, admission.id LIMIT 100
         ''', scope)
+        if admissions:
+            approval_rules=review_policy(connection,account_id)
+            shadow_plans=rows(connection, """
+                SELECT origin_strategy_version_id,state,payload FROM adaptive_trading_plans
+                WHERE account_id=:account AND execution_mode='SHADOW'
+            """,scope)
+            for admission in admissions:
+                version_plans=[plan for plan in shadow_plans if plan['origin_strategy_version_id']==admission['strategy_version_id']]
+                admission['shadow_gate_preview']=evaluate_shadow_gate(admission.pop('gate_evidence'),version_plans,approval_rules,
+                    account['initial_capital'],max_drawdown=mandate.get('max_drawdown_ratio') if mandate else None)
         events = rows(connection, '''
             SELECT id, symbol, event_type, target_type, target_id, occurred_at,
                 payload->>'reason' AS reason, payload->>'error_code' AS error_code

@@ -823,7 +823,12 @@ export function RiskWorkspace() {
         <Records columns={["trading.strategy", "trading.state", "trading.reason", "trading.shadowObservedSeconds",
           "trading.shadowClosedTrades", "trading.observedAt"]}
           records={data.admissions.map((item) => ({ key: item.id, cells: [
-            item.strategy_name, item.state, item.shadow_blockers?.length ? item.shadow_blockers.join(", ") : item.reason,
+            item.strategy_name, item.state, <div className="space-y-1">
+              <div>{item.shadow_blockers?.length ? item.shadow_blockers.join(", ") : item.reason}</div>
+              {item.shadow_gate_preview && <details><summary className="cursor-pointer">{t("trading.shadowGatePreview")}</summary>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.shadow_gate_preview,null,2)}</pre>
+              </details>}
+            </div>,
             formatNumber(item.observed_seconds), formatNumber(item.closed_trades),
             formatTime(item.last_observed_at || item.checked_at || item.updated_at),
           ] }))} />

@@ -44,7 +44,7 @@ def strategy_evidence(owner, account, source=None, symbol=None):
         '''), params).mappings()
         reviews = connection.execute(text('''
             SELECT review.id, review.strategy_version_id, review.definition_hash, review.evaluation_id,
-                review.evaluation_hash, review.policy_version, review.state, review.decision, review.round_count,
+                review.evaluation_hash, review.policy_version, review.state, review.decision, review.round_count, review.turns,
                 review.created_at, review.closed_at, version.state AS version_state,
                 version.evaluation_id AS current_evaluation_id, admission.state AS admission_state
             FROM strategy_review_sessions AS review

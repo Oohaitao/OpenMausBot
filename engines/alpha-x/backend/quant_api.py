@@ -49,6 +49,7 @@ from services.service_health import store_health
 from services.strategy_evidence import strategy_evidence
 from services.strategy_match_preview import match_preview, publish_match
 from services.strategy_review import readiness as review_readiness, submit_review
+from services.review_research import request_revision
 from services.strategy_initializations import initialization_detail, list_initializations
 from services.strategy_research_history import list_research_jobs, research_job_detail
 from services.strategy_versions import list_templates, list_versions, save_draft
@@ -159,6 +160,11 @@ class StrategyReplay(StrategyResearch):
 class ResearchCancel(BaseModel):
     account_id: int = Field(gt=0, le=2147483647)
     job_id: UUID
+
+
+class ReviewRevision(BaseModel):
+    account_id: int = Field(gt=0,le=2147483647)
+    review_id: UUID
 
 
 class ReviewSubmission(BaseModel):
@@ -383,6 +389,14 @@ def strategy_review_submission(payload: ReviewSubmission, x_quant_user_id: Quant
         return submit_review(x_quant_user_id, payload.account_id, str(payload.strategy_version_id))
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/review-research')
+def strategy_review_research(payload: ReviewRevision, x_quant_user_id: QuantUserId):
+    try:
+        return request_revision(x_quant_user_id,payload.account_id,str(payload.review_id))
+    except ValueError as error:
+        raise HTTPException(422,str(error)) from None
 
 
 @app.get('/strategy/initializations')

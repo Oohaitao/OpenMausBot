@@ -264,7 +264,8 @@ def run_once():
             else:
                 candidates, receipt = build_candidates(connection, request, saved['configuration_snapshot'], job,
                     lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
-                    lambda receipt: _record_professional(job, 'professional_receipt', receipt))
+                    lambda receipt: _record_professional(job, 'professional_receipt', receipt),
+                    lambda field,evidence: _record_professional(job,field,evidence))
     except (ValueError, TypeError, KeyError, HTTPException, ClickHouseError, SQLAlchemyError) as exc:
         error = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').replace(':', '').isalnum() else type(exc).__name__
         log.warning('Quant research job %s interrupted (%s)', job['id'], error)

@@ -161,7 +161,10 @@ export interface TradingRisk {
   heartbeat: { reported_ready: boolean; completed_at: number; age_seconds: number; policy_hash: string } | null;
   admissions: { id: string; strategy_name: string; state: string; updated_at: string; reason: string | null;
     shadow_blockers: string[] | null; observed_seconds: number | null; last_observed_at: number | null;
-    closed_trades: number | null; checked_at: number | null }[];
+    closed_trades: number | null; checked_at: number | null;
+    shadow_gate_preview?: { state: string; shadow_required: boolean; shadow_gate_blockers: string[];
+      closed_trades: number; realized_net_pnl: number; max_drawdown: number; max_drawdown_limit: number | null;
+      checked_at: number; orders_authorized: false } }[];
   events: { id: string; symbol: string | null; event_type: string; occurred_at: number; reason: string | null;
     error_code: string | null }[];
   journals: { id: string; state: string; updated_at: string; symbol: string | null; position_action: string | null;
