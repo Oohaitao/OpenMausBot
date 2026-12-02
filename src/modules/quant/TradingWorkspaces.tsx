@@ -976,6 +976,9 @@ export function RiskWorkspace() {
               ]} />}
               {workspace.account && item.can_review_order &&
                 <OrderReview account={workspace.account.id} id={item.id} />}
+              {workspace.account && item.can_manage_protection && item.position_revision!=null &&
+                <ProtectionChangeEditor key={item.id+":"+item.position_revision} account={workspace.account.id}
+                  item={item} onSaved={workspace.refresh}/> }
             </details>,
             formatTime(item.updated_at),
           ] }))} />
@@ -988,6 +991,51 @@ export function RiskWorkspace() {
       </Panel>
     </>}
   </section>;
+}
+
+function ProtectionChangeEditor({account,item,onSaved}:{
+  account:number;item:TradingRisk["journals"][number];onSaved:()=>void;
+}) {
+  const [action,setAction]=useState<"MOVE_STOP"|"ADJUST_TAKE_PROFIT">("MOVE_STOP");
+  const [price,setPrice]=useState(String(item.stop_loss??""));
+  const [pending,setPending]=useState(false);
+  const [confirm,setConfirm]=useState(false);
+  const [error,setError]=useState("");
+  const [requestId,setRequestId]=useState(()=>crypto.randomUUID());
+  async function submit() {
+    setPending(true);setError("");
+    try {
+      await api("/api/quant/trading/protection-change",{method:"POST",body:JSON.stringify({
+        account_id:account,root_id:item.id,expected_revision:item.position_revision,
+        request_id:requestId,action,price:Number(price),
+      })});
+      setRequestId(crypto.randomUUID());setConfirm(false);onSaved();
+    } catch (failure) {setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally {setPending(false);}
+  }
+  return <div className="space-y-2 border-t border-hairline pt-2">
+    <form className="flex flex-wrap gap-2 items-end" onSubmit={event=>{event.preventDefault();setConfirm(true);}}>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.protectionChange")}
+        <select className={CONTROL} value={action} disabled={pending} onChange={event=>{
+          const next=event.target.value as typeof action;setAction(next);
+          setPrice(String((next==="MOVE_STOP"?item.stop_loss:item.take_profit)??""));
+          setRequestId(crypto.randomUUID());
+        }}>
+          <option value="MOVE_STOP">{t("trading.stopPrice")}</option>
+          <option value="ADJUST_TAKE_PROFIT">{t("trading.takeProfitPrice")}</option>
+        </select>
+      </label>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.protectionNewPrice")}
+        <input className={CONTROL+" w-32"} type="number" min={Number.MIN_VALUE} step="any" value={price}
+          disabled={pending} required onChange={event=>{setPrice(event.target.value);setRequestId(crypto.randomUUID());}}/>
+      </label>
+      <button className={CONTROL} disabled={pending} type="submit">{t("trading.protectionSubmit")}</button>
+    </form>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    <ConfirmDialog open={confirm} pending={pending} title={t("trading.protectionChange")}
+      body={t("trading.protectionChangeHelp")} confirmLabel={t("trading.protectionSubmit")}
+      onConfirm={()=>void submit()} onCancel={()=>{if(!pending)setConfirm(false);}}/>
+  </div>;
 }
 
 function OrderReview({ account, id }: { account: number; id: string }) {

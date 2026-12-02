@@ -12,6 +12,7 @@ from services.trading_connection_settings import (
 )
 from services.trading_execution_identity import verify_identity
 from services.trading_engines.live_mandate_settings import MandateWrite,save_mandate,emergency_stop
+from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
 from services.trading_portfolio import account_positions, portfolio
 from services.trading_plan_settings import cancel_pending_entry
@@ -196,3 +197,8 @@ def write_live_mandate(x_quant_user_id:OwnerId,draft:MandateWrite):
 @router.post('/emergency-stop')
 def stop_live_mandate(x_quant_user_id:OwnerId,draft:EmergencyStop):
     return emergency_stop(x_quant_user_id,draft.account_id)
+
+
+@router.post('/protection-change')
+def write_protection_change(x_quant_user_id:OwnerId,draft:UserProtectionChange):
+    return user_protection_change(x_quant_user_id,draft)

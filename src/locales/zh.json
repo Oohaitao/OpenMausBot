@@ -1,4 +1,8 @@
 {
+  "trading.protectionChange": "调整持仓保护",
+  "trading.protectionNewPrice": "新触发价格",
+  "trading.protectionSubmit": "提交保护调整",
+  "trading.protectionChangeHelp": "提交已归属持仓的管理请求，由现有恢复流程确认实际保护订单；此操作不发送市价订单。",
   "trading.mandateSettings": "实盘授权配置",
   "trading.mandateSettingsHelp": "比例使用小数（0.01 = 1%）。保存禁用配置不授权交易；启用须已有 LIVE 账户及完成执行器交接。",
   "trading.mandateSymbols": "授权标的（逗号分隔）",

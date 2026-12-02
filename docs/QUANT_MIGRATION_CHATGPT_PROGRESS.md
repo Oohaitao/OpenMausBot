@@ -16,13 +16,13 @@
 | B08 | 准入及再验证 | DOING | DOING | B08-T01 |
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
-| C04 | 交易执行器 | TODO | DOING | C04-T01/T02/T03/T04/T05/T06 |
+| C04 | 交易执行器 | TODO | DOING | C04-T01/T02/T03/T04/T05/T06/T07 |
 | C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04/T05/T06/T07 |
-| C07 | 独立风控 | DOING | DOING | C07-T01/T02/T03/T04/T05 |
+| C07 | 独立风控 | DOING | DOING | C07-T01/T02/T03/T04/T05/T06 |
 | C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02/T03/T04/T05 |
 | C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02/T03/T04/T05/T06 |
 | R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
-| T07 | 交易执行工具 | DOING | DOING | T07-T01/T02 |
+| T07 | 交易执行工具 | DOING | DOING | T07-T01/T02/T03 |
 
 ## 当前任务
 
@@ -441,7 +441,7 @@
 - 文件：live_mandate_settings.py、trading_routes.py、trading_account_views.py、server/routes/quant.ts、shared/quant-trading.ts、TradingWorkspaces.tsx、三语言资源。
 - 复用原 mandate revision、显式 AUTO_LIVE/SHADOW_ONLY、身份绑定、排他写入索引及审计 system_configs。允许保存禁用授权配置，供影子准入使用明确的最大回撤阈值。启用仅限已经处于 LIVE 的账户且部署 owner/enable gate 有效，检查真实资本身份、原有仓位归属、未决订单及 Classic 身份冲突。紧急停止只关闭新增风险，不自动平仓或取消保护。
 - 适配决定：不隐式切换 SHADOW 到 LIVE；旧绑定/交易所切换需要独立交接，保留历史日志；尚缺明确模式切换及 B08 再验证结果消费。前端沿用原 LiveLimits 默认值作为可编辑草稿，不自动保存，保存时要求完整字段。
-- Git commit：待提交。
+- Git commit：395f1859dedd5f7ac8b1049021d8f75489180265。
 
 ### 2026-12-03 · [C05-T07] 长成交/资金费窗口分段覆盖
 
@@ -449,7 +449,7 @@
 - 文件：live_receipt_windows.py、live_receipt_reader.py、live_closed_result.py、live_journal.py。
 - 按不重叠毫秒区间读取；满页递归分割，不把饱和单毫秒当完整覆盖；闭仓结果继续要求全标的成交 ID 与账本一致、费用及资金费不重复。原 native root 的真实累计成交从原 exchange_result 读取，与净持仓分离。
 - 仍缺：交易所历史保留期覆盖证明、同毫秒满页的可靠游标、实际接口窗口限制与分页验收。不能以空历史证明无成交或无资金费。
-- Git commit：待提交。
+- Git commit：395f1859dedd5f7ac8b1049021d8f75489180265。
 
 ### 2026-12-03 · [C08-T05] 已归属的 Hyperliquid 保护触发完全平仓
 
@@ -457,7 +457,7 @@
 - 文件：live_protection_fills.py、live_recovery.py。
 - 只匹配持仓家族已记录的真实保护 oid；核对同一标的、Close Long/Close Short、成交方向、逐笔 startPosition、真实费用、最终净仓位为零；用原 apply_fill 写入真实成交证据并由原闭仓对账计算资金费及资本结果。重复恢复仍校验相同回执，不根据仓位变化虚构订单。
 - 剩余：Binance algoId 与实际成交订单关联的读取契约在原客户端中未找到；Hyperliquid 非完全平仓、保护成交与显式管理单交错、历史家族缺失身份绑定仍不支持自动恢复。
-- Git commit：待提交。
+- Git commit：395f1859dedd5f7ac8b1049021d8f75489180265。
 
 ### 本批六项父任务剩余缺口（持续 DOING）
 
@@ -468,3 +468,39 @@
 - C07：缺失历史基线不能凭当前权益恢复；迟到资本结果顺序及未确认仓位的独立处置仍待完成。
 - T07：原生授权及紧急停止已接 owner 页面，专业工具不开放直接交易写入；其余明确的用户持仓管理动作尚未迁完。
 - 本轮保持所有实盘调度配置禁用，未修改生产运行环境或执行授权请求。仅静态源码解析与 Git diff 检查，无功能测试、构建、部署、交易或生产库写入。
+
+
+### 2026-12-03 · [C04-T07] 账户级事实行情投影与交易角色记忆
+
+- 状态：CODE_DONE（账户级 V2 事实投影、LIVE 角色记忆组件；父任务仍 DOING）。
+- 文件：trading_plans/account_market_profile.py、role_memory.py、shadow_cycle.py、trading_engines/live_cycle.py。
+- 根据原 market_context.{account}.FACTOR_DRIVEN V2 配置读取周期、数量、字段，使用原事实 K 线/资金流/OI/盘口投影。内部确定性风控保留完整事实。显式未迁数据点不冒充已可用；原 V1 及旧 model_id 专属配置不能静默覆盖到 Bot 实际模型。
+- 原分析与决策各自权限、账户实体、标的、策略版本、SUPPORTED 验证、因果时间、hash、撤销/过期检查；复用 quant_memory 证明与 GBrain default，远端只提供本地可见记忆排序，不以未经证明的远端内容授权交易。决策引用必须来自当轮角色记忆。
+- 剩余：原模型专属 profile 到 Bot 实例的精确映射、未迁行情字段、SHADOW 周期角色记忆与完整专业参数。未做实际模型调用。
+- Git commit：待提交。
+
+### 2026-12-03 · [C07-T06] 新原生资本的迟到闭仓结果顺序恢复
+
+- 状态：CODE_DONE（具备明确初始锚点的原生资本序列）。
+- 文件：live_capital.py。
+- 仅无任何原交易日志、实际认证权益初始化原资本状态时，同事务保存身份与初始亏损序列锚点。迟到结果必须核验同一资本/绑定、全部原生历史、已记录闭仓 hash 与排序；按真实时间重算连续亏损并保留已生效冷却期。无法确定相同时间混合盈亏的先后或缺失历史锚点仍明确阻塞，不伪造旧资本基线。
+- 首次补丁脚本嵌套引号错误，修正后写入。未执行资本代码。
+- Git commit：待提交。
+
+### 2026-12-03 · [T07-T03] 用户明确持仓保护管理
+
+- 状态：CODE_DONE（原生 owner 页面、管理请求 API、恢复 Lane 消费源码）。
+- 文件：live_protection_management.py、trading_routes.py、trading_account_views.py、server/routes/quant.ts、shared/quant-trading.ts、TradingWorkspaces.tsx、三语言资源。
+- 原生已保护根订单的版本、实际持仓/身份、原有效保护触发价、同一资本锁及用户 request_id 幂等；提交 MOVE_STOP / ADJUST_TAKE_PROFIT 管理日志，不直接调用交易所发送市价订单。确认后由现有恢复 Lane 写入原状态，非模型直接交易工具。
+- 仍缺手动减仓/平仓入口及历史家族处置，未开放新的机器人直接写入权。
+- Git commit：待提交。
+
+### 本阶段收尾状态
+
+- C09：授权及紧急停止原生配置已接；显式 SHADOW/LIVE 转换、再验证入口/结果、旧身份交接未完成。
+- C04：原生两家适配器、专业意图链、账户级行情与 LIVE 角色记忆已接；完整模型专属映射与部分行情字段未完。
+- C05/C08：长窗口读取与已归属 Hyperliquid 完全保护退出已接；Binance 保护触发映射、部分/交错保护成交及旧家族仍阻塞，交易所历史覆盖限制未运行验收。
+- C07：有真实原生起点的迟到损益顺序可重算，历史无锚点资本不能自动恢复；未确认仓位独立处置仍未完整。
+- T07：owner 配置与保护管理入口、专业读取及意图消费已接；用户手动减仓/平仓尚未迁入。
+- 已 fetch 研究分支源码核对：0f8cbdb6f 的 research_jobs.py 未发现独立 REVALIDATE 契约，XT02 继续保留。未合并、未修改研究分支。
+- 本阶段均仅源码静态解析与 git diff 检查；不测试、不构建、不部署、不启动 Worker、不实际授权、交易、模型调用或写入生产数据库。六项父任务保持 DOING。

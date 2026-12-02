@@ -1,7 +1,15 @@
 """Durable owned-position protection changes consumed by the existing recovery lane."""
+import os
 import time
 from datetime import datetime,timezone
-from uuid import uuid4
+from uuid import uuid4,UUID
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel,ConfigDict,Field
+from database.connection import read_engine
+from services.account_scope import require_owned_account
+from services.canonical_market.realtime_cache import market_redis
 
 from sqlalchemy import text
 
@@ -43,7 +51,7 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
     root=_owned(context['journals'],position,symbol,version_id)
     if root['payload'].get('native_submission_request_hash') is None or root['payload'].get('identity_binding_id')!=binding['identity_binding_id']:
         raise ValueError('LIVE_HISTORICAL_EXECUTION_FAMILY_READ_ONLY')
-    if intent['expected_position_revision']!=root['payload'].get('position_revision',0):
+    if intent.get('expected_root_id',root['id'])!=root['id'] or intent['expected_position_revision']!=root['payload'].get('position_revision',0):
         raise ValueError('LIVE_POSITION_REVISION_CHANGED')
     if any(row['state'] in ('SUBMITTED','UNKNOWN','INTENT_READY','RECONCILIATION_REQUIRED')
            and row['payload'].get('intent',{}).get('symbol')==symbol for row in context['journals']):
@@ -61,7 +69,9 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
     if proposed<=0 or price<=0:
         raise ValueError('LIVE_PROTECTION_INVALID')
     if field=='stop_loss':
-        if (proposed-decimal(merged[field]))*sign<0 or (price-proposed)*sign<=0:
+        from services.trading_engines.live_risk_observation import _protection_record
+        effective=_protection_record(root,context['journals'],binding['exchange'])['stop_loss']
+        if (proposed-decimal(effective))*sign<0 or (price-proposed)*sign<=0:
             raise ValueError('LIVE_STOP_MUST_REDUCE_RISK')
     else:
         if (proposed-price)*sign<=0:
@@ -73,7 +83,9 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
              'quantity':str(abs(decimal(position['quantity']))),'exchange':binding['exchange'],
              'identity_binding_id':binding['identity_binding_id'],'capital_identity_digest':binding['canonical_identity_digest'],
              'mandate_revision':binding['revision'],'mandate_policy_hash':binding['policy_hash'],
-             'submitted_at':int(time.time()),'decision_id':intent['decision_id']}
+             'submitted_at':int(time.time()),'decision_id':intent.get('decision_id'),
+             'request_origin':intent.get('request_origin','professional'),
+             'user_request_id':intent.get('user_request_id')}
     payload['native_submission_request_hash']=digest(payload)
     with engine.begin() as connection:
         current,current_wallet,_,_,_,_=gate(connection,owner,account,version_id,symbol,closing=True,lease=lease,expected_binding=binding)
@@ -91,3 +103,64 @@ def request_protection_change(owner,account,version_id,intent_id,intent,*,lease,
         """),{'id':identifier,'account':account,'version':version_id,'intent_id':intent_id,'client':client_id,
               'payload':canonical_json(payload),'stamp':datetime.now(timezone.utc).isoformat()})
     return {'id':identifier,'state':'SUBMITTED','payload':payload,'client_order_id':client_id}
+
+class UserProtectionChange(BaseModel):
+    model_config=ConfigDict(extra="forbid",allow_inf_nan=False)
+    account_id:int=Field(gt=0)
+    root_id:UUID
+    request_id:UUID
+    expected_revision:int=Field(ge=0)
+    action:Literal['MOVE_STOP','ADJUST_TAKE_PROFIT']
+    price:float=Field(gt=0)
+
+
+def user_protection_change(owner,draft):
+    """Explicit owner action; persist a management request, not an order send."""
+    from services.trading_engines.live_execution_gate import dispatch_enabled
+    account=draft.account_id
+    if not dispatch_enabled():
+        raise HTTPException(409,'LIVE_EXECUTION_DISABLED')
+    with read_engine().connect() as connection:
+        require_owned_account(account,owner,connection=connection)
+        root=connection.execute(text("""
+            SELECT id,strategy_version_id,state,payload FROM adaptive_execution_journal
+            WHERE account_id=:account AND id=:id AND payload->>'parent_id' IS NULL
+        """),{'account':account,'id':str(draft.root_id)}).mappings().one_or_none()
+        if not root:
+            raise HTTPException(404,'LIVE_POSITION_NOT_FOUND')
+    client=market_redis()
+    if client is None:
+        raise HTTPException(409,'LIVE_CAPITAL_LEASE_UNAVAILABLE')
+    namespace=os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')
+    lease=client.lock(f'{namespace}:cycle:risk:{account}',timeout=120,blocking_timeout=0)
+    if not lease.acquire(blocking=False):
+        raise HTTPException(409,'LIVE_CAPITAL_LEASE_UNAVAILABLE')
+    try:
+        intent_id='user-protection:'+str(draft.request_id)
+        # Idempotent retries return the exact stored request, never apply the
+        # same request ID to a different root, price or action.
+        with read_engine().connect() as connection:
+            old=existing(connection,account,intent_id)
+        if old:
+            stored=old['payload']
+            key='stop_loss' if draft.action=='MOVE_STOP' else 'take_profit'
+            if (stored.get('parent_id')!=str(draft.root_id) or stored.get('management_action')!=draft.action
+                    or stored.get('expected_parent_revision')!=draft.expected_revision
+                    or decimal(stored['intent'][key])!=decimal(draft.price)):
+                raise ValueError('LIVE_USER_REQUEST_ID_CONFLICT')
+            return {'id':old['id'],'state':old['state'],'orders_submitted':0}
+        if root['state']!='PROTECTED':
+            raise ValueError('LIVE_OWNED_POSITION_REQUIRED')
+        intent={'symbol':root['payload']['intent']['symbol'],'position_action':draft.action,
+                'expected_position_revision':draft.expected_revision,'expected_root_id':str(draft.root_id),
+                'request_origin':'owner','user_request_id':str(draft.request_id),
+                'stop_loss':draft.price if draft.action=='MOVE_STOP' else None,
+                'take_profit':draft.price if draft.action=='ADJUST_TAKE_PROFIT' else None}
+        row=request_protection_change(owner,account,root['strategy_version_id'],intent_id,intent,
+                                      lease=lease,deadline=time.time()+30)
+        return {'id':row['id'],'state':row['state'],'orders_submitted':0}
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
+    finally:
+        if lease.owned():
+            lease.release()

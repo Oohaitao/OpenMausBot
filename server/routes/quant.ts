@@ -144,6 +144,10 @@ const liveMandate = z.object({
 
 const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; account?: true }> = {
   "/api/quant/trading/live-mandate": { upstream: "/trading/live-mandate", body: liveMandate, account: true },
+  "/api/quant/trading/protection-change": { upstream: "/trading/protection-change", account:true,
+    body:z.object({account_id:signalId,root_id:z.uuid(),request_id:z.uuid(),
+      expected_revision:z.number().int().nonnegative(),
+      action:z.enum(["MOVE_STOP","ADJUST_TAKE_PROFIT"]),price:z.number().positive()}).strict() },
   "/api/quant/trading/emergency-stop": { upstream: "/trading/emergency-stop",
     body: z.object({account_id: signalId}).strict(), account: true },
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },

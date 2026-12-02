@@ -24,6 +24,8 @@ from services.trading_engines.live_journal import capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,_balance
 from services.trading_plans.decision_contract import PlanDecision,PoolSelection
 from services.trading_plans.recorded_agent import recorded_agent
+from services.trading_plans.role_memory import recall_role_memory
+from services.trading_plans.account_market_profile import project_market
 from services.trading_plans.shadow_cycle import _market,_quality,_event,_version
 from services.trading_plans.cycle_guard import runtime_identity
 from services.trading_risk_engine import RiskEngine
@@ -59,8 +61,6 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
     with engine.begin() as connection:
         context,settings,identity=_identity(connection,owner,account,symbol)
         source=settings.market_source
-        if settings.memory_enabled:
-            raise ValueError('CYCLE_ROLE_MEMORY_MIGRATION_REQUIRED')
         width=TIMEFRAMES[settings.execution_timeframe]
         bucket=int(time.time())//width*width
         key=f'live-cycle:{account}:{source}:{symbol}:{bucket}'
@@ -117,13 +117,17 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         assets={'total_assets':float(balance['equity']),'cash':float(balance['available_balance']),
                 'frozen_cash':float(balance['used_margin']),
                 'positions':{p['symbol']:p for p in positions}}
-        facts={'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':market,
+        facts={'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market),
                'snapshot_id':market['snapshot_id'],'portfolio':assets,'entry_candidate_pool':pool,
                'cycle_envelope':envelope,'position':position,'prior_plan':prior['payload'] if prior else None,
                'account_risk_constraints':trader.model_dump(),'allowed_evidence_refs':sorted(refs)}
-        analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,facts,PoolSelection,token_budget=token_budget)
+        analysis_memory=recall_role_memory(owner,account,'analysis',symbol,source,
+            [prior['strategy_version_id']] if prior else pool['ready_ids'],as_of=envelope['market_asof'])
+        analysis_refs=refs|{item['memory_id'] for item in analysis_memory['items']}
+        analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,
+            {**facts,'memory':analysis_memory,'allowed_evidence_refs':sorted(analysis_refs)},PoolSelection,token_budget=token_budget)
         ids.append(analysis_id)
-        if not set(analysis.supporting_evidence)<=refs:
+        if not set(analysis.supporting_evidence)<=analysis_refs:
             raise ValueError('LIVE_ANALYSIS_EVIDENCE_INVALID')
         coverage=validate_selection(pool,analysis.model_dump())
         selected=prior['strategy_version_id'] if prior else coverage['selected_strategy_version_id']
@@ -134,7 +138,11 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
             if _identity(connection,owner,account,symbol)[2]!=identity:
                 raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
             version=_version(connection,owner,selected)
+        decision_memory=recall_role_memory(owner,account,'decision',symbol,source,[selected],
+                                           as_of=envelope['market_asof'])
+        memory_ids={item['memory_id'] for item in decision_memory['items']}
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,
+            'memory':decision_memory,'allowed_evidence_refs':sorted(refs|memory_ids),
             'analysis':analysis.model_dump(),'strategy':version['definition'],'strategy_version_id':selected},
             PlanDecision,token_budget=token_budget)
         ids.append(decision_id)
@@ -148,7 +156,7 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         if decision.plan_action not in actions and not management:
             raise ValueError('LIVE_ACTION_NOT_CONNECTED')
         intent=decision.intent
-        if not intent or intent.snapshot_id!=market['snapshot_id'] or intent.symbol!=symbol or intent.memory_refs:
+        if not intent or intent.snapshot_id!=market['snapshot_id'] or intent.symbol!=symbol or not set(intent.memory_refs)<=memory_ids:
             raise ValueError('LIVE_DECISION_SCOPE_MISMATCH')
         action=decision.plan_action if management else actions[decision.plan_action]
         if action in ('OPEN','ADD') and (analysis.action=='INVALIDATE' or coverage['status']!='COMPLETE'
@@ -183,7 +191,7 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
             normalized={'symbol':symbol,'operation':intent.operation,'leverage':intent.requested_risk.leverage,
                 'portion':intent.requested_risk.target_portion,'stop_loss':intent.stop_loss.price,
                 'take_profit':intent.take_profit.price,'snapshot_id':market['snapshot_id'],'decision_id':decision_id,
-                'position_action':action,'expected_position_revision':envelope['position_revision']}
+                'position_action':action,'expected_position_revision':envelope['position_revision'],'memory_refs':intent.memory_refs}
             if action in ('OPEN','ADD'):
                 normalized['model_reference_price']=str(intent.entry_plan.price or quote['trade']['price'])
             if management:

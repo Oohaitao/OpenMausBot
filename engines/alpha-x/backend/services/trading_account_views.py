@@ -244,6 +244,9 @@ def risk(owner, account_id):
             SELECT j.id, j.strategy_version_id, j.state, j.updated_at, j.client_order_id,
                 revision.client_order_id AS protection_client_id,
                 j.payload->'intent'->>'symbol' AS symbol,
+                COALESCE(CAST(j.payload->>'position_revision' AS integer),0) AS position_revision,
+                (j.state='PROTECTED' AND j.payload->>'parent_id' IS NULL
+                    AND j.payload->>'native_submission_request_hash' IS NOT NULL) AS can_manage_protection,
                 COALESCE(j.payload->>'position_action', j.payload->>'management_action') AS position_action,
                 COALESCE(revision.payload->'protection_result'->>'stop_loss_trigger',
                     j.payload->'protection_result'->>'stop_loss_trigger',j.payload->'intent'->>'stop_loss') AS stop_loss,

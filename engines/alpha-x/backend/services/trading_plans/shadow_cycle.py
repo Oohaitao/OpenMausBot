@@ -17,6 +17,7 @@ from services.strategy_schema import MatchSettings, TIMEFRAMES
 from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
+from .account_market_profile import account_profile,project_market
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
 from .recorded_agent import recorded_agent
@@ -30,21 +31,16 @@ def require_dispatch():
 
 
 def _market(connection,account,symbol,source):
-    # The base FACTOR_DRIVEN profile is the original factual default. A saved
-    # account/model projection must not be silently replaced by this profile.
-    prefix=f'market_context.{account}.FACTOR_DRIVEN'
-    if connection.execute(text("""
-        SELECT EXISTS (SELECT 1 FROM system_configs WHERE key=:key OR key LIKE :profiles)
-    """),{'key':prefix,'profiles':prefix+'.%'}).scalar_one():
-        raise ValueError('CYCLE_ACCOUNT_MARKET_PROFILE_MIGRATION_REQUIRED')
+    selection=account_profile(connection,account)
     cutoff=datetime.now(timezone.utc)
     at=cutoff.timestamp()
     end=int(at)//60*60
     repository=MarketDataRepository(source=source)
     asset=repository.recent_records('market_asset_metrics',symbol,at-180,at,limit=1)
-    minutes=repository.aggregate_range(symbol,'1m',end-180,end)
-    config={'timeframes':{period:{'enabled':True,'kline_count':count}
+    config=selection['config'] if selection else {'timeframes':{period:{'enabled':True,'kline_count':count}
                           for period,count in {'3m':3,'1h':1,'4h':6}.items()}}
+    minute_count=max(3,config['timeframes'].get('1m',{}).get('kline_count',0))
+    minutes=repository.aggregate_range(symbol,'1m',end-minute_count*60,end)
     data=build_factual_market(repository,symbol,cutoff,config,asset[0] if asset else {},
                               {'1m':minutes},orderbook_samples(symbol,source))
     quote=live_market(symbol,source)
@@ -52,7 +48,7 @@ def _market(connection,account,symbol,source):
             'market_context':data,'data_quality':_quality(data,quote),
             'realtime':{'price':quote['trade']['price'] if quote['trade'] else None,
                         'mark_price':data['market']['mark'],'oracle_price':data['market']['oracle']},
-            'quote':quote}
+            'quote':quote,'context_selection':selection}
 
 
 def _quality(data,quote):
@@ -154,7 +150,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
             result['reason']='NO_READY_OPPORTUNITY'
             return result
         common={'account_id':account,'symbol':symbol,'execution_mode':'SHADOW',
-                'snapshot_id':market['snapshot_id'],'market':market,'entry_candidate_pool':pool,
+                'snapshot_id':market['snapshot_id'],'market':project_market(market),'entry_candidate_pool':pool,
                 'cycle_envelope':envelope,'portfolio':assets,'account_risk_constraints':limits.model_dump(),
                 'allowed_evidence_refs':refs}
         if owned:

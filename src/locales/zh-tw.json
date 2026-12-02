@@ -1,4 +1,8 @@
 {
+  "trading.protectionChange": "調整持倉保護",
+  "trading.protectionNewPrice": "新觸發價格",
+  "trading.protectionSubmit": "提交保護調整",
+  "trading.protectionChangeHelp": "提交已歸屬持倉的管理請求，由現有恢復流程確認實際保護訂單；此操作不發送市價訂單。",
   "trading.mandateSettings": "實盤授權設定",
   "trading.mandateSettingsHelp": "比例使用小數（0.01 = 1%）。儲存停用設定不授權交易；啟用須已有 LIVE 帳戶及完成執行器交接。",
   "trading.mandateSymbols": "授權標的（逗號分隔）",

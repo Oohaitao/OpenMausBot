@@ -185,6 +185,7 @@ export interface TradingRisk {
     stop_order_id: string | null; take_profit_order_id: string | null; protection_status: string | null;
     ledger_status: string | null; fill_cost_status: string | null; reconcile_error: string | null;
     can_review_order: boolean;
+    position_revision?: number; can_manage_protection?: boolean;
     native_receipt_status?: string | null; native_receipt_observed_at?: string | null;
     native_historical_binding_recorded?: boolean | null;
     native_order_assessment?: { suggested_state: string; blockers: string[] } | null;

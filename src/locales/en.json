@@ -1,4 +1,8 @@
 {
+  "trading.protectionChange": "Change protection",
+  "trading.protectionNewPrice": "New trigger price",
+  "trading.protectionSubmit": "Submit protection change",
+  "trading.protectionChangeHelp": "Submit an owned-position management request. The existing recovery lane must confirm the actual protection orders; this action does not send a market order.",
   "trading.mandateSettings": "Live mandate settings",
   "trading.mandateSettingsHelp": "Use decimal ratios (0.01 = 1%). Saving a disabled mandate grants no trading authority. Enabling requires an existing LIVE account and completed execution handoff.",
   "trading.mandateSymbols": "Authorized symbols (comma-separated)",
