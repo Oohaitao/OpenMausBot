@@ -7,11 +7,13 @@ import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
   FillAttribution, PortfolioSource, PositionCoverage, TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
-  TradingRiskReview, TradingTrader, LiveMandateLimits,
+  TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { CollectionTimeline } from "./CollectionTimeline";
+import { quantHref,quantAccountId } from "./location";
 
 const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
 const TRADER_LISTS = ["agents", "bindings", "active_strategies", "cycles"] as const;
@@ -95,7 +97,7 @@ function QueryStatus({ error, loading }: { error?: string; loading: boolean }) {
 }
 
 function useAccountWorkspace<T>(name: string, lists: readonly (keyof T)[], staleAfter: number) {
-  const [accountId, selectAccount] = useState("");
+  const [accountId, selectAccount] = useState(quantAccountId);
   const [revision, setRevision] = useState(0);
   const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNT_LISTS);
   const accounts = accountsQuery?.data?.accounts;
@@ -130,6 +132,24 @@ function AccountToolbar({ title, accounts, account, selectAccount, refresh }: {
       </button>
     </div>
   </header>;
+}
+
+function RunRecords({runs}:{runs:TradingRun[]}) {
+  return <Records columns={["trading.role","trading.model","trading.state","trading.observedAt","trading.executionEvidence"]}
+    records={runs.map(run=>({key:run.run_id,cells:[run.agent_key,run.actual_model,run.status,formatTime(run.started_at),
+      <details><summary className="cursor-pointer">{run.error_code??t("trading.executionEvidence")}</summary>
+        <p className="break-all text-xs">{run.task_id??run.run_id}</p>
+        {run.result!=null && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(run.result,null,2)}</pre>}
+      </details>]}))}/>
+}
+
+function AccountLinks({accountId}:{accountId:number}) {
+  return <nav className="flex flex-wrap gap-2" aria-label={t("quant.account")}>
+    {([["portfolio","trading.portfolio"],["trader","trading.trader"],["strategy","strategy.title"],
+       ["market","quant.market"],["risk","trading.risk"],["attribution","trading.attribution"],["exchanges","trading.exchanges"],["manual","trading.manualTrading"]] as const)
+      .map(([page,label])=><a key={page} className={CONTROL+" inline-flex items-center hover:bg-raised"}
+        href={quantHref(page,accountId)}>{t(label)}</a>)}
+  </nav>;
 }
 
 function PortfolioAccountStatus({ error, loading, accounts }: { error?: string; loading: boolean; accounts?: QuantAccount[] }) {
@@ -267,12 +287,14 @@ function FillRecords({ fills }: { fills: TradingFill[] }) {
 }
 
 export function PortfolioWorkspace() {
+  const [timelineSource,setTimelineSource]=useState<QuantSource>("binance");
   const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000);
   const data = workspace.query?.data;
   return <section className={PAGE}>
     <AccountToolbar title="trading.portfolio" {...workspace} />
     <PortfolioAccountStatus {...workspace} />
     {data && <>
+      <AccountLinks accountId={data.account.id}/>
       <Panel title="trading.accountStatus">
         <Fields fields={[
           ["trading.engineType", data.account.engine_type], ["trading.executionMode", data.account.execution_mode],
@@ -281,6 +303,23 @@ export function PortfolioWorkspace() {
           ["trading.ledgerCash", formatNumber(data.account.current_cash)],
           ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
         ]} />
+      </Panel>
+      <Panel title="trading.latestVenueEquity">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {PORTFOLIO_SOURCES.map(source=>{
+            const current=source==="ledger"?undefined:data.venue_balances?.[source];
+            const latest=current?.observation??data.equity_history[source][0];
+            return <div key={source} className="min-w-0 rounded-lg border border-hairline p-3">
+              <h4 className="text-sm font-medium">{venue(source)}</h4>
+              <p className="text-xs text-ink-secondary">{t(current?.status==="available"?"trading.currentVenueEquity":"trading.latestVenueEquity")}</p>
+              <div className="my-2 text-xl font-semibold tabular-nums">{formatNumber(latest?.equity)}</div>
+              <Fields fields={[[ "trading.availableBalance",formatNumber(latest?.available_balance)],
+                ["trading.usedMargin",formatNumber(latest?.used_margin)],
+                ["trading.observedAt",formatTime(latest?.observed_at)]]}/>
+            </div>;
+          })}
+        </div>
+        <p className="text-sm text-ink-secondary">{t("trading.separateEquityHelp")}</p>
       </Panel>
       <EquityHistory key={data.account.id} history={data.equity_history} snapshot={data.hyperliquid_equity} />
       <Panel title="trading.positions">
@@ -308,12 +347,64 @@ export function PortfolioWorkspace() {
           ] }))} />
       </Panel>
       <Panel title="trading.fills"><FillRecords fills={data.fills} /></Panel>
+      <Panel title="trading.recentDecisions"><RunRecords runs={data.decisions??[]}/></Panel>
+      <Panel title="collection.timeline">
+        <label className="flex items-center gap-2 text-sm">{t("trading.source")}
+          <select className={CONTROL} value={timelineSource} onChange={event=>setTimelineSource(event.target.value as QuantSource)}>
+            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+          </select>
+        </label>
+        <CollectionTimeline key={data.account.id+":"+timelineSource} source={timelineSource} revision={workspace.revision} fixedAccount={data.account.id}/>
+      </Panel>
       <Panel title="trading.exchangeFills">
         {data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
           <p className="text-sm text-ink-secondary">
             {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
           </p>}
       </Panel>
+    </>}
+  </section>;
+}
+
+export function ManualTradingWorkspace() {
+  const workspace=useAccountWorkspace<TradingPortfolio>("portfolio",PORTFOLIO_LISTS,30_000);
+  const [source,setSource]=useState<QuantSource>("binance");
+  const data=workspace.query?.data;
+  return <section className={PAGE}>
+    <AccountToolbar title="trading.manualTrading" {...workspace}/>
+    <PortfolioAccountStatus {...workspace}/>
+    {data && <>
+      <AccountLinks accountId={data.account.id}/>
+      <Panel title="trading.manualTrading">
+        <p className="text-sm text-ink-secondary">{t("trading.manualReadOnly")}</p>
+        <p className="text-xs text-ink-secondary">{t(data.venue_balances?.[source]?.status==="available"?"trading.currentVenueEquity":"trading.latestVenueEquity")}</p>
+        <label className="flex flex-wrap items-center gap-2 text-sm">{t("trading.source")}
+          <select className={CONTROL} value={source} onChange={event=>setSource(event.target.value as QuantSource)}>
+            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+          </select>
+        </label>
+        <Fields fields={[
+          ["trading.engineType",data.account.engine_type],
+          ["trading.executionMode",data.account.execution_mode],
+          ["trading.equity",formatNumber((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.equity)],
+          ["trading.availableBalance",formatNumber((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.available_balance)],
+          ["trading.usedMargin",formatNumber((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.used_margin)],
+          ["trading.observedAt",formatTime((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.observed_at)]
+        ]}/>
+      </Panel>
+      <Panel title="trading.positions"><PositionObservations coverage={{[source]:data.position_coverage[source]}}/>
+        <PositionRecords positions={data.positions.filter(position=>position.source===source)}/>
+      </Panel>
+      <Panel title="trading.venueOpenOrders">
+        <PositionObservations coverage={{[source]:data.open_orders[source]?.status}}/>
+        <Records columns={["trading.order","quant.symbol","trading.side","trading.orderType","trading.quantity","trading.price","trading.triggerPrice","trading.reduceOnly"]}
+          records={(data.open_orders[source]?.items??[]).map(order=>({key:order.id,cells:[order.order_id,order.symbol,
+            order.side,order.order_type,formatNumber(order.quantity),formatNumber(order.price),formatNumber(order.trigger_price),status(order.reduce_only)]}))}/>
+      </Panel>
+      {source==="hyperliquid" && <Panel title="trading.exchangeFills">
+        {data.exchange_fills.status==="available" ? <FillRecords fills={data.exchange_fills.items}/> :
+          <p className="text-sm text-ink-secondary">{t("trading.snapshotUnavailable")}</p>}
+      </Panel>}
     </>}
   </section>;
 }
@@ -334,6 +425,7 @@ export function TraderWorkspace() {
     <CreateTrader onCreated={(id) => { workspace.selectAccount(String(id)); workspace.refresh(); }} />
     <PortfolioAccountStatus {...workspace} />
     {data && <>
+      <AccountLinks accountId={data.account.id}/>
       <Panel title="trading.accountStatus">
         <Fields fields={[
           ["trading.engineType", data.account.engine_type], ["trading.executionMode", data.account.execution_mode],
@@ -341,6 +433,8 @@ export function TraderWorkspace() {
           ["trading.maxLeverage", formatNumber(data.account.max_leverage)], ["trading.defaultLeverage", formatNumber(data.account.default_leverage)],
         ]} />
       </Panel>
+      {workspace.account && <RenameTrader key={workspace.account.id+":"+workspace.account.name}
+        account={workspace.account.id} name={workspace.account.name} onSaved={workspace.refresh}/>}
       {data.classic_strategy && <Panel title="trading.classicSettings">
         <Fields fields={[
           ["trading.source", venue(data.classic_strategy.exchange)], ["trading.state", status(data.classic_strategy.enabled)],
@@ -367,7 +461,17 @@ export function TraderWorkspace() {
             item.event_type, venue(item.market_source), item.symbol, item.status, item.reason, formatTime(item.occurred_at),
           ] }))} />
       </Panel>}
+      {data.account.engine_type==="FACTOR_DRIVEN" && <MarketProfilePanel key={data.account.id} account={data.account.id}/>}
+      <Panel title="trading.roleSettings">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {(data.account.engine_type==="FACTOR_DRIVEN"?["analysis","decision","reflection","news","research","approval"]:["analysis","decision","reflection","news"]).map(role=>
+            <RoleSettings key={data.account.id+":"+role+":"+JSON.stringify(data.agents.find(agent=>agent.agent_key===role)??null)} account={data.account.id} role={role}
+              stored={data.agents.find(agent=>agent.agent_key===role)} onSaved={workspace.refresh}/>)}
+        </div>
+      </Panel>
+      <Panel title="trading.runHistory"><RunRecords runs={data.runs??[]}/></Panel>
       <Panel title="trading.agentBindings">
+        <p className="text-sm text-ink-secondary">{t("trading.modelBindingHelp")}</p>
         <Records columns={["trading.role", "trading.state", "trading.model", "trading.timeout", "trading.retries"]}
           records={data.agents.map((agent) => ({ key: agent.id, cells: [
             agent.agent_key, status(agent.enabled), agent.model_bindings.filter((item) => item.enabled)
@@ -397,6 +501,112 @@ const TRADER_NUMBERS = [
   ["min_improvement", "trading.minImprovement", .1, 1, "any"],
   ["cooldown_seconds", "trading.cooldownSeconds", 3600, 86400, "1"],
 ] as const;
+
+type MarketProfile = {
+  revision:number; source:string; supported_points:string[]; counts:number[];
+  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[]};
+};
+const PROFILE_LISTS=["supported_points","counts"] as const;
+
+function MarketProfilePanel({account}:{account:number}) {
+  const [revision,setRevision]=useState(0);
+  const query=useQuantQuery<MarketProfile>("/api/quant/trading/market-profile?account_id="+account,revision,PROFILE_LISTS);
+  return <Panel title="trading.marketProfile">
+    <QueryStatus error={query?.error} loading={!query}/>
+    {query?.data && <MarketProfileEditor key={query.data.revision} account={account} data={query.data}
+      onSaved={()=>setRevision(value=>value+1)}/>}
+  </Panel>;
+}
+
+function MarketProfileEditor({account,data,onSaved}:{account:number;data:MarketProfile;onSaved:()=>void}) {
+  const [timeframes,setTimeframes]=useState(data.config.timeframes);
+  const [points,setPoints]=useState(data.config.data_points);
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function save(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();setPending(true);setError("");
+    try {
+      await api("/api/quant/trading/market-profile",{method:"POST",body:JSON.stringify({
+        account_id:account,expected_revision:data.revision,timeframes,data_points:points})});
+      onSaved();
+    } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setPending(false);}
+  }
+  return <form className="space-y-3" onSubmit={event=>void save(event)}>
+    <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {Object.entries(timeframes).map(([period,selection])=><div key={period} className="flex items-center gap-2">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={selection.enabled}
+          onChange={event=>setTimeframes(old=>({...old,[period]:{...selection,enabled:event.target.checked}}))}/>{period}</label>
+        <select aria-label={period+" "+t("trading.klineCount")} className={CONTROL} value={selection.kline_count}
+          onChange={event=>setTimeframes(old=>({...old,[period]:{...selection,kline_count:Number(event.target.value)}}))}>
+          {data.counts.map(count=><option key={count} value={count}>{count}</option>)}
+        </select>
+      </div>)}
+    </fieldset>
+    <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      {Array.from(new Set([...data.supported_points,...points])).sort().map(point=><label key={point} className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={points.includes(point)}
+          onChange={event=>setPoints(old=>event.target.checked?[...old,point]:old.filter(value=>value!==point))}/>
+        <span className="break-all">{point}{!data.supported_points.includes(point)&&" · "+t("trading.profileUnavailablePoint")}</span>
+      </label>)}
+    </fieldset>
+    <button className={CONTROL} type="submit" disabled={pending||!points.length||!Object.values(timeframes).some(value=>value.enabled)}>
+      {t("trading.saveMarketProfile")}
+    </button>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+  </form>;
+}
+
+function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;stored?:TradingTrader["agents"][number];onSaved:()=>void}) {
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function save(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values=new FormData(event.currentTarget);
+    setPending(true);setError("");
+    try {
+      await api("/api/quant/trading/role-settings",{method:"POST",body:JSON.stringify({
+        account_id:account,role,enabled:values.get("enabled")==="on",
+        timeout_seconds:Number(values.get("timeout")),memory_read_enabled:values.get("read")==="on",
+        memory_write_enabled:values.get("write")==="on"})});
+      onSaved();
+    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setPending(false);}
+  }
+  return <form onSubmit={event=>void save(event)} className="space-y-2 rounded-lg border border-hairline p-3">
+    <h4 className="font-medium">{role}</h4>
+    <fieldset disabled={pending} className="space-y-2">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={stored?.enabled??false}/>{t("trading.enabled")}</label>
+      <label className="grid gap-1 text-sm">{t("trading.timeout")}<input className={CONTROL} type="number" name="timeout" min={1} max={3600} required defaultValue={stored?.timeout_seconds??60}/></label>
+      {role!=="analysis" && <label className="flex gap-2 items-center text-sm"><input type="checkbox" name="read" defaultChecked={stored?.memory_read_enabled??false}/>{t("trading.memoryRead")}</label>}
+      {!["analysis","decision"].includes(role) && <label className="flex gap-2 items-center text-sm"><input type="checkbox" name="write" defaultChecked={stored?.memory_write_enabled??false}/>{t("trading.memoryWrite")}</label>}
+    </fieldset>
+    <button className={CONTROL} disabled={pending} type="submit">{t("trading.saveRole")}</button>
+    {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
+  </form>;
+}
+
+function RenameTrader({account,name,onSaved}:{account:number;name:string;onSaved:()=>void}) {
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function save(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value=String(new FormData(event.currentTarget).get("name")).trim();
+    setPending(true);setError("");
+    try {
+      await api("/api/quant/trading/trader-rename",{method:"POST",body:JSON.stringify({account_id:account,name:value})});
+      onSaved();
+    } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally {setPending(false);}
+  }
+  return <form className="flex flex-wrap gap-2 items-end" onSubmit={event=>void save(event)}>
+    <label className="grid gap-1 text-sm">{t("trading.traderName")}
+      <input className={CONTROL} name="name" defaultValue={name} required maxLength={100} disabled={pending}/>
+    </label>
+    <button className={CONTROL} disabled={pending} type="submit">{t("trading.renameTrader")}</button>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+  </form>;
+}
 
 function VerifyExecutionIdentity({ account, onVerified }: { account: number; onVerified: () => void }) {
   const [pending, setPending] = useState(false);
@@ -518,6 +728,12 @@ function TraderSettingsForm({ account, settings, onSaved }: {
         method: "POST", body: JSON.stringify({ account_id: account, expected_revision: settings?.revision ?? 0,
           symbols, market_source: values.get("market_source"), default_timeframe: values.get("default_timeframe"),
           execution_timeframe: values.get("execution_timeframe"),
+          auto_match:values.get("auto_match")==="on",memory_enabled:values.get("memory_enabled")==="on",
+          symbol_overrides:Object.fromEntries(symbols.flatMap(symbol=>{
+            const period=values.get("override_"+symbol);
+            return period && period!=="default" ? [[symbol,String(period)]] : [];
+          })),
+
           ...Object.fromEntries(TRADER_NUMBERS.map(([name]) => [name, Number(values.get(name))])),
         }),
       });
@@ -539,12 +755,27 @@ function TraderSettingsForm({ account, settings, onSaved }: {
         selected={settings?.default_timeframe} />
       <PeriodSelect name="execution_timeframe" label="trading.executionTimeframe" values={EXECUTION_PERIODS}
         selected={settings?.execution_timeframe} />
+      <label className="flex items-center gap-2 text-sm">
+        <input name="auto_match" type="checkbox" defaultChecked={settings?.auto_match??false}/>{t("trading.matching")}
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input name="memory_enabled" type="checkbox" defaultChecked={settings?.memory_enabled??false}/>{t("trading.roleMemory")}
+      </label>
       {TRADER_NUMBERS.map(([name, label, fallback, max, step]) =>
         <label key={name} className="grid gap-1 text-xs text-ink-secondary">{t(label)}
           <input name={name} className={CONTROL} type="number" min="0" max={max} step={step}
             defaultValue={settings?.[name] ?? fallback} required />
         </label>)}
     </fieldset>
+    <div className="grid gap-2 sm:grid-cols-3">
+      {(settings?.symbols??["BTC","ETH"]).map(symbol=><label key={symbol} className="grid gap-1 text-sm">
+        {symbol} · {t("trading.symbolMatchingPeriod")}
+        <select name={"override_"+symbol} className={CONTROL} defaultValue={settings?.symbol_overrides?.[symbol]??"default"}>
+          <option value="default">{t("trading.matchingTimeframe")}</option>
+          {MATCH_PERIODS.map(period=><option key={period} value={period}>{period}</option>)}
+        </select>
+      </label>)}
+    </div>
     <button type="submit" className={CONTROL + " hover:bg-raised"} disabled={pending}>
       {t(pending ? "trading.saving" : "trading.saveTraderSettings")}
     </button>
@@ -867,6 +1098,7 @@ export function RiskWorkspace() {
     <AccountToolbar title="trading.risk" {...workspace} />
     <PortfolioAccountStatus {...workspace} />
     {data && <>
+      {workspace.account && <AccountLinks accountId={workspace.account.id}/>}
       <Panel title="trading.riskConstraints">
         <Fields fields={[
           ["trading.maxLeverage", formatNumber(data.limits.max_leverage)],
@@ -885,6 +1117,8 @@ export function RiskWorkspace() {
       <Panel title="trading.riskRuntime">
         <Fields fields={[
           ["trading.engineType", data.engine_type],
+          ["trading.source",venue(data.risk_source??null)],
+          ["trading.executionMode",data.execution_mode],
           ["trading.reportedReady", data.heartbeat && status(data.heartbeat.reported_ready)],
           ["trading.latestHeartbeat", formatTime(data.heartbeat?.completed_at)],
           ["trading.liveMandate", data.mandate && status(data.mandate.enabled)],
@@ -898,6 +1132,24 @@ export function RiskWorkspace() {
           ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
         ]} />
       </Panel>
+      {data.runtime_policy && <Panel title="trading.runtimeLimits">
+        <Fields fields={[
+          ["trading.riskTick",formatNumber(data.runtime_policy.risk_tick_interval_seconds)],
+          ["trading.riskMaxDelay",formatNumber(data.runtime_policy.risk_max_delay_seconds)],
+          ["trading.riskHeartbeatTimeout",formatNumber(data.runtime_policy.risk_heartbeat_timeout_seconds)],
+          ["trading.reconcileInterval",formatNumber(data.runtime_policy.reconcile_interval_seconds)],
+          ["trading.maxGrossExposure",formatNumber(data.runtime_policy.max_gross_exposure_ratio,true)],
+          ["trading.marginTotal",formatNumber(data.runtime_policy.max_margin_ratio,true)],
+          ["trading.stopRisk",formatNumber(data.runtime_policy.max_stop_risk_ratio,true)],
+          ["trading.maxLeverage",formatNumber(data.runtime_policy.leverage_cap)],
+        ]}/>
+      </Panel>}
+      {data.capital && <Panel title="trading.capitalState">
+        <Fields fields={[["trading.peakEquity",formatNumber(data.capital.peak_equity)],
+          ["trading.dayStartEquity",formatNumber(data.capital.day_start_equity)],
+          ["trading.equity",formatNumber(data.capital.last_equity)],
+          ["trading.observedAt",formatTime(data.capital.updated_at)]]}/>
+      </Panel>}
       {workspace.account && data.engine_type==="FACTOR_DRIVEN" && <LiveMandateEditor
         key={workspace.account.id+":"+ (data.mandate?.revision??0)} accountId={workspace.account.id}
         data={data} onSaved={workspace.refresh}/>}
@@ -929,6 +1181,8 @@ export function RiskWorkspace() {
           records={data.admissions.map((item) => ({ key: item.id, cells: [
             item.strategy_name, item.state, <div className="space-y-1">
               <div>{item.shadow_blockers?.length ? item.shadow_blockers.join(", ") : item.reason}</div>
+              {item.revalidation_required && <p>{t("trading.revalidationRequired")}</p>}
+              {item.revalidation_job && <p className="break-all">{t("strategy.revalidationStatus")} · {[item.revalidation_job.state,item.revalidation_job.conclusion,item.revalidation_job.error_code,item.revalidation_job.job_id].filter(Boolean).join(" · ")}</p>}
               {item.shadow_gate_preview && <details><summary className="cursor-pointer">{t("trading.shadowGatePreview")}</summary>
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.shadow_gate_preview,null,2)}</pre>
               </details>}

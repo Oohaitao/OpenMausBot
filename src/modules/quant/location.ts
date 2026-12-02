@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { QUANT_PERIODS, QUANT_SOURCES, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import type { Action, AppState } from "@/state/store";
 
-export const QUANT_PAGES = ["portfolio", "market", "macro", "trader", "factors", "strategy", "signals", "attribution", "exchanges", "risk", "collection", "diagnostics", "settings"] as const;
+export const QUANT_PAGES = ["portfolio", "manual", "market", "macro", "trader", "factors", "strategy", "signals", "attribution", "exchanges", "risk", "collection", "diagnostics", "settings"] as const;
 type QuantPageId = typeof QUANT_PAGES[number];
 
-export const quantHref = (page: QuantPageId) => `#quant/${page}`;
+export const quantHref = (page: QuantPageId, accountId?:number) => `#quant/${page}`+(accountId ? "?account_id="+accountId : "");
+export const quantAccountId = () => new URLSearchParams(location.hash.split("?")[1]).get("account_id") ?? "";
 
 function locationPage(): QuantPageId | undefined {
   const hash = location.hash.split("?", 1)[0];

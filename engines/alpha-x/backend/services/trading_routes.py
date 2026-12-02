@@ -14,12 +14,13 @@ from services.trading_execution_identity import verify_identity
 from services.trading_engines.live_mandate import MandateWrite,save_mandate,emergency_stop
 from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
+from services.trading_plans.account_market_profile import read_profile,save_profile
 from services.trading_portfolio import account_positions, portfolio
 from services.trading_plan_settings import cancel_pending_entry
 from services.trading_risk_policy import RiskLimits
 from services.trading_risk_review import review_risk
 from services.trading_settings import save_risk_limits
-from services.trading_trader_settings import create_trader, save_trader_settings
+from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role
 
 router = APIRouter(prefix='/trading')
 Source = Literal['hyperliquid', 'binance']
@@ -62,6 +63,9 @@ class TraderSettingsWrite(BaseModel):
     min_score: float = Field(ge=0, le=1)
     min_improvement: float = Field(ge=0, le=1)
     cooldown_seconds: int = Field(ge=0, le=86400)
+    auto_match: bool | None = None
+    memory_enabled: bool | None = None
+    symbol_overrides: dict[str, MatchingTimeframe] | None = None
 
 
 class IdentityVerification(BaseModel):
@@ -202,3 +206,54 @@ def stop_live_mandate(x_quant_user_id:OwnerId,draft:EmergencyStop):
 @router.post('/protection-change')
 def write_protection_change(x_quant_user_id:OwnerId,draft:UserProtectionChange):
     return user_protection_change(x_quant_user_id,draft)
+
+
+class TraderRename(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    name:Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=100)]
+
+
+@router.post('/trader-rename')
+def write_trader_name(x_quant_user_id:OwnerId,draft:TraderRename):
+    return rename_trader(x_quant_user_id,draft.account_id,draft.name)
+
+
+class TraderRoleWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    role:Literal['analysis','decision','news','reflection','research','approval']
+    enabled:bool
+    timeout_seconds:int=Field(ge=1,le=3600)
+    memory_read_enabled:bool
+    memory_write_enabled:bool
+
+
+class ProfilePeriod(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    enabled:bool
+    kline_count:int=Field(ge=1,le=200)
+
+
+class TraderProfileWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    expected_revision:int=Field(ge=0)
+    timeframes:dict[str,ProfilePeriod]
+    data_points:list[str]=Field(min_length=1,max_length=64)
+
+
+@router.get('/market-profile')
+def read_market_profile(x_quant_user_id:OwnerId,account_id:AccountId):
+    return read_profile(x_quant_user_id,account_id)
+
+
+@router.post('/market-profile')
+def write_market_profile(x_quant_user_id:OwnerId,draft:TraderProfileWrite):
+    return save_profile(x_quant_user_id,draft.account_id,draft.expected_revision,
+        {tf:values.model_dump() for tf,values in draft.timeframes.items()},draft.data_points)
+
+
+@router.post('/role-settings')
+def write_role_settings(x_quant_user_id:OwnerId,draft:TraderRoleWrite):
+    return save_role(x_quant_user_id,draft)

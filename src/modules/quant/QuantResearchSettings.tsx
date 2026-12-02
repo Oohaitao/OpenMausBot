@@ -3,6 +3,7 @@ import type { QuantAccount } from "../../../shared/quant-market";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { quantAccountId } from "./location";
 
 const ACCOUNTS = ["accounts"] as const;
 const NO_LISTS = [] as const;
@@ -34,7 +35,7 @@ const INIT: ScalarGroup = { max_attempts: 1, max_consecutive_failures: 1, max_to
 const PREFERENCE: Preference = { research_enabled: true, favorite: false, research_weight: 1 };
 
 export function QuantResearchSettings() {
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(quantAccountId);
   const [revision, refresh] = useState(0);
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];

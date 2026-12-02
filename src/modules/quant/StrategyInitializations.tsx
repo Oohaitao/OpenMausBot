@@ -4,6 +4,7 @@ import type { QuantStrategyInitialization, QuantStrategyInitializationDetail } f
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { quantAccountId } from "./location";
 
 const ACCOUNTS = ["accounts"] as const;
 const ITEMS = ["items"] as const;
@@ -11,7 +12,7 @@ const BATCHES = ["batches"] as const;
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
 export function StrategyInitializations({ revision }: { revision: number }) {
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(quantAccountId);
   const [selectedId, setSelectedId] = useState("");
   const [target, setTarget] = useState("1");
   const [action, setAction] = useState("");

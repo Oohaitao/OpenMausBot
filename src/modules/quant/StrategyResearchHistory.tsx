@@ -4,6 +4,7 @@ import type { QuantStrategyResearchDetail, QuantStrategyResearchJob, QuantStrate
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { quantAccountId } from "./location";
 import { PythonLaboratory } from "./PythonLaboratory";
 import { QuantCampaignPanel } from "./QuantCampaignPanel";
 import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
@@ -29,7 +30,7 @@ type ResearchSchedule = {
 };
 
 export function StrategyResearchHistory({ revision }: { revision: number }) {
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(quantAccountId);
   const [jobId, setJobId] = useState("");
   const [localRevision, refresh] = useState(0);
   const [jobAction, setJobAction] = useState("");

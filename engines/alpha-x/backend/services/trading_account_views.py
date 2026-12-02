@@ -26,7 +26,7 @@ from services.trading_engines.live_risk_observation import protection_evidence
 
 
 def _worker_heartbeat(execution_mode):
-    if execution_mode == 'SHADOW' and os.getenv('QUANT_SHADOW_DISPATCH_OWNER') == 'openmausbot':
+    if (execution_mode == 'SHADOW' and os.getenv('QUANT_SHADOW_DISPATCH_OWNER') == 'openmausbot') or (execution_mode == 'LIVE' and os.getenv('QUANT_LIVE_EXECUTION_OWNER') == 'openmausbot'):
         return read_cache('quant:worker:shadow-cycle').get('observed_at')
     client = market_redis()
     if client is None:
@@ -56,6 +56,7 @@ def trader(owner, account_id):
         adaptive = row(connection, '''
             SELECT revision, effective_at, values->'symbols' AS symbols, values->>'market_source' AS market_source,
                 values->>'execution_exchange' AS execution_exchange, values->'auto_match' AS auto_match,
+                values->'memory_enabled' AS memory_enabled, values->'symbol_overrides' AS symbol_overrides,
                 values->>'default_timeframe' AS default_timeframe, values->>'execution_timeframe' AS execution_timeframe,
                 values->'max_wait_seconds' AS max_wait_seconds, values->'min_score' AS min_score,
                 values->'min_improvement' AS min_improvement, values->'cooldown_seconds' AS cooldown_seconds
@@ -84,6 +85,14 @@ def trader(owner, account_id):
                 ON version.id = active.strategy_version_id AND version.owner_id = :owner AND version.deleted_at IS NULL
             WHERE active.account_id = :account ORDER BY active.symbol, active.market_source
         ''', scope)
+        runs=rows(connection, """
+            SELECT r.run_id,r.agent_key,r.status,r.started_at,r.finished_at,r.latency_ms,r.error_code,
+                COALESCE(r.prompt_metadata->'professional_receipt'->>'actual_model',model.model_key) AS actual_model,
+                r.prompt_metadata->'professional_receipt'->>'task_id' AS task_id,
+                r.prompt_metadata->'result' AS result
+            FROM agent_runs r LEFT JOIN llm_models model ON model.id=r.model_id
+            WHERE r.account_id=:account ORDER BY r.started_at DESC NULLS LAST,r.run_id LIMIT 100
+        """,scope)
         cycles = rows(connection, '''
             SELECT id, symbol, occurred_at, event_type, payload->>'status' AS status,
                 payload->>'reason' AS reason, payload->>'market_source' AS market_source
@@ -93,7 +102,7 @@ def trader(owner, account_id):
         ''', scope)
     return {'account': account, 'classic_strategy': legacy, 'adaptive_settings': adaptive,
             'agents': agents, 'bindings': bindings, 'active_strategies': strategies,
-            'cycles': cycles, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
+            'cycles': cycles,'runs':runs, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
 
 
 def _execution_bindings(connection, scope):
@@ -201,12 +210,11 @@ def risk(owner, account_id):
 
 
         native_shadow = account['execution_mode'] == 'SHADOW' and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER') == 'openmausbot'
-        adaptive = row(connection, "SELECT revision, values->>'market_source' AS source FROM adaptive_account_settings WHERE account_id = :account", scope) if native_shadow else None
-        runtime_limits = configured_limits(connection, account_id, adaptive['source'] if adaptive else mandate['exchange'] if mandate else 'hyperliquid',
-                                           account['max_leverage'])
+        adaptive = row(connection, "SELECT revision, values->>'market_source' AS source FROM adaptive_account_settings WHERE account_id = :account", scope) if account['engine_type']=='FACTOR_DRIVEN' else None
         classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
-        limits = configured_limits(connection, account_id, classic['exchange'] if classic else 'hyperliquid',
-                                   account['max_leverage'])
+        venue = mandate['exchange'] if account['execution_mode']=='LIVE' and mandate else adaptive['source'] if adaptive else classic['exchange'] if classic else 'hyperliquid'
+        limits = configured_limits(connection,account_id,venue,account['max_leverage'])
+        runtime_limits = limits
         capital = row(connection, '''
             SELECT peak_equity, day_start_equity, last_equity, consecutive_losses, cooldown_until, updated_at
             FROM adaptive_live_capital_states WHERE account_id = :account
@@ -231,7 +239,10 @@ def risk(owner, account_id):
             """,scope)
             for admission in admissions:
                 version_plans=[plan for plan in shadow_plans if plan['origin_strategy_version_id']==admission['strategy_version_id']]
-                admission['shadow_gate_preview']=evaluate_shadow_gate(admission.pop('gate_evidence'),version_plans,approval_rules,
+                gate_evidence=admission.pop('gate_evidence')
+                admission['revalidation_job']=gate_evidence.get('revalidation_job')
+                admission['revalidation_required']=gate_evidence.get('revalidation_required',False)
+                admission['shadow_gate_preview']=evaluate_shadow_gate(gate_evidence,version_plans,approval_rules,
                     account['initial_capital'],max_drawdown=mandate.get('max_drawdown_ratio') if mandate else None)
         events = rows(connection, '''
             SELECT id, symbol, event_type, target_type, target_id, occurred_at,
@@ -317,7 +328,8 @@ def risk(owner, account_id):
     return {'engine_type': account['engine_type'], 'execution_mode':account['execution_mode'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
             'review_snapshots': review_snapshots,'local_authorization':local_authorization,
-            'native_live_observation':live_observation}
+            'native_live_observation':live_observation,'risk_source':venue,
+            'runtime_policy':policy.model_dump() if policy else None}
 
 
 def _performance(history):

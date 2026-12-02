@@ -5,6 +5,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { quantAccountId,quantHref } from "./location";
 
 interface Evidence {
   seats: Array<{ topic_key: string; topic_name: string; seat: {
@@ -12,6 +13,7 @@ interface Evidence {
     version: number | null;
     version_state: string | null;
     admission_state: string | null;
+    admission_evidence?: Record<string, unknown> | null;
     definition: { name: string } | null;
   } | null }>;
   matches: Array<{ id: string; symbol: string; market_source: string; matching_timeframe: string;
@@ -27,7 +29,7 @@ const SECTIONS = ["seats", "matches", "active", "reviews"] as const;
 const NO_LISTS = [] as const;
 
 export function StrategyEvidence({ revision, versionId }: { revision: number; versionId?: string }) {
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(quantAccountId);
   const [refresh, setRefresh] = useState(0);
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
@@ -46,6 +48,7 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
       </select>
     </label>}
     {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+    {account && <a className="inline-flex min-h-10 items-center rounded-lg border border-hairline px-3 text-sm hover:bg-raised" href={quantHref("risk",account.id)}>{t("trading.admissions")}</a>}
     {account && versionId && <ReviewControls key={account.id + ":" + versionId} account={account.id}
       version={versionId} onSubmitted={() => setRefresh((value) => value + 1)} />}
     {account && <MatchControls key={account.id} account={account.id}
@@ -59,6 +62,9 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
           <p className="break-words text-ink-secondary">{seat?.definition?.name ?? "—"}
             {seat?.version != null && " · " + t("strategy.version", { number: seat.version })}</p>
           {seat?.admission_state && <p translate="no">{seat.admission_state}</p>}
+          {seat?.admission_evidence && <details><summary className="cursor-pointer text-xs">{t("strategy.evidence")}</summary>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(seat.admission_evidence,null,2)}</pre>
+          </details>}
         </li>)}
       </EvidenceList>
       <EvidenceList title="strategy.matchRuns" count={data.matches.length}>

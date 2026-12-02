@@ -4,7 +4,11 @@ from copy import deepcopy
 
 from sqlalchemy import text
 
-from services.evidence_hash import digest
+from services.evidence_hash import digest,canonical_json
+from services.account_scope import require_owned_account
+from database.connection import read_engine
+from services.trading_settings import trading_write_engine
+from fastapi import HTTPException
 
 TIMEFRAMES=('1d','4h','1h','15m','3m','1m')
 COUNTS={1,2,3,5,6,7,10,20,30,50,100,150,200}
@@ -94,3 +98,49 @@ def project_market(market):
             'market_source':market['market_source'],'environment':market['environment'],
             'market_context':data,'data_quality':market['data_quality'],
             'context_selection':{'revision':selection['revision'],'hash':selection['hash'],'source':'saved'}}
+
+def default_profile():
+    counts={'3m':3,'1h':1,'4h':6,'1d':7,'15m':2,'1m':3}
+    config={'schema_version':'market_context_config_v2','timeframes':{
+        tf:{'enabled':tf in ('3m','1h','4h'),'kline_count':counts[tf]} for tf in TIMEFRAMES},
+        'data_points':sorted(SUPPORTED),'record_limits':{'indicator_values':1,'flow':3,'derivatives':1,'orderbook':1,'news':3},
+        'top_factors':{'enabled':False,'period':'4h','forward_period':'4h','top_n':5},
+        'evidence':{'enabled':False,'max_kline_count':100}}
+    return config
+
+
+def read_profile(owner,account):
+    with read_engine().connect() as connection:
+        require_owned_account(account,owner,connection=connection)
+        engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account'),{'account':account}).scalar_one()
+        if engine!='FACTOR_DRIVEN':
+            raise HTTPException(409,'ADAPTIVE_ACCOUNT_REQUIRED')
+        saved=account_profile(connection,account)
+    config=default_profile()
+    return {**(saved or {'revision':0,'config':config,'hash':digest(config),'source':'default'}),
+            'supported_points':sorted(SUPPORTED),'counts':sorted(COUNTS)}
+
+
+def save_profile(owner,account,expected_revision,timeframes,data_points):
+    if set(timeframes)!=set(TIMEFRAMES) or not any(tf['enabled'] for tf in timeframes.values()):
+        raise HTTPException(422,'CYCLE_MARKET_PROFILE_TIMEFRAMES_INVALID')
+    if any(tf['kline_count'] not in COUNTS for tf in timeframes.values()) or not data_points:
+        raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINTS_INVALID')
+    with trading_write_engine().begin() as connection:
+        require_owned_account(account,owner,connection=connection)
+        engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account FOR UPDATE'),{'account':account}).scalar_one()
+        if engine!='FACTOR_DRIVEN':
+            raise HTTPException(409,'ADAPTIVE_ACCOUNT_REQUIRED')
+        saved=account_profile(connection,account)
+        revision=saved['revision'] if saved else 0
+        if revision!=expected_revision:
+            raise HTTPException(409,'CYCLE_MARKET_PROFILE_REVISION_CONFLICT')
+        old=saved['config'] if saved else default_profile()
+        if set(data_points)-SUPPORTED-set(old.get('data_points',[])):
+            raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINTS_INVALID')
+        config={**old,'timeframes':timeframes,'data_points':sorted(set(data_points))}
+        connection.execute(text("""
+            INSERT INTO system_configs(key,value) VALUES (:key,:value)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP
+        """),{'key':f'market_context.{account}.FACTOR_DRIVEN','value':canonical_json({**config,'revision':revision+1})})
+    return {'revision':revision+1,'config':config,'hash':digest(config),'source':'saved'}

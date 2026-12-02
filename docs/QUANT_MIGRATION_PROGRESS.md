@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-03（P0 统一源码集成）
+- 最后更新时间：2026-12-03（S04 页面与业务收口）
 - OpenMausBot 最初迁移基线：main @ 58dec20；统一集成基线 origin/main @ 5932074d5；研究 @ 2b5069434、交易 @ e4faaacf5
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
-- 当前批次：P0 研究/交易双分支统一源码集成
-- 当前任务：双方19项已合入统一源码，继续未分派父任务的业务等价迁移
+- 当前批次：S04（M01、M04、M06、M11、M12）
+- 当前任务：S04 部分交付；M12 源码完成，M01/M04/M06 继续，M11 手动委托写入源码操作受工具限制阻塞。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：113 / 153
+- CODE_DONE：114 / 153
 - EXCLUDED：7 / 7
-- DOING：33
-- BLOCKED：1
-- TODO：6
-- 下一任务：未分派的交易中心/手动交易、行情和因子、归因复盘、任务引用、实时传输、监控及 GBrain/X-Brain 依赖清理；最终 F08-F10 核对仍待完成。
+- DOING：32
+- BLOCKED：2
+- TODO：5
+- 下一任务：继续 M01/M04/M06 的原业务覆盖；M11 保留明确阻塞；其余按 S05-S10 推进。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -51,18 +51,18 @@
 
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
-| M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | DOING | 真实账户余额、权益、持仓、订单和保护记录已接，实盘执行和迁移操作未涉及 |
+| M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | DOING | S04：双交易所当前权益与历史权益分列、近期分析/决策、账户快照时间线及行情回放入口已接；原连续事件播放与全账户总览仍待收口。 |
 | M02 | 市场行情（`klines`） | DOING | 已接市场与行情时间线、实时观测和已选账户持仓，继续核对与原行情页的观测范围 |
 | M03 | 宏观情报（`macro-intelligence`） | CODE_DONE | MacroWorkspace.tsx、news_signal_routes.py；原生宏观摘要、同期市场、来源、计划和历史任务 |
-| M04 | AI Trader（`trader-management`） | DOING | 账户创建、设置、周期配置和既有决策证据已接，原生自动周期继续 |
+| M04 | AI Trader（`trader-management`） | DOING | S04：账户重命名、自动匹配/记忆、标的周期、账户行情配置、六角色设置、原生运行回执已接；Classic 创建/运行设置编辑、原账户删除及完整旧配置映射未收口。 |
 | M05 | 因子中心（`factor-library`） | DOING | 表达式维护、历史、有效性和冻结已接入。原完整研究视图待核对 |
-| M06 | 策略实验室（`strategy-lab`） | DOING | 模板、版本、初始化、研究、审批和策略池已接入。影子交易与再验证待迁移 |
+| M06 | 策略实验室（`strategy-lab`） | DOING | S04：统一账户跳转，已合入的研究、审批、影子准入和再验证证据已接页面；策略排名/因子评分及记忆视图仍须完成原功能覆盖。 |
 | M07 | 信号中心（`signal-management`） | DOING | SignalWorkspace.tsx；市场及钱包信号池、真实状态和回放，原盘中节奏待适配 |
 | M08 | 交易分析（`attribution`） | DOING | 账户及策略版本级的实际账本和对账状态已接，原决策归因流程继续 |
 | M09 | 交易所管理（`exchange-management`） | CODE_DONE | TradingWorkspaces.tsx；加密维护、账户绑定、删除、连接能力及余额检查 |
 | M10 | 数据中心（`data-collection`、`data-flow-monitor`） | DOING | A05 与 M10-01 已接入；原监控页的完整执行证据、事件过滤和运维统计仍待迁移 |
-| M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | TODO | — |
-| M12 | 风险管理（AI Trader / 策略实验室中的风控页面） | DOING | 账户风控设置及保护风险状态已接，独立执行守卫与恢复继续 |
+| M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | BLOCKED | S04：只读手动交易入口、账户余额、仓位及挂单已接；手动委托写入源码操作被工具安全检查拦截，未执行，未写入交易模块。 |
+| M12 | 风险管理（AI Trader / 策略实验室中的风控页面） | CODE_DONE | S04：既有风控设置、授权、保护、恢复及独立风控证据页面收口；修正风险交易所选择，展示运行限额、资本状态、准入与再验证回执。仅源码完成。 |
 | M13 | 量化模块日志 + 项目监控（`system-logs`） | DOING | 量化原生运行诊断和公共监控入口；剩余日志源待接入 |
 | M14 | 量化模块设置（`settings` 中量化专用部分） | DOING | 原账户研究配置 API、原生设置菜单和调度消费已接；服务连接及未迁业务设置待核对 |
 | M15 | 公共共享记忆入口（`gbrain-memory`） | CODE_DONE | Bot 设置概览、src/modules/memory、GBrain default 直连路由 |
@@ -200,6 +200,8 @@
 | 任务 ID | 具体阻塞 | 已完成部分 | 继续执行的其他任务 | 解除条件 |
 |---|---|---|---|---|
 | G02 | 本地没有独立 GBrain 服务端源码；Alpha-X 和 X-Brain 仅提供客户端实现，无法确认 GBrain 服务端去重、冲突与版本扩展点 | 已核对两边的 MCP 调用、X-Brain 语义匹配与发布逻辑 | A06、A07、A08、M05 以及其他源码项 | 提供独立 GBrain 源码 checkout 或可查阅的版本化服务源码 |
+
+| M11 | 远程手动委托写入模块源码操作被工具安全检查拦截 | 双交易所只读交易页面、真实余额/仓位/挂单及现有成交记录 | M01、M04、M06、M12 | 获得可审阅的实际手动交易实现，且仍需静态核对原业务及资金风控边界 |
 
 ## 新增业务子任务
 
@@ -1141,3 +1143,20 @@
 剩余工作以本文件主任务表为准；F08-F10 全项目验收/交付仍未完成。统一集成提交同时包含本台账；后续通过 Git 记录获取实际提交身份。
 
 统一提交前全量 Git diff 检查发现研究侧3个经典回测文件末尾多余空行，已仅清理文件末尾空白，不改变业务逻辑。
+
+
+## 2026-12-03 · S04 页面及业务迁移
+
+基线：统一 main `d28dbb8ca`。本轮复用原 Alpha-X 表、凭据、专业角色、行情/订单观测及既有量化路由，不复制模型管理平台，不新建数据库表。
+
+| 父任务 | 本轮已写入源码 | 尚未完成 / 状态 |
+|---|---|---|
+| M01 | trading_portfolio.py、TradingWorkspaces.tsx、CollectionTimeline.tsx、QuantPage.tsx：双交易所实际余额读取、当前与历史权益区分、近期分析/决策回执、固定账户的快照与事件时间线、历史行情回放入口 | DOING：原 steady-trader 连续事件播放及 comprehensive 全账户总览未完整迁入；arena-assets 不复制旧 sprite 体系，沿用现有统一头像方案 |
+| M04 | trading_trader_settings.py、trading_account_views.py、account_market_profile.py、trading_routes.py、TradingWorkspaces.tsx：重命名、匹配/记忆设置、分标的周期、账户级行情配置、角色启停/超时/记忆权限、真实模型运行回执 | DOING：Classic 创建/运行配置编辑、原账户删除依赖处理及旧模型专属行情配置待覆盖；未执行任何配置写入 |
+| M06 | StrategyWorkspace/StrategyEvidence/StrategyInitializations/StrategyResearchHistory/QuantResearchSettings.tsx：同账户跳转，已合并的研究审批/准入与再验证证据及策略席位证据、风险页连接 | DOING：原策略排名、因子评分及记忆视图待覆盖，与 A08/G03 等后续模块衔接 |
+| M11 | ManualTradingWorkspace：双交易所余额、仓位、挂单和已有成交读取；当前和历史证据明确区分，明确只读 | BLOCKED：尝试写入手动委托模块源码时远程工具安全检查拦截；该写入未发生；没有提交委托、撤单或平仓写入口 |
+| M12 | trading_account_views.py、TradingWorkspaces.tsx、shared/quant-trading.ts：选择实际风险交易所、运行限额、资本峰值/日初/当期状态、准入再验证回执；复用已合并的风控设置、审查、授权和保护恢复入口 | CODE_DONE（页面源码范围）：无运行验收，未启用实盘 |
+
+原源码核对范围：Alpha-X steady-trader/SteadyTrader.tsx、TraderManagement.tsx、strategy-lab 页面，api/hyperliquid_routes.py、api/binance_routes.py、agent_config_routes.py、trader_runtime_routes.py、services/market_context/configuration.py。S04 尚未全部完成，不将只读页面视为手动交易交付。
+
+静态核对：Python AST、三语 JSON 唯一键及页面国际化引用、Git diff 检查。首次补丁生成脚本引号错误已修正。未测试、构建、启动、部署、实际业务调用、模型调用、交易及生产数据修改。

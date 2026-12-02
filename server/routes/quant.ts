@@ -128,6 +128,8 @@ const traderSettings = z.object({
   default_timeframe: traderPeriod, execution_timeframe: z.enum(["3m", "5m", "15m", "1h"]),
   max_wait_seconds: z.number().int().min(0).max(3600), min_score: z.number().min(0).max(1),
   min_improvement: z.number().min(0).max(1), cooldown_seconds: z.number().int().min(0).max(86400),
+  auto_match:z.boolean().optional(), memory_enabled:z.boolean().optional(),
+  symbol_overrides:z.record(z.string().regex(/^[A-Z0-9]{1,20}$/),traderPeriod).optional(),
 }).strict();
 
 const liveMandate = z.object({
@@ -150,6 +152,14 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
       action:z.enum(["MOVE_STOP","ADJUST_TAKE_PROFIT"]),price:z.number().positive()}).strict() },
   "/api/quant/trading/emergency-stop": { upstream: "/trading/emergency-stop",
     body: z.object({account_id: signalId}).strict(), account: true },
+  "/api/quant/trading/role-settings": { upstream:"/trading/role-settings",account:true,body:z.object({
+    account_id:signalId,role:z.enum(["analysis","decision","news","reflection","research","approval"]),
+    enabled:z.boolean(),timeout_seconds:z.number().int().min(1).max(3600),memory_read_enabled:z.boolean(),memory_write_enabled:z.boolean()}).strict() },
+  "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",account:true,body:z.object({
+    account_id:signalId,expected_revision:z.number().int().nonnegative(),
+    timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
+    data_points:z.array(z.string()).min(1).max(64)}).strict() },
+  "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -235,6 +245,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
 };
 
 const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
+  "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount,account:true },
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },

@@ -14,7 +14,7 @@ import { MacroWorkspace } from "./MacroWorkspace";
 import { SignalWorkspace } from "./SignalWorkspace";
 import { QuantDiagnostics } from "./QuantDiagnostics";
 import { QuantResearchSettings } from "./QuantResearchSettings";
-import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
+import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, ManualTradingWorkspace, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
 import { useQuantQuery } from "./query";
 
 const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
@@ -26,7 +26,7 @@ const CHART_LISTS = ["klines"] as const;
 const ACCOUNT_LISTS = ["accounts"] as const;
 const SNAPSHOT_LISTS = ["items"] as const;
 const NO_LISTS = [] as const;
-const PAGE_LABELS = { portfolio: "trading.portfolio", market: "quant.market", macro: "quant.macro",
+const PAGE_LABELS = { portfolio: "trading.portfolio", manual:"trading.manualTrading", market: "quant.market", macro: "quant.macro",
   trader: "trading.trader", factors: "factor.title", strategy: "strategy.title", signals: "quant.signals", attribution: "trading.attribution",
   exchanges: "trading.exchanges", risk: "trading.risk", collection: "collection.title", diagnostics: "quant.diagnostics", settings: "quant.researchSettings" } as const;
 
@@ -58,6 +58,7 @@ export function QuantPage() {
         {page === "collection" && <CollectionWorkspace />}
         {page === "strategy" && <StrategyWorkspace />}
         {page === "portfolio" && <PortfolioWorkspace />}
+        {page === "manual" && <ManualTradingWorkspace />}
         {page === "macro" && <MacroWorkspace />}
         {page === "signals" && <SignalWorkspace />}
         {page === "trader" && <TraderWorkspace />}
@@ -86,7 +87,7 @@ function MarketWorkspace() {
   const chartPanel = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   const [fullscreenFailed, setFullscreenFailed] = useState(false);
-  const [showEvidence, setShowEvidence] = useState(() => Boolean(marketReplay().snapshotId));
+  const [showEvidence, setShowEvidence] = useState(() => Boolean(marketReplay().snapshotId || marketReplay().accountId));
   const [accountId, setAccountId] = useState(() => marketReplay().accountId);
   const [snapshotId, setSnapshotId] = useState(() => marketReplay().snapshotId);
 
@@ -139,7 +140,7 @@ function MarketWorkspace() {
       setHover(null);
       setSnapshotId(replay.snapshotId);
       if (replay.accountId) setAccountId(replay.accountId);
-      if (replay.snapshotId) setShowEvidence(true);
+      if (replay.snapshotId || replay.accountId) setShowEvidence(true);
     };
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);

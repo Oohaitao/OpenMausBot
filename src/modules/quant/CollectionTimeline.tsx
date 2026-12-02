@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { QuantTimelineDetail, QuantTimelineItem } from "../../../shared/quant-collection";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
-import { quantHref } from "./location";
+import { quantAccountId, quantHref } from "./location";
 import { useQuantQuery } from "./query";
 
 const ACCOUNTS = ["accounts"] as const;
@@ -12,12 +12,13 @@ const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm
 const STAGES = { analysis: "collection.timelineAnalysis", decision: "collection.timelineDecision",
   reflection: "collection.timelineReflection" } as const;
 
-export function CollectionTimeline({ source, revision }: { source: QuantSource; revision: number }) {
-  const [accountId, setAccountId] = useState("");
+export function CollectionTimeline({ source, revision, fixedAccount }: { source: QuantSource; revision: number; fixedAccount?: number }) {
+  const [accountId, setAccountId] = useState(quantAccountId);
   const [snapshotId, setSnapshotId] = useState("");
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(fixedAccount == null ? "/api/quant/accounts" : null, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
-  const scope = account ? { account_id: String(account.id), source } : null;
+  const selectedAccountId = fixedAccount ?? account?.id;
+  const scope = selectedAccountId != null ? { account_id: String(selectedAccountId), source } : null;
   const timeline = useQuantQuery<{ items: QuantTimelineItem[] }>(
     scope ? "/api/quant/collection/timeline?" + new URLSearchParams(scope) : null, revision, ITEMS, 15_000);
   const snapshot = timeline?.data?.items.find((item) => item.snapshot_id === snapshotId) ?? timeline?.data?.items[0];
@@ -35,13 +36,13 @@ export function CollectionTimeline({ source, revision }: { source: QuantSource; 
 
   return <div className="space-y-3 text-sm">
     <div className="flex flex-wrap items-end gap-2">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
+      {fixedAccount == null && <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
         <select className={CONTROL} disabled={!account} value={account?.id ?? ""}
           onChange={(event) => { setAccountId(event.target.value); setSnapshotId(""); }}>
           {!account && <option value="">—</option>}
           {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-      </label>
+      </label>}
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("collection.timelineSnapshot")}
         <select className={CONTROL + " max-w-full"} value={snapshot?.snapshot_id ?? ""} disabled={!snapshot}
           onChange={(event) => setSnapshotId(event.target.value)}>
@@ -56,9 +57,9 @@ export function CollectionTimeline({ source, revision }: { source: QuantSource; 
       </a>}
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {!error && (!accounts || (account && !timeline) || (snapshot && !detail)) &&
+    {!error && ((fixedAccount == null && !accounts) || (scope && !timeline) || (snapshot && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
-    {!error && ((accounts?.data && !account) || (timeline?.data && !snapshot)) &&
+    {!error && ((fixedAccount == null && accounts?.data && !account) || (timeline?.data && !snapshot)) &&
       <p className="text-ink-secondary">{t("collection.timelineEmpty")}</p>}
     {snapshot?.cycle_status && <p className="text-ink-secondary">{t("collection.timelineCycle", { status: snapshot.cycle_status })}</p>}
     {evidence && <>

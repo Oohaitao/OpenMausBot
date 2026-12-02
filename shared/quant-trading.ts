@@ -75,9 +75,17 @@ interface TraderAccount {
   auto_trading_enabled: boolean;
 }
 
+export interface TradingRun {
+  run_id:string;agent_key:string;status:string;started_at:string|null;finished_at:string|null;
+  latency_ms?:number|null;error_code?:string|null;actual_model?:string|null;task_id?:string|null;
+  result?:unknown;
+}
+
 export interface TradingPortfolio {
   account: TraderAccount & { initial_capital: Money; current_cash: Money; frozen_cash: Money };
   equity_history: Record<PortfolioSource, TradingEquity[]>;
+  venue_balances?:Partial<Record<QuantSource,{status:SnapshotAvailability;observation:TradingConnectionObservation|null}>>;
+  decisions?:TradingRun[];
   hyperliquid_equity: SnapshotAvailability;
   positions: TradingPosition[];
   position_coverage: PositionCoverage;
@@ -121,6 +129,7 @@ export interface TradingConnectionObservation {
 export interface TradingTrader {
   account: TraderAccount & { max_leverage: number | null; default_leverage: number | null };
   worker_heartbeat_at: number | null;
+  runs?:TradingRun[];
   cycles: {
     id: string; symbol: string | null; occurred_at: number; event_type: string; status: string | null;
     reason: string | null; market_source: QuantSource | null;
@@ -131,12 +140,13 @@ export interface TradingTrader {
   } | null;
   adaptive_settings: {
     revision: number; market_source: QuantSource | null; execution_exchange: QuantSource | null;
-    auto_match: boolean | null; symbols: string[] | null; effective_at: string;
+    auto_match: boolean | null; memory_enabled?: boolean | null; symbol_overrides?: Record<string,string>; symbols: string[] | null; effective_at: string;
     default_timeframe: string | null; execution_timeframe: string | null; max_wait_seconds: number | null;
     min_score: number | null; min_improvement: number | null; cooldown_seconds: number | null;
   } | null;
   agents: {
     id: number; agent_key: string; enabled: boolean; timeout_seconds: number; max_retries: number;
+    memory_read_enabled?:boolean;memory_write_enabled?:boolean;
     model_bindings: { model_key: string; display_name: string | null; enabled: boolean }[];
   }[];
   bindings: TradingBinding[];
@@ -155,6 +165,8 @@ export interface LiveMandateLimits {
 export interface TradingRisk {
   execution_mode?: string;
   engine_type: string;
+  risk_source?: QuantSource;
+  runtime_policy?: {risk_tick_interval_seconds:number;risk_max_delay_seconds:number;risk_heartbeat_timeout_seconds:number;reconcile_interval_seconds:number;exchange_request_timeout_seconds:number;recovery_retry_limit:number;max_gross_exposure_ratio:number;max_margin_ratio:number;max_stop_risk_ratio:number;max_symbol_exposure_ratio:number;leverage_cap:number} | null;
   native_live_observation?: { scope: string; current: boolean; checks_passed: boolean;
     blockers: string[]; completed_at: number; orders_authorized: false;
     protections?: unknown[]; account_risk?: unknown } | null;
@@ -172,7 +184,7 @@ export interface TradingRisk {
   capital: { peak_equity: Money; day_start_equity: Money; last_equity: Money; consecutive_losses: number;
     cooldown_until: number; updated_at: string } | null;
   heartbeat: { reported_ready: boolean; completed_at: number; age_seconds: number; policy_hash: string } | null;
-  admissions: { id: string; strategy_name: string; state: string; updated_at: string; reason: string | null;
+  admissions: { id: string; strategy_version_id?:string; revalidation_required?:boolean; revalidation_job?:{job_id?:string;state?:string;conclusion?:string;error_code?:string}|null; strategy_name: string; state: string; updated_at: string; reason: string | null;
     shadow_blockers: string[] | null; observed_seconds: number | null; last_observed_at: number | null;
     closed_trades: number | null; checked_at: number | null;
     shadow_gate_preview?: { state: string; shadow_required: boolean; shadow_gate_blockers: string[];

@@ -69,7 +69,7 @@ def save_trader_settings(owner, draft):
         '''), scope).mappings().one_or_none()
         if (stored['revision'] if stored else 0) != expected:
             raise HTTPException(409, 'Trader settings revision conflict')
-        edits = draft.model_dump(exclude={'account_id', 'expected_revision'})
+        edits = draft.model_dump(exclude={'account_id', 'expected_revision'},exclude_none=True)
         previous = stored['values'] if stored else {}
         try:
             values = MatchSettings.model_validate({**previous, **edits})
@@ -85,3 +85,41 @@ def save_trader_settings(owner, draft):
                'now': int(time.time()), 'payload': json.dumps({'revision': revision, 'values': values.model_dump(),
                                                           'effective': 'NEXT_COMPLETE_BUCKET'})})
     return {'id': account, 'revision': revision}
+
+
+def rename_trader(owner,account,name):
+    with trading_write_engine().begin() as connection:
+        require_owned_account(account,owner,connection=connection)
+        args={'owner':owner,'account':account,'name':name}
+        if connection.execute(text("""
+            SELECT EXISTS(SELECT 1 FROM accounts WHERE user_id=:owner AND id<>:account
+              AND NOT is_deleted AND is_active='true' AND name=:name)
+        """),args).scalar_one():
+            raise HTTPException(409,'TRADER_NAME_ALREADY_EXISTS')
+        connection.execute(text("""
+            UPDATE accounts SET name=:name,updated_at=CURRENT_TIMESTAMP
+            WHERE id=:account AND user_id=:owner AND NOT is_deleted
+        """),args)
+    return {'id':account,'name':name}
+
+def save_role(owner,draft):
+    with trading_write_engine().begin() as connection:
+        require_owned_account(draft.account_id,owner,connection=connection)
+        engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account FOR UPDATE'),
+            {'account':draft.account_id}).scalar_one()
+        if draft.role in ('research','approval') and engine!='FACTOR_DRIVEN':
+            raise HTTPException(422,'RESEARCH_SCOPE_INVALID')
+        if draft.role=='analysis' and (draft.memory_read_enabled or draft.memory_write_enabled):
+            raise HTTPException(422,'ANALYSIS_MEMORY_NOT_ALLOWED')
+        if draft.role=='decision' and draft.memory_write_enabled:
+            raise HTTPException(422,'DECISION_MEMORY_WRITE_NOT_ALLOWED')
+        values=draft.model_dump()
+        connection.execute(text("""
+            INSERT INTO account_agent_configs(account_id,agent_key,enabled,prompt_version,prompt_source_mode,
+                timeout_seconds,max_retries,failure_fallback_enabled,memory_read_enabled,memory_write_enabled)
+            VALUES (:account_id,:role,:enabled,'v1','soul',:timeout_seconds,0,false,:memory_read_enabled,:memory_write_enabled)
+            ON CONFLICT(account_id,agent_key) DO UPDATE SET enabled=EXCLUDED.enabled,
+              timeout_seconds=EXCLUDED.timeout_seconds,memory_read_enabled=EXCLUDED.memory_read_enabled,
+              memory_write_enabled=EXCLUDED.memory_write_enabled,updated_at=CURRENT_TIMESTAMP
+        """),values)
+    return {'account_id':draft.account_id,'role':draft.role,'saved':True}

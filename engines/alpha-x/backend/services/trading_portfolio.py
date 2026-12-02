@@ -3,7 +3,9 @@ import logging
 import os
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from cryptography.fernet import InvalidToken
+from requests.exceptions import RequestException
 from functools import cache
 
 from sqlalchemy import create_engine, text
@@ -152,7 +154,18 @@ def exchange_fills(account_id):
     return {'status': 'available', 'items': fills}
 
 
+def venue_balance(source,wallet):
+    from services.trading_engines.live_risk_observation import _balance
+    if wallet is None:
+        return {'status':'not_configured','observation':None}
+    try:
+        return {'status':'available','observation':_balance(source,wallet)}
+    except (RequestException,InvalidToken,InvalidOperation,KeyError,OSError,TypeError,ValueError):
+        return {'status':'unavailable','observation':None}
+
+
 def portfolio(owner, account_id):
+    from services.trading_execution_identity import _wallet
     parameters = {'account': account_id}
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection)
@@ -165,6 +178,14 @@ def portfolio(owner, account_id):
         series, snapshot_status = equity_series(connection, account_id)
         held = saved_positions(connection, account_id)
         wallets = _wallets(connection, account_id, ('hyperliquid', 'binance'))
+        balance_wallets={source:_wallet(connection,source,parameters) for source in ('hyperliquid','binance')}
+        decisions=rows(connection, '''
+            SELECT run_id,agent_key,status,started_at,finished_at,error_code,
+                prompt_metadata->'professional_receipt'->>'actual_model' AS actual_model,
+                prompt_metadata->'result' AS result
+            FROM agent_runs WHERE account_id=:account AND agent_key IN ('analysis','decision')
+            ORDER BY started_at DESC NULLS LAST,run_id LIMIT 20
+        ''',parameters)
         orders = rows(connection, '''
             SELECT id, order_no, symbol, market, side, order_type, price, quantity, filled_quantity,
                 status AS state, leverage, reduce_only = 'true' AS reduce_only,
@@ -177,11 +198,17 @@ def portfolio(owner, account_id):
             FROM trades AS t JOIN orders AS o ON o.id = t.order_id AND o.account_id = t.account_id
             WHERE t.account_id = :account ORDER BY t.trade_time DESC, t.id DESC LIMIT 100
         ''', parameters)
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         position_task = pool.submit(_observe_positions, wallets, held)
         order_tasks = {source: pool.submit(observe_open_orders, source, wallet) for source, wallet in wallets.items()}
+        balance_tasks={source:pool.submit(venue_balance,source,wallet) for source,wallet in balance_wallets.items()}
         held, coverage = position_task.result()
         open_orders = {source: task.result() for source, task in order_tasks.items()}
+        balances={source:task.result() for source,task in balance_tasks.items()}
+        for source in ('hyperliquid','binance'):
+            open_orders.setdefault(source,{'status':'not_configured','items':[]})
+            coverage.setdefault(source,'not_configured')
     return {'account': account, 'equity_history': series, 'hyperliquid_equity': snapshot_status,
             'positions': held, 'position_coverage': coverage,
-            'orders': orders, 'open_orders': open_orders, 'fills': fills, 'exchange_fills': exchange_fills(account_id)}
+            'orders': orders, 'open_orders': open_orders, 'fills': fills, 'exchange_fills': exchange_fills(account_id),
+            'venue_balances':balances,'decisions':decisions}

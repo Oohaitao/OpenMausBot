@@ -6,6 +6,7 @@ import { useQuantQuery } from "./query";
 import { StrategyInitializations } from "./StrategyInitializations";
 import { StrategyEvidence } from "./StrategyEvidence";
 import { StrategyResearchHistory } from "./StrategyResearchHistory";
+import { quantAccountId } from "./location";
 
 const LIST = ["items"] as const;
 const PAGE_SIZE = 20;
@@ -24,7 +25,7 @@ export function StrategyWorkspace() {
   const [issues, setIssues] = useState<Array<{ field: string; message: string }>>([]);
   const [showInitializations, setShowInitializations] = useState(false);
   const [showResearch, setShowResearch] = useState(false);
-  const [showEvidence, setShowEvidence] = useState(false);
+  const [showEvidence, setShowEvidence] = useState(()=>Boolean(quantAccountId()));
   const draftRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
   const templates = useQuantQuery<{ items: QuantStrategyTemplate[] }>("/api/quant/strategy/templates", revision, LIST);
   const versions = useQuantQuery<{ items: QuantStrategyVersion[]; total: number }>(
@@ -100,7 +101,7 @@ export function StrategyWorkspace() {
       <summary className="cursor-pointer font-semibold">{t("strategy.researchHistory")}</summary>
       {showResearch && <StrategyResearchHistory revision={revision} />}
     </details>
-    <details className={SECTION} onToggle={(event) => setShowEvidence(event.currentTarget.open)}>
+    <details className={SECTION} open={showEvidence} onToggle={(event) => setShowEvidence(event.currentTarget.open)}>
       <summary className="cursor-pointer font-semibold">{t("strategy.evidence")}</summary>
       {showEvidence && <StrategyEvidence revision={revision} versionId={selected?.id} />}
     </details>
