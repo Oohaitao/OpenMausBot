@@ -305,7 +305,7 @@
 - 文件：trading_engines/live_mandate.py。
 - 原源码 MatchSettings.execution_mode 也限定 SHADOW；它不是资本执行模式。原 accounts.execution_mode 才是 LIVE/SHADOW 的账户执行模式。本方此前预览额外要求 MatchSettings.execution_mode 为 LIVE，属于错误阻塞，已移除；账户 LIVE、原 mandate、资本绑定、审批及风险证明仍需检查。
 - 原 live signal reservation 和动态授权 fence 未迁完。仍只返回本地证据，orders_authorized=false。
-- Git commit：待提交。
+- Git commit：7e432ff8e99985596aafd5de9e51ef577195869b。
 - 测试/构建/部署/生产业务：未执行。
 
 ### 2026-12-03T01:32:04+08:00 · [C04-T02] 原订单提交前持久化契约
@@ -315,5 +315,13 @@
 - 文件：trading_engines/live_submission_record.py。
 - 内容：冻结已规范化的请求、资本绑定、授权版本、策略、持仓来源和风险证据，原账户/intent_id 唯一幂等；旧日志拥有原 intent ID，不能重发；新日志写入 SUBMITTED 仅表示待确认结果；UNKNOWN 写回仅作用于匹配原请求的 SUBMITTED/UNKNOWN 行，不覆盖已对账结果，不自动重试。
 - 仅持久化组件，没有注册执行入口或调用者，不连接交易所写入，不授予发送权限。后续需要原 LIVE 决策/风险/信号同事务、动态执行 fence 与两家实际交易所写入适配，才能形成完整执行闭环。
-- Git commit：待提交。
+- Git commit：7e432ff8e99985596aafd5de9e51ef577195869b。
 - 测试/构建/部署/生产业务：未执行。
+
+
+### 下一阶段实际源码依赖
+
+- 原 Binance 写入客户端为 Alpha-X backend/services/binance_trading_client.py（2104 行），目标引擎尚无对应客户端；涉及原请求签名、精度、IOC 回执、保护订单与写入 fence，需要按实际依赖适配，不能直接用现有 GET 客户端替代。
+- 原 Hyperliquid 执行器使用官方 SDK，目标 pyproject.toml 目前没有 SDK 依赖；原适配器及保护语义尚未迁入。
+- 原生 entry_candidate_service 的 build_entry_pool / reserve_signal 目前仅 SHADOW，实际 LIVE 信号消费、动态资本 fence 和订单状态恢复仍待接通。不得用绕过信号预留或风险授权的方式完成写入。
+- 本批首次补丁脚本发生嵌套引号语法错误，已修正后成功提交；没有执行业务代码。
