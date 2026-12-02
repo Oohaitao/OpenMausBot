@@ -1,0 +1,255 @@
+import { useRef, useState } from "react";
+import type { QuantAccount } from "../../../shared/quant-market";
+import type { QuantStrategyResearchDetail, QuantStrategyResearchJob, QuantStrategyVersion } from "../../../shared/quant-strategy";
+import { intlLocale, t } from "@/lib/i18n";
+import { api, ApiError } from "@/state/api";
+import { useQuantQuery } from "./query";
+
+const ACCOUNTS = ["accounts"] as const;
+const ITEMS = ["items"] as const;
+const DETAILS = ["steps", "experiments", "candidates"] as const;
+const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+
+type ResearchSchedule = {
+  enabled: boolean;
+  revision: number;
+  next_run_at: number | null;
+  last_job_id: string | null;
+  values: { status?: string; increment_seconds?: number; selected_topic_keys?: string[] };
+};
+
+export function StrategyResearchHistory({ revision }: { revision: number }) {
+  const [accountId, setAccountId] = useState("");
+  const [jobId, setJobId] = useState("");
+  const [localRevision, refresh] = useState(0);
+  const [jobAction, setJobAction] = useState("");
+  const [cancelling, setCancelling] = useState(false);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
+  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
+  const scope = account ? { account_id: String(account.id) } : null;
+  const jobs = useQuantQuery<{ items: QuantStrategyResearchJob[] }>(
+    scope ? "/api/quant/strategy/research-jobs?" + new URLSearchParams(scope) : null, revision + localRevision, ITEMS, 5_000);
+  const scheduleQuery = useQuantQuery<{ items: ResearchSchedule[] }>(
+    scope ? "/api/quant/strategy/research-schedule?" + new URLSearchParams(scope) : null, revision, ITEMS, 15_000);
+  const schedule = scheduleQuery?.data?.items[0];
+  const selected = jobs?.data?.items.find((item) => item.id === jobId) ?? jobs?.data?.items[0];
+  const detail = useQuantQuery<QuantStrategyResearchDetail>(
+    scope && selected ? "/api/quant/strategy/research-job?" + new URLSearchParams({ ...scope, job_id: selected.id }) : null,
+    revision + localRevision, DETAILS, 5_000);
+  const data = detail?.data;
+  const error = accounts?.error ?? jobs?.error ?? detail?.error;
+  const format = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
+  const numbers = new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: 4 });
+  const percent = new Intl.NumberFormat(intlLocale(), { style: "percent", maximumFractionDigits: 3 });
+  const date = (value: string) => Number.isFinite(Date.parse(value)) ? format.format(Date.parse(value)) : "—";
+  async function cancel() {
+    if (!account || !selected) return;
+    setCancelling(true);
+    setJobAction("");
+    try {
+      const reply = await api<ResearchJobReply>("/api/quant/strategy/research-cancel", {
+        method: "POST", body: JSON.stringify({ account_id: account.id, job_id: selected.id }),
+      });
+      setJobAction("reason" in reply ? reply.reason : t("strategy.cancelSent"));
+      refresh((value) => value + 1);
+    } catch (failure) {
+      setJobAction(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  return <div className="space-y-3 text-sm">
+    <div className="flex flex-wrap gap-3">
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
+        <select className={CONTROL} value={account?.id ?? ""} disabled={!account}
+          onChange={(event) => { setAccountId(event.target.value); setJobId(""); }}>
+          {!account && <option value="">—</option>}
+          {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("strategy.researchJob")}
+        <select className={CONTROL + " max-w-full"} value={selected?.id ?? ""} disabled={!selected}
+          onChange={(event) => setJobId(event.target.value)}>
+          {!selected && <option value="">—</option>}
+          {jobs?.data?.items.map((item) => <option key={item.id} value={item.id}>
+            {date(item.created_at)} · {item.symbol ?? item.kind} · {item.state}
+          </option>)}
+        </select>
+      </label>
+    </div>
+    {error && <p role="alert" className="text-danger">{error}</p>}
+    {scheduleQuery?.error && <p role="alert" className="text-danger">{scheduleQuery.error}</p>}
+    {schedule && <div className="rounded-lg border border-hairline p-3">
+      <h4 className="font-medium">{t("strategy.schedule")}</h4>
+      <p>{t(schedule.enabled ? "strategy.scheduleEnabled" : "strategy.schedulePaused")}
+        {schedule.next_run_at ? " · " + format.format(schedule.next_run_at * 1000) : ""}</p>
+      {schedule.values.status && <p translate="no">{schedule.values.status}</p>}
+      {!!schedule.values.selected_topic_keys?.length &&
+        <p className="break-words text-ink-secondary" translate="no">{schedule.values.selected_topic_keys.join(" · ")}</p>}
+      {schedule.last_job_id && <p className="break-all text-ink-secondary" translate="no">{schedule.last_job_id}</p>}
+    </div>}
+    {!error && (!accounts || (account && !jobs) || (selected && !detail)) &&
+      <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
+    {!error && accounts?.data?.accounts.length === 0 && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
+    {!error && jobs?.data?.items.length === 0 && <p className="text-ink-secondary">{t("strategy.noResearchJobs")}</p>}
+    {account && <ResearchWindowPreview key={account.id} accountId={account.id} submitted={(id) => {
+      setJobId(id);
+      refresh((value) => value + 1);
+    }} />}
+    {selected?.native && (selected.state === "REQUESTED" || selected.state === "RUNNING") &&
+      <button type="button" className={CONTROL + " hover:bg-raised"} disabled={cancelling}
+        onClick={() => void cancel()}>{t("strategy.cancelJob")}</button>}
+    {jobAction && <p role="status">{jobAction}</p>}
+    {data && <>
+      <p className="break-words" translate="no">
+        {[data.symbol, data.market_source, data.state, data.phase, data.conclusion, data.error_code].filter(Boolean).join(" · ")}
+      </p>
+      {data.metrics && <dl className="grid grid-cols-2 gap-2 rounded-lg border border-hairline p-3 tabular-nums sm:grid-cols-3">
+        {([
+          ["strategy.netReturn", percent.format(data.metrics.net_return)],
+          ["strategy.netPnL", numbers.format(data.metrics.net_pnl)],
+          ["strategy.drawdown", percent.format(data.metrics.max_drawdown)],
+          ["strategy.replayTrades", numbers.format(data.metrics.trade_count)],
+          ["strategy.replayFees", numbers.format(data.metrics.fees)],
+          ["strategy.replayFunding", numbers.format(data.metrics.funding)],
+        ] as const).map(([label, value]) => <div key={label}>
+          <dt className="text-xs text-ink-secondary">{t(label)}</dt><dd>{value}</dd>
+        </div>)}
+        {data.funding_status && <div className="col-span-full break-all" translate="no">{data.funding_status}</div>}
+        {!!data.gate_reasons?.length && <div className="col-span-full break-all text-danger" translate="no">{data.gate_reasons.join(", ")}</div>}
+      </dl>}
+      {data.steps.length > 0 && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer">{t("strategy.researchSteps")}</summary>
+        <ol className="divide-y divide-hairline">
+          {data.steps.map((item) => <li key={item.id} className="break-all py-2" translate="no">
+            {[item.seq, item.step_type, item.status, item.error_code].filter((part) => part !== null).join(" · ")}
+          </li>)}
+        </ol>
+      </details>}
+      {data.experiments.length > 0 && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer">{t("strategy.researchExperiments")}</summary>
+        <ul className="divide-y divide-hairline">
+          {data.experiments.map((item) => <li key={item.id} className="break-all py-2" translate="no">
+            {[item.id, item.state, item.strategy_version_id, item.error_code].filter(Boolean).join(" · ")}
+          </li>)}
+        </ul>
+      </details>}
+      {data.candidates.length > 0 && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer">{t("strategy.researchCandidates")}</summary>
+        <ul className="divide-y divide-hairline">
+          {data.candidates.map((item, index) => <li key={index} className="break-all py-2" translate="no">
+            {[item.strategy_version_id, item.evaluation_id, item.status ?? item.state].filter(Boolean).join(" · ") || "—"}
+          </li>)}
+        </ul>
+      </details>}
+    </>}
+  </div>;
+}
+
+type WindowReply = { state: "UNAVAILABLE"; reason: string } | { state: "AVAILABLE"; window: {
+  market_source: string;
+  symbol: string;
+  resolved_start: number;
+  resolved_end_exclusive: number;
+  data_lag_seconds: number;
+  missing_ranges: Array<[number, number]>;
+} };
+
+type ResearchJobReply = { job_id: string; state: string } | { state: "UNAVAILABLE"; reason: string };
+
+function ResearchWindowPreview({ accountId, submitted }: { accountId: number; submitted: (id: string) => void }) {
+  const [intent, setIntent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [window, setWindow] = useState<Extract<WindowReply, { state: "AVAILABLE" }>["window"]>();
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState("");
+  const [jobState, setJobState] = useState("");
+  const request = useRef<{ signature: string; id: string } | undefined>(undefined);
+  const versions = useQuantQuery<{ items: QuantStrategyVersion[] }>("/api/quant/strategy/versions?limit=100", 0, ITEMS);
+  const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "medium" });
+  const time = (value: number) => dates.format(value * 1000);
+  const chosenVersion = versions?.data?.items.find((item) => item.id === version);
+  async function preview(operation: "preview" | "replay" | "validate" | "research") {
+    setError("");
+    setWindow(undefined);
+    setJobState("");
+    let values: unknown;
+    try { values = JSON.parse(intent); } catch { setError(t("strategy.invalidJson")); return; }
+    if (!values || Array.isArray(values) || typeof values !== "object") {
+      setError(t("strategy.invalidJson"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const input = { ...values, account_id: accountId };
+      if (operation !== "preview") {
+        const replay = operation === "replay" || operation === "validate";
+        const signature = JSON.stringify({ operation, version: replay ? version : undefined, input });
+        const previous = request.current;
+        const attempt = previous?.signature === signature ? previous : { signature, id: crypto.randomUUID() };
+        request.current = attempt;
+        const reply = await api<ResearchJobReply>(replay ? "/api/quant/strategy/backtest" : "/api/quant/strategy/research-submit", {
+          method: "POST", body: JSON.stringify({ request: input,
+            ...(replay ? { strategy_version_id: version, validate: operation === "validate" } : {}),
+            request_id: attempt.id }),
+          timeoutMs: 40_000,
+        });
+        if ("reason" in reply) setError(reply.reason);
+        else {
+          setJobState(reply.state);
+          submitted(reply.job_id);
+        }
+        return;
+      }
+      const reply = await api<WindowReply>("/api/quant/strategy/research-window-preview", {
+        method: "POST", body: JSON.stringify(input),
+      });
+      if (reply.state === "UNAVAILABLE") {
+        setError(reply.reason);
+      } else {
+        setWindow(reply.window);
+      }
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <details className="space-y-2 rounded-lg border border-hairline p-3">
+    <summary className="cursor-pointer font-medium">{t("strategy.researchWindow")}</summary>
+    <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void preview("preview"); }}>
+      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.researchIntent")}
+        <textarea name="intent" rows={6} spellCheck={false} autoComplete="off" value={intent} disabled={busy}
+          onChange={(event) => { setIntent(event.target.value); setWindow(undefined); }}
+          className="rounded-lg border border-hairline bg-card p-3 font-mono text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus" />
+      </label>
+      <button type="submit" className={CONTROL + " hover:bg-raised disabled:opacity-60"} disabled={busy || !intent.trim()}>
+        {t(busy ? "strategy.previewing" : "strategy.previewWindow")}
+      </button>
+      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.replayVersion")}
+        <select className={CONTROL} value={version} disabled={busy} onChange={(event) => setVersion(event.target.value)}>
+          <option value="">—</option>
+          {versions?.data?.items.map((item) => <option key={item.id} value={item.id}>{item.definition.name} · {item.version}</option>)}
+        </select>
+      </label>
+      <button type="button" className={CONTROL + " hover:bg-raised disabled:opacity-60"} disabled={busy || !version || !intent.trim()}
+        onClick={() => void preview("replay")}>{t("strategy.submitReplay")}</button>
+      {chosenVersion && ["DRAFT", "BACKTESTED"].includes(chosenVersion.state) &&
+        <button type="button" className={CONTROL + " hover:bg-raised disabled:opacity-60"} disabled={busy || !intent.trim()}
+          onClick={() => void preview("validate")}>{t("strategy.submitValidation")}</button>}
+      <button type="button" className={CONTROL + " hover:bg-raised disabled:opacity-60"} disabled={busy || !intent.trim()}
+        onClick={() => void preview("research")}>{t("strategy.submitResearch")}</button>
+      {jobState && <p role="status" translate="no">{jobState}</p>}
+      {error && <p role="alert" className="break-words text-danger">{error}</p>}
+      {window && <div className="space-y-2" role="status">
+        <p><span translate="no">{window.market_source} · {window.symbol}</span>{" · "}
+          {time(window.resolved_start)} – {time(window.resolved_end_exclusive)}</p>
+        <p>{t("strategy.windowCoverage", { count: window.missing_ranges.length, lag: window.data_lag_seconds })}</p>
+        {window.missing_ranges.length > 0 && <ul className="max-h-40 overflow-auto">
+          {window.missing_ranges.slice(0, 20).map(([start, end]) => <li key={start}>{time(start)} – {time(end)}</li>)}
+        </ul>}
+      </div>}
+    </form>
+  </details>;
+}

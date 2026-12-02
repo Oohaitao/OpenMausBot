@@ -1,0 +1,172 @@
+"""Account-scoped entry points for OpenMausBot trading workspaces."""
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from services.strategy_schema import ExecutionTimeframe, MatchingTimeframe
+from services.trading_account_views import attribution, connection_probe, connections, risk, trader
+from services.trading_connection_settings import (
+    ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
+)
+from services.trading_execution_identity import verify_identity
+from services.trading_order_review import review_order
+from services.trading_portfolio import account_positions, portfolio
+from services.trading_plan_settings import cancel_pending_entry
+from services.trading_risk_policy import RiskLimits
+from services.trading_risk_review import review_risk
+from services.trading_settings import save_risk_limits
+from services.trading_trader_settings import create_trader, save_trader_settings
+
+router = APIRouter(prefix='/trading')
+Source = Literal['hyperliquid', 'binance']
+OwnerId = Annotated[int, Header(gt=0, le=2147483647)]
+AccountId = Annotated[int, Query(gt=0, le=2147483647)]
+Symbol = Annotated[str, Query(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')]
+
+
+class RiskSettingsWrite(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    limits: RiskLimits
+
+
+class CancelShadowEntry(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    id: UUID
+    expected_revision: int = Field(ge=0)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
+
+
+class TraderCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    initial_capital: float = Field(gt=0, le=100000000)
+    matching_timeframe: MatchingTimeframe
+    exchange: Source
+
+
+class TraderSettingsWrite(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    account_id: int = Field(gt=0, le=2147483647)
+    expected_revision: int = Field(ge=0)
+    symbols: list[Annotated[str, StringConstraints(pattern=r'^[A-Z0-9]{1,20}$')]] = Field(min_length=1, max_length=20)
+    market_source: Source
+    default_timeframe: MatchingTimeframe
+    execution_timeframe: ExecutionTimeframe
+    max_wait_seconds: int = Field(ge=0, le=3600)
+    min_score: float = Field(ge=0, le=1)
+    min_improvement: float = Field(ge=0, le=1)
+    cooldown_seconds: int = Field(ge=0, le=86400)
+
+
+class IdentityVerification(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    exchange: Source
+
+
+class RiskReview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    source: Source
+    symbol: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$', max_length=48)]
+    snapshot_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+
+
+class OrderReview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    id: UUID
+
+
+@router.get('/portfolio')
+def read_portfolio(x_quant_user_id: OwnerId, account_id: AccountId):
+    return portfolio(x_quant_user_id, account_id)
+
+
+@router.get('/positions')
+def read_positions(x_quant_user_id: OwnerId, account_id: AccountId, source: Source | None = None,
+                   symbol: Symbol | None = None):
+    return account_positions(x_quant_user_id, account_id, source, symbol)
+
+
+@router.get('/trader')
+def read_trader(x_quant_user_id: OwnerId, account_id: AccountId):
+    return trader(x_quant_user_id, account_id)
+
+
+@router.post('/trader-create', status_code=201)
+def write_trader(x_quant_user_id: OwnerId, draft: TraderCreate):
+    return create_trader(x_quant_user_id, draft)
+
+
+@router.post('/trader-settings')
+def update_trader_settings(x_quant_user_id: OwnerId, draft: TraderSettingsWrite):
+    return save_trader_settings(x_quant_user_id, draft)
+
+
+@router.get('/connections')
+def read_connections(x_quant_user_id: OwnerId, source: Source | None = None):
+    return connections(x_quant_user_id, source)
+
+
+@router.post('/connection-save')
+def write_connection(x_quant_user_id: OwnerId, body: dict):
+    try:
+        draft = ConnectionSettings.model_validate(body)
+    except ValidationError:
+        raise HTTPException(422, 'Invalid exchange connection settings') from None
+    return save_connection(x_quant_user_id, draft)
+
+
+@router.post('/connection-link')
+def update_connection_link(x_quant_user_id: OwnerId, draft: ConnectionLink):
+    return link_connection(x_quant_user_id, draft)
+
+
+@router.post('/connection-remove')
+def delete_connection(x_quant_user_id: OwnerId, draft: ConnectionRemove):
+    return remove_connection(x_quant_user_id, draft)
+
+
+@router.post('/connection-probe')
+def read_connection_probe(x_quant_user_id: OwnerId, draft: ConnectionRemove):
+    return connection_probe(x_quant_user_id, draft.id)
+
+
+@router.post('/verify-identity')
+def write_verified_identity(x_quant_user_id: OwnerId, draft: IdentityVerification):
+    return verify_identity(x_quant_user_id, draft.account_id, draft.exchange)
+
+
+@router.get('/risk')
+def read_risk(x_quant_user_id: OwnerId, account_id: AccountId):
+    return risk(x_quant_user_id, account_id)
+
+
+@router.post('/risk-settings')
+def write_risk_settings(x_quant_user_id: OwnerId, draft: RiskSettingsWrite):
+    return save_risk_limits(x_quant_user_id, draft.account_id, draft.limits)
+
+
+@router.post('/review-risk')
+def review_recorded_risk(x_quant_user_id: OwnerId, draft: RiskReview):
+    return review_risk(x_quant_user_id, draft)
+
+
+@router.post('/review-order')
+def read_order_review(x_quant_user_id: OwnerId, draft: OrderReview):
+    return review_order(x_quant_user_id, draft.account_id, draft.id)
+
+
+@router.get('/attribution')
+def read_attribution(x_quant_user_id: OwnerId, account_id: AccountId):
+    return attribution(x_quant_user_id, account_id)
+
+
+@router.post('/cancel-entry')
+def cancel_entry(x_quant_user_id: OwnerId, draft: CancelShadowEntry):
+    return cancel_pending_entry(x_quant_user_id, draft)

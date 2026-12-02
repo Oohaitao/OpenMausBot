@@ -1,0 +1,233 @@
+import type { QuantSource } from "./quant-market";
+
+type Money = string | number | null;
+export type SnapshotAvailability = "available" | "not_configured" | "unavailable";
+export type PortfolioSource = QuantSource | "ledger";
+export type PositionCoverage = Partial<Record<QuantSource, "available" | "partial" | "not_configured" | "unavailable">>;
+
+export interface TradingPosition {
+  id: number | string;
+  symbol: string;
+  side: "long" | "short";
+  source: QuantSource | null;
+  basis: "historical_snapshot" | "account_ledger" | "exchange_observation";
+  quantity: Money;
+  entry_price: Money;
+  mark_price?: Money;
+  liquidation_price?: Money;
+  unrealized_pnl?: Money;
+  observed_at: string | null;
+}
+
+export interface TradingEquity {
+  observed_at: string;
+  equity: Money;
+  available_balance: Money;
+  used_margin?: Money;
+  maintenance_margin?: Money;
+  position_value?: Money;
+  unrealized_pnl?: Money;
+}
+
+export interface TradingOrder {
+  id: number;
+  order_no: string;
+  symbol: string;
+  side: string;
+  order_type: string;
+  price: Money;
+  quantity: Money;
+  filled_quantity: Money;
+  state: string;
+  observed_at: string | null;
+}
+
+export interface ObservedTradingOrder {
+  id: string;
+  order_id: string;
+  source: QuantSource;
+  symbol: string;
+  side: string;
+  order_type: string;
+  quantity: Money;
+  price: Money;
+  trigger_price: Money;
+  reduce_only: boolean;
+  observed_at: string | null;
+}
+
+export interface TradingFill {
+  id: number;
+  order_id: number | string | null;
+  symbol: string;
+  side: string;
+  price: Money;
+  quantity: Money;
+  fee: Money;
+  observed_at: string | null;
+}
+
+interface TraderAccount {
+  id: number;
+  engine_type: string;
+  execution_mode: string;
+  is_active: boolean;
+  auto_trading_enabled: boolean;
+}
+
+export interface TradingPortfolio {
+  account: TraderAccount & { initial_capital: Money; current_cash: Money; frozen_cash: Money };
+  equity_history: Record<PortfolioSource, TradingEquity[]>;
+  hyperliquid_equity: SnapshotAvailability;
+  positions: TradingPosition[];
+  position_coverage: PositionCoverage;
+  orders: TradingOrder[];
+  open_orders: Record<QuantSource, { status: NonNullable<PositionCoverage[QuantSource]>; items: ObservedTradingOrder[] }>;
+  fills: TradingFill[];
+  exchange_fills: { status: SnapshotAvailability; items: TradingFill[] };
+}
+
+export interface TradingBinding {
+  id: string;
+  exchange: QuantSource;
+  environment: string;
+  engine_type: string;
+  write_enabled: boolean;
+  status: string;
+  verified_at: string;
+}
+
+export interface TradingConnection {
+  id: number;
+  name: string;
+  exchange: QuantSource;
+  environment: string;
+  is_active: boolean;
+  max_leverage: number;
+  default_leverage: number;
+  public_address: string | null;
+  master_wallet_address: string | null;
+  bound_traders: { id: number; name: string; role: string }[];
+}
+
+export interface TradingConnectionObservation {
+  equity: string;
+  available_balance: string;
+  used_margin: string;
+  venue_capable: boolean;
+  observed_at: string;
+}
+
+export interface TradingTrader {
+  account: TraderAccount & { max_leverage: number | null; default_leverage: number | null };
+  worker_heartbeat_at: number | null;
+  cycles: {
+    id: string; symbol: string | null; occurred_at: number; event_type: string; status: string | null;
+    reason: string | null; market_source: QuantSource | null;
+  }[];
+  classic_strategy: {
+    exchange: QuantSource; enabled: boolean; trigger_interval: number; scheduled_trigger_enabled: boolean;
+    signal_pool_id: number | null; signal_pool_ids: string | null; last_trigger_at: string | null;
+  } | null;
+  adaptive_settings: {
+    revision: number; market_source: QuantSource | null; execution_exchange: QuantSource | null;
+    auto_match: boolean | null; symbols: string[] | null; effective_at: string;
+    default_timeframe: string | null; execution_timeframe: string | null; max_wait_seconds: number | null;
+    min_score: number | null; min_improvement: number | null; cooldown_seconds: number | null;
+  } | null;
+  agents: {
+    id: number; agent_key: string; enabled: boolean; timeout_seconds: number; max_retries: number;
+    model_bindings: { model_key: string; display_name: string | null; enabled: boolean }[];
+  }[];
+  bindings: TradingBinding[];
+  active_strategies: {
+    id: string; symbol: string; market_source: QuantSource; strategy_name: string | null;
+    revision: number; state: string | null;
+  }[];
+}
+
+export interface TradingRisk {
+  engine_type: string;
+  review_snapshots: { snapshot_id: string; symbol: string; source: QuantSource; observed_at: string | null }[];
+  limits: {
+    max_leverage: number; margin_per_entry: number; margin_total: number; position_portion_tolerance: number;
+    entry_deviation: number; stop_min: number; take_profit_min: number; stop_risk: number;
+  };
+  mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string;
+    identity_status: string | null; identity_write_enabled: boolean; identity_verified_at: string | null;
+    max_positions: number | null; max_daily_loss_ratio: number | null; max_drawdown_ratio: number | null } | null;
+  capital: { peak_equity: Money; day_start_equity: Money; last_equity: Money; consecutive_losses: number;
+    cooldown_until: number; updated_at: string } | null;
+  heartbeat: { reported_ready: boolean; completed_at: number; age_seconds: number; policy_hash: string } | null;
+  admissions: { id: string; strategy_name: string; state: string; updated_at: string; reason: string | null;
+    shadow_blockers: string[] | null; observed_seconds: number | null; last_observed_at: number | null;
+    closed_trades: number | null; checked_at: number | null }[];
+  events: { id: string; symbol: string | null; event_type: string; occurred_at: number; reason: string | null;
+    error_code: string | null }[];
+  journals: { id: string; state: string; updated_at: string; symbol: string | null; position_action: string | null;
+    client_order_id: string; order_id: string | null; filled_quantity: Money; stop_loss: Money; take_profit: Money;
+    stop_order_id: string | null; take_profit_order_id: string | null; protection_status: string | null;
+    ledger_status: string | null; fill_cost_status: string | null; reconcile_error: string | null;
+    can_review_order: boolean;
+    observed_protection?: { stop_loss: boolean | null; take_profit: boolean | null;
+      coverage: NonNullable<PositionCoverage[QuantSource]>; checked_at: number } }[];
+  bindings: TradingBinding[];
+}
+
+export interface TradingRiskReview {
+  snapshot_id: string; observed_at: string; episode_id: string; exchange: QuantSource;
+  approved: boolean; reason: string; prior_approved: boolean | null; prior_reason: string | null;
+  leverage: Money; target_portion: Money;
+}
+
+export interface TradingOrderReview {
+  status: string; order_id: string | null; filled_quantity: Money; journal_state: string;
+  recorded_quantity: Money; quantity_differs: boolean | null; source: QuantSource; observed_at: string;
+}
+
+export interface FillAttribution {
+  actions: Record<string, { cash_flow: string; fees: string; funding_paid: string; measured_slippage_cost: string }>;
+  funding_paid: string;
+  unallocated_funding_paid: string;
+  slippage_measurement_status: "NO_FILLS" | "COMPLETE" | "REFERENCE_PRICE_MISSING";
+  remaining_quantity: string;
+  mark_price: Money;
+  attributed_net_pnl: Money;
+  ledger_net_pnl: Money;
+  reconciliation_difference: Money;
+  status: "RECONCILED" | "MARK_REQUIRED" | "MISMATCH";
+}
+
+export interface TradingAttribution {
+  hyperliquid_equity: SnapshotAvailability;
+  strategy_performance: {
+    strategy_version_id: string; execution_mode: string; ledger_count: number; net_pnl: Money;
+  }[];
+  plan_events: {
+    id: string; plan_id: string; event_type: string; occurred_at: number;
+    old_state: string | null; new_state: string | null; reason: string | null; revision: string | null;
+  }[];
+  performance: Record<PortfolioSource, {
+    change: Money; return_ratio: Money; max_drawdown_ratio: Money; observations: number; from: string; to: string;
+  } | null>;
+  decisions: {
+    id: number; symbol: string | null; operation: string; executed: boolean; realized_pnl: Money;
+    source: QuantSource | null; observed_at: string; order_id: number | null; exchange_order_id: string | null;
+    tp_order_id: string | null; sl_order_id: string | null;
+  }[];
+  reflections: {
+    id: string; trade_id: string; symbol: string; status: string; reflection_run_id: string | null;
+    error_code: string | null; created_at: string; summary: string | null;
+  }[];
+  plans: {
+    id: string; symbol: string; state: string; execution_mode: string; revision: number;
+    origin_strategy_version_id: string; created_at: string;
+    remaining_quantity: Money; average_cost: Money; stop_loss: Money; take_profit: Money; expires_at: string | null;
+    can_cancel: boolean;
+    attribution: FillAttribution | null;
+  }[];
+  live_ledgers: {
+    id: string; symbol: string | null; state: string; origin_strategy_version_id: string; updated_at: string;
+    ledger_status: string | null; attribution: FillAttribution | null;
+  }[];
+}

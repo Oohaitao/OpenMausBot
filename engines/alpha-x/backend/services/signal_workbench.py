@@ -1,0 +1,453 @@
+"""Configuration and closed-history replay for Alpha-X market signals."""
+import json
+import math
+import os
+import re
+import statistics
+import time
+from functools import cache
+from operator import ge, gt, le, lt
+from typing import Annotated, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import create_engine, text
+
+from database.connection import read_engine
+from services.canonical_market.repository import MarketDataRepository
+from services.canonical_market.timeframe_aggregation_service import interval_minutes
+from services.technical_indicators import calculate_indicators
+
+
+Venue = Literal['hyperliquid', 'binance']
+Period = Literal['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '8h', '12h', '1d']
+COMPARISONS = {
+    '>': gt, 'greater_than': gt, 'gt': gt, '>=': ge, 'greater_than_or_equal': ge, 'gte': ge,
+    '<': lt, 'less_than': lt, 'lt': lt, '<=': le, 'less_than_or_equal': le, 'lte': le,
+}
+for alias in ('==', 'equal', 'eq'):
+    COMPARISONS[alias] = lambda value, threshold: abs(value - threshold) < 1e-9
+for alias in ('!=', 'not_equal', 'ne'):
+    COMPARISONS[alias] = lambda value, threshold: abs(value - threshold) >= 1e-9
+for alias in ('abs_greater_than', 'abs_gt'):
+    COMPARISONS[alias] = lambda value, threshold: abs(value) > threshold
+for alias in ('abs_less_than', 'abs_lt'):
+    COMPARISONS[alias] = lambda value, threshold: abs(value) < threshold
+FLOW_METRICS = {'cvd', 'taker_ratio', 'taker_volume'}
+METRIC_ALIASES = {'taker_buy_ratio': 'taker_ratio'}
+ASSET_METRICS = {'oi', 'oi_delta', 'oi_delta_percent', 'funding', 'funding_rate'}
+BOOK_METRICS = {'depth_ratio', 'order_imbalance'}
+PRICE_METRICS = {'price_change', 'volatility', 'macd'}
+MACD_EVENTS = {'golden_cross', 'death_cross', 'histogram_positive', 'histogram_negative',
+               'macd_above_zero', 'macd_below_zero'}
+
+
+class SignalWrite(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: int | None = Field(default=None, gt=0)
+    signal_name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    trigger_condition: dict
+    enabled: bool
+    exchange: Venue
+
+
+class WalletSourceConfig(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    addresses: list[Annotated[str, Field(pattern=r'^0x[0-9a-fA-F]{40}$')]] = Field(min_length=1, max_length=50)
+    event_types: list[Annotated[str, Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')]] = Field(
+        default_factory=list, max_length=30)
+
+
+class PoolWrite(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: int | None = Field(default=None, gt=0)
+    pool_name: str = Field(min_length=1, max_length=100)
+    signal_ids: list[int] = Field(max_length=50)
+    symbols: list[str] = Field(max_length=50)
+    logic: Literal['AND', 'OR']
+    enabled: bool
+    exchange: Venue
+    source_type: Literal['market_signals', 'wallet_tracking'] = 'market_signals'
+    source_config: WalletSourceConfig | None = None
+
+
+class DeleteSignalRecord(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    id: int = Field(gt=0)
+    kind: Literal['signal', 'pool']
+
+
+class ReplayRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    symbol: str = Field(min_length=1, max_length=20, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')
+    source: Venue
+    start: int = Field(gt=0)
+    end: int = Field(gt=0)
+    signal_id: int | None = Field(default=None, gt=0)
+    pool_id: int | None = Field(default=None, gt=0)
+    trigger_condition: dict | None = None
+
+
+def _fail(reason):
+    raise ValueError(reason)
+
+
+def _finite(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def _condition(value):
+    metric = value.get('metric')
+    period = value.get('time_window', '5m')
+    intervals = ('1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '8h', '12h', '1d')
+    if type(period) is int and period > 0:
+        legacy_periods = ((60, '1m'), (180, '3m'), (300, '5m'), (900, '15m'),
+                          (1800, '30m'), (3600, '1h'), (7200, '2h'))
+        period = next((name for seconds, name in legacy_periods if period <= seconds), '4h')
+    if period not in intervals or not isinstance(metric, str):
+        _fail('SIGNAL_METRIC_OR_PERIOD_INVALID')
+    metric = METRIC_ALIASES.get(metric, metric)
+    if metric == 'taker_volume':
+        ratio, volume = value.get('ratio_threshold', 1.5), value.get('volume_threshold', 0)
+        if value.get('direction', 'any') not in ('buy', 'sell', 'any') or not _finite(ratio) or ratio < 1 or not _finite(volume) or volume < 0:
+            _fail('SIGNAL_TAKER_CONDITION_INVALID')
+    elif metric == 'macd':
+        events = value.get('event_types')
+        if not isinstance(events, list) or not events or any(not isinstance(event, str) or event not in MACD_EVENTS for event in events):
+            _fail('SIGNAL_MACD_EVENTS_INVALID')
+    elif metric in FLOW_METRICS | ASSET_METRICS | BOOK_METRICS | PRICE_METRICS or metric.startswith('factor:'):
+        operator = value.get('operator')
+        if not isinstance(operator, str) or operator not in COMPARISONS or not _finite(value.get('threshold')):
+            _fail('SIGNAL_THRESHOLD_INVALID')
+        if metric.startswith('factor:') and not metric.removeprefix('factor:').strip():
+            _fail('SIGNAL_FACTOR_NAME_REQUIRED')
+    else:
+        _fail('SIGNAL_METRIC_OR_PERIOD_INVALID')
+    return metric, period
+
+
+@cache
+def _write_engine(url):
+    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5})
+
+
+def write_engine():
+    url = os.environ.get('QUANT_SIGNAL_WRITE_DATABASE_URL')
+    if not url:
+        raise HTTPException(503, 'Signal writer is not configured')
+    return _write_engine(url)
+
+
+def _lock_catalog(connection):
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('openmausbot.signal_catalog'))"))
+
+
+def save_signal(values):
+    _condition(values.trigger_condition)
+    name = values.signal_name.strip()
+    if not name:
+        _fail('SIGNAL_NAME_REQUIRED')
+    params = {**values.model_dump(), 'signal_name': name,
+              'trigger_condition': json.dumps(values.trigger_condition, ensure_ascii=False, allow_nan=False)}
+    with write_engine().begin() as connection:
+        _lock_catalog(connection)
+        if values.id is None:
+            statement = '''INSERT INTO signal_definitions (signal_name, description, trigger_condition, enabled, exchange)
+                VALUES (:signal_name, :description, :trigger_condition, :enabled, :exchange) RETURNING id'''
+        else:
+            incompatible = connection.execute(text('''
+                SELECT id FROM signal_pools WHERE NOT is_deleted AND exchange <> :exchange
+                AND CAST(signal_ids AS jsonb) @> jsonb_build_array(CAST(:id AS integer))
+                LIMIT 1
+            '''), params).first()
+            if incompatible:
+                _fail('SIGNAL_POOL_VENUE_CONFLICT')
+            statement = '''UPDATE signal_definitions SET signal_name = :signal_name, description = :description,
+                trigger_condition = :trigger_condition, enabled = :enabled, exchange = :exchange, updated_at = now()
+                WHERE id = :id AND NOT is_deleted RETURNING id'''
+        result = connection.execute(text(statement), params).scalar_one_or_none()
+        if result is None:
+            return {'state': 'UNAVAILABLE', 'reason': 'SIGNAL_NOT_FOUND'}
+    return {'state': 'SAVED', 'id': result}
+
+
+def save_pool(values):
+    name = values.pool_name.strip()
+    symbols = list(dict.fromkeys(symbol.strip().upper() for symbol in values.symbols))
+    if not name or any(not re.fullmatch(r'[A-Z0-9][A-Z0-9:._/-]{0,19}', symbol) for symbol in symbols):
+        _fail('SIGNAL_POOL_INVALID')
+    ids = list(dict.fromkeys(values.signal_ids))
+    source_config = {}
+    if values.source_type == 'wallet_tracking':
+        if values.exchange != 'hyperliquid' or ids or symbols or values.source_config is None:
+            _fail('WALLET_POOL_CONFIGURATION_INVALID')
+        source_config = {'addresses': sorted({value.lower() for value in values.source_config.addresses}),
+                         'event_types': sorted(set(values.source_config.event_types))}
+    elif not ids or values.source_config is not None:
+        _fail('MARKET_SIGNAL_POOL_MEMBER_REQUIRED')
+    params = {**values.model_dump(), 'pool_name': name, 'ids': ids, 'signal_ids': json.dumps(ids),
+              'symbols': json.dumps(symbols), 'source_config': json.dumps(source_config)}
+    with write_engine().begin() as connection:
+        _lock_catalog(connection)
+        if ids:
+            matched = connection.execute(text('''
+                SELECT id FROM signal_definitions WHERE id = ANY(:ids) AND NOT is_deleted AND exchange = :exchange
+            '''), params).scalars().all()
+            if set(matched) != set(ids):
+                _fail('SIGNAL_POOL_MEMBER_INVALID')
+        if values.id is None:
+            statement = '''INSERT INTO signal_pools (pool_name, signal_ids, symbols, enabled, logic, exchange, source_type, source_config)
+                VALUES (:pool_name, :signal_ids, :symbols, :enabled, :logic, :exchange, :source_type, :source_config)
+                RETURNING id'''
+        else:
+            statement = '''UPDATE signal_pools SET pool_name = :pool_name, signal_ids = :signal_ids, symbols = :symbols,
+                enabled = :enabled, logic = :logic, exchange = :exchange, source_config = :source_config
+                WHERE id = :id AND NOT is_deleted AND COALESCE(source_type, 'market_signals') = :source_type RETURNING id'''
+        result = connection.execute(text(statement), params).scalar_one_or_none()
+        if result is None:
+            return {'state': 'UNAVAILABLE', 'reason': 'SIGNAL_POOL_NOT_FOUND'}
+    return {'state': 'SAVED', 'id': result}
+
+
+def delete_record(values):
+    params = {'id': values.id}
+    with write_engine().begin() as connection:
+        _lock_catalog(connection)
+        if values.kind == 'signal':
+            references = connection.execute(text('''
+                SELECT id FROM signal_pools WHERE NOT is_deleted
+                AND CAST(signal_ids AS jsonb) @> jsonb_build_array(CAST(:id AS integer)) LIMIT 1
+            '''), params).first()
+            table = 'signal_definitions'
+        else:
+            references = connection.execute(text('''
+                SELECT 1 FROM trader_trigger_config
+                WHERE signal_pool_id = :id OR CAST(COALESCE(NULLIF(signal_pool_ids, ''), '[]') AS jsonb)
+                    @> jsonb_build_array(CAST(:id AS integer))
+                UNION ALL
+                SELECT 1 FROM account_strategy_configs
+                WHERE CAST(COALESCE(NULLIF(signal_pool_ids, ''), '[]') AS jsonb) @> jsonb_build_array(CAST(:id AS integer))
+                UNION ALL
+                SELECT 1 FROM account_program_bindings WHERE is_deleted IS NOT TRUE AND
+                    CAST(COALESCE(NULLIF(signal_pool_ids, ''), '[]') AS jsonb) @> jsonb_build_array(CAST(:id AS integer))
+                LIMIT 1
+            '''), params).first()
+            table = 'signal_pools'
+        if references:
+            _fail('SIGNAL_RECORD_IN_USE')
+        result = connection.execute(text(f'''
+            UPDATE {table} SET is_deleted = true, deleted_at = now()
+            WHERE id = :id AND NOT is_deleted RETURNING id
+        '''), params).scalar_one_or_none()
+    return {'state': 'DELETED', 'id': result} if result else {'state': 'UNAVAILABLE', 'reason': 'SIGNAL_RECORD_NOT_FOUND'}
+
+
+def _bounds(start, end):
+    if end <= start or end > time.time() or end - start > 30 * 86400:
+        _fail('SIGNAL_HISTORY_RANGE_INVALID')
+
+
+def _buckets(repository, table, symbol, period, start, end, fields):
+    width = interval_minutes(period) * 60
+    query = '''
+        SELECT intDiv(toUnixTimestamp(ts), {width:UInt64}) * {width:UInt64} + {width:UInt64} AS boundary,
+               ''' + fields + ' FROM ' + table + ''' FINAL
+        WHERE source = {source:String} AND symbol = {symbol:String}
+          AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
+        GROUP BY boundary HAVING boundary <= {end:Int64} ORDER BY boundary
+    '''
+    return repository.client.query(query, parameters={'width': width, 'source': repository.source, 'symbol': symbol,
+                                                     'start': start, 'end': end}).result_rows
+
+
+def metric_series(metric, symbol, source, period, start, end):
+    _bounds(start, end)
+    metric = METRIC_ALIASES.get(metric, metric)
+    if metric.startswith('factor:'):
+        name = metric.removeprefix('factor:')
+        return _factor_series(name, symbol, source, period, start, end)
+    repository = MarketDataRepository(source)
+    width = interval_minutes(period) * 60
+    query_start = start // width * width - width
+    if metric in FLOW_METRICS:
+        rows = _buckets(repository, 'market_flow_1m', symbol, period, query_start, end,
+                        'sum(taker_buy_notional), sum(taker_sell_notional)')
+        points = _paired_series(metric, rows)
+    elif metric in BOOK_METRICS:
+        rows = _buckets(repository, 'market_orderbook_1m', symbol, period, query_start, end,
+                        'argMax(bid_depth_avg, ts), argMax(ask_depth_avg, ts)')
+        points = _paired_series(metric, rows)
+    elif metric in ASSET_METRICS:
+        field = 'funding_rate' if metric in ('funding', 'funding_rate') else 'open_interest'
+        rows = _buckets(repository, 'market_asset_metrics', symbol, period, query_start, end, f'argMax({field}, ts)')
+        points = _asset_series(metric, rows, width)
+    elif metric in PRICE_METRICS:
+        warmup = (50 if metric == 'macd' else 1) * width
+        bars = repository.aggregate_range(symbol, period, query_start - warmup, end)
+        bars = [bar for bar in bars if bar.get('complete', True) and bar.get('closed', True)]
+        points = _price_series(metric, bars, width)
+    else:
+        _fail('SIGNAL_METRIC_OR_PERIOD_INVALID')
+    return [(at, value) for at, value in points
+            if start <= at <= end and (isinstance(value, dict) or _finite(value))]
+
+
+def _paired_series(metric, rows):
+    if metric == 'taker_volume':
+        return [(at, {'buy': buy, 'sell': sell, 'total': buy + sell,
+                      'ratio': buy / sell if sell > 0 else None}) for at, buy, sell in rows
+                if all(_finite(value) and value >= 0 for value in (buy, sell)) and _finite(buy + sell)]
+    if metric == 'cvd':
+        return [(at, buy - sell) for at, buy, sell in rows]
+    if metric == 'taker_ratio':
+        return [(at, math.log(buy / sell)) for at, buy, sell in rows if buy > 0 and sell > 0]
+    if metric == 'depth_ratio':
+        return [(at, bid / ask) for at, bid, ask in rows if ask > 0]
+    return [(at, (bid - ask) / (bid + ask)) for at, bid, ask in rows if bid + ask > 0]
+
+
+def _asset_series(metric, rows, width):
+    points = [(at, value) for at, value in rows if value is not None]
+    if metric == 'oi':
+        return points
+    if metric in ('funding', 'funding_rate'):
+        return [(at, (current - previous) * 1_000_000) for (last, previous), (at, current) in zip(points, points[1:])
+                if at - last == width]
+    return [(at, (current - previous) / previous * 100) for (last, previous), (at, current) in zip(points, points[1:])
+            if previous > 0 and at - last == width]
+
+
+def _price_series(metric, bars, width):
+    if metric == 'volatility':
+        return [(bar['timestamp'] + width, (bar['high'] - bar['low']) / bar['low'] * 100)
+                for bar in bars if bar['low'] > 0]
+    if metric == 'price_change':
+        return [(bar['timestamp'] + width, (bar['close'] - previous['close']) / previous['close'] * 100)
+                for previous, bar in zip(bars, bars[1:]) if previous['close'] > 0
+                and bar['timestamp'] - previous['timestamp'] == width]
+    raw = calculate_indicators(bars, ['MACD']).get('MACD') or {}
+    lines = zip(raw.get('macd', []), raw.get('signal', []), raw.get('histogram', []))
+    points = []
+    previous_macd = None
+    previous_histogram = None
+    previous_at = None
+    for bar, (macd, signal, histogram) in zip(bars, lines):
+        at = bar['timestamp'] + width
+        if not all(_finite(number) for number in (macd, signal, histogram)):
+            continue
+        events = []
+        if previous_at is not None and at - previous_at == width:
+            if previous_histogram <= 0 < histogram:
+                events.extend(('golden_cross', 'histogram_positive'))
+            if previous_histogram >= 0 > histogram:
+                events.extend(('death_cross', 'histogram_negative'))
+            if previous_macd <= 0 < macd:
+                events.append('macd_above_zero')
+            if previous_macd >= 0 > macd:
+                events.append('macd_below_zero')
+        points.append((at, {'events': events, 'macd': macd, 'signal': signal, 'histogram': histogram}))
+        previous_macd, previous_histogram, previous_at = macd, histogram, at
+    return points
+
+
+def _factor_series(name, symbol, source, period, start, end):
+    # Replay reads previously recorded values and honors their publication time.
+    width = interval_minutes(period) * 60
+    with read_engine().connect() as connection:
+        rows = connection.execute(text('''
+            SELECT timestamp + :width AS boundary,
+                CASE WHEN value IS NOT NULL AND EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC') <= timestamp + :width
+                     THEN value WHEN historical_value IS NOT NULL AND available_at <= timestamp + :width
+                     THEN historical_value END AS observation
+            FROM factor_values WHERE exchange = :source AND symbol = :symbol AND period = :period
+                AND factor_name = :name AND timestamp >= :start - :width AND timestamp <= :end - :width
+            ORDER BY timestamp
+        '''), {'width': width, 'source': source, 'symbol': symbol, 'period': period,
+               'name': name, 'start': start, 'end': end}).all()
+    return [(at, float(value)) for at, value in rows if value is not None and math.isfinite(float(value))]
+
+
+def analyze(metric, symbol, source, period, start, end):
+    points = metric_series(metric, symbol.upper(), source, period, start, end)
+    values = [value['total'] if metric == 'taker_volume' else value['histogram'] if metric == 'macd' else value
+              for _, value in points]
+    if not values:
+        return {'state': 'NO_DATA', 'sample_count': 0}
+    quantiles = statistics.quantiles(values, n=100, method='inclusive') if len(values) > 1 else [values[0]] * 99
+    return {'state': 'AVAILABLE', 'sample_count': len(values),
+            'statistics': {'min': min(values), 'max': max(values), 'mean': statistics.mean(values),
+                           'median': statistics.median(values), 'p5': quantiles[4], 'p95': quantiles[94]}}
+
+
+def _met(condition, metric, value):
+    if metric == 'macd':
+        return bool(set(condition['event_types']).intersection(value['events']))
+    if metric == 'taker_volume':
+        ratio = value['ratio']
+        if ratio is None or value['total'] < condition.get('volume_threshold', 0):
+            return False
+        direction, threshold = condition.get('direction', 'any'), condition.get('ratio_threshold', 1.5)
+        return (direction in ('buy', 'any') and ratio >= threshold
+                or direction in ('sell', 'any') and ratio <= 1 / threshold)
+    return COMPARISONS[condition['operator']](value, condition['threshold'])
+
+
+def _replay_config(values):
+    if sum(x is not None for x in (values.signal_id, values.pool_id, values.trigger_condition)) != 1:
+        _fail('SIGNAL_REPLAY_TARGET_REQUIRED')
+    if values.trigger_condition is not None:
+        return 'OR', [(None, values.trigger_condition)]
+    with read_engine().connect() as connection:
+        if values.pool_id is not None:
+            pool = connection.execute(text('''
+                SELECT signal_ids, logic FROM signal_pools
+                WHERE id = :id AND NOT is_deleted AND source_type = 'market_signals' AND exchange = :source
+            '''), {'id': values.pool_id, 'source': values.source}).one_or_none()
+            if pool is None:
+                _fail('MARKET_SIGNAL_POOL_NOT_FOUND')
+            ids, logic = json.loads(pool.signal_ids), pool.logic or 'OR'
+        else:
+            ids, logic = [values.signal_id], 'OR'
+        records = connection.execute(text('''
+            SELECT id, trigger_condition, COALESCE(enabled, true) AS enabled FROM signal_definitions
+            WHERE id = ANY(:ids) AND NOT is_deleted AND exchange = :source
+        '''), {'ids': ids, 'source': values.source}).all()
+    if not records or {row.id for row in records} != set(ids):
+        _fail('SIGNAL_REPLAY_DEFINITION_MISSING')
+    selected = [(row.id, json.loads(row.trigger_condition)) for row in records if values.pool_id is None or row.enabled]
+    if not selected:
+        _fail('SIGNAL_REPLAY_NO_ENABLED_MEMBERS')
+    return logic, selected
+
+
+def replay(values):
+    _bounds(values.start, values.end)
+    logic, definitions = _replay_config(values)
+    timeline = {}
+    widths = {}
+    for signal_id, condition in definitions:
+        metric, period = _condition(condition)
+        width = interval_minutes(period) * 60
+        widths[signal_id] = width
+        start = max(1, values.start - width)
+        for boundary, value in metric_series(metric, values.symbol.upper(), values.source, period, start, values.end):
+            timeline.setdefault(boundary, {})[signal_id] = (metric, value, _met(condition, metric, value))
+    active = False
+    states = {}
+    triggers = []
+    for boundary, changed in sorted(timeline.items()):
+        if any(expiry <= boundary for expiry, _, _, _ in states.values()):
+            retained = [(metric, value) for expiry, metric, value, met in states.values() if expiry >= boundary and met]
+            active = active and (len(retained) == len(definitions) if logic == 'AND' else bool(retained))
+        for signal_id, (metric, value, matched) in changed.items():
+            states[signal_id] = (boundary + widths[signal_id], metric, value, matched)
+        matched = [{'signal_id': signal_id, 'metric': metric, 'value': value}
+                   for signal_id, (expiry, metric, value, met) in states.items() if expiry > boundary and met]
+        current = len(matched) == len(definitions) if logic == 'AND' else bool(matched)
+        if boundary >= values.start and current and not active:
+            triggers.append({'time': boundary, 'matches': matched})
+        active = current
+    samples = sum(boundary >= values.start for boundary in timeline)
+    return {'state': 'AVAILABLE' if samples else 'NO_DATA', 'logic': logic,
+            'samples': samples, 'total': len(triggers), 'items': triggers[:250]}

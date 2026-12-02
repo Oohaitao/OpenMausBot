@@ -1,0 +1,55 @@
+# Alpha-X 原生量化引擎
+
+`backend/quant_api.py` 是私有行情和因子入口，由独立的 Python 3.12+ 进程承载。依赖清单位于 `backend/pyproject.toml`，ASGI 应用为 `quant_api:app`，模块目录为 `backend/`。Bot 从现有服务端请求认证进入量化路由。接口调用由 Node 完成，浏览器不会收到引擎凭据。
+
+## 行情数据与访问
+
+- Bot 工作区所有者或管理员可以从工具栏或工具菜单进入「量化交易」。市场工作页路径为 `#quant/market`，链接可以包含行情来源、标的和 K 线周期。
+- 行情目录根据 `system_configs.primary_market_source` 读取现有默认来源。切换筛选仅影响查询。标的来自指定来源已保存的 ClickHouse K 线。
+- 查询使用 Alpha-X `market_klines_1m`、`market_flow_1m` 与 `market_asset_metrics`。1 分钟历史聚合遵循源系统 UTC 分桶、闭合和完整性规则。数据缺口会断开指标曲线。时间戳为 Unix 秒，页面按使用者设备时区显示。数据截止和时效取自底层观测。
+- 引擎服务、PostgreSQL 和 ClickHouse 配置示例位于 [`quant.env.example`](quant.env.example)。为查询进程配置可读取 `system_configs` 及对应 ClickHouse 表的数据库角色。服务地址填写 origin，Bot 与 Python 使用同一个独立服务 token，凭据由服务环境注入。跨主机访问应由 HTTPS 保持链路加密。
+- 账户目录和已保存证据使用 `QUANT_ENGINE_ACCOUNT_BINDINGS`，在 Bot 服务端提供 JSON 对象。键为 `local`（所有者信任的本机连接）或 Bot 已认证会话的规范小写邮箱，值为现有 Alpha-X `users.id`。账户 ID 仍须通过现有 `accounts.user_id`、删除状态与用户启用状态检查。启用账户读取时，Python 的只读角色还需要访问 `users`、`accounts` 和存放证据的 ClickHouse 表。
+- 私有引擎没有公开文档或前端根路由。`/health` 只确认认证后的 HTTP 入口可用。行情读取与存储状态通过具体查询返回。
+- 获准的 Chief 和 Professional Task 绑定机器人可通过原生工具 `quant_market_read` 查询行情目录、已闭合 K 线和 15 分钟市场状态。工具请求受本轮能力令牌与会话范围控制。K 线数据返回来源、市场环境、截止时间、存储时效，市场状态还返回观测桶和输入。
+- 行情页的实时价格来自两家主网交易所最近 30 秒内的实际成交。订单簿展示最新有效价差和观测距今时间。两个数据项从各来源自己的 Redis 键读取，过期后显示缺失。账户快照回放使用保存的时间界限。
+- 15 分钟状态使用闭合数据。当前读数使用现有 `market_regime_configs` 中的默认记录并返回配置来源及 ID。查询较早时点时，使用可追溯的源码默认阈值并标记来源。
+- 原生行情工具的 `context` 按 Alpha-X 公共分析周期返回闭合 K 线、实际分钟覆盖、主动买卖量和各 K 线边界可得的未平仓量。缺失数据保留为空。传入历史截止时点时只读取该时点以前的已保存观测。
+- 原生工具 `quant_factor_read` 复用相同角色和会话范围，支持定义与版本、观测、新闻发布、有效性、账户冻结快照和闭合行情表达式预览。新闻及账户快照还需要当前会话中已认证的人员身份和数据账户绑定。
+- 「设置 → 概览 → 项目监控」从私有量化引擎和 GBrain 健康接口读取服务状态。PostgreSQL 与 ClickHouse 使用 `SELECT 1`，Redis 使用 `PING`。量化 API、存储和采集 Worker 的状态独立呈现。缺少近期 Redis 心跳时，Worker 状态显示未知。
+- 「量化交易 → 因子中心」读取现有内置注册表、`custom_factors` 及已绑定用户的 `news_factor_definitions`。市场因子观测与有效性分别读取 `factor_values` 和 `factor_effectiveness`，显示原观测、历史重放值及可得时间。自定义表达式支持使用闭合行情预览、保存手动定义与查看函数目录。预览行基于整段已知窗口，供诊断表达式。
+- 内置因子和启用的自定义因子可按选定来源、标的、周期、窗口重建。计算读取 ClickHouse 闭合证据，K 线缺口断开窗口。`RANK` 与 `ZSCORE` 使用全窗口分布，保留在表达式预览与最新值计算中，历史重建和有效性计算分别报告不可用。`QUANT_FACTOR_WRITE_DATABASE_URL` 指向同一 PostgreSQL 数据库，角色需要 `factor_values` 的读取和受限写入权限。回执区分计算点数和实际变化行数，冲突时保留既有原实时值及首次落库时间。
+- `backend/factor_worker.py` 读取已保存的主行情源、观察列表和启用的自定义表达式，每分钟检查 `3m`、`15m`、`1h`、`4h` 的闭合周期，在启动时及 UTC 01:00 刷新有效性。启用现有 `ADAPTIVE_ENGINE_ENABLED` 时同时检查 `1d`。该 Worker 独立运行，切换时由同一数据源的一个部署负责写入。
+- 因子中心的已保存快照需要账户绑定。快照查询读取 `adaptive_factor_snapshots`，并按账户归属、行情来源、标的、周期与可得时点过滤。
+- 冻结写入使用同一账户归属检查。请求包含匹配周期、闭合时间、因子及各自周期和请求 UUID。重试相同输入返回同一快照。证据保留因子值 ID、定义哈希、可得时间和数据缺失原因。新闻因子按匹配决策时间选择当前账户当时可用的摘要和因子版本。
+- 表达式维护需要 `custom_factors` 的查询、插入、更新及删除权限，并查询策略依赖和历史记录。删除未被策略使用的自定义定义时一并清理对应的观测及有效性，因此需要两张表的删除权限。已有历史的定义可用新名称建立后续表达式。冻结需要 `adaptive_factor_snapshots` 的查询和插入权限、账户归属表的查询权限，以及读取 `macro_digest_versions`、`news_factor_definitions`、`news_factor_snapshots` 的只读权限。
+- 因子中心可手动重算选中标的和因素，数据库写入角色需要 `factor_effectiveness` 的插入和更新权限。计算保持日步长、30 日或日线 180 日统计窗与前瞻周期，沿用旧表 `lookback_days` 字段存放 K 线根数。统计历史用于观察诊断。当前账户冻结契约仍只使用有时点证明的因子证据。
+- 「数据中心」按日查看两种主网来源的覆盖、时效和原回填记录，也可查看采集心跳、当前回填和交易所订阅。配置维护使用原有主源、观察列表和保留期字段。历史回填使用当前主源和观察列表，返回原任务表 ID。独立 `backend/market_worker.py` 执行任务。
+- 近期采集与确认后的超期清理使用同一任务表及 Worker 回执。近期采集补取闭合的最近 5 分钟。清理按提交时的来源和留存截止时间处理 `market_klines_1m` 与 `market_flow_1m`，分表记录进度。只有启用清理的采集进程需要这两张表的 ClickHouse `ALTER DELETE` 权限。
+- Binance 与 Hyperliquid 的逐笔资金流按 Alpha-X 已有 15 秒窗口写入 `market_trades_aggregated`。各来源按最近 24 小时已有聚合初始化大单阈值，并由实时逐笔成交调整。已存在的窗口保留原记录，断线期间的不完整窗口留作缺口。行情页按所选时点统计前 15 分钟，分别展示买卖金额、笔数及观测区间数。Hyperliquid 的分钟主动买卖、L2 样本和资产观测同时写入现有 ClickHouse 表。
+- 采集进程从各交易所公共主网端点收取分钟 K 线。Binance 从权威历史压缩包验证校验和与完整 UTC 分钟格，保留已有记录和回填审计证据。Hyperliquid 的请求窗口受上游历史记录限制，未获取的分钟以真实缺口报告。普通故障写入任务状态，重启后恢复带 Bot 证据前缀的已接收任务。
+- 启用采集时，`QUANT_COLLECTION_WRITE_DATABASE_URL` 指向同一 PostgreSQL。数据库角色需要查询与维护 `system_configs`，查询和更新原回填表，查询和写入 `market_trades_aggregated`，并使用相应序列。仅查询大单的角色需要 `market_trades_aggregated` 的读取权限。采集 Worker 的 ClickHouse 角色需要四张采集表的读写权限。使用 `REDIS_URL` 记录心跳和缓存最近观测，使用 `BINANCE_ARCHIVE_EVIDENCE_DIR` 指定 Binance 校验证据目录。切换部署时由同一数据源的一个项目负责写入。
+
+## 策略实验室
+
+- 「策略实验室」提供内置模板目录、当前用户的策略版本和定义浏览。可用 Alpha-X 的策略定义 JSON 创建草稿，或基于已有版本另存。新版本使用原有不可变摘要及递增版本号。相同请求 ID 和定义重试时返回原版本。
+- 私有引擎的 `QUANT_STRATEGY_WRITE_DATABASE_URL` 指向现有 PostgreSQL，授权读取并写入 `adaptive_strategy_templates` 与 `adaptive_strategy_versions`，读取 `adaptive_strategy_deletions` 及 `users`。查询角色需要读取版本表、用户和因子目录。Bot 复用人员身份绑定。
+- 初始化和研究历史按所选账户读取原任务、批次、步骤、实验和候选。研究窗口预览接收 Alpha-X 研究请求 JSON，返回 UTC 闭合范围及缺口。原生提交支持配置窗口回放、模板和 AI DSL 研究，`backend/research_worker.py` 领取任务并写回结果。策略初始化依次处理每个标的，以当前版本及其通过训练门槛的评估为计数依据。
+- 同一数据库的研究任务表只能由一个部署调度。旧 Alpha-X 通过 `ADAPTIVE_RESEARCH_ENABLED` 控制内嵌研究扫描及提交，扫描器会读取所有 `REQUESTED` 研究行。切换时须先关闭原研究调度和写入入口，结清旧执行中的任务，再为私有 API 和研究 Worker 配置 `QUANT_RESEARCH_DISPATCH_OWNER=openmausbot`。该值声明已完成切换，无法远程检查旧进程状态。历史查询无需此配置。
+- 研究写入连接沿用上述策略连接，另需原初始化、初始化批次、批次关联、研究任务、研究步骤和评估表的所需读写权限，以及研究配置、账户和因子目录的查询权限。配置窗口回放记录 `out_of_sample=false`。研究候选保持 `DRAFT`。
+- 正式验证以草稿及其当前评估 ID 为并发校验条件，通过既有训练门槛后写入 `SHADOW_VALIDATED`。策略审批另外核对评估、策略哈希、风险与成本，获批后在同一事务内更新正式席位及影子观察资格。研究 Worker 接收原表中已启用的定时计划。
+- 匹配预览读取正式席位、闭合因子和账户配置。发布需要配置 `QUANT_MATCHING_DISPATCH_OWNER=openmausbot`，复用原 Redis 账户锁，并限制在影子账户。切换前需明确原匹配器的账户归属。发布会写入原匹配、快照、激活和版本历史表。
+- `QUANT_PROFESSIONAL_BINDINGS` 由私有引擎环境注入，值为以现有稳定角色 ID 为键的 JSON，例如 `{"research":{"url":"http://127.0.0.1:7655/hooks/api/bots/research-bot/professional-tasks","token":"<secret>"}}`。URL 中的机器人标识和密钥来自该机器人已有的 Professional Task 配置。密钥保存在服务的凭据配置中。非本机地址使用 HTTPS。
+
+## 宏观情报与信号中心
+
+- `backend/news_worker.py` 从已有 `system_configs` 的新闻源配置采集 RSS、CryptoPanic 和 Finnhub，写入 PostgreSQL `news_articles` 并镜像到 ClickHouse `market_news`。原生宏观页面同时呈现新闻筛选、摘要引用、定时任务回执、新闻因子及闭合 UTC 小时的主动成交和大单统计。
+- 宏观写入使用 `QUANT_NEWS_WRITE_DATABASE_URL` 连接同一 PostgreSQL。角色需要读取账户、用户及配置，读写新闻、宏观计划、任务、摘要、新闻因子和生态出箱，以及使用新闻序列。查询进程还需要读取 `market_trades_aggregated` 和 ClickHouse `market_flow_1m`。新闻来源 API 凭据留在已有配置中。
+- 同一数据库只由一个生态 Worker 处理 `ecosystem_agent_jobs`。旧 Alpha-X Worker 会处理该表中的待执行任务。旧 Worker 交出调度归属并结清执行中的任务后，为私有 API 和新闻 Worker 设置 `QUANT_ECOSYSTEM_DISPATCH_OWNER=openmausbot`。新闻分类按启用的宏观调度账户通过新闻角色普通模型执行，宏观任务由该角色复杂模型执行。启用 GBrain 写入范围后，新闻 Worker 按出箱回执提交宏观事实。
+- `backend/signal_worker.py` 读取各交易所的观察列表与信号配置，以闭合行情计算状态并写入原 `signal_trigger_logs` 表。钱包池使用 Hyper Insight 的订阅事件和同一审计表。钱包连接由 Worker 环境中的 `QUANT_WALLET_TRACKING_ENABLED` 和 `QUANT_WALLET_TRACKING_TOKEN` 控制，页面只读取状态。切换到原生信号 Worker 前，将对应行情和钱包事件的写入交给单一部署。
+- 信号配置和审计写入使用 `QUANT_SIGNAL_WRITE_DATABASE_URL`。角色需要读写信号定义、信号池及状态相关的 `system_configs`，写入触发记录并使用相应序列。删除前从旧的交易员、策略与程序绑定表检查引用。历史回放按已保存的闭合观测执行，当前交易员周期对信号触发记录的消费仍待接入。新闻和信号 Worker 通过 `REDIS_URL` 提供独立的监控心跳。
+
+## 迁移来源
+
+源码来自 Alpha-X `48e41c6` 的 `api/market_data_routes.py`、`services/canonical_market/`、`services/technical_indicators.py` 和 ClickHouse 连接与表定义。`backend/database/clickhouse_schema.sql` 记录现有 schema，供后续单独审查。行情 API 入口没有数据库初始化、采集器或交易 Worker 启动钩子。
+
+阶段状态及后续业务范围见 [量化迁移进度](../../docs/QUANT_MIGRATION_PROGRESS.md)。

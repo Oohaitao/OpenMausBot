@@ -1,0 +1,410 @@
+import { useEffect, useRef, useState } from "react";
+import { RotateCw } from "lucide-react";
+import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
+import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "@/components/ToolPageShell";
+import { MessageBoundary } from "@/components/MessageBoundary";
+import { intlLocale, t } from "@/lib/i18n";
+import { useStoreDispatch } from "@/state/store-select";
+import { CHART_TYPES, MarketChart, OVERLAYS, type ChartType, type Overlay } from "./MarketChart";
+import { QUANT_PAGES, quantHref, readMarketFilters, saveMarketFilters, useQuantPage } from "./location";
+import { FactorWorkspace } from "./FactorWorkspace";
+import { CollectionWorkspace } from "./CollectionWorkspace";
+import { StrategyWorkspace } from "./StrategyWorkspace";
+import { MacroWorkspace } from "./MacroWorkspace";
+import { SignalWorkspace } from "./SignalWorkspace";
+import { QuantDiagnostics } from "./QuantDiagnostics";
+import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
+import { useQuantQuery } from "./query";
+
+const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
+const MARKET_API = "/api/quant/market";
+const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+
+const CATALOG_LISTS = ["sources", "symbols"] as const;
+const CHART_LISTS = ["klines"] as const;
+const ACCOUNT_LISTS = ["accounts"] as const;
+const SNAPSHOT_LISTS = ["items"] as const;
+const NO_LISTS = [] as const;
+const PAGE_LABELS = { portfolio: "trading.portfolio", market: "quant.market", macro: "quant.macro",
+  trader: "trading.trader", factors: "factor.title", strategy: "strategy.title", signals: "quant.signals", attribution: "trading.attribution",
+  exchanges: "trading.exchanges", risk: "trading.risk", collection: "collection.title", diagnostics: "quant.diagnostics" } as const;
+
+function marketReplay() {
+  const query = new URLSearchParams(location.hash.split("?")[1]);
+  return { accountId: query.get("account_id") ?? "", snapshotId: query.get("snapshot") ?? "" };
+}
+
+export function QuantPage() {
+  const dispatch = useStoreDispatch();
+  const back = useRef<HTMLButtonElement>(null);
+  const page = useQuantPage();
+  useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
+
+  return <ToolPage label={t("quant.title")}>
+    <ToolPageHeader backLabel={t("automations.back")} backRef={back} onBack={() => dispatch({ type: "showChat" })}>
+      <h1 className={TOOL_PAGE_TITLE}>{t("quant.title")}</h1>
+    </ToolPageHeader>
+    <nav aria-label={t("quant.title")} className="flex flex-wrap gap-2 border-b border-hairline px-4 py-2 sm:px-6">
+      {QUANT_PAGES.map((item) => <a key={item} href={quantHref(item)} aria-current={page === item ? "page" : undefined}
+        className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus">
+        {t(PAGE_LABELS[item])}
+      </a>)}
+    </nav>
+    <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
+      <MessageBoundary key={page} fallbackText={t("quant.unavailable")}>
+        {page === "market" && <MarketWorkspace />}
+        {page === "factors" && <FactorWorkspace />}
+        {page === "collection" && <CollectionWorkspace />}
+        {page === "strategy" && <StrategyWorkspace />}
+        {page === "portfolio" && <PortfolioWorkspace />}
+        {page === "macro" && <MacroWorkspace />}
+        {page === "signals" && <SignalWorkspace />}
+        {page === "trader" && <TraderWorkspace />}
+        {page === "attribution" && <AttributionWorkspace />}
+        {page === "exchanges" && <ExchangeWorkspace />}
+        {page === "risk" && <RiskWorkspace />}
+        {page === "diagnostics" && <QuantDiagnostics />}
+      </MessageBoundary>
+    </div>
+  </ToolPage>;
+}
+
+function MarketWorkspace() {
+  const [filters, setFilters] = useState(readMarketFilters);
+  const { source, symbol, period } = filters;
+  const [type, setType] = useState<ChartType>("candles");
+  const [overlays, setOverlays] = useState<Overlay[]>(["VOL"]);
+  const [revision, refresh] = useState(0);
+  const [compareSymbol, setCompareSymbol] = useState("");
+  const [markers, setMarkers] = useState(true);
+  const [log, setLog] = useState(false);
+  const [levels, setLevels] = useState<number[]>([]);
+  const [level, setLevel] = useState("");
+  const [hover, setHover] = useState<QuantCandle | null>(null);
+  const chartPanel = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  const [fullscreenFailed, setFullscreenFailed] = useState(false);
+  const [showEvidence, setShowEvidence] = useState(() => Boolean(marketReplay().snapshotId));
+  const [accountId, setAccountId] = useState(() => marketReplay().accountId);
+  const [snapshotId, setSnapshotId] = useState(() => marketReplay().snapshotId);
+
+  const catalogQuery = useQuantQuery<QuantMarketCatalog>(`${MARKET_API}/catalog${source ? `?source=${source}` : ""}`, revision, CATALOG_LISTS);
+  const catalog = catalogQuery?.data;
+  const selectedSymbol = snapshotId && symbol ? symbol : catalog?.symbols.includes(symbol) ? symbol : catalog?.symbols[0];
+  const accountQuery = useQuantQuery<{ accounts: QuantAccount[] }>(showEvidence ? "/api/quant/accounts" : null, revision, ACCOUNT_LISTS);
+  const accounts = accountQuery?.data?.accounts;
+  const selectedAccount = accountId ? accounts?.find((account) => String(account.id) === accountId) : accounts?.[0];
+  const scoped = catalog && selectedSymbol && selectedAccount ? {
+    source: catalog.source, symbol: selectedSymbol, account_id: String(selectedAccount.id),
+  } : null;
+  const snapshotPath = showEvidence && scoped ? `${MARKET_API}/snapshots?${new URLSearchParams(scoped)}` : null;
+  const snapshotQuery = useQuantQuery<{ items: QuantMarketSnapshot[] }>(snapshotPath, revision, SNAPSHOT_LISTS, snapshotId === "");
+  const snapshots = snapshotQuery?.data?.items;
+  const historical = snapshots?.find((snapshot) => snapshot.snapshot_id === snapshotId);
+  const evidenceId = snapshotId || snapshots?.[0]?.snapshot_id;
+  const evidencePath = showEvidence && scoped && evidenceId ? `${MARKET_API}/evidence?${new URLSearchParams({ ...scoped, snapshot: evidenceId })}` : null;
+  const evidenceQuery = useQuantQuery<QuantMarketEvidence>(evidencePath, revision, NO_LISTS);
+  const replayTime = snapshotId ? historical?.observed_at ?? evidenceQuery?.data?.observed_at : undefined;
+
+  const chartParams = catalog && (!snapshotId || replayTime !== undefined) ? {
+    source: catalog.source, period, ...(replayTime !== undefined ? { end_time: String(replayTime) } : {}),
+  } : null;
+  const chartPath = chartParams && selectedSymbol ? `${MARKET_API}/chart?${new URLSearchParams({ ...chartParams, symbol: selectedSymbol })}` : null;
+  const chartQuery = useQuantQuery<QuantMarketChart>(chartPath, revision, CHART_LISTS, !snapshotId);
+  const liveMarketPath = catalog && selectedSymbol && !snapshotId ? MARKET_API + "/live?" +
+    new URLSearchParams({ source: catalog.source, symbol: selectedSymbol }) : null;
+  const liveMarket = useQuantQuery<QuantLiveMarket>(liveMarketPath, revision, NO_LISTS, 10_000);
+  const chart = chartQuery?.data;
+  const book = chart?.market_metrics.orderbook;
+  const largeOrders = chart?.market_metrics.large_orders;
+  const comparisonSymbol = compareSymbol !== selectedSymbol && catalog?.symbols.includes(compareSymbol) ? compareSymbol : "";
+  const comparisonPath = chartParams && comparisonSymbol ? `${MARKET_API}/chart?${new URLSearchParams({ ...chartParams, symbol: comparisonSymbol })}` : null;
+  const comparison = useQuantQuery<QuantMarketChart>(comparisonPath, revision, CHART_LISTS, !snapshotId);
+  const comparedTimes = new Set(comparison?.data?.klines.map((bar) => bar.timestamp));
+  const comparisonAligned = chart?.klines.some((bar) => comparedTimes.has(bar.timestamp));
+  const error = catalogQuery?.error ?? chartQuery?.error ?? comparison?.error;
+  const loading = !catalogQuery || (chartPath !== null && !chartQuery);
+  const activeBar = hover && chart?.klines.some((bar) => bar === hover) ? hover : chart?.klines.at(-1);
+
+  useEffect(() => {
+    const sync = () => {
+      const replay = marketReplay();
+      setFilters(readMarketFilters());
+      setLevels([]);
+      setHover(null);
+      setSnapshotId(replay.snapshotId);
+      if (replay.accountId) setAccountId(replay.accountId);
+      if (replay.snapshotId) setShowEvidence(true);
+    };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  useEffect(() => {
+    const onFullscreen = () => setFull(document.fullscreenElement === chartPanel.current && chartPanel.current !== null);
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => document.removeEventListener("fullscreenchange", onFullscreen);
+  }, []);
+
+  function updateFilters(change: Partial<typeof filters>): void {
+    const next = { ...filters, ...change };
+    setFilters(next);
+    saveMarketFilters(next);
+    if (change.source !== undefined || change.symbol !== undefined) {
+      setSnapshotId("");
+      setLevels([]);
+      setHover(null);
+    }
+  }
+
+  async function toggleFullscreen(): Promise<void> {
+    setFullscreenFailed(false);
+    try {
+      if (full) await document.exitFullscreen();
+      else await chartPanel.current?.requestFullscreen();
+    } catch {
+      setFullscreenFailed(true);
+    }
+  }
+
+  const locale = intlLocale();
+  const numeric = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 });
+  const compact = new Intl.NumberFormat(locale, { maximumFractionDigits: 2, notation: "compact" });
+  const percentage = new Intl.NumberFormat(locale, { maximumFractionDigits: 5, style: "percent" });
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const number = (value: number | null) => value === null ? "—" : numeric.format(value);
+  const time = (value: number | null) => value === null ? "—" : dates.format(value * 1_000);
+
+  return <section className="mx-auto max-w-7xl space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-lg font-semibold text-ink">{t("quant.market")}</h2>
+      <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
+        <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+      </button>
+    </div>
+    <div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap">
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+        {t("quant.venue")}
+        <select className={CONTROL} value={source ?? catalog?.source ?? ""} onChange={(event) => updateFilters({ source: event.target.value as QuantSource })}>
+          {!catalog && !source && <option value="">—</option>}
+          {QUANT_SOURCES.map((item) => <option key={item} value={item} translate="no">{VENUE[item]}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+        {t("quant.symbol")}
+        <select className={CONTROL} value={selectedSymbol ?? ""} onChange={(event) => updateFilters({ symbol: event.target.value })} disabled={!selectedSymbol}>
+          {!selectedSymbol && <option value="">—</option>}
+          {catalog?.symbols.map((item) => <option key={item} value={item} translate="no">{item}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+        {t("quant.period")}
+        <select className={CONTROL} value={period} onChange={(event) => updateFilters({ period: event.target.value as QuantPeriod })}>
+          {QUANT_PERIODS.map((item) => <option key={item} value={item}>{item}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+        {t("quant.chartType")}
+        <select className={CONTROL} value={type} onChange={(event) => setType(event.target.value as ChartType)}>
+          {CHART_TYPES.map((item) => <option key={item} value={item}>{t(`quant.${item}`)}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+        {t("quant.comparison")}
+        <select className={CONTROL} value={comparisonSymbol} onChange={(event) => setCompareSymbol(event.target.value)} disabled={(catalog?.symbols.length ?? 0) < 2}>
+          <option value="">{t("quant.noComparison")}</option>
+          {catalog?.symbols.filter((item) => item !== selectedSymbol).map((item) => <option key={item} value={item} translate="no">{item}</option>)}
+        </select>
+      </label>
+    </div>
+    {error && <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{error}</p>}
+    {(loading || (catalog && !selectedSymbol) || (chart && chart.klines.length === 0)) && <p role="status" className="text-sm text-ink-secondary">
+      {loading ? t("quant.loading") : !selectedSymbol ? t("quant.noSymbols") : t("quant.noCandles")}
+    </p>}
+    {chart && <>
+      <div ref={chartPanel} className="rounded-xl border border-hairline bg-card px-3 py-3 sm:px-4">
+        <div className="flex flex-wrap justify-between gap-x-4 gap-y-2">
+          <h3 className="min-w-0 break-words text-sm font-semibold text-ink" translate="no">{VENUE[chart.market]} · {chart.symbol} · {chart.environment} · {chart.period}</h3>
+          {(snapshotId || chart.stale) && <span className="text-xs text-warning">{t(snapshotId ? "quant.snapshot" : "quant.stale")}</span>}
+        </div>
+        {chart.klines.length > 0 && <>
+          <fieldset className="my-2 flex flex-wrap gap-x-4 text-xs text-ink-secondary">
+            <legend className="sr-only">{t("quant.indicators")}</legend>
+            {OVERLAYS.map((item) => <label key={item} className="flex min-h-9 cursor-pointer items-center gap-1.5" translate="no">
+              <input type="checkbox" checked={overlays.includes(item)} onChange={(event) => {
+                const checked = event.target.checked;
+                setOverlays((current) => checked ? [...current, item] : current.filter((name) => name !== item));
+              }} />{item}
+            </label>)}
+          </fieldset>
+          <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-ink-secondary">
+            <label className="flex min-h-9 items-center gap-1.5"><input type="checkbox" checked={log} onChange={(event) => setLog(event.target.checked)} />{t("quant.logScale")}</label>
+            <label className="flex min-h-9 items-center gap-1.5"><input type="checkbox" checked={markers} disabled={!evidenceQuery?.data?.decision} onChange={(event) => setMarkers(event.target.checked)} />{t("quant.decisionMarkers")}</label>
+            {document.fullscreenEnabled && <button type="button" className={`${CONTROL} hover:bg-raised`} onClick={() => void toggleFullscreen()}>{t(full ? "quant.exitFullscreen" : "quant.fullscreen")}</button>}
+            <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              const value = Number(level);
+              if (Number.isFinite(value) && value > 0) {
+                setLevels((current) => current.includes(value) ? current : [...current, value]);
+                setLevel("");
+              }
+            }}>
+              <label className="flex flex-wrap items-center gap-2">{t("quant.referencePrice")}<input className={`${CONTROL} w-28`} type="number" step="any" value={level} onChange={(event) => setLevel(event.target.value)} /></label>
+              <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={!level || Number(level) <= 0}>{t("quant.addLine")}</button>
+              {levels.length > 0 && <button type="button" className={`${CONTROL} hover:bg-raised`} onClick={() => setLevels([])}>{t("quant.clearLines")}</button>}
+            </form>
+          </div>
+          {fullscreenFailed && <p role="alert" className="text-sm text-danger">{t("quant.fullscreenFailed")}</p>}
+          {comparison?.data && <p className="mb-2 text-xs text-ink-secondary">
+            {comparisonAligned ? t("quant.comparisonScale", { symbol: comparison.data.symbol }) : t("quant.comparisonGap")}
+          </p>}
+          {activeBar && <p className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-secondary tabular-nums">
+            <span>{time(activeBar.timestamp)}</span><span>{t("quant.open")} {number(activeBar.open)}</span><span>{t("quant.high")} {number(activeBar.high)}</span><span>{t("quant.low")} {number(activeBar.low)}</span><span>{t("quant.close")} {number(activeBar.close)}</span>
+          </p>}
+          <MarketChart data={chart} comparison={comparison?.data} type={type} overlays={overlays} evidence={evidenceQuery?.data} markers={markers}
+            log={log} levels={levels} onInspect={setHover} label={t("quant.chartLabel", { venue: VENUE[chart.market], symbol: chart.symbol, period: chart.period })} locale={locale} />
+        </>}
+        <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-secondary tabular-nums">
+          <div><dt className="inline">{t("quant.lastCandle")} </dt><dd className="inline">{time(chart.latest_stored_at)}</dd></div>
+          <div><dt className="inline">{t("quant.cutoff")} </dt><dd className="inline">{time(chart.cutoff)}</dd></div>
+        </dl>
+      </div>
+      {!snapshotId && <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="font-semibold text-ink">{t("quant.liveMarket")}</h3>
+        {liveMarket?.error && <p role="alert" className="text-sm text-danger">{liveMarket.error}</p>}
+        {liveMarket?.data && <dl className="grid gap-2 text-sm tabular-nums sm:grid-cols-3">
+          <div><dt className="text-xs text-ink-secondary">{t("quant.liveTrade")}</dt>
+            <dd>{number(liveMarket.data.trade?.price ?? null)}</dd>
+            {liveMarket.data.trade && <dd className="text-xs text-ink-secondary">{time(liveMarket.data.trade.observed_at)}</dd>}
+          </div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.liveSpread")}</dt>
+            <dd>{number(liveMarket.data.orderbook?.spread_bps ?? null)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.liveBookAge")}</dt>
+            <dd>{liveMarket.data.orderbook ? t("quant.liveSeconds", {
+              count: numeric.format(liveMarket.data.orderbook.sample_age_ms / 1000),
+            }) : "—"}</dd></div>
+        </dl>}
+      </section>}
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-3 lg:grid-cols-5">
+        {[
+          [t("quant.high24h"), number(chart.high24h), null],
+          [t("quant.low24h"), number(chart.low24h), null],
+          [t("quant.markPrice"), number(chart.market_metrics.markPrice), chart.market_metrics.asset_observed_at],
+          [t("quant.oraclePrice"), number(chart.market_metrics.oraclePrice), chart.market_metrics.asset_observed_at],
+          [t("quant.funding"), chart.market_metrics.funding === null ? "—" : percentage.format(chart.market_metrics.funding), chart.market_metrics.asset_observed_at],
+          [t("quant.openInterest"), chart.market_metrics.openInterest === null ? "—" : compact.format(chart.market_metrics.openInterest), chart.market_metrics.asset_observed_at],
+          [t("quant.cvd"), chart.market_metrics.cvd === null ? "—" : compact.format(chart.market_metrics.cvd), chart.market_metrics.cvd_observed_at],
+          [t("quant.takerBuys"), number(chart.market_metrics.taker_buy_notional), chart.market_metrics.cvd_observed_at],
+          [t("quant.takerSells"), number(chart.market_metrics.taker_sell_notional), chart.market_metrics.cvd_observed_at],
+        ].map(([label, value, observed]) => <div key={label}>
+          <dt className="text-xs text-ink-secondary">{label}</dt><dd className="font-medium text-ink tabular-nums">{value}</dd>
+          {typeof observed === "number" && <dd className="text-xs text-ink-secondary">{t("quant.metricsObservedAt", { time: time(observed) })}</dd>}
+        </div>)}
+      </dl>
+      <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="font-semibold text-ink">{t("quant.largeOrders")}</h3>
+        {largeOrders ? <>
+          <p className="text-xs text-ink-secondary">{t("quant.largeOrdersWindow", {
+            start: time(largeOrders.start), end: time(largeOrders.end),
+            count: largeOrders.observed_buckets, latest: time(largeOrders.latest),
+          })}</p>
+          <dl className="grid grid-cols-2 gap-2 text-sm tabular-nums">
+            <div><dt className="text-xs text-ink-secondary">{t("quant.takerBuys")}</dt>
+              <dd>{number(largeOrders.buy_notional)} · {t("quant.largeOrderCount", { count: largeOrders.buy_count })}</dd></div>
+            <div><dt className="text-xs text-ink-secondary">{t("quant.takerSells")}</dt>
+              <dd>{number(largeOrders.sell_notional)} · {t("quant.largeOrderCount", { count: largeOrders.sell_count })}</dd></div>
+          </dl>
+        </> : <p className="text-sm text-ink-secondary">{t(chart.market_metrics.large_orders_status === "unavailable" ?
+          "quant.largeOrdersUnavailable" : "quant.largeOrdersEmpty")}</p>}
+      </section>
+      {book && <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="font-semibold text-ink">{t("collection.orderbook")}</h3>
+          <p className="text-xs text-ink-secondary">{t("quant.bookSample", { time: time(book.observed_at), count: book.sample_count })}</p>
+        </div>
+        <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            [t("quant.bestBid"), number(book.best_bid_avg)], [t("quant.bestAsk"), number(book.best_ask_avg)],
+            [t("quant.spread"), number(book.spread_avg)], [t("quant.bidDepth"), number(book.bid_depth_avg)],
+            [t("quant.askDepth"), number(book.ask_depth_avg)],
+            [t("quant.imbalance"), book.imbalance_avg === null ? "—" : percentage.format(book.imbalance_avg)],
+          ].map(([label, value]) => <div key={label}>
+            <dt className="text-xs text-ink-secondary">{label}</dt><dd className="tabular-nums">{value}</dd>
+          </div>)}
+        </dl>
+      </section>}
+      {chart.klines.length > 0 && <div className="overflow-x-auto rounded-xl border border-hairline bg-card">
+        <table className="w-full text-start text-sm tabular-nums">
+          <caption className="px-4 py-3 text-start font-semibold text-ink">{t("quant.recentCandles")}</caption>
+          <thead className="border-y border-hairline/60 text-ink-secondary"><tr>
+            <th scope="col" className="px-4 py-2 text-start font-medium">{t("quant.time")}</th>
+            {(["quant.open", "quant.high", "quant.low", "quant.close", "quant.volume"] as const).map((label) => <th key={label} scope="col" className="whitespace-nowrap px-3 py-2 text-end font-medium">{t(label)}</th>)}
+          </tr></thead>
+          <tbody className="divide-y divide-hairline/50 text-ink">
+            {chart.klines.slice(-10).reverse().map((bar) => <tr key={bar.timestamp}>
+              <th scope="row" className="whitespace-nowrap px-4 py-2 text-start font-normal">{time(bar.timestamp)}</th>
+              {[bar.open, bar.high, bar.low, bar.close, bar.volume].map((value, column) => <td className="whitespace-nowrap px-3 py-2 text-end" key={column}>{number(value)}</td>)}
+            </tr>)}
+          </tbody>
+        </table>
+      </div>}
+    </>}
+    <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+      <button type="button" aria-expanded={showEvidence} onClick={() => { setShowEvidence(!showEvidence); setSnapshotId(""); }}
+        className={`${CONTROL} hover:bg-raised`}>{t("quant.savedEvidence")}</button>
+      {showEvidence && <>
+        {!snapshotId && selectedAccount && selectedSymbol && catalog &&
+          <MarketAccountPositions accountId={selectedAccount.id} source={catalog.source} symbol={selectedSymbol} revision={revision} />}
+        <div className="flex flex-wrap gap-3">
+          <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+            {t("quant.account")}
+            <select className={CONTROL} value={String(selectedAccount?.id ?? "")} disabled={!selectedAccount} onChange={(event) => { setAccountId(event.target.value); setSnapshotId(""); }}>
+              {!selectedAccount && <option value="">—</option>}
+              {accounts?.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+            </select>
+          </label>
+          <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+            {t("quant.snapshot")}
+            <select className={CONTROL} value={snapshotId} disabled={!snapshots?.length && !snapshotId} onChange={(event) => setSnapshotId(event.target.value)}>
+              <option value="">{t("quant.currentChart")}</option>
+              {snapshots?.map((snapshot) => <option key={snapshot.snapshot_id} value={snapshot.snapshot_id}>{time(snapshot.observed_at)}</option>)}
+              {snapshotId && !historical && <option value={snapshotId}>{replayTime === undefined ? t("quant.snapshot") : time(replayTime)}</option>}
+            </select>
+          </label>
+        </div>
+        {(accountQuery?.error ?? snapshotQuery?.error ?? evidenceQuery?.error) && <p role="alert" className="break-words text-sm text-danger">{accountQuery?.error ?? snapshotQuery?.error ?? evidenceQuery?.error}</p>}
+        {!accountQuery || (snapshotPath && !snapshotQuery) || (evidencePath && !evidenceQuery) ?
+          <p role="status" className="text-sm text-ink-secondary">{t("quant.loading")}</p> :
+          (accounts?.length === 0 || snapshots?.length === 0) && <p className="text-sm text-ink-secondary">{t(accounts?.length === 0 ? "quant.noAccounts" : "quant.noSnapshots")}</p>}
+        {evidenceQuery?.data && <EvidenceSummary evidence={evidenceQuery.data} time={time} number={number} percent={(value) => value === null ? "—" : percentage.format(value)} />}
+      </>}
+    </section>
+  </section>;
+}
+
+function EvidenceSummary({ evidence, time, number, percent }: {
+  evidence: QuantMarketEvidence;
+  time: (value: number | null) => string;
+  number: (value: number | null) => string;
+  percent: (value: number | null) => string;
+}) {
+  const { analysis, decision } = evidence;
+  return <div className="space-y-3 text-sm text-ink-secondary">
+    <p>{t("quant.metricsObservedAt", { time: time(evidence.observed_at) })}</p>
+    <div className="grid gap-4 md:grid-cols-2">
+      <section className="min-w-0 space-y-1">
+        <h3 className="font-medium text-ink">{t("quant.analysis")}</h3>
+        {analysis ? <>
+          <p className="break-words text-ink">{analysis.summary ?? "—"}</p>
+          <p className="break-words" translate="no">{analysis.direction ?? "—"} · {percent(analysis.confidence)} · {time(analysis.observed_at)}</p>
+        </> : <p>{t("quant.noAnalysis")}</p>}
+      </section>
+      <section className="min-w-0 space-y-1">
+        <h3 className="font-medium text-ink">{t("quant.decision")}</h3>
+        {decision ? <>
+          <p className="break-words text-ink"><span translate="no">{decision.operation ?? "—"} · {decision.direction ?? "—"}</span> · {percent(decision.confidence)}{decision.shadow && ` · ${t("quant.shadow")}`}</p>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1"><dt>{t("quant.entryPrice")}</dt><dd>{number(decision.entry)}</dd><dt>{t("quant.stopLoss")}</dt><dd>{number(decision.stop_loss)}</dd><dt>{t("quant.takeProfit")}</dt><dd>{number(decision.take_profit)}</dd></dl>
+        </> : <p>{t("quant.noDecision")}</p>}
+      </section>
+    </div>
+  </div>;
+}

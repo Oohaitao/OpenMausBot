@@ -1,0 +1,192 @@
+import { useState, type ReactNode } from "react";
+import type { QuantAccount } from "../../../shared/quant-market";
+import { QUANT_SOURCES, type QuantSource } from "../../../shared/quant-market";
+import { intlLocale, t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
+import { api } from "@/state/api";
+import { useQuantQuery } from "./query";
+
+interface Evidence {
+  seats: Array<{ topic_key: string; topic_name: string; seat: {
+    id: string;
+    version: number | null;
+    version_state: string | null;
+    admission_state: string | null;
+    definition: { name: string } | null;
+  } | null }>;
+  matches: Array<{ id: string; symbol: string; market_source: string; matching_timeframe: string;
+    bar_closed_at: number; state: string; selected_version_id: string | null }>;
+  active: Array<{ id: string; symbol: string; market_source: string; strategy_version_id: string | null;
+    activated_at: number }>;
+  reviews: Array<{ id: string; strategy_version_id: string; state: string; admission_state: string | null;
+    created_at: string; decision: Record<string, unknown> }>;
+}
+
+const ACCOUNTS = ["accounts"] as const;
+const SECTIONS = ["seats", "matches", "active", "reviews"] as const;
+const NO_LISTS = [] as const;
+
+export function StrategyEvidence({ revision, versionId }: { revision: number; versionId?: string }) {
+  const [accountId, setAccountId] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
+  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
+  const evidence = useQuantQuery<Evidence>(
+    account ? "/api/quant/strategy/evidence?account_id=" + account.id : null, revision + refresh, SECTIONS, 10_000);
+  const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
+  const failure = accounts?.error ?? evidence?.error;
+  const data = evidence?.data;
+
+  return <div className="space-y-4 pt-3">
+    {account && <label className="flex w-fit flex-col gap-1 text-xs text-ink-secondary">
+      {t("quant.account")}
+      <select value={account.id} onChange={(event) => setAccountId(event.currentTarget.value)}
+        className="min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus">
+        {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
+    </label>}
+    {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+    {account && versionId && <ReviewControls key={account.id + ":" + versionId} account={account.id}
+      version={versionId} onSubmitted={() => setRefresh((value) => value + 1)} />}
+    {account && <MatchControls key={account.id} account={account.id}
+      onPublished={() => setRefresh((value) => value + 1)} />}
+    {(!accounts || (account && !evidence)) && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
+    {!account && accounts?.data && <p className="text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
+    {data && <>
+      <EvidenceList title="strategy.poolSeats" count={data.seats.length}>
+        {data.seats.map(({ topic_key, topic_name, seat }) => <li key={topic_key} className="min-w-0 space-y-1 p-3">
+          <p>{topic_name}</p>
+          <p className="break-words text-ink-secondary">{seat?.definition?.name ?? "—"}
+            {seat?.version != null && " · " + t("strategy.version", { number: seat.version })}</p>
+          {seat?.admission_state && <p translate="no">{seat.admission_state}</p>}
+        </li>)}
+      </EvidenceList>
+      <EvidenceList title="strategy.matchRuns" count={data.matches.length}>
+        {data.matches.map((match) => <li key={match.id} className="space-y-1 p-3">
+          <p translate="no">{match.symbol} · {match.market_source} · {match.matching_timeframe} · {match.state}</p>
+          <p className="text-ink-secondary">{dates.format(match.bar_closed_at * 1000)}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{match.selected_version_id ?? "—"}</p>
+          <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(match, null, 2)}</pre>
+          </details>
+        </li>)}
+      </EvidenceList>
+      <EvidenceList title="strategy.activeVersions" count={data.active.length}>
+        {data.active.map((item) => <li key={item.id} className="space-y-1 p-3">
+          <p translate="no">{item.symbol} · {item.market_source}</p>
+          <p className="text-ink-secondary">{dates.format(item.activated_at * 1000)}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{item.strategy_version_id ?? "—"}</p>
+        </li>)}
+      </EvidenceList>
+      <EvidenceList title="strategy.approvalEvidence" count={data.reviews.length}>
+        {data.reviews.map((review) => <li key={review.id} className="space-y-1 p-3">
+          <p translate="no">{review.state}{review.admission_state ? " · " + review.admission_state : ""}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{review.strategy_version_id}</p>
+          <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(review, null, 2)}</pre>
+          </details>
+        </li>)}
+      </EvidenceList>
+    </>}
+  </div>;
+}
+
+function MatchControls({ account, onPublished }: { account: number; onPublished: () => void }) {
+  const [source, setSource] = useState<QuantSource>("binance");
+  const [symbol, setSymbol] = useState("");
+  const [result, setResult] = useState<{ state: string; reason?: string }>();
+  const [busy, setBusy] = useState(false);
+  const normalized = symbol.trim().toUpperCase();
+  const control = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+
+  async function match(publish: boolean) {
+    setBusy(true);
+    setResult(undefined);
+    const query = new URLSearchParams({ account_id: String(account), source, symbol: normalized });
+    try {
+      const reply = await api<{ state: string; reason?: string }>(publish
+        ? "/api/quant/strategy/match" : "/api/quant/strategy/match-preview?" + query,
+      publish ? { method: "POST", body: JSON.stringify({ account_id: account, source, symbol: normalized }) } : {});
+      setResult(reply);
+      if (publish && !reply.reason) onPublished();
+    } catch {
+      setResult({ state: "UNAVAILABLE", reason: t("quant.unavailable") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const ready = /^[A-Z0-9]{1,20}$/.test(normalized) && !busy;
+  return <form className="space-y-3 rounded-lg border border-hairline p-3"
+    onSubmit={(event) => { event.preventDefault(); if (ready) void match(false); }}>
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.matchSource")}
+        <select className={control} value={source} disabled={busy} onChange={(event) => {
+          const venue = QUANT_SOURCES.find((item) => item === event.target.value);
+          if (venue) setSource(venue);
+          setResult(undefined);
+        }}>
+          {QUANT_SOURCES.map((item) => <option value={item} key={item}>{item}</option>)}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.matchSymbol")}
+        <input className={control + " w-36"} value={symbol} maxLength={20} disabled={busy}
+          onChange={(event) => { setSymbol(event.target.value); setResult(undefined); }} />
+      </label>
+      <button type="submit" className={control} disabled={!ready}>{t("strategy.previewMatch")}</button>
+      <button type="button" className={control} disabled={!ready || !result || Boolean(result.reason)}
+        onClick={() => void match(true)}>{t("strategy.publishMatch")}</button>
+    </div>
+    {result && <div role="status">
+      {result.reason ? <p className="text-sm text-danger">{result.reason}</p> :
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(result, null, 2)}</pre>}
+    </div>}
+  </form>;
+}
+
+function ReviewControls({ account, version, onSubmitted }: { account: number; version: string; onSubmitted: () => void }) {
+  const [checking, setChecking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState<string>();
+  const query = new URLSearchParams({ account_id: String(account), strategy_version_id: version });
+  const readiness = useQuantQuery<{ can_submit?: boolean; gate_blockers?: string[]; reason?: string }>(
+    checking ? "/api/quant/strategy/review-readiness?" + query : null, 0, NO_LISTS);
+  const controls = "min-h-11 rounded-lg border border-hairline px-3 text-sm text-ink hover:bg-raised disabled:opacity-60";
+
+  async function submit() {
+    setBusy(true);
+    try {
+      const result = await api<{ state: string; reason?: string; gate_blockers?: string[] }>("/api/quant/strategy/review", {
+        method: "POST", body: JSON.stringify({ account_id: account, strategy_version_id: version }),
+      });
+      setReceipt(result.reason ?? result.gate_blockers?.join(" · ") ?? result.state);
+      onSubmitted();
+    } catch {
+      setReceipt(t("strategy.reviewUnavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="space-y-2 rounded-lg border border-hairline p-3">
+    <p className="break-all text-xs text-ink-secondary" translate="no">{version}</p>
+    <div className="flex flex-wrap gap-2">
+      <button className={controls} type="button" onClick={() => setChecking(true)}>{t("strategy.reviewCheck")}</button>
+      {readiness?.data?.can_submit && <button className={controls} type="button"
+        disabled={busy} onClick={() => void submit()}>{t("strategy.reviewSubmit")}</button>}
+    </div>
+    {checking && !readiness && <p role="status" className="text-sm">{t("factor.loading")}</p>}
+    {(readiness?.error || readiness?.data?.reason) && <p role="alert" className="text-sm text-danger">
+      {readiness.error ?? readiness.data?.reason}</p>}
+    {readiness?.data?.gate_blockers?.map((blocker) => <p key={blocker} className="text-sm" translate="no">{blocker}</p>)}
+    {receipt && <p role="status" className="text-sm">{receipt}</p>}
+  </div>;
+}
+
+function EvidenceList({ title, count, children }: { title: LocaleKey; count: number; children: ReactNode }) {
+  return <section className="space-y-2">
+    <h4 className="font-medium text-ink">{t(title)}</h4>
+    {count ? <ul className="divide-y divide-hairline rounded-lg border border-hairline text-sm">{children}</ul>
+      : <p className="text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
+  </section>;
+}

@@ -1,0 +1,22 @@
+[project]
+name = "openmausbot-alpha-x-engine"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "asteval>=1.0.5",
+    "clickhouse-connect>=0.8.0",
+    "cryptography>=44.0.0",
+    "eth-account>=0.13.7",
+    "fastapi>=0.104.0",
+    "pandas>=2.3.3",
+    "pandas-ta==0.4.67b0",
+    "psycopg2-binary>=2.9.0",
+    "redis>=5.0.0",
+    "requests>=2.32.0",
+    "sqlalchemy>=2.0.0,<2.1",
+    "uvicorn[standard]>=0.24.0",
+    "websocket-client>=1.8.0",
+]
+
+[tool.uv]
+package = false

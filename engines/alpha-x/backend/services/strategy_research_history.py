@@ -1,0 +1,62 @@
+"""Research history from Alpha-X's durable jobs, steps and experiments."""
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from database.connection import read_engine
+from services.account_scope import require_owned_account
+
+
+JOB_FIELDS = """
+    id, account_id, kind, state, error_code, created_at, finished_at,
+    request ->> 'symbol' AS symbol, request ->> 'market_source' AS market_source,
+    result ->> 'phase' AS phase, result ->> 'conclusion' AS conclusion,
+    result ->> 'dispatcher' = 'openmausbot' AS native
+"""
+
+
+def list_research_jobs(owner_id, account_id):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        rows = connection.execute(text(f'''
+            SELECT {JOB_FIELDS} FROM adaptive_strategy_research_jobs
+            WHERE owner_id = :owner AND account_id = :account
+            ORDER BY created_at DESC, id DESC LIMIT 30
+        '''), {'owner': owner_id, 'account': account_id}).mappings().all()
+    return {'items': [dict(row) for row in rows]}
+
+
+def research_job_detail(owner_id, account_id, job_id):
+    parameters = {'owner': owner_id, 'account': account_id, 'job': job_id}
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        job = connection.execute(text(f'''
+            SELECT {JOB_FIELDS}, result -> 'candidates' AS candidates,
+                   result -> 'report' -> 'segments' -> 'rolling_replay' -> 'metrics' AS metrics,
+                   result -> 'report' -> 'train_gate' -> 'reasons' AS gate_reasons,
+                   result -> 'report' -> 'windows' AS evaluation_windows,
+                   result -> 'report' -> 'out_of_sample' AS out_of_sample,
+                   result -> 'report' -> 'validation_independence' AS validation_independence,
+                   result -> 'report' ->> 'replay_hash' AS replay_hash,
+                   result -> 'report' ->> 'funding_status' AS funding_status,
+                   result -> 'bot_origin' AS bot_origin, result -> 'professional_receipt' AS professional_receipt
+            FROM adaptive_strategy_research_jobs
+            WHERE id = :job AND owner_id = :owner AND account_id = :account
+        '''), parameters).mappings().one_or_none()
+        if job is None:
+            raise HTTPException(404, 'Research job not found')
+        steps = connection.execute(text('''
+            SELECT id, seq, step_type, status, agent_run_id, error_code, started_at, finished_at
+            FROM adaptive_research_steps WHERE job_id = :job AND account_id = :account
+            ORDER BY seq
+        '''), parameters).mappings().all()
+        experiments = connection.execute(text('''
+            SELECT id, strategy_version_id, state, error_code, code_sha256,
+                   dataset_sha256, wall_seconds, created_at, finished_at
+            FROM adaptive_research_experiments WHERE job_id = :job AND account_id = :account
+            ORDER BY created_at, id
+        '''), parameters).mappings().all()
+    candidates = job['candidates']
+    records = ([{key: row.get(key) for key in ('strategy_version_id', 'evaluation_id', 'status', 'state')}
+                for row in candidates if isinstance(row, dict)] if isinstance(candidates, list) else [])
+    return {**dict(job), 'candidates': records, 'steps': [dict(row) for row in steps],
+            'experiments': [dict(row) for row in experiments]}

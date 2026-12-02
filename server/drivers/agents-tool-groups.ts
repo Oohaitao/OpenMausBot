@@ -5,13 +5,18 @@ import { HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { IMAGE_TOOL_NAMES } from "./agents-image-tools.ts";
 import { MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
 import { PAGE_TOOL_NAMES } from "./agents-pages-tools.ts";
+import { QUANT_MARKET_TOOL } from "./agents-quant-market.ts";
+import { QUANT_NEWS_SIGNAL_TOOL } from "./agents-quant-news-signals.ts";
+import { QUANT_FACTOR_TOOL } from "./agents-quant-factor.ts";
+import { QUANT_MEMORY_TOOL } from "./agents-quant-memory.ts";
+import { QUANT_WORKBENCH_TOOL } from "./agents-quant-workbench.ts";
 import { RESEARCH_TOOL_NAMES } from "./agents-research-tools.ts";
 import { SHARE_TOOL_NAMES } from "./agents-share-tool.ts";
 
 /** Each group's tools on the agents server, and the whole MCP servers (turn integrations) it stands for. */
 export const TOOL_GROUP_MEMBERS: Readonly<Record<ToolGroup, { tools: ReadonlySet<string>; servers: readonly ("data" | "email")[] }>> = {
   meetings: { tools: MEETING_TOOL_NAMES, servers: [] },
-  data: { tools: new Set(), servers: ["data"] },
+  data: { tools: new Set([QUANT_MARKET_TOOL, QUANT_FACTOR_TOOL, QUANT_NEWS_SIGNAL_TOOL, QUANT_MEMORY_TOOL, QUANT_WORKBENCH_TOOL]), servers: ["data"] },
   pages: { tools: new Set(["show_html", ...PAGE_TOOL_NAMES, ...HOSTING_TOOL_NAMES, ...SHARE_TOOL_NAMES]), servers: [] },
   images: { tools: IMAGE_TOOL_NAMES, servers: [] },
   email: { tools: new Set(), servers: ["email"] },

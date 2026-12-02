@@ -1,0 +1,96 @@
+import { useState } from "react";
+import type { QuantTimelineDetail, QuantTimelineItem } from "../../../shared/quant-collection";
+import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
+import { intlLocale, t } from "@/lib/i18n";
+import { quantHref } from "./location";
+import { useQuantQuery } from "./query";
+
+const ACCOUNTS = ["accounts"] as const;
+const ITEMS = ["items"] as const;
+const NO_LISTS = [] as const;
+const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+const STAGES = { analysis: "collection.timelineAnalysis", decision: "collection.timelineDecision",
+  reflection: "collection.timelineReflection" } as const;
+
+export function CollectionTimeline({ source, revision }: { source: QuantSource; revision: number }) {
+  const [accountId, setAccountId] = useState("");
+  const [snapshotId, setSnapshotId] = useState("");
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
+  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
+  const scope = account ? { account_id: String(account.id), source } : null;
+  const timeline = useQuantQuery<{ items: QuantTimelineItem[] }>(
+    scope ? "/api/quant/collection/timeline?" + new URLSearchParams(scope) : null, revision, ITEMS, 15_000);
+  const snapshot = timeline?.data?.items.find((item) => item.snapshot_id === snapshotId) ?? timeline?.data?.items[0];
+  const snapshotQuery = scope && snapshot ? new URLSearchParams({ ...scope, snapshot: snapshot.snapshot_id, symbol: snapshot.symbol }) : null;
+  const detail = useQuantQuery<QuantTimelineDetail>(
+    snapshotQuery ? "/api/quant/collection/timeline-detail?" + snapshotQuery : null, revision, NO_LISTS, 15_000);
+  const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "medium" });
+  const time = (value: number | null) => value === null ? "—" : dates.format(value * 1_000);
+  const eventTime = (value: string) => {
+    const timestamp = Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : value + "Z");
+    return Number.isFinite(timestamp) ? dates.format(timestamp) : "—";
+  };
+  const error = accounts?.error ?? timeline?.error ?? detail?.error;
+  const evidence = detail?.data;
+
+  return <div className="space-y-3 text-sm">
+    <div className="flex flex-wrap items-end gap-2">
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
+        <select className={CONTROL} disabled={!account} value={account?.id ?? ""}
+          onChange={(event) => { setAccountId(event.target.value); setSnapshotId(""); }}>
+          {!account && <option value="">—</option>}
+          {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("collection.timelineSnapshot")}
+        <select className={CONTROL + " max-w-full"} value={snapshot?.snapshot_id ?? ""} disabled={!snapshot}
+          onChange={(event) => setSnapshotId(event.target.value)}>
+          {!snapshot && <option value="">—</option>}
+          {timeline?.data?.items.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>
+            {item.symbol} · {time(item.observed_at)}
+          </option>)}
+        </select>
+      </label>
+      {snapshotQuery && <a href={quantHref("market") + "?" + snapshotQuery} className={CONTROL + " inline-flex items-center hover:bg-raised"}>
+        {t("collection.timelineReplay")}
+      </a>}
+    </div>
+    {error && <p role="alert" className="text-danger">{error}</p>}
+    {!error && (!accounts || (account && !timeline) || (snapshot && !detail)) &&
+      <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
+    {!error && ((accounts?.data && !account) || (timeline?.data && !snapshot)) &&
+      <p className="text-ink-secondary">{t("collection.timelineEmpty")}</p>}
+    {snapshot?.cycle_status && <p className="text-ink-secondary">{t("collection.timelineCycle", { status: snapshot.cycle_status })}</p>}
+    {evidence && <>
+      <dl className="grid gap-2 rounded-lg border border-hairline p-3 sm:grid-cols-3">
+        {(["analysis", "decision", "reflection"] as const).map((stage) => {
+          const record = evidence[stage];
+          return <div className="min-w-0" key={stage}>
+            <dt className="text-xs text-ink-secondary">{t(STAGES[stage])}</dt>
+            <dd>{time(record?.observed_at ?? null)}</dd>
+            {record && <dd className="break-all text-xs text-ink-secondary" translate="no">{record.run_id}</dd>}
+          </div>;
+        })}
+      </dl>
+      {evidence.analysis?.summary && <p className="break-words">{evidence.analysis.summary}</p>}
+      {evidence.runs === null ? <p className="text-ink-secondary">{t("collection.timelineRunsUnavailable")}</p> :
+        evidence.runs.length > 0 && <ol className="divide-y divide-hairline">
+          {evidence.runs.map((run) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={run.run_id}>
+            <span className="tabular-nums">{time(run.started_at)}</span>
+            <span translate="no">{run.agent_key} · {run.status}</span>
+            {run.error_code && <span className="break-all text-danger" translate="no">{run.error_code}</span>}
+          </li>)}
+        </ol>}
+      {evidence.events.length > 0 && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer font-medium">{t("collection.timelineEvents")}</summary>
+        <ol className="mt-2 max-h-72 divide-y divide-hairline overflow-y-auto">
+          {evidence.events.map((event, index) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={event.run_id + ":" + index}>
+            <span className="tabular-nums">{eventTime(event.timestamp)}</span>
+            <span className="break-all" translate="no">{event.type}</span>
+            {event.approved !== null && <span>{t(event.approved ? "collection.timelineRiskApproved" : "collection.timelineRiskRejected")}</span>}
+          </li>)}
+        </ol>
+      </details>}
+    </>}
+  </div>;
+}

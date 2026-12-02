@@ -1,0 +1,186 @@
+"""Read deduplicated observations from the existing Alpha-X ClickHouse tables."""
+from datetime import datetime, timezone
+import math
+import time
+
+
+def utc_seconds(value):
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.timestamp()
+    value = float(value)
+    return value / 1000 if value > 100_000_000_000 else value
+
+class MarketDataRepository:
+    def __init__(self, source):
+        from .source import validate_source
+        from database.clickhouse_connection import get_clickhouse_client
+
+        self.source = validate_source(source)
+        self.client = get_clickhouse_client()
+        self.batch_size = 1000
+
+    def write_klines(self, symbol, klines, period="1m", source=None, environment="mainnet", now=None):
+        source = source or self.source
+        if source != self.source or environment != "mainnet" or period != "1m":
+            raise ValueError("Canonical candle writes must match the repository source, environment and interval")
+        cutoff = time.time() if now is None else utc_seconds(now)
+        rows = {}
+        version = time.time_ns()
+        for candle in klines:
+            if "timestamp" not in candle and "ts" not in candle:
+                raise ValueError("Minute candle requires a timestamp")
+            ts = int(utc_seconds(candle.get("timestamp", candle.get("ts", 0))))
+            if ts % 60 or ts + 60 > cutoff or not candle.get("is_closed", candle.get("closed", True)):
+                continue
+            values = [float(candle.get(name, candle.get(name + "_price"))) for name in ("open", "high", "low", "close")]
+            volume = float(candle.get("volume") or 0)
+            quote_volume = float(candle.get("quote_volume", candle.get("amount")) or 0)
+            trade_count = int(candle.get("trade_count") or 0)
+            if not all(math.isfinite(x) for x in values + [volume, quote_volume]) or min(values) <= 0 or volume < 0 or quote_volume < 0 or not 0 <= trade_count <= 2**64 - 1 or trade_count != float(candle.get('trade_count') or 0):
+                raise ValueError("Invalid OHLCV values")
+            if values[1] < max(values[0], values[2], values[3]) or values[2] > min(values[0], values[1], values[3]):
+                raise ValueError("Invalid OHLC price range")
+            rows[ts] = [source, symbol, datetime.fromtimestamp(ts, timezone.utc), *values, volume,
+                        quote_volume, trade_count, 1,
+                        int(candle.get("version") or version)]
+        columns = ["source", "symbol", "ts", "open", "high", "low", "close", "volume", "quote_volume", "trade_count", "is_closed", "version"]
+        self._insert("market_klines_1m", list(rows.values()), columns)
+        return len(rows)
+
+    def _insert(self, table, rows, columns):
+        for offset in range(0, len(rows), self.batch_size):
+            batch = rows[offset:offset + self.batch_size]
+            import os
+            if os.getenv('CLICKHOUSE_BUFFERED_INSERT', 'false').lower() == 'true' and callable(getattr(type(self.client), 'raw_insert', None)):
+                # Some HTTP proxies reject chunked uploads. A bounded byte body
+                # also makes a transport retry replayable instead of consuming a generator.
+                import json
+                def encode(value):
+                    if isinstance(value, datetime):
+                        return value.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f')
+                    raise TypeError(f'Unsupported ClickHouse value: {type(value).__name__}')
+                body = '\n'.join(json.dumps(dict(zip(columns, row)), default=encode, allow_nan=False) for row in batch).encode()
+                self.client.raw_insert(table, column_names=columns, insert_block=body, fmt='JSONEachRow')
+            else:
+                self.client.insert(table, batch, column_names=columns)
+
+
+    def read_1m(self, symbol, start_ts, end_ts):
+        result = self.client.query("""SELECT toUnixTimestamp(ts) AS timestamp, open, high, low, close,
+            volume, quote_volume, trade_count, version FROM market_klines_1m FINAL
+            WHERE source = {source:String} AND symbol = {symbol:String} AND is_closed = 1
+            AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64}) ORDER BY ts""",
+            parameters={"source": self.source, "symbol": symbol, "start": int(start_ts), "end": int(end_ts)})
+        return list(result.named_results())
+
+    def list_symbols(self):
+        return [row['symbol'] for row in self.client.query("SELECT DISTINCT symbol FROM market_klines_1m FINAL WHERE source={source:String} ORDER BY symbol", parameters={"source": self.source}).named_results()]
+
+    def latest_closed_end(self, symbol, asof):
+        """Use the last persisted closed candle, never an uncollected wall-clock bar."""
+        rows = self.client.query("""SELECT maxOrNull(toUnixTimestamp(ts)) FROM market_klines_1m FINAL
+            WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+            AND toUnixTimestamp(ts)+60<={asof:Int64}""",
+            parameters={'source': self.source, 'symbol': symbol, 'asof': int(asof)}).result_rows
+        return int(rows[0][0]) + 60 if rows and rows[0][0] is not None else None
+
+    def missing_ranges(self, symbol, start_ts, end_ts):
+        start_ts = (int(start_ts) + 59) // 60 * 60
+        end_ts = min(int(end_ts), int(time.time()) // 60 * 60)
+        present = {int(r["timestamp"]) for r in self.read_1m(symbol, start_ts, end_ts)}
+        ranges, beginning = [], None
+        for ts in range(start_ts, end_ts, 60):
+            if ts not in present and beginning is None:
+                beginning = ts
+            if ts in present and beginning is not None:
+                ranges.append((beginning, ts))
+                beginning = None
+        if beginning is not None:
+            ranges.append((beginning, end_ts))
+        return ranges
+
+    def write_records(self, table, records):
+        """Allowlisted structured market/context writes, not arbitrary SQL."""
+        allowed = {"market_flow_1m", "market_asset_metrics", "market_orderbook_1m"}
+        if table not in allowed:
+            raise ValueError("Unsupported canonical table")
+        records = list(records)
+        if not records:
+            return 0
+        columns = list(records[0])
+        rows = []
+        for record in records:
+            if set(record) != set(columns):
+                raise ValueError("Batch records must have identical fields")
+            if record.get("source") != self.source:
+                raise ValueError("Unsupported canonical market source")
+            rows.append([record[c] for c in columns])
+        self._insert(table, rows, columns)
+        return len(rows)
+
+    def recent_records(self, table, symbol, start_ts=None, end_ts=None, limit=100):
+        if table not in {"market_flow_1m", "market_asset_metrics", "market_orderbook_1m", "market_news"}:
+            raise ValueError("Unsupported metrics table")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000000:
+            raise ValueError('Record limit must be between 1 and 1000000')
+        end_ts = time.time() if end_ts is None else utc_seconds(end_ts)
+        start_ts = end_ts - 86400 if start_ts is None else utc_seconds(start_ts)
+        if table == "market_news":
+            condition = "(has(symbols, {symbol:String}) OR has(symbols, '_MACRO') OR empty(symbols))"
+            timestamp = "published_at"
+        else:
+            condition = "source={source:String} AND symbol={symbol:String}"
+            timestamp = "ts"
+        return list(self.client.query(f"SELECT * FROM {table} FINAL WHERE {condition} AND {timestamp}>=fromUnixTimestamp({{start:Int64}}) AND {timestamp}<fromUnixTimestamp({{end:Int64}}) ORDER BY {timestamp} DESC LIMIT {{limit:UInt32}}", parameters={"source": self.source, "symbol": symbol, "start": int(start_ts), "end": int(end_ts), "limit": limit}).named_results())
+
+    def aggregate_flow_range(self, symbol, interval, start_ts, end_ts):
+        """Aggregate base quantities, never averages of minute ratios or cumulative CVD."""
+        from .timeframe_aggregation_service import interval_minutes
+        seconds = interval_minutes(interval)*60
+        return list(self.client.query("""SELECT intDiv(toUnixTimestamp(ts),{width:UInt64})*{width:UInt64} AS timestamp,
+            sum(taker_buy_volume) AS buy_volume, sum(taker_sell_volume) AS sell_volume,
+            count() AS actual_count,
+            countIf(isFinite(taker_buy_volume) AND isFinite(taker_sell_volume)
+                AND taker_buy_volume>=0 AND taker_sell_volume>=0 AND modulo(toUnixTimestamp(ts),60)=0) AS valid_count
+            FROM market_flow_1m FINAL WHERE source={source:String} AND symbol={symbol:String}
+            AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+            AND toUnixTimestamp(ts)+60<={end:Int64} GROUP BY timestamp ORDER BY timestamp""",
+            parameters={'source': self.source, 'symbol':symbol,'width':seconds,'start':int(start_ts),'end':int(end_ts)}).named_results())
+
+    def oi_boundary_records(self, symbol, boundaries, max_age_seconds=60):
+        """Read only observations at/before requested boundaries; bounded to 60 seconds."""
+        if not boundaries: return []
+        age = min(60, max(0, int(max_age_seconds)))
+        return list(self.client.query("""SELECT ts, open_interest, funding_rate FROM market_asset_metrics FINAL
+            WHERE source={source:String} AND symbol={symbol:String}
+            AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
+            AND arrayExists(b -> toUnixTimestamp64Milli(ts)<=b*1000
+                AND toUnixTimestamp64Milli(ts)>=(b-{age:Int64})*1000, {boundaries:Array(Int64)})
+            ORDER BY ts""", parameters={'source': self.source, 'symbol':symbol,'boundaries':[int(b) for b in boundaries],
+                'start':int(min(boundaries))-age,'end':int(max(boundaries)),'age':age}).named_results())
+
+    def aggregate_range(self, symbol, interval, start_ts=0, end_ts=None, include_forming=False):
+        """Aggregate in ClickHouse; incomplete buckets are exposed only for quality/UI."""
+        from .timeframe_aggregation_service import interval_minutes
+        minutes = interval_minutes(interval)
+        end_ts = min(time.time(), utc_seconds(end_ts) if end_ts is not None else time.time())
+        seconds = minutes * 60
+        sql = """SELECT intDiv(toUnixTimestamp(ts), {seconds:UInt64}) * {seconds:UInt64} AS timestamp,
+            argMin(open, ts) AS open, max(high) AS high, min(low) AS low, argMax(close, ts) AS close,
+            sum(volume) AS volume, sum(quote_volume) AS quote_volume, sum(trade_count) AS trade_count,
+            count() AS actual_1m_count, {minutes:UInt64} AS expected_1m_count,
+            count() AS actual_bar_count, {minutes:UInt64} AS expected_bar_count,
+            count()={minutes:UInt64} AS complete, timestamp+{seconds:UInt64}<={end:Int64} AS closed
+            FROM market_klines_1m FINAL WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+            AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+            AND modulo(toUnixTimestamp(ts),60)=0 AND toUnixTimestamp(ts)+60<={end:Int64}
+            GROUP BY timestamp"""
+        if not include_forming:
+            sql += " HAVING actual_1m_count={minutes:UInt64} AND timestamp+{seconds:UInt64}<={end:Int64}"
+        sql += " ORDER BY timestamp"
+        rows = self.client.query(sql, parameters={"source": self.source, "symbol": symbol, "start": int(start_ts), "end": int(end_ts), "seconds": seconds, "minutes": minutes}).named_results()
+        # ClickHouse comparisons arrive as UInt8; strict closed-evidence checks require booleans.
+        return [{**row, **{key: bool(row[key]) for key in ('closed', 'complete') if key in row},
+                 'source': self.source, 'interval': interval} for row in rows]

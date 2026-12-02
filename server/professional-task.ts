@@ -40,6 +40,11 @@ export const professionalTaskSchema = z.strictObject({
   })).min(1),
   response_schema: z.record(z.string(), z.json()),
   output_reserve_tokens: z.number().int().positive(),
+  business_ref: z.strictObject({
+    module: z.literal("quant"),
+    kind: z.enum(["research_job", "strategy_review", "shadow_outcome"]),
+    id: z.uuid(),
+  }).optional(),
 });
 export type ProfessionalRequest = z.infer<typeof professionalTaskSchema>;
 
@@ -81,6 +86,7 @@ export interface ProfessionalTaskRecord {
   routedModel?: string;
   actualModel?: string;
   executionMode?: "bot_turn" | "direct" | "native";
+  businessRef?: ProfessionalRequest["business_ref"];
   finishReason?: string;
   terminalUsage?: { input: number; output: number; cachedInput?: number };
   usageScope?: ProfessionalInferenceResult["usageScope"];
@@ -143,6 +149,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   const record: ProfessionalTaskRecord = {
     taskId: request.task_id, digest: professionalDigest(request), role: request.role,
     complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",
+    ...(request.business_ref ? { businessRef: request.business_ref } : {}),
     budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
       contextOverheadTokens: model.context_overhead_tokens, outputReserveTokens: request.output_reserve_tokens },
   };
@@ -158,6 +165,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
   return {
     protocol: PROFESSIONAL_TASK_PROTOCOL, task_id: record.taskId, thread: threadId,
     role: record.role, complexity: record.complexity, state,
+    ...(record.businessRef ? { business_ref: record.businessRef } : {}),
     selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
     routed_model: record.routedModel ?? null,
     actual_model: record.actualModel ?? null,

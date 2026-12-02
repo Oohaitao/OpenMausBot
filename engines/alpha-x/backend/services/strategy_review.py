@@ -1,0 +1,365 @@
+"""Approval against the original immutable evaluation and account policy records."""
+import json
+import time
+from datetime import datetime, timezone
+from typing import Literal
+from uuid import uuid4
+
+from pydantic import Field, model_validator
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from database.connection import read_engine, strategy_write_engine
+from services.account_scope import require_owned_account
+from services.evidence_hash import canonical_json, digest
+from services.news_publication import owns_ecosystem_dispatch
+from services.professional_quant import run_professional
+from services.research_budget import deadline
+from services.research_jobs import account_research_fenced
+from services.research_topics import TOPIC_KEYS
+from services.rolling_evaluation import verify_report
+from services.strategy_backtester import VALIDATION_COST_POLICY
+from services.strategy_schema import Strict
+from services.trading_plans.position_kernel import evaluated_policy, policy_identity
+
+
+class ApprovalPolicy(Strict):
+    max_rounds: int = Field(default=3, ge=1, le=5)
+    token_budget: int = Field(default=1_000_000, ge=500, le=1_000_000_000)
+    timeout_seconds: int = Field(default=300, ge=30, le=1800)
+    auto_review: bool = False
+    shadow_required: bool = False
+    minimum_shadow_seconds: int = Field(default=604800, ge=3600)
+    minimum_shadow_trades: int = Field(default=5, ge=1)
+
+    @model_validator(mode='after')
+    def automatic_review(self):
+        if self.auto_review:
+            self.shadow_required = False
+        return self
+
+
+class ReviewOutput(Strict):
+    decision: Literal['PASS_SHADOW', 'PASS_LIVE_ELIGIBLE', 'REVISE', 'REJECT', 'INSUFFICIENT_EVIDENCE']
+    rationale: str = Field(min_length=1, max_length=6000)
+    objections: list[str] = Field(max_length=20)
+    requested_checks: list[str] = Field(max_length=10)
+    evidence_refs: list[str] = Field(max_length=50)
+    limitations: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _clock():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _policy(connection, account):
+    raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                             {'key': f'adaptive.ecosystem.{account}'}).scalar_one_or_none()
+    policy = json.loads(raw) if raw else {}
+    policy.pop('max_drawdown', None)
+    return ApprovalPolicy.model_validate(policy)
+
+
+def _evidence(connection, owner, account, version_id, *, lock=False):
+    require_owned_account(account, owner, connection=connection)
+    params = {'owner': owner, 'account': account, 'version': version_id}
+    if lock:
+        account_state = connection.execute(text('''
+            SELECT engine_type FROM accounts WHERE id=:account AND user_id=:owner AND is_deleted IS FALSE FOR UPDATE
+        '''), params).scalar_one_or_none()
+    else:
+        account_state = connection.execute(text('''
+            SELECT engine_type FROM accounts WHERE id=:account AND user_id=:owner AND is_deleted IS FALSE
+        '''), params).scalar_one_or_none()
+    suffix = ' FOR UPDATE OF version' if lock else ''
+    evidence = connection.execute(text('''
+        SELECT version.definition, version.definition_hash, version.state AS version_state, evaluation.id AS evaluation_id,
+               evaluation.state AS evaluation_state, evaluation.strategy_hash, evaluation.report,
+               evaluation.dataset_hash, evaluation.cost_model_hash, evaluation.evaluator_version
+        FROM adaptive_strategy_versions AS version
+        LEFT JOIN adaptive_strategy_validation_runs AS evaluation ON evaluation.id=version.evaluation_id
+          AND evaluation.owner_id=version.owner_id AND evaluation.strategy_version_id=version.id
+        WHERE version.id=:version AND version.owner_id=:owner AND version.deleted_at IS NULL
+    ''' + suffix), params).mappings().one_or_none()
+    if evidence is None:
+        raise ValueError('STRATEGY_VERSION_NOT_FOUND')
+    policy = _policy(connection, account)
+    blockers, bundle = [], None
+    if account_state != 'FACTOR_DRIVEN':
+        blockers.append('FACTOR_DRIVEN_ACCOUNT_REQUIRED')
+    if account_research_fenced(connection, account):
+        blockers.append('RESEARCH_ACCOUNT_FENCED')
+    if evidence['version_state'] != 'SHADOW_VALIDATED' or evidence['evaluation_state'] != 'SUPPORTED':
+        blockers.append('REVIEW_VALIDATION_REQUIRED')
+    definition, report = evidence['definition'], evidence['report']
+    if digest(definition) != evidence['definition_hash']:
+        blockers.append('STRATEGY_HASH_MISMATCH')
+    topic = definition.get('topic_key') or definition.get('family')
+    if topic not in TOPIC_KEYS:
+        blockers.append('STRATEGY_TOPIC_INVALID')
+    if report:
+        if evidence['strategy_hash'] != evidence['definition_hash']:
+            blockers.append('EVALUATION_HASH_MISMATCH')
+        try:
+            segment = verify_report(report)
+        except (ValueError, KeyError, TypeError):
+            blockers.append('CONFIGURED_REPLAY_GATE_FAILED')
+            segment = {}
+        gate = report.get('train_gate', {})
+        if gate.get('state') != 'PASSED' or gate.get('reasons') or report.get('rejection_reasons'):
+            blockers.append('CONFIGURED_REPLAY_GATE_FAILED')
+        costs = digest(VALIDATION_COST_POLICY)
+        if (report.get('validation_cost_policy') != VALIDATION_COST_POLICY
+                or report.get('cost_model_hash') != costs or evidence['cost_model_hash'] != costs):
+            blockers.append('COST_PROOF_REQUIRED')
+        if (report.get('dataset_hash') != evidence['dataset_hash']
+                or report.get('evaluator_version') != evidence['evaluator_version']):
+            blockers.append('EVALUATION_DATASET_MISMATCH')
+        linkage = connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs
+              WHERE id=:job AND owner_id=:owner AND account_id=:account AND state='COMPLETED')
+        '''), {**params, 'job': report.get('research_job_id')}).scalar_one()
+        if not linkage:
+            blockers.append('ACCOUNT_RESEARCH_EVIDENCE_REQUIRED')
+        provenance = report.get('factor_provenance', [])
+        if report.get('factor_provenance_hash') and digest(provenance) != report['factor_provenance_hash']:
+            blockers.append('FACTOR_PROVENANCE_HASH_MISMATCH')
+        for name in {rule['name'] for rule in definition.get('factor_requirements', []) if rule['name'].startswith('NEWS_')}:
+            current = connection.execute(text('''
+                SELECT definition_hash FROM news_factor_definitions WHERE owner_id=:owner AND name=:name AND active IS TRUE
+            '''), {**params, 'name': name}).scalar_one_or_none()
+            if not current or not any(item['name'] == name and item.get('snapshot_ids')
+                                      and item.get('definition_hash') == current for item in provenance):
+                blockers.append('NEWS_FACTOR_HISTORICAL_PROVENANCE_REQUIRED')
+        held = report.get('holding_policy')
+        try:
+            if not held or not definition.get('holding_policy') or policy_identity(definition, held) != digest(evaluated_policy(definition)):
+                raise ValueError('TRADER_HOLDING_POLICY_REQUIRED')
+            identity = {'strategy_version_id': version_id, 'strategy_hash': evidence['definition_hash'],
+                        'holding_policy_version': policy_identity(definition, held),
+                        'evaluation_version': digest({'id': evidence['evaluation_id'], 'evaluator': evidence['evaluator_version'],
+                            'report_hash': digest(report), 'dataset_hash': evidence['dataset_hash'],
+                            'cost_model_hash': evidence['cost_model_hash']}),
+                        'approval_policy_hash': digest(policy.model_dump())}
+            bundle = digest(identity)
+        except (TypeError, KeyError, ValueError):
+            blockers.append('TRADER_HOLDING_POLICY_REQUIRED')
+    else:
+        blockers.append('REVIEW_VALIDATION_REQUIRED')
+        segment = {}
+    return {**dict(evidence), 'strategy_version_id': version_id, 'blockers': sorted(set(blockers)),
+            'bundle_hash': bundle, 'policy': policy, 'metrics': segment.get('metrics'), 'topic': topic}
+
+
+def readiness(owner, account, version_id):
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        evidence = _evidence(connection, owner, account, version_id)
+    return {
+        'strategy_version_id': version_id, 'evaluation_id': evidence['evaluation_id'],
+        'version_state': evidence['version_state'], 'gate_blockers': evidence['blockers'],
+        'metrics': evidence['metrics'], 'can_submit': not evidence['blockers'] and owns_ecosystem_dispatch(),
+        'dispatcher_configured': owns_ecosystem_dispatch(),
+    }
+
+
+def submit_review(owner, account, version_id):
+    if not owns_ecosystem_dispatch():
+        raise ValueError('ECOSYSTEM_DISPATCH_DISABLED')
+    with strategy_write_engine().begin() as connection:
+        evidence = _evidence(connection, owner, account, version_id, lock=True)
+        if evidence['blockers']:
+            return {'state': 'UNAVAILABLE', 'gate_blockers': evidence['blockers']}
+        args = {'id': str(uuid4()), 'owner': owner, 'account': account, 'version': version_id,
+                'definition': evidence['definition_hash'], 'evaluation': evidence['evaluation_id'],
+                'evaluation_hash': digest(evidence['report']), 'policy': evidence['bundle_hash'], 'now': _clock()}
+        review = connection.execute(text('''
+            SELECT id,state FROM strategy_review_sessions WHERE account_id=:account AND owner_id=:owner
+              AND strategy_version_id=:version AND evaluation_id=:evaluation AND policy_version=:policy
+        '''), args).mappings().one_or_none()
+        if review:
+            return {'review_id': review['id'], 'state': review['state']}
+        connection.execute(text('''
+            INSERT INTO strategy_review_sessions (id, owner_id, account_id, strategy_version_id, definition_hash,
+                evaluation_id, evaluation_hash, policy_version, state, round_count, turns, decision, created_at)
+            VALUES (:id,:owner,:account,:version,:definition,:evaluation,:evaluation_hash,:policy,
+                'REQUESTED',0,'[]','{}',:now)
+        '''), args)
+        job = str(uuid4())
+        connection.execute(text('''
+            INSERT INTO ecosystem_agent_jobs (id, owner_id, account_id, agent_key, state, idempotency_key,
+                payload, result, created_at)
+            VALUES (:job,:owner,:account,'approval','REQUESTED',:key,CAST(:payload AS json),'{}',:now)
+        '''), {**args, 'job': job, 'key': 'openmausbot:review:' + args['id'],
+               'payload': canonical_json({'review_id': args['id'], 'strategy_version_id': version_id})})
+    return {'review_id': args['id'], 'state': 'REQUESTED'}
+
+
+def _claim(connection):
+    connection.execute(text('''
+        WITH interrupted AS (
+            UPDATE ecosystem_agent_jobs SET state='FAILED',error_code='REVIEW_LEASE_LOST',finished_at=:stamp
+            WHERE agent_key='approval' AND idempotency_key LIKE 'openmausbot:review:%' AND state='RUNNING'
+              AND CAST(payload ->> 'lease_expires_at' AS integer) <= :now
+            RETURNING payload ->> 'review_id' AS review_id
+        )
+        UPDATE strategy_review_sessions SET state='FAILED',closed_at=:stamp,
+          decision='{"decision":"INSUFFICIENT_EVIDENCE","gate_blockers":["REVIEW_LEASE_LOST"]}'
+        WHERE id IN (SELECT review_id FROM interrupted) AND closed_at IS NULL
+    '''), {'stamp': _clock(), 'now': int(time.time())})
+    job = connection.execute(text('''
+        SELECT job.id,job.owner_id,job.account_id,job.payload,review.definition_hash,
+               review.evaluation_id,review.evaluation_hash,review.policy_version
+        FROM ecosystem_agent_jobs AS job JOIN strategy_review_sessions AS review
+          ON review.id=job.payload ->> 'review_id' AND review.account_id=job.account_id AND review.owner_id=job.owner_id
+        WHERE job.agent_key='approval' AND job.idempotency_key LIKE 'openmausbot:review:%' AND job.state='REQUESTED'
+        ORDER BY job.created_at,job.id LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+    ''')).mappings().one_or_none()
+    if job:
+        connection.execute(text('''
+            UPDATE ecosystem_agent_jobs SET state='RUNNING',
+                payload=CAST(jsonb_set(CAST(payload AS jsonb),'{lease_expires_at}',to_jsonb(CAST(:expires AS integer))) AS json)
+            WHERE id=:job
+        '''), {'job': job['id'], 'expires': int(time.time()) + 1830})
+        connection.execute(text('UPDATE strategy_review_sessions SET state=\'REVIEWING\' WHERE id=:id'),
+                           {'id': job['payload']['review_id']})
+    return job
+
+
+def _binding_blockers(job, evidence):
+    reasons = list(evidence['blockers'])
+    if evidence['definition_hash'] != job['definition_hash'] or evidence['evaluation_id'] != job['evaluation_id']:
+        reasons.append('CURRENT_EVALUATION_CHANGED')
+    if digest(evidence['report']) != job['evaluation_hash']:
+        reasons.append('EVALUATION_HASH_MISMATCH')
+    if evidence['bundle_hash'] != job['policy_version']:
+        reasons.append('APPROVAL_POLICY_CHANGED')
+    return sorted(set(reasons))
+
+
+def _approve(connection, evidence, args):
+    connection.execute(text('''
+        UPDATE adaptive_strategy_versions SET state='APPROVED',approved_at=:stamp
+        WHERE id=:version AND owner_id=:owner AND state='SHADOW_VALIDATED'
+    '''), args)
+    connection.execute(text('''
+        INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
+        VALUES (:id,:account,:version,'SHADOW_PROBATION',CAST(:proof AS json),:stamp)
+        ON CONFLICT (account_id,strategy_version_id) DO NOTHING
+    '''), {**args, 'id': str(uuid4()), 'proof': canonical_json({
+        'review_id': args['review'], 'approved_at': args['now'], 'policy_hash': evidence['bundle_hash']})})
+    for topic in TOPIC_KEYS:
+        connection.execute(text('''
+            INSERT INTO adaptive_strategy_pool_seats (id,account_id,owner_id,topic_key,revision,created_at,updated_at)
+            VALUES (:id,:account,:owner,:topic,0,:stamp,:stamp)
+            ON CONFLICT (account_id,topic_key) DO NOTHING
+        '''), {**args, 'id': str(uuid4()), 'topic': topic})
+    if connection.execute(text('''
+        UPDATE adaptive_strategy_pool_seats SET strategy_version_id=:version,revision=revision+1,updated_at=:stamp
+        WHERE account_id=:account AND owner_id=:owner AND topic_key=:topic
+    '''), {**args, 'topic': evidence['topic']}).rowcount != 1:
+        raise ValueError('STRATEGY_SEAT_SCOPE_MISMATCH')
+    connection.execute(text('''
+        INSERT INTO adaptive_engine_events (id,owner_id,account_id,event_type,target_type,target_id,event_key,
+            occurred_at,available_at,payload)
+        VALUES (:id,:owner,:account,'STRATEGY_APPROVED','strategy_version',:version,:key,:now,:now,CAST(:event AS json))
+        ON CONFLICT (event_key) DO NOTHING
+    '''), {**args, 'id': str(uuid4()), 'key': 'approval:' + args['review'], 'event': canonical_json({
+        'review_id': args['review'], 'evaluation_id': evidence['evaluation_id'],
+        'definition_hash': evidence['definition_hash'], 'admission_state': 'SHADOW_PROBATION'})})
+
+
+def _evaluate(job, evidence, turns):
+    policy = evidence['policy']
+    report = evidence['report']
+    report_summary = {key: report.get(key) for key in ('evidence_kind', 'out_of_sample', 'validation_independence',
+        'windows', 'train_gate', 'risk_policy', 'risk_policy_version', 'holding_policy', 'validation_cost_policy',
+        'funding_status', 'dataset_hash', 'factor_provenance_hash', 'replay_hash')}
+    review_id = job['payload']['review_id']
+    facts = {'review_id': review_id, 'strategy_version_id': evidence['strategy_version_id'],
+             'definition_hash': evidence['definition_hash'], 'definition': evidence['definition'],
+             'evaluation_id': evidence['evaluation_id'], 'evaluation_hash': job['evaluation_hash'],
+             'research_job_id': report['research_job_id'], 'report': report_summary, 'metrics': evidence['metrics']}
+    known = {facts['strategy_version_id'], facts['evaluation_id'], facts['research_job_id']}
+    clock = deadline.set(time.monotonic() + policy.timeout_seconds)
+    remaining = policy.token_budget
+    decision = {'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': ['REVIEW_BUDGET_EXHAUSTED']}
+    try:
+        for round_no in range(1, policy.max_rounds + 1):
+            if remaining < 500:
+                break
+            output, receipt = run_professional('approval', f'quant-review-{review_id}-{round_no}',
+                'Review this immutable strategy and replay evidence. Use only the supplied references. '
+                'Record limitations and unresolved checks explicitly. A model opinion cannot grant live execution.',
+                {**facts, 'discussion': turns}, ReviewOutput.model_json_schema(), remaining,
+                business_ref={'module': 'quant', 'kind': 'strategy_review', 'id': review_id})
+            output = ReviewOutput.model_validate(output).model_dump()
+            if not set(output['evidence_refs']) <= known:
+                raise ValueError('REVIEW_EVIDENCE_REFERENCE_INVALID')
+            remaining -= receipt['charged_tokens']
+            turns.append({'speaker': 'approval', 'round': round_no, 'at': _clock(),
+                          'output': output, 'professional_receipt': receipt})
+            decision = output
+            if output['decision'] not in {'PASS_SHADOW', 'PASS_LIVE_ELIGIBLE'}:
+                break
+            if not output['objections'] and not output['requested_checks']:
+                break
+            decision = {**output, 'gate_blockers': ['UNRESOLVED_REVIEW_OBJECTIONS']}
+    finally:
+        deadline.reset(clock)
+    return decision
+
+
+def run_review_once():
+    if not owns_ecosystem_dispatch():
+        return False
+    with strategy_write_engine().begin() as connection:
+        job = _claim(connection)
+    if job is None:
+        return False
+    owner, account = job['owner_id'], job['account_id']
+    version, review = job['payload']['strategy_version_id'], job['payload']['review_id']
+    turns, error = [], None
+    try:
+        with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+            evidence = _evidence(connection, owner, account, version)
+        blockers = _binding_blockers(job, evidence)
+        decision = ({'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': blockers} if blockers
+                    else _evaluate(job, evidence, turns))
+    except (ValueError, HTTPException, KeyError, TypeError) as err:
+        error = str(err) if isinstance(err, ValueError) and str(err).replace('_', '').isalnum() else type(err).__name__
+        decision = {'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': [error]}
+    with strategy_write_engine().begin() as connection:
+        active = connection.execute(text('''
+            SELECT state,CAST(payload ->> 'lease_expires_at' AS integer) AS expires
+            FROM ecosystem_agent_jobs WHERE id=:job FOR UPDATE
+        '''), {'job': job['id']}).mappings().one()
+        if active['state'] != 'RUNNING' or active['expires'] <= int(time.time()):
+            return True
+        args = {'review': review, 'owner': owner, 'account': account, 'version': version,
+                'now': int(time.time()), 'stamp': _clock(), 'job': job['id']}
+        state = 'FAILED' if error else 'REVISION_REQUIRED' if decision['decision'] == 'REVISE' else 'REJECTED'
+        if decision['decision'] in {'PASS_SHADOW', 'PASS_LIVE_ELIGIBLE'} and not decision.get('gate_blockers'):
+            try:
+                evidence = _evidence(connection, owner, account, version, lock=True)
+                blockers = _binding_blockers(job, evidence)
+                if blockers:
+                    decision['gate_blockers'] = blockers
+                else:
+                    with connection.begin_nested():
+                        _approve(connection, evidence, args)
+                    state = 'APPROVED'
+            except (ValueError, HTTPException) as err:
+                decision['gate_blockers'] = [str(err) if isinstance(err, ValueError) else 'ACCOUNT_UNAVAILABLE']
+        decision['orders_authorized'] = False
+        connection.execute(text('''
+            UPDATE strategy_review_sessions SET state=:state,round_count=:rounds,turns=CAST(:turns AS json),
+                decision=CAST(:decision AS json),closed_at=:stamp
+            WHERE id=:review AND closed_at IS NULL
+        '''), {**args, 'state': state, 'rounds': len(turns), 'turns': canonical_json(turns),
+               'decision': canonical_json(decision)})
+        connection.execute(text('''
+            UPDATE ecosystem_agent_jobs SET state=:state,result=CAST(:result AS json),error_code=:error,finished_at=:stamp
+            WHERE id=:job
+        '''), {**args, 'state': 'FAILED' if error else 'COMPLETED', 'error': error,
+               'result': canonical_json({'review_id': review, 'state': state, 'decision': decision})})
+    return True

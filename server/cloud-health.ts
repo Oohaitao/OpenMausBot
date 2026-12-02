@@ -253,6 +253,11 @@ function writable(dir: string): boolean {
   try { accessSync(dir, constants.W_OK); return true; } catch { return false; }
 }
 
+export function readLocalHostResources(dataDir: string) {
+  return { ...memoryBytes(), rssBytes: process.memoryUsage.rss(), cpus: availableParallelism(),
+    load1: process.platform === "win32" ? null : (loadavg()[0] ?? null), disk: diskBytes(dataDir) };
+}
+
 export interface CloudHealthDeps {
   store: { onChange(listener: (change: StoreChange) => void): () => void; botByThread(threadId: string): { id: string } | null; bots: ReadonlyArray<{ modelSelection?: { instanceId: string } }> };
   bus: { subscribe(listener: (event: RuntimeEvent) => void): () => void };
@@ -355,7 +360,7 @@ export function createCloudHealth(deps: CloudHealthDeps) {
     speed,
     report(after: string | null | undefined) {
       const read = ledger.read(after);
-      const memory = memoryBytes(), browser = deps.browser(), first = deps.firstHour?.();
+      const resources = readLocalHostResources(deps.dataDir), browser = deps.browser(), first = deps.firstHour?.();
       const base = {
         v: 1 as const, version, image, bootedAt: ledger.bootedAt, at: now(),
         turns: read.turns, routines: guarded(() => deps.routines?.(ROUTINE_CAP) ?? [], []).filter((routine) => match(ID, routine.routineId)), schedule: guarded(() => deps.schedule?.() ?? null, null),
@@ -365,7 +370,7 @@ export function createCloudHealth(deps: CloudHealthDeps) {
         firstHour: first?.firstHour ?? null, value: first?.value ?? null, room: deps.room?.() ?? null, speed: speed.report(), perf: perf(), ...storage(), ...signIns(),
         // The data checks of this version's first start: check ids and counts (server/doctor/start.ts).
         doctor: doctorHealth(),
-        system: { ...memory, rssBytes: process.memoryUsage.rss(), load1: loadavg()[0] ?? 0, cpus: availableParallelism(), disk: diskBytes(deps.dataDir), eventLogWritable: writable(deps.eventsDir) },
+        system: { ...resources, load1: resources.load1 ?? 0, eventLogWritable: writable(deps.eventsDir) },
       };
       let budget = CLOUD_HEALTH_MAX_BYTES - JSON.stringify({ ...base, cursor: ledger.cursor(read.seq), truncated: true, incidents: [] }).length;
       const incidents: HealthIncident[] = [];

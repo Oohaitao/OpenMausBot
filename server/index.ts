@@ -508,6 +508,10 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { readProfessionalBindings } from "./professional-task.ts";
+import { quantRoleContext } from "./quant-role-context.ts";
+import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
+import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
+import { createQuantNewsSignalToolRoute } from "./routes/quant-news-signal-tool.ts";
 import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, whereWorksControl, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts"; import { chatComputer, runCloudComputerOwner, runComputerPin, type RunCloudComputerDeps } from "./routine-computer.ts"; import type { RoutineComputer } from "../shared/routines.ts";
 import { cloudRefusal, type PlaceRow } from "../shared/place-view.ts";
 import { cloudFailureOf, cloudLimitFields, cloudLimitText } from "./boat-limit.ts";
@@ -1793,6 +1797,20 @@ const MAX_WORKSPACE_BOTS = 100;
 const phoneProxyPath = SPAWNED_PROXIES.phone;
 
 const researchAvailability = createResearchAvailability({ credential: () => researchCredential(cfg.treg?.key) }); researchAvailability.available(); const localVmAvailability = createLocalVmAvailability(() => containerRuntimeStatus()); // at once, sharing Local VM recovery's read: a turn's tools never change once known
+function quantMarketForBot(bot: BotRecord | undefined): boolean {
+  if (!bot || !quantEngineConnection() || serverTurnedOff(bot.toolsOff, "data")) return false;
+  return chiefLevel(bot) || quantProfessionalRole(bot.id) !== undefined;
+}
+
+function quantProfessionalRole(botId: string) {
+  try {
+    const bindings = readProfessionalBindings(DATA_DIR);
+    return Object.hasOwn(bindings, botId) ? bindings[botId]?.role : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function agentsIntegration(
   botId: string,
   threadId: string,
@@ -1805,7 +1823,7 @@ function agentsIntegration(
   const bot = store.bot(botId), speaking = botForThread(botId, threadId) ?? bot;
   // Only advertises the tools; the routes behind them refuse regardless.
   const host = { skillAuthoring: skillAuthoringEnabled(cfg), skillBurger: skillBurgerEnabled(cfg), sharedComputers: botLending(), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), board: Boolean(CLOUD_TEAM),
-    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: imageGenerationReady(cfg), meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available() };
+    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: imageGenerationReady(cfg), meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), quantMarket: quantMarketForBot(bot) };
   return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ?? { id: botId }, room: Boolean(store.groupByThread(threadId)), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), host },
     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME && !HOSTED_WORKSPACE ? { deliversSavedFiles: true } : {}) },
     (turn) => mintInternalCapability({ botId, threadId, kind: "agents", createdBots: 0, openedThreads: 0, ...turn }), `http://127.0.0.1:${PORT}`) };
@@ -2939,6 +2957,8 @@ function previewSystemPrompt(bot: BotRecord) {
     { id: "routine", label: "Triggers", text: agentsMounted ? TRIGGER_PROMPT : "" },
     { id: "profile", label: "Profile changes", text: agentsMounted ? PROFILE_PROMPT : "" },
     { id: "section-context", label: "Section context", text: sectionContextSystemPrompt(bot.section) },
+    { id: "quant-context", label: "Quant workspace", text: agentsMounted && quantMarketForBot(bot)
+      ? quantRoleContext(chiefLevel(bot) ? "chief" : quantProfessionalRole(bot.id)) : "" },
     { id: "team-memory", label: "Team memory", text: teamMemory.systemPrompt(bot.section) + (agentsMounted ? TEAM_MEMORY_PROMPT : "") },
     teamAvailabilityPart(agentsMounted && coordination ? peers : []),
     { id: "memory-rules", label: "How memory works", text: memoryRulesPrompt(bot.id, { managedWrites: agentsMounted, fileTools: Boolean(privateWorkspace), enabled: bot.memoryEnabled !== false }) }, { id: "memory", label: "Memory", text: memoryNotesPrompt(bot.id, { managedWrites: agentsMounted, fileTools: Boolean(privateWorkspace), enabled: bot.memoryEnabled !== false }) },
@@ -8274,6 +8294,8 @@ async function beginTurn(
         { id: "profile", label: "Profile changes", text: profilePrompt },
         { id: "learn", label: "Skill authoring", text: learnPrompt },
         { id: "section-context", label: "Section context", text: sectionContextSystemPrompt(bot.section) },
+        { id: "quant-context", label: "Quant workspace", text: integrations.agents?.env?.OMB_QUANT_MARKET === "1"
+          ? quantRoleContext(chiefLevel(liveBot ?? bot) ? "chief" : quantProfessionalRole(bot.id)) : "" },
         { id: "team-memory", label: "Team memory", text: teamMemory.systemPrompt(bot.section) + (integrations.agents ? TEAM_MEMORY_PROMPT : "") },
         // Volatile, so a teammate starting or finishing never changes the stable half.
         teamAvailabilityPart(coordinationPrompt ? sectionPeers : []),
@@ -12803,6 +12825,48 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
       };
       const botFolders = async () => ({ roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), vmWorkspace: (await attachmentVmForTurn(internalCapability))?.workspaceDir ?? null }); if (await lentMcp.route({ method, path, req, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS || await internalToolRoutes({ method, path, url, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, folders: botFolders, requireActive: requireActiveInternalCapability }) !== PASS || await waitRoutes({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, ...waitTurnChecks(internalCapability, internalSender) }) !== PASS || await teamMessages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await devsReports.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || (computerAsks && await computerAsks.internal({ method, path, res, json, turn: internalCapability, readBody: readInternalBody }) !== PASS) || await cloudComputerResets.internal({ method, path, res, json, sender: internalSender, threadId: internalCapability.threadId, readBody: readInternalBody }) !== PASS || await meetingsHost.internal({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, active: () => internalCapabilityIsActive(internalCapability) }) !== PASS || await imageTools.internal({ method, path, res, json, readBody: readInternalBody, folders: botFolders, threadId: internalCapability.threadId, requireActive: requireActiveInternalCapability, personTurn: turnOrigin(internalCapability).kind === "user" || (Boolean(roomRun(internalCapability.generation)?.requestMessageId) && guestDrivenTurns.get(internalCapability.threadId) !== internalCapability.generation) }) !== PASS || await share.tool({ method, path, res, json, readBody: readInternalBody, bot: internalSender, threadId: internalCapability.threadId, roots: messageFileRootsForThread(internalSender.id, internalCapability.threadId).filter((root) => root !== ATTACHMENTS_DIR), actsForAdmin: teamConnections.actsForAdmin(internalCapability.threadId, internalCapability.generation), githubPerson: teamConnections.turnPerson(internalCapability.threadId, internalCapability.generation), actingName: CLOUD_TEAM ? teamHost.personName(actingPeople.requester(internalCapability.threadId, internalCapability.generation)) : undefined, personMessage: turnOrigin(internalCapability).kind === "user" ? store.messagesFor(internalCapability.threadId).find((line) => line.role === "user" && line.id === (directRequestOwners.get(internalCapability.threadId)?.messageId ?? roomRun(internalCapability.generation)?.requestMessageId))?.text ?? null : null, post: (text, template) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return source ? store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, template, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id : null; } }) !== PASS) return; const callSignal = turnCallSignals.signal(internalCapability, res); if (await publishedPages.internal({ method, path, res, json, botId: internalSender.id, threadId: internalCapability.threadId, readBody: readInternalBody, requireActive: requireActiveInternalCapability, signal: callSignal, folders: botFolders, post: (text, publishedPage, bundle) => { const source = connectorThread(internalSender.id, internalCapability.threadId); return !source ? null : (bundle && publishedPages.show({ threadId: internalCapability.threadId, card: publishedPage, bundle, bot: internalSender })) || store.appendMessage(internalCapability.threadId, { role: "bot", kind: "text", text, publishedPage, ...(source.group ? { from: { botId: internalSender.id, name: internalSender.name, color: internalSender.color } } : {}) }).id; } }) !== PASS) return;
+      const quantToolScope = {
+        active: requireActiveInternalCapability,
+        read: readInternalBody,
+        signal: callSignal,
+        allowed: () => quantMarketForBot(internalSender) && !store.groupByThread(internalCapability.threadId) &&
+          !outsideWorkStaysHere(internalCapability.threadId) && !cloudGuestDriven(internalCapability.threadId) &&
+          (!CLOUD_TEAM || teamConnections.actsForAdmin(internalCapability.threadId, internalCapability.generation)),
+      };
+      const ownedQuantToolScope = {
+        ...quantToolScope,
+        identity: () => {
+          const { threadId, generation } = internalCapability;
+          if (CLOUD_TEAM) {
+            const person = teamConnections.turnPerson(threadId, generation);
+            return person ? teamOwners.people?.list().find((member) => personKey({ id: "", email: member.email }) === person)?.email : undefined;
+          }
+          const person = actingPeople.requester(threadId, generation);
+          if (person) {
+            return sessions.list().find((session) => session.scopes.includes("admin") && personKey(session) === person)?.email;
+          }
+          return !CLOUD_HOME && phones.turnOwner(internalCapability) ? "local" : undefined;
+        },
+      };
+      if (await dispatchRoutes([
+        createQuantMarketToolRoute(quantToolScope),
+        createQuantFactorToolRoute(ownedQuantToolScope),
+        createQuantMemoryToolRoute({ ...ownedQuantToolScope,
+          allowed: () => internalSender.memoryEnabled !== false && ownedQuantToolScope.allowed() }),
+        createQuantNewsSignalToolRoute(ownedQuantToolScope),
+        createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,
+          canManageResearch: () => quantProfessionalRole(internalSender.id) === "research",
+          origin: { bot_id: internalSender.id, thread_id: internalCapability.threadId },
+          linkedResearch: (owner) => (store.taskByThread(internalSender.id, internalCapability.threadId)?.quantJobs ?? [])
+            .filter((link) => link.owner === owner).map(({ account_id, job_id }) => ({ account_id, job_id })),
+          linkResearch: (owner, account_id, job_id) => {
+            const task = store.taskByThread(internalSender.id, internalCapability.threadId);
+            if (task && !task.quantJobs?.some((link) => link.job_id === job_id)) {
+              store.patchTask(internalSender.id, task.threadId, { quantJobs: [...(task.quantJobs ?? []), { owner, account_id, job_id }] });
+            }
+          },
+        }),
+      ], { req, res, url, path, method, auth, json, readBody })) return;
       const delegatedThisTurn = (taskId: string) => {
         (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
       };

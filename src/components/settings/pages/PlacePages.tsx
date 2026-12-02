@@ -95,6 +95,10 @@ export function OverviewPage() {
           value={ctx.admin ? engines > 0 ? t("settings.glance.aiReady", { count: engines }) : t("settings.glance.aiStart") : t("settings.glance.aiAdmin")} />}
         {/* Simple's sidebar footer has Connect apps right beside the avatar, so Simple's Overview leaves the jump out and
             stays one window tall at 900 px even while the grouped note shows. */}
+        {ctx.admin && !ctx.client && <SettingsLinkRow title={t("sharedMemory.title")}
+          onClick={() => dispatch({ type: "showSharedMemory" })} data={{ "data-glance": "shared-memory" }} />}
+        {ctx.admin && !ctx.client && <SettingsLinkRow title={t("monitoring.title")}
+          onClick={() => dispatch({ type: "showProjectMonitoring" })} data={{ "data-glance": "project-monitoring" }} />}
         {ctx.advanced && <SettingsLinkRow title={t("settings.glance.apps")} external value={apps === null ? undefined : apps > 0 ? t("settings.glance.appsConnected", { count: apps }) : t("settings.glance.appsNone")}
           onClick={() => { dispatch({ type: "toggleAppSettings", open: false }); dispatch({ type: "togglePlugins", open: true }); }} data={{ "data-glance": "apps" }} />}
       </SettingsRows>

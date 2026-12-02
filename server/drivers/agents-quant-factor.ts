@@ -1,0 +1,35 @@
+import { FACTOR_FORWARD_PERIODS } from "../../shared/quant-factors.ts";
+import { QUANT_PERIODS, QUANT_SOURCES } from "../../shared/quant-market.ts";
+import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+import type { Json } from "./agents-client.ts";
+
+export const QUANT_FACTOR_TOOL = "quant_factor_read";
+
+export const QUANT_FACTOR_TOOL_DEFINITION = {
+  name: QUANT_FACTOR_TOOL,
+  description: "Read stored quant factor definitions, observations, effectiveness, and immutable snapshots, or preview an expression against closed candles. Use catalog (optional name) for definitions and versions, history with source/symbol/period/name, effectiveness with the same inputs and forward_period, preview with source/symbol/period/expression, news with name, or snapshots with source/symbol/period/account_id. Account-scoped access uses the current person's existing account binding. Cutoffs are Unix seconds.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      action: { type: "string", enum: ["catalog", "history", "effectiveness", "preview", "news", "snapshots"] },
+      source: { type: "string", enum: [...QUANT_SOURCES] },
+      symbol: { type: "string", maxLength: 48 },
+      period: { type: "string", enum: [...QUANT_PERIODS] },
+      name: { type: "string", maxLength: 100 },
+      forward_period: { type: "string", enum: [...FACTOR_FORWARD_PERIODS] },
+      expression: { type: "string", minLength: 1, maxLength: 500 },
+      account_id: { type: "string", pattern: "^[1-9][0-9]{0,9}$" },
+      end_time: { type: "string", pattern: "^[1-9][0-9]{0,11}$" },
+    },
+    required: ["action"],
+  },
+};
+
+export async function callQuantFactorTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse("/api/internal/quant/factor", { method: "POST", body: JSON.stringify(args) });
+  if (!ok || body.success === false) {
+    return { text: String(body.error ?? "Quant factor data is unavailable."), isError: true };
+  }
+  return { text: JSON.stringify(body) };
+}

@@ -1,0 +1,42 @@
+import { z } from "zod";
+import { QUANT_SOURCES } from "../../shared/quant-market.ts";
+import { PASS, type RouteHandler } from "./pass.ts";
+import { quantAccountForIdentity, readQuantEngine } from "./quant.ts";
+
+const marketSymbol = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,19}$/);
+const symbol = marketSymbol.optional();
+const source = z.enum(QUANT_SOURCES);
+const limit = z.number().int().min(1).max(20).optional();
+const request = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("articles"), symbol, limit, hours: z.number().int().min(1).max(168).optional() }).strict(),
+  z.object({ action: z.literal("macro"), symbol, limit, account_id: z.number().int().positive().max(2_147_483_647) }).strict(),
+  z.object({ action: z.literal("market_context"), symbol: marketSymbol, source, hours: z.number().int().min(1).max(24).optional() }).strict(),
+  z.object({ action: z.literal("catalog") }).strict(),
+  z.object({ action: z.literal("states"), source }).strict(),
+  z.object({ action: z.literal("history"), symbol, limit, source: source.optional() }).strict(),
+]);
+const paths = { articles: "/news/articles", macro: "/news/macro", market_context: "/news/market-context", catalog: "/signals/catalog",
+  states: "/signals/states", history: "/signals/history" } as const;
+
+export function createQuantNewsSignalToolRoute(deps: {
+  allowed: () => boolean; read: () => Promise<unknown>; active: () => void; signal: AbortSignal;
+  identity: () => string | null | undefined;
+}): RouteHandler {
+  return async ({ path, method, res, json }) => {
+    if (path !== "/api/internal/quant/news-signals" || method !== "POST") return PASS;
+    deps.active();
+    if (!deps.allowed()) return json(res, 403, { error: "This turn cannot read quant news and signals." });
+    const parsed = request.safeParse(await deps.read());
+    if (!parsed.success) return json(res, 400, { error: "Invalid quant news or signal query." });
+    const { action, ...options } = parsed.data;
+    const owner = action === "macro" ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
+    if (action === "macro" && owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
+    const query = Object.fromEntries(Object.entries(options)
+      .filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));
+    if (action === "macro" || action === "history" || action === "articles") query.limit ??= "5";
+    if (action === "market_context") query.hours ??= "6";
+    const result = await readQuantEngine(process.env, paths[action], query, owner, deps.signal);
+    deps.active();
+    return json(res, result.status, result.body);
+  };
+}

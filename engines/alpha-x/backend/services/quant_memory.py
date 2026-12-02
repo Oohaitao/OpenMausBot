@@ -1,0 +1,439 @@
+"""GBrain access with Alpha-X account, provenance and delivery fences."""
+import json
+import os
+import re
+import time
+from datetime import datetime, timezone
+from functools import cache
+from uuid import NAMESPACE_URL, uuid5
+
+from sqlalchemy import create_engine, text
+
+from database.connection import read_engine
+from services.account_scope import require_owned_account
+from services.evidence_hash import canonical_json, digest
+from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool
+from services.reflection_evidence import candidate_payload
+
+
+MEMORY_TYPES = ('factor_regime_insight', 'strategy_research_finding', 'strategy_failure_pattern',
+                'strategy_lifecycle_lesson')
+RESEARCH_STATES = ('COMPLETED', 'FAILED')
+
+
+@cache
+def _memory_write_engine():
+    config = os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip()
+    if not config:
+        raise MemoryUnavailable('QUANT_MEMORY_WRITER_NOT_CONFIGURED')
+    return create_engine(config, pool_pre_ping=True, connect_args={'connect_timeout': 5})
+
+
+def _permission(connection, account_id, agent_key, capability):
+    if os.getenv('ADAPTIVE_MEMORY_ENABLED', '').strip().lower() not in {'1', 'true', 'yes', 'on'}:
+        return False
+    return connection.execute(text(f'''
+        SELECT EXISTS (
+            SELECT 1 FROM adaptive_account_settings AS settings
+            JOIN account_agent_configs AS agent ON agent.account_id = settings.account_id
+            WHERE settings.account_id = :account_id AND settings.values ->> 'memory_enabled' = 'true'
+              AND agent.agent_key = :agent AND agent.enabled AND agent.memory_{capability}_enabled
+        )
+    '''), {'account_id': account_id, 'agent': agent_key}).scalar_one()
+
+
+def _epoch(value):
+    if value is None:
+        return None
+    try:
+        moment = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return int(moment.replace(tzinfo=moment.tzinfo or timezone.utc).timestamp())
+
+
+def _compact_finding(payload):
+    finding = payload.get('finding')
+    if not isinstance(finding, str):
+        return ''
+    prefix = '研究结论（未构成策略发布证明）：'
+    if finding.startswith(prefix):
+        try:
+            result = json.loads(finding[len(prefix):])
+        except ValueError:
+            result = None
+        if isinstance(result, dict):
+            finding = str(result.get('summary') or result.get('conclusion') or finding)
+    return re.sub(r'[-+]?\d+(?:\.\d+)?%?', '[historical metric]', finding[:600])
+
+
+def _proof(row, as_of, cutoff):
+    payload = row.payload
+    if not isinstance(payload, dict) or digest(payload) != row.content_hash or not _compact_finding(payload):
+        return False
+    if row.research_state:
+        dataset = (row.research_result or {}).get('dataset') or {}
+        closed = _epoch(row.research_finished)
+        request = row.research_request or {}
+        known_cutoff = dataset.get('training_cutoff')
+        return (row.research_state in RESEARCH_STATES and closed is not None and closed <= as_of
+                and request.get('market_source') == row.market_source and request.get('symbol') == row.symbol
+                and isinstance(dataset.get('data_hash'), str) and dataset['data_hash'] == payload.get('dataset_hash')
+                and type(known_cutoff) is int and known_cutoff <= cutoff and known_cutoff == payload.get('training_cutoff')
+                and row.verification_status == 'PROVISIONAL')
+    if row.evaluation_state:
+        created = _epoch(row.evaluation_created)
+        windows = payload.get('windows')
+        ends = [window[-1] for window in windows.values() if isinstance(window, list) and len(window) == 2
+                and type(window[-1]) is int] if isinstance(windows, dict) else []
+        return (row.evaluation_state == 'SUPPORTED' and row.verification_status == 'SUPPORTED'
+                and row.verified_at is not None and row.verified_at <= as_of
+                and created is not None and created <= as_of and ends and max(ends) <= cutoff
+                and all(payload.get(key) == row[key] for key in ('strategy_hash', 'dataset_hash', 'cost_model_hash')))
+    return False
+
+
+def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
+                           exclude_job_id=None, limit=5, topic=None, factors=()):
+    as_of = min(as_of, int(time.time()))
+    training_cutoff = min(training_cutoff, as_of)
+    params = {'owner': owner_id, 'account': account_id, 'symbol': symbol, 'source': source, 'as_of': as_of,
+              'exclude': f'research:{exclude_job_id}' if exclude_job_id else ''}
+    empty = {'purpose': 'research', 'knowledge_asof': as_of, 'training_cutoff': training_cutoff,
+             'items': [], 'remote': 'DISABLED', 'source': SOURCE, 'usage': 'NON_TRADING_EVIDENCE'}
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        if not _permission(connection, account_id, 'research', 'read'):
+            return {**empty, 'status': 'DISABLED'}
+        rows = connection.execute(text('''
+            SELECT memory.*, job.state AS research_state, job.finished_at AS research_finished,
+                   job.request AS research_request, job.result AS research_result,
+                   evaluation.state AS evaluation_state, evaluation.created_at AS evaluation_created,
+                   evaluation.strategy_hash, evaluation.dataset_hash, evaluation.cost_model_hash
+            FROM adaptive_memory_records AS memory
+            LEFT JOIN adaptive_strategy_research_jobs AS job
+                ON memory.evidence_ref = 'research:' || job.id AND job.owner_id = :owner AND job.account_id = :account
+            LEFT JOIN adaptive_strategy_validation_runs AS evaluation
+                ON memory.evidence_ref = 'evaluation:' || evaluation.id AND evaluation.owner_id = :owner
+                   AND evaluation.strategy_version_id = memory.strategy_version_id
+            WHERE memory.account_id = :account AND memory.engine_type = 'FACTOR_DRIVEN'
+                AND memory.scope = 'ACCOUNT_PRIVATE' AND memory.symbol = :symbol AND memory.market_source = :source
+                AND memory.created_at <= :as_of AND memory.revoked_at IS NULL
+                AND (memory.expires_at IS NULL OR memory.expires_at > :as_of)
+                AND memory.evidence_ref <> :exclude
+            ORDER BY memory.created_at DESC, memory.id
+        '''), params).mappings().all()
+    proof = [row for row in rows if row.memory_type in MEMORY_TYPES and _proof(row, as_of, training_cutoff)]
+    if not proof:
+        return {**empty, 'remote': 'LOCAL_PROOF_REQUIRED', 'status': 'EMPTY'}
+    ranks = {}
+    try:
+        question = ' '.join(filter(None, (symbol, source, topic or '', *tuple(factors)[:24], 'research evidence findings')))
+        data = call_memory_tool('recall', {'query': question, 'question': question, 'limit': 16,
+                                           'budget_tokens': 4_000, 'budget_policy': 'query_first', 'return_unit': 'chunk'})
+        facts = data.get('facts')
+        if not isinstance(facts, list):
+            raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+        visible_ids = {str(row.gbrain_id) for row in proof if row.gbrain_id}
+        for fact in facts:
+            if isinstance(fact, dict) and (fact.get('source_id') or fact.get('sourceId')) == SOURCE and not (
+                    fact.get('expired_at') or fact.get('superseded_by')):
+                identity = fact.get('id')
+                if type(identity) in (str, int) and str(identity) in visible_ids:
+                    ranks.setdefault(str(identity), len(ranks))
+        remote = 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
+    except MemoryUnavailable:
+        remote = 'UNAVAILABLE'
+    names = {str(name).casefold() for name in factors}
+    def rank(row):
+        request = row.research_request or {}
+        saved_topic = request.get('topic_key') or request.get('family') or row.payload.get('topic_key')
+        overlap = len(names & {str(name).casefold() for name in (request.get('factors') or [])})
+        return (-int(bool(topic and topic == saved_topic)), -overlap, ranks.get(row.gbrain_id, len(ranks)),
+                -row.created_at, row.id)
+    items = []
+    identities = set()
+    for row in sorted(proof, key=rank):
+        identity = (row.content_hash, row.evidence_ref)
+        if identity in identities:
+            continue
+        identities.add(identity)
+        items.append({'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
+                      'finding': _compact_finding(row.payload), 'verification_status': row.verification_status,
+                      'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
+                      'knowledge_available_at': row.created_at})
+        if len(items) >= min(8, max(1, limit)):
+            break
+    return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote}
+
+
+def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60):
+    params = {'account': account_id, 'memory_id': memory_id or '', 'limit': limit}
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        records = connection.execute(text('''
+            SELECT memory.id, memory.entity, memory.scope, memory.memory_type, memory.symbol, memory.market_source,
+                   memory.evidence_ref, memory.evidence_origin, memory.verification_status, memory.content_hash,
+                   memory.created_at, memory.verified_at, memory.revoked_at, memory.expires_at, memory.gbrain_id,
+                   memory.payload ->> 'finding' AS finding, receipt.id AS receipt_id,
+                   receipt.status AS receipt_status, receipt.error_code AS receipt_error,
+                   receipt.payload -> 'delivery_receipt' ->> 'received_at' AS receipt_delivered_at
+            FROM adaptive_memory_records AS memory
+            LEFT JOIN LATERAL (
+                SELECT id, status, error_code, payload FROM pending_memory_receipts
+                WHERE account_id = :account AND payload ->> 'adaptive_memory_id' = memory.id
+                ORDER BY updated_at DESC, id DESC LIMIT 1
+            ) AS receipt ON true
+            WHERE memory.account_id = :account AND (:memory_id = '' OR memory.id = :memory_id)
+            ORDER BY memory.created_at DESC, memory.id LIMIT :limit
+        '''), params).mappings().all()
+        episodes = connection.execute(text('''
+            SELECT id, trade_id, symbol, market_source, status, reflection_run_id, created_at, closed_at, error_code
+            FROM reflection_episodes WHERE account_id = :account ORDER BY created_at DESC, id DESC LIMIT :limit
+        '''), params).mappings().all() if memory_id is None else []
+        old_receipts = connection.execute(text('''
+            SELECT id, operation, status, error_code, updated_at,
+                   COALESCE(payload -> 'delivery_receipt' ->> 'memory_id', payload ->> 'memory_id') AS memory_id,
+                   payload -> 'delivery_receipt' ->> 'received_at' AS delivered_at,
+                   payload -> 'provenance' ->> 'trade_id' AS trade_id
+            FROM pending_memory_receipts WHERE account_id = :account AND operation IN ('remember_trade_lesson','remember_pattern')
+            ORDER BY updated_at DESC, id DESC LIMIT :limit
+        '''), params).mappings().all() if memory_id is None else []
+        outcomes = connection.execute(text('''
+            SELECT outcome.id, outcome.target_id, outcome.cutoff, outcome.horizon_seconds,
+                   event.symbol, event.available_at, outcome.report->>'interpretation' AS interpretation
+            FROM adaptive_outcome_evaluations AS outcome
+            JOIN adaptive_engine_events AS event ON event.target_id = outcome.id
+                AND event.account_id = outcome.account_id AND event.owner_id = :owner
+                AND event.target_type = 'outcome' AND event.event_type IN ('OUTCOME_MATURED', 'COUNTERFACTUAL_OUTCOME_MATURED')
+                AND event.available_at >= outcome.cutoff AND event.payload::jsonb = outcome.report::jsonb
+            WHERE outcome.account_id = :account AND outcome.state = 'MATURED' AND outcome.report->>'evidence_origin' = 'SHADOW'
+                AND event.available_at <= :now
+            ORDER BY event.available_at DESC, outcome.id LIMIT :limit
+        '''), {**params, 'owner': owner_id, 'now': int(time.time())}).mappings().all() if memory_id is None else []
+    return {'items': [dict(row) for row in records], 'episodes': [dict(row) for row in episodes],
+            'legacy_receipts': [dict(row) for row in old_receipts], 'matured_outcomes': [dict(row) for row in outcomes]}
+
+
+def publish_research_memory(owner_id, account_id, job_id):
+    try:
+        writer = _memory_write_engine()
+    except MemoryUnavailable as error:
+        return {'status': 'UNAVAILABLE', 'reason': str(error)}
+    params = {'owner': owner_id, 'account': account_id, 'job': str(job_id)}
+    with writer.begin() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        if not _permission(connection, account_id, 'research', 'write'):
+            return {'status': 'DISABLED'}
+        connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:operation, 0))'),
+                           {'operation': f'openmausbot:research-memory:{account_id}:{job_id}'})
+        row = connection.execute(text('''
+            SELECT request, result, state, finished_at FROM adaptive_strategy_research_jobs
+            WHERE id = :job AND owner_id = :owner AND account_id = :account
+        '''), params).mappings().one_or_none()
+        if row is None or row.state not in RESEARCH_STATES or row.finished_at is None:
+            return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_NOT_MATURE'}
+        result, request = row.result or {}, row.request or {}
+        dataset, conclusion = result.get('dataset') or {}, result.get('conclusion')
+        dataset_hash, cutoff = dataset.get('data_hash'), dataset.get('training_cutoff')
+        summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
+        if not isinstance(dataset_hash, str) or not dataset_hash or type(cutoff) is not int or not isinstance(summary, str) or not summary:
+            return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
+        payload = {'finding': summary[:600], 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
+                   'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE'}
+        return _stage_memory(connection, owner_id, account_id, 'research:' + str(job_id),
+                             'strategy_research_finding', 'RESEARCH_EXPERIMENT', request.get('symbol'),
+                             request.get('market_source'), payload, ttl=2592000)
+
+
+def publish_outcome_memory(owner_id, account_id, outcome_id):
+    try:
+        writer = _memory_write_engine()
+    except MemoryUnavailable as error:
+        return {'status': 'UNAVAILABLE', 'reason': str(error)}
+    now = int(time.time())
+    params = {'owner': owner_id, 'account': account_id, 'outcome': str(outcome_id), 'now': now}
+    with writer.begin() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        if not _permission(connection, account_id, 'reflection', 'write'):
+            return {'status': 'DISABLED'}
+        connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:operation, 0))'),
+                           {'operation': f'openmausbot:outcome-memory:{account_id}:{outcome_id}'})
+        row = connection.execute(text('''
+            SELECT outcome.target_id, outcome.cutoff, outcome.horizon_seconds, outcome.report, e.symbol,
+                   COALESCE(plan.payload->>'market_source', source_event.payload->>'market_source') AS market_source,
+                   COALESCE(plan.origin_strategy_version_id, source_event.payload->>'selected_version_id') AS version_id
+            FROM adaptive_outcome_evaluations AS outcome
+            JOIN adaptive_engine_events AS e ON e.target_id = outcome.id AND e.account_id = outcome.account_id
+                AND e.owner_id = :owner AND e.target_type = 'outcome'
+                AND e.event_type IN ('OUTCOME_MATURED', 'COUNTERFACTUAL_OUTCOME_MATURED')
+                AND e.available_at BETWEEN outcome.cutoff AND :now AND e.payload::jsonb = outcome.report::jsonb
+            LEFT JOIN adaptive_trading_plans AS plan ON e.event_type = 'OUTCOME_MATURED'
+                AND plan.id = outcome.target_id AND plan.account_id = outcome.account_id AND plan.symbol = e.symbol
+                AND plan.execution_mode = 'SHADOW'
+            LEFT JOIN adaptive_engine_events AS source_event ON e.event_type = 'COUNTERFACTUAL_OUTCOME_MATURED'
+                AND source_event.id = outcome.target_id AND source_event.account_id = outcome.account_id
+                AND source_event.owner_id = :owner AND source_event.symbol = e.symbol
+                AND source_event.available_at < outcome.cutoff
+            WHERE outcome.id = :outcome AND outcome.account_id = :account AND outcome.state = 'MATURED'
+                AND outcome.horizon_seconds > 0 AND outcome.report->>'evidence_origin' = 'SHADOW'
+            ORDER BY e.available_at, e.id LIMIT 1
+        '''), params).mappings().one_or_none()
+        if row is None or row.version_id is None or row.report.get('interpretation') not in (
+                'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT', 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'):
+            return {'status': 'UNAVAILABLE', 'reason': 'OUTCOME_PROOF_MISSING'}
+        payload = {'finding': '成熟影子任务的市场观察，仅供研究复盘。', 'outcome_id': str(outcome_id),
+                   'target_id': row.target_id, 'matured_at': row.cutoff, 'horizon_seconds': row.horizon_seconds,
+                   'interpretation': row.report['interpretation'], 'outcome_hash': digest(row.report),
+                   'scope': 'ACCOUNT_PRIVATE'}
+        return _stage_memory(connection, owner_id, account_id, 'outcome:' + str(outcome_id),
+                             'strategy_lifecycle_lesson', 'SHADOW', row.symbol, row.market_source, payload,
+                             strategy_version_id=row.version_id)
+
+
+def publish_reflection_memory(owner_id, account_id, episode_id):
+    try:
+        writer = _memory_write_engine()
+    except MemoryUnavailable as error:
+        return {'status': 'UNAVAILABLE', 'reason': str(error)}
+    params = {'account': account_id, 'episode': str(episode_id)}
+    with writer.begin() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        if not _permission(connection, account_id, 'reflection', 'write'):
+            return {'status': 'DISABLED'}
+        connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:operation, 0))'),
+                           {'operation': f'openmausbot:reflection-memory:{account_id}:{episode_id}'})
+        row = connection.execute(text('''
+            SELECT episode.trade_id, episode.symbol, episode.market_source, episode.closed_at,
+                   episode.context, episode.reflection, run.run_id, run.snapshot_id, run.finished_at
+            FROM reflection_episodes AS episode
+            JOIN agent_runs AS run ON run.run_id = episode.reflection_run_id AND run.account_id = episode.account_id
+                AND run.agent_key = 'reflection' AND run.status = 'succeeded' AND run.finished_at >= episode.closed_at
+                AND run.finished_at <= timezone('UTC', now())
+            WHERE episode.id = :episode AND episode.account_id = :account AND episode.status = 'completed'
+        '''), params).mappings().one_or_none()
+        if row is None:
+            return {'status': 'UNAVAILABLE', 'reason': 'REFLECTION_PROOF_MISSING'}
+        payload = candidate_payload(row, str(episode_id))
+        if payload is None:
+            return {'status': 'UNAVAILABLE', 'reason': 'REFLECTION_CANDIDATE_INELIGIBLE'}
+        existing = connection.execute(text('''
+            SELECT id, status, COALESCE(payload -> 'delivery_receipt' ->> 'memory_id', payload ->> 'memory_id') AS remote_id
+            FROM pending_memory_receipts WHERE account_id = :account AND idempotency_key = :key
+        '''), {**params, 'key': f'{account_id}:{row.trade_id}:{row.run_id}:remember_trade_lesson'}).mappings().one_or_none()
+        if existing is not None:
+            return {'status': 'RECORDED', 'receipt_id': existing.id, 'receipt_status': existing.status,
+                    'gbrain_id': existing.remote_id}
+        return _stage_memory(connection, owner_id, account_id, 'reflection:' + str(episode_id),
+                             'strategy_lifecycle_lesson', 'TRADE_REFLECTION', row.symbol, row.market_source, payload)
+
+
+def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, origin, symbol, source,
+                  payload, *, ttl=None, strategy_version_id=None):
+    if not symbol or source not in ('binance', 'hyperliquid'):
+        return {'status': 'UNAVAILABLE', 'reason': 'MEMORY_SOURCE_MISSING'}
+    content_hash = digest(payload)
+    identity = f'adaptive:{evidence_ref}:{content_hash}'
+    now = int(time.time())
+    record = {'id': str(uuid5(NAMESPACE_URL, identity)), 'account': account_id,
+              'entity': os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive').replace(':', '-') + f'-account-{account_id}',
+              'type': memory_type, 'symbol': symbol, 'source': source, 'origin': origin, 'version': strategy_version_id,
+              'evidence_ref': evidence_ref, 'hash': content_hash, 'payload': canonical_json(payload), 'now': now,
+              'expires_at': now + ttl if ttl is not None else None}
+    existing = connection.execute(text('''
+            SELECT id, gbrain_id FROM adaptive_memory_records
+            WHERE account_id = :account AND evidence_ref = :evidence_ref ORDER BY created_at, id LIMIT 1
+    '''), record).mappings().one_or_none()
+    if existing is not None:
+        return {'status': 'RECORDED', 'memory_id': existing.id, 'gbrain_id': existing.gbrain_id}
+    connection.execute(text('''
+            INSERT INTO adaptive_memory_records (
+                id, account_id, engine_type, scope, entity, memory_type, symbol, market_source, evidence_ref,
+                content_hash, evidence_origin, verification_status, payload, created_at, expires_at, strategy_version_id
+            ) VALUES (:id, :account, 'FACTOR_DRIVEN', 'ACCOUNT_PRIVATE', :entity, :type, :symbol, :source,
+                :evidence_ref, :hash, :origin, 'PROVISIONAL', CAST(:payload AS json), :now, :expires_at, :version)
+            ON CONFLICT (account_id, memory_type, evidence_ref, content_hash) DO NOTHING
+    '''), record)
+    receipt_id = str(uuid5(NAMESPACE_URL, 'openmausbot:memory-receipt:' + identity))
+    connection.execute(text('''
+            INSERT INTO pending_memory_receipts (
+                id, account_id, idempotency_key, operation, payload, status, attempts, max_attempts, next_attempt_at, created_at, updated_at
+            ) VALUES (:id, :account, :key, 'adaptive_remember', CAST(:payload AS json), 'pending', 0, 3,
+                timezone('UTC', now()), timezone('UTC', now()), timezone('UTC', now()))
+            ON CONFLICT (idempotency_key) DO NOTHING
+    '''), {'id': receipt_id, 'account': account_id, 'key': identity,
+           'payload': canonical_json({'adaptive_memory_id': record['id'], 'source_id': SOURCE,
+                                      'owner_id': owner_id, 'producer': 'OpenMausBot'})})
+    return {'status': 'QUEUED', 'memory_id': record['id'], 'receipt_id': receipt_id}
+
+
+def deliver_pending_memory():
+    writer = _memory_write_engine()
+    with writer.begin() as connection:
+        item = connection.execute(text('''
+            SELECT receipt.id, receipt.account_id, receipt.idempotency_key, receipt.attempts, receipt.max_attempts,
+                   receipt.payload AS receipt_payload, account.user_id AS current_owner_id,
+                   owner.is_active AS owner_active, account.is_deleted AS account_deleted,
+                   memory.id AS memory_id, memory.entity, memory.memory_type, memory.evidence_ref, memory.payload,
+                   memory.content_hash, memory.revoked_at, memory.expires_at, memory.gbrain_id
+            FROM pending_memory_receipts AS receipt
+            JOIN adaptive_memory_records AS memory ON memory.id = (receipt.payload ->> 'adaptive_memory_id')
+                AND memory.account_id = receipt.account_id
+            JOIN accounts AS account ON account.id = memory.account_id
+            JOIN users AS owner ON owner.id = account.user_id
+            WHERE receipt.operation = 'adaptive_remember' AND receipt.status = 'pending'
+                AND receipt.payload ->> 'source_id' = 'default' AND receipt.payload ->> 'producer' = 'OpenMausBot'
+                AND receipt.next_attempt_at <= timezone('UTC', now())
+            ORDER BY receipt.next_attempt_at, receipt.id LIMIT 1 FOR UPDATE OF receipt, memory SKIP LOCKED
+        ''')).mappings().one_or_none()
+        if item is None:
+            return False
+        status, error = 'succeeded', None
+        receipt_payload = item.receipt_payload
+        remote_id = item.gbrain_id
+        agent = 'reflection' if item.evidence_ref.startswith(('outcome:', 'reflection:')) else 'research'
+        if item.account_deleted or item.owner_active != 'true' or receipt_payload.get('owner_id') != item.current_owner_id:
+            status, error = 'cancelled', 'MEMORY_OWNER_CHANGED'
+        elif item.revoked_at is not None or item.expires_at is not None and item.expires_at <= int(time.time()):
+            status, error = 'cancelled', 'MEMORY_NOT_CURRENT'
+        elif not _permission(connection, item.account_id, agent, 'write'):
+            status, error = 'cancelled', 'MEMORY_WRITE_DISABLED'
+        elif digest(item.payload) != item.content_hash:
+            status, error = 'exhausted', 'MEMORY_HASH_MISMATCH'
+        elif not remote_id:
+            try:
+                result = call_memory_tool('remember', {
+                    'entity': item.entity, 'infer_entity': False, 'kind': 'belief', 'visibility': 'private',
+                    'content_origin': 'inferred', 'provenance': item.evidence_ref,
+                    'request_id': str(uuid5(NAMESPACE_URL, item.idempotency_key)),
+                    'fact': canonical_json({**item.payload, 'schema_version': 'adaptive_memory_v2',
+                                            'memory_id': item.memory_id, 'account_id': item.account_id,
+                                            'engine_type': 'FACTOR_DRIVEN', 'type': item.memory_type,
+                                            'verification_status': 'PROVISIONAL',
+                                            'evidence_ref': item.evidence_ref}),
+                })
+                response_source = result.get('source_id') or result.get('sourceId')
+                response_id = result.get('id')
+                if (response_source is not None and response_source != SOURCE
+                        or result.get('state') not in (None, 'committed')
+                        or result.get('status') not in ('inserted', 'duplicate', 'superseded')
+                        or type(response_id) not in (str, int) or not 0 < len(str(response_id)) <= 100):
+                    raise MemoryUnavailable('GBRAIN_WRITE_NOT_COMMITTED')
+                remote_id = str(response_id)
+                connection.execute(text('UPDATE adaptive_memory_records SET gbrain_id = :id WHERE id = :memory_id'),
+                                   {'id': remote_id, 'memory_id': item.memory_id})
+            except MemoryUnavailable as failure:
+                error = str(failure)
+                status = 'pending' if item.attempts + 1 < item.max_attempts else 'exhausted'
+        if status == 'succeeded' and remote_id and 'delivery_receipt' not in receipt_payload:
+            receipt_payload = {**receipt_payload, 'delivery_receipt': {
+                'memory_id': remote_id, 'received_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
+            }}
+        connection.execute(text('''
+            UPDATE pending_memory_receipts SET status = :status, error_code = :error, attempts = attempts + 1,
+                payload = CAST(:payload AS json),
+                updated_at = timezone('UTC', now()),
+                next_attempt_at = timezone('UTC', now()) + :delay * INTERVAL '1 second' WHERE id = :id
+        '''), {'status': status, 'error': error, 'payload': canonical_json(receipt_payload),
+               'delay': min(300, 15 * 2 ** item.attempts), 'id': item.id})
+    return True

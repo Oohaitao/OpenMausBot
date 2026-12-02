@@ -1,0 +1,106 @@
+"""Use the Bot's existing role-bound structured task and receipt protocol."""
+import json
+import os
+import re
+import time
+from urllib.parse import urlsplit
+
+from requests import Session
+from requests.exceptions import RequestException
+
+from services.evidence_hash import canonical_json
+from services.research_budget import check_budget, deadline
+
+
+PROTOCOL = 'omb.professional-task.v1'
+PATH = re.compile(r'/hooks/api/bots/[\w-]{1,128}/professional-tasks', re.ASCII)
+ROLES = frozenset({'analysis', 'decision', 'research', 'news', 'reflection', 'approval'})
+
+
+def binding(role):
+    if role not in ROLES:
+        raise ValueError('QUANT_PROFESSIONAL_ROLE_UNKNOWN')
+    configured = json.loads(os.getenv('QUANT_PROFESSIONAL_BINDINGS') or '{}').get(role)
+    if not configured:
+        raise ValueError('QUANT_PROFESSIONAL_ROLE_UNCONFIGURED')
+    endpoint = urlsplit(configured['url'].strip())
+    if (not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
+            or not PATH.fullmatch(endpoint.path)
+            or (endpoint.scheme != 'https' and not (endpoint.scheme == 'http'
+                and endpoint.hostname in {'localhost', '127.0.0.1', '::1'}))):
+        raise ValueError('QUANT_PROFESSIONAL_ENDPOINT_INVALID')
+    token = configured['token'].strip()
+    if not token:
+        raise ValueError('QUANT_PROFESSIONAL_TOKEN_INVALID')
+    return endpoint.geturl(), token
+
+
+def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
+                     on_dispatch=None, business_ref=None):
+    url, token = binding(role)
+    messages = [{'role': 'system', 'content': instructions},
+                {'role': 'user', 'content': canonical_json(facts)}]
+    with Session() as session:
+        session.headers.update(Authorization='Bearer ' + token)
+
+        def exchange(method, **values):
+            check_budget()
+            end = deadline.get()
+            remaining = end - time.monotonic() if end is not None else 120
+            if remaining <= 0:
+                raise ValueError('RESEARCH_RUNTIME_BUDGET_EXCEEDED')
+            try:
+                response = session.request(method, url, allow_redirects=False,
+                                           timeout=(min(5, remaining), min(30, remaining)), **values)
+            except RequestException:
+                raise ValueError('QUANT_PROFESSIONAL_TRANSPORT_UNCERTAIN') from None
+            if response.status_code not in (200, 202):
+                raise ValueError(f'QUANT_PROFESSIONAL_HTTP_{response.status_code}')
+            payload = response.json()
+            if not isinstance(payload, dict) or payload.get('protocol') != PROTOCOL:
+                raise ValueError('QUANT_PROFESSIONAL_RECEIPT_INVALID')
+            return payload
+
+        capabilities = exchange('GET', params={'capabilities': '1'})
+        model = capabilities.get(tier, {})
+        if capabilities.get('role') != role or model.get('available') is not True:
+            raise ValueError('QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
+        limit = model['context_limit_tokens'] - model['context_overhead_tokens']
+        estimate = len(canonical_json({'messages': messages, 'schema': schema}).encode())
+        reserve = min(model['max_output_tokens'], token_budget - estimate, limit - estimate - 1024)
+        if reserve < 128:
+            raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
+        request = {'protocol': PROTOCOL, 'task_id': task_id, 'role': role, 'complexity': tier,
+                   'expected_model': model['model'], 'messages': messages,
+                   'response_schema': schema, 'output_reserve_tokens': reserve}
+        if business_ref:
+            request['business_ref'] = business_ref
+        data = canonical_json(request).encode()
+        if len(data) > capabilities['max_body_bytes']:
+            raise ValueError('QUANT_PROFESSIONAL_BODY_TOO_LARGE')
+        if on_dispatch:
+            on_dispatch({'task_id': task_id, 'role': role, 'model': model['model'],
+                         'instance_id': model['instance_id'], 'complexity': tier})
+        receipt = exchange('POST', data=data, headers={'Content-Type': 'application/json'})
+        thread = receipt.get('thread')
+        while True:
+            if (receipt.get('task_id') != task_id or receipt.get('thread') != thread
+                    or not isinstance(thread, str) or not thread or receipt.get('role') != role
+                    or receipt.get('complexity') != tier or receipt.get('selected_model') != model['model']
+                    or receipt.get('selected_instance_id') != model['instance_id']):
+                raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+            if business_ref and receipt.get('business_ref') != business_ref:
+                raise ValueError('QUANT_PROFESSIONAL_BUSINESS_REFERENCE_MISMATCH')
+            state = receipt.get('state')
+            if state == 'completed':
+                usage = receipt.get('usage') or {}
+                charged = sum(usage.get(key, 0) for key in ('input_tokens', 'output_tokens')) or estimate + reserve
+                if charged > token_budget:
+                    raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
+                return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
+                    'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
+                    'usage_scope': receipt.get('usage_scope')}
+            if state != 'running':
+                raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
+            time.sleep(.5)
+            receipt = exchange('GET', params={'task_id': task_id})

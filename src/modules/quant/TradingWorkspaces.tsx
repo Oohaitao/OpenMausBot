@@ -1,0 +1,1187 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ColorType, LineSeries, createChart, type UTCTimestamp } from "lightweight-charts";
+import { RotateCw } from "lucide-react";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useColorScheme } from "@/lib/color-scheme";
+import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
+import type {
+  FillAttribution, PortfolioSource, PositionCoverage, TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
+  TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
+  TradingRiskReview, TradingTrader,
+} from "../../../shared/quant-trading";
+import { intlLocale, t } from "@/lib/i18n";
+import { api, ApiError } from "@/state/api";
+import { useQuantQuery } from "./query";
+
+const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
+const TRADER_LISTS = ["agents", "bindings", "active_strategies", "cycles"] as const;
+const RISK_LISTS = ["admissions", "events", "journals", "bindings", "review_snapshots"] as const;
+const ATTRIBUTION_LISTS = ["decisions", "reflections", "plans", "live_ledgers", "strategy_performance", "plan_events"] as const;
+const ACCOUNT_LISTS = ["accounts"] as const;
+const ITEMS = ["items"] as const;
+const PORTFOLIO_SOURCES: readonly PortfolioSource[] = ["hyperliquid", "binance", "ledger"];
+const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+const PAGE = "mx-auto max-w-7xl space-y-4";
+
+type LocaleKey = Parameters<typeof t>[0];
+
+function venue(source: PortfolioSource | null) {
+  if (source === "hyperliquid") return "Hyperliquid";
+  if (source === "binance") return "Binance";
+  return source === "ledger" ? t("trading.ledger") : "—";
+}
+
+function formatNumber(value: string | number | null | undefined, percentage = false) {
+  if (value == null || !Number.isFinite(Number(value))) return "—";
+  return new Intl.NumberFormat(intlLocale(), {
+    style: percentage ? "percent" : "decimal", maximumFractionDigits: percentage ? 2 : 8,
+  }).format(Number(value));
+}
+
+function formatTime(value: string | number | null | undefined) {
+  if (value == null) return "—";
+  const date = new Date(typeof value === "number" ? value * 1_000 : value);
+  return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(intlLocale(), {
+    dateStyle: "short", timeStyle: "short",
+  }).format(date) : "—";
+}
+
+function status(value: boolean) {
+  return t(value ? "trading.enabled" : "trading.disabled");
+}
+
+function Panel({ title, children }: { title: LocaleKey; children: ReactNode }) {
+  return <section className="min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4">
+    <h3 className="text-sm font-semibold text-ink">{t(title)}</h3>
+    {children}
+  </section>;
+}
+
+function Fields({ fields }: { fields: [LocaleKey, ReactNode][] }) {
+  return <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-4">
+    {fields.map(([label, value]) => <div key={label} className="min-w-0">
+      <dt className="text-xs text-ink-secondary">{t(label)}</dt>
+      <dd className="mt-0.5 break-words font-medium tabular-nums">{value ?? "—"}</dd>
+    </div>)}
+  </dl>;
+}
+
+function Records({ columns, records }: {
+  columns: LocaleKey[];
+  records: { key: string | number; cells: ReactNode[] }[];
+}) {
+  if (!records.length) return <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>;
+  return <div className="overflow-x-auto">
+    <table className="w-full text-start text-sm tabular-nums">
+      <thead className="border-y border-hairline text-ink-secondary"><tr>
+        {columns.map((column) => <th key={column} scope="col" className="px-3 py-2 text-start font-medium">
+          {t(column)}
+        </th>)}
+      </tr></thead>
+      <tbody className="divide-y divide-hairline text-ink">
+        {records.map((entry) => <tr key={entry.key}>
+          {entry.cells.map((cell, index) => index === 0
+            ? <th key={index} scope="row" className="px-3 py-2 text-start font-medium">{cell ?? "—"}</th>
+            : <td key={index} className="px-3 py-2">{cell ?? "—"}</td>)}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function QueryStatus({ error, loading }: { error?: string; loading: boolean }) {
+  if (error) return <p role="alert" className="break-words text-sm text-danger">{error}</p>;
+  return loading ? <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p> : null;
+}
+
+function useAccountWorkspace<T>(name: string, lists: readonly (keyof T)[], staleAfter: number) {
+  const [accountId, selectAccount] = useState("");
+  const [revision, setRevision] = useState(0);
+  const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNT_LISTS);
+  const accounts = accountsQuery?.data?.accounts;
+  const account = accounts?.find((item) => String(item.id) === accountId) ?? accounts?.[0];
+  const path = account ? "/api/quant/trading/" + name + "?account_id=" + account.id : null;
+  const query = useQuantQuery<T>(path, revision, lists, staleAfter);
+  return {
+    accounts, account, selectAccount, query, revision,
+    error: accountsQuery?.error ?? query?.error,
+    loading: !accountsQuery || (Boolean(account) && !query),
+    refresh: () => setRevision((value) => value + 1),
+  };
+}
+
+function AccountToolbar({ title, accounts, account, selectAccount, refresh }: {
+  title: LocaleKey; accounts?: QuantAccount[]; account?: QuantAccount;
+  selectAccount: (account: string) => void; refresh: () => void;
+}) {
+  return <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+    <h2 className="text-base font-semibold text-ink">{t(title)}</h2>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-ink-secondary">
+        {t("quant.account")}
+        <select className={CONTROL + " max-w-full"} value={account?.id ?? ""} disabled={!account}
+          onChange={(event) => selectAccount(event.target.value)}>
+          {!account && <option value="">—</option>}
+          {accounts?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </label>
+      <button type="button" className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"} onClick={refresh}>
+        <RotateCw aria-hidden="true" size={15} />{t("quant.refresh")}
+      </button>
+    </div>
+  </header>;
+}
+
+function PortfolioAccountStatus({ error, loading, accounts }: { error?: string; loading: boolean; accounts?: QuantAccount[] }) {
+  return <>
+    <QueryStatus error={error} loading={loading} />
+    {accounts?.length === 0 && <p className="text-sm text-ink-secondary">{t("trading.noAccounts")}</p>}
+  </>;
+}
+
+function PositionRecords({ positions }: { positions: TradingPosition[] }) {
+  return <Records columns={["quant.symbol", "trading.source", "trading.evidenceBasis", "trading.side",
+    "trading.quantity", "trading.entryPrice", "trading.markPrice", "trading.unrealizedPnl", "trading.observedAt"]}
+    records={positions.map((position) => ({
+      key: (position.source ?? "ledger") + "/" + position.id,
+      cells: [position.symbol, venue(position.source ?? "ledger"),
+        t(position.basis === "historical_snapshot" ? "trading.historicalSnapshot"
+          : position.basis === "exchange_observation" ? "trading.exchangeObservation" : "trading.ledger"),
+        position.side, formatNumber(position.quantity), formatNumber(position.entry_price),
+        formatNumber(position.mark_price), formatNumber(position.unrealized_pnl), formatTime(position.observed_at)],
+    }))} />;
+}
+
+const POSITION_STATES = {
+  available: "trading.positionAvailable", partial: "trading.positionPartial",
+  not_configured: "trading.positionNotConfigured", unavailable: "trading.positionUnavailable",
+} as const;
+
+function PositionObservations({ coverage }: { coverage: PositionCoverage }) {
+  return <ul className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-ink-secondary">
+    {(["hyperliquid", "binance"] as const).map((source) => {
+      const state = coverage[source];
+      return state && <li key={source}>{venue(source)} · {t(POSITION_STATES[state])}</li>;
+    })}
+  </ul>;
+}
+
+export function MarketAccountPositions({ accountId, source, symbol, revision }: {
+  accountId: number; source: QuantSource; symbol: string; revision: number;
+}) {
+  const search = new URLSearchParams({ account_id: String(accountId), source, symbol });
+  const query = useQuantQuery<{ items: TradingPosition[]; coverage: PositionCoverage }>(
+    "/api/quant/trading/positions?" + search, revision, ITEMS, 30_000);
+  return <Panel title="trading.positions">
+    <QueryStatus error={query?.error} loading={!query} />
+    {query?.data && <>
+      <PositionObservations coverage={query.data.coverage} />
+      <PositionRecords positions={query.data.items} />
+    </>}
+  </Panel>;
+}
+
+function EquityChart({ series }: { series: TradingEquity[] }) {
+  const host = useRef<HTMLDivElement>(null);
+  const locale = intlLocale();
+  const theme = useColorScheme();
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const points = new Map<UTCTimestamp, number>();
+    for (const observation of series) {
+      const timestamp = Date.parse(observation.observed_at) / 1_000;
+      const equity = Number(observation.equity);
+      if (observation.equity != null && Number.isFinite(timestamp) && Number.isFinite(equity)) {
+        const time = Math.floor(timestamp) as UTCTimestamp;
+        if (!points.has(time)) points.set(time, equity);
+      }
+    }
+    if (points.size === 0) return;
+    const style = getComputedStyle(element);
+    const color = (name: string) => style.getPropertyValue("--color-" + name).trim();
+    const grid = color("hairline");
+    const units = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
+    const chart = createChart(element, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: color("card") }, textColor: color("ink-secondary") },
+      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+      rightPriceScale: { borderColor: grid },
+      timeScale: { borderColor: grid, timeVisible: true },
+      localization: { locale, priceFormatter: (value) => units.format(value) },
+    });
+    chart.addSeries(LineSeries, { color: color("accent"), priceLineVisible: false }).setData(
+      Array.from(points, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time),
+    );
+    chart.timeScale().fitContent();
+    return () => chart.remove();
+  }, [locale, series, theme]);
+
+  return <div className="h-52 w-full" ref={host} role="img" aria-label={t("trading.equityHistory")} />;
+}
+
+function SnapshotStatus({ status }: { status: TradingPortfolio["hyperliquid_equity"] }) {
+  if (status === "available") return null;
+  return <p role="status" className="text-sm text-ink-secondary">
+    {t(status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
+  </p>;
+}
+
+function EquityHistory({ history, snapshot }: {
+  history: TradingPortfolio["equity_history"]; snapshot: TradingPortfolio["hyperliquid_equity"];
+}) {
+  const [id, select] = useState<PortfolioSource>();
+  const source = id ?? PORTFOLIO_SOURCES.find((item) => history[item]?.length) ?? "ledger";
+  const series = history[source] ?? [];
+  const latest: TradingEquity | undefined = series[0];
+  return <Panel title="trading.equityHistory">
+    <label className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
+      {t("trading.source")}
+      <select className={CONTROL} value={source} onChange={(event) => select(event.target.value as PortfolioSource)}>
+        {PORTFOLIO_SOURCES.map((item) => <option key={item} value={item}>{venue(item)}</option>)}
+      </select>
+    </label>
+    {source === "hyperliquid" && <SnapshotStatus status={snapshot} />}
+    {latest && <Fields fields={[
+      ["trading.equity", formatNumber(latest.equity)], ["trading.availableBalance", formatNumber(latest.available_balance)],
+      ["trading.usedMargin", formatNumber(latest.used_margin)], ["trading.observedAt", formatTime(latest.observed_at)],
+    ]} />}
+    {series.some((point) => point.equity != null) && <EquityChart series={series} />}
+    <Records columns={["trading.observedAt", "trading.equity", "trading.availableBalance", "trading.usedMargin"]}
+      records={series.slice(0, 30).map((point, index) => ({
+        key: point.observed_at + "/" + index,
+        cells: [formatTime(point.observed_at), formatNumber(point.equity), formatNumber(point.available_balance),
+          formatNumber(point.used_margin)],
+      }))} />
+  </Panel>;
+}
+
+function FillRecords({ fills }: { fills: TradingFill[] }) {
+  return <Records columns={["quant.symbol", "trading.order", "trading.side", "trading.quantity",
+    "trading.price", "trading.fee", "trading.observedAt"]}
+    records={fills.map((fill) => ({ key: fill.id, cells: [
+      fill.symbol, fill.order_id, fill.side, formatNumber(fill.quantity), formatNumber(fill.price),
+      formatNumber(fill.fee), formatTime(fill.observed_at),
+    ] }))} />;
+}
+
+export function PortfolioWorkspace() {
+  const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000);
+  const data = workspace.query?.data;
+  return <section className={PAGE}>
+    <AccountToolbar title="trading.portfolio" {...workspace} />
+    <PortfolioAccountStatus {...workspace} />
+    {data && <>
+      <Panel title="trading.accountStatus">
+        <Fields fields={[
+          ["trading.engineType", data.account.engine_type], ["trading.executionMode", data.account.execution_mode],
+          ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
+          ["trading.initialCapital", formatNumber(data.account.initial_capital)],
+          ["trading.ledgerCash", formatNumber(data.account.current_cash)],
+          ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
+        ]} />
+      </Panel>
+      <EquityHistory key={data.account.id} history={data.equity_history} snapshot={data.hyperliquid_equity} />
+      <Panel title="trading.positions">
+        <PositionObservations coverage={data.position_coverage} />
+        <PositionRecords positions={data.positions} />
+      </Panel>
+      <Panel title="trading.venueOpenOrders">
+        <PositionObservations coverage={{ hyperliquid: data.open_orders.hyperliquid.status, binance: data.open_orders.binance.status }} />
+        <Records columns={["trading.order", "trading.source", "quant.symbol", "trading.side", "trading.orderType",
+          "trading.quantity", "trading.price", "trading.triggerPrice", "trading.reduceOnly", "trading.observedAt"]}
+          records={Object.values(data.open_orders).flatMap((observation) => observation.items.map((order) => ({
+            key: order.id, cells: [
+              order.order_id, venue(order.source), order.symbol, order.side, order.order_type,
+              formatNumber(order.quantity), formatNumber(order.price), formatNumber(order.trigger_price),
+              status(order.reduce_only), formatTime(order.observed_at),
+            ],
+          })))} />
+      </Panel>
+      <Panel title="trading.orders">
+        <Records columns={["trading.order", "quant.symbol", "trading.side", "trading.quantity",
+          "trading.executedQuantity", "trading.price", "trading.state", "trading.observedAt"]}
+          records={data.orders.map((order) => ({ key: order.id, cells: [
+            order.order_no, order.symbol, order.side, formatNumber(order.quantity), formatNumber(order.filled_quantity),
+            formatNumber(order.price), order.state, formatTime(order.observed_at),
+          ] }))} />
+      </Panel>
+      <Panel title="trading.fills"><FillRecords fills={data.fills} /></Panel>
+      <Panel title="trading.exchangeFills">
+        {data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
+          <p className="text-sm text-ink-secondary">
+            {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
+          </p>}
+      </Panel>
+    </>}
+  </section>;
+}
+
+function BindingRecords({ bindings }: { bindings: TradingBinding[] }) {
+  return <Records columns={["trading.source", "trading.environment", "trading.engineType",
+    "trading.authorized", "trading.state", "trading.observedAt"]}
+    records={bindings.map((item) => ({ key: item.id, cells: [
+      venue(item.exchange), item.environment, item.engine_type, status(item.write_enabled), item.status, formatTime(item.verified_at),
+    ] }))} />;
+}
+
+export function TraderWorkspace() {
+  const workspace = useAccountWorkspace<TradingTrader>("trader", TRADER_LISTS, 60_000);
+  const data = workspace.query?.data;
+  return <section className={PAGE}>
+    <AccountToolbar title="trading.trader" {...workspace} />
+    <CreateTrader onCreated={(id) => { workspace.selectAccount(String(id)); workspace.refresh(); }} />
+    <PortfolioAccountStatus {...workspace} />
+    {data && <>
+      <Panel title="trading.accountStatus">
+        <Fields fields={[
+          ["trading.engineType", data.account.engine_type], ["trading.executionMode", data.account.execution_mode],
+          ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
+          ["trading.maxLeverage", formatNumber(data.account.max_leverage)], ["trading.defaultLeverage", formatNumber(data.account.default_leverage)],
+        ]} />
+      </Panel>
+      {data.classic_strategy && <Panel title="trading.classicSettings">
+        <Fields fields={[
+          ["trading.source", venue(data.classic_strategy.exchange)], ["trading.state", status(data.classic_strategy.enabled)],
+          ["trading.triggerInterval", formatNumber(data.classic_strategy.trigger_interval)],
+          ["trading.scheduledTrigger", status(data.classic_strategy.scheduled_trigger_enabled)],
+          ["trading.signalPools", data.classic_strategy.signal_pool_ids ?? data.classic_strategy.signal_pool_id],
+        ]} />
+      </Panel>}
+      {data.account.engine_type === "FACTOR_DRIVEN" && <Panel title="trading.adaptiveSettings">
+        {data.adaptive_settings && <Fields fields={[
+          ["trading.source", venue(data.adaptive_settings.market_source)],
+          ["trading.executionVenue", venue(data.adaptive_settings.execution_exchange)],
+          ["trading.matching", data.adaptive_settings.auto_match == null ? null : status(data.adaptive_settings.auto_match)],
+          ["trading.symbols", data.adaptive_settings.symbols?.join(", ")],
+          ["trading.revision", data.adaptive_settings.revision],
+        ]} />}
+        <TraderSettingsForm key={data.account.id + "/" + (data.adaptive_settings?.revision ?? 0)}
+          account={data.account.id} settings={data.adaptive_settings} onSaved={workspace.refresh} />
+      </Panel>}
+      {data.account.engine_type === "FACTOR_DRIVEN" && <Panel title="trading.cycleHistory">
+        <Fields fields={[["trading.workerHeartbeat", formatTime(data.worker_heartbeat_at)]]} />
+        <Records columns={["trading.event", "trading.source", "quant.symbol", "trading.state", "trading.reason", "trading.observedAt"]}
+          records={data.cycles.map((item) => ({ key: item.id, cells: [
+            item.event_type, venue(item.market_source), item.symbol, item.status, item.reason, formatTime(item.occurred_at),
+          ] }))} />
+      </Panel>}
+      <Panel title="trading.agentBindings">
+        <Records columns={["trading.role", "trading.state", "trading.model", "trading.timeout", "trading.retries"]}
+          records={data.agents.map((agent) => ({ key: agent.id, cells: [
+            agent.agent_key, status(agent.enabled), agent.model_bindings.filter((item) => item.enabled)
+              .map((item) => item.display_name || item.model_key).join(", ") || "—",
+            formatNumber(agent.timeout_seconds), formatNumber(agent.max_retries),
+          ] }))} />
+      </Panel>
+      <Panel title="trading.bindings">
+        <BindingRecords bindings={data.bindings} />
+        <VerifyExecutionIdentity key={data.account.id} account={data.account.id} onVerified={workspace.refresh} />
+      </Panel>
+      <Panel title="trading.activeStrategies">
+        <Records columns={["quant.symbol", "trading.source", "trading.strategy", "trading.state", "trading.revision"]}
+          records={data.active_strategies.map((item) => ({ key: item.id, cells: [
+            item.symbol, venue(item.market_source), item.strategy_name, item.state, item.revision,
+          ] }))} />
+      </Panel>
+    </>}
+  </section>;
+}
+
+const MATCH_PERIODS = ["3m", "5m", "15m", "1h", "4h", "1d"];
+const EXECUTION_PERIODS = ["3m", "5m", "15m", "1h"];
+const TRADER_NUMBERS = [
+  ["max_wait_seconds", "trading.maxWait", 600, 3600, "1"],
+  ["min_score", "trading.minScore", .6, 1, "any"],
+  ["min_improvement", "trading.minImprovement", .1, 1, "any"],
+  ["cooldown_seconds", "trading.cooldownSeconds", 3600, 86400, "1"],
+] as const;
+
+function VerifyExecutionIdentity({ account, onVerified }: { account: number; onVerified: () => void }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [verified, setVerified] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const exchange = new FormData(event.currentTarget).get("exchange");
+    setPending(true);
+    setVerified(false);
+    setError("");
+    try {
+      await api("/api/quant/trading/verify-identity", {
+        method: "POST", body: JSON.stringify({ account_id: account, exchange }),
+      });
+      setVerified(true);
+      onVerified();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <form onSubmit={(event) => void submit(event)} className="space-y-2">
+    <fieldset disabled={pending} className="flex flex-wrap items-end gap-2">
+      <TraderMarketSelect name="exchange" />
+      <button type="submit" className={CONTROL + " hover:bg-raised"}>
+        {t(pending ? "trading.verifyingIdentity" : "trading.verifyIdentity")}
+      </button>
+    </fieldset>
+    {verified && <p role="status" className="text-sm">{t("trading.identityVerified")}</p>}
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+  </form>;
+}
+
+function PeriodSelect({ label, name, values, selected }: {
+  label: LocaleKey; name: string; values: string[]; selected?: string | null;
+}) {
+  return <label className="grid gap-1 text-xs text-ink-secondary">{t(label)}
+    <select name={name} className={CONTROL} defaultValue={selected ?? "3m"}>
+      {values.map((value) => <option key={value}>{value}</option>)}
+    </select>
+  </label>;
+}
+
+function TraderMarketSelect({ name, selected }: { name: string; selected?: QuantSource | null }) {
+  return <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.source")}
+    <select name={name} className={CONTROL} defaultValue={selected ?? "hyperliquid"}>
+      <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
+    </select>
+  </label>;
+}
+
+function CreateTrader({ onCreated }: { onCreated: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    const values = new FormData(event.currentTarget);
+    try {
+      const { id } = await api<{ id: number }>("/api/quant/trading/trader-create", {
+        method: "POST", body: JSON.stringify({ name: values.get("name"), initial_capital: Number(values.get("initial_capital")),
+          exchange: values.get("exchange"), matching_timeframe: values.get("matching_timeframe") }),
+      });
+      setOpen(false);
+      onCreated(id);
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <div className="space-y-3">
+    <button type="button" className={CONTROL + " hover:bg-raised"} aria-expanded={open} disabled={pending}
+      onClick={() => { setError(""); setOpen((value) => !value); }}>{t("trading.createTrader")}</button>
+    {open && <Panel title="trading.createTrader">
+      <form className="space-y-3" onSubmit={(event) => void submit(event)}>
+        <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.traderName")}
+            <input name="name" className={CONTROL} maxLength={100} required />
+          </label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.initialCapital")}
+            <input name="initial_capital" className={CONTROL} type="number" min="0.01" step="0.01"
+              max={100_000_000} defaultValue={10_000} required />
+          </label>
+          <TraderMarketSelect name="exchange" />
+          <PeriodSelect name="matching_timeframe" label="trading.matchingTimeframe" values={MATCH_PERIODS} />
+        </fieldset>
+        <button type="submit" className={CONTROL + " hover:bg-raised"} disabled={pending}>
+          {t(pending ? "trading.saving" : "trading.saveTrader")}
+        </button>
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      </form>
+    </Panel>}
+  </div>;
+}
+
+function TraderSettingsForm({ account, settings, onSaved }: {
+  account: number; settings: TradingTrader["adaptive_settings"]; onSaved: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const symbols = String(values.get("symbols")).toUpperCase().split(/[\s,，]+/).filter(Boolean);
+    if (!symbols.length || symbols.length > 20 || new Set(symbols).size !== symbols.length
+        || symbols.some((symbol) => !/^[A-Z0-9]{1,20}$/.test(symbol))) {
+      setError(t("trading.invalidSymbols"));
+      return;
+    }
+    setPending(true);
+    setError("");
+    try {
+      await api("/api/quant/trading/trader-settings", {
+        method: "POST", body: JSON.stringify({ account_id: account, expected_revision: settings?.revision ?? 0,
+          symbols, market_source: values.get("market_source"), default_timeframe: values.get("default_timeframe"),
+          execution_timeframe: values.get("execution_timeframe"),
+          ...Object.fromEntries(TRADER_NUMBERS.map(([name]) => [name, Number(values.get(name))])),
+        }),
+      });
+      onSaved();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <form onSubmit={(event) => void submit(event)} className="space-y-3">
+    <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.symbols")}
+        <input name="symbols" className={CONTROL} defaultValue={settings?.symbols?.join(", ") ?? "BTC, ETH"}
+          maxLength={419} spellCheck={false} required />
+      </label>
+      <TraderMarketSelect name="market_source" selected={settings?.market_source ?? "binance"} />
+      <PeriodSelect name="default_timeframe" label="trading.matchingTimeframe" values={MATCH_PERIODS}
+        selected={settings?.default_timeframe} />
+      <PeriodSelect name="execution_timeframe" label="trading.executionTimeframe" values={EXECUTION_PERIODS}
+        selected={settings?.execution_timeframe} />
+      {TRADER_NUMBERS.map(([name, label, fallback, max, step]) =>
+        <label key={name} className="grid gap-1 text-xs text-ink-secondary">{t(label)}
+          <input name={name} className={CONTROL} type="number" min="0" max={max} step={step}
+            defaultValue={settings?.[name] ?? fallback} required />
+        </label>)}
+    </fieldset>
+    <button type="submit" className={CONTROL + " hover:bg-raised"} disabled={pending}>
+      {t(pending ? "trading.saving" : "trading.saveTraderSettings")}
+    </button>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+  </form>;
+}
+
+export function ExchangeWorkspace() {
+  const [source, select] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [managedId, setManagedId] = useState<number>();
+  const [creating, setCreating] = useState(false);
+  const query = useQuantQuery<{ items: TradingConnection[] }>("/api/quant/trading/connections"
+    + (source ? "?source=" + source : ""), revision, ITEMS, 60_000);
+  const managed = query?.data?.items.find((item) => item.id === managedId);
+  const refresh = () => setRevision((value) => value + 1);
+  return <section className={PAGE}>
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-base font-semibold text-ink">{t("trading.exchanges")}</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-sm text-ink-secondary">
+          {t("trading.source")}
+          <select className={CONTROL} value={source} onChange={(event) => {
+            select(event.target.value); setManagedId(undefined); setCreating(false);
+          }}>
+            <option value="">{t("trading.allVenues")}</option>
+            <option value="hyperliquid">Hyperliquid</option>
+            <option value="binance">Binance</option>
+          </select>
+        </label>
+        <button type="button" className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}
+          onClick={refresh}>
+          <RotateCw aria-hidden="true" size={15} />{t("quant.refresh")}
+        </button>
+      </div>
+    </header>
+    <QueryStatus error={query?.error} loading={!query} />
+    {query?.data && <Panel title="trading.connectionList">
+      <button type="button" className={CONTROL + " hover:bg-raised"} onClick={() => {
+        setManagedId(undefined); setCreating((value) => !value);
+      }}>{t(creating ? "trading.hideLimitsEditor" : "trading.createConnection")}</button>
+      <Records columns={["trading.connection", "trading.source", "trading.environment", "trading.state",
+        "trading.maxLeverage", "trading.defaultLeverage", "trading.boundTraders", "trading.publicAddress"]}
+        records={query.data.items.map((item) => ({ key: item.id, cells: [
+          <button type="button" className={CONTROL + " text-start hover:bg-raised"} disabled={!item.is_active}
+            aria-pressed={item.id === managedId} onClick={() => {
+              setCreating(false); setManagedId((current) => current === item.id ? undefined : item.id);
+            }}>{item.name}</button>, venue(item.exchange), item.environment, status(item.is_active),
+          formatNumber(item.max_leverage), formatNumber(item.default_leverage),
+          item.bound_traders.map((account) => account.name).join(", ") || "—",
+          <span className="break-all">{item.public_address}</span>,
+        ] }))} />
+    </Panel>}
+    {(creating || managed) && <Panel title={creating ? "trading.createConnection" : "trading.editConnection"}>
+      <ConnectionEditor key={managed?.id ?? "create"} connection={managed} preferredSource={source}
+        onSaved={(id) => { setCreating(false); setManagedId(id); select(""); refresh(); }} />
+      {managed && <ConnectionProbe key={managed.id + "/" + revision} id={managed.id} />}
+      {managed && <ConnectionLinks key={managed.id} connection={managed} revision={revision} onChanged={refresh}
+        onRemoved={() => { setManagedId(undefined); refresh(); }} />}
+    </Panel>}
+  </section>;
+}
+
+function ConnectionProbe({ id }: { id: number }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<TradingConnectionObservation>();
+  async function check() {
+    setPending(true);
+    setError("");
+    setResult(undefined);
+    try {
+      setResult(await api<TradingConnectionObservation>("/api/quant/trading/connection-probe", {
+        method: "POST", body: JSON.stringify({ id }),
+      }));
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <div className="space-y-3 border-t border-hairline pt-3">
+    <button type="button" className={CONTROL + " hover:bg-raised"} disabled={pending} onClick={() => void check()}>
+      {t(pending ? "trading.checkingConnection" : "trading.checkConnection")}
+    </button>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    {result && <div role="status">
+      <Fields fields={[
+        ["trading.venueCapability", status(result.venue_capable)], ["trading.equity", formatNumber(result.equity)],
+        ["trading.availableBalance", formatNumber(result.available_balance)], ["trading.usedMargin", formatNumber(result.used_margin)],
+        ["trading.observedAt", formatTime(result.observed_at)],
+      ]} />
+    </div>}
+  </div>;
+}
+
+function ConnectionEditor({ connection, preferredSource, onSaved }: {
+  connection?: TradingConnection; preferredSource: string; onSaved: (id: number) => void;
+}) {
+  const [exchange, selectExchange] = useState<QuantSource>(connection?.exchange ?? (preferredSource === "binance" ? "binance" : "hyperliquid"));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    function value(field: string) {
+      return String(fields.get(field) ?? "").trim();
+    }
+    const venueFields = exchange === "hyperliquid"
+      ? { master_wallet_address: value("master_wallet_address") || null, private_key: value("private_key") || undefined }
+      : { api_key: value("api_key") || undefined, secret_key: value("secret_key") || undefined };
+    setSaving(true);
+    setError("");
+    setSaved(false);
+    try {
+      const response = await api<{ id: number }>("/api/quant/trading/connection-save", {
+        method: "POST", body: JSON.stringify({ id: connection?.id, name: value("name"), exchange, environment: "mainnet",
+          max_leverage: Number(fields.get("max_leverage")), default_leverage: Number(fields.get("default_leverage")), ...venueFields }),
+      });
+      form.reset();
+      setSaved(true);
+      onSaved(response.id);
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <form autoComplete="off" className="space-y-3" onSubmit={(event) => void submit(event)}>
+    <fieldset disabled={saving} className="grid gap-3 sm:grid-cols-2">
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.source")}
+        <select name="exchange" className={CONTROL} disabled={Boolean(connection)} value={exchange}
+          onChange={(event) => selectExchange(event.target.value as QuantSource)}>
+          <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
+        </select>
+      </label>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.connection")}
+        <input name="name" className={CONTROL + " min-w-0"} defaultValue={connection?.name} maxLength={100} required />
+      </label>
+      {exchange === "hyperliquid" ? <>
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.masterAddress")}
+          <input name="master_wallet_address" className={CONTROL + " min-w-0"} defaultValue={connection?.master_wallet_address ?? ""}
+            maxLength={100} spellCheck={false} />
+        </label>
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.privateKey")}
+          <input name="private_key" className={CONTROL + " min-w-0"} type="password" autoComplete="new-password"
+            maxLength={500} required={!connection} />
+        </label>
+      </> : <>
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.apiKey")}
+          <input name="api_key" className={CONTROL + " min-w-0"} type="password" autoComplete="new-password"
+            maxLength={500} required={!connection} />
+        </label>
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.secretKey")}
+          <input name="secret_key" className={CONTROL + " min-w-0"} type="password" autoComplete="new-password"
+            maxLength={500} required={!connection} />
+        </label>
+      </>}
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.maxLeverage")}
+        <input name="max_leverage" className={CONTROL + " min-w-0"} type="number" min={1}
+          max={exchange === "hyperliquid" ? 50 : 125} defaultValue={connection?.max_leverage ?? 3} required />
+      </label>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.defaultLeverage")}
+        <input name="default_leverage" className={CONTROL + " min-w-0"} type="number" min={1}
+          max={exchange === "hyperliquid" ? 50 : 125} defaultValue={connection?.default_leverage ?? 1} required />
+      </label>
+    </fieldset>
+    <button type="submit" className={CONTROL + " hover:bg-raised"} disabled={saving}>{t(saving ? "trading.saving" : "trading.saveConnection")}</button>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    {saved && <p role="status" className="text-sm">{t("trading.connectionSaved")}</p>}
+  </form>;
+}
+
+function ConnectionLinks({ connection, revision, onChanged, onRemoved }: {
+  connection: TradingConnection; revision: number; onChanged: () => void; onRemoved: () => void;
+}) {
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNT_LISTS);
+  const [accountId, setAccountId] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [remove, setRemove] = useState(false);
+  async function change(action: "link" | "remove", payload: object) {
+    setPending(true);
+    setError("");
+    try {
+      await api("/api/quant/trading/connection-" + action, {
+        method: "POST", body: JSON.stringify({ id: connection.id, ...payload }),
+      });
+      if (action === "remove") onRemoved();
+      else { setAccountId(""); onChanged(); }
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setRemove(false);
+      setPending(false);
+    }
+  }
+  return <div className="space-y-3 border-t border-hairline pt-3">
+    <h4 className="text-sm font-semibold">{t("trading.boundTraders")}</h4>
+    {connection.bound_traders.length > 0 && <ul className="space-y-2 text-sm">
+      {connection.bound_traders.map((account) => <li key={account.id + "/" + account.role}
+        className="flex flex-wrap items-center gap-2">
+        <span>{account.name}</span>
+        {account.role === "execution" && <button type="button" className={CONTROL + " hover:bg-raised"} disabled={pending}
+          onClick={() => void change("link", { account_id: account.id, bind: false })}>{t("trading.unlink")}</button>}
+      </li>)}
+    </ul>}
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+      event.preventDefault();
+      if (accountId) void change("link", { account_id: Number(accountId), bind: true });
+    }}>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("quant.account")}
+        <select name="account" className={CONTROL} value={accountId} onChange={(event) => setAccountId(event.target.value)} disabled={pending}>
+          <option value="">—</option>
+          {accounts?.data?.accounts.filter((account) =>
+            !connection.bound_traders.some((bound) => bound.id === account.id)).map((account) => (
+            <option value={account.id} key={account.id}>{account.name}</option>
+          ))}
+        </select>
+      </label>
+      <button type="submit" className={CONTROL + " hover:bg-raised"} disabled={!accountId || pending}>{t("trading.link")}</button>
+    </form>
+    <button type="button" className={CONTROL + " text-danger hover:bg-raised"} disabled={pending || connection.bound_traders.length > 0}
+      onClick={() => setRemove(true)}>{t("trading.removeConnection")}</button>
+    {(error || accounts?.error) && <p role="alert" className="text-sm text-danger">{error || accounts?.error}</p>}
+    <ConfirmDialog open={remove} pending={pending} title={t("trading.removeConnection")}
+      body={t("trading.removeConnectionNamed", { name: connection.name })}
+      confirmLabel={t("trading.removeConnection")} onConfirm={() => void change("remove", {})}
+      onCancel={() => { if (!pending) setRemove(false); }} />
+  </div>;
+}
+
+export function RiskWorkspace() {
+  const workspace = useAccountWorkspace<TradingRisk>("risk", RISK_LISTS, 30_000);
+  const data = workspace.query?.data;
+  return <section className={PAGE}>
+    <AccountToolbar title="trading.risk" {...workspace} />
+    <PortfolioAccountStatus {...workspace} />
+    {data && <>
+      <Panel title="trading.riskConstraints">
+        <Fields fields={[
+          ["trading.maxLeverage", formatNumber(data.limits.max_leverage)],
+          ["trading.marginPerEntry", formatNumber(data.limits.margin_per_entry, true)],
+          ["trading.marginTotal", formatNumber(data.limits.margin_total, true)],
+          ["trading.stopRisk", formatNumber(data.limits.stop_risk, true)],
+          ["trading.minStopDistance", formatNumber(data.limits.stop_min, true)],
+          ["trading.minTakeProfitDistance", formatNumber(data.limits.take_profit_min, true)],
+          ["trading.entryDeviation", formatNumber(data.limits.entry_deviation, true)],
+        ]} />
+        {workspace.account && <RiskSettingsEditor key={workspace.account.id} accountId={workspace.account.id}
+          limits={data.limits} onSaved={workspace.refresh} />}
+      </Panel>
+      {workspace.account && <RiskReviewPanel key={workspace.account.id} account={workspace.account.id}
+        snapshots={data.review_snapshots} />}
+      <Panel title="trading.riskRuntime">
+        <Fields fields={[
+          ["trading.engineType", data.engine_type],
+          ["trading.reportedReady", data.heartbeat && status(data.heartbeat.reported_ready)],
+          ["trading.latestHeartbeat", formatTime(data.heartbeat?.completed_at)],
+          ["trading.liveMandate", data.mandate && status(data.mandate.enabled)],
+          ["trading.executionVenue", data.mandate && venue(data.mandate.exchange)],
+          ["trading.identityStatus", data.mandate?.identity_status],
+          ["trading.writeEnabled", data.mandate && status(data.mandate.identity_write_enabled)],
+          ["trading.verifiedAt", formatTime(data.mandate?.identity_verified_at)],
+          ["trading.dailyLossLimit", formatNumber(data.mandate?.max_daily_loss_ratio, true)],
+          ["trading.drawdownLimit", formatNumber(data.mandate?.max_drawdown_ratio, true)],
+          ["trading.consecutiveLosses", formatNumber(data.capital?.consecutive_losses)],
+          ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
+        ]} />
+      </Panel>
+      <Panel title="trading.bindings"><BindingRecords bindings={data.bindings} /></Panel>
+      <Panel title="trading.admissions">
+        <Records columns={["trading.strategy", "trading.state", "trading.reason", "trading.shadowObservedSeconds",
+          "trading.shadowClosedTrades", "trading.observedAt"]}
+          records={data.admissions.map((item) => ({ key: item.id, cells: [
+            item.strategy_name, item.state, item.shadow_blockers?.length ? item.shadow_blockers.join(", ") : item.reason,
+            formatNumber(item.observed_seconds), formatNumber(item.closed_trades),
+            formatTime(item.last_observed_at || item.checked_at || item.updated_at),
+          ] }))} />
+      </Panel>
+      <Panel title="trading.protection">
+        <Records columns={["quant.symbol", "trading.action", "trading.state", "trading.protectionStatus",
+          "trading.executionEvidence", "trading.observedAt"]}
+          records={data.journals.map((item) => ({ key: item.id, cells: [
+            item.symbol, item.position_action, item.state,
+            item.protection_status == null ? null : status(item.protection_status === "true"),
+            <details className="min-w-40">
+              <summary className="cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-focus">
+                {item.order_id ?? item.client_order_id}
+              </summary>
+              <Fields fields={[
+                ["trading.order", item.order_id], ["trading.clientOrder", item.client_order_id],
+                ["trading.executedQuantity", formatNumber(item.filled_quantity)],
+                ["trading.stopPrice", formatNumber(item.stop_loss)], ["trading.takeProfitPrice", formatNumber(item.take_profit)],
+                ["trading.stopOrder", item.stop_order_id], ["trading.takeProfitOrder", item.take_profit_order_id],
+                ["trading.ledgerStatus", item.ledger_status ?? item.fill_cost_status],
+                ["trading.reason", item.reconcile_error],
+              ]} />
+              {item.observed_protection && <Fields fields={[
+                ["trading.venueObservation", t(POSITION_STATES[item.observed_protection.coverage])],
+                ["trading.observedAt", formatTime(item.observed_protection.checked_at)],
+                ["trading.venueStopOrder", protectionPresence(item.observed_protection.stop_loss)],
+                ["trading.venueTakeProfitOrder", protectionPresence(item.observed_protection.take_profit)],
+              ]} />}
+              {workspace.account && item.can_review_order &&
+                <OrderReview account={workspace.account.id} id={item.id} />}
+            </details>,
+            formatTime(item.updated_at),
+          ] }))} />
+      </Panel>
+      <Panel title="trading.riskEvents">
+        <Records columns={["trading.event", "quant.symbol", "trading.reason", "trading.observedAt"]}
+          records={data.events.map((item) => ({ key: item.id, cells: [
+            item.event_type, item.symbol, item.error_code ?? item.reason, formatTime(item.occurred_at),
+          ] }))} />
+      </Panel>
+    </>}
+  </section>;
+}
+
+function OrderReview({ account, id }: { account: number; id: string }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<TradingOrderReview>();
+  async function check() {
+    setPending(true);
+    setResult(undefined);
+    setError("");
+    try {
+      setResult(await api<TradingOrderReview>("/api/quant/trading/review-order", {
+        method: "POST", body: JSON.stringify({ account_id: account, id }),
+      }));
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <div className="space-y-2 py-2">
+    <button type="button" className={CONTROL + " hover:bg-raised"} disabled={pending} onClick={() => void check()}>
+      {t(pending ? "trading.checkingOrder" : "trading.checkOrder")}
+    </button>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    {result && <div role="status"><Fields fields={[
+      ["trading.order", result.order_id], ["trading.venueOrderStatus", result.status],
+      ["trading.executedQuantity", formatNumber(result.filled_quantity)],
+      ["trading.journalFilledQuantity", formatNumber(result.recorded_quantity)],
+      ["trading.observedAt", formatTime(result.observed_at)],
+    ]} /></div>}
+    {result?.quantity_differs && <p className="text-sm text-warning">{t("trading.orderQuantityDiffers")}</p>}
+  </div>;
+}
+
+function RiskReviewPanel({ account, snapshots }: {
+  account: number; snapshots: TradingRisk["review_snapshots"];
+}) {
+  const [snapshotId, select] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<TradingRiskReview>();
+  const selected = snapshots.find((item) => item.snapshot_id === snapshotId) ?? snapshots[0];
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setPending(true);
+    setResult(undefined);
+    setError("");
+    try {
+      setResult(await api<TradingRiskReview>("/api/quant/trading/review-risk", {
+        method: "POST", body: JSON.stringify({ account_id: account, source: selected.source,
+          symbol: selected.symbol, snapshot_id: selected.snapshot_id }),
+      }));
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <Panel title="trading.riskReview">
+    {selected ? <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submit(event)}>
+      <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.recordedSnapshot")}
+        <select className={CONTROL} value={selected.snapshot_id} disabled={pending} onChange={(event) => {
+          select(event.target.value); setResult(undefined); setError("");
+        }}>
+          {snapshots.map((item) => <option value={item.snapshot_id} key={item.snapshot_id}>
+            {item.symbol} · {venue(item.source)} · {formatTime(item.observed_at)}
+          </option>)}
+        </select>
+      </label>
+      <button className={CONTROL + " hover:bg-raised"} type="submit" disabled={pending}>
+        {t(pending ? "trading.reviewingRisk" : "trading.runRiskReview")}
+      </button>
+    </form> : <p className="text-sm text-ink-secondary">{t("trading.noRiskReviewEvidence")}</p>}
+    {error && <p className="text-sm text-danger" role="alert">{error}</p>}
+    {result && <div role="status"><Fields fields={[
+      ["trading.executionVenue", venue(result.exchange)], ["trading.observedAt", formatTime(result.observed_at)],
+      ["trading.priorRiskReason", result.prior_reason], ["trading.reason", result.reason],
+      ["trading.leverage", formatNumber(result.leverage)],
+      ["trading.targetPortion", formatNumber(result.target_portion, true)],
+    ]} /></div>}
+  </Panel>;
+}
+
+function protectionPresence(value: boolean | null) {
+  return t(value === true ? "trading.protectionPresent"
+    : value === false ? "trading.protectionAbsent" : "trading.protectionUnknown");
+}
+
+const RISK_FIELDS = [
+  ["max_leverage", "trading.maxLeverage", "1", "100"],
+  ["margin_per_entry", "trading.marginPerEntry", "0.0001", "1"],
+  ["margin_total", "trading.marginTotal", "0.0001", "1"],
+  ["position_portion_tolerance", "trading.positionTolerance", "0", "1"],
+  ["entry_deviation", "trading.entryDeviation", "0.0001", "0.01"],
+  ["stop_min", "trading.minStopDistance", "0.0001", "0.1"],
+  ["take_profit_min", "trading.minTakeProfitDistance", "0.0001", "1"],
+  ["stop_risk", "trading.stopRisk", "0.0001", "0.4"],
+] as const;
+
+function RiskSettingsEditor({ accountId, limits, onSaved }: {
+  accountId: number; limits: TradingRisk["limits"]; onSaved: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<{ text: string; failed: boolean }>();
+  return <div className="space-y-3 border-t border-hairline pt-3">
+    <button className={CONTROL + " hover:bg-raised"} type="button" onClick={() => setEditing((open) => !open)}
+      aria-expanded={editing} disabled={pending}>
+      {t(editing ? "trading.hideLimitsEditor" : "trading.editLimits")}
+    </button>
+    {editing && <form className="space-y-3" onSubmit={async (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const values = Object.fromEntries(RISK_FIELDS.map(([field]) => [field, Number(fields.get(field))]));
+      if (values.margin_per_entry! > values.margin_total!) {
+        setMessage({ text: t("trading.marginBudgetError"), failed: true });
+        return;
+      }
+      setPending(true);
+      setMessage(undefined);
+      try {
+        await api("/api/quant/trading/risk-settings", {
+          method: "POST", body: JSON.stringify({ account_id: accountId, limits: values }),
+        });
+        setMessage({ text: t("trading.riskSaved"), failed: false });
+        setEditing(false);
+        onSaved();
+      } catch (error) {
+        setMessage({ text: error instanceof ApiError ? error.message : t("quant.unavailable"), failed: true });
+      } finally {
+        setPending(false);
+      }
+    }}>
+      <p className="text-xs text-ink-secondary">{t("trading.ratioInput")}</p>
+      <fieldset disabled={pending} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {RISK_FIELDS.map(([field, label, minimum, maximum]) => <label key={field} className="grid gap-1 text-xs text-ink-secondary">
+          {t(label)}
+          <input className={CONTROL + " min-w-0 tabular-nums"} name={field} type="number" required min={minimum}
+            max={maximum} step={field === "max_leverage" ? "1" : "any"} defaultValue={limits[field]} />
+        </label>)}
+      </fieldset>
+      <button className={CONTROL + " hover:bg-raised"} type="submit" disabled={pending}>{t("trading.saveLimits")}</button>
+    </form>}
+    {message && <p role={message.failed ? "alert" : "status"} className={message.failed ? "text-sm text-danger" : "text-sm text-ink"}>
+      {message.text}
+    </p>}
+  </div>;
+}
+
+export function AttributionWorkspace() {
+  const workspace = useAccountWorkspace<TradingAttribution>("attribution", ATTRIBUTION_LISTS, 60_000);
+  const data = workspace.query?.data;
+  const eventsByPlan = new Map<string, TradingAttribution["plan_events"]>();
+  for (const event of data?.plan_events ?? []) {
+    const events = eventsByPlan.get(event.plan_id);
+    if (events) events.push(event);
+    else eventsByPlan.set(event.plan_id, [event]);
+  }
+  return <section className={PAGE}>
+    <AccountToolbar title="trading.attribution" {...workspace} />
+    <PortfolioAccountStatus {...workspace} />
+    {data && <>
+      <Panel title="trading.performance">
+        <SnapshotStatus status={data.hyperliquid_equity} />
+        <Records columns={["trading.source", "trading.equityChange", "trading.return", "trading.drawdown",
+          "trading.start", "trading.end", "trading.observationCount"]}
+          records={PORTFOLIO_SOURCES.flatMap((source) => {
+            const record = data.performance[source];
+            return record ? [{ key: source, cells: [venue(source), formatNumber(record.change),
+              formatNumber(record.return_ratio, true), formatNumber(record.max_drawdown_ratio, true),
+              formatTime(record.from), formatTime(record.to), record.observations] }] : [];
+          })} />
+      </Panel>
+      <Panel title="trading.decisions">
+        <Records columns={["quant.symbol", "trading.source", "trading.action", "trading.order",
+          "trading.realizedPnl", "trading.observedAt"]}
+          records={data.decisions.map((item) => ({ key: item.id, cells: [
+            item.symbol, venue(item.source ?? "ledger"), item.operation, item.exchange_order_id ?? item.order_id,
+            formatNumber(item.realized_pnl), formatTime(item.observed_at),
+          ] }))} />
+      </Panel>
+      <Panel title="trading.strategyPerformance">
+        <Records columns={["trading.strategy", "trading.executionMode", "trading.reconciledLedgers", "trading.ledgerNetPnl"]}
+          records={data.strategy_performance.map((item) => ({
+            key: item.strategy_version_id + "/" + item.execution_mode,
+            cells: [item.strategy_version_id, item.execution_mode, item.ledger_count, formatNumber(item.net_pnl)],
+          }))} />
+      </Panel>
+      <Panel title="trading.plans">
+        <Records columns={["quant.symbol", "trading.strategy", "trading.executionMode", "trading.state",
+          "trading.quantity", "trading.entryPrice", "trading.stopPrice", "trading.takeProfitPrice",
+          "trading.expiresAt", "trading.observedAt", "trading.costBreakdown", "trading.action"]}
+          records={data.plans.map((item) => ({ key: item.id, cells: [
+            item.symbol, item.origin_strategy_version_id, item.execution_mode, item.state,
+            formatNumber(item.remaining_quantity), formatNumber(item.average_cost),
+            formatNumber(item.stop_loss), formatNumber(item.take_profit),
+            item.expires_at && formatTime(Number(item.expires_at)), formatTime(item.created_at),
+            item.attribution && <PlanAttribution attribution={item.attribution} />,
+            <div className="min-w-40 space-y-2">
+              <PlanEvents events={eventsByPlan.get(item.id) ?? []} />
+              {workspace.account && item.can_cancel && <CancelShadowPlan account={workspace.account.id}
+                plan={item} onCancelled={workspace.refresh} />}
+            </div>,
+          ] }))} />
+      </Panel>
+      <Panel title="trading.liveLedger">
+        <Records columns={["quant.symbol", "trading.strategy", "trading.state", "trading.ledgerStatus",
+          "trading.observedAt", "trading.costBreakdown"]}
+          records={data.live_ledgers.map((item) => ({ key: item.id, cells: [
+            item.symbol, item.origin_strategy_version_id, item.state, item.ledger_status, formatTime(item.updated_at),
+            item.attribution && <PlanAttribution attribution={item.attribution} />,
+          ] }))} />
+      </Panel>
+      <Panel title="trading.reflections">
+        <Records columns={["quant.symbol", "trading.order", "trading.state", "trading.summary", "trading.observedAt"]}
+          records={data.reflections.map((item) => ({ key: item.id, cells: [
+            item.symbol, item.trade_id, item.status, item.summary ?? item.error_code, formatTime(item.created_at),
+          ] }))} />
+      </Panel>
+    </>}
+  </section>;
+}
+
+function PlanEvents({ events }: { events: TradingAttribution["plan_events"] }) {
+  if (!events.length) return null;
+  return <details>
+    <summary className="cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-focus">
+      {t("trading.planEvents")}
+    </summary>
+    <Records columns={["trading.event", "trading.state", "trading.reason", "trading.revision", "trading.observedAt"]}
+      records={events.map((event) => ({ key: event.id, cells: [
+        event.event_type, [event.old_state, event.new_state].filter(Boolean).join(" → ") || null,
+        event.reason, event.revision, formatTime(event.occurred_at),
+      ] }))} />
+  </details>;
+}
+
+function CancelShadowPlan({ account, plan, onCancelled }: {
+  account: number; plan: TradingAttribution["plans"][number]; onCancelled: () => void;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function cancel() {
+    setPending(true);
+    setError("");
+    try {
+      await api("/api/quant/trading/cancel-entry", {
+        method: "POST", body: JSON.stringify({ account_id: account, id: plan.id,
+          expected_revision: plan.revision, reason: reason.trim() }),
+      });
+      setOpen(false);
+      onCancelled();
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <>
+    <button type="button" ref={button} className={CONTROL + " whitespace-nowrap hover:bg-raised"} onClick={() => {
+      setReason(""); setError(""); setOpen(true);
+    }}>{t("trading.cancelShadowEntry")}</button>
+    <ConfirmDialog open={open} pending={pending} title={t("trading.cancelShadowEntry")} returnFocusRef={button}
+      confirmLabel={t("trading.cancelShadowEntry")} confirmDisabled={!reason.trim()} onConfirm={() => void cancel()}
+      onCancel={() => { if (!pending) setOpen(false); }}
+      body={<div className="space-y-2">
+        <p>{plan.symbol}</p>
+        <label className="grid gap-1">{t("trading.reason")}
+          <textarea className={CONTROL + " py-2"} rows={3} maxLength={1_200} disabled={pending}
+            value={reason} onChange={(event) => setReason(event.target.value)} />
+        </label>
+        {error && <p role="alert" className="text-danger">{error}</p>}
+      </div>} />
+  </>;
+}
+
+function PlanAttribution({ attribution }: { attribution: FillAttribution }) {
+  const reconciliation = {
+    RECONCILED: "trading.reconciled",
+    MARK_REQUIRED: "trading.markRequired",
+    MISMATCH: "trading.reconciliationMismatch",
+  } as const;
+  const slippageCoverage = {
+    NO_FILLS: "trading.noFills",
+    COMPLETE: "trading.slippageComplete",
+    REFERENCE_PRICE_MISSING: "trading.referencePriceMissing",
+  } as const;
+  return <details className="min-w-44">
+    <summary className="cursor-pointer py-1 focus-visible:outline-2 focus-visible:outline-focus">
+      {t(reconciliation[attribution.status])}
+    </summary>
+    <div className="space-y-2 py-2">
+      <Fields fields={[
+        ["trading.attributedNetPnl", formatNumber(attribution.attributed_net_pnl)],
+        ["trading.ledgerNetPnl", formatNumber(attribution.ledger_net_pnl)],
+        ["trading.reconciliationDifference", formatNumber(attribution.reconciliation_difference)],
+        ["trading.fundingPaid", formatNumber(attribution.funding_paid)],
+        ["trading.unallocatedFunding", formatNumber(attribution.unallocated_funding_paid)],
+        ["trading.slippageCoverage", t(slippageCoverage[attribution.slippage_measurement_status])],
+      ]} />
+      <Records columns={["trading.action", "trading.cashFlow", "trading.fee", "trading.fundingPaid", "trading.slippage"]}
+        records={Object.entries(attribution.actions).map(([action, item]) => ({ key: action, cells: [
+          action, formatNumber(item.cash_flow), formatNumber(item.fees), formatNumber(item.funding_paid),
+          formatNumber(item.measured_slippage_cost),
+        ] }))} />
+      {Object.keys(attribution.actions).length > 0 &&
+        <p className="text-xs text-ink-secondary">{t("trading.slippageIncluded")}</p>}
+    </div>
+  </details>;
+}

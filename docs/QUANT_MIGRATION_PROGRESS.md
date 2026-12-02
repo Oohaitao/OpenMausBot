@@ -1,0 +1,779 @@
+# OpenMausBot 原生量化模块融合开发进度
+
+> OpenMausBot 源码开发记录。
+> 对应任务书：OpenMausBot 原生量化模块融合开发任务书.md。
+> 只记录源码开发；本轮禁止测试、构建、部署、业务调用、数据迁移及交易操作。
+> 状态表与开发流水记录实际源码进度。
+
+## 当前状态
+
+- 实际开始时间：2026-12-02 04:38 +08:00
+- 最后更新时间：2026-12-02 19:57:36 +08:00
+- OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
+- Alpha-X 源码基线：main @ 48e41c6
+- GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
+- X-Brain 源码基线：main @ ee85eb0
+- 当前批次：S02 与 S03
+- 当前任务：提交当前源码与已知问题
+- 必做源码任务：127 项
+- 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
+- CODE_DONE：66 / 127
+- EXCLUDED：7 / 7
+- DOING：51
+- BLOCKED：1
+- TODO：9
+- 下一任务：继续迁移 AI_PYTHON、独立样本外评估及原交易周期，见已知问题
+- 运行测试 / 构建 / 部署：未执行，且本轮不执行
+- 生产数据及交易配置：本轮不操作
+
+## 更新约束
+
+每项开始时标记 DOING；实际源码完成并静态核对后标记 CODE_DONE；明确排除项完成引用核对后标记 EXCLUDED；真正外部阻塞标记 BLOCKED 并记录详细原因。每完成一个菜单、功能或子任务立即追加开发流水并保存本文件，更新统计及恢复指针，然后继续下一项。不因某个任务阻塞而停止其他任务。禁止把未执行的测试或部署写成成功。
+
+## 任务状态表
+
+### 基础及收尾
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| F01 | 实际源码清点 | CODE_DONE | 开发流水 F01 |
+| F02 | 原生模块入口 | CODE_DONE | src/{App.tsx,state,components,modules/quant,locales}；开发流水 F02 |
+| F03 | 引擎与服务基础 | CODE_DONE | engines/alpha-x；server/routes/{quant,table}.ts；shared/quant-market.ts |
+| F04 | 身份与数据边界 | CODE_DONE | server/routes/quant.ts；server/{credential-env.ts,bot-box/env.ts}；engine account_scope.py |
+| F05 | 原生组件与 API 适配 | CODE_DONE | src/modules/quant；shared/quant-market.ts；server/routes/quant.ts |
+| F06 | 业务角色注册和认知 | CODE_DONE | quant-role-context.ts、server/index.ts；既有 Chief 标志与六个绑定角色 |
+| F07 | 双向任务关联 | DOING | 研究提交与专业调用已记录 Bot 线程、业务 job、审批及回执引用；其他量化业务待接 |
+| F08 | 功能覆盖静态核对 | TODO | — |
+| F09 | 原功能保护静态核对 | TODO | — |
+| F10 | 文档及最终源码交付 | TODO | — |
+
+### 页面与菜单
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | DOING | 真实账户余额、权益、持仓、订单和保护记录已接，实盘执行和迁移操作未涉及 |
+| M02 | 市场行情（`klines`） | DOING | 已接市场与行情时间线、实时观测和已选账户持仓，继续核对与原行情页的观测范围 |
+| M03 | 宏观情报（`macro-intelligence`） | CODE_DONE | MacroWorkspace.tsx、news_signal_routes.py；原生宏观摘要、同期市场、来源、计划和历史任务 |
+| M04 | AI Trader（`trader-management`） | DOING | 账户创建、设置、周期配置和既有决策证据已接，原生自动周期继续 |
+| M05 | 因子中心（`factor-library`） | DOING | 表达式维护、历史、有效性和冻结已接入。原完整研究视图待核对 |
+| M06 | 策略实验室（`strategy-lab`） | DOING | 模板、版本、初始化、研究、审批和策略池已接入。影子交易与再验证待迁移 |
+| M07 | 信号中心（`signal-management`） | DOING | SignalWorkspace.tsx；市场及钱包信号池、真实状态和回放，原盘中节奏待适配 |
+| M08 | 交易分析（`attribution`） | DOING | 账户及策略版本级的实际账本和对账状态已接，原决策归因流程继续 |
+| M09 | 交易所管理（`exchange-management`） | CODE_DONE | TradingWorkspaces.tsx；加密维护、账户绑定、删除、连接能力及余额检查 |
+| M10 | 数据中心（`data-collection`、`data-flow-monitor`） | DOING | A05 与 M10-01 已接入；原监控页的完整执行证据、事件过滤和运维统计仍待迁移 |
+| M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | TODO | — |
+| M12 | 风险管理（AI Trader / 策略实验室中的风控页面） | DOING | 账户风控设置及保护风险状态已接，独立执行守卫与恢复继续 |
+| M13 | 量化模块日志 + 项目监控（`system-logs`） | DOING | 量化原生运行诊断和公共监控入口；剩余日志源待接入 |
+| M14 | 量化模块设置（`settings` 中量化专用部分） | TODO | — |
+| M15 | 公共共享记忆入口（`gbrain-memory`） | CODE_DONE | Bot 设置概览、src/modules/memory、GBrain default 直连路由 |
+| M16 | 公共项目监控入口（X-Brain 已有系统总览） | CODE_DONE | server/routes/project-monitoring.ts；src/modules/monitoring；engines/.../service_health.py |
+
+### 行情、数据、因子
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| A01 | 交易所市场数据 | TODO | — |
+| A02 | K 线采集 | CODE_DONE | 主源分钟 Worker、真实 Binance 校验归档、Hyperliquid 补齐、原任务回执和闭合缺口 |
+| A03 | 资金流及微观结构 | CODE_DONE | flow.py、trade_flow.py、market_chart.py；开发流水 A03 |
+| A04 | 市场上下文及状态 | DOING | A04-01/02；实时切片、状态阈值与公共分析上下文已接入，账户配置、冻结与研究调用继续 |
+| A05 | 数据中心后端 | CODE_DONE | collection_jobs.py、collection_status.py、market_worker.py、Bot 与 Python 路由 |
+| A06 | 因子注册与定义 | DOING | 表达式定义、启停、依赖安全删除和研究目录已接入。完整因子版本契约待核对 |
+| A07 | 因子计算及历史 | DOING | 内置、自定义因果历史与新闻快照已接入研究回放。RANK/ZSCORE 历史重建明确拒绝 |
+| A08 | 因子有效性及快照 | DOING | 账户冻结、新闻证据、有效性重算及研究和匹配消费已接入。独立交易周期待接入 |
+
+### 策略与研究
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| B01 | 策略定义及版本 | CODE_DONE | strategy_schema.py、holding_schema.py、strategy_versions.py、StrategyWorkspace.tsx |
+| B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
+| B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验与继续研究待迁移 |
+| B04 | 回测与评估 | DOING | B04-01 已接入配置窗口回放；样本外评估和经典回测继续 |
+| B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。原自动审批与复议待迁移 |
+| B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配和入场机会消费待迁移 |
+| B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。持续影子模拟待迁移 |
+| B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；独立观察判定和状态转换继续 |
+| B09 | 研究调度与复盘 | DOING | 读取原研究计划并串行调度，持久化课题证据、执行及回执。计划编辑和来源完整核对待完成 |
+
+### 交易与风控
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| C01 | 交易账户及 Trader | CODE_DONE | trading_account_views.py、trader 配置及原账户创建、匹配配置和状态 |
+| C02 | 交易周期 | DOING | AI Trader 展示原 Worker 心跳和已保存周期事件。原生自动交易周期待迁移 |
+| C03 | 交易计划及持仓管理 | DOING | 计划和仓位历史、计划事件及未成交影子入场取消已接入。连续计划管理待迁移 |
+| C04 | 交易执行器 | TODO | — |
+| C05 | 订单及成交 | DOING | 原订单、成交、交易所持仓和保护委托，以及原订单状态核对已接入。自动对账及恢复待迁移 |
+| C06 | 资产及收益 | CODE_DONE | trading_portfolio.py；账户资产与冻结余额、两所原权益快照和真实账本收益 |
+| C07 | 独立风控 | DOING | 账户风控限制、风险日志与用原风控引擎复核已保存决策的入口已接入。连续独立风控待迁移 |
+| C08 | 持仓保护及异常处理 | DOING | 原保护日志、实盘订单比对和异常可见；原自动修复与对账继续 |
+| C09 | 实盘授权及准入 | DOING | 交易所身份验证、现有准入及观测数据已接入。实盘授权写入与动态交易门禁待迁移 |
+| C10 | 经典交易引擎兼容 | CODE_DONE | docs/QUANT_CLASSIC_COMPATIBILITY.md；原经典交易所有权及兼容矩阵 |
+
+### 新闻、信号与公共业务
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| D01 | 新闻采集和分类 | CODE_DONE | news_worker.py、news_collection.py；原采集源、关键词及专业新闻模型分类 |
+| D02 | 宏观情报和新闻因子 | CODE_DONE | news_publication.py、news_schedules.py、news_market_context.py、news_memory_outbox.py、news_factor_evidence.py |
+| D03 | 信号系统 | DOING | 市场及钱包信号池、检测与回放已接；原盘中回放节奏和交易周期消费待接 |
+| D04 | 归因及绩效 | DOING | 账户与策略版本的已对账收益和执行证据已接入。原决策归因的生成流程待迁移 |
+| D05 | 复盘与专业经验 | DOING | 成熟影子结果可由原复盘专业角色产生结构化回顾。已有经典复盘可提交记忆。经典复盘生产及影子成熟任务待迁移 |
+| D06 | 业务 API 与实时传输 | DOING | 接入私有量化 API、Bot 授权代理与原生轮询。原实时事件推送覆盖待核对 |
+| D07 | 数据与配置兼容 | DOING | 复用原账户、研究、策略、订单、因子、信号与记忆记录。余下切换证据与数据兼容待核对 |
+| D08 | 模块生命周期与资源边界 | DOING | 采集、因子、研究、新闻、信号和记忆 Worker 拥有独立入口及监控。连续交易及风控 Worker 待迁移 |
+
+### 机器人角色适配
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| R01 | 大总管 | CODE_DONE | Chief 原生角色说明、工作区工具和现有任务委派 |
+| R02 | 分析 | CODE_DONE | analysis 稳定角色上下文及行情、策略池、风险查询 |
+| R03 | 决策 | DOING | decision 稳定角色上下文及工具已接，自动周期内的规范化意图仍待接 |
+| R04 | 新闻 | CODE_DONE | news 稳定角色上下文、新闻工具及已有普通与复杂模型绑定 |
+| R05 | 复盘 | DOING | reflection 稳定角色上下文、成交与账本证据、成熟影子结果复盘已接。经典复盘生产待迁移 |
+| R06 | 量化研究 | DOING | research 稳定角色上下文及候选、回放、因子冻结工具已接，AI_PYTHON 继续 |
+| R07 | 审批 | CODE_DONE | approval 稳定角色上下文、专业审批和证据读取 |
+
+### 原生业务工具
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| T01 | system / trader | CODE_DONE | quant_workbench 的模块状态、账户列表与交易员运行配置 |
+| T02 | market | CODE_DONE | agents MCP、server/routes/quant.ts 与 Alpha-X canonical 行情/分类抽取 |
+| T03 | factor | DOING | 因子查询、预览和研究角色冻结已接入，工具端的历史物化与有效性重算待接 |
+| T04 | strategy | CODE_DONE | quant_workbench 的策略版本、席位、当前匹配、审批及准入证据 |
+| T05 | research | CODE_DONE | quant_workbench 的研究提交、读取、取消及真实回执；使用现有绑定和账户身份 |
+| T06 | backtest | DOING | quant_workbench 已接回放提交、成本及结果，独立样本外评估继续 |
+| T07 | portfolio / execution | DOING | quant_workbench 已接资产、持仓及保存的计划、订单和归因查询；意图链继续 |
+| T08 | risk | CODE_DONE | quant_workbench 的账户风险约束、准入状态、实盘及保护订单的真实风险证据 |
+| T09 | news / signal | CODE_DONE | agents-quant-news-signals.ts、quant-news-signal-tool.ts、news_signal_routes.py；新闻、宏观及信号证据查询 |
+| T10 | reflection | DOING | 已对账收益、成熟影子复盘及现有影子、经典结果的经验候选已接。经典报告生成待迁移 |
+| T11 | memory | CODE_DONE | agents-quant-memory.ts、quant-memory-tool.ts、quant_memory.py；共享检索、候选提交、记录及来源读取 |
+| T12 | task / artifact | DOING | 原生 Bot 任务私有研究引用、业务 job 溯源和专业审批回执已接；其余任务类型及产物继续 |
+
+### GBrain 记忆融合
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| G01 | 直接访问与契约 | CODE_DONE | server/shared-memory.ts、quant_memory.py、memory_worker.py；Bot 与独立引擎直连 GBrain default |
+| G02 | 通用记忆管理 | BLOCKED | 无独立 GBrain 服务端工作树，缺少语义合并和冲突管理实现基线 |
+| G03 | 记忆生命周期 | DOING | 研究按账户及时间查询 GBrain，研究、新闻、成熟 SHADOW 和既有复盘可暂存经验；生产者覆盖仍待完成 |
+| G04 | 原生记忆页面 | DOING | 原生共享记忆中的搜索、详情、来源和历史已接入。冲突和版本操作依赖 G02 |
+| G05 | 历史兼容 | DOING | 现有记录与来源 ID 映射已接入。跨来源历史归并仍需真实部署的来源清单 |
+
+### X-Brain 依赖解除
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| H01 | 生产依赖静态盘点 | CODE_DONE | 开发流水 H01 |
+| H02 | 业务任务替换 | DOING | 研究、宏观和审批已直接使用 Bot 专业任务。交易分析、决策及原桥接历史回填待迁移 |
+| H03 | 记忆依赖替换 | DOING | 研究、宏观、成熟影子结果及既有经典复盘已接 GBrain 直连投递；余下消费者待迁移 |
+| H04 | 重复平台能力清理 | TODO | — |
+| H05 | 历史任务保留 | TODO | — |
+
+### 项目监控
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| P01 | 服务目录与状态 | CODE_DONE | 项目监控读取 Bot、引擎、采集 Worker、GBrain 和三种基础设施状态；开发流水 P01 |
+| P02 | 量化运行状态 | DOING | 采集、研究、因子、记忆、新闻、信号心跳及时间已接入；独立交易和风控运行状态待补 |
+| P03 | 基础设施状态 | DOING | 沿用 Bot 主机探测读取 CPU 核心和负载、内存、磁盘。容器与网络指标显示未配置 |
+| P04 | 统一日志与诊断 | DOING | 按账户、来源及时间汇总的原事件、研究及专业任务诊断已接；历史日志源继续 |
+| P05 | 原生监控页面 | CODE_DONE | src/modules/monitoring/ProjectMonitoringPage.tsx；Bot 设置概览入口 |
+
+### 排除与重复能力处置
+
+| ID | 任务 | 状态 | 变更文件 / 记录引用 |
+|---|---|---|---|
+| X01 | Alpha-X `applications` 应用中心 | EXCLUDED | 开发流水 X01 |
+| X02 | Alpha-X `hyper-ai`、`model-chat` | EXCLUDED | 开发流水 X02 |
+| X03 | `soul-prompts`、`model-access` | EXCLUDED | 开发流水 X03 |
+| X04 | Alpha-X 登录、注册、全局设置、全局导航 | EXCLUDED | 开发流水 X04 |
+| X05 | `premium-features`、无关商业/排名功能 | EXCLUDED | 开发流水 X05 |
+| X06 | X-Brain Agent/模型/任务/工作流/邮箱/应用中心 | EXCLUDED | 开发流水 X06 |
+| X07 | 标准 A2A、OpenAgents 等 | EXCLUDED | 开发流水 X07 |
+
+## 依赖及真实阻塞
+
+| 任务 ID | 具体阻塞 | 已完成部分 | 继续执行的其他任务 | 解除条件 |
+|---|---|---|---|---|
+| G02 | 本地没有独立 GBrain 服务端源码；Alpha-X 和 X-Brain 仅提供客户端实现，无法确认 GBrain 服务端去重、冲突与版本扩展点 | 已核对两边的 MCP 调用、X-Brain 语义匹配与发布逻辑 | A06、A07、A08、M05 以及其他源码项 | 提供独立 GBrain 源码 checkout 或可查阅的版本化服务源码 |
+
+## 新增业务子任务
+
+如果实际源码存在清单遗漏的功能，补充父任务下的子任务，例如 M06-01。不能为了减少任务数量而丢弃业务。每个子任务独立更新进度和记录。
+
+| 子任务 ID | 父任务 | 实际源功能 | 状态 | 文件及记录 |
+|---|---|---|---|---|
+| A06-01 | A06 | 自定义表达式函数、定义保存及行情预览 | CODE_DONE | factor_expression_engine.py、custom_factor_definitions.py、FactorExpressionEditor.tsx |
+| A08-02 | A08 | 按现有证据契约生成账户冻结快照 | CODE_DONE | factor_snapshot.py、news_factor_evidence.py、Bot 与 Python 量化路由 |
+| A07-03 | A07 | 因子观测与重建值的独立时点查询 | CODE_DONE | factor_reads.py、shared/quant-factors.ts、因子中心 |
+| A08-03 | A08 | 新闻发布和有效性统计时间线 | CODE_DONE | news_factor_evidence.py、factor_reads.py、因子中心 |
+| A08-04 | A08 | 滑动窗口因子有效性手动重算与写入 | CODE_DONE | factor_effectiveness.py、Bot 与 Python 路由、因子中心 |
+| T03-01 | T03 | 因子原生查询与闭合行情表达式预览 | CODE_DONE | agents-quant-factor.ts、能力令牌路由、工具目录 |
+| A05-01 | A05 | 数据中心的实际存储覆盖及回填状态 | CODE_DONE | collection_status.py、CollectionWorkspace.tsx、Bot 与 Python 路由 |
+| A05-02 | A05 | 采集配置、回填提交和采集运行状态 | CODE_DONE | collection_jobs.py、market_worker.py、collection_status.py、CollectionWorkspace.tsx |
+| A04-01 | A04 | 实时行情、微观结构与可追溯的状态阈值 | CODE_DONE | live_market.py、trade_flow.py、market_regime.py、市场页和量化路由 |
+| A04-02 | A04 | 公共市场上下文与原生行情工具 | CODE_DONE | market_context.py、Python 与 Bot 路由、agents-quant-market.ts |
+| M10-01 | M10 | 账户快照、机器人历史、已记录事件和行情回放 | CODE_DONE | market_evidence.py、CollectionTimeline.tsx、Bot 与 Python 路由 |
+| B02-01 | B02 | 已有账户策略初始化、批次及子任务回执 | CODE_DONE | strategy_initializations.py、StrategyInitializations.tsx、Bot 与 Python 路由 |
+| B03-01 | B03 | 已有研究任务、步骤、实验及候选回执 | CODE_DONE | strategy_research_history.py、StrategyResearchHistory.tsx、Bot 与 Python 路由 |
+| B03-02 | B03 | 研究请求校验及实际历史窗口预览 | CODE_DONE | research_request.py、research_window.py、StrategyResearchHistory.tsx、Bot 与 Python 路由 |
+| A07-02 | A07 | 内置最新因子值与独立闭合周期调度 | CODE_DONE | factor_worker.py、factor_materialization.py、引擎说明 |
+| A08-01 | A08 | 按归属及可得时点读取账户因子冻结快照 | CODE_DONE | factor_snapshot_reads.py、量化路由与因子中心 |
+| A07-01 | A07 | 内置因子的闭合历史计算与幂等物化 | CODE_DONE | factor_materialization.py、factor_series.py、factor_market_evidence.py、量化路由与因子中心 |
+| M05-01 | M05 | 因子目录、真实市场观测和已保存有效性读取 | CODE_DONE | FactorWorkspace.tsx、factor_reads.py、量化路由 |
+| M02-01 | M02 | 账户下已保存分析、决策与行情快照回放 | CODE_DONE | MarketChart.tsx、QuantPage.tsx、market_evidence.py、量化路由 |
+
+| B03-03 | B03 | 闭合窗口回放任务、取消与租约 | CODE_DONE | research_jobs.py、research_worker.py、Bot 与 Python 路由 |
+| B04-01 | B04 | 原内核的历史回放、成本及回撤回执 | CODE_DONE | research_backtest.py、policy_replay.py、策略实验室 |
+
+| B02-02 | B02 | 串行初始化、取消、证据计数与预算边界 | CODE_DONE | native_initialization.py、研究 Worker、初始化页面 |
+| B03-04 | B03 | 模板与 AI DSL 候选、回放和专业任务回执 | CODE_DONE | research_candidates.py、professional_quant.py、research_jobs.py |
+
+| B05-01 | B05 | 原生审批预检、结构化审批及原策略席位事务 | CODE_DONE | strategy_review.py、StrategyEvidence.tsx、研究 Worker |
+| B06-01 | B06 | 策略池、匹配、激活及准入证据 | CODE_DONE | strategy_evidence.py、StrategyEvidence.tsx、原生工具 |
+| F07-01 | F07 | Bot 任务和研究双向业务引用 | CODE_DONE | quant.ts、store.ts、professional-task.ts、research_jobs.py |
+| M13-01 | M13 | 量化业务历史运行诊断 | CODE_DONE | quant_diagnostics.py、QuantDiagnostics.tsx |
+
+| B05-02 | B05 | 草稿正式验证与评估证据入库 | CODE_DONE | research_jobs.py、StrategyResearchHistory.tsx |
+| B06-02 | B06 | 确定性匹配预览和影子账户手动发布 | CODE_DONE | strategy_match_preview.py、factor_snapshot.py、StrategyEvidence.tsx |
+| B09-01 | B09 | 既有定时计划的串行调度与回执 | CODE_DONE | native_research_schedule.py、research_worker.py |
+| C03-01 | C03 | 原影子入场取消与计划事件 | CODE_DONE | trading_plan_settings.py、TradingWorkspaces.tsx |
+| C07-01 | C07 | 既有决策的确定性风控复核 | CODE_DONE | trading_risk_review.py、trading_risk_engine.py |
+
+## 实时开发流水
+
+以下为记录格式示例，不是实际完成记录。每完成一项，追加真实记录：
+
+```markdown
+### YYYY-MM-DD HH:mm:ss ±TZ | [ID] 任务名称
+- 状态：CODE_DONE / BLOCKED / EXCLUDED
+- 来源：实际仓库与文件
+- 变更：实际目标仓库和文件路径
+- 完成内容：实际业务、功能或页面
+- 适配内容：复用的 Bot 原生机制及必要改造
+- 静态核对：实际检查的调用链、引用、数据契约
+- 运行测试：未执行（仅源码开发）
+- 剩余依赖/阻塞：具体说明
+- 下一任务：[ID] 名称
+```
+
+<!-- Codex 从此处追加真实开发流水，不覆盖已有记录。 -->
+
+### 2026-12-02 04:39:52 +08:00 · [F01] 实际源码清点
+
+- 状态：CODE_DONE
+- 来源：Alpha-X 前端 main.tsx、Sidebar.tsx、XArenaDashboard.tsx，Python backend/main.py 与 backend/api；OpenMausBot AGENTS.md、DESIGN.md、src/App.tsx、src/state/store.tsx、server/index.ts、server/bot-api-host.ts；X-Brain apps/api/src/fusion、apps/api/src/gbrain.ts。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。
+- 完成内容：OpenMausBot 要求 Node ≥24，使用 React 19、Vite 7、TypeScript 7、Vitest 4；Alpha-X Python ≥3.12，FastAPI/SQLAlchemy 2/ClickHouse。三个本地 Git 工作区开工前干净。GBrain 暂无本地服务端基线，已有 MCP 客户端可供契约追踪。
+- 页面与业务入口：
+  - M01/M04/M09/M11/M12：components/{portfolio,arena,steady,trader,hyperliquid} → arena_routes、account_routes、trader_runtime_routes、exchange_connection_routes、order_routes、hyperliquid[_action]_routes → trading_engines 与交易所适配器。
+  - M02/M10：components/{klines,collection,monitor} → market_data_routes、kline_routes、data_management_routes、data_record_routes → canonical_market、ClickHouse、采集器及持久化快照。行情原页的账户观点、保存快照与时间线依赖单独业务路由。
+  - M05/M06：components/{factor,strategy-lab} → factor_routes、adaptive_routes、adaptive_research_routes、ecosystem_routes → factors、adaptive_strategies、backtest。实验室包含 Python 实验、候选、固定策略池、证据管理、审批和研究历史。
+  - M03/M07/M08：EcosystemWorkbench.MacroIntelligence、SignalManager、AttributionAnalysis → market_intelligence_routes、news_routes、signal_routes、analytics_routes。
+  - M13/M14：SystemLogs、SettingsPage → system_log_routes、system_routes、config_routes。
+  - M15/M16：GBrainMemory、X-Brain fusion/system-overview.ts。GBrain 直连参考为 services/memory/gbrain_client.py 和 X-Brain gbrain.ts。
+- 适配内容：Bot 工作区由 App.tsx 的 activeView 分派，工具入口按侧栏模式呈现，复用 ToolPage 和 lazy screen。业务路由经过 Bot 全局请求认证。专业推理由 bot-api-host.ts 和既有 Professional Task 绑定处理。
+- 静态核对：检查页面分支与后端注册。Alpha-X 原主进程启动还包含前端构建、数据初始化、桥接、采集和 Worker。量化行情服务将使用独立入口。
+- 剩余依赖：GBrain 服务端能力与缺失项需在 G01/G02 进一步确认。
+- 下一任务：[H01] 生产依赖静态盘点。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:40:10 +08:00 · [H01] 生产依赖静态盘点
+
+- 状态：CODE_DONE
+- 来源：Alpha-X backend/main.py、api/xbrain_bridge_routes.py、api/application_routes.py、services/{xbrain_bridge,xbrain_business,application_bridge}.py、services/memory；X-Brain apps/api/src/fusion/{system-overview,memory-semantic-update,project-memory-publications}.ts。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。
+- 完成内容：桥接线程读取账户/角色身份、发送心跳和运行回执、轮询收件箱及派发只读状态和研究 handoff，游标与回执表为 xbrain_bridge_cursors/outbox/inbox。xbrain_business 以 X-Brain task_id 关联实际研究任务。应用 SDK 和应用研究回执共用桥接传输，但归属源应用中心。原生研究、决策回忆和 Worker 记忆输出另有 GBrainClient 直连路径。
+- 适配内容：业务 job/link 与旧回执分别保留，Bot 原生任务替换桥接派发，记忆沿直连契约，应用 SDK 按 X01 排除。
+- 静态核对：从 main.py 的注册及启动入口追到桥接循环、应用回执、账号证据 API 及记忆调用点。
+- 下一任务：[F02]/[F03] 原生入口与引擎。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:45:36 +08:00 · [F02] 原生模块入口
+
+- 状态：CODE_DONE
+- 来源：Bot 工具导航、activeView、lazyScreen、ToolPage、语言包；Alpha-X 主菜单范围。
+- 变更：src/App.tsx、src/state/{store.tsx,new-chat.ts}、src/components/{SidebarFooterNav,SidebarPhoneBar,SidebarProfileMenu,lazy-screens}.tsx、src/modules/quant/{location.ts,QuantPage.tsx}、src/locales/{en,zh,zh-tw}.json。
+- 完成内容：单一量化业务入口进入原生工作区。覆盖高级侧栏、简洁模式工具菜单与手机工具菜单，复用 Bot 的返回、主题和三语文案。市场页深链保留来源、标的和周期。
+- 静态核对：从各入口追到 reducer、惰性页面和本地 hash 同步；默认 activeView 仍为 chat，已发布应用仍为独立分支。
+- 剩余依赖：后续业务页面使用同一入口。
+- 下一任务：[F03] 引擎与服务基础。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [F03] 引擎与服务基础
+
+- 状态：CODE_DONE
+- 来源：Alpha-X canonical_market 读取、UTC 聚合和技术指标；原 market_data_routes.chart_workspace。
+- 变更：engines/alpha-x/backend/{quant_api.py,pyproject.toml,services,database}、engines/alpha-x/{README.md,quant.env.example}、server/routes/{quant,table}.ts、shared/quant-market.ts。
+- 完成内容：独立 Python 3.12/FastAPI 入口隔离行情查询与 Bot 服务进程，接入现有 PostgreSQL 默认来源和 ClickHouse 数据，保留闭合窗口、缺口分段、指标和观测时点。Node 仅转发明确的模块读取接口。
+- 适配内容：可选服务端环境配置，共享市场契约，私有 bearer，Bot 所有者/管理员门禁。本地缺少参数时只在查询路径报告错误。
+- 静态核对：沿已认证路由追到 Python 私有入口和参数化源查询，核对依赖与异常路径。入口未导入 Alpha-X 原 main.py 的启动副作用。
+- 剩余依赖：专业 Worker、采集、交易、研究和账户业务继续按各自任务迁移。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X01] 排除 Alpha-X 应用中心
+
+- 状态：EXCLUDED
+- 来源与引用核对：从 Alpha-X main.tsx、ApplicationCenter、api/application_routes.py 到 application_bridge 和旧研究回执；目标保留 Bot 原 PublishedAppsPage 以及其已有嵌入。应用传输、应用 SDK 和重复的发布回执不进入新引擎。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X02] 排除重复助手及聊天
+
+- 状态：EXCLUDED
+- 来源与引用核对：Alpha-X main.tsx 中的 HyperAiPage、MobileModelChat 和 hyper_ai_routes 属于独立交互；已有专业量化场景从业务服务提取，Bot 保留自身聊天与工具发现。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X03] 合并角色与模型管理
+
+- 状态：EXCLUDED
+- 来源与引用核对：Alpha-X main.tsx 绑定 SoulPromptsPage 和 ProviderModelsPanel；Bot 已有 professional-task.ts、bot-api-host.ts 与驱动。角色提示及模型选择按 F06/R01–R07 接入现有契约。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X04] 排除 Alpha-X 登录与全局框架
+
+- 状态：EXCLUDED
+- 来源与引用核对：Alpha-X main.tsx 中 LoginPage、SetupPage、Header 和 Sidebar 归属源应用。本轮使用 Bot 原请求认证、工作区分派和 ToolPage。量化设置的业务参数仍归 M14。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X05] 排除商业入口及无关排名
+
+- 状态：EXCLUDED
+- 来源与引用核对：Alpha-X main.tsx 的 PremiumFeaturesView 和 api/ranking_routes.py 的独立商业入口未接入新引擎。账户收益、策略表现及归因由各自业务任务保留。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X06] 排除重复 X-Brain 平台
+
+- 状态：EXCLUDED
+- 来源与引用核对：X-Brain apps/api/src/fusion 与 X-Brain bridge 包含 Agent/模型/任务/工作流等通用框架。Bot 复用现有任务与驱动。H02–H05 保留业务与历史证据的后续迁移责任。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:46:05 +08:00 · [X07] 排除通用 A2A 与 OpenAgents
+
+- 状态：EXCLUDED
+- 来源与引用核对：X-Brain apps/api/src/fusion/openagents-network.ts、agent-runtime.ts 和 project-acl.ts 对应通用网络与身份。现有专业推理和 Bot 原生任务已提供目标接入点。
+- 变更：docs/QUANT_MIGRATION_PROGRESS.md。目标量化路径按确认范围接入。
+- 下一任务：[F04] 身份与数据边界。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:48:13 +08:00 · [F04] 身份与数据边界
+
+- 状态：CODE_DONE
+- 来源：Bot request-auth.ownerOrAdmin、服务端凭据继承控制；Alpha-X agent_config_routes.owned_account 及 users/accounts 现有关系。
+- 变更：server/routes/quant.ts、server/credential-env.ts、server/bot-box/env.ts、engines/alpha-x/backend/{quant_api.py,services/account_scope.py}、引擎配置示例及说明。
+- 完成内容：已认证 Bot 管理身份由服务器配置映射到现有 Alpha-X 用户，Python 对所有已接入的账户证据读取检查账户归属和删除状态。行情查询仅接受固定查询路由。账户目录投影限 ID、名称、类型和状态。
+- 静态核对：客户端提供的会话、账号头、查询路径均不能覆盖服务器生成的上游认证信息。权限不足和记录不存在分开处理。服务 token 在 Bot 子进程继承列表被排除，引擎拒绝重定向和不匹配的 bearer。未读取或复制真实凭据。
+- 剩余依赖：后续交易写入继续采用原业务授权和风控，各任务独立静态核对。
+- 下一任务：[F05] 原生组件与 API 适配。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:52:26 +08:00 · [F05] 原生组件与 API 适配
+
+- 状态：CODE_DONE
+- 来源：Bot ToolPage、状态与 HTTP 读取方式、主题令牌；Alpha-X K 线图表及快照路由。
+- 变更：src/modules/quant/{QuantPage.tsx,MarketChart.tsx,location.ts}、shared/quant-market.ts、server/routes/quant.ts、package.json、pnpm-lock.yaml、语言包。
+- 完成内容：同源 Bot API 接入已保存行情和已授权账户证据，统一加载、错误、空态、历史标记与图表。复用 Alpha-X 锁定的 Lightweight Charts 5.2.1，主题取 Bot 现有令牌。
+- 静态核对：页面调用经 Bot 请求与授权层到 Python；过滤条件写入深链；后台轮询走 Bot 现有随可见性关闭的机制，离开时取消浏览器请求和图表订阅。
+- 剩余依赖：其他业务页面、原实时数据流和工具随对应 ID 接入。
+- 下一任务：[M02] 市场行情，[T02] 行情工具。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:58:19 +08:00 · [T02] 原生行情工具
+
+- 状态：CODE_DONE
+- 来源：Bot agents 工具目录、会话能力令牌、Professional Task 稳定绑定；Alpha-X market_data 和 market_context 的分类输入及纯分类器。
+- 变更：server/{index.ts,agents-turn.ts,agent-tool-policy.ts,routes/quant.ts,drivers/agents-quant-market.ts} 及 agents 目录配套文件；engines/alpha-x/backend/services/market_{chart,regime,regime_classifier,snapshot_factors}.py。
+- 完成内容：原生 quant_market_read 支持目录、已闭合 K 线及市场状态。输出市场来源、环境、时间戳、数据截止、资金流、未平仓量、费率、标记与预言机观测。15 分钟分类沿用源阈值及输入，数据不全返回原因。
+- 静态核对：追踪目录、工具分组、只读标记、调用分发、独立能力范围、活动回合与业务查询。只给已绑定角色或现有 Chief 启用，外部来源、访客、群聊和授权不符的团队会话被拒绝。
+- 剩余依赖：账户、实时流、其他工具和角色工作流在各自任务接入。
+- 下一任务：[M02] 市场行情。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:58:19 +08:00 · [P05] 原生项目监控页面
+
+- 状态：CODE_DONE
+- 来源：Bot SettingsLinkRow、StatusDot 与 ToolPage；X-Brain system-overview 的状态与健康观测分离。
+- 变更：src/modules/monitoring/ProjectMonitoringPage.tsx、Bot Settings 概览、activeView、lazy screen 和三语文案。
+- 完成内容：管理员由「设置 → 概览 → 项目监控」进入公共原生页面。列出服务状态、观测时间、可用的测量耗时和刷新动作。
+- 静态核对：入口复用 Bot 设置授权，API 另有所有者/管理员门禁。未知或未配置状态显式展示。
+- 剩余依赖：Worker 指标、主机指标和统一日志仍由 P01–P04 负责。
+- 下一任务：[M16] 公共项目监控入口。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 04:58:19 +08:00 · [M16] 公共项目监控入口
+
+- 状态：CODE_DONE
+- 来源：X-Brain apps/api/src/fusion/system-overview.ts、gbrain.ts 健康契约和 Alpha-X ClickHouse、Redis 连接语义。
+- 变更：server/routes/project-monitoring.ts、shared/project-monitoring.ts、engines/alpha-x/backend/{quant_api.py,services/service_health.py}、配置示例。
+- 完成内容：公共入口直接读取 Bot、私有量化引擎、配置后的 GBrain、PostgreSQL、ClickHouse、Redis。各服务状态与耗时来自相应探针。
+- 静态核对：GBrain 只接受源契约明确的健康状态；量化 API 与存储状态分别表示；没有调用 X-Brain 的系统总览接口。
+- 剩余依赖：Worker 与运行状态、主机指标和日志继续按 P01–P04 接入。
+- 下一任务：[G01] GBrain 直接访问。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 05:02:19 +08:00 · [M15] 公共共享记忆入口
+
+- 状态：CODE_DONE
+- 来源：X-Brain GBrain 目录所使用的 list_pages、recall、get_page 与已知 remember 契约，Alpha-X GBrain OAuth 客户端。
+- 变更：src/modules/memory/SharedMemoryPage.tsx、Bot 设置概览、原生路由、语言包、server/{shared-memory.ts,routes/shared-memory.ts}、docs/integration/SHARED_MEMORY.md。
+- 完成内容：公共记忆页面读取 GBrain default，支持近期页面、检索、详情和来源；授权范围包含 write 时才提供手工提交及上游回执。
+- 静态核对：校验来源证据，使用 Bot RemoteMcpClient，Token 仅在服务端，写入请求 ID 可重试，返回真实回执。
+- 剩余依赖：冲突处理和历史版本功能需按 G02/G05 迁移；G01 的量化任务消费者与 G03 生命周期仍待接入。
+- 下一任务：[A06] 因子注册与定义。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 05:02:19 +08:00 · [G02] 通用记忆管理
+
+- 状态：BLOCKED
+- 来源：X-Brain apps/api/src/fusion/{memory-semantic-update,project-memory-publications,gbrain-directory}.ts；Alpha-X services/memory/gbrain_client.py。
+- 完成内容：确认 X-Brain 保存的语义匹配、并发版本校验和来源发布逻辑，以及 Bot 当前可用的直接 MCP 读写契约。
+- 具体阻塞：当前工作区找不到独立 GBrain 服务端。公开上游工具目录描述了版本和冲突查询，X-Brain 记录的部署参考版本 0.60.739 无同名公开标签。需要实际部署对应的可查阅源码，才能确认已有能力和迁入位置。本轮源码范围禁止操作运行服务器。
+- 下一任务：[A06] 因子注册与定义。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 05:07:33 +08:00 · [M02-01] 账户下已保存分析、决策与行情快照回放
+
+- 状态：CODE_DONE
+- 来源：Alpha-X KlinesView、KlineWorkspaceChart、trader_runtime_routes 及 ClickHouse 决策快照、分析、决策表。
+- 变更：src/modules/quant/{QuantPage,MarketChart}.tsx、shared/quant-market.ts、engines/alpha-x/backend/services/market_evidence.py 及 Bot/Python 路由。
+- 完成内容：授权账户可读取实际保存的分析、决策意图和历史快照。选择快照时以观测时点限制闭合 K 线，支持对比标的、指标、参考线和决策价位。
+- 静态核对：同时校验账号归属、市场来源、环境、标的和快照 ID，只传回选定证据字段。
+- 剩余依赖：实时价格数据、实时持仓与完整数据流时间线仍属于 M02/M10。
+- 下一任务：[M05-01] 因子读取。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 05:07:33 +08:00 · [M05-01] 因子目录、真实市场观测和已保存有效性读取
+
+- 状态：CODE_DONE
+- 来源：Alpha-X factor_registry、factor_routes、factor_history 与数据库中的 custom_factors、factor_values、factor_effectiveness、news_factor_definitions。
+- 变更：src/modules/quant/{FactorWorkspace.tsx,query.ts,location.ts}、shared/quant-factors.ts、server/routes/quant.ts、engines/alpha-x/backend/services/{factor_registry,factor_reads}.py。
+- 完成内容：原生因子中心分页面读取内置、自定义、已绑定用户的新闻定义、历史市场观测和有效性记录。按市场源、标的、周期和前瞻周期筛选。
+- 适配内容：保留原观测值及历史重放值，按既有可得时间、K 线闭合及传入截止时间查询。有效性以已落库观测为准。
+- 静态核对：校对表与列、权限过滤、公式和版本字段、定点时限、路由与导入。
+- 剩余依赖：自定义表达式操作、计算任务、新闻快照历史、完整有效性时间线及冻结快照继续按 A06–A08/M05 完成。
+- 下一任务：[A07] 因子计算及历史。
+- 运行测试：未执行（仅源码开发）。
+
+### 2026-12-02 09:33:57 +08:00 · [A07-01] 内置因子的闭合历史计算与幂等物化
+
+- 状态：CODE_DONE
+- 来源：Alpha-X factor_history、factor_effectiveness_service、HistoricalMarketEvidenceService、canonical_market 市场库。
+- 变更：引擎服务 factor_materialization.py、factor_series.py、factor_market_evidence.py、canonical_market/repository.py，Bot/Python 写入路由、因子中心、数据写入角色配置模板。
+- 完成内容：基于现有 ClickHouse 闭合行情和微观结构证据重建指定窗口；缺口分段和 warmup 规则沿用源逻辑。写入现有 PostgreSQL factor_values，事务提交，冲突时保留原实时值和首次落库时间。
+- 静态核对：追踪原生表单、所有者权限、固定引擎路由、绑定参数及原唯一键。重建配置需要同库的专用因子写入角色。
+- 剩余依赖：A07 仍包括最新值调度与自定义表达式正式运行；A08 核对冻结和策略消费。
+- 运行测试：未执行（仅源码开发）。
+- 下一任务：[A08] 读取已保存的账户冻结快照。
+
+### 2026-12-02 09:35:38 +08:00 · [A08-01] 按归属及可得时点读取账户因子冻结快照
+
+- 状态：CODE_DONE
+- 来源：Alpha-X FactorSnapshotService、adaptive_factor_snapshots 模型及 adaptive_routes 的可得时点语义。
+- 变更：factor_snapshot_reads.py、新增 Bot/Python 读取路由、shared/quant-factors.ts、原生因子中心、三语文案。
+- 完成内容：按照账户、来源、标的、匹配周期和可得截止时间读取已保存的快照。保留快照哈希、冻结时点、已保存数值及缺失原因。
+- 静态核对：请求用现有身份映射，数据库查询同时限定有效用户和账户归属；读取保留不可变快照，未新增业务数据。
+- 剩余依赖：A08 包含冻结生成与策略消费；A07 包含最新值计算和独立调度。
+- 运行测试：未执行（仅源码开发）。
+- 下一任务：[A07] 最新值计算和独立调度。
+
+### 2026-12-02 09:37:12 +08:00 · [A07-02] 内置最新因子值与独立闭合周期调度
+
+- 状态：CODE_DONE
+- 来源：Alpha-X factor_computation_service、canonical_market 和两交易所观察列表配置。
+- 变更：engines/alpha-x/backend/factor_worker.py、services/factor_materialization.py、引擎说明。
+- 完成内容：独立 Worker 读取现有行情来源和观察列表，按闭合 UTC 周期计算内置技术、衍生及微观结构最新值。沿用原表唯一键，写入冲突保留既有记录，输出实际变更与缺失因子。
+- 静态核对：核对周期、日线开关、源配置键、闭合窗口和写入边界。仅新增因子生产进程入口，尚未接入交易 Worker 和运行监控。
+- 剩余依赖：A06/A07 的用户表达式运行和研究接口；A08 冻结生成；D08/P02 的整体运行边界和状态。
+- 运行测试：未执行（仅源码开发）。
+- 下一任务：[A06/A07] 迁移自定义表达式的定义依赖和计算接口。
+
+### 2026-12-02 09:44:00 +08:00 · [A06-01] 自定义表达式函数、定义保存及行情预览
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `factor_expression_engine.py`、`api/factor_routes.py` 和原因子计算服务。
+- 变更：`engines/alpha-x/backend/services/factor_expression_engine.py`、`custom_factor_definitions.py`、`factor_expression_preview.py`、`factor_materialization.py`、`factor_worker.py`、`src/modules/quant/FactorExpressionEditor.tsx` 与三种语言。
+- 完成内容：原注册函数、显式依赖解析、闭合 K 线表达式预览、手动定义保存、活动表达式最新值计算。
+- 适配内容：限制求值为行情字段、注册函数和允许的数值算子。预览和写入通过各自的 API，写入使用单独数据库角色。
+- 静态核对：核对页面请求、Bot 路由、Python DTO 和保存调用，核对三种语言键及插值。
+- 运行测试：未执行。
+- 剩余依赖：时点历史、策略引用删除契约及研究注册统一接入。
+- 下一任务：[A08-02] 生成冻结证据。
+
+### 2026-12-02 09:44:00 +08:00 · [A08-02] 按现有证据契约生成账户冻结快照
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `adaptive_strategies/factor_snapshot.py`、`ecosystem.news_series`、`factor_catalog.py` 和快照表。
+- 变更：`engines/alpha-x/backend/services/factor_snapshot.py`、`news_factor_evidence.py`、`evidence_hash.py`、`account_scope.py`、`quant_api.py` 与 `server/routes/quant.ts`。
+- 完成内容：按实际可得时间、来源、闭合行情及新闻摘要版本采集证据，保留定义哈希、观测 ID、冻结载荷和缺失原因。
+- 适配内容：Bot 映射账户身份，Python 读取与写入重新核对账户，按输入及请求 UUID 幂等写入现有表。
+- 静态核对：核对现有列名、新闻时效、哈希序列化、Bot 及 Python 账户职责和重复请求写入路径。
+- 运行测试：未执行。
+- 剩余依赖：策略匹配调用、统计有效性计算及新闻因子浏览。
+- 下一任务：[A07-03] 自定义表达式的闭合时点历史与研究重放。
+
+### 2026-12-02 09:49:00 +08:00 · [A07-03] 因子观测与重建值的独立时点查询
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `factor_history.available_at`、`factor_values.created_at` 与 `historical_value`。
+- 变更：`factor_reads.py`、`shared/quant-factors.ts`、`FactorWorkspace.tsx` 与三种语言。
+- 完成内容：原值以首次落库和闭合时间为界，原系统允许重建的值另按重建可得时间显示。历史界面可选截止时间，自定义表达式历史保留实际发布的观测。
+- 静态核对：核对 UTC 时间、同一条记录的两种可得时间、源代码明确排除表达式和新闻的回填规则，以及界面字段。
+- 运行测试：未执行。
+- 剩余依赖：B03 研究入场接入。
+- 下一任务：[A08-03] 浏览新闻发布记录及统计历史。
+
+### 2026-12-02 09:49:00 +08:00 · [A08-03] 新闻发布和有效性统计时间线
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `ecosystem.news_series`、新闻快照表和 `factor_effectiveness_service`。
+- 变更：`news_factor_evidence.py`、`factor_reads.py`、量化路由、`shared/quant-factors.ts`、`FactorWorkspace.tsx` 与三种语言。
+- 完成内容：仅查绑定所有人的新闻快照，显示所选时点的时效、真实发布值、到期时间、摘要 ID 和版本哈希。统计历史支持原库的 12h、24h、3d 和 7d 等预测周期。
+- 静态核对：核对数据库 owner 条件、服务端身份头、导入、60 项界面语言键及 Git 空白检查。
+- 运行测试：未执行。
+- 剩余依赖：A08-04 的统计计算与写入。
+- 下一任务：[A08-04] 迁移滑动窗口 IC、ICIR 和衰减。
+
+### 2026-12-02 09:52:00 +08:00 · [A08-04] 滑动窗口因子有效性手动重算与写入
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `factor_effectiveness_service.py` 的连续闭合窗口、IC、ICIR、前瞻收益及衰减。
+- 变更：`factor_effectiveness.py`、`quant_api.py`、`server/routes/quant.ts`、`FactorWorkspace.tsx` 和三语标签。
+- 完成内容：按选中来源、标的和周期计算滑动统计并写入 `factor_effectiveness`，回执区分样本不足和持久化记录。
+- 适配内容：使用现有因子定义、canonical 闭合源、Bot 权限及 PostgreSQL 冲突键。沿用旧字段中的 K 线根数。
+- 静态核对：核对前瞻单位、原滑动窗口阈值、数据库方法、界面回执及三语标签。
+- 运行测试：未执行。
+- 剩余依赖：每日全观察列表定时计算和策略消费。
+- 下一任务：[T03-01] 接入因子原生查询工具。
+
+### 2026-12-02 09:52:00 +08:00 · [T03-01] 因子原生查询与闭合行情表达式预览
+
+- 状态：CODE_DONE。
+- 来源：OpenMausBot agents MCP、专业任务绑定和会话能力令牌，及当前因子服务。
+- 变更：`server/drivers/agents-quant-factor.ts`、agents 工具目录与调度、`server/routes/quant.ts`、`server/index.ts`。
+- 完成内容：工具可读取定义/版本、时点观测、有效性、新闻发布和账户冻结快照，并可预览表达式。
+- 适配内容：复用 Chief/Professional Task 角色能力、会话权限和人员账户映射。私有记录继续由 Python 核实归属。
+- 静态核对：核对工具定义、可见性过滤、转发入口、账号映射、数据允许列表和 Git 空白检查。
+- 运行测试：未执行。
+- 剩余依赖：持久化计算的专业任务委派与回执链。
+- 下一任务：[A05] 迁移原生数据中心的覆盖和采集状态。
+
+### 2026-12-02 09:54:00 +08:00 · [A05-01] 数据中心的实际存储覆盖及回填状态
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `system_routes.collection_status`、canonical 四张行情表、现有回填任务和系统配置表。
+- 变更：`collection_status.py`、`shared/quant-collection.ts`、`CollectionWorkspace.tsx`、量化菜单、Bot/Python 路由和三种语言。
+- 完成内容：按主网来源查看四类已保存观测、按 UTC 日聚合的分钟覆盖、主源与观察列表、保留期及持久化回填任务时间线。
+- 适配内容：复用量化工作区和 Bot 现有请求接口。覆盖按实际可用的闭合分钟计算，Worker 和交易所连接健康需要独立可证的数据。
+- 静态核对：核对四个实际表及时间字段、Bot 与私有引擎路由、三语标签和 Git 空白；Alpha-X、X-Brain 工作树干净。
+- 运行测试：未执行。
+- 剩余依赖：现有回填任务提交与 Worker 执行路径，数据中心配置维护与独立运行状态。
+- 下一任务：[A02] 迁移主网分钟采集和历史回填。
+
+### 2026-12-02 09:57:30 +08:00 · [A02] 主网 K 线采集、持久化回填和结果
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `canonical_market/ingestion.py`、`repository.py`、`binance_archive.py`、交易所公共取数及原回填任务。
+- 变更：`market_worker.py`、`collection_jobs.py`、`canonical_market/{public_exchange,ingestion,repository,binance_archive}.py`、量化路由、数据中心和配置文档。
+- 完成内容：独立 Worker 按主源收集闭合分钟，历史任务使用现有任务表。Binance 校验归档 SHA-256 和闭合分钟格并写入审计证据；Hyperliquid 按可用区间回填并报告缺口。页面区分提交、已在执行、回填结果与缺失分钟。
+- 适配内容：账号凭据与交易权限不参与公开行情。PostgreSQL 负责原任务 ID、事务与回执，ClickHouse 保留已有幂等键。既有源任务可查询，新 Worker 恢复自身已登记的任务。
+- 静态核对：核对供应商字段映射、日窗、入队与恢复事务、声明依赖、三语标签、Bot/引擎路径及 Git 空白。
+- 运行测试：未执行。
+- 剩余依赖：A03 微观结构、A05 配置和 M10 运行状态。
+- 下一任务：[A03] 接入微观结构采集。
+
+### 2026-12-02 11:42 +08:00 · [A03] 两家交易所的资金流与大单观测
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X 的 Binance 与 Hyperliquid 公共采集器、`LargeOrderThresholdTracker`、`market_trades_aggregated` 与 canonical 行情表。
+- 变更：`flow.py`、`trade_flow.py`、`market_worker.py`、`market_chart.py`、Bot 行情和三语文案。
+- 完成内容：保留 Binance 闭合分钟主动流、资产及订单簿采样，接入 Hyperliquid 逐笔成交、L2 与资产 WebSocket 订阅。两家来源按原有 15 秒窗写入 PostgreSQL，按来源预热和更新大单阈值。行情页显示原表最近 15 分钟的成交笔数、金额和实际观测区间。
+- 适配内容：沿用原 PostgreSQL 唯一键和 canonical 表，跳过连接建立或断开时不完整的桶。读取既有历史，大单查询失败时仍保留其他行情。
+- 静态核对：核对两个交易所的买卖方向映射、窗口时间单位、数据库列及冲突键、页面字段和三语引用。运行测试未执行。
+- 下一任务：[A05-02] 登记采集配置与状态链路。
+
+### 2026-12-02 11:42 +08:00 · [A05-02] 采集配置、回填提交和采集运行状态
+
+- 状态：CODE_DONE。
+- 完成内容：在工作区已有配置维护上接续，保留来源目录刷新、观察列表、保留期和回填任务提交。Worker 在 Redis 记录循环心跳、来源、回填及订阅观测。数据中心呈现 K 线、资产和订单簿采集结果。
+- 静态核对：核对 Bot 到私有 Python 路由、系统配置键、原任务 ID、心跳 TTL、页面字段与三语文案。运行测试未执行。
+- 剩余依赖：A05 的留存维护和实时状态接续，以及 M10 的账户时间线。
+- 下一任务：[P01] 将采集心跳纳入项目监控。
+
+### 2026-12-02 11:42 +08:00 · [P01] 项目监控采集 Worker 状态
+
+- 状态：CODE_DONE。
+- 完成内容：项目监控根据 Redis 近期心跳显示采集 Worker 可用、不可用或未知状态，量化 API 和底层存储继续独立观察。
+- 静态核对：核对私有服务健康响应和 Bot 聚合响应的 ID、状态枚举及兼容处理。运行测试未执行。
+- 剩余依赖：策略研究、信号、交易与风控的业务运行状态由 P02 继续接入。
+- 下一任务：[A05 / M10] 补齐数据维护和账户时间线。
+
+### 2026-12-02 11:50 +08:00 · [A05] 数据中心后端与留存维护
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `api/system_routes.py` 的近期采集、历史回填、观察列表和来源级清理。
+- 完成内容：用原任务表承载近期采集和确认后的超期清理。清理确认使用页面所见的保留期，任务按原有两张 canonical 表保存分表进度，失败可从回执看到。数据中心每 15 秒刷新状态和最近观测。
+- 静态核对：核对同来源任务互斥、原任务表字段、清理参数、现有受限后台路由及确认对话框。运行测试未执行。
+- 下一任务：[M10] 补齐账户数据流时间线。
+
+### 2026-12-02 11:56 +08:00 · [M10-01] 账户数据流时间线和行情回放
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `trader_runtime_routes.py` 与 `DataFlowMonitor` 的上下文、运行与事件记录。
+- 完成内容：按认证账户和行情来源列出已保存快照，读取分析、决策、复盘、运行状态与已记录的流程事件。行情回放链接保留来源、标的、账户及快照 ID，并使用快照时间画图。
+- 适配内容：Bot 和 Python 分别校验身份和账户，详情仅返回已定义的运行字段和事件类型。缺少所选快照时维持该选择，等待真实证据。
+- 静态核对：对照 ClickHouse 和 PostgreSQL 字段、两层路由、账户谓词、回放链接和三语键。运行测试未执行。
+- 剩余依赖：更完整的执行、交易所、证据筛选和统计继续归 M10。
+- 下一任务：[A04] 接续实时上下文与市场状态。
+
+### 2026-12-02 12:02 +08:00 · [A04-01] 实时行情与市场状态配置
+
+- 状态：CODE_DONE。
+- 完成内容：两家主网以各自 Redis 键提供 30 秒以内的最新成交价与 L2 特征，行情页独立轮询并展示成交观测时刻和 L2 样本时效。快照回放使用已保存时间。当前分类读取 Alpha-X 的默认配置记录，历史分类保留源码阈值并标记配置来源。
+- 静态核对：核对真实成交来源、时间单位、过期逻辑、Redis 键、原配置列、路由与三语标签。运行测试未执行。
+- 剩余依赖：完整市场上下文与研究消费、持仓读取和 M10 完整执行证据。
+- 下一任务：[A04] 补可供研究引用的市场上下文。
+
+### 2026-12-02 12:13 +08:00 · [A04-02] 复用多周期公共分析上下文
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `market_context/factual.py`、默认分析周期与 canonical 仓库。
+- 完成内容：按已有结构返回多周期 K 线、逐桶主动流及 OI 边界、行情质量和覆盖，并通过原生工具 `quant_market_read` 的 `context` 操作提供。历史查询以参数截止时间为界，只使用已存事实，当前查询可读取选定源的近期 L2 样本。
+- 静态核对：核对现有 ClickHouse 查询字段、封闭窗口、来源标记、原生工具的入参和已授权能力范围。运行测试未执行。
+- 剩余依赖：账户配置驱动的上下文、持仓风控输入和研究调用。
+- 下一任务：[B01] 迁移实验室模板与策略版本。
+
+### 2026-12-02 12:25 +08:00 · [B01] 策略版本、模板和草稿
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `strategy_schema.py`、`holding_schema.py`、`research_service.create_version` 与策略版本表。
+- 完成内容：策略实验室展示真实模板和当前用户的历史版本，并保留定义、状态及摘要。用户可使用现有定义 JSON 创建草稿或派生版本，沿用因子、风险和持仓约束。
+- 适配内容：草稿以事务和原有模板锁分配递增版本，计入删除审计。复用原摘要规则，同一请求重试返回原版本。Bot 使用人员绑定，并由 Python 验证继续有效的用户及已有模板归属。
+- 静态核对：对照持久化字段、两个入口的请求校验和权限路径、策略定义哈希、三语文案及 Git 空白。运行测试未执行。
+- 剩余依赖：表单化策略编辑、初始化和研究由 B02/B03、M06 接续。
+- 下一任务：[B02] 迁移初始化条件、执行回执和策略候选。
+
+### 2026-12-02 12:28 +08:00 · [B02-01] 策略初始化历史
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `strategy_initialization.initialization_status` 和原初始化、批次、研究任务关联表。
+- 完成内容：在策略实验室按账户显示已有初始化状态、合格模板计数、批次和原有研究任务结果。通过人员绑定和账户归属校验后才可读取。
+- 静态核对：核对初始化、分批和子任务原有表、账户归属、路由和三语文案。运行测试未执行。
+- 剩余依赖：新初始化的提交、取消和候选生成需要 B03 的原生研究执行链。
+- 下一任务：[B03] 原生研究任务和工作进程，接续完成 B02。
+
+### 2026-12-02 12:34 +08:00 · [B03-01] 原研究任务和实际回执
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `adaptive_routes.jobs`、`adaptive_research_routes` 及研究表。
+- 完成内容：策略实验室按已绑定账户浏览原任务、阶段、结论、步骤、实验及候选引用。客户端以原任务 ID 跟踪详细回执。
+- 静态核对：核对原有持久化字段、人员和账户归属，以及前端、Bot、私有引擎的请求契约。运行测试未执行。
+- 下一任务：[B03-02] 迁移研究输入和实际历史窗口。
+
+### 2026-12-02 12:34 +08:00 · [B03-02] 研究窗口预览
+
+- 状态：CODE_DONE。
+- 来源：Alpha-X `ResearchRequest`、`ResearchSubmission` 与原窗口解析逻辑。
+- 完成内容：按既有研究请求格式校验因子周期组合、时间及预算约束，解析指定交易所的实际闭合 K 线，返回有效区间、数据延迟和缺口。
+- 适配内容：策略实验室用账户选择和现有 JSON 请求格式预览。预览读取实际存储，未接入研究任务提交或模型调度。
+- 静态核对：核对请求验证、UTC 时间、半开区间、上限、账户归属、接口及三语文案。运行测试未执行。
+- 下一任务：[B03] 迁移任务提交、持久化执行、恢复与取消；再完成 B02 策略初始化的启动与候选生成。
+
+### 2026-12-02 · [B03-03 / B04-01] 持久化历史回放、取消与中断回执
+
+- 状态：CODE_DONE
+- 策略实验室按已授权的量化账户和策略版本提交回放。任务存放于原研究任务和步骤表，以请求 ID 去重。独立研究进程以租约领取和核对任务，取消或租约失效都会持久化结果。
+- 回放沿用 Alpha-X 的版本化持仓内核、分钟边界、成本和风控约束。结果展示净收益、最大回撤、交易次数、费用与资金费，保留策略、数据和回放摘要。
+- 变更文件为 research_jobs.py、research_backtest.py、research_worker.py、策略实验室及私有路由。当前回放使用既有配置窗口，样本外评估和专业研究的其余流程继续迁移。
+
+### 2026-12-02 · [B02-02] 串行初始化及资格计数
+
+- 原初始化、批次、子任务表承载启动和取消。各标的每次提交一个候选任务。任务进入批次计数前，核对当前策略版本、归属、评估及训练门槛的定义摘要，并按策略语义去重。
+- 专业任务出现已发送但用量未知的情况时停止发起下一批。账户配置变化或重置状态阻止后续任务。Bot 与 Worker 需显式配置研究调度归属，部署切换条件见引擎说明。
+
+### 2026-12-02 · [B03-04] DSL 候选和专业任务回执
+
+- 模板候选和现有研究专业机器人产生的 DSL 候选复用同一配置窗口回放及训练门槛。生成、回放和候选持久化都按研究账户与冻结配置约束。模型请求和已知回执按任务标识入账。
+- 配置窗口证据记录为同窗回放。受支持的候选按原表存储为草稿。Python 实验、可继续的专业研究步骤和样本外评估仍待迁移。
+
+### 2026-12-02 · [C10] 经典交易兼容静态核对
+
+- 核对经典自动和程序交易、本地订单、两所授权和手工交易及历史数据依赖，记录在 QUANT_CLASSIC_COMPATIBILITY.md。经典执行当前由原部署承载。
+
+### 2026-12-02 · [G01 / T09 / T11] 直接记忆及新闻信号工具
+
+- Bot 和量化研究进程通过现有 GBrain 客户端直连共享 default。研究 Worker 按账户及数据时点取证，记忆投递 Worker 消化持久化记录。原生工具复用本轮能力令牌和账户归属。
+- 新闻与信号工具读取实际新闻、宏观事件、发布版本、触发记录及定义。新闻调度和信号运行入口与工具读取独立。
+- 上述记录只涉及提交到工作区的源码和静态核对。
+
+### 2026-12-02 · [B05-01 / B06-01] 审批、策略池和匹配证据
+
+- 策略实验室读取八类正式席位、实际匹配数据、激活版本及审批结果。审批校验现有研究任务归属、策略摘要、当前评估、窗口、成本、因子来源和审批策略，然后使用现有审批模型完成结构化评审。
+- 策略获批、正式席位、影子观察资格及事件在同一数据库事务写入。配置窗口回放仍为同窗证据，草稿状态保持不变。自动审批、复议、独立运行与执行继续。
+
+### 2026-12-02 · [F06 / F07-01 / T01 / T04 / T05 / T08] 原生角色、量化工具和任务引用
+
+- 使用原 Chief 标志与 Professional Task 的六个稳定绑定角色，附加独立业务上下文。普通模型仍取现有配置。账户工具受当前会话原能力令牌及账户归属控制，研究变更要求既有 research 角色。
+- Bot 原生任务记录提交的研究 job 引用。研究业务行存储 Bot 线程，研究和审批的专业回执具有业务引用。页面查询仍读业务行。
+
+### 2026-12-02 · [D01 / D02 / M03 / P02] 新闻、宏观与监控
+
+- 接入采集、专业分类、宏观任务、相关行情、新闻因子和 GBrain 出箱。新闻与信号的独立进程提供 Redis 心跳。定时生产和写入由显式的共享调度归属约束。
+
+### 2026-12-02 · [C01 / C06 / M09 / M13-01] 账户、交易所和诊断
+
+- 接入原账户创建、交易配置、交易所凭据加密、绑定、连接状态与账户权益历史。读取持仓、原账本、保护委托与来源状态。量化运行诊断汇总原事件、研究与专业任务状态及引用。
+
+### 2026-12-02 · 源码提交前复核
+
+- 正式验证保存策略版本和评估 ID，合格报告进入原 SHADOW_VALIDATED 状态。匹配预览及影子账户发布使用原评分、账户配置、Redis 账户锁和闭合因子。研究与匹配的写入需要显式配置调度归属。
+- 研究 Worker 读取原计划表，按账户完成课题选择、数据窗口校验及串行任务接收。研究回放按决策时点消费已发布新闻因子。专业复盘读取原成熟影子结果并保留 GBrain 候选和任务引用。
+- 交易中心接入执行身份只读验证、保护单比对、订单状态查询、影子入场取消与历史风控复核。
+- 静态扫描核对 107 个 Python 模块的语法和本地导入、84 对 Bot 至 Python 接口及三语各 520 个页面文案键。接口与 Worker 运行结果仍待单独验证。
+
+## 随本次源码提交保留的问题
+
+| 范围 | 已知缺口或部署依赖 |
+|---|---|
+| B02、B03、B04、T06、R06 | AI_PYTHON 实验运行、专业研究续跑、经典回测和独立样本外评估尚未迁移。配置窗口回放明确记录 out_of_sample=false。 |
+| B05 至 B09 | 自动审批与研究复议、自动匹配、持续影子模拟及成熟判定、再验证和实盘准入状态机待迁移。 |
+| C02 至 C09、M11 | 已保存证据及只读核对已接入。原生自动交易、交易所下单、自动对账和保护恢复、实盘授权变更和经典手动下单仍缺少原引擎调用链。 |
+| D03、D05、F07、T12、H02 至 H05 | 原盘中信号节奏、交易周期消费、经典自动复盘、完整任务回调及产物关联、桥接历史映射和旧平台清理还有未覆盖路径。 |
+| G02、G04、G05 | 当前部署的 GBrain 服务端源码及精确版本未确认。语义去重、冲突管理及版本写操作需要该契约。跨来源归并还需要历史来源清单。 |
+| A07、P02 至 P04、M13、M14 | RANK 和 ZSCORE 的因果历史尚未支持。容器、网络和连续风险指标、原日志源、量化专用设置仍有缺口。 |
+| 部署验证 | 本次仅执行源码静态检查。涉及共享表的原研究、匹配与生态 Worker 需先完成归属交接，才能启用对应原生写入。 |
+
+## 恢复信息
+
+- 现有产物：量化工作区、市场、因子、数据中心及策略实验室。包含私有 Python API、账户快照和市场上下文、原生行情工具、两家主网的采集、策略版本、初始化和研究历史、项目监控以及 GBrain 共享记忆。
+- 静态复查：核对新增页面和服务端模块的导入、路由、账户归属及凭据继承，核对三种语言包中的新增字面量引用，检查 Git diff 空白错误。Alpha-X 与 X-Brain 工作区干净。未验证运行结果。
+- 可继续实施：依台账优先迁移定时研究、AI_PYTHON、样本外评估与既有匹配、影子和交易引擎，还需补齐基础设施观测、业务设置、运维证据与最终核对。
+- 需要补齐 GBrain 实际部署对应的源码基线，才能完成服务端通用记忆管理的差异核对与迁入。
+- 配置与说明见 [引擎说明](../engines/alpha-x/README.md)、[配置示例](../engines/alpha-x/quant.env.example) 和 [共享记忆说明](integration/SHARED_MEMORY.md)。
+
+## 最终交付汇总（全部可执行源码任务完成后填写）
+
+- 实际完成源码任务：待填写
+- 明确排除项：待填写
+- 仍阻塞任务及原因：待填写
+- 主要源码变更：待填写
+- 原有 Bot 功能保护的静态核对：待填写
+- 数据与配置兼容情况：待填写
+- GBrain 与 X-Brain 依赖处理情况：待填写
+- 测试、构建、部署：未执行（本轮不允许执行）
+- 生产配置、数据和交易：未操作（本轮不允许操作）
+- 下一阶段：单独授权后再进行业务验收、正式部署及旧服务切换。

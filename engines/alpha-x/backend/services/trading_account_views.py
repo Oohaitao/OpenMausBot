@@ -1,0 +1,364 @@
+"""Read existing trader settings, exchange bindings and risk evidence."""
+import json
+import math
+import os
+import time
+from decimal import Decimal, InvalidOperation
+
+from cryptography.fernet import InvalidToken
+from fastapi import HTTPException
+from redis.exceptions import RedisError
+from requests.exceptions import RequestException
+
+from database.connection import read_engine
+from services.account_scope import require_owned_account
+from services.canonical_market.realtime_cache import market_redis, read_cache
+from services.evidence_hash import digest
+from services.trading_portfolio import _wallets, equity_series, row, rows
+from services.trading_risk_policy import configured_limits, runtime_policy
+from services.trading_venue_positions import observe_connection, observe_open_orders
+
+
+def _worker_heartbeat():
+    client = market_redis()
+    if client is None:
+        return None
+    namespace = os.environ.get('ADAPTIVE_NAMESPACE', 'alpha:adaptive')
+    try:
+        raw = client.get(f'{namespace}:worker:heartbeat')
+        return int(raw) if raw else None
+    except (RedisError, ValueError):
+        return None
+
+
+def trader(owner, account_id):
+    scope = {'account': account_id, 'owner': owner}
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner, connection=connection)
+        account = row(connection, '''
+            SELECT id, name, account_type, engine_type, execution_mode, is_active = 'true' AS is_active,
+                auto_trading_enabled = 'true' AS auto_trading_enabled, max_leverage, default_leverage
+            FROM accounts WHERE id = :account
+        ''', scope)
+        legacy = row(connection, '''
+            SELECT exchange, enabled = 'true' AS enabled, trigger_interval,
+                scheduled_trigger_enabled, signal_pool_id, signal_pool_ids, last_trigger_at
+            FROM account_strategy_configs WHERE account_id = :account
+        ''', scope)
+        adaptive = row(connection, '''
+            SELECT revision, effective_at, values->'symbols' AS symbols, values->>'market_source' AS market_source,
+                values->>'execution_exchange' AS execution_exchange, values->'auto_match' AS auto_match,
+                values->>'default_timeframe' AS default_timeframe, values->>'execution_timeframe' AS execution_timeframe,
+                values->'max_wait_seconds' AS max_wait_seconds, values->'min_score' AS min_score,
+                values->'min_improvement' AS min_improvement, values->'cooldown_seconds' AS cooldown_seconds
+            FROM adaptive_account_settings WHERE account_id = :account
+        ''', scope)
+        agents = rows(connection, '''
+            SELECT agent.id, agent.agent_key, agent.enabled, agent.timeout_seconds, agent.max_retries,
+                agent.memory_read_enabled, agent.memory_write_enabled,
+                COALESCE((
+                    SELECT json_agg(json_build_object('model_key', model.model_key,
+                        'display_name', model.display_name, 'enabled', binding.enabled AND model.enabled)
+                        ORDER BY binding.priority)
+                    FROM account_agent_model_bindings AS binding
+                    JOIN llm_models AS model ON model.id = binding.model_id
+                    WHERE binding.agent_config_id = agent.id
+                ), '[]'::json) AS model_bindings
+            FROM account_agent_configs AS agent WHERE agent.account_id = :account ORDER BY agent.agent_key
+        ''', scope)
+        bindings = _execution_bindings(connection, scope)
+        strategies = rows(connection, '''
+            SELECT active.id, active.symbol, active.market_source, active.revision, active.activated_at,
+                version.id AS strategy_version_id, version.version, version.definition->>'name' AS strategy_name,
+                version.state
+            FROM adaptive_account_active_strategies AS active
+            LEFT JOIN adaptive_strategy_versions AS version
+                ON version.id = active.strategy_version_id AND version.owner_id = :owner AND version.deleted_at IS NULL
+            WHERE active.account_id = :account ORDER BY active.symbol, active.market_source
+        ''', scope)
+        cycles = rows(connection, '''
+            SELECT id, symbol, occurred_at, event_type, payload->>'status' AS status,
+                payload->>'reason' AS reason, payload->>'market_source' AS market_source
+            FROM adaptive_engine_events WHERE account_id = :account AND owner_id = :owner
+                AND event_type IN ('LIVE_CYCLE_COMPLETED', 'SHADOW_CYCLE_COMPLETED')
+            ORDER BY occurred_at DESC, id DESC LIMIT 40
+        ''', scope)
+    return {'account': account, 'classic_strategy': legacy, 'adaptive_settings': adaptive,
+            'agents': agents, 'bindings': bindings, 'active_strategies': strategies,
+            'cycles': cycles, 'worker_heartbeat_at': _worker_heartbeat() if account['engine_type'] == 'FACTOR_DRIVEN' else None}
+
+
+def _execution_bindings(connection, scope):
+    return rows(connection, '''
+        SELECT id, exchange, environment, engine_type, write_enabled, status, verified_at
+        FROM exchange_account_bindings WHERE account_id = :account ORDER BY exchange, id
+    ''', scope)
+
+
+def connections(owner, source=None):
+    with read_engine().connect() as connection:
+        items = rows(connection, '''
+            SELECT settings.id, settings.name, settings.exchange, settings.environment,
+                settings.is_active, settings.max_leverage, settings.default_leverage,
+                CASE WHEN settings.exchange = 'hyperliquid' THEN settings.credential_masked END AS public_address,
+                CASE WHEN settings.exchange = 'hyperliquid' THEN
+                    CAST(settings.credential_encrypted AS json)->>'master_wallet_address' END AS master_wallet_address,
+                COALESCE((
+                    SELECT json_agg(json_build_object('id', account.id, 'name', account.name, 'role', binding.role)
+                        ORDER BY account.id, binding.role)
+                    FROM trader_exchange_bindings AS binding JOIN accounts AS account ON account.id = binding.account_id
+                    WHERE binding.connection_id = settings.id AND account.user_id = :owner AND NOT account.is_deleted
+                ), '[]'::json) AS bound_traders
+            FROM exchange_connections AS settings JOIN users ON users.id = settings.user_id
+            WHERE settings.user_id = :owner AND users.is_active = 'true'
+              AND (CAST(:source AS text) IS NULL OR settings.exchange = :source)
+            ORDER BY settings.exchange, settings.id DESC
+        ''', {'owner': owner, 'source': source})
+    return {'items': items}
+
+
+def connection_probe(owner, identifier):
+    with read_engine().connect() as connection:
+        saved = row(connection, '''
+            SELECT c.exchange, c.credential_encrypted
+            FROM exchange_connections c JOIN users u ON u.id = c.user_id
+            WHERE c.id = :id AND c.user_id = :owner AND u.is_active = 'true'
+                AND c.is_active AND c.environment = 'mainnet'
+        ''', {'id': identifier, 'owner': owner})
+    if saved is None:
+        raise HTTPException(404, 'Exchange connection not found')
+    try:
+        return observe_connection(saved['exchange'], json.loads(saved['credential_encrypted']))
+    except (RequestException, InvalidToken, KeyError, OSError, TypeError, ValueError, InvalidOperation):
+        raise HTTPException(502, 'Exchange capability could not be verified') from None
+
+
+def _protection_observations(mandate, wallet, journals):
+    source = mandate['exchange']
+    orders = observe_open_orders(source, wallet)
+    candidates = [order for order in orders['items'] if order['reduce_only'] and order['trigger_price'] is not None]
+    checked_at = int(time.time())
+    for journal in journals:
+        if journal['state'] != 'PROTECTED':
+            continue
+        client_id = journal['protection_client_id'] or journal['client_order_id']
+        matching = [order for order in candidates if order['symbol'] == journal['symbol']]
+        expected = {}
+        for kind, field in (('sl', 'stop_order_id'), ('tp', 'take_profit_order_id')):
+            identifier = journal[field]
+            if identifier is not None:
+                expected[kind] = any(order['order_id'] == identifier for order in matching)
+            elif source == 'hyperliquid':
+                cloid = '0x' + digest(client_id + ':' + kind)[:32]
+                expected[kind] = any(order['client_order_id'] == cloid for order in matching)
+        if orders['status'] != 'available':
+            expected = {kind: True for kind, present in expected.items() if present}
+        journal['observed_protection'] = {
+            'stop_loss': expected.get('sl'), 'take_profit': expected.get('tp'),
+            'coverage': orders['status'], 'checked_at': checked_at,
+        }
+
+
+def risk(owner, account_id):
+    scope = {'account': account_id, 'owner': owner}
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner, connection=connection)
+        mandate = row(connection, '''
+            SELECT mandate.enabled, mandate.revision, mandate.exchange, mandate.identity_binding_id,
+                mandate.policy_hash, mandate.updated_at, binding.status AS identity_status,
+                COALESCE(binding.write_enabled, false) AS identity_write_enabled,
+                binding.verified_at AS identity_verified_at,
+                mandate.limits->'max_positions' AS max_positions,
+                mandate.limits->'max_daily_loss' AS max_daily_loss_ratio,
+                mandate.limits->'max_drawdown' AS max_drawdown_ratio
+            FROM adaptive_live_mandates mandate LEFT JOIN exchange_account_bindings binding
+                ON binding.id = mandate.identity_binding_id AND binding.account_id = mandate.account_id
+                AND binding.exchange = mandate.exchange AND binding.environment = 'mainnet'
+            WHERE mandate.account_id = :account AND mandate.owner_id = :owner
+        ''', scope)
+        account = row(connection, 'SELECT engine_type, max_leverage FROM accounts WHERE id = :account', scope)
+        runtime_limits = configured_limits(connection, account_id, mandate['exchange'] if mandate else 'hyperliquid',
+                                           account['max_leverage'])
+        classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
+        limits = configured_limits(connection, account_id, classic['exchange'] if classic else 'hyperliquid',
+                                   account['max_leverage'])
+        capital = row(connection, '''
+            SELECT peak_equity, day_start_equity, last_equity, consecutive_losses, cooldown_until, updated_at
+            FROM adaptive_live_capital_states WHERE account_id = :account
+        ''', scope)
+        admissions = rows(connection, '''
+            SELECT admission.id, strategy.id AS strategy_version_id, strategy.definition->>'name' AS strategy_name,
+                admission.state, admission.updated_at, admission.evidence->>'reason' AS reason,
+                admission.evidence->'shadow_gate_blockers' AS shadow_blockers,
+                admission.evidence->'observed_seconds' AS observed_seconds,
+                admission.evidence->'last_observed_at' AS last_observed_at,
+                admission.evidence->'closed_trades' AS closed_trades,
+                admission.evidence->'checked_at' AS checked_at
+            FROM adaptive_execution_admissions AS admission JOIN adaptive_strategy_versions AS strategy
+                ON strategy.id = admission.strategy_version_id AND strategy.owner_id = :owner
+            WHERE admission.account_id = :account ORDER BY admission.updated_at DESC, admission.id LIMIT 100
+        ''', scope)
+        events = rows(connection, '''
+            SELECT id, symbol, event_type, target_type, target_id, occurred_at,
+                payload->>'reason' AS reason, payload->>'error_code' AS error_code
+            FROM adaptive_engine_events WHERE owner_id = :owner AND account_id = :account
+            AND (event_type LIKE '%RISK%' OR event_type LIKE '%PROTECT%' OR event_type LIKE '%RECONCIL%')
+            ORDER BY occurred_at DESC, id DESC LIMIT 100
+        ''', scope)
+        journals = rows(connection, '''
+            SELECT j.id, j.strategy_version_id, j.state, j.updated_at, j.client_order_id,
+                revision.client_order_id AS protection_client_id,
+                j.payload->'intent'->>'symbol' AS symbol,
+                COALESCE(j.payload->>'position_action', j.payload->>'management_action') AS position_action,
+                j.payload->'intent'->>'stop_loss' AS stop_loss,
+                j.payload->'intent'->>'take_profit' AS take_profit,
+                COALESCE(j.payload->'reconciliation'->>'order_id', j.payload->'exchange_result'->>'order_id') AS order_id,
+                COALESCE(j.payload->'reconciliation'->>'filled_quantity',
+                    j.payload->'exchange_result'->>'filled_quantity') AS filled_quantity,
+                COALESCE(j.payload->'reconciliation'->>'protected',
+                    j.payload->'exchange_result'->>'protected') AS protection_status,
+                COALESCE(revision.payload->'protection_result'->>'sl_order_id', j.payload->'protection_result'->>'sl_order_id',
+                    j.payload->'reconciliation'->'protection'->>'sl_order_id',
+                    j.payload->'exchange_result'->'protection'->>'sl_order_id') AS stop_order_id,
+                COALESCE(revision.payload->'protection_result'->>'tp_order_id', j.payload->'protection_result'->>'tp_order_id',
+                    j.payload->'reconciliation'->'protection'->>'tp_order_id',
+                    j.payload->'exchange_result'->'protection'->>'tp_order_id') AS take_profit_order_id,
+                j.payload->>'ledger_status' AS ledger_status, j.payload->>'fill_cost_status' AS fill_cost_status,
+                j.payload->>'reconcile_error' AS reconcile_error,
+                j.payload->>'management_action' IS NULL AND COALESCE(j.payload->>'exchange', '') IN ('binance', 'hyperliquid')
+                    AS can_review_order
+            FROM adaptive_execution_journal j LEFT JOIN adaptive_execution_journal revision
+                ON revision.id = j.payload->>'protection_revision' AND revision.account_id = j.account_id
+            WHERE j.account_id = :account
+            ORDER BY j.updated_at DESC, j.id DESC LIMIT 100
+        ''', scope)
+        bindings = _execution_bindings(connection, scope)
+        wallets = (_wallets(connection, account_id, (mandate['exchange'],))
+                   if mandate and any(journal['state'] == 'PROTECTED' for journal in journals) else {})
+        review_snapshots = rows(connection, '''
+            SELECT snapshot_id, symbol, source, observed_at FROM (
+                SELECT DISTINCT ON (e.context->>'snapshot_id') e.context->>'snapshot_id' AS snapshot_id,
+                    e.symbol, e.market_source AS source, e.context->'original_snapshot'->>'timestamp' AS observed_at,
+                    e.created_at
+                FROM reflection_episodes e WHERE e.account_id = :account
+                    AND e.context->>'snapshot_id' IS NOT NULL
+                    AND e.context->'original_snapshot'->>'environment' = 'mainnet'
+                    AND json_typeof(e.context->'original_snapshot'->'portfolio') = 'object'
+                    AND json_typeof(e.context->'original_snapshot'->'risk_state') = 'object'
+                    AND json_typeof(e.context->'decision') = 'object'
+                    AND e.market_source IN ('binance', 'hyperliquid')
+                ORDER BY e.context->>'snapshot_id', e.created_at DESC, e.id DESC
+            ) AS evidence ORDER BY created_at DESC, snapshot_id DESC LIMIT 100
+        ''', scope)
+    if wallets:
+        _protection_observations(mandate, wallets[mandate['exchange']], journals)
+    for journal in journals:
+        journal.pop('protection_client_id', None)
+    policy = runtime_policy(runtime_limits, account['max_leverage']) if account['engine_type'] == 'FACTOR_DRIVEN' else None
+    heartbeat = read_cache(f'{os.environ.get("ADAPTIVE_NAMESPACE", "alpha:adaptive")}:risk:heartbeat:{account_id}') if policy else {}
+    completed = heartbeat.get('completed_at')
+    report = None
+    if policy and isinstance(completed, (int, float)) and math.isfinite(completed):
+        age = time.time() - completed
+        verified = (heartbeat.get('ready') is True and heartbeat.get('policy_hash') == digest(policy.model_dump())
+                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds)
+        report = {'reported_ready': verified, 'completed_at': completed, 'age_seconds': age,
+                  'policy_hash': heartbeat.get('policy_hash')}
+    return {'engine_type': account['engine_type'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
+            'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
+            'review_snapshots': review_snapshots}
+
+
+def _performance(history):
+    values = [Decimal(item['equity']) for item in reversed(history) if item['equity'] is not None]
+    if len(values) < 2:
+        return None
+    first, last = values[0], values[-1]
+    peak = first
+    drawdown = None
+    for value in values:
+        peak = max(peak, value)
+        if peak > 0:
+            drawdown = max(drawdown or 0, (peak - value) / peak)
+    return {'change': str(last - first), 'return_ratio': str((last - first) / first) if first > 0 else None,
+            'max_drawdown_ratio': str(drawdown) if drawdown is not None else None,
+            'observations': len(values), 'from': history[-1]['observed_at'], 'to': history[0]['observed_at']}
+
+
+def _strategy_performance(plans, live_ledgers):
+    groups = {}
+    for entries, execution_mode in ((plans, None), (live_ledgers, 'LIVE')):
+        for record in entries:
+            evidence = record['attribution']
+            if evidence is None or evidence['status'] != 'RECONCILED':
+                continue
+            strategy_id = record['origin_strategy_version_id']
+            mode = execution_mode or record['execution_mode']
+            result = groups.setdefault((strategy_id, mode), {
+                'strategy_version_id': strategy_id, 'execution_mode': mode,
+                'ledger_count': 0, 'net_pnl': Decimal(0),
+            })
+            result['net_pnl'] += Decimal(evidence['ledger_net_pnl'])
+            result['ledger_count'] += 1
+    return [{**value, 'net_pnl': str(value['net_pnl'])} for value in groups.values()]
+
+
+def attribution(owner, account_id):
+    scope = {'account': account_id, 'owner': owner}
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner, connection=connection)
+        history, snapshot_status = equity_series(connection, account_id)
+        decisions = rows(connection, '''
+            SELECT id, symbol, operation, executed = 'true' AS executed, realized_pnl, pnl_updated_at,
+                CASE WHEN hyperliquid_environment = 'mainnet' THEN COALESCE(exchange, 'hyperliquid') END AS source,
+                decision_source_type, decision_time AS observed_at, prompt_template_id, order_id,
+                hyperliquid_order_id AS exchange_order_id, tp_order_id, sl_order_id
+            FROM ai_decision_logs WHERE account_id = :account ORDER BY decision_time DESC, id DESC LIMIT 100
+        ''', scope)
+        reflections = rows(connection, '''
+            SELECT id, trade_id, symbol, market_source, status, reflection_run_id, error_code,
+                created_at, closed_at, reflection->>'summary' AS summary
+            FROM reflection_episodes WHERE account_id = :account ORDER BY created_at DESC, id DESC LIMIT 100
+        ''', scope)
+        plans = rows(connection, '''
+            SELECT id, symbol, state, execution_mode, revision, origin_strategy_version_id,
+                created_at, payload->'fill_ledger' AS fill_ledger,
+                payload->'position'->>'quantity' AS remaining_quantity,
+                payload->'position'->>'avg_cost' AS average_cost,
+                payload->'position'->>'stop_loss' AS stop_loss, payload->'position'->>'take_profit' AS take_profit,
+                payload->'expires_at' AS expires_at,
+                state = 'ENTRY_PENDING' AND execution_mode = 'SHADOW'
+                    AND COALESCE(payload->>'position', '{}') = '{}'
+                    AND COALESCE(payload->>'fill_ledger', '{}') = '{}' AS can_cancel
+            FROM adaptive_trading_plans WHERE account_id = :account ORDER BY created_at DESC, id DESC LIMIT 100
+        ''', scope)
+        plan_events = rows(connection, '''
+            SELECT e.id, e.target_id AS plan_id, e.event_type, e.occurred_at,
+                e.payload->>'old_state' AS old_state, e.payload->>'new_state' AS new_state,
+                COALESCE(e.payload->>'cancellation_reason', e.payload->>'reason') AS reason,
+                e.payload->>'revision' AS revision
+            FROM adaptive_engine_events e JOIN (
+                SELECT id FROM adaptive_trading_plans WHERE account_id = :account
+                ORDER BY created_at DESC, id DESC LIMIT 100
+            ) selected ON selected.id = e.target_id
+            WHERE e.account_id = :account AND e.owner_id = :owner AND e.target_type = 'plan'
+            ORDER BY e.occurred_at DESC, e.id DESC LIMIT 500
+        ''', scope)
+        live_ledgers = rows(connection, '''
+            SELECT id, payload->'intent'->>'symbol' AS symbol, state,
+                strategy_version_id AS origin_strategy_version_id, updated_at,
+                payload->>'ledger_status' AS ledger_status, payload->'fill_ledger' AS fill_ledger
+            FROM adaptive_execution_journal
+            WHERE account_id = :account AND payload->>'parent_id' IS NULL
+            ORDER BY updated_at DESC, id DESC LIMIT 100
+        ''', scope)
+    from services.trading_plans.position_kernel import attribute
+
+    for record in plans + live_ledgers:
+        ledger = record.pop('fill_ledger')
+        record['attribution'] = attribute(ledger) if ledger else None
+    return {'decisions': decisions, 'reflections': reflections, 'plans': plans, 'live_ledgers': live_ledgers,
+            'plan_events': plan_events,
+            'hyperliquid_equity': snapshot_status,
+            'strategy_performance': _strategy_performance(plans, live_ledgers),
+            'performance': {source: _performance(items) for source, items in history.items()}}

@@ -1,0 +1,28 @@
+import { QUANT_PERIODS, QUANT_SOURCES } from "../../shared/quant-market.ts";
+import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+import type { Json } from "./agents-client.ts";
+
+export const QUANT_MARKET_TOOL = "quant_market_read";
+
+export const QUANT_MARKET_TOOL_DEFINITION = {
+  name: QUANT_MARKET_TOOL,
+  description: "Read mainnet market data. Use symbols for the configured source and stored symbols, candles with source, symbol and period for closed OHLCV, regime with source and symbol for the closed 15m market state, or context with source and symbol for multiple periods and observed flow and open interest. An optional end_time sets a historical cutoff in Unix seconds. Context cutoff_timestamp is ISO 8601.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      action: { type: "string", enum: ["symbols", "candles", "regime", "context"] },
+      source: { type: "string", enum: [...QUANT_SOURCES] },
+      symbol: { type: "string", maxLength: 48 },
+      period: { type: "string", enum: [...QUANT_PERIODS] },
+      end_time: { type: "string", pattern: "^[1-9][0-9]{0,11}$", description: "Optional historical cutoff in Unix seconds." },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
+    },
+    required: ["action"],
+  },
+};
+
+export async function callQuantMarketTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse("/api/internal/quant/market", { method: "POST", body: JSON.stringify(args) });
+  return ok ? { text: JSON.stringify(body) } : { text: String(body.error ?? "Quant market data is unavailable."), isError: true };
+}

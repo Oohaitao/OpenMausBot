@@ -1,0 +1,240 @@
+"""Replay a frozen strategy against canonical minutes and causal factor rows."""
+import json
+import math
+import os
+from collections import defaultdict
+from datetime import timezone
+from types import SimpleNamespace
+
+from sqlalchemy import text
+
+from database.connection import factor_write_engine
+from services.canonical_market.repository import MarketDataRepository
+from services.evidence_hash import digest
+from services.factor_materialization import calculate_history, historical_expression_error, persist_history
+from services.factor_reads import active_custom_factors, lock_factor_catalog
+from services.factor_registry import FACTOR_BY_NAME
+from services.news_factor_evidence import replay_news_factor
+from services.research_budget import check_budget
+from services.research_request import ResearchRequest, TIMEFRAMES
+from services.research_train_gate import preview
+from services.strategy_backtester import EVALUATOR_VERSION, FactorSeries, VALIDATION_COST_POLICY, replay, verify_minutes
+from services.strategy_schema import StrategyDSL, registered_names
+from services.trading_risk_policy import configured_limits
+from services.trading_plans.position_kernel import evaluated_policy
+
+
+REPLAY_SETTING_FIELDS = (
+    'training_initial_equity', 'research_fee_rate', 'research_slippage',
+    'research_funding_rate', 'trade_cooldown_minutes', 'minimum_total_trades',
+    'minimum_final_net_return_percent', 'maximum_factor_missing_rate',
+    'max_runtime_seconds', 'max_candidates', 'max_trials', 'token_budget',
+)
+def configuration(connection, account, exchange, request):
+    raw = connection.execute(text('SELECT value FROM system_configs WHERE key = :key'),
+                             {'key': f'adaptive.research.v25.{account.id}'}).scalar_one_or_none()
+    settings = json.loads(raw) if raw else {}
+    if not settings.get('enabled'):
+        raise ValueError('LAB_CONFIGURATION_REQUIRED')
+    if any(key not in settings for key in REPLAY_SETTING_FIELDS) or not settings['training_initial_equity']:
+        raise ValueError('RESEARCH_CONFIGURATION_FIELDS_REQUIRED')
+    limits = configured_limits(connection, account.id, exchange, account.max_leverage)
+    risk = {**limits.model_dump(), 'max_leverage': min(limits.max_leverage, account.max_leverage or limits.max_leverage)}
+    budget = {key: settings[key] for key in REPLAY_SETTING_FIELDS}
+    for key in ('max_candidates', 'max_trials', 'max_runtime_seconds', 'token_budget'):
+        cap = getattr(request, key)
+        if cap is not None:
+            budget[key] = min(budget[key], cap)
+    if not (1 <= budget['max_candidates'] <= budget['max_trials'] <= 32
+            and 1 <= budget['max_runtime_seconds'] and 500 <= budget['token_budget'] <= 1_000_000_000):
+        raise ValueError('RESEARCH_CONFIGURATION_INVALID')
+    resolved = ResearchRequest.model_validate({**request.model_dump(),
+        'initial_equity': budget['training_initial_equity'], 'fee_rate': budget['research_fee_rate'],
+        'slippage': budget['research_slippage'], 'funding_rate': budget['research_funding_rate']})
+    return resolved, {'account_id': account.id, 'effective_budget': budget, 'trader_risk_constraints': risk}
+
+
+def _available_samples(connection, request, rule, definition, beginning):
+    width = TIMEFRAMES[rule.period]
+    rows = connection.execute(text('''
+        SELECT id, timestamp, created_at, value, historical_value, available_at, availability_basis
+        FROM factor_values
+        WHERE exchange = :source AND symbol = :symbol AND period = :period AND factor_name = :name
+          AND timestamp >= :beginning AND timestamp < :end
+        ORDER BY timestamp, id
+    '''), {'source': request.market_source, 'symbol': request.symbol, 'period': rule.period, 'name': rule.name,
+           'beginning': (beginning // width - 1) * width, 'end': request.end}).mappings()
+    samples = []
+    for row in rows:
+        reconstructed = row['historical_value'] is not None and row['available_at'] is not None
+        value = row['historical_value'] if reconstructed else row['value']
+        if value is None or not math.isfinite(float(value)):
+            continue
+        opened = int(row['timestamp'])
+        recorded = row['created_at']
+        available = row['available_at'] if reconstructed else None
+        if available is None:
+            if recorded is None:
+                continue
+            available = int(recorded.replace(tzinfo=recorded.tzinfo or timezone.utc).timestamp())
+        ready = max(opened + width, int(available))
+        if ready >= opened + 2 * width or ready > request.end:
+            continue
+        proof = {'snapshot_id': row['id'], 'definition_hash': definition.get('definition_hash') or digest(definition),
+                 'candle_open_at': opened, 'candle_closed_at': opened + width, 'available_at': ready,
+                 'recorded_at': recorded.isoformat() if recorded else None,
+                 'availability_basis': (row['availability_basis'] or 'RECONSTRUCTED_CLOSED_BAR')
+                 if reconstructed else 'OBSERVED_DATABASE_WRITE'}
+        samples.append((ready, float(value), proof))
+    if not samples:
+        raise ValueError('FACTOR_HISTORY_UNAVAILABLE:' + rule.name)
+    return FactorSeries(sorted(samples, key=lambda sample: sample[0]))
+
+
+def prepare_factor_history(request, snapshot, version):
+    if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
+        return
+    grouped = defaultdict(set)
+    if version:
+        for rule in version['definition']['factor_requirements']:
+            grouped[rule['period']].add(rule['name'])
+    else:
+        for combination in request.factor_combinations:
+            grouped[combination.period].update(combination.factors)
+    definitions = snapshot['factor_definitions']
+    with factor_write_engine().begin() as connection:
+        lock_factor_catalog(connection)
+        active = {row.name: row for row in active_custom_factors(connection)}
+        for period, names in sorted(grouped.items()):
+            width = TIMEFRAMES[period]
+            start = max(width, (request.start // width - 1) * width)
+            supported = []
+            for name in sorted(names):
+                if name in FACTOR_BY_NAME:
+                    supported.append(name)
+                    continue
+                definition = definitions.get(name, {})
+                if definition.get('compute_type') != 'expression':
+                    continue
+                current = active.get(name)
+                if current is None or current.expression != definition['expression']:
+                    raise ValueError('FACTOR_DEFINITION_CHANGED:' + name)
+                if historical_expression_error(current.expression) is None:
+                    supported.append(name)
+            if supported and start < request.end:
+                rows = calculate_history(request.market_source, request.symbol, period, supported, start,
+                                         request.end, active.values(), for_research=True)
+                persist_history(connection, rows)
+
+
+def _news_samples(connection, owner_id, rule, definition, decisions):
+    samples = []
+    found = False
+    for index, (at, fact) in enumerate(replay_news_factor(connection, owner_id, rule.name,
+                                                         definition['definition_hash'], decisions)):
+        if index % 1000 == 0:
+            check_budget()
+        if not fact or fact['state'] != 'FRESH' or not math.isfinite(float(fact['value'])):
+            samples.append((at, None, {'decision_at': at, 'state': fact['reason'] if fact else 'UNAVAILABLE'}))
+            continue
+        samples.append((at, float(fact['value']), {**fact, 'decision_at': at, 'availability_basis': 'PUBLISHED_NEWS_FACTOR'}))
+        found = True
+    if not found:
+        raise ValueError('FACTOR_HISTORY_UNAVAILABLE:' + rule.name)
+    return FactorSeries(samples)
+
+
+def _factor_provenance(name, period, series, definition):
+    return {'name': name, 'period': period, 'observations': series.provenance,
+            'definition_hash': definition.get('definition_hash') or digest(definition),
+            'snapshot_ids': list(dict.fromkeys(proof['snapshot_id'] for proof in series.provenance
+                                               if proof.get('snapshot_id') is not None))}
+
+
+def _funding(connection, request):
+    bindings = connection.execute(text('''
+        SELECT DISTINCT exchange FROM exchange_account_bindings
+        WHERE account_id=:account AND status='ACTIVE' AND environment='mainnet'
+    '''), {'account': request.account_id}).scalars().all()
+    if request.execution_exchange and bindings and request.execution_exchange not in bindings:
+        raise ValueError('RESEARCH_EXECUTION_EXCHANGE_MISMATCH')
+    exchange = request.execution_exchange or (bindings[0] if len(bindings) == 1 else None)
+    if not exchange and request.funding_rate is None:
+        return {}, 'EXECUTION_EXCHANGE_NOT_BOUND'
+    rows = connection.execute(text('''
+        SELECT settlement_time, rate FROM adaptive_funding_settlements
+        WHERE exchange = :exchange AND symbol = :symbol AND settlement_time >= :start AND settlement_time < :end
+        ORDER BY settlement_time
+    '''), {'exchange': exchange, 'symbol': request.symbol, 'start': request.start, 'end': request.end}).all()
+    if request.funding_rate is None:
+        proof = {'exchange': exchange,'market_source': request.market_source,'symbol': request.symbol,
+                 'start': request.start,'end_exclusive': request.end,'source': 'OFFICIAL_SETTLEMENT_HISTORY'}
+        raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                                 {'key': 'research.funding.coverage.' + digest(proof)}).scalar_one_or_none()
+        if not raw:
+            return {}, 'OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE'
+        saved = json.loads(raw)
+        official = [(at, float(rate)) for at, rate in rows]
+        if (not all(math.isfinite(rate) for _, rate in official)
+                or saved.get('status') != 'OFFICIAL_RANGE_FETCH_COMPLETE'
+                or saved.get('count') != len(official) or saved.get('settlement_hash') != digest(official)):
+            return {}, 'SETTLEMENT_GAP_OR_CHANGED'
+        return dict(official), 'OFFICIAL_SETTLEMENT_HISTORY'
+    interval = 8 * 3600
+    timestamps = [at for at, _ in rows] or range((request.start + interval - 1) // interval * interval, request.end, interval)
+    return {at: request.funding_rate for at in timestamps}, 'CONFIGURED_RATE_APPLIED'
+
+
+def backtest(connection, request, snapshot, version, *, owner_id):
+    definitions = snapshot['factor_definitions']
+    token = registered_names.set(frozenset(definitions))
+    try:
+        strategy = StrategyDSL.model_validate(version['definition'])
+    finally:
+        registered_names.reset(token)
+    if digest(version['definition']) != version['definition_hash']:
+        raise ValueError('IMMUTABLE_STRATEGY_HASH_MISMATCH')
+    if request.symbol not in strategy.symbols or request.market_source not in strategy.market_sources:
+        raise ValueError('STRATEGY_MARKET_MISMATCH')
+    repository = MarketDataRepository(source=request.market_source)
+    warmup = 15 * TIMEFRAMES[strategy.execution_timeframe]
+    earliest = max(0, request.start - warmup)
+    bars = repository.read_1m(request.symbol, earliest, request.end)
+    bars = [bar for bar in bars if earliest <= int(bar['timestamp']) and int(bar['timestamp']) + 60 <= request.end]
+    verify_minutes(bars)
+    if int(bars[0]['timestamp']) > request.start or int(bars[-1]['timestamp']) + 60 != request.end:
+        raise ValueError('INCOMPLETE_MINUTE_HISTORY')
+    features = {}
+    signal_width = TIMEFRAMES[strategy.signal_timeframe or strategy.execution_timeframe]
+    decisions = range((request.start // signal_width + 1) * signal_width, request.end + 1, signal_width)
+    for rule in strategy.factor_requirements:
+        check_budget()
+        if rule.name not in definitions:
+            raise ValueError('FACTOR_NOT_REGISTERED:' + rule.name)
+        definition = definitions[rule.name]
+        if definition['compute_type'] == 'news_snapshot':
+            samples = _news_samples(connection, owner_id, rule, definition, decisions)
+        else:
+            samples = _available_samples(connection, request, rule, definition, int(bars[0]['timestamp']))
+        features[rule.name, rule.period] = samples
+    funding, funding_status = _funding(connection, request)
+    budget = SimpleNamespace(**snapshot['effective_budget'])
+    risk = snapshot['trader_risk_constraints']
+    result = replay(strategy, bars, features, fee_rate=request.fee_rate, slippage=request.slippage,
+                    initial=request.initial_equity, start=request.start, end=request.end, funding=funding,
+                    risk_policy=risk, trade_cooldown_minutes=budget.trade_cooldown_minutes)
+    gate = preview(strategy, bars, features, request, budget, funding, report=result, risk_policy=risk)
+    evidence = [_factor_provenance(name, period, series, definitions[name])
+                for (name, period), series in features.items()]
+    return {'schema_version': 'adaptive_evaluation_v2', 'evaluator_version': EVALUATOR_VERSION,
+            'evidence_kind': 'CONFIGURED_WINDOW_ROLLING_REPLAY', 'cost_basis': 'POSITION_MARGIN',
+            'out_of_sample': False, 'strategy_hash': version['definition_hash'], 'dataset_hash': digest(bars),
+            'validation_independence': {'independent': False, 'selection_consumed': True},
+            'factor_provenance': evidence, 'factor_provenance_hash': digest(evidence), 'replay_hash': digest(result),
+            'holding_policy': evaluated_policy(strategy.model_dump(), risk), 'risk_policy': risk,
+            'risk_policy_version': digest(risk), 'train_gate': gate,
+            'validation_cost_policy': VALIDATION_COST_POLICY, 'cost_model_hash': digest(VALIDATION_COST_POLICY),
+            'funding_status': funding_status, 'market_source': request.market_source, 'symbol': request.symbol,
+            'state': 'SUPPORTED' if gate['state'] == 'PASSED' else 'REJECTED',
+            'segments': {'rolling_replay': result}, 'windows': {'rolling_replay': [request.start, request.end]},
+            'orders_submitted': 0}

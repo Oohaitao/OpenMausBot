@@ -1,0 +1,32 @@
+"""Deliver staged research memories using the original bounded receipt queue."""
+import logging
+import os
+import time
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from services.canonical_market.realtime_cache import write_cache
+from services.quant_memory import MemoryUnavailable, deliver_pending_memory
+
+
+log = logging.getLogger(__name__)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    if not os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip():
+        raise SystemExit('The memory writer database is not configured')
+    while True:
+        try:
+            count = deliver_pending_memory()
+            write_cache('quant:worker:memory', {'observed_at': int(time.time())}, 180)
+            if count:
+                continue
+        except (MemoryUnavailable, SQLAlchemyError) as error:
+            log.warning('GBrain memory delivery cycle unavailable (%s)', type(error).__name__)
+            write_cache('quant:worker:memory', {'observed_at': int(time.time()), 'error': type(error).__name__}, 180)
+        time.sleep(5)
+
+
+if __name__ == '__main__':
+    main()

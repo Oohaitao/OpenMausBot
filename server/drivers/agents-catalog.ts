@@ -23,6 +23,11 @@ import { MEETING_TOOL_DEFINITIONS, MEETING_TOOL_NAMES } from "./agents-meeting-t
 import { MAUSBOT_TOOL_DEFINITIONS } from "./agents-mausbot-tools.ts";
 import { PERSON_TOOL_DEFINITIONS } from "./agents-person-tools.ts";
 import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./agents-research-tools.ts";
+import { QUANT_MARKET_TOOL, QUANT_MARKET_TOOL_DEFINITION } from "./agents-quant-market.ts";
+import { QUANT_NEWS_SIGNAL_TOOL, QUANT_NEWS_SIGNAL_TOOL_DEFINITION } from "./agents-quant-news-signals.ts";
+import { QUANT_FACTOR_TOOL, QUANT_FACTOR_TOOL_DEFINITION } from "./agents-quant-factor.ts";
+import { QUANT_MEMORY_TOOL, QUANT_MEMORY_TOOL_DEFINITION } from "./agents-quant-memory.ts";
+import { QUANT_WORKBENCH_TOOL, QUANT_WORKBENCH_TOOL_DEFINITION } from "./agents-quant-workbench.ts";
 import { SHARE_TOOL_DEFINITIONS } from "./agents-share-tool.ts";
 import type { CatalogProfile } from "./agents-catalog-profile.ts";
 import { advertisedSchema } from "./agents-schema.ts"; import { withoutToolsOff } from "./agents-tool-groups.ts";
@@ -825,6 +830,11 @@ const TOOL_DEFINITIONS = [
     },
   },
   APP_SETTINGS_TOOL_DEFINITION,
+  QUANT_MARKET_TOOL_DEFINITION,
+  QUANT_NEWS_SIGNAL_TOOL_DEFINITION,
+  QUANT_FACTOR_TOOL_DEFINITION,
+  QUANT_MEMORY_TOOL_DEFINITION,
+  QUANT_WORKBENCH_TOOL_DEFINITION,
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
   return annotations ? { ...tool, annotations } : tool;
@@ -881,6 +891,8 @@ function catalogTools(profile: CatalogProfile) {
   const BOT_SCOPED_TOOLS = TOOL_DEFINITIONS.filter((tool) =>
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
+    ((profile.memoryEnabled !== false && profile.quantMarket === true) || tool.name !== QUANT_MEMORY_TOOL) &&
+    (profile.quantMarket === true || ![QUANT_MARKET_TOOL, QUANT_FACTOR_TOOL, QUANT_NEWS_SIGNAL_TOOL, QUANT_WORKBENCH_TOOL].some((name) => name === tool.name)) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&

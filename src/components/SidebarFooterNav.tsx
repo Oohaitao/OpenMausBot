@@ -1,4 +1,4 @@
-import { AppWindow, FolderOpen, FolderTree, Globe, Puzzle, Rocket, UsersRound, Zap } from "lucide-react";
+import { AppWindow, ChartCandlestick, FolderOpen, FolderTree, Globe, Puzzle, Rocket, UsersRound, Zap } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { useAppTriggers } from "@/lib/app-triggers";
@@ -184,6 +184,14 @@ export function SidebarFooterNav({
         active={activeView === "published-apps"}
         icon={(active) => <Rocket size={iconSize} className={tone(active)} />}
         onClick={() => dispatch({ type: "showPublishedApps" })}
+      />
+      <NavRow
+        id="quant"
+        label={t("quant.title")}
+        iconsOnly={iconsOnly || toolbar}
+        active={activeView === "quant"}
+        icon={(active) => <ChartCandlestick size={iconSize} className={tone(active)} aria-hidden="true" />}
+        onClick={() => dispatch({ type: "showQuant" })}
       />
       {hasTeam && (
         <NavRow

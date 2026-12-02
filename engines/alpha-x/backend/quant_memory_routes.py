@@ -1,0 +1,74 @@
+"""Owned-account research memory routes for the private quant engine."""
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Header, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from services.quant_memory import (
+    publish_outcome_memory, publish_reflection_memory, publish_research_memory, read_quant_memory_history,
+    recall_research_memory,
+)
+
+
+router = APIRouter()
+AccountId = Annotated[int, Query(gt=0, le=2147483647)]
+Owner = Annotated[int, Header(gt=0, le=2147483647)]
+
+
+class RecallRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    symbol: Annotated[str, Field(min_length=1, max_length=20, pattern=r'^[A-Z0-9]+$')]
+    source: Literal['binance', 'hyperliquid']
+    as_of: Annotated[int, Field(gt=0)]
+    training_cutoff: Annotated[int, Field(gt=0)]
+    limit: Annotated[int, Field(ge=1, le=8)] = 5
+
+
+class CandidateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    job_id: UUID
+
+
+class OutcomeCandidateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    outcome_id: UUID
+
+
+class ReflectionCandidateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    episode_id: UUID
+
+
+@router.get('/memory/history')
+def memory_history(account_id: AccountId, x_quant_user_id: Owner, memory_id: UUID | None = None):
+    return read_quant_memory_history(x_quant_user_id, account_id, memory_id=str(memory_id) if memory_id else None)
+
+
+@router.post('/memory/recall')
+def recall_memory(request: RecallRequest, x_quant_user_id: Owner):
+    return recall_research_memory(x_quant_user_id, request.account_id, request.symbol, request.source,
+                                  as_of=request.as_of, training_cutoff=request.training_cutoff, limit=request.limit)
+
+
+@router.post('/memory/research-candidate')
+def publish_candidate(request: CandidateRequest, x_quant_user_id: Owner):
+    return publish_research_memory(x_quant_user_id, request.account_id, str(request.job_id))
+
+
+@router.post('/memory/outcome-candidate')
+def publish_outcome_candidate(request: OutcomeCandidateRequest, x_quant_user_id: Owner):
+    return publish_outcome_memory(x_quant_user_id, request.account_id, str(request.outcome_id))
+
+
+@router.post('/memory/reflection-candidate')
+def publish_reflection_candidate(request: ReflectionCandidateRequest, x_quant_user_id: Owner):
+    return publish_reflection_memory(x_quant_user_id, request.account_id, str(request.episode_id))

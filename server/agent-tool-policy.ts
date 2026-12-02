@@ -17,6 +17,8 @@ export const READ_ONLY_AGENT_TOOL_NAMES: ReadonlySet<string> = new Set([
   "usage_limits",
   "what_changed",
   "board_list",
+  "quant_market_read",
+  "quant_factor_read",
 ]);
 
 export const READ_ONLY_ANNOTATIONS = Object.freeze({

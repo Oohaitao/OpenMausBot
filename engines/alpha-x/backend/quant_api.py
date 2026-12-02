@@ -1,0 +1,547 @@
+"""Private HTTP entry point for the native OpenMausBot quant module."""
+import os
+from secrets import compare_digest
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from quant_memory_routes import router as quant_memory_router
+from services.account_scope import list_accounts, require_owned_account
+from services.canonical_market.repository import MarketDataRepository
+from services.canonical_market.source import SOURCES, get_primary_source
+from services.collection_jobs import (
+    EXPECTED_COLLECTOR_ERRORS,
+    enqueue_backfill,
+    enqueue_recent_collection,
+    enqueue_retention_cleanup,
+    refresh_market_symbols,
+    save_collection_config,
+)
+from services.collection_status import collection_status
+from services.custom_factor_definitions import delete_definition, save_definition
+from services.factor_effectiveness import recompute_effectiveness
+from services.factor_reads import factor_catalog, factor_effectiveness, factor_observations
+from services.factor_materialization import materialize_history
+from services.factor_snapshot import freeze_snapshot
+from services.factor_snapshot_reads import list_factor_snapshots
+from services.factor_expression_engine import factor_expression_engine
+from services.factor_expression_preview import preview
+from services.live_market import live_market
+from services.market_chart import chart_workspace
+from services.market_context import market_context
+from services.market_evidence import list_account_timeline, list_market_snapshots, read_account_timeline, read_market_evidence
+from services.market_regime import market_regime
+from services.native_initialization import cancel as cancel_initialization, initialize
+from services.native_research_schedule import read_schedule
+from services.quant_diagnostics import diagnostics
+from services.news_factor_evidence import news_factor_history
+from services.news_signal_routes import router as news_signal_router
+from services.trading_routes import router as trading_router
+from services.research_window import ResearchSubmission, resolve as resolve_research_window
+from services.research_jobs import cancel_job, submit_job, submit_replay
+from services.service_health import store_health
+from services.strategy_evidence import strategy_evidence
+from services.strategy_match_preview import match_preview, publish_match
+from services.strategy_review import readiness as review_readiness, submit_review
+from services.strategy_initializations import initialization_detail, list_initializations
+from services.strategy_research_history import list_research_jobs, research_job_detail
+from services.strategy_versions import list_templates, list_versions, save_draft
+
+
+MarketSource = Literal['hyperliquid', 'binance']
+Period = Literal['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d']
+ForwardPeriod = Literal['1h', '4h', '12h', '24h', '1d', '3d', '7d']
+FactorName = Annotated[str, Query(min_length=1, max_length=100)]
+Symbol = Annotated[str, Query(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')]
+AccountId = Annotated[int, Query(gt=0, le=2147483647)]
+QuantUserId = Annotated[int, Header(gt=0, le=2147483647)]
+
+
+class MaterializeFactorHistory(BaseModel):
+    source: MarketSource
+    symbol: str = Field(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')
+    period: Period
+    names: list[str] = Field(min_length=1, max_length=20)
+    start: int = Field(gt=0)
+    end: int = Field(gt=0)
+
+
+class FactorExpressionPreview(BaseModel):
+    source: MarketSource
+    symbol: str = Field(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')
+    period: Period
+    expression: str = Field(min_length=1, max_length=500)
+
+
+class CustomFactorDefinition(BaseModel):
+    id: int | None = Field(default=None, gt=0)
+    name: str = Field(min_length=1, max_length=100, pattern=r'^[A-Za-z][A-Za-z0-9_]*$')
+    expression: str = Field(min_length=1, max_length=500)
+    description: str = Field(default='', max_length=5000)
+    is_active: bool | None = None
+
+
+class DeleteCustomFactorDefinition(BaseModel):
+    id: int = Field(gt=0, le=2147483647)
+
+
+AdaptivePeriod = Literal['1m', '3m', '5m', '15m', '1h', '4h', '1d']
+
+
+class SnapshotFactorRequirement(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    period: AdaptivePeriod
+
+
+class FreezeFactorSnapshot(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    source: MarketSource
+    symbol: str = Field(min_length=1, max_length=30, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')
+    period: Literal['3m', '5m', '15m', '1h', '4h', '1d']
+    bar_end: int = Field(gt=0, le=2147483647)
+    requirements: list[SnapshotFactorRequirement] = Field(min_length=1, max_length=64)
+    request_id: UUID
+
+
+class RecomputeFactorEffectiveness(BaseModel):
+    source: MarketSource
+    symbol: str = Field(min_length=1, max_length=20, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')
+    period: AdaptivePeriod
+    name: str = Field(min_length=1, max_length=80)
+
+
+class BackfillRequest(BaseModel):
+    source: MarketSource
+    days: Literal[1, 3, 7, 30]
+
+
+class CollectionSource(BaseModel):
+    source: MarketSource
+
+
+class CollectionRetention(CollectionSource):
+    retention_days: Literal[7, 30, 90, 180, 365, 730]
+
+
+class CollectionConfig(CollectionRetention):
+    symbols: list[Annotated[str, Field(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')]] = Field(min_length=1, max_length=10)
+    make_primary: bool
+
+
+class StrategyDraft(BaseModel):
+    definition: dict
+    request_id: UUID
+    template_id: UUID | None = None
+
+
+class ResearchOrigin(BaseModel):
+    bot_id: str = Field(min_length=1, max_length=128)
+    thread_id: str = Field(min_length=1, max_length=128)
+
+
+class StrategyResearch(BaseModel):
+    request: ResearchSubmission
+    request_id: UUID
+    origin: ResearchOrigin | None = None
+
+
+class StrategyReplay(StrategyResearch):
+    strategy_version_id: UUID
+    validate: bool = False
+
+
+class ResearchCancel(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    job_id: UUID
+
+
+class ReviewSubmission(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    strategy_version_id: UUID
+
+
+class MatchPublication(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    source: MarketSource
+    symbol: str = Field(pattern=r'^[A-Z0-9]{1,20}$')
+
+
+class StrategyInitializationStart(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    target_template_count: int = Field(gt=0, le=500)
+    request_id: UUID
+
+
+class StrategyInitializationCancel(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    initialization_id: UUID
+
+
+def require_bot(authorization: Annotated[str | None, Header()] = None):
+    token = os.environ.get('QUANT_ENGINE_TOKEN', '').strip()
+    if not token:
+        raise HTTPException(503, 'Quant engine token is not configured')
+    if not authorization or not compare_digest(authorization.encode(), f'Bearer {token}'.encode()):
+        raise HTTPException(401, 'Invalid quant engine credential')
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(require_bot)])
+app.include_router(news_signal_router)
+app.include_router(trading_router)
+app.include_router(quant_memory_router)
+
+
+@app.get('/health')
+def health():
+    return {'status': 'available'}
+
+
+@app.get('/health/services')
+async def health_services():
+    return {'status': 'available', 'services': await store_health()}
+
+
+@app.get('/accounts')
+def accounts(x_quant_user_id: QuantUserId):
+    return {'accounts': list_accounts(x_quant_user_id)}
+
+
+@app.get('/diagnostics')
+def quant_diagnostics(account_id: AccountId, x_quant_user_id: QuantUserId,
+                      since: Annotated[int, Query(ge=0, le=253402300799)],
+                      limit: Annotated[int, Query(ge=1, le=200)] = 100):
+    return diagnostics(x_quant_user_id, account_id, since, limit)
+
+
+@app.get('/market/catalog')
+def market_catalog(source: MarketSource | None = None):
+    market = source if source is not None else get_primary_source()
+    repository = MarketDataRepository(source=market)
+    return {'source': market, 'sources': SOURCES, 'symbols': repository.list_symbols()}
+
+
+@app.get('/collection/status')
+def data_collection_status(source: MarketSource | None = None, days: Annotated[int, Query(ge=1, le=30)] = 7):
+    return collection_status(source, days)
+
+
+@app.post('/collection/backfill')
+def request_backfill(request: BackfillRequest):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Collection writer is not configured')
+    return enqueue_backfill(request.source, request.days)
+
+
+@app.post('/collection/symbols-refresh')
+def refresh_collection_symbols(request: CollectionSource):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Collection writer is not configured')
+    try:
+        return refresh_market_symbols(request.source)
+    except EXPECTED_COLLECTOR_ERRORS as error:
+        return {'state': 'UNAVAILABLE', 'reason': 'MARKET_SYMBOLS_UNAVAILABLE', 'detail': type(error).__name__}
+
+
+@app.post('/collection/recent')
+def request_recent_collection(request: CollectionSource):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Collection writer is not configured')
+    return enqueue_recent_collection(request.source)
+
+
+@app.post('/collection/retention-cleanup')
+def request_retention_cleanup(request: CollectionRetention):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Collection writer is not configured')
+    return enqueue_retention_cleanup(request.source, request.retention_days)
+
+
+@app.post('/collection/config')
+def configure_collection(request: CollectionConfig):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Collection writer is not configured')
+    return save_collection_config(request.source, request.symbols, request.retention_days, request.make_primary)
+
+
+@app.get('/market/chart')
+def market_chart(
+    symbol: Symbol,
+    source: MarketSource,
+    period: str = '1h',
+    end_time: Annotated[int | None, Query(gt=0)] = None,
+):
+    return chart_workspace(symbol, period, source, end_time)
+
+
+@app.get('/market/regime')
+def regime(symbol: Symbol, source: MarketSource, end_time: Annotated[int | None, Query(gt=0)] = None):
+    return market_regime(symbol, source, end_time)
+
+
+@app.get('/market/live')
+def market_live(symbol: Symbol, source: MarketSource):
+    return live_market(symbol, source)
+
+
+@app.get('/market/context')
+def market_context_read(symbol: Symbol, source: MarketSource, end_time: Annotated[int | None, Query(gt=0)] = None):
+    return market_context(symbol, source, end_time)
+
+
+@app.get('/market/snapshots')
+def market_snapshots(account_id: AccountId, x_quant_user_id: QuantUserId, symbol: Symbol, source: MarketSource):
+    require_owned_account(account_id, x_quant_user_id)
+    return {'items': list_market_snapshots(account_id, symbol, source)}
+
+
+@app.get('/market/evidence')
+def market_evidence(account_id: AccountId, x_quant_user_id: QuantUserId, symbol: Symbol, source: MarketSource, snapshot: UUID):
+    require_owned_account(account_id, x_quant_user_id)
+    return read_market_evidence(account_id, symbol, source, str(snapshot))
+
+
+@app.get('/collection/timeline')
+def market_timeline(account_id: AccountId, x_quant_user_id: QuantUserId, source: MarketSource):
+    require_owned_account(account_id, x_quant_user_id)
+    return {'items': list_account_timeline(account_id, source)}
+
+
+@app.get('/collection/timeline-detail')
+def market_timeline_detail(account_id: AccountId, x_quant_user_id: QuantUserId, symbol: Symbol, source: MarketSource, snapshot: UUID):
+    require_owned_account(account_id, x_quant_user_id)
+    return read_account_timeline(account_id, symbol, source, str(snapshot))
+
+
+@app.get('/strategy/templates')
+def strategy_templates():
+    return {'items': list_templates()}
+
+
+@app.get('/strategy/versions')
+def strategy_versions(x_quant_user_id: QuantUserId, offset: Annotated[int, Query(ge=0)] = 0,
+                      limit: Annotated[int, Query(ge=1, le=100)] = 50, template_id: UUID | None = None):
+    return list_versions(x_quant_user_id, offset, limit, str(template_id) if template_id else None)
+
+
+@app.post('/strategy/draft')
+def strategy_draft(request: StrategyDraft, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    return save_draft(x_quant_user_id, request.definition, str(request.request_id),
+                      str(request.template_id) if request.template_id else None)
+
+
+@app.get('/strategy/evidence')
+def read_strategy_evidence(account_id: AccountId, x_quant_user_id: QuantUserId,
+                           source: MarketSource | None = None, symbol: Symbol | None = None):
+    return strategy_evidence(x_quant_user_id, account_id, source, symbol)
+
+
+@app.get('/strategy/match-preview')
+def strategy_match_preview(account_id: AccountId, x_quant_user_id: QuantUserId, source: MarketSource,
+                           symbol: Annotated[str, Query(pattern=r'^[A-Z0-9]{1,20}$')]):
+    try:
+        return match_preview(x_quant_user_id, account_id, source, symbol)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/match')
+def strategy_publish_match(payload: MatchPublication, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return publish_match(x_quant_user_id, payload.account_id, payload.source, payload.symbol)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/review-readiness')
+def strategy_review_readiness(account_id: AccountId, strategy_version_id: UUID, x_quant_user_id: QuantUserId):
+    try:
+        return review_readiness(x_quant_user_id, account_id, str(strategy_version_id))
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/review')
+def strategy_review_submission(payload: ReviewSubmission, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return submit_review(x_quant_user_id, payload.account_id, str(payload.strategy_version_id))
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/initializations')
+def strategy_initializations(account_id: AccountId, x_quant_user_id: QuantUserId):
+    return list_initializations(x_quant_user_id, account_id)
+
+
+@app.get('/strategy/initialization')
+def strategy_initialization(account_id: AccountId, x_quant_user_id: QuantUserId, initialization_id: UUID):
+    return initialization_detail(x_quant_user_id, account_id, str(initialization_id))
+
+
+@app.post('/strategy/initialization-start')
+def strategy_initialization_start(payload: StrategyInitializationStart, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return initialize(x_quant_user_id, payload.account_id, payload.target_template_count, str(payload.request_id))
+    except (KeyError, ValueError) as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/initialization-cancel')
+def strategy_initialization_cancel(payload: StrategyInitializationCancel, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return cancel_initialization(x_quant_user_id, payload.account_id, str(payload.initialization_id))
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/research-jobs')
+def strategy_research_jobs(account_id: AccountId, x_quant_user_id: QuantUserId):
+    return list_research_jobs(x_quant_user_id, account_id)
+
+
+@app.get('/strategy/research-schedule')
+def strategy_research_schedule(account_id: AccountId, x_quant_user_id: QuantUserId):
+    return read_schedule(x_quant_user_id, account_id)
+
+
+@app.get('/strategy/research-job')
+def strategy_research_job(account_id: AccountId, x_quant_user_id: QuantUserId, job_id: UUID):
+    return research_job_detail(x_quant_user_id, account_id, str(job_id))
+
+
+@app.post('/strategy/research-window-preview')
+def strategy_research_window(request: ResearchSubmission, x_quant_user_id: QuantUserId):
+    require_owned_account(request.account_id, x_quant_user_id)
+    try:
+        _, resolution = resolve_research_window(request)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+    return {'state': 'AVAILABLE', 'window': resolution}
+
+
+@app.post('/strategy/backtest')
+def strategy_backtest(payload: StrategyReplay, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return submit_replay(x_quant_user_id, payload.request, str(payload.strategy_version_id), str(payload.request_id),
+                             origin=payload.origin.model_dump() if payload.origin else None, validate=payload.validate)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/research-cancel')
+def strategy_research_cancel(payload: ResearchCancel, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return cancel_job(x_quant_user_id, payload.account_id, str(payload.job_id))
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.post('/strategy/research-submit')
+def strategy_research_submit(payload: StrategyResearch, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return submit_job(x_quant_user_id, payload.request, str(payload.request_id),
+                          origin=payload.origin.model_dump() if payload.origin else None)
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/factors/catalog')
+def factors(x_quant_user_id: Annotated[int | None, Header(gt=0, le=2147483647)] = None,
+            include_inactive: Literal['1'] | None = None):
+    return factor_catalog(x_quant_user_id, include_inactive=include_inactive == '1')
+
+
+@app.get('/factors/expression-functions')
+def expression_functions():
+    return {'groups': factor_expression_engine.get_registry_grouped()}
+
+
+@app.post('/factors/expression-preview')
+def factor_expression_preview(request: FactorExpressionPreview):
+    return preview(request.source, request.symbol, request.period, request.expression)
+
+
+@app.post('/factors/expression-save')
+def save_factor_expression(request: CustomFactorDefinition):
+    if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Factor writer is not configured')
+    return save_definition(request.name, request.expression, request.description, request.id, is_active=request.is_active)
+
+
+@app.post('/factors/expression-delete')
+def delete_factor_expression(request: DeleteCustomFactorDefinition):
+    if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Factor writer is not configured')
+    return delete_definition(request.id)
+
+
+@app.get('/factors/history')
+def factor_history(name: FactorName, source: MarketSource, symbol: Symbol, period: Period,
+                   end_time: Annotated[int | None, Query(gt=0)] = None):
+    return factor_observations(source, symbol, period, name, end_time)
+
+
+@app.get('/factors/news-history')
+def news_history(name: FactorName, x_quant_user_id: QuantUserId, end_time: Annotated[int | None, Query(gt=0)] = None):
+    result = news_factor_history(x_quant_user_id, name, end_time)
+    if result is None:
+        raise HTTPException(404, 'Factor owner not found')
+    return result
+
+
+@app.get('/factors/effectiveness')
+def effectiveness(name: FactorName, source: MarketSource, symbol: Symbol, period: Period, forward_period: ForwardPeriod):
+    return factor_effectiveness(source, symbol, period, name, forward_period)
+
+
+@app.post('/factors/effectiveness-recompute')
+def recompute_factor_effectiveness(request: RecomputeFactorEffectiveness):
+    if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Factor writer is not configured')
+    return recompute_effectiveness(request.source, request.symbol, request.period, request.name, force=True)
+
+
+@app.get('/factors/snapshots')
+def factor_snapshots(account_id: AccountId, x_quant_user_id: QuantUserId, source: MarketSource,
+                     symbol: Symbol, period: Period, end_time: Annotated[int | None, Query(gt=0)] = None):
+    return list_factor_snapshots(account_id, x_quant_user_id, source, symbol, period, end_time)
+
+
+@app.post('/factors/snapshot-freeze')
+def freeze_factors(request: FreezeFactorSnapshot, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Factor writer is not configured')
+    return freeze_snapshot(request.account_id, x_quant_user_id, request.source, request.symbol,
+                           request.period, request.bar_end,
+                           [(rule.name, rule.period) for rule in request.requirements], request.request_id)
+
+
+@app.post('/factors/materialize')
+def materialize_factors(request: MaterializeFactorHistory):
+    if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Factor history writer is not configured')
+    try:
+        return materialize_history(request.source, request.symbol, request.period, request.names, request.start, request.end)
+    except ValueError as error:
+        if str(error) in {'FACTOR_HISTORY_WINDOW_INVALID', 'FACTOR_HISTORY_DEFINITION_UNSUPPORTED',
+                          'FACTOR_HISTORY_EXPRESSION_NONCAUSAL', 'FACTOR_HISTORY_EXPRESSION_INVALID'}:
+            raise HTTPException(422, str(error)) from error
+        raise

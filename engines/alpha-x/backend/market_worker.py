@@ -1,0 +1,119 @@
+"""Independent canonical collection and durable backfill entry point."""
+import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from database.connection import read_engine
+from services.canonical_market.flow import watch_binance, watch_hyperliquid
+from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, write_cache
+from services.canonical_market.source import SOURCES, get_primary_source
+from services.collection_jobs import (
+    EXPECTED_COLLECTOR_ERRORS,
+    collector_for,
+    configured_symbols,
+    process_backfill,
+)
+
+
+log = logging.getLogger(__name__)
+MARKET_WORKER_ERRORS = (*EXPECTED_COLLECTOR_ERRORS, SQLAlchemyError, OSError)
+
+
+def collect_recent(source, symbols, collector):
+    outcomes = []
+    for symbol in symbols:
+        try:
+            result = collector.collect_recent(symbol)
+            log.info('Canonical minute collection source=%s symbol=%s result=%s', source, symbol, result)
+            written = result['kline_count'] if isinstance(result, dict) else result
+            outcomes.append({'symbol': symbol, 'bars_observed': written})
+        except MARKET_WORKER_ERRORS as error:
+            log.warning('Canonical minute collection failed source=%s symbol=%s error=%s', source, symbol, type(error).__name__)
+            outcomes.append({'symbol': symbol, 'error': type(error).__name__})
+        if source == 'binance':
+            for kind, collect in [('asset', collector.collect_metrics), ('orderbook', collector.collect_orderbook)]:
+                try:
+                    collect(symbol)
+                except MARKET_WORKER_ERRORS as error:
+                    log.warning('Canonical %s observation failed source=%s symbol=%s error=%s',
+                                kind, source, symbol, type(error).__name__)
+                    outcomes[-1][f'{kind}_error'] = type(error).__name__
+    write_cache(f'market:collector:mainnet:{source}', {'observed_at': int(time.time()), 'symbols': outcomes}, 180)
+
+
+def process_collection_jobs(source):
+    for venue in SOURCES:
+        if venue != source:
+            process_backfill(venue, retention_only=True)
+    process_backfill(source)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise SystemExit('The collection writer database is not configured')
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix='market-worker') as executor:
+        active_backfill = None
+        stream = None
+        stream_stop = Event()
+        configuration = (None, ())
+        collector = None
+        last_minute = None
+        try:
+            while True:
+                if active_backfill is not None and active_backfill.done():
+                    try:
+                        active_backfill.result()
+                    except MARKET_WORKER_ERRORS as error:
+                        log.warning('Canonical backfill worker failed: %s', type(error).__name__)
+                    active_backfill = None
+                source, cycle_error = None, None
+                try:
+                    source = get_primary_source()
+                    if active_backfill is None:
+                        active_backfill = executor.submit(process_collection_jobs, source)
+                    minute = int(time.time()) // 60
+                    if (source, minute) != last_minute:
+                        with read_engine().connect() as connection:
+                            symbols = tuple(configured_symbols(connection, source))
+                            stream_closed = stream is not None and stream.done()
+                            if configuration != (source, symbols) or stream_closed:
+                                stream_stop.set()
+                                if stream_closed:
+                                    try:
+                                        stream.result()
+                                    except MARKET_WORKER_ERRORS as error:
+                                        log.warning('Canonical stream worker stopped: %s', type(error).__name__)
+                                collector = collector_for(connection, source) if symbols else None
+                                stream = None
+                                if collector is not None:
+                                    market_symbols = collector.client.available_symbols()
+                                    selected = {market_symbols[symbol]: symbol for symbol in symbols if symbol in market_symbols}
+                                    stream_stop = Event()
+                                    if source == 'hyperliquid':
+                                        collector.client.symbol_map.update(market_symbols)
+                                    if selected and source == 'hyperliquid':
+                                        stream = executor.submit(watch_hyperliquid, collector.repository, selected, stream_stop)
+                                    elif selected:
+                                        stream = executor.submit(watch_binance, selected, stream_stop)
+                                configuration = source, symbols
+                        collect_recent(source, symbols, collector)
+                        last_minute = source, minute
+                except MARKET_WORKER_ERRORS as error:
+                    cycle_error = type(error).__name__
+                    log.warning('Canonical collection cycle unavailable: %s', cycle_error)
+                write_cache(COLLECTION_WORKER_KEY, {
+                    'observed_at': int(time.time()), 'source': source, 'error': cycle_error,
+                    'stream_running': stream is not None and not stream.done(),
+                }, 180)
+                time.sleep(5)
+        finally:
+            stream_stop.set()
+
+
+if __name__ == '__main__':
+    main()

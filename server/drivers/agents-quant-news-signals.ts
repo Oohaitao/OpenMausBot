@@ -1,0 +1,30 @@
+import { QUANT_SOURCES } from "../../shared/quant-market.ts";
+import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
+import type { Json } from "./agents-client.ts";
+
+export const QUANT_NEWS_SIGNAL_TOOL = "quant_news_signals_read";
+
+export const QUANT_NEWS_SIGNAL_TOOL_DEFINITION = {
+  name: QUANT_NEWS_SIGNAL_TOOL,
+  description: "Read published news, account-scoped macro evidence, hourly news and market activity, signal definitions, current conditions or persisted trigger history. Cannot change rules or trigger trades.",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      action: { type: "string", enum: ["articles", "macro", "market_context", "catalog", "states", "history"] },
+      source: { type: "string", enum: [...QUANT_SOURCES], description: "Market venue for market_context, states and history." },
+      symbol: { type: "string", maxLength: 20 },
+      account_id: { type: "integer", minimum: 1, maximum: 2147483647, description: "Required for macro evidence." },
+      hours: { type: "integer", minimum: 1, maximum: 168 },
+      limit: { type: "integer", minimum: 1, maximum: 20 },
+    },
+    required: ["action"],
+  },
+};
+
+export async function callQuantNewsSignalTool(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const { ok, body } = await context.client.apiResponse("/api/internal/quant/news-signals", {
+    method: "POST", body: JSON.stringify(args),
+  });
+  return ok ? { text: JSON.stringify(body) } : { text: String(body.error ?? "Quant news and signals are unavailable."), isError: true };
+}

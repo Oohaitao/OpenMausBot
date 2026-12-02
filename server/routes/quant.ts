@@ -1,0 +1,488 @@
+import { z } from "zod";
+import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorEffectiveness, type FactorHistory } from "../../shared/quant-factors.ts";
+import { QUANT_PERIODS, QUANT_SOURCES, type QuantMarketChart } from "../../shared/quant-market.ts";
+import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { QUANT_WORKBENCH_ACTIONS } from "../drivers/agents-quant-workbench.ts";
+import { PASS, type RouteHandler } from "./pass.ts";
+
+const source = z.enum(QUANT_SOURCES);
+const symbol = z.string().max(48).regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]*$/);
+const catalogQuery = z.object({ source: source.optional() }).strict();
+const collectionQuery = catalogQuery.extend({ days: z.enum(["1", "7", "30"]).optional() });
+const backfillRequest = z.object({ source, days: z.union([z.literal(1), z.literal(3), z.literal(7), z.literal(30)]) }).strict();
+const collectionSource = z.object({ source }).strict();
+const collectionRetention = collectionSource.extend({
+  retention_days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(180), z.literal(365), z.literal(730)]),
+});
+const collectionConfig = collectionRetention.extend({
+  symbols: z.array(symbol).min(1).max(10),
+  make_primary: z.boolean(),
+});
+const chartQuery = z.object({
+  source,
+  symbol,
+  period: z.enum(QUANT_PERIODS),
+  end_time: z.string().regex(/^[1-9][0-9]{0,11}$/).optional(),
+}).strict();
+const accountBindings = z.record(z.string(), z.number().int().min(1).max(2_147_483_647));
+const emptyQuery = z.object({}).strict();
+const regimeQuery = chartQuery.omit({ period: true });
+const liveMarketQuery = regimeQuery.omit({ end_time: true });
+const strategyVersions = z.object({
+  offset: z.string().regex(/^\d{1,9}$/).optional(),
+  limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(),
+  template_id: z.uuid().optional(),
+}).strict();
+const strategyDraft = z.object({
+  template_id: z.uuid().optional(), request_id: z.uuid(), definition: z.record(z.string(), z.unknown()),
+}).strict();
+const researchWindowPreview = z.object({ account_id: z.number().int().positive().max(2_147_483_647) }).loose();
+const strategyReplay = z.object({ request: researchWindowPreview, strategy_version_id: z.uuid(),
+  request_id: z.uuid(), validate: z.boolean().optional() }).strict();
+const strategyResearch = strategyReplay.omit({ strategy_version_id: true, validate: true });
+const researchCancel = z.object({ account_id: z.number().int().positive().max(2_147_483_647), job_id: z.uuid() }).strict();
+const snapshotsQuery = z.object({ account_id: z.string().regex(/^[1-9][0-9]{0,9}$/), source, symbol }).strict();
+const strategyAccount = snapshotsQuery.pick({ account_id: true });
+const strategyInitialization = strategyAccount.extend({ initialization_id: z.uuid() });
+const strategyReviewVersion = strategyAccount.extend({ strategy_version_id: z.uuid() });
+const strategyResearchJob = strategyAccount.extend({ job_id: z.uuid() });
+const evidenceQuery = snapshotsQuery.extend({ snapshot: z.uuid() });
+const factorName = z.string().trim().min(1).max(100);
+const factorHistoryQuery = chartQuery.extend({ name: factorName });
+const newsHistoryQuery = chartQuery.pick({ end_time: true }).extend({ name: factorName });
+const factorEffectivenessQuery = chartQuery.omit({ end_time: true }).extend({ name: factorName, forward_period: z.enum(FACTOR_FORWARD_PERIODS) });
+const factorSnapshotsQuery = snapshotsQuery.extend({ period: chartQuery.shape.period, end_time: chartQuery.shape.end_time });
+const materializeFactorHistory = chartQuery.omit({ end_time: true }).extend({
+  names: z.array(factorName).min(1).max(20), start: z.number().int().positive(), end: z.number().int().positive(),
+}).refine(({ start, end }) => start < end);
+const expressionText = z.string().trim().min(1).max(500);
+const expressionPreview = chartQuery.omit({ end_time: true }).extend({ expression: expressionText });
+const expressionSave = z.object({
+  id: z.number().int().positive().optional(), name: z.string().trim().max(100).regex(/^[A-Za-z][A-Za-z0-9_]*$/),
+  expression: expressionText, description: z.string().trim().max(5000), is_active: z.boolean().optional(),
+}).strict();
+const expressionDelete = z.object({ id: z.number().int().positive().max(2_147_483_647) }).strict();
+const adaptivePeriod = z.enum(["1m", "3m", "5m", "15m", "1h", "4h", "1d"]);
+const recomputeFactorEffectiveness = z.object({
+  source, symbol: symbol.refine((value) => value.length <= 20), period: adaptivePeriod,
+  name: factorName.refine((value) => value.length <= 80),
+}).strict();
+const freezeFactorSnapshot = z.object({
+  account_id: z.number().int().positive().max(2_147_483_647),
+  source,
+  symbol: symbol.refine((value) => value.length <= 30),
+  period: adaptivePeriod.exclude(["1m"]),
+  bar_end: z.number().int().positive().max(2_147_483_647),
+  requirements: z.array(z.object({ name: factorName.refine((name) => name.length <= 80), period: adaptivePeriod }).strict()).min(1).max(64),
+  request_id: z.uuid(),
+}).strict();
+const numericQuery = z.string().regex(/^\d{1,10}$/);
+const optionalSymbol = symbol.refine((value) => value.length <= 20).optional();
+const signalId = z.number().int().positive().max(2_147_483_647);
+const memoryRecall = z.object({ account_id: signalId, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/), source,
+  as_of: signalId, training_cutoff: signalId, limit: z.number().int().min(1).max(8).optional() }).strict();
+const signalCondition = z.record(z.string(), z.unknown());
+const signalDefinition = z.object({
+  id: signalId.optional(), signal_name: z.string().trim().min(1).max(100),
+  description: z.string().max(2000).nullable().optional(), trigger_condition: signalCondition,
+  enabled: z.boolean(), exchange: source,
+}).strict();
+const signalPool = z.object({
+  id: signalId.optional(), pool_name: z.string().trim().min(1).max(100),
+  signal_ids: z.array(signalId).max(50), symbols: z.array(symbol).max(50),
+  logic: z.enum(["AND", "OR"]), enabled: z.boolean(), exchange: source,
+  source_type: z.enum(["market_signals", "wallet_tracking"]).optional(),
+  source_config: z.object({
+    addresses: z.array(z.string().regex(/^0x[0-9A-Fa-f]{40}$/)).min(1).max(50),
+    event_types: z.array(z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/)).max(30).optional(),
+  }).strict().optional(),
+}).strict().refine((value) => value.source_type === "wallet_tracking"
+  ? Boolean(value.source_config && value.exchange === "hyperliquid" && value.signal_ids.length === 0 && value.symbols.length === 0)
+  : value.signal_ids.length > 0 && value.source_config === undefined);
+const signalReplay = z.object({
+  symbol, source, start: signalId, end: signalId, signal_id: signalId.optional(),
+  pool_id: signalId.optional(), trigger_condition: signalCondition.optional(),
+}).strict().refine((value) => [value.signal_id, value.pool_id, value.trigger_condition].filter(Boolean).length === 1);
+const tradingRiskSettings = z.object({
+  account_id: signalId,
+  limits: z.object({ max_leverage: z.number().int().min(1).max(100), margin_per_entry: z.number().positive().max(1),
+    margin_total: z.number().positive().max(1), position_portion_tolerance: z.number().min(0).max(1).optional(),
+    entry_deviation: z.number().positive().max(.01), stop_min: z.number().positive().max(.1),
+    take_profit_min: z.number().positive().max(1), stop_risk: z.number().positive().max(.4) }).strict(),
+}).strict();
+const connectionSave = z.object({
+  id: signalId.optional(), name: z.string().trim().min(1).max(120), exchange: source,
+  environment: z.literal("mainnet"), max_leverage: z.number().int().min(1).max(100),
+  default_leverage: z.number().int().min(1).max(100),
+  master_wallet_address: z.string().max(128).optional(), private_key: z.string().max(2048).optional(),
+  api_key: z.string().max(2048).optional(), secret_key: z.string().max(2048).optional(),
+}).strict();
+const traderPeriod = z.enum(["3m", "5m", "15m", "1h", "4h", "1d"]);
+const traderCreate = z.object({
+  name: z.string().trim().min(1).max(100), initial_capital: z.number().positive().max(100_000_000),
+  matching_timeframe: traderPeriod, exchange: source,
+}).strict();
+const traderSettings = z.object({
+  account_id: signalId, expected_revision: z.number().int().nonnegative(),
+  symbols: z.array(z.string().regex(/^[A-Z0-9]{1,20}$/)).min(1).max(20), market_source: source,
+  default_timeframe: traderPeriod, execution_timeframe: z.enum(["3m", "5m", "15m", "1h"]),
+  max_wait_seconds: z.number().int().min(0).max(3600), min_score: z.number().min(0).max(1),
+  min_improvement: z.number().min(0).max(1), cooldown_seconds: z.number().int().min(0).max(86400),
+}).strict();
+
+const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; account?: true }> = {
+  "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
+  "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
+  "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
+  "/api/quant/trading/connection-save": { upstream: "/trading/connection-save", body: connectionSave, account: true },
+  "/api/quant/trading/connection-link": { upstream: "/trading/connection-link", body: z.object({ id: signalId, account_id: signalId, bind: z.boolean() }).strict(), account: true },
+  "/api/quant/trading/connection-remove": { upstream: "/trading/connection-remove", body: expressionDelete, account: true },
+  "/api/quant/trading/connection-probe": { upstream: "/trading/connection-probe", body: expressionDelete, account: true },
+  "/api/quant/trading/verify-identity": { upstream: "/trading/verify-identity",
+    body: z.object({ account_id: signalId, exchange: source }).strict(), account: true },
+  "/api/quant/trading/review-risk": { upstream: "/trading/review-risk", body: z.object({
+    account_id: signalId, source, symbol, snapshot_id: z.string().trim().min(1).max(160),
+  }).strict(), account: true },
+  "/api/quant/trading/review-order": { upstream: "/trading/review-order", body: z.object({
+    account_id: signalId, id: z.uuid(),
+  }).strict(), account: true },
+  "/api/quant/trading/cancel-entry": { upstream: "/trading/cancel-entry", body: z.object({
+    account_id: signalId, id: z.uuid(), expected_revision: z.number().int().nonnegative(),
+    reason: z.string().trim().min(1).max(1200),
+  }).strict(), account: true },
+  "/api/quant/strategy/draft": { upstream: "/strategy/draft", body: strategyDraft, account: true },
+  "/api/quant/strategy/research-window-preview": { upstream: "/strategy/research-window-preview", body: researchWindowPreview, account: true },
+  "/api/quant/strategy/backtest": { upstream: "/strategy/backtest", body: strategyReplay, account: true },
+  "/api/quant/strategy/research-cancel": { upstream: "/strategy/research-cancel", body: researchCancel, account: true },
+  "/api/quant/strategy/research-submit": { upstream: "/strategy/research-submit", body: strategyResearch, account: true },
+  "/api/quant/strategy/review": { upstream: "/strategy/review",
+    body: z.object({ account_id: signalId, strategy_version_id: z.uuid() }).strict(), account: true },
+  "/api/quant/strategy/match": { upstream: "/strategy/match", body: z.object({
+    account_id: signalId, source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
+  }).strict(), account: true },
+  "/api/quant/strategy/initialization-start": { upstream: "/strategy/initialization-start", body:
+    z.object({ account_id: signalId, target_template_count: z.number().int().min(1).max(500), request_id: z.uuid() }).strict(), account: true },
+  "/api/quant/strategy/initialization-cancel": { upstream: "/strategy/initialization-cancel", body:
+    z.object({ account_id: signalId, initialization_id: z.uuid() }).strict(), account: true },
+  "/api/quant/memory/recall": { upstream: "/memory/recall", body: memoryRecall, account: true },
+  "/api/quant/memory/research-candidate": { upstream: "/memory/research-candidate", body: researchCancel, account: true },
+  "/api/quant/news/macro": { upstream: "/news/macro", body: z.object({ account_id: signalId,
+    hours: z.number().int().min(1).max(168).optional(), retry_job_id: z.uuid().optional() }).strict(), account: true },
+  "/api/quant/news/macro-schedule": { upstream: "/news/macro-schedule", body: z.object({ account_id: signalId, enabled: z.boolean(),
+    interval_hours: z.number().int().min(1).max(168), expected_revision: z.number().int().min(0).max(2_147_483_647),
+    source_domains: z.array(z.string().min(1).max(253).regex(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/)).max(30).optional() }).strict(), account: true },
+  "/api/quant/factors/materialize": { upstream: "/factors/materialize", body: materializeFactorHistory },
+  "/api/quant/factors/expression-preview": { upstream: "/factors/expression-preview", body: expressionPreview },
+  "/api/quant/factors/expression-save": { upstream: "/factors/expression-save", body: expressionSave },
+  "/api/quant/factors/expression-delete": { upstream: "/factors/expression-delete", body: expressionDelete },
+  "/api/quant/signals/definition": { upstream: "/signals/definition", body: signalDefinition },
+  "/api/quant/signals/pool": { upstream: "/signals/pool", body: signalPool },
+  "/api/quant/signals/delete": { upstream: "/signals/delete", body: z.object({ id: signalId, kind: z.enum(["signal", "pool"]) }).strict() },
+  "/api/quant/signals/replay": { upstream: "/signals/replay", body: signalReplay },
+  "/api/quant/factors/snapshot-freeze": { upstream: "/factors/snapshot-freeze", body: freezeFactorSnapshot, account: true },
+  "/api/quant/factors/effectiveness-recompute": { upstream: "/factors/effectiveness-recompute", body: recomputeFactorEffectiveness },
+  "/api/quant/collection/backfill": { upstream: "/collection/backfill", body: backfillRequest },
+  "/api/quant/collection/recent": { upstream: "/collection/recent", body: collectionSource },
+  "/api/quant/collection/retention-cleanup": { upstream: "/collection/retention-cleanup", body: collectionRetention },
+  "/api/quant/collection/config": { upstream: "/collection/config", body: collectionConfig },
+  "/api/quant/collection/symbols-refresh": { upstream: "/collection/symbols-refresh", body: collectionSource },
+};
+
+const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
+  "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
+  "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
+  "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
+  "/api/quant/trading/attribution": { upstream: "/trading/attribution", query: strategyAccount, account: true },
+  "/api/quant/trading/connections": { upstream: "/trading/connections", query: catalogQuery, account: true },
+  "/api/quant/trading/positions": { upstream: "/trading/positions", query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
+  "/api/quant/strategy/templates": { upstream: "/strategy/templates", query: emptyQuery },
+  "/api/quant/strategy/versions": { upstream: "/strategy/versions", query: strategyVersions, account: true },
+  "/api/quant/strategy/evidence": { upstream: "/strategy/evidence",
+    query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
+  "/api/quant/strategy/match-preview": { upstream: "/strategy/match-preview",
+    query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/) }), account: true },
+  "/api/quant/strategy/review-readiness": { upstream: "/strategy/review-readiness", query: strategyReviewVersion, account: true },
+  "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },
+  "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
+  "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-job": { upstream: "/strategy/research-job", query: strategyResearchJob, account: true },
+  "/api/quant/market/catalog": { upstream: "/market/catalog", query: catalogQuery },
+  "/api/quant/collection/status": { upstream: "/collection/status", query: collectionQuery },
+  "/api/quant/collection/timeline": { upstream: "/collection/timeline", query: snapshotsQuery.omit({ symbol: true }), account: true },
+  "/api/quant/collection/timeline-detail": { upstream: "/collection/timeline-detail", query: evidenceQuery, account: true },
+  "/api/quant/market/chart": { upstream: "/market/chart", query: chartQuery },
+  "/api/quant/market/regime": { upstream: "/market/regime", query: regimeQuery },
+  "/api/quant/market/live": { upstream: "/market/live", query: liveMarketQuery },
+  "/api/quant/market/context": { upstream: "/market/context", query: regimeQuery },
+  "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
+  "/api/quant/diagnostics": { upstream: "/diagnostics", query: strategyAccount.extend({
+    since: z.string().regex(/^\d{1,12}$/), limit: numericQuery.optional(),
+  }), account: true },
+  "/api/quant/market/snapshots": { upstream: "/market/snapshots", query: snapshotsQuery, account: true },
+  "/api/quant/market/evidence": { upstream: "/market/evidence", query: evidenceQuery, account: true },
+  "/api/quant/factors/catalog": { upstream: "/factors/catalog", query: z.object({ include_inactive: z.literal("1").optional() }).strict(), account: "ifLinked" },
+  "/api/quant/news/articles": { upstream: "/news/articles", query: z.object({ symbol: optionalSymbol, source: z.string().max(255).optional(),
+    sentiment: z.enum(["bullish", "bearish", "neutral"]).optional(), hours: numericQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }).strict() },
+  "/api/quant/news/macro": { upstream: "/news/macro", query: strategyAccount.extend({ symbol: optionalSymbol, limit: numericQuery.optional() }), account: true },
+  "/api/quant/news/macro-jobs": { upstream: "/news/macro-jobs", query: strategyAccount, account: true },
+  "/api/quant/news/macro-schedule": { upstream: "/news/macro-schedule", query: strategyAccount, account: true },
+  "/api/quant/news/market-context": { upstream: "/news/market-context", query: z.object({ symbol, source,
+    hours: numericQuery.optional() }).strict() },
+  "/api/quant/signals/catalog": { upstream: "/signals/catalog", query: emptyQuery },
+  "/api/quant/signals/states": { upstream: "/signals/states", query: collectionSource },
+  "/api/quant/signals/wallet-status": { upstream: "/signals/wallet-status", query: emptyQuery },
+  "/api/quant/memory/history": { upstream: "/memory/history", query: strategyAccount.extend({ memory_id: z.uuid().optional() }), account: true },
+  "/api/quant/signals/history": { upstream: "/signals/history", query: z.object({ symbol: optionalSymbol, source: source.optional(),
+    pool_id: numericQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }).strict() },
+  "/api/quant/signals/analysis": { upstream: "/signals/analysis", query: z.object({ symbol, source, metric: z.string().min(1).max(100),
+    period: z.string().max(12), start: numericQuery, end: numericQuery }).strict() },
+  "/api/quant/factors/history": { upstream: "/factors/history", query: factorHistoryQuery },
+  "/api/quant/factors/news-history": { upstream: "/factors/news-history", query: newsHistoryQuery, account: true },
+  "/api/quant/factors/effectiveness": { upstream: "/factors/effectiveness", query: factorEffectivenessQuery },
+  "/api/quant/factors/snapshots": { upstream: "/factors/snapshots", query: factorSnapshotsQuery, account: true },
+  "/api/quant/factors/expression-functions": { upstream: "/factors/expression-functions", query: emptyQuery },
+};
+
+function accountOwner(auth: RequestAuth, raw: string | undefined): number | undefined {
+  return quantAccountForIdentity(auth.kind === "loopback" ? "local" : auth.session.email, raw);
+}
+
+export function quantAccountForIdentity(identity: string | null | undefined, raw: string | undefined): number | undefined {
+  const key = identity?.trim().toLowerCase();
+  if (!raw || !key) return undefined;
+  let config: unknown;
+  try { config = JSON.parse(raw); } catch { return undefined; }
+  const bindings = accountBindings.safeParse(config);
+  return bindings.success && Object.hasOwn(bindings.data, key) ? bindings.data[key] : undefined;
+}
+
+export function quantEngineConnection(env: NodeJS.ProcessEnv = process.env) {
+  const origin = URL.parse(env.QUANT_ENGINE_URL?.trim() ?? "");
+  const token = env.QUANT_ENGINE_TOKEN?.trim();
+  if (!origin || !["http:", "https:"].includes(origin.protocol) || origin.username || origin.password ||
+      origin.href !== `${origin.origin}/` || !token) return null;
+  return { origin, token };
+}
+
+const problem = (status: number, error: string, key: string) => ({ status, body: { error, errorKey: `serverError.quant.${key}` } });
+const invalidQuery = () => problem(400, "Invalid market query.", "query");
+const noAccount = () => problem(403, "No quant account is linked to your sign-in.", "accountBinding");
+
+export function readQuantEngine(env: NodeJS.ProcessEnv, path: string, query: Record<string, unknown>, owner?: number, cancel?: AbortSignal) {
+  return requestQuantEngine(env, path, query, owner, cancel);
+}
+
+export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, query: Record<string, unknown>, owner?: number, cancel?: AbortSignal, body?: object) {
+  const connection = quantEngineConnection(env);
+  if (!connection) return problem(503, "The quant engine connection is not configured.", "config");
+
+  const endpoint = new URL(path, connection.origin);
+  for (const [key, value] of Object.entries(query)) if (typeof value === "string") endpoint.searchParams.set(key, value);
+  const headers = new Headers({ Authorization: `Bearer ${connection.token}` });
+  if (owner !== undefined) headers.set("X-Quant-User-Id", String(owner));
+  if (body) headers.set("Content-Type", "application/json");
+  const timeout = AbortSignal.timeout(35_000);
+  let status = 502;
+  try {
+    const response = await fetch(endpoint, {
+      headers, redirect: "error", signal: cancel ? AbortSignal.any([cancel, timeout]) : timeout,
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+    });
+    if (response.ok) return { status: 200, body: await response.json() as unknown };
+    await response.body?.cancel();
+    if (response.status === 401 || response.status === 503) return problem(503, "The quant engine rejected its service configuration.", "config");
+    if (response.status === 400 || response.status === 422) return invalidQuery();
+    if (response.status === 409 && body) return problem(409, "The quant operation conflicts with the current record. Refresh it and try again.", "conflict");
+    if (response.status === 404 && owner !== undefined) return problem(404, "The quant record could not be found.", "record");
+  } catch {
+    if (timeout.aborted) status = 504;
+  }
+  return problem(status, "The quant engine could not read market data.", "unavailable");
+}
+
+export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHandler {
+  return async ({ path, method, auth, url, req, res, json, readBody }) => {
+    const write = method === "POST" && Object.hasOwn(quantWrites, path) ? quantWrites[path] : undefined;
+    if (!write && (method !== "GET" || !Object.hasOwn(quantPaths, path))) return PASS;
+    res.setHeader("Cache-Control", "no-store");
+    if (!ownerOrAdmin(auth)) {
+      return json(res, 403, { error: "Quant market data requires workspace owner access.", errorKey: "serverError.quant.access" });
+    }
+
+    if (write) {
+      const owner = write.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
+      if (write.account && owner === undefined) return json(res, 403, noAccount().body);
+      const parsed = write.body.safeParse(await readBody(req, 24_000));
+      if (!parsed.success) return json(res, 400, invalidQuery().body);
+      const reply = await requestQuantEngine(env, write.upstream, {}, owner, undefined, parsed.data);
+      return json(res, reply.status, reply.body);
+    }
+
+    const route = quantPaths[path]!;
+    const query = route.query.safeParse(Object.fromEntries(url.searchParams));
+    if (!query.success) return json(res, 400, invalidQuery().body);
+    const owner = route.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
+    if (route.account === true && owner === undefined) return json(res, 403, noAccount().body);
+
+    const reply = await readQuantEngine(env, route.upstream, query.data, owner);
+    return json(res, reply.status, reply.body);
+  };
+}
+
+const marketToolQuery = z.discriminatedUnion("action", [
+  catalogQuery.extend({ action: z.literal("symbols") }),
+  chartQuery.extend({ action: z.literal("candles"), limit: z.number().int().min(1).max(100).optional() }),
+  regimeQuery.extend({ action: z.literal("regime") }),
+  regimeQuery.extend({ action: z.literal("context") }),
+]);
+
+const marketToolPaths = { symbols: "/market/catalog", candles: "/market/chart", regime: "/market/regime",
+  context: "/market/context" } as const;
+
+type QuantToolScope = { allowed: () => boolean; read: () => Promise<unknown>; active: () => void; signal: AbortSignal };
+
+const workbenchAction = z.object({ action: z.enum(QUANT_WORKBENCH_ACTIONS) }).loose();
+const submittedJob = z.object({ job_id: z.uuid() });
+const workbenchReads = {
+  accounts: "/api/quant/accounts",
+  trader: "/api/quant/trading/trader",
+  portfolio: "/api/quant/trading/portfolio",
+  positions: "/api/quant/trading/positions",
+  risk: "/api/quant/trading/risk",
+  attribution: "/api/quant/trading/attribution",
+  strategy_versions: "/api/quant/strategy/versions",
+  strategy_evidence: "/api/quant/strategy/evidence",
+  match_preview: "/api/quant/strategy/match-preview",
+  research_jobs: "/api/quant/strategy/research-jobs",
+  research_job: "/api/quant/strategy/research-job",
+} as const;
+const workbenchWrites = {
+  research_submit: "/api/quant/strategy/research-submit",
+  research_cancel: "/api/quant/strategy/research-cancel",
+  backtest_submit: "/api/quant/strategy/backtest",
+  factor_freeze: "/api/quant/factors/snapshot-freeze",
+} as const;
+
+export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
+  identity: () => string | null | undefined;
+  canManageResearch: () => boolean;
+  origin: { bot_id: string; thread_id: string };
+  linkedResearch: (owner: number) => ReadonlyArray<{ account_id: number; job_id: string }>;
+  linkResearch: (owner: number, accountId: number, jobId: string) => void;
+}): RouteHandler {
+  return async ({ path, method, res, json }) => {
+    if (path !== "/api/internal/quant/workbench" || method !== "POST") return PASS;
+    deps.active();
+    if (!deps.allowed()) return json(res, 403, { error: "This turn cannot use the quant workbench." });
+    const checked = workbenchAction.safeParse(await deps.read());
+    if (!checked.success) return json(res, 400, invalidQuery().body);
+    const { action, ...input } = checked.data;
+    if (action === "status") {
+      if (!emptyQuery.safeParse(input).success) return json(res, 400, invalidQuery().body);
+      const reply = await readQuantEngine(process.env, "/health/services", {}, undefined, deps.signal);
+      deps.active();
+      return json(res, reply.status, reply.body);
+    }
+    const owner = quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
+    if (owner === undefined) return json(res, 403, noAccount().body);
+    if (action === "research_links") {
+      if (!emptyQuery.safeParse(input).success) return json(res, 400, invalidQuery().body);
+      return json(res, 200, { items: deps.linkedResearch(owner) });
+    }
+    if (action === "research_submit" || action === "research_cancel" || action === "backtest_submit" || action === "factor_freeze") {
+      if (!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change quant research records." });
+      const route = quantWrites[workbenchWrites[action]]!;
+      const parsed = route.body.safeParse(input);
+      if (!parsed.success) return json(res, 400, invalidQuery().body);
+      const submission = action === "research_submit" || action === "backtest_submit"
+        ? researchWindowPreview.safeParse(input.request) : undefined;
+      const body = submission?.success ? { ...parsed.data, origin: deps.origin } : parsed.data;
+      const reply = await requestQuantEngine(process.env, route.upstream, {}, owner, deps.signal, body);
+      deps.active();
+      const receipt = submittedJob.safeParse(reply.body);
+      if (reply.status === 200 && submission?.success && receipt.success) {
+        deps.linkResearch(owner, submission.data.account_id, receipt.data.job_id);
+      }
+      return json(res, reply.status, reply.body);
+    }
+    const route = quantPaths[workbenchReads[action]]!;
+    const query = { ...input, ...(typeof input.account_id === "number" ? { account_id: String(input.account_id) } : {}) };
+    const parsed = route.query.safeParse(query);
+    if (!parsed.success) return json(res, 400, invalidQuery().body);
+    const reply = await readQuantEngine(process.env, route.upstream, parsed.data, owner, deps.signal);
+    deps.active();
+    return json(res, reply.status, reply.body);
+  };
+}
+
+export function createQuantMarketToolRoute(deps: QuantToolScope): RouteHandler {
+  return async ({ path, method, res, json }) => {
+    if (path !== "/api/internal/quant/market" || method !== "POST") return PASS;
+    deps.active();
+    if (!deps.allowed()) return json(res, 403, { error: "This turn cannot read the quant market store." });
+    const parsed = marketToolQuery.safeParse(await deps.read());
+    if (!parsed.success) return json(res, 400, invalidQuery().body);
+
+    const { action, ...input } = parsed.data;
+    const result = await readQuantEngine(process.env, marketToolPaths[action], input, undefined, deps.signal);
+    deps.active();
+    if (result.status !== 200 || parsed.data.action !== "candles") return json(res, result.status, result.body);
+    const chart = result.body as QuantMarketChart;
+    const limit = parsed.data.limit ?? 20;
+    return json(res, 200, {
+      symbol: chart.symbol, market: chart.market, environment: chart.environment, period: chart.period,
+      cutoff: chart.cutoff, latest_stored_at: chart.latest_stored_at, stale: chart.stale,
+      market_metrics: chart.market_metrics, high24h: chart.high24h, low24h: chart.low24h,
+      klines: chart.klines.slice(-limit), cvd: chart.cvd.slice(-limit),
+    });
+  };
+}
+
+const factorToolQuery = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("catalog"), name: factorName.optional() }).strict(),
+  factorHistoryQuery.extend({ action: z.literal("history") }),
+  factorEffectivenessQuery.extend({ action: z.literal("effectiveness") }),
+  expressionPreview.extend({ action: z.literal("preview") }),
+  newsHistoryQuery.extend({ action: z.literal("news") }),
+  factorSnapshotsQuery.extend({ action: z.literal("snapshots") }),
+]);
+const factorToolPaths = {
+  catalog: "/factors/catalog", history: "/factors/history", effectiveness: "/factors/effectiveness",
+  preview: "/factors/expression-preview", news: "/factors/news-history", snapshots: "/factors/snapshots",
+} as const;
+
+export function createQuantFactorToolRoute(deps: QuantToolScope & { identity: () => string | null | undefined }): RouteHandler {
+  return async ({ path, method, res, json }) => {
+    if (path !== "/api/internal/quant/factor" || method !== "POST") return PASS;
+    deps.active();
+    if (!deps.allowed()) return json(res, 403, { error: "This turn cannot use quant factor data." });
+    const parsed = factorToolQuery.safeParse(await deps.read());
+    if (!parsed.success) return json(res, 400, invalidQuery().body);
+
+    const { action, ...input } = parsed.data;
+    const owner = action === "catalog" || action === "news" || action === "snapshots"
+      ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
+    if ((action === "news" || action === "snapshots") && owner === undefined) return json(res, 403, noAccount().body);
+    const upstream = factorToolPaths[action];
+    const result = action === "preview"
+      ? await requestQuantEngine(process.env, upstream, {}, undefined, deps.signal, input)
+      : await readQuantEngine(process.env, upstream, action === "catalog" ? {} : input, owner, deps.signal);
+    deps.active();
+    if (result.status !== 200) return json(res, result.status, result.body);
+    if (parsed.data.action === "catalog" && parsed.data.name) {
+      const catalog = result.body as FactorCatalog;
+      const name = parsed.data.name;
+      return json(res, 200, { ...catalog, factors: catalog.factors.filter((factor) => factor.name === name) });
+    }
+    if (action === "history") {
+      const history = result.body as FactorHistory;
+      return json(res, 200, { ...history, items: history.items.slice(-30) });
+    }
+    if (action === "effectiveness") {
+      const stats = result.body as FactorEffectiveness;
+      return json(res, 200, { ...stats, items: stats.items.slice(0, 30) });
+    }
+    return json(res, 200, result.body);
+  };
+}

@@ -1,0 +1,78 @@
+export interface SharedMemoryPageRef {
+  slug: string;
+  title: string;
+  revision: string | null;
+  updatedAt: string | null;
+}
+
+export interface SharedMemoryHit {
+  id: string | null;
+  slug: string | null;
+  title: string | null;
+  text: string;
+  provenance: string | null;
+}
+
+export interface SharedMemoryList {
+  source: "default";
+  pages: SharedMemoryPageRef[];
+}
+
+export interface SharedMemorySearch {
+  source: "default";
+  items: SharedMemoryHit[];
+}
+
+export interface SharedMemoryPage {
+  source: "default";
+  page: SharedMemoryPageRef & { content: string; tags: string[] };
+}
+
+export interface SharedMemoryReceipt {
+  source: "default";
+  id: string;
+  status: "inserted" | "duplicate" | "superseded";
+}
+
+export interface QuantMemoryHistory {
+  items: Array<{
+    id: string;
+    entity: string;
+    memory_type: string;
+    symbol: string;
+    market_source: string;
+    evidence_ref: string;
+    evidence_origin: string;
+    verification_status: string;
+    content_hash: string;
+    created_at: number;
+    verified_at: number | null;
+    revoked_at: number | null;
+    expires_at: number | null;
+    gbrain_id: string | null;
+    finding: string | null;
+    receipt_id: string | null;
+    receipt_status: string | null;
+    receipt_error: string | null;
+    receipt_delivered_at: string | null;
+  }>;
+  episodes: Array<{
+    id: string;
+    trade_id: string;
+    symbol: string;
+    market_source: string;
+    status: string;
+    reflection_run_id: string | null;
+    closed_at: string | null;
+    error_code: string | null;
+  }>;
+  legacy_receipts: Array<{
+    id: string;
+    operation: string;
+    status: string;
+    memory_id: string | null;
+    trade_id: string | null;
+    error_code: string | null;
+    delivered_at: string | null;
+  }>;
+}
