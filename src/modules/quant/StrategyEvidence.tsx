@@ -220,10 +220,16 @@ function ReviewControls({ account, version, onSubmitted }: { account: number; ve
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<string>();
+  const [revalidateKey, setRevalidateKey] = useState(() => crypto.randomUUID());
+  const [localRefresh, setLocalRefresh] = useState(0);
   const query = new URLSearchParams({ account_id: String(account), strategy_version_id: version });
-  const readiness = useQuantQuery<{ can_submit?: boolean; gate_blockers?: string[]; reason?: string }>(
-    checking ? "/api/quant/strategy/review-readiness?" + query : null, 0, NO_LISTS);
+  const readiness = useQuantQuery<{ version_state?: string; evaluation_id?: string | null; can_submit?: boolean; gate_blockers?: string[]; reason?: string }>(
+    checking ? "/api/quant/strategy/review-readiness?" + query : null, localRefresh, NO_LISTS);
+  const revalidation = useQuantQuery<{ version_state: string; evaluation_id: string | null; approval_current: boolean;
+    job: { job_id: string; state: string; conclusion: string | null; error_code: string | null } | null }>(
+    checking ? "/api/quant/strategy/revalidation?" + query : null, localRefresh, NO_LISTS);
   const controls = "min-h-11 rounded-lg border border-hairline px-3 text-sm text-ink hover:bg-raised disabled:opacity-60";
+  const canRevalidate = revalidation?.data && ["APPROVED", "SUSPENDED"].includes(revalidation.data.version_state);
 
   async function submit() {
     setBusy(true);
@@ -232,9 +238,36 @@ function ReviewControls({ account, version, onSubmitted }: { account: number; ve
         method: "POST", body: JSON.stringify({ account_id: account, strategy_version_id: version }),
       });
       setReceipt(result.reason ?? result.gate_blockers?.join(" · ") ?? result.state);
+      setLocalRefresh((value) => value + 1);
       onSubmitted();
     } catch {
       setReceipt(t("strategy.reviewUnavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revalidate() {
+    setBusy(true);
+    try {
+      const result = await api<{ state: string; job_id?: string; reason?: string }>("/api/quant/strategy/revalidate", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: account,
+          strategy_version_id: version,
+          request_id: revalidateKey,
+          ...(revalidation?.data?.evaluation_id ? { expected_evaluation_id: revalidation.data.evaluation_id } : {}),
+        }),
+      });
+      if (result.reason) setReceipt(result.reason);
+      else {
+        setRevalidateKey(crypto.randomUUID());
+        setReceipt(result.state + (result.job_id ? " · " + result.job_id : ""));
+        setLocalRefresh((value) => value + 1);
+        onSubmitted();
+      }
+    } catch (error) {
+      setReceipt(error instanceof ApiError ? error.message : t("quant.unavailable"));
     } finally {
       setBusy(false);
     }
@@ -246,10 +279,16 @@ function ReviewControls({ account, version, onSubmitted }: { account: number; ve
       <button className={controls} type="button" onClick={() => setChecking(true)}>{t("strategy.reviewCheck")}</button>
       {readiness?.data?.can_submit && <button className={controls} type="button"
         disabled={busy} onClick={() => void submit()}>{t("strategy.reviewSubmit")}</button>}
+      {canRevalidate && <button className={controls} type="button"
+        disabled={busy} onClick={() => void revalidate()}>{t("strategy.revalidateSubmit")}</button>}
     </div>
     {checking && !readiness && <p role="status" className="text-sm">{t("factor.loading")}</p>}
     {(readiness?.error || readiness?.data?.reason) && <p role="alert" className="text-sm text-danger">
       {readiness.error ?? readiness.data?.reason}</p>}
+    {revalidation?.data?.job && <p className="break-all text-xs text-ink-secondary" translate="no">
+      {t("strategy.revalidationStatus")} · {[revalidation.data.job.state, revalidation.data.job.conclusion,
+        revalidation.data.job.error_code, revalidation.data.job.job_id].filter(Boolean).join(" · ")}
+    </p>}
     {readiness?.data?.gate_blockers?.map((blocker) => <p key={blocker} className="text-sm" translate="no">{blocker}</p>)}
     {receipt && <p role="status" className="text-sm">{receipt}</p>}
   </div>;

@@ -37,14 +37,18 @@ from services.market_regime import market_regime
 from services.native_initialization import cancel as cancel_initialization, initialize
 from services.native_research_schedule import ResearchScheduleWrite, read_schedule, save_schedule
 from services.quant_diagnostics import diagnostics
-from services.python_laboratory import listing as list_python_experiments, experiment_detail, read_experiment_artifact
+from services.python_laboratory import (
+    listing as list_python_experiments, experiment_detail, hide_experiment_history, read_experiment_artifact,
+)
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
-from services.research_jobs import cancel_job, resume_job, submit_job, submit_replay
+from services.research_jobs import (
+    cancel_job, resume_job, revalidation_status, submit_job, submit_replay, submit_revalidation,
+)
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
 from services.service_health import store_health
@@ -159,6 +163,21 @@ class StrategyResearch(BaseModel):
 class StrategyReplay(StrategyResearch):
     strategy_version_id: UUID
     validate: bool = False
+
+
+class StrategyRevalidate(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    strategy_version_id: UUID
+    request_id: UUID
+    expected_evaluation_id: UUID | None = None
+    expected_risk_policy_version: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+    request: ResearchSubmission | None = None
+    origin: ResearchOrigin | None = None
+
+
+class PythonExperimentHide(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    experiment_id: UUID
 
 
 class ClassicSubmit(ClassicRequest):
@@ -555,6 +574,37 @@ def python_experiment(account_id: AccountId, x_quant_user_id: QuantUserId, exper
 def python_artifact(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID,
                     name: Literal['research.py','manifest.json','result.json','stdout.log','stderr.log','done.json','diagnostics.json']):
     return read_experiment_artifact(x_quant_user_id, account_id, str(experiment_id), name)
+
+
+@app.post('/strategy/python-experiment-hide')
+def python_experiment_hide(payload: PythonExperimentHide, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return hide_experiment_history(x_quant_user_id, payload.account_id, str(payload.experiment_id))
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/revalidation')
+def strategy_revalidation(account_id: AccountId, x_quant_user_id: QuantUserId, strategy_version_id: UUID):
+    return revalidation_status(x_quant_user_id, account_id, str(strategy_version_id))
+
+
+@app.post('/strategy/revalidate')
+def strategy_revalidate(payload: StrategyRevalidate, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return submit_revalidation(
+            x_quant_user_id, payload.account_id, str(payload.strategy_version_id), str(payload.request_id),
+            submission=payload.request,
+            expected_evaluation_id=str(payload.expected_evaluation_id) if payload.expected_evaluation_id else None,
+            expected_risk_policy_version=payload.expected_risk_policy_version,
+            origin=payload.origin.model_dump() if payload.origin else None,
+        )
+    except ValueError as error:
+        return {'state': 'UNAVAILABLE', 'reason': str(error)}
 
 
 @app.get('/strategy/research-job')

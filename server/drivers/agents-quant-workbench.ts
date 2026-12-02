@@ -4,19 +4,19 @@ import type { Json } from "./agents-client.ts";
 
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
 export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution",
-  "strategy_versions", "strategy_evidence", "match_preview", "research_jobs", "research_job", "research_links", "research_campaigns",
+  "strategy_versions", "strategy_evidence", "strategy_revalidation", "match_preview", "research_jobs", "research_job", "research_links", "research_campaigns",
   "research_submit", "research_cancel", "research_resume", "research_campaign_start", "research_campaign_finalize",
-  "backtest_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
+  "backtest_submit", "revalidate_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
   "python_experiment", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
 
 export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
   description: "Read the authorized quant workspace and its saved records. Start with accounts to resolve the trader ID. "
-    + "Strategy evidence includes formal seats, active versions, matching reasons, approvals and admission. Match preview scores the formal pool for the supplied market source and symbol. "
+    + "Strategy evidence includes formal seats, active versions, matching reasons, approvals and admission; strategy_revalidation reads the latest REVALIDATE status and approval currency for an approved or suspended version. Match preview scores the formal pool for the supplied market source and symbol. "
     + "Research job reads progress, professional receipts, frozen dataset hash, experiments, saved strategy versions and validation evidence. Research links lists jobs filed from this task. "
     + "Research campaigns lists account campaigns, global freeze membership, formal replay evaluations and linked reviews. "
     + "Classic bindings, classic backtests and classic backtest read saved bound-program backtest configurations, histories and trigger logs (same-window replay, not independent OOS). "
-    + "The research role can submit, cancel, and resume eligible Python jobs using their original job IDs, start or finalize campaigns, and submit configured-window or classic program backtests. "
+    + "The research role can submit, cancel, and resume eligible Python jobs using their original job IDs, start or finalize campaigns, revalidate APPROVED/SUSPENDED strategies via revalidate_submit, and submit configured-window or classic program backtests. "
     + "For submissions use one request_id or request_key per intent and reuse it on retry. "
     + "Set account_id inside request for research_submit and backtest_submit; pass strategy_version_id for backtest_submit. "
     + "The research role can use factor_freeze with account_id, source, symbol, period, bar_end, requirements and request_id to preserve a closed-bar factor snapshot. "
@@ -36,6 +36,8 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
       request_id: { type: "string", format: "uuid" },
       request_key: { type: "string", minLength: 1, maxLength: 120, description: "Idempotency key for research_campaign_start (UUID) or classic_backtest_submit." },
       strategy_version_id: { type: "string", format: "uuid" },
+      expected_evaluation_id: { type: "string", format: "uuid", description: "Optional expected evaluation ID guard for revalidate_submit." },
+      expected_risk_policy_version: { type: "string", pattern: "^[0-9a-f]{64}$", description: "Optional 64-hex risk policy digest guard for revalidate_submit." },
       validate: { type: "boolean", description: "Set only on backtest_submit to persist a formal validation for a draft." },
       binding_id: { type: "integer", minimum: 1, maximum: 2_147_483_647, description: "Classic program binding ID for classic_backtest_submit." },
       run_id: { type: "integer", minimum: 1, maximum: 2_147_483_647, description: "Classic backtest run ID for classic_backtest." },

@@ -96,7 +96,8 @@ def _evidence(connection, owner, account, version_id, *, lock=False, approved=Fa
         blockers.append('FACTOR_DRIVEN_ACCOUNT_REQUIRED')
     if account_research_fenced(connection, account):
         blockers.append('RESEARCH_ACCOUNT_FENCED')
-    if evidence['version_state'] != ('APPROVED' if approved else 'SHADOW_VALIDATED') or evidence['evaluation_state'] != 'SUPPORTED':
+    allowed_states = {'APPROVED'} if approved else {'SHADOW_VALIDATED', 'APPROVED'}
+    if evidence['version_state'] not in allowed_states or evidence['evaluation_state'] != 'SUPPORTED':
         blockers.append('REVIEW_VALIDATION_REQUIRED')
     definition, report = evidence['definition'], evidence['report']
     if digest(definition) != evidence['definition_hash']:
@@ -233,10 +234,12 @@ def dispatch_automatic_reviews():
               AND CAST(cfg.value AS json) ->> 'auto_review'='true'
               AND EXISTS (SELECT 1 FROM account_agent_configs role WHERE role.account_id=a.id
                   AND role.agent_key='approval' AND role.enabled IS TRUE)
-              AND j.state='COMPLETED' AND e.state='SUPPORTED' AND v.state='SHADOW_VALIDATED'
+              AND j.state='COMPLETED' AND e.state='SUPPORTED'
+              AND (v.state='SHADOW_VALIDATED' OR (j.kind='REVALIDATE' AND v.state='APPROVED'))
               AND v.deleted_at IS NULL
               AND (
-                (COALESCE(j.result ->> 'campaign_id','') <> '' AND EXISTS (
+                j.kind='REVALIDATE'
+                OR (COALESCE(j.result ->> 'campaign_id','') <> '' AND EXISTS (
                   SELECT 1 FROM system_configs c
                   WHERE c.key='adaptive.research.campaign.' || (j.result ->> 'campaign_id')
                     AND CAST(c.value AS json) ->> 'state'='COMPLETE'
@@ -311,12 +314,14 @@ def _binding_blockers(job, evidence):
 def _approve(connection, evidence, args):
     connection.execute(text('''
         UPDATE adaptive_strategy_versions SET state='APPROVED',approved_at=:stamp
-        WHERE id=:version AND owner_id=:owner AND state='SHADOW_VALIDATED'
+        WHERE id=:version AND owner_id=:owner AND state IN ('SHADOW_VALIDATED','APPROVED')
     '''), args)
     connection.execute(text('''
         INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
         VALUES (:id,:account,:version,'SHADOW_PROBATION',CAST(:proof AS json),:stamp)
-        ON CONFLICT (account_id,strategy_version_id) DO NOTHING
+        ON CONFLICT (account_id,strategy_version_id) DO UPDATE
+        SET state='SHADOW_PROBATION',evidence=EXCLUDED.evidence,updated_at=EXCLUDED.updated_at
+        WHERE adaptive_execution_admissions.evidence ->> 'review_id' IS DISTINCT FROM :review
     '''), {**args, 'id': str(uuid4()), 'proof': canonical_json({
         'review_id': args['review'], 'approved_at': args['now'], 'policy_hash': evidence['bundle_hash']})})
     for topic in TOPIC_KEYS:

@@ -153,6 +153,12 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/draft": { upstream: "/strategy/draft", body: strategyDraft, account: true },
   "/api/quant/strategy/research-window-preview": { upstream: "/strategy/research-window-preview", body: researchWindowPreview, account: true },
   "/api/quant/strategy/backtest": { upstream: "/strategy/backtest", body: strategyReplay, account: true },
+  "/api/quant/strategy/revalidate": { upstream: "/strategy/revalidate", account: true,
+    body: z.object({ account_id: signalId, strategy_version_id: z.uuid(), request_id: z.uuid(),
+      expected_evaluation_id: z.uuid().optional(), expected_risk_policy_version: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+      request: researchWindowPreview.optional() }).strict() },
+  "/api/quant/strategy/python-experiment-hide": { upstream: "/strategy/python-experiment-hide", account: true,
+    body: z.object({ account_id: signalId, experiment_id: z.uuid() }).strict() },
   "/api/quant/strategy/research-cancel": { upstream: "/strategy/research-cancel", body: researchCancel, account: true },
   "/api/quant/strategy/research-resume": { upstream: "/strategy/research-resume", body: researchCancel, account: true },
   "/api/quant/strategy/research-campaign-start": { upstream: "/strategy/research-campaign-start", account: true,
@@ -227,6 +233,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/review-discussion": { upstream: "/strategy/review-discussion",
     query: strategyAccount.extend({ review_id: z.uuid() }), account: true },
   "/api/quant/strategy/review-readiness": { upstream: "/strategy/review-readiness", query: strategyReviewVersion, account: true },
+  "/api/quant/strategy/revalidation": { upstream: "/strategy/revalidation", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
   "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount, account: true },
@@ -398,6 +405,7 @@ const workbenchReads = {
   attribution: "/api/quant/trading/attribution",
   strategy_versions: "/api/quant/strategy/versions",
   strategy_evidence: "/api/quant/strategy/evidence",
+  strategy_revalidation: "/api/quant/strategy/revalidation",
   match_preview: "/api/quant/strategy/match-preview",
   research_jobs: "/api/quant/strategy/research-jobs",
   research_job: "/api/quant/strategy/research-job",
@@ -414,6 +422,7 @@ const workbenchWrites = {
   research_campaign_start: "/api/quant/strategy/research-campaign-start",
   research_campaign_finalize: "/api/quant/strategy/research-campaign-finalize",
   backtest_submit: "/api/quant/strategy/backtest",
+  revalidate_submit: "/api/quant/strategy/revalidate",
   classic_backtest_submit: "/api/quant/strategy/classic-backtest",
   factor_freeze: "/api/quant/factors/snapshot-freeze",
   factor_materialize: "/api/quant/factors/materialize",
@@ -453,7 +462,8 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       if (!parsed.success) return json(res, 400, invalidQuery().body);
       const submission = action === "research_submit" || action === "backtest_submit"
         ? researchWindowPreview.safeParse(input.request)
-        : action === "classic_backtest_submit" ? researchWindowPreview.safeParse(input) : undefined;
+        : action === "classic_backtest_submit" || action === "revalidate_submit"
+          ? researchWindowPreview.safeParse(input) : undefined;
       const body = submission?.success ? { ...parsed.data, origin: deps.origin } : parsed.data;
       const reply = await requestQuantEngine(process.env, route.upstream, {}, owner, deps.signal, body);
       deps.active();

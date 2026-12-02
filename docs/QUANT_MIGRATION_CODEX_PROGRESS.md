@@ -12,16 +12,16 @@
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
 | B02 | AI_PYTHON 初始化及策略生成 | DOING | CODE_DONE | B02-R01（`1cf626e`）、B02-R02（`89b672d`） |
-| B03 | 完整研究工作流、实验与续跑 | DOING | CODE_DONE | B03-R01（`ef8a785`）、B03-R02（`c8944af`）、B03-R03（`89b672d`） |
-| B04 | Campaign 批次、回测评估 | DOING | CODE_DONE | B04-R01（`c8944af`）、B04-R02（`89b672d`） |
-| B05 | Campaign 批量验证与审批 | DOING | CODE_DONE | B05-R01（`c8944af`） |
+| B03 | 完整研究工作流、实验与续跑 | DOING | CODE_DONE | B03-R01（`ef8a785`）、B03-R02（`c8944af`）、B03-R03（`89b672d`）、B03-R04 |
+| B04 | Campaign 批次、回测评估 | DOING | CODE_DONE | B04-R01（`c8944af`）、B04-R02（`89b672d`）、B04-R03 |
+| B05 | Campaign 批量验证与审批 | DOING | CODE_DONE | B05-R01（`c8944af`）、B05-R02 |
 | B09 | 自动研究调度 | DOING | CODE_DONE | B09-R01（`66cdaee`）、B09-R02（`89b672d`） |
-| R06 | 研究机器人适配 | DOING | CODE_DONE | R06-R01（`5e24148`）、R06-R02 |
-| T06 | 回测评估工具 | DOING | CODE_DONE | T06-R01 |
+| R06 | 研究机器人适配 | DOING | CODE_DONE | R06-R01（`5e24148`）、R06-R02（`0f8cbdb`）、R06-R03 |
+| T06 | 回测评估工具 | DOING | CODE_DONE | T06-R01（`0f8cbdb`）、T06-R02 |
 
 ## 当前任务
 
-- 本次分派的 7 项任务（B02、B03、B04、B05、B09、R06、T06）源码迁移与原生适配已全部完成（CODE_DONE），等待统一集成方与 `migration/p0-trading` 合并及后续统一测试验收。
+- 本次分派的 7 项父任务（B02、B03、B04、B05、B09、R06、T06）及交易侧登记的跨组契约（XT01、XT02）已全部完成源码迁移与原生适配（CODE_DONE）。
 
 ## 跨组契约与依赖
 
@@ -29,7 +29,9 @@
 | --- | --- | --- | --- | --- | --- |
 | X-R01 | Codex | `server/professional-task.ts` `business_ref.kind` 新增 `research_campaign`（用于 Campaign 课题规划专业任务回执） | 共享入口增量 | CODE_DONE | `c8944af` |
 | X-R02 | Codex | `engines/alpha-x/backend/services/signal_workbench.py` 拆出 `replay_definitions` 供经典回测复用同一市场信号回放算法 | 共享公共模块 | CODE_DONE | `c8944af` |
-| X-R03 | Codex | `server/routes/quant.ts`、`server/drivers/agents-quant-workbench.ts`、`server/quant-role-context.ts` 局部增量接入研究续跑、Campaign 及经典回测路由与 `quant_workbench` 工具 | 共享入口增量 | CODE_DONE | 本提交 |
+| X-R03 | Codex | `server/routes/quant.ts`、`server/drivers/agents-quant-workbench.ts`、`server/quant-role-context.ts` 局部增量接入研究续跑、Campaign、经典回测及再验证路由与 `quant_workbench` 工具 | 共享入口增量 | CODE_DONE | `0f8cbdb`、本提交 |
+| XT01 | ChatGPT | `strategy_review._evidence(connection, owner, account, version_id, approved=True)` 与 `bundle_hash`、`blockers`；评估 `report` 的 `holding_policy` / `risk_policy_version` 保持兼容 | Codex | CODE_DONE | 基线 + 本提交 |
+| XT02 | ChatGPT | 原 `REVALIDATE` 提交与结果契约：`services.research_jobs.submit_revalidation(owner, account_id, version_id, request_key, *, submission=None, expected_evaluation_id=None, expected_risk_policy_version=None, origin=None)` 与 `revalidation_status(owner, account_id, version_id)`（同时开放 `POST /strategy/revalidate` 与 `GET /strategy/revalidation`）；幂等任务回执；失败置 `SUSPENDED`、写入 `STRATEGY_SUSPENDED` 事件并撤销账户内 `SUPPORTED` 策略记忆；成功更新 `evaluation_id` 且不复用旧审批，须经新正式审批会话更新 `review_id` 并将准入重置回 `SHADOW_PROBATION` | Codex | CODE_DONE | 本提交 |
 
 ## 实时开发流水
 
@@ -144,6 +146,22 @@
   - `server/quant-role-context.ts` 更新 `research` 角色指令，要求严格复用请求幂等键、仅按原任务 ID 恢复已确认中断的 Python 任务、通过 `quant_workbench` 核查步骤/实验/Campaign/经典回测及策略评估回执，并明确区分训练、同窗正式回放、经典回放与独立样本外证据。
 - 跨组接口、字段或依赖：共享入口文件仅做局部增量，未改动任何 ChatGPT 独占业务文件与页面。
 - 真实剩余问题及阻塞：源 Alpha-X 缺少真正独立未来样本外（OOS）验证引擎，本轮按任务书第 2.6 条显式保留缺口标识（`out_of_sample: false`、`independent: false`），不擅自虚构验证结论；合并至 `main` 与统一测试构建留待下一阶段统一安排。
-- Git commit：随本条提交，标题包含 `R06`、`T06`。
-- 下一任务：无（本次分派范围内 7 项任务已全部完成源码迁移）。
+- Git commit：`0f8cbdb`（`feat(quant): R06 T06 wire quant_workbench to resume, campaigns and classic backtests [skip ci]`）。
+- 下一任务：补齐交易侧跨组依赖 XT01/XT02（REVALIDATE 再验证与重审契约）及 Python 实验室诊断/历史隐藏。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 02:50:00 +08:00 · [XT01 / XT02 / B03-R04 / B04-R03 / B05-R02 / R06-R03 / T06-R02] 原生策略再验证（REVALIDATE）、重审续期与 Python 实验室诊断/隐藏收口
+
+- 父任务：B03、B04、B05、R06、T06（及跨组契约 XT01、XT02）。
+- 状态：CODE_DONE。
+- 原源码来源：Alpha-X `research_service.py`（`kind == 'REVALIDATE'`、`STRATEGY_SUSPENDED`）、`adaptive_worker.py`（`revalidate` 记忆撤销）、`ecosystem.py`、`python_laboratory.py`。
+- 实际变更文件：`engines/alpha-x/backend/services/{research_jobs,strategy_review,python_laboratory}.py`、`engines/alpha-x/backend/quant_api.py`、`server/routes/quant.ts`、`server/drivers/agents-quant-workbench.ts`、`src/modules/quant/{StrategyEvidence,PythonLaboratory}.tsx`、`src/locales/{en,zh,zh-tw}.json`。
+- 完成的业务与原生适配：
+  - XT02 / B04 / B05：`research_jobs.py` 实现 `submit_revalidation`（支持显式配置窗口或从账户预设自动推导，校验 `APPROVED`/`SUSPENDED`、`expected_evaluation_id`、`expected_risk_policy_version` 及请求幂等）与 `revalidation_status`；Worker 执行 `REVALIDATE` 失败时将版本置为 `SUSPENDED`、发射 `STRATEGY_SUSPENDED` 事件并撤销账户内该版本的 `SUPPORTED` 记忆，成功时更新 `evaluation_id`（旧审批因 `evaluation_id` 变化不再匹配、不复用旧审批）；`strategy_review.py` 保持 `approved=True`（XT01）不变，并在新 `evaluation_id` 生成后支持提交重审及 `auto_review` 自动送审，新审批通过后将准入记录更新回 `SHADOW_PROBATION`。
+  - B03 实验室收口：`python_laboratory.py` 补齐 `diagnostics.json` 预览、`research_plan` / `campaign_topic` / `combination_matrix` 完整研究上下文投影及非运行实验的软隐藏（`hide_experiment_history`，复用原 `adaptive.python.history.deleted.*` 键保留不可变证据）；`PythonLaboratory.tsx` 与 `StrategyEvidence.tsx` 接入对应原生操作按钮与状态回执。
+  - R06 / T06：`quant_workbench` 接入 `strategy_revalidation` 与 `revalidate_submit`（带 `linkResearch` 任务关联）。
+- 跨组接口、字段或依赖：已解除交易侧 `migration/p0-trading` 登记的 `XT02` 阻塞并固化 `XT01` 兼容契约；未触碰任何 ChatGPT 独占业务文件。
+- 真实剩余问题及阻塞：无（研究与审批方向全部分派任务及跨组契约均已完成源码迁移）。
+- Git commit：随本条同一次提交推送，标题包含 `XT02`、`B03`、`B04`、`B05`、`R06`、`T06`。
+- 下一任务：无（等待交易侧收口后统一合并至 `main`）。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。

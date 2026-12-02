@@ -5,12 +5,13 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from database.connection import read_engine
+from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
 from services.research_artifacts import ArtifactStore, MAX_ARTIFACT, sha
 from services.research_experiment_source import load_verified_source
 
 
+ACTIVE = {'QUEUED', 'REQUESTED', 'RUNNING'}
 HISTORY = """
     FROM adaptive_research_experiments AS e
     JOIN adaptive_strategy_research_jobs AS j ON j.id=e.job_id AND j.account_id=e.account_id
@@ -32,8 +33,13 @@ def listing(owner, account, offset, limit, query, state):
     if query:
         args['query'] = '%' + query.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
         scope += """
-          AND (e.id ILIKE :query ESCAPE '!' OR j.result -> 'research_topic' ->> 'hypothesis' ILIKE :query ESCAPE '!'
-              OR j.result -> 'research_topic' ->> 'reason' ILIKE :query ESCAPE '!' OR j.request ->> 'symbol' ILIKE :query ESCAPE '!')
+          AND (e.id ILIKE :query ESCAPE '!'
+              OR j.result -> 'research_topic' ->> 'hypothesis' ILIKE :query ESCAPE '!'
+              OR j.result -> 'campaign_topic' ->> 'hypothesis' ILIKE :query ESCAPE '!'
+              OR j.result -> 'research_plan' ->> 'thesis' ILIKE :query ESCAPE '!'
+              OR j.result -> 'research_topic' ->> 'reason' ILIKE :query ESCAPE '!'
+              OR j.result -> 'research_plan' ->> 'experiment_intent' ILIKE :query ESCAPE '!'
+              OR j.request ->> 'symbol' ILIKE :query ESCAPE '!')
         """
     with read_engine().connect() as connection:
         require_owned_account(account, owner, connection=connection)
@@ -44,8 +50,13 @@ def listing(owner, account, offset, limit, query, state):
         rows = connection.execute(text("""
             SELECT e.id,e.job_id,e.state,e.created_at,e.wall_seconds,e.error_code,j.state AS job_state,
                    j.request ->> 'symbol' AS symbol,
-                   COALESCE(j.result -> 'research_topic' ->> 'hypothesis', j.request ->> 'symbol') AS title,
-                   j.result -> 'research_topic' ->> 'reason' AS description
+                   COALESCE(j.result -> 'research_topic' ->> 'hypothesis',
+                            j.result -> 'campaign_topic' ->> 'hypothesis',
+                            j.result -> 'research_plan' ->> 'thesis',
+                            j.request ->> 'symbol') AS title,
+                   COALESCE(j.result -> 'research_topic' ->> 'reason',
+                            j.result -> 'campaign_topic' ->> 'mechanism',
+                            j.result -> 'research_plan' ->> 'experiment_intent') AS description
         """ + scope + ' ORDER BY e.created_at DESC,e.id DESC OFFSET :offset LIMIT :limit'), args).mappings().all()
         pending = connection.execute(text("""
             SELECT count(*) FROM adaptive_strategy_research_jobs
@@ -82,7 +93,7 @@ def experiment_detail(owner, account, experiment):
         previews['research.py'] = load_verified_source(SimpleNamespace(**result), store)
     except (OSError, ValueError):
         previews['research.py'] = None
-    for name in ('stdout.log', 'stderr.log'):
+    for name in ('stdout.log', 'stderr.log', 'diagnostics.json'):
         try:
             raw = store.read(experiment, name, 262144) if store is not None else None
             previews[name] = raw.decode('utf-8', errors='replace') if raw is not None and name in files and sha(raw) == files[name]['sha256'] else None
@@ -91,13 +102,44 @@ def experiment_detail(owner, account, experiment):
     result['artifact_manifest_json'] = {**manifest, 'source_archive': {k: v for k, v in manifest.get('source_archive', {}).items() if k != 'code'}}
     result['previews'] = previews
     dataset = job.get('dataset') or {}
+    matrix = [{**{k: v for k, v in item.items() if k != 'statistics'},
+               'statistics': {k: v for k, v in (item.get('statistics') or {}).items() if k != 'events'}}
+              for item in job.get('combination_matrix', [])]
     result['context'] = {
-        'research_topic': job.get('research_topic'),
-        'effective_budget': job.get('effective_budget'),
+        'research_topic': job.get('research_topic') or job.get('campaign_topic'),
+        'research_plan': job.get('research_plan'),
+        'combination_matrix': matrix,
+        'effective_budget': (job.get('configuration_snapshot') or {}).get('effective_budget') or job.get('effective_budget'),
+        'candidates': job.get('candidates', []),
+        'trials': job.get('trials', []),
         'dataset': {key: dataset[key] for key in ('dataset_id', 'data_hash', 'training_cutoff', 'start', 'end',
                      'bars_period', 'period_rows', 'rows', 'oos_included', 'aggregation_engine') if key in dataset},
     }
     return result
+
+
+def hide_experiment_history(owner, account, experiment):
+    from services.research_jobs import require_research_dispatch_owner
+
+    require_research_dispatch_owner()
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection)
+        row = connection.execute(text("""
+            SELECT e.id, e.state AS experiment_state, j.state AS job_state
+            FROM adaptive_research_experiments AS e
+            JOIN adaptive_strategy_research_jobs AS j ON j.id=e.job_id AND j.account_id=e.account_id
+            WHERE e.id=:experiment AND j.owner_id=:owner AND j.account_id=:account
+            FOR UPDATE OF j
+        """), {'experiment': experiment, 'owner': owner, 'account': account}).mappings().one_or_none()
+        if row is None:
+            raise HTTPException(404, 'Research experiment not found')
+        if row['experiment_state'] in ACTIVE or row['job_state'] in ACTIVE:
+            raise ValueError('PYTHON_EXPERIMENT_RUNNING')
+        connection.execute(text("""
+            INSERT INTO system_configs (key, value) VALUES (:key, '{"hidden":true}')
+            ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=CURRENT_TIMESTAMP
+        """), {'key': f'adaptive.python.history.deleted.{owner}.{account}.{experiment}'})
+    return {'id': experiment, 'deleted': True}
 
 
 def read_experiment_artifact(owner, account, experiment, name):
