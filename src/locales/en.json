@@ -124,6 +124,8 @@
   "trading.minStopDistance": "Minimum stop distance",
   "trading.minTakeProfitDistance": "Minimum take-profit distance",
   "trading.entryDeviation": "Entry deviation",
+  "trading.orderAssessment": "Suggested reconciliation state (not applied)",
+  "trading.localAuthorization": "Local live authorization evidence (not execution permission)",
   "trading.riskRuntime": "Risk runtime",
   "trading.reportedReady": "Worker reported ready",
   "trading.latestHeartbeat": "Last completed check",

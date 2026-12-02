@@ -16,11 +16,11 @@
 | B08 | 准入及再验证 | DOING | DOING | B08-T01 |
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
-| C04 | 交易执行器 | TODO | TODO | — |
-| C05 | 订单及成交对账 | DOING | TODO | — |
+| C04 | 交易执行器 | TODO | DOING | C04-T01 |
+| C05 | 订单及成交对账 | DOING | DOING | C05-T01 |
 | C07 | 独立风控 | DOING | DOING | C07-T01 |
-| C08 | 持仓保护及恢复 | DOING | DOING | C08-T01 |
-| C09 | 实盘授权及门禁 | DOING | TODO | — |
+| C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02 |
+| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01 |
 | R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
 | T07 | 交易执行工具 | DOING | TODO | — |
 
@@ -185,3 +185,46 @@
 - 剩余：实际保护订单核对、恢复、实盘订单执行适配、完整历史缺口回填。
 - Git commit：0eec0fa53817d3e65678e8268e994d29327e5deb。
 - 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:10:18+08:00 · [C09-T01] 实盘授权静态证据契约
+
+- 状态：CODE_DONE（本地证据组件，非实盘授权）。
+- 来源：Alpha-X adaptive_live_executor.LiveLimits / authorize。
+- 文件：trading_engines/live_mandate.py。
+- 复用原 mandate、账户配置、独占资本绑定、审批与准入记录；核对风险版本和未解决订单，缺失的资金阈值不使用默认值补齐。
+- 当前不修改授权状态、不接交易所写入；真实身份复核、独立实盘风险证明、动态执行门禁及授权管理仍未完成。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:11:05+08:00 · [C04-T01] 原订单身份与状态契约
+
+- 状态：CODE_DONE（纯证据与状态组件，非执行器）。
+- 来源：adaptive_live_executor.capital_execution_fingerprint / position_fingerprint / reconcile_live_account。
+- 文件：trading_engines/live_journal.py。
+- 内容：原订单 ID、资本活动与持仓指纹、累计成交数量、已知请求数量、订单终态。未知或已成交但尚无完整证据不冒称已保护。
+- 剩余：真实写入适配器、持久化提交事务、动态授权与原 LIVE cycle；本组件不发送订单。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:11:05+08:00 · [C05-T01] 原真实成交账本
+
+- 状态：CODE_DONE（纯账本组件）。
+- 来源：Alpha-X trading_plans/live_fill_ledger.py。
+- 文件：trading_plans/live_fill_ledger.py。
+- 内容：成交回执按唯一 ID 归并，累计成交与实际回执数量比较；沿用统一有符号持仓账本，原始入场累计量不混同调整后的净持仓，多次部分成交不重复计算加仓次数，资金费单独处理。
+- 剩余：真实交易所回执适配与查询、自动持久化对账；未接通生产 Worker。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+
+### 2026-12-03 · [C08-T02] 实盘保护订单观测证据
+
+- 状态：CODE_DONE（只读核对组件和页面）。
+- 来源：Alpha-X adaptive_live_executor.reconcile_live_account / attach_fence、原交易所保护订单语义。
+- 变更：trading_engines/live_protection_evidence.py、trading_account_views.py、trading_order_review.py、shared/quant-trading.ts、TradingWorkspaces.tsx、三语文案。
+- 内容：按原保护订单 ID/Hyperliquid cloid 核对归属、实际仓位数量、触发价格和减仓方向；查询覆盖不完整时不认定保护有效。原风险页显示本地授权阻塞、保护确认；原订单查询返回建议状态，不写入实际 journal。
+- 剩余：回执自动采集与入库、完整费用/资金费账本消费、保护订单实际恢复与独立 LIVE 风控。没有创建交易所写入适配器，没有启用实盘授权。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+- 本批明确未完成：原 MatchSettings 仍限定 SHADOW；实盘账户配置及绑定写权限管理、实际 LIVE 风控证明、真实提交/回执持久化及恢复 Worker 均未接通。原生页面仅显示本地授权证据及观察建议，不构成实际授权。

@@ -124,6 +124,8 @@
   "trading.minStopDistance": "最小停損距離",
   "trading.minTakeProfitDistance": "最小停利距離",
   "trading.entryDeviation": "進場偏差",
+  "trading.orderAssessment": "建議對帳狀態（非實際狀態）",
+  "trading.localAuthorization": "實盤本地授權證據（非執行許可）",
   "trading.riskRuntime": "風控執行狀態",
   "trading.reportedReady": "程序回報就緒",
   "trading.latestHeartbeat": "最近完成檢查",

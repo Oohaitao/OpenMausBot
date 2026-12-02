@@ -124,6 +124,8 @@
   "trading.minStopDistance": "最小止损距离",
   "trading.minTakeProfitDistance": "最小止盈距离",
   "trading.entryDeviation": "入场偏差",
+  "trading.orderAssessment": "建议对账状态（非实际状态）",
+  "trading.localAuthorization": "实盘本地授权证据（非执行许可）",
   "trading.riskRuntime": "风控运行状态",
   "trading.reportedReady": "进程报告就绪",
   "trading.latestHeartbeat": "最近完成检查",

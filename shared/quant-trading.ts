@@ -148,6 +148,9 @@ export interface TradingTrader {
 
 export interface TradingRisk {
   engine_type: string;
+  local_authorization?: { scope: string; local_blockers: string[]; authorized_symbols: string[];
+    unresolved_orders: number; versions: { strategy_version_id: string; blockers: string[] }[];
+    checked_at: string; orders_authorized: false; remaining_gates: string[] };
   review_snapshots: { snapshot_id: string; symbol: string; source: QuantSource; observed_at: string | null }[];
   limits: {
     max_leverage: number; margin_per_entry: number; margin_total: number; position_portion_tolerance: number;
@@ -173,7 +176,8 @@ export interface TradingRisk {
     ledger_status: string | null; fill_cost_status: string | null; reconcile_error: string | null;
     can_review_order: boolean;
     observed_protection?: { stop_loss: boolean | null; take_profit: boolean | null;
-      coverage: NonNullable<PositionCoverage[QuantSource]>; checked_at: number } }[];
+      coverage: NonNullable<PositionCoverage[QuantSource]>; checked_at: number; fully_confirmed?: boolean;
+      details?: Record<string,{ present: boolean | null; quantity_matches: boolean | null; trigger_matches: boolean | null; side_matches: boolean | null }> } }[];
   bindings: TradingBinding[];
 }
 
@@ -185,6 +189,7 @@ export interface TradingRiskReview {
 
 export interface TradingOrderReview {
   status: string; order_id: string | null; filled_quantity: Money; journal_state: string;
+  assessment?: { suggested_state: string; blockers: string[]; authority: string };
   recorded_quantity: Money; quantity_differs: boolean | null; source: QuantSource; observed_at: string;
 }
 

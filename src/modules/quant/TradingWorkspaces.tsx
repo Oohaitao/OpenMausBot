@@ -818,6 +818,16 @@ export function RiskWorkspace() {
           ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
         ]} />
       </Panel>
+      {data.local_authorization && <Panel title="trading.localAuthorization">
+        <Fields fields={[
+          ["trading.state", data.local_authorization.scope],
+          ["trading.reason", [...data.local_authorization.local_blockers, ...data.local_authorization.remaining_gates].join(", ")],
+          ["trading.observedAt", formatTime(data.local_authorization.checked_at)],
+        ]} />
+        <details><summary className="cursor-pointer">{t("trading.executionEvidence")}</summary>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.local_authorization, null, 2)}</pre>
+        </details>
+      </Panel>}
       <Panel title="trading.bindings"><BindingRecords bindings={data.bindings} /></Panel>
       <Panel title="trading.admissions">
         <Records columns={["trading.strategy", "trading.state", "trading.reason", "trading.shadowObservedSeconds",
@@ -856,6 +866,7 @@ export function RiskWorkspace() {
                 ["trading.observedAt", formatTime(item.observed_protection.checked_at)],
                 ["trading.venueStopOrder", protectionPresence(item.observed_protection.stop_loss)],
                 ["trading.venueTakeProfitOrder", protectionPresence(item.observed_protection.take_profit)],
+                ["trading.protectionStatus", item.observed_protection.fully_confirmed == null ? null : status(item.observed_protection.fully_confirmed)],
               ]} />}
               {workspace.account && item.can_review_order &&
                 <OrderReview account={workspace.account.id} id={item.id} />}
@@ -900,6 +911,8 @@ function OrderReview({ account, id }: { account: number; id: string }) {
       ["trading.order", result.order_id], ["trading.venueOrderStatus", result.status],
       ["trading.executedQuantity", formatNumber(result.filled_quantity)],
       ["trading.journalFilledQuantity", formatNumber(result.recorded_quantity)],
+      ["trading.orderAssessment", result.assessment?.suggested_state],
+      ["trading.reason", result.assessment?.blockers.join(", ")],
       ["trading.observedAt", formatTime(result.observed_at)],
     ]} /></div>}
     {result?.quantity_differs && <p className="text-sm text-warning">{t("trading.orderQuantityDiffers")}</p>}
