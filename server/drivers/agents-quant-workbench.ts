@@ -4,16 +4,21 @@ import type { Json } from "./agents-client.ts";
 
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
 export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution",
-  "strategy_versions", "strategy_evidence", "match_preview", "research_jobs", "research_job", "research_links", "research_submit", "research_cancel",
-  "backtest_submit", "python_experiment", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
+  "strategy_versions", "strategy_evidence", "match_preview", "research_jobs", "research_job", "research_links", "research_campaigns",
+  "research_submit", "research_cancel", "research_resume", "research_campaign_start", "research_campaign_finalize",
+  "backtest_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
+  "python_experiment", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
 
 export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
   description: "Read the authorized quant workspace and its saved records. Start with accounts to resolve the trader ID. "
     + "Strategy evidence includes formal seats, active versions, matching reasons, approvals and admission. Match preview scores the formal pool for the supplied market source and symbol. "
     + "Research job reads progress, professional receipts, frozen dataset hash, experiments, saved strategy versions and validation evidence. Research links lists jobs filed from this task. "
-    + "The research role can submit and cancel jobs. For submissions use one request_id per intent and reuse it on retry. "
-    + "Set account_id inside request for submissions. Pass strategy_version_id for backtest_submit. "
+    + "Research campaigns lists account campaigns, global freeze membership, formal replay evaluations and linked reviews. "
+    + "Classic bindings, classic backtests and classic backtest read saved bound-program backtest configurations, histories and trigger logs (same-window replay, not independent OOS). "
+    + "The research role can submit, cancel, and resume eligible Python jobs using their original job IDs, start or finalize campaigns, and submit configured-window or classic program backtests. "
+    + "For submissions use one request_id or request_key per intent and reuse it on retry. "
+    + "Set account_id inside request for research_submit and backtest_submit; pass strategy_version_id for backtest_submit. "
     + "The research role can use factor_freeze with account_id, source, symbol, period, bar_end, requirements and request_id to preserve a closed-bar factor snapshot. "
     + "The research role can use factor_materialize with source, symbol, period, names, start and end to materialize closed historical factors; factor_recompute with source, symbol, period and name refreshes factor effectiveness.",
   inputSchema: {
@@ -25,10 +30,22 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
       symbol: { type: "string", maxLength: 48 },
       source: { type: "string", enum: [...QUANT_SOURCES] },
       job_id: { type: "string", format: "uuid" },
+      campaign_id: { type: "string", format: "uuid" },
+      accept_interrupted: { type: "boolean", description: "Exclude interrupted campaign topics when finalizing a WAITING_CONTINUATION campaign." },
       experiment_id: { type: "string", format: "uuid", description: "Use the experiment ID from research_job with python_experiment." },
       request_id: { type: "string", format: "uuid" },
+      request_key: { type: "string", minLength: 1, maxLength: 120, description: "Idempotency key for research_campaign_start (UUID) or classic_backtest_submit." },
       strategy_version_id: { type: "string", format: "uuid" },
       validate: { type: "boolean", description: "Set only on backtest_submit to persist a formal validation for a draft." },
+      binding_id: { type: "integer", minimum: 1, maximum: 2_147_483_647, description: "Classic program binding ID for classic_backtest_submit." },
+      run_id: { type: "integer", minimum: 1, maximum: 2_147_483_647, description: "Classic backtest run ID for classic_backtest." },
+      start_time_ms: { type: "integer", minimum: 1, description: "Classic backtest window start in Unix milliseconds." },
+      end_time_ms: { type: "integer", minimum: 1, description: "Classic backtest window end in Unix milliseconds." },
+      initial_balance: { type: "number", exclusiveMinimum: 0, description: "Initial equity for classic_backtest_submit." },
+      slippage_percent: { type: "number", minimum: 0, exclusiveMaximum: 100 },
+      fee_rate: { type: "number", minimum: 0, exclusiveMaximum: 100 },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+      offset: { type: "integer", minimum: 0 },
       period: { type: "string", enum: ["3m", "5m", "15m", "1h", "4h", "1d"] },
       names: { type: "array", minItems: 1, maxItems: 20, items: { type: "string", minLength: 1, maxLength: 100 } },
       name: { type: "string", minLength: 1, maxLength: 80 },

@@ -11,17 +11,17 @@
 
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
-| B02 | AI_PYTHON 初始化及策略生成 | DOING | CODE_DONE | B02-R01（`1cf626e`）、B02-R02 |
-| B03 | 完整研究工作流、实验与续跑 | DOING | CODE_DONE | B03-R01（`ef8a785`）、B03-R02（`c8944af`）、B03-R03 |
-| B04 | Campaign 批次、回测评估 | DOING | CODE_DONE | B04-R01（`c8944af`）、B04-R02 |
+| B02 | AI_PYTHON 初始化及策略生成 | DOING | CODE_DONE | B02-R01（`1cf626e`）、B02-R02（`89b672d`） |
+| B03 | 完整研究工作流、实验与续跑 | DOING | CODE_DONE | B03-R01（`ef8a785`）、B03-R02（`c8944af`）、B03-R03（`89b672d`） |
+| B04 | Campaign 批次、回测评估 | DOING | CODE_DONE | B04-R01（`c8944af`）、B04-R02（`89b672d`） |
 | B05 | Campaign 批量验证与审批 | DOING | CODE_DONE | B05-R01（`c8944af`） |
-| B09 | 自动研究调度 | DOING | CODE_DONE | B09-R01（`66cdaee`）、B09-R02 |
-| R06 | 研究机器人适配 | DOING | DOING | R06-R01（`5e24148`） |
-| T06 | 回测评估工具 | DOING | TODO | — |
+| B09 | 自动研究调度 | DOING | CODE_DONE | B09-R01（`66cdaee`）、B09-R02（`89b672d`） |
+| R06 | 研究机器人适配 | DOING | CODE_DONE | R06-R01（`5e24148`）、R06-R02 |
+| T06 | 回测评估工具 | DOING | CODE_DONE | T06-R01 |
 
 ## 当前任务
 
-- 已完成 B02/B03/B04/B05/B09 全部后端与原生页面融合，最后收口 R06/T06 代理路由与 `quant_workbench` 工具链。
+- 本次分派的 7 项任务（B02、B03、B04、B05、B09、R06、T06）源码迁移与原生适配已全部完成（CODE_DONE），等待统一集成方与 `migration/p0-trading` 合并及后续统一测试验收。
 
 ## 跨组契约与依赖
 
@@ -29,6 +29,7 @@
 | --- | --- | --- | --- | --- | --- |
 | X-R01 | Codex | `server/professional-task.ts` `business_ref.kind` 新增 `research_campaign`（用于 Campaign 课题规划专业任务回执） | 共享入口增量 | CODE_DONE | `c8944af` |
 | X-R02 | Codex | `engines/alpha-x/backend/services/signal_workbench.py` 拆出 `replay_definitions` 供经典回测复用同一市场信号回放算法 | 共享公共模块 | CODE_DONE | `c8944af` |
+| X-R03 | Codex | `server/routes/quant.ts`、`server/drivers/agents-quant-workbench.ts`、`server/quant-role-context.ts` 局部增量接入研究续跑、Campaign 及经典回测路由与 `quant_workbench` 工具 | 共享入口增量 | CODE_DONE | 本提交 |
 
 ## 实时开发流水
 
@@ -127,6 +128,22 @@
   - B03/B04 页面：`StrategyResearchHistory.tsx` 接入中断研究续跑按钮、已消耗 Token、冻结数据哈希、步骤专业任务/实验/模型回执、经典回测摘要，并挂载 `QuantCampaignPanel.tsx`（启动、排除中断冻结、课题、冻结候选项、正式回放与审批关联、同窗非独立 OOS 提示）及 `ClassicBacktestPanel.tsx`（经典程序绑定、回放提交、历史列表、指标与触发日志、非独立 OOS 提示）；三语文案同步补齐。
 - 跨组接口、字段或依赖：`shared/quant-strategy.ts`、`src/locales/{en,zh,zh-tw}.json` 仅做局部增量。
 - 真实剩余问题及阻塞：源 Alpha-X 无独立未来样本外（OOS）回测能力，已在页面与契约中显式注明；R06/T06 代理与工具链在下一提交收口。
-- Git commit：随本条提交，标题包含 `B02`、`B09`、`B03-R03`、`B04-R02`。
+- Git commit：`89b672d`（`feat(quant): B02 B09 B03-R03 B04-R02 complete schedule, initialization and native research UI panels [skip ci]`）。
 - 下一任务：R06/T06 `server/routes/quant.ts`、`agents-quant-workbench.ts` 与 `quant-role-context.ts` 接入。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 02:15:00 +08:00 · [R06-R02 / T06-R01] 研究机器人原生工具上下文及回测评估工具收口
+
+- 父任务：R06、T06。
+- 状态：R06、T06 均 CODE_DONE。
+- 原源码来源：OpenMausBot `quant_workbench` 能力令牌代理与角色上下文、Alpha-X 研究续跑/Campaign/经典回测契约。
+- 实际变更文件：`server/routes/quant.ts`、`server/drivers/agents-quant-workbench.ts`、`server/quant-role-context.ts`。
+- 完成的业务与原生适配：
+  - `server/routes/quant.ts` 补齐研究续跑（`/api/quant/strategy/research-resume`）、Campaign（`research-campaigns`、`research-campaign-start`、`research-campaign-finalize`）及经典回测（`classic-bindings`、`classic-backtests`、`classic-backtest`）的受权代理路由，并在 `createQuantWorkbenchToolRoute` 中接入对应读写动作与 `linkResearch` 任务关联（写操作严格受 `canManageResearch()` 约束）。
+  - `server/drivers/agents-quant-workbench.ts` 复用既有 `quant_workbench` 工具，接入 `research_resume`、`research_campaigns`、`research_campaign_start`、`research_campaign_finalize`、`classic_bindings`、`classic_backtests`、`classic_backtest`、`classic_backtest_submit` 参数及真实回执，同时保留既有 `backtest_submit`（支持配置窗回放与正式验证持久化）。
+  - `server/quant-role-context.ts` 更新 `research` 角色指令，要求严格复用请求幂等键、仅按原任务 ID 恢复已确认中断的 Python 任务、通过 `quant_workbench` 核查步骤/实验/Campaign/经典回测及策略评估回执，并明确区分训练、同窗正式回放、经典回放与独立样本外证据。
+- 跨组接口、字段或依赖：共享入口文件仅做局部增量，未改动任何 ChatGPT 独占业务文件与页面。
+- 真实剩余问题及阻塞：源 Alpha-X 缺少真正独立未来样本外（OOS）验证引擎，本轮按任务书第 2.6 条显式保留缺口标识（`out_of_sample: false`、`independent: false`），不擅自虚构验证结论；合并至 `main` 与统一测试构建留待下一阶段统一安排。
+- Git commit：随本条提交，标题包含 `R06`、`T06`。
+- 下一任务：无（本次分派范围内 7 项任务已全部完成源码迁移）。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。
