@@ -11,7 +11,10 @@ from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.native_initialization import saved_submissions
-from services.research_jobs import ACTIVE_INITIALIZATION, DISPATCHER, insert_job, prepare_job, require_research_dispatch_owner
+from services.research_jobs import (
+    ACTIVE_INITIALIZATION, DISPATCHER, insert_job, prepare_job, python_dispatch_configured,
+    require_research_dispatch_owner,
+)
 from services.professional_quant import binding
 from services.strategy_schema import Strict
 from services.research_topics import TOPIC_KEYS
@@ -67,7 +70,7 @@ def save_schedule(owner, request):
         if request.enabled:
             if not config.get('enabled'):
                 raise HTTPException(409, 'RESEARCH_CONFIGURATION_DISABLED')
-            if config.get('python_enabled'):
+            if config.get('python_enabled') and not python_dispatch_configured():
                 raise HTTPException(409, 'RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
             binding('research')
         interval = request.interval_hours * 3600
@@ -118,8 +121,6 @@ def _topic_requests(connection, row, values, current):
     factor_pool = _saved_setting(connection, f'adaptive.research.factors.{account}')
     if not preset:
         raise ValueError('RESEARCH_PRESET_REQUIRED')
-    if config.get('python_enabled'):
-        raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
     latest = dict(connection.execute(text('''
         SELECT factor_name,MAX(timestamp) FROM (
           SELECT factor_name,timestamp FROM factor_values WHERE exchange=:source
@@ -185,13 +186,20 @@ def _advance(connection, row, account, current):
                        current + interval)
         return
     base = bases[0]
+    if base.get('use_ai') or base.get('research_mode') in ('AI_DSL', 'AI_PYTHON'):
+        enabled_role = connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM account_agent_configs
+                WHERE account_id=:account AND agent_key='research' AND enabled IS TRUE)
+        '''), {'account': row['account_id']}).scalar_one()
+        if not enabled_role:
+            _save_position(connection, row, {**values, 'status': 'RESEARCH_AGENT_DISABLED'}, current + 60)
+            return
+        binding('research')
     if not values.get('preset') and values.get('end_mode') != 'FIXED_DATE':
         base = {**base, 'end': current // 60 * 60}
     submission = ResearchSubmission.model_validate(base)
     if submission.account_id != row['account_id']:
         raise ValueError('SCHEDULE_RESEARCH_ACCOUNT_MISMATCH')
-    if submission.research_mode == 'AI_PYTHON':
-        raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
     try:
         request, window, snapshot = prepare_job(connection, row['owner_id'], account, submission)
     except ValueError as error:
@@ -200,7 +208,7 @@ def _advance(connection, row, account, current):
             _save_position(connection, row, {**values, 'status': 'WAITING_FOR_RANGE_UPDATE'}, current + interval)
         elif code in {'RESEARCH_CLOSED_HISTORY_UNAVAILABLE', 'RESEARCH_DATA_BEFORE_START', 'INCOMPLETE_MINUTE_HISTORY'}:
             _save_position(connection, row, {**values, 'status': 'WAITING_FOR_DATA', 'pending_requests': bases,
-                'topic_queue': [base['topic_key'] for base in bases], 'topic_selection': audit,
+                'topic_queue': [item.get('topic_key') or item.get('family') for item in bases], 'topic_selection': audit,
                 'selected_topic_keys': audit['selected_topic_keys'] if audit else []}, current + 60)
         else:
             raise
@@ -221,7 +229,7 @@ def _advance(connection, row, account, current):
         status = 'RUNNING'
     remaining = bases[1:]
     _save_position(connection, row, {**values, 'status': 'QUEUED_NEXT_TOPIC' if remaining else status,
-        'pending_requests': remaining, 'topic_queue': [item['topic_key'] for item in remaining],
+        'pending_requests': remaining, 'topic_queue': [item.get('topic_key') or item.get('family') for item in remaining],
         'last_job_ids': [job] if status == 'RUNNING' else values.get('last_job_ids', []), 'selected_topic_keys': audit['selected_topic_keys'] if audit else [],
         'topic_selection': audit}, current + (1 if remaining else interval if status == 'RUNNING' else 60),
         job if status == 'RUNNING' else None)

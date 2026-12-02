@@ -109,10 +109,13 @@ export function StrategyInitializations({ revision }: { revision: number }) {
           <summary className="cursor-pointer">
             {t("strategy.initializationBatch", { number: batch.batch_number })} · <span translate="no">{batch.status}</span>
             {" · "}{counts.format(batch.completed_count)} / {counts.format(batch.requested_count)}
+            {batch.metrics?.rejected?.length ? " · -" + counts.format(batch.metrics.rejected.length) : ""}
           </summary>
           {!!batch.jobs.length && <ul className="divide-y divide-hairline">
             {batch.jobs.map((job) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={job.id} translate="no">
-              <span>{job.symbol ?? "—"}</span><span>{job.state}</span>
+              <span>{job.symbol ?? "—"}</span>
+              {job.research_mode && <span>{job.research_mode}</span>}
+              <span>{job.state}</span>
               <span className="break-all">{job.phase ?? job.conclusion ?? job.id}</span>
               {job.error_code && <span className="break-all text-danger">{job.error_code}</span>}
             </li>)}

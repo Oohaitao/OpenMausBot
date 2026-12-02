@@ -5,6 +5,8 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { PythonLaboratory } from "./PythonLaboratory";
+import { QuantCampaignPanel } from "./QuantCampaignPanel";
+import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
 
 const ACCOUNTS = ["accounts"] as const;
 const ITEMS = ["items"] as const;
@@ -16,7 +18,14 @@ type ResearchSchedule = {
   revision: number;
   next_run_at: number | null;
   last_job_id: string | null;
-  values: { status?: string; increment_seconds?: number; research_topic_count?: number; selected_topic_keys?: string[] };
+  values: {
+    status?: string;
+    increment_seconds?: number;
+    research_topic_count?: number;
+    selected_topic_keys?: string[];
+    topic_queue?: string[];
+    last_completed_job?: { id: string; state: string; conclusion: string | null; error_code: string | null };
+  };
 };
 
 export function StrategyResearchHistory({ revision }: { revision: number }) {
@@ -24,8 +33,10 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
   const [jobId, setJobId] = useState("");
   const [localRevision, refresh] = useState(0);
   const [jobAction, setJobAction] = useState("");
-  const [cancelling, setCancelling] = useState(false);
+  const [sendingJobAction, setSendingJobAction] = useState(false);
   const [showPython, setShowPython] = useState(false);
+  const [showCampaigns, setShowCampaigns] = useState(false);
+  const [showClassic, setShowClassic] = useState(false);
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const scope = account ? { account_id: String(account.id) } : null;
@@ -44,20 +55,20 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
   const numbers = new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: 4 });
   const percent = new Intl.NumberFormat(intlLocale(), { style: "percent", maximumFractionDigits: 3 });
   const date = (value: string) => Number.isFinite(Date.parse(value)) ? format.format(Date.parse(value)) : "—";
-  async function cancel() {
+  async function updateJob(operation: "cancel" | "resume") {
     if (!account || !selected) return;
-    setCancelling(true);
+    setSendingJobAction(true);
     setJobAction("");
     try {
-      const reply = await api<ResearchJobReply>("/api/quant/strategy/research-cancel", {
+      const reply = await api<ResearchJobReply>("/api/quant/strategy/research-" + operation, {
         method: "POST", body: JSON.stringify({ account_id: account.id, job_id: selected.id }),
       });
-      setJobAction("reason" in reply ? reply.reason : t("strategy.cancelSent"));
+      setJobAction("reason" in reply ? reply.reason : t(operation === "resume" ? "strategy.resumeSent" : "strategy.cancelSent"));
       refresh((value) => value + 1);
     } catch (failure) {
       setJobAction(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
     } finally {
-      setCancelling(false);
+      setSendingJobAction(false);
     }
   }
 
@@ -89,7 +100,14 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
       {schedule.values.status && <p translate="no">{schedule.values.status}</p>}
       {!!schedule.values.selected_topic_keys?.length &&
         <p className="break-words text-ink-secondary" translate="no">{schedule.values.selected_topic_keys.join(" · ")}</p>}
-      {schedule.last_job_id && <p className="break-all text-ink-secondary" translate="no">{schedule.last_job_id}</p>}
+      {!!schedule.values.topic_queue?.length &&
+        <p className="break-words text-xs text-ink-secondary" translate="no">{t("strategy.scheduleQueue")} · {schedule.values.topic_queue.join(" · ")}</p>}
+      {schedule.last_job_id && <button type="button" className="min-h-11 break-all text-start text-ink-secondary underline" translate="no"
+        onClick={() => setJobId(schedule.last_job_id!)}>{schedule.last_job_id}</button>}
+      {schedule.values.last_completed_job && <p className="break-all text-xs text-ink-secondary" translate="no">
+        {t("strategy.scheduleLastCompleted")} · {[schedule.values.last_completed_job.state,
+          schedule.values.last_completed_job.conclusion, schedule.values.last_completed_job.error_code].filter(Boolean).join(" · ")}
+      </p>}
     </div>}
     {account && scheduleQuery?.data && <ResearchScheduleEditor
       key={account.id + ":" + (schedule?.revision ?? 0)} accountId={account.id} schedule={schedule}
@@ -97,6 +115,14 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
     {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowPython(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{t("strategy.pythonLab")}</summary>
       {showPython && <PythonLaboratory key={account.id} accountId={account.id} revision={revision + localRevision} />}
+    </details>}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowCampaigns(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("campaign.title")}</summary>
+      {showCampaigns && <QuantCampaignPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
+    </details>}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowClassic(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("classic.title")}</summary>
+      {showClassic && <ClassicBacktestPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
     </details>}
     {!error && (!accounts || (account && !jobs) || (selected && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
@@ -107,13 +133,26 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
       refresh((value) => value + 1);
     }} />}
     {selected?.native && (selected.state === "REQUESTED" || selected.state === "RUNNING") &&
-      <button type="button" className={CONTROL + " hover:bg-raised"} disabled={cancelling}
-        onClick={() => void cancel()}>{t("strategy.cancelJob")}</button>}
+      <button type="button" className={CONTROL + " hover:bg-raised"} disabled={sendingJobAction}
+        onClick={() => void updateJob("cancel")}>{t("strategy.cancelJob")}</button>}
+    {data?.resume?.available && <button type="button" className={CONTROL + " hover:bg-raised"} disabled={sendingJobAction}
+      onClick={() => void updateJob("resume")}>{t("strategy.resumeJob")}</button>}
     {jobAction && <p role="status">{jobAction}</p>}
     {data && <>
       <p className="break-words" translate="no">
-        {[data.symbol, data.market_source, data.state, data.phase, data.conclusion, data.error_code].filter(Boolean).join(" · ")}
+        {[data.symbol, data.market_source, data.research_mode, data.state, data.phase, data.conclusion, data.error_code].filter(Boolean).join(" · ")}
       </p>
+      {data.usage && <p className="tabular-nums">
+        {t("strategy.chargedTokens")} · {numbers.format(data.usage.budget_tokens_charged)}
+        {data.usage.unconfirmed ? " · " + t("quant.unavailable") : ""}
+      </p>}
+      {data.dataset_hash && <p className="break-all text-xs text-ink-secondary">
+        {t("strategy.frozenDataset")} · {data.dataset_hash}
+      </p>}
+      {data.classic_backtest && <p className="break-words text-xs text-ink-secondary" translate="no">
+        {data.classic_backtest.evidence_kind} · #{data.classic_backtest.run_id} · pnl={numbers.format(data.classic_backtest.total_pnl)} ({numbers.format(data.classic_backtest.total_pnl_percent)}%) · trades={data.classic_backtest.total_trades}
+      </p>}
+      {data.resume?.reason && <p className="break-all text-xs text-ink-secondary" translate="no">{data.resume.reason}</p>}
       {data.metrics && <dl className="grid grid-cols-2 gap-2 rounded-lg border border-hairline p-3 tabular-nums sm:grid-cols-3">
         {([
           ["strategy.netReturn", percent.format(data.metrics.net_return)],
@@ -137,7 +176,8 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         <summary className="cursor-pointer">{t("strategy.researchSteps")}</summary>
         <ol className="divide-y divide-hairline">
           {data.steps.map((item) => <li key={item.id} className="break-all py-2" translate="no">
-            {[item.seq, item.step_type, item.status, item.error_code].filter((part) => part !== null).join(" · ")}
+            {[item.seq, item.step_type, item.status, item.error_code, item.task_id, item.selected_model,
+              item.experiment_id, item.charged_tokens].filter((part) => part != null).join(" · ")}
           </li>)}
         </ol>
       </details>}

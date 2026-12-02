@@ -11,24 +11,24 @@
 
 | ID | 业务 | 分派时原台账状态 | 本组剩余开发状态 | 记录/提交 |
 | --- | --- | --- | --- | --- |
-| B02 | AI_PYTHON 初始化及策略生成 | DOING | DOING | B02-R01 |
-| B03 | 完整研究工作流、实验与续跑 | DOING | DOING | B03-R01（`ef8a785`）、B03-R02 |
-| B04 | Campaign 批次、回测评估 | DOING | DOING | B04-R01 |
-| B05 | Campaign 批量验证与审批 | DOING | CODE_DONE | B05-R01 |
-| B09 | 自动研究调度 | DOING | DOING | B09-R01 |
-| R06 | 研究机器人适配 | DOING | DOING | R06-R01 |
+| B02 | AI_PYTHON 初始化及策略生成 | DOING | CODE_DONE | B02-R01（`1cf626e`）、B02-R02 |
+| B03 | 完整研究工作流、实验与续跑 | DOING | CODE_DONE | B03-R01（`ef8a785`）、B03-R02（`c8944af`）、B03-R03 |
+| B04 | Campaign 批次、回测评估 | DOING | CODE_DONE | B04-R01（`c8944af`）、B04-R02 |
+| B05 | Campaign 批量验证与审批 | DOING | CODE_DONE | B05-R01（`c8944af`） |
+| B09 | 自动研究调度 | DOING | CODE_DONE | B09-R01（`66cdaee`）、B09-R02 |
+| R06 | 研究机器人适配 | DOING | DOING | R06-R01（`5e24148`） |
 | T06 | 回测评估工具 | DOING | TODO | — |
 
 ## 当前任务
 
-- 已完成 B03/B04/B05 后端执行链、Campaign、经典回测引擎及审批闭环，继续收口 B02/B09 与前端页面、工具链。
+- 已完成 B02/B03/B04/B05/B09 全部后端与原生页面融合，最后收口 R06/T06 代理路由与 `quant_workbench` 工具链。
 
 ## 跨组契约与依赖
 
 | 编号 | 请求方 | 所需接口/字段与调用场景 | 负责方 | 状态 | 对应提交 |
 | --- | --- | --- | --- | --- | --- |
-| X-R01 | Codex | `server/professional-task.ts` `business_ref.kind` 新增 `research_campaign`（用于 Campaign 课题规划专业任务回执） | 共享入口增量 | CODE_DONE | 本提交 |
-| X-R02 | Codex | `engines/alpha-x/backend/services/signal_workbench.py` 拆出 `replay_definitions` 供经典回测复用同一市场信号回放算法 | 共享公共模块 | CODE_DONE | 本提交 |
+| X-R01 | Codex | `server/professional-task.ts` `business_ref.kind` 新增 `research_campaign`（用于 Campaign 课题规划专业任务回执） | 共享入口增量 | CODE_DONE | `c8944af` |
+| X-R02 | Codex | `engines/alpha-x/backend/services/signal_workbench.py` 拆出 `replay_definitions` 供经典回测复用同一市场信号回放算法 | 共享公共模块 | CODE_DONE | `c8944af` |
 
 ## 实时开发流水
 
@@ -111,6 +111,22 @@
   - B05 完整闭环：`strategy_review.py` 在审批预检与自动审批发现中校验 Campaign `COMPLETE` 状态、`global_freeze_hash` 与合格成员；`review_followup.py` 对 `AI_PYTHON` 整改复核传递 `frozen_dataset`；复用既有自动审批、研究答辩、手动整改与讨论时间线，不重复开发。
 - 跨组接口、字段或依赖：`server/professional-task.ts` 扩展 `research_campaign`；`signal_workbench.py` 抽出 `replay_definitions`。
 - 真实剩余问题及阻塞：源 Alpha-X 缺少真正独立未来样本外（OOS）评估能力，已按实际证据类型显式标注缺口；前端 Campaign/经典回测面板、B02/B09 调度及 R06/T06 工具链在后续提交完成。
-- Git commit：随本条提交，标题包含 `B04-R01`、`B05`、`B03-R02`。
+- Git commit：`c8944af`（`feat(quant): B03-R02 B04-R01 B05 migrate campaigns, classic backtest engine and batch review [skip ci]`）。
 - 下一任务：B02/B09 调度收口及 B03/B04/B09 原生页面与多语文案。
+- 运行测试 / 构建 / 部署 / 业务操作：未执行。
+
+### 2026-12-03 02:14:00 +08:00 · [B02-R02 / B09-R02 / B03-R03 / B04-R02] AI_PYTHON 初始化/自动调度收口及原生页面与三语文案
+
+- 父任务：B02、B03、B04、B09。
+- 状态：B02、B03、B04、B09 均 CODE_DONE。
+- 原源码来源：Alpha-X `strategy_initialization.py`、`autonomous_schedule.py`、策略实验室研究历史/Campaign/经典回测页面。
+- 实际变更文件：`engines/alpha-x/backend/services/{native_research_schedule,strategy_initializations}.py`、`shared/{quant-strategy,quant-campaign,quant-classic}.ts`、`src/modules/quant/{StrategyInitializations,StrategyResearchHistory,QuantCampaignPanel,ClassicBacktestPanel}.tsx`、`src/locales/{en,zh,zh-tw}.json`。
+- 完成的业务与原生适配：
+  - B02：`strategy_initializations.py` 返回批次 `metrics` 与子任务 `research_mode`，`StrategyInitializations.tsx` 展示 `AI_PYTHON` 回合模式与剔除计数，完整衔接 B03 工作流、预算结算与终态。
+  - B09：`native_research_schedule.py` 校验 `python_dispatch_configured()`、账户 `research` 角色开关（`account_agent_configs`）及专业绑定，统一消费账户预设/因子池/课题配置，衔接 `research_worker.py` 的研究记忆入队与成熟影子复盘；`StrategyResearchHistory.tsx` 展示待执行课题队列、可点击跳转的最近任务与上次终态回执。
+  - B03/B04 页面：`StrategyResearchHistory.tsx` 接入中断研究续跑按钮、已消耗 Token、冻结数据哈希、步骤专业任务/实验/模型回执、经典回测摘要，并挂载 `QuantCampaignPanel.tsx`（启动、排除中断冻结、课题、冻结候选项、正式回放与审批关联、同窗非独立 OOS 提示）及 `ClassicBacktestPanel.tsx`（经典程序绑定、回放提交、历史列表、指标与触发日志、非独立 OOS 提示）；三语文案同步补齐。
+- 跨组接口、字段或依赖：`shared/quant-strategy.ts`、`src/locales/{en,zh,zh-tw}.json` 仅做局部增量。
+- 真实剩余问题及阻塞：源 Alpha-X 无独立未来样本外（OOS）回测能力，已在页面与契约中显式注明；R06/T06 代理与工具链在下一提交收口。
+- Git commit：随本条提交，标题包含 `B02`、`B09`、`B03-R03`、`B04-R02`。
+- 下一任务：R06/T06 `server/routes/quant.ts`、`agents-quant-workbench.ts` 与 `quant-role-context.ts` 接入。
 - 运行测试 / 构建 / 部署 / 业务操作：未执行。
