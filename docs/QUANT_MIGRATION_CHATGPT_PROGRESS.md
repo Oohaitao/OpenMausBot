@@ -477,7 +477,7 @@
 - 根据原 market_context.{account}.FACTOR_DRIVEN V2 配置读取周期、数量、字段，使用原事实 K 线/资金流/OI/盘口投影。内部确定性风控保留完整事实。显式未迁数据点不冒充已可用；原 V1 及旧 model_id 专属配置不能静默覆盖到 Bot 实际模型。
 - 原分析与决策各自权限、账户实体、标的、策略版本、SUPPORTED 验证、因果时间、hash、撤销/过期检查；复用 quant_memory 证明与 GBrain default，远端只提供本地可见记忆排序，不以未经证明的远端内容授权交易。决策引用必须来自当轮角色记忆。
 - 剩余：原模型专属 profile 到 Bot 实例的精确映射、未迁行情字段、SHADOW 周期角色记忆与完整专业参数。未做实际模型调用。
-- Git commit：待提交。
+- Git commit：891652a34c7c0f6d5ffd8f8d5db79cba8207ae1a。
 
 ### 2026-12-03 · [C07-T06] 新原生资本的迟到闭仓结果顺序恢复
 
@@ -485,7 +485,7 @@
 - 文件：live_capital.py。
 - 仅无任何原交易日志、实际认证权益初始化原资本状态时，同事务保存身份与初始亏损序列锚点。迟到结果必须核验同一资本/绑定、全部原生历史、已记录闭仓 hash 与排序；按真实时间重算连续亏损并保留已生效冷却期。无法确定相同时间混合盈亏的先后或缺失历史锚点仍明确阻塞，不伪造旧资本基线。
 - 首次补丁脚本嵌套引号错误，修正后写入。未执行资本代码。
-- Git commit：待提交。
+- Git commit：891652a34c7c0f6d5ffd8f8d5db79cba8207ae1a。
 
 ### 2026-12-03 · [T07-T03] 用户明确持仓保护管理
 
@@ -493,7 +493,7 @@
 - 文件：live_protection_management.py、trading_routes.py、trading_account_views.py、server/routes/quant.ts、shared/quant-trading.ts、TradingWorkspaces.tsx、三语言资源。
 - 原生已保护根订单的版本、实际持仓/身份、原有效保护触发价、同一资本锁及用户 request_id 幂等；提交 MOVE_STOP / ADJUST_TAKE_PROFIT 管理日志，不直接调用交易所发送市价订单。确认后由现有恢复 Lane 写入原状态，非模型直接交易工具。
 - 仍缺手动减仓/平仓入口及历史家族处置，未开放新的机器人直接写入权。
-- Git commit：待提交。
+- Git commit：891652a34c7c0f6d5ffd8f8d5db79cba8207ae1a。
 
 ### 本阶段收尾状态
 
