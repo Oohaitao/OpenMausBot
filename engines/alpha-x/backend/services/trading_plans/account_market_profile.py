@@ -17,7 +17,17 @@ BAR_FIELDS={'kline.open':('o',),'kline.close':('c',),'kline.high_low':('h','l'),
     'flow.cvd':('cvd',),'flow.taker':('taker_buy_ratio',),'derivatives.oi':('oi_delta_pct',)}
 MARKET_FIELDS={'price.last':('price',),'price.mark':('mark',),'price.oracle':('oracle',),
     'derivatives.oi':('open_interest',),'derivatives.funding':('funding','funding_change_24h')}
-SUPPORTED=set(BAR_FIELDS)|set(MARKET_FIELDS)|{'relationships','orderbook.spread','orderbook.imbalance','events'}
+DEFAULT_POINTS=set(BAR_FIELDS)|set(MARKET_FIELDS)|{'relationships','orderbook.spread','orderbook.imbalance','events'}
+INDICATOR_POINTS={'EMA20':'technical.ema20','EMA50':'technical.ema50','RSI14':'technical.rsi14',
+                  'MACD':'technical.macd','BOLL':'technical.boll','ATR14':'technical.atr14'}
+FACTOR_DEPENDENCIES={
+    'ema20_deviation':{'technical.ema20','kline.close'},'ema50_deviation':{'technical.ema50','kline.close'},
+    'rsi14':{'technical.rsi14'},'atr14':{'technical.atr14'},'macd_histogram':{'technical.macd'},
+    'price_atr':{'technical.atr14','kline.open','kline.close'},'price_range_atr':{'technical.atr14','kline.high_low'},
+    'volume_ratio_20':{'kline.volume'},'return_10':{'kline.close'}}
+SUPPORTED=DEFAULT_POINTS|set(INDICATOR_POINTS.values())|{
+    'news','news.url','orderbook.depth','structure.regime','factors.top','factors.derived',
+    'structure.key_levels','summary.timeframes','summary.volatility','derivatives.liquidation'}
 
 
 ROLES=('analysis','decision')
@@ -67,6 +77,127 @@ def cycle_profiles(connection,account):
     return {'config':merged,'hash':digest(merged),'revision':common['revision'] if common else 0},{
         role:roles[role] or common or {'config':default_profile(),'hash':digest(default_profile()),'revision':0}
         for role in ROLES}
+
+
+def profile_extras(connection,market,role,symbol,source,cutoff,samples,repository,cache):
+    """Original optional projections from the same market observation cutoff."""
+    from datetime import datetime,timezone
+    from sqlalchemy.exc import SQLAlchemyError
+    from clickhouse_connect.driver.exceptions import ClickHouseError
+    from services.market_chart import market_news
+    from services.market_regime import market_regime
+    from services.factor_reads import top_factor_observations
+    from services.market_context import LiquidationContextLoader
+    from services.canonical_market.timeframe_aggregation_service import interval_minutes
+    from services.market_snapshot_factors import snapshot_factors,valid_bar,latest_indicator,finite
+    from services.technical_indicators import calculate_indicators
+
+    selection=(market.get('role_profiles') or {}).get(role) or market.get('context_selection')
+    if not selection:
+        return {}
+    config=selection['config']
+    points=set(config['data_points'])
+    limits=config.get('record_limits') or {}
+    result={}
+    if 'news' in points:
+        try:
+            with connection.begin_nested():
+                items=market_news(connection,symbol,max(0,int(cutoff)-86400),int(cutoff),limit=limits.get('news',3))
+            result['news']=[{k:v for k,v in row.items() if k!='source_url' or 'news.url' in points} for row in items]
+            result['news_basis']='PUBLISHED_AND_INGESTED_BY_CUTOFF_CURRENT_SYMBOL_LABELS'
+        except SQLAlchemyError:
+            result['news']=[]
+            result['news_basis']='unavailable'
+    if 'orderbook.depth' in points:
+        selected=sorted((r for r in samples if cutoff-30<=r['timestamp']<=cutoff),key=lambda r:r['timestamp'])
+        result['orderbook']=[{key:row.get(key) for key in ('timestamp','bid_depth','ask_depth')}
+                             for row in selected[-limits.get('orderbook',1):]]
+    if 'structure.regime' in points:
+        required={'flow.cvd','flow.taker','derivatives.oi','technical.rsi14','technical.atr14',
+                  'kline.high_low','kline.open','kline.close'}
+        if not required<=points or not config['timeframes']['15m']['enabled']:
+            result['regime']={'status':'unavailable','reason':'source_disabled_by_market_context_config'}
+        else:
+            if 'regime' not in cache:
+                try:
+                    cache['regime']=market_regime(symbol,source,int(cutoff),current_config=True)
+                except (SQLAlchemyError,ClickHouseError):
+                    cache['regime']={'status':'unavailable','reason':'market_storage_unavailable'}
+            result['regime']=cache['regime']
+    if 'factors.top' in points:
+        try:
+            with connection.begin_nested():
+                result['top_factors']=top_factor_observations(connection,symbol,source,config.get('top_factors') or {},int(cutoff))
+        except SQLAlchemyError:
+            result['top_factors']={'items':[],'availability':'unavailable','reason':'factor_storage_unavailable'}
+    if 'derivatives.liquidation' in points:
+        if 'liquidation' not in cache:
+            cache['liquidation']=LiquidationContextLoader().load(symbol,datetime.fromtimestamp(cutoff,timezone.utc))
+        result['liquidation']=cache['liquidation']
+    summaries=points&{'summary.timeframes','summary.volatility','structure.key_levels'}
+    technical=points&set(INDICATOR_POINTS.values())
+    if technical or summaries or 'factors.derived' in points:
+        result.update(technical={},factors={},timeframe_summaries={})
+        for tf,period in config['timeframes'].items():
+            if not period['enabled']:
+                continue
+            width=interval_minutes(tf)*60
+            end=int(cutoff)//width*width
+            if tf not in cache:
+                # Original calculation history is 100 closed candles, independent of model-visible count.
+                try:
+                    bars=repository.aggregate_range(symbol,tf,end-100*width,end)
+                except ClickHouseError:
+                    bars=[]
+                bars=[b for b in bars if valid_bar(b)]
+                usable=[]
+                for bar in reversed(bars):
+                    if (usable and usable[-1]['timestamp']-bar['timestamp']!=width) or (not usable and bar['timestamp']!=end-width):
+                        break
+                    usable.append(bar)
+                usable.reverse()
+                calculated=calculate_indicators(usable,list(INDICATOR_POINTS)) if len(usable)>=50 else {}
+                cache[tf]=(usable,calculated)
+            bars,calculated=cache[tf]
+            if not bars:
+                continue
+            visible=bars[-period['kline_count']:]
+            if technical:
+                count=limits.get('indicator_values',1)
+                def tail(value):
+                    if isinstance(value,dict):
+                        return {key:tail(series) for key,series in value.items()}
+                    if isinstance(value,list):
+                        return [v if finite(v) else None for v in value[-count:]]
+                    return None
+                result['technical'][tf]={key:tail(calculated[key]) for key,point in INDICATOR_POINTS.items()
+                                         if point in points and key in calculated}
+            if 'factors.derived' in points:
+                result['factors'][tf]={key:value for key,value in snapshot_factors(bars,calculated).items()
+                                       if FACTOR_DEPENDENCIES[key]<=points and (value is None or finite(value))}
+            if summaries:
+                last=visible[-1];window=visible[-20:]
+                item={'closed_bars_available':len(visible),'last_closed_bar_timestamp':last['timestamp']}
+                current={key:latest_indicator(calculated.get(key)) for key in INDICATOR_POINTS}
+                if {'structure.key_levels','kline.high_low','kline.close'}<=points:
+                    item['levels']={'high_20':max(b['high'] for b in window),'low_20':min(b['low'] for b in window),'window_bars':len(window)}
+                if 'summary.timeframes' in points:
+                    item['trend']={f'close_vs_{name.lower()}':'above' if last['close']>current[name] else 'below' if last['close']<current[name] else 'equal'
+                                   for name in ('EMA20','EMA50') if {'kline.close',INDICATOR_POINTS[name]}<=points and finite(current[name])}
+                    rsi=current['RSI14']
+                    item['momentum']={'rsi_zone':'overbought' if rsi>=70 else 'oversold' if rsi<=30 else 'neutral'} if 'technical.rsi14' in points and finite(rsi) else {}
+                    if 'kline.volume' in points:
+                        mean=sum(b['volume'] for b in window)/len(window)
+                        item['volume']={'last':last['volume'],'mean_20':mean,'ratio_20':last['volume']/mean if mean else None}
+                if 'summary.volatility' in points:
+                    atr,boll=current['ATR14'],current['BOLL'];vol={}
+                    if {'kline.close','technical.atr14'}<=points and finite(atr):
+                        vol['atr_fraction_of_close']=atr/last['close']
+                    if 'technical.boll' in points and isinstance(boll,dict) and all(finite(boll.get(key)) for key in ('upper','middle','lower')) and boll['middle']>0:
+                        vol['boll_bandwidth']=(boll['upper']-boll['lower'])/boll['middle']
+                    item['volatility']=vol
+                result['timeframe_summaries'][tf]=item
+    return result
 
 
 def project_market(market,role=None):
@@ -119,6 +250,7 @@ def project_market(market,role=None):
                 data['realtime'].pop(key,None)
     if 'events' not in points:
         data.pop('events')
+    data.update((market.get('profile_extras') or {}).get(role,{}))
     unavailable=sorted(points-SUPPORTED)
     if unavailable:
         data['unavailable_configured_points']=unavailable
@@ -131,7 +263,7 @@ def default_profile():
     counts={'3m':3,'1h':1,'4h':6,'1d':7,'15m':2,'1m':3}
     config={'schema_version':'market_context_config_v2','timeframes':{
         tf:{'enabled':tf in ('3m','1h','4h'),'kline_count':counts[tf]} for tf in TIMEFRAMES},
-        'data_points':sorted(SUPPORTED),'record_limits':{'indicator_values':1,'flow':3,'derivatives':1,'orderbook':1,'news':3},
+        'data_points':sorted(DEFAULT_POINTS),'record_limits':{'indicator_values':1,'flow':3,'derivatives':1,'orderbook':1,'news':3},
         'top_factors':{'enabled':False,'period':'4h','forward_period':'4h','top_n':5},
         'evidence':{'enabled':False,'max_kline_count':100}}
     return config
@@ -174,7 +306,9 @@ def save_profile(owner,account,expected_revision,timeframes,data_points,role=Non
         old=saved['config'] if saved else common['config'] if common else default_profile()
         if set(data_points)-SUPPORTED-set(old.get('data_points',[])):
             raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINTS_INVALID')
-        config={**old,'timeframes':timeframes,'data_points':sorted(set(data_points))}
+        config={**old,'timeframes':timeframes,'data_points':sorted(set(data_points)),
+                'top_factors':{**(old.get('top_factors') or default_profile()['top_factors']),
+                               'enabled':'factors.top' in data_points}}
         connection.execute(text("""
             INSERT INTO system_configs(key,value) VALUES (:key,:value)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP

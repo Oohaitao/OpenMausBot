@@ -72,6 +72,13 @@ export function QuantPage() {
   </ToolPage>;
 }
 
+type MarketIntelligence = {
+  cutoff:number;window_start:number;window_end:number;
+  zones:Array<{bucket:number;buy_notional:number;sell_notional:number;buy_count:number;sell_count:number;observed_buckets:number}>;
+  news:Array<{id:number;title:string;source_domain:string;source_url:string;published_at:number;fetched_at:number}>;
+};
+const INTELLIGENCE_LISTS=["zones","news"] as const;
+
 function MarketWorkspace() {
   const [filters, setFilters] = useState(readMarketFilters);
   const { source, symbol, period } = filters;
@@ -114,6 +121,9 @@ function MarketWorkspace() {
   } : null;
   const chartPath = chartParams && selectedSymbol ? `${MARKET_API}/chart?${new URLSearchParams({ ...chartParams, symbol: selectedSymbol })}` : null;
   const chartQuery = useQuantQuery<QuantMarketChart>(chartPath, revision, CHART_LISTS, !snapshotId);
+  const intelligencePath=chartParams&&selectedSymbol ? MARKET_API+"/intelligence?"+new URLSearchParams({...chartParams,symbol:selectedSymbol}):null;
+  const intelligence=useQuantQuery<MarketIntelligence>(intelligencePath,revision,INTELLIGENCE_LISTS,!snapshotId?60_000:false);
+
   const liveMarketPath = catalog && selectedSymbol && !snapshotId ? MARKET_API + "/live?" +
     new URLSearchParams({ source: catalog.source, symbol: selectedSymbol }) : null;
   const liveMarket = useQuantQuery<QuantLiveMarket>(liveMarketPath, revision, NO_LISTS, 10_000);
@@ -334,6 +344,32 @@ function MarketWorkspace() {
           </dl>
         </> : <p className="text-sm text-ink-secondary">{t(chart.market_metrics.large_orders_status === "unavailable" ?
           "quant.largeOrdersUnavailable" : "quant.largeOrdersEmpty")}</p>}
+      </section>
+      <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="font-semibold">{t("quant.intelligence")}</h3>
+        {intelligence?.error&&<p role="alert" className="text-sm text-danger">{intelligence.error}</p>}
+        {!intelligence&&<p className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
+        {intelligence?.data&&<>
+          <p className="text-xs text-ink-secondary">{t("quant.intelligenceBasis")}</p>
+          <h4 className="text-sm font-medium">{t("quant.orderZones")}</h4>
+          <div className="max-h-72 overflow-auto"><table className="w-full text-sm tabular-nums">
+            <thead><tr>{["quant.time","quant.takerBuys","quant.takerSells","quant.largeOrderNet"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
+            <tbody className="divide-y divide-hairline">
+              {intelligence.data.zones.toReversed().map(zone=><tr key={zone.bucket}>
+                <td className="p-2">{time(zone.bucket)}</td><td className="p-2">{number(zone.buy_notional)} · {zone.buy_count}</td>
+                <td className="p-2">{number(zone.sell_notional)} · {zone.sell_count}</td><td className="p-2">{number(zone.buy_notional-zone.sell_notional)}</td>
+              </tr>)}
+            </tbody></table></div>
+          {!intelligence.data.zones.length&&<p className="text-sm text-ink-secondary">{t("quant.largeOrdersEmpty")}</p>}
+          <h4 className="text-sm font-medium">{t("quant.marketNews")}</h4>
+          <div className="max-h-80 overflow-auto divide-y divide-hairline">
+            {intelligence.data.news.map(item=><article key={item.id} className="py-2 text-sm">
+              <p className="text-xs text-ink-secondary">{item.source_domain} · {time(item.published_at)}</p>
+              {/^(https?):\/\//i.test(item.source_url)?<a className="break-words hover:underline" href={item.source_url} target="_blank" rel="noreferrer">{item.title}</a>:<p>{item.title}</p>}
+            </article>)}
+          </div>
+          {!intelligence.data.news.length&&<p className="text-sm text-ink-secondary">{t("quant.noMarketNews")}</p>}
+        </>}
       </section>
       {book && <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

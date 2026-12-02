@@ -8,9 +8,9 @@ from sqlalchemy import text
 from database.connection import factor_write_engine
 from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
-from services.factor_expression_engine import factor_expression_engine
+from services.factor_expression_engine import factor_expression_engine,parse_expression
 from services.factor_market_evidence import HistoricalMarketEvidenceService
-from services.factor_materialization import _indicator_keys, _segments, _series, historical_expression_error
+from services.factor_materialization import _indicator_keys, _segments, _series, historical_expression_error,_FULL_SERIES_FUNCTIONS
 from services.factor_reads import active_custom_factors, lock_factor_catalog
 from services.factor_registry import FACTOR_BY_NAME, FACTOR_REGISTRY
 from services.factor_series import warmup_bars
@@ -83,12 +83,32 @@ def _windows(values, bars, period, width):
     return rows
 
 
-def _values(definition, evidence, symbol, period, bars, width, indicators):
+def _values(definition, evidence, symbol, period, bars, width, indicators,connection=None):
     kind = definition['compute_type']
     if kind == 'expression':
         error = historical_expression_error(definition['expression'])
         if error:
             return None, error
+        _, dependencies=parse_expression(definition['expression'])
+        if _FULL_SERIES_FUNCTIONS.intersection(dependencies):
+            rows=connection.execute(text("""
+                SELECT timestamp,historical_value,value,available_at,created_at
+                FROM factor_values WHERE exchange=:exchange AND symbol=:symbol AND period=:period
+                  AND factor_name=:name AND timestamp>=:start AND timestamp<=:end
+            """),{'exchange':evidence.repository.source,'symbol':symbol,'period':period,'name':definition['name'],
+                  'start':bars[0]['timestamp'],'end':bars[-1]['timestamp']}).mappings().all()
+            known={}
+            for row in rows:
+                closed=row['timestamp']+width
+                if row['historical_value'] is not None and row['available_at']==closed:
+                    known[row['timestamp']]=row['historical_value']
+                elif row['value'] is not None and row['created_at'] is not None:
+                    recorded=int(row['created_at'].replace(tzinfo=row['created_at'].tzinfo or timezone.utc).timestamp())
+                    if recorded<=closed:
+                        known[row['timestamp']]=row['value']
+            if not known:
+                return None,'CAUSAL_EXPRESSION_HISTORY_REQUIRED'
+            return np.asarray([known.get(bar['timestamp']) for bar in bars],dtype=float),None
         series, failure = factor_expression_engine.execute(definition['expression'], bars)
         if series is None:
             return None, failure
@@ -119,7 +139,8 @@ _INSERT = '''
 _UPDATE = '''
     DO UPDATE SET lookback_days = EXCLUDED.lookback_days, factor_category = EXCLUDED.factor_category,
         ic_mean = EXCLUDED.ic_mean, ic_std = EXCLUDED.ic_std, icir = EXCLUDED.icir, win_rate = EXCLUDED.win_rate,
-        decay_half_life = EXCLUDED.decay_half_life, sample_count = EXCLUDED.sample_count
+        decay_half_life = EXCLUDED.decay_half_life, sample_count = EXCLUDED.sample_count,
+        created_at = timezone('UTC',now())
 '''
 
 
@@ -137,14 +158,14 @@ def refresh_effectiveness(repository, symbol, period, cutoff, *, force, name=Non
             selected = [definition]
         else:
             selected = list(definitions.values())
-        rows, detail = _effectiveness_records(repository, symbol, period, cutoff, selected)
+        rows, detail = _effectiveness_records(repository, symbol, period, cutoff, selected,connection)
         if not rows:
             return {'state': 'UNAVAILABLE', **detail, 'computed': 0, 'changed': 0}
         changed = connection.execute(text(_INSERT + (_UPDATE if force else ' DO NOTHING')), rows).rowcount
     return {'state': 'RECORDED', 'computed': len(rows), 'changed': changed}
 
 
-def _effectiveness_records(repository, symbol, period, cutoff, definitions):
+def _effectiveness_records(repository, symbol, period, cutoff, definitions,connection):
     width = interval_minutes(period) * 60
     segments = _segments(repository.aggregate_range(symbol, period, 0, cutoff), width)
     bars = segments[-1] if segments else []
@@ -158,7 +179,7 @@ def _effectiveness_records(repository, symbol, period, cutoff, definitions):
     rows = []
     detail = {'reason': 'INSUFFICIENT_FORWARD_SAMPLES'}
     for definition in definitions:
-        values, error = _values(definition, evidence, symbol, period, bars, width, indicators)
+        values, error = _values(definition, evidence, symbol, period, bars, width, indicators,connection)
         if values is None:
             if len(definitions) == 1:
                 detail = {'reason': 'FACTOR_SERIES_UNAVAILABLE', 'detail': error}

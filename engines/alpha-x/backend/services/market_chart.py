@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine
+from datetime import timezone
 from services.canonical_market.repository import MarketDataRepository, utc_seconds
 from services.canonical_market.timeframe_aggregation_service import aggregate_minutes, interval_minutes
 from services.technical_indicators import calculate_indicators
@@ -36,6 +37,45 @@ def recent_large_orders(source, symbol, cutoff):
     return {'start': start // 1000, 'end': end // 1000, 'latest': row['latest'] // 1000,
             'observed_buckets': row['observed_buckets'], 'buy_notional': float(row['buy_notional']),
             'sell_notional': float(row['sell_notional']), 'buy_count': row['buy_count'], 'sell_count': row['sell_count']}
+
+
+def market_news(connection,symbol,start,cutoff,limit=100):
+    """Publication and ingestion must both precede the chosen cutoff."""
+    rows=connection.execute(text("""
+        SELECT id,title,source_domain,source_url,published_at,fetched_at
+        FROM news_articles WHERE published_at>=to_timestamp(:start) AT TIME ZONE 'UTC'
+          AND published_at<=to_timestamp(:cutoff) AT TIME ZONE 'UTC'
+          AND fetched_at<=to_timestamp(:cutoff) AT TIME ZONE 'UTC'
+          AND (POSITION(:symbol_key IN symbols)>0 OR POSITION('"_MACRO"' IN symbols)>0)
+        ORDER BY published_at DESC,id DESC LIMIT :limit
+    """),{'symbol_key':f'"{symbol}"','start':start,'cutoff':cutoff,'limit':limit}).mappings()
+    return [{**row,'published_at':int(row['published_at'].replace(tzinfo=row['published_at'].tzinfo or timezone.utc).timestamp()),
+             'fetched_at':int(row['fetched_at'].replace(tzinfo=row['fetched_at'].tzinfo or timezone.utc).timestamp())}
+            for row in rows]
+
+
+def market_intelligence(symbol,period,source,end_time=None):
+    now=int(time.time())
+    cutoff=min(end_time,now) if end_time is not None else now
+    width=interval_minutes(period)*60
+    end=cutoff//width*width
+    start=max(0,end-min(width*500,30*86400))
+    with read_engine().connect() as connection:
+        zones=connection.execute(text("""
+            SELECT ((timestamp-1)/:width)*:width AS bucket,
+                sum(large_buy_notional) AS buy_notional,sum(large_sell_notional) AS sell_notional,
+                sum(large_buy_count) AS buy_count,sum(large_sell_count) AS sell_count,
+                count(*) AS observed_buckets
+            FROM market_trades_aggregated WHERE exchange=:source AND symbol=:symbol
+              AND timestamp>:start AND timestamp<=:end
+            GROUP BY 1 ORDER BY 1
+        """),{'width':width*1000,'start':start*1000,'end':end*1000,'source':source,'symbol':symbol}).mappings().all()
+        news=market_news(connection,symbol,min(start,cutoff-14400),cutoff)
+    return {'symbol':symbol,'source':source,'period':period,'cutoff':cutoff,
+        'window_start':start,'window_end':end,
+        'zones':[{**row,'bucket':int(row['bucket'])//1000,'buy_notional':float(row['buy_notional']),
+                   'sell_notional':float(row['sell_notional'])} for row in zones],
+        'news':news,'news_basis':'PUBLISHED_AND_INGESTED_BY_CUTOFF_CURRENT_SYMBOL_LABELS'}
 
 
 def chart_workspace(symbol: str, period: str, source: str, end_time: int | None = None):
@@ -97,7 +137,10 @@ def chart_workspace(symbol: str, period: str, source: str, end_time: int | None 
     for ts, minutes in sorted(buckets.items()):
         if ts+width > cutoff or len(minutes) != width//60:
             continue
-        cumulative += sum(float(r['taker_buy_notional'])-float(r['taker_sell_notional']) for r in minutes.values())
+        pairs=[(r.get('taker_buy_notional'),r.get('taker_sell_notional')) for r in minutes.values()]
+        if not all(finite(buy) and finite(sell) and buy>=0 and sell>=0 for buy,sell in pairs):
+            continue
+        cumulative += sum(buy-sell for buy,sell in pairs)
         cvd.append({'time': ts, 'value': cumulative})
     # Independent database observations for the live dashboard; no model output
     # or frozen decision snapshot is used as a substitute for current metrics.

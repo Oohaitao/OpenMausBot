@@ -14,7 +14,7 @@ from sqlalchemy import text
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis
 from services.evidence_hash import digest
-from services.entry_candidate_service import build_entry_pool,validate_selection
+from services.entry_candidate_service import build_entry_pool,validate_selection,persist_pool_evidence
 from services.strategy_schema import MatchSettings,TIMEFRAMES
 from services.trading_engines.live_execution_gate import dispatch_enabled
 from services.trading_engines.live_executor import execute_intent
@@ -111,13 +111,18 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         for candidate in pool['candidates']:
             refs.update(str(f['factor_value_id']) for f in candidate.get('factor_evidence',{}).get('factors',[])
                         if f.get('factor_value_id') is not None)
+        with engine.begin() as connection:
+            if _identity(connection,owner,account,symbol)[2]!=identity:
+                raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
+            frozen_factors=persist_pool_evidence(connection,owner,account,pool)
+        refs.update(frozen_factors.values())
         positions=[{key:str(value) if isinstance(value,Decimal) else value for key,value in item.items()}
                    for item in observed['items']]
         position=next((item for item in positions if item['symbol']==symbol),None)
         assets={'total_assets':float(balance['equity']),'cash':float(balance['available_balance']),
                 'frozen_cash':float(balance['used_margin']),
                 'positions':{p['symbol']:p for p in positions}}
-        facts={'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market,'analysis'),
+        facts={'factor_snapshot_ids':frozen_factors,'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market,'analysis'),
                'snapshot_id':market['snapshot_id'],'portfolio':assets,'entry_candidate_pool':pool,
                'cycle_envelope':envelope,'position':position,'prior_plan':prior['payload'] if prior else None,
                'account_risk_constraints':trader.model_dump(),'allowed_evidence_refs':sorted(refs)}

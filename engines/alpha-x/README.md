@@ -16,14 +16,14 @@
 - 原生行情工具的 `context` 按 Alpha-X 公共分析周期返回闭合 K 线、实际分钟覆盖、主动买卖量和各 K 线边界可得的未平仓量。缺失数据保留为空。传入历史截止时点时只读取该时点以前的已保存观测。
 - 原生工具 `quant_factor_read` 复用相同角色和会话范围，支持定义与版本、观测、新闻发布、有效性、账户冻结快照和闭合行情表达式预览。新闻及账户快照还需要当前会话中已认证的人员身份和数据账户绑定。
 - 「设置 → 概览 → 项目监控」从私有量化引擎和 GBrain 健康接口读取服务状态。PostgreSQL 与 ClickHouse 使用 `SELECT 1`，Redis 使用 `PING`。量化 API、存储和采集 Worker 的状态独立呈现。缺少近期 Redis 心跳时，Worker 状态显示未知。
-- 「量化交易 → 因子中心」读取现有内置注册表、`custom_factors` 及已绑定用户的 `news_factor_definitions`。市场因子观测与有效性分别读取 `factor_values` 和 `factor_effectiveness`，显示原观测、历史重放值及可得时间。自定义表达式支持使用闭合行情预览、保存手动定义与查看函数目录。预览行基于整段已知窗口，供诊断表达式。
-- 内置因子和启用的自定义因子可按选定来源、标的、周期、窗口重建。计算读取 ClickHouse 闭合证据，K 线缺口断开窗口。`RANK` 与 `ZSCORE` 使用全窗口分布，保留在表达式预览与最新值计算中，历史重建和有效性计算分别报告不可用。`QUANT_FACTOR_WRITE_DATABASE_URL` 指向同一 PostgreSQL 数据库，角色需要 `factor_values` 的读取和受限写入权限。回执区分计算点数和实际变化行数，冲突时保留既有原实时值及首次落库时间。
+- 「量化交易 → 因子中心」读取现有内置注册表、`custom_factors` 及已绑定用户的 `news_factor_definitions`。市场因子观测与有效性分别读取 `factor_values` 和 `factor_effectiveness`，显示原观测、历史重放值及可得时间。自定义表达式支持使用闭合行情预览、保存手动定义与查看函数目录。预览行使用相同闭合段和各点自己的可得前缀，供诊断表达式。
+- 内置因子和启用的自定义因子可按选定来源、标的、周期、窗口重建。计算读取 ClickHouse 闭合证据，K 线缺口断开窗口。`RANK` 与 `ZSCORE` 保留原全输入序列定义；历史物化在各闭合时点按完整前缀取最后值（含嵌套表达式），有效性使用已物化或当时实际可得的原观测。缺失历史不以事后分布补齐。长序列逐前缀计算成本较高，尚未进行运行性能验收。`QUANT_FACTOR_WRITE_DATABASE_URL` 指向同一 PostgreSQL 数据库，角色需要 `factor_values` 的读取和受限写入权限。回执区分计算点数和实际变化行数，冲突时保留既有原实时值及首次落库时间。
 - `backend/factor_worker.py` 读取已保存的主行情源、观察列表和启用的自定义表达式，每分钟检查 `3m`、`15m`、`1h`、`4h` 的闭合周期，在启动时及 UTC 01:00 刷新有效性。启用现有 `ADAPTIVE_ENGINE_ENABLED` 时同时检查 `1d`。该 Worker 独立运行，切换时由同一数据源的一个部署负责写入。
 - 因子中心的已保存快照需要账户绑定。快照查询读取 `adaptive_factor_snapshots`，并按账户归属、行情来源、标的、周期与可得时点过滤。
 - 冻结写入使用同一账户归属检查。请求包含匹配周期、闭合时间、因子及各自周期和请求 UUID。重试相同输入返回同一快照。证据保留因子值 ID、定义哈希、可得时间和数据缺失原因。新闻因子按匹配决策时间选择当前账户当时可用的摘要和因子版本。
 - 表达式维护需要 `custom_factors` 的查询、插入、更新及删除权限，并查询策略依赖和历史记录。删除未被策略使用的自定义定义时一并清理对应的观测及有效性，因此需要两张表的删除权限。已有历史的定义可用新名称建立后续表达式。冻结需要 `adaptive_factor_snapshots` 的查询和插入权限、账户归属表的查询权限，以及读取 `macro_digest_versions`、`news_factor_definitions`、`news_factor_snapshots` 的只读权限。
 - 研究角色的原生 `quant_workbench` 还可调用 `factor_materialize` 和 `factor_recompute`，直接复用历史物化及有效性计算业务接口；沿用当前会话的研究角色权限、数据账户绑定和引擎配置。
-- 因子中心可手动重算选中标的和因素，数据库写入角色需要 `factor_effectiveness` 的插入和更新权限。计算保持日步长、30 日或日线 180 日统计窗与前瞻周期，沿用旧表 `lookback_days` 字段存放 K 线根数。统计历史用于观察诊断。当前账户冻结契约仍只使用有时点证明的因子证据。
+- 因子中心可手动重算选中标的和因素，数据库写入角色需要 `factor_effectiveness` 的插入和更新权限。计算保持日步长、30 日或日线 180 日统计窗与前瞻周期，沿用旧表 `lookback_days` 字段存放 K 线根数。统计历史用于观察诊断。当前账户冻结契约仍只使用有时点证明的因子证据。SHADOW/LIVE 推理前冻结候选池实际因子输入；信号预留复用同一证据 ID。原表的有效性统计为可变统计，未提供历史版本证据时不冒充历史冻结。选配 Top 因子仅供当前事实观察，并保留其在实际专业任务输入中。
 - 「数据中心」按日查看两种主网来源的覆盖、时效和原回填记录，也可查看采集心跳、当前回填和交易所订阅。配置维护使用原有主源、观察列表和保留期字段。历史回填使用当前主源和观察列表，返回原任务表 ID。独立 `backend/market_worker.py` 执行任务。
 - 近期采集与确认后的超期清理使用同一任务表及 Worker 回执。近期采集补取闭合的最近 5 分钟。清理按提交时的来源和留存截止时间处理 `market_klines_1m` 与 `market_flow_1m`，分表记录进度。只有启用清理的采集进程需要这两张表的 ClickHouse `ALTER DELETE` 权限。
 - Binance 与 Hyperliquid 的逐笔资金流按 Alpha-X 已有 15 秒窗口写入 `market_trades_aggregated`。各来源按最近 24 小时已有聚合初始化大单阈值，并由实时逐笔成交调整。已存在的窗口保留原记录，断线期间的不完整窗口留作缺口。行情页按所选时点统计前 15 分钟，分别展示买卖金额、笔数及观测区间数。Hyperliquid 的分钟主动买卖、L2 样本和资产观测同时写入现有 ClickHouse 表。
@@ -76,3 +76,5 @@ The optional live_risk_observation_worker.py reads authenticated account balance
 ### Native LIVE execution integration (source migration only)
 
 The existing cycle worker has an opt-in LIVE lane, using the native execution gate, durable entry signal/journal transaction, and the two venue adapters. Existing receipt reconciliation consumes native protection-management records, performs owned protection recovery and holding-expiry actions, and retains unresolved history and incomplete cost coverage. The existing risk lane manages native capital state. All LIVE execution and owner settings remain disabled/unset in quant.env.example. Historical execution families, venue-triggered protection fill lineage, long receipt windows, account-specific model/market context and runtime acceptance are not complete. Do not deploy or start these workers during source-only migration.
+
+- S05：行情页支持闭合大单分时及按发布时间、入库时间过滤的新闻；历史标签使用当前保存分类，非历史分类版本证明。因子中心提供跨前瞻周期评分、计算心跳、原观测和重建记录数。原清算读取复用现有 `market_liquidation_snapshot`，缺失时返回不可用，不新增清算采集。

@@ -12,7 +12,7 @@ from services.account_scope import require_owned_account
 from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
 from services.evidence_hash import canonical_json, digest
-from services.factor_reads import active_custom_factors, lock_factor_catalog
+from services.factor_reads import active_custom_factors, lock_factor_catalog,factor_definition_hash
 from services.factor_registry import FACTOR_BY_NAME
 from services.news_factor_evidence import news_factor_asof
 
@@ -51,7 +51,7 @@ def _market_factor(conn, repository, definitions, lookup, name, period, closed_w
         return None, 'INCOMPLETE_FACTOR_WINDOW'
     return {'name': name, 'period': period, 'value': row.value, 'unit': definition.get('unit', ''),
             'source_bar_closed_at': bar_end, 'available_at': available,
-            'definition_hash': digest(definition), 'factor_value_id': row.id}, None
+            'definition_hash': factor_definition_hash(definition), 'factor_value_id': row.id}, None
 
 
 def freeze_snapshot(account_id, owner_id, source, symbol, period, bar_end, requirements, request_id):

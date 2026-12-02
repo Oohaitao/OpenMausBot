@@ -18,8 +18,34 @@ const ACCOUNT_LISTS = ["accounts"] as const;
 const NO_LISTS = [] as const;
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
+type ComputeStatus = {
+  items:Array<{exchange:string;period:string;records:number;online_records:number;reconstructed_records:number;symbols:number;latest_bar:number|null;latest_write:string|null}>;
+  statistics:Array<{exchange:string;period:string;records:number;latest_date:string|null}>;
+  registered_factors:number;heartbeat:{observed_at?:number;error?:string}|null;
+};
+type EffectivenessWindows = {items:Array<{forward_period:string;calc_date:string;ic_mean:number|null;icir:number|null;win_rate:number|null;sample_count:number|null;decay_half_life:number|null}>};
+const STATUS_LISTS=["items","statistics"] as const;
+
+function FactorEngineStatus({revision}:{revision:number}){
+  const query=useQuantQuery<ComputeStatus>(FACTORS+"/status",revision,STATUS_LISTS,60_000);
+  return <section className="space-y-2 text-sm">
+    {query?.error&&<p role="alert" className="text-danger">{query.error}</p>}
+    {query?.data&&<>
+      <p>{t("factor.registeredCount")} · {query.data.registered_factors} | {t("factor.workerHeartbeat")} · {query.data.heartbeat?.observed_at?new Date(query.data.heartbeat.observed_at*1000).toLocaleString(intlLocale()):"—"} {query.data.heartbeat?.error}</p>
+      <div className="overflow-x-auto"><table className="w-full tabular-nums">
+        <thead><tr>{["quant.venue","quant.period","factor.recorded","factor.historical","factor.coveredSymbols","factor.statisticRecords","factor.lastComputed"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
+        <tbody className="divide-y divide-hairline">{query.data.items.map(item=><tr key={item.exchange+item.period}>
+          {[item.exchange,item.period,item.online_records,item.reconstructed_records,item.symbols,
+            query.data?.statistics.find(row=>row.exchange===item.exchange&&row.period===item.period)?.records??0,item.latest_write??"—"].map((value,i)=><td key={i} className="p-2">{value}</td>)}
+        </tr>)}</tbody>
+      </table></div>
+    </>}
+  </section>;
+}
+
 export function FactorWorkspace() {
   const [search, setSearch] = useState("");
+  const [showStatus,setShowStatus]=useState(false);
   const [category, setCategory] = useState("");
   const [selection, setSelection] = useState("");
   const [source, setSource] = useState<QuantSource>();
@@ -62,6 +88,8 @@ export function FactorWorkspace() {
   const effectiveness = useQuantQuery<FactorEffectiveness>(params ? FACTORS + "/effectiveness?" +
     new URLSearchParams({ ...params, forward_period: forward }) : null, revision, HISTORY_LISTS);
   const effectivenessData = effectiveness?.data;
+  const windows=useQuantQuery<EffectivenessWindows>(params?FACTORS+"/effectiveness-windows?"+new URLSearchParams(params):null,revision,HISTORY_LISTS);
+
   const errors = [factorQuery?.error, marketQuery?.error, history?.error, effectiveness?.error].filter(Boolean);
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const number = new Intl.NumberFormat(locale, { maximumSignificantDigits: 7 });
@@ -79,6 +107,10 @@ export function FactorWorkspace() {
         </button>
       </div>
     </div>
+    <details className="rounded-xl border border-hairline bg-card p-4" onToggle={event=>setShowStatus(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("factor.engineStatus")}</summary>
+      {showStatus&&<FactorEngineStatus revision={revision}/>}
+    </details>
     {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id} definition={editor === "create" ? undefined : editor}
       scope={market && pickedSymbol ? { source: market.source, symbol: pickedSymbol, period } : undefined}
       close={() => setEditor(undefined)} saved={() => { setEditor(undefined); refresh((n) => n + 1); }} />}
@@ -187,6 +219,17 @@ export function FactorWorkspace() {
             </details>}
           </>;
         })() : <p className="text-sm text-ink-secondary">{t("factor.noEffectiveness")}</p>}
+      </section>}
+      {windows?.error&&<p role="alert" className="text-sm text-danger">{windows.error}</p>}
+      {windows?.data&&<section className="rounded-xl border border-hairline bg-card p-4 space-y-2">
+        <h3 className="font-semibold">{t("factor.forwardComparison")}</h3>
+        <p className="text-xs text-ink-secondary">{t("strategy.factorScoresHelp")}</p>
+        <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+          <thead><tr>{["factor.forward","quant.time","factor.ic","factor.icir","factor.winRate","factor.samples","factor.decayHours"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
+          <tbody className="divide-y divide-hairline">{windows.data.items.map(item=><tr key={item.forward_period}>
+            {[item.forward_period,item.calc_date,formatValue(item.ic_mean),formatValue(item.icir),item.win_rate==null?"—":percent.format(item.win_rate),formatValue(item.sample_count),item.decay_half_life==null?"—":item.decay_half_life===-1?t("factor.noDecay"):String(item.decay_half_life)].map((value,i)=><td className="p-2" key={i}>{value}</td>)}
+          </tr>)}</tbody>
+        </table></div>
       </section>}
       {params && <label className="flex w-fit flex-col gap-1 text-xs text-ink-secondary">{t("factor.historyCutoff")}
         <input type="datetime-local" className={CONTROL} value={asOf} onChange={(event) => setAsOf(event.target.value)} />

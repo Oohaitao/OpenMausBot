@@ -1,6 +1,11 @@
 """Aligned market facts for Analysis, separate from the internal execution snapshot."""
 from datetime import datetime, timezone
 import math
+import json
+import os
+from dataclasses import dataclass
+from typing import Literal
+from pydantic import BaseModel,ConfigDict,Field
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
 
@@ -187,3 +192,107 @@ def market_context(symbol, source, end_time=None):
     samples = orderbook_samples(symbol, source) if end_time is None else []
     context = build_factual_market(repository, symbol, cutoff, config, assets[0] if assets else {}, {'1m': minute}, samples)
     return {**context, 'environment': 'mainnet'}
+
+
+@dataclass(frozen=True)
+class LiquidationSettings:
+    enabled: bool = True
+    stale_factor: float = 2
+    stale_min_seconds: int = 600
+
+    def __post_init__(self):
+        import math
+        if not math.isfinite(self.stale_factor) or self.stale_factor <= 0 or self.stale_min_seconds < 0:
+            raise ValueError('invalid liquidation freshness settings')
+
+    @classmethod
+    def from_env(cls):
+        return cls(os.getenv('LIQUIDATION_ENABLED', 'true').lower() in {'true','1','yes','on'},
+            float(os.getenv('LIQUIDATION_STALE_FACTOR','2')),
+            int(os.getenv('LIQUIDATION_STALE_MIN_SECONDS','600')))
+
+
+class LiquidationSnapshotRepository:
+    def __init__(self, client=None): self._client=client
+
+    def find_latest_valid(self, symbol, cutoff):
+        from database.clickhouse_connection import get_clickhouse_client
+        client=self._client if self._client is not None else get_clickhouse_client()
+        # created_at additionally excludes data not yet ingested at a historical cutoff.
+        rows=client.query("""SELECT * FROM market_liquidation_snapshot
+            WHERE symbol = {symbol:String} AND quality_status = 'VALID'
+            AND snapshot_time <= {cutoff:DateTime64(3, 'UTC')}
+            AND created_at <= {cutoff:DateTime64(3, 'UTC')}
+            ORDER BY snapshot_time DESC, snapshot_key DESC LIMIT 1""",
+            parameters={'symbol':symbol,'cutoff':utc(cutoff)}).named_results()
+        return next(iter(rows),None)
+
+
+class LiquidationContext(BaseModel):
+    model_config=ConfigDict(extra='ignore',allow_inf_nan=False)
+    symbol: str
+    snapshot_time: datetime
+    created_at: datetime
+    snapshot_key: int | str
+    capture_interval_seconds: int = Field(gt=0)
+    current_price: float = Field(gt=0)
+    nearest_below_10: list[tuple[float,float,float]] = Field(max_length=10)
+    nearest_above_10: list[tuple[float,float,float]] = Field(max_length=10)
+    below_1pct_total: float = Field(ge=0)
+    above_1pct_total: float = Field(ge=0)
+    below_2pct_total: float = Field(ge=0)
+    above_2pct_total: float = Field(ge=0)
+    major_below_price: float | None = Field(gt=0)
+    major_below_value: float | None = Field(ge=0)
+    major_below_distance_pct: float | None = Field(ge=0)
+    major_above_price: float | None = Field(gt=0)
+    major_above_value: float | None = Field(ge=0)
+    major_above_distance_pct: float | None = Field(ge=0)
+    long_liquidation_24h: float | None = Field(ge=0)
+    short_liquidation_24h: float | None = Field(ge=0)
+    total_liquidation_24h: float | None = Field(ge=0)
+    imbalance_1pct: float | None = Field(ge=-1,le=1)
+    imbalance_2pct: float | None = Field(ge=-1,le=1)
+    source: str = Field(max_length=120)
+    source_window: str = Field(max_length=120)
+    exchange_count: int = Field(ge=0)
+    quality_status: Literal['VALID']
+
+
+def utc(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+class LiquidationContextLoader:
+    def __init__(self, repository=None, settings=None):
+        self.repository=repository if repository is not None else LiquidationSnapshotRepository()
+        self.settings=settings if settings is not None else LiquidationSettings.from_env()
+
+    def load(self, symbol, cutoff):
+        if not self.settings.enabled: return {'available':False,'reason':'liquidation_globally_disabled'}
+        try: row=self.repository.find_latest_valid(symbol,utc(cutoff))
+        except (ClickHouseError,OSError): return {'available':False,'reason':'liquidation_storage_unavailable'}
+        if row is None: return {'available':False,'reason':'no_valid_liquidation_snapshot'}
+        try:
+            row=dict(row)
+            for key in ('nearest_below_10','nearest_above_10'):
+                if isinstance(row.get(key),str): row[key]=json.loads(row[key])
+            parsed=LiquidationContext.model_validate(row)
+            age=(utc(cutoff)-utc(parsed.snapshot_time)).total_seconds()
+            if parsed.symbol!=symbol or age<0 or utc(parsed.created_at)>utc(cutoff):
+                raise ValueError('liquidation_cutoff_or_symbol_mismatch')
+            for side in ('below','above'):
+                for price,value,distance in getattr(parsed,f'nearest_{side}_10'):
+                    if price<=0 or value<0 or distance<0: raise ValueError('invalid liquidation level')
+                    if (side=='below' and price>parsed.current_price) or (side=='above' and price<parsed.current_price):
+                        raise ValueError('invalid liquidation level side')
+            data=parsed.model_dump(mode='json')
+            data['snapshot_time']=utc(parsed.snapshot_time).isoformat()
+            data['created_at']=utc(parsed.created_at).isoformat()
+            for side in ('below','above'):
+                data[f'major_{side}']={k:data.pop(f'major_{side}_{k}') for k in ('price','value','distance_pct')}
+            threshold=max(self.settings.stale_factor*parsed.capture_interval_seconds,self.settings.stale_min_seconds)
+            return {**data,'available':True,'freshness':{'age_seconds':age,
+                'status':'FRESH' if age<=threshold else 'STALE','threshold_seconds':threshold}}
+        except (ValueError,TypeError,KeyError):
+            return {'available':False,'reason':'invalid_liquidation_snapshot'}

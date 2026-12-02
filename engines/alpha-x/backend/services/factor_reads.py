@@ -8,7 +8,7 @@ from sqlalchemy import text
 from database.connection import read_engine
 from services.evidence_hash import digest
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
-from services.factor_registry import CATEGORY_LABELS, FACTOR_REGISTRY
+from services.factor_registry import CATEGORY_LABELS, FACTOR_REGISTRY,FACTOR_BY_NAME
 
 
 def lock_factor_catalog(connection, *, exclusive=False):
@@ -27,8 +27,18 @@ def active_custom_factors(conn):
     return custom_factors(conn)
 
 
+def factor_definition_hash(definition):
+    name=definition['name']
+    if definition['compute_type']=='news_snapshot':
+        return definition['definition_hash']
+    if name in FACTOR_BY_NAME:
+        return digest({**FACTOR_BY_NAME[name],'source':'builtin_registry'})
+    return digest({'name':name,'category':definition['category'],'compute_type':'expression',
+                   'expression':definition['expression']})
+
+
 def factor_catalog(owner_id=None, *, connection=None, include_inactive=False):
-    builtin = [{**factor, 'source': 'builtin'} for factor in FACTOR_REGISTRY]
+    builtin = [{**factor, 'source': 'builtin','definition_hash':factor_definition_hash(factor)} for factor in FACTOR_REGISTRY]
     with (read_engine().connect() if connection is None else nullcontext(connection)) as conn:
         custom = custom_factors(conn, include_inactive=include_inactive)
         news = conn.execute(text('''
@@ -42,7 +52,7 @@ def factor_catalog(owner_id=None, *, connection=None, include_inactive=False):
         'display_name': row.name, 'display_name_zh': row.name,
         'description': row.description or row.expression, 'description_zh': row.description or row.expression,
         'expression': row.expression, 'custom_id': row.id, 'compute_type': 'expression', 'is_active': row.is_active,
-        'definition_hash': digest({'name': row.name, 'category': row.category, 'expression': row.expression}),
+        'definition_hash': factor_definition_hash({'name':row.name,'category':row.category,'compute_type':'expression','expression':row.expression}),
     } for row in custom]
     scoped_news = [{**row, 'category': 'news_sentiment', 'source': 'ai_news', 'compute_type': 'news_snapshot',
                     'display_name': row.name, 'display_name_zh': row.name} for row in news]
@@ -103,3 +113,82 @@ def factor_effectiveness(source, symbol, period, name, forward_period):
                  for key, value in row.items()} for row in rows]
     return {'source': source, 'symbol': symbol, 'period': period, 'name': name, 'forward_period': forward_period,
             'data': timeline[0] if timeline else None, 'items': timeline}
+
+
+def effectiveness_windows(source,symbol,period,name):
+    with read_engine().connect() as conn:
+        rows=conn.execute(text("""
+            SELECT DISTINCT ON (forward_period) forward_period,calc_date,ic_mean,ic_std,icir,
+                win_rate,decay_half_life,sample_count,lookback_days
+            FROM factor_effectiveness
+            WHERE exchange=:source AND symbol=:symbol AND period=:period AND factor_name=:name
+            ORDER BY forward_period,calc_date DESC
+        """),{'source':source,'symbol':symbol,'period':period,'name':name}).mappings().all()
+    items=[{key:None if isinstance(value,float) and not math.isfinite(value) else value
+            for key,value in row.items()} for row in rows]
+    return {'items':items,'win_rate_semantics':'RAW_FACTOR_SIGN_AGREEMENT_NOT_RULE_DIRECTION_HIT_RATE'}
+
+
+def computation_status(owner):
+    from services.canonical_market.realtime_cache import read_cache
+    with read_engine().connect() as conn:
+        values=conn.execute(text("""
+            SELECT exchange,period,count(*) AS records,count(value) AS online_records,
+                count(historical_value) AS reconstructed_records,count(DISTINCT symbol) AS symbols,
+                max(timestamp) AS latest_bar,max(created_at) AS latest_write
+            FROM factor_values GROUP BY exchange,period ORDER BY exchange,period
+        """)).mappings().all()
+        statistics=conn.execute(text("""
+            SELECT exchange,period,count(*) AS records,max(calc_date) AS latest_date
+            FROM factor_effectiveness GROUP BY exchange,period ORDER BY exchange,period
+        """)).mappings().all()
+        catalog=factor_catalog(owner,connection=conn)
+    heartbeat=read_cache('quant:worker:factor')
+    return {'items':[dict(row) for row in values],'statistics':[dict(row) for row in statistics],
+        'registered_factors':len(catalog['factors']),'heartbeat':heartbeat or None,
+        'worker_observed':bool(heartbeat.get('observed_at')),'compute_interval_seconds':60}
+
+
+def top_factor_observations(connection,symbol,source,config,cutoff):
+    """Original current top-factor view; do not claim historical revision proof."""
+    period=config.get('period','4h')
+    forward=config.get('forward_period','4h')
+    count=config.get('top_n',5)
+    base={'items':[],'selected_count':count,'cutoff':cutoff,'provenance':'CURRENT_STATISTICS_OBSERVATION'}
+    if not config.get('enabled'):
+        return {**base,'availability':'disabled'}
+    if abs(time.time()-cutoff)>300:
+        return {**base,'availability':'unavailable','reason':'historical_statistics_not_versioned'}
+    if period not in ('3m','15m','1h','4h') or forward not in ('1h','4h','12h','24h') or count not in (3,5,10):
+        return {**base,'availability':'unavailable','reason':'invalid_top_factor_profile'}
+    width=interval_minutes(period)*60
+    rows=connection.execute(text("""
+        WITH ranked AS (
+            SELECT DISTINCT ON (factor_name) id,factor_name,factor_category,win_rate,ic_mean,icir,
+                sample_count,lookback_days,calc_date,created_at
+            FROM factor_effectiveness WHERE exchange=:source AND symbol=:symbol AND period=:period
+                AND forward_period=:forward AND created_at<=to_timestamp(:cutoff) AT TIME ZONE 'UTC'
+            ORDER BY factor_name,calc_date DESC,created_at DESC,id DESC
+        )
+        SELECT r.*,v.id AS factor_value_id,v.value,v.timestamp,v.created_at AS value_created_at
+        FROM ranked r JOIN LATERAL (
+            SELECT id,value,timestamp,created_at FROM factor_values
+            WHERE exchange=:source AND symbol=:symbol AND period=:period AND factor_name=r.factor_name
+              AND timestamp+:width<=:cutoff AND timestamp+:width>=:cutoff-2*:width
+              AND created_at<=to_timestamp(:cutoff) AT TIME ZONE 'UTC' AND value IS NOT NULL
+            ORDER BY timestamp DESC LIMIT 1
+        ) v ON TRUE WHERE r.win_rate>=0 AND r.win_rate<=1
+        ORDER BY r.win_rate DESC,r.sample_count DESC NULLS LAST,r.factor_name
+    """),{'source':source,'symbol':symbol,'period':period,'forward':forward,'cutoff':cutoff,'width':width}).mappings()
+    registered={**FACTOR_BY_NAME,**{r.name:{'name':r.name,'category':r.category,'compute_type':'expression','expression':r.expression}
+                                   for r in active_custom_factors(connection) if r.name not in FACTOR_BY_NAME}}
+    for row in rows:
+        if row['factor_name'] not in registered or not math.isfinite(row['value']):
+            continue
+        item={k:None if isinstance(v,float) and not math.isfinite(v) else v.isoformat() if hasattr(v,'isoformat') else v for k,v in row.items()}
+        base['items'].append({**item,'period':period,'forward_period':forward,'closed_at':row['timestamp']+width,
+                             'definition_hash':factor_definition_hash(registered[row['factor_name']]),
+                             'win_rate_semantics':'RAW_FACTOR_SIGN_AGREEMENT_NOT_RULE_DIRECTION_HIT_RATE'})
+        if len(base['items'])==count:
+            break
+    return {**base,'actual_count':len(base['items']),'availability':'available' if len(base['items'])==count else 'insufficient' if base['items'] else 'unavailable'}

@@ -22,7 +22,7 @@ from services.collection_jobs import (
 from services.collection_status import collection_status
 from services.custom_factor_definitions import delete_definition, save_definition
 from services.factor_effectiveness import recompute_effectiveness
-from services.factor_reads import factor_catalog, factor_effectiveness, factor_observations
+from services.factor_reads import factor_catalog, factor_effectiveness, factor_observations,effectiveness_windows,computation_status
 from services.factor_materialization import materialize_history
 from services.factor_snapshot import freeze_snapshot
 from services.factor_snapshot_reads import list_factor_snapshots
@@ -30,7 +30,7 @@ from services.factor_expression_engine import factor_expression_engine
 from services.factor_expression_preview import preview
 from services.live_market import live_market
 from services.market_ticker import market_ticker
-from services.market_chart import chart_workspace
+from services.market_chart import chart_workspace,market_intelligence
 from services.market_context import market_context
 from services.market_evidence import list_account_timeline, list_market_snapshots, read_account_timeline, read_market_evidence
 from services.market_regime import market_regime
@@ -300,6 +300,11 @@ def configure_collection(request: CollectionConfig):
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
         raise HTTPException(503, 'Collection writer is not configured')
     return save_collection_config(request.source, request.symbols, request.retention_days, request.make_primary)
+
+
+@app.get('/market/intelligence')
+def intelligence(symbol:Symbol,source:MarketSource,period:Period,end_time:Annotated[int|None,Query(gt=0)]=None):
+    return market_intelligence(symbol.upper(),period,source,end_time)
 
 
 @app.get('/market/chart')
@@ -715,6 +720,16 @@ def news_history(name: FactorName, x_quant_user_id: QuantUserId, end_time: Annot
     if result is None:
         raise HTTPException(404, 'Factor owner not found')
     return result
+
+
+@app.get('/factors/status')
+def factor_status(x_quant_user_id:QuantUserId):
+    return computation_status(x_quant_user_id)
+
+
+@app.get('/factors/effectiveness-windows')
+def factor_windows(name:FactorName,source:MarketSource,symbol:Symbol,period:Period):
+    return effectiveness_windows(source,symbol,period,name)
 
 
 @app.get('/factors/effectiveness')

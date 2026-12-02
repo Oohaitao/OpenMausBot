@@ -51,12 +51,39 @@ def _indicator_keys(definitions):
 
 def historical_expression_error(expression):
     try:
-        _, dependencies = parse_expression(expression)
+        parse_expression(expression)
     except (SyntaxError, ValueError, OverflowError):
         return 'FACTOR_HISTORY_EXPRESSION_INVALID'
-    if _FULL_SERIES_FUNCTIONS.intersection(dependencies):
-        return 'FACTOR_HISTORY_EXPRESSION_NONCAUSAL'
     return None
+
+
+def historical_expression_series(expression,bars,*,start_at=0):
+    """Preserve whole-series operator semantics at each historical cutoff.
+
+    A nested RANK/ZSCORE must be evaluated in its actual prefix context, not
+    replaced by an expanding rank inside the AST (that changes nested DELAY).
+    """
+    _, dependencies=parse_expression(expression)
+    if not _FULL_SERIES_FUNCTIONS.intersection(dependencies):
+        return factor_expression_engine.execute(expression,bars)
+    values=[None]*len(bars)
+    evaluated=False
+    failure=None
+    for end in range(10,len(bars)+1):
+        if bars[end-1]['timestamp']<start_at:
+            continue
+        check_budget()
+        series,error=factor_expression_engine.execute(expression,bars[:end])
+        if series is not None and len(series)==end:
+            evaluated=True
+            value=float(series.iloc[-1])
+            if math.isfinite(value):
+                values[end-1]=value
+        elif error:
+            failure=error
+    if failure and not evaluated:
+        return None,failure
+    return values,None
 
 
 def calculate_history(exchange, symbol, period, names, start, end, custom_factors=(), *, for_research=False):
@@ -98,7 +125,7 @@ def calculate_history(exchange, symbol, period, names, start, end, custom_factor
             elif kind == 'expression':
                 if len(segment) < 10:
                     continue
-                series, _ = factor_expression_engine.execute(definition['expression'], segment)
+                series, _ = historical_expression_series(definition['expression'], segment,start_at=start)
                 if series is None or len(series) != len(segment):
                     raise ValueError('FACTOR_HISTORY_EXPRESSION_INVALID')
                 points = ((bar['timestamp'], value) for bar, value in zip(segment, series))

@@ -10,14 +10,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine
 from services.canonical_market.repository import MarketDataRepository
 from services.evidence_hash import canonical_json, digest
-from services.entry_candidate_service import build_entry_pool, validate_selection
+from services.entry_candidate_service import build_entry_pool, validate_selection,persist_pool_evidence
 from services.live_market import live_market, orderbook_samples
 from services.market_context import build_factual_market
 from services.strategy_schema import MatchSettings, TIMEFRAMES
 from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
-from .account_market_profile import cycle_profiles,project_market
+from .account_market_profile import cycle_profiles,project_market,profile_extras
 from .role_memory import recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
@@ -42,14 +42,18 @@ def _market(connection,account,symbol,source):
                           for period,count in {'3m':3,'1h':1,'4h':6}.items()}}
     minute_count=max(3,config['timeframes'].get('1m',{}).get('kline_count',0))
     minutes=repository.aggregate_range(symbol,'1m',end-minute_count*60,end)
+    samples=orderbook_samples(symbol,source)
     data=build_factual_market(repository,symbol,cutoff,config,asset[0] if asset else {},
-                              {'1m':minutes},orderbook_samples(symbol,source))
+                              {'1m':minutes},samples)
     quote=live_market(symbol,source)
-    return {'snapshot_id':str(uuid4()),'symbol':symbol,'market_source':source,'environment':'mainnet',
+    market={'snapshot_id':str(uuid4()),'symbol':symbol,'market_source':source,'environment':'mainnet',
             'market_context':data,'data_quality':_quality(data,quote),
             'realtime':{'price':quote['trade']['price'] if quote['trade'] else None,
                         'mark_price':data['market']['mark'],'oracle_price':data['market']['oracle']},
             'quote':quote,'context_selection':selection,'role_profiles':role_profiles}
+    extras_cache={}
+    market['profile_extras']={role:profile_extras(connection,market,role,symbol,source,at,samples,repository,extras_cache) for role in ('analysis','decision')}
+    return market
 
 
 def _quality(data,quote):
@@ -146,7 +150,11 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         if not plan and not pool['ready_ids']:
             result['reason']='NO_READY_OPPORTUNITY'
             return result
-        common={'account_id':account,'symbol':symbol,'execution_mode':'SHADOW',
+        with trading_write_engine().begin() as connection:
+            cycle_guard.check(connection,envelope)
+            frozen_factors=persist_pool_evidence(connection,owner,account,pool)
+        refs=sorted(set(refs)|set(frozen_factors.values()))
+        common={'factor_snapshot_ids':frozen_factors,'account_id':account,'symbol':symbol,'execution_mode':'SHADOW',
                 'snapshot_id':market['snapshot_id'],'market':project_market(market,'analysis'),'entry_candidate_pool':pool,
                 'cycle_envelope':envelope,'portfolio':assets,'account_risk_constraints':limits.model_dump(),
                 'allowed_evidence_refs':refs}

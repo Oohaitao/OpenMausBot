@@ -29,7 +29,7 @@ def _classification_config(historical):
     return config, {'config_source': 'persisted_default', 'config_id': row['id']}
 
 
-def market_regime(symbol, source, end_time=None):
+def market_regime(symbol, source, end_time=None, *, current_config=False):
     repository = MarketDataRepository(source=source)
     now = int(time.time())
     cutoff = min(end_time, now) if end_time is not None else now
@@ -68,6 +68,6 @@ def market_regime(symbol, source, end_time=None):
               'price_atr': factors['price_atr'], 'rsi': factors['rsi14'], 'price_range_atr': factors['price_range_atr']}
     if not all(finite(value) for value in inputs.values()):
         return {**metadata, 'status': 'unavailable', 'reason': 'Invalid market state inputs'}
-    config, provenance = _classification_config(end_time is not None)
+    config, provenance = _classification_config(end_time is not None and not current_config)
     label, reason = classify_regime(**inputs, config=config)
     return {**metadata, **provenance, 'status': 'available', 'regime': label, 'reason': reason, 'inputs': inputs}
