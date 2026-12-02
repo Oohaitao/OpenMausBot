@@ -17,10 +17,10 @@
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
 | C04 | 交易执行器 | TODO | DOING | C04-T01/T02/T03/T04/T05/T06 |
-| C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04/T05/T06 |
+| C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04/T05/T06/T07 |
 | C07 | 独立风控 | DOING | DOING | C07-T01/T02/T03/T04/T05 |
-| C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02/T03/T04 |
-| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02/T03/T04/T05 |
+| C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02/T03/T04/T05 |
+| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02/T03/T04/T05/T06 |
 | R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
 | T07 | 交易执行工具 | DOING | DOING | T07-T01/T02 |
 
@@ -433,3 +433,38 @@
 - 进入本轮时交易工作树存在同一任务范围的未提交源码与进度，保留并续接该批内容；没有覆盖研究分支或修改生产工作树。
 - 适配决策：保护调整经持久化管理日志由既有恢复 Lane 消费；现有 SHADOW cycle Worker 增加默认关闭的 LIVE lane；不新建外围 Worker。历史家族/外部保护触发的真实归属缺少足够证据时不得自动写入或冒称完成。
 - 仅源码阅读、语法静态解析和 Git diff 检查；无测试、构建、部署、模型调用、生产数据库写入或真实交易。LIVE 开关仍 false，新增所有权配置仍为空。
+
+
+### 2026-12-03 · [C09-T06] 原生实盘授权配置、风险限额及紧急停止入口
+
+- 状态：CODE_DONE（授权配置及紧急停止源码，父任务仍 DOING）。
+- 文件：live_mandate_settings.py、trading_routes.py、trading_account_views.py、server/routes/quant.ts、shared/quant-trading.ts、TradingWorkspaces.tsx、三语言资源。
+- 复用原 mandate revision、显式 AUTO_LIVE/SHADOW_ONLY、身份绑定、排他写入索引及审计 system_configs。允许保存禁用授权配置，供影子准入使用明确的最大回撤阈值。启用仅限已经处于 LIVE 的账户且部署 owner/enable gate 有效，检查真实资本身份、原有仓位归属、未决订单及 Classic 身份冲突。紧急停止只关闭新增风险，不自动平仓或取消保护。
+- 适配决定：不隐式切换 SHADOW 到 LIVE；旧绑定/交易所切换需要独立交接，保留历史日志；尚缺明确模式切换及 B08 再验证结果消费。前端沿用原 LiveLimits 默认值作为可编辑草稿，不自动保存，保存时要求完整字段。
+- Git commit：待提交。
+
+### 2026-12-03 · [C05-T07] 长成交/资金费窗口分段覆盖
+
+- 状态：CODE_DONE（原 authenticated reader 的分段读取源码）。
+- 文件：live_receipt_windows.py、live_receipt_reader.py、live_closed_result.py、live_journal.py。
+- 按不重叠毫秒区间读取；满页递归分割，不把饱和单毫秒当完整覆盖；闭仓结果继续要求全标的成交 ID 与账本一致、费用及资金费不重复。原 native root 的真实累计成交从原 exchange_result 读取，与净持仓分离。
+- 仍缺：交易所历史保留期覆盖证明、同毫秒满页的可靠游标、实际接口窗口限制与分页验收。不能以空历史证明无成交或无资金费。
+- Git commit：待提交。
+
+### 2026-12-03 · [C08-T05] 已归属的 Hyperliquid 保护触发完全平仓
+
+- 状态：CODE_DONE（限定原生订单家族、完整平仓、真实成交证据的恢复源码）。
+- 文件：live_protection_fills.py、live_recovery.py。
+- 只匹配持仓家族已记录的真实保护 oid；核对同一标的、Close Long/Close Short、成交方向、逐笔 startPosition、真实费用、最终净仓位为零；用原 apply_fill 写入真实成交证据并由原闭仓对账计算资金费及资本结果。重复恢复仍校验相同回执，不根据仓位变化虚构订单。
+- 剩余：Binance algoId 与实际成交订单关联的读取契约在原客户端中未找到；Hyperliquid 非完全平仓、保护成交与显式管理单交错、历史家族缺失身份绑定仍不支持自动恢复。
+- Git commit：待提交。
+
+### 本批六项父任务剩余缺口（持续 DOING）
+
+- C09：显式 SHADOW→LIVE/退出模式转换、再验证结果消费及完整交接。
+- C04：账户行情投影、专业模型实例绑定及交易角色 GBrain 召回。
+- C05：历史订单接管、历史保留期及稳定分页证据、Binance 保护成交。
+- C08：部分保护触发、原历史家族接管及完整异常恢复。
+- C07：缺失历史基线不能凭当前权益恢复；迟到资本结果顺序及未确认仓位的独立处置仍待完成。
+- T07：原生授权及紧急停止已接 owner 页面，专业工具不开放直接交易写入；其余明确的用户持仓管理动作尚未迁完。
+- 本轮保持所有实盘调度配置禁用，未修改生产运行环境或执行授权请求。仅静态源码解析与 Git diff 检查，无功能测试、构建、部署、交易或生产库写入。

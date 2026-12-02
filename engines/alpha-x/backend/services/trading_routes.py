@@ -11,6 +11,7 @@ from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
 from services.trading_execution_identity import verify_identity
+from services.trading_engines.live_mandate_settings import MandateWrite,save_mandate,emergency_stop
 from services.trading_order_review import review_order
 from services.trading_portfolio import account_positions, portfolio
 from services.trading_plan_settings import cancel_pending_entry
@@ -180,3 +181,18 @@ def read_attribution(x_quant_user_id: OwnerId, account_id: AccountId):
 @router.post('/cancel-entry')
 def cancel_entry(x_quant_user_id: OwnerId, draft: CancelShadowEntry):
     return cancel_pending_entry(x_quant_user_id, draft)
+
+
+class EmergencyStop(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+
+
+@router.post('/live-mandate')
+def write_live_mandate(x_quant_user_id:OwnerId,draft:MandateWrite):
+    return save_mandate(x_quant_user_id,draft)
+
+
+@router.post('/emergency-stop')
+def stop_live_mandate(x_quant_user_id:OwnerId,draft:EmergencyStop):
+    return emergency_stop(x_quant_user_id,draft.account_id)

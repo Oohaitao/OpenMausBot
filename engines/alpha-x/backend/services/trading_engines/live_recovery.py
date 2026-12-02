@@ -14,6 +14,7 @@ from services.evidence_hash import canonical_json,digest
 from services.trading_engines.live_execution_gate import dispatch_enabled,gate
 from services.trading_engines.live_capital import apply_closed_result,disable_mandate
 from services.trading_engines.live_closed_result import closed_result
+from services.trading_engines.live_protection_fills import confirmed_flat_exit
 from services.trading_engines.live_mandate import LiveLimits
 from services.trading_engines.live_exchange_adapters import exchange_adapter
 from services.trading_engines.live_executor import owned_protections
@@ -95,7 +96,9 @@ def recover_native_family(owner,account,root_id,*,lease):
     quantity=None
     intent=None
     cost_pending=False
+    protection_exit=None
     children=[]
+    owned=owned_protections(all_rows,root_id)
     if projection['status']=='NO_CONFIRMED_FILLS':
         if actual:
             reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
@@ -124,6 +127,12 @@ def recover_native_family(owner,account,root_id,*,lease):
             reason='LIVE_FILL_LEDGER_RECONCILIATION_REQUIRED'
     else:
         quantity,intent,children=_expected(root,rows,observations,ledger['quantity'])
+        if actual!=quantity and actual==0 and quantity:
+            protection_exit=confirmed_flat_exit(binding,wallet,root,ledger,owned)
+            if protection_exit:
+                ledger=protection_exit['ledger']
+                projection={**projection,'ledger':ledger,'protection_exit_receipts':protection_exit['receipts']}
+                quantity=decimal(ledger['quantity'])
         if actual!=quantity:
             reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
     if len(management)>1:
@@ -135,7 +144,6 @@ def recover_native_family(owner,account,root_id,*,lease):
             reason='LIVE_PROTECTION_CHANGE_REVISION_CHANGED'
         elif quantity:
             intent=p['intent']
-    owned=owned_protections(all_rows,root_id)
     if reason is None and (quantity or any(o['symbol']==symbol for o in orders['items'])):
         new_children=[child for child in children if child['id'] not in root['payload'].get('applied_position_changes',{})]
         previous=next((row for row in all_rows if row['id']==root['payload'].get('protection_revision')),None)
@@ -243,6 +251,8 @@ def recover_native_family(owner,account,root_id,*,lease):
                         payload['protection_revision']=new_children[-1]['id']
                     payload['reconciliation']['protected']=True
                 if not quantity and filled:
+                    if protection_exit:
+                        payload['native_protection_exit_receipts']=protection_exit['receipts']
                     payload['position_closed_observed_at']=payload.get('position_closed_observed_at') or int(time.time())
                     if outcome:
                         payload['native_closed_result']=outcome

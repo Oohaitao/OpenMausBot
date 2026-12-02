@@ -9,7 +9,8 @@ TERMINAL_HYPERLIQUID={'filled','canceled','rejected'}
 
 def original_fill(payload):
     # The root reconciliation quantity may have been adjusted by child orders.
-    if not payload.get('parent_id') and payload.get('applied_position_changes'):
+    if not payload.get('parent_id') and (payload.get('applied_position_changes') or
+            (payload.get('native_submission_request_hash') and payload.get('exchange_result') is not None)):
         if (payload.get('exchange_result') or {}).get('filled_quantity') is None:
             raise ValueError('LIVE_ORIGINAL_FILL_UNAVAILABLE')
         return decimal(payload['exchange_result']['filled_quantity'])

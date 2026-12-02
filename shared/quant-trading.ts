@@ -146,7 +146,14 @@ export interface TradingTrader {
   }[];
 }
 
+export interface LiveMandateLimits {
+  symbols: string[]; max_trade_risk: number; max_daily_loss: number; max_drawdown: number;
+  max_slippage: number; max_positions: number; max_orders_per_hour: number;
+  max_consecutive_losses: number; cooldown_seconds: number;
+}
+
 export interface TradingRisk {
+  execution_mode?: string;
   engine_type: string;
   native_live_observation?: { scope: string; current: boolean; checks_passed: boolean;
     blockers: string[]; completed_at: number; orders_authorized: false;
@@ -159,7 +166,7 @@ export interface TradingRisk {
     max_leverage: number; margin_per_entry: number; margin_total: number; position_portion_tolerance: number;
     entry_deviation: number; stop_min: number; take_profit_min: number; stop_risk: number;
   };
-  mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string;
+  mandate: { enabled: boolean; revision: number; exchange: QuantSource; updated_at: string; limits?: LiveMandateLimits;
     identity_status: string | null; identity_write_enabled: boolean; identity_verified_at: string | null;
     max_positions: number | null; max_daily_loss_ratio: number | null; max_drawdown_ratio: number | null } | null;
   capital: { peak_equity: Money; day_start_equity: Money; last_equity: Money; consecutive_losses: number;

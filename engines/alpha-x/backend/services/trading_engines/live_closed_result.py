@@ -2,6 +2,7 @@
 import requests
 
 from services.evidence_hash import digest
+from services.trading_engines.live_receipt_windows import read_windows
 from services.trading_plans.position_kernel import decimal
 from services.trading_venue_positions import (BINANCE_PORTFOLIO_URL,HYPERLIQUID_INFO,REQUEST_TIMEOUT,
     _binance_reader,_hyperliquid_address,_payload)
@@ -17,32 +18,35 @@ def closed_result(source,wallet,symbol,ledger):
     if source=='binance':
         pair=symbol if symbol.endswith('USDT') else symbol+'USDT'
         get=_binance_reader(wallet,synchronize=True)
-        trades=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',symbol=pair,
-                   startTime=begin,endTime=end,limit=1000)
-        records=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/income',symbol=pair,
-                    incomeType='FUNDING_FEE',startTime=begin,endTime=end,limit=1000)
-        if not isinstance(trades,list) or not isinstance(records,list) or len(trades)>=1000 or len(records)>=1000:
+        trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+            symbol=pair,startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+        records=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/income',
+            symbol=pair,incomeType='FUNDING_FEE',startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+        if trades is None or records is None:
             return {'status':'FUNDING_OR_FILL_COVERAGE_INCOMPLETE'}
-        actual={f"binance:{pair}:{r['id']}" for r in trades if r['symbol']==pair}
+        ids=[f"binance:{pair}:{r['id']}" for r in trades if r['symbol']==pair]
+        actual=set(ids)
         if any(r.get('asset')!='USDT' or r.get('symbol')!=pair or r.get('incomeType')!='FUNDING_FEE' for r in records):
             return {'status':'FUNDING_CURRENCY_OR_SCOPE_UNCONFIRMED'}
         funding=[{'id':str(r['tranId']),'at':int(r['time']),'amount':str(decimal(r['income']))}
                  for r in records]
     elif source=='hyperliquid':
         address=_hyperliquid_address(wallet)
-        def read(kind,**extra):
+        def read(kind,left,right,**extra):
             return _payload(requests.post(HYPERLIQUID_INFO,json={'type':kind,'user':address,
-                'startTime':begin,'endTime':end,**extra},timeout=REQUEST_TIMEOUT,allow_redirects=False))
-        trades=read('userFillsByTime',aggregateByTime=False)
-        records=read('userFunding')
-        if not isinstance(trades,list) or not isinstance(records,list) or len(trades)>=500 or len(records)>=500:
+                'startTime':left,'endTime':right,**extra},timeout=REQUEST_TIMEOUT,allow_redirects=False))
+        trades=read_windows(lambda left,right:read('userFillsByTime',left,right,aggregateByTime=False),
+                            begin,end,limit=500)
+        records=read_windows(lambda left,right:read('userFunding',left,right),begin,end,limit=500)
+        if trades is None or records is None:
             return {'status':'FUNDING_OR_FILL_COVERAGE_INCOMPLETE'}
-        actual={f"hyperliquid:{symbol}:{r['tid']}" for r in trades if r['coin']==symbol}
+        ids=[f"hyperliquid:{symbol}:{r['tid']}" for r in trades if r['coin']==symbol]
+        actual=set(ids)
         funding=[{'id':str(r['hash']),'at':int(r['time']),'amount':str(decimal(r['delta']['usdc']))}
                  for r in records if r.get('delta',{}).get('coin')==symbol]
     else:
         raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
-    if actual!=expected or len({r['id'] for r in funding})!=len(funding):
+    if actual!=expected or len(ids)!=len(actual) or len({r['id'] for r in funding})!=len(funding):
         return {'status':'FUNDING_OR_FILL_LINEAGE_UNCONFIRMED'}
     # Exact fill-time boundary settlements cannot be assigned without the
     # original settlement sequencing. Keep them unresolved.

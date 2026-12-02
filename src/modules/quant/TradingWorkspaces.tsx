@@ -7,7 +7,7 @@ import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
   FillAttribution, PortfolioSource, PositionCoverage, TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
-  TradingRiskReview, TradingTrader,
+  TradingRiskReview, TradingTrader, LiveMandateLimits,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -780,6 +780,86 @@ function ConnectionLinks({ connection, revision, onChanged, onRemoved }: {
   </div>;
 }
 
+const MANDATE_DEFAULTS: LiveMandateLimits = {
+  symbols: ["BTC", "ETH"], max_trade_risk: .005, max_daily_loss: .02, max_drawdown: .1,
+  max_slippage: .002, max_positions: 2, max_orders_per_hour: 4, max_consecutive_losses: 3, cooldown_seconds: 3600,
+};
+const MANDATE_FIELDS = [
+  ["max_trade_risk","trading.mandateTradeRisk",.000001,.05,.000001],
+  ["max_daily_loss","trading.dailyLossLimit",.000001,.2,.000001],
+  ["max_drawdown","trading.drawdownLimit",.000001,.5,.000001],
+  ["max_slippage","trading.mandateSlippage",.000001,.02,.000001],
+  ["max_positions","trading.mandatePositions",1,20,1],
+  ["max_orders_per_hour","trading.mandateOrderRate",1,100,1],
+  ["max_consecutive_losses","trading.mandateLossStreak",1,20,1],
+  ["cooldown_seconds","trading.mandateCooldown",0,86400,1],
+] as const;
+
+function LiveMandateEditor({accountId,data,onSaved}: {accountId:number;data:TradingRisk;onSaved:()=>void}) {
+  const [exchange,setExchange]=useState<QuantSource>(data.mandate?.exchange ?? "binance");
+  const [draft,setDraft]=useState<LiveMandateLimits>(data.mandate?.limits ?? MANDATE_DEFAULTS);
+  const [symbols,setSymbols]=useState(draft.symbols.join(", "));
+  const [enabled,setEnabled]=useState(false);
+  const [confirm,setConfirm]=useState<"save"|"stop"|null>(null);
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function submit(action:"save"|"stop") {
+    setPending(true);setError("");
+    try {
+      const body=action==="stop"?{account_id:accountId}:{
+        account_id:accountId,expected_revision:data.mandate?.revision??0,exchange,enabled,
+        authorization:enabled?"AUTO_LIVE":"SHADOW_ONLY",
+        limits:{...draft,symbols:symbols.split(",").map(value=>value.trim().toUpperCase()).filter(Boolean)},
+      };
+      await api("/api/quant/trading/"+(action==="stop"?"emergency-stop":"live-mandate"),{
+        method:"POST",body:JSON.stringify(body),
+      });
+      setEnabled(false);onSaved();
+    } catch (failure) {
+      setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));
+    } finally {setPending(false);setConfirm(null);}
+  }
+  return <Panel title="trading.mandateSettings">
+    <p className="text-sm text-ink-secondary">{t("trading.mandateSettingsHelp")}</p>
+    <form className="space-y-3" onSubmit={event=>{
+      event.preventDefault();
+      if(enabled || data.mandate?.enabled)setConfirm("save");else void submit("save");
+    }}>
+      <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.source")}
+          <select className={CONTROL} value={exchange} disabled={Boolean(data.mandate)}
+            onChange={event=>setExchange(event.target.value as QuantSource)}>
+            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.mandateSymbols")}
+          <input className={CONTROL} value={symbols} required onChange={event=>setSymbols(event.target.value)} />
+        </label>
+        {MANDATE_FIELDS.map(([key,label,min,max,step])=><label key={key} className="grid gap-1 text-xs text-ink-secondary">
+          {t(label)}
+          <input className={CONTROL} type="number" min={min} max={max} step={step} required
+            value={draft[key]} onChange={event=>setDraft(old=>({...old,[key]:Number(event.target.value)}))}/>
+        </label>)}
+      </fieldset>
+      <label className="flex gap-2 items-center text-sm">
+        <input type="checkbox" checked={enabled} disabled={pending||data.execution_mode!=="LIVE"}
+          onChange={event=>setEnabled(event.target.checked)}/>{t("trading.explicitLiveAuthorization")}
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button className={CONTROL} type="submit" disabled={pending}>{t("trading.saveMandate")}</button>
+        {data.mandate && <button className={CONTROL+" text-danger"} type="button" disabled={pending}
+          onClick={()=>setConfirm("stop")}>{t("trading.emergencyStop")}</button>}
+      </div>
+    </form>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    <ConfirmDialog open={confirm!==null} pending={pending}
+      title={t(confirm==="stop"?"trading.emergencyStop":"trading.saveMandate")}
+      body={t(confirm==="stop"||!enabled?"trading.emergencyStopHelp":"trading.explicitLiveHelp")}
+      confirmLabel={t(confirm==="stop"?"trading.emergencyStop":"trading.saveMandate")}
+      onConfirm={()=>{if(confirm)void submit(confirm);}} onCancel={()=>{if(!pending)setConfirm(null);}}/>
+  </Panel>;
+}
+
 export function RiskWorkspace() {
   const workspace = useAccountWorkspace<TradingRisk>("risk", RISK_LISTS, 30_000);
   const data = workspace.query?.data;
@@ -818,6 +898,9 @@ export function RiskWorkspace() {
           ["trading.cooldownUntil", formatTime(data.capital?.cooldown_until || null)],
         ]} />
       </Panel>
+      {workspace.account && data.engine_type==="FACTOR_DRIVEN" && <LiveMandateEditor
+        key={workspace.account.id+":"+ (data.mandate?.revision??0)} accountId={workspace.account.id}
+        data={data} onSaved={workspace.refresh}/>}
       {data.native_live_observation && <Panel title="trading.nativeLiveObservation">
         <Fields fields={[
           ["trading.observedAt", formatTime(data.native_live_observation.completed_at)],

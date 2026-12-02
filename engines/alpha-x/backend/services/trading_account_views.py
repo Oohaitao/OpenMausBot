@@ -161,7 +161,7 @@ def risk(owner, account_id):
         require_owned_account(account_id, owner, connection=connection)
         mandate = row(connection, '''
             SELECT mandate.enabled, mandate.revision, mandate.exchange, mandate.identity_binding_id,
-                mandate.policy_hash, mandate.updated_at, binding.status AS identity_status,
+                mandate.policy_hash, mandate.updated_at, mandate.limits, binding.status AS identity_status,
                 COALESCE(binding.write_enabled, false) AS identity_write_enabled,
                 binding.verified_at AS identity_verified_at,
                 mandate.limits->'max_positions' AS max_positions,
@@ -312,7 +312,7 @@ def risk(owner, account_id):
                          and heartbeat.get('configuration_revision') == str(adaptive['revision']))))
         report = {'reported_ready': verified, 'completed_at': completed, 'age_seconds': age,
                   'policy_hash': heartbeat.get('policy_hash')}
-    return {'engine_type': account['engine_type'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
+    return {'engine_type': account['engine_type'], 'execution_mode':account['execution_mode'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
             'review_snapshots': review_snapshots,'local_authorization':local_authorization,
             'native_live_observation':live_observation}

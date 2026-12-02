@@ -1,5 +1,8 @@
 """Read actual venue fill receipts using the existing authenticated clients."""
 import requests
+import time
+
+from services.trading_engines.live_receipt_windows import read_windows
 
 from services.trading_venue_positions import (
     BINANCE_PORTFOLIO_URL, HYPERLIQUID_INFO, REQUEST_TIMEOUT,
@@ -18,8 +21,14 @@ def fill_receipts(source, wallet, journal, observed):
         get = _binance_reader(wallet, synchronize=True)
         trades = get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
                      symbol=pair, orderId=order_id, limit=1000)
-        if not isinstance(trades,list) or len(trades)>=1000:
+        if not isinstance(trades,list):
             return None
+        if len(trades)>=1000:
+            trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+                symbol=pair,startTime=left,endTime=right,limit=1000),
+                int(payload['submitted_at']*1000),int(time.time()*1000),limit=1000)
+            if trades is None:
+                return None
         matched = [row for row in trades if str(row.get('orderId'))==str(order_id)]
         if any(row['symbol']!=pair or row.get('commissionAsset')!='USDT' for row in matched):
             return None
@@ -28,13 +37,13 @@ def fill_receipts(source, wallet, journal, observed):
                 for row in matched]
     if source != 'hyperliquid':
         raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
-    reply = _payload(requests.post(HYPERLIQUID_INFO, json={
-        'type':'userFillsByTime','user':_hyperliquid_address(wallet),
-        'startTime':int(payload['submitted_at']*1000),'aggregateByTime':False},
-        timeout=REQUEST_TIMEOUT,allow_redirects=False))
-    # Preserve the original conservative coverage boundary. A truncated page
-    # or unknown commission currency cannot establish complete fill costs.
-    if not isinstance(reply,list) or len(reply)>=500:
+    def fetch(left,right):
+        return _payload(requests.post(HYPERLIQUID_INFO,json={
+            'type':'userFillsByTime','user':_hyperliquid_address(wallet),
+            'startTime':left,'endTime':right,'aggregateByTime':False},
+            timeout=REQUEST_TIMEOUT,allow_redirects=False))
+    reply=read_windows(fetch,int(payload['submitted_at']*1000),int(time.time()*1000),limit=500)
+    if reply is None:
         return None
     matched=[row for row in reply if str(row.get('oid'))==str(order_id) and row.get('coin')==symbol]
     if any(row.get('feeToken')!='USDC' for row in matched):
