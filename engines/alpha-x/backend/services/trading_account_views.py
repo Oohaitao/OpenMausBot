@@ -233,6 +233,12 @@ def risk(owner, account_id):
                     j.payload->'exchange_result'->'protection'->>'tp_order_id') AS take_profit_order_id,
                 j.payload->>'ledger_status' AS ledger_status, j.payload->>'fill_cost_status' AS fill_cost_status,
                 j.payload->>'reconcile_error' AS reconcile_error,
+                j.payload->'native_reconciliation'->>'fill_cost_status' AS native_receipt_status,
+                j.payload->'native_reconciliation'->>'observed_at' AS native_receipt_observed_at,
+                j.payload->'native_reconciliation'->'historical_binding_recorded' AS native_historical_binding_recorded,
+                j.payload->'native_reconciliation'->'assessment' AS native_order_assessment,
+                j.payload->'native_fill_ledger'->>'status' AS native_ledger_status,
+                j.payload->'native_fill_ledger'->>'funding_coverage' AS native_funding_coverage,
                 j.payload->>'management_action' IS NULL AND COALESCE(j.payload->>'exchange', '') IN ('binance', 'hyperliquid')
                     AS can_review_order
             FROM adaptive_execution_journal j LEFT JOIN adaptive_execution_journal revision

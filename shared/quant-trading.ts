@@ -175,6 +175,10 @@ export interface TradingRisk {
     stop_order_id: string | null; take_profit_order_id: string | null; protection_status: string | null;
     ledger_status: string | null; fill_cost_status: string | null; reconcile_error: string | null;
     can_review_order: boolean;
+    native_receipt_status?: string | null; native_receipt_observed_at?: string | null;
+    native_historical_binding_recorded?: boolean | null;
+    native_order_assessment?: { suggested_state: string; blockers: string[] } | null;
+    native_ledger_status?: string | null; native_funding_coverage?: string | null;
     observed_protection?: { stop_loss: boolean | null; take_profit: boolean | null;
       coverage: NonNullable<PositionCoverage[QuantSource]>; checked_at: number; fully_confirmed?: boolean;
       details?: Record<string,{ present: boolean | null; quantity_matches: boolean | null; trigger_matches: boolean | null; side_matches: boolean | null }> } }[];

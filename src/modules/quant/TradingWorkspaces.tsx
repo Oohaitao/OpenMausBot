@@ -861,6 +861,18 @@ export function RiskWorkspace() {
                 ["trading.ledgerStatus", item.ledger_status ?? item.fill_cost_status],
                 ["trading.reason", item.reconcile_error],
               ]} />
+              {item.native_receipt_observed_at && <details className="py-1">
+                <summary className="cursor-pointer">{t("trading.nativeReceiptEvidence")}</summary>
+                <Fields fields={[
+                  ["trading.nativeReceiptStatus", item.native_receipt_status],
+                  ["trading.ledgerStatus", item.native_ledger_status],
+                  ["trading.nativeFundingCoverage", item.native_funding_coverage],
+                  ["trading.nativeHistoricalBinding", item.native_historical_binding_recorded == null ? null : status(item.native_historical_binding_recorded)],
+                  ["trading.orderAssessment", item.native_order_assessment?.suggested_state],
+                  ["trading.reason", item.native_order_assessment?.blockers.join(", ")],
+                  ["trading.observedAt", formatTime(Number(item.native_receipt_observed_at))],
+                ]} />
+              </details>}
               {item.observed_protection && <Fields fields={[
                 ["trading.venueObservation", t(POSITION_STATES[item.observed_protection.coverage])],
                 ["trading.observedAt", formatTime(item.observed_protection.checked_at)],

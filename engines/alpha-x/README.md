@@ -64,3 +64,7 @@
 ### Native shadow cycle (source migration)
 
 The separate shadow_cycle_worker.py and shadow_risk_worker.py are opt-in source entrypoints. Their dispatch owner flags must remain unset until exclusive ownership is confirmed and migration validation is authorized. The cycle requires an explicit positive QUANT_SHADOW_CYCLE_TOKEN_BUDGET. Risk evidence has a native-only Redis scope and configuration revision; it is not live order authorization. Account-specific market profile projection, role memory recall, live execution and admission/revalidation remain incomplete. Do not deploy or start these workers during source-only migration.
+
+### Native live receipt observation (source migration)
+
+The opt-in live_reconciliation_worker.py reads authenticated order and fill evidence using the existing capital binding and wallet. It saves native_reconciliation and native_fill_ledger in the original journal payload, without replacing original execution state, position ownership, protection proof, or mandate. A successful receipt observation is not execution permission, and funding coverage is not inferred from trade receipts. QUANT_LIVE_RECONCILIATION_OWNER must remain empty until the existing writer handoff and runtime validation are authorized. No exchange order writer or protection recovery is enabled by this worker.

@@ -17,10 +17,10 @@
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
 | C04 | 交易执行器 | TODO | DOING | C04-T01 |
-| C05 | 订单及成交对账 | DOING | DOING | C05-T01 |
+| C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04 |
 | C07 | 独立风控 | DOING | DOING | C07-T01 |
 | C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02 |
-| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01 |
+| C09 | 实盘授权及门禁 | DOING | DOING | C09-T01/T02 |
 | R03 | 决策机器人适配 | DOING | DOING | 见本方流水 |
 | T07 | 交易执行工具 | DOING | TODO | — |
 
@@ -228,3 +228,43 @@
 - 测试/构建/部署/生产业务：未执行。
 
 - 本批明确未完成：原 MatchSettings 仍限定 SHADOW；实盘账户配置及绑定写权限管理、实际 LIVE 风控证明、真实提交/回执持久化及恢复 Worker 均未接通。原生页面仅显示本地授权证据及观察建议，不构成实际授权。
+
+### 2026-12-03T01:17:22+08:00 · [C05-T02] 原交易所实际成交回执读取
+
+- 状态：CODE_DONE（交易所只读回执组件）。
+- 原源码：BinanceAdaptiveAdapter.fill_receipts、HyperliquidAdaptiveAdapter.fill_receipts。
+- 文件：trading_engines/live_receipt_reader.py。
+- 内容：复用既有认证读客户端，按已确认订单 ID 查询真实成交，保留成交 ID、数量、价格、费用和时间；分页覆盖不足或费用币种不一致时不认定完整。
+- 适配决定：Hyperliquid 手续费要求明确 USDC，缺失币种时保留未确认状态；不把其他币种费用直接当作计价币。
+- 剩余：持久化证据、周期消费、费用分页/资金费、实盘写入及保护恢复。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:17:22+08:00 · [C09-T02] 已绑定资本身份真实复核组件
+
+- 状态：CODE_DONE（认证身份读取与绑定一致性检查）。
+- 原源码：execution_identity.verify_binding / adaptive_live_executor.authorize。
+- 文件：trading_engines/live_identity_evidence.py。
+- 内容：沿用原 owner、账户、mandate、主网绑定、原加密钱包及已认证身份哈希；复核不授予写权限，也不创建新的资本身份。
+- 剩余：真实动态执行授权、独立实盘风险证明、配置管理及写入适配；此组件仅供证据读取。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:18:03+08:00 · [C05-T03] 真实回执对账持久化
+
+- 状态：CODE_DONE（对账证据持久化组件，非完整订单状态恢复）。
+- 原源码：adaptive_live_executor.reconcile_live_account、live_fill_ledger.reconcile_receipts/rebuild。
+- 文件：trading_engines/live_reconciliation.py。
+- 内容：按原根订单及子订单家族复核账户绑定与实际订单身份，网络读取在事务外完成，写入时复核原账户、加密钱包和日志内容；真实成交与费用保存在原 journal JSON 的 native_reconciliation，根订单账本预览保存在 native_fill_ledger。
+- 仅保存核对证据，不覆盖原执行状态、原保护回执、净仓位、旧账本或实盘授权。旧日志未保存资本身份时明确标记历史绑定未知。成交或费用覆盖不完整、非终态不认定账本完成；资金费尚未完整对账。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:19:00+08:00 · [C05-T04] 实盘回执证据调度及原生展示
+
+- 状态：CODE_DONE（独立证据 Worker、配置、监控与页面源码）。
+- 文件：live_reconciliation_worker.py、trading_account_views.py、service_health.py、quant.env.example、README.md、共享类型、项目监控、TradingWorkspaces.tsx、三语文案。
+- 内容：原订单家族定期核对，复用原账户 risk lease，保留历史终态缺失成本的读取；记录实际核对成功/失败和不完整家族。原风控页区分独立成交证据、建议状态、资金费覆盖；原 journal.state 不变。
+- 不启用、不注册生产服务。分页、资金费、外部成交/保护触发归属和完整实盘恢复仍未完成。真实提交与保护写入适配仍待开发，不以该 Worker 冒充完整 C04/C05/C08。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
