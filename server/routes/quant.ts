@@ -214,6 +214,8 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/) }), account: true },
   "/api/quant/strategy/match-preview": { upstream: "/strategy/match-preview",
     query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/) }), account: true },
+  "/api/quant/strategy/review-discussion": { upstream: "/strategy/review-discussion",
+    query: strategyAccount.extend({ review_id: z.uuid() }), account: true },
   "/api/quant/strategy/review-readiness": { upstream: "/strategy/review-readiness", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },

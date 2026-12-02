@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-02 23:51:19 +08:00
+- 最后更新时间：2026-12-03 00:13:50 +08:00
 - OpenMausBot 基线 commit：main @ 58dec20（已 fetch，和 origin/main 无提交差异）
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S02 与 S03
 - 当前任务：继续研究与交易业务源码迁移
-- 必做源码任务：150 项
+- 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：91 / 150
+- CODE_DONE：94 / 153
 - EXCLUDED：7 / 7
 - DOING：51
 - BLOCKED：1
 - TODO：7
-- 下一任务：B03 完整 AI_PYTHON 工作流、B06 模型决策与影子计划创建、B07 连续调度、B05 整改正式复核、C02-C09 实盘与独立风控（尚未完成）
+- 下一任务：B03 完整 AI_PYTHON 工作流、B04/B05 原 campaign 批次、B06 模型决策与影子计划创建、B07 连续调度、C02-C09 实盘与独立风控（尚未完成）
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -88,8 +88,8 @@
 | B01 | 策略定义及版本 | CODE_DONE | strategy_schema.py、holding_schema.py、strategy_versions.py、StrategyWorkspace.tsx |
 | B02 | 初始化及策略生成 | DOING | B02-01/02 已接原初始化历史、串行启动与取消及证据计数。AI_PYTHON 路径待迁移 |
 | B03 | 研究任务引擎 | DOING | B03-01 至 B03-04 已接历史、窗口、回放、候选、Professional Task 回执及取消。Python 实验历史、冻结数据及独立执行组件已迁移；完整工作流、续跑和任务接入待迁移 |
-| B04 | 回测与评估 | DOING | 已接配置窗口回放及正式验证暴露账本；原批量预留及经典回测待迁移。原窗口回放不是独立样本外证据 |
-| B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。自动审批、研究答辩及手动整改已接；整改自动正式复核及再次送审待迁移 |
+| B04 | 回测与评估 | DOING | 已接配置窗口回放及正式验证暴露账本；已接整改候选全成员正式回放预留；原 campaign 全局批次与经典回测待迁移。原窗口回放不是独立样本外证据 |
+| B05 | 验证与审批 | DOING | 正式验证、审批预检、结构化审批、正式席位及 SHADOW_PROBATION 同事务已接入。自动审批、研究答辩及手动整改已接；显式整改请求后的串行正式复核及再次送审源码已接；已接审批讨论线程；原 campaign 批次待迁移 |
 | B06 | 策略池及匹配 | DOING | 原评分、闭合因子、正式席位、手动匹配发布和不可变激活历史已接入。自动匹配 Worker、入场机会池预览与信号预留组件已接；信号预留事务已绑定因子快照，完整模型决策消费及计划创建待接 |
 | B07 | 影子交易 | DOING | 复用原影子计划历史，已接入未成交入场取消和成熟结果复盘。原入场/退出、加减仓及分钟对账组件已迁移；完整调度、独立风险 Worker 待接 |
 | B08 | 准入及再验证 | DOING | 当前准入、策略及风险证据读取已接入；已接原影子观察计算及只读准入预览，实际观察记账和状态转换仍待接 |
@@ -229,6 +229,7 @@
 | B03-03 | B03 | 闭合窗口回放任务、取消与租约 | CODE_DONE | research_jobs.py、research_worker.py、Bot 与 Python 路由 |
 | B04-01 | B04 | 原内核的历史回放、成本及回撤回执 | CODE_DONE | research_backtest.py、policy_replay.py、策略实验室 |
 | B04-02 | B04 | 正式回放的 owner 级窗口暴露账本 | CODE_DONE | validation_exposure.py、research_jobs.py、shared/quant-strategy.ts |
+| B04-03 | B04 | 整改研究候选批次冻结与全成员正式回放预留 | CODE_DONE | validation_batches.py、validation_exposure.py、review_followup.py |
 | M14-01 | M14 | 原研究资源、预设、课题、因子偏好和初始化配置 API | CODE_DONE | research_configuration.py、research_configuration_contract.py、quant_api.py、quant.ts |
 | M14-02 | M14 | 量化专用原生配置菜单和审批策略编辑 | CODE_DONE | QuantResearchSettings.tsx、QuantPage.tsx、location.ts、research_configuration.py、三语文案 |
 | B09-03 | B09 | 原账户预设、因子偏好和调度配置消费统一 | CODE_DONE | native_initialization.py、native_research_schedule.py、research_configuration.py、research_jobs.py |
@@ -249,6 +250,8 @@
 | B05-03 | B05 | 原自动审批候选发现与入队 | CODE_DONE | strategy_review.py、research_worker.py |
 | B05-04 | B05 | 研究角色对审批异议答辩及多轮裁决 | CODE_DONE | strategy_review.py、strategy_evidence.py |
 | B05-05 | B05 | 手动整改研究与原规则基线证据 | CODE_DONE | review_research.py、research_candidates.py、quant_api.py、quant.ts、StrategyEvidence.tsx |
+| B05-06 | B05 | 整改候选正式复核、再次送审及父子任务证据 | CODE_DONE | review_followup.py、review_research.py、strategy_review.py、research_worker.py、研究详情 |
+| B05-07 | B05 | 原审批与整改讨论线程、复核子任务时间线 | CODE_DONE | review_discussion.py、quant_api.py、quant.ts、StrategyEvidence.tsx、三语文案 |
 | B06-02 | B06 | 确定性匹配预览和影子账户手动发布 | CODE_DONE | strategy_match_preview.py、factor_snapshot.py、StrategyEvidence.tsx |
 | B06-03 | B06 | 原影子账户闭合周期自动匹配及 Worker 心跳 | CODE_DONE | matching_worker.py、strategy_match_preview.py、service_health.py、项目监控 |
 | B06-04 | B06 | 正式席位入场机会池、完整比较校验及信号预留组件 | CODE_DONE | entry_candidate_service.py、strategy_review.py、quant_api.py、quant.ts、StrategyEvidence.tsx |
@@ -1033,3 +1036,28 @@
 - 来源：Alpha-X entry_candidate_service、FactorSnapshotService、原 adaptive_factor_snapshots。
 - 内容：预览只读；内部消费时将重新核对的因子证据按账户、周期、时点和内容哈希保存到原快照表，信号事件引用已落库快照，失败与计划事务一起撤销。
 - 尚无完整模型比较执行与新计划创建；不运行任何业务或真实交易。
+
+### 2026-12-03 00:11:43 +08:00 · [B05-06] 整改研究正式复核及再次送审
+
+- 状态：CODE_DONE（源码），B05 父任务仍 DOING。
+- 来源：Alpha-X review_research.resubmit_qualified；适配 Bot 候选先保存 DRAFT、再独立正式回放的流程。
+- 内容：用户明确发起的新整改研究沿用冻结请求和配置，逐个正式复核合格候选；仅通过且当前定义/评估一致的版本进入原审批入口，复用已有审批，记录验证子任务、审批 ID 及拒绝原因。历史 auto_submit=false 的任务不自动开启。
+- 页面：研究详情展示整改验证与再次送审链路，不改 Bot 其他菜单。
+- 未执行测试、构建、部署、研究任务、模型调用或交易。回放仍是配置窗口证据，不冒称独立样本外。
+- 剩余：原 campaign 批次及审批讨论线程，完整 Python 工作流。
+
+### 2026-12-03 00:12:34 +08:00 · [B05-07] 审批整改讨论线程
+
+- 状态：CODE_DONE（源码）。
+- 来源：Alpha-X review_research.discussion_thread。
+- 内容：从原审批、评估及研究表追溯根审批、原模型答辩、裁决、整改研究、正式复核子任务与再次送审；不修改历史 turns。按账户选择审批后展开查询，展示真实已记录事件及后续状态。
+- 原业务适配：用户主动发起整改按钮明确显示再次送审；不自动触发历史任务。
+- 未执行测试、构建、部署、业务调用或生产数据写入。
+
+### 2026-12-03 00:13:50 +08:00 · [B04-03] 整改正式回放全成员预留
+
+- 状态：CODE_DONE（本地整改批次源码），B04/B05 父任务仍 DOING。
+- 来源：Alpha-X validation_batches.group_for_job/reserve。
+- 内容：在第一个正式验证子任务入队前固定父任务与候选成员、窗口、哈希；沿用原 system_configs 和 adaptive_validation_exposures，在 owner 锁内预留全成员；正式回放重新核对预留记录和成员身份。
+- 语义：仅正式回放前预留，训练数据已被消费；不把同批次成员当成独立复验，不回填旧在途子任务的预留时间。原跨任务 campaign 全局冻结尚未接。
+- 补齐 native 研究任务 started_at 供讨论时间线读取；没有执行任何测试、构建、部署、任务或交易。

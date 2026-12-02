@@ -72,6 +72,9 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   out_of_sample?: boolean | null;
   validation_independence?: { independent: boolean; selection_consumed?: boolean; prior_exposure_ids?: string[]; exposure_count?: number; exposure_id?: string; state?: string } | null;
   funding_status: string | null;
+  revision_parent_job_id?: string | null;
+  review_research?: { state: string; validation_jobs?: Record<string,string>; review_ids?: string[];
+    outcomes?: Record<string,{ state: string; review_id?: string; reasons?: string[] }>; rejected?: unknown[] } | null;
   steps: Array<{ id: string; seq: number; step_type: string; status: string; error_code: string | null }>;
   experiments: Array<{ id: string; state: string; strategy_version_id: string | null; error_code: string | null;
     code_sha256: string; dataset_sha256: string }>;

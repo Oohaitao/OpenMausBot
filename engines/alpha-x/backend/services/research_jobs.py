@@ -201,7 +201,7 @@ def _recover_and_claim(connection):
     step_id, lease = str(uuid4()), str(uuid4())
     started = time.time()
     phase = 'REPLAY' if result.get('operation') == 'CONFIGURED_REPLAY' else 'GENERATE_CANDIDATES'
-    result = {**result, 'phase': phase, 'step_id': step_id,
+    result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': started,
               'lease_token': lease, 'lease_expires_at': started + seconds + 30}
     _update(connection, row['id'], 'RUNNING', result)
     connection.execute(text('''

@@ -149,6 +149,11 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
           </li>)}
         </ul>
       </details>}
+      {data.review_research && <details className="rounded-lg border border-hairline p-3" open>
+        <summary className="cursor-pointer">{t("strategy.reviewFollowup")} · {data.review_research.state}</summary>
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.review_research,null,2)}</pre>
+      </details>}
+      {data.revision_parent_job_id && <p className="break-all text-xs text-ink-secondary">{t("strategy.reviewParentJob")} · {data.revision_parent_job_id}</p>}
       {data.candidates.length > 0 && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.researchCandidates")}</summary>
         <ul className="divide-y divide-hairline">

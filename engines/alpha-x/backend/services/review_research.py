@@ -56,6 +56,8 @@ def request_revision(owner,account,review_id):
                  if review['definition']['symbols']==[item.symbol] and review['definition']['market_sources']==[item.market_source]]
         if len(matches)!=1:
             raise ValueError('REVIEW_RESEARCH_CONFIGURATION_SCOPE_MISMATCH')
+        if matches[0].research_mode=='TEMPLATE':
+            raise ValueError('REVIEW_RESEARCH_AI_MODE_REQUIRED')
         binding('research')
         request,window,snapshot=prepare_job(connection,owner,account_row,matches[0])
         feedback={'source_review_id':review_id,'source_strategy_version_id':review['strategy_version_id'],
@@ -69,6 +71,6 @@ def request_revision(owner,account,review_id):
         result={'dispatcher':DISPATCHER,'operation':'CANDIDATE_RESEARCH','phase':'QUEUED',
                 'trigger':'APPROVAL_RESEARCH','review_revision_of':review_id,'parent_version_id':review['strategy_version_id'],
                 'window_resolution':window,'configuration_snapshot':snapshot,'review_feedback':feedback,
-                'review_feedback_hash':digest(feedback),'review_research':{'state':'QUEUED','auto_submit':False,'review_ids':[]}}
+                'review_feedback_hash':digest(feedback),'review_research':{'state':'QUEUED','auto_submit':True,'review_ids':[]}}
         job=insert_job(connection,owner,account,'RESEARCH',request.model_dump(),result,key)
         return {'job_id':job,'state':'REQUESTED'}

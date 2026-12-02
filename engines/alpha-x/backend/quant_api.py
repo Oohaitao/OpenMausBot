@@ -51,6 +51,7 @@ from services.strategy_match_preview import match_preview, publish_match
 from services.entry_candidate_service import preview as entry_pool_preview
 from services.strategy_review import readiness as review_readiness, submit_review
 from services.review_research import request_revision
+from services.review_discussion import discussion_thread
 from services.strategy_initializations import initialization_detail, list_initializations
 from services.strategy_research_history import list_research_jobs, research_job_detail
 from services.strategy_versions import list_templates, list_versions, save_draft
@@ -381,6 +382,11 @@ def strategy_publish_match(payload: MatchPublication, x_quant_user_id: QuantUser
         return publish_match(x_quant_user_id, payload.account_id, payload.source, payload.symbol)
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/review-discussion')
+def strategy_review_discussion(account_id: AccountId, review_id: UUID, x_quant_user_id: QuantUserId):
+    return discussion_thread(x_quant_user_id, account_id, str(review_id))
 
 
 @app.get('/strategy/review-readiness')

@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from services.research_jobs import require_research_dispatch_owner, run_once
 from services.native_initialization import advance
+from services.review_followup import dispatch_review_followups
 from services.native_reflection import run_reflection_once
 from services.native_research_schedule import dispatch_due_research
 from services.strategy_review import dispatch_automatic_reviews, run_review_once
@@ -20,6 +21,7 @@ def main():
     require_research_dispatch_owner()
     while True:
         try:
+            dispatch_review_followups()
             advance()
             dispatch_due_research()
             write_cache(RESEARCH_WORKER_KEY, {'observed_at': int(time.time())}, 180)

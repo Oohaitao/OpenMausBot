@@ -8,6 +8,7 @@ from sqlalchemy import text
 from database.connection import strategy_write_engine
 from services.evidence_hash import canonical_json, digest
 from services.strategy_backtester import EVALUATOR_VERSION, VALIDATION_COST_POLICY
+from services.validation_batches import require_member
 
 
 def register(job, request, version):
@@ -18,6 +19,8 @@ def register(job, request, version):
             'start':request.start,'end':request.end}
     with strategy_write_engine().begin() as connection:
         connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), args)
+        group = job['result'].get('validation_group')
+        group_proof = require_member(connection, group, job, request, version) if group else {}
         saved = connection.execute(text("""
             SELECT payload FROM adaptive_validation_exposures WHERE id=:id
         """),args).scalar_one_or_none()
@@ -57,7 +60,7 @@ def register(job, request, version):
             'cost_parameters_hash':digest({'fee_rate':request.fee_rate,'slippage':request.slippage,
                 'funding_rate':request.funding_rate,'execution_exchange':request.execution_exchange}),
             'evaluator_version':EVALUATOR_VERSION,'exposed_at':time.time(),
-            'exposure_reason':'CONFIGURED_WINDOW_REPLAY','exposure_id':identity,'research_job_id':job['id']}
+            'exposure_reason':'CONFIGURED_WINDOW_REPLAY','exposure_id':identity,'research_job_id':job['id'],**group_proof}
         connection.execute(text("""
             INSERT INTO adaptive_validation_exposures
               (id,owner_id,strategy_version_id,symbol,market_source,window_start,window_end,family_hash,payload,created_at)

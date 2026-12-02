@@ -38,7 +38,8 @@ def research_job_detail(owner_id, account_id, job_id):
                    result -> 'report' -> 'validation_independence' AS validation_independence,
                    result -> 'report' ->> 'replay_hash' AS replay_hash,
                    result -> 'report' ->> 'funding_status' AS funding_status,
-                   result -> 'bot_origin' AS bot_origin, result -> 'professional_receipt' AS professional_receipt
+                   result -> 'bot_origin' AS bot_origin, result -> 'professional_receipt' AS professional_receipt,
+                   result -> 'review_research' AS review_research, result ->> 'revision_parent_job_id' AS revision_parent_job_id
             FROM adaptive_strategy_research_jobs
             WHERE id = :job AND owner_id = :owner AND account_id = :account
         '''), parameters).mappings().one_or_none()

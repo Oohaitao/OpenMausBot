@@ -169,11 +169,18 @@ def readiness(owner, account, version_id):
     }
 
 
-def submit_review(owner, account, version_id, *, automatic=False):
+def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None):
     if not owns_ecosystem_dispatch():
         raise ValueError('ECOSYSTEM_DISPATCH_DISABLED')
     with strategy_write_engine().begin() as connection:
         evidence = _evidence(connection, owner, account, version_id, lock=True)
+        if expected_evaluation is not None and evidence['evaluation_id']!=expected_evaluation:
+            return {'state':'UNAVAILABLE','gate_blockers':['CURRENT_EVALUATION_CHANGED']}
+        if expected_evaluation is not None and not connection.execute(text("""
+            SELECT EXISTS (SELECT 1 FROM account_agent_configs WHERE account_id=:account
+                AND agent_key='approval' AND enabled IS TRUE)
+        """),{'account':account}).scalar_one():
+            return {'state':'UNAVAILABLE','gate_blockers':['APPROVAL_AGENT_DISABLED']}
         if automatic and not evidence['policy'].auto_review:
             return {'state':'UNAVAILABLE','gate_blockers':['AUTO_REVIEW_DISABLED']}
         if evidence['blockers']:

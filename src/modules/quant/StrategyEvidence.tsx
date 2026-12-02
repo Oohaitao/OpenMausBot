@@ -84,6 +84,7 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
           <p className="break-all text-xs text-ink-secondary" translate="no">{review.strategy_version_id}</p>
           {account && review.state === "REVISION_REQUIRED" &&
             <RevisionControl account={account.id} review={review.id} />}
+          {account && <ReviewDiscussion account={account.id} review={review.id} revision={revision + refresh} />}
           <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(review, null, 2)}</pre>
           </details>
@@ -91,6 +92,33 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
       </EvidenceList>
     </>}
   </div>;
+}
+
+function ReviewDiscussion({ account, review, revision }: { account: number; review: string; revision: number }) {
+  const [open, setOpen] = useState(false);
+  const discussion = useQuantQuery<{ root_review_id: string; has_active_followups: boolean;
+    events: Array<{ id: string; type: string; at?: string; speaker?: string; state?: string; [key: string]: unknown }> }>(
+    open ? "/api/quant/strategy/review-discussion?" + new URLSearchParams({
+      account_id: String(account), review_id: review
+    }) : null, revision, ["events"], 15_000);
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer">{t("strategy.reviewDiscussion")}</summary>
+    {discussion?.error && <p role="alert" className="text-danger text-xs">{discussion.error}</p>}
+    {open && !discussion?.data && !discussion?.error && <p role="status" className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
+    {discussion?.data && <div className="space-y-2">
+      <p className="text-xs text-ink-secondary break-all">{discussion.data.root_review_id}
+        {discussion.data.has_active_followups && " · " + t("strategy.reviewFollowupsActive")}</p>
+      <ol className="space-y-2 border-l border-hairline pl-3">
+        {discussion.data.events.map(({id,type,at,speaker,state,...evidence}) => <li key={id} className="space-y-1 text-sm">
+          <p className="font-medium" translate="no">{[type,speaker,state].filter(Boolean).join(" · ")}</p>
+          <p className="text-xs text-ink-secondary">{at}</p>
+          <details><summary className="cursor-pointer text-xs">{t("strategy.evidence")}</summary>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(evidence,null,2)}</pre>
+          </details>
+        </li>)}
+      </ol>
+    </div>}
+  </details>;
 }
 
 function RevisionControl({ account, review }: { account: number; review: string }) {
