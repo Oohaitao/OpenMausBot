@@ -16,14 +16,17 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
     if role not in ('analysis','decision'):
         raise ValueError('CYCLE_ROLE_INVALID')
     run_id=str(uuid5(NAMESPACE_URL,f"openmausbot:quant-cycle:{envelope['cycle_id']}:{role}"))
-    args={'run':run_id,'account':account,'owner':owner,'role':role,'snapshot':envelope['snapshot_id']}
-    metadata={'engine_type':'FACTOR_DRIVEN','execution_mode':'SHADOW','cycle_id':envelope['cycle_id'],
+    mode=envelope['execution_mode']
+    if mode not in ('SHADOW','LIVE'):
+        raise ValueError('CYCLE_EXECUTION_MODE_INVALID')
+    args={'run':run_id,'account':account,'owner':owner,'role':role,'snapshot':envelope['snapshot_id'],'mode':mode}
+    metadata={'engine_type':'FACTOR_DRIVEN','execution_mode':mode,'cycle_id':envelope['cycle_id'],
               'snapshot_hash':digest(facts),'request_facts':facts}
     started=time.monotonic()
     with trading_write_engine().begin() as connection:
         timeout=connection.execute(text("""
             SELECT c.timeout_seconds FROM account_agent_configs c JOIN accounts a ON a.id=c.account_id
-            WHERE c.account_id=:account AND a.user_id=:owner AND a.execution_mode='SHADOW'
+            WHERE c.account_id=:account AND a.user_id=:owner AND a.execution_mode=:mode
               AND a.is_deleted IS FALSE AND c.agent_key=:role AND c.enabled IS TRUE
         """),args).scalar_one_or_none()
         if timeout is None or timeout<=0:
@@ -47,7 +50,7 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
     try:
         result,receipt=run_professional(role,f'quant-cycle-{run_id}',
             'Return the original adaptive structured contract. Use only supplied evidence and approved strategy rules. '
-            'This is a SHADOW simulation. The platform alone evaluates intents and controls execution. '
+            f'This is a {mode} account. The platform alone evaluates intents and controls execution. '
             'Return WAIT or no selection when evidence is insufficient.',
             facts,schema.model_json_schema(),token_budget,
             business_ref={'module':'quant','kind':'trading_cycle','id':run_id})

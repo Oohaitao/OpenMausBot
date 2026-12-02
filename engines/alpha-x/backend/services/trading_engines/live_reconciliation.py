@@ -25,14 +25,14 @@ def owns_dispatch():
     return os.getenv('QUANT_LIVE_RECONCILIATION_OWNER')=='openmausbot'
 
 
-def family(connection,account,root_id,*,lock=False):
+def family(connection,account,root_id,*,lock=False,include_management=False):
     rows=[dict(row) for row in connection.execute(text("""
         SELECT id,account_id,strategy_version_id,client_order_id,state,payload,updated_at
         FROM adaptive_execution_journal
         WHERE account_id=:account AND (id=:root OR payload->>'parent_id'=:root)
-          AND payload->>'management_action' IS NULL
+          AND (:include_management OR payload->>'management_action' IS NULL)
         ORDER BY id
-    """+(' FOR UPDATE' if lock else '')),{'account':account,'root':root_id}).mappings()]
+    """+(' FOR UPDATE' if lock else '')),{'account':account,'root':root_id,'include_management':include_management}).mappings()]
     root=next((row for row in rows if row['id']==root_id),None)
     if not root or root['payload'].get('parent_id') or root['payload'].get('closing'):
         raise ValueError('LIVE_ORIGINAL_POSITION_JOURNAL_REQUIRED')
@@ -66,7 +66,7 @@ def observe_receipt(binding,wallet,journal):
                 'prior_confirmed_receipts':prior.get('fill_receipts',prior.get('prior_confirmed_receipts',[]))}
     cumulative=decimal(observed['filled_quantity'])
     receipts=[] if cumulative==0 else fill_receipts(venue,wallet,journal,observed)
-    previous={'fill_receipts':prior.get('fill_receipts',[])} if same_binding and prior.get('order_id')==observed['order_id'] else {}
+    previous={'fill_receipts':prior.get('fill_receipts',prior.get('prior_confirmed_receipts',[]))} if same_binding and prior.get('order_id')==observed['order_id'] else {}
     costs=ingest(previous,receipts,cumulative)
     return {**evidence,**costs}
 

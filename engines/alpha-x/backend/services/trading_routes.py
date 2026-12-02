@@ -6,7 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from services.strategy_schema import ExecutionTimeframe, MatchingTimeframe
-from services.trading_account_views import attribution, connection_probe, connections, risk, trader
+from services.trading_account_views import attribution, connection_probe, connections, risk, trader, plan_evidence
 from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
@@ -155,6 +155,16 @@ def write_risk_settings(x_quant_user_id: OwnerId, draft: RiskSettingsWrite):
 @router.post('/review-risk')
 def review_recorded_risk(x_quant_user_id: OwnerId, draft: RiskReview):
     return review_risk(x_quant_user_id, draft)
+
+
+@router.get('/plan-evidence')
+def read_plan_evidence(x_quant_user_id: OwnerId,account_id: AccountId):
+    return plan_evidence(x_quant_user_id,account_id)
+
+
+@router.get('/review-order')
+def read_order_review_tool(x_quant_user_id: OwnerId, account_id: AccountId, id: UUID):
+    return review_order(x_quant_user_id, account_id, id)
 
 
 @router.post('/review-order')

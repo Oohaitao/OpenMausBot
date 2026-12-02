@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis,write_cache
 from services.trading_engines.live_risk_observation import heartbeat_key,observe_account
+from services.trading_engines.live_capital import owns_capital,refresh_capital
 
 log=logging.getLogger(__name__)
 HEARTBEAT='quant:worker:live-risk-observation'
@@ -35,6 +36,17 @@ class Runtime:
         while owns_dispatch() and not stop.is_set():
             started=time.monotonic()
             try:
+                if owns_capital():
+                    namespace=os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')
+                    lease=market_redis().lock(f'{namespace}:cycle:risk:{account}',timeout=120,blocking_timeout=0)
+                    if not lease.acquire(blocking=False):
+                        stop.wait(interval)
+                        continue
+                    try:
+                        refresh_capital(owner,account,lease=lease)
+                    finally:
+                        if lease.owned():
+                            lease.release()
                 report=observe_account(owner,account)
                 completed=time.monotonic()
                 # A completed observation can still be too slow or stale.

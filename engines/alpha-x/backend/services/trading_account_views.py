@@ -245,8 +245,10 @@ def risk(owner, account_id):
                 revision.client_order_id AS protection_client_id,
                 j.payload->'intent'->>'symbol' AS symbol,
                 COALESCE(j.payload->>'position_action', j.payload->>'management_action') AS position_action,
-                j.payload->'intent'->>'stop_loss' AS stop_loss,
-                j.payload->'intent'->>'take_profit' AS take_profit,
+                COALESCE(revision.payload->'protection_result'->>'stop_loss_trigger',
+                    j.payload->'protection_result'->>'stop_loss_trigger',j.payload->'intent'->>'stop_loss') AS stop_loss,
+                COALESCE(revision.payload->'protection_result'->>'take_profit_trigger',
+                    j.payload->'protection_result'->>'take_profit_trigger',j.payload->'intent'->>'take_profit') AS take_profit,
                 COALESCE(j.payload->'reconciliation'->>'order_id', j.payload->'exchange_result'->>'order_id') AS order_id,
                 COALESCE(j.payload->'reconciliation'->>'filled_quantity',
                     j.payload->'exchange_result'->>'filled_quantity') AS filled_quantity,
@@ -409,3 +411,16 @@ def attribution(owner, account_id):
             'hyperliquid_equity': snapshot_status,
             'strategy_performance': _strategy_performance(plans, live_ledgers),
             'performance': {source: _performance(items) for source, items in history.items()}}
+
+def plan_evidence(owner,account_id):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id,owner,connection=connection)
+        params={'account':account_id}
+        plans=rows(connection, """SELECT id,symbol,origin_strategy_version_id,state,revision,execution_mode,
+            created_at,payload FROM adaptive_trading_plans
+            WHERE account_id=:account ORDER BY created_at DESC,id DESC LIMIT 100""",params)
+        journals=rows(connection, """SELECT id,strategy_version_id,intent_id,client_order_id,state,
+            updated_at,payload FROM adaptive_execution_journal
+            WHERE account_id=:account ORDER BY updated_at DESC,id DESC LIMIT 100""",params)
+    return {'plans':plans,'execution_journal':journals,'limit_per_collection':100,
+            'authority':'READ_ONLY','orders_authorized':False}

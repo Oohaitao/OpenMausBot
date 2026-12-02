@@ -72,3 +72,7 @@ The opt-in live_reconciliation_worker.py reads authenticated order and fill evid
 ### Independent live risk observation (source migration)
 
 The optional live_risk_observation_worker.py reads authenticated account balance, positions, protections and existing capital/risk records. It produces a distinct native observation, never the original execution-ready heartbeat. Observations are invalidated by changed account/journal/capital context or expiry. Leave QUANT_LIVE_RISK_OBSERVATION_OWNER unset during source migration. It does not create capital baselines, change mandates, send or recover orders, or grant execution permission.
+
+### Native LIVE execution integration (source migration only)
+
+The existing cycle worker has an opt-in LIVE lane, using the native execution gate, durable entry signal/journal transaction, and the two venue adapters. Existing receipt reconciliation consumes native protection-management records, performs owned protection recovery and holding-expiry actions, and retains unresolved history and incomplete cost coverage. The existing risk lane manages native capital state. All LIVE execution and owner settings remain disabled/unset in quant.env.example. Historical execution families, venue-triggered protection fill lineage, long receipt windows, account-specific model/market context and runtime acceptance are not complete. Do not deploy or start these workers during source-only migration.

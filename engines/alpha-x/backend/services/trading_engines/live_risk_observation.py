@@ -87,7 +87,8 @@ def _protection_record(root,journals,source):
             'client_order_id':root['client_order_id'],
             'protection_client_id':revision['client_order_id'] if revision else None,
             'stop_order_id':protection.get('sl_order_id'),'take_profit_order_id':protection.get('tp_order_id'),
-            'stop_loss':payload['intent'].get('stop_loss'),'take_profit':payload['intent'].get('take_profit')}
+            'stop_loss':protection.get('stop_loss_trigger',payload['intent'].get('stop_loss')),
+            'take_profit':protection.get('take_profit_trigger',payload['intent'].get('take_profit'))}
 
 
 def assess(context,balance,positions,orders,now):
@@ -108,9 +109,14 @@ def assess(context,balance,positions,orders,now):
         reasons.append('LIVE_POSITION_OR_ORDER_COVERAGE_INCOMPLETE')
     if any(row['state'] in UNRESOLVED for row in journals):
         reasons.append('LIVE_UNRESOLVED_ORDER')
+    if any(row['state']=='RECONCILED' and not row['payload'].get('parent_id')
+           and row['payload'].get('native_submission_request_hash')
+           and row['payload'].get('position_closed_observed_at')
+           and row['payload'].get('capital_outcome_status')!='RECORDED' for row in journals):
+        reasons.append('LIVE_CLOSED_CAPITAL_OUTCOME_PENDING')
     if sum((row['payload'].get('submitted_at') or 0)>now-3600 for row in journals)>=limits.max_orders_per_hour:
         reasons.append('LIVE_ORDER_RATE_LIMIT')
-    if len(positions['items'])>=limits.max_positions:
+    if len(positions['items'])>limits.max_positions:
         reasons.append('LIVE_POSITION_COUNT_LIMIT')
     actual=[]
     claimed=set()

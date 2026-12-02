@@ -1,4 +1,4 @@
-"""Opt-in order receipt evidence collection; no exchange write methods."""
+"""Existing reconciliation worker; formal native recovery requires explicit writer ownership."""
 import logging
 import os
 import time
@@ -12,6 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis,write_cache
 from services.trading_engines.live_reconciliation import owns_dispatch,reconcile_family
+from services.trading_engines.live_execution_gate import dispatch_enabled
+from services.trading_engines.live_recovery import recover_native_family,close_expired_position
 
 log=logging.getLogger(__name__)
 HEARTBEAT='quant:worker:live-reconciliation'
@@ -26,7 +28,8 @@ def tick():
         raise ValueError('LIVE_RECONCILIATION_LEASE_UNAVAILABLE')
     with read_engine().connect() as connection:
         roots=connection.execute(text("""
-            SELECT a.user_id,a.id AS account_id,j.id
+            SELECT a.user_id,a.id AS account_id,j.id,
+                j.payload->>'native_submission_request_hash' AS native_request_hash
             FROM adaptive_execution_journal j JOIN accounts a ON a.id=j.account_id
             JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
             WHERE a.engine_type='FACTOR_DRIVEN' AND NOT a.is_deleted
@@ -34,6 +37,9 @@ def tick():
               AND j.payload->>'closing' IS DISTINCT FROM 'true'
               AND j.payload->>'exchange'=m.exchange
               AND (j.state IN ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED')
+                OR (j.payload->>'native_submission_request_hash' IS NOT NULL AND j.state='RECONCILED'
+                    AND j.payload->>'position_closed_observed_at' IS NOT NULL
+                    AND COALESCE(j.payload->>'capital_outcome_status','')<>'RECORDED')
                 OR EXISTS (SELECT 1 FROM adaptive_execution_journal child
                    WHERE child.account_id=j.account_id AND
                     (child.id=j.id OR child.payload->>'parent_id'=j.id)
@@ -44,7 +50,7 @@ def tick():
             ORDER BY a.id,j.id
         """)).mappings().all()
     namespace=os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')
-    processed=failed=incomplete=0
+    processed=failed=incomplete=recovered=0
     for root in roots:
         if not owns_dispatch():
             break
@@ -55,7 +61,14 @@ def tick():
             if not lease.acquire(blocking=False):
                 continue
             try:
-                result=reconcile_family(root['user_id'],root['account_id'],root['id'],lease=lease)
+                if root['native_request_hash'] and dispatch_enabled():
+                    result=recover_native_family(root['user_id'],root['account_id'],root['id'],lease=lease)
+                    recovered+=int(result['state']!='RECONCILIATION_REQUIRED')
+                    incomplete+=int(result['state']=='RECONCILIATION_REQUIRED')
+                    if result['state']=='PROTECTED':
+                        close_expired_position(root['user_id'],root['account_id'],root['id'],lease=lease)
+                else:
+                    result=reconcile_family(root['user_id'],root['account_id'],root['id'],lease=lease)
                 processed+=1
                 incomplete+=int(result['receipt_status'] not in ('ACTUAL_FILL_LEDGER_FUNDING_SEPARATE','NO_CONFIRMED_FILLS'))
             finally:
@@ -66,7 +79,8 @@ def tick():
             log.warning('Live receipt observation failed for journal %s (%s)',root['id'],type(error).__name__)
     return {'eligible_families':len(roots),'observed_families':processed,
             'failed_families':failed,'incomplete_families':incomplete,
-            'orders_submitted':0,'authority':'OBSERVATION_ONLY'}
+            'recovered_native_families':recovered,
+            'authority':'NATIVE_RECOVERY' if dispatch_enabled() else 'OBSERVATION_ONLY'}
 
 
 def main():

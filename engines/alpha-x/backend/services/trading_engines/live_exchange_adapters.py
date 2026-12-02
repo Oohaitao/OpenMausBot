@@ -1,6 +1,6 @@
 """Alpha-X's two adaptive execution adapters, on the native account contracts.
 
-Source migration only: there is no worker, API or tool calling this factory.
+Source migration only: internal live cycle and recovery may call this factory after handoff.
 The caller must supply the original capital/position authorization fence.
 """
 import math
@@ -69,7 +69,7 @@ class Adapter:
             try:
                 protection=self.protect(symbol,quantity,side=='buy',intent,client_id)
                 result.update(protection=protection,protected=protection['status']=='protected')
-            except (ValueError,RuntimeError,RequestException) as error:
+            except (ValueError,RuntimeError,RequestException,KeyError,TypeError) as error:
                 result['protection_error']=type(error).__name__
         return result
 
@@ -94,6 +94,14 @@ class BinanceAdaptiveAdapter(Adapter):
         return self.client.replace_position_protection(symbol,float(intent['stop_loss']),
             float(intent['take_profit']),position_size=quantity,is_long=is_buy,
             protection_link_id=client_id,allowed_protection_ids=self.owned_protection_ids)
+
+    def cancel_owned_protection(self,symbol,order):
+        if (order['symbol']!=symbol or not order['reduce_only'] or order['trigger_price'] is None
+                or not order['id'].startswith('binance:algo:')
+                or str(order['order_id']) not in self.owned_protection_ids):
+            raise ValueError('LIVE_PROTECTION_OWNERSHIP_REQUIRED')
+        self.guard(closing=True)
+        self.client.cancel_algo_order(symbol,int(order['order_id']))
 
     def submit(self,symbol,side,quantity,reference,intent,client_id,slippage,closing):
         self.guard(closing=closing)
@@ -229,7 +237,8 @@ class HyperliquidAdaptiveAdapter(Adapter):
             raise ValueError('LIVE_PROTECTION_LEASE_LOST')
         for _,_,raw in expected.values():
             redis.delete(f'hyperliquid:protection:submission:{capital}:{raw}')
-        result.update(status='protected')
+        result.update(status='protected',stop_loss_trigger=str(expected['sl'][1]),
+                      take_profit_trigger=str(expected['tp'][1]))
         return result
 
     @staticmethod
@@ -238,6 +247,14 @@ class HyperliquidAdaptiveAdapter(Adapter):
                 and order.get('side')==('A' if is_buy else 'B')
                 and decimal(order['sz'])==decimal(size)
                 and decimal(order['triggerPx'])==decimal(trigger))
+
+    def cancel_owned_protection(self,symbol,order):
+        if (order['symbol']!=symbol or not order['reduce_only'] or order['trigger_price'] is None
+                or not order['id'].startswith('hyperliquid::')
+                or str(order['order_id']) not in self.owned_protection_ids):
+            raise ValueError('LIVE_PROTECTION_OWNERSHIP_REQUIRED')
+        self.guard(closing=True)
+        self.exchange.cancel(symbol,int(order['order_id']))
 
     def submit(self,symbol,side,quantity,reference,intent,client_id,slippage,closing):
         if not client_id or side not in ('buy','sell'):

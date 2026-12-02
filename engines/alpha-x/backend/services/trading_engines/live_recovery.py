@@ -1,0 +1,303 @@
+"""Formal native journal reconciliation and owned-position protection recovery.
+
+Only native execution families are written by this path. Historical Alpha-X
+families retain their existing evidence-only reconciliation.
+"""
+import time
+from datetime import datetime,timezone
+
+from sqlalchemy import text
+from requests.exceptions import RequestException
+from redis.exceptions import RedisError
+
+from services.evidence_hash import canonical_json,digest
+from services.trading_engines.live_execution_gate import dispatch_enabled,gate
+from services.trading_engines.live_capital import apply_closed_result,disable_mandate
+from services.trading_engines.live_closed_result import closed_result
+from services.trading_engines.live_mandate import LiveLimits
+from services.trading_engines.live_exchange_adapters import exchange_adapter
+from services.trading_engines.live_executor import owned_protections
+from services.trading_engines.live_identity_evidence import scope,verify
+from services.trading_engines.live_reconciliation import family,observe_receipt,project_ledger
+from services.trading_engines.live_risk_observation import frozen_context
+from services.trading_plans.position_kernel import decimal
+from services.trading_settings import trading_write_engine
+from services.trading_venue_positions import observe_positions,observe_open_orders
+
+
+def _write(connection,account,row,state,payload):
+    connection.execute(text("""
+        UPDATE adaptive_execution_journal SET state=:state,payload=CAST(:payload AS json),updated_at=:stamp
+        WHERE account_id=:account AND id=:id
+    """),{'account':account,'id':row['id'],'state':state,'payload':canonical_json(payload),
+          'stamp':datetime.now(timezone.utc).isoformat()})
+
+
+
+
+def _native(rows,binding):
+    return all(row['payload'].get('native_submission_request_hash')
+               and row['payload'].get('identity_binding_id')==binding['identity_binding_id']
+               and row['payload'].get('capital_identity_digest')==binding['canonical_identity_digest']
+               and row['payload'].get('exchange')==binding['exchange'] for row in rows)
+
+
+def _expected(root,rows,observations,quantity):
+    quantity=decimal(quantity)
+    intent=dict(root['payload']['intent'])
+    filled_children=[r for r in rows if r['id']!=root['id'] and decimal(observations[r['id']]['filled_quantity'])>0]
+    ordered=sorted(filled_children,key=lambda r:(r['payload']['submitted_at'],r['id']))
+    for child in ordered:
+        if child['payload']['position_action']=='ADD' and child['id'] not in root['payload'].get('applied_position_changes',{}):
+            intent.update(stop_loss=child['payload']['intent']['stop_loss'],
+                          take_profit=child['payload']['intent']['take_profit'])
+    return quantity,intent,ordered
+
+
+def recover_native_family(owner,account,root_id,*,lease):
+    if not dispatch_enabled() or not lease.owned():
+        raise ValueError('LIVE_RECOVERY_DISABLED_OR_LEASE_LOST')
+    engine=trading_write_engine()
+    with engine.begin() as connection:
+        binding,wallet=scope(connection,owner,account)
+        root,all_rows=family(connection,account,root_id,include_management=True)
+        rows=[row for row in all_rows if not row['payload'].get('management_action')]
+        management=[row for row in all_rows if row['payload'].get('management_action')
+                    and row['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED')]
+        if not _native(all_rows,binding):
+            raise ValueError('LIVE_HISTORICAL_EXECUTION_FAMILY_READ_ONLY')
+        symbol=root['payload']['intent']['symbol']
+        if any(row['strategy_version_id']!=root['strategy_version_id'] or
+               row['payload']['intent']['symbol']!=symbol for row in all_rows):
+            raise ValueError('LIVE_POSITION_LINEAGE_CHANGED')
+        gate(connection,owner,account,root['strategy_version_id'],symbol,closing=True,lease=lease)
+        context=frozen_context(connection,owner,account)
+        if any(j['id'] not in {r['id'] for r in all_rows}
+                and j['payload'].get('intent',{}).get('symbol')==symbol
+                and j['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED')
+                for j in context['journals']):
+            raise ValueError('LIVE_OTHER_SYMBOL_FAMILY_UNRESOLVED')
+        frozen=digest(all_rows)
+    verify(binding,wallet)
+    observations={row['id']:observe_receipt(binding,wallet,row) for row in rows}
+    projection=project_ledger(root,rows,observations)
+    proof=observe_positions(binding['exchange'],wallet)
+    orders=observe_open_orders(binding['exchange'],wallet)
+    if proof['status']!='available' or orders['status']!='available':
+        raise ValueError('LIVE_RECOVERY_OBSERVATION_UNAVAILABLE')
+    matching=[p for p in proof['items'] if p['symbol']==symbol]
+    if len(matching)>1 or (binding['exchange']=='hyperliquid' and any(not p['id'].startswith(':') for p in matching)):
+        raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
+    actual=decimal(matching[0]['quantity']) if matching else decimal(0)
+    ledger=projection.get('ledger')
+    protection=None
+    reason=None
+    quantity=None
+    intent=None
+    cost_pending=False
+    children=[]
+    if projection['status']=='NO_CONFIRMED_FILLS':
+        if actual:
+            reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
+        quantity=decimal(0)
+    elif projection['status']!='ACTUAL_FILL_LEDGER_FUNDING_SEPARATE' or not ledger:
+        # Known cumulative quantities and ownership are enough to restore
+        # protection. Missing fee receipts still block new risk and final PnL.
+        if all(proof['assessment']['terminal'] and not proof['assessment']['blockers']
+               and proof.get('filled_quantity') is not None for proof in observations.values()):
+            total=decimal(observations[root_id]['filled_quantity'])
+            for child in rows:
+                if child['id']==root_id:
+                    continue
+                action=child['payload']['position_action']
+                if action not in ('ADD','REDUCE','CLOSE'):
+                    raise ValueError('LIVE_POSITION_ACTION_INVALID')
+                total+=decimal(observations[child['id']]['filled_quantity'])*(1 if action=='ADD' else -1)
+            if total<0:
+                raise ValueError('LIVE_POSITION_REDUCTION_EXCEEDS_OWNERSHIP')
+            signed=total*(1 if root['payload']['intent']['operation']=='buy' else -1)
+            quantity,intent,children=_expected(root,rows,observations,signed)
+            cost_pending=True
+            if actual!=quantity:
+                reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
+        else:
+            reason='LIVE_FILL_LEDGER_RECONCILIATION_REQUIRED'
+    else:
+        quantity,intent,children=_expected(root,rows,observations,ledger['quantity'])
+        if actual!=quantity:
+            reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
+    if len(management)>1:
+        reason='LIVE_PROTECTION_CHANGE_CONFLICT'
+    change=management[0] if len(management)==1 else None
+    if change and reason is None:
+        p=change['payload']
+        if p['expected_parent_revision']!=root['payload'].get('position_revision',0) or (quantity and decimal(p['quantity'])!=abs(quantity)):
+            reason='LIVE_PROTECTION_CHANGE_REVISION_CHANGED'
+        elif quantity:
+            intent=p['intent']
+    owned=owned_protections(all_rows,root_id)
+    if reason is None and (quantity or any(o['symbol']==symbol for o in orders['items'])):
+        new_children=[child for child in children if child['id'] not in root['payload'].get('applied_position_changes',{})]
+        previous=next((row for row in all_rows if row['id']==root['payload'].get('protection_revision')),None)
+        latest=change or (new_children[-1] if new_children else previous or (children[-1] if children else root))
+        def guard(*,closing):
+            if not closing:
+                raise ValueError('LIVE_RECOVERY_REDUCE_ONLY')
+            with engine.begin() as connection:
+                current_binding,current_wallet,_,_,_,_=gate(connection,owner,account,root['strategy_version_id'],
+                    symbol,closing=True,lease=lease,expected_binding=binding)
+                _,current_rows=family(connection,account,root_id,lock=True,include_management=True)
+                if current_wallet!=wallet or digest(current_rows)!=frozen:
+                    raise ValueError('LIVE_RECOVERY_CONTEXT_CHANGED')
+            verify(binding,wallet)
+            fresh=observe_positions(binding['exchange'],wallet)
+            positions=[p for p in fresh['items'] if p['symbol']==symbol]
+            if (fresh['status']!='available' or len(positions)>1
+                    or (decimal(positions[0]['quantity']) if positions else decimal(0))!=quantity):
+                raise ValueError('LIVE_PROTECTION_POSITION_CHANGED')
+        adapter=exchange_adapter(binding,wallet,guard,owned_protection_ids=owned,
+                                 timeout=context['rules'].exchange_request_timeout_seconds)
+        try:
+            if quantity:
+                protection=adapter.protect(symbol,abs(quantity),quantity>0,intent,latest['client_order_id'])
+                if not protection or protection['status']!='protected':
+                    reason='LIVE_PROTECTION_NOT_CONFIRMED'
+            else:
+                residual=[o for o in orders['items'] if o['symbol']==symbol]
+                # Never clear unknown or regular orders, even for a flat position.
+                if any(not o['reduce_only'] or o['trigger_price'] is None or str(o['order_id']) not in owned for o in residual):
+                    raise ValueError('LIVE_FLAT_POSITION_EXTERNAL_ORDER_CONFLICT')
+                for order in residual:
+                    adapter.cancel_owned_protection(symbol,order)
+                final=observe_open_orders(binding['exchange'],wallet)
+                if final['status']!='available' or any(o['symbol']==symbol for o in final['items']):
+                    raise ValueError('LIVE_FLAT_POSITION_PROTECTION_CLEANUP_UNCONFIRMED')
+        except (ValueError,RuntimeError,KeyError,TypeError,RequestException,RedisError) as error:
+            reason=type(error).__name__
+    if reason is None and cost_pending:
+        reason='LIVE_FILL_COST_RECONCILIATION_REQUIRED'
+    outcome=None
+    if reason is None and ledger and quantity==0:
+        try:
+            outcome=closed_result(binding['exchange'],wallet,symbol,ledger)
+        except (ValueError,KeyError,TypeError,RequestException) as error:
+            outcome={'status':'FUNDING_OBSERVATION_UNAVAILABLE','error':type(error).__name__}
+    with engine.begin() as connection:
+        current_binding,current_wallet=scope(connection,owner,account,lock=True)
+        _,current_rows=family(connection,account,root_id,lock=True,include_management=True)
+        if (not dispatch_enabled() or not lease.owned() or current_binding!=binding
+                or current_wallet!=wallet or digest(current_rows)!=frozen):
+            raise ValueError('LIVE_RECOVERY_CONTEXT_CHANGED')
+        for row in current_rows:
+            if row['payload'].get('management_action'):
+                if change and row['id']==change['id']:
+                    managed={**row['payload']}
+                    if reason:
+                        managed['reconcile_error']=reason
+                    elif protection:
+                        managed['protection_result']=protection
+                        managed.pop('reconcile_error',None)
+                    elif not quantity:
+                        managed['resolution']='POSITION_ALREADY_FLAT'
+                    _write(connection,account,row,'RECONCILIATION_REQUIRED' if reason else 'RECONCILED',managed)
+                continue
+            receipt=observations[row['id']]
+            payload={**row['payload'],'native_reconciliation':receipt}
+            if receipt.get('fill_cost_status')=='COMPLETE':
+                payload.update(fill_receipts=receipt.get('fill_receipts',[]),fill_cost_status='COMPLETE')
+            if reason:
+                if row['id']==root_id or row['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED'):
+                    state='RECONCILIATION_REQUIRED'
+                else:
+                    state=row['state']
+                payload['reconcile_error']=reason
+                if row['id']==root_id:
+                    payload['native_fill_ledger']=projection
+                    if protection and protection.get('status')=='protected':
+                        payload['native_pending_protection']={
+                            'proof':protection,'client_order_id':latest['client_order_id'],
+                            'quantity':str(abs(quantity))}
+
+                _write(connection,account,row,state,payload)
+                continue
+            filled=decimal(receipt['filled_quantity'])
+            result={'order_id':receipt['order_id'],'filled_quantity':str(filled),'terminal':True}
+            if row['id']==root_id:
+                original={**(payload.get('exchange_result') or {}),**result}
+                applied={child['id']:str(decimal(observations[child['id']]['filled_quantity'])) for child in children}
+                old_changes=payload.get('applied_position_changes',{})
+                changed=old_changes!=applied
+                # Keep original order size/receipt distinct from net position.
+                payload.update(exchange_result=original,reconciliation={**result,'filled_quantity':str(abs(quantity)),
+                    'protection':protection},native_fill_ledger=projection,applied_position_changes=applied,
+                    position_revision=payload.get('position_revision',0)+int(changed or bool(change and quantity)))
+                if ledger:
+                    payload.update(fill_ledger=ledger,additions=ledger.get('additions',0),
+                        last_action_at=ledger['last_action_at'],intent=intent)
+                if protection:
+                    payload.pop('native_pending_protection',None)
+                    payload['protection_result']=protection
+                    if change:
+                        payload['protection_revision']=change['id']
+                    elif new_children:
+                        payload['protection_revision']=new_children[-1]['id']
+                    payload['reconciliation']['protected']=True
+                if not quantity and filled:
+                    payload['position_closed_observed_at']=payload.get('position_closed_observed_at') or int(time.time())
+                    if outcome:
+                        payload['native_closed_result']=outcome
+                        if outcome['status']=='COMPLETE':
+                            payload['realized_pnl']=outcome['realized_net_pnl']
+                            payload=apply_closed_result(connection,owner,account,payload,
+                                LiveLimits.model_validate(context['settings']['limits']),outcome)
+                state='PROTECTED' if quantity else 'RECONCILED' if filled else 'CANCELLED'
+            else:
+                payload['reconciliation']=result
+                state='RECONCILED' if filled else 'CANCELLED'
+            payload.pop('reconcile_error',None)
+            _write(connection,account,row,state,payload)
+        if reason:
+            disable_mandate(connection,owner,account,reason,symbol=symbol)
+        if not lease.owned():
+            raise ValueError('LIVE_RECOVERY_LEASE_LOST')
+    return {'root_id':root_id,'state':'RECONCILIATION_REQUIRED' if reason else 'PROTECTED' if quantity else 'RECONCILED' if ledger else 'CANCELLED',
+            'reason':reason,'receipt_status':projection['status'],
+            'closed_result_status':outcome['status'] if outcome else None}
+
+
+
+def close_expired_position(owner,account,root_id,*,lease):
+    """Original deterministic holding expiry, independent of model inference."""
+    from services.trading_engines.live_executor import execute_intent
+    from services.trading_engines.live_submission_record import existing
+    with trading_write_engine().begin() as connection:
+        binding,_=scope(connection,owner,account,lock=True)
+        root,rows=family(connection,account,root_id,lock=True,include_management=True)
+        if root['state']!='PROTECTED' or not _native(rows,binding):
+            return None
+        payload=root['payload']
+        holding=payload.get('holding_policy')
+        if not holding or time.time()<payload['submitted_at']+holding['max_holding_seconds']:
+            return None
+        revision=payload.get('position_revision',0)
+        # Only an observed terminal zero-fill may create a subsequent attempt.
+        # An unknown response remains owned by its original durable client ID.
+        prefix=f'holding-expiry:{root_id}:{revision}'
+        context=frozen_context(connection,owner,account)
+        intent_id=prefix
+        for attempt in range(context['rules'].recovery_retry_limit+1):
+            intent_id=prefix if attempt==0 else f'{prefix}:{attempt}'
+            saved=existing(connection,account,intent_id)
+            if not saved:
+                break
+            if (saved['state']!='CANCELLED' or
+                    (saved['payload'].get('reconciliation') or saved['payload'].get('exchange_result') or {}).get('filled_quantity') is None or
+                    decimal((saved['payload'].get('reconciliation') or saved['payload'].get('exchange_result'))['filled_quantity'])!=0):
+                return None
+        else:
+            return None
+        intent={**payload['intent'],'operation':'close','position_action':'CLOSE',
+                'portion':1,'expected_position_revision':revision,
+                'reason':'MAX_HOLDING_EXPIRED'}
+        version=root['strategy_version_id']
+    return execute_intent(owner,account,version,intent_id,intent,lease=lease,deadline=time.time()+60)

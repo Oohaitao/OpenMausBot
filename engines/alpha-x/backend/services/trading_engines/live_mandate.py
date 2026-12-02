@@ -121,4 +121,4 @@ def authorization_evidence(connection, owner, account):
     return {'scope':'LOCAL_EVIDENCE_ONLY','local_blockers':sorted(set(reasons)),
             'authorized_symbols':symbols,'unresolved_orders':unresolved,'versions':versions,
             'checked_at':datetime.now(timezone.utc).isoformat(),'orders_authorized':False,
-            'remaining_gates':['AUTHENTICATED_CAPITAL_IDENTITY','NATIVE_LIVE_RISK_PROOF','LIVE_WRITER_NOT_CONNECTED']}
+            'remaining_gates':['AUTHENTICATED_CAPITAL_IDENTITY','NATIVE_LIVE_RISK_PROOF','LIVE_EXECUTION_HANDOFF_AND_RUNTIME_ACCEPTANCE_REQUIRED']}

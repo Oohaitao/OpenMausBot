@@ -1,0 +1,206 @@
+"""Original professional analysis/decision consumption for LIVE accounts.
+
+No independent model platform. Reuse the native factual context, professional
+task receipts, original execution contract and internal durable executor.
+"""
+import os
+import time
+from types import SimpleNamespace
+from decimal import Decimal
+from uuid import NAMESPACE_URL,uuid5
+
+from sqlalchemy import text
+
+from database.connection import read_engine
+from services.canonical_market.realtime_cache import market_redis
+from services.evidence_hash import digest
+from services.entry_candidate_service import build_entry_pool,validate_selection
+from services.strategy_schema import MatchSettings,TIMEFRAMES
+from services.trading_engines.live_execution_gate import dispatch_enabled
+from services.trading_engines.live_executor import execute_intent
+from services.trading_engines.live_protection_management import request_protection_change
+from services.trading_engines.live_identity_evidence import scope,verify
+from services.trading_engines.live_journal import capital_execution_fingerprint
+from services.trading_engines.live_risk_observation import frozen_context,_balance
+from services.trading_plans.decision_contract import PlanDecision,PoolSelection
+from services.trading_plans.recorded_agent import recorded_agent
+from services.trading_plans.shadow_cycle import _market,_quality,_event,_version
+from services.trading_plans.cycle_guard import runtime_identity
+from services.trading_risk_engine import RiskEngine
+from services.trading_risk_policy import configured_limits
+from services.trading_settings import trading_write_engine
+from services.trading_venue_positions import observe_positions
+from services.live_market import live_market
+
+
+def _identity(connection,owner,account,symbol):
+    context=frozen_context(connection,owner,account)
+    settings=MatchSettings.model_validate(context['settings']['values'])
+    binding=context['binding']
+    if (context['settings']['execution_mode']!='LIVE' or not settings.auto_match
+            or symbol not in settings.symbols):
+        raise ValueError('LIVE_CYCLE_SCOPE_CHANGED')
+    row=connection.execute(text("""
+        SELECT a.initial_capital,a.max_leverage FROM accounts a
+        WHERE a.id=:account AND a.user_id=:owner AND a.is_active='true' AND NOT a.is_deleted
+    """),{'owner':owner,'account':account}).mappings().one_or_none()
+    if not row:
+        raise ValueError('LIVE_ACCOUNT_UNAVAILABLE')
+    identity=digest({'binding':binding,'revision':str(context['settings']['revision']),
+        'runtime':runtime_identity(connection,account,binding['exchange'],row),
+        'activity':capital_execution_fingerprint(context['journals'])})
+    return context,settings,identity
+
+
+def run_live_cycle(owner,account,symbol,*,lease,token_budget):
+    if not dispatch_enabled() or not lease.owned():
+        raise ValueError('LIVE_CYCLE_DISABLED_OR_LEASE_LOST')
+    engine=trading_write_engine()
+    with engine.begin() as connection:
+        context,settings,identity=_identity(connection,owner,account,symbol)
+        source=settings.market_source
+        if settings.memory_enabled:
+            raise ValueError('CYCLE_ROLE_MEMORY_MIGRATION_REQUIRED')
+        width=TIMEFRAMES[settings.execution_timeframe]
+        bucket=int(time.time())//width*width
+        key=f'live-cycle:{account}:{source}:{symbol}:{bucket}'
+        cycle_id=str(uuid5(NAMESPACE_URL,key))
+        if not _event(connection,owner,account,symbol,key,'LIVE_CYCLE_STARTED',cycle_id,
+                      {'market_source':source,'bucket':bucket,'orders_submitted':0}):
+            return {'status':'WAIT','reason':'CYCLE_ALREADY_RECORDED'}
+    result={'status':'BLOCKED','reason':'LIVE_CYCLE_INTERRUPTED','market_source':source}
+    ids=[]
+    try:
+        binding,wallet=context['binding'],context['wallet']
+        verify(binding,wallet)
+        balance=_balance(binding['exchange'],wallet)
+        observed=observe_positions(binding['exchange'],wallet)
+        if observed['status']!='available' or not balance['venue_capable']:
+            raise ValueError('LIVE_ACCOUNT_STATE_UNAVAILABLE')
+        if len({p['symbol'] for p in observed['items']})!=len(observed['items']):
+            raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
+        position=next((p for p in observed['items'] if p['symbol']==symbol),None)
+        owned=[j for j in context['journals'] if not j['payload'].get('parent_id')
+               and j['state']=='PROTECTED' and j['payload']['intent']['symbol']==symbol]
+        if len(owned)>1 or bool(owned)!=bool(position):
+            raise ValueError('LIVE_POSITION_LINEAGE_REQUIRED')
+        prior=owned[0] if owned else None
+        with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+            if _identity(connection,owner,account,symbol)[2]!=identity:
+                raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
+            market=_market(connection,account,symbol,source)
+            if context['settings']['enabled']:
+                pool=build_entry_pool(connection,owner,account,symbol,source,execution_mode='LIVE')
+            else:
+                pool={'execution_mode':'LIVE','account_id':account,'symbol':symbol,'market_source':source,
+                      'configuration_revision':str(context['settings']['revision']),'candidates':[],
+                      'ready_ids':[],'pool_hash':digest([cycle_id,'REDUCE_ONLY'])}
+            trader=configured_limits(connection,account,binding['exchange'],context['settings']['max_leverage'])
+        if not prior and not pool['ready_ids']:
+            result.update(status='WAIT',reason='NO_READY_OPPORTUNITY')
+            return result
+        envelope={'cycle_id':cycle_id,'account_id':account,'symbol':symbol,
+                  'execution_exchange':binding['exchange'],'snapshot_id':market['snapshot_id'],'execution_mode':'LIVE',
+                  'deadline':bucket+width,'market_asof':int(time.time()),'capital_identity':binding['canonical_identity_digest'],
+                  'configuration_revision':str(context['settings']['revision']),'pool_hash':pool['pool_hash'],
+                  'position_revision':prior['payload'].get('position_revision',0) if prior else 0}
+        if envelope['market_asof']>=envelope['deadline']:
+            raise ValueError('LIVE_CYCLE_EXPIRED')
+        refs={market['snapshot_id'],*pool['ready_ids']}
+        if prior: refs.add(prior['strategy_version_id'])
+        for candidate in pool['candidates']:
+            refs.update(str(f['factor_value_id']) for f in candidate.get('factor_evidence',{}).get('factors',[])
+                        if f.get('factor_value_id') is not None)
+        positions=[{key:str(value) if isinstance(value,Decimal) else value for key,value in item.items()}
+                   for item in observed['items']]
+        position=next((item for item in positions if item['symbol']==symbol),None)
+        assets={'total_assets':float(balance['equity']),'cash':float(balance['available_balance']),
+                'frozen_cash':float(balance['used_margin']),
+                'positions':{p['symbol']:p for p in positions}}
+        facts={'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':market,
+               'snapshot_id':market['snapshot_id'],'portfolio':assets,'entry_candidate_pool':pool,
+               'cycle_envelope':envelope,'position':position,'prior_plan':prior['payload'] if prior else None,
+               'account_risk_constraints':trader.model_dump(),'allowed_evidence_refs':sorted(refs)}
+        analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,facts,PoolSelection,token_budget=token_budget)
+        ids.append(analysis_id)
+        if not set(analysis.supporting_evidence)<=refs:
+            raise ValueError('LIVE_ANALYSIS_EVIDENCE_INVALID')
+        coverage=validate_selection(pool,analysis.model_dump())
+        selected=prior['strategy_version_id'] if prior else coverage['selected_strategy_version_id']
+        if not selected:
+            result.update(status='WAIT',reason='NO_SELECTION')
+            return result
+        with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+            if _identity(connection,owner,account,symbol)[2]!=identity:
+                raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
+            version=_version(connection,owner,selected)
+        decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,
+            'analysis':analysis.model_dump(),'strategy':version['definition'],'strategy_version_id':selected},
+            PlanDecision,token_budget=token_budget)
+        ids.append(decision_id)
+        if decision.strategy_version_id!=selected:
+            raise ValueError('LIVE_DECISION_STRATEGY_MISMATCH')
+        if decision.plan_action in ('WAIT','KEEP_POSITION'):
+            result.update(status='WAIT',reason=decision.reason)
+            return result
+        actions={'PROPOSE_ENTRY':'OPEN','ADD_POSITION':'ADD','REDUCE_POSITION':'REDUCE','EXIT_POSITION':'CLOSE'}
+        management=decision.plan_action in ('MOVE_STOP','ADJUST_TAKE_PROFIT')
+        if decision.plan_action not in actions and not management:
+            raise ValueError('LIVE_ACTION_NOT_CONNECTED')
+        intent=decision.intent
+        if not intent or intent.snapshot_id!=market['snapshot_id'] or intent.symbol!=symbol or intent.memory_refs:
+            raise ValueError('LIVE_DECISION_SCOPE_MISMATCH')
+        action=decision.plan_action if management else actions[decision.plan_action]
+        if action in ('OPEN','ADD') and (analysis.action=='INVALIDATE' or coverage['status']!='COMPLETE'
+                or coverage['selected_strategy_version_id']!=selected or intent.entry_plan.type!='market'):
+            raise ValueError('LIVE_ENTRY_COMPARISON_OR_INTENT_INVALID')
+        if bool(prior)!=(action!='OPEN'):
+            raise ValueError('LIVE_POSITION_LINEAGE_REQUIRED')
+        if action in ('OPEN','ADD'):
+            quote=live_market(symbol,source)
+            quality=_quality(market['market_context'],quote)
+            market={**market,'data_quality':quality}
+            if not quote['trade']:
+                raise ValueError('LIVE_MARKET_REFERENCE_UNAVAILABLE')
+            risk=RiskEngine().validate_and_normalize(intent,SimpleNamespace(snapshot_id=market['snapshot_id'],
+                symbol=symbol,data=market),assets,trader.max_leverage,
+                {'execution_exchange':binding['exchange'],'margin_per_entry':trader.margin_per_entry,
+                 'margin_total':trader.margin_total,'stop_risk':trader.stop_risk,'entry_deviation':trader.entry_deviation,
+                 'min_stop_distance':trader.stop_min,'min_take_profit_distance':trader.take_profit_min,
+                 'position_portion_tolerance':trader.position_portion_tolerance},execution_price=quote['trade']['price'])
+            if not risk.approved:
+                raise ValueError(risk.reason)
+        # Independent risk lane remains available during inference. Acquire the
+        # same capital lease only for the short actual execution transaction.
+        capital_lease=market_redis().lock(f"{os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')}:cycle:risk:{account}",
+                                        timeout=120,blocking_timeout=0)
+        if not capital_lease.acquire(blocking=False):
+            raise ValueError('LIVE_CAPITAL_LEASE_UNAVAILABLE')
+        try:
+            with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+                if not lease.owned() or _identity(connection,owner,account,symbol)[2]!=identity:
+                    raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
+            normalized={'symbol':symbol,'operation':intent.operation,'leverage':intent.requested_risk.leverage,
+                'portion':intent.requested_risk.target_portion,'stop_loss':intent.stop_loss.price,
+                'take_profit':intent.take_profit.price,'snapshot_id':market['snapshot_id'],'decision_id':decision_id,
+                'position_action':action,'expected_position_revision':envelope['position_revision']}
+            if action in ('OPEN','ADD'):
+                normalized['model_reference_price']=str(intent.entry_plan.price or quote['trade']['price'])
+            if management:
+                row=request_protection_change(owner,account,selected,cycle_id,normalized,lease=capital_lease,
+                                              deadline=envelope['deadline'])
+            else:
+                row=execute_intent(owner,account,selected,cycle_id,normalized,lease=capital_lease,
+                    pool=pool,selection=analysis.model_dump(),deadline=envelope['deadline'])
+            result.update(status=row['state'],reason=decision.reason,journal_id=row['id'])
+        finally:
+            if capital_lease.owned():
+                capital_lease.release()
+        return result
+    except ValueError as error:
+        result.update(status='BLOCKED',reason=str(error)[:160])
+        return result
+    finally:
+        with engine.begin() as connection:
+            _event(connection,owner,account,symbol,key+':complete','LIVE_CYCLE_COMPLETED',cycle_id,
+                   {**result,'agent_run_ids':ids})

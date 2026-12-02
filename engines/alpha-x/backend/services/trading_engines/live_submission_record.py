@@ -47,6 +47,7 @@ def prepare(account, version_id, intent_id, intent, binding, *, quantity, refere
     frozen={'intent':intent,'exchange':binding['exchange'],'closing':closing,
             'position_action':action,'parent_id':parent['id'] if parent else None,
             'position_revision':0,'expected_parent_revision':revision if parent else None,
+            'prior_position_quantity':str(decimal(intent.get('prior_position_quantity',0))),
             'quantity':str(decimal(quantity)),'reference_price':str(decimal(reference_price)),
             'equity':str(decimal(equity)),'mandate_policy_hash':binding['policy_hash'],
             'mandate_revision':binding['revision'],'identity_binding_id':binding['identity_binding_id'],

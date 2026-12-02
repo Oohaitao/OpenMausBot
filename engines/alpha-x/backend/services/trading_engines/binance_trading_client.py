@@ -954,7 +954,8 @@ class BinanceTradingClient:
         tp = [item for item in old_orders if matches(item, take_profit_price, 'TAKE_PROFIT_MARKET')]
         # Economics, not the previous cycle's link ID, determine safe reuse.
         if len(old_orders) == 2 and len(sl) == len(tp) == 1:
-            result.update(status='protected', sl_order_id=sl[0]['algoId'], tp_order_id=tp[0]['algoId'])
+            result.update(status='protected', sl_order_id=sl[0]['algoId'], tp_order_id=tp[0]['algoId'],
+                stop_loss_trigger=str(stop_loss_price),take_profit_trigger=str(take_profit_price))
             return result
         # A partially accepted pair from this exact intent is retained on recovery.
         keep = {str(item['algoId']) for item in old_orders
@@ -1025,7 +1026,7 @@ class BinanceTradingClient:
             raise BinanceOrderStateUnknown('Protected position changed before final confirmation')
         for prefix in ('SL', 'TP'):
             _redis.delete(f'binance:protection:submission:{_wallet}:{prefix}_{link}')
-        result['status'] = 'protected'
+        result.update(status='protected',stop_loss_trigger=str(stop_loss_price),take_profit_trigger=str(take_profit_price))
         return result
 
 
