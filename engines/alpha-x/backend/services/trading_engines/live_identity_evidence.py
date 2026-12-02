@@ -11,7 +11,7 @@ def scope(connection,owner,account,*,lock=False):
     require_owned_account(account,owner,connection=connection)
     args={'owner':owner,'account':account}
     row=connection.execute(text("""
-        SELECT m.exchange,m.identity_binding_id,m.revision,m.policy_hash,
+        SELECT a.id AS account_id,m.exchange,m.identity_binding_id,m.revision,m.policy_hash,
                b.canonical_identity_digest,b.status,b.engine_type
         FROM adaptive_live_mandates m JOIN accounts a ON a.id=m.account_id AND a.user_id=m.owner_id
         JOIN exchange_account_bindings b ON b.id=m.identity_binding_id AND b.account_id=m.account_id

@@ -16,7 +16,7 @@
 | B08 | 准入及再验证 | DOING | DOING | B08-T01 |
 | C02 | 自动交易周期 | DOING | DOING | 见本方流水 |
 | C03 | 交易计划与持仓管理 | DOING | DOING | C03-T01 |
-| C04 | 交易执行器 | TODO | DOING | C04-T01/T02 |
+| C04 | 交易执行器 | TODO | DOING | C04-T01/T02/T03/T04 |
 | C05 | 订单及成交对账 | DOING | DOING | C05-T01/T02/T03/T04 |
 | C07 | 独立风控 | DOING | DOING | C07-T01/T02/T03 |
 | C08 | 持仓保护及恢复 | DOING | DOING | C08-T01/T02 |
@@ -26,7 +26,7 @@
 
 ## 当前任务
 
-- 当前任务：C04/C09 原订单持久化与实际账户执行模式契约；交易所写入、LIVE 信号预留和动态执行 fence 尚未接通。
+- 当前任务：C04 原 Binance/Hyperliquid 适配器源码迁入；待接原 LIVE 信号、动态资本 fence、持久化执行及恢复。
 
 ## 跨组契约与依赖
 
@@ -325,3 +325,25 @@
 - 原 Hyperliquid 执行器使用官方 SDK，目标 pyproject.toml 目前没有 SDK 依赖；原适配器及保护语义尚未迁入。
 - 原生 entry_candidate_service 的 build_entry_pool / reserve_signal 目前仅 SHADOW，实际 LIVE 信号消费、动态资本 fence 和订单状态恢复仍待接通。不得用绕过信号预留或风险授权的方式完成写入。
 - 本批首次补丁脚本发生嵌套引号语法错误，已修正后成功提交；没有执行业务代码。
+
+### 2026-12-03T01:41:19+08:00 · [C04-T03] Binance 原 PAPI 交易客户端与适配器
+
+- 状态：CODE_DONE（交易适配器源码，尚未连接执行器）。
+- 原源码：Alpha-X binance_trading_client.py、adaptive_live_executor.BinanceAdaptiveAdapter。
+- 文件：trading_engines/binance_trading_client.py、live_exchange_adapters.py、live_identity_evidence.py。
+- 复用：原签名及服务器时间、交易所真实精度、杠杆配置、IOC、ACK/RESULT 后查询原 client ID、真实成交回执、条件保护订单及已归属保护替换。提取交易核心，不复制原 Classic、旧 ORM、统计和 broker 回扣功能。
+- 适配决定：写请求仅允许原执行需要的 PAPI 路径，必须经过未来执行器提供的 guard；禁止未知 POST 自动重发，不使用虚构精度，不允许自动生成替代订单 ID；买单上限向下取整、卖单下限向上取整，防止舍入超出批准滑点。保护锁使用原资本身份，未确认保护请求保留标记；原保护替换的取消后再补单存在短暂保护缺口，待统一验收。原行情及身份查询复用已有原生服务。
+- 剩余：原 LIVE 机会池及信号预留、动态资本 fence、订单提交事务消费、保护恢复/资金费、实际交易所验证。无生产入口、未运行。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
+
+### 2026-12-03T01:41:19+08:00 · [C04-T04] Hyperliquid 原官方 SDK 交易适配器
+
+- 状态：CODE_DONE（交易适配器源码，尚未连接执行器）。
+- 原源码：Alpha-X adaptive_live_executor.HyperliquidAdaptiveAdapter，原 pyproject.toml 的 SDK 版本约束。
+- 文件：trading_engines/live_exchange_adapters.py、pyproject.toml。
+- 复用：原官方 SDK、主网钱包身份、原 coin 精度、cloid、杠杆、IOC、reduce_only、止损止盈 trigger 与旧保护归属；真实订单按原 cloid 核对，先确认新保护对再清理旧归属订单。
+- 适配决定：不把 ACK 或已触发保护当作仍有完整保护；不重发未知保护请求；原生读取覆盖不完整或 builder-DEX 仓位时明确阻塞（原 SDK 适配仅主 perp universe）；SDK 仅声明原版本约束，未安装或生成锁文件。
+- 剩余：同 Binance 的动态执行闭环、资金费及完整保护恢复，未启用任何真实写入。
+- Git commit：待提交。
+- 测试/构建/部署/生产业务：未执行。
