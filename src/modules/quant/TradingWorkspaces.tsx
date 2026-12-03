@@ -295,7 +295,7 @@ function EquityChart({ series }: { series: TradingEquity[] }) {
       grid: { vertLines: { color: grid }, horzLines: { color: grid } },
       rightPriceScale: { borderColor: grid },
       timeScale: { borderColor: grid, timeVisible: true },
-      localization: { locale, priceFormatter: (value) => units.format(value) },
+      localization: { locale, priceFormatter: (value: number) => units.format(value) },
     });
     chart.addSeries(LineSeries, { color: color("accent"), priceLineVisible: false }).setData(
       Array.from(points, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time),
@@ -742,7 +742,7 @@ function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:P
     <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       <legend className="font-medium text-sm">{t("trading.recordLimits")}</legend>
       {Object.entries(data.record_presets).map(([key,choices])=><label key={key} className="grid gap-1 text-sm">
-        {t(({indicator_values:"trading.recordLimit.indicator_values",flow:"trading.recordLimit.flow",derivatives:"trading.recordLimit.derivatives",orderbook:"trading.recordLimit.orderbook",news:"trading.recordLimit.news"} as Record<string,string>)[key])}<select className={CONTROL} value={recordLimits[key]} onChange={event=>setRecordLimits(old=>({...old,[key]:Number(event.target.value)}))}>
+        {t(({indicator_values:"trading.recordLimit.indicator_values",flow:"trading.recordLimit.flow",derivatives:"trading.recordLimit.derivatives",orderbook:"trading.recordLimit.orderbook",news:"trading.recordLimit.news"} as Record<string,Parameters<typeof t>[0]>)[key])}<select className={CONTROL} value={recordLimits[key]} onChange={event=>setRecordLimits(old=>({...old,[key]:Number(event.target.value)}))}>
           {choices.map(count=><option key={count}>{count}</option>)}
         </select></label>)}
     </fieldset>

@@ -364,7 +364,7 @@ function MarketWorkspace() {
           <p className="text-xs text-ink-secondary">{t("quant.intelligenceBasis")}</p>
           <h4 className="text-sm font-medium">{t("quant.flowComparison")}</h4>
           <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-            <thead><tr>{["quant.symbol","quant.netFlow","quant.largeOrderNet","quant.retailNet","quant.buyRatio","quant.oiChange","quant.funding","quant.flowBuckets"].map(key=><th key={key} className="p-2 text-start">{t(key)}</th>)}</tr></thead>
+            <thead><tr>{(["quant.symbol","quant.netFlow","quant.largeOrderNet","quant.retailNet","quant.buyRatio","quant.oiChange","quant.funding","quant.flowBuckets"] as const).map(key=><th key={key} className="p-2 text-start">{t(key)}</th>)}</tr></thead>
             <tbody className="divide-y divide-hairline">{intelligence.data.summaries.map(item=><tr key={item.symbol}>
               {[item.symbol,number(item.net_inflow),number(item.large_order_net),number(item.retail_net),
                 item.buy_ratio===null?"—":percentage.format(item.buy_ratio),
@@ -374,7 +374,7 @@ function MarketWorkspace() {
           </table></div>
           <h4 className="text-sm font-medium">{t("quant.orderZones")}</h4>
           <div className="max-h-72 overflow-auto"><table className="w-full text-sm tabular-nums">
-            <thead><tr>{["quant.time","quant.takerBuys","quant.takerSells","quant.largeOrderNet"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
+            <thead><tr>{(["quant.time","quant.takerBuys","quant.takerSells","quant.largeOrderNet"] as const).map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
             <tbody className="divide-y divide-hairline">
               {intelligence.data.zones.toReversed().map(zone=><tr key={zone.bucket}>
                 <td className="p-2">{time(zone.bucket)}</td><td className="p-2">{number(zone.buy_notional)} · {zone.buy_count}</td>

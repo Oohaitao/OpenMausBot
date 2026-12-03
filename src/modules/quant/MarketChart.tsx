@@ -53,7 +53,7 @@ export function MarketChart({ data, comparison, type, overlays, evidence, marker
       grid: { vertLines: { color: grid }, horzLines: { color: grid } },
       rightPriceScale: { borderColor: grid, mode: log ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal },
       timeScale: { borderColor: grid, timeVisible: true },
-      localization: { locale, priceFormatter: (value) => price.format(value), timeFormatter: (time) => typeof time === "number" ? clock.format(time * 1_000) : "" },
+      localization: { locale, priceFormatter: (value: number) => price.format(value), timeFormatter: (time: Time) => typeof time === "number" ? clock.format(time * 1_000) : "" },
     });
 
     const bars = data.klines;

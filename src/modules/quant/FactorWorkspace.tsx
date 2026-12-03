@@ -33,7 +33,7 @@ function FactorEngineStatus({revision}:{revision:number}){
     {query?.data&&<>
       <p>{t("factor.registeredCount")} · {query.data.registered_factors} | {t("factor.workerHeartbeat")} · {query.data.heartbeat?.observed_at?new Date(query.data.heartbeat.observed_at*1000).toLocaleString(intlLocale()):"—"} {query.data.heartbeat?.error}</p>
       <div className="overflow-x-auto"><table className="w-full tabular-nums">
-        <thead><tr>{["quant.venue","quant.period","factor.recorded","factor.historical","factor.coveredSymbols","factor.statisticRecords","factor.lastComputed"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
+        <thead><tr>{(["quant.venue","quant.period","factor.recorded","factor.historical","factor.coveredSymbols","factor.statisticRecords","factor.lastComputed"] as const).map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
         <tbody className="divide-y divide-hairline">{query.data.items.map(item=><tr key={item.exchange+item.period}>
           {[item.exchange,item.period,item.online_records,item.reconstructed_records,item.symbols,
             query.data?.statistics.find(row=>row.exchange===item.exchange&&row.period===item.period)?.records??0,item.latest_write??"—"].map((value,i)=><td key={i} className="p-2">{value}</td>)}
@@ -296,7 +296,7 @@ export function FactorWorkspace() {
         <h3 className="font-semibold">{t("factor.forwardComparison")}</h3>
         <p className="text-xs text-ink-secondary">{t("strategy.factorScoresHelp")}</p>
         <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-          <thead><tr>{["factor.forward","quant.time","factor.ic","factor.icir","factor.winRate","factor.samples","factor.decayHours"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
+          <thead><tr>{(["factor.forward","quant.time","factor.ic","factor.icir","factor.winRate","factor.samples","factor.decayHours"] as const).map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
           <tbody className="divide-y divide-hairline">{windows.data.items.map(item=><tr key={item.forward_period}>
             {[item.forward_period,item.calc_date,formatValue(item.ic_mean),formatValue(item.icir),item.win_rate==null?"—":percent.format(item.win_rate),formatValue(item.sample_count),item.decay_half_life==null?"—":item.decay_half_life===-1?t("factor.noDecay"):String(item.decay_half_life)].map((value,i)=><td className="p-2" key={i}>{value}</td>)}
           </tr>)}</tbody>
