@@ -13,6 +13,7 @@ export interface QuantCampaignEvaluation {
 
 export interface QuantCampaign {
   campaign_id: string;
+  bot_origin?: {bot_id:string;thread_id:string}|null;
   native: boolean;
   state: string;
   created_at: string | null;

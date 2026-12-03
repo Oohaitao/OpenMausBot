@@ -62,6 +62,7 @@ export function QuantCampaignPanel({ accountId, onSelectJob }: { accountId: numb
       </select>
       {selected.error_code && <p role="alert" className="break-words text-danger">{selected.error_code}</p>}
       <p className="break-all font-mono text-xs text-ink-secondary" translate="no">{selected.campaign_id}</p>
+      {selected.bot_origin&&<p className="break-all text-xs text-ink-secondary">{t("quant.taskOrigin")} · {selected.bot_origin.bot_id} / {selected.bot_origin.thread_id}</p>}
       <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3">
         <div><dt>{t("campaign.topics")}</dt><dd>{selected.training_jobs.length}</dd></div>
         <div><dt>{t("campaign.frozen")}</dt><dd>{selected.frozen_count}</dd></div>

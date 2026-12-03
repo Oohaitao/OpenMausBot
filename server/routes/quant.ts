@@ -182,6 +182,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
     account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),
     scheduled_trigger_enabled:z.boolean(),signal_pool_ids:z.array(signalId).max(100),exchange:source}).strict()},
+  "/api/quant/trading/dashboard-visibility": {upstream:"/trading/dashboard-visibility",account:true,body:z.object({account_id:signalId,show_on_dashboard:z.boolean()}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -334,6 +335,8 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   }), account: true },
   "/api/quant/strategy/python-experiment": { upstream: "/strategy/python-experiment",
     query: strategyAccount.extend({ experiment_id: z.uuid() }), account: true },
+  "/api/quant/strategy/python-artifacts": {upstream:"/strategy/python-artifacts",query:strategyAccount.extend({experiment_id:z.uuid()}),account:true},
+  "/api/quant/strategy/python-artifact-preview": {upstream:"/strategy/python-artifact-preview",query:strategyAccount.extend({experiment_id:z.uuid(),name:z.enum(["research.py","manifest.json","result.json","stdout.log","stderr.log","done.json","diagnostics.json"])}),account:true},
   "/api/quant/strategy/python-artifact": { upstream: "/strategy/python-artifact",
     query: strategyAccount.extend({ experiment_id: z.uuid(),
       name: z.enum(["research.py", "manifest.json", "result.json", "stdout.log", "stderr.log", "done.json", "diagnostics.json"]),
@@ -540,6 +543,8 @@ const workbenchReads = {
   research_job: "/api/quant/strategy/research-job",
   research_campaigns: "/api/quant/strategy/research-campaigns",
   python_experiment: "/api/quant/strategy/python-experiment",
+  python_artifacts: "/api/quant/strategy/python-artifacts",
+  python_artifact: "/api/quant/strategy/python-artifact-preview",
   classic_bindings: "/api/quant/strategy/classic-bindings",
   classic_backtests: "/api/quant/strategy/classic-backtests",
   classic_backtest: "/api/quant/strategy/classic-backtest",
@@ -568,6 +573,9 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
   origin: { bot_id: string; thread_id: string };
   linkedResearch: (owner: number) => ReadonlyArray<{ account_id: number; job_id: string }>;
   linkResearch: (owner: number, accountId: number, jobId: string) => void;
+  linkedBusiness: (owner: number) => ReadonlyArray<{account_id:number;kind:"research_campaign"|"experience_validation";id:string}>;
+  linkBusiness: (owner:number, accountId:number, kind:"research_campaign"|"experience_validation", id:string)=>void;
+  professionalReference: () => {task_id:string;state:string;business_ref:unknown}|undefined;
 }): RouteHandler {
   return async ({ path, method, res, json }) => {
     if (path !== "/api/internal/quant/workbench" || method !== "POST") return PASS;
@@ -584,6 +592,22 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     }
     const owner = quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
     if (owner === undefined) return json(res, 403, noAccount().body);
+    if (action === "task_links") {
+      if (!emptyQuery.safeParse(input).success) return json(res,400,invalidQuery().body);
+      const local=[...deps.linkedResearch(owner).map(link=>({account_id:link.account_id,kind:"research_job",id:link.job_id})),...deps.linkedBusiness(owner)];
+      const source=await readQuantEngine(process.env,"/strategy/task-links",deps.origin,owner,deps.signal);
+      deps.active();
+      const verified=z.object({items:z.array(z.object({account_id:signalId,kind:z.enum(["research_job","research_campaign","experience_validation"]),id:z.uuid()}))}).safeParse(source.body);
+      const professional_task=deps.professionalReference();
+      if(source.status!==200||!verified.success)return json(res,200,{items:local,source_status:"unavailable",professional_task});
+      const items=new Map(local.map(item=>[item.account_id+":"+item.kind+":"+item.id,item]));
+      for(const item of verified.data.items){
+        items.set(item.account_id+":"+item.kind+":"+item.id,item);
+        if(item.kind==="research_job")deps.linkResearch(owner,item.account_id,item.id);
+        else deps.linkBusiness(owner,item.account_id,item.kind,item.id);
+      }
+      return json(res,200,{items:[...items.values()],source_status:"available",professional_task});
+    }
     if (action === "research_links") {
       if (!emptyQuery.safeParse(input).success) return json(res, 400, invalidQuery().body);
       return json(res, 200, { items: deps.linkedResearch(owner) });
@@ -598,12 +622,19 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
         ? researchWindowPreview.safeParse(input.request)
         : action === "classic_backtest_submit" || action === "revalidate_submit"
           ? researchWindowPreview.safeParse(input) : undefined;
-      const body = submission?.success ? { ...parsed.data, origin: deps.origin } : parsed.data;
+      const businessKind=action==="research_campaign_start"?"research_campaign":action==="experience_freeze"?"experience_validation":undefined;
+      const body = submission?.success || businessKind ? { ...parsed.data, origin: deps.origin } : parsed.data;
       const reply = await requestQuantEngine(process.env, route.upstream, {}, owner, deps.signal, body);
       deps.active();
       const receipt = submittedJob.safeParse(reply.body);
       if (reply.status === 200 && submission?.success && receipt.success) {
         deps.linkResearch(owner, submission.data.account_id, receipt.data.job_id);
+      }
+      if(reply.status===200&&businessKind){
+        const account=researchWindowPreview.safeParse(input);
+        const business=z.object({campaign_id:z.uuid().optional(),task_id:z.uuid().optional()}).safeParse(reply.body);
+        const id=business.success?(businessKind==="research_campaign"?business.data.campaign_id:business.data.task_id):undefined;
+        if(account.success&&id)deps.linkBusiness(owner,account.data.account_id,businessKind,id);
       }
       return json(res, reply.status, reply.body);
     }

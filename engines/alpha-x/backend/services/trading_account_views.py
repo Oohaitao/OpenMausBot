@@ -45,7 +45,7 @@ def trader(owner, account_id):
         require_owned_account(account_id, owner, connection=connection)
         account = row(connection, '''
             SELECT id, name, account_type, engine_type, execution_mode, is_active = 'true' AS is_active,
-                auto_trading_enabled = 'true' AS auto_trading_enabled, max_leverage, default_leverage
+                auto_trading_enabled = 'true' AS auto_trading_enabled, max_leverage, default_leverage, show_on_dashboard
             FROM accounts WHERE id = :account
         ''', scope)
         legacy = row(connection, '''

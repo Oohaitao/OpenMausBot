@@ -12874,9 +12874,21 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           origin: { bot_id: internalSender.id, thread_id: internalCapability.threadId },
           linkedResearch: (owner) => (store.taskByThread(internalSender.id, internalCapability.threadId)?.quantJobs ?? [])
             .filter((link) => link.owner === owner).map(({ account_id, job_id }) => ({ account_id, job_id })),
+          professionalReference: () => {
+            const task=store.taskByThread(internalSender.id,internalCapability.threadId)?.professionalTask;
+            return task?.businessRef?{task_id:task.taskId,state:task.state,business_ref:task.businessRef}:undefined;
+          },
+          linkedBusiness: (owner) => (store.taskByThread(internalSender.id, internalCapability.threadId)?.quantRefs ?? [])
+            .filter(link=>link.owner===owner).map(({account_id,kind,id})=>({account_id,kind,id})),
+          linkBusiness: (owner,account_id,kind,id) => {
+            const task=store.taskByThread(internalSender.id,internalCapability.threadId);
+            if(task&&!task.quantRefs?.some(link=>link.owner===owner&&link.account_id===account_id&&link.kind===kind&&link.id===id)){
+              store.patchTask(internalSender.id,task.threadId,{quantRefs:[...(task.quantRefs??[]),{owner,account_id,kind,id}]});
+            }
+          },
           linkResearch: (owner, account_id, job_id) => {
             const task = store.taskByThread(internalSender.id, internalCapability.threadId);
-            if (task && !task.quantJobs?.some((link) => link.job_id === job_id)) {
+            if (task && !task.quantJobs?.some((link) => link.owner === owner && link.account_id === account_id && link.job_id === job_id)) {
               store.patchTask(internalSender.id, task.threadId, { quantJobs: [...(task.quantJobs ?? []), { owner, account_id, job_id }] });
             }
           },

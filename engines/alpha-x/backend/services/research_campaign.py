@@ -25,9 +25,15 @@ PREFIX = 'adaptive.research.campaign.'
 LOG = logging.getLogger(__name__)
 
 
+class CampaignOrigin(Strict):
+    bot_id: str = Field(min_length=1, max_length=128)
+    thread_id: str = Field(min_length=1, max_length=128)
+
+
 class CampaignStart(Strict):
     account_id: int = Field(gt=0, le=2147483647)
     request_key: str = Field(min_length=1, max_length=100, pattern=r'^[A-Za-z0-9_-]+$')
+    origin: CampaignOrigin | None = None
 
 
 class CampaignFinalize(Strict):
@@ -81,7 +87,10 @@ def start_campaign(owner, payload):
         existing = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
                                       {'key': PREFIX + identifier}).scalar_one_or_none()
         if existing:
-            return _reply(_load(connection, owner, account, identifier))
+            saved = _load(connection, owner, account, identifier)
+            if saved.get('bot_origin') != (payload.origin.model_dump() if payload.origin else None):
+                raise ValueError('RESEARCH_CAMPAIGN_ORIGIN_CONFLICT')
+            return _reply(saved)
         _admission(connection, owner, account)
         view = projection(connection, owner, account)
         groups = view['groups']
@@ -106,6 +115,7 @@ def start_campaign(owner, payload):
         """), {'owner': owner, 'asof': current}).mappings().one_or_none()
         value = {'schema_version': 'campaign_v3', 'dispatcher': DISPATCHER, 'owner_id': owner,
             'account_id': account, 'campaign_id': identifier, 'state': 'PLANNING', 'created_at': _now(),
+            'bot_origin': payload.origin.model_dump() if payload.origin else None,
             'knowledge_asof': current, 'macro_latest': {**dict(macro or {}), 'usage': 'RESEARCH_TOPIC_ONLY',
                 'status': 'AVAILABLE_CURRENT' if macro else 'NO_PUBLISHED_VERSION'},
             'scope': [{'symbol': symbol, 'timeframe': base['request']['matching_timeframe']} for symbol, base in bases.items()],
@@ -130,6 +140,7 @@ def _queue_training(connection, value):
         result = {'dispatcher': DISPATCHER, 'operation': 'CANDIDATE_RESEARCH', 'phase': 'QUEUED',
             'research_only': True, 'campaign_phase': 'TRAINING', 'campaign_id': value['campaign_id'],
             'campaign_topic_id': topic_id, 'campaign_topic': topic, 'configuration_snapshot': base['snapshot'],
+            'bot_origin': value.get('bot_origin'),
             'window_resolution': base['window'], 'macro_latest': value['macro_latest'],
             'knowledge_asof': value['knowledge_asof'], 'strategy': None, 'trigger': 'CAMPAIGN_AI_PLAN'}
         job = insert_job(connection, owner, account, 'RESEARCH', request, result, f"campaign:{value['campaign_id']}:{topic_id}")
@@ -189,6 +200,7 @@ def _queue_validations(connection, value, jobs, selected):
         result = {'dispatcher': DISPATCHER, 'operation': 'CONFIGURED_REPLAY', 'phase': 'QUEUED',
             'formal_validation': True, 'research_only': True, 'campaign_id': value['campaign_id'],
             'global_freeze_hash': value['freeze']['hash'], 'global_candidate_count': len(selected),
+            'bot_origin': value.get('bot_origin'),
             'validation_group': group, 'revision_parent_job_id': parent['id'],
             'configuration_snapshot': parent['result']['configuration_snapshot'],
             'window_resolution': parent['result']['window_resolution'], 'frozen_dataset': parent['result']['dataset'],
@@ -428,7 +440,7 @@ def list_campaigns(owner, account):
                          'rank': ranks.get(r.get('evaluation_id')), 'review': reviews.get(r.get('evaluation_id'))}
                         for r in evaluations]
             items.append({**_reply(value), 'native': value.get('dispatcher') == DISPATCHER,
-                'created_at': value.get('created_at'), 'error_code': value.get('error_code'),
+                'created_at': value.get('created_at'), 'error_code': value.get('error_code'), 'bot_origin': value.get('bot_origin'),
                 'planning_batches': len(value.get('planning_batches', [])) or value.get('planning_batches_completed', 0),
                 'training_jobs': value.get('jobs', []),
                 'topics': [{'job_id': job, 'symbol': topic['symbol'], 'hypothesis': topic['hypothesis']}

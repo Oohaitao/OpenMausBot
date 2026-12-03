@@ -5,6 +5,7 @@ from functools import cache
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine, text
+from database.connection import source_pool_options
 
 from services.account_scope import require_owned_account
 from services.trading_risk_policy import RiskLimits
@@ -15,7 +16,7 @@ def trading_write_engine():
     url = os.environ.get('QUANT_TRADING_WRITE_DATABASE_URL', '').strip()
     if not url:
         raise HTTPException(503, 'Trading configuration writer not configured')
-    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5}, hide_parameters=True)
+    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5}, hide_parameters=True, **source_pool_options())
 
 
 def save_risk_limits(owner, account_id, limits):

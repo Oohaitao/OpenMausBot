@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 
 from database.clickhouse_connection import get_clickhouse_client
-from database.connection import read_engine
+from database.connection import read_engine, source_pool_options
 from services.news.registry import get_adapter
 
 
@@ -49,7 +49,7 @@ NEWS_FIELDS = '''id, source_domain, source_url, title, summary, published_at, sy
 
 @cache
 def _engine(url):
-    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5})
+    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5}, **source_pool_options())
 
 
 def write_engine():

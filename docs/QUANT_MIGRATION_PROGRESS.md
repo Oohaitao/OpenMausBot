@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-03（S07第五批）
+- 最后更新时间：2026-12-03（S08第一批）
 - OpenMausBot 最初迁移基线：main @ 58dec20；统一集成基线 origin/main @ 5932074d5；研究 @ 2b5069434、交易 @ e4faaacf5
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
-- 当前批次：S07第五批（源业务通知、兼容性与基础设施）
-- 当前任务：D06源业务提交事件、M14原生功能开关及连接配置、P03容器/网络指标源码收口；D07三类存储核心字段与写入库位置核对已接。
+- 当前批次：S08第一批（数据契约、账户管理与任务工件）
+- 当前任务：D07原库数据契约与连接池兼容、F07双向任务引用恢复、T12任务与工件工具源码收口；M04补原账户可见性及删除依赖，完整级联未迁。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：137 / 153
+- CODE_DONE：140 / 153
 - EXCLUDED：7 / 7
-- DOING：9
+- DOING：6
 - BLOCKED：2
 - TODO：5
-- 下一任务：D07全量契约与原历史兼容核对，M04账户生命周期，F07/T12任务关联，G03/G04/G05历史远端映射及G02服务端源码依赖。
+- 下一任务：M04原级联删除与G03/G04/G05远端记忆、H02/H03原生替换；G02实际部署服务端基线仍待确认。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -42,7 +42,7 @@
 | F04 | 身份与数据边界 | CODE_DONE | server/routes/quant.ts；server/{credential-env.ts,bot-box/env.ts}；engine account_scope.py |
 | F05 | 原生组件与 API 适配 | CODE_DONE | src/modules/quant；shared/quant-market.ts；server/routes/quant.ts |
 | F06 | 业务角色注册和认知 | CODE_DONE | quant-role-context.ts、server/index.ts；既有 Chief 标志与六个绑定角色 |
-| F07 | 双向任务关联 | DOING | 研究提交与专业调用已记录 Bot 线程、业务 job、审批及回执引用；其他量化业务待接 |
+| F07 | 双向任务关联 | CODE_DONE | S08第一批：已有研究、回放、专业回执及新增Campaign/经验验证双向引用；子job继承origin，task_links按所属用户与当前线程从原持久记录恢复Bot私有引用，原生业务页面显示来源。旧X-Brain导入另见H05。 |
 | F08 | 功能覆盖静态核对 | TODO | — |
 | F09 | 原功能保护静态核对 | TODO | — |
 | F10 | 文档及最终源码交付 | TODO | — |
@@ -54,7 +54,7 @@
 | M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | CODE_DONE | S04：全账户资产总览（分来源、时间及账户钻取）、原新旧账户快照证据、逐事件播放/暂停/步进与历史行情回放已接。沿用统一头像，不复制旧 sprite。仅源码完成。 |
 | M02 | 市场行情（`klines`） | CODE_DONE | S05 第二批：四小时多标的资金流、大小单净额、OI及资金费对照；原三秒 SSE 初始/变更/心跳通过 Bot 认证及 Relay，历史使用只读截止点，原生市场工具接通。 |
 | M03 | 宏观情报（`macro-intelligence`） | CODE_DONE | MacroWorkspace.tsx、news_signal_routes.py；原生宏观摘要、同期市场、来源、计划和历史任务 |
-| M04 | AI Trader（`trader-management`） | DOING | S04：完成 Classic/Adaptive 配置管理、六角色与运行证据；原模型专属事实行情显式导入分析/决策角色并接入 SHADOW/LIVE；跨库账户删除依赖预览已接，物理级联删除与远端记忆清理仍未完成。 |
+| M04 | AI Trader（\`trader-management\`） | DOING | S08第一批：原交易总览可见性、原绑定/未终结计划/记忆投递等删除保护、配置及工件引用盘点已接。物理级联DeletionPlan、跨存储清理和历史远端记忆回执仍缺；不开放删除，不改交易状态。 |
 | M05 | 因子中心（`factor-library`） | CODE_DONE | S05 第二批：全因子最新值、IC/ICIR、原始符号一致率、衰减、近7日趋势、样本数、排序/筛选/收藏/复制；原批量计算估算、Worker分阶段进度和实际写入回执接通。通用物理删除仍归既有未完成项。 |
 | M06 | 策略实验室（`strategy-lab`） | CODE_DONE | S04：策略历史回放净收益排名、因子评分（IC/ICIR、符号一致率、7日IC）、账户策略记忆及回执接入；复用原研究、审批、策略池与再验证页面。仅源码完成。 |
 | M07 | 信号中心（`signal-management`） | CODE_DONE | S06 第三批：原指标分布、复合主动买卖量、六类MACD事件、阈值/组合回放、K线上下文及AI动态取证、草稿保存、历史报告与信号中心接通；Classic执行仍由原服务消费。 |
@@ -120,7 +120,7 @@
 | D04 | 归因及绩效 | CODE_DONE | S06 第三批：按原非零已实现收益和factor:触发类型分组，动态归因工具消费实际证据；原手续费函数仅查询HyperliquidTrade，Binance旧费用缺失作为原能力边界记录。 |
 | D05 | 复盘与专业经验 | CODE_DONE | S06收尾：原冻结规则、真实来源episode、原确定性训练/OOS结果再评价、原remember_pattern回执与发布事务接通；原成熟计划/反事实、离线评价及周期建议链路已接。真实运行待统一验收。 |
 | D06 | 业务 API 与实时传输 | CODE_DONE | S07第五批：原账户资产、余额、持仓、成交、订单与决策持久化提交后可选PG通知，原生SSE差量及原10秒采样、断线轮询；保留原身份和数据契约，未部署通知SQL。 |
-| D07 | 数据与配置兼容 | DOING | S07第五批：原主库、独立快照库、ClickHouse核心字段元数据检查及writer配置位置比较；继续全量历史、字段类型及迁移契约核对，不执行数据迁移。 |
+| D07 | 数据与配置兼容 | CODE_DONE | S08第一批：原数据库与历史ID继续复用；原78张主库、2张快照、12张ClickHouse表字段/类型契约及可视化缺项/类型报告，保留原连接池环境键、独立writer与原迁移边界；仅源码收口，不声称实际旧库迁移完成。G05/H05仍负责旧远端映射。 |
 | D08 | 模块生命周期与资源边界 | CODE_DONE | S07第四批：11个独立Worker、既有心跳、SIGTERM/SIGINT循环边界停止、风险账户线程回收；独立API与Worker的systemd target及实例模板。原执行所有权与资源边界保留；仅源码完成。 |
 
 ### 机器人角色适配
@@ -150,7 +150,7 @@
 | T09 | news / signal | CODE_DONE | agents-quant-news-signals.ts、quant-news-signal-tool.ts、news_signal_routes.py；新闻、宏观及信号证据查询 |
 | T10 | reflection | CODE_DONE | S06收尾：原归因/复盘读取、规则创建/评价/发布，既有quant_workbench的reflection专属写入工具及原发布回执接通。 |
 | T11 | memory | CODE_DONE | agents-quant-memory.ts、quant-memory-tool.ts、quant_memory.py；共享检索、候选提交、记录及来源读取 |
-| T12 | task / artifact | DOING | 原生 Bot 任务私有研究引用、业务 job 溯源和专业审批回执已接；其余任务类型及产物继续 |
+| T12 | task / artifact | CODE_DONE | S08第一批：原生任务查询、专业任务业务引用与状态、实际研究实验manifest和受账户授权/哈希校验的文本预览工具，保留原完整下载和原工件目录。 |
 
 ### GBrain 记忆融合
 
@@ -1152,7 +1152,7 @@
 | 父任务 | 本轮已写入源码 | 尚未完成 / 状态 |
 |---|---|---|
 | M01 | trading_portfolio.py、TradingWorkspaces.tsx、CollectionTimeline.tsx、QuantPage.tsx：双交易所实际余额读取、当前与历史权益区分、近期分析/决策回执、固定账户的快照与事件时间线、历史行情回放入口 | DOING：原 steady-trader 连续事件播放及 comprehensive 全账户总览未完整迁入；arena-assets 不复制旧 sprite 体系，沿用现有统一头像方案 |
-| M04 | trading_trader_settings.py、trading_account_views.py、account_market_profile.py、trading_routes.py、TradingWorkspaces.tsx：重命名、匹配/记忆设置、分标的周期、账户级行情配置、角色启停/超时/记忆权限、真实模型运行回执 | DOING：Classic 创建/运行配置编辑、原账户删除依赖处理及旧模型专属行情配置待覆盖；未执行任何配置写入 |
+| M04 | AI Trader（\`trader-management\`） | DOING | S08第一批：原交易总览可见性、原绑定/未终结计划/记忆投递等删除保护、配置及工件引用盘点已接。物理级联DeletionPlan、跨存储清理和历史远端记忆回执仍缺；不开放删除，不改交易状态。 |
 | M06 | StrategyWorkspace/StrategyEvidence/StrategyInitializations/StrategyResearchHistory/QuantResearchSettings.tsx：同账户跳转，已合并的研究审批/准入与再验证证据及策略席位证据、风险页连接 | DOING：原策略排名、因子评分及记忆视图待覆盖，与 A08/G03 等后续模块衔接 |
 | M11 | ManualTradingWorkspace：双交易所余额、仓位、挂单和已有成交读取；当前和历史证据明确区分，明确只读 | BLOCKED：尝试写入手动委托模块源码时远程工具安全检查拦截；该写入未发生；没有提交委托、撤单或平仓写入口 |
 | M12 | trading_account_views.py、TradingWorkspaces.tsx、shared/quant-trading.ts：选择实际风险交易所、运行限额、资本峰值/日初/当期状态、准入再验证回执；复用已合并的风控设置、审查、授权和保护恢复入口 | CODE_DONE（页面源码范围）：无运行验收，未启用实盘 |
@@ -1343,3 +1343,16 @@ D06、M14、D08仍DOING：原逐项事件与其他页面、部署配置编辑及
 | P03-S07-01 | P03 | CODE_DONE | 原主机监控增加Docker总数/运行/非运行/健康异常与Linux网络命名空间累计收发，权限不足或未配置独立状态，三语页面。未调用Docker探测或读取生产网络指标。 |
 
 本轮按原能力边界D06/M14/P03三个父任务源码收口，137/153 CODE_DONE、9 DOING、5 TODO、2 BLOCKED。D07仍DOING：核心元数据检查不等于全量历史、字段类型、迁移一致性或运行验收；通知SQL需后续部署审批及负载验证，未安装或启用，SSE非交易所逐笔推送；P03限定Bot主机视角，Docker需显式启用，未监控远端主机。未执行测试、构建、部署、业务请求、配置探测、数据库操作或交易。
+
+## 2026-12-03 · S08第一批：数据契约、Trader账户及任务/工件
+
+基线 `cbfb0d3`，原 Alpha-X `48e41c6`。复用既有原库及原生任务执行器，不另建任务库。原ORM/ClickHouse静态声明对照、原配置路径和原工件契约见 engines/alpha-x/README.md。
+
+| 子任务 | 父任务 | 状态 | 实际实现 |
+|---|---|---|---|
+| D07-S08-01 | D07 | CODE_DONE | 原数据库主库78、独立快照2、ClickHouse12张表字段类型清单与兼容性API/页面扩展，原ClickHouse CREATE声明与迁入文件静态一致；保留原持久ID、配置、独立库与原升级边界，原四个连接池参数显式配置兼容。未连接数据库或运行迁移，实际历史和数据完整性留统一验收。 |
+| M04-S08-01 | M04 | CODE_DONE | 原dashboard-visibility账户管理接口、原生Trader页面与已存在总览隐藏过滤接通；原prompt/program绑定、实盘计划、记忆投递、研究历史标记与工件引用等依赖补充，直接引用不重复计数。 |
+| F07-S08-01 | F07 | CODE_DONE | 现有研究job、Campaign、经验验证的实际Bot来源持久化与私有反向引用，训练及正式验证job继承来源；当前任务task_links使用来源反查恢复引用，专业任务业务引用与状态可查，源不可用明确标注。原业务页显示实际来源ID。 |
+| T12-S08-01 | T12 | CODE_DONE | python_artifacts列真实保存manifest及归档源代码hash，python_artifact复用所有权和原SHA256校验返回最多64KiB文本及截断标记，原完整下载不变。 |
+
+D07/F07/T12父任务按已迁原业务及源码契约收口，140/153 CODE_DONE、6 DOING、5 TODO、2 BLOCKED。M04尚缺原DeletionPlan的完整逻辑关联、跨存储工件与远端记忆清理，不用软删除替代；GBrain历史来源身份仍受G03/G05及G02基线约束。数据库契约为静态原模型/DDL声明，不是运行数据库验证；历史远端记录归G05/H05。未执行测试、构建、部署、业务请求、模型调用、配置变更、数据迁移、物理删除或交易。

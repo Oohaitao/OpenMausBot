@@ -20,7 +20,7 @@ from services.trading_plan_settings import cancel_pending_entry
 from services.trading_risk_policy import RiskLimits
 from services.trading_risk_review import review_risk
 from services.trading_settings import save_risk_limits
-from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings,account_deletion_dependencies
+from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings,account_deletion_dependencies,save_dashboard_visibility
 
 router = APIRouter(prefix='/trading')
 Source = Literal['hyperliquid', 'binance']
@@ -301,6 +301,17 @@ class ImportModelProfile(BaseModel):
 def write_profile_import(x_quant_user_id:OwnerId,draft:ImportModelProfile):
     return import_model_profile(x_quant_user_id,draft.account_id,draft.role,draft.model_id,draft.expected_revision)
 
+class DashboardVisibility(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    show_on_dashboard: bool
+
+
+@router.post('/dashboard-visibility')
+def dashboard_visibility(x_quant_user_id:OwnerId, draft:DashboardVisibility):
+    return save_dashboard_visibility(x_quant_user_id,draft.account_id,draft.show_on_dashboard)
+
+
 @router.get('/account-deletion-dependencies')
 def read_deletion_dependencies(x_quant_user_id:OwnerId,account_id:AccountId):
     return account_deletion_dependencies(x_quant_user_id,account_id)
@@ -324,11 +335,18 @@ from database.connection import strategy_write_engine
 from services.account_scope import require_owned_account
 
 
+class ExperienceOrigin(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    bot_id: str = Field(min_length=1,max_length=128)
+    thread_id: str = Field(min_length=1,max_length=128)
+
+
 class ExperienceCreate(BaseModel):
     model_config=ConfigDict(extra='forbid')
     account_id:int=Field(gt=0)
     rule:FrozenRule
     source_episode_id:UUID|None=None
+    origin:ExperienceOrigin|None=None
 
 
 class ExperienceTask(BaseModel):
@@ -349,7 +367,8 @@ def create_experience(request:ExperienceCreate,x_quant_user_id:OwnerId):
             require_owned_account(request.account_id,x_quant_user_id,connection=connection)
             service=ExperienceValidationService()
             return service.summary(service.create(connection,account_id=request.account_id,rule=request.rule.model_dump(mode='json'),
-                source_episode_id=str(request.source_episode_id) if request.source_episode_id else None))
+                source_episode_id=str(request.source_episode_id) if request.source_episode_id else None,
+                origin=request.origin.model_dump() if request.origin else None))
     except ValueError as error:
         raise HTTPException(409,str(error)) from error
 

@@ -322,7 +322,7 @@ function RuntimeConfiguration({revision}:{revision:number}){
   const [open,setOpen]=useState(false);
   const [connectionSaved,setConnectionSaved]=useState<ServiceConnections>();
   const [showCompatibility,setShowCompatibility]=useState(false);
-  const compatibility=useQuantQuery<Record<string,{status:string;tables:{table:string;missing:string[]}[]}>>(open&&showCompatibility?"/api/quant/settings/compatibility":null,revision,NO_LISTS);
+  const compatibility=useQuantQuery<Record<string,{status:string;tables:{table:string;missing:string[];type_mismatches?:{column:string;expected:string;actual:string}[]}[]}>>(open&&showCompatibility?"/api/quant/settings/compatibility":null,revision,NO_LISTS);
   const connections=useQuantQuery<ServiceConnections>(open?"/api/quant/settings/connections":null,revision,NO_LISTS);
   const config=useQuantQuery<RuntimeConfig>(open?"/api/quant/settings/runtime":null,revision,NO_LISTS);
   const services=useQuantQuery<{services:Array<{id:string;status:string;version?:string;bytes?:number}>;workers:Array<{id:string;status:string;observedAt?:number}>}>(open?"/api/quant/settings/services":null,revision,NO_LISTS,30_000);
@@ -338,7 +338,8 @@ function RuntimeConfiguration({revision}:{revision:number}){
       {compatibility?.data&&Object.entries(compatibility.data).map(([group,result])=><div key={group} className="space-y-1 text-xs">
         <p className="font-medium">{group} · {result.status}</p>
         {result.tables.map(table=><div key={table.table} className="flex flex-wrap justify-between gap-2">
-          <span>{table.table}</span><span>{table.missing.length?table.missing.join(", "):"✓"}</span>
+          <span>{table.table}</span><span>{table.missing.length||table.type_mismatches?.length?
+            [...table.missing,...(table.type_mismatches??[]).map(item=>item.column+": "+item.actual+" → "+item.expected)].join(", "):"✓"}</span>
         </div>)}
       </div>)}
     </details>

@@ -142,7 +142,27 @@ def hide_experiment_history(owner, account, experiment):
     return {'id': experiment, 'deleted': True}
 
 
-def read_experiment_artifact(owner, account, experiment, name):
+def list_experiment_artifacts(owner, account, experiment):
+    with read_engine().connect() as connection:
+        require_owned_account(account, owner, connection=connection)
+        row = connection.execute(text("""
+            SELECT e.id,e.job_id,e.code_sha256,e.artifact_manifest_json
+            FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
+              ON j.id=e.job_id AND j.account_id=e.account_id
+            WHERE e.id=:experiment AND j.owner_id=:owner AND j.account_id=:account
+        """), {'experiment':experiment,'owner':owner,'account':account}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, 'Research experiment not found')
+    manifest = row['artifact_manifest_json'] or {}
+    downloadable = {'research.py','manifest.json','result.json','stdout.log','stderr.log','done.json','diagnostics.json'}
+    items = [{'name':item['name'],'sha256':item['sha256'],'bytes':item.get('bytes'),
+              'downloadable':item['name'] in downloadable} for item in manifest.get('artifacts',[])]
+    if manifest.get('source_archive') and not any(item['name']=='research.py' for item in items):
+        items.append({'name':'research.py','sha256':row['code_sha256'],'bytes':None,'downloadable':True})
+    return {'experiment_id':experiment,'job_id':row['job_id'],'items':items}
+
+
+def read_experiment_artifact(owner, account, experiment, name, *, preview=False):
     with read_engine().connect() as connection:
         require_owned_account(account, owner, connection=connection)
         row = connection.execute(text("""
@@ -168,4 +188,8 @@ def read_experiment_artifact(owner, account, experiment, name):
             raise ValueError('PYTHON_ARTIFACT_HASH_MISMATCH')
     except (ValueError, OSError) as error:
         raise HTTPException(409, 'Artifact unavailable or hash mismatch') from error
+    if preview:
+        limit = 65536
+        return {'name':name,'sha256':expected,'bytes':len(raw),
+                'text':raw[:limit].decode('utf-8',errors='replace'),'truncated':len(raw)>limit}
     return {'name':name,'sha256':expected,'bytes':len(raw),'content_base64':b64encode(raw).decode('ascii')}

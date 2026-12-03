@@ -499,6 +499,7 @@ export function TraderWorkspace() {
               stored={data.agents.find(agent=>agent.agent_key===role)} onSaved={workspace.refresh}/>)}
         </div>
       </Panel>
+      <DashboardVisibility key={data.account.id+":"+data.account.show_on_dashboard} account={data.account.id} visible={data.account.show_on_dashboard} onSaved={workspace.refresh}/>
       <AccountDeletionPanel key={data.account.id} account={data.account.id}/>
       {!!data.legacy_profiles?.length && <Panel title="trading.legacyProfiles">
         <p className="text-sm text-ink-secondary">{t("trading.legacyProfilesHelp")}</p>
@@ -743,10 +744,27 @@ function AccountDeletionPanel({account}:{account:number}){
       </dl>
       <Records columns={["trading.source","trading.dependency","trading.recordCount"]}
         records={query.data.items.map(item=>({key:item.store+":"+item.table,cells:[item.store,item.table,
-          String(item.count)+(item.count_basis==="returned_only"?" (≥)":"")]}))}/>
+          String(item.count)+(item.count_basis==="returned_only"?" (≥)":item.count_basis==="references_only"?" ("+t("trading.artifactReferences")+")":"")]}))}/>
       <ul className="space-y-1 text-sm text-ink-secondary">{query.data.blockers.map(reason=><li key={reason} className="break-all">{reason}</li>)}</ul>
     </>}
   </Panel>;
+}
+
+function DashboardVisibility({account,visible,onSaved}:{account:number;visible:boolean;onSaved:()=>void}){
+  const [pending,setPending]=useState(false);
+  const [error,setError]=useState("");
+  async function change(){
+    setPending(true);setError("");
+    try{
+      await api("/api/quant/trading/dashboard-visibility",{method:"POST",body:JSON.stringify({account_id:account,show_on_dashboard:!visible})});
+      onSaved();
+    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setPending(false);}
+  }
+  return <label className="flex flex-wrap items-center gap-2 text-sm">
+    <input type="checkbox" checked={visible} disabled={pending} onChange={()=>void change()}/>{t("trading.dashboardVisibility")}
+    {error&&<span role="alert" className="text-danger">{error}</span>}
+  </label>;
 }
 
 function RenameTrader({account,name,onSaved}:{account:number;name:string;onSaved:()=>void}) {
@@ -1667,7 +1685,7 @@ function OfflineReflectionPanel({account}:{account:number}){
 
 const EXPERIENCE_FIELDS=["ema20_deviation","ema50_deviation","rsi14","atr14","macd_histogram","price_atr","price_range_atr","volume_ratio_20","return_10","cvd_ratio","oi_delta"] as const;
 type ExperienceCondition={field:string;operator:string;threshold:string};
-type ExperienceTask={task_id:string;status:string;frozen_at:string;frozen_rule_hash:string;train_observation_count:number;oos_observation_count:number;oos_end:number;train_data_status:string;train_data_reason?:string;publication_available:boolean;publication?:{receipt_id:string;status:string;error_code?:string;memory_id?:string};result?:{reason:string;train:ExperienceStats;oos:ExperienceStats}};
+type ExperienceTask={task_id:string;bot_origin?:{bot_id:string;thread_id:string}|null;status:string;frozen_at:string;frozen_rule_hash:string;train_observation_count:number;oos_observation_count:number;oos_end:number;train_data_status:string;train_data_reason?:string;publication_available:boolean;publication?:{receipt_id:string;status:string;error_code?:string;memory_id?:string};result?:{reason:string;train:ExperienceStats;oos:ExperienceStats}};
 type ExperienceStats={sample_count:number;net_expectation:number|null;win_rate:number|null;max_drawdown:number|null};
 type ExperienceList={items:ExperienceTask[];source_episodes:Array<{id:string;symbol:string;trade_id:string;pattern?:string}>};
 const EXPERIENCE_LISTS=["items","source_episodes"] as const;
@@ -1739,6 +1757,7 @@ function ExperienceValidationPanel({account}:{account:number}){
     {query?.data?.items.map(task=><details key={task.task_id} className="space-y-2 border-t border-hairline py-2 text-sm">
       <summary className="cursor-pointer">{task.status} · {formatTime(task.frozen_at)} · {task.train_observation_count} / {task.oos_observation_count}</summary>
       <p className="text-xs break-all text-ink-secondary">{task.frozen_rule_hash}</p>
+      {task.bot_origin&&<p className="break-all text-xs text-ink-secondary">{t("quant.taskOrigin")} · {task.bot_origin.bot_id} / {task.bot_origin.thread_id}</p>}
       <p>{t("trading.experienceOosEnd")} · {formatTime(task.oos_end)} · {task.train_data_status} {task.train_data_reason??""}</p>
       {task.result&&<><p>{task.result.reason}</p><Records columns={["trading.group","trading.observationCount","trading.return","trading.winRate","trading.drawdown"]} records={[
         {key:"train",cells:["TRAIN",task.result.train.sample_count,formatNumber(task.result.train.net_expectation,true),formatNumber(task.result.train.win_rate,true),formatNumber(task.result.train.max_drawdown,true)]},

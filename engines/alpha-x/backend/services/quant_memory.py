@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import create_engine, text
 
-from database.connection import read_engine
+from database.connection import read_engine, source_pool_options
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool
@@ -26,7 +26,7 @@ def _memory_write_engine():
     config = os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip()
     if not config:
         raise MemoryUnavailable('QUANT_MEMORY_WRITER_NOT_CONFIGURED')
-    return create_engine(config, pool_pre_ping=True, connect_args={'connect_timeout': 5})
+    return create_engine(config, pool_pre_ping=True, connect_args={'connect_timeout': 5}, **source_pool_options())
 
 
 def _permission(connection, account_id, agent_key, capability):

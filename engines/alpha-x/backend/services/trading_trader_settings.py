@@ -113,6 +113,16 @@ def rename_trader(owner,account,name):
         """),args)
     return {'id':account,'name':name}
 
+def save_dashboard_visibility(owner, account, visible):
+    with trading_write_engine().begin() as connection:
+        require_owned_account(account,owner,connection=connection)
+        connection.execute(text("""
+            UPDATE accounts SET show_on_dashboard=:visible,updated_at=CURRENT_TIMESTAMP
+            WHERE id=:account AND user_id=:owner AND NOT is_deleted
+        """),{'account':account,'owner':owner,'visible':visible})
+    return {'id':account,'show_on_dashboard':visible}
+
+
 def save_role(owner,draft):
     with trading_write_engine().begin() as connection:
         require_owned_account(draft.account_id,owner,connection=connection)
@@ -205,13 +215,16 @@ def account_deletion_dependencies(owner,account):
             count=connection.execute(text(f"SELECT count(*) FROM {quote(name)} WHERE account_id=:account"),args).scalar_one()
             if count:
                 entries.append({'store':'postgresql','table':name,'count':count})
-        # The original model graph also has children keyed by the parent ID,
-        # rather than a direct account_id.
+        # Original logical child links without a direct account_id.
         for child,parent,link in (
             ('account_agent_model_bindings','account_agent_configs','agent_config_id'),
             ('adaptive_strategy_initialization_batches','adaptive_strategy_initializations','initialization_id'),
             ('adaptive_strategy_initialization_jobs','adaptive_strategy_initializations','initialization_id'),
+            ('adaptive_research_steps','adaptive_strategy_research_jobs','job_id'),
+            ('adaptive_research_experiments','adaptive_strategy_research_jobs','job_id'),
         ):
+            if child in names:
+                continue
             count=connection.execute(text(f"""
                 SELECT count(*) FROM {child} c JOIN {parent} p ON p.id=c.{link}
                 WHERE p.account_id=:account
@@ -220,12 +233,34 @@ def account_deletion_dependencies(owner,account):
                 entries.append({'store':'postgresql','table':child,'count':count})
         configs=connection.execute(text("""
             SELECT count(*) FROM system_configs
-            WHERE key=:base OR key LIKE :profiles OR key LIKE :adaptive
+            WHERE key=:base OR key LIKE :profiles OR key LIKE :adaptive OR key=:risk
+                OR key LIKE :experience OR key LIKE :research_markers OR key LIKE :python_markers
+                OR CASE WHEN key LIKE 'adaptive.research.campaign.%'
+                        THEN CAST(value AS json)->>'account_id'=:account_text
+                          AND CAST(value AS json)->>'owner_id'=:owner_text ELSE false END
         """),{'base':f'market_context.{account}','profiles':f'market_context.{account}.%',
-              'adaptive':f'adaptive.account.{account}.%'}).scalar_one()
+              'adaptive':f'adaptive.account.{account}.%','risk':f'agent_risk.{account}',
+              'experience':f'experience_validation.{account}.%',
+              'research_markers':f'adaptive.research.history.deleted.{owner}.{account}.%',
+              'python_markers':f'adaptive.python.history.deleted.{owner}.{account}.%',
+              'owner_text':str(owner),'account_text':str(account)}).scalar_one()
         if configs:
             entries.append({'store':'postgresql','table':'system_configs','count':configs})
+        artifact_ids=set(connection.execute(text("""
+            SELECT e.id FROM adaptive_research_experiments e
+            JOIN adaptive_strategy_research_jobs j ON j.id=e.job_id
+            WHERE j.owner_id=:owner AND j.account_id=:account
+            UNION SELECT result->'dataset'->>'dataset_id' FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND result->'dataset'->>'dataset_id' IS NOT NULL
+        """),args).scalars())
+        if artifact_ids:
+            entries.append({'store':'artifacts','table':'research_artifact_references','count':len(artifact_ids),
+                            'count_basis':'references_only'})
         for name,query in {
+            'PROMPT_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_prompt_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
+            'PROGRAM_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_program_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
+            'LIVE_PLAN_UNRESOLVED':"SELECT EXISTS(SELECT 1 FROM adaptive_trading_plans WHERE account_id=:account AND execution_mode='LIVE' AND state NOT IN ('CLOSED','CANCELLED','REJECTED','EXPIRED','SUPERSEDED'))",
+            'MEMORY_DELIVERY_RUNNING':"SELECT EXISTS(SELECT 1 FROM pending_memory_receipts WHERE account_id=:account AND upper(status) IN ('DELIVERING','PROCESSING','RUNNING'))",
             'LIVE_ORDERS_UNRESOLVED':"SELECT EXISTS(SELECT 1 FROM adaptive_execution_journal WHERE account_id=:account AND state NOT IN ('RECONCILED','CANCELLED','REJECTED','EXPIRED'))",
             'LIVE_MANDATE_ENABLED':"SELECT EXISTS(SELECT 1 FROM adaptive_live_mandates WHERE account_id=:account AND enabled)",
             'ACTIVE_STRATEGY_PRESENT':"SELECT EXISTS(SELECT 1 FROM adaptive_account_active_strategies WHERE account_id=:account)",
@@ -238,7 +273,7 @@ def account_deletion_dependencies(owner,account):
         }.items():
             if connection.execute(text(query),args).scalar_one():
                 blockers.append(name)
-    coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable'}
+    coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable','artifacts':'references_only'}
     if os.getenv('SNAPSHOT_DATABASE_URL'):
         try:
             with snapshot_engine().connect() as connection:
@@ -277,6 +312,8 @@ def account_deletion_dependencies(owner,account):
             # Match the original entity predicate. The remote total can include
             # unfiltered results; only count the returned scoped, active facts.
             entries.append({'store':'gbrain','table':entity,'count':len(facts),'count_basis':'returned_only'})
+            if facts and 'GBRAIN_ACCOUNT_MEMORY_PRESENT' not in blockers:
+                blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
         coverage['gbrain']='observed_default_source'
     except MemoryUnavailable:
         blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')

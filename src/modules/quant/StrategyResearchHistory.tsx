@@ -143,6 +143,7 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
       <p className="break-words" translate="no">
         {[data.symbol, data.market_source, data.research_mode, data.state, data.phase, data.conclusion, data.error_code].filter(Boolean).join(" · ")}
       </p>
+      {data.bot_origin&&<p className="break-all text-xs text-ink-secondary">{t("quant.taskOrigin")} · {data.bot_origin.bot_id} / {data.bot_origin.thread_id}</p>}
       {data.usage && <p className="tabular-nums">
         {t("strategy.chargedTokens")} · {numbers.format(data.usage.budget_tokens_charged)}
         {data.usage.unconfirmed ? " · " + t("quant.unavailable") : ""}

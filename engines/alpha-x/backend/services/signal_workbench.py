@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
 
-from database.connection import read_engine
+from database.connection import read_engine, source_pool_options
 from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
 from services.technical_indicators import calculate_indicators
@@ -129,7 +129,7 @@ def _condition(value):
 
 @cache
 def _write_engine(url):
-    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5})
+    return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5}, **source_pool_options())
 
 
 def write_engine():

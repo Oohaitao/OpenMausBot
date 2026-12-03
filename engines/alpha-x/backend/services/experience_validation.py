@@ -139,7 +139,7 @@ class ExperienceValidationService:
                 'excluded_count': excluded, 'status': 'available' if observations else 'unavailable',
                 'reason': None if observations else 'no_eligible_point_in_time_observations'}
 
-    def create(self, connection, *, account_id, rule, source_episode_id=None, cost_source='modeling_assumptions', now=None):
+    def create(self, connection, *, account_id, rule, source_episode_id=None, cost_source='modeling_assumptions', now=None, origin=None):
         if cost_source != 'modeling_assumptions':
             raise ValueError('cost_source_must_be_modeling_assumptions')
         rule = FrozenRule.model_validate(rule).model_dump(mode='json')
@@ -155,7 +155,7 @@ class ExperienceValidationService:
             'cost_source': cost_source, 'source_episode_id': source_episode_id,
             'train_dataset': train, 'train_digest': digest(train),
             'oos_dataset': {'observations': [], 'bars': []}, 'result': None,
-            'status': 'frozen', 'evaluator_version': 'frozen_rule_v1', 'receipt_id': None}
+            'status': 'frozen', 'evaluator_version': 'frozen_rule_v1', 'receipt_id': None, 'bot_origin': origin}
         task['dataset_digest'] = digest({'train': train, 'oos': task['oos_dataset']})
         connection.execute(text("""
             INSERT INTO system_configs(key,value,description) VALUES(:key,:value,'Immutable frozen rule and forward OOS validation')

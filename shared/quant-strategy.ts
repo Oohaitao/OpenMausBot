@@ -69,6 +69,7 @@ export interface QuantStrategyResearchJob {
 }
 
 export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
+  bot_origin?: {bot_id:string;thread_id:string}|null;
   metrics: { net_return: number; net_pnl: number; max_drawdown: number; trade_count: number; fees: number; funding: number } | null;
   gate_reasons: string[] | null;
   replay_hash: string | null;

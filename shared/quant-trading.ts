@@ -133,7 +133,7 @@ export interface TradingConnectionObservation {
 }
 
 export interface TradingTrader {
-  account: TraderAccount & { max_leverage: number | null; default_leverage: number | null };
+  account: TraderAccount & { max_leverage: number | null; default_leverage: number | null; show_on_dashboard: boolean };
   worker_heartbeat_at: number | null;
   runs?:TradingRun[];
   signal_pools?:Array<{id:number;pool_name:string;exchange:QuantSource;enabled:boolean}>;

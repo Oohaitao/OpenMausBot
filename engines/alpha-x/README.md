@@ -106,3 +106,11 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - 设置支持原GBRAIN_ENABLED、原生ADAPTIVE_MEMORY_ENABLED及GBRAIN_TIMEOUT_SECONDS，仍以保存配置与运行环境分离为准；旧AGENT_BRAIN_V2_ENABLED、MARKET_DATA_CLICKHOUSE_ENABLED没有独立原生消费路径（原生专业任务与ClickHouse固定接入），不生成无效开关。执行所有权、LIVE许可不由此编辑。GBrain超时默认保留现有20秒，配置范围1–300秒；Bot代理35秒超时仍独立存在。
 - `GET /api/quant/settings/compatibility` 按原模型表、独立快照库及原ClickHouse schema检查核心字段存在性，仅元数据读取、不修复或初始化数据库；配置编辑显示七个写入DSN与主库配置位置的比较，不输出DSN或凭据，不将DNS别名差异视作物理数据库不同的证明。原数据、账户、策略、记忆ID不重建。当前尚无完整数据库字段类型、迁移差异和历史一致性运行证据；D07保留未完成。
 - 项目监控保留Bot本地CPU、内存和磁盘，增加显式 `PROJECT_MONITOR_DOCKER=true` 后的Docker只读容器数、运行/非运行/健康异常数；Linux从/proc/net/dev获取当前网络命名空间累计收发字节，不伪装主机全量流量或实时速率。Docker权限不足显示不可用，未配置显示未配置；不增加socket挂载，不管理容器。远端机器资源未采集。
+
+## S08第一批：源数据库契约与原生任务/产物
+
+- 数据沿用 Alpha-X `48e41c6`：主库原账户、订单、成交、角色、研究、审批、策略与记忆记录；独立快照库 Hyperliquid 资产/成交；原 ClickHouse 12 张行情与证据表；原 Redis 投影和心跳；原实验 UUID/manifest/hash 和工件目录。原账户ID、策略ID、任务ID及历史证据不重建。Classic与Adaptive共用原主库并保持原引擎归属；Classic历史归因与原执行边界见 `docs/QUANT_CLASSIC_COMPATIBILITY.md`。历史GBrain身份与旧X-Brain任务另由G05/H05负责。
+- `backend/database/source_contract.json` 为原ORM声明中原生SQL引用的78张主库表、2张独立快照表及12张原ClickHouse CREATE表定义的静态字段/类型清单；原生设置页展示缺列与类型差异，原主库与快照库沿用原JSON/JSONB、字符串、时间等兼容类型口径。清单不是实际部署数据库全量迁移证明；动态表名、原ORM未声明的类型及约束不由清单推断。原数据库初始化与历史升级由原 Alpha-X 的 database/migration_manager.py、migrations/ 与 clickhouse_schema.sql 管理；Bot 不在启动时自动执行原升级、创建数据库、重写历史或删表。未执行任何迁移或数据库查询。原 DB_POOL_SIZE / DB_POOL_MAX_OVERFLOW / DB_POOL_RECYCLE / DB_POOL_TIMEOUT 在显式设置时应用于各持久连接池（独立writer分别计数）；临时探测和LISTEN不使用该配置。
+- F07/T12：Bot 当前任务原有研究job引用保留；研究Campaign及经验冻结任务写入实际bot_origin，训练/正式验证子job继承来源；Bot任务私有quantRefs保存业务ID，task_links使用原源记录反查恢复，并返回当前专业任务business_ref及状态。未由Bot提交的原记录不伪造来源；本地已有引用与源记录并列去重，源不可用明确标注。研究、Campaign及经验页面显示来源ID。原专业角色业务回执和既有任务执行器不替换；历史X-Brain任务导入另由H05完成。
+- 工件工具 `python_artifacts` / `python_artifact` 使用原账户授权、实验manifest、源代码归档及SHA256校验读取，前者为实际清单，后者返回最多64KiB已验证文本及截断状态；原网页完整下载入口保留，模型不提供文件路径、不执行工件。
+- M04新增原show_on_dashboard管理，与总览现有过滤联动，不更改交易开关。删除依赖清单增加原prompt/program绑定、未终结实盘计划、记忆投递及历史配置、工件引用等检查；工件为数据库引用数而非磁盘实际文件数，GBrain当前默认来源返回数量不代表历史来源已清空。原DeletionPlan涉及跨存储清理、关联研究/策略及远端删除回执，仍未完整迁入；不开放物理删除或以软删除代替。独立交易所连接继续保留。

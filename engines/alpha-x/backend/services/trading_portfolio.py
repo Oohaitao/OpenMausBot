@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
-from database.connection import read_engine
+from database.connection import read_engine, source_pool_options
 from services.account_scope import require_owned_account
 from services.trading_venue_positions import observe_open_orders, observe_positions
 
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 
 @cache
 def snapshot_engine():
-    return create_engine(os.environ['SNAPSHOT_DATABASE_URL'], pool_pre_ping=True, connect_args={'connect_timeout': 5})
+    return create_engine(os.environ['SNAPSHOT_DATABASE_URL'], pool_pre_ping=True, connect_args={'connect_timeout': 5}, **source_pool_options())
 
 
 def _normalize(row):

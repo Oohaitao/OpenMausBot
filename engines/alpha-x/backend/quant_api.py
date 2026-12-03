@@ -45,7 +45,7 @@ from services.native_initialization import cancel as cancel_initialization, init
 from services.native_research_schedule import ResearchScheduleWrite, read_schedule, save_schedule
 from services.quant_diagnostics import diagnostics,current_system_logs,install_system_logging,diagnostic_detail
 from services.python_laboratory import (
-    listing as list_python_experiments, experiment_detail, hide_experiment_history, read_experiment_artifact,
+    listing as list_python_experiments, experiment_detail, hide_experiment_history, read_experiment_artifact, list_experiment_artifacts,
 )
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
@@ -769,6 +769,54 @@ def python_lab(account_id: AccountId, x_quant_user_id: QuantUserId,
 @app.get('/strategy/python-experiment')
 def python_experiment(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID):
     return experiment_detail(x_quant_user_id, account_id, str(experiment_id))
+
+
+@app.get('/strategy/task-links')
+def source_task_links(x_quant_user_id: QuantUserId,
+                      bot_id: Annotated[str,Query(min_length=1,max_length=128)],
+                      thread_id: Annotated[str,Query(min_length=1,max_length=128)]):
+    from sqlalchemy import text
+    from database.connection import read_engine
+    origin = {'bot_id':bot_id,'thread_id':thread_id}
+    with read_engine().connect() as connection:
+        args = {'owner':x_quant_user_id,'bot':bot_id,'thread':thread_id}
+        jobs = connection.execute(text("""
+            SELECT j.id,j.account_id FROM adaptive_strategy_research_jobs j
+            JOIN accounts a ON a.id=j.account_id AND a.user_id=:owner AND NOT a.is_deleted
+            JOIN users u ON u.id=a.user_id AND u.is_active='true'
+            WHERE j.owner_id=:owner AND j.result->'bot_origin'->>'bot_id'=:bot
+              AND j.result->'bot_origin'->>'thread_id'=:thread
+        """),args).mappings().all()
+        accounts = set(connection.execute(text("SELECT a.id FROM accounts a JOIN users u ON u.id=a.user_id AND u.is_active='true' WHERE a.user_id=:owner AND NOT a.is_deleted"),args).scalars())
+        configs = connection.execute(text("""
+            SELECT key,value FROM system_configs WHERE
+            CASE WHEN key LIKE 'adaptive.research.campaign.%' OR key LIKE 'experience_validation.%'
+                 THEN CAST(value AS json)->'bot_origin'->>'bot_id'=:bot
+                  AND CAST(value AS json)->'bot_origin'->>'thread_id'=:thread
+                  AND CAST(value AS json)->>'account_id'=ANY(:accounts)
+                 ELSE false END
+        """),{**args,'accounts':[str(account) for account in accounts]}).all()
+    items = [{'kind':'research_job','id':job['id'],'account_id':job['account_id']} for job in jobs]
+    for key,raw in configs:
+        value = json.loads(raw)
+        if value.get('account_id') not in accounts or value.get('bot_origin') != origin:
+            continue
+        kind = 'research_campaign' if key.startswith('adaptive.research.campaign.') else 'experience_validation'
+        identifier = value.get('campaign_id' if kind=='research_campaign' else 'task_id')
+        if identifier:
+            items.append({'kind':kind,'id':identifier,'account_id':value['account_id']})
+    return {'items':items}
+
+
+@app.get('/strategy/python-artifacts')
+def python_artifacts(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID):
+    return list_experiment_artifacts(x_quant_user_id,account_id,str(experiment_id))
+
+
+@app.get('/strategy/python-artifact-preview')
+def python_artifact_preview(account_id: AccountId, x_quant_user_id: QuantUserId, experiment_id: UUID,
+                            name: Literal['research.py','manifest.json','result.json','stdout.log','stderr.log','done.json','diagnostics.json']):
+    return read_experiment_artifact(x_quant_user_id,account_id,str(experiment_id),name,preview=True)
 
 
 @app.get('/strategy/python-artifact')
