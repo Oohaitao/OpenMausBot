@@ -32,6 +32,44 @@ export interface SharedMemoryReceipt {
   source: "default";
   id: string;
   status: "inserted" | "duplicate" | "superseded";
+  replacedId?: string | null;
+}
+
+export interface SharedMemoryForgetReceipt {
+  source: "default";
+  id: string;
+  state: "committed";
+  expired: true;
+  confirmation: string;
+}
+
+export interface SharedMemoryCapabilityFlags {
+  listPages: boolean;
+  getPage: boolean;
+  offsetPagination: boolean;
+  getVersions: boolean;
+  getLinks: boolean;
+  recall: boolean;
+  remember: boolean;
+  forget: boolean;
+  sourcesList: boolean;
+  schemaStats: boolean;
+}
+
+export interface SharedMemoryCapabilities {
+  source: "default";
+  tools: string[];
+  complete: boolean;
+  writeEnabled: boolean;
+  supported: SharedMemoryCapabilityFlags;
+}
+
+export interface SharedMemoryPageHistory {
+  source: "default";
+  slug: string;
+  kind: "versions" | "links";
+  scopeVerification: "source_qualified" | "single_source_bearer";
+  result: unknown;
 }
 
 export interface QuantMemoryHistory {
@@ -82,4 +120,76 @@ export interface QuantMemoryHistory {
     identity_status?:string;
   }>;
   matured_outcomes:Array<{id:string;target_id:string;cutoff:number;horizon_seconds:number;symbol:string;available_at:number;interpretation:string}>;
+  legacy_mappings?: QuantMemoryLegacyMapping[];
+  mapping_summary?: QuantMemoryMappingSummary | null;
+  identities?: QuantMemoryIdentities | null;
+}
+
+export interface QuantMemoryIdentities {
+  adaptive_entity: string;
+  classic_entity: string;
+  retired_index_entity: string;
+  ecosystem_entities: string[];
+  canonical_source: "default";
+  retired_sources: string[];
+}
+
+export interface QuantMemoryLegacyMapping {
+  mapping_id: string;
+  origin_family: "adaptive_private" | "retired_research_index" | "classic_reflection" | "ecosystem_macro";
+  original_source: string | null;
+  original_entity: string;
+  remote_id: string | null;
+  local_record_id: string | null;
+  local_evidence_ref: string;
+  local_evidence_status: string;
+  receipt_id: string | null;
+  receipt_operation: string | null;
+  receipt_status: string | null;
+  receipt_confirmation: string | null;
+  receipt_error: string | null;
+  identity_status: string;
+  consolidation_target: {
+    source_id: "default";
+    entity: string;
+    action: string;
+  };
+}
+
+export interface QuantMemoryMappingSummary {
+  total: number;
+  by_family: Record<string, number>;
+  by_identity_status: Record<string, number>;
+  retired_index_published: number;
+  unverified_remote_ids: number;
+}
+
+export interface QuantMemoryCleanupStatus {
+  owner_id: number;
+  account_id: number;
+  status: "CONFIRMED" | "PENDING_CONFIRMATION" | "FAILED";
+  identities: QuantMemoryIdentities;
+  counts: {
+    adaptive_active: number;
+    adaptive_pending_forget: number;
+    retired_index_published: number;
+    retired_index_pending_forget: number;
+    classic_recorded_remote: number;
+    classic_unverified_remote: number;
+    ecosystem_delivered: number;
+    ecosystem_pending_forget: number;
+    ecosystem_unverified_remote: number;
+    remote_default_active_facts: number | null;
+  };
+  blockers: string[];
+  receipts: Array<{
+    id: string;
+    operation: string;
+    status: string;
+    error_code: string | null;
+    source_id: string | null;
+    remote_id: string | null;
+    confirmation: string | null;
+  }>;
+  mappings: QuantMemoryLegacyMapping[];
 }
