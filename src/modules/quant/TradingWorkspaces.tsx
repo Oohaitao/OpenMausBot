@@ -147,10 +147,48 @@ function RunRecords({runs}:{runs:TradingRun[]}) {
       </details>]}))}/>
 }
 
+function CognitionPreviews({account,symbols}:{account:number;symbols:string[]}){
+  const [open,setOpen]=useState(false);
+  const [symbol,setSymbol]=useState(symbols[0]??"BTC");
+  const [role,setRole]=useState<"analysis"|"decision">("analysis");
+  const [revision,refresh]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [submitted,setSubmitted]=useState("");
+  const pending=useRef<{key:string;id:string}|null>(null);
+  const query=useQuantQuery<{items:{id:string;agent_key:string;state:string;error_code?:string;result:unknown;created_at:string}[]}>(
+    open?"/api/quant/trading/cognition-previews?account_id="+account:null,revision,ITEMS,10_000);
+  async function submit(){
+    const key=role+":"+symbol;
+    if(pending.current?.key!==key)pending.current={key,id:crypto.randomUUID()};
+    setBusy(true);setError("");setSubmitted("");
+    try{
+      const reply=await api<{id:string;state:string}>("/api/quant/trading/cognition-preview",{method:"POST",
+        body:JSON.stringify({account_id:account,role,symbol,request_id:pending.current.id})});
+      setSubmitted(reply.id);pending.current=null;refresh(n=>n+1);
+    }catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy(false);}
+  }
+  return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">{t("trading.cognitionPreview")}</summary>
+    <p className="text-xs text-ink-secondary">{t("trading.cognitionPreviewHelp")}</p>
+    <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void submit();}}>
+      <input className={CONTROL} aria-label={t("quant.symbol")} value={symbol} maxLength={20} pattern="[A-Z0-9]+" required onChange={e=>setSymbol(e.target.value.toUpperCase())}/>
+      <select className={CONTROL} aria-label={t("trading.role")} value={role} onChange={e=>setRole(e.target.value as "analysis"|"decision")}><option value="analysis">analysis</option><option value="decision">decision</option></select>
+      <button className={CONTROL} type="submit" disabled={busy||!symbol}>{t("trading.cognitionSubmit")}</button>
+    </form>
+    {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
+    {submitted&&<p role="status" className="text-xs break-all">{submitted}</p>}
+    <QueryStatus error={query?.error} loading={open&&!query}/>
+    {query?.data&&<Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map(item=>({key:item.id,cells:[item.agent_key,item.state,
+      <details><summary className="cursor-pointer break-all text-xs">{item.error_code??item.id}</summary><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.result,null,2)}</pre></details>]}))}/>}
+  </details>;
+}
+
 function LegacyBridgeHistory({account}:{account:number}){
   const [open,setOpen]=useState(false);
   const [offset,setOffset]=useState(0);
-  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string}[];coverage:Record<string,string>;next_offset:number|null}>(
+  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string;xbrain_handoff?:{id:string;state:string;identity_basis:string;history:{version:number;action:string;from_state?:string;to_state:string;created_at:string}[]}}[];coverage:Record<string,string>;next_offset:number|null}>(
     open?"/api/quant/trading/legacy-bridge-history?"+new URLSearchParams({account_id:String(account),offset:String(offset)}):null,0,ITEMS);
   return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">{t("trading.legacyBridgeHistory")}</summary>
@@ -158,7 +196,10 @@ function LegacyBridgeHistory({account}:{account:number}){
     <QueryStatus error={query?.error} loading={open&&!query}/>
     {query?.data&&<>
       <p className="text-xs break-all">{Object.entries(query.data.coverage).map(([name,state])=>name+": "+state).join(" · ")}</p>
-      <Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map((item,index)=>({key:item.kind+":"+item.business_id+":"+index,cells:[item.role,item.state,<div className="break-all text-xs">{[item.kind,item.business_id,item.legacy_key,item.ack_event_id,item.error_code].filter(Boolean).join(" · ")}</div>]}))}/>
+      <Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map((item,index)=>({key:item.kind+":"+item.business_id+":"+index,cells:[item.role,item.state,<div className="break-all text-xs">{[item.kind,item.business_id,item.legacy_key,item.ack_event_id,item.error_code].filter(Boolean).join(" · ")}
+        {item.xbrain_handoff&&<details><summary className="cursor-pointer">X-Brain · {item.xbrain_handoff.state} · {item.xbrain_handoff.identity_basis}</summary>
+          {item.xbrain_handoff.history.map(event=><p key={event.version}>{event.version} · {event.action} · {event.from_state??"—"} → {event.to_state} · {formatTime(event.created_at)}</p>)}</details>}
+      </div>]}))}/>
       <div className="flex gap-2"><button type="button" className={CONTROL} disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>←</button>
         <button type="button" className={CONTROL} disabled={query.data.next_offset==null} onClick={()=>setOffset(query.data!.next_offset!)}>→</button></div>
     </>}
@@ -471,6 +512,7 @@ export function TraderWorkspace() {
   return <section className={PAGE}>
     <AccountToolbar title="trading.trader" {...workspace} />
     <CreateTrader onCreated={(id) => { workspace.selectAccount(String(id)); workspace.refresh(); }} />
+    <DeletionReceipts/>
     <PortfolioAccountStatus {...workspace} />
     {data && <>
       <AccountLinks accountId={data.account.id}/>
@@ -518,7 +560,7 @@ export function TraderWorkspace() {
         </div>
       </Panel>
       <DashboardVisibility key={data.account.id+":"+data.account.show_on_dashboard} account={data.account.id} visible={data.account.show_on_dashboard} onSaved={workspace.refresh}/>
-      <AccountDeletionPanel key={data.account.id} account={data.account.id}/>
+      <AccountDeletionPanel key={data.account.id} account={data.account.id} onDeleted={workspace.refresh}/>
       {!!data.legacy_profiles?.length && <Panel title="trading.legacyProfiles">
         <p className="text-sm text-ink-secondary">{t("trading.legacyProfilesHelp")}</p>
         {data.legacy_profiles.map(profile=><details key={profile.key}>
@@ -526,6 +568,7 @@ export function TraderWorkspace() {
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(profile.value,null,2)}</pre>
         </details>)}
       </Panel>}
+      {data.account.engine_type==="FACTOR_DRIVEN"&&<CognitionPreviews key={data.account.id} account={data.account.id} symbols={data.adaptive_settings?.symbols??[]}/>}
       <Panel title="trading.runHistory"><RunRecords runs={data.runs??[]}/></Panel>
       <LegacyBridgeHistory key={data.account.id} account={data.account.id}/>
       <Panel title="trading.agentBindings">
@@ -564,7 +607,7 @@ type MarketProfile = {
   revision:number; source:string; supported_points:string[]; counts:number[];
   legacy_models?:Array<{id:number;model_key:string;key:string}>;
   record_presets:Record<string,number[]>;top_periods:string[];top_forwards:string[];top_counts:number[];
-  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[];record_limits:Record<string,number>;top_factors:{enabled:boolean;period:string;forward_period:string;top_n:number}};
+  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[];record_limits:Record<string,number>;evidence?:{enabled:boolean;max_kline_count:number};top_factors:{enabled:boolean;period:string;forward_period:string;top_n:number}};
 };
 const PROFILE_LISTS=["supported_points","counts"] as const;
 
@@ -643,13 +686,14 @@ function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:P
   const [points,setPoints]=useState(data.config.data_points);
   const [recordLimits,setRecordLimits]=useState(data.config.record_limits);
   const [top,setTop]=useState(data.config.top_factors);
+  const [evidence,setEvidence]=useState(data.config.evidence??{enabled:false,max_kline_count:100});
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
   async function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setPending(true);setError("");
     try {
       await api("/api/quant/trading/market-profile",{method:"POST",body:JSON.stringify({
-        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points,record_limits:recordLimits,top_factors:{period:top.period,forward_period:top.forward_period,top_n:top.top_n}})});
+        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points,record_limits:recordLimits,evidence,top_factors:{period:top.period,forward_period:top.forward_period,top_n:top.top_n}})});
       onSaved();
     } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
     finally{setPending(false);}
@@ -702,6 +746,10 @@ function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:P
           {choices.map(count=><option key={count}>{count}</option>)}
         </select></label>)}
     </fieldset>
+    {role!=="decision"&&<fieldset disabled={pending} className="flex flex-wrap items-center gap-2">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={evidence.enabled} onChange={e=>setEvidence({...evidence,enabled:e.target.checked})}/>{t("trading.cognitionEvidence")}</label>
+      <input className={CONTROL} aria-label={t("trading.klineCount")} type="number" min={1} max={100} required value={evidence.max_kline_count} onChange={e=>setEvidence({...evidence,max_kline_count:Number(e.target.value)})}/>
+    </fieldset>}
     {points.includes("factors.top")&&<fieldset disabled={pending} className="grid gap-2 sm:grid-cols-3">
       <legend className="font-medium text-sm">{t("trading.topFactorConfig")}</legend>
       <label className="grid gap-1 text-sm">{t("quant.period")}<select className={CONTROL} value={top.period} onChange={event=>setTop(old=>({...old,period:event.target.value}))}>{data.top_periods.map(value=><option key={value}>{value}</option>)}</select></label>
@@ -746,13 +794,54 @@ function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;
 
 type AccountDeletionDependencies={
   items:Array<{store:string;table:string;count:number;count_basis?:string}>;
-  blockers:string[];coverage:Record<string,string>;can_delete:boolean;
+  blockers:string[];coverage:Record<string,string>;can_delete:boolean;can_prepare_cleanup?:boolean;memory_cleanup?:{status:string;counts:Record<string,number|null>;blockers:string[]};
+  local_plan?:{mode:string;postgresql_order:string[];unresolved_tables:string[];preserve_validation_exposure:boolean;
+    artifact_count:number;trace_run_count:number;trace_snapshot_count:number;manifest_hash:string;row_fingerprint?:string;row_counts?:Record<string,number>;preserved_exposure_count?:number;reconstructed_exposure_count?:number;
+    historical_cleanup_receipts:{id:string;state:string;artifact_count:number;trace_run_count:number}[]};
 };
 const DELETION_LISTS=["items","blockers"] as const;
-function AccountDeletionPanel({account}:{account:number}){
+function DeletionReceipts(){
+  const [open,setOpen]=useState(false);
+  const [revision,refresh]=useState(0);
+  const [busy,setBusy]=useState("");
+  const [error,setError]=useState("");
+  const query=useQuantQuery<{items:{id:string;account_id?:number;state:string;error?:string}[]}>(
+    open?"/api/quant/trading/account-deletion-receipts":null,revision,ITEMS);
+  async function retry(id:string){
+    setBusy(id);setError("");
+    try{await api("/api/quant/trading/account-deletion-retry",{method:"POST",body:JSON.stringify({cleanup_id:id})});}
+    catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy("");refresh(n=>n+1);}
+  }
+  return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">{t("trading.deletionReceipts")}</summary>
+    <QueryStatus error={query?.error} loading={open&&!query}/>
+    {error&&<p role="alert" className="text-danger text-sm">{error}</p>}
+    {query?.data&&<Records columns={["trading.dependency","trading.state","trading.executionEvidence"]} records={query.data.items.map(item=>({key:item.id,cells:[
+      <div className="text-xs break-all">{item.account_id??"—"} · {item.id}</div>,item.state,
+      item.state!=="COMPLETE"?<button type="button" className={CONTROL} disabled={!!busy} onClick={()=>void retry(item.id)}>{t("trading.retryDeletionCleanup")}</button>:item.error??"—"]}))}/>}
+  </details>;
+}
+
+function AccountDeletionPanel({account,onDeleted}:{account:number;onDeleted:()=>void}){
   const [open,setOpen]=useState(false);
   const [revision,refresh]=useState(0);
   const query=useQuantQuery<AccountDeletionDependencies>(open?"/api/quant/trading/account-deletion-dependencies?account_id="+account:null,revision,DELETION_LISTS);
+  const [confirm,setConfirm]=useState<"prepare"|"delete"|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  async function execute(){
+    const fingerprint=query?.data?.local_plan?.row_fingerprint;
+    if(!confirm||!fingerprint)return;
+    setBusy(true);setError("");
+    try{
+      const action=confirm;
+      const reply=await api<{deleted?:boolean;status?:string}>("/api/quant/trading/account-deletion-"+(action==="prepare"?"prepare":"confirm"),{method:"POST",
+        body:JSON.stringify({account_id:account,expected_fingerprint:fingerprint,...(action==="prepare"?{request_id:crypto.randomUUID()}:{})})});
+      if(reply.deleted)onDeleted();
+    }catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy(false);setConfirm(null);refresh(n=>n+1);}
+  }
   return <Panel title="trading.accountDeletion">
     <p className="text-sm text-ink-secondary">{t("trading.accountDeletionHelp")}</p>
     <button type="button" className={CONTROL} onClick={()=>{setOpen(true);refresh(value=>value+1);}}>{t("trading.inspectDeletionDependencies")}</button>
@@ -764,6 +853,23 @@ function AccountDeletionPanel({account}:{account:number}){
       <Records columns={["trading.source","trading.dependency","trading.recordCount"]}
         records={query.data.items.map(item=>({key:item.store+":"+item.table,cells:[item.store,item.table,
           String(item.count)+(item.count_basis==="returned_only"?" (≥)":item.count_basis==="references_only"?" ("+t("trading.artifactReferences")+")":"")]}))}/>
+      {query.data.local_plan&&<details className="space-y-2">
+        <summary className="cursor-pointer text-sm font-medium">{t("trading.localDeletionPlan")}</summary>
+        <p className="text-xs break-all">{query.data.local_plan.mode} · {query.data.local_plan.row_fingerprint??query.data.local_plan.manifest_hash}</p>
+        <p className="text-xs break-all">{query.data.local_plan.postgresql_order.map(name=>name+(query.data!.local_plan?.row_counts?.[name]!=null?" ("+query.data!.local_plan.row_counts[name]+")":"")).join(" → ")}</p>
+        {!!query.data.local_plan.unresolved_tables.length&&<p className="text-xs text-danger">{query.data.local_plan.unresolved_tables.join(", ")}</p>}
+        <p className="text-xs">{t("trading.preserveValidationExposure")} · {query.data.local_plan.artifact_count} artifacts · {query.data.local_plan.trace_run_count} runs · {query.data.local_plan.trace_snapshot_count} snapshots</p>
+        {query.data.local_plan.historical_cleanup_receipts.map(receipt=><p key={receipt.id} className="text-xs break-all">{receipt.id} · {receipt.state} · {receipt.artifact_count} artifacts · {receipt.trace_run_count} runs</p>)}
+      </details>}
+      {query.data.memory_cleanup&&<p className="text-sm">GBrain · {query.data.memory_cleanup.status}</p>}
+      {error&&<p role="alert" className="text-danger text-sm">{error}</p>}
+      {query.data.can_prepare_cleanup&&<button type="button" className={CONTROL} disabled={busy} onClick={()=>setConfirm("prepare")}>{t("trading.prepareMemoryCleanup")}</button>}
+      {query.data.can_delete&&<button type="button" className={CONTROL+" text-danger"} disabled={busy} onClick={()=>setConfirm("delete")}>{t("trading.confirmAccountDeletion")}</button>}
+      {confirm&&<div className="border border-hairline rounded p-3 space-y-2">
+        <p className="text-sm">{t(confirm==="prepare"?"trading.prepareMemoryCleanupWarning":"trading.confirmAccountDeletionWarning")}</p>
+        <div className="flex gap-2"><button type="button" className={CONTROL+" text-danger"} disabled={busy} onClick={()=>void execute()}>{t("trading.confirmAccountDeletion")}</button>
+          <button type="button" className={CONTROL} disabled={busy} onClick={()=>setConfirm(null)}>{t("common.cancel")}</button></div>
+      </div>}
       <ul className="space-y-1 text-sm text-ink-secondary">{query.data.blockers.map(reason=><li key={reason} className="break-all">{reason}</li>)}</ul>
     </>}
   </Panel>;

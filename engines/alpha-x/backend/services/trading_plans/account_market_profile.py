@@ -62,8 +62,10 @@ def decode_profile(value):
     points=profile.get('data_points')
     if not isinstance(points,list) or not points or not all(isinstance(point,str) for point in points):
         raise ValueError('CYCLE_MARKET_PROFILE_POINTS_INVALID')
-    if profile.get('evidence',{}).get('enabled') is not False:
-        raise ValueError('CYCLE_MARKET_PROFILE_EVIDENCE_UNSUPPORTED')
+    evidence=profile.get('evidence',{'enabled':False,'max_kline_count':100})
+    if type(evidence.get('enabled')) is not bool or type(evidence.get('max_kline_count')) is not int or not 1<=evidence['max_kline_count']<=100:
+        raise ValueError('CYCLE_MARKET_PROFILE_EVIDENCE_INVALID')
+    profile['evidence']=evidence
     return {'revision':revision,'config':profile,'hash':digest(profile),'source':'saved'}
 
 
@@ -227,7 +229,7 @@ def profile_extras(connection,market,role,symbol,source,cutoff,samples,repositor
 def project_market(market,role=None):
     selection=(market.get('role_profiles') or {}).get(role) or market.get('context_selection')
     if not selection:
-        return market
+        return {key:value for key,value in market.items() if key!="frozen_evidence"}
     config=selection['config']
     points=set(config['data_points'])
     data=deepcopy(market['market_context'])
@@ -313,7 +315,7 @@ def read_profile(owner,account,role=None):
             'top_periods':TOP_PERIODS,'top_forwards':TOP_FORWARDS,'top_counts':TOP_COUNTS,'legacy_models':[dict(row) for row in legacy]}
 
 
-def save_profile(owner,account,expected_revision,timeframes,data_points,role=None,record_limits=None,top_factors=None):
+def save_profile(owner,account,expected_revision,timeframes,data_points,role=None,record_limits=None,top_factors=None,evidence=None):
     if set(timeframes)!=set(TIMEFRAMES) or not any(tf['enabled'] for tf in timeframes.values()):
         raise HTTPException(422,'CYCLE_MARKET_PROFILE_TIMEFRAMES_INVALID')
     if any(tf['kline_count'] not in COUNTS for tf in timeframes.values()) or not data_points:
@@ -343,7 +345,8 @@ def save_profile(owner,account,expected_revision,timeframes,data_points,role=Non
         if ('news.url' in points and 'news' not in points) or ('structure.key_levels' in points and not {'kline.high_low','kline.close'}<=points):
             raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINT_DEPENDENCY_REQUIRED')
         config={**old,'timeframes':timeframes,'data_points':sorted(points),'record_limits':limits,
-                'top_factors':{**top,'enabled':'factors.top' in points}}
+                'top_factors':{**top,'enabled':'factors.top' in points},
+                'evidence':evidence if evidence is not None else old.get('evidence',default_profile()['evidence'])}
         connection.execute(text("""
             INSERT INTO system_configs(key,value) VALUES (:key,:value)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP

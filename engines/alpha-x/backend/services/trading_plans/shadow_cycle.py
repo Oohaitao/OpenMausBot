@@ -17,7 +17,7 @@ from services.strategy_schema import MatchSettings, TIMEFRAMES
 from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
-from .account_market_profile import cycle_profiles,project_market,profile_extras
+from .account_market_profile import cycle_profiles,project_market,profile_extras,default_profile
 from .role_memory import recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
@@ -31,8 +31,11 @@ def require_dispatch():
         raise ValueError('NATIVE_SHADOW_DISPATCH_DISABLED')
 
 
-def _market(connection,account,symbol,source):
+def _market(connection,account,symbol,source,*,freeze_evidence=False,preview=False):
     selection,role_profiles=cycle_profiles(connection,account)
+    if preview and selection is None:
+        config=default_profile()
+        selection={'config':config,'revision':0,'hash':digest(config),'source':'default'}
     cutoff=datetime.now(timezone.utc)
     at=cutoff.timestamp()
     end=int(at)//60*60
@@ -53,6 +56,28 @@ def _market(connection,account,symbol,source):
             'quote':quote,'context_selection':selection,'role_profiles':role_profiles}
     extras_cache={}
     market['profile_extras']={role:profile_extras(connection,market,role,symbol,source,at,samples,repository,extras_cache) for role in ('analysis','decision')}
+    market['observed_at']=at
+    if freeze_evidence:
+        from copy import deepcopy
+        analysis=role_profiles.get('analysis') or selection
+        original=analysis['config'] if analysis else default_profile()
+        if original['evidence']['enabled'] or (analysis and analysis.get('source')=='default') or analysis is None:
+            extended=deepcopy(original)
+            for period in extended['timeframes'].values():
+                if period['enabled']:
+                    period['kline_count']=max(period['kline_count'],original['evidence']['max_kline_count'])
+            extended['record_limits']={key:100 for key in original['record_limits']}
+            extended['record_limits']['indicator_values']=100
+            expanded={'config':extended,'revision':analysis['revision'] if analysis else 0,'hash':digest(extended)}
+            extra_minutes=repository.aggregate_range(symbol,'1m',end-max(3,extended['timeframes']['1m']['kline_count'])*60,end)
+            frozen=build_factual_market(repository,symbol,cutoff,extended,asset[0] if asset else {},{'1m':extra_minutes},samples)
+            capture={**market,'market_context':frozen,'context_selection':expanded,'role_profiles':{'analysis':expanded}}
+            capture['profile_extras']={'analysis':profile_extras(connection,capture,'analysis',symbol,source,at,samples,repository,extras_cache)}
+            # Preserve source quality counts for evidence completeness before projecting fields.
+            market['frozen_evidence']={'projection':project_market(capture,'analysis'),
+                'coverage':{tf:{str(bar['ts']):bar['coverage'] for bar in window['candles']}
+                            for tf,window in frozen['timeframes'].items()},
+                'max_kline_count':original['evidence']['max_kline_count']}
     return market
 
 

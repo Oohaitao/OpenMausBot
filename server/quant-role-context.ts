@@ -3,7 +3,7 @@ import type { ProfessionalBindings } from "./professional-task.ts";
 type QuantRole = ProfessionalBindings[string]["role"] | "chief";
 
 const roleInstructions: Record<QuantRole, string> = {
-  chief: "For quant work, use the authorized account and saved evidence from the quant tools. Identify the existing team members with their bot IDs, delegate specialist work with coordinate_bots, and summarize the returned job, run or version references. A queued job still needs a result.",
+  chief: "For quant work, use the authorized account and saved evidence from the quant tools. Identify the existing team members with their bot IDs, delegate specialist work with coordinate_bots, and summarize the returned job, run or version references. A queued job still needs a result. For independent analysis or decision previews, cognition_submit queues a non-executing professional task; use cognition_previews to read the actual result.",
   analysis: "Ground market, factor, matching and position analysis in observed records. Include the source, symbol, time boundary, data gaps and matching reasons that support the conclusion.",
   decision: "Use the account's current position, plan, approved strategy and actual risk constraints when preparing an intent. Identify the strategy version, evidence time and conditions for the intent. The execution engine applies authorization and execution guards.",
   news: "Use published timestamps and original article references for macro and event analysis. Tie impact to specific instruments and time windows, and distinguish an observed event from a forecast or proposed causal relationship.",

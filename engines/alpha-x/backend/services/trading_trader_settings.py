@@ -189,13 +189,13 @@ def account_deletion_dependencies(owner,account):
     from database.connection import read_engine
     from database.clickhouse_connection import get_clickhouse_client
     from services.trading_portfolio import snapshot_engine
-    from services.gbrain_client import call_memory_tool,MemoryUnavailable
+    from services.quant_memory import inspect_account_memory_cleanup
     from clickhouse_connect.driver.exceptions import ClickHouseError
 
     entries=[]
     blockers=[]
     args={'account':account,'owner':owner}
-    with read_engine().connect() as connection:
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account,owner,connection=connection)
         state=connection.execute(text("""
             SELECT is_active,auto_trading_enabled,engine_type,execution_mode FROM accounts
@@ -231,19 +231,9 @@ def account_deletion_dependencies(owner,account):
             """),args).scalar_one()
             if count:
                 entries.append({'store':'postgresql','table':child,'count':count})
-        configs=connection.execute(text("""
-            SELECT count(*) FROM system_configs
-            WHERE key=:base OR key LIKE :profiles OR key LIKE :adaptive OR key=:risk
-                OR key LIKE :experience OR key LIKE :research_markers OR key LIKE :python_markers
-                OR CASE WHEN key LIKE 'adaptive.research.campaign.%'
-                        THEN CAST(value AS json)->>'account_id'=:account_text
-                          AND CAST(value AS json)->>'owner_id'=:owner_text ELSE false END
-        """),{'base':f'market_context.{account}','profiles':f'market_context.{account}.%',
-              'adaptive':f'adaptive.account.{account}.%','risk':f'agent_risk.{account}',
-              'experience':f'experience_validation.{account}.%',
-              'research_markers':f'adaptive.research.history.deleted.{owner}.{account}.%',
-              'python_markers':f'adaptive.python.history.deleted.{owner}.{account}.%',
-              'owner_text':str(owner),'account_text':str(account)}).scalar_one()
+        from services.trader_deletion import account_config_keys
+        config_keys=account_config_keys(connection,owner,account)
+        configs=len(config_keys)
         if configs:
             entries.append({'store':'postgresql','table':'system_configs','count':configs})
         artifact_ids=set(connection.execute(text("""
@@ -256,25 +246,72 @@ def account_deletion_dependencies(owner,account):
         if artifact_ids:
             entries.append({'store':'artifacts','table':'research_artifact_references','count':len(artifact_ids),
                             'count_basis':'references_only'})
-        remote=connection.execute(text("""
-            SELECT count(*) FILTER (WHERE operation='adaptive_index_remember'
-                 AND status='succeeded' AND payload->'delivery_receipt'->>'memory_id' IS NOT NULL) AS index_published,
-              count(*) FILTER (WHERE operation='adaptive_forget' AND status<>'succeeded') AS forget_unconfirmed
-            FROM pending_memory_receipts WHERE account_id=:account
-        """),args).mappings().one()
-        if remote['index_published']:
-            entries.append({'store':'gbrain','table':'legacy_index_publication_receipts',
-                            'count':remote['index_published'],'count_basis':'references_only'})
-            blockers.append('RETIRED_INDEX_HISTORY_REQUIRES_RECONCILIATION')
-        if remote['forget_unconfirmed']:
-            blockers.append('MEMORY_REVOCATION_UNCONFIRMED')
-        outbox=connection.execute(text("""
-            SELECT count(*) FROM ecosystem_memory_outbox WHERE account_id=:account
-              AND attempts>0 AND COALESCE(receipt->>'memory_id','')=''
-        """),args).scalar_one()
-        if outbox:
-            blockers.append('ECOSYSTEM_MEMORY_DELIVERY_ID_UNVERIFIED')
+        # Original research deletion reaches owner-scoped versions through actual job results.
+        studies=connection.execute(text("""
+            SELECT id,account_id,result FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner
+        """),args).mappings().all()
 
+        def versions(result):
+            return {value for value in (
+                result.get('strategy_version_id'),
+                *(item.get('strategy_version_id') for field in ('candidates','trials')
+                  for item in (result.get(field) or []) if isinstance(item,dict)))
+                if isinstance(value,str) and value}
+
+        selected=set().union(*(versions(study['result'] or {}) for study in studies if study['account_id']==account))
+        experiments=connection.execute(text("""
+            SELECT DISTINCT strategy_version_id FROM adaptive_research_experiments
+            WHERE account_id=:account AND strategy_version_id IS NOT NULL
+        """),args).scalars().all()
+        selected.update(experiments)
+        if selected:
+            owned=connection.execute(text("""
+                SELECT id FROM adaptive_strategy_versions WHERE owner_id=:owner AND id=ANY(:ids)
+            """),{**args,'ids':sorted(selected)}).scalars().all()
+            if set(owned)!=selected:
+                blockers.append('RESEARCH_STRATEGY_OWNERSHIP_UNVERIFIED')
+            shared=set().union(*(versions(study['result'] or {}) for study in studies if study['account_id']!=account))
+            if shared&selected:
+                blockers.append('STRATEGY_REFERENCED_BY_OTHER_RESEARCH')
+            scope={**args,'ids':sorted(selected)}
+            for table,column in (
+                ('adaptive_account_active_strategies','strategy_version_id'),
+                ('adaptive_trading_plans','origin_strategy_version_id'),
+                ('adaptive_trading_theses','strategy_version_id'),
+                ('adaptive_execution_journal','strategy_version_id'),
+                ('adaptive_execution_admissions','strategy_version_id'),
+                ('adaptive_strategy_match_runs','selected_version_id'),
+            ):
+                count=connection.execute(text(f"""
+                    SELECT count(*) FROM {table} WHERE {column}=ANY(:ids)
+                """),scope).scalar_one()
+                if count:
+                    entries.append({'store':'references','table':table,'count':count,'count_basis':'references_only'})
+                    blockers.append('STRATEGY_TRADING_HISTORY_REFERENCE:'+table)
+            for table,column in (
+                ('adaptive_strategy_versions','id'),
+                ('adaptive_strategy_validation_runs','strategy_version_id'),
+                ('adaptive_validation_exposures','strategy_version_id'),
+            ):
+                count=connection.execute(text(f"""
+                    SELECT count(*) FROM {table} WHERE owner_id=:owner AND {column}=ANY(:ids)
+                """),scope).scalar_one()
+                if count:
+                    entries.append({'store':'preserve' if table=='adaptive_validation_exposures' else 'references',
+                                    'table':table,'count':count,'count_basis':'references_only'})
+
+        cleanup_receipts=[]
+        for key,value in connection.execute(text("""
+            SELECT key,value FROM system_configs WHERE key LIKE 'data.deletion.cleanup.%'
+            ORDER BY key
+        """)):
+            saved=json.loads(value)
+            if saved.get('owner_id')!=owner or not (saved.get('account_id')==account or any(group.get('account')==account for group in saved.get('trace_groups',[]))):
+                continue
+            cleanup_receipts.append({'id':key,'state':saved.get('state'),'counts':saved.get('counts',{}),
+                'artifact_count':len(saved.get('artifacts',[])),
+                'trace_run_count':sum(len(group.get('runs',[])) for group in saved.get('trace_groups',[]))})
         for name,query in {
             'PROMPT_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_prompt_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
             'PROGRAM_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_program_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
@@ -288,11 +325,47 @@ def account_deletion_dependencies(owner,account):
             'OPEN_HYPERLIQUID_POSITION_SNAPSHOT':"SELECT EXISTS(SELECT 1 FROM hyperliquid_positions WHERE account_id=:account AND position_size<>0 AND snapshot_time=(SELECT max(snapshot_time) FROM hyperliquid_positions WHERE account_id=:account))",
             'BINANCE_ACTIVE_PLAN':"SELECT EXISTS(SELECT 1 FROM binance_strategy_states WHERE account_id=:account AND (active_plan_id IS NOT NULL OR upper(position_stage)<>'FLAT'))",
             'REVIEW_RUNNING':"SELECT EXISTS(SELECT 1 FROM strategy_review_sessions WHERE account_id=:account AND closed_at IS NULL)",
+            'ECO_SYSTEM_JOB_RUNNING':"SELECT EXISTS(SELECT 1 FROM ecosystem_agent_jobs WHERE account_id=:account AND state IN ('REQUESTED','QUEUED','RUNNING','WAITING'))",
+            'RESEARCH_INITIALIZATION_RUNNING':"SELECT EXISTS(SELECT 1 FROM adaptive_strategy_initializations WHERE account_id=:account AND status IN ('REQUESTED','QUEUED','RUNNING','CANCELLING','WAITING_NEXT_BATCH'))",
             'RESEARCH_RUNNING':"SELECT EXISTS(SELECT 1 FROM adaptive_strategy_research_jobs WHERE account_id=:account AND state IN ('REQUESTED','QUEUED','RUNNING','CANCELLING','WAITING_NEXT_BATCH','WAITING_CONTINUATION'))",
         }.items():
             if connection.execute(text(query),args).scalar_one():
                 blockers.append(name)
+        from services.trader_deletion import LocalDeletionPlan
+        plan=LocalDeletionPlan(connection,owner,account,config_keys=config_keys)
+        artifact_ids=plan.artifacts
+        local_plan=plan.summary()
+        manifest=plan.manifest()
+        local_plan['historical_cleanup_receipts']=cleanup_receipts
+        blockers.extend(local_plan['blockers'])
     coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable','artifacts':'references_only'}
+    # Inspect only existing ID-addressed directories; do not create an artifact root.
+    from pathlib import Path
+    from uuid import UUID
+    artifact_root=Path(os.getenv('RESEARCH_ARTIFACT_ROOT') or '/app/data/research-experiments').absolute()
+    if artifact_ids:
+        present=0
+        if artifact_root.is_dir() and not any(path.is_symlink() for path in [artifact_root,*artifact_root.parents]):
+            for identifier in artifact_ids:
+                try:
+                    if str(UUID(identifier))!=identifier:
+                        raise ValueError('Invalid artifact identity')
+                    directory=artifact_root/identifier
+                    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                        raise ValueError('Invalid artifact directory')
+                    if directory.is_dir():
+                        if any(path.is_symlink() or not path.is_file() for path in directory.iterdir()):
+                            raise ValueError('Invalid artifact contents')
+                        present+=1
+                except (TypeError,ValueError,OSError):
+                    blockers.append('ARTIFACT_IDENTITY_OR_CONTENT_UNVERIFIED')
+            coverage['artifacts']='observed_directories'
+            entries.append({'store':'artifacts','table':'existing_research_directories','count':present})
+            if present!=len(artifact_ids):
+                blockers.append('ARTIFACT_REFERENCE_DIRECTORY_MISMATCH')
+        else:
+            blockers.append('ARTIFACT_ROOT_UNAVAILABLE')
+
     if os.getenv('SNAPSHOT_DATABASE_URL'):
         try:
             with snapshot_engine().connect() as connection:
@@ -300,6 +373,7 @@ def account_deletion_dependencies(owner,account):
                     count=connection.execute(text(f"SELECT count(*) FROM {name} WHERE account_id=:account"),args).scalar_one()
                     if count:
                         entries.append({'store':'snapshot','table':name,'count':count})
+                        blockers.append('SNAPSHOT_HISTORY_REQUIRES_EXPLICIT_CLEANUP:'+name)
             coverage['snapshot']='available'
         except SQLAlchemyError:
             coverage['snapshot']='unavailable'
@@ -307,6 +381,7 @@ def account_deletion_dependencies(owner,account):
         blockers.append('SNAPSHOT_DEPENDENCIES_UNVERIFIED')
     try:
         client=get_clickhouse_client()
+        group=next(iter(manifest['trace_groups']),{'account':account,'runs':[],'snapshots':[]})
         for name in ('agent_llm_traces','agent_run_traces','analysis_results','trade_decisions',
                      'trade_reflections','decision_context_snapshots','market_snapshots'):
             if not client.query('EXISTS TABLE '+name).result_rows[0][0]:
@@ -315,27 +390,32 @@ def account_deletion_dependencies(owner,account):
                                parameters={'account':account}).result_rows[0][0]
             if count:
                 entries.append({'store':'clickhouse','table':name,'count':count})
+                key='snapshot_id' if name in ('decision_context_snapshots','market_snapshots') else 'run_id'
+                scoped='snapshots' if key=='snapshot_id' else 'runs'
+                unmatched=client.query('SELECT count() FROM '+name+' FINAL WHERE account_id={account:UInt64} AND '+key+' NOT IN {'+scoped+':Array(String)}',
+                    parameters=group).result_rows[0][0]
+                if unmatched:
+                    blockers.append('UNLINKED_CLICKHOUSE_HISTORY:'+name)
         coverage['clickhouse']='available'
     except (ClickHouseError,OSError):
         blockers.append('CLICKHOUSE_DEPENDENCIES_UNVERIFIED')
-    try:
-        entities={f'alpha-arena-account-{account}',
-                  os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive').replace(':','-')+f'-account-{account}'}
-        for entity in sorted(entities):
-            result=call_memory_tool('recall',{'entity':entity,'limit':100})
-            facts=result.get('facts')
-            if not isinstance(facts,list):
-                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-            facts=[fact for fact in facts if isinstance(fact,dict) and fact.get('entity_slug')==entity
-                   and not (fact.get('expired_at') or fact.get('superseded_by'))]
-            # Match the original entity predicate. The remote total can include
-            # unfiltered results; only count the returned scoped, active facts.
-            entries.append({'store':'gbrain','table':entity,'count':len(facts),'count_basis':'returned_only'})
-            if facts and 'GBRAIN_ACCOUNT_MEMORY_PRESENT' not in blockers:
-                blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
-        coverage['gbrain']='observed_default_source'
-    except MemoryUnavailable:
-        blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
-    blockers.append('ORIGINAL_CASCADE_DELETE_NOT_MIGRATED')
+    memory=inspect_account_memory_cleanup(owner,account,check_remote=True)
+    for name,count in memory['counts'].items():
+        if count is not None and count:
+            entries.append({'store':'gbrain','table':name,'count':count,'count_basis':'returned_only'})
+    coverage['gbrain']=memory['status']
+    # Separate business/storage prerequisites from G03 cleanup work.
+    local_blockers=list(dict.fromkeys(blockers))
+    blockers.extend(memory['blockers'])
+    complete=memory.get('coverage_complete') is True
+    if not complete:
+        blockers.append('G03_FULL_CLEANUP_COVERAGE_UNVERIFIED')
+    enabled=os.getenv('QUANT_ACCOUNT_DELETION_ENABLED','false').lower()=='true'
+    if not enabled:
+        blockers.append('ACCOUNT_DELETION_NOT_ENABLED')
     return {'account_id':account,'account':dict(state),'items':entries,'coverage':coverage,
-            'blockers':blockers,'can_delete':False}
+            'blockers':list(dict.fromkeys(blockers)),'local_blockers':local_blockers,
+            'memory_cleanup':{'status':memory['status'],'counts':memory['counts'],'blockers':memory['blockers'],'coverage_complete':complete},
+            'can_delete':enabled and complete and not local_blockers and memory['status']=='CONFIRMED',
+            'can_prepare_cleanup':enabled and not local_blockers and memory['status']!='CONFIRMED',
+            'local_plan':local_plan}

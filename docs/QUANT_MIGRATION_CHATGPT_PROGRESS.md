@@ -521,3 +521,66 @@
 - 统一集成要求：合并 migration/p0-research 2b5069434 或后续包含 XT02 的版本；公共路由/工具/三语文案保留两侧增量，统一方更新全局台账。本分支未修改研究独占源码。
 - Git commit：本次源码与本方进度同一提交。
 - 未执行测试、构建、部署、测速、业务 Worker、生产数据库操作、真实模型调用、实盘授权或交易。仅静态阅读、源码语法/名称/路径和 Git 差异检查。本批两次补丁脚本嵌套引号错误已修正，未执行业务。
+
+## 2026-12-03 · S09 交易与集成线第一批
+
+基线 main @ fd4ee6d；分支 migration/s09-trading-integration。遵循任务书第9节，不改Antigravity独占的记忆实现及总台账。
+
+| 任务 | 状态 | 原源码与实际交付 |
+|---|---|---|
+| H02-S09-01 | CODE_DONE | Alpha-X delegated_cognition.py、agents/schemas.py、ecosystem_worker.py：独立分析/决策预览复用ecosystem_agent_jobs原表、research_worker、Bot professional-task及agent_runs，实际市场快照、SHADOW模拟组合、账户原角色读权限及原限额审查；原分析字段、单意图及可选候选结构、来源关联、持久化状态、幂等提交、超时及不自动重放。Trader页面和Chief工具提交、查询、历史结果接通。无交易周期、计划、订单或连续决策写入。 |
+| H05-S09-01 | CODE_DONE | X-Brain 034/045原表：可选独立只读数据库及项目配置；从原账户research/approval/ecosystem持久ID关联真实handoff及状态历史，按原项目/线程/角色绑定过滤；页面展示已匹配状态和逐次转换。无匹配明确标注，不重放、不创建Bot假历史。 |
+| M04-S09-01 | CODE_DONE | Alpha-X DeletionPlan.research/strategy/preserve_exposures、snapshot_deletion.account_dependencies：原本地删除依赖补研究候选及实验策略关联、跨研究引用、历史交易引用、保留验证窗口暴露标识、工件目录身份与存在性、独立快照需先清理、活跃生态及初始化任务。仅只读盘点；不开放删除、不自动删除共享策略。 |
+
+父任务状态：H02 DOING（原可选analysis_evidence_loop及原memory_verification的完整指纹语义尚未复现；本次是独立结构化预览，不是原高级认知的全部等价实现）；H05 DOING（独立X-Brain数据库/项目需真实配置验证；历史绑定已变更或无原账户凭据的记录仍未关联）；M04 DOING（完整原逻辑级联、原主库事务与跨存储清理回执待开发，需等待G03共享清理契约，原独立快照清理作为显式前置）；M11 BLOCKED（先前工具限制保留，静态核对原hyperliquid_routes.py手动委托入口，现只读页面不变）；F10 DOING（等待两线源码及阻塞处理）。本批3个子任务源码接入不关闭任何父任务，主台账不改。
+
+S09下一步：H02核对原可选认知扩展；H05补绑定历史及证据不足状态；M04本地原DeletionPlan计划与持久清理契约、接A3；M11不绕过既有阻塞。已执行Python AST、JSON、TS/TSX语法解析及git diff --check；未执行应用、测试、构建、部署、模型调用、生产数据库查询或数据删除、任何交易。提交身份以本进度文件所属Git commit为准。
+
+## 2026-12-03 · S09 交易与集成线第二批
+
+基线本方 3e67d0e；远程 main 已同步查询，本方独立分支继续推进。当前远端尚未发现 migration/s09-memory 引用，未读取或修改Antigravity本地工作树。
+
+| 子任务 | 状态 | 源码交付与边界 |
+|---|---|---|
+| H02-S09-02 | CODE_DONE | 复用原AnalysisTurnOutput/EvidenceRequest结构及同一冻结行情截点，原分析角色配置显式启用后、ANALYSIS_EVIDENCE_LOOP_ENABLED打开时，初始语义轮与最多一次补证据轮；保留原模型输入字段掩码、每轮身份/回执、冻结扩展证据、时间/数量/字节边界与不可用状态，禁止模型动态补查当前行情。原MEMORY_VERIFICATION_ENABLED指纹筛选仅比较原事实与已保存指纹，复用本地SUPPORTED证据校验；失败任务保留原run回执查询。原市场证据配置兼容及页面编辑。 |
+| H05-S09-02 | CODE_DONE | 原approval_job_binding、work:<handoff>完成回执中的原instance/thread身份关联当前及历史from/to/initial实例；不存在原回执时仅接受当前精确绑定；原reflection episode从实际完成回执ID与所属账户关联。保留原X-Brain状态和转换，显示身份匹配依据；无账户关联证据的历史不推断。H05账户已关联历史源码范围收口，实际旧库配置及读取需统一验收。 |
+| M04-S09-02 | CODE_DONE | 本地主库已观测依赖按实际FK与原逻辑子关系生成删除顺序及未解循环；准备原data.deletion.cleanup格式的owner、artifact IDs、trace run/snapshot groups与counts哈希，显示原历史清理回执。预览不提供执行令牌，不持久化虚假PENDING回执，不开放删除，独立快照需先清理、保留验证暴露及共享定义。 |
+| D07-S09-fix | CODE_DONE | 修正原连接池环境键DB_POOL_MAX_OVERFLOW实际读取名与原Alpha-X及文档一致。 |
+
+父任务：H05 CODE_DONE（本分支源码，尚未合并）；H02 DOING（原可选取证和指纹已接通，旧Classic远端经验/完整原记忆筛选语义与原事实字段映射仍需GBrain协同确认，不标全能力等价）；M04 DOING（预览仅覆盖已盘点本地关系，真实主库完整行级级联、持久清理执行/重试及远端G03契约未完成）；M11 BLOCKED；F10 DOING。总台账仅最终统一合并时更新。
+
+下阶段：核对G03实际分支契约并接M04，推进原DeletionPlan行级关系与持久清理重试；核对H02原远端经验语义及原事实字段，F10合并后更新。未执行真实请求、应用、测试、构建、部署、生产数据库查询、清理、模型或交易。仅AST/JSON/TS/TSX解析、源契约阅读与Git差异核对。
+
+## 2026-12-03 · S09 交易与集成线第三批
+
+基线 146479a；本次通过远程引用确认 Antigravity 12753dc（G02已知契约，仍BLOCKED）与4ff1257（G05 CODE_DONE）。G03账户清理接口尚未交付，不提前合并，不修改其独占文件。
+
+| 子任务 | 状态 | 实际源码 |
+|---|---|---|
+| M04-S09-03 | CODE_DONE | trader_deletion.py复用原Alpha-X ORM注册表及逻辑关系，按主键收集所属账户与研究策略行、逐层FK/逻辑依赖、共享与跨账户引用阻塞、行内容指纹及删除顺序；保持最小历史验证窗口标识及原缺失窗口重建语义。原生Trader预览接通真实行计数/指纹。 |
+| M04-S09-04 | CODE_DONE | 内部事务阶段按行主键删除、同事务保存原data.deletion.cleanup.*回执；原工件目录校验、按账户/run/snapshot范围清理ClickHouse、PENDING/RETRY_REQUIRED/COMPLETE重试契约，失败不伪造完成。均未挂载执行入口或worker；原远端fence、完整逻辑关联核对及独立快照前置仍需最终接通。 |
+| H02-S09-03 | CODE_DONE | 原alpha-arena-account实体历史经验接入独立分析/决策：仅default、确切账户/标的/市场及真实时间证据，排除模拟、撤销及过期；指纹匹配、原样本门槛、原冻结验证结果重算、本地成功投递回执与远端内容一致才标supported，其余仅观察经验；独立预览不改变连续交易路径。 |
+
+父任务：H05此前源码CODE_DONE；H02 DOING（已补原账户历史经验读取及验证，但原事实字段投影、最终记忆线契约及完整源码核对待集成）；M04 DOING（本地行级事务与持久清理函数已编写，未挂载调用；须接G03持久远端清理确认/重新锁定计划、补原跨行逻辑更新和共享引用核对后再开放）；M11 BLOCKED；F10 DOING。不能将内部未接通执行函数当作完整业务交付。main台账仍保持原值。
+未运行测试、构建、部署、应用、MCP、生产数据库查询或任何删除/交易；仅源码阅读、语法解析及Git差异核对。
+
+## 2026-12-03 · S09 交易与集成线第四批（M04/H02）
+
+基线本方8e599ed，远端记忆线已读f26fe28813424785ba627c03d2723b305b833285（G03 CODE_DONE源码契约）。本方按真实函数签名消费G03，不改Antigravity独占实现，不提前合并。
+
+| 子任务 | 状态 | 真实源码交付 |
+|---|---|---|
+| H02-S09-04 | CODE_DONE | 原独立snapshot持久化至decision_context_snapshots，统一冻结时间、runtime_snapshot_hash/storage_hash与逐次专业回执；原价位来自模型实际收到的闭合K线及一次补证据，ATR由真实冻结指标附加，缺失不猜测；原analysis_run_id/snapshot_ref/market_reference/risk_state/分析观察假设加入决策上下文，独立预览显式禁用连续决策。原验证数据集排除独立预览记录；旧账户经验尊重G03已提交的撤销围栏，不复用已撤销事实。 |
+| M04-S09-05 | CODE_DONE | 复用原JSON逻辑关联、研究候选/实验/评价及AgentRun、事件/outcome、历史标记、共享工件引用检查；实际FK决定删除顺序，账户根最后删除；保留验证窗口标识，跨账户/共享引用不隐式清理。主库配置键由预览和重新锁定事务共享。 |
+| M04-S09-06 | CODE_DONE | 直接接入G03 inspect_account_memory_cleanup/cleanup_account_memories/read_legacy_memory_mappings：先准备远端清理，再刷新计划、确认相同row_fingerprint并重新锁定全部行，原本地事务持久化清理回执后执行跨存储清理；独立快照仍须先清，未关联CH历史明确阻断。新增Trader原生准备、确认、回执查询、重试API和UI；删除后可通过owner级回执继续重试。默认QUANT_ACCOUNT_DELETION_ENABLED=false，仅统一验收后考虑启用。 |
+| M04-S09-07 | DOING | G03当前f26fe28的历史映射每类最多500、remote recall最多100且未证明分页完整，不能把返回0条当全部远端已确认。向记忆线交接要求：inspect_account_memory_cleanup在实际证明全部历史映射及远端清理范围完整时返回coverage_complete=true；有分页截断/来源无法核验/远端覆盖不确定则返回false及明确blockers。当前接口没有该字段；M04源码显式以缺失为未确认并拒绝物理删除。请在G03后续提交完善，不在交易侧复制远端清理。 |
+
+父任务状态：H02 CODE_DONE（本分支独立认知源码已接通，运行验收未执行）；H05 CODE_DONE（此前）；M04 DOING（全部本方主要业务接口已接线，仍依赖G03完整覆盖证明及合并，跨账户共享历史保留不自动修改；未标记可执行物理删除）；M11 BLOCKED；F10 DOING。总台账仍由最终集成方更新。G03清理与M04独立快照/交易状态检查必须在统一验收真实确认；不以静态源码替代运行验证。
+
+本轮新增接口：
+POST /trading/account-deletion-prepare
+POST /trading/account-deletion-confirm
+GET /trading/account-deletion-receipts
+POST /trading/account-deletion-retry
+
+只做源码、AST/JSON/TS/TSX静态解析、接口签名核对及git diff检查；没有运行测试、构建、部署、实际MCP/模型调用、生产数据库操作、删除、清理或交易。

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 
 
 def source_pool_options():
-    names = {"DB_POOL_SIZE":"pool_size","DB_MAX_OVERFLOW":"max_overflow",
+    names = {"DB_POOL_SIZE":"pool_size","DB_POOL_MAX_OVERFLOW":"max_overflow",
              "DB_POOL_RECYCLE":"pool_recycle","DB_POOL_TIMEOUT":"pool_timeout"}
     return {option:int(os.environ[key]) for key,option in names.items() if os.getenv(key)}
 

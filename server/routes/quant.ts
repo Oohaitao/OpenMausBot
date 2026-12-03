@@ -177,12 +177,16 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     account_id:signalId,expected_revision:z.number().int().nonnegative(),
     timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
     data_points:z.array(z.string()).min(1).max(64),role:z.enum(["analysis","decision"]).optional(),
-    record_limits:z.record(z.string(),z.number().int()).optional(),top_factors:z.object({period:z.enum(["3m","15m","1h","4h"]),forward_period:z.enum(["1h","4h","12h","24h"]),top_n:z.union([z.literal(3),z.literal(5),z.literal(10)])}).strict().optional()}).strict() },
+    record_limits:z.record(z.string(),z.number().int()).optional(),evidence:z.object({enabled:z.boolean(),max_kline_count:z.number().int().min(1).max(100)}).strict().optional(),top_factors:z.object({period:z.enum(["3m","15m","1h","4h"]),forward_period:z.enum(["1h","4h","12h","24h"]),top_n:z.union([z.literal(3),z.literal(5),z.literal(10)])}).strict().optional()}).strict() },
   "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
   "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
     account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),
     scheduled_trigger_enabled:z.boolean(),signal_pool_ids:z.array(signalId).max(100),exchange:source}).strict()},
   "/api/quant/trading/dashboard-visibility": {upstream:"/trading/dashboard-visibility",account:true,body:z.object({account_id:signalId,show_on_dashboard:z.boolean()}).strict()},
+  "/api/quant/trading/cognition-preview": {upstream:"/trading/cognition-preview",account:true,body:z.object({account_id:signalId,role:z.enum(["analysis","decision"]),symbol:z.string().regex(/^[A-Z0-9]{1,20}$/),request_id:z.uuid()}).strict()},
+  "/api/quant/trading/account-deletion-prepare": {upstream:"/trading/account-deletion-prepare",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/),request_id:z.uuid()}).strict()},
+  "/api/quant/trading/account-deletion-confirm": {upstream:"/trading/account-deletion-confirm",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict()},
+  "/api/quant/trading/account-deletion-retry": {upstream:"/trading/account-deletion-retry",account:true,body:z.object({cleanup_id:z.string().regex(/^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$/)}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -284,12 +288,14 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
 
 const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
   "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount.extend({role:z.enum(["analysis","decision"]).optional()}),account:true },
+  "/api/quant/trading/account-deletion-receipts": {upstream:"/trading/account-deletion-receipts",query:z.object({}).strict(),account:true},
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/portfolio-stream": { upstream: "/trading/portfolio-stream", query: strategyAccount, account: true },
   "/api/quant/trading/overview-stream": { upstream: "/trading/overview-stream", query: emptyQuery, account: true },
   "/api/quant/trading/legacy-bridge-history": {upstream:"/trading/legacy-bridge-history",query:strategyAccount.extend({offset:numericQuery.optional(),limit:z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional()}),account:true},
+  "/api/quant/trading/cognition-previews": {upstream:"/trading/cognition-previews",account:true,query:strategyAccount.extend({job_id:z.uuid().optional()})},
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
   "/api/quant/trading/experience-validation": {upstream:"/trading/experience-validation",account:true,query:strategyAccount},
@@ -526,6 +532,7 @@ const submittedJob = z.object({ job_id: z.uuid() });
 const workbenchReads = {
   accounts: "/api/quant/accounts",
   trader: "/api/quant/trading/trader",
+  cognition_previews: "/api/quant/trading/cognition-previews",
   portfolio: "/api/quant/trading/portfolio",
   positions: "/api/quant/trading/positions",
   risk: "/api/quant/trading/risk",
@@ -571,6 +578,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
   identity: () => string | null | undefined;
   canManageResearch: () => boolean;
   canManageReflection?: () => boolean;
+  canSubmitCognition?: () => boolean;
   origin: { bot_id: string; thread_id: string };
   linkedResearch: (owner: number) => ReadonlyArray<{ account_id: number; job_id: string }>;
   linkResearch: (owner: number, accountId: number, jobId: string) => void;
@@ -593,6 +601,15 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     }
     const owner = quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
     if (owner === undefined) return json(res, 403, noAccount().body);
+    if (action === "cognition_submit") {
+      if(!deps.canSubmitCognition?.())return json(res,403,{error:"Only the Chief can delegate independent cognition previews."});
+      const route=quantWrites["/api/quant/trading/cognition-preview"]!;
+      const parsed=route.body.safeParse(input);
+      if(!parsed.success)return json(res,400,invalidQuery().body);
+      const reply=await requestQuantEngine(process.env,route.upstream,{},owner,deps.signal,parsed.data);
+      deps.active();
+      return json(res,reply.status,reply.body);
+    }
     if (action === "task_links") {
       if (!emptyQuery.safeParse(input).success) return json(res,400,invalidQuery().body);
       const local=[...deps.linkedResearch(owner).map(link=>({account_id:link.account_id,kind:"research_job",id:link.job_id})),...deps.linkedBusiness(owner)];
