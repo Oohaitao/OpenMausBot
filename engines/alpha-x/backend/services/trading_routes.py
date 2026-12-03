@@ -310,3 +310,9 @@ def read_classic_attribution(x_quant_user_id:OwnerId,account_id:AccountId,source
                              days:Annotated[int,Query(ge=1,le=90)]=30,
                              outcome:Literal['all','wins','losses']='all'):
     return classic_decision_evidence(x_quant_user_id,account_id,source,days,outcome)
+
+
+@router.get('/reflection-review')
+def read_reflection_review(x_quant_user_id:OwnerId,account_id:AccountId,symbol:Symbol|None=None):
+    from services.native_reflection import reflection_review
+    return reflection_review(x_quant_user_id,account_id,symbol)

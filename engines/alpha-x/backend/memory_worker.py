@@ -6,7 +6,7 @@ import time
 from sqlalchemy.exc import SQLAlchemyError
 
 from services.canonical_market.realtime_cache import write_cache
-from services.quant_memory import MemoryUnavailable, deliver_pending_memory
+from services.quant_memory import MemoryUnavailable, deliver_pending_memory,recover_reflection_memory
 
 
 log = logging.getLogger(__name__)
@@ -18,9 +18,10 @@ def main():
         raise SystemExit('The memory writer database is not configured')
     while True:
         try:
+            recovered = recover_reflection_memory()
             count = deliver_pending_memory()
             write_cache('quant:worker:memory', {'observed_at': int(time.time())}, 180)
-            if count:
+            if count or recovered:
                 continue
         except (MemoryUnavailable, SQLAlchemyError) as error:
             log.warning('GBrain memory delivery cycle unavailable (%s)', type(error).__name__)

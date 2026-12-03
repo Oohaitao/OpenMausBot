@@ -6,6 +6,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { MarketChart } from "./MarketChart";
+import { AssistantReports } from "./AssistantReports";
 import type { QuantMarketChart,QuantPeriod } from "../../../shared/quant-market";
 
 const CATALOG = ["signals", "pools"] as const;
@@ -94,6 +95,7 @@ export function SignalWorkspace() {
     </p>}
     {catalog?.data && valid && normalized && <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
       definitions={definitions} pools={pools.filter((item) => item.source_type === "market_signals")} />}
+    {valid&&normalized&&<AssistantReports kind="signal" source={venue} symbol={normalized} onSaved={()=>refresh(n=>n+1)}/>}
     <section className={SECTION}>
       <h3 className="font-semibold">{tr("Seven-day trigger statistics","最近七日触发统计","最近七日觸發統計")}</h3>
       <select className={CONTROL} aria-label={tr("Filter signal","筛选信号","篩選訊號")} value={statTarget} onChange={event=>setStatTarget(event.target.value)}>

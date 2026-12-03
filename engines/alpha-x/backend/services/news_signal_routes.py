@@ -297,3 +297,31 @@ def signal_account_bindings(x_quant_user_id:Identity,source:Venue):
             item['signal_pool_ids'].append(item['signal_pool_id'])
         items.append(item)
     return {'items':items,'execution_owner':'Alpha-X Classic'}
+
+
+from services.assistant_reports import ReportRequest,DraftRequest,queue_report,report_history,legacy_history,preview_draft,save_draft
+
+
+@router.post('/assistant/report')
+def assistant_report(request:ReportRequest,x_quant_user_id:Identity):
+    return queue_report(x_quant_user_id,request)
+
+
+@router.get('/assistant/reports')
+def assistant_reports(account_id:Account,x_quant_user_id:Identity,kind:Literal['signal','attribution']):
+    return report_history(x_quant_user_id,account_id,kind)
+
+
+@router.get('/assistant/legacy')
+def assistant_legacy(x_quant_user_id:Identity,kind:Literal['signal','attribution'],conversation:Annotated[int|None,Query(gt=0)]=None):
+    return legacy_history(x_quant_user_id,kind,conversation)
+
+
+@router.post('/assistant/draft-preview')
+def assistant_preview(request:DraftRequest,x_quant_user_id:Identity):
+    return preview_draft(x_quant_user_id,request)
+
+
+@router.post('/assistant/draft-save')
+def assistant_save(request:DraftRequest,x_quant_user_id:Identity):
+    return save_draft(x_quant_user_id,request)

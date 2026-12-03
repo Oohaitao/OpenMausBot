@@ -14,7 +14,7 @@
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
 - 当前批次：S06（按剩余业务顺序：M07/D03、M08/D04、D05/R05/T10）
-- 当前任务：S06 第一批信号回放、决策归因、Classic闭合复盘及原记忆适配已完成源码子任务；父任务继续 DOING。
+- 当前任务：S06 第二批AI信号草稿、归因报告、离线复盘、SHADOW成熟及记忆恢复源码子任务完成，父任务剩余能力继续 DOING。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
 - CODE_DONE：122 / 153
@@ -22,7 +22,7 @@
 - DOING：24
 - BLOCKED：2
 - TODO：5
-- 下一任务：S06 原AI信号生成/复合规则与周期消费核对、AI归因报告及对话、复盘离线评价和完整记忆交付恢复；保留S04及G02阻塞。
+- 下一任务：S06 原复合信号和MACD事件、原动态信号/归因工具、Classic触发消费核对、冻结规则OOS验证及影子反事实成熟；保留既有阻塞。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -57,8 +57,8 @@
 | M04 | AI Trader（`trader-management`） | DOING | S04：完成 Classic/Adaptive 配置管理、六角色与运行证据；原模型专属事实行情显式导入分析/决策角色并接入 SHADOW/LIVE；跨库账户删除依赖预览已接，物理级联删除与远端记忆清理仍未完成。 |
 | M05 | 因子中心（`factor-library`） | CODE_DONE | S05 第二批：全因子最新值、IC/ICIR、原始符号一致率、衰减、近7日趋势、样本数、排序/筛选/收藏/复制；原批量计算估算、Worker分阶段进度和实际写入回执接通。通用物理删除仍归既有未完成项。 |
 | M06 | 策略实验室（`strategy-lab`） | CODE_DONE | S04：策略历史回放净收益排名、因子评分（IC/ICIR、符号一致率、7日IC）、账户策略记忆及回执接入；复用原研究、审批、策略池与再验证页面。仅源码完成。 |
-| M07 | 信号中心（`signal-management`） | DOING | S06：真实七日触发统计、筛选、账户池关联、信号事件播放与闭合行情标记已接；原AI信号生成及预览保存链待迁移。 |
-| M08 | 交易分析（`attribution`） | DOING | S06：补齐原决策链、胜负筛选、标的/操作归因及已观测手续费；原AI归因报告生成、对话历史待接。 |
+| M07 | 信号中心（`signal-management`） | DOING | S06 第二批：原AI信号研究草稿、AND/OR池、原闭合历史预览及显式停用保存、原历史会话只读入口已接；原多轮动态工具调用与复合单定义兼容仍待核对。 |
+| M08 | 交易分析（`attribution`） | DOING | S06 第二批：AI归因结构化诊断卡、提示词建议、已完成报告追问及原会话读取已接；原完整动态归因工具调用及Binance历史手续费关联待完成。 |
 | M09 | 交易所管理（`exchange-management`） | CODE_DONE | TradingWorkspaces.tsx；加密维护、账户绑定、删除、连接能力及余额检查 |
 | M10 | 数据中心（`data-collection`、`data-flow-monitor`） | DOING | A05 与 M10-01 已接入；原监控页的完整执行证据、事件过滤和运维统计仍待迁移 |
 | M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | BLOCKED | S04：只读手动交易入口、账户余额、仓位及挂单已接；手动委托写入源码操作被工具安全检查拦截，未执行，未写入交易模块。 |
@@ -116,9 +116,9 @@
 |---|---|---|---|
 | D01 | 新闻采集和分类 | CODE_DONE | news_worker.py、news_collection.py；原采集源、关键词及专业新闻模型分类 |
 | D02 | 宏观情报和新闻因子 | CODE_DONE | news_publication.py、news_schedules.py、news_market_context.py、news_memory_outbox.py、news_factor_evidence.py |
-| D03 | 信号系统 | DOING | S06：盘中事件步进/播放、闭合K线联动与统计已接；Classic 原执行器继续消费信号，原AI信号生成、复合规则及交易周期消费等价核对待完成。 |
-| D04 | 归因及绩效 | DOING | S06：原已执行决策、信号触发、非零已实现收益的分组归因、Hyperliquid原成交费用及覆盖率、原生读取工具接通；原AI诊断生成及对话历史待完成。 |
-| D05 | 复盘与专业经验 | DOING | S06：原Classic已闭合episode消费、结构化复盘与专业回执、GBrain原实体与权限适配已接；原离线评价、完整记忆交付恢复及影子成熟任务生产仍待完成。 |
+| D03 | 信号系统 | DOING | S06 第二批：专业研究任务生成信号草稿、原历史回放和事务保存已接；原复合单定义、MACD事件变体、Classic实时触发消费等价核对仍待完成。 |
+| D04 | 归因及绩效 | DOING | S06 第二批：基于实际决策日志、分组统计及原信号触发的AI诊断与建议；原对话只读保留，未完整迁移原因子归因与动态工具调用。 |
+| D05 | 复盘与专业经验 | DOING | S06 第二批：原冻结候选反事实评价、退出后闭合行情、周期复盘建议、SHADOW成熟24h市场观察及Classic复盘记忆恢复路径已接；原冻结规则样本外验证、反事实成熟事件及完整远端记忆兼容尚待完成。 |
 | D06 | 业务 API 与实时传输 | DOING | 接入私有量化 API、Bot 授权代理与原生轮询。原实时事件推送覆盖待核对 |
 | D07 | 数据与配置兼容 | DOING | 复用原账户、研究、策略、订单、因子、信号与记忆记录。余下切换证据与数据兼容待核对 |
 | D08 | 模块生命周期与资源边界 | DOING | 采集、因子、研究、新闻、信号和记忆 Worker 拥有独立入口及监控。连续交易及风控 Worker 待迁移 |
@@ -131,7 +131,7 @@
 | R02 | 分析 | CODE_DONE | analysis 稳定角色上下文及行情、策略池、风险查询 |
 | R03 | 决策 | CODE_DONE | 并行源码集成：决策机器人适配；本次收口：专业分析/决策、事实行情、角色记忆、结构化回执；分支 e4faaacf5 |
 | R04 | 新闻 | CODE_DONE | news 稳定角色上下文、新闻工具及已有普通与复杂模型绑定 |
-| R05 | 复盘 | DOING | S06：原Classic闭合episode由统一reflection角色实际消费，原质量评分及经验契约、回执持久化已接；离线评价及后续经验生成待完成。 |
+| R05 | 复盘 | DOING | S06 第二批：统一reflection角色生成归因报告和Classic闭合复盘；确定性离线评价及周期建议页面接通；原冻结规则验证及影子反事实成熟消费仍待完成。 |
 | R06 | 量化研究 | CODE_DONE | 并行源码集成：研究机器人适配；R06-R01（`5e24148`）、R06-R02（`0f8cbdb`）、R06-R03；分支 2b5069434 |
 | R07 | 审批 | CODE_DONE | approval 稳定角色上下文、专业审批和证据读取 |
 
@@ -148,7 +148,7 @@
 | T07 | portfolio / execution | CODE_DONE | 并行源码集成：交易执行工具；本次收口：原生持仓、机会池、计划、订单核对及保护管理；分支 e4faaacf5 |
 | T08 | risk | CODE_DONE | quant_workbench 的账户风险约束、准入状态、实盘及保护订单的真实风险证据 |
 | T09 | news / signal | CODE_DONE | agents-quant-news-signals.ts、quant-news-signal-tool.ts、news_signal_routes.py；新闻、宏观及信号证据查询 |
-| T10 | reflection | DOING | S06：classic_attribution原生只读工具、Classic结构化复盘生产路径已接；原归因AI报告、离线评价工具仍待完成. |
+| T10 | reflection | DOING | S06 第二批：classic_attribution、reflection_review读取原历史归因、反事实及周期建议；动态归因因子工具和冻结规则验证未迁。 |
 | T11 | memory | CODE_DONE | agents-quant-memory.ts、quant-memory-tool.ts、quant_memory.py；共享检索、候选提交、记录及来源读取 |
 | T12 | task / artifact | DOING | 原生 Bot 任务私有研究引用、业务 job 溯源和专业审批回执已接；其余任务类型及产物继续 |
 
@@ -158,7 +158,7 @@
 |---|---|---|---|
 | G01 | 直接访问与契约 | CODE_DONE | server/shared-memory.ts、quant_memory.py、memory_worker.py；Bot 与独立引擎直连 GBrain default |
 | G02 | 通用记忆管理 | BLOCKED | 无独立 GBrain 服务端工作树，缺少语义合并和冲突管理实现基线 |
-| G03 | 记忆生命周期 | DOING | 研究按账户及时间查询 GBrain，研究、新闻、成熟 SHADOW 和既有复盘可暂存经验；生产者覆盖仍待完成 |
+| G03 | 记忆生命周期 | DOING | S06 第二批：Classic闭合复盘完成后未暂存记忆的恢复已接入现有memory_worker；原远端消费兼容、其他经验生产者与影子反事实回执仍待核对。 |
 | G04 | 原生记忆页面 | DOING | 原生共享记忆中的搜索、详情、来源和历史已接入。冲突和版本操作依赖 G02 |
 | G05 | 历史兼容 | DOING | 现有记录与来源 ID 映射已接入。跨来源历史归并仍需真实部署的来源清单 |
 
@@ -1237,3 +1237,21 @@ M01/M06 页面源码收口；不将全账户独立权益重复相加，不复制
 | D05-S06-02 | D05/G03 | DOING | 原Classic GBRAIN_ENABLED及角色写权限、原账户实体、CONFIG_DRIVEN记录与现有默认来源outbox适配；完成与记忆暂存跨事务恢复、原远端消费兼容性、真实读写权限尚待核对。 |
 
 本轮不将子任务完成冒充父任务收口。M07/D03 尚缺原AI信号生成、复合规则和交易周期消费等价核对；M08/D04 尚缺原AI归因诊断与对话历史；D05/R05/T10 尚缺原离线决策路径评价、post-exit采集、成熟影子任务生产及完整经验投递恢复。Classic 复盘消费者默认禁用，只有原消费者退出后设置 QUANT_CLASSIC_REFLECTION_OWNER=openmausbot；不迁移或启动Classic交易执行器。原存储与GBrain共享入口不变。新复盘输出仅是未验证研究经验，不是自动策略修改或交易授权。统计保持122/153，24 DOING、5 TODO、2 BLOCKED。未运行测试、构建、部署、数据库读写、实际模型或交易；Python AST、全局名称、三语JSON及页面国际化、Git差异静态核对通过。
+
+
+## 2026-12-03 · S06 第二批：AI报告、离线评价、成熟观察与记忆恢复
+
+基线 `e3b267830`。复用原 ai_signal_generation_service、signal_routes/create-pool-from-config、ai_attribution_service、agents/schemas、agents/learning、reflection_service、plan_service/mature_outcome 和原 ecosystem_agent_jobs。
+
+| 子任务 | 父任务 | 状态 | 实际实现 |
+|---|---|---|---|
+| M07-S06-03 | M07/D03 | CODE_DONE | 原信号生成业务适配统一research专业任务，提供真实指标统计、冻结请求事实、结构化单/多规则草稿、AND/OR组合、实际历史预览、事务保存停用信号与信号池；保存使用原目录锁和幂等记录。修复30天回放预热范围边界。 |
+| M08-S06-02 | M08/D04 | CODE_DONE | reflection专业任务生成基于实际决策ID及收益证据的诊断卡和提示建议，保存任务状态、冻结证据哈希与真实专业回执；原两类会话和消息只读查询、原生页面、已完成新报告续问。 |
+| D05-S06-03 | D05/R05/T10 | CODE_DONE | 复用原Classic DecisionEnvelope及原next_minute_v1政策、候选反事实算法，核对原snapshot hash及决策候选，读取实际完整闭合分钟；保留成本建模假设、缺失及同根K线顺序歧义，禁止视作实际成交。 |
+| D05-S06-04 | D05/R05/T10 | CODE_DONE | 退出后真实闭合分钟观察与原周期建议（5次复盘、重复模式等原阈值）、reflection_review只读API、工具与页面。当前周期建议读取最多100条已完成episode，不声称已迁周期报告持久化调度。 |
+| D05-S06-05 | D05/R05 | CODE_DONE | 原SHADOW计划成熟24小时市场观察，以完整闭合分钟计算price_change，持久化原outcome和对应事件，交由已有复盘消费者；原反事实事件成熟仍待迁移。 |
+| D05-S06-06 | D05/G03 | CODE_DONE | 已完成Classic episode未暂存记忆的恢复扫描，沿用原权限和现有幂等outbox、memory_worker；未验证实际远端记忆消费或权限。 |
+
+实现决策：两类AI报告共享原ecosystem_agent_jobs与现有research_worker，复用Bot专业任务，信号使用research角色、归因使用reflection角色，不新增进程或模型注册。报告使用预先采集的有界事实而非原任意多轮工具调用；老会话仅只读保留，新报告续问通过previous_id。AI草稿需要显式保存，默认停用，不自动绑定交易账户。原Classic执行器不迁移、不启动。离线评价默认关闭，需显式配置 QUANT_OFFLINE_EXPERIENCE_EVALUATION_ENABLED；依赖原冻结决策身份，不追造历史政策。SHADOW市场观察不是收益预测或可执行利润。
+
+未完成：复合单定义/MACD事件兼容与原Classic信号触发链核对、原动态指标和因子归因工具循环、Binance旧手续费、原冻结规则训练/OOS验证、影子反事实成熟事件及其复盘、周期复盘调度和完整远端记忆兼容。因此七个S06父任务仍DOING，全局122/153不变。静态Python AST、名称、引用、三语JSON及Git差异核对通过；没有运行测试、构建、部署、Worker、真实模型、数据库或交易。

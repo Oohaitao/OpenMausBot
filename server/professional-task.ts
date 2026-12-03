@@ -42,7 +42,7 @@ export const professionalTaskSchema = z.strictObject({
   output_reserve_tokens: z.number().int().positive(),
   business_ref: z.strictObject({
     module: z.literal("quant"),
-    kind: z.enum(["research_job", "research_campaign", "strategy_review", "shadow_outcome", "trading_cycle", "classic_reflection"]),
+    kind: z.enum(["research_job", "research_campaign", "strategy_review", "shadow_outcome", "trading_cycle", "classic_reflection","signal_report","attribution_report"]),
     id: z.uuid(),
   }).optional(),
 });

@@ -2,16 +2,23 @@
 import logging
 import os
 import math
+import hashlib
+import json
+import re
+from collections import Counter
+from pydantic import BaseModel,ConfigDict
+from clickhouse_connect.driver.exceptions import ClickHouseError
+from services.canonical_market.repository import MarketDataRepository
 from datetime import datetime,timezone
 from typing import Annotated,Literal,Any
 import time
-from uuid import uuid4
+from uuid import uuid4,uuid5,NAMESPACE_URL
 
 from fastapi import HTTPException
 from pydantic import Field,model_validator
 from sqlalchemy import text
 
-from database.connection import strategy_write_engine
+from database.connection import strategy_write_engine,read_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.news_publication import owns_ecosystem_dispatch
@@ -283,12 +290,15 @@ def run_classic_reflection_once():
     error=None
     metadata={'engine_type':'CONFIG_DRIVEN','episode_id':episode['id']}
     result=None
+    enriched_context=episode['context']
     try:
-        context=ClosedEpisode.model_validate({k:v for k,v in episode['context'].items()
-                                              if k not in ('_reflection_prompt','_prompt_metadata')})
+        context=ClosedEpisode.model_validate_json(canonical_json({k:v for k,v in episode['context'].items()
+                                              if k not in ('_reflection_prompt','_prompt_metadata')}))
         if (context.account_id!=episode['account_id'] or context.trade_id!=episode['trade_id']
                 or context.symbol!=episode['symbol'] or context.market_source!=episode['market_source']):
             raise ValueError('REFLECTION_EPISODE_IDENTITY_MISMATCH')
+        context=enrich_closed_episode(context)
+        enriched_context={**context.model_dump(mode="json"),**{k:v for k,v in episode["context"].items() if k in ("_reflection_prompt","_prompt_metadata")}}
         facts=build_reflection_context(context)
         metadata.update(request_facts=facts,snapshot_hash=digest(facts))
         output,receipt=run_professional('reflection','quant-classic-reflection-'+run,
@@ -304,16 +314,16 @@ def run_classic_reflection_once():
         result=parsed.model_dump(mode='json')
         metadata.update(result=result,professional_receipt=receipt)
         state='completed'
-    except (ValueError,KeyError,TypeError) as exc:
+    except (ValueError,KeyError,TypeError,ClickHouseError) as exc:
         error=str(exc)[:100]
     finally:
         deadline.reset(clock)
     with strategy_write_engine().begin() as connection:
         finished=connection.execute(text("""
             UPDATE reflection_episodes SET status=:state,error_code=:error,
-                reflection=CAST(:result AS json)
+                reflection=CAST(:result AS json),context=CAST(:context AS json)
             WHERE id=:id AND account_id=:account AND status='processing' AND reflection_run_id=:run
-        """),{**args,'state':state,'error':error,'result':canonical_json(result)}).rowcount
+        """),{**args,'state':state,'error':error,'result':canonical_json(result),'context':canonical_json(enriched_context)}).rowcount
         connection.execute(text("""
             UPDATE agent_runs SET status=:status,error_code=:error,finished_at=timezone('UTC',now()),
                 latency_ms=:latency,prompt_metadata=CAST(:metadata AS json)
@@ -324,3 +334,489 @@ def run_classic_reflection_once():
     if finished and state=='completed':
         publish_reflection_memory(episode['owner'],episode['account_id'],episode['id'])
     return True
+
+
+class RequestedRisk(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    target_portion: float = Field(ge=0, le=1, allow_inf_nan=False)
+    leverage: int = Field(ge=1, le=100)
+
+
+class Protection(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class EntryPlan(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    type: Literal['market', 'limit', 'market_or_limit'] = 'market'
+    price: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    reason: str = ''
+
+
+class TradeIntent(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    agent: Literal['decision'] = 'decision'
+    snapshot_id: str
+    symbol: str
+    operation: Literal['buy', 'sell', 'hold', 'close', 'cancel']
+    direction: Literal['long', 'short', 'none']
+    confidence: float = Field(ge=0, le=1)
+    thesis: str
+    counter_thesis: str
+    invalidation: str
+    expected_horizon: str
+    requested_risk: RequestedRisk
+    entry_plan: EntryPlan = Field(default_factory=EntryPlan)
+    take_profit: Protection = Field(default_factory=Protection)
+    stop_loss: Protection = Field(default_factory=Protection)
+    memory_refs: list[str] = Field(default_factory=list)
+
+
+class WaitCondition(BaseModel):
+    """A numeric comparison on an allowlisted frozen-snapshot fact."""
+    model_config = ConfigDict(extra='forbid', frozen=True, allow_inf_nan=False)
+    field: Literal['price', 'mark_price', 'oracle_price', 'atr14', 'rsi14',
+        'ema20_deviation', 'ema50_deviation', 'macd_histogram', 'price_atr',
+        'price_range_atr', 'volume_ratio_20', 'return_10', 'cvd',
+        'open_interest', 'funding_rate', 'cvd_ratio', 'oi_delta']
+    timeframe: Literal['3m', '15m', '1h', '4h'] | None = None
+    operator: Literal['gt', 'gte', 'lt', 'lte', 'eq']
+    threshold: float = Field(strict=True)
+    expires_at: datetime
+
+    @model_validator(mode='after')
+    def explicit_scope_and_expiry(self):
+        unscoped = {'price', 'mark_price', 'oracle_price', 'open_interest', 'funding_rate'}
+        if (self.field in unscoped) != (self.timeframe is None):
+            raise ValueError('condition_timeframe_mismatch')
+        if self.expires_at.tzinfo is None or self.expires_at.utcoffset() != timezone.utc.utcoffset(self.expires_at):
+            raise ValueError('condition_expiry_requires_utc')
+        return self
+
+
+class CandidateAction(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    id: str = Field(min_length=1, max_length=80)
+    intent: TradeIntent
+    score: float = Field(ge=0, le=1, strict=True)
+    explanation: str = Field(min_length=1, max_length=600)
+    conditions: list[WaitCondition] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode='after')
+    def bounded_intent(self):
+        for field in ('thesis', 'counter_thesis', 'invalidation'):
+            if len(getattr(self.intent, field)) > 600:
+                raise ValueError('candidate_intent_text_limit')
+        if len(self.intent.expected_horizon) > 120 or len(self.intent.entry_plan.reason) > 320:
+            raise ValueError('candidate_intent_text_limit')
+        if len(self.intent.memory_refs) > 8 or any(len(ref) > 160 for ref in self.intent.memory_refs):
+            raise ValueError('candidate_memory_ref_limit')
+        return self
+
+
+class DecisionEnvelope(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    intent: TradeIntent
+    candidate_actions: list[CandidateAction] = Field(min_length=2, max_length=4)
+    selected_candidate_id: str = Field(min_length=1, max_length=80)
+    wait_for: list[WaitCondition] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode='after')
+    def selected_intent_matches(self):
+        if len({c.id for c in self.candidate_actions}) != len(self.candidate_actions):
+            raise ValueError('duplicate_candidate_id')
+        if not any(c.intent.operation == 'hold' for c in self.candidate_actions):
+            raise ValueError('hold_candidate_required')
+        if any((c.intent.snapshot_id, c.intent.symbol) != (self.intent.snapshot_id, self.intent.symbol)
+               for c in self.candidate_actions):
+            raise ValueError('candidate_snapshot_mismatch')
+        selected = next((c for c in self.candidate_actions if c.id == self.selected_candidate_id), None)
+        if selected is None or selected.intent.model_dump() != self.intent.model_dump():
+            raise ValueError('selected_candidate_intent_mismatch')
+        if self.wait_for and self.intent.operation != 'hold':
+            raise ValueError('wait_requires_hold')
+        return self
+
+
+
+
+def numeric(value):
+    try:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def synthetic_episode(trade_id, context):
+    return bool(context.get('simulation') or re.search(
+        r'simulat|acceptance|shadow|validation|(?:^|[-_:])test(?:[-_:]|$)', str(trade_id or ''), re.I))
+
+
+def epoch(value):
+    if numeric(value):
+        return float(value)
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise ValueError('timestamp_requires_timezone')
+    return value.timestamp()
+
+
+def validate_canonical_bars(bars, symbol, start, end, now):
+    """Repository-scoped closed 1m rows receive completeness only after validation."""
+    if end > epoch(now) or start % 60 or end % 60 or end <= start:
+        raise ValueError('invalid_canonical_window')
+    rows = []
+    for bar in bars:
+        timestamp = epoch(bar['timestamp'])
+        if not start <= timestamp < end or timestamp % 60 or timestamp+60 > epoch(now):
+            raise ValueError('invalid_canonical_timestamp')
+        if bar.get('symbol', symbol) != symbol:
+            raise ValueError('price_path_symbol_mismatch')
+        prices = [bar.get(k) for k in ('open', 'high', 'low', 'close')]
+        if not all(numeric(v) and v > 0 for v in prices):
+            raise ValueError('price_unavailable')
+        opening, high, low, close = prices
+        if not low <= min(opening, close) <= max(opening, close) <= high:
+            raise ValueError('invalid_ohlc')
+        rows.append({**bar, 'timestamp': timestamp, 'symbol': symbol, 'closed': True, 'complete': True})
+    if [r['timestamp'] for r in rows] != list(range(int(start), int(end), 60)):
+        raise ValueError('price_path_incomplete_or_duplicate')
+    return rows
+
+
+def validate_evaluation_policy(episode, policy):
+    """Accept only the exact server-frozen version and original decision identity."""
+    body = {k: v for k, v in policy.items() if k != 'policy_hash'}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+    start, end, decision = (epoch(policy[k]) for k in ('evaluation_start', 'evaluation_end', 'decision_at'))
+    if not (policy['policy_hash'] == digest and policy['version'] == 'next_minute_v1'
+            and policy['snapshot_id'] == episode.snapshot_id and policy['symbol'] == episode.symbol
+            and epoch(policy['snapshot_timestamp']) == epoch(episode.original_snapshot['timestamp'])
+            and decision >= epoch(policy['snapshot_timestamp'])
+            and start == (int(decision)//60+1)*60 and end == start+1800
+            and policy['horizon_seconds'] == 1800 and policy['capital_usdc'] == 10000
+            and policy['leverage'] == 1 and policy['fee_bps_per_side'] == 4.5
+            and policy['slippage_bps_per_side'] == 2 and policy['cost_source'] == 'modeling_assumptions'):
+        raise ValueError('invalid_evaluation_policy')
+    return start, end
+
+
+def produce_decision_path(episode, policy, repository, *, now=None):
+    now = now or datetime.now(timezone.utc)
+    unavailable = lambda why: {'status': 'unavailable', 'reason': why}
+    if not policy:
+        return unavailable('evaluation_policy_unavailable')
+    try:
+        start, end = validate_evaluation_policy(episode, policy)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return unavailable('invalid_evaluation_policy')
+    if end > epoch(now):
+        return unavailable('evaluation_horizon_not_mature')
+    if end > epoch(episode.closed_at):
+        return unavailable('evaluation_horizon_after_close')
+    try:
+        bars = validate_canonical_bars(repository.read_1m(episode.symbol, start, end), episode.symbol, start, end, now)
+    except Exception as exc:
+        return unavailable(str(exc) if isinstance(exc, ValueError) else 'canonical_market_unavailable')
+    return {'status': 'available', 'source': 'canonical_closed_bars', 'timeframe': '1m',
+            'snapshot_id': episode.snapshot_id, 'symbol': episode.symbol, 'decision_at': policy['decision_at'],
+            'start_timestamp': policy['evaluation_start'], 'end_timestamp': policy['evaluation_end'],
+            'horizon_seconds': 1800, 'capital': 10000, 'policy_hash': policy['policy_hash'],
+            'costs': {'fee_bps': 4.5, 'slippage_bps': 2}, 'cost_source': 'modeling_assumptions',
+            'observed_at': now.isoformat(), 'bars': bars}
+
+
+def episode_counterfactuals(episode):
+    supplied = getattr(episode, 'decision_price_path', {}) or {}
+    policy = getattr(episode, 'evaluation_policy', {}) or {}
+    start = (getattr(episode, 'original_snapshot', {}) or {}).get('timestamp')
+    try:
+        if policy:
+            start, end = validate_evaluation_policy(episode, policy)
+            identity = (supplied.get('policy_hash') == policy['policy_hash']
+                and supplied.get('horizon_seconds') == policy['horizon_seconds']
+                and supplied.get('capital') == policy['capital_usdc']
+                and supplied.get('costs') == {'fee_bps': policy['fee_bps_per_side'], 'slippage_bps': policy['slippage_bps_per_side']}
+                and supplied.get('cost_source') == policy['cost_source']
+                and supplied.get('decision_at') == policy['decision_at'])
+        else:
+            start = epoch(start)
+            end = start+supplied['horizon_seconds']
+            identity = True  # Legacy exact-minute fixtures only; no inferred policy.
+        valid = (identity and supplied.get('source') == 'canonical_closed_bars' and supplied.get('timeframe') == '1m'
+                 and supplied.get('snapshot_id') == episode.snapshot_id and supplied.get('symbol') == episode.symbol
+                 and epoch(supplied['start_timestamp']) == start and epoch(supplied['end_timestamp']) == end
+                 and end <= epoch(episode.closed_at) and end <= epoch(datetime.now(timezone.utc)))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        valid = False
+    result = evaluate_counterfactuals(getattr(episode, 'decision_envelope', None), supplied.get('bars') if valid else None,
+        decision_timestamp=start, horizon_seconds=supplied.get('horizon_seconds'),
+        capital=supplied.get('capital'), costs=supplied.get('costs'))
+    if not valid and supplied.get('reason'):
+        result['reason'] = supplied['reason']
+    return result
+
+
+
+
+def _path_window(path, start, horizon, interval=60):
+    if not numeric(start) or not numeric(horizon) or not 0 < horizon <= 86400 or horizon % interval or start % interval:
+        return None, 'unaligned_evaluation_window'
+    if not isinstance(path, list) or not path:
+        return None, 'decision_price_path_unavailable'
+    selected = []
+    try:
+        times = [epoch(bar['timestamp']) for bar in path]
+        if any(b <= a for a, b in zip(times, times[1:])):
+            return None, 'price_path_not_chronological'
+        for bar, timestamp in zip(path, times):
+            if start <= timestamp < start+horizon:
+                if bar.get('closed') is not True or bar.get('complete') is not True:
+                    return None, 'price_path_not_closed_complete'
+                prices = [bar.get(key) for key in ('open', 'high', 'low', 'close')]
+                if not all(numeric(value) and value > 0 for value in prices):
+                    return None, 'price_unavailable'
+                opening, high, low, close = prices
+                if not low <= min(opening, close) <= max(opening, close) <= high:
+                    return None, 'invalid_ohlc'
+                selected.append(bar)
+        if [epoch(bar['timestamp']) for bar in selected] != [start+i*interval for i in range(int(horizon/interval))]:
+            return None, 'price_path_gap_or_missing_window'
+        return selected, None
+    except (KeyError, TypeError, ValueError):
+        return None, 'invalid_price_path'
+
+
+def _market_return(path, direction, costs, tp=None, sl=None):
+    entry = path[0]['open']
+    sign = 1 if direction == 'long' else -1
+    if ((tp is not None and (not numeric(tp) or tp <= 0 or sign*(tp-entry) <= 0)) or
+        (sl is not None and (not numeric(sl) or sl <= 0 or sign*(sl-entry) >= 0))):
+        return None, 'unavailable', 'invalid_protection_geometry'
+    exit_price = path[-1]['close']
+    for index, bar in enumerate(path):
+        hit_tp = tp is not None and (bar['high'] >= tp if sign == 1 else bar['low'] <= tp)
+        hit_sl = sl is not None and (bar['low'] <= sl if sign == 1 else bar['high'] >= sl)
+        if hit_tp and hit_sl:
+            return None, 'ambiguous', 'same_bar_tp_sl_order_unknown'
+        if hit_tp or hit_sl:
+            level = tp if hit_tp else sl
+            if index > 0 and (bar['open'] > level if (hit_tp and sign == 1) or (hit_sl and sign == -1) else bar['open'] < level):
+                return None, 'ambiguous', 'gap_exit_fill_unknown'
+            exit_price = level
+            break
+    net = sign*(exit_price-entry)/entry - 2*(costs['fee_bps']+costs['slippage_bps'])/10000
+    if not numeric(net):
+        return None, 'unavailable', 'nonfinite_return'
+    return net, 'available', None
+
+
+def evaluate_counterfactuals(decision_envelope, price_path, *, decision_timestamp, horizon_seconds, capital, costs):
+    """Evaluate saved candidates on common unlevered capital.
+
+    Bars without per-row symbols must come from the caller's symbol-validated
+    source; Reflection additionally checks the outer persisted source envelope.
+    Explicit conflicting bar symbols are always rejected here.
+    """
+    try:
+        envelope = DecisionEnvelope.model_validate(decision_envelope)
+    except (ValueError, TypeError):
+        return {'status': 'unavailable', 'reason': 'original_decision_candidates_unavailable', 'results': []}
+    reason = None
+    try:
+        start = epoch(decision_timestamp)
+        path, reason = _path_window(price_path, start, horizon_seconds)
+        if path is not None and any(bar.get('symbol', envelope.intent.symbol) != envelope.intent.symbol for bar in path):
+            reason = 'price_path_symbol_mismatch'
+    except (ValueError, TypeError):
+        path, reason = None, 'decision_timestamp_unavailable'
+    if not numeric(capital) or capital <= 0:
+        reason = 'common_capital_unavailable'
+    if (not isinstance(costs, dict) or set(costs) != {'fee_bps', 'slippage_bps'} or
+        not all(numeric(costs.get(k)) and 0 <= costs[k] <= 1000 for k in ('fee_bps', 'slippage_bps'))):
+        reason = 'fee_or_slippage_unavailable'
+    results = []
+    for candidate in envelope.candidate_actions:
+        intent = candidate.intent
+        net, status, why = None, 'unavailable', reason
+        if intent.operation == 'hold':
+            net, status, why = 0.0, 'available', 'hold_zero_benchmark'
+        elif reason is None:
+            if intent.operation not in ('buy', 'sell') or intent.direction not in ('long', 'short'):
+                why = 'unsupported_candidate_operation'
+            elif candidate.conditions or intent.entry_plan.type != 'market':
+                why = 'entry_ordering_or_condition_unavailable'
+            else:
+                net, status, why = _market_return(path, intent.direction, costs, intent.take_profit.price, intent.stop_loss.price)
+        pnl = net*capital if net is not None and numeric(capital) and capital > 0 else None
+        if pnl is not None and not numeric(pnl):
+            net, pnl, status, why = None, None, 'unavailable', 'nonfinite_pnl'
+        results.append({'candidate_id': candidate.id, 'status': status, 'reason': why, 'net_return': net, 'net_pnl': pnl})
+    status = 'available' if all(row['status'] == 'available' for row in results) else (
+        'ambiguous' if any(row['status'] == 'ambiguous' for row in results) else 'unavailable')
+    return {'status': status, 'reason': reason or (None if status == 'available' else 'candidate_evaluation_incomplete'),
+        'results': results, 'horizon_seconds': horizon_seconds if numeric(horizon_seconds) else None,
+        'capital': capital if numeric(capital) else None, 'capital_basis': 'common_unlevered_notional'}
+
+
+
+
+MIN_TRAIN_SAMPLES=30
+MIN_OOS_SAMPLES=20
+def build_periodic_review(episodes, *, now=None, last_review_at=None):
+    """Produce suggestions only. Repeated text is a research trigger, never proof."""
+    now_epoch = epoch(now or datetime.now(timezone.utc))
+    previous = epoch(last_review_at) if last_review_at is not None else None
+    eligible = []
+    for row in episodes:
+        try:
+            closed = epoch(row['closed_at'])
+            if (row.get('status') == 'completed' and not synthetic_episode(row.get('trade_id'), row.get('context') or {})
+                and closed <= now_epoch and (previous is None or closed > previous)):
+                eligible.append(row)
+        except (ValueError, TypeError, KeyError):
+            continue
+    triggered = len(eligible) >= 5 or (previous is not None and now_epoch-previous >= 72*3600 and len(eligible) >= 2)
+    result = {'status': 'available' if triggered else 'insufficient_data', 'completed_count': len(eligible),
+        'thresholds': {'completed_episodes': 5, 'elapsed_hours': 72, 'minimum_elapsed_episodes': 2,
+            'research_pattern_repeats': 3, 'validation_train_samples': MIN_TRAIN_SAMPLES, 'validation_oos_samples': MIN_OOS_SAMPLES},
+        'recommendations': [], 'memory_maintenance_candidates': [], 'research_candidates': [],
+        'mode': 'deterministic_suggestions', 'automatic_changes': False,
+        'scope': 'supplied_completed_episode_rows_only;production_read_max_100', 'regime_observations': []}
+    if not triggered:
+        return result
+    patterns = Counter(str((row.get('reflection') or {}).get('pattern') or '')[:2000] for row in eligible)
+    for pattern, count in sorted(patterns.items()):
+        if pattern and count >= 3:
+            result['research_candidates'].append({'pattern': pattern, 'sample_count': count,
+                'verification_status': 'unverified', 'reason': 'repeated_observation_requires_frozen_rule_and_oos_validation'})
+    mistakes = Counter(str(mistake)[:320] for row in eligible for kind in ('analysis_quality', 'decision_quality')
+        for mistake in ((row.get('reflection') or {}).get(kind) or {}).get('mistakes', []))
+    result['recommendations'] = [{'observation': mistake, 'count': count, 'action': 'review_repeated_mistake'}
+        for mistake, count in sorted(mistakes.items()) if count >= 2]
+    regimes = {}
+    references = Counter()
+    for row in eligible:
+        context = row.get('context') or {}
+        regime = (context.get('original_snapshot') or {}).get('regime') or {}
+        name = regime.get('regime') if isinstance(regime, dict) and regime.get('status') == 'available' else None
+        pnl = context.get('pnl')
+        if isinstance(name, str) and numeric(pnl):
+            summary = regimes.setdefault(name[:80], {'episode_count': 0, 'observed_pnl_sum': 0.0})
+            summary['episode_count'] += 1
+            summary['observed_pnl_sum'] += pnl
+        references.update(ref for ref in (context.get('decision') or {}).get('memory_refs', []) if isinstance(ref, str))
+    result['regime_observations'] = [{'regime': name, **summary} for name, summary in sorted(regimes.items())]
+    result['memory_maintenance_candidates'] = [{'memory_id': ref[:160], 'reference_count': count,
+        'action': 'review_referenced_memory', 'causal_effect': 'not_established'}
+        for ref, count in sorted(references.items()) if count >= 2]
+    return result
+
+def enrich_closed_episode(episode):
+    now=datetime.now(timezone.utc)
+    repo=MarketDataRepository(source=episode.original_snapshot.get('market_source') or episode.market_source)
+    if not episode.post_exit_market:
+        start=(int(epoch(episode.closed_at))+59)//60*60
+        end=min(int(now.timestamp())//60*60,start+1800)
+        if end>start:
+            try:
+                bars=validate_canonical_bars(repo.read_1m(episode.symbol,start,end),episode.symbol,start,end,now)
+                episode=episode.model_copy(update={'post_exit_market':{'source':repo.source,'timeframe':'1m',
+                    'bars':bars,'observed_at':now.isoformat(),'complete_horizon':end==start+1800}})
+            except (ClickHouseError,ValueError):
+                pass
+    if os.getenv('QUANT_OFFLINE_EXPERIENCE_EVALUATION_ENABLED','').lower() not in ('1','true','yes','on'):
+        return episode
+    with read_engine().connect() as connection:
+        metadata=connection.execute(text("""
+            SELECT prompt_metadata FROM agent_runs WHERE account_id=:account AND run_id=:run
+             AND agent_key='decision' AND snapshot_id=:snapshot AND status='completed'
+        """),{'account':episode.account_id,'run':episode.decision_run_id,'snapshot':episode.snapshot_id}).scalar_one_or_none() or {}
+    facts=dict(episode.original_snapshot)
+    facts.pop('snapshot_hash',None)
+    policy=metadata.get('evaluation_policy') or {}
+    if metadata.get('snapshot_hash')!=digest(facts) or facts.get('symbol')!=episode.symbol:
+        policy={}
+    # No retroactive candidate or policy reconstruction.
+    envelope=metadata.get('decision_envelope')
+    if not envelope or digest(envelope)!=digest(episode.decision_envelope):
+        policy={}
+    path=produce_decision_path(episode,policy,repo,now=now)
+    episode=episode.model_copy(update={'evaluation_policy':policy,'decision_price_path':path})
+    return episode.model_copy(update={'deterministic_evaluation':episode_counterfactuals(episode)})
+
+
+def reflection_review(owner,account,symbol=None):
+    with read_engine().connect() as connection:
+        require_owned_account(account,owner,connection=connection)
+        episodes=connection.execute(text("""
+            SELECT id,trade_id,symbol,closed_at,status,context,reflection
+            FROM reflection_episodes WHERE account_id=:account AND status='completed'
+              AND (CAST(:symbol AS text) IS NULL OR symbol=:symbol)
+            ORDER BY closed_at DESC,id DESC LIMIT 100
+        """),{'account':account,'symbol':symbol}).mappings().all()
+    records=[{**r,'closed_at':r['closed_at'].replace(tzinfo=r['closed_at'].tzinfo or timezone.utc)} for r in episodes
+             if r['closed_at'] and not synthetic_episode(r['trade_id'],r['context'] or {})]
+    review=build_periodic_review(records)
+    review['items']=[{'id':r['id'],'trade_id':r['trade_id'],'symbol':r['symbol'],
+        'closed_at':r['closed_at'].isoformat(),'evaluation':(r['context'] or {}).get('deterministic_evaluation'),
+        'post_exit':{k:v for k,v in ((r['context'] or {}).get('post_exit_market') or {}).items() if k!='bars'}}
+        for r in records]
+    return review
+
+def mature_shadow_once():
+    if not owns_ecosystem_dispatch():
+        return False
+    now=int(time.time())
+    horizon=86400
+    with read_engine().connect() as connection:
+        plans=connection.execute(text("""
+            SELECT p.id,p.account_id,p.symbol,p.origin_strategy_version_id,p.payload,a.user_id AS owner
+            FROM adaptive_trading_plans p JOIN accounts a ON a.id=p.account_id
+            JOIN users u ON u.id=a.user_id
+            WHERE p.execution_mode='SHADOW' AND a.is_deleted IS FALSE AND u.is_active='true'
+              AND (p.payload->>'created_at_epoch')::bigint<=:cutoff
+              AND NOT EXISTS(SELECT 1 FROM adaptive_outcome_evaluations o WHERE o.target_id=p.id AND o.horizon_seconds=:horizon)
+            ORDER BY p.created_at,p.id LIMIT 20
+        """),{'cutoff':now-horizon,'horizon':horizon}).mappings().all()
+    for plan in plans:
+        payload=plan['payload']
+        begin=payload['created_at_epoch']
+        cutoff=begin+horizon
+        source=payload.get('market_source')
+        if source not in ('binance','hyperliquid'):
+            continue
+        start=(begin+59)//60*60
+        end=cutoff//60*60
+        try:
+            bars=validate_canonical_bars(MarketDataRepository(source=source).read_1m(plan['symbol'],start,end),
+                                        plan['symbol'],start,end,datetime.fromtimestamp(now,timezone.utc))
+        except (ValueError,ClickHouseError):
+            continue
+        report={'price_change':bars[-1]['close']/bars[0]['open']-1,
+            'interpretation':'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT','evidence_origin':'SHADOW',
+            'plan_id':plan['id'],'strategy_version_id':plan['origin_strategy_version_id'],
+            'market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars)}
+        identifier=str(uuid5(NAMESPACE_URL,'openmausbot:shadow-outcome:'+plan['id']+':86400'))
+        args={'id':identifier,'account':plan['account_id'],'owner':plan['owner'],'target':plan['id'],
+            'symbol':plan['symbol'],'cutoff':cutoff,'horizon':horizon,'now':now,'report':canonical_json(report)}
+        with strategy_write_engine().begin() as connection:
+            require_owned_account(plan['account_id'],plan['owner'],connection=connection)
+            inserted=connection.execute(text("""
+                INSERT INTO adaptive_outcome_evaluations(id,account_id,target_id,horizon_seconds,cutoff,state,report)
+                VALUES(:id,:account,:target,:horizon,:cutoff,'MATURED',CAST(:report AS json))
+                ON CONFLICT(target_id,horizon_seconds) DO NOTHING
+            """),args).rowcount
+            if inserted:
+                connection.execute(text("""
+                    INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,
+                        occurred_at,available_at,payload)
+                    VALUES(:event,:owner,:account,:symbol,'OUTCOME_MATURED','outcome',:id,:key,:now,:now,CAST(:report AS json))
+                    ON CONFLICT(event_key) DO NOTHING
+                """),{**args,'event':str(uuid4()),'key':'outcome-matured:'+identifier})
+        if inserted:
+            publish_outcome_memory(plan['owner'],plan['account_id'],identifier)
+            return True
+    return False

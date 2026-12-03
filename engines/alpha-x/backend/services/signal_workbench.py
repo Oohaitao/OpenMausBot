@@ -434,7 +434,7 @@ def replay_definitions(values, logic, definitions, *, limit=None):
         metric, period = _condition(condition)
         width = interval_minutes(period) * 60
         widths[signal_id] = width
-        start = max(1, values.start - width)
+        start = max(1, values.start - width, values.end - 30 * 86400)
         for boundary, value in metric_series(metric, values.symbol.upper(), values.source, period, start, values.end):
             timeline.setdefault(boundary, {})[signal_id] = (metric, value, _met(condition, metric, value))
     active = False

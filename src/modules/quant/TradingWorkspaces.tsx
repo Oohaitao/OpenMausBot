@@ -12,6 +12,7 @@ import type {
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
 import { quantHref,quantAccountId } from "./location";
 
@@ -1638,6 +1639,24 @@ function ClassicAttributionPanel({account}:{account:number}){
   </Panel>;
 }
 
+type ReflectionReview={status:string;completed_count:number;items:Array<{id:string;trade_id:string;symbol:string;closed_at:string;evaluation?:unknown;post_exit?:unknown}>;
+  recommendations:unknown[];research_candidates:unknown[];memory_maintenance_candidates:unknown[];regime_observations:unknown[]};
+function OfflineReflectionPanel({account}:{account:number}){
+  const [open,setOpen]=useState(false);
+  const query=useQuantQuery<ReflectionReview>(open?"/api/quant/trading/reflection-review?account_id="+account:null,0,ITEMS);
+  return <details className="rounded-xl border border-hairline bg-card p-4" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold text-sm">{t("trading.offlineReflection")}</summary>
+    {query?.error&&<p className="text-danger text-sm">{query.error}</p>}
+    {query?.data&&<div className="space-y-2 text-sm">
+      <p>{query.data.status} · {query.data.completed_count}</p>
+      <p className="text-xs text-ink-secondary">{t("trading.offlineReflectionHelp")}</p>
+      {query.data.items.map(item=><details key={item.id}><summary>{item.symbol} · {item.trade_id} · {formatTime(item.closed_at)}</summary>
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({evaluation:item.evaluation,post_exit:item.post_exit},null,2)}</pre></details>)}
+      <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({recommendations:query.data.recommendations,research:query.data.research_candidates,memory:query.data.memory_maintenance_candidates,regime:query.data.regime_observations},null,2)}</pre>
+    </div>}
+  </details>;
+}
+
 export function AttributionWorkspace() {
   const workspace = useAccountWorkspace<TradingAttribution>("attribution", ATTRIBUTION_LISTS, 60_000);
   const data = workspace.query?.data;
@@ -1651,6 +1670,9 @@ export function AttributionWorkspace() {
     <AccountToolbar title="trading.attribution" {...workspace} />
     <PortfolioAccountStatus {...workspace} />
     {workspace.account&&<ClassicAttributionPanel key={workspace.account.id} account={workspace.account.id}/>}
+    {workspace.account&&<AssistantReports kind="attribution" accountId={workspace.account.id}/>}
+    {workspace.account&&<OfflineReflectionPanel account={workspace.account.id}/>}
+
     {data && <>
       <Panel title="trading.performance">
         <SnapshotStatus status={data.hyperliquid_equity} />

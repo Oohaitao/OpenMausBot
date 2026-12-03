@@ -450,3 +450,29 @@ def deliver_pending_memory():
         '''), {'status': status, 'error': error, 'payload': canonical_json(receipt_payload),
                'delay': min(300, 15 * 2 ** item.attempts), 'id': item.id})
     return True
+
+def recover_reflection_memory():
+    """Restage one proven eligible result if the completion preceded its outbox transaction."""
+    with read_engine().connect() as connection:
+        records=connection.execute(text("""
+            SELECT e.id,e.account_id,a.user_id AS owner FROM reflection_episodes e
+            JOIN accounts a ON a.id=e.account_id
+            JOIN users u ON u.id=a.user_id
+            JOIN agent_runs r ON r.run_id=e.reflection_run_id AND r.account_id=e.account_id
+                AND r.agent_key='reflection' AND r.status='succeeded'
+            JOIN account_agent_configs c ON c.account_id=e.account_id AND c.agent_key='reflection'
+                AND c.enabled AND c.memory_write_enabled
+            WHERE e.status='completed' AND e.reflection->>'memory_candidate'='true'
+              AND NOT a.is_deleted AND u.is_active='true'
+              AND r.prompt_metadata->>'engine_type'='CONFIG_DRIVEN'
+              AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=e.account_id
+                             AND m.evidence_ref='reflection:'||e.id)
+              AND NOT EXISTS(SELECT 1 FROM pending_memory_receipts p WHERE p.account_id=e.account_id
+                             AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||r.run_id||':remember_trade_lesson')
+            ORDER BY e.closed_at,e.id LIMIT 20
+        """)).mappings().all()
+    for record in records:
+        result=publish_reflection_memory(record['owner'],record['account_id'],record['id'])
+        if result.get('status')=='QUEUED':
+            return True
+    return False
