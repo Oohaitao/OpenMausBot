@@ -50,7 +50,7 @@ from services.python_laboratory import (
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
-from services.trading_portfolio import portfolio, portfolio_overview
+from services.trading_portfolio import portfolio, portfolio_overview, account_positions
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
@@ -60,6 +60,7 @@ from services.research_jobs import (
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
 from services.service_health import store_health,quant_runtime_configuration,runtime_service_details
+from services.service_settings import read_service_settings, save_service_settings, probe_service_settings
 from services.strategy_evidence import strategy_evidence, research_rankings
 from services.strategy_match_preview import match_preview, publish_match
 from services.entry_candidate_service import preview as entry_pool_preview
@@ -262,6 +263,30 @@ def runtime_configuration():
     return quant_runtime_configuration()
 
 
+class ServiceSettingsWrite(BaseModel):
+    config: dict[str, dict[str, str | int | bool]]
+
+
+@app.get('/settings/connections')
+def service_settings():
+    return read_service_settings()
+
+
+@app.post('/settings/connections')
+def update_service_settings(request: ServiceSettingsWrite):
+    return save_service_settings(request.config)
+
+
+class ServiceProbeRequest(BaseModel):
+    service: Literal['postgresql','clickhouse','redis','gbrain']
+    config: dict[str, str | int | bool]
+
+
+@app.post('/settings/connections/probe')
+def probe_connection_settings(request: ServiceProbeRequest):
+    return {**probe_service_settings(request.service, request.config), 'target':'saved_or_draft_configuration'}
+
+
 @app.get('/settings/services')
 async def runtime_services():
     return {'services': await runtime_service_details(), 'workers': await store_health(include_stores=False)}
@@ -314,13 +339,13 @@ def account_snapshot_stream(request, read, *args):
         previous = None
         while not await request.is_disconnected():
             snapshot = jsonable_encoder(await run_in_threadpool(read, *args))
-            signature = digest(snapshot)
-            if signature != previous:
-                yield 'data: ' + json.dumps({'kind': 'snapshot' if previous is None else 'update',
-                    'snapshot': snapshot}, allow_nan=False) + '\n\n'
-                previous = signature
+            if previous is None:
+                frame = {'kind': 'snapshot', 'snapshot': snapshot}
             else:
-                yield 'data: {"kind":"heartbeat"}\n\n'
+                changes = {key: value for key, value in snapshot.items() if value != previous.get(key)}
+                frame = {'kind': 'update', 'changes': changes} if changes else {'kind': 'heartbeat'}
+            previous = snapshot
+            yield 'data: ' + json.dumps(frame, allow_nan=False) + '\n\n'
             await asyncio.sleep(10)
     return StreamingResponse(events(), media_type='text/event-stream',
         headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
@@ -330,6 +355,13 @@ def account_snapshot_stream(request, read, *args):
 async def stream_portfolio(request: Request, account_id: AccountId, x_quant_user_id: QuantUserId):
     await run_in_threadpool(require_owned_account, account_id, x_quant_user_id)
     return account_snapshot_stream(request, portfolio, x_quant_user_id, account_id)
+
+
+@app.get('/trading/positions-stream')
+async def stream_positions(request: Request, account_id: AccountId, x_quant_user_id: QuantUserId,
+                           source: MarketSource | None = None, symbol: Symbol | None = None):
+    await run_in_threadpool(require_owned_account, account_id, x_quant_user_id)
+    return account_snapshot_stream(request, account_positions, x_quant_user_id, account_id, source, symbol)
 
 
 @app.get('/trading/overview-stream')

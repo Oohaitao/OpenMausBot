@@ -194,8 +194,11 @@ export function MarketAccountPositions({ accountId, source, symbol, revision }: 
   accountId: number; source: QuantSource; symbol: string; revision: number;
 }) {
   const search = new URLSearchParams({ account_id: String(accountId), source, symbol });
-  const query = useQuantQuery<{ items: TradingPosition[]; coverage: PositionCoverage }>(
-    "/api/quant/trading/positions?" + search, revision, ITEMS, 30_000);
+  type Positions = {items: TradingPosition[]; coverage: PositionCoverage};
+  const stream = useQuantStream<Positions>("/api/quant/trading/positions-stream?" + search, revision);
+  const snapshot = useQuantQuery<Positions>(stream?.error ? "/api/quant/trading/positions?" + search : null,
+    revision, ITEMS, 30_000);
+  const query = stream?.error ? snapshot : stream;
   return <Panel title="trading.positions">
     <QueryStatus error={query?.error} loading={!query} />
     {query?.data && <>

@@ -25,7 +25,8 @@ def owns_dispatch():
 
 
 class Runtime:
-    def __init__(self):
+    def __init__(self, stopped):
+        self.stopped=stopped
         self.lanes={}
         self.results={}
         self.lock=threading.Lock()
@@ -73,7 +74,7 @@ class Runtime:
             stop.wait(max(.1,interval-(time.monotonic()-started)))
 
     def run(self):
-        while owns_dispatch():
+        while not self.stopped.is_set() and owns_dispatch():
             try:
                 with read_engine().connect() as connection:
                     rows=connection.execute(text("""
@@ -88,6 +89,8 @@ class Runtime:
                         stop.set()
                     if not thread.is_alive():
                         del self.lanes[account]
+                        with self.lock:
+                            self.results.pop(account,None)
                 for row in rows:
                     account=row['id']
                     if account not in self.lanes:
@@ -104,7 +107,7 @@ class Runtime:
                     'error':'LIVE_RISK_OBSERVATIONS_INCOMPLETE' if passed<len(active) else None},15)
             except FAILURES as error:
                 write_cache(HEARTBEAT,{'observed_at':int(time.time()),'error':type(error).__name__},15)
-            time.sleep(1)
+            self.stopped.wait(1)
 
 
 def main():
@@ -113,7 +116,16 @@ def main():
     install_system_logging("live_risk_observation_worker")
     if not owns_dispatch() or market_redis() is None:
         raise SystemExit('Live risk observation is not configured')
-    Runtime().run()
+    from services.service_health import worker_stop_event
+    runtime=Runtime(worker_stop_event())
+    try:
+        runtime.run()
+    finally:
+        runtime.stopped.set()
+        for lane,stop in runtime.lanes.values():
+            stop.set()
+        for lane,stop in runtime.lanes.values():
+            lane.join()
 
 
 if __name__=='__main__':

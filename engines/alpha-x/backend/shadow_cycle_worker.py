@@ -114,6 +114,8 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("shadow_cycle_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     shadow=os.getenv('QUANT_SHADOW_DISPATCH_OWNER')=='openmausbot'
     live=dispatch_enabled()
     if not (shadow or live):
@@ -129,7 +131,7 @@ def main():
     live_budget=int(os.environ['QUANT_LIVE_CYCLE_TOKEN_BUDGET']) if live else None
     if (shadow and shadow_budget<=0) or (live and live_budget<=0):
         raise SystemExit('An explicit positive cycle token budget is required')
-    while (shadow and os.getenv('QUANT_SHADOW_DISPATCH_OWNER')=='openmausbot') or (live and dispatch_enabled()):
+    while not stopped.is_set() and ((shadow and os.getenv('QUANT_SHADOW_DISPATCH_OWNER')=='openmausbot') or (live and dispatch_enabled())):
         started=time.monotonic()
         reports={}
         if shadow and os.getenv('QUANT_SHADOW_DISPATCH_OWNER')=='openmausbot':
@@ -147,7 +149,7 @@ def main():
         failures=sum(report.get('failures',0) for report in reports.values())
         write_cache(HEARTBEAT,{'observed_at':int(time.time()),**summary,'modes':reports,
             'error':'CYCLE_PARTIAL_FAILURE' if failures else None},90)
-        time.sleep(max(1,15-(time.monotonic()-started)))
+        stopped.wait(max(1,15-(time.monotonic()-started)))
 
 
 if __name__=='__main__':

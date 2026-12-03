@@ -65,11 +65,13 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("matching_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     if os.getenv('QUANT_MATCHING_DISPATCH_OWNER') != 'openmausbot':
         raise SystemExit('Native matching dispatcher does not own the schedule')
     if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL'):
         raise SystemExit('Strategy writer is not configured')
-    while True:
+    while not stopped.is_set():
         started = time.monotonic()
         try:
             result = tick()
@@ -78,7 +80,7 @@ def main():
         except SQLAlchemyError as error:
             log.warning('Matching account directory unavailable (%s)', type(error).__name__)
             write_cache(HEARTBEAT, {'observed_at': int(time.time()), 'error': type(error).__name__}, 90)
-        time.sleep(max(1, 15 - (time.monotonic() - started)))
+        stopped.wait(max(1, 15 - (time.monotonic() - started)))
 
 
 if __name__ == '__main__':

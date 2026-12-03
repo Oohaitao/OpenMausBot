@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenMausBot native quant private API
+PartOf=openmausbot-quant.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/openmausbot/engines/alpha-x/backend
+Environment=QUANT_SETTINGS_ENV_FILE=/etc/openmausbot/quant.env
+ExecStart=/opt/openmausbot/engines/alpha-x/backend/.venv/bin/python -m dotenv -f /etc/openmausbot/quant.env run -- /opt/openmausbot/engines/alpha-x/backend/.venv/bin/python -m uvicorn quant_api:app --host 127.0.0.1 --port 8165
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=300

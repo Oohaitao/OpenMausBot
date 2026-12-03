@@ -89,9 +89,11 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("live_reconciliation_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     if not owns_dispatch() or not os.getenv('QUANT_TRADING_WRITE_DATABASE_URL') or market_redis() is None:
         raise SystemExit('Native live receipt observation dispatcher is not configured')
-    while owns_dispatch():
+    while not stopped.is_set() and owns_dispatch():
         started=time.monotonic()
         try:
             result=tick()
@@ -99,7 +101,7 @@ def main():
                 'error':'LIVE_RECEIPT_OBSERVATION_INCOMPLETE' if result['failed_families'] or result['incomplete_families'] else None},90)
         except FAILURES as error:
             write_cache(HEARTBEAT,{'observed_at':int(time.time()),'error':type(error).__name__},90)
-        time.sleep(max(1,15-(time.monotonic()-started)))
+        stopped.wait(max(1,15-(time.monotonic()-started)))
 
 
 if __name__=='__main__':

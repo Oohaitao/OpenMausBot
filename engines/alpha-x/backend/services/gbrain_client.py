@@ -17,16 +17,17 @@ class MemoryUnavailable(ValueError):
     pass
 
 
-def _configuration():
-    endpoint = os.getenv('GBRAIN_MCP_URL', '').strip()
-    token_url = os.getenv('GBRAIN_OAUTH_TOKEN_URL', '').strip() or os.getenv('GBRAIN_TOKEN_URL', '').strip()
-    client_id = os.getenv('GBRAIN_CLIENT_ID', '').strip()
-    secret = os.getenv('GBRAIN_CLIENT_SECRET', '').strip()
-    scope = os.getenv('GBRAIN_OAUTH_SCOPE', '').strip() or 'read'
+def _configuration(values=None):
+    get = os.getenv if values is None else values.get
+    endpoint = get('GBRAIN_MCP_URL', '').strip()
+    token_url = get('GBRAIN_OAUTH_TOKEN_URL', '').strip() or get('GBRAIN_TOKEN_URL', '').strip()
+    client_id = get('GBRAIN_CLIENT_ID', '').strip()
+    secret = get('GBRAIN_CLIENT_SECRET', '').strip()
+    scope = get('GBRAIN_OAUTH_SCOPE', '').strip() or 'read'
     if not all((endpoint, token_url, client_id, secret)):
         raise MemoryUnavailable('GBRAIN_NOT_CONFIGURED')
     hosts = {'localhost', '127.0.0.1', '::1'}
-    hosts.update(host.strip().lower() for host in os.getenv('GBRAIN_HTTP_ALLOWED_HOSTS', '').split(','))
+    hosts.update(host.strip().lower() for host in get('GBRAIN_HTTP_ALLOWED_HOSTS', '').split(','))
     for url in (endpoint, token_url):
         parsed = urlsplit(url)
         if not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
@@ -90,9 +91,9 @@ def _tool_data(result):
     raise MemoryUnavailable('GBRAIN_TOOL_REPLY_INVALID')
 
 
-def call_memory_tool(name, arguments):
+def call_memory_tool(name, arguments, *, configuration=None):
     try:
-        endpoint, token_url, client_id, secret, scope = _configuration()
+        endpoint, token_url, client_id, secret, scope = _configuration(configuration)
         if name in ('remember','forget') and 'write' not in scope.split():
             raise MemoryUnavailable('GBRAIN_WRITE_SCOPE_REQUIRED')
         deadline = time.monotonic() + 20
@@ -136,6 +137,11 @@ def call_memory_tool(name, arguments):
                 raise MemoryUnavailable('GBRAIN_INITIALIZE_INVALID')
             headers['MCP-Protocol-Version'] = initialized['protocolVersion']
             rpc('notifications/initialized', {}, notification=True)
+            if name is None:
+                listing = rpc('tools/list', {})
+                if not isinstance(listing, dict) or not isinstance(listing.get('tools'), list):
+                    raise MemoryUnavailable('GBRAIN_TOOL_REPLY_INVALID')
+                return {'tools': len(listing['tools']), 'protocol': initialized['protocolVersion']}
             return _tool_data(rpc('tools/call', {'name': name, 'arguments': {**arguments, 'source_id': SOURCE}}))
     except MemoryUnavailable:
         raise

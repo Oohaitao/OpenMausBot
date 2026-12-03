@@ -1,0 +1,16 @@
+[Unit]
+Description=OpenMausBot native quant %i worker
+PartOf=openmausbot-quant.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/openmausbot/engines/alpha-x/backend
+ExecStart=/opt/openmausbot/engines/alpha-x/backend/.venv/bin/python -m dotenv -f /etc/openmausbot/quant.env run -- /opt/openmausbot/engines/alpha-x/backend/.venv/bin/python %i_worker.py
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=300
+
+[Install]
+WantedBy=openmausbot-quant.target

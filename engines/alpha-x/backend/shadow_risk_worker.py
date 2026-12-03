@@ -88,17 +88,17 @@ def tick_account(owner,account,previous_completed,previous_observation):
 
 
 class ShadowRiskRuntime:
-    def __init__(self):
+    def __init__(self, stopped):
         self.lanes={}
-        self.stopped=threading.Event()
+        self.stopped=stopped
         self.results={}
         self.lock=threading.Lock()
 
-    def account_loop(self,owner,account):
+    def account_loop(self,owner,account,stop):
         last=None
         observation=None
         interval=1
-        while not self.stopped.is_set() and owns_dispatch():
+        while not stop.is_set() and not self.stopped.is_set() and owns_dispatch():
             try:
                 last,interval,ready,observation=tick_account(owner,account,last,observation)
                 state={'account_id':account,'ready':ready,'observed_at':time.time()}
@@ -109,7 +109,7 @@ class ShadowRiskRuntime:
                 log.warning('Shadow risk account %s unavailable (%s)',account,type(error).__name__)
             with self.lock:
                 self.results[account]=state
-            self.stopped.wait(interval)
+            stop.wait(interval)
 
     def run(self):
         while owns_dispatch() and not self.stopped.is_set():
@@ -117,12 +117,19 @@ class ShadowRiskRuntime:
                 with read_engine().connect() as connection:
                     rows=connection.execute(text("SELECT a.id,a.user_id "+SCOPE_SQL)).mappings().all()
                 active={row['id'] for row in rows}
+                for account,(lane,stop) in list(self.lanes.items()):
+                    if account not in active:
+                        stop.set()
+                    if not lane.is_alive():
+                        del self.lanes[account]
+                        with self.lock:
+                            self.results.pop(account,None)
                 for row in rows:
                     account=row['id']
-                    lane=self.lanes.get(account)
-                    if not lane or not lane.is_alive():
-                        lane=threading.Thread(target=self.account_loop,args=(row['user_id'],account),daemon=True)
-                        self.lanes[account]=lane
+                    if account not in self.lanes:
+                        stop=threading.Event()
+                        lane=threading.Thread(target=self.account_loop,args=(row['user_id'],account,stop),daemon=True)
+                        self.lanes[account]=(lane,stop)
                         lane.start()
                 with self.lock:
                     statuses=[value for account,value in self.results.items() if account in active]
@@ -140,7 +147,16 @@ def main():
     install_system_logging("shadow_risk_worker")
     if not owns_dispatch() or not os.getenv('QUANT_TRADING_WRITE_DATABASE_URL') or not market_redis():
         raise SystemExit('Native shadow risk dispatcher is not configured')
-    ShadowRiskRuntime().run()
+    from services.service_health import worker_stop_event
+    runtime=ShadowRiskRuntime(worker_stop_event())
+    try:
+        runtime.run()
+    finally:
+        runtime.stopped.set()
+        for lane,stop in runtime.lanes.values():
+            stop.set()
+        for lane,stop in runtime.lanes.values():
+            lane.join()
 
 
 if __name__=='__main__':

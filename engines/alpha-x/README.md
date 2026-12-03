@@ -92,3 +92,10 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - S07第二批：原账户私有FACTOR_DRIVEN记忆撤销先停止本地检索，再经原adaptive_forget回执处理已确认default的远端记录；旧索引历史只读、未确认来源不猜测远端ID。memory writer还需原adaptive_engine_events写入权限。数据流支持原保存快照、真实业务输入/输出及模型回执钻取，原日志工作台增加八类记录详情、Redis最近500条非阻塞当前日志模板及账户诊断SSE。运行配置仅展示部署环境的配置存在性和原功能/所有权，不修改连接环境。原退役来源远端映射、服务连接编辑和完整账户实时事件仍待迁移。
 
 - S07第三批：原生交易总览、只读手动交易页与账户总览通过既有Bot/Relay SSE读取账户快照，10秒采样、初始/变化/心跳、断线原API轮询。该方式读取现有余额、仓位和成交数据，不是交易所逐笔推送。运行设置显示三个存储的版本与已使用空间及Worker实际心跳；采集、研究、因子、新闻、信号、记忆进程收到SIGTERM/SIGINT后在循环边界停止。连接编辑及其余生命周期待迁移。
+
+## S07第四批：账户实时差量、连接设置和独立服务生命周期
+
+- 原生账户 SSE 首帧发送完整快照，此后仅发送发生变化的字段；资产曲线、订单、成交、仓位、账户状态继续使用同一真实读取契约。行情页标的仓位新增独立的账户/来源/标的 SSE，沿用断线轮询。不是逐笔交易所 WebSocket、Redis Pub/Sub 事件或已验证的低延迟推送。
+- 设置连接编辑支持 PostgreSQL、ClickHouse、Redis 与 GBrain OAuth/MCP；沿用原工作区配置结构。部署环境仍为运行权威。仅在显式设置 `QUANT_SETTINGS_ENV_FILE` 为既有可写绝对路径时允许保存，原文件的其他键保留，使用同目录临时文件原子替换（新文件权限0600）；不支持仅挂载文件 inode，部署须挂载目录且服务用户能读取。不得自动加载或重启运行进程。保存不改独立 writer DSN、实盘开关或账户授权；变更读取数据库时，应先核对所有 writer 指向同一业务数据库。连接检查针对保存值或未保存草稿，使用临时连接及只读查询；GBrain仅 OAuth、MCP initialize 与 tools/list。检查不改变持久化配置。
+- 全部11个独立 Worker 支持SIGTERM/SIGINT在现有循环边界停止，独立风险线程在账户退出时收回并在进程退出时等待当前检查结束。停止服务不意味着取消交易所现有挂单或结束仓位，监控心跳按原TTL过期。不得在实盘期间随意停止独立风控服务。
+- `deploy/systemd/` 为未安装的原生服务模板：API 与 Worker 独立运行，统一 target 管理生命周期，Worker 实例由部署者显式选择并启用，模板不会自动启动任何 Worker。路径示例为 /opt/openmausbot 与 /etc/openmausbot/quant.env，实际部署调整；统一使用 dotenv 读取同一配置文件，需设置 QUANT_SETTINGS_ENV_FILE 为该文件的绝对路径（仅 API 编辑使用）。Worker 名称为 market/research/factor/news/signal/memory/matching/shadow_cycle/shadow_risk/live_reconciliation/live_risk_observation。沿用原归属、开关与配置前置条件；先交接旧生产者再部署原生写入者。systemd 超过300秒的停止超时可能终止未结束业务，不能视为任意任务安全中断保证。未安装、未启用、未运行这些模板。

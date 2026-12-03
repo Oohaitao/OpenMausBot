@@ -50,11 +50,15 @@ export function useQuantStream<T>(path:string|null,revision:number) {
       const current=relay?relayEventSource(relay,path!):new EventSource(path!);
       stream=current;
       current.onmessage=(event:{data:string})=>{
-        const frame=JSON.parse(event.data) as {kind:string;snapshot?:T};
+        if(disposed||stream!==current)return;
+        const frame=JSON.parse(event.data) as {kind:string;snapshot?:T;changes?:Partial<T>};
         if(frame.snapshot)setResult({path:path!,data:frame.snapshot});
+        else if(frame.changes)setResult(previous=>previous?.path===path&&previous.data?
+          {path:path!,data:{...previous.data,...frame.changes}}:previous);
         else if(frame.kind==="heartbeat")setResult(previous=>previous?.path===path?{...previous,error:undefined}:previous);
       };
       current.onerror=()=>{
+        if(disposed||stream!==current)return;
         close();
         if(disposed)return;
         setResult(previous=>({path:path!,data:previous?.path===path?previous.data:undefined,error:t("quant.unavailable")}));

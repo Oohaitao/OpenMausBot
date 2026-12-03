@@ -247,15 +247,85 @@ function PresetFields({ value, change, topics, disabled }: {
   </div>;
 }
 
+type ConnectionFields=Record<string,string|number|boolean>;
+type ServiceConnections={config:Record<string,ConnectionFields>;editable:boolean;pending_restart:boolean};
+const SERVICE_SECRETS:Record<string,string>={postgresql:"password",redis:"password",clickhouse:"password",gbrain:"client_secret"};
+
+function ConnectionEditor({value,onSaved}:{value:ServiceConnections;onSaved:(value:ServiceConnections)=>void}){
+  const [service,setService]=useState("postgresql");
+  const [draft,setDraft]=useState<ConnectionFields>({});
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [saved,setSaved]=useState(false);
+  const [probe,setProbe]=useState<Record<string,Scalar>>();
+  const fields=value.config[service]??{};
+  const secret=SERVICE_SECRETS[service];
+  const set=(key:string,val:string|number|boolean)=>{setDraft(old=>({...old,[key]:val}));setSaved(false);setProbe(undefined);};
+  async function save(){
+    setBusy(true);setError("");setSaved(false);
+    try{
+      const response=await api<ServiceConnections>("/api/quant/settings/connections",{method:"POST",
+        body:JSON.stringify({config:{[service]:draft}})});
+      setDraft({});setSaved(true);onSaved(response);
+    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setBusy(false);}
+  }
+  async function check(){
+    setBusy(true);setError("");setProbe(undefined);
+    try{
+      setProbe(await api<Record<string,Scalar>>("/api/quant/settings/connections/probe",{method:"POST",
+        body:JSON.stringify({service,config:draft})}));
+    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
+    finally{setBusy(false);}
+  }
+  return <section className="space-y-3 border-t border-hairline pt-3">
+    <h4 className="text-sm font-semibold">{t("quant.serviceConnections")}</h4>
+    <p className="text-xs text-ink-secondary">{t("quant.serviceConnectionsHelp")}</p>
+    <select className={CONTROL} value={service} disabled={busy} onChange={e=>{setService(e.target.value);setDraft({});setError("");setSaved(false);setProbe(undefined);}}>
+      {Object.keys(value.config).map(name=><option key={name} value={name}>{name}</option>)}
+    </select>
+    {!value.editable&&<p className="text-xs text-ink-secondary">{t("quant.serviceConnectionsReadOnly")}</p>}
+    {value.pending_restart&&<p role="status" className="text-sm text-ink-secondary">{t("quant.serviceConnectionsPending")}</p>}
+    <div className="grid gap-2 sm:grid-cols-2">
+      {Object.entries(fields).filter(([key])=>!key.endsWith("_configured")).map(([key,original])=>{
+        const current=draft[key]??original;
+        return <label key={service+":"+key} className="flex flex-col gap-1 text-xs text-ink-secondary">{key}
+          {typeof original==="boolean"?<input type="checkbox" checked={Boolean(current)} disabled={!value.editable||busy}
+            onChange={e=>set(key,e.target.checked)}/>:<input className={CONTROL} type={typeof original==="number"?"number":"text"}
+            value={String(current)} disabled={!value.editable||busy}
+            onChange={e=>set(key,typeof original==="number"?Number(e.target.value):e.target.value)}/>}
+        </label>;
+      })}
+      {secret&&<label className="flex flex-col gap-1 text-xs text-ink-secondary">{secret} · {String(fields[secret+"_configured"]??false)}
+        <input className={CONTROL} type="password" autoComplete="new-password" value={String(draft[secret]??"")}
+          placeholder={t("quant.serviceSecretUnchanged")} disabled={!value.editable||busy} onChange={e=>set(secret,e.target.value)}/>
+      </label>}
+    </div>
+    {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
+    {saved&&<p role="status" className="text-sm">{t("quant.settingsSaved")}</p>}
+    {probe&&<dl className="grid gap-1 text-xs">{Object.entries(probe).map(([key,val])=><div key={key} className="flex justify-between gap-2"><dt>{key}</dt><dd>{String(val??"—")}</dd></div>)}</dl>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={CONTROL+" disabled:opacity-60"} disabled={!value.editable||busy||!Object.keys(draft).length}
+        onClick={()=>void save()}>{t("quant.settingsSave")}</button>
+      <button type="button" className={CONTROL+" disabled:opacity-60"} disabled={busy}
+        onClick={()=>void check()}>{t("quant.serviceConnectionProbe")}</button>
+    </div>
+  </section>;
+}
+
 type RuntimeConfig={environment:string;market_source:string;configuration_owner:string;memory_source:string;groups:Record<string,Record<string,boolean>>;features:Record<string,boolean>;owners:Record<string,string>};
 function RuntimeConfiguration({revision}:{revision:number}){
   const [open,setOpen]=useState(false);
+  const [connectionSaved,setConnectionSaved]=useState<ServiceConnections>();
+  const connections=useQuantQuery<ServiceConnections>(open?"/api/quant/settings/connections":null,revision,NO_LISTS);
   const config=useQuantQuery<RuntimeConfig>(open?"/api/quant/settings/runtime":null,revision,NO_LISTS);
   const services=useQuantQuery<{services:Array<{id:string;status:string;version?:string;bytes?:number}>;workers:Array<{id:string;status:string;observedAt?:number}>}>(open?"/api/quant/settings/services":null,revision,NO_LISTS,30_000);
   return <details className={SECTION} onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{t("quant.runtimeConfiguration")}</summary>
     <p className="text-sm text-ink-secondary">{t("quant.runtimeConfigurationHelp")}</p>
     {config?.error&&<p className="text-danger">{config.error}</p>}
+    {connections?.error&&<p className="text-danger">{connections.error}</p>}
+    {connections?.data&&<ConnectionEditor value={connectionSaved??connections.data} onSaved={setConnectionSaved}/>}
     {services?.error&&<p className="text-danger">{services.error}</p>}
     {services?.data&&<div className="space-y-3">
       <h4 className="text-xs font-semibold">{t("quant.runtimeStorageDetails")}</h4>

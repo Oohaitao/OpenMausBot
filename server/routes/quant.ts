@@ -154,6 +154,13 @@ const liveMandate = z.object({
 }).strict();
 
 const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; account?: true }> = {
+  "/api/quant/settings/connections/probe": {upstream:"/settings/connections/probe",body:z.object({
+    service:z.enum(["postgresql","clickhouse","redis","gbrain"]),
+    config:z.record(z.string(),z.union([z.string().max(2048),z.number().int(),z.boolean()]))
+  }).strict()},
+  "/api/quant/settings/connections": {upstream:"/settings/connections",body:z.object({
+    config:z.record(z.string(),z.record(z.string(),z.union([z.string().max(2048),z.number().int(),z.boolean()])))
+  }).strict()},
   "/api/quant/trading/live-mandate": { upstream: "/trading/live-mandate", body: liveMandate, account: true },
   "/api/quant/trading/protection-change": { upstream: "/trading/protection-change", account:true,
     body:z.object({account_id:signalId,root_id:z.uuid(),request_id:z.uuid(),
@@ -289,6 +296,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/attribution": { upstream: "/trading/attribution", query: strategyAccount, account: true },
   "/api/quant/trading/connections": { upstream: "/trading/connections", query: catalogQuery, account: true },
   "/api/quant/trading/positions": { upstream: "/trading/positions", query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
+  "/api/quant/trading/positions-stream": { upstream: "/trading/positions-stream", query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
   "/api/quant/strategy/templates": { upstream: "/strategy/templates", query: emptyQuery },
   "/api/quant/strategy/versions": { upstream: "/strategy/versions", query: strategyVersions, account: true },
   "/api/quant/strategy/rankings": { upstream:"/strategy/rankings",account:true,
@@ -347,6 +355,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/context": { upstream: "/market/context", query: regimeQuery },
   "/api/quant/settings/runtime": {upstream:"/settings/runtime",query:emptyQuery},
   "/api/quant/settings/services": {upstream:"/settings/services",query:emptyQuery},
+  "/api/quant/settings/connections": {upstream:"/settings/connections",query:emptyQuery},
   "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
   "/api/quant/diagnostics/system": {upstream:"/diagnostics/system",query:z.object({level:z.enum(["INFO","WARNING","ERROR"]).optional(),category:z.enum(["price_update","system_error","system_event"]).optional(),keyword:z.string().max(160).optional(),limit:numericQuery.optional()}).strict()},
   "/api/quant/diagnostics": {upstream:"/diagnostics",query:diagnosticQuery,account:true},
@@ -467,7 +476,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
     const owner = route.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if (route.account === true && owner === undefined) return json(res, 403, noAccount().body);
 
-    if (route.upstream === "/market/intelligence-stream" || route.upstream === "/diagnostics/stream" || route.upstream === "/trading/portfolio-stream" || route.upstream === "/trading/overview-stream") {
+    if (route.upstream === "/market/intelligence-stream" || route.upstream === "/diagnostics/stream" || route.upstream === "/trading/portfolio-stream" || route.upstream === "/trading/overview-stream" || route.upstream === "/trading/positions-stream") {
       const connection=quantEngineConnection(env);
       if (!connection) return json(res,503,problem(503,"The quant engine connection is not configured.","config").body);
       const endpoint=new URL(route.upstream,connection.origin);
