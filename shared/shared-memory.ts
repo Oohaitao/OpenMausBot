@@ -32,6 +32,44 @@ export interface SharedMemoryReceipt {
   source: "default";
   id: string;
   status: "inserted" | "duplicate" | "superseded";
+  replacedId?: string | null;
+}
+
+export interface SharedMemoryForgetReceipt {
+  source: "default";
+  id: string;
+  state: "committed";
+  expired: true;
+  confirmation: string;
+}
+
+export interface SharedMemoryCapabilityFlags {
+  listPages: boolean;
+  getPage: boolean;
+  offsetPagination: boolean;
+  getVersions: boolean;
+  getLinks: boolean;
+  recall: boolean;
+  remember: boolean;
+  forget: boolean;
+  sourcesList: boolean;
+  schemaStats: boolean;
+}
+
+export interface SharedMemoryCapabilities {
+  source: "default";
+  tools: string[];
+  complete: boolean;
+  writeEnabled: boolean;
+  supported: SharedMemoryCapabilityFlags;
+}
+
+export interface SharedMemoryPageHistory {
+  source: "default";
+  slug: string;
+  kind: "versions" | "links";
+  scopeVerification: "source_qualified" | "single_source_bearer";
+  result: unknown;
 }
 
 export interface QuantMemoryHistory {

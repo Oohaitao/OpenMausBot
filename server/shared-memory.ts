@@ -1,11 +1,23 @@
 import { z } from "zod";
-import type { SharedMemoryHit, SharedMemoryList, SharedMemoryPage, SharedMemoryPageRef, SharedMemoryReceipt, SharedMemorySearch } from "../shared/shared-memory.ts";
+import type {
+  SharedMemoryCapabilities,
+  SharedMemoryCapabilityFlags,
+  SharedMemoryForgetReceipt,
+  SharedMemoryHit,
+  SharedMemoryList,
+  SharedMemoryPage,
+  SharedMemoryPageHistory,
+  SharedMemoryPageRef,
+  SharedMemoryReceipt,
+  SharedMemorySearch,
+} from "../shared/shared-memory.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
 
 const SOURCE = "default" as const;
 const LIMIT = 20;
 const record = z.record(z.string(), z.unknown());
 const oauthReply = z.object({ access_token: z.string().regex(/^\S+$/), expires_in: z.unknown().optional() });
+const toolSpec = z.object({ name: z.string(), inputSchema: z.unknown().optional() });
 
 export const memorySlug = z.string().min(1).max(500).refine((slug) => !slug.includes("\0") && !slug.includes("..") && !slug.startsWith("/"));
 
@@ -26,10 +38,26 @@ function gbrainConfig(env: NodeJS.ProcessEnv) {
 }
 
 type GBrainConfig = NonNullable<ReturnType<typeof gbrainConfig>>;
-type GBrainTool = "list_pages" | "get_page" | "recall" | "remember";
+type GBrainTool = "list_pages" | "get_page" | "get_versions" | "get_links" | "sources_list" | "recall" | "remember" | "forget";
+type ToolSpec = z.infer<typeof toolSpec>;
+
 export const memoryWrite = z.object({
-  requestId: z.uuid(), entity: z.string().trim().min(1).max(160), fact: z.string().trim().min(1).max(8_000),
+  requestId: z.uuid(),
+  entity: z.string().trim().min(1).max(160),
+  fact: z.string().trim().min(1).max(8_000),
   provenance: z.string().trim().min(1).max(500),
+  replaces: z.string().trim().min(1).max(100).optional(),
+}).strict();
+
+export const memoryForget = z.object({
+  requestId: z.uuid(),
+  id: z.string().trim().min(1).max(100),
+  reason: z.string().trim().min(1).max(300),
+}).strict();
+
+export const memoryHistoryQuery = z.object({
+  slug: memorySlug,
+  kind: z.enum(["versions", "links"]),
 }).strict();
 
 const text = (value: unknown) => typeof value === "string" ? value : null;
@@ -51,9 +79,47 @@ function hit(value: unknown): SharedMemoryHit | null {
   if (typeof content !== "string" || !content.trim()) return null;
   const slug = memorySlug.safeParse(row.slug);
   return {
-    id: text(row.id ?? row.fact_id), slug: slug.success ? slug.data : null,
-    title: text(row.title), text: content.slice(0, 12_000), provenance: text(row.provenance)?.slice(0, 2_000) ?? null,
+    id: text(row.id ?? row.fact_id) ?? (typeof row.id === "number" ? String(row.id) : null),
+    slug: slug.success ? slug.data : null,
+    title: text(row.title),
+    text: content.slice(0, 12_000),
+    provenance: text(row.provenance)?.slice(0, 2_000) ?? null,
   };
+}
+
+function capabilityFlags(specs: ToolSpec[]): SharedMemoryCapabilityFlags {
+  const names = new Set(specs.map((spec) => spec.name));
+  const listSpec = specs.find((spec) => spec.name === "list_pages");
+  const schema = record.safeParse(listSpec?.inputSchema);
+  const properties = schema.success ? record.safeParse(schema.data.properties) : null;
+  return {
+    listPages: names.has("list_pages"),
+    getPage: names.has("get_page"),
+    offsetPagination: Boolean(properties?.success && Object.hasOwn(properties.data, "offset")),
+    getVersions: names.has("get_versions"),
+    getLinks: names.has("get_links"),
+    recall: names.has("recall"),
+    remember: names.has("remember"),
+    forget: names.has("forget"),
+    sourcesList: names.has("sources_list"),
+    schemaStats: names.has("schema_stats"),
+  };
+}
+
+function sourceIds(value: unknown): string[] {
+  const rows = Array.isArray(value)
+    ? value
+    : record.safeParse(value).success
+      ? ((value as Record<string, unknown>).sources ?? (value as Record<string, unknown>).items)
+      : null;
+  if (!Array.isArray(rows)) throw new Error("gbrain_sources_unverified");
+  return rows
+    .map((entry) => {
+      const parsed = record.safeParse(entry);
+      if (!parsed.success) return null;
+      return text(parsed.data.id ?? parsed.data.source_id ?? parsed.data.sourceId);
+    })
+    .filter((id): id is string => Boolean(id));
 }
 
 function unwrapTool(value: unknown): unknown {
@@ -98,7 +164,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     return authorizing;
   }
 
-  async function call(name: GBrainTool | null, args: Record<string, unknown>): Promise<unknown> {
+  async function withClient<T>(run: (client: RemoteMcpClient, signal: AbortSignal) => Promise<T>): Promise<T> {
     if (!config) throw new Error("gbrain_not_configured");
     const token = await authorize(config);
     const client = new RemoteMcpClient({ type: "http", url: config.endpoint.href, headers: { Authorization: `Bearer ${token}` } }, {
@@ -108,29 +174,44 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     const signal = AbortSignal.timeout(15_000);
     try {
       await client.initialize("OpenMausBot shared memory", signal);
-      if (name === null) {
-        const tools: string[] = [];
-        let cursor: string | undefined;
-        do {
-          const page = z.object({tools:z.array(z.object({name:z.string()})),nextCursor:z.string().optional()})
-            .parse(await client.request("tools/list",cursor?{cursor}:{},signal));
-          tools.push(...page.tools.map(tool=>tool.name));
-          cursor=page.nextCursor;
-        } while(cursor && tools.length<1000);
-        return {tools:[...new Set(tools)].sort(),complete:!cursor};
-      }
-      return unwrapTool(await client.request("tools/call", { name, arguments: { ...args, source_id: SOURCE } }, signal));
+      return await run(client, signal);
     } finally {
       await client.close();
     }
   }
 
+  async function listToolSpecs(client: RemoteMcpClient, signal: AbortSignal): Promise<{ specs: ToolSpec[]; complete: boolean }> {
+    const specs: ToolSpec[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = z.object({ tools: z.array(toolSpec), nextCursor: z.string().optional() })
+        .parse(await client.request("tools/list", cursor ? { cursor } : {}, signal));
+      specs.push(...page.tools);
+      cursor = page.nextCursor;
+    } while (cursor && specs.length < 1000);
+    return { specs, complete: !cursor };
+  }
+
+  async function call(name: GBrainTool, args: Record<string, unknown>, includeSource = true): Promise<unknown> {
+    return withClient(async (client, signal) => {
+      const toolArgs = includeSource ? { ...args, source_id: SOURCE } : args;
+      return unwrapTool(await client.request("tools/call", { name, arguments: toolArgs }, signal));
+    });
+  }
+
   return {
     configured: Boolean(config),
     writable: config?.scope.split(/\s+/).includes("write") === true,
-    async capabilities() {
-      const found=z.object({tools:z.array(z.string()),complete:z.boolean()}).parse(await call(null,{}));
-      return {source:SOURCE,...found,writeEnabled:config?.scope.split(/\s+/).includes("write")===true};
+    async capabilities(): Promise<SharedMemoryCapabilities> {
+      const { specs, complete } = await withClient(listToolSpecs);
+      const tools = [...new Set(specs.map((spec) => spec.name))].sort();
+      return {
+        source: SOURCE,
+        tools,
+        complete,
+        writeEnabled: config?.scope.split(/\s+/).includes("write") === true,
+        supported: capabilityFlags(specs),
+      };
     },
     async list(): Promise<SharedMemoryList> {
       const value = await call("list_pages", { sort: "updated_desc", limit: LIMIT });
@@ -154,16 +235,74 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const tags = Array.isArray(row.tags) ? row.tags.filter((tag) => typeof tag === "string").slice(0, 50) : [];
       return { source: SOURCE, page: { ...page, content: content.slice(0, 100_000), tags } };
     },
+    async pageHistory(slug: string, kind: "versions" | "links"): Promise<SharedMemoryPageHistory> {
+      const toolName = kind === "versions" ? "get_versions" : "get_links";
+      return withClient(async (client, signal) => {
+        const { specs } = await listToolSpecs(client, signal);
+        const supported = capabilityFlags(specs);
+        if ((kind === "versions" && !supported.getVersions) || (kind === "links" && !supported.getLinks)) {
+          throw new Error("gbrain_page_history_not_exposed");
+        }
+        if (kind === "links") {
+          const result = unwrapTool(await client.request("tools/call", { name: toolName, arguments: { source_id: SOURCE, slug } }, signal));
+          return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result };
+        }
+        try {
+          const result = unwrapTool(await client.request("tools/call", { name: toolName, arguments: { source_id: SOURCE, slug } }, signal));
+          return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result };
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== "gbrain_tool_failed") throw error;
+          // GBrain 0.60.739 exposes source_id on get_versions only with known_as_of.
+          // Slug-only fallback is allowed strictly when sources_list proves this bearer sees only default.
+          if (!supported.sourcesList) throw new Error("gbrain_version_history_source_scope_unproven");
+          const accessible = sourceIds(unwrapTool(await client.request("tools/call", { name: "sources_list", arguments: {} }, signal)));
+          if (accessible.length !== 1 || accessible[0] !== SOURCE) {
+            throw new Error("gbrain_version_history_source_scope_unproven");
+          }
+          const result = unwrapTool(await client.request("tools/call", { name: toolName, arguments: { slug } }, signal));
+          return { source: SOURCE, slug, kind, scopeVerification: "single_source_bearer", result };
+        }
+      });
+    },
     async remember(input: z.infer<typeof memoryWrite>): Promise<SharedMemoryReceipt> {
-      const response = record.parse(await call("remember", {
+      const args: Record<string, unknown> = {
         request_id: input.requestId, entity: input.entity, fact: input.fact, provenance: input.provenance,
         infer_entity: false, kind: "belief", content_origin: "user_said",
-      }));
+      };
+      if (input.replaces) args.replaces = input.replaces;
+      const response = record.parse(await call("remember", args));
       if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);
       if (response.state !== undefined && response.state !== "committed") throw new Error("gbrain_write_unconfirmed");
       const status = z.enum(["inserted", "duplicate", "superseded"]).parse(response.status);
       const id = String(z.union([z.string().min(1), z.number().int()]).parse(response.id));
-      return { source: SOURCE, id, status };
+      return { source: SOURCE, id, status, ...(input.replaces ? { replacedId: input.replaces } : {}) };
+    },
+    async forget(input: z.infer<typeof memoryForget>): Promise<SharedMemoryForgetReceipt> {
+      return withClient(async (client, signal) => {
+        const { specs } = await listToolSpecs(client, signal);
+        if (!capabilityFlags(specs).forget) throw new Error("gbrain_forget_not_exposed");
+        const response = record.parse(unwrapTool(await client.request("tools/call", {
+          name: "forget",
+          arguments: {
+            source_id: SOURCE,
+            id: input.id,
+            request_id: input.requestId,
+            reason: input.reason,
+            semantic_review: false,
+          },
+        }, signal)));
+        if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);
+        if (response.state !== "committed" || response.expired !== true || response.already_absent === true) {
+          throw new Error("gbrain_forget_unverified");
+        }
+        return {
+          source: SOURCE,
+          id: input.id,
+          state: "committed",
+          expired: true,
+          confirmation: text(response.confirmation) ?? "REMOTE_FORGET_COMMITTED",
+        };
+      });
     },
   };
 }
