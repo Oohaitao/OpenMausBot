@@ -363,3 +363,16 @@ def run_experience(request:ExperienceTask,x_quant_user_id:OwnerId):
             return service.summary(service.run(connection,account_id=request.account_id,task_id=str(request.task_id)))
     except ValueError as error:
         raise HTTPException(409,str(error)) from error
+
+
+@router.post('/experience-validation/publish')
+def publish_experience(request:ExperienceTask,x_quant_user_id:OwnerId):
+    from services.quant_memory import _memory_write_engine,MemoryUnavailable
+    try:
+        with _memory_write_engine().begin() as connection:
+            require_owned_account(request.account_id,x_quant_user_id,connection=connection)
+            return ExperienceValidationService().stage_publish(connection,request.account_id,str(request.task_id))
+    except MemoryUnavailable as error:
+        raise HTTPException(503,str(error)) from error
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from error

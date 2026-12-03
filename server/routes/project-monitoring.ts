@@ -12,6 +12,8 @@ const dependencies = z.object({ status: z.literal("available"), services: z.arra
   status: z.enum(["available", "unavailable", "notConfigured", "unknown"]),
   latencyMs: z.number().int().nonnegative().optional(),
   observedAt: z.number().int().positive().nullish().transform((value) => value ?? undefined),
+  counters:z.record(z.string(),z.number().int().nonnegative()).optional(),
+  errorCode:z.string().nullable().optional(),
 })) });
 
 async function quantServices(env: NodeJS.ProcessEnv): Promise<ProjectServiceStatus[]> {

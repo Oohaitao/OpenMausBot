@@ -17,6 +17,11 @@ export interface QuantTimelineDetail extends QuantMarketEvidence {
     agent_key: string;
     status: string;
     latency_ms: number | null;
+    input_tokens?:number|null;
+    output_tokens?:number|null;
+    actual_model?:string|null;
+    task_id?:string|null;
+    thread?:string|null;
     error_code: string | null;
     started_at: number | null;
     finished_at: number | null;

@@ -86,3 +86,5 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - S06 第二批：信号草稿/归因诊断使用原 ecosystem_agent_jobs 和既有 research_worker，通过统一 research/reflection 专业模型绑定；需原生态队列所有权及策略库/信号库权限。历史AI会话只读保留，新的报告支持沿已有完成报告续问。信号草稿显式保存为停用，不自动绑定账户。Classic反事实评价可使用 QUANT_OFFLINE_EXPERIENCE_EVALUATION_ENABLED（默认false），依据原冻结政策及决策身份；SHADOW 24h成熟只记录真实闭合行情市场变化。记忆Worker恢复已完成但未暂存的Classic经验。仍需运行验收及原动态工具、冻结规则/OOS、反事实成熟完整性迁移。
 
 - S06 第三批：AI信号/归因任务支持原工具的多轮结构化证据读取并保存回执；原复合信号及MACD事件仍由Classic现有执行者消费。冻结规则验证沿用原Hyperliquid主网决策快照、SystemConfig任务、30日训练及前向30日OOS、原样本阈值及成本建模，提供页面和reflection原生冻结/评价工具。SHADOW成熟支持4h/24h/72h/7d及24h决策反事实市场观察。已验证经验远端发布适配尚未接通，不允许把本地支持结果冒充已发布经验。原Binance历史手续费没有原数据源；原周期建议按需读取。
+
+- S06收尾/S07第一批：已验证Classic规则通过原experience_validation任务和remember_pattern持久化回执发布，沿用memory_worker与GBrain default；memory writer需具备原system_configs及pending_memory_receipts事务权限。原Classic记忆消费者所有权释放后使用QUANT_CLASSIC_REFLECTION_OWNER=openmausbot及原GBRAIN_ENABLED/角色权限；回执入队不代表远端成功。统一诊断增加原Agent、交易、记忆、匹配及Classic执行持久记录、过滤统计分页；数据流时间线补充真实关联回执；项目监控分列SHADOW/LIVE现有周期心跳。撤销/历史索引、原进程内存日志和完整快照详情尚待迁移。

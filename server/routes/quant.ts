@@ -249,6 +249,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
       take_profit_fraction:z.number().positive().max(1).nullable().optional(),stop_loss_fraction:z.number().positive().lt(1).nullable().optional()
     }).strict()}).strict()},
   "/api/quant/trading/experience-validation/run": {upstream:"/trading/experience-validation/run",account:true,body:z.object({account_id:signalId,task_id:z.uuid()}).strict()},
+  "/api/quant/trading/experience-validation/publish": {upstream:"/trading/experience-validation/publish",account:true,body:z.object({account_id:signalId,task_id:z.uuid()}).strict()},
   "/api/quant/assistant/report": {upstream:"/assistant/report",account:true,body:z.object({account_id:signalId,request_id:z.uuid(),kind:z.enum(["signal","attribution"]),source,symbol:z.string().max(20),period:z.string().max(12),days:z.union([z.literal(1),z.literal(3),z.literal(7),z.literal(14),z.literal(30)]),metrics:z.array(z.string().max(100)).max(6),question:z.string().trim().min(1).max(2000),previous_id:z.uuid().optional()}).strict()},
   "/api/quant/assistant/draft-preview": {upstream:"/assistant/draft-preview",account:true,body:z.object({account_id:signalId,job_id:z.uuid(),index:z.number().int().min(0).max(2)}).strict()},
   "/api/quant/assistant/draft-save": {upstream:"/assistant/draft-save",account:true,body:z.object({account_id:signalId,job_id:z.uuid(),index:z.number().int().min(0).max(2)}).strict()},
@@ -334,6 +335,9 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
   "/api/quant/diagnostics": { upstream: "/diagnostics", query: strategyAccount.extend({
     since: z.string().regex(/^\d{1,12}$/), limit: numericQuery.optional(),
+    until:z.string().regex(/^\d{1,12}$/).optional(),offset:z.string().regex(/^\d{1,12}$/).optional(),
+    source:z.enum(["engine","research","professional","agent","execution","memory","matching","legacy_execution"]).optional(),
+    level:z.enum(["INFO","WARNING","ERROR","SUCCESS"]).optional(),keyword:z.string().max(160).optional(),
   }), account: true },
   "/api/quant/market/snapshots": { upstream: "/market/snapshots", query: snapshotsQuery, account: true },
   "/api/quant/market/evidence": { upstream: "/market/evidence", query: evidenceQuery, account: true },
@@ -520,6 +524,7 @@ const workbenchReads = {
 const workbenchWrites = {
   experience_freeze: "/api/quant/trading/experience-validation",
   experience_evaluate: "/api/quant/trading/experience-validation/run",
+  experience_publish: "/api/quant/trading/experience-validation/publish",
   research_submit: "/api/quant/strategy/research-submit",
   research_cancel: "/api/quant/strategy/research-cancel",
   research_resume: "/api/quant/strategy/research-resume",
@@ -561,7 +566,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       return json(res, 200, { items: deps.linkedResearch(owner) });
     }
     if (Object.hasOwn(workbenchWrites, action)) {
-      const experience=action==="experience_freeze"||action==="experience_evaluate";
+      const experience=action==="experience_freeze"||action==="experience_evaluate"||action==="experience_publish";
       if (experience?!deps.canManageReflection?.():!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change the requested quant research records." });
       const route = quantWrites[workbenchWrites[action as keyof typeof workbenchWrites]]!;
       const parsed = route.body.safeParse(input);

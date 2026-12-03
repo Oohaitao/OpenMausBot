@@ -2,7 +2,7 @@
 import json
 from copy import deepcopy
 from datetime import datetime,timezone
-from uuid import UUID,uuid4
+from uuid import UUID,uuid4,uuid5,NAMESPACE_URL
 from sqlalchemy import text
 from clickhouse_connect.driver.exceptions import ClickHouseError
 from fastapi import HTTPException
@@ -231,19 +231,72 @@ class ExperienceValidationService:
                 raise ValueError('real_completed_source_episode_runs_required')
         return dict(row)
 
+    def stage_publish(self, connection, account_id, task_id):
+        from services.quant_memory import _permission
+        task=self.get(connection,account_id,task_id,lock=True)
+        engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account'),{'account':account_id}).scalar_one()
+        if engine!='CONFIG_DRIVEN':
+            raise ValueError('classic_account_required')
+        if not _permission(connection,account_id,'reflection','write'):
+            raise ValueError('memory_write_disabled')
+        result=task.get('result') or {}
+        if task['status']!='supported' or result.get('status')!='supported' or not task.get('source_episode_id'):
+            raise ValueError('supported_server_result_and_source_episode_required')
+        episode=self._source_episode(connection,account_id,task['source_episode_id'],task['rule']['symbol'])
+        actual=evaluate_frozen_rule(task['rule'],task['train_dataset']['observations']+task['oos_dataset']['observations'],
+            task['train_dataset']['bars']+task['oos_dataset']['bars'],split_timestamp=task['split_timestamp'])
+        if digest(actual)!=task['result_digest']:
+            raise ValueError('server_result_manifest_mismatch')
+        context=episode['context']
+        reflected=ReflectionResult.model_validate(episode['reflection'])
+        provenance={key:context[key] for key in ('trade_id','decision_id','snapshot_id','analysis_run_id','decision_run_id')}
+        provenance.update(reflection_run_id=episode['reflection_run_id'],symbol=episode['symbol'],
+            market_source=episode['market_source'],timestamp=context['closed_at'],fingerprint=None)
+        payload={'account_id':account_id,'type':'market_pattern','lesson':reflected.lesson,'pattern':reflected.pattern,
+            'future_rule':reflected.future_rule,'confidence':reflected.memory_confidence,'provenance':provenance,
+            'frozen_rule':task['rule'],'verification_status':'supported','source_type':'deterministic_historical_validation',
+            'sample_support':{'train_sample_count':result['train']['sample_count'],'oos_sample_count':result['oos']['sample_count'],
+                              'oos_net_expectation':result['oos']['net_expectation']},'verified_at':task['verified_at'],
+            'verification':{'source':'deterministic_historical_validation','task_id':task_id,
+                'frozen_rule_hash':task['frozen_rule_hash'],'dataset_digest':task['dataset_digest'],'result_digest':task['result_digest'],
+                'train_start':iso(result['train']['start']),'train_end':iso(result['train']['end']),
+                'oos_start':iso(result['oos']['start']),'oos_end':iso(result['oos']['end'])}}
+        key=f'{account_id}:{task_id}:validated_pattern'
+        args={'id':str(uuid5(NAMESPACE_URL,key)),'account':account_id,'key':key,'payload':canonical_json(payload)}
+        connection.execute(text("""
+            INSERT INTO pending_memory_receipts(id,account_id,idempotency_key,operation,payload,status,attempts,max_attempts,next_attempt_at,created_at,updated_at)
+            VALUES(:id,:account,:key,'remember_pattern',CAST(:payload AS json),'pending',0,3,timezone('UTC',now()),timezone('UTC',now()),timezone('UTC',now()))
+            ON CONFLICT(idempotency_key) DO NOTHING
+        """),args)
+        receipt=connection.execute(text("""
+            SELECT id,status,payload FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key
+        """),args).mappings().one()
+        if digest({k:v for k,v in receipt['payload'].items() if k!='delivery_receipt'})!=digest(payload):
+            raise ValueError('validation_receipt_payload_mismatch')
+        task['receipt_id']=receipt['id']
+        connection.execute(text("UPDATE system_configs SET value=:value,updated_at=timezone('UTC',now()) WHERE key=:key"),
+            {'key':self.key(account_id,task_id),'value':canonical_json(task)})
+        return self.summary(task,connection)
+
     def list(self,connection,account_id):
-        return [self.summary(json.loads(raw)) for raw in connection.execute(text("""
+        return [self.summary(json.loads(raw),connection) for raw in connection.execute(text("""
             SELECT value FROM system_configs WHERE key LIKE :prefix ORDER BY id DESC LIMIT 50
         """),{'prefix':f'experience_validation.{account_id}.%'}).scalars()]
 
     @staticmethod
-    def summary(task):
+    def summary(task,connection=None):
         result={key:value for key,value in task.items() if key not in ('train_dataset','oos_dataset')}
         result.update(train_data_status=task['train_dataset'].get('status'),
                       train_data_reason=task['train_dataset'].get('reason'),
                       train_observation_count=len(task['train_dataset']['observations']),
                       oos_observation_count=len(task['oos_dataset']['observations']),
-                      publication_available=False)
+                      publication_available=task["status"]=="supported" and bool(task.get("source_episode_id")))
+        if connection is not None and task.get("receipt_id"):
+            receipt=connection.execute(text("SELECT id,status,error_code,payload FROM pending_memory_receipts WHERE id=:id AND account_id=:account"),
+                {"id":task["receipt_id"],"account":task["account_id"]}).mappings().one_or_none()
+            if receipt:
+                result["publication"]={"receipt_id":receipt["id"],"status":receipt["status"],"error_code":receipt["error_code"],
+                    "memory_id":(receipt["payload"].get("delivery_receipt") or {}).get("memory_id")}
         return result
 
 def validation_list(owner,account):

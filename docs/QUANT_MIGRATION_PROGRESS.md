@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-03（S05 行情与因子）
+- 最后更新时间：2026-12-03（S06收尾及S07第一批）
 - OpenMausBot 最初迁移基线：main @ 58dec20；统一集成基线 origin/main @ 5932074d5；研究 @ 2b5069434、交易 @ e4faaacf5
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
-- 当前批次：S06（按剩余业务顺序：M07/D03、M08/D04、D05/R05/T10）
-- 当前任务：S06 第三批 M07/D03/M08/D04/T10 原业务源码收口；D05/R05 已验证经验发布阻塞，G03兼容仍未完成。
+- 当前批次：S06收尾 / S07数据流、日志与运行监控（根据剩余业务台账划分）
+- 当前任务：D05/R05已验证经验发布源码收口；P02完成；S07 M10/M13/P04独立业务已推进，G03剩余撤销和历史索引兼容。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：127 / 153
+- CODE_DONE：130 / 153
 - EXCLUDED：7 / 7
-- DOING：19
+- DOING：16
 - BLOCKED：2
 - TODO：5
-- 下一任务：S06 D05/R05/G03 原已验证经验发布及远端记忆兼容；其他独立 S07-S10 继续，既有 M04/M11/G02 未完成项保留。
+- 下一任务：G03原撤销/远端回执与单Source历史索引兼容；S07 M10完整快照钻取、M13/P04进程内存日志及关联详情；随后M14/D06等。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -60,10 +60,10 @@
 | M07 | 信号中心（`signal-management`） | CODE_DONE | S06 第三批：原指标分布、复合主动买卖量、六类MACD事件、阈值/组合回放、K线上下文及AI动态取证、草稿保存、历史报告与信号中心接通；Classic执行仍由原服务消费。 |
 | M08 | 交易分析（`attribution`） | CODE_DONE | S06 第三批：标的/操作/总计/因子归因、原账户策略/提示词/信号池/决策链动态取证，诊断与建议、回执、原历史会话及原生页面接通；原Binance历史手续费无数据源，不伪造净收益。 |
 | M09 | 交易所管理（`exchange-management`） | CODE_DONE | TradingWorkspaces.tsx；加密维护、账户绑定、删除、连接能力及余额检查 |
-| M10 | 数据中心（`data-collection`、`data-flow-monitor`） | DOING | A05 与 M10-01 已接入；原监控页的完整执行证据、事件过滤和运维统计仍待迁移 |
+| M10 | 数据中心（`data-collection`、`data-flow-monitor`） | DOING | S07第一批：原采集页基础与真实闭合数据统计已接；时间线新增原模型回执、耗时/令牌、实际关联订单及记忆回执、事件类型/关键词过滤。原完整输入输出快照钻取待收口。 |
 | M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | BLOCKED | S04：只读手动交易入口、账户余额、仓位及挂单已接；手动委托写入源码操作被工具安全检查拦截，未执行，未写入交易模块。 |
 | M12 | 风险管理（AI Trader / 策略实验室中的风控页面） | CODE_DONE | S04：既有风控设置、授权、保护、恢复及独立风控证据页面收口；修正风险交易所选择，展示运行限额、资本状态、准入与再验证回执。仅源码完成。 |
-| M13 | 量化模块日志 + 项目监控（`system-logs`） | DOING | 量化原生运行诊断和公共监控入口；剩余日志源待接入 |
+| M13 | 量化模块日志 + 项目监控（`system-logs`） | DOING | S07第一批：八种持久化业务诊断来源、时间/级别/来源/关键词服务端过滤、完整范围统计、分页、自动刷新及本页导出接通。原进程内存系统日志的当前采集与统一展示仍待接。 |
 | M14 | 量化模块设置（`settings` 中量化专用部分） | DOING | 原账户研究配置 API、原生设置菜单和调度消费已接；服务连接及未迁业务设置待核对 |
 | M15 | 公共共享记忆入口（`gbrain-memory`） | CODE_DONE | Bot 设置概览、src/modules/memory、GBrain default 直连路由 |
 | M16 | 公共项目监控入口（X-Brain 已有系统总览） | CODE_DONE | server/routes/project-monitoring.ts；src/modules/monitoring；engines/.../service_health.py |
@@ -118,7 +118,7 @@
 | D02 | 宏观情报和新闻因子 | CODE_DONE | news_publication.py、news_schedules.py、news_market_context.py、news_memory_outbox.py、news_factor_evidence.py |
 | D03 | 信号系统 | CODE_DONE | S06 第三批：原信号规则、池边沿、复合条件、六种MACD、历史回放及专业任务工具链收口；核对原signal_detection_service到trading_strategy的pool_id/trigger_log_id契约，保留原Classic消费所有权。 |
 | D04 | 归因及绩效 | CODE_DONE | S06 第三批：按原非零已实现收益和factor:触发类型分组，动态归因工具消费实际证据；原手续费函数仅查询HyperliquidTrade，Binance旧费用缺失作为原能力边界记录。 |
-| D05 | 复盘与专业经验 | DOING | S06 第三批：原冻结规则、30日训练/前向30日OOS、原快照完整性、四种SHADOW成熟周期及反事实事件消费已接；原已验证经验remember_pattern发布适配工具调用被安全检查拦截，未接发布入口。 |
+| D05 | 复盘与专业经验 | CODE_DONE | S06收尾：原冻结规则、真实来源episode、原确定性训练/OOS结果再评价、原remember_pattern回执与发布事务接通；原成熟计划/反事实、离线评价及周期建议链路已接。真实运行待统一验收。 |
 | D06 | 业务 API 与实时传输 | DOING | 接入私有量化 API、Bot 授权代理与原生轮询。原实时事件推送覆盖待核对 |
 | D07 | 数据与配置兼容 | DOING | 复用原账户、研究、策略、订单、因子、信号与记忆记录。余下切换证据与数据兼容待核对 |
 | D08 | 模块生命周期与资源边界 | DOING | 采集、因子、研究、新闻、信号和记忆 Worker 拥有独立入口及监控。连续交易及风控 Worker 待迁移 |
@@ -131,7 +131,7 @@
 | R02 | 分析 | CODE_DONE | analysis 稳定角色上下文及行情、策略池、风险查询 |
 | R03 | 决策 | CODE_DONE | 并行源码集成：决策机器人适配；本次收口：专业分析/决策、事实行情、角色记忆、结构化回执；分支 e4faaacf5 |
 | R04 | 新闻 | CODE_DONE | news 稳定角色上下文、新闻工具及已有普通与复杂模型绑定 |
-| R05 | 复盘 | DOING | S06 第三批：复盘角色实际消费原成熟计划及反事实事件，原冻结规则创建/评价/读取工具和页面接通；已验证经验发布仍阻塞。原周期复盘为按需API，无自动调度，不额外建设。 |
+| R05 | 复盘 | CODE_DONE | S06收尾：原成熟计划/反事实复盘，Classic闭合episode、离线评价、冻结规则创建/评价/发布及回执，统一reflection角色、页面及原生工具接通。 |
 | R06 | 量化研究 | CODE_DONE | 并行源码集成：研究机器人适配；R06-R01（`5e24148`）、R06-R02（`0f8cbdb`）、R06-R03；分支 2b5069434 |
 | R07 | 审批 | CODE_DONE | approval 稳定角色上下文、专业审批和证据读取 |
 
@@ -148,7 +148,7 @@
 | T07 | portfolio / execution | CODE_DONE | 并行源码集成：交易执行工具；本次收口：原生持仓、机会池、计划、订单核对及保护管理；分支 e4faaacf5 |
 | T08 | risk | CODE_DONE | quant_workbench 的账户风险约束、准入状态、实盘及保护订单的真实风险证据 |
 | T09 | news / signal | CODE_DONE | agents-quant-news-signals.ts、quant-news-signal-tool.ts、news_signal_routes.py；新闻、宏观及信号证据查询 |
-| T10 | reflection | CODE_DONE | S06 第三批：归因、原离线复盘、原冻结规则验证列表/创建/评价均经既有quant_workbench原生工具接通；写入仅reflection角色，已验证经验发布单列D05/G03阻塞。 |
+| T10 | reflection | CODE_DONE | S06收尾：原归因/复盘读取、规则创建/评价/发布，既有quant_workbench的reflection专属写入工具及原发布回执接通。 |
 | T11 | memory | CODE_DONE | agents-quant-memory.ts、quant-memory-tool.ts、quant_memory.py；共享检索、候选提交、记录及来源读取 |
 | T12 | task / artifact | DOING | 原生 Bot 任务私有研究引用、业务 job 溯源和专业审批回执已接；其余任务类型及产物继续 |
 
@@ -158,7 +158,7 @@
 |---|---|---|---|
 | G01 | 直接访问与契约 | CODE_DONE | server/shared-memory.ts、quant_memory.py、memory_worker.py；Bot 与独立引擎直连 GBrain default |
 | G02 | 通用记忆管理 | BLOCKED | 无独立 GBrain 服务端工作树，缺少语义合并和冲突管理实现基线 |
-| G03 | 记忆生命周期 | DOING | S06 第三批：原成熟观察及反事实事件产生与复盘消费已接；原remember_pattern及Classic远端格式兼容改动未写入，工具调用被安全检查拦截，保留既有记忆发布与未完成项。 |
+| G03 | 记忆生命周期 | DOING | S06收尾：已验证经验发布、原Classic remember_pattern/remember_trade_lesson原队列与远端fact/receipt格式兼容、成熟outcome补暂存恢复已接。原撤销/远端forget、旧研究索引生命周期仍待适配；不得恢复多Source业务。 |
 | G04 | 原生记忆页面 | DOING | 原生共享记忆中的搜索、详情、来源和历史已接入。冲突和版本操作依赖 G02 |
 | G05 | 历史兼容 | DOING | 现有记录与来源 ID 映射已接入。跨来源历史归并仍需真实部署的来源清单 |
 
@@ -177,9 +177,9 @@
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
 | P01 | 服务目录与状态 | CODE_DONE | 项目监控读取 Bot、引擎、采集 Worker、GBrain 和三种基础设施状态；开发流水 P01 |
-| P02 | 量化运行状态 | DOING | 采集、研究、因子、记忆、新闻、信号心跳及时间已接入；独立交易和风控运行状态待补 |
+| P02 | 量化运行状态 | CODE_DONE | S07第一批：已有交易周期/独立风险/成交对账实际心跳接入统一监控；分开SHADOW/LIVE周期状态，按实际所有权配置及worker报告展示处理数、失败、风险通过和对账统计，不推断交易授权。 |
 | P03 | 基础设施状态 | DOING | 沿用 Bot 主机探测读取 CPU 核心和负载、内存、磁盘。容器与网络指标显示未配置 |
-| P04 | 统一日志与诊断 | DOING | 按账户、来源及时间汇总的原事件、研究及专业任务诊断已接；历史日志源继续 |
+| P04 | 统一日志与诊断 | DOING | S07第一批：原Agent、交易日志、GBrain回执、匹配、Classic执行来源并入持久化诊断；真实时间/关联ID、分类统计、过滤分页和导出接通；进程内存系统日志与完整关联详情仍待接。 |
 | P05 | 原生监控页面 | CODE_DONE | src/modules/monitoring/ProjectMonitoringPage.tsx；Bot 设置概览入口 |
 
 ### 排除与重复能力处置
@@ -1272,3 +1272,19 @@ M01/M06 页面源码收口；不将全账户独立权益重复相加，不复制
 | G03-S06-03 | D05/R05/G03 | BLOCKED | 原支持经验发布的remember_pattern与Classic远端fact/receipt兼容适配工具调用被安全检查拦截，未写入仓库。未开放发布入口；已完成本地验证与原经验发布必须区分。 |
 
 本轮原任务口径153项，五项父任务收口；127 CODE_DONE、19 DOING、5 TODO、2 BLOCKED。D05、R05仍DOING（共享发布子任务阻塞）；G03原生命周期剩余事项保留。动态证据为Bot结构化专业任务适配，最多三轮、每轮最多四个实际读取请求，不复制原提供方API调用框架；旧会话只读。原实际能力不含Binance历史手续费源、自动周期复盘调度，不自行建设。规则评价沿用原同步API与最多2000快照读取；运行耗时及真实数据可用性待统一验收。本轮不发布记忆、不运行业务、不启动任何Worker。Python AST/全局名称/本地引用/三语JSON及页面键/Git差异静态核对；未执行测试、构建、部署、实际模型、交易所调用或生产数据库操作。
+
+
+## 2026-12-03 · S06收尾及S07第一批
+
+基线 `564966b83`。原源码：agents/experience_validation.py、memory/trading_memory_service.py、memory/gbrain_client.py、memory/adaptive_memory_facade.py、原SystemLogs/DataFlowMonitor及system_log_routes、原agent_runs/HyperliquidExchangeAction等数据库定义。总台账未独立定义S07范围，本轮按M10/M13/P02/P04剩余业务组织。
+
+| 子任务 | 父任务 | 状态 | 实际实现 |
+|---|---|---|---|
+| D05-S06-09 | D05/R05/T10/G03 | CODE_DONE | 原冻结规则支持结果、真实来源episode、不可变数据集/结果重算，原remember_pattern任务ID、三个证明hash、训练/OOS窗口、样本支持及原幂等key；验证task与pending_memory_receipts原表同事务提交。原native publish API、Bot代理、reflection工具、页面发布/回执轮询完整接入。 |
+| G03-S06-04 | G03 | CODE_DONE | 复用当前memory_worker和source=default GBrain原生verb。共享原remember结果确认逻辑；Classic原remember_pattern/remember_trade_lesson实际持久化队列消费，保留原entity、account_id、provenance、lowercase verification_status及回执格式；仅在Classic原消费所有权切换且原权限启用时消费。已验证结果和普通经验严格区分。 |
+| G03-S06-05 | G03 | CODE_DONE | 成熟SHADOW计划/反事实观察完成后尚未暂存的恢复扫描；仍使用现有publish_outcome_memory的原始证据及幂等路径，不增加服务或任务表。 |
+| M10-S07-01 | M10 | CODE_DONE | 原时间线关联实际持久化订单日志及记忆回执，真实Agent运行耗时、令牌、模型与专业回执引用；事件类型与关键词过滤保持原逐事件回放截止点。未把当前journal状态重造为历史订单状态变迁。 |
+| M13-S07-01 | M13/P04 | CODE_DONE | 原三类业务诊断增加agent_runs、adaptive_execution_journal、pending_memory_receipts、adaptive_strategy_match_runs、hyperliquid_exchange_actions五个真实来源。服务端时间/来源/级别/关键词过滤、全范围分组统计、25条分页、实时刷新/暂停和当前页JSON导出；不传原始请求响应、凭据或提示。 |
+| P02-S07-01 | P02 | CODE_DONE | 原统一监控实际心跳读取，SHADOW/LIVE周期分别显示既有worker的modes报告；按真实owner配置、独立风控与成交对账心跳和实际处理统计显示状态，不开启交易。 |
+
+本轮完成D05/R05/P02三个父任务；全局130/153 CODE_DONE、16 DOING、5 TODO、2 BLOCKED。上一轮工具调用安全检查拦截的发布源码未曾写入，本轮经既有公开业务契约及现有队列适配完成源码，未调用实际GBrain写入。仍未完成：G03原撤销/远端forget和历史引用索引单Source兼容；G02真实服务端源码仍缺失。M10完整输入/输出快照详情、M13/P04原进程内存系统日志当前采集与关联详情待收口；既有原进程内存日志不能追造历史。原memory writer在部署时需具备原system_configs及pending_memory_receipts事务权限，Classic队列需原所有权释放。所有状态为源码进度，不代表实际GBrain已投递、真实数据或运行成功。静态AST/全局名称/本地引用/三语JSON与文案键检查及Git差异检查通过；未运行测试、构建、部署、Worker、真实模型、生产数据库操作或交易。

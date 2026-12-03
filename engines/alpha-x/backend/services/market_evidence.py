@@ -1,6 +1,6 @@
 """Read saved market snapshots and model output projections for owned accounts."""
 import json
-from datetime import timezone
+from datetime import datetime,timezone
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -46,7 +46,7 @@ def _native_snapshots(account_id,source,symbol=None):
 def _native_evidence(account_id,symbol,source,snapshot_id):
     with read_engine().connect() as connection:
         rows=connection.execute(text("""
-            SELECT run_id,agent_key,status,latency_ms,error_code,prompt_metadata,
+            SELECT run_id,agent_key,status,latency_ms,error_code,prompt_metadata,input_tokens,output_tokens,
                    COALESCE(started_at,created_at) AS started_at,finished_at
             FROM agent_runs WHERE account_id=:account AND snapshot_id=:snapshot
               AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
@@ -71,8 +71,10 @@ def _native_evidence(account_id,symbol,source,snapshot_id):
     for row in rows:
         at=_run_time(row['started_at'])
         finished=_run_time(row['finished_at'])
-        fields=('run_id','agent_key','status','latency_ms','error_code')
-        result['runs'].append({**{key:row[key] for key in fields},'started_at':at,'finished_at':finished})
+        fields=('run_id','agent_key','status','latency_ms','error_code','input_tokens','output_tokens')
+        receipt=(row['prompt_metadata'] or {}).get('professional_receipt') or {}
+        result['runs'].append({**{key:row[key] for key in fields},'started_at':at,'finished_at':finished,
+            'actual_model':receipt.get('actual_model'),'task_id':receipt.get('task_id'),'thread':receipt.get('thread')})
         role=row['agent_key']
         meta=row['prompt_metadata']
         result['events'].append({'run_id':row['run_id'],'type':role.upper()+'_STARTED',
@@ -94,7 +96,6 @@ def _native_evidence(account_id,symbol,source,snapshot_id):
                         'take_profit':_price(intent,'take_profit'),'shadow':meta.get('execution_mode')=='SHADOW'}
                 elif role=='reflection':
                     result['reflection']=ref
-    from datetime import datetime
     for event in cycle_events:
         result['events'].append({'run_id':event['id'],'type':event['event_type'],
             'timestamp':datetime.fromtimestamp(event['occurred_at'],timezone.utc).isoformat(),
@@ -189,10 +190,52 @@ def _run_time(value):
     return int(value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp()) if value else None
 
 
+def _append_business_events(result,account,symbol,source,snapshot):
+    args={'account':account,'symbol':symbol,'source':source,'snapshot':snapshot}
+    with read_engine().connect() as connection:
+        journals=connection.execute(text("""
+            SELECT id,state,updated_at,payload->>'error_code' AS error_code,
+                payload->'exchange_result' AS exchange_result,payload->'intent'->>'position_action' AS action
+            FROM adaptive_execution_journal
+            WHERE account_id=:account AND payload->>'exchange'=:source
+              AND payload->'intent'->>'symbol'=:symbol AND payload->'intent'->>'snapshot_id'=:snapshot
+            ORDER BY updated_at,id
+        """),args).mappings().all()
+        receipts=connection.execute(text("""
+            SELECT p.id,p.operation,p.status,p.error_code,p.updated_at,
+                p.payload->'delivery_receipt'->>'memory_id' AS memory_id
+            FROM pending_memory_receipts p
+            LEFT JOIN adaptive_memory_records m ON m.id=p.payload->>'adaptive_memory_id' AND m.account_id=p.account_id
+            WHERE p.account_id=:account AND (
+                (p.payload->'provenance'->>'snapshot_id'=:snapshot AND p.payload->'provenance'->>'market_source'=:source)
+                OR (m.payload->>'snapshot_id'=:snapshot AND m.market_source=:source AND m.symbol=:symbol))
+            ORDER BY p.updated_at,p.id
+        """),args).mappings().all()
+    for item in journals:
+        # Display the recorded latest execution state, not invented order transitions.
+        at=datetime.fromisoformat(item['updated_at'].replace('Z','+00:00'))
+        result['events'].append({'run_id':item['id'],'type':'EXECUTION_JOURNAL_'+item['state'],
+            'timestamp':at.replace(tzinfo=at.tzinfo or timezone.utc).isoformat(),'approved':None,
+            'result':{'journal_id':item['id'],'action':item['action'],'state':item['state'],'error_code':item['error_code'],
+                'exchange_result':{k:v for k,v in (item['exchange_result'] or {}).items()
+                    if k in ('order_id','filled_quantity','average_price','status')}}})
+    for item in receipts:
+        at=item['updated_at']
+        result['events'].append({'run_id':item['id'],'type':'MEMORY_RECEIPT_'+item['status'].upper(),
+            'timestamp':at.replace(tzinfo=at.tzinfo or timezone.utc).isoformat(),'approved':None,
+            'result':{'receipt_id':item['id'],'operation':item['operation'],'state':item['status'],
+                'memory_id':item['memory_id'],'error_code':item['error_code']}})
+    def order(event):
+        at=datetime.fromisoformat(event['timestamp'].replace('Z','+00:00'))
+        return _run_time(at),event['run_id']
+    result['events'].sort(key=order)
+    return result
+
+
 def read_account_timeline(account_id, symbol, source, snapshot_id):
     native=_native_evidence(account_id,symbol,source,snapshot_id)
     if native is not None:
-        return native
+        return _append_business_events(native,account_id,symbol,source,snapshot_id)
     result = read_market_evidence(account_id, symbol, source, snapshot_id)
     reflection, _ = _latest_result(get_clickhouse_client(), 'trade_reflections',
                                    {'account': account_id, 'symbol': symbol, 'snapshot': snapshot_id})
@@ -200,7 +243,7 @@ def read_account_timeline(account_id, symbol, source, snapshot_id):
     try:
         with read_engine().connect() as connection:
             rows = connection.execute(text('''
-                SELECT run_id, agent_key, status, latency_ms, error_code, prompt_metadata,
+                SELECT run_id, agent_key, status, latency_ms, error_code, prompt_metadata,input_tokens,output_tokens,
                        COALESCE(started_at, created_at) AS started_at, finished_at
                 FROM agent_runs
                 WHERE account_id = :account AND snapshot_id = :snapshot
@@ -219,7 +262,7 @@ def read_account_timeline(account_id, symbol, source, snapshot_id):
             result['events'].append({'run_id': row['run_id'], 'type': kind, 'timestamp': at,
                                      'approved': data.get('approved') if isinstance(data.get('approved'), bool) else None})
     result['events'].sort(key=lambda event: (event['timestamp'], event['run_id']))
-    fields = ('run_id', 'agent_key', 'status', 'latency_ms', 'error_code')
+    fields = ('run_id', 'agent_key', 'status', 'latency_ms', 'error_code','input_tokens','output_tokens')
     result['runs'] = [{**{key: row[key] for key in fields}, 'started_at': _run_time(row['started_at']),
                        'finished_at': _run_time(row['finished_at'])} for row in rows]
-    return result
+    return _append_business_events(result,account_id,symbol,source,snapshot_id)

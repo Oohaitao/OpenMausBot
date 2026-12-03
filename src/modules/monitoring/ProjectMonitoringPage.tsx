@@ -12,6 +12,7 @@ const SERVICE: Record<ProjectServiceId, LocaleKey> = {
   bot: "monitoring.service.bot", quant: "monitoring.service.quant", worker: "monitoring.service.worker",
   researchWorker: "monitoring.service.researchWorker", matchingWorker: "monitoring.service.matchingWorker",
   shadowCycleWorker: "monitoring.service.shadowCycleWorker", shadowRiskWorker: "monitoring.service.shadowRiskWorker",
+  liveCycleWorker: "monitoring.service.liveCycleWorker",
   liveReconciliationWorker: "monitoring.service.liveReconciliationWorker",
   liveRiskObservationWorker: "monitoring.service.liveRiskObservationWorker",
   newsWorker: "monitoring.service.newsWorker", signalWorker: "monitoring.service.signalWorker",
@@ -75,6 +76,10 @@ export function ProjectMonitoringPage() {
             {service.observedAt !== undefined && <time className="text-xs text-ink-secondary">
               {time.format(new Date(service.observedAt * 1000))}
             </time>}
+            {(service.errorCode||Object.keys(service.counters??{}).length>0)&&<div className="basis-full text-xs text-ink-secondary">
+              {service.errorCode&&<span className="text-danger">{service.errorCode} </span>}
+              {Object.entries(service.counters??{}).map(([key,value])=><span className="mr-3" key={key}>{key}: {number.format(value)}</span>)}
+            </div>}
           </li>)}
         </ul>}
         {data?.host && <div className="space-y-3">

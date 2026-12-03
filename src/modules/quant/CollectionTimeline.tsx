@@ -17,6 +17,8 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
   const [snapshotId, setSnapshotId] = useState("");
   const [step,setStep]=useState<number|null>(null);
   const [playing,setPlaying]=useState(false);
+  const [eventFilter,setEventFilter]=useState("");
+  const [eventQuery,setEventQuery]=useState("");
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(fixedAccount == null ? "/api/quant/accounts" : null, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const selectedAccountId = fixedAccount ?? account?.id;
@@ -37,7 +39,7 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
   const evidence = detail?.data;
   const events=evidence?.events??[];
   const eventCount=events.length;
-  useEffect(()=>{setStep(null);setPlaying(false);},[snapshot?.snapshot_id,source,selectedAccountId]);
+  useEffect(()=>{setStep(null);setPlaying(false);setEventFilter("");setEventQuery("");},[snapshot?.snapshot_id,source,selectedAccountId]);
   useEffect(()=>{
     if(!playing) return;
     if(step==null || step>=eventCount-1){setPlaying(false);return;}
@@ -47,6 +49,8 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
   const currentStep=step==null?null:Math.min(step,Math.max(0,eventCount-1));
   const cutoff=currentStep==null?Infinity:Math.floor(eventTimeEpoch(events[currentStep]?.timestamp));
   const visible=currentStep==null?events:events.slice(0,currentStep+1);
+  const eventTypes=Array.from(new Set(events.map(event=>event.type)));
+  const filtered=visible.filter(event=>(!eventFilter||event.type===eventFilter)&&(!eventQuery||[event.type,event.run_id,JSON.stringify(event.result??{})].join(" ").toLowerCase().includes(eventQuery.toLowerCase())));
   function eventTimeEpoch(value?:string){
     return value?Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value)?value:value+"Z")/1000:-Infinity;
   }
@@ -104,13 +108,21 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
           {evidence.runs.filter(run=>run.started_at!=null && run.started_at<=cutoff).map((run) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={run.run_id}>
             <span className="tabular-nums">{time(run.started_at)}</span>
             <span translate="no">{run.agent_key} · {run.finished_at!=null&&run.finished_at<=cutoff?run.status:"running"}</span>
+            {run.finished_at!=null&&run.finished_at<=cutoff&&<span className="text-xs text-ink-secondary">{[run.actual_model,run.latency_ms==null?null:run.latency_ms+" ms",run.input_tokens==null?null:"IN "+run.input_tokens,run.output_tokens==null?null:"OUT "+run.output_tokens].filter(Boolean).join(" · ")}</span>}
             {run.error_code && run.finished_at!=null && run.finished_at<=cutoff && <span className="break-all text-danger" translate="no">{run.error_code}</span>}
           </li>)}
         </ol>}
       {evidence.events.length > 0 && <details open={step!=null||undefined} className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer font-medium">{t("collection.timelineEvents")}</summary>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <select className={CONTROL} aria-label={t("collection.timelineEventFilter")} value={eventFilter} onChange={e=>setEventFilter(e.target.value)}>
+            <option value="">{t("quant.diagnosticsAll")}</option>{eventTypes.map(kind=><option key={kind}>{kind}</option>)}
+          </select>
+          <input className={CONTROL} aria-label={t("quant.diagnosticsKeyword")} placeholder={t("quant.diagnosticsKeyword")} value={eventQuery} onChange={e=>setEventQuery(e.target.value)}/>
+          <span className="self-center text-xs text-ink-secondary">{filtered.length} / {visible.length}</span>
+        </div>
         <ol className="mt-2 max-h-72 divide-y divide-hairline overflow-y-auto">
-          {visible.map((event, index) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={event.run_id + ":" + index}>
+          {filtered.map((event, index) => <li className="flex flex-wrap gap-x-3 gap-y-1 py-2" key={event.run_id + ":" + index}>
             <span className="tabular-nums">{eventTime(event.timestamp)}</span>
             <span className="break-all" translate="no">{event.type}</span>
             {event.approved !== null && <span>{t(event.approved ? "collection.timelineRiskApproved" : "collection.timelineRiskRejected")}</span>}

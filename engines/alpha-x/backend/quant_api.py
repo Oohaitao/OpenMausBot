@@ -254,8 +254,13 @@ def accounts(x_quant_user_id: QuantUserId):
 @app.get('/diagnostics')
 def quant_diagnostics(account_id: AccountId, x_quant_user_id: QuantUserId,
                       since: Annotated[int, Query(ge=0, le=253402300799)],
-                      limit: Annotated[int, Query(ge=1, le=200)] = 100):
-    return diagnostics(x_quant_user_id, account_id, since, limit)
+                      limit: Annotated[int, Query(ge=1, le=200)] = 100,
+                      until: Annotated[int|None,Query(ge=0,le=253402300799)]=None,
+                      source: Literal['engine','research','professional','agent','execution','memory','matching','legacy_execution']|None=None,
+                      level: Literal['INFO','WARNING','ERROR','SUCCESS']|None=None,
+                      keyword: Annotated[str|None,Query(max_length=160)]=None,
+                      offset: Annotated[int,Query(ge=0)]=0):
+    return diagnostics(x_quant_user_id,account_id,since,limit,until=until,source=source,level=level,keyword=keyword,offset=offset)
 
 
 @app.get('/market/catalog')

@@ -1659,7 +1659,7 @@ function OfflineReflectionPanel({account}:{account:number}){
 
 const EXPERIENCE_FIELDS=["ema20_deviation","ema50_deviation","rsi14","atr14","macd_histogram","price_atr","price_range_atr","volume_ratio_20","return_10","cvd_ratio","oi_delta"] as const;
 type ExperienceCondition={field:string;operator:string;threshold:string};
-type ExperienceTask={task_id:string;status:string;frozen_at:string;frozen_rule_hash:string;train_observation_count:number;oos_observation_count:number;oos_end:number;train_data_status:string;train_data_reason?:string;result?:{reason:string;train:ExperienceStats;oos:ExperienceStats}};
+type ExperienceTask={task_id:string;status:string;frozen_at:string;frozen_rule_hash:string;train_observation_count:number;oos_observation_count:number;oos_end:number;train_data_status:string;train_data_reason?:string;publication_available:boolean;publication?:{receipt_id:string;status:string;error_code?:string;memory_id?:string};result?:{reason:string;train:ExperienceStats;oos:ExperienceStats}};
 type ExperienceStats={sample_count:number;net_expectation:number|null;win_rate:number|null;max_drawdown:number|null};
 type ExperienceList={items:ExperienceTask[];source_episodes:Array<{id:string;symbol:string;trade_id:string;pattern?:string}>};
 const EXPERIENCE_LISTS=["items","source_episodes"] as const;
@@ -1667,7 +1667,7 @@ const EXPERIENCE_LISTS=["items","source_episodes"] as const;
 function ExperienceValidationPanel({account}:{account:number}){
   const [open,setOpen]=useState(false);
   const [revision,refresh]=useState(0);
-  const query=useQuantQuery<ExperienceList>(open?"/api/quant/trading/experience-validation?account_id="+account:null,revision,EXPERIENCE_LISTS);
+  const query=useQuantQuery<ExperienceList>(open?"/api/quant/trading/experience-validation?account_id="+account:null,revision,EXPERIENCE_LISTS,10000);
   const [symbol,setSymbol]=useState("BTC");
   const [episode,setEpisode]=useState("");
   const [period,setPeriod]=useState("15m");
@@ -1683,14 +1683,14 @@ function ExperienceValidationPanel({account}:{account:number}){
   function edit(index:number,patch:Partial<ExperienceCondition>){
     setConditions(old=>old.map((condition,i)=>i===index?{...condition,...patch}:condition));
   }
-  async function act(task?:string){
+  async function act(task?:string,publish=false){
     setPending(task??"create");setError("");
     try{
       const body=task?{account_id:account,task_id:task}:{account_id:account,...(episode?{source_episode_id:episode}:{}),
         rule:{symbol:symbol.trim().toUpperCase(),timeframe:period,direction,entry:"market",horizon_seconds:Number(horizon),
           fee_bps:Number(fee),slippage_bps:Number(slippage),take_profit_fraction:tp===""?null:Number(tp)/100,
           stop_loss_fraction:sl===""?null:Number(sl)/100,conditions:conditions.map(c=>({...c,threshold:Number(c.threshold)}))}};
-      await api("/api/quant/trading/experience-validation"+(task?"/run":""),{method:"POST",body:JSON.stringify(body),timeoutMs:40_000});
+      await api("/api/quant/trading/experience-validation"+(task?publish?"/publish":"/run":""),{method:"POST",body:JSON.stringify(body),timeoutMs:40_000});
       refresh(n=>n+1);
     }catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
     finally{setPending("");}
@@ -1736,8 +1736,9 @@ function ExperienceValidationPanel({account}:{account:number}){
         {key:"train",cells:["TRAIN",task.result.train.sample_count,formatNumber(task.result.train.net_expectation,true),formatNumber(task.result.train.win_rate,true),formatNumber(task.result.train.max_drawdown,true)]},
         {key:"oos",cells:["OOS",task.result.oos.sample_count,formatNumber(task.result.oos.net_expectation,true),formatNumber(task.result.oos.win_rate,true),formatNumber(task.result.oos.max_drawdown,true)]}
       ]}/></>}
-      <button type="button" className={CONTROL} disabled={Boolean(pending)} onClick={()=>void act(task.task_id)}>{t("trading.experienceEvaluate")}</button>
-      <p className="text-xs text-ink-secondary">{t("trading.experiencePublishUnavailable")}</p>
+      <button type="button" className={CONTROL} disabled={Boolean(pending)||Boolean(task.publication)} onClick={()=>void act(task.task_id)}>{t("trading.experienceEvaluate")}</button>
+      {task.publication_available&&!task.publication&&<button type="button" className={CONTROL} disabled={Boolean(pending)} onClick={()=>void act(task.task_id,true)}>{t("trading.experiencePublish")}</button>}
+      {task.publication&&<p className="break-all text-xs text-ink-secondary">{t("trading.experiencePublicationReceipt")} · {task.publication.status} · {task.publication.receipt_id}{task.publication.memory_id&&" · "+task.publication.memory_id}{task.publication.error_code&&" · "+task.publication.error_code}</p>}
     </details>)}
   </details>;
 }

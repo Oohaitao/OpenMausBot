@@ -45,17 +45,34 @@ async def store_health():
         return {'id': service, 'status': 'available' if ready else 'unavailable',
                 'latencyMs': round((time.monotonic() - started) * 1000)}
 
-    async def worker(service, key):
-        heartbeat = await asyncio.to_thread(read_cache, key)
+    async def worker(service,key,owner=None,mode=None):
+        if owner and os.getenv(owner)!='openmausbot':
+            return {'id':service,'status':'notConfigured'}
+        if mode=='live' and os.getenv('QUANT_LIVE_EXECUTION_ENABLED')!='true':
+            return {'id':service,'status':'notConfigured'}
+        heartbeat=await asyncio.to_thread(read_cache,key)
         if not heartbeat:
-            return {'id': service, 'status': 'unknown'}
-        return {'id': service, 'status': 'unavailable' if heartbeat.get('error') else 'available',
-                'observedAt': heartbeat.get('observed_at') or heartbeat.get('timestamp')}
+            return {'id':service,'status':'unknown'}
+        report=(heartbeat.get('modes') or {}).get(mode) if mode else heartbeat
+        if report is None:
+            return {'id':service,'status':'unknown','observedAt':heartbeat.get('observed_at')}
+        # Only actual worker-produced counters; no inference of trading permissions.
+        counters={name:value for name,value in report.items()
+            if name in ('accounts','processed','failures','observed_accounts','passed_accounts','eligible_families',
+                        'observed_families','failed_families','incomplete_families')
+            and type(value) is int}
+        return {'id':service,'status':'unavailable' if report.get('error') or report.get('failures',0) else 'available',
+                'observedAt':heartbeat.get('observed_at') or heartbeat.get('timestamp'),
+                'counters':counters,'errorCode':report.get('error') if isinstance(report.get('error'),str) else None}
 
     return await asyncio.gather(*(observe(*service) for service in services),
-                                worker('worker', COLLECTION_WORKER_KEY), worker('researchWorker', RESEARCH_WORKER_KEY), worker('matchingWorker', 'quant:worker:matching'),
-                                worker('shadowCycleWorker', 'quant:worker:shadow-cycle'), worker('shadowRiskWorker', 'quant:worker:shadow-risk'),
-                                worker('liveReconciliationWorker', 'quant:worker:live-reconciliation'),
-                                worker('liveRiskObservationWorker', 'quant:worker:live-risk-observation'),
-                                worker('newsWorker', 'quant:worker:news'), worker('signalWorker', 'quant:worker:signal'),
-                                worker('factorWorker', 'quant:worker:factor'), worker('memoryWorker', 'quant:worker:memory'))
+        worker('worker',COLLECTION_WORKER_KEY),
+        worker('researchWorker',RESEARCH_WORKER_KEY),
+        worker('matchingWorker','quant:worker:matching','QUANT_MATCHING_DISPATCH_OWNER'),
+        worker('shadowCycleWorker','quant:worker:shadow-cycle','QUANT_SHADOW_DISPATCH_OWNER','shadow'),
+        worker('liveCycleWorker','quant:worker:shadow-cycle','QUANT_LIVE_EXECUTION_OWNER','live'),
+        worker('shadowRiskWorker','quant:worker:shadow-risk','QUANT_SHADOW_RISK_DISPATCH_OWNER'),
+        worker('liveReconciliationWorker','quant:worker:live-reconciliation','QUANT_LIVE_RECONCILIATION_OWNER'),
+        worker('liveRiskObservationWorker','quant:worker:live-risk-observation','QUANT_LIVE_RISK_OBSERVATION_OWNER'),
+        worker('newsWorker','quant:worker:news'),worker('signalWorker','quant:worker:signal'),
+        worker('factorWorker','quant:worker:factor'),worker('memoryWorker','quant:worker:memory'))
