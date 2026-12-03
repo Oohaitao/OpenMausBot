@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ColorType, LineSeries, createChart, type UTCTimestamp } from "lightweight-charts";
-import { RotateCw } from "lucide-react";
+import { ColorType, AreaSeries, createChart, type UTCTimestamp } from "lightweight-charts";
+import { RotateCw, Inbox } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
@@ -53,6 +53,49 @@ function status(value: boolean) {
   return t(value ? "trading.enabled" : "trading.disabled");
 }
 
+function executionMode(value: string | null | undefined) {
+  switch (value) {
+    case "SHADOW": case "SHADOW_ONLY": case "NATIVE_SHADOW": return t("trading.simulatedTrading");
+    case "LIVE": case "AUTO_LIVE": return t("trading.liveTrading");
+    default: return value ?? "—";
+  }
+}
+
+function engineType(value: string | null | undefined) {
+  return value === "FACTOR_DRIVEN" ? t("trading.factorEngine") :
+    value === "CONFIG_DRIVEN" ? t("trading.configEngine") : value ?? "—";
+}
+
+function admissionState(value: string) {
+  switch (value) {
+    case "SHADOW_PROBATION": return t("trading.validationInProgress");
+    case "SHADOW_GATE_PASSED": case "SHADOW_VALIDATED": return t("trading.validationPassed");
+    case "LIVE_ELIGIBLE": return t("trading.liveEligible");
+    default: return executionMode(value);
+  }
+}
+
+const VALIDATION_REASONS:Record<string,LocaleKey>={
+  SHADOW_OBSERVATION_TOO_SHORT:"trading.validationTooShort",
+  SHADOW_OBSERVATION_NOT_CURRENT:"trading.validationNotCurrent",
+  SHADOW_TRADES_INSUFFICIENT:"trading.validationInsufficientTrades",
+  SHADOW_RECONCILIATION_REQUIRED:"trading.validationReconciliation",
+  SHADOW_NET_RETURN_NOT_POSITIVE:"trading.validationReturn",
+  SHADOW_COST_PROOF_INCOMPLETE:"trading.validationCosts",
+  SHADOW_DRAWDOWN_POLICY_UNCONFIGURED:"trading.validationDrawdownPolicy",
+  SHADOW_DRAWDOWN_LIMIT:"trading.validationDrawdown",
+  SHADOW_OBSERVATION_CONFIGURATION_CHANGED:"trading.validationConfigChanged",
+  LIVE_SHADOW_GATE_FAILED:"trading.validationNotPassed",
+  SHADOW_POSITION_PENDING:"trading.validationPositionPending",
+  SHADOW_CYCLE_COMPLETED:"trading.simulationCycleCompleted",
+};
+
+function businessState(value:string|null|undefined) {
+  if(!value)return "—";
+  const label=VALIDATION_REASONS[value];
+  return label?t(label):admissionState(value);
+}
+
 function Panel({ title, children }: { title: LocaleKey; children: ReactNode }) {
   return <section className="min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4">
     <h3 className="text-sm font-semibold text-ink">{t(title)}</h3>
@@ -73,11 +116,11 @@ function Records({ columns, records }: {
   columns: LocaleKey[];
   records: { key: string | number; cells: ReactNode[] }[];
 }) {
-  if (!records.length) return <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>;
-  return <div className="overflow-x-auto">
+  if (!records.length) return <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-sm text-ink-secondary"><Inbox size={22} aria-hidden="true"/>{t("trading.empty")}</div>;
+  return <div className="max-h-[58vh] overflow-auto overscroll-contain rounded-md">
     <table className="w-full text-start text-sm tabular-nums">
-      <thead className="border-y border-hairline text-ink-secondary"><tr>
-        {columns.map((column) => <th key={column} scope="col" className="px-3 py-2 text-start font-medium">
+      <thead className="sticky top-0 z-[1] border-y border-hairline bg-card text-ink-secondary"><tr>
+        {columns.map((column) => <th key={column} scope="col" className="whitespace-nowrap px-3 py-2.5 text-start text-xs font-medium">
           {t(column)}
         </th>)}
       </tr></thead>
@@ -292,19 +335,19 @@ function EquityChart({ series }: { series: TradingEquity[] }) {
     const chart = createChart(element, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: color("card") }, textColor: color("ink-secondary") },
-      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+      grid: { vertLines: { visible: false }, horzLines: { color: grid } },
       rightPriceScale: { borderColor: grid },
       timeScale: { borderColor: grid, timeVisible: true },
       localization: { locale, priceFormatter: (value: number) => units.format(value) },
     });
-    chart.addSeries(LineSeries, { color: color("accent"), priceLineVisible: false }).setData(
+    chart.addSeries(AreaSeries, { lineColor: color("accent"), lineWidth: 2, topColor: "rgba(56,139,253,0.22)", bottomColor: "rgba(56,139,253,0.01)", priceLineVisible: false }).setData(
       Array.from(points, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time),
     );
     chart.timeScale().fitContent();
     return () => chart.remove();
   }, [locale, series, theme]);
 
-  return <div className="h-52 w-full" ref={host} role="img" aria-label={t("trading.equityHistory")} />;
+  return <div className="h-[min(34vh,320px)] min-h-48 w-full" ref={host} role="img" aria-label={t("trading.equityHistory")} />;
 }
 
 function SnapshotStatus({ status }: { status: TradingPortfolio["hyperliquid_equity"] }) {
@@ -314,33 +357,92 @@ function SnapshotStatus({ status }: { status: TradingPortfolio["hyperliquid_equi
   </p>;
 }
 
-function EquityHistory({ history, snapshot }: {
-  history: TradingPortfolio["equity_history"]; snapshot: TradingPortfolio["hyperliquid_equity"];
+function EquitySourceSelect({source, select}: {source:PortfolioSource; select:(source:PortfolioSource)=>void}) {
+  return <label className="flex items-center gap-2 text-xs text-ink-secondary">
+    {t("trading.source")}
+    <select className="h-8 rounded-md border border-hairline bg-card px-2 text-sm text-ink" value={source}
+      onChange={event=>select(event.target.value as PortfolioSource)}>
+      {PORTFOLIO_SOURCES.map(item=><option key={item} value={item}>{venue(item)}</option>)}
+    </select>
+  </label>;
+}
+
+function EquityHistory({history,snapshot,source,select}: {
+  history:TradingPortfolio["equity_history"];snapshot:TradingPortfolio["hyperliquid_equity"];
+  source:PortfolioSource;select:(source:PortfolioSource)=>void;
 }) {
-  const [id, select] = useState<PortfolioSource>();
-  const source = id ?? PORTFOLIO_SOURCES.find((item) => history[item]?.length) ?? "ledger";
-  const series = history[source] ?? [];
-  const latest: TradingEquity | undefined = series[0];
-  return <Panel title="trading.equityHistory">
-    <label className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
-      {t("trading.source")}
-      <select className={CONTROL} value={source} onChange={(event) => select(event.target.value as PortfolioSource)}>
-        {PORTFOLIO_SOURCES.map((item) => <option key={item} value={item}>{venue(item)}</option>)}
-      </select>
-    </label>
-    {source === "hyperliquid" && <SnapshotStatus status={snapshot} />}
-    {latest && <Fields fields={[
-      ["trading.equity", formatNumber(latest.equity)], ["trading.availableBalance", formatNumber(latest.available_balance)],
-      ["trading.usedMargin", formatNumber(latest.used_margin)], ["trading.observedAt", formatTime(latest.observed_at)],
-    ]} />}
-    {series.some((point) => point.equity != null) && <EquityChart series={series} />}
-    <Records columns={["trading.observedAt", "trading.equity", "trading.availableBalance", "trading.usedMargin"]}
-      records={series.slice(0, 30).map((point, index) => ({
-        key: point.observed_at + "/" + index,
-        cells: [formatTime(point.observed_at), formatNumber(point.equity), formatNumber(point.available_balance),
-          formatNumber(point.used_margin)],
-      }))} />
+  const series=history[source]??[];
+  return <Panel title="trading.equityDetails">
+    <EquitySourceSelect source={source} select={select}/>
+    {source==="hyperliquid" && <SnapshotStatus status={snapshot}/>}
+    <Records columns={["trading.observedAt","trading.equity","trading.availableBalance","trading.usedMargin"]}
+      records={series.map((point,index)=>({key:point.observed_at+"/"+index,cells:[
+        formatTime(point.observed_at),formatNumber(point.equity),formatNumber(point.available_balance),formatNumber(point.used_margin)
+      ]}))}/>
   </Panel>;
+}
+
+function PortfolioAssets({data,source,select}: {
+  data:TradingPortfolio;source:PortfolioSource;select:(source:PortfolioSource)=>void;
+}) {
+  const current=source==="ledger"?undefined:data.venue_balances?.[source];
+  const latest=current?.observation??data.equity_history[source]?.[0];
+  const series=data.equity_history[source]??[];
+  const metrics:[LocaleKey,ReactNode,ReactNode][]=[
+    [current?.status==="available"&&current.observation?"trading.currentVenueEquity":"trading.latestVenueEquity",formatNumber(latest?.equity),venue(source)+" · "+formatTime(latest?.observed_at)],
+    ["trading.availableBalance",formatNumber(latest?.available_balance),venue(source)],
+    ["trading.usedMargin",formatNumber(latest?.used_margin),venue(source)],
+    ["trading.ledgerCash",formatNumber(data.account.current_cash),t("trading.ledgerIndependent")],
+  ];
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-hairline px-3 py-2.5 text-xs text-ink-secondary">
+      <span className="font-semibold text-ink">{engineType(data.account.engine_type)}</span>
+      <span>{t("trading.executionMode")} <b className="font-medium text-ink">{executionMode(data.account.execution_mode)}</b></span>
+      <span>{t("trading.accountActive")} <b className="font-medium text-ink">{status(data.account.is_active)}</b></span>
+      <span>{t("trading.autoTrading")} <b className="font-medium text-ink">{status(data.account.auto_trading_enabled)}</b></span>
+      <span>{t("trading.initialCapital")} <b className="font-medium text-ink tabular-nums">{formatNumber(data.account.initial_capital)}</b></span>
+      <span>{t("trading.frozenCash")} <b className="font-medium text-ink tabular-nums">{formatNumber(data.account.frozen_cash)}</b></span>
+    </div>
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-hairline bg-hairline lg:grid-cols-4">
+      {metrics.map(([label,value,caption])=><div key={label} className="min-w-0 space-y-2 bg-card px-4 py-4">
+        <p className="text-xs text-ink-secondary">{t(label)}</p>
+        <p className="break-words text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
+        <p className="text-xs text-ink-secondary">{caption}</p>
+      </div>)}
+    </div>
+    <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
+      <section className="min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-ink">{t("trading.equityHistory")}</h3>
+          <EquitySourceSelect source={source} select={select}/>
+        </div>
+        {source==="hyperliquid" && <SnapshotStatus status={data.hyperliquid_equity}/>}
+        {series.some(point=>point.equity!=null) ? <EquityChart series={series}/> :
+          <div className="flex min-h-48 items-center justify-center text-sm text-ink-secondary">{t("trading.empty")}</div>}
+        <p className="text-xs text-ink-secondary">{t("trading.observationCount")} · {series.length}{series.length>0&&" · "+t("trading.historicalSnapshot")}</p>
+      </section>
+      <section className="min-w-0 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="pb-3 text-sm font-semibold text-ink">{t("trading.latestVenueEquity")}</h3>
+        <div className="divide-y divide-hairline border-t border-hairline">
+          {(["binance","hyperliquid","ledger"] as const).map(item=>{
+            const live=item==="ledger"?undefined:data.venue_balances?.[item];
+            const observation=live?.observation??data.equity_history[item]?.[0];
+            return <button type="button" key={item} onClick={()=>select(item)} aria-pressed={item===source}
+              className="block w-full rounded-md py-3 text-start hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-sm font-medium"><span aria-hidden className={"size-2 rounded-full "+(item==="binance"?"bg-[#e6bd45]":item==="hyperliquid"?"bg-[#71c7b8]":"bg-ink-secondary")}/>{venue(item)}</span>
+                {item===source&&<span className="text-xs text-accent">{t("trading.selectedSource")}</span>}
+              </div>
+              <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums">{formatNumber(observation?.equity)}</p>
+              <p className="mt-1 text-xs text-ink-secondary">{observation?(t(live?.status==="available"&&live.observation?"trading.currentVenueEquity":"trading.historicalSnapshot")+" · "+formatTime(observation.observed_at)):t(item==="hyperliquid"&&data.hyperliquid_equity==="not_configured"?"trading.positionNotConfigured":"trading.empty")}</p>
+              {observation&&<p className="mt-1 text-xs text-ink-secondary">{t("trading.availableBalance")} {formatNumber(observation.available_balance)} · {t("trading.usedMargin")} {formatNumber(observation.used_margin)}</p>}
+            </button>;
+          })}
+        </div>
+        <p className="pt-2 text-xs leading-relaxed text-ink-secondary">{t("trading.separateEquityHelp")}</p>
+      </section>
+    </div>
+  </div>;
 }
 
 function FillRecords({ fills }: { fills: TradingFill[] }) {
@@ -365,7 +467,7 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
     <p className="text-xs text-ink-secondary">{t("trading.separateEquityHelp")}</p>
     {data && <Records columns={["quant.account","trading.executionMode","trading.ledger","trading.binanceEquity","trading.hyperliquidEquity"]}
       records={data.items.filter(item=>all||item.show_on_dashboard).map(item=>({key:item.id,cells:[
-        <button className="text-start underline underline-offset-2" onClick={()=>select(String(item.id))}>{item.name}</button>,item.execution_mode,
+        <button className="text-start underline underline-offset-2" onClick={()=>select(String(item.id))}>{item.name}</button>,executionMode(item.execution_mode),
         ...(["ledger","binance","hyperliquid"] as const).map(source=><div key={source}>
           <div>{formatNumber(item.equity[source]?.equity)}</div><time className="text-xs text-ink-secondary">{formatTime(item.equity[source]?.observed_at)}</time>
         </div>)
@@ -374,48 +476,52 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
   </Panel>;
 }
 
+const PORTFOLIO_TABS = [
+  ["overview","trading.assetsOverview"],["accounts","trading.accountOverview"],["history","trading.equityDetails"],
+  ["positions","trading.positions"],["openorders","trading.venueOpenOrders"],["orders","trading.orders"],
+  ["fills","trading.fills"],["exchangefills","trading.exchangeFillsTab"],["decisions","trading.decisionRecords"],["timeline","trading.dataTimeline"],
+] as const;
+type PortfolioTab = typeof PORTFOLIO_TABS[number][0];
+
 export function PortfolioWorkspace() {
+  const [tab,setTab]=useState<PortfolioTab>("overview");
+  const [sourceSelection,setSource]=useState<PortfolioSource>();
   const [timelineSource,setTimelineSource]=useState<QuantSource>("binance");
-  const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000);
-  const data = workspace.query?.data;
-  return <section className={PAGE}>
-    <AccountToolbar title="trading.portfolio" {...workspace} />
-    <AllAccountOverview revision={workspace.revision} select={workspace.selectAccount}/>
-    <PortfolioAccountStatus {...workspace} />
-    {data && <>
-      <AccountLinks accountId={data.account.id}/>
-      <Panel title="trading.accountStatus">
-        <Fields fields={[
-          ["trading.engineType", data.account.engine_type], ["trading.executionMode", data.account.execution_mode],
-          ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
-          ["trading.initialCapital", formatNumber(data.account.initial_capital)],
-          ["trading.ledgerCash", formatNumber(data.account.current_cash)],
-          ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
-        ]} />
-      </Panel>
-      <Panel title="trading.latestVenueEquity">
-        <div className="grid gap-3 sm:grid-cols-3">
-          {PORTFOLIO_SOURCES.map(source=>{
-            const current=source==="ledger"?undefined:data.venue_balances?.[source];
-            const latest=current?.observation??data.equity_history[source][0];
-            return <div key={source} className="min-w-0 rounded-lg border border-hairline p-3">
-              <h4 className="text-sm font-medium">{venue(source)}</h4>
-              <p className="text-xs text-ink-secondary">{t(current?.status==="available"?"trading.currentVenueEquity":"trading.latestVenueEquity")}</p>
-              <div className="my-2 text-xl font-semibold tabular-nums">{formatNumber(latest?.equity)}</div>
-              <Fields fields={[[ "trading.availableBalance",formatNumber(latest?.available_balance)],
-                ["trading.usedMargin",formatNumber(latest?.used_margin)],
-                ["trading.observedAt",formatTime(latest?.observed_at)]]}/>
-            </div>;
-          })}
-        </div>
-        <p className="text-sm text-ink-secondary">{t("trading.separateEquityHelp")}</p>
-      </Panel>
-      <EquityHistory key={data.account.id} history={data.equity_history} snapshot={data.hyperliquid_equity} />
-      <Panel title="trading.positions">
+  const workspace=useAccountWorkspace<TradingPortfolio>("portfolio",PORTFOLIO_LISTS,30_000);
+  const data=workspace.query?.data;
+  const source=sourceSelection??(["binance","hyperliquid","ledger"] as const).find(item=>
+    (item!=="ledger"&&data?.venue_balances?.[item]?.observation)||data?.equity_history[item]?.length)??"binance";
+  return <section className="mx-auto min-w-0 space-y-3">
+    <AccountToolbar title="trading.portfolio" {...workspace}/>
+    <nav role="tablist" aria-label={t("trading.portfolioSections")} className="sticky top-0 z-10 flex gap-1 overflow-x-auto border-b border-hairline bg-app pb-2">
+      {PORTFOLIO_TABS.map(([id,label],index)=><button key={id} type="button" role="tab" id={"portfolio-tab-"+id}
+        aria-selected={tab===id} aria-controls={"portfolio-panel-"+id} tabIndex={tab===id?0:-1}
+        className={"shrink-0 whitespace-nowrap rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-focus "+(tab===id?"border-hairline bg-raised text-ink ring-inset ring-1 ring-accent/30":"border-transparent text-ink-secondary hover:bg-raised hover:text-ink")}
+        onClick={()=>setTab(id)} onKeyDown={event=>{
+          const next=event.key==="ArrowRight"?(index+1)%PORTFOLIO_TABS.length:event.key==="ArrowLeft"?(index+PORTFOLIO_TABS.length-1)%PORTFOLIO_TABS.length:event.key==="Home"?0:event.key==="End"?PORTFOLIO_TABS.length-1:null;
+          if(next!==null){event.preventDefault();const id=PORTFOLIO_TABS[next][0];setTab(id);document.getElementById("portfolio-tab-"+id)?.focus()}
+        }}>{t(label)}</button>)}
+    </nav>
+    <PortfolioAccountStatus {...workspace}/>
+    <div role="tabpanel" id={"portfolio-panel-"+tab} aria-labelledby={"portfolio-tab-"+tab} className="min-w-0 space-y-3">
+      {tab==="accounts" && <AllAccountOverview revision={workspace.revision} select={id=>{workspace.selectAccount(id);setTab("overview")}}/>}
+      {data && <>
+      {tab==="overview" && <PortfolioAssets data={data} source={source} select={setSource}/>}
+      {tab==="accounts" && <>
+        <Panel title="trading.accountStatus"><Fields fields={[
+          ["trading.engineType",engineType(data.account.engine_type)],["trading.executionMode",executionMode(data.account.execution_mode)],
+          ["trading.accountActive",status(data.account.is_active)],["trading.autoTrading",status(data.account.auto_trading_enabled)],
+          ["trading.initialCapital",formatNumber(data.account.initial_capital)],["trading.ledgerCash",formatNumber(data.account.current_cash)],
+          ["trading.frozenCash",formatNumber(data.account.frozen_cash)]
+        ]}/></Panel>
+        <AccountLinks accountId={data.account.id}/>
+      </>}
+      {tab==="history" && <EquityHistory history={data.equity_history} snapshot={data.hyperliquid_equity} source={source} select={setSource}/>}
+      {tab==="positions" && <Panel title="trading.positions">
         <PositionObservations coverage={data.position_coverage} />
         <PositionRecords positions={data.positions} />
-      </Panel>
-      <Panel title="trading.venueOpenOrders">
+      </Panel>}
+      {tab==="openorders" && <Panel title="trading.venueOpenOrders">
         <PositionObservations coverage={{ hyperliquid: data.open_orders.hyperliquid.status, binance: data.open_orders.binance.status }} />
         <Records columns={["trading.order", "trading.source", "quant.symbol", "trading.side", "trading.orderType",
           "trading.quantity", "trading.price", "trading.triggerPrice", "trading.reduceOnly", "trading.observedAt"]}
@@ -426,32 +532,33 @@ export function PortfolioWorkspace() {
               status(order.reduce_only), formatTime(order.observed_at),
             ],
           })))} />
-      </Panel>
-      <Panel title="trading.orders">
+      </Panel>}
+      {tab==="orders" && <Panel title="trading.orders">
         <Records columns={["trading.order", "quant.symbol", "trading.side", "trading.quantity",
           "trading.executedQuantity", "trading.price", "trading.state", "trading.observedAt"]}
           records={data.orders.map((order) => ({ key: order.id, cells: [
             order.order_no, order.symbol, order.side, formatNumber(order.quantity), formatNumber(order.filled_quantity),
             formatNumber(order.price), order.state, formatTime(order.observed_at),
           ] }))} />
-      </Panel>
-      <Panel title="trading.fills"><FillRecords fills={data.fills} /></Panel>
-      <Panel title="trading.recentDecisions"><RunRecords runs={data.decisions??[]}/></Panel>
-      <Panel title="collection.timeline">
+      </Panel>}
+      {tab==="fills" && <Panel title="trading.fills"><FillRecords fills={data.fills} /></Panel>}
+      {tab==="decisions" && <Panel title="trading.recentDecisions"><RunRecords runs={data.decisions??[]}/></Panel>}
+      {tab==="timeline" && <Panel title="collection.timeline">
         <label className="flex items-center gap-2 text-sm">{t("trading.source")}
           <select className={CONTROL} value={timelineSource} onChange={event=>setTimelineSource(event.target.value as QuantSource)}>
             <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
           </select>
         </label>
         <CollectionTimeline key={data.account.id+":"+timelineSource} source={timelineSource} revision={workspace.revision} fixedAccount={data.account.id}/>
-      </Panel>
-      <Panel title="trading.exchangeFills">
+      </Panel>}
+      {tab==="exchangefills" && <Panel title="trading.exchangeFills">
         {data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
           <p className="text-sm text-ink-secondary">
             {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
           </p>}
-      </Panel>
-    </>}
+      </Panel>}
+      </>}
+    </div>
   </section>;
 }
 
@@ -473,8 +580,8 @@ export function ManualTradingWorkspace() {
           </select>
         </label>
         <Fields fields={[
-          ["trading.engineType",data.account.engine_type],
-          ["trading.executionMode",data.account.execution_mode],
+          ["trading.engineType",engineType(data.account.engine_type)],
+          ["trading.executionMode",executionMode(data.account.execution_mode)],
           ["trading.equity",formatNumber((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.equity)],
           ["trading.availableBalance",formatNumber((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.available_balance)],
           ["trading.usedMargin",formatNumber((data.venue_balances?.[source]?.observation??data.equity_history[source][0])?.used_margin)],
@@ -502,7 +609,7 @@ function BindingRecords({ bindings }: { bindings: TradingBinding[] }) {
   return <Records columns={["trading.source", "trading.environment", "trading.engineType",
     "trading.authorized", "trading.state", "trading.observedAt"]}
     records={bindings.map((item) => ({ key: item.id, cells: [
-      venue(item.exchange), item.environment, item.engine_type, status(item.write_enabled), item.status, formatTime(item.verified_at),
+      venue(item.exchange), item.environment, engineType(item.engine_type), status(item.write_enabled), item.status, formatTime(item.verified_at),
     ] }))} />;
 }
 
@@ -518,7 +625,7 @@ export function TraderWorkspace() {
       <AccountLinks accountId={data.account.id}/>
       <Panel title="trading.accountStatus">
         <Fields fields={[
-          ["trading.engineType", data.account.engine_type], ["trading.executionMode", data.account.execution_mode],
+          ["trading.engineType", engineType(data.account.engine_type)], ["trading.executionMode", executionMode(data.account.execution_mode)],
           ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
           ["trading.maxLeverage", formatNumber(data.account.max_leverage)], ["trading.defaultLeverage", formatNumber(data.account.default_leverage)],
         ]} />
@@ -548,7 +655,7 @@ export function TraderWorkspace() {
         <Fields fields={[["trading.workerHeartbeat", formatTime(data.worker_heartbeat_at)]]} />
         <Records columns={["trading.event", "trading.source", "quant.symbol", "trading.state", "trading.reason", "trading.observedAt"]}
           records={data.cycles.map((item) => ({ key: item.id, cells: [
-            item.event_type, venue(item.market_source), item.symbol, item.status, item.reason, formatTime(item.occurred_at),
+            businessState(item.event_type), venue(item.market_source), item.symbol, businessState(item.status), businessState(item.reason), formatTime(item.occurred_at),
           ] }))} />
       </Panel>}
       {data.account.engine_type==="FACTOR_DRIVEN" && <MarketProfilePanel key={data.account.id} account={data.account.id}/>}
@@ -1013,8 +1120,8 @@ function CreateTrader({ onCreated }: { onCreated: (id: number) => void }) {
           </label>
           <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.engineType")}
             <select className={CONTROL} name="engine_type" defaultValue="FACTOR_DRIVEN">
-              <option value="FACTOR_DRIVEN">Adaptive · SHADOW</option>
-              <option value="CONFIG_DRIVEN">Classic · CONFIG_DRIVEN</option>
+              <option value="FACTOR_DRIVEN">{t("trading.factorEngine")}</option>
+              <option value="CONFIG_DRIVEN">{t("trading.configEngine")}</option>
             </select>
           </label>
           <TraderMarketSelect name="exchange" />
@@ -1438,9 +1545,9 @@ export function RiskWorkspace() {
         snapshots={data.review_snapshots} />}
       <Panel title="trading.riskRuntime">
         <Fields fields={[
-          ["trading.engineType", data.engine_type],
+          ["trading.engineType", engineType(data.engine_type)],
           ["trading.source",venue(data.risk_source??null)],
-          ["trading.executionMode",data.execution_mode],
+          ["trading.executionMode",executionMode(data.execution_mode)],
           ["trading.reportedReady", data.heartbeat && status(data.heartbeat.reported_ready)],
           ["trading.latestHeartbeat", formatTime(data.heartbeat?.completed_at)],
           ["trading.liveMandate", data.mandate && status(data.mandate.enabled)],
@@ -1488,7 +1595,7 @@ export function RiskWorkspace() {
       </Panel>}
       {data.local_authorization && <Panel title="trading.localAuthorization">
         <Fields fields={[
-          ["trading.state", data.local_authorization.scope],
+          ["trading.state", executionMode(data.local_authorization.scope)],
           ["trading.reason", [...data.local_authorization.local_blockers, ...data.local_authorization.remaining_gates].join(", ")],
           ["trading.observedAt", formatTime(data.local_authorization.checked_at)],
         ]} />
@@ -1501,8 +1608,8 @@ export function RiskWorkspace() {
         <Records columns={["trading.strategy", "trading.state", "trading.reason", "trading.shadowObservedSeconds",
           "trading.shadowClosedTrades", "trading.observedAt"]}
           records={data.admissions.map((item) => ({ key: item.id, cells: [
-            item.strategy_name, item.state, <div className="space-y-1">
-              <div>{item.shadow_blockers?.length ? item.shadow_blockers.join(", ") : item.reason}</div>
+            item.strategy_name, admissionState(item.state), <div className="space-y-1">
+              <div>{item.shadow_blockers?.length ? item.shadow_blockers.map(businessState).join(" · ") : businessState(item.reason)}</div>
               {item.revalidation_required && <p>{t("trading.revalidationRequired")}</p>}
               {item.revalidation_job && <p className="break-all">{t("strategy.revalidationStatus")} · {[item.revalidation_job.state,item.revalidation_job.conclusion,item.revalidation_job.error_code,item.revalidation_job.job_id].filter(Boolean).join(" · ")}</p>}
               {item.shadow_gate_preview && <details><summary className="cursor-pointer">{t("trading.shadowGatePreview")}</summary>
@@ -1562,7 +1669,7 @@ export function RiskWorkspace() {
       <Panel title="trading.riskEvents">
         <Records columns={["trading.event", "quant.symbol", "trading.reason", "trading.observedAt"]}
           records={data.events.map((item) => ({ key: item.id, cells: [
-            item.event_type, item.symbol, item.error_code ?? item.reason, formatTime(item.occurred_at),
+            businessState(item.event_type), item.symbol, businessState(item.error_code ?? item.reason), formatTime(item.occurred_at),
           ] }))} />
       </Panel>
     </>}
@@ -1946,7 +2053,7 @@ export function AttributionWorkspace() {
         <Records columns={["trading.strategy", "trading.executionMode", "trading.reconciledLedgers", "trading.ledgerNetPnl"]}
           records={data.strategy_performance.map((item) => ({
             key: item.strategy_version_id + "/" + item.execution_mode,
-            cells: [item.strategy_version_id, item.execution_mode, item.ledger_count, formatNumber(item.net_pnl)],
+            cells: [item.strategy_version_id, executionMode(item.execution_mode), item.ledger_count, formatNumber(item.net_pnl)],
           }))} />
       </Panel>
       <Panel title="trading.plans">
@@ -1954,7 +2061,7 @@ export function AttributionWorkspace() {
           "trading.quantity", "trading.entryPrice", "trading.stopPrice", "trading.takeProfitPrice",
           "trading.expiresAt", "trading.observedAt", "trading.costBreakdown", "trading.action"]}
           records={data.plans.map((item) => ({ key: item.id, cells: [
-            item.symbol, item.origin_strategy_version_id, item.execution_mode, item.state,
+            item.symbol, item.origin_strategy_version_id, executionMode(item.execution_mode), item.state,
             formatNumber(item.remaining_quantity), formatNumber(item.average_cost),
             formatNumber(item.stop_loss), formatNumber(item.take_profit),
             item.expires_at && formatTime(Number(item.expires_at)), formatTime(item.created_at),
@@ -1992,7 +2099,7 @@ function PlanEvents({ events }: { events: TradingAttribution["plan_events"] }) {
     </summary>
     <Records columns={["trading.event", "trading.state", "trading.reason", "trading.revision", "trading.observedAt"]}
       records={events.map((event) => ({ key: event.id, cells: [
-        event.event_type, [event.old_state, event.new_state].filter(Boolean).join(" → ") || null,
+        businessState(event.event_type), [event.old_state, event.new_state].filter(Boolean).map(businessState).join(" → ") || null,
         event.reason, event.revision, formatTime(event.occurred_at),
       ] }))} />
   </details>;
