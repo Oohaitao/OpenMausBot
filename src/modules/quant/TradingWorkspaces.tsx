@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ColorType, AreaSeries, createChart, type UTCTimestamp } from "lightweight-charts";
-import { RotateCw, Inbox } from "lucide-react";
+import { RotateCw, Inbox, Wallet, Landmark, Shield, ChartNoAxesCombined, ArrowUpRight, ArrowDownRight } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
@@ -15,6 +15,7 @@ import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
 import { quantHref,quantAccountId } from "./location";
+import "./portfolio.css";
 
 const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
 const TRADER_LISTS = ["agents", "bindings", "active_strategies", "cycles"] as const;
@@ -97,7 +98,7 @@ function businessState(value:string|null|undefined) {
 }
 
 function Panel({ title, children }: { title: LocaleKey; children: ReactNode }) {
-  return <section className="min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4">
+  return <section className="q-panel min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4">
     <h3 className="text-sm font-semibold text-ink">{t(title)}</h3>
     {children}
   </section>;
@@ -117,7 +118,7 @@ function Records({ columns, records }: {
   records: { key: string | number; cells: ReactNode[] }[];
 }) {
   if (!records.length) return <div className="flex min-h-36 flex-col items-center justify-center gap-2 text-sm text-ink-secondary"><Inbox size={22} aria-hidden="true"/>{t("trading.empty")}</div>;
-  return <div className="max-h-[58vh] overflow-auto overscroll-contain rounded-md">
+  return <div className="q-records max-h-[58vh] overflow-auto overscroll-contain rounded-md">
     <table className="w-full text-start text-sm tabular-nums">
       <thead className="sticky top-0 z-[1] border-y border-hairline bg-card text-ink-secondary"><tr>
         {columns.map((column) => <th key={column} scope="col" className="whitespace-nowrap px-3 py-2.5 text-start text-xs font-medium">
@@ -330,24 +331,27 @@ function EquityChart({ series }: { series: TradingEquity[] }) {
     if (points.size === 0) return;
     const style = getComputedStyle(element);
     const color = (name: string) => style.getPropertyValue("--color-" + name).trim();
-    const grid = color("hairline");
-    const units = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
+    const grid = style.getPropertyValue("--q-line").trim() || color("hairline");
+    const page = style.getPropertyValue("--q-page").trim() || color("card");
+    const accent = style.getPropertyValue("--q-accent").trim() || color("accent");
+    const muted = style.getPropertyValue("--q-muted").trim() || color("ink-secondary");
+    const units = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
     const chart = createChart(element, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: color("card") }, textColor: color("ink-secondary") },
-      grid: { vertLines: { visible: false }, horzLines: { color: grid } },
+      layout: { background: { type: ColorType.Solid, color: page }, textColor: muted, fontSize: 12 },
+      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
       rightPriceScale: { borderColor: grid },
       timeScale: { borderColor: grid, timeVisible: true },
       localization: { locale, priceFormatter: (value: number) => units.format(value) },
     });
-    chart.addSeries(AreaSeries, { lineColor: color("accent"), lineWidth: 2, topColor: "rgba(56,139,253,0.22)", bottomColor: "rgba(56,139,253,0.01)", priceLineVisible: false }).setData(
+    chart.addSeries(AreaSeries, { lineColor: accent, lineWidth: 2, topColor: "rgba(128,80,232,0.25)", bottomColor: "rgba(128,80,232,0.015)", priceLineVisible: false, lastValueVisible: false }).setData(
       Array.from(points, ([time, value]) => ({ time, value })).sort((left, right) => left.time - right.time),
     );
     chart.timeScale().fitContent();
     return () => chart.remove();
   }, [locale, series, theme]);
 
-  return <div className="h-[min(34vh,320px)] min-h-48 w-full" ref={host} role="img" aria-label={t("trading.equityHistory")} />;
+  return <div className="q-chart-canvas" ref={host} role="img" aria-label={t("trading.equityHistory")} />;
 }
 
 function SnapshotStatus({ status }: { status: TradingPortfolio["hyperliquid_equity"] }) {
@@ -388,58 +392,60 @@ function PortfolioAssets({data,source,select}: {
   const current=source==="ledger"?undefined:data.venue_balances?.[source];
   const latest=current?.observation??data.equity_history[source]?.[0];
   const series=data.equity_history[source]??[];
-  const metrics:[LocaleKey,ReactNode,ReactNode][]=[
-    [current?.status==="available"&&current.observation?"trading.currentVenueEquity":"trading.latestVenueEquity",formatNumber(latest?.equity),venue(source)+" · "+formatTime(latest?.observed_at)],
-    ["trading.availableBalance",formatNumber(latest?.available_balance),venue(source)],
-    ["trading.usedMargin",formatNumber(latest?.used_margin),venue(source)],
-    ["trading.ledgerCash",formatNumber(data.account.current_cash),t("trading.ledgerIndependent")],
-  ];
-  return <div className="space-y-3">
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-hairline px-3 py-2.5 text-xs text-ink-secondary">
-      <span className="font-semibold text-ink">{engineType(data.account.engine_type)}</span>
-      <span>{t("trading.executionMode")} <b className="font-medium text-ink">{executionMode(data.account.execution_mode)}</b></span>
-      <span>{t("trading.accountActive")} <b className="font-medium text-ink">{status(data.account.is_active)}</b></span>
-      <span>{t("trading.autoTrading")} <b className="font-medium text-ink">{status(data.account.auto_trading_enabled)}</b></span>
-      <span>{t("trading.initialCapital")} <b className="font-medium text-ink tabular-nums">{formatNumber(data.account.initial_capital)}</b></span>
-      <span>{t("trading.frozenCash")} <b className="font-medium text-ink tabular-nums">{formatNumber(data.account.frozen_cash)}</b></span>
+  // Change is strictly between recorded points, not investment return or PnL.
+  const observed=series.filter(point=>point.equity!=null&&Number.isFinite(Number(point.equity))&&Number.isFinite(Date.parse(point.observed_at)))
+    .sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at));
+  const first=observed[0], last=observed.at(-1);
+  const change=observed.length>1&&Number(first.equity)>0?(Number(last!.equity)-Number(first.equity))/Number(first.equity):null;
+  const money=(value:string|number|null|undefined)=>value==null||!Number.isFinite(Number(value))?"—":new Intl.NumberFormat(intlLocale(),{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(value));
+  const metrics=[
+    {label:current?.status==="available"&&current.observation?"trading.currentVenueEquity":"trading.latestVenueEquity",value:latest?.equity,note:venue(source)+" · "+formatTime(latest?.observed_at),icon:ChartNoAxesCombined},
+    {label:"trading.availableBalance",value:latest?.available_balance,note:venue(source),icon:Wallet},
+    {label:"trading.usedMargin",value:latest?.used_margin,note:venue(source),icon:Shield},
+    {label:"trading.ledgerCash",value:data.account.current_cash,note:t("trading.ledgerIndependent"),icon:Landmark},
+  ] as const;
+  return <div>
+    <div className="q-statusline">
+      <span className="q-status-tag"><i/>{engineType(data.account.engine_type)}</span>
+      <span>{t("trading.executionMode")} <b>{executionMode(data.account.execution_mode)}</b></span>
+      <span>{t("trading.autoTrading")} <b>{status(data.account.auto_trading_enabled)}</b></span>
+      <span>{t("trading.initialCapital")} <b>{money(data.account.initial_capital)}</b></span>
+      <span>{t("trading.frozenCash")} <b>{money(data.account.frozen_cash)}</b></span>
     </div>
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-hairline bg-hairline lg:grid-cols-4">
-      {metrics.map(([label,value,caption])=><div key={label} className="min-w-0 space-y-2 bg-card px-4 py-4">
-        <p className="text-xs text-ink-secondary">{t(label)}</p>
-        <p className="break-words text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
-        <p className="text-xs text-ink-secondary">{caption}</p>
-      </div>)}
+    <div className="q-kpis">
+      {metrics.map(({label,value,note,icon:Icon})=><section key={label} className="q-kpi">
+        <div className="q-kpi-label"><span className="q-kpi-icon"><Icon size={15} aria-hidden="true"/></span>{t(label)}</div>
+        <span className="q-kpi-value" title={formatNumber(value)}>{money(value)}</span>
+        <div className="q-kpi-note">{note}</div>
+      </section>)}
     </div>
-    <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
-      <section className="min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-ink">{t("trading.equityHistory")}</h3>
-          <EquitySourceSelect source={source} select={select}/>
+    <div className="q-analysis">
+      <section className="q-chart">
+        <div className="q-section-head"><h3 className="q-section-title">{t("trading.equityHistory")}</h3><EquitySourceSelect source={source} select={select}/></div>
+        <div className="q-chart-summary">
+          <span className="q-chart-value" title={formatNumber(last?.equity)}>{money(last?.equity)}</span>
+          {change!=null&&<><span className="q-delta" data-negative={change<0}>{change<0?<ArrowDownRight size={15}/>:<ArrowUpRight size={15}/>} {change>0?"+":""}{formatNumber(change,true)}</span><span className="q-subtitle">{t("trading.equityChange")} · {formatTime(first?.observed_at)} – {formatTime(last?.observed_at)}</span></>}
         </div>
         {source==="hyperliquid" && <SnapshotStatus status={data.hyperliquid_equity}/>}
-        {series.some(point=>point.equity!=null) ? <EquityChart series={series}/> :
-          <div className="flex min-h-48 items-center justify-center text-sm text-ink-secondary">{t("trading.empty")}</div>}
-        <p className="text-xs text-ink-secondary">{t("trading.observationCount")} · {series.length}{series.length>0&&" · "+t("trading.historicalSnapshot")}</p>
+        {observed.length ? <EquityChart series={series}/> : <div className="q-chart-canvas flex items-center justify-center q-subtitle">{t("trading.empty")}</div>}
+        <div className="q-chart-foot"><span>{t("trading.observationCount")} · {observed.length}</span><span>{t("trading.historicalSnapshot")}</span></div>
       </section>
-      <section className="min-w-0 rounded-xl border border-hairline bg-card p-4">
-        <h3 className="pb-3 text-sm font-semibold text-ink">{t("trading.latestVenueEquity")}</h3>
-        <div className="divide-y divide-hairline border-t border-hairline">
-          {(["binance","hyperliquid","ledger"] as const).map(item=>{
-            const live=item==="ledger"?undefined:data.venue_balances?.[item];
-            const observation=live?.observation??data.equity_history[item]?.[0];
-            return <button type="button" key={item} onClick={()=>select(item)} aria-pressed={item===source}
-              className="block w-full rounded-md py-3 text-start hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-sm font-medium"><span aria-hidden className={"size-2 rounded-full "+(item==="binance"?"bg-[#e6bd45]":item==="hyperliquid"?"bg-[#71c7b8]":"bg-ink-secondary")}/>{venue(item)}</span>
-                {item===source&&<span className="text-xs text-accent">{t("trading.selectedSource")}</span>}
-              </div>
-              <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums">{formatNumber(observation?.equity)}</p>
-              <p className="mt-1 text-xs text-ink-secondary">{observation?(t(live?.status==="available"&&live.observation?"trading.currentVenueEquity":"trading.historicalSnapshot")+" · "+formatTime(observation.observed_at)):t(item==="hyperliquid"&&data.hyperliquid_equity==="not_configured"?"trading.positionNotConfigured":"trading.empty")}</p>
-              {observation&&<p className="mt-1 text-xs text-ink-secondary">{t("trading.availableBalance")} {formatNumber(observation.available_balance)} · {t("trading.usedMargin")} {formatNumber(observation.used_margin)}</p>}
-            </button>;
-          })}
-        </div>
-        <p className="pt-2 text-xs leading-relaxed text-ink-secondary">{t("trading.separateEquityHelp")}</p>
+      <section className="q-venues">
+        <div className="q-section-head"><h3 className="q-section-title">{t("trading.latestVenueEquity")}</h3></div>
+        {(["binance","hyperliquid","ledger"] as const).map(item=>{
+          const live=item==="ledger"?undefined:data.venue_balances?.[item];
+          const observation=live?.observation??data.equity_history[item]?.[0];
+          return <button type="button" key={item} onClick={()=>select(item)} aria-pressed={item===source} className="q-venue focus-visible:outline-2 focus-visible:outline-focus">
+            <div className="flex items-center justify-between gap-2">
+              <span className="q-venue-name"><span className="q-venue-dot" style={{background:item==="binance"?"#eba542":item==="hyperliquid"?"#b5e47d":undefined}}/>{venue(item)}</span>
+              {item===source&&<span className="q-status-tag">{t("trading.selectedSource")}</span>}
+            </div>
+            <p className="q-venue-value" title={formatNumber(observation?.equity)}>{money(observation?.equity)}</p>
+            <p className="q-venue-details">{observation?(t(live?.status==="available"&&live.observation?"trading.currentVenueEquity":"trading.historicalSnapshot")+" · "+formatTime(observation.observed_at)):t(item==="hyperliquid"&&data.hyperliquid_equity==="not_configured"?"trading.positionNotConfigured":"trading.empty")}</p>
+            {observation&&<div className="q-venue-details-grid q-venue-details"><div>{t("trading.availableBalance")}<b>{money(observation.available_balance)}</b></div><div>{t("trading.usedMargin")}<b>{money(observation.used_margin)}</b></div></div>}
+          </button>;
+        })}
+        <p className="q-section-note">{t("trading.separateEquityHelp")}</p>
       </section>
     </div>
   </div>;
@@ -484,6 +490,7 @@ const PORTFOLIO_TABS = [
 type PortfolioTab = typeof PORTFOLIO_TABS[number][0];
 
 export function PortfolioWorkspace() {
+  const scheme=useColorScheme();
   const [tab,setTab]=useState<PortfolioTab>("overview");
   const [sourceSelection,setSource]=useState<PortfolioSource>();
   const [timelineSource,setTimelineSource]=useState<QuantSource>("binance");
@@ -491,19 +498,19 @@ export function PortfolioWorkspace() {
   const data=workspace.query?.data;
   const source=sourceSelection??(["binance","hyperliquid","ledger"] as const).find(item=>
     (item!=="ledger"&&data?.venue_balances?.[item]?.observation)||data?.equity_history[item]?.length)??"binance";
-  return <section className="mx-auto min-w-0 space-y-3">
+  return <section className="quant-portfolio" data-look={scheme==="dark"?"midnight":"studio"}>
     <AccountToolbar title="trading.portfolio" {...workspace}/>
-    <nav role="tablist" aria-label={t("trading.portfolioSections")} className="sticky top-0 z-10 flex gap-1 overflow-x-auto border-b border-hairline bg-app pb-2">
+    <nav role="tablist" aria-label={t("trading.portfolioSections")} className="q-tabs">
       {PORTFOLIO_TABS.map(([id,label],index)=><button key={id} type="button" role="tab" id={"portfolio-tab-"+id}
         aria-selected={tab===id} aria-controls={"portfolio-panel-"+id} tabIndex={tab===id?0:-1}
-        className={"shrink-0 whitespace-nowrap rounded-md border px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-focus "+(tab===id?"border-hairline bg-raised text-ink ring-inset ring-1 ring-accent/30":"border-transparent text-ink-secondary hover:bg-raised hover:text-ink")}
+        className="q-tab"
         onClick={()=>setTab(id)} onKeyDown={event=>{
           const next=event.key==="ArrowRight"?(index+1)%PORTFOLIO_TABS.length:event.key==="ArrowLeft"?(index+PORTFOLIO_TABS.length-1)%PORTFOLIO_TABS.length:event.key==="Home"?0:event.key==="End"?PORTFOLIO_TABS.length-1:null;
           if(next!==null){event.preventDefault();const id=PORTFOLIO_TABS[next][0];setTab(id);document.getElementById("portfolio-tab-"+id)?.focus()}
         }}>{t(label)}</button>)}
     </nav>
     <PortfolioAccountStatus {...workspace}/>
-    <div role="tabpanel" id={"portfolio-panel-"+tab} aria-labelledby={"portfolio-tab-"+tab} className="min-w-0 space-y-3">
+    <div role="tabpanel" id={"portfolio-panel-"+tab} aria-labelledby={"portfolio-tab-"+tab} className="q-body space-y-3">
       {tab==="accounts" && <AllAccountOverview revision={workspace.revision} select={id=>{workspace.selectAccount(id);setTab("overview")}}/>}
       {data && <>
       {tab==="overview" && <PortfolioAssets data={data} source={source} select={setSource}/>}
