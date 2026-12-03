@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { RotateCw } from "lucide-react";
+import { RotateCw, ChevronDown, Check } from "lucide-react";
 import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot, type QuantMarketTicker, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "@/components/ToolPageShell";
 import { MessageBoundary } from "@/components/MessageBoundary";
 import { intlLocale, t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { CHART_TYPES, MarketChart, OVERLAYS, type ChartType, type Overlay } from "./MarketChart";
-import { QUANT_PAGES, quantHref, readMarketFilters, saveMarketFilters, useQuantPage } from "./location";
+import { QUANT_PAGES, quantHref, readMarketFilters, saveMarketFilters, useQuantPage, PORTFOLIO_TABS, readPortfolioTab, portfolioHref, type PortfolioTab } from "./location";
 import { FactorWorkspace } from "./FactorWorkspace";
 import { CollectionWorkspace } from "./CollectionWorkspace";
 import { StrategyWorkspace } from "./StrategyWorkspace";
@@ -39,6 +39,28 @@ export function QuantPage() {
   const dispatch = useStoreDispatch();
   const back = useRef<HTMLButtonElement>(null);
   const page = useQuantPage();
+  const [portfolioTab,setPortfolioTab]=useState(readPortfolioTab);
+  const [portfolioMenuOpen,setPortfolioMenuOpen]=useState(false);
+  const portfolioMenu=useRef<HTMLDivElement>(null);
+  const portfolioTrigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    const sync=()=>{setPortfolioTab(readPortfolioTab());setPortfolioMenuOpen(false)};
+    window.addEventListener("hashchange",sync);
+    return ()=>window.removeEventListener("hashchange",sync);
+  },[]);
+  useEffect(()=>{
+    if(!portfolioMenuOpen)return;
+    const closeOutside=(event:PointerEvent)=>{if(!portfolioMenu.current?.contains(event.target as Node))setPortfolioMenuOpen(false)};
+    const escape=(event:KeyboardEvent)=>{if(event.key==="Escape"){setPortfolioMenuOpen(false);portfolioTrigger.current?.focus()}};
+    document.addEventListener("pointerdown",closeOutside);
+    document.addEventListener("keydown",escape);
+    return ()=>{document.removeEventListener("pointerdown",closeOutside);document.removeEventListener("keydown",escape)};
+  },[portfolioMenuOpen]);
+  function choosePortfolio(tab:PortfolioTab){
+    setPortfolioTab(tab);
+    setPortfolioMenuOpen(false);
+    location.hash=portfolioHref(tab);
+  }
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
   return <ToolPage label={t("quant.title")}>
@@ -46,10 +68,36 @@ export function QuantPage() {
       <h1 className={TOOL_PAGE_TITLE}>{t("quant.title")}</h1>
     </ToolPageHeader>
     <nav aria-label={t("quant.title")} className="flex flex-wrap gap-2 border-b border-hairline px-4 py-2 sm:px-6">
-      {QUANT_PAGES.map((item) => <a key={item} href={quantHref(item)} aria-current={page === item ? "page" : undefined}
-        className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus">
-        {t(PAGE_LABELS[item])}
-      </a>)}
+      {QUANT_PAGES.map((item) => item==="portfolio"?
+        <div key={item} ref={portfolioMenu} className="relative">
+          <button ref={portfolioTrigger} type="button" aria-expanded={portfolioMenuOpen} aria-controls="quant-portfolio-menu"
+            aria-current={page==="portfolio"?"page":undefined}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus"
+            onClick={()=>setPortfolioMenuOpen(v=>!v)}
+            onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();setPortfolioMenuOpen(true);requestAnimationFrame(()=>portfolioMenu.current?.querySelector<HTMLAnchorElement>("a")?.focus())}}}>
+            {t(PAGE_LABELS.portfolio)}<ChevronDown size={13} aria-hidden="true" className={portfolioMenuOpen?"rotate-180":""}/>
+          </button>
+          {portfolioMenuOpen&&<div id="quant-portfolio-menu" aria-label={t("trading.portfolioSections")}
+            className="absolute start-0 top-full z-40 mt-1 max-h-[min(70vh,440px)] min-w-48 overflow-y-auto rounded-xl border border-hairline bg-card p-1.5 shadow-xl"
+            onKeyDown={event=>{
+              if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
+              const links=Array.from(event.currentTarget.querySelectorAll("a"));
+              const index=links.indexOf(document.activeElement as HTMLAnchorElement);
+              event.preventDefault();
+              links[event.key==="Home"?0:event.key==="End"?links.length-1:(index+(event.key==="ArrowDown"?1:-1)+links.length)%links.length]?.focus();
+            }}>
+            {PORTFOLIO_TABS.map(([id,label])=><a key={id} href={portfolioHref(id)}
+              aria-current={page==="portfolio"&&portfolioTab===id?"page":undefined}
+              className="flex min-h-9 items-center justify-between gap-4 rounded-md px-3 py-2 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus"
+              onClick={event=>{if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();choosePortfolio(id);portfolioTrigger.current?.focus()}}}>
+              {t(label)}{page==="portfolio"&&portfolioTab===id&&<Check size={14} className="text-accent" aria-hidden="true"/>}
+            </a>)}
+          </div>}
+        </div>:
+        <a key={item} href={quantHref(item)} aria-current={page === item ? "page" : undefined}
+          className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus">
+          {t(PAGE_LABELS[item])}
+        </a>)}
     </nav>
     <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
       <MessageBoundary key={page} fallbackText={t("quant.unavailable")}>
@@ -57,7 +105,7 @@ export function QuantPage() {
         {page === "factors" && <FactorWorkspace />}
         {page === "collection" && <CollectionWorkspace />}
         {page === "strategy" && <StrategyWorkspace />}
-        {page === "portfolio" && <PortfolioWorkspace />}
+        {page === "portfolio" && <PortfolioWorkspace tab={portfolioTab} setTab={choosePortfolio} />}
         {page === "manual" && <ManualTradingWorkspace />}
         {page === "macro" && <MacroWorkspace />}
         {page === "signals" && <SignalWorkspace />}

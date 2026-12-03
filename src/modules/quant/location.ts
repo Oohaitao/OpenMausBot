@@ -5,6 +5,25 @@ import type { Action, AppState } from "@/state/store";
 export const QUANT_PAGES = ["portfolio", "manual", "market", "macro", "trader", "factors", "strategy", "signals", "attribution", "exchanges", "risk", "collection", "diagnostics", "settings"] as const;
 type QuantPageId = typeof QUANT_PAGES[number];
 
+export const PORTFOLIO_TABS = [
+  ["overview","trading.assetsOverview"],["accounts","trading.accountOverview"],["history","trading.equityDetails"],
+  ["positions","trading.positions"],["openorders","trading.venueOpenOrders"],["orders","trading.orders"],
+  ["fills","trading.fills"],["exchangefills","trading.exchangeFillsTab"],["decisions","trading.decisionRecords"],["timeline","trading.dataTimeline"],
+] as const;
+export type PortfolioTab = typeof PORTFOLIO_TABS[number][0];
+
+export function readPortfolioTab(): PortfolioTab {
+  const tab=new URLSearchParams(location.hash.split("?")[1]).get("section");
+  return PORTFOLIO_TABS.find(([id])=>id===tab)?.[0]??"overview";
+}
+
+export function portfolioHref(tab:PortfolioTab): string {
+  const query=location.hash.startsWith("#quant/portfolio")
+    ? new URLSearchParams(location.hash.split("?")[1]) : new URLSearchParams();
+  if(tab==="overview")query.delete("section");else query.set("section",tab);
+  return "#quant/portfolio"+(query.size?"?"+query.toString():"");
+}
+
 export const quantHref = (page: QuantPageId, accountId?:number) => `#quant/${page}`+(accountId ? "?account_id="+accountId : "");
 export const quantAccountId = () => new URLSearchParams(location.hash.split("?")[1]).get("account_id") ?? "";
 

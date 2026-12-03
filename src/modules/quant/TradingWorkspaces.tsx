@@ -14,7 +14,7 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
-import { quantHref,quantAccountId } from "./location";
+import { quantHref,quantAccountId,PORTFOLIO_TABS,type PortfolioTab } from "./location";
 import "./portfolio.css";
 
 const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
@@ -482,16 +482,8 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
   </Panel>;
 }
 
-const PORTFOLIO_TABS = [
-  ["overview","trading.assetsOverview"],["accounts","trading.accountOverview"],["history","trading.equityDetails"],
-  ["positions","trading.positions"],["openorders","trading.venueOpenOrders"],["orders","trading.orders"],
-  ["fills","trading.fills"],["exchangefills","trading.exchangeFillsTab"],["decisions","trading.decisionRecords"],["timeline","trading.dataTimeline"],
-] as const;
-type PortfolioTab = typeof PORTFOLIO_TABS[number][0];
-
-export function PortfolioWorkspace() {
+export function PortfolioWorkspace({tab,setTab}:{tab:PortfolioTab;setTab:(tab:PortfolioTab)=>void}) {
   const scheme=useColorScheme();
-  const [tab,setTab]=useState<PortfolioTab>("overview");
   const [sourceSelection,setSource]=useState<PortfolioSource>();
   const [timelineSource,setTimelineSource]=useState<QuantSource>("binance");
   const workspace=useAccountWorkspace<TradingPortfolio>("portfolio",PORTFOLIO_LISTS,30_000);
@@ -499,18 +491,9 @@ export function PortfolioWorkspace() {
   const source=sourceSelection??(["binance","hyperliquid","ledger"] as const).find(item=>
     (item!=="ledger"&&data?.venue_balances?.[item]?.observation)||data?.equity_history[item]?.length)??"binance";
   return <section className="quant-portfolio" data-look={scheme==="dark"?"midnight":"studio"}>
-    <AccountToolbar title="trading.portfolio" {...workspace}/>
-    <nav role="tablist" aria-label={t("trading.portfolioSections")} className="q-tabs">
-      {PORTFOLIO_TABS.map(([id,label],index)=><button key={id} type="button" role="tab" id={"portfolio-tab-"+id}
-        aria-selected={tab===id} aria-controls={"portfolio-panel-"+id} tabIndex={tab===id?0:-1}
-        className="q-tab"
-        onClick={()=>setTab(id)} onKeyDown={event=>{
-          const next=event.key==="ArrowRight"?(index+1)%PORTFOLIO_TABS.length:event.key==="ArrowLeft"?(index+PORTFOLIO_TABS.length-1)%PORTFOLIO_TABS.length:event.key==="Home"?0:event.key==="End"?PORTFOLIO_TABS.length-1:null;
-          if(next!==null){event.preventDefault();const id=PORTFOLIO_TABS[next][0];setTab(id);document.getElementById("portfolio-tab-"+id)?.focus()}
-        }}>{t(label)}</button>)}
-    </nav>
+    <AccountToolbar title={tab==="overview"?"trading.portfolio":PORTFOLIO_TABS.find(([id])=>id===tab)![1]} {...workspace}/>
     <PortfolioAccountStatus {...workspace}/>
-    <div role="tabpanel" id={"portfolio-panel-"+tab} aria-labelledby={"portfolio-tab-"+tab} className="q-body space-y-3">
+    <div role="region" aria-label={t(PORTFOLIO_TABS.find(([id])=>id===tab)![1])} id={"portfolio-panel-"+tab} className="q-body space-y-3">
       {tab==="accounts" && <AllAccountOverview revision={workspace.revision} select={id=>{workspace.selectAccount(id);setTab("overview")}}/>}
       {data && <>
       {tab==="overview" && <PortfolioAssets data={data} source={source} select={setSource}/>}
