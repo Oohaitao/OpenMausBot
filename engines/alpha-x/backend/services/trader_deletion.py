@@ -10,7 +10,7 @@ from uuid import UUID,uuid4
 from pathlib import Path
 import os
 
-from sqlalchemy import MetaData,Table,select,and_,inspect,text
+from sqlalchemy import MetaData,Table,select,and_,or_,cast,String,inspect,text
 from sqlalchemy.exc import SQLAlchemyError
 from fastapi import HTTPException
 
@@ -188,6 +188,8 @@ def guard(name,row):
             return 'MEMORY_DELIVERY_RUNNING'
     elif state in ACTIVE and name not in ('signal_definitions','signal_pools'):
         return 'ACTIVE_RECORD'
+    if name in ('account_prompt_bindings','account_program_bindings') and row.get('is_deleted') is not True:
+        return 'BOUND_CONFIGURATION_PRESENT'
     if name=='accounts' and str(row.get('auto_trading_enabled')).lower()=='true':
         return 'ACCOUNT_AUTO_TRADING_ENABLED'
     if name in ('positions','hyperliquid_positions') and float(row.get('quantity') or row.get('position_size') or 0)!=0:
@@ -215,6 +217,22 @@ def guard(name,row):
     return None
 
 
+def account_config_keys(connection,owner,account):
+    return connection.execute(text("""
+        SELECT key FROM system_configs
+        WHERE key=:base OR key LIKE :profiles OR key LIKE :adaptive OR key=:risk
+            OR key LIKE :experience OR key LIKE :research_markers OR key LIKE :python_markers
+            OR CASE WHEN key LIKE 'adaptive.research.campaign.%'
+                    THEN CAST(value AS json)->>'account_id'=:account_text
+                      AND CAST(value AS json)->>'owner_id'=:owner_text ELSE false END
+    """),{'base':f'market_context.{account}','profiles':f'market_context.{account}.%',
+          'adaptive':f'adaptive.account.{account}.%','risk':f'agent_risk.{account}',
+          'experience':f'experience_validation.{account}.%',
+          'research_markers':f'adaptive.research.history.deleted.{owner}.{account}.%',
+          'python_markers':f'adaptive.python.history.deleted.{owner}.{account}.%',
+          'owner_text':str(owner),'account_text':str(account)}).scalars().all()
+
+
 class LocalDeletionPlan:
     def __init__(self,connection,owner,account,*,strategy_ids=(),config_keys=(),artifacts=(),lock=False):
         self.connection,self.owner,self.account,self.lock=connection,owner,account,lock
@@ -229,6 +247,7 @@ class LocalDeletionPlan:
         self.artifacts=set(artifacts)
         self.preserved={}
         self.links=defaultdict(set)
+        self.fks=defaultdict(set)
         # Known source tables only; external FK targets are checked, never deleted.
         for child in sorted(self.present):
             for fk in inspector.get_foreign_keys(child,schema=self.schema):
@@ -236,7 +255,9 @@ class LocalDeletionPlan:
                 if fk.get('referred_schema') not in (None,self.schema):
                     continue
                 if parent in SOURCE_TABLES:
-                    self.links[parent].add((child,tuple(fk['constrained_columns']),tuple(fk['referred_columns'])))
+                    edge=(child,tuple(fk['constrained_columns']),tuple(fk['referred_columns']))
+                    self.links[parent].add(edge)
+                    self.fks[parent].add(edge)
         for parent,child,field,parent_field in LOGICAL_LINKS:
             if parent in self.present and child in self.present:
                 self.links[parent].add((child,(field,),(parent_field,)))
@@ -262,8 +283,7 @@ class LocalDeletionPlan:
                     values={field:row[parent] for field,parent in zip(fields,parent_fields)}
                     if all(value is not None for value in values.values()):
                         self.collect(child,values)
-                if name=='adaptive_research_experiments':
-                    self.artifacts.add(row['id'])
+                self.expand_record(name,row)
         if self.rows.get('adaptive_strategy_versions'):
             for row in self.rows['adaptive_strategy_versions'].values():
                 for name,field in (
@@ -278,8 +298,69 @@ class LocalDeletionPlan:
                     table=self.table(name)
                     if self.connection.execute(select(table.c[field]).where(table.c[field]==row['id']).limit(1)).first():
                         self.blockers.add('STRATEGY_TRADING_HISTORY_REFERENCE:'+name)
+        for identifier in sorted(self.artifacts):
+            if 'adaptive_research_experiments' in self.present:
+                table=self.table('adaptive_research_experiments')
+                if self.connection.execute(select(table.c.id).where(table.c.id==identifier,table.c.account_id!=self.account)).first():
+                    self.blockers.add('ARTIFACT_REFERENCED_BY_OTHER_ACCOUNT')
+            for job in self.references('adaptive_strategy_research_jobs',('result',),identifier):
+                if job.get('owner_id')!=self.owner or job.get('account_id')!=self.account:
+                    self.blockers.add('ARTIFACT_REFERENCED_BY_OTHER_RESEARCH')
         self.order=self.dependency_order()
         self.exposure_inserts=self.missing_exposures()
+
+    def references(self,name,fields,identifier):
+        if name not in self.present:return []
+        table=self.table(name)
+        query=select(table).where(or_(*(cast(table.c[field],String).contains(identifier,autoescape=True) for field in fields)))
+        if self.lock:query=query.with_for_update()
+        return [dict(row) for row in self.connection.execute(query).mappings()]
+
+    def expand_record(self,name,row):
+        identifier=row.get('id',row.get('run_id'))
+        if name=='adaptive_research_experiments':
+            self.artifacts.add(row['id'])
+            if row.get('strategy_version_id'):
+                self.collect('adaptive_strategy_versions',{'id':row['strategy_version_id']})
+            for evaluation in self.references('adaptive_strategy_validation_runs',('report',),row['id']):
+                self.collect('adaptive_strategy_validation_runs',{'id':evaluation['id']})
+        elif name=='adaptive_strategy_validation_runs':
+            self.collect('adaptive_strategy_versions',{'id':row['strategy_version_id']})
+        elif name=='adaptive_research_steps' and row.get('agent_run_id'):
+            self.collect('agent_runs',{'run_id':row['agent_run_id']})
+        elif name=='adaptive_strategy_research_jobs':
+            result=row.get('result') or {}
+            dataset=(result.get('dataset') or {}).get('dataset_id')
+            if dataset:self.artifacts.add(dataset)
+            versions={item.get('strategy_version_id') for field in ('candidates','trials')
+                      for item in (result.get(field) or []) if isinstance(item,dict)}
+            versions.add(result.get('strategy_version_id'))
+            for version in sorted(versions-{None}):
+                self.collect('adaptive_strategy_versions',{'id':version})
+        elif name=='adaptive_strategy_versions':
+            for job in self.references('adaptive_strategy_research_jobs',('result',),row['id']):
+                if job.get('owner_id')!=self.owner or job.get('account_id')!=self.account:
+                    self.blockers.add('STRATEGY_REFERENCED_BY_OTHER_RESEARCH')
+                elif str(job.get('state')).upper() in ACTIVE:
+                    self.blockers.add('RESEARCH_RUNNING')
+            for batch in self.references('adaptive_strategy_initialization_batches',('metrics',),row['id']):
+                parent=self.table('adaptive_strategy_initializations')
+                scope=self.connection.execute(select(parent).where(parent.c.id==batch['initialization_id'])).mappings().one_or_none()
+                if scope is None or scope['owner_id']!=self.owner or scope['account_id']!=self.account:
+                    self.blockers.add('STRATEGY_REFERENCED_BY_OTHER_INITIALIZATION')
+                elif str(scope['status']).upper() in ACTIVE:
+                    self.blockers.add('RESEARCH_INITIALIZATION_RUNNING')
+        if isinstance(identifier,str) and len(identifier)>=32 and name not in ('system_configs','ecosystem_memory_outbox','ecosystem_agent_jobs','adaptive_engine_events'):
+            for child,fields in (('ecosystem_memory_outbox',('fact_key','payload')),
+                ('ecosystem_agent_jobs',('payload','result')),('pending_memory_receipts',('payload',)),
+                ('reflection_episodes',('context',)),('adaptive_memory_records',('payload',))):
+                for related in self.references(child,fields,identifier):
+                    self.collect(child,{'id':related['id']})
+            for child in ('adaptive_engine_events','adaptive_outcome_evaluations'):
+                self.collect(child,{'target_id':identifier})
+        if name in ('adaptive_research_experiments','adaptive_strategy_research_jobs'):
+            for prefix in ('adaptive.research.history.deleted.','adaptive.python.history.deleted.'):
+                self.collect('system_configs',{'key':f'{prefix}{self.owner}.{self.account}.{identifier}'})
 
     def table(self,name):
         if name not in self.tables:
@@ -318,15 +399,20 @@ class LocalDeletionPlan:
         pending=set(self.rows)
         result=[]
         while pending:
-            ready=sorted(name for name in pending if not {child for child,_,_ in self.links[name] if child!=name}&pending)
+            ready=sorted(name for name in pending if not {child for child,_,_ in self.fks[name] if child!=name}&pending)
             if not ready:
                 self.blockers.add('LOCAL_DELETE_DEPENDENCY_CYCLE')
                 break
+            if 'accounts' in ready and len(pending)>1:
+                ready.remove('accounts')
+                if not ready:
+                    self.blockers.add('LOCAL_DELETE_DEPENDENCY_CYCLE');break
             result.extend(ready);pending.difference_update(ready)
         # Self-FK children are not assumed deletable by arbitrary order.
         for name in self.rows:
-            if any(child==name for child,_,_ in self.links[name]):
-                self.blockers.add('SELF_REFERENCE_REQUIRES_RECONCILIATION:'+name)
+            for child,fields,parents in self.fks[name]:
+                if child==name and any(all(row.get(field) is not None for field in fields) for row in self.rows[name].values()):
+                    self.blockers.add('SELF_REFERENCE_REQUIRES_RECONCILIATION:'+name)
         return result
 
     def missing_exposures(self):
@@ -410,6 +496,15 @@ TRACE_TABLES=('agent_llm_traces','agent_run_traces','analysis_results','trade_de
               'decision_context_snapshots','market_snapshots')
 
 
+def list_cleanup_receipts(owner):
+    from database.connection import read_engine
+    with read_engine().connect() as connection:
+        return {'items':[{'id':key,'account_id':payload.get('account_id'),'state':payload['state'],
+            'error':payload.get('error'),'counts':payload.get('counts',{})}
+            for key,raw in connection.execute(text("SELECT key,value FROM system_configs WHERE key LIKE 'data.deletion.cleanup.%' ORDER BY id DESC"))
+            if (payload:=json.loads(raw)).get('owner_id')==owner]}
+
+
 def finish_cleanup(owner,identifier):
     """Resume an existing original durable cleanup receipt, independent of account existence.
     Internal only until account lifecycle integration; never create an unearned receipt.
@@ -457,3 +552,56 @@ def finish_cleanup(owner,identifier):
         connection.execute(text("UPDATE system_configs SET value=:value,updated_at=CURRENT_TIMESTAMP WHERE key=:key"),
                            {'key':identifier,'value':stable(payload)})
     return {'id':identifier,'state':payload['state'],'error':payload.get('error')}
+
+def prepare_account_memory_cleanup(owner,account,expected_fingerprint,request_id):
+    """Explicit preparation step; the user must inspect again before physical delete."""
+    from services.trading_trader_settings import account_deletion_dependencies
+    from services.quant_memory import cleanup_account_memories
+    preview=account_deletion_dependencies(owner,account)
+    if preview['local_plan']['row_fingerprint']!=expected_fingerprint:
+        raise HTTPException(409,'DELETION_PLAN_CHANGED')
+    if not preview['can_prepare_cleanup']:
+        raise HTTPException(409,'ACCOUNT_CLEANUP_NOT_READY')
+    result=cleanup_account_memories(owner,account,request_id=request_id,
+        reason='User requested trader deletion',execute_remote=True,
+        include_retired_index=True,include_ecosystem=True,include_classic=True)
+    return {'account_id':account,'request_id':result['request_id'],'status':result['status'],
+            'counts':result['counts'],'blockers':result['blockers'],'requires_new_preview':True}
+
+
+def delete_confirmed_account(owner,account,expected_fingerprint):
+    """Physical account deletion after the separately confirmed G03 phase.
+
+    No remote deletion is initiated here. The primary transaction re-locks the
+    exact row plan and repeats G03 inspection; external cleanup resumes from
+    its original durable receipt only after commit.
+    """
+    from services.trading_trader_settings import account_deletion_dependencies
+    from services.trading_settings import trading_write_engine
+    from services.quant_memory import inspect_account_memory_cleanup,read_legacy_memory_mappings
+    preview=account_deletion_dependencies(owner,account)
+    if not preview['can_delete'] or preview['local_plan']['row_fingerprint']!=expected_fingerprint:
+        raise HTTPException(409,'ACCOUNT_DELETION_NOT_READY_OR_CHANGED')
+    with trading_write_engine().begin() as connection:
+        connection.execute(text('SELECT id FROM accounts WHERE id=:account AND user_id=:owner FOR UPDATE'),
+                           {'account':account,'owner':owner})
+        plan=LocalDeletionPlan(connection,owner,account,config_keys=account_config_keys(connection,owner,account),lock=True)
+        if plan.blockers or plan.token()!=expected_fingerprint:
+            raise HTTPException(409,'ACCOUNT_DELETION_PLAN_CHANGED')
+        # G03 inspection currently limits each history family to 500 rows. Do not
+        # accept a truncated report as proof that every identity was withdrawn.
+        rows=plan.rows
+        if (len(rows.get('adaptive_memory_records',{}))>=500
+            or len(rows.get('pending_memory_receipts',{}))>=500
+            or len(rows.get('ecosystem_memory_outbox',{}))>=500):
+            raise HTTPException(409,'G03_CLEANUP_HISTORY_COVERAGE_UNVERIFIED')
+        memory=inspect_account_memory_cleanup(owner,account,connection=connection,check_remote=True)
+        mappings=read_legacy_memory_mappings(owner,account,connection=connection,limit=500)
+        terminal={'revoked_confirmed','local_only','retired_source_confirmed_withdrawn','retired_source_cancelled'}
+        if memory.get('coverage_complete') is not True or memory['status']!='CONFIRMED' or memory['blockers'] or memory['counts'].get('remote_default_active_facts')!=0 or any(
+                item['identity_status'] not in terminal for item in mappings['items']):
+            raise HTTPException(409,'GBRAIN_ACCOUNT_CLEANUP_UNCONFIRMED')
+        cleanup_id=plan._apply_local_after_remote_confirmation(expected_fingerprint)
+    cleanup=finish_cleanup(owner,cleanup_id)
+    return {'deleted':True,'account_id':account,'exchange_connections_preserved':True,
+            'cleanup':cleanup,'deleted_counts':preview['local_plan']['row_counts']}

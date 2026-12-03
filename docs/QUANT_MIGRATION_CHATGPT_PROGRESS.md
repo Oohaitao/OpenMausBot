@@ -563,3 +563,24 @@ S09下一步：H02核对原可选认知扩展；H05补绑定历史及证据不�
 
 父任务：H05此前源码CODE_DONE；H02 DOING（已补原账户历史经验读取及验证，但原事实字段投影、最终记忆线契约及完整源码核对待集成）；M04 DOING（本地行级事务与持久清理函数已编写，未挂载调用；须接G03持久远端清理确认/重新锁定计划、补原跨行逻辑更新和共享引用核对后再开放）；M11 BLOCKED；F10 DOING。不能将内部未接通执行函数当作完整业务交付。main台账仍保持原值。
 未运行测试、构建、部署、应用、MCP、生产数据库查询或任何删除/交易；仅源码阅读、语法解析及Git差异核对。
+
+## 2026-12-03 · S09 交易与集成线第四批（M04/H02）
+
+基线本方8e599ed，远端记忆线已读f26fe28813424785ba627c03d2723b305b833285（G03 CODE_DONE源码契约）。本方按真实函数签名消费G03，不改Antigravity独占实现，不提前合并。
+
+| 子任务 | 状态 | 真实源码交付 |
+|---|---|---|
+| H02-S09-04 | CODE_DONE | 原独立snapshot持久化至decision_context_snapshots，统一冻结时间、runtime_snapshot_hash/storage_hash与逐次专业回执；原价位来自模型实际收到的闭合K线及一次补证据，ATR由真实冻结指标附加，缺失不猜测；原analysis_run_id/snapshot_ref/market_reference/risk_state/分析观察假设加入决策上下文，独立预览显式禁用连续决策。原验证数据集排除独立预览记录；旧账户经验尊重G03已提交的撤销围栏，不复用已撤销事实。 |
+| M04-S09-05 | CODE_DONE | 复用原JSON逻辑关联、研究候选/实验/评价及AgentRun、事件/outcome、历史标记、共享工件引用检查；实际FK决定删除顺序，账户根最后删除；保留验证窗口标识，跨账户/共享引用不隐式清理。主库配置键由预览和重新锁定事务共享。 |
+| M04-S09-06 | CODE_DONE | 直接接入G03 inspect_account_memory_cleanup/cleanup_account_memories/read_legacy_memory_mappings：先准备远端清理，再刷新计划、确认相同row_fingerprint并重新锁定全部行，原本地事务持久化清理回执后执行跨存储清理；独立快照仍须先清，未关联CH历史明确阻断。新增Trader原生准备、确认、回执查询、重试API和UI；删除后可通过owner级回执继续重试。默认QUANT_ACCOUNT_DELETION_ENABLED=false，仅统一验收后考虑启用。 |
+| M04-S09-07 | DOING | G03当前f26fe28的历史映射每类最多500、remote recall最多100且未证明分页完整，不能把返回0条当全部远端已确认。向记忆线交接要求：inspect_account_memory_cleanup在实际证明全部历史映射及远端清理范围完整时返回coverage_complete=true；有分页截断/来源无法核验/远端覆盖不确定则返回false及明确blockers。当前接口没有该字段；M04源码显式以缺失为未确认并拒绝物理删除。请在G03后续提交完善，不在交易侧复制远端清理。 |
+
+父任务状态：H02 CODE_DONE（本分支独立认知源码已接通，运行验收未执行）；H05 CODE_DONE（此前）；M04 DOING（全部本方主要业务接口已接线，仍依赖G03完整覆盖证明及合并，跨账户共享历史保留不自动修改；未标记可执行物理删除）；M11 BLOCKED；F10 DOING。总台账仍由最终集成方更新。G03清理与M04独立快照/交易状态检查必须在统一验收真实确认；不以静态源码替代运行验证。
+
+本轮新增接口：
+POST /trading/account-deletion-prepare
+POST /trading/account-deletion-confirm
+GET /trading/account-deletion-receipts
+POST /trading/account-deletion-retry
+
+只做源码、AST/JSON/TS/TSX静态解析、接口签名核对及git diff检查；没有运行测试、构建、部署、实际MCP/模型调用、生产数据库操作、删除、清理或交易。

@@ -341,6 +341,48 @@ def read_legacy_bridge_history(x_quant_user_id:OwnerId,account_id:AccountId,
 def read_deletion_dependencies(x_quant_user_id:OwnerId,account_id:AccountId):
     return account_deletion_dependencies(x_quant_user_id,account_id)
 
+class AccountDeletionWrite(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    expected_fingerprint:Annotated[str,StringConstraints(pattern=r'^[0-9a-f]{64}$')]
+
+
+class AccountMemoryCleanupWrite(AccountDeletionWrite):
+    request_id:UUID
+
+
+class DeletionCleanupRetry(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    cleanup_id:Annotated[str,StringConstraints(pattern=r'^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$')]
+
+
+@router.post('/account-deletion-prepare')
+def prepare_deletion(x_quant_user_id:OwnerId,draft:AccountMemoryCleanupWrite):
+    from services.trader_deletion import prepare_account_memory_cleanup
+    return prepare_account_memory_cleanup(x_quant_user_id,draft.account_id,draft.expected_fingerprint,str(draft.request_id))
+
+
+@router.post('/account-deletion-confirm')
+def confirm_deletion(x_quant_user_id:OwnerId,draft:AccountDeletionWrite):
+    from services.trader_deletion import delete_confirmed_account
+    return delete_confirmed_account(x_quant_user_id,draft.account_id,draft.expected_fingerprint)
+
+
+@router.get('/account-deletion-receipts')
+def deletion_receipts(x_quant_user_id:OwnerId):
+    from services.trader_deletion import list_cleanup_receipts
+    return list_cleanup_receipts(x_quant_user_id)
+
+
+@router.post('/account-deletion-retry')
+def retry_deletion_cleanup(x_quant_user_id:OwnerId,draft:DeletionCleanupRetry):
+    import os
+    from services.trader_deletion import finish_cleanup
+    if os.getenv('QUANT_ACCOUNT_DELETION_ENABLED','false').lower()!='true':
+        raise HTTPException(409,'ACCOUNT_DELETION_NOT_ENABLED')
+    return finish_cleanup(x_quant_user_id,draft.cleanup_id)
+
+
 @router.get('/classic-attribution')
 def read_classic_attribution(x_quant_user_id:OwnerId,account_id:AccountId,source:Source,
                              days:Annotated[int,Query(ge=1,le=90)]=30,

@@ -512,6 +512,7 @@ export function TraderWorkspace() {
   return <section className={PAGE}>
     <AccountToolbar title="trading.trader" {...workspace} />
     <CreateTrader onCreated={(id) => { workspace.selectAccount(String(id)); workspace.refresh(); }} />
+    <DeletionReceipts/>
     <PortfolioAccountStatus {...workspace} />
     {data && <>
       <AccountLinks accountId={data.account.id}/>
@@ -559,7 +560,7 @@ export function TraderWorkspace() {
         </div>
       </Panel>
       <DashboardVisibility key={data.account.id+":"+data.account.show_on_dashboard} account={data.account.id} visible={data.account.show_on_dashboard} onSaved={workspace.refresh}/>
-      <AccountDeletionPanel key={data.account.id} account={data.account.id}/>
+      <AccountDeletionPanel key={data.account.id} account={data.account.id} onDeleted={workspace.refresh}/>
       {!!data.legacy_profiles?.length && <Panel title="trading.legacyProfiles">
         <p className="text-sm text-ink-secondary">{t("trading.legacyProfilesHelp")}</p>
         {data.legacy_profiles.map(profile=><details key={profile.key}>
@@ -793,16 +794,54 @@ function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;
 
 type AccountDeletionDependencies={
   items:Array<{store:string;table:string;count:number;count_basis?:string}>;
-  blockers:string[];coverage:Record<string,string>;can_delete:boolean;
+  blockers:string[];coverage:Record<string,string>;can_delete:boolean;can_prepare_cleanup?:boolean;memory_cleanup?:{status:string;counts:Record<string,number|null>;blockers:string[]};
   local_plan?:{mode:string;postgresql_order:string[];unresolved_tables:string[];preserve_validation_exposure:boolean;
     artifact_count:number;trace_run_count:number;trace_snapshot_count:number;manifest_hash:string;row_fingerprint?:string;row_counts?:Record<string,number>;preserved_exposure_count?:number;reconstructed_exposure_count?:number;
     historical_cleanup_receipts:{id:string;state:string;artifact_count:number;trace_run_count:number}[]};
 };
 const DELETION_LISTS=["items","blockers"] as const;
-function AccountDeletionPanel({account}:{account:number}){
+function DeletionReceipts(){
+  const [open,setOpen]=useState(false);
+  const [revision,refresh]=useState(0);
+  const [busy,setBusy]=useState("");
+  const [error,setError]=useState("");
+  const query=useQuantQuery<{items:{id:string;account_id?:number;state:string;error?:string}[]}>(
+    open?"/api/quant/trading/account-deletion-receipts":null,revision,ITEMS);
+  async function retry(id:string){
+    setBusy(id);setError("");
+    try{await api("/api/quant/trading/account-deletion-retry",{method:"POST",body:JSON.stringify({cleanup_id:id})});}
+    catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy("");refresh(n=>n+1);}
+  }
+  return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">{t("trading.deletionReceipts")}</summary>
+    <QueryStatus error={query?.error} loading={open&&!query}/>
+    {error&&<p role="alert" className="text-danger text-sm">{error}</p>}
+    {query?.data&&<Records columns={["trading.dependency","trading.state","trading.executionEvidence"]} records={query.data.items.map(item=>({key:item.id,cells:[
+      <div className="text-xs break-all">{item.account_id??"—"} · {item.id}</div>,item.state,
+      item.state!=="COMPLETE"?<button type="button" className={CONTROL} disabled={!!busy} onClick={()=>void retry(item.id)}>{t("trading.retryDeletionCleanup")}</button>:item.error??"—"]}))}/>}
+  </details>;
+}
+
+function AccountDeletionPanel({account,onDeleted}:{account:number;onDeleted:()=>void}){
   const [open,setOpen]=useState(false);
   const [revision,refresh]=useState(0);
   const query=useQuantQuery<AccountDeletionDependencies>(open?"/api/quant/trading/account-deletion-dependencies?account_id="+account:null,revision,DELETION_LISTS);
+  const [confirm,setConfirm]=useState<"prepare"|"delete"|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  async function execute(){
+    const fingerprint=query?.data?.local_plan?.row_fingerprint;
+    if(!confirm||!fingerprint)return;
+    setBusy(true);setError("");
+    try{
+      const action=confirm;
+      const reply=await api<{deleted?:boolean;status?:string}>("/api/quant/trading/account-deletion-"+(action==="prepare"?"prepare":"confirm"),{method:"POST",
+        body:JSON.stringify({account_id:account,expected_fingerprint:fingerprint,...(action==="prepare"?{request_id:crypto.randomUUID()}:{})})});
+      if(reply.deleted)onDeleted();
+    }catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy(false);setConfirm(null);refresh(n=>n+1);}
+  }
   return <Panel title="trading.accountDeletion">
     <p className="text-sm text-ink-secondary">{t("trading.accountDeletionHelp")}</p>
     <button type="button" className={CONTROL} onClick={()=>{setOpen(true);refresh(value=>value+1);}}>{t("trading.inspectDeletionDependencies")}</button>
@@ -822,6 +861,15 @@ function AccountDeletionPanel({account}:{account:number}){
         <p className="text-xs">{t("trading.preserveValidationExposure")} · {query.data.local_plan.artifact_count} artifacts · {query.data.local_plan.trace_run_count} runs · {query.data.local_plan.trace_snapshot_count} snapshots</p>
         {query.data.local_plan.historical_cleanup_receipts.map(receipt=><p key={receipt.id} className="text-xs break-all">{receipt.id} · {receipt.state} · {receipt.artifact_count} artifacts · {receipt.trace_run_count} runs</p>)}
       </details>}
+      {query.data.memory_cleanup&&<p className="text-sm">GBrain · {query.data.memory_cleanup.status}</p>}
+      {error&&<p role="alert" className="text-danger text-sm">{error}</p>}
+      {query.data.can_prepare_cleanup&&<button type="button" className={CONTROL} disabled={busy} onClick={()=>setConfirm("prepare")}>{t("trading.prepareMemoryCleanup")}</button>}
+      {query.data.can_delete&&<button type="button" className={CONTROL+" text-danger"} disabled={busy} onClick={()=>setConfirm("delete")}>{t("trading.confirmAccountDeletion")}</button>}
+      {confirm&&<div className="border border-hairline rounded p-3 space-y-2">
+        <p className="text-sm">{t(confirm==="prepare"?"trading.prepareMemoryCleanupWarning":"trading.confirmAccountDeletionWarning")}</p>
+        <div className="flex gap-2"><button type="button" className={CONTROL+" text-danger"} disabled={busy} onClick={()=>void execute()}>{t("trading.confirmAccountDeletion")}</button>
+          <button type="button" className={CONTROL} disabled={busy} onClick={()=>setConfirm(null)}>{t("common.cancel")}</button></div>
+      </div>}
       <ul className="space-y-1 text-sm text-ink-secondary">{query.data.blockers.map(reason=><li key={reason} className="break-all">{reason}</li>)}</ul>
     </>}
   </Panel>;

@@ -90,6 +90,8 @@ class ExperienceValidationService:
         for row in rows:
             try:
                 payload = json.loads(row['payload']) if isinstance(row['payload'], str) else deepcopy(row['payload'])
+                if payload.get('preview_only') is True:
+                    raise ValueError('independent_preview_not_validation_observation')
                 selected = payload.get('storage_schema') == 'decision_snapshot_v2'
                 snap_time = epoch(row['ts'] if selected else payload['timestamp'])
                 known_at=row['ingested_at'] if selected else payload['available_at']

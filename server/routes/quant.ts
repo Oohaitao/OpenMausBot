@@ -184,6 +184,9 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     scheduled_trigger_enabled:z.boolean(),signal_pool_ids:z.array(signalId).max(100),exchange:source}).strict()},
   "/api/quant/trading/dashboard-visibility": {upstream:"/trading/dashboard-visibility",account:true,body:z.object({account_id:signalId,show_on_dashboard:z.boolean()}).strict()},
   "/api/quant/trading/cognition-preview": {upstream:"/trading/cognition-preview",account:true,body:z.object({account_id:signalId,role:z.enum(["analysis","decision"]),symbol:z.string().regex(/^[A-Z0-9]{1,20}$/),request_id:z.uuid()}).strict()},
+  "/api/quant/trading/account-deletion-prepare": {upstream:"/trading/account-deletion-prepare",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/),request_id:z.uuid()}).strict()},
+  "/api/quant/trading/account-deletion-confirm": {upstream:"/trading/account-deletion-confirm",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict()},
+  "/api/quant/trading/account-deletion-retry": {upstream:"/trading/account-deletion-retry",account:true,body:z.object({cleanup_id:z.string().regex(/^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$/)}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -285,6 +288,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
 
 const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
   "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount.extend({role:z.enum(["analysis","decision"]).optional()}),account:true },
+  "/api/quant/trading/account-deletion-receipts": {upstream:"/trading/account-deletion-receipts",query:z.object({}).strict(),account:true},
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },

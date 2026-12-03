@@ -25,7 +25,7 @@ from services.trading_risk_engine import RiskEngine
 from services.trading_risk_policy import configured_limits
 from services.trading_portfolio import rows
 from .account_market_profile import project_market
-from .decision_contract import AnalysisOutput, TradeIntentOutput, DecisionEnvelopeOutput, AnalysisTurnOutput
+from .decision_contract import AnalysisOutput, TradeIntentOutput, DecisionEnvelopeOutput, AnalysisTurnOutput, AnalysisResult, VolatilityReference
 from .role_memory import recall_role_memory
 from .shadow_cycle import _market
 from .shadow_portfolio import plans_for_account, portfolio
@@ -103,11 +103,12 @@ def history(owner,account,job_id=None):
     return {'items':items}
 
 
-def _invoke(job, role, facts, schema, seconds, *, turn=0,frozen_evidence=None):
+def _invoke(job, role, facts, schema, seconds, *, turn=0,frozen_evidence=None,ground=None):
     run_id=str(uuid5(NAMESPACE_URL,f"{PREFIX}{job['id']}:{role}"+(f":{turn}" if turn else "")))
+    if seconds<=0:raise ValueError('DELEGATED_SNAPSHOT_EXPIRED')
     started=time.monotonic()
     metadata={'engine_type':'FACTOR_DRIVEN','execution_mode':facts['execution_mode'],'delegated_job_id':job['id'],'preview_only':True,
-              'request_facts':facts,'snapshot_hash':digest(facts)}
+              'request_facts':facts,'snapshot_hash':facts['snapshot_ref']['snapshot_hash'],'request_hash':digest(facts)}
     if frozen_evidence is not None:metadata['frozen_evidence']=frozen_evidence
     args={'run':run_id,'account':job['account_id'],'role':role,'snapshot':facts['snapshot_id']}
     with strategy_write_engine().begin() as connection:
@@ -137,7 +138,11 @@ def _invoke(job, role, facts, schema, seconds, *, turn=0,frozen_evidence=None):
         if isinstance(parsed,AnalysisTurnOutput) and parsed.final_result:
             metadata['analysis_turn']=result
             result=parsed.final_result.model_dump(mode='json')
-        metadata.update(result=result,professional_receipt=receipt)
+        metadata['professional_receipt']=receipt
+        if ground is not None:
+            final=parsed.final_result if isinstance(parsed,AnalysisTurnOutput) else parsed
+            if final is not None:result=ground(final).model_dump(mode='json')
+        metadata.update(result=result)
         status,error='completed',None
         return parsed,run_id
     except (ValueError,TypeError,KeyError) as exc:
@@ -204,17 +209,68 @@ def _resolve_evidence(market, requests):
 
 
 def _fingerprint(market):
+    from services.market_snapshot_factors import finite
     data=project_market(market,'analysis')['market_context']
     regime=data.get('regime') or {}
     tf=regime.get('timeframe')
-    from services.market_snapshot_factors import finite
-    factors={key:value for key,value in data.get('factors',{}).get(tf,{}).items() if finite(value)}
+    if tf not in ('3m','15m','1h','4h'):tf=None
+    allowed={'ema20_deviation','ema50_deviation','rsi14','atr14','macd_histogram',
+             'price_atr','price_range_atr','volume_ratio_20','return_10','cvd_ratio','oi_delta'}
+    factors={key:value for key,value in data.get('factors',{}).get(tf,{}).items() if key in allowed and finite(value)}
     label=regime.get('regime') if regime.get('status')=='available' else None
+    if not isinstance(label,str) or not 0<len(label)<=80:label=None
     if regime.get('status')=='unavailable' or not data.get('technical',{}).get(tf):
         factors={};label=None
-    return {'version':'market_fingerprint_v1','symbol':market['symbol'],'timeframe':tf,
+    result={'version':'market_fingerprint_v1','symbol':market['symbol'],'timeframe':tf,
             'regime':label,'factors':factors,'status':'available' if label or factors else 'unavailable',
             'reason':None if label or factors else 'original_factors_and_regime_unavailable'}
+    if len(canonical_json(result).encode())>1600:
+        result.update(factors={},status='unavailable',reason='fingerprint_size_limit')
+    return result
+
+
+def _ground_analysis(analysis,market,responses):
+    from services.market_context import number
+    data=project_market(market,'analysis')['market_context']
+    bars={tf:{bar['ts']:bar for bar in frame['candles']} for tf,frame in data['timeframes'].items()}
+    for response in responses:
+        if response['availability']=='available' and response['type']=='kline_detail':
+            bars.setdefault(response['timeframe'],{}).update({bar['ts']:bar for bar in response['data']})
+    for level in analysis.key_levels:
+        bar=bars.get(level.timeframe,{}).get(level.bar_timestamp,{})
+        if not (number(bar.get('l'),True) and number(bar.get('h'),True) and bar['l']<=level.price<=bar['h']):
+            raise ValueError('UNGROUNDED_KEY_LEVEL')
+    # Runtime references must come from actual frozen indicator values, not model numbers.
+    volatility=[]
+    for tf in ('3m','15m','1h','4h'):
+        series=data.get('technical',{}).get(tf,{}).get('ATR14')
+        atr=series[-1] if isinstance(series,list) and series else None
+        frame=market['market_context']['timeframes'].get(tf,{}).get('candles',[])
+        last=frame[-1] if frame else {}
+        complete=last.get('coverage',{}).get('missing_1m_count')==0
+        volatility.append(VolatilityReference(timeframe=tf,atr=atr if complete and number(atr,True) else None,
+            source=f'snapshot.technical.{tf}.ATR14',bar_timestamp=last.get('ts') if complete else None))
+    liquidation=data.get('liquidation') or {}
+    return AnalysisResult.model_validate({**analysis.model_dump(),'symbol':market['symbol'],
+        'volatility_context':[value.model_dump() for value in volatility],
+        'liquidation_analysis':analysis.liquidation_analysis if liquidation.get('available') and
+        liquidation.get('freshness',{}).get('status')=='FRESH' else None})
+
+
+def _persist_preview_snapshot(account,market):
+    from database.clickhouse_connection import get_clickhouse_client
+    data=project_market(market,'analysis')['market_context']
+    allowed={'schema_version','units','market','timeframes','relationships','realtime','events','liquidation',
+             'technical','factors','top_factors','regime','timeframe_summaries','news','orderbook','klines','flow','derivatives'}
+    record={'storage_schema':'decision_snapshot_v2','market_source':market['market_source'],
+        'environment':market['environment'],'runtime_snapshot_hash':digest(market),
+        'market_context':{key:value for key,value in data.items() if key in allowed},
+        'preview_only':True}
+    record['storage_hash']=digest(record)
+    get_clickhouse_client().insert('decision_context_snapshots',[[account,market['symbol'],market['snapshot_id'],
+        datetime.fromtimestamp(market['observed_at'],timezone.utc),canonical_json(record),time.time_ns()//1000000]],
+        column_names=['account_id','symbol','snapshot_id','ts','payload','version'])
+    return record['runtime_snapshot_hash']
 
 
 def _legacy_experience(owner,account,symbol,source,at,fingerprint):
@@ -247,6 +303,13 @@ def _legacy_experience(owner,account,symbol,source,at,fingerprint):
                 continue
             remote_id=str(fact.get('id') or '')
             if not remote_id or len(remote_id)>153 or remote_id in seen:continue
+            # G03's committed local withdrawal fence applies even before remote forget.
+            if connection.execute(text("""
+                SELECT EXISTS(SELECT 1 FROM pending_memory_receipts
+                    WHERE account_id=:account AND operation='adaptive_forget'
+                    AND idempotency_key=:key)
+            """),{'account':account,'key':f'classic-forget:{account}:{remote_id}'}).scalar_one():
+                continue
             try:
                 item=json.loads(fact['fact']) if isinstance(fact['fact'],str) else fact['fact']
                 provenance=item['provenance']
@@ -311,7 +374,7 @@ def _run(job):
         state,configs=_account(connection,owner,account,role)
         observed_at=int(time.time())
         evidence_enabled=os.getenv('ANALYSIS_EVIDENCE_LOOP_ENABLED','').lower() in {'1','true','yes','on'}
-        market=_market(connection,account,symbol,source,freeze_evidence=evidence_enabled)
+        market=_market(connection,account,symbol,source,freeze_evidence=evidence_enabled,preview=True)
         observed_at=market['observed_at']
         if not market['data_quality']['analysis_allowed']:
             raise ValueError('MARKET_DATA_QUALITY')
@@ -324,19 +387,24 @@ def _run(job):
             SELECT strategy_version_id FROM adaptive_account_active_strategies
             WHERE account_id=:account AND symbol=:symbol AND market_source=:source
         """),{'account':account,'symbol':symbol,'source':source}).scalars().all()
+    snapshot_hash=_persist_preview_snapshot(account,market)
     common={'account_id':account,'snapshot_id':market['snapshot_id'],'symbol':symbol,
             'market_source':source,'execution_mode':state['execution_mode'],
-            'cycle_envelope':{'market_asof':observed_at},'preview_only':True,'portfolio':assets,
+            'cycle_envelope':{'market_asof':int(observed_at)},'preview_only':True,'portfolio':assets,
+            'snapshot_ref':{'snapshot_id':market['snapshot_id'],'symbol':symbol,'market_source':source,
+                            'environment':'mainnet','timestamp':datetime.fromtimestamp(observed_at,timezone.utc).isoformat(),
+                            'snapshot_hash':snapshot_hash,'data_quality':market['data_quality']},
             'account_risk_constraints':limits.model_dump()}
     result={'snapshot_id':market['snapshot_id'],'preview_only':True,'orders_submitted':0,
             'portfolio_basis':'SHADOW' if role=='decision' else 'MARKET_ONLY'}
     analysis_facts={**common,'market':project_market(market,'analysis')}
     max_age=int(os.getenv('MARKET_SNAPSHOT_MAX_AGE_SECONDS','180'))
+    responses=[]
     if market.get('frozen_evidence'):
         remaining=min(configs['analysis'],max_age-(time.time()-observed_at))
         if remaining<=0:raise ValueError('ANALYSIS_SNAPSHOT_EXPIRED')
         analysis_deadline=time.monotonic()+remaining
-        turn,analysis_id=_invoke(job,'analysis',{**analysis_facts,'evidence_round_remaining':1},AnalysisTurnOutput,remaining,frozen_evidence=market['frozen_evidence'])
+        turn,analysis_id=_invoke(job,'analysis',{**analysis_facts,'evidence_round_remaining':1},AnalysisTurnOutput,remaining,frozen_evidence=market['frozen_evidence'],ground=lambda value:_ground_analysis(value,market,[]))
         turns=[turn.model_dump(mode='json')]
         result['analysis_run_ids']=[analysis_id]
         if turn.status=='needs_evidence':
@@ -344,7 +412,7 @@ def _run(job):
             remaining=analysis_deadline-time.monotonic()
             if remaining<=0:raise ValueError('ANALYSIS_SNAPSHOT_EXPIRED')
             turn,analysis_id=_invoke(job,'analysis',{**analysis_facts,'evidence_round_remaining':0,
-                'previous_turn':turns[0],'evidence_responses':responses},AnalysisTurnOutput,remaining,turn=1)
+                'previous_turn':turns[0],'evidence_responses':responses},AnalysisTurnOutput,remaining,turn=1,ground=lambda value:_ground_analysis(value,market,responses))
             turns.append(turn.model_dump(mode='json'))
             result['analysis_run_ids'].append(analysis_id)
             result['evidence_responses']=[{key:value for key,value in response.items() if key!='data'} for response in responses]
@@ -353,7 +421,8 @@ def _run(job):
         analysis=turn.final_result
         result['analysis_turns']=turns
     else:
-        analysis,analysis_id=_invoke(job,'analysis',analysis_facts,AnalysisOutput,configs['analysis'])
+        analysis,analysis_id=_invoke(job,'analysis',analysis_facts,AnalysisOutput,min(configs['analysis'],max_age-(time.time()-observed_at)),ground=lambda value:_ground_analysis(value,market,[]))
+    analysis=_ground_analysis(analysis,market,responses)
     result.update(analysis_run_id=analysis_id,analysis=analysis.model_dump(mode='json'))
     if role=='analysis':
         return result
@@ -368,8 +437,13 @@ def _run(job):
     if time.time()-observed_at>=max_age:
         raise ValueError('DECISION_SNAPSHOT_EXPIRED')
     candidates=os.getenv('DECISION_CANDIDATES_ENABLED','').lower() in {'1','true','yes','on'}
-    output,decision_id=_invoke(job,'decision',{**common,'market':project_market(market,'decision'),
-        'analysis':result['analysis'],'memory':memory,'market_fingerprint':fingerprint},
+    risk_state={**limits.model_dump(),'execution_exchange':exchange,
+                'min_stop_distance':limits.stop_min,'min_take_profit_distance':limits.take_profit_min}
+    output,decision_id=_invoke(job,'decision',{**common,'snapshot_ref':{**common['snapshot_ref'],'analysis_run_id':analysis_id},
+        'risk_state':risk_state,'market_reference':market['realtime'],'market':project_market(market,'decision'),
+        'analysis':result['analysis'],'memory':memory,'market_fingerprint':fingerprint,
+        'analysis_run_id':analysis_id,'analysis_notes':{'observations':[v.model_dump(mode='json') for v in turn.observations],'hypotheses':[v.model_dump(mode='json') for v in turn.hypotheses]} if market.get('frozen_evidence') else {},
+        'decision_state':{'status':'unavailable','reason':'independent_preview','state':None,'condition_results':[]}},
         DecisionEnvelopeOutput if candidates else TradeIntentOutput,
         min(configs['decision'],max_age-(time.time()-observed_at)))
     decision=output.intent if candidates else output
@@ -384,8 +458,6 @@ def _run(job):
         raise ValueError('DECISION_SNAPSHOT_EXPIRED')
     if not set(decision.memory_refs)<={item['memory_id'] for item in memory['items']}:
         raise ValueError('DELEGATED_MEMORY_REFERENCE_MISMATCH')
-    risk_state={**limits.model_dump(),'execution_exchange':exchange,
-                'min_stop_distance':limits.stop_min,'min_take_profit_distance':limits.take_profit_min}
     review=RiskEngine().validate_and_normalize(decision,
         SimpleNamespace(snapshot_id=market['snapshot_id'],symbol=symbol,data=market),
         assets,limits.max_leverage,risk_state)

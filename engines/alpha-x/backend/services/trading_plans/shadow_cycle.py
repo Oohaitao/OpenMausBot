@@ -17,7 +17,7 @@ from services.strategy_schema import MatchSettings, TIMEFRAMES
 from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
-from .account_market_profile import cycle_profiles,project_market,profile_extras
+from .account_market_profile import cycle_profiles,project_market,profile_extras,default_profile
 from .role_memory import recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
@@ -31,8 +31,11 @@ def require_dispatch():
         raise ValueError('NATIVE_SHADOW_DISPATCH_DISABLED')
 
 
-def _market(connection,account,symbol,source,*,freeze_evidence=False):
+def _market(connection,account,symbol,source,*,freeze_evidence=False,preview=False):
     selection,role_profiles=cycle_profiles(connection,account)
+    if preview and selection is None:
+        config=default_profile()
+        selection={'config':config,'revision':0,'hash':digest(config),'source':'default'}
     cutoff=datetime.now(timezone.utc)
     at=cutoff.timestamp()
     end=int(at)//60*60
@@ -56,10 +59,9 @@ def _market(connection,account,symbol,source,*,freeze_evidence=False):
     market['observed_at']=at
     if freeze_evidence:
         from copy import deepcopy
-        from .account_market_profile import default_profile
         analysis=role_profiles.get('analysis') or selection
         original=analysis['config'] if analysis else default_profile()
-        if original['evidence']['enabled'] or analysis is None:
+        if original['evidence']['enabled'] or (analysis and analysis.get('source')=='default') or analysis is None:
             extended=deepcopy(original)
             for period in extended['timeframes'].values():
                 if period['enabled']:

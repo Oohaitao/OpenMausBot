@@ -189,13 +189,13 @@ def account_deletion_dependencies(owner,account):
     from database.connection import read_engine
     from database.clickhouse_connection import get_clickhouse_client
     from services.trading_portfolio import snapshot_engine
-    from services.gbrain_client import call_memory_tool,MemoryUnavailable
+    from services.quant_memory import inspect_account_memory_cleanup
     from clickhouse_connect.driver.exceptions import ClickHouseError
 
     entries=[]
     blockers=[]
     args={'account':account,'owner':owner}
-    with read_engine().connect() as connection:
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account,owner,connection=connection)
         state=connection.execute(text("""
             SELECT is_active,auto_trading_enabled,engine_type,execution_mode FROM accounts
@@ -231,19 +231,8 @@ def account_deletion_dependencies(owner,account):
             """),args).scalar_one()
             if count:
                 entries.append({'store':'postgresql','table':child,'count':count})
-        config_keys=connection.execute(text("""
-            SELECT key FROM system_configs
-            WHERE key=:base OR key LIKE :profiles OR key LIKE :adaptive OR key=:risk
-                OR key LIKE :experience OR key LIKE :research_markers OR key LIKE :python_markers
-                OR CASE WHEN key LIKE 'adaptive.research.campaign.%'
-                        THEN CAST(value AS json)->>'account_id'=:account_text
-                          AND CAST(value AS json)->>'owner_id'=:owner_text ELSE false END
-        """),{'base':f'market_context.{account}','profiles':f'market_context.{account}.%',
-              'adaptive':f'adaptive.account.{account}.%','risk':f'agent_risk.{account}',
-              'experience':f'experience_validation.{account}.%',
-              'research_markers':f'adaptive.research.history.deleted.{owner}.{account}.%',
-              'python_markers':f'adaptive.python.history.deleted.{owner}.{account}.%',
-              'owner_text':str(owner),'account_text':str(account)}).scalars().all()
+        from services.trader_deletion import account_config_keys
+        config_keys=account_config_keys(connection,owner,account)
         configs=len(config_keys)
         if configs:
             entries.append({'store':'postgresql','table':'system_configs','count':configs})
@@ -312,25 +301,6 @@ def account_deletion_dependencies(owner,account):
                     entries.append({'store':'preserve' if table=='adaptive_validation_exposures' else 'references',
                                     'table':table,'count':count,'count_basis':'references_only'})
 
-        remote=connection.execute(text("""
-            SELECT count(*) FILTER (WHERE operation='adaptive_index_remember'
-                 AND status='succeeded' AND payload->'delivery_receipt'->>'memory_id' IS NOT NULL) AS index_published,
-              count(*) FILTER (WHERE operation='adaptive_forget' AND status<>'succeeded') AS forget_unconfirmed
-            FROM pending_memory_receipts WHERE account_id=:account
-        """),args).mappings().one()
-        if remote['index_published']:
-            entries.append({'store':'gbrain','table':'legacy_index_publication_receipts',
-                            'count':remote['index_published'],'count_basis':'references_only'})
-            blockers.append('RETIRED_INDEX_HISTORY_REQUIRES_RECONCILIATION')
-        if remote['forget_unconfirmed']:
-            blockers.append('MEMORY_REVOCATION_UNCONFIRMED')
-        outbox=connection.execute(text("""
-            SELECT count(*) FROM ecosystem_memory_outbox WHERE account_id=:account
-              AND attempts>0 AND COALESCE(receipt->>'memory_id','')=''
-        """),args).scalar_one()
-        if outbox:
-            blockers.append('ECOSYSTEM_MEMORY_DELIVERY_ID_UNVERIFIED')
-
         cleanup_receipts=[]
         for key,value in connection.execute(text("""
             SELECT key,value FROM system_configs WHERE key LIKE 'data.deletion.cleanup.%'
@@ -362,8 +332,10 @@ def account_deletion_dependencies(owner,account):
             if connection.execute(text(query),args).scalar_one():
                 blockers.append(name)
         from services.trader_deletion import LocalDeletionPlan
-        plan=LocalDeletionPlan(connection,owner,account,strategy_ids=selected,config_keys=config_keys,artifacts=artifact_ids)
+        plan=LocalDeletionPlan(connection,owner,account,config_keys=config_keys)
+        artifact_ids=plan.artifacts
         local_plan=plan.summary()
+        manifest=plan.manifest()
         local_plan['historical_cleanup_receipts']=cleanup_receipts
         blockers.extend(local_plan['blockers'])
     coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable','artifacts':'references_only'}
@@ -409,6 +381,7 @@ def account_deletion_dependencies(owner,account):
         blockers.append('SNAPSHOT_DEPENDENCIES_UNVERIFIED')
     try:
         client=get_clickhouse_client()
+        group=next(iter(manifest['trace_groups']),{'account':account,'runs':[],'snapshots':[]})
         for name in ('agent_llm_traces','agent_run_traces','analysis_results','trade_decisions',
                      'trade_reflections','decision_context_snapshots','market_snapshots'):
             if not client.query('EXISTS TABLE '+name).result_rows[0][0]:
@@ -417,27 +390,32 @@ def account_deletion_dependencies(owner,account):
                                parameters={'account':account}).result_rows[0][0]
             if count:
                 entries.append({'store':'clickhouse','table':name,'count':count})
+                key='snapshot_id' if name in ('decision_context_snapshots','market_snapshots') else 'run_id'
+                scoped='snapshots' if key=='snapshot_id' else 'runs'
+                unmatched=client.query('SELECT count() FROM '+name+' FINAL WHERE account_id={account:UInt64} AND '+key+' NOT IN {'+scoped+':Array(String)}',
+                    parameters=group).result_rows[0][0]
+                if unmatched:
+                    blockers.append('UNLINKED_CLICKHOUSE_HISTORY:'+name)
         coverage['clickhouse']='available'
     except (ClickHouseError,OSError):
         blockers.append('CLICKHOUSE_DEPENDENCIES_UNVERIFIED')
-    try:
-        entities={f'alpha-arena-account-{account}',
-                  os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive').replace(':','-')+f'-account-{account}'}
-        for entity in sorted(entities):
-            result=call_memory_tool('recall',{'entity':entity,'limit':100})
-            facts=result.get('facts')
-            if not isinstance(facts,list):
-                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-            facts=[fact for fact in facts if isinstance(fact,dict) and fact.get('entity_slug')==entity
-                   and not (fact.get('expired_at') or fact.get('superseded_by'))]
-            # Match the original entity predicate. The remote total can include
-            # unfiltered results; only count the returned scoped, active facts.
-            entries.append({'store':'gbrain','table':entity,'count':len(facts),'count_basis':'returned_only'})
-            if facts and 'GBRAIN_ACCOUNT_MEMORY_PRESENT' not in blockers:
-                blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
-        coverage['gbrain']='observed_default_source'
-    except MemoryUnavailable:
-        blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
-    blockers.append('ORIGINAL_CASCADE_DELETE_NOT_MIGRATED')
+    memory=inspect_account_memory_cleanup(owner,account,check_remote=True)
+    for name,count in memory['counts'].items():
+        if count is not None and count:
+            entries.append({'store':'gbrain','table':name,'count':count,'count_basis':'returned_only'})
+    coverage['gbrain']=memory['status']
+    # Separate business/storage prerequisites from G03 cleanup work.
+    local_blockers=list(dict.fromkeys(blockers))
+    blockers.extend(memory['blockers'])
+    complete=memory.get('coverage_complete') is True
+    if not complete:
+        blockers.append('G03_FULL_CLEANUP_COVERAGE_UNVERIFIED')
+    enabled=os.getenv('QUANT_ACCOUNT_DELETION_ENABLED','false').lower()=='true'
+    if not enabled:
+        blockers.append('ACCOUNT_DELETION_NOT_ENABLED')
     return {'account_id':account,'account':dict(state),'items':entries,'coverage':coverage,
-            'blockers':list(dict.fromkeys(blockers)),'can_delete':False,'local_plan':local_plan}
+            'blockers':list(dict.fromkeys(blockers)),'local_blockers':local_blockers,
+            'memory_cleanup':{'status':memory['status'],'counts':memory['counts'],'blockers':memory['blockers'],'coverage_complete':complete},
+            'can_delete':enabled and complete and not local_blockers and memory['status']=='CONFIRMED',
+            'can_prepare_cleanup':enabled and not local_blockers and memory['status']!='CONFIRMED',
+            'local_plan':local_plan}
