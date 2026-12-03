@@ -1,5 +1,6 @@
 """Independent, evidence-only professional cognition on the original ecosystem queue."""
 import os
+import json
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -216,6 +217,92 @@ def _fingerprint(market):
             'reason':None if label or factors else 'original_factors_and_regime_unavailable'}
 
 
+def _legacy_experience(owner,account,symbol,source,at,fingerprint):
+    """Original account entity only. Historical lessons do not authorize trades."""
+    from services.gbrain_client import SOURCE,MemoryUnavailable,call_memory_tool
+    from services.quant_memory import _permission
+    from services.native_reflection import epoch,synthetic_episode,evaluate_frozen_rule,MIN_TRAIN_SAMPLES,MIN_OOS_SAMPLES,numeric
+    from services.experience_validation import ExperienceValidationService
+    response={'status':'DISABLED','items':[]}
+    if os.getenv('GBRAIN_ENABLED','').lower() not in {'1','true','yes','on'}:
+        return response
+    with read_engine().connect() as connection:
+        require_owned_account(account,owner,connection=connection)
+        if not _permission(connection,account,'decision','read'):
+            return response
+    entity=f'alpha-arena-account-{account}'
+    try:
+        reply=call_memory_tool('recall',{'entity':entity,'limit':50})
+        facts=reply.get('facts')
+        if not isinstance(facts,list):raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+    except MemoryUnavailable:
+        return {'status':'UNAVAILABLE','items':[]}
+    seen=set();items=[]
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account,owner,connection=connection)
+        if not _permission(connection,account,'decision','read'):
+            return response
+        for fact in facts[:50]:
+            if not isinstance(fact,dict) or (fact.get('source_id') or fact.get('sourceId'))!=SOURCE or fact.get('entity_slug')!=entity or fact.get('expired_at') or fact.get('superseded_by'):
+                continue
+            remote_id=str(fact.get('id') or '')
+            if not remote_id or len(remote_id)>153 or remote_id in seen:continue
+            try:
+                item=json.loads(fact['fact']) if isinstance(fact['fact'],str) else fact['fact']
+                provenance=item['provenance']
+                if (item['account_id']!=account or item['type'] not in ('trade_lesson','market_pattern')
+                    or provenance['symbol']!=symbol or provenance['market_source']!=source
+                    or synthetic_episode(provenance.get('trade_id'),item) or item.get('withdrawn') is True
+                    or item.get('verification_status','unverified') not in ('unverified','supported')
+                    or item.get('status','active') not in ('active','available','unverified','supported')
+                    or epoch(provenance['timestamp'])>at or epoch(fact['created_at'])>at):
+                    continue
+                known=item.get('fingerprint') or provenance.get('fingerprint')
+                if fingerprint and fingerprint.get('status')=='available' and isinstance(known,dict) and known.get('status')=='available' and any(
+                    fingerprint.get(key) is not None and known.get(key) is not None and fingerprint[key]!=known[key]
+                    for key in ('symbol','timeframe','regime')):
+                    continue
+            except (KeyError,ValueError,TypeError,AttributeError):
+                continue
+            supported=False
+            proof=item.get('verification') or {}
+            support=item.get('sample_support') or {}
+            if item.get('verification_status')=='supported':
+                try:
+                    task=ExperienceValidationService().get(connection,account,proof['task_id'])
+                    ExperienceValidationService._source_episode(connection,account,task['source_episode_id'],symbol)
+                    actual=evaluate_frozen_rule(task['rule'],task['train_dataset']['observations']+task['oos_dataset']['observations'],
+                        task['train_dataset']['bars']+task['oos_dataset']['bars'],split_timestamp=task['split_timestamp'])
+                    receipt=connection.execute(text("""
+                        SELECT payload FROM pending_memory_receipts WHERE id=:id AND account_id=:account
+                          AND status='succeeded' AND operation='remember_pattern'
+                    """),{'id':task['receipt_id'],'account':account}).scalar_one_or_none()
+                    expected={key:value for key,value in (receipt or {}).items() if key!='delivery_receipt'}
+                    confirmed=(receipt or {}).get('delivery_receipt') or {}
+                    supported=(task['status']=='supported' and actual['status']=='supported'
+                        and digest(actual)==task['result_digest']
+                        and all(proof[key]==task[key] for key in ('frozen_rule_hash','dataset_digest','result_digest'))
+                        and proof['source']=='deterministic_historical_validation'
+                        and type(support['train_sample_count']) is int and support['train_sample_count']>=MIN_TRAIN_SAMPLES
+                        and type(support['oos_sample_count']) is int and support['oos_sample_count']>=MIN_OOS_SAMPLES
+                        and numeric(support['oos_net_expectation']) and support['oos_net_expectation']>0
+                        and epoch(proof['train_start'])<=epoch(proof['train_end'])<epoch(proof['oos_start'])<=epoch(proof['oos_end'])<=epoch(item['verified_at'])<=at
+                        and str(confirmed.get('memory_id'))==remote_id
+                        and digest(expected)==digest({key:item.get(key) for key in expected}))
+                except (ValueError,KeyError,TypeError,HTTPException):
+                    supported=False
+            seen.add(remote_id)
+            items.append({'memory_id':'legacy:'+remote_id,'gbrain_id':remote_id,'type':item['type'],
+                'finding':str(item.get('lesson') or item.get('pattern') or '')[:600],
+                'future_rule':str(item.get('future_rule') or '')[:400],
+                'verification_status':'supported' if supported else 'unverified',
+                'source_type':'deterministic_historical_validation' if supported else 'episode_observation',
+                'sample_support':support if supported else {},'entity':entity,
+                'knowledge_available_at':fact['created_at']})
+    items.sort(key=lambda item:item['verification_status']=='supported',reverse=True)
+    return {'status':'AVAILABLE' if items else 'EMPTY','items':items[:3]}
+
+
 def _run(job):
     owner,account,role=job['owner_id'],job['account_id'],job['agent_key']
     symbol=job['payload']['symbol']
@@ -272,7 +359,12 @@ def _run(job):
         return result
     fingerprint=_fingerprint(market) if os.getenv('MEMORY_VERIFICATION_ENABLED','').lower() in {'1','true','yes','on'} else None
     memory=recall_role_memory(owner,account,'decision',symbol,source,versions,as_of=observed_at,fingerprint=fingerprint)
-    if fingerprint is not None:result['market_fingerprint']=fingerprint
+    if fingerprint is not None:
+        result['market_fingerprint']=fingerprint
+    legacy=_legacy_experience(owner,account,symbol,source,observed_at,fingerprint)
+    memory={**memory,'legacy_status':legacy['status'],'items':memory['items']+legacy['items']}
+    if memory['items']:memory['status']='AVAILABLE'
+    result['legacy_memory_status']=legacy['status']
     if time.time()-observed_at>=max_age:
         raise ValueError('DECISION_SNAPSHOT_EXPIRED')
     candidates=os.getenv('DECISION_CANDIDATES_ENABLED','').lower() in {'1','true','yes','on'}

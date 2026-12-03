@@ -795,7 +795,7 @@ type AccountDeletionDependencies={
   items:Array<{store:string;table:string;count:number;count_basis?:string}>;
   blockers:string[];coverage:Record<string,string>;can_delete:boolean;
   local_plan?:{mode:string;postgresql_order:string[];unresolved_tables:string[];preserve_validation_exposure:boolean;
-    artifact_count:number;trace_run_count:number;trace_snapshot_count:number;manifest_hash:string;
+    artifact_count:number;trace_run_count:number;trace_snapshot_count:number;manifest_hash:string;row_fingerprint?:string;row_counts?:Record<string,number>;preserved_exposure_count?:number;reconstructed_exposure_count?:number;
     historical_cleanup_receipts:{id:string;state:string;artifact_count:number;trace_run_count:number}[]};
 };
 const DELETION_LISTS=["items","blockers"] as const;
@@ -816,8 +816,8 @@ function AccountDeletionPanel({account}:{account:number}){
           String(item.count)+(item.count_basis==="returned_only"?" (≥)":item.count_basis==="references_only"?" ("+t("trading.artifactReferences")+")":"")]}))}/>
       {query.data.local_plan&&<details className="space-y-2">
         <summary className="cursor-pointer text-sm font-medium">{t("trading.localDeletionPlan")}</summary>
-        <p className="text-xs break-all">{query.data.local_plan.mode} · {query.data.local_plan.manifest_hash}</p>
-        <p className="text-xs break-all">{query.data.local_plan.postgresql_order.join(" → ")}</p>
+        <p className="text-xs break-all">{query.data.local_plan.mode} · {query.data.local_plan.row_fingerprint??query.data.local_plan.manifest_hash}</p>
+        <p className="text-xs break-all">{query.data.local_plan.postgresql_order.map(name=>name+(query.data!.local_plan?.row_counts?.[name]!=null?" ("+query.data!.local_plan.row_counts[name]+")":"")).join(" → ")}</p>
         {!!query.data.local_plan.unresolved_tables.length&&<p className="text-xs text-danger">{query.data.local_plan.unresolved_tables.join(", ")}</p>}
         <p className="text-xs">{t("trading.preserveValidationExposure")} · {query.data.local_plan.artifact_count} artifacts · {query.data.local_plan.trace_run_count} runs · {query.data.local_plan.trace_snapshot_count} snapshots</p>
         {query.data.local_plan.historical_cleanup_receipts.map(receipt=><p key={receipt.id} className="text-xs break-all">{receipt.id} · {receipt.state} · {receipt.artifact_count} artifacts · {receipt.trace_run_count} runs</p>)}
