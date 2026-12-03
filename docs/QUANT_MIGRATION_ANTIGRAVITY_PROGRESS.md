@@ -12,7 +12,7 @@
   - **A1 / G02（BLOCKED）**：已完成部署版本与已知原生 MCP 契约静态核对，接通已证实原生能力（`tools/list` schema 能力矩阵、`get_versions` 0.60.739 单源守卫、`get_links`、`remember(replaces)`、`forget`）；服务端精确源码缺失，**保持 `BLOCKED`**。
   - **A2 / G05（CODE_DONE）**：完成四类原历史记忆（Adaptive 私有记录、已退役 `alpha-x-research-index` 研究索引、Classic 交易复盘/模式回执、生态宏观 Outbox）的来源、远端 ID、实体、本地证据及 `default` 归并目标映射，保留原始 ID 与回执，不按裸 ID 猜测，不恢复多 Source 常规业务。
   - **A3 / G03（CODE_DONE）**：基于 G05 映射完成原历史记忆撤销（含 `FACTOR_DRIVEN` / `CONFIG_DRIVEN`、Classic 回执及生态 Outbox）、退役索引 `alpha-x-research-index` 清理源码与 Worker 投递，并输出供 M04 复用的统一账户记忆清理契约（`inspect_account_memory_cleanup` / `cleanup_account_memories`）。
-  - **A4 / G04（DOING）**：进行中。
+  - **A4 / G04（CODE_DONE）**：原生共享记忆页面接通已证实的原生版本/关联（`get_versions` 0.60.739 单源守卫、`get_links`）、事实覆写（`remember(replaces)`）与远端失效（`forget`）能力，展示 G05 真实历史映射、G03 账户记忆清理状态与退役索引清理排队入口，明确标注 G02 未核实边界，不提供假操作。
 
 ## 任务状态表
 
@@ -21,7 +21,7 @@
 | A1 | G02 | BLOCKED | `server/shared-memory.ts`、`server/routes/shared-memory.ts`、`shared/shared-memory.ts`、`engines/alpha-x/backend/services/gbrain_client.py`；见下方 G02 核对明细 |
 | A2 | G05 | CODE_DONE | `engines/alpha-x/backend/services/quant_memory.py`、`engines/alpha-x/backend/services/news_memory_outbox.py`、`shared/shared-memory.ts`；见下方 G05 映射明细 |
 | A3 | G03 | CODE_DONE | `engines/alpha-x/backend/services/quant_memory.py`、`engines/alpha-x/backend/quant_memory_routes.py`、`server/routes/quant.ts`、`shared/shared-memory.ts`；见下方 G03 与 M04 共用契约 |
-| A4 | G04 | DOING | 计划中 |
+| A4 | G04 | CODE_DONE | `src/modules/memory/SharedMemoryPage.tsx`、`src/modules/memory/QuantMemoryHistory.tsx`、`src/locales/{en,zh,zh-tw}.json`；见下方 G04 接入明细 |
 
 ---
 
@@ -155,3 +155,29 @@ cleanup_account_memories(
 ```
 - 阶段 1 在 `_memory_write_engine()` 事务内先提交本地围栏（撤销 `adaptive_memory_records`、取消零尝试写入、排队 `adaptive_forget` / `adaptive_index_forget` / `classic-forget`、置 `ecosystem_memory_outbox` 为 `CANCELLED` 或 `DELETION_PENDING`）。
 - 阶段 2（仅当 `execute_remote=True`）同步消费该账户待确认的远端 `forget` 并调用 `inspect_account_memory_cleanup(..., check_remote=True)` 得出最终状态；任一远端未确认即返回 `PENDING_CONFIRMATION` 或 `FAILED`，供 M04 阻断物理删除。
+
+---
+
+## A4 · G04 原生共享记忆页面接通（CODE_DONE）
+
+- **`src/modules/memory/SharedMemoryPage.tsx`**：
+  - 能力发现面板展示 `tools/list` 结构化能力矩阵（`listPages` / `getPage` / `offsetPagination` / `getVersions` / `getLinks` / `recall` / `remember` / `forget` / `sourcesList` / `schemaStats`）与真实工具列表，并明确说明服务端语义合并/冲突写接口仍属 G02 阻塞范围、不模拟假操作。
+  - 页面详情接入已证实的 `GET /api/shared-memory/history?slug=...&kind=versions|links`（带 `scopeVerification` 与 0.60.739 单源守卫），仅在能力可用时启用，直接展示真实返回内容。
+  - 检索结果对已验证 `default` 来源且具明确 `id` 的事实，提供原生 `replaces` 覆盖新版本入口（回填 `MemoryForm` 并展示真实 `inserted` / `duplicate` / `superseded` 回执）与二次确认 `POST /api/shared-memory/forget` 远端失效操作（仅展示真实 `REMOTE_FORGET_COMMITTED` 回执，未验证缺失不报成功）。
+- **`src/modules/memory/QuantMemoryHistory.tsx`**：
+  - 支持 `FACTOR_DRIVEN` 与 `CONFIG_DRIVEN` 私有记录的撤销与撤销接续。
+  - 新增 G05 历史来源与身份映射明细（展示四类家族、原始来源、实体、远端 ID、本地证据引用、身份状态、`default` 归并目标与回执确认状态）。
+  - 新增 G03 账户记忆清理状态只读检查（本地回执核查 / 连同 GBrain 核查，复用 `GET /api/quant/memory/cleanup-status`）与退役索引清理二次确认排队按钮（`POST /api/quant/memory/retire-index`）。
+- **三语文案（`src/locales/{en,zh,zh-tw}.json`）**：补齐全部新增 `sharedMemory.*` 与 `serverError.sharedMemory.*` 键，三语键集合一致。
+
+---
+
+## 本轮静态核对与文件所有权确认
+
+- **Python AST 静态检查**：`gbrain_client.py`、`news_memory_outbox.py`、`quant_memory.py`、`quant_memory_routes.py`、`memory_worker.py` 全部解析通过。
+- **三语 JSON 与文案键核对**：`en.json`、`zh.json`、`zh-tw.json` 合法 JSON，且 `src/modules/memory/` 与 `server/routes/shared-memory.ts` 引用的全部 `sharedMemory.*` / `serverError.sharedMemory.*` 键在三语均存在。
+- **路由与契约静态匹配**：
+  - `GET /api/shared-memory/history`、`POST /api/shared-memory/forget`、`POST /api/shared-memory/remember`、`GET /api/shared-memory/capabilities` 与 `server/shared-memory.ts` / `SharedMemoryPage.tsx` 一一对应。
+  - `GET /api/quant/memory/cleanup-status` -> `GET /memory/cleanup-status`、`POST /api/quant/memory/retire-index` -> `POST /memory/retire-index` 与 `quant_memory_routes.py` / `QuantMemoryHistory.tsx` 一一对应。
+- **所有权边界**：仅修改第 9.1 节独占文件及第 9.3 节允许局部修改的共享入口（`server/routes/quant.ts`、`src/locales/{en,zh,zh-tw}.json`），未触碰任何 ChatGPT 独占文件（`trading_*`、`docs/QUANT_MIGRATION_PROGRESS.md` 等）。
+- **未执行项声明**：本轮严格遵守研发规则，未执行测试、构建、部署、真实 MCP/模型调用、生产库写入、实际记忆删除或交易；最终集成与总台账更新由 ChatGPT（B5/F10）统一执行。
