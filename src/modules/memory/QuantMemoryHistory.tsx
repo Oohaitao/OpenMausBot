@@ -172,6 +172,13 @@ export function QuantMemoryHistory({ fixedAccount }: { fixedAccount?: number } =
           adaptive={cleanup.counts.adaptive_active} (pending forget={cleanup.counts.adaptive_pending_forget}) · retired_index={cleanup.counts.retired_index_published} (pending={cleanup.counts.retired_index_pending_forget}) · classic={cleanup.counts.classic_recorded_remote} (unverified={cleanup.counts.classic_unverified_remote}) · ecosystem={cleanup.counts.ecosystem_delivered} (unverified={cleanup.counts.ecosystem_unverified_remote})
         </p>
         {cleanup.native_inventory && <p translate="no">native inventory · private={cleanup.native_inventory.private_active} · retired={cleanup.native_inventory.retired_active} · unattributed={cleanup.native_inventory.unattributed_owner_facts} · pending={cleanup.native_inventory.pending_native_writes}</p>}
+        {!!cleanup.native_inventory?.owner_review.length && <details className="space-y-1">
+          <summary className="cursor-pointer font-medium">{t("sharedMemory.nativeOwnerReview")} ({cleanup.native_inventory.owner_review.length})</summary>
+          <p>{t("sharedMemory.nativeOwnerReviewHelp")}</p>
+          <ul className="max-h-48 divide-y divide-hairline overflow-auto" translate="no">
+            {cleanup.native_inventory.owner_review.map(item=><li key={item.source_id+":"+item.fact_id} className="py-1 break-all">{item.source_id} · #{item.fact_id} · {item.entity} · {item.status}</li>)}
+          </ul>
+        </details>}
         {!cleanup.coverage_complete && <p className="text-danger" translate="no">{t("sharedMemory.cleanupCoverageUnverified")}</p>}
         {cleanup.blockers.length > 0 && <p className="break-all text-danger" translate="no">
           {t("sharedMemory.cleanupBlockers")}: {cleanup.blockers.join(" · ")}

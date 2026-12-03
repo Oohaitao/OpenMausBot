@@ -1399,8 +1399,14 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
     if check_remote:
         try:
             native_inventory = native_account_inventory(identities, items, other_macro_ids)
-            coverage_complete = not native_inventory['unattributed_owner_facts'] and not any(
-                item.get('original_source') not in (None,SOURCE,RETIRED_INDEX_SOURCE) for item in items)
+            coverage_complete = (native_inventory['retired_identity_verified']
+                and not native_inventory['unattributed_owner_facts'] and not any(
+                item.get('original_source') not in (SOURCE,RETIRED_INDEX_SOURCE)
+                for item in items if item.get('remote_id')))
+            if not native_inventory['retired_identity_verified']:
+                blockers.append('GBRAIN_RETIRED_SOURCE_IDENTITY_UNVERIFIED')
+            if any(item.get('remote_id') and not item.get('original_source') for item in items):
+                blockers.append('GBRAIN_LEGACY_SOURCE_IDENTITY_UNVERIFIED')
             counts['remote_default_active_facts'] = native_inventory['default_active']
             if native_inventory['default_active']:
                 blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
@@ -1476,7 +1482,13 @@ def _reconcile_native_owner_withdrawals(owner_id, account_id):
         legacy = _legacy_mappings_in_connection(connection, owner_id, account_id, limit=None)
         items = legacy['items']
         try:
-            inventory = native_account_inventory(legacy['identities'], items, set(), include_withdrawals=True)
+            other_macro_ids = set(connection.execute(text("""
+                SELECT DISTINCT receipt->>'memory_id' FROM ecosystem_memory_outbox
+                WHERE owner_id=:owner AND account_id<>:account
+                  AND state NOT IN ('FORGOTTEN','CANCELLED')
+                  AND receipt->>'memory_id' IS NOT NULL
+            """),{'owner':owner_id,'account':account_id}).scalars())
+            inventory = native_account_inventory(legacy['identities'], items, other_macro_ids, include_withdrawals=True)
         except MemoryUnavailable:
             return
         proofs = {(row['source_id'],row['id'],row['entity_slug']):row['request_id']
@@ -1495,6 +1507,8 @@ def _reconcile_native_owner_withdrawals(owner_id, account_id):
                      'native_owner_request_id':native_request,
                      'received_at':datetime.now(timezone.utc).isoformat()}
             if item['origin_family']=='ecosystem_macro' and source==SOURCE:
+                if str(remote) in other_macro_ids:
+                    continue
                 connection.execute(text("""
                     UPDATE ecosystem_memory_outbox SET state='FORGOTTEN',
                       receipt=CAST(CAST(receipt AS jsonb)||CAST(:proof AS jsonb) AS json)

@@ -134,3 +134,15 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 实际 GBrain 版本 0.60.411.0；官方源码 tag v0.60.411.0，commit 62f924ccf13bb75fdf14dc6cd2767e62aa5ab46a。原生 remember 回执展示去重、替换、降级与争议提案；原生所有者审查不由 Bot 模拟。
 
 远端 recall 不提供全量事实且不显示 private。G03 选配 GBRAIN_INVENTORY_DATABASE_URL（由所有者提供专用只读账号，只需 facts、sources、persistence_requests 所用身份/状态列的读取权限）与 GBRAIN_INVENTORY_DEFAULT_INCARNATION（权威数据库 default 来源实例标识）。不读取事实正文，不使用超级用户、不调整RLS，不修改GBrain数据库；已有账户归属和撤销回执仍为必要条件。原生 owner 在脑主机完成合法撤销后，已有本地清理请求可对账同源/同实体/同ID的 committed local_cli 回执。未知旧来源仍不能凭ID自动确认。账户删除开关保持默认false；本轮未配置或运行这些连接。G03/M04待授权配置与真实清理链验证。
+
+## S12 原生库存配置与验收交接（源码阶段）
+
+当前 GBrain 原生库存只支持已核对的 v0.60.411.0 PostgreSQL 契约。配置由 GBrain 数据库所有者在独立验收阶段提供，不由 Bot 创建角色、扩大 MCP scope 或调整 RLS。API 与 memory Worker 的 systemd 模板已经统一从 /etc/openmausbot/quant.env 读取环境；无需新增服务或 compose。
+
+1. 确认真实 GBrain 数据库及版本。所有者使用已有授权的数据库管理入口核对 public.sources 的 id、incarnation、archived，记录 default 的真实实例标识。若 alpha-x-research-index 仍存在，也记录其实例标识；不要创建或恢复退役来源。
+2. 为应用提供专用非超级用户、非表所有者且无 BYPASSRLS 的只读数据库连接。按实际 schema 审查最小 SELECT 字段：public.sources(id,incarnation,archived)；public.facts(id,source_id,entity_slug,source_markdown_slug,visibility,expired_at,valid_until)；public.persistence_requests(source_id,source_incarnation,slug,operation,state,principal_kind,outcome,request_id,completed_at)。不授权事实正文、intent、凭据表，不授予写权限；原生 outcome 含回执元数据，应用仅使用匹配的事实 ID、撤销状态和请求 ID。若 RLS 会限制完整库存，保留阻塞，由所有者在原生权限模型内解决，不关闭 RLS。
+3. 在授权部署时将独立只读 DSN 写入 GBRAIN_INVENTORY_DATABASE_URL，default 实例写入 GBRAIN_INVENTORY_DEFAULT_INCARNATION，仍存在的退役来源实例写入 GBRAIN_INVENTORY_RETIRED_INCARNATION。所有 DSN 只由服务端环境读取，不进入页面、日志或 Git。
+4. 在隔离验收环境核对配置缺失、错误 incarnation、只读角色有效性、私有事实、退役来源、未知历史来源、共享宏观事实及 pending 原生写入。共享记忆页和 Trader 依赖预览应显示相同原生库存及所有者待审查事实身份。真实私有记忆审查与撤销由所有者在 GBrain 原生控制内确认；Bot 不调用特权 CLI。已存在的本地清理围栏可依据原生 committed 回执接续。原生事实缺失、普通 TTL 到期和 supersession 不等于撤销证明。
+5. 最终物理删除仍须完成既有 G03、原主库/快照/ClickHouse 依赖及跨存储清理的隔离验收，并确认旧生产者不再发布目标账户记忆。QUANT_ACCOUNT_DELETION_ENABLED 保持 false，未验收不启用。库存是一个只读事务的时点观察，不保证另一数据库在观察之后无新发布。
+
+本阶段未执行以上部署步骤、未创建数据库用户、未读取真实生产库存、未撤销或删除任何事实/账户。G03/M04 仍有外部验收和历史归属条件，不能以源码静态检查宣布全部完成。

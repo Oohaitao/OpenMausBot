@@ -402,7 +402,7 @@ def account_deletion_dependencies(owner,account):
     memory=inspect_account_memory_cleanup(owner,account,check_remote=True)
     for name,count in memory['counts'].items():
         if count is not None and count:
-            entries.append({'store':'gbrain','table':name,'count':count,'count_basis':'returned_only'})
+            entries.append({'store':'gbrain','table':name,'count':count,'count_basis':('returned_only' if name=='remote_default_active_facts' and memory['remote_coverage']!='native_inventory' else 'enumerated')})
     coverage['gbrain']=memory['status']
     # Separate business/storage prerequisites from G03 cleanup work.
     local_blockers=list(dict.fromkeys(blockers))
@@ -415,7 +415,7 @@ def account_deletion_dependencies(owner,account):
         blockers.append('ACCOUNT_DELETION_NOT_ENABLED')
     return {'account_id':account,'account':dict(state),'items':entries,'coverage':coverage,
             'blockers':list(dict.fromkeys(blockers)),'local_blockers':local_blockers,
-            'memory_cleanup':{'status':memory['status'],'counts':memory['counts'],'blockers':memory['blockers'],'coverage_complete':complete},
+            'memory_cleanup':{'status':memory['status'],'counts':memory['counts'],'blockers':memory['blockers'],'coverage_complete':complete,'remote_coverage':memory['remote_coverage'],'native_inventory':memory['native_inventory']},
             'can_delete':enabled and complete and not local_blockers and memory['status']=='CONFIRMED',
             'can_prepare_cleanup':enabled and not local_blockers and memory['status']!='CONFIRMED',
             'local_plan':local_plan}

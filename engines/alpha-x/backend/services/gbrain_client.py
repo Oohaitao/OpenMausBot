@@ -212,7 +212,11 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
             role = conn.execute(text("""
                 SELECT current_setting('transaction_read_only')='on' AS readonly,
                        NOT rolsuper AND NOT rolbypassrls AS restricted,
-                       NOT has_table_privilege(current_user,'public.facts','INSERT,UPDATE,DELETE,TRUNCATE') AS no_write,
+                       NOT EXISTS (
+                           SELECT 1 FROM (VALUES ('public.facts'),('public.sources'),('public.persistence_requests')) t(name)
+                           WHERE has_table_privilege(current_user,t.name,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER')
+                              OR has_any_column_privilege(current_user,t.name,'INSERT,UPDATE,REFERENCES')
+                       ) AS no_write,
                        NOT row_security_active('public.facts') AND NOT row_security_active('public.sources')
                            AND NOT row_security_active('public.persistence_requests') AS complete_view
                 FROM pg_roles WHERE rolname=current_user
@@ -224,10 +228,16 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
             """)).scalar_one_or_none()
             if source != incarnation:
                 raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_SOURCE_MISMATCH')
+            retired_pin = os.getenv('GBRAIN_INVENTORY_RETIRED_INCARNATION', '').strip()
+            retired_source = conn.execute(text("""
+                SELECT incarnation::text FROM public.sources WHERE id='alpha-x-research-index'
+            """)).scalar_one_or_none()
+            retired_identity_verified = retired_source is None or bool(retired_pin and retired_source==retired_pin)
             dedicated = {identities['adaptive_entity'], identities['classic_entity']}
             retired = {identities['retired_index_entity']}
             macro = set(identities['ecosystem_entities'])
             ids = set()
+            known = set()
             for item in mappings:
                 entity = item['original_entity']
                 if item['origin_family'] == 'ecosystem_macro':
@@ -238,6 +248,8 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
                     dedicated.add(entity)
                 if item.get('remote_id') is not None:
                     ids.add(str(item['remote_id']))
+                    if item.get('original_source') in (SOURCE,'alpha-x-research-index'):
+                        known.add((item['original_source'],str(item['remote_id']),entity))
             args = {'dedicated': sorted(dedicated), 'retired': sorted(retired),
                     'macro': sorted(macro), 'ids': sorted(ids)}
             rows = conn.execute(text("""
@@ -251,6 +263,7 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
                     OR id::text=ANY(:ids))
             """), args).mappings().all()
             active, private, retired_active, unknown_macro = 0, 0, 0, 0
+            owner_review = []
             for row in rows:
                 slugs = {row['entity_slug'],row['source_markdown_slug']}
                 if slugs & macro and not slugs & (dedicated|retired) and row['id'] not in ids:
@@ -261,6 +274,11 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
                 active += row['source_id'] == SOURCE
                 private += row['visibility'] == 'private'
                 retired_active += row['source_id'] == 'alpha-x-research-index'
+                identity = (row['source_id'],row['id'],row['entity_slug'])
+                if row['visibility']=='private' and identity in known and row['id'] not in other_macro_ids and (
+                        row['source_id']==SOURCE or retired_identity_verified):
+                    owner_review.append({'source_id':row['source_id'],'fact_id':row['id'],
+                                         'entity':row['entity_slug'],'status':'NATIVE_OWNER_REVIEW_REQUIRED'})
             pending = conn.execute(text("""
                 SELECT count(*) FROM public.persistence_requests
                 WHERE source_id IN ('default','alpha-x-research-index')
@@ -270,7 +288,9 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
             """), args).scalar_one()
             report = {'default_active': active, 'private_active': private,
                       'retired_active': retired_active, 'unattributed_owner_facts': unknown_macro,
-                      'pending_native_writes': pending}
+                      'pending_native_writes': pending,
+                      'retired_identity_verified': retired_identity_verified,
+                      'owner_review': sorted(owner_review,key=lambda row:(row['source_id'],row['fact_id']))}
             if include_withdrawals:
                 # Only consume a real native committed owner withdrawal and its
                 # existing fact identity; absence, TTL and supersession aren't proof.
@@ -290,7 +310,9 @@ def native_account_inventory(identities, mappings, other_macro_ids, *, include_w
                       AND r.outcome->>'expired'='true'
                     ORDER BY f.id,r.completed_at DESC,r.request_id
                 """),args).mappings().all()
-                report['withdrawals'] = [dict(row) for row in proofs]
+                report['withdrawals'] = [dict(row) for row in proofs
+                    if (row['source_id'],row['id'],row['entity_slug']) in known
+                    and (row['source_id']==SOURCE or retired_identity_verified)]
             return report
     except SQLAlchemyError:
         raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_UNAVAILABLE') from None

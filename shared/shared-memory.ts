@@ -175,7 +175,11 @@ export interface QuantMemoryCleanupStatus {
   remote_coverage: "native_inventory" | "unverified" | "not_checked";
   remote_contract_version?: string;
   remote_visibility?: "world_only" | "all_fact_metadata";
-  native_inventory?: {default_active:number;private_active:number;retired_active:number;unattributed_owner_facts:number;pending_native_writes:number} | null;
+  native_inventory?: {
+    default_active:number;private_active:number;retired_active:number;unattributed_owner_facts:number;
+    pending_native_writes:number;retired_identity_verified:boolean;
+    owner_review:Array<{source_id:string;fact_id:string;entity:string;status:"NATIVE_OWNER_REVIEW_REQUIRED"}>;
+  } | null;
   identities: QuantMemoryIdentities;
   counts: {
     adaptive_active: number;

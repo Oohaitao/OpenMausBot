@@ -794,7 +794,7 @@ function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;
 
 type AccountDeletionDependencies={
   items:Array<{store:string;table:string;count:number;count_basis?:string}>;
-  blockers:string[];coverage:Record<string,string>;can_delete:boolean;can_prepare_cleanup?:boolean;memory_cleanup?:{status:string;counts:Record<string,number|null>;blockers:string[]};
+  blockers:string[];coverage:Record<string,string>;can_delete:boolean;can_prepare_cleanup?:boolean;memory_cleanup?:{status:string;counts:Record<string,number|null>;blockers:string[];coverage_complete:boolean;remote_coverage:string;native_inventory?:{owner_review:Array<{source_id:string;fact_id:string;entity:string;status:string}>}|null};
   local_plan?:{mode:string;postgresql_order:string[];unresolved_tables:string[];preserve_validation_exposure:boolean;
     artifact_count:number;trace_run_count:number;trace_snapshot_count:number;manifest_hash:string;row_fingerprint?:string;row_counts?:Record<string,number>;preserved_exposure_count?:number;reconstructed_exposure_count?:number;
     historical_cleanup_receipts:{id:string;state:string;artifact_count:number;trace_run_count:number}[]};
@@ -861,7 +861,17 @@ function AccountDeletionPanel({account,onDeleted}:{account:number;onDeleted:()=>
         <p className="text-xs">{t("trading.preserveValidationExposure")} · {query.data.local_plan.artifact_count} artifacts · {query.data.local_plan.trace_run_count} runs · {query.data.local_plan.trace_snapshot_count} snapshots</p>
         {query.data.local_plan.historical_cleanup_receipts.map(receipt=><p key={receipt.id} className="text-xs break-all">{receipt.id} · {receipt.state} · {receipt.artifact_count} artifacts · {receipt.trace_run_count} runs</p>)}
       </details>}
-      {query.data.memory_cleanup&&<p className="text-sm">GBrain · {query.data.memory_cleanup.status}</p>}
+      {query.data.memory_cleanup&&<div className="space-y-1 text-sm">
+        <p>GBrain · {query.data.memory_cleanup.status} · {query.data.memory_cleanup.remote_coverage}</p>
+        {!query.data.memory_cleanup.coverage_complete&&<p className="text-danger text-xs">{t("sharedMemory.cleanupCoverageUnverified")}</p>}
+        {!!query.data.memory_cleanup.native_inventory?.owner_review.length&&<details className="text-xs space-y-1">
+          <summary className="cursor-pointer">{t("sharedMemory.nativeOwnerReview")} ({query.data.memory_cleanup.native_inventory.owner_review.length})</summary>
+          <p>{t("sharedMemory.nativeOwnerReviewHelp")}</p>
+          <ul className="max-h-48 overflow-auto divide-y divide-hairline" translate="no">
+            {query.data.memory_cleanup.native_inventory.owner_review.map(item=><li key={item.source_id+":"+item.fact_id} className="py-1 break-all">{item.source_id} · #{item.fact_id} · {item.entity} · {item.status}</li>)}
+          </ul>
+        </details>}
+      </div>}
       {error&&<p role="alert" className="text-danger text-sm">{error}</p>}
       {query.data.can_prepare_cleanup&&<button type="button" className={CONTROL} disabled={busy} onClick={()=>setConfirm("prepare")}>{t("trading.prepareMemoryCleanup")}</button>}
       {query.data.can_delete&&<button type="button" className={CONTROL+" text-danger"} disabled={busy} onClick={()=>setConfirm("delete")}>{t("trading.confirmAccountDeletion")}</button>}

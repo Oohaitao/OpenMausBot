@@ -194,6 +194,8 @@
   "sharedMemory.cleanupInspectLocal": "核查本地回執",
   "sharedMemory.cleanupInspectRemote": "連同 GBrain 核查",
   "sharedMemory.cleanupCoverageUnverified": "遠端完整清理覆蓋尚未核實。本地歷史已列舉，遠端檢索結果不代表完整清單。",
+  "sharedMemory.nativeOwnerReview": "GBrain 所有者待審查事實",
+  "sharedMemory.nativeOwnerReviewHelp": "請在 GBrain 主機透過其原生所有者控制核對這些已匹配的事實身分。此清單不是刪除指令；未知歸屬及共享事實仍阻擋。審查後重新檢查庫存。",
   "sharedMemory.cleanupStatus": "清理狀態",
   "sharedMemory.cleanupBlockers": "阻塞項",
   "sharedMemory.retireIndexAction": "排隊清理退役索引（{count}）",

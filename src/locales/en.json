@@ -194,6 +194,8 @@
   "sharedMemory.cleanupInspectLocal": "Check local receipts",
   "sharedMemory.cleanupInspectRemote": "Check with GBrain",
   "sharedMemory.cleanupCoverageUnverified": "Full remote cleanup coverage has not been verified. Local history was enumerated; observed facts are not a complete remote inventory.",
+  "sharedMemory.nativeOwnerReview": "Native owner review",
+  "sharedMemory.nativeOwnerReviewHelp": "Review these matched fact identities on the GBrain host using its native owner controls. This list is not a deletion command; unverified identities and shared facts remain blocked. Refresh the inventory after review.",
   "sharedMemory.cleanupStatus": "Cleanup status",
   "sharedMemory.cleanupBlockers": "Blockers",
   "sharedMemory.retireIndexAction": "Stage retired index withdrawal ({count})",
