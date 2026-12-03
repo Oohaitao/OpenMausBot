@@ -330,6 +330,22 @@ def account_deletion_dependencies(owner,account):
         if outbox:
             blockers.append('ECOSYSTEM_MEMORY_DELIVERY_ID_UNVERIFIED')
 
+        trace_rows=connection.execute(text("""
+            SELECT run_id,snapshot_id FROM agent_runs WHERE account_id=:account ORDER BY run_id
+        """),args).mappings().all()
+        trace_groups=[{'account':account,'runs':[row['run_id'] for row in trace_rows],
+                       'snapshots':sorted({row['snapshot_id'] for row in trace_rows if row['snapshot_id']})}] if trace_rows else []
+        cleanup_receipts=[]
+        for key,value in connection.execute(text("""
+            SELECT key,value FROM system_configs WHERE key LIKE 'data.deletion.cleanup.%'
+            ORDER BY key
+        """)):
+            saved=json.loads(value)
+            if saved.get('owner_id')!=owner or not any(group.get('account')==account for group in saved.get('trace_groups',[])):
+                continue
+            cleanup_receipts.append({'id':key,'state':saved.get('state'),'counts':saved.get('counts',{}),
+                'artifact_count':len(saved.get('artifacts',[])),
+                'trace_run_count':sum(len(group.get('runs',[])) for group in saved.get('trace_groups',[]))})
         for name,query in {
             'PROMPT_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_prompt_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
             'PROGRAM_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_program_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
@@ -349,6 +365,46 @@ def account_deletion_dependencies(owner,account):
         }.items():
             if connection.execute(text(query),args).scalar_one():
                 blockers.append(name)
+        from sqlalchemy import inspect
+        from services.evidence_hash import digest
+        schema=inspect(connection)
+        tables={item['table'] for item in entries if item['store']=='postgresql'}
+        tables.add('accounts')
+        fk_children={name:set() for name in tables}
+        for name in tables:
+            for relation in schema.get_foreign_keys(name):
+                parent=relation['referred_table']
+                if parent in tables and parent!=name:
+                    fk_children[parent].add(name)
+        # Include logical children without declared FKs in the ordering.
+        for parent,child in (
+            ('account_agent_configs','account_agent_model_bindings'),
+            ('adaptive_strategy_initializations','adaptive_strategy_initialization_batches'),
+            ('adaptive_strategy_initializations','adaptive_strategy_initialization_jobs'),
+            ('adaptive_strategy_initialization_batches','adaptive_strategy_initialization_jobs'),
+            ('adaptive_strategy_research_jobs','adaptive_strategy_initialization_jobs'),
+            ('adaptive_strategy_research_jobs','adaptive_research_steps'),
+            ('adaptive_strategy_research_jobs','adaptive_research_experiments'),
+            ('agent_runs','adaptive_research_steps'),
+        ):
+            if parent in tables and child in tables:
+                fk_children[parent].add(child)
+        order=[]
+        pending=set(tables)
+        while pending:
+            ready=sorted(name for name in pending if not fk_children[name]&pending)
+            if not ready:
+                blockers.append('LOCAL_DELETE_DEPENDENCY_CYCLE')
+                break
+            order.extend(ready)
+            pending.difference_update(ready)
+        cleanup_manifest={'owner_id':owner,'artifacts':sorted(artifact_ids),
+                          'trace_groups':trace_groups,'state':'PENDING',
+                          'counts':{item['table']:item['count'] for item in entries if item['store']=='postgresql'}}
+        local_plan={'mode':'PREVIEW_ONLY','postgresql_order':order,'unresolved_tables':sorted(pending),
+                    'preserve_validation_exposure':True,'artifact_count':len(artifact_ids),
+                    'trace_run_count':len(trace_rows),'trace_snapshot_count':sum(len(group['snapshots']) for group in trace_groups),
+                    'manifest_hash':digest(cleanup_manifest),'historical_cleanup_receipts':cleanup_receipts}
     coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable','artifacts':'references_only'}
     # Inspect only existing ID-addressed directories; do not create an artifact root.
     from pathlib import Path
@@ -423,4 +479,4 @@ def account_deletion_dependencies(owner,account):
         blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
     blockers.append('ORIGINAL_CASCADE_DELETE_NOT_MIGRATED')
     return {'account_id':account,'account':dict(state),'items':entries,'coverage':coverage,
-            'blockers':list(dict.fromkeys(blockers)),'can_delete':False}
+            'blockers':list(dict.fromkeys(blockers)),'can_delete':False,'local_plan':local_plan}

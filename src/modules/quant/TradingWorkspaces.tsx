@@ -188,7 +188,7 @@ function CognitionPreviews({account,symbols}:{account:number;symbols:string[]}){
 function LegacyBridgeHistory({account}:{account:number}){
   const [open,setOpen]=useState(false);
   const [offset,setOffset]=useState(0);
-  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string;xbrain_handoff?:{id:string;state:string;history:{version:number;action:string;from_state?:string;to_state:string;created_at:string}[]}}[];coverage:Record<string,string>;next_offset:number|null}>(
+  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string;xbrain_handoff?:{id:string;state:string;identity_basis:string;history:{version:number;action:string;from_state?:string;to_state:string;created_at:string}[]}}[];coverage:Record<string,string>;next_offset:number|null}>(
     open?"/api/quant/trading/legacy-bridge-history?"+new URLSearchParams({account_id:String(account),offset:String(offset)}):null,0,ITEMS);
   return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">{t("trading.legacyBridgeHistory")}</summary>
@@ -197,7 +197,7 @@ function LegacyBridgeHistory({account}:{account:number}){
     {query?.data&&<>
       <p className="text-xs break-all">{Object.entries(query.data.coverage).map(([name,state])=>name+": "+state).join(" · ")}</p>
       <Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map((item,index)=>({key:item.kind+":"+item.business_id+":"+index,cells:[item.role,item.state,<div className="break-all text-xs">{[item.kind,item.business_id,item.legacy_key,item.ack_event_id,item.error_code].filter(Boolean).join(" · ")}
-        {item.xbrain_handoff&&<details><summary className="cursor-pointer">X-Brain · {item.xbrain_handoff.state}</summary>
+        {item.xbrain_handoff&&<details><summary className="cursor-pointer">X-Brain · {item.xbrain_handoff.state} · {item.xbrain_handoff.identity_basis}</summary>
           {item.xbrain_handoff.history.map(event=><p key={event.version}>{event.version} · {event.action} · {event.from_state??"—"} → {event.to_state} · {formatTime(event.created_at)}</p>)}</details>}
       </div>]}))}/>
       <div className="flex gap-2"><button type="button" className={CONTROL} disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>←</button>
@@ -606,7 +606,7 @@ type MarketProfile = {
   revision:number; source:string; supported_points:string[]; counts:number[];
   legacy_models?:Array<{id:number;model_key:string;key:string}>;
   record_presets:Record<string,number[]>;top_periods:string[];top_forwards:string[];top_counts:number[];
-  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[];record_limits:Record<string,number>;top_factors:{enabled:boolean;period:string;forward_period:string;top_n:number}};
+  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[];record_limits:Record<string,number>;evidence?:{enabled:boolean;max_kline_count:number};top_factors:{enabled:boolean;period:string;forward_period:string;top_n:number}};
 };
 const PROFILE_LISTS=["supported_points","counts"] as const;
 
@@ -685,13 +685,14 @@ function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:P
   const [points,setPoints]=useState(data.config.data_points);
   const [recordLimits,setRecordLimits]=useState(data.config.record_limits);
   const [top,setTop]=useState(data.config.top_factors);
+  const [evidence,setEvidence]=useState(data.config.evidence??{enabled:false,max_kline_count:100});
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
   async function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setPending(true);setError("");
     try {
       await api("/api/quant/trading/market-profile",{method:"POST",body:JSON.stringify({
-        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points,record_limits:recordLimits,top_factors:{period:top.period,forward_period:top.forward_period,top_n:top.top_n}})});
+        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points,record_limits:recordLimits,evidence,top_factors:{period:top.period,forward_period:top.forward_period,top_n:top.top_n}})});
       onSaved();
     } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
     finally{setPending(false);}
@@ -744,6 +745,10 @@ function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:P
           {choices.map(count=><option key={count}>{count}</option>)}
         </select></label>)}
     </fieldset>
+    {role!=="decision"&&<fieldset disabled={pending} className="flex flex-wrap items-center gap-2">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={evidence.enabled} onChange={e=>setEvidence({...evidence,enabled:e.target.checked})}/>{t("trading.cognitionEvidence")}</label>
+      <input className={CONTROL} aria-label={t("trading.klineCount")} type="number" min={1} max={100} required value={evidence.max_kline_count} onChange={e=>setEvidence({...evidence,max_kline_count:Number(e.target.value)})}/>
+    </fieldset>}
     {points.includes("factors.top")&&<fieldset disabled={pending} className="grid gap-2 sm:grid-cols-3">
       <legend className="font-medium text-sm">{t("trading.topFactorConfig")}</legend>
       <label className="grid gap-1 text-sm">{t("quant.period")}<select className={CONTROL} value={top.period} onChange={event=>setTop(old=>({...old,period:event.target.value}))}>{data.top_periods.map(value=><option key={value}>{value}</option>)}</select></label>
@@ -789,6 +794,9 @@ function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;
 type AccountDeletionDependencies={
   items:Array<{store:string;table:string;count:number;count_basis?:string}>;
   blockers:string[];coverage:Record<string,string>;can_delete:boolean;
+  local_plan?:{mode:string;postgresql_order:string[];unresolved_tables:string[];preserve_validation_exposure:boolean;
+    artifact_count:number;trace_run_count:number;trace_snapshot_count:number;manifest_hash:string;
+    historical_cleanup_receipts:{id:string;state:string;artifact_count:number;trace_run_count:number}[]};
 };
 const DELETION_LISTS=["items","blockers"] as const;
 function AccountDeletionPanel({account}:{account:number}){
@@ -806,6 +814,14 @@ function AccountDeletionPanel({account}:{account:number}){
       <Records columns={["trading.source","trading.dependency","trading.recordCount"]}
         records={query.data.items.map(item=>({key:item.store+":"+item.table,cells:[item.store,item.table,
           String(item.count)+(item.count_basis==="returned_only"?" (≥)":item.count_basis==="references_only"?" ("+t("trading.artifactReferences")+")":"")]}))}/>
+      {query.data.local_plan&&<details className="space-y-2">
+        <summary className="cursor-pointer text-sm font-medium">{t("trading.localDeletionPlan")}</summary>
+        <p className="text-xs break-all">{query.data.local_plan.mode} · {query.data.local_plan.manifest_hash}</p>
+        <p className="text-xs break-all">{query.data.local_plan.postgresql_order.join(" → ")}</p>
+        {!!query.data.local_plan.unresolved_tables.length&&<p className="text-xs text-danger">{query.data.local_plan.unresolved_tables.join(", ")}</p>}
+        <p className="text-xs">{t("trading.preserveValidationExposure")} · {query.data.local_plan.artifact_count} artifacts · {query.data.local_plan.trace_run_count} runs · {query.data.local_plan.trace_snapshot_count} snapshots</p>
+        {query.data.local_plan.historical_cleanup_receipts.map(receipt=><p key={receipt.id} className="text-xs break-all">{receipt.id} · {receipt.state} · {receipt.artifact_count} artifacts · {receipt.trace_run_count} runs</p>)}
+      </details>}
       <ul className="space-y-1 text-sm text-ink-secondary">{query.data.blockers.map(reason=><li key={reason} className="break-all">{reason}</li>)}</ul>
     </>}
   </Panel>;

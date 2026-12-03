@@ -177,7 +177,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     account_id:signalId,expected_revision:z.number().int().nonnegative(),
     timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
     data_points:z.array(z.string()).min(1).max(64),role:z.enum(["analysis","decision"]).optional(),
-    record_limits:z.record(z.string(),z.number().int()).optional(),top_factors:z.object({period:z.enum(["3m","15m","1h","4h"]),forward_period:z.enum(["1h","4h","12h","24h"]),top_n:z.union([z.literal(3),z.literal(5),z.literal(10)])}).strict().optional()}).strict() },
+    record_limits:z.record(z.string(),z.number().int()).optional(),evidence:z.object({enabled:z.boolean(),max_kline_count:z.number().int().min(1).max(100)}).strict().optional(),top_factors:z.object({period:z.enum(["3m","15m","1h","4h"]),forward_period:z.enum(["1h","4h","12h","24h"]),top_n:z.union([z.literal(3),z.literal(5),z.literal(10)])}).strict().optional()}).strict() },
   "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
   "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
     account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),

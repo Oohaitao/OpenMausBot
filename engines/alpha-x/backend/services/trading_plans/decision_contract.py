@@ -1,7 +1,7 @@
 """Structured analysis and decision contracts of the Alpha-X adaptive cycle."""
 from datetime import datetime, timezone
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from services.strategy_schema import Strict
 from services.trading_risk_review import RecordedIntent, EntryPlan
 
@@ -207,3 +207,66 @@ class CandidateActionOutput(CandidateAction):
 class DecisionEnvelopeOutput(DecisionEnvelope):
     intent: TradeIntentOutput
     candidate_actions: list[CandidateActionOutput] = Field(min_length=2, max_length=4)
+
+
+EvidenceType = Literal['kline_detail', 'technical_detail', 'flow_detail', 'derivatives_detail',
+                       'orderbook_detail', 'liquidation_detail', 'global_market_detail', 'news_detail']
+
+
+class EvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+    type: EvidenceType
+    timeframe: Literal['3m', '15m', '1h', '4h']
+    limit: StrictInt = Field(default=20, ge=1, le=100)
+    reason: str = Field(min_length=1, max_length=320)
+
+
+class Observation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    fact: str = Field(min_length=1, max_length=320)
+    importance: Literal['low', 'medium', 'high']
+
+
+class Hypothesis(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=160)
+    evidence_score: float = Field(ge=0, le=1)
+    supporting: list[str] = Field(default_factory=list, max_length=8)
+    contradicting: list[str] = Field(default_factory=list, max_length=8)
+
+
+class AnalysisTurnResult(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    status: Literal['needs_evidence', 'final']
+    snapshot_id: str
+    symbol: str
+    observations: list[Observation] = Field(default_factory=list, max_length=8)
+    hypotheses: list[Hypothesis] = Field(default_factory=list, max_length=4)
+    unresolved_questions: list[str] = Field(default_factory=list, max_length=8)
+    evidence_requests: list[EvidenceRequest] = Field(default_factory=list, max_length=3)
+    final_result: AnalysisResult | None = None
+
+    @model_validator(mode='after')
+    def exclusive_branch(self):
+        if self.status == 'needs_evidence' and (not self.evidence_requests or self.final_result is not None):
+            raise ValueError('needs_evidence_requires_requests_without_final')
+        if self.status == 'final' and (self.final_result is None or self.evidence_requests):
+            raise ValueError('final_requires_result_without_requests')
+        if self.final_result is not None and (self.final_result.snapshot_id != self.snapshot_id or
+                                               self.final_result.symbol not in (None, self.symbol)):
+            raise ValueError('analysis_snapshot_mismatch')
+        if len({h.id for h in self.hypotheses}) != len(self.hypotheses):
+            raise ValueError('duplicate_hypothesis_id')
+        return self
+
+
+class HypothesisOutput(Hypothesis):
+    supporting: list[ShortEvidence] = Field(default_factory=list, max_length=3)
+    contradicting: list[ShortEvidence] = Field(default_factory=list, max_length=3)
+
+
+class AnalysisTurnOutput(AnalysisTurnResult):
+    hypotheses: list[HypothesisOutput] = Field(default_factory=list, max_length=4)
+    unresolved_questions: list[ShortEvidence] = Field(default_factory=list, max_length=4)
+    final_result: AnalysisOutput | None = None

@@ -134,7 +134,7 @@ def _legacy_handoffs(items):
         return 'not_configured'
     keys={}
     for item in items:
-        if item['kind'] not in ('research_job','ecosystem_job','strategy_review'):
+        if item['kind'] not in ('research_job','ecosystem_job','strategy_review','reflection_episode'):
             continue
         try:
             identifier=str(UUID(item['legacy_key'].split(':',1)[0]))
@@ -147,22 +147,33 @@ def _legacy_handoffs(items):
         with legacy_xbrain_engine().connect() as connection:
             handoffs=rows(connection,"""
                 SELECT h.id::text AS id,h.thread_id,h.target_agent_id,h.target_instance_id::text AS instance_id,
+                       h.initial_target_instance_id::text AS initial_instance_id,
                        h.state,h.version,h.created_at,h.finished_at,b.role
-                FROM agent_collaboration_handoffs h JOIN alphax_bridge_bindings b
-                   ON b.project_id=h.project_id AND b.thread_id=h.thread_id AND b.agent_id=h.target_agent_id
+                FROM agent_collaboration_handoffs h
+                LEFT JOIN alphax_bridge_bindings b ON b.project_id=h.project_id
+                   AND b.thread_id=h.thread_id AND b.agent_id=h.target_agent_id
+                   AND b.instance_id=h.target_instance_id
                 WHERE h.project_id=:project AND CAST(h.id AS text)=ANY(:ids)
             """,{'project':project,'ids':list(keys)})
             for handoff in handoffs:
-                matches=[item for item in keys[handoff['id']] if item['role']==handoff['role']]
-                if not matches:
-                    continue
                 transitions=rows(connection,"""
-                    SELECT version,action,from_state,to_state,created_at
+                    SELECT version,action,from_state,to_state,created_at,
+                           from_instance_id::text AS from_instance_id,to_instance_id::text AS to_instance_id
                     FROM agent_collaboration_handoff_history WHERE handoff_id=CAST(:id AS uuid)
                     ORDER BY version
                 """,{'id':handoff['id']})
-                for item in matches:
-                    item['xbrain_handoff']={**handoff,'history':transitions}
+                instances={handoff['instance_id'],handoff['initial_instance_id']}
+                instances.update(event[key] for event in transitions for key in ('from_instance_id','to_instance_id') if event[key])
+                for item in keys[handoff['id']]:
+                    local=item.get('legacy_identity') or {}
+                    if local:
+                        verified=local['thread_id']==handoff['thread_id'] and local['instance_id'] in instances
+                        basis='original_inbox_identity'
+                    else:
+                        verified=item['role']==handoff['role']
+                        basis='current_exact_binding'
+                    if verified:
+                        item['xbrain_handoff']={**handoff,'role':item['role'],'history':transitions,'identity_basis':basis}
         matched=sum(1 for group in keys.values() for item in group if item.get('xbrain_handoff'))
         expected=sum(len(group) for group in keys.values())
         return 'available' if matched==expected else 'partial' if matched else 'no_verified_matches'
@@ -194,7 +205,8 @@ def legacy_bridge_history(owner, account, offset=0, limit=50):
         has_inbox=connection.execute(text("SELECT to_regclass('xbrain_bridge_inbox') IS NOT NULL")).scalar_one()
         reviews=rows(connection,"""
             SELECT r.id AS business_id,'strategy_review' AS kind,'approval' AS role,r.state,
-                   i.event_id AS legacy_key,i.received_at AS created_at,r.closed_at AS finished_at
+                   i.event_id AS legacy_key,i.received_at AS created_at,r.closed_at AS finished_at,
+                   i.instance_id,i.thread_id
             FROM xbrain_bridge_inbox i JOIN strategy_review_sessions r ON r.id=i.summary
             WHERE r.owner_id=:owner AND r.account_id=:account AND i.kind='approval_job_binding'
             ORDER BY i.received_at DESC,i.event_key DESC OFFSET :offset LIMIT :limit
@@ -207,11 +219,39 @@ def legacy_bridge_history(owner, account, offset=0, limit=50):
             FROM xbrain_bridge_outbox o JOIN agent_runs r ON r.run_id=o.run_id AND r.agent_key=o.agent_key
             WHERE r.account_id=:account ORDER BY o.created_at DESC,o.run_id DESC OFFSET :offset LIMIT :limit
         """,args) if has_outbox else []
-    items=jobs+ecosystem+reviews+outbox
+        items=jobs+ecosystem+reviews+outbox
+        for item in reviews:
+            item['legacy_identity']={'instance_id':item.pop('instance_id'),'thread_id':item.pop('thread_id')}
+        if has_inbox:
+            for item in jobs+ecosystem:
+                task=item['legacy_key'].split(':',1)[0]
+                identity=row(connection,"""
+                    SELECT instance_id,thread_id FROM xbrain_bridge_inbox WHERE event_key=:key
+                      AND event_id=:task AND agent_key=:role
+                      AND kind IN ('research_handoff_reported','business_handoff_reported')
+                """,{'key':'work:'+task,'task':task,'role':item['role']})
+                if identity:item['legacy_identity']=identity
+            # Reflection has no original ecosystem job. The original receipt carries
+            # the exact episode UUID; link through account ownership and role.
+            reflections=rows(connection,"""
+                SELECT e.id AS business_id,'reflection_episode' AS kind,'reflection' AS role,
+                       e.status AS state,e.error_code,i.event_id AS legacy_key,i.received_at AS created_at,
+                       i.instance_id,i.thread_id
+                FROM xbrain_bridge_inbox i JOIN reflection_episodes e
+                  ON e.id=substring(i.summary from '^Alpha-X reflection business receipt: id=([0-9a-f-]{36}) state=')
+                WHERE e.account_id=:account AND i.agent_key='reflection'
+                  AND i.kind='business_handoff_reported' AND i.event_key='work:'||i.event_id
+                ORDER BY i.received_at DESC,i.event_key DESC OFFSET :offset LIMIT :limit
+            """,args)
+            for item in reflections:
+                item['legacy_identity']={'instance_id':item.pop('instance_id'),'thread_id':item.pop('thread_id')}
+            items+=reflections
+        else:
+            reflections=[]
     remote_coverage=_legacy_handoffs(items)
     return {'items':items,'coverage':{'research':'available','ecosystem':'available','xbrain_handoffs':remote_coverage,
             'inbox':'available' if has_inbox else 'not_present','outbox':'available' if has_outbox else 'not_present'},
-            'next_offset':offset+limit if any(len(group)==limit for group in (jobs,ecosystem,reviews,outbox)) else None}
+            'next_offset':offset+limit if any(len(group)==limit for group in (jobs,ecosystem,reviews,outbox,reflections)) else None}
 
 
 def _execution_bindings(connection, scope):

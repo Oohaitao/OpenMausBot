@@ -87,7 +87,7 @@ def _native_evidence(account_id,symbol,source,snapshot_id):
                 'approved':None,'result':value if row['status']=='completed' else None})
             if row['status']=='completed':
                 ref={'run_id':row['run_id'],'observed_at':finished}
-                if role=='analysis':
+                if role=='analysis' and value.get('status')!='needs_evidence':
                     result['analysis']={**ref,'summary':value.get('summary'),'direction':value.get('directional_bias'),'confidence':value.get('confidence')}
                 elif role=='decision':
                     intent=value.get('intent') or (value if meta.get('preview_only') else {})

@@ -535,3 +535,18 @@
 父任务状态：H02 DOING（原可选analysis_evidence_loop及原memory_verification的完整指纹语义尚未复现；本次是独立结构化预览，不是原高级认知的全部等价实现）；H05 DOING（独立X-Brain数据库/项目需真实配置验证；历史绑定已变更或无原账户凭据的记录仍未关联）；M04 DOING（完整原逻辑级联、原主库事务与跨存储清理回执待开发，需等待G03共享清理契约，原独立快照清理作为显式前置）；M11 BLOCKED（先前工具限制保留，静态核对原hyperliquid_routes.py手动委托入口，现只读页面不变）；F10 DOING（等待两线源码及阻塞处理）。本批3个子任务源码接入不关闭任何父任务，主台账不改。
 
 S09下一步：H02核对原可选认知扩展；H05补绑定历史及证据不足状态；M04本地原DeletionPlan计划与持久清理契约、接A3；M11不绕过既有阻塞。已执行Python AST、JSON、TS/TSX语法解析及git diff --check；未执行应用、测试、构建、部署、模型调用、生产数据库查询或数据删除、任何交易。提交身份以本进度文件所属Git commit为准。
+
+## 2026-12-03 · S09 交易与集成线第二批
+
+基线本方 3e67d0e；远程 main 已同步查询，本方独立分支继续推进。当前远端尚未发现 migration/s09-memory 引用，未读取或修改Antigravity本地工作树。
+
+| 子任务 | 状态 | 源码交付与边界 |
+|---|---|---|
+| H02-S09-02 | CODE_DONE | 复用原AnalysisTurnOutput/EvidenceRequest结构及同一冻结行情截点，原分析角色配置显式启用后、ANALYSIS_EVIDENCE_LOOP_ENABLED打开时，初始语义轮与最多一次补证据轮；保留原模型输入字段掩码、每轮身份/回执、冻结扩展证据、时间/数量/字节边界与不可用状态，禁止模型动态补查当前行情。原MEMORY_VERIFICATION_ENABLED指纹筛选仅比较原事实与已保存指纹，复用本地SUPPORTED证据校验；失败任务保留原run回执查询。原市场证据配置兼容及页面编辑。 |
+| H05-S09-02 | CODE_DONE | 原approval_job_binding、work:<handoff>完成回执中的原instance/thread身份关联当前及历史from/to/initial实例；不存在原回执时仅接受当前精确绑定；原reflection episode从实际完成回执ID与所属账户关联。保留原X-Brain状态和转换，显示身份匹配依据；无账户关联证据的历史不推断。H05账户已关联历史源码范围收口，实际旧库配置及读取需统一验收。 |
+| M04-S09-02 | CODE_DONE | 本地主库已观测依赖按实际FK与原逻辑子关系生成删除顺序及未解循环；准备原data.deletion.cleanup格式的owner、artifact IDs、trace run/snapshot groups与counts哈希，显示原历史清理回执。预览不提供执行令牌，不持久化虚假PENDING回执，不开放删除，独立快照需先清理、保留验证暴露及共享定义。 |
+| D07-S09-fix | CODE_DONE | 修正原连接池环境键DB_POOL_MAX_OVERFLOW实际读取名与原Alpha-X及文档一致。 |
+
+父任务：H05 CODE_DONE（本分支源码，尚未合并）；H02 DOING（原可选取证和指纹已接通，旧Classic远端经验/完整原记忆筛选语义与原事实字段映射仍需GBrain协同确认，不标全能力等价）；M04 DOING（预览仅覆盖已盘点本地关系，真实主库完整行级级联、持久清理执行/重试及远端G03契约未完成）；M11 BLOCKED；F10 DOING。总台账仅最终统一合并时更新。
+
+下阶段：核对G03实际分支契约并接M04，推进原DeletionPlan行级关系与持久清理重试；核对H02原远端经验语义及原事实字段，F10合并后更新。未执行真实请求、应用、测试、构建、部署、生产数据库查询、清理、模型或交易。仅AST/JSON/TS/TSX解析、源契约阅读与Git差异核对。

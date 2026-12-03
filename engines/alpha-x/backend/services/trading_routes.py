@@ -254,6 +254,12 @@ class ProfileTopFactors(BaseModel):
     top_n:Literal[3,5,10]
 
 
+class ProfileEvidence(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    enabled:bool
+    max_kline_count:int=Field(ge=1,le=100)
+
+
 class TraderProfileWrite(BaseModel):
     model_config=ConfigDict(extra='forbid')
     account_id:int=Field(gt=0,le=2147483647)
@@ -263,6 +269,7 @@ class TraderProfileWrite(BaseModel):
     role:Literal['analysis','decision']|None=None
     record_limits:dict[str,int]|None=None
     top_factors:ProfileTopFactors|None=None
+    evidence:ProfileEvidence|None=None
 
 
 @router.get('/market-profile')
@@ -274,7 +281,7 @@ def read_market_profile(x_quant_user_id:OwnerId,account_id:AccountId,role:Litera
 def write_market_profile(x_quant_user_id:OwnerId,draft:TraderProfileWrite):
     return save_profile(x_quant_user_id,draft.account_id,draft.expected_revision,
         {tf:values.model_dump() for tf,values in draft.timeframes.items()},draft.data_points,draft.role,draft.record_limits,
-        draft.top_factors.model_dump() if draft.top_factors else None)
+        draft.top_factors.model_dump() if draft.top_factors else None,draft.evidence.model_dump() if draft.evidence else None)
 
 
 @router.post('/role-settings')

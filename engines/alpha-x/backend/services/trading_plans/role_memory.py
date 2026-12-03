@@ -10,7 +10,7 @@ from services.quant_memory import MEMORY_TYPES,_permission,_proof
 from services.gbrain_client import SOURCE,MemoryUnavailable,call_memory_tool
 
 
-def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3):
+def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3,fingerprint=None):
     if role not in ('analysis','decision'):
         raise ValueError('CYCLE_MEMORY_ROLE_INVALID')
     empty={'purpose':role,'source':SOURCE,'items':[],'status':'DISABLED',
@@ -40,6 +40,13 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
               'entity':os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive').replace(':','-')+f'-account-{account}',
               'at':at}).mappings().all()
     records=[row for row in records if row.memory_type in MEMORY_TYPES and _proof(row,at,at)]
+    if fingerprint and fingerprint.get('status')=='available':
+        def matches(row):
+            known=row.payload.get('fingerprint')
+            return not (isinstance(known,dict) and known.get('status')=='available' and any(
+                fingerprint.get(key) is not None and known.get(key) is not None and fingerprint[key]!=known[key]
+                for key in ('symbol','timeframe','regime')))
+        records=[row for row in records if matches(row)]
     if not records:
         return {**empty,'status':'EMPTY'}
     remote='LOCAL_PROOF_ONLY'
