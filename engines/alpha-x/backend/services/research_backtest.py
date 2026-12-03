@@ -51,8 +51,16 @@ def configuration(connection, account, exchange, request):
     resolved = ResearchRequest.model_validate({**request.model_dump(),
         'initial_equity': budget['training_initial_equity'], 'fee_rate': budget['research_fee_rate'],
         'slippage': budget['research_slippage'], 'funding_rate': budget['research_funding_rate']})
-    return resolved, {'account_id': account.id, 'effective_budget': budget, 'trader_risk_constraints': risk,
-                      'revision':digest({'resources':settings,'risk':risk})}
+    snapshot={'account_id':account.id,'effective_budget':budget,'trader_risk_constraints':risk,
+              'revision':digest({'resources':settings,'risk':risk})}
+    if request.research_mode=='AI_PYTHON':
+        from services.strategy_schema import MatchSettings
+        execution=connection.execute(text('SELECT values FROM adaptive_account_settings WHERE account_id=:account'),
+                                     {'account':account.id}).scalar_one_or_none()
+        if execution is None:
+            raise ValueError('ACCOUNT_EXECUTION_CONFIGURATION_REQUIRED')
+        snapshot['market_execution_timeframe']=MatchSettings.model_validate(execution).execution_timeframe
+    return resolved,snapshot
 
 
 def _available_samples(connection, request, rule, definition, beginning):

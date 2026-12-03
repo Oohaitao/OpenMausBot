@@ -43,8 +43,51 @@ function FactorEngineStatus({revision}:{revision:number}){
   </section>;
 }
 
+type OverviewRow=FactorDefinition & {value?:number;timestamp?:number;ic_mean?:number;icir?:number;win_rate?:number;decay_half_life?:number;sample_count?:number;ic_trend?:number;calc_date?:string};
+type BatchProgress={id?:string;status:string;phase?:string;completed?:number;total?:number;current_symbol?:string;changed?:number;
+  results?:Array<{symbol:string;phase:string;state:string;written?:number;changed?:number;reason?:string}>};
+
+function FactorBatchPanel({source,period,onSaved}:{source:QuantSource;period:QuantPeriod;onSaved:()=>void}){
+  const [revision,refresh]=useState(0);
+  const [error,setError]=useState("");
+  const [pending,setPending]=useState(false);
+  const query=useQuantQuery<BatchProgress>(FACTORS+"/batch-progress",revision,NO_LISTS,3000);
+  const supported=["3m","15m","1h","4h","1d"].includes(period);
+  const estimate=useQuantQuery<{symbols:string[];factor_count:number;coverage:Record<string,number>;total_bars:number}>(supported?FACTORS+"/batch-estimate?"+new URLSearchParams({source,period}):null,0,NO_LISTS);
+  const job=query?.data;
+  const busy=job&&["queued","running","busy"].includes(job.status);
+  async function start(){
+    setPending(true);setError("");
+    try{await api(FACTORS+"/batch-compute",{method:"POST",body:JSON.stringify({source,period})});refresh(n=>n+1);}
+    catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setPending(false);}
+  }
+  return <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
+    <div className="flex flex-wrap items-center gap-3"><h3 className="font-medium">{t("factor.batchCompute")}</h3>
+      <button type="button" className={CONTROL} disabled={pending||Boolean(busy)||!supported} onClick={()=>void start()}>{t("factor.startBatch")}</button>
+      <button type="button" className={CONTROL} onClick={()=>{refresh(n=>n+1);onSaved();}}>{t("quant.refresh")}</button>
+    </div>
+    {estimate?.data&&<p className="text-sm text-ink-secondary">{t("factor.registeredCount")} · {estimate.data.factor_count} | {t("factor.coveredSymbols")} · {estimate.data.symbols.length} | {t("factor.coveredBars")} · {estimate.data.total_bars}</p>}
+    {(error||query?.error||estimate?.error)&&<p className="text-sm text-danger" role="alert">{error||query?.error||estimate?.error}</p>}
+    {job&&<div className="space-y-1 text-sm"><p>{job.status} · {job.phase??"—"} · {job.current_symbol??"—"}</p>
+      {job.total!==undefined&&<><progress className="w-full" max={Math.max(1,job.total)} value={job.completed??0}/><p>{job.completed??0} / {job.total}</p></>}
+      {job.changed!==undefined&&<p>{t("factor.changedRows")} · {job.changed}</p>}
+      {job.results?.length? <div className="max-h-52 overflow-auto"><table className="w-full tabular-nums"><tbody className="divide-y divide-hairline">
+        {job.results.map(item=><tr key={item.phase+item.symbol}><td className="p-2">{item.symbol}</td><td>{item.phase}</td><td>{item.state}</td><td>{item.written??item.changed??"—"}</td><td>{item.reason??""}</td></tr>)}
+      </tbody></table></div>:null}
+    </div>}
+  </section>;
+}
+
 export function FactorWorkspace() {
   const [search, setSearch] = useState("");
+  const [enabledFilter,setEnabledFilter]=useState("");
+  const [sortBy,setSortBy]=useState<"name"|"ic_mean"|"icir"|"win_rate"|"sample_count"|"ic_trend"|"value"|"decay_half_life">("icir");
+  const [listPage,setListPage]=useState(0);
+  const [onlyFavorites,setOnlyFavorites]=useState(false);
+  const [onlyMine,setOnlyMine]=useState(false);
+  const [favorites,setFavorites]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem("quant.factor.favorites")??"[]") as string[];}catch{return [];}});
+
   const [showStatus,setShowStatus]=useState(false);
   const [category, setCategory] = useState("");
   const [selection, setSelection] = useState("");
@@ -88,6 +131,13 @@ export function FactorWorkspace() {
   const effectiveness = useQuantQuery<FactorEffectiveness>(params ? FACTORS + "/effectiveness?" +
     new URLSearchParams({ ...params, forward_period: forward }) : null, revision, HISTORY_LISTS);
   const effectivenessData = effectiveness?.data;
+  const overview=useQuantQuery<{items:OverviewRow[]}>(market&&pickedSymbol?FACTORS+"/overview?"+new URLSearchParams({source:market.source,symbol:pickedSymbol,period,forward_period:forward}):null,revision,HISTORY_LISTS);
+  const overviewRows=(overview?.data?.items??[]).filter(item=>(!category||item.category===category)&&
+    (!needle||[item.name,item.display_name_zh,item.expression??"",item.description].some(value=>value.toLocaleLowerCase(locale).includes(needle)))&&
+    (!enabledFilter||(enabledFilter==="enabled")===(item.is_active!==false))&&(!onlyFavorites||favorites.includes(item.name))&&(!onlyMine||["manual","custom"].includes(item.source)))
+    .sort((a,b)=>sortBy==="name"?a.name.localeCompare(b.name):Math.abs(b[sortBy]??-0)-Math.abs(a[sortBy]??-0));
+  const page=Math.min(listPage,Math.max(0,Math.ceil(overviewRows.length/15)-1));
+
   const windows=useQuantQuery<EffectivenessWindows>(params?FACTORS+"/effectiveness-windows?"+new URLSearchParams(params):null,revision,HISTORY_LISTS);
 
   const errors = [factorQuery?.error, marketQuery?.error, history?.error, effectiveness?.error].filter(Boolean);
@@ -111,7 +161,7 @@ export function FactorWorkspace() {
       <summary className="cursor-pointer font-medium">{t("factor.engineStatus")}</summary>
       {showStatus&&<FactorEngineStatus revision={revision}/>}
     </details>
-    {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id} definition={editor === "create" ? undefined : editor}
+    {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id??"copy"} definition={editor === "create" ? undefined : editor}
       scope={market && pickedSymbol ? { source: market.source, symbol: pickedSymbol, period } : undefined}
       close={() => setEditor(undefined)} saved={() => { setEditor(undefined); refresh((n) => n + 1); }} />}
     {[...new Set(errors)].map((error) => <p key={error} role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{error}</p>)}
@@ -135,10 +185,31 @@ export function FactorWorkspace() {
         </select>
       </label>
     </div>}
+    {market&&pickedSymbol&&<section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+      <div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">{t("factor.overviewTable")}</h3>
+        <select aria-label={t("factor.expressionDisabled")} className={CONTROL} value={enabledFilter} onChange={e=>{setEnabledFilter(e.target.value);setListPage(0);}}>
+          <option value="">{t("factor.all")}</option><option value="enabled">{t("factor.enabledOnly")}</option><option value="disabled">{t("factor.expressionDisabled")}</option>
+        </select>
+        <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={onlyMine} onChange={e=>{setOnlyMine(e.target.checked);setListPage(0);}}/>{t("factor.mineOnly")}</label>
+        <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={onlyFavorites} onChange={e=>{setOnlyFavorites(e.target.checked);setListPage(0);}}/>{t("factor.favoritesOnly")}</label>
+      </div>
+      {overview?.error&&<p className="text-sm text-danger">{overview.error}</p>}
+      <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+        <thead><tr><th className="p-2">★</th>{([["name","factor.definition"],["value","factor.recorded"],["ic_mean","factor.ic"],["icir","factor.icir"],["win_rate","factor.winRate"],["decay_half_life","factor.decayHours"],["ic_trend","factor.icTrend"],["sample_count","factor.samples"]] as const).map(([key,label])=><th className="p-2 text-start" key={key}><button onClick={()=>{setSortBy(key);setListPage(0);}} type="button">{t(label)}{sortBy===key?" ↓":""}</button></th>)}<th>{t("quant.time")}</th></tr></thead>
+        <tbody className="divide-y divide-hairline">{overviewRows.slice(page*15,(page+1)*15).map(item=><tr key={factorKey(item.source,item.name)}>
+          <td className="p-2"><button type="button" aria-label={t("factor.favorite")} aria-pressed={favorites.includes(item.name)} onClick={()=>{const next=favorites.includes(item.name)?favorites.filter(name=>name!==item.name):[...favorites,item.name];setFavorites(next);localStorage.setItem("quant.factor.favorites",JSON.stringify(next));}}>{favorites.includes(item.name)?"★":"☆"}</button></td>
+          <td className="p-2"><button className="text-start hover:underline" type="button" onClick={()=>setSelection(factorKey(item.source,item.name))}>{chinese?item.display_name_zh:item.display_name}</button><p className="text-xs text-ink-secondary">{labels(item.category)} · {item.is_active===false?t("factor.expressionDisabled"):t("factor.enabledOnly")}</p></td>
+          {[formatValue(item.value??null),formatValue(item.ic_mean??null),formatValue(item.icir??null),item.win_rate==null?"—":percent.format(item.win_rate),item.decay_half_life===-1?t("factor.noDecay"):formatValue(item.decay_half_life??null),formatValue(item.ic_trend??null),formatValue(item.sample_count??null),item.calc_date??"—"].map((value,i)=><td key={i} className="p-2 whitespace-nowrap">{value}</td>)}
+        </tr>)}</tbody>
+      </table></div>
+      <div className="flex items-center gap-2 text-sm"><button type="button" className={CONTROL} disabled={page===0} onClick={()=>setListPage(page-1)}>{t("factor.newer")}</button><span>{page+1} / {Math.max(1,Math.ceil(overviewRows.length/15))}</span><button type="button" className={CONTROL} disabled={(page+1)*15>=overviewRows.length} onClick={()=>setListPage(page+1)}>{t("factor.older")}</button></div>
+    </section>}
+    {market&&<FactorBatchPanel source={market.source} period={period} onSaved={()=>refresh(n=>n+1)}/>}
     {factorCatalog && !chosen && <p className="text-sm text-ink-secondary">{t("factor.empty")}</p>}
     {chosen && <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="break-words font-semibold text-ink">{chinese ? chosen.display_name_zh : chosen.display_name}</h3>
+        {chosen.expression&&chosen.compute_type==="expression"&&<button type="button" className={CONTROL} onClick={()=>setEditor({...chosen,custom_id:undefined,name:""})}>{t("factor.copyExpression")}</button>}
         {chosen.custom_id !== undefined && chosen.source !== "builtin_expression" &&
           <button type="button" className={CONTROL + " hover:bg-raised"} onClick={() => setEditor(chosen)}>{t("factor.editExpression")}</button>}
       </div>

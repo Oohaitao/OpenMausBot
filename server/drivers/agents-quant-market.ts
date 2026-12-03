@@ -6,14 +6,15 @@ export const QUANT_MARKET_TOOL = "quant_market_read";
 
 export const QUANT_MARKET_TOOL_DEFINITION = {
   name: QUANT_MARKET_TOOL,
-  description: "Read mainnet market data. Use symbols for the configured source and stored symbols, candles with source, symbol and period for closed OHLCV, regime with source and symbol for the closed 15m market state, context with source and symbol for multiple periods and observed flow and open interest, or ticker with source and symbol for a current public exchange quote including 24-hour change, volume, funding and open interest. An optional end_time sets a historical cutoff in Unix seconds. Context cutoff_timestamp is ISO 8601.",
+  description: "Read mainnet market data. Use symbols for the configured source and stored symbols, candles with source, symbol and period for closed OHLCV, regime with source and symbol for the closed 15m market state, context with source and symbol for multiple periods and observed flow and open interest, intelligence with source/symbol/period and optional comma-separated symbols for the 4-hour flow comparison and stored news, or ticker with source and symbol for a current public exchange quote including 24-hour change, volume, funding and open interest. An optional end_time sets a historical cutoff in Unix seconds. Context cutoff_timestamp is ISO 8601.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      action: { type: "string", enum: ["symbols", "candles", "regime", "context", "ticker"] },
+      action: { type: "string", enum: ["symbols", "candles", "regime", "context", "ticker","intelligence"] },
       source: { type: "string", enum: [...QUANT_SOURCES] },
       symbol: { type: "string", maxLength: 48 },
+      symbols: {type:"string",maxLength:490,description:"Optional comma-separated comparison symbols for intelligence."},
       period: { type: "string", enum: [...QUANT_PERIODS] },
       end_time: { type: "string", pattern: "^[1-9][0-9]{0,11}$", description: "Optional historical cutoff in Unix seconds." },
       limit: { type: "integer", minimum: 1, maximum: 100 },

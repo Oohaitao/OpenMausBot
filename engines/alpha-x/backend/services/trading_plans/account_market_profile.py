@@ -31,6 +31,12 @@ SUPPORTED=DEFAULT_POINTS|set(INDICATOR_POINTS.values())|{
 
 
 ROLES=('analysis','decision')
+RECORD_PRESETS={'indicator_values':(1,3,5,10,20),'flow':(1,3,5,10,20,60),
+                'derivatives':(1,3,5,10),'orderbook':(1,3,5,10),'news':(1,3,5,10)}
+TOP_PERIODS=('3m','15m','1h','4h')
+TOP_FORWARDS=('1h','4h','12h','24h')
+TOP_COUNTS=(3,5,10)
+
 
 
 def account_profile(connection,account,role=None):
@@ -99,6 +105,28 @@ def profile_extras(connection,market,role,symbol,source,cutoff,samples,repositor
     points=set(config['data_points'])
     limits=config.get('record_limits') or {}
     result={}
+    from services.canonical_market.repository import utc_seconds
+    domains={
+        'flow':('market_flow_1m',{'flow.taker':('taker_buy_notional','taker_sell_notional','taker_buy_volume','taker_sell_volume','buy_trade_count','sell_trade_count'),
+                                 'flow.cvd':('cvd_delta',)}),
+        'derivatives':('market_asset_metrics',{'derivatives.oi':('open_interest',),'derivatives.funding':('funding_rate',),
+                                             'price.mark':('mark_price',),'price.oracle':('oracle_price',)}),
+        'orderbook':('market_orderbook_1m',{'orderbook.depth':('bid_depth_avg','ask_depth_avg'),
+                                           'orderbook.spread':('best_bid_avg','best_ask_avg','spread_avg','spread_max'),
+                                           'orderbook.imbalance':('imbalance_avg','imbalance_min','imbalance_max')})}
+    for domain,(table,mapping) in domains.items():
+        fields={key for point,keys in mapping.items() if point in points for key in keys}
+        if not fields:
+            continue
+        count=limits.get(domain,1)
+        end=int(cutoff)//60*60 if domain in ('flow','orderbook') else cutoff
+        try:
+            rows=repository.recent_records(table,symbol,end_ts=end,limit=count)
+        except ClickHouseError:
+            rows=[]
+        result[domain]=[{'ts':utc_seconds(row['ts']),**{key:row.get(key) if row.get(key) is None or finite(row.get(key)) else None for key in sorted(fields)}}
+                        for row in reversed(rows) if utc_seconds(row['ts'])<end]
+
     if 'news' in points:
         try:
             with connection.begin_nested():
@@ -108,10 +136,6 @@ def profile_extras(connection,market,role,symbol,source,cutoff,samples,repositor
         except SQLAlchemyError:
             result['news']=[]
             result['news_basis']='unavailable'
-    if 'orderbook.depth' in points:
-        selected=sorted((r for r in samples if cutoff-30<=r['timestamp']<=cutoff),key=lambda r:r['timestamp'])
-        result['orderbook']=[{key:row.get(key) for key in ('timestamp','bid_depth','ask_depth')}
-                             for row in selected[-limits.get('orderbook',1):]]
     if 'structure.regime' in points:
         required={'flow.cvd','flow.taker','derivatives.oi','technical.rsi14','technical.atr14',
                   'kline.high_low','kline.open','kline.close'}
@@ -285,10 +309,11 @@ def read_profile(owner,account,role=None):
               'pattern':f'market_context.{account}.FACTOR_DRIVEN.%'}).mappings().all() if role else []
     config=common['config'] if common else default_profile()
     return {**(saved or {'revision':0,'config':config,'hash':digest(config),'source':'inherited' if common else 'default'}),
-            'supported_points':sorted(SUPPORTED),'counts':sorted(COUNTS),'legacy_models':[dict(row) for row in legacy]}
+            'supported_points':sorted(SUPPORTED),'counts':sorted(COUNTS),'record_presets':RECORD_PRESETS,
+            'top_periods':TOP_PERIODS,'top_forwards':TOP_FORWARDS,'top_counts':TOP_COUNTS,'legacy_models':[dict(row) for row in legacy]}
 
 
-def save_profile(owner,account,expected_revision,timeframes,data_points,role=None):
+def save_profile(owner,account,expected_revision,timeframes,data_points,role=None,record_limits=None,top_factors=None):
     if set(timeframes)!=set(TIMEFRAMES) or not any(tf['enabled'] for tf in timeframes.values()):
         raise HTTPException(422,'CYCLE_MARKET_PROFILE_TIMEFRAMES_INVALID')
     if any(tf['kline_count'] not in COUNTS for tf in timeframes.values()) or not data_points:
@@ -306,9 +331,19 @@ def save_profile(owner,account,expected_revision,timeframes,data_points,role=Non
         old=saved['config'] if saved else common['config'] if common else default_profile()
         if set(data_points)-SUPPORTED-set(old.get('data_points',[])):
             raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINTS_INVALID')
-        config={**old,'timeframes':timeframes,'data_points':sorted(set(data_points)),
-                'top_factors':{**(old.get('top_factors') or default_profile()['top_factors']),
-                               'enabled':'factors.top' in data_points}}
+        limits=record_limits if record_limits is not None else old.get('record_limits',default_profile()['record_limits'])
+        top=top_factors if top_factors is not None else old.get('top_factors',default_profile()['top_factors'])
+        if set(limits)!=set(RECORD_PRESETS) or any(limits[key] not in values for key,values in RECORD_PRESETS.items()):
+            raise HTTPException(422,'CYCLE_MARKET_PROFILE_RECORD_LIMIT_INVALID')
+        from services.canonical_market.timeframe_aggregation_service import interval_minutes
+        if (top['period'] not in TOP_PERIODS or top['forward_period'] not in TOP_FORWARDS
+                or top['top_n'] not in TOP_COUNTS or interval_minutes(top['forward_period'])%interval_minutes(top['period'])):
+            raise HTTPException(422,'CYCLE_MARKET_PROFILE_TOP_FACTOR_INVALID')
+        points=set(data_points)
+        if ('news.url' in points and 'news' not in points) or ('structure.key_levels' in points and not {'kline.high_low','kline.close'}<=points):
+            raise HTTPException(422,'CYCLE_MARKET_PROFILE_POINT_DEPENDENCY_REQUIRED')
+        config={**old,'timeframes':timeframes,'data_points':sorted(points),'record_limits':limits,
+                'top_factors':{**top,'enabled':'factors.top' in points}}
         connection.execute(text("""
             INSERT INTO system_configs(key,value) VALUES (:key,:value)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP

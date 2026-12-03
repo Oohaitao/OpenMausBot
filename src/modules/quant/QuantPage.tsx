@@ -15,7 +15,7 @@ import { SignalWorkspace } from "./SignalWorkspace";
 import { QuantDiagnostics } from "./QuantDiagnostics";
 import { QuantResearchSettings } from "./QuantResearchSettings";
 import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, ManualTradingWorkspace, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
-import { useQuantQuery } from "./query";
+import { useQuantQuery,useQuantStream } from "./query";
 
 const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
 const MARKET_API = "/api/quant/market";
@@ -74,10 +74,11 @@ export function QuantPage() {
 
 type MarketIntelligence = {
   cutoff:number;window_start:number;window_end:number;
+  summaries:Array<{symbol:string;observed_buckets:number;latest_trade_timestamp:number|null;net_inflow:number|null;large_order_net:number|null;retail_net:number|null;buy_ratio:number|null;open_interest_change_pct:number|null;funding_rate_pct:number|null}>;
   zones:Array<{bucket:number;buy_notional:number;sell_notional:number;buy_count:number;sell_count:number;observed_buckets:number}>;
   news:Array<{id:number;title:string;source_domain:string;source_url:string;published_at:number;fetched_at:number}>;
 };
-const INTELLIGENCE_LISTS=["zones","news"] as const;
+const INTELLIGENCE_LISTS=["zones","news","summaries"] as const;
 
 function MarketWorkspace() {
   const [filters, setFilters] = useState(readMarketFilters);
@@ -86,6 +87,7 @@ function MarketWorkspace() {
   const [overlays, setOverlays] = useState<Overlay[]>(["VOL"]);
   const [revision, refresh] = useState(0);
   const [compareSymbol, setCompareSymbol] = useState("");
+  const [flowSymbols,setFlowSymbols]=useState<string[]>([]);
   const [markers, setMarkers] = useState(true);
   const [log, setLog] = useState(false);
   const [levels, setLevels] = useState<number[]>([]);
@@ -121,8 +123,11 @@ function MarketWorkspace() {
   } : null;
   const chartPath = chartParams && selectedSymbol ? `${MARKET_API}/chart?${new URLSearchParams({ ...chartParams, symbol: selectedSymbol })}` : null;
   const chartQuery = useQuantQuery<QuantMarketChart>(chartPath, revision, CHART_LISTS, !snapshotId);
-  const intelligencePath=chartParams&&selectedSymbol ? MARKET_API+"/intelligence?"+new URLSearchParams({...chartParams,symbol:selectedSymbol}):null;
-  const intelligence=useQuantQuery<MarketIntelligence>(intelligencePath,revision,INTELLIGENCE_LISTS,!snapshotId?60_000:false);
+  const intelligenceParams=chartParams&&selectedSymbol?new URLSearchParams({...chartParams,symbol:selectedSymbol,
+    symbols:flowSymbols.filter(item=>catalog?.symbols.includes(item)&&item!==selectedSymbol).slice(0,9).join(",")}):null;
+  const historicalIntelligence=useQuantQuery<MarketIntelligence>(snapshotId&&intelligenceParams?MARKET_API+"/intelligence?"+intelligenceParams:null,revision,INTELLIGENCE_LISTS);
+  const liveIntelligence=useQuantStream<MarketIntelligence>(!snapshotId&&intelligenceParams?MARKET_API+"/intelligence-stream?"+intelligenceParams:null,revision);
+  const intelligence=snapshotId?historicalIntelligence:liveIntelligence;
 
   const liveMarketPath = catalog && selectedSymbol && !snapshotId ? MARKET_API + "/live?" +
     new URLSearchParams({ source: catalog.source, symbol: selectedSymbol }) : null;
@@ -347,10 +352,26 @@ function MarketWorkspace() {
       </section>
       <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
         <h3 className="font-semibold">{t("quant.intelligence")}</h3>
+        <div className="flex flex-wrap gap-3 text-sm">
+          {catalog?.symbols.filter(item=>item!==selectedSymbol).map(item=><label key={item} className="flex items-center gap-1">
+            <input type="checkbox" checked={flowSymbols.includes(item)} onChange={event=>setFlowSymbols(old=>event.target.checked?[...old,item].slice(0,9):old.filter(value=>value!==item))}/>{item}
+          </label>)}
+        </div>
+
         {intelligence?.error&&<p role="alert" className="text-sm text-danger">{intelligence.error}</p>}
         {!intelligence&&<p className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
         {intelligence?.data&&<>
           <p className="text-xs text-ink-secondary">{t("quant.intelligenceBasis")}</p>
+          <h4 className="text-sm font-medium">{t("quant.flowComparison")}</h4>
+          <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+            <thead><tr>{["quant.symbol","quant.netFlow","quant.largeOrderNet","quant.retailNet","quant.buyRatio","quant.oiChange","quant.funding","quant.flowBuckets"].map(key=><th key={key} className="p-2 text-start">{t(key)}</th>)}</tr></thead>
+            <tbody className="divide-y divide-hairline">{intelligence.data.summaries.map(item=><tr key={item.symbol}>
+              {[item.symbol,number(item.net_inflow),number(item.large_order_net),number(item.retail_net),
+                item.buy_ratio===null?"—":percentage.format(item.buy_ratio),
+                item.open_interest_change_pct===null?"—":percentage.format(item.open_interest_change_pct/100),
+                item.funding_rate_pct===null?"—":percentage.format(item.funding_rate_pct/100),String(item.observed_buckets)].map((value,i)=><td key={i} className="p-2">{value}</td>)}
+            </tr>)}</tbody>
+          </table></div>
           <h4 className="text-sm font-medium">{t("quant.orderZones")}</h4>
           <div className="max-h-72 overflow-auto"><table className="w-full text-sm tabular-nums">
             <thead><tr>{["quant.time","quant.takerBuys","quant.takerSells","quant.largeOrderNet"].map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>

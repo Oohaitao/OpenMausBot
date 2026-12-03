@@ -192,3 +192,39 @@ def top_factor_observations(connection,symbol,source,config,cutoff):
         if len(base['items'])==count:
             break
     return {**base,'actual_count':len(base['items']),'availability':'available' if len(base['items'])==count else 'insufficient' if base['items'] else 'unavailable'}
+
+
+def factor_overview(owner,source,symbol,period,forward):
+    from datetime import datetime,timezone,timedelta
+    with read_engine().connect() as conn:
+        catalog=factor_catalog(owner,connection=conn,include_inactive=True)
+        args={'source':source,'symbol':symbol,'period':period,'forward':forward,
+              'cutoff':datetime.now(timezone.utc).date()-timedelta(days=7)}
+        values=conn.execute(text("""
+            SELECT DISTINCT ON (factor_name) factor_name,value,timestamp,created_at
+            FROM factor_values WHERE exchange=:source AND symbol=:symbol AND period=:period AND value IS NOT NULL
+            ORDER BY factor_name,timestamp DESC
+        """),args).mappings().all()
+        stats=conn.execute(text("""
+            WITH latest AS (
+                SELECT DISTINCT ON (factor_name) factor_name,ic_mean,icir,win_rate,decay_half_life,sample_count,calc_date
+                FROM factor_effectiveness WHERE exchange=:source AND symbol=:symbol AND period=:period AND forward_period=:forward
+                ORDER BY factor_name,calc_date DESC
+            ), recent AS (
+                SELECT factor_name,avg(ic_mean) AS ic_7d FROM factor_effectiveness
+                WHERE exchange=:source AND symbol=:symbol AND period=:period AND forward_period=:forward AND calc_date>=:cutoff
+                GROUP BY factor_name
+            ) SELECT latest.*,recent.ic_7d FROM latest LEFT JOIN recent USING(factor_name)
+        """),args).mappings().all()
+    by_value={r['factor_name']:dict(r) for r in values}
+    by_stat={r['factor_name']:dict(r) for r in stats}
+    items=[]
+    for definition in catalog['factors']:
+        if definition['compute_type']=='news_snapshot':
+            continue
+        name=definition['name']
+        row={**by_value.get(name,{}),**by_stat.get(name,{})}
+        row={key:None if isinstance(value,float) and not math.isfinite(value) else value for key,value in row.items()}
+        recent,ic=row.get('ic_7d'),row.get('ic_mean')
+        items.append({**definition,**row,'ic_trend':round(recent/ic,2) if recent is not None and ic is not None and abs(ic)>1e-6 else None})
+    return {'items':items,'win_rate_semantics':'RAW_FACTOR_SIGN_AGREEMENT_NOT_RULE_DIRECTION_HIT_RATE'}

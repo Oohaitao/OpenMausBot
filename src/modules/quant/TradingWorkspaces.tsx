@@ -534,7 +534,8 @@ const TRADER_NUMBERS = [
 type MarketProfile = {
   revision:number; source:string; supported_points:string[]; counts:number[];
   legacy_models?:Array<{id:number;model_key:string;key:string}>;
-  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[]};
+  record_presets:Record<string,number[]>;top_periods:string[];top_forwards:string[];top_counts:number[];
+  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[];record_limits:Record<string,number>;top_factors:{enabled:boolean;period:string;forward_period:string;top_n:number}};
 };
 const PROFILE_LISTS=["supported_points","counts"] as const;
 
@@ -611,13 +612,15 @@ function MarketProfilePanel({account}:{account:number}) {
 function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:ProfileRole;data:MarketProfile;onSaved:()=>void}) {
   const [timeframes,setTimeframes]=useState(data.config.timeframes);
   const [points,setPoints]=useState(data.config.data_points);
+  const [recordLimits,setRecordLimits]=useState(data.config.record_limits);
+  const [top,setTop]=useState(data.config.top_factors);
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
   async function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setPending(true);setError("");
     try {
       await api("/api/quant/trading/market-profile",{method:"POST",body:JSON.stringify({
-        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points})});
+        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points,record_limits:recordLimits,top_factors:{period:top.period,forward_period:top.forward_period,top_n:top.top_n}})});
       onSaved();
     } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
     finally{setPending(false);}
@@ -663,6 +666,19 @@ function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:P
         <span className="break-all">{point}{!data.supported_points.includes(point)&&" · "+t("trading.profileUnavailablePoint")}</span>
       </label>)}
     </fieldset>
+    <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <legend className="font-medium text-sm">{t("trading.recordLimits")}</legend>
+      {Object.entries(data.record_presets).map(([key,choices])=><label key={key} className="grid gap-1 text-sm">
+        {t(({indicator_values:"trading.recordLimit.indicator_values",flow:"trading.recordLimit.flow",derivatives:"trading.recordLimit.derivatives",orderbook:"trading.recordLimit.orderbook",news:"trading.recordLimit.news"} as Record<string,string>)[key])}<select className={CONTROL} value={recordLimits[key]} onChange={event=>setRecordLimits(old=>({...old,[key]:Number(event.target.value)}))}>
+          {choices.map(count=><option key={count}>{count}</option>)}
+        </select></label>)}
+    </fieldset>
+    {points.includes("factors.top")&&<fieldset disabled={pending} className="grid gap-2 sm:grid-cols-3">
+      <legend className="font-medium text-sm">{t("trading.topFactorConfig")}</legend>
+      <label className="grid gap-1 text-sm">{t("quant.period")}<select className={CONTROL} value={top.period} onChange={event=>setTop(old=>({...old,period:event.target.value}))}>{data.top_periods.map(value=><option key={value}>{value}</option>)}</select></label>
+      <label className="grid gap-1 text-sm">{t("factor.forward")}<select className={CONTROL} value={top.forward_period} onChange={event=>setTop(old=>({...old,forward_period:event.target.value}))}>{data.top_forwards.map(value=><option key={value}>{value}</option>)}</select></label>
+      <label className="grid gap-1 text-sm">{t("trading.topFactorCount")}<select className={CONTROL} value={top.top_n} onChange={event=>setTop(old=>({...old,top_n:Number(event.target.value)}))}>{data.top_counts.map(value=><option key={value}>{value}</option>)}</select></label>
+    </fieldset>}
     <button className={CONTROL} type="submit" disabled={pending||!points.length||!Object.values(timeframes).some(value=>value.enabled)}>
       {t("trading.saveMarketProfile")}
     </button>

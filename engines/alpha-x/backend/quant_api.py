@@ -1,5 +1,11 @@
 """Private HTTP entry point for the native OpenMausBot quant module."""
 import os
+import asyncio
+import json
+from starlette.concurrency import run_in_threadpool
+from fastapi import Request
+from fastapi.responses import StreamingResponse
+from services.evidence_hash import digest
 from secrets import compare_digest
 from typing import Annotated, Literal
 from uuid import UUID
@@ -22,7 +28,7 @@ from services.collection_jobs import (
 from services.collection_status import collection_status
 from services.custom_factor_definitions import delete_definition, save_definition
 from services.factor_effectiveness import recompute_effectiveness
-from services.factor_reads import factor_catalog, factor_effectiveness, factor_observations,effectiveness_windows,computation_status
+from services.factor_reads import factor_catalog, factor_effectiveness, factor_observations,effectiveness_windows,computation_status,factor_overview
 from services.factor_materialization import materialize_history
 from services.factor_snapshot import freeze_snapshot
 from services.factor_snapshot_reads import list_factor_snapshots
@@ -302,9 +308,39 @@ def configure_collection(request: CollectionConfig):
     return save_collection_config(request.source, request.symbols, request.retention_days, request.make_primary)
 
 
+def intelligence_symbols(symbol,symbols):
+    import re
+    values=list(dict.fromkeys([symbol.upper(),*(part.strip().upper() for part in (symbols or '').split(',') if part.strip())]))
+    if len(values)>10 or any(not re.fullmatch(r'[A-Z0-9][A-Z0-9:._/-]{0,47}',value) for value in values):
+        raise HTTPException(422,'invalid_market_symbols')
+    return values
+
+
 @app.get('/market/intelligence')
-def intelligence(symbol:Symbol,source:MarketSource,period:Period,end_time:Annotated[int|None,Query(gt=0)]=None):
-    return market_intelligence(symbol.upper(),period,source,end_time)
+def intelligence(symbol:Symbol,source:MarketSource,period:Period,end_time:Annotated[int|None,Query(gt=0)]=None,symbols:str|None=None):
+    return market_intelligence(symbol.upper(),period,source,end_time,intelligence_symbols(symbol,symbols))
+
+
+@app.get('/market/intelligence-stream')
+async def intelligence_stream(request:Request,symbol:Symbol,source:MarketSource,period:Period,symbols:str|None=None):
+    selected=intelligence_symbols(symbol,symbols)
+    async def events():
+        previous=None
+        heartbeat=0
+        while not await request.is_disconnected():
+            snapshot=await run_in_threadpool(market_intelligence,symbol.upper(),period,source,None,selected)
+            signature=digest({key:snapshot[key] for key in ('summaries','zones','news')})
+            if signature!=previous:
+                yield 'data: '+json.dumps({'kind':'snapshot' if previous is None else 'update','snapshot':snapshot},allow_nan=False)+'\n\n'
+                previous=signature
+                heartbeat=0
+            else:
+                heartbeat+=1
+                if heartbeat>=5:
+                    yield 'data: '+json.dumps({'kind':'heartbeat','cutoff':snapshot['cutoff']})+'\n\n'
+                    heartbeat=0
+            await asyncio.sleep(3)
+    return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 
 @app.get('/market/chart')
@@ -720,6 +756,37 @@ def news_history(name: FactorName, x_quant_user_id: QuantUserId, end_time: Annot
     if result is None:
         raise HTTPException(404, 'Factor owner not found')
     return result
+
+
+@app.get('/factors/overview')
+def overview_factors(x_quant_user_id:QuantUserId,source:MarketSource,symbol:Symbol,period:Period,forward_period:ForwardPeriod):
+    return factor_overview(x_quant_user_id,source,symbol,period,forward_period)
+
+
+class FactorBatchRequest(BaseModel):
+    source:Literal["binance","hyperliquid"]
+    period:Literal['3m','15m','1h','4h','1d']
+
+
+@app.get('/factors/batch-estimate')
+def estimate_factor_batch(source:MarketSource,period:Literal['3m','15m','1h','4h','1d']):
+    from factor_worker import batch_estimate
+    return batch_estimate(source,period)
+
+
+@app.post('/factors/batch-compute')
+def batch_compute(request:FactorBatchRequest,x_quant_user_id:QuantUserId):
+    from factor_worker import enqueue_batch
+    try:
+        return enqueue_batch(x_quant_user_id,request.source,request.period)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from error
+
+
+@app.get('/factors/batch-progress')
+def batch_compute_progress(x_quant_user_id:QuantUserId):
+    from factor_worker import batch_progress
+    return batch_progress(x_quant_user_id)
 
 
 @app.get('/factors/status')

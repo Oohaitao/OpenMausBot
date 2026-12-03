@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorEffectiveness, type FactorHistory } from "../../shared/quant-factors.ts";
 import { QUANT_PERIODS, QUANT_SOURCES, type QuantMarketChart } from "../../shared/quant-market.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
@@ -160,7 +162,8 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",account:true,body:z.object({
     account_id:signalId,expected_revision:z.number().int().nonnegative(),
     timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
-    data_points:z.array(z.string()).min(1).max(64),role:z.enum(["analysis","decision"]).optional()}).strict() },
+    data_points:z.array(z.string()).min(1).max(64),role:z.enum(["analysis","decision"]).optional(),
+    record_limits:z.record(z.string(),z.number().int()).optional(),top_factors:z.object({period:z.enum(["3m","15m","1h","4h"]),forward_period:z.enum(["1h","4h","12h","24h"]),top_n:z.union([z.literal(3),z.literal(5),z.literal(10)])}).strict().optional()}).strict() },
   "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
   "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
     account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),
@@ -232,6 +235,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/news/macro-schedule": { upstream: "/news/macro-schedule", body: z.object({ account_id: signalId, enabled: z.boolean(),
     interval_hours: z.number().int().min(1).max(168), expected_revision: z.number().int().min(0).max(2_147_483_647),
     source_domains: z.array(z.string().min(1).max(253).regex(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/)).max(30).optional() }).strict(), account: true },
+  "/api/quant/factors/batch-compute": {upstream:"/factors/batch-compute",account:true,body:z.object({source,period:z.enum(["3m","15m","1h","4h","1d"])}).strict()},
   "/api/quant/factors/materialize": { upstream: "/factors/materialize", body: materializeFactorHistory },
   "/api/quant/factors/expression-preview": { upstream: "/factors/expression-preview", body: expressionPreview },
   "/api/quant/factors/expression-save": { upstream: "/factors/expression-save", body: expressionSave },
@@ -305,7 +309,8 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/collection/status": { upstream: "/collection/status", query: collectionQuery },
   "/api/quant/collection/timeline": { upstream: "/collection/timeline", query: snapshotsQuery.omit({ symbol: true }), account: true },
   "/api/quant/collection/timeline-detail": { upstream: "/collection/timeline-detail", query: evidenceQuery, account: true },
-  "/api/quant/market/intelligence": {upstream:"/market/intelligence",query:chartQuery},
+  "/api/quant/market/intelligence": {upstream:"/market/intelligence",query:chartQuery.extend({symbols:z.string().max(490).optional()})},
+  "/api/quant/market/intelligence-stream": {upstream:"/market/intelligence-stream",query:chartQuery.omit({end_time:true}).extend({symbols:z.string().max(490).optional()})},
   "/api/quant/market/chart": { upstream: "/market/chart", query: chartQuery },
   "/api/quant/market/regime": { upstream: "/market/regime", query: regimeQuery },
   "/api/quant/market/live": { upstream: "/market/live", query: liveMarketQuery },
@@ -335,6 +340,9 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     period: z.string().max(12), start: numericQuery, end: numericQuery }).strict() },
   "/api/quant/factors/history": { upstream: "/factors/history", query: factorHistoryQuery },
   "/api/quant/factors/news-history": { upstream: "/factors/news-history", query: newsHistoryQuery, account: true },
+  "/api/quant/factors/overview": {upstream:"/factors/overview",account:true,query:factorEffectivenessQuery.omit({name:true})},
+  "/api/quant/factors/batch-estimate": {upstream:"/factors/batch-estimate",query:z.object({source,period:z.enum(["3m","15m","1h","4h","1d"])}).strict()},
+  "/api/quant/factors/batch-progress": {upstream:"/factors/batch-progress",account:true,query:emptyQuery},
   "/api/quant/factors/status": {upstream:"/factors/status",query:emptyQuery,account:true},
   "/api/quant/factors/effectiveness-windows": {upstream:"/factors/effectiveness-windows",query:factorHistoryQuery.omit({end_time:true})},
   "/api/quant/factors/effectiveness": { upstream: "/factors/effectiveness", query: factorEffectivenessQuery },
@@ -423,6 +431,27 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
     const owner = route.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if (route.account === true && owner === undefined) return json(res, 403, noAccount().body);
 
+    if (route.upstream === "/market/intelligence-stream") {
+      const connection=quantEngineConnection(env);
+      if (!connection) return json(res,503,problem(503,"The quant engine connection is not configured.","config").body);
+      const endpoint=new URL(route.upstream,connection.origin);
+      for (const [key,value] of Object.entries(query.data)) if(typeof value==="string") endpoint.searchParams.set(key,value);
+      const controller=new AbortController();
+      req.socket.setTimeout(0);
+      res.once("close",()=>controller.abort());
+      // Bound each stream so reconnecting always goes through the current workspace session.
+      const expiry=auth.kind==="session"?Math.max(1,Math.min(300_000,auth.session.expiresAt-Date.now())):300_000;
+      const timer=setTimeout(()=>controller.abort(),expiry);
+      try {
+        const response=await fetch(endpoint,{headers:{Authorization:`Bearer ${connection.token}`,Accept:"text/event-stream"},redirect:"error",signal:controller.signal});
+        if(!response.ok||!response.body) return json(res,502,problem(502,"Market stream unavailable.","unavailable").body);
+        res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache, no-transform","x-accel-buffering":"no"});
+        await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),res);
+      } catch {
+        if(!res.headersSent&&!res.destroyed) json(res,502,problem(502,"Market stream unavailable.","unavailable").body);
+      } finally {clearTimeout(timer);controller.abort();if(!res.writableEnded)res.end();}
+      return;
+    }
     const reply = await readQuantEngine(env, route.upstream, query.data, owner);
     return json(res, reply.status, reply.body);
   };
@@ -433,11 +462,12 @@ const marketToolQuery = z.discriminatedUnion("action", [
   chartQuery.extend({ action: z.literal("candles"), limit: z.number().int().min(1).max(100).optional() }),
   regimeQuery.extend({ action: z.literal("regime") }),
   regimeQuery.extend({ action: z.literal("context") }),
+  chartQuery.extend({action:z.literal("intelligence"),symbols:z.string().max(490).optional()}),
   liveMarketQuery.extend({ action: z.literal("ticker") }),
 ]);
 
 const marketToolPaths = { symbols: "/market/catalog", candles: "/market/chart", regime: "/market/regime",
-  context: "/market/context", ticker: "/market/ticker" } as const;
+  context: "/market/context", ticker: "/market/ticker",intelligence:"/market/intelligence" } as const;
 
 type QuantToolScope = { allowed: () => boolean; read: () => Promise<unknown>; active: () => void; signal: AbortSignal };
 
@@ -566,12 +596,16 @@ const factorToolQuery = z.discriminatedUnion("action", [
   z.object({ action: z.literal("catalog"), name: factorName.optional() }).strict(),
   factorHistoryQuery.extend({ action: z.literal("history") }),
   factorEffectivenessQuery.extend({ action: z.literal("effectiveness") }),
+  factorEffectivenessQuery.omit({name:true}).extend({action:z.literal("overview")}),
+  factorHistoryQuery.omit({end_time:true}).extend({action:z.literal("windows")}),
+  z.object({action:z.literal("status")}).strict(),
   expressionPreview.extend({ action: z.literal("preview") }),
   newsHistoryQuery.extend({ action: z.literal("news") }),
   factorSnapshotsQuery.extend({ action: z.literal("snapshots") }),
 ]);
 const factorToolPaths = {
   catalog: "/factors/catalog", history: "/factors/history", effectiveness: "/factors/effectiveness",
+  overview:"/factors/overview",windows:"/factors/effectiveness-windows",status:"/factors/status",
   preview: "/factors/expression-preview", news: "/factors/news-history", snapshots: "/factors/snapshots",
 } as const;
 
@@ -584,9 +618,9 @@ export function createQuantFactorToolRoute(deps: QuantToolScope & { identity: ()
     if (!parsed.success) return json(res, 400, invalidQuery().body);
 
     const { action, ...input } = parsed.data;
-    const owner = action === "catalog" || action === "news" || action === "snapshots"
+    const owner = action === "catalog" || action === "news" || action === "snapshots" || action === "overview" || action === "status"
       ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
-    if ((action === "news" || action === "snapshots") && owner === undefined) return json(res, 403, noAccount().body);
+    if ((action === "news" || action === "snapshots" || action === "overview" || action === "status") && owner === undefined) return json(res, 403, noAccount().body);
     const upstream = factorToolPaths[action];
     const result = action === "preview"
       ? await requestQuantEngine(process.env, upstream, {}, undefined, deps.signal, input)

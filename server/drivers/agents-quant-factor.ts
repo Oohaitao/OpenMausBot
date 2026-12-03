@@ -7,12 +7,12 @@ export const QUANT_FACTOR_TOOL = "quant_factor_read";
 
 export const QUANT_FACTOR_TOOL_DEFINITION = {
   name: QUANT_FACTOR_TOOL,
-  description: "Read stored quant factor definitions, observations, effectiveness, and immutable snapshots, or preview an expression against closed candles. Use catalog (optional name) for definitions and versions, history with source/symbol/period/name, effectiveness with the same inputs and forward_period, preview with source/symbol/period/expression, news with name, or snapshots with source/symbol/period/account_id. Account-scoped access uses the current person's existing account binding. Cutoffs are Unix seconds.",
+  description: "Read stored quant factor definitions, observations, effectiveness, and immutable snapshots, or preview an expression against closed candles. Use catalog (optional name) for definitions and versions, history with source/symbol/period/name, effectiveness with the same inputs and forward_period, overview with source/symbol/period/forward_period, windows with source/symbol/period/name, status for real computation status, preview with source/symbol/period/expression, news with name, or snapshots with source/symbol/period/account_id. Account-scoped access uses the current person's existing account binding. Cutoffs are Unix seconds.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      action: { type: "string", enum: ["catalog", "history", "effectiveness", "preview", "news", "snapshots"] },
+      action: { type: "string", enum: ["catalog", "history", "effectiveness", "preview", "news", "snapshots","overview","windows","status"] },
       source: { type: "string", enum: [...QUANT_SOURCES] },
       symbol: { type: "string", maxLength: 48 },
       period: { type: "string", enum: [...QUANT_PERIODS] },

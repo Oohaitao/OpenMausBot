@@ -54,12 +54,63 @@ def market_news(connection,symbol,start,cutoff,limit=100):
             for row in rows]
 
 
-def market_intelligence(symbol,period,source,end_time=None):
+def flow_summaries(connection,repository,symbols,cutoff):
+    start=cutoff-14400
+    rows=connection.execute(text("""
+        SELECT symbol,max(timestamp) AS latest_trade_timestamp,count(*) AS observed_buckets,
+          sum(taker_buy_notional) AS total_buy_notional,sum(taker_sell_notional) AS total_sell_notional,
+          sum(large_buy_notional) AS total_large_buy_notional,sum(large_sell_notional) AS total_large_sell_notional,
+          sum(large_buy_count) AS large_buy_count,sum(large_sell_count) AS large_sell_count
+        FROM market_trades_aggregated WHERE exchange=:source AND symbol=ANY(:symbols)
+          AND timestamp>:start AND timestamp<=:end GROUP BY symbol
+    """),{'source':repository.source,'symbols':symbols,'start':start*1000,'end':cutoff*1000}).mappings().all()
+    try:
+        assets=repository.client.query("""
+            SELECT symbol,count(open_interest) AS oi_count,
+              argMin(open_interest,ts) AS first_oi,argMax(open_interest,ts) AS last_oi,
+              argMax(funding_rate,ts) AS funding_rate
+            FROM market_asset_metrics FINAL
+            WHERE source={source:String} AND symbol IN {symbols:Array(String)}
+              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
+            GROUP BY symbol
+        """,parameters={'source':repository.source,'symbols':symbols,'start':start,'end':cutoff}).named_results()
+        metrics={row['symbol']:row for row in assets}
+    except ClickHouseError:
+        metrics={}
+    indexed={row['symbol']:row for row in rows}
+    result=[]
+    for symbol in symbols:
+        row=indexed.get(symbol)
+        item={'symbol':symbol,'observed_buckets':0,'latest_trade_timestamp':None,
+              'total_buy_notional':None,'total_sell_notional':None,'net_inflow':None,
+              'large_order_net':None,'retail_net':None,'buy_ratio':None,
+              'large_buy_count':None,'large_sell_count':None,'open_interest_change_pct':None,'funding_rate_pct':None}
+        if row:
+            item.update({k:float(v) if k.endswith('notional') and v is not None else v for k,v in row.items()})
+            buy,sell=item['total_buy_notional'],item['total_sell_notional']
+            large_buy,large_sell=item['total_large_buy_notional'],item['total_large_sell_notional']
+            item.update(large_buy_count=int(row['large_buy_count']),large_sell_count=int(row['large_sell_count']),
+                        net_inflow=buy-sell,large_order_net=large_buy-large_sell,
+                        retail_net=buy-sell-large_buy+large_sell,buy_ratio=buy/(buy+sell) if buy+sell else None,
+                        latest_trade_timestamp=row['latest_trade_timestamp']//1000)
+        asset=metrics.get(symbol,{})
+        first,last=asset.get('first_oi'),asset.get('last_oi')
+        if asset.get('oi_count',0)>=2 and finite(first) and first>0 and finite(last):
+            item['open_interest_change_pct']=(last/first-1)*100
+        if finite(asset.get('funding_rate')):
+            item['funding_rate_pct']=asset['funding_rate']*100
+        result.append(item)
+    return result
+
+
+def market_intelligence(symbol,period,source,end_time=None,symbols=None):
     now=int(time.time())
     cutoff=min(end_time,now) if end_time is not None else now
     width=interval_minutes(period)*60
     end=cutoff//width*width
     start=max(0,end-min(width*500,30*86400))
+    symbols=list(dict.fromkeys([symbol,*(symbols or [])]))
+    repository=MarketDataRepository(source=source)
     with read_engine().connect() as connection:
         zones=connection.execute(text("""
             SELECT ((timestamp-1)/:width)*:width AS bucket,
@@ -70,11 +121,17 @@ def market_intelligence(symbol,period,source,end_time=None):
               AND timestamp>:start AND timestamp<=:end
             GROUP BY 1 ORDER BY 1
         """),{'width':width*1000,'start':start*1000,'end':end*1000,'source':source,'symbol':symbol}).mappings().all()
-        news=market_news(connection,symbol,min(start,cutoff-14400),cutoff)
+        news_by_id={}
+        for selected in symbols:
+            for item in market_news(connection,selected,min(start,cutoff-14400),cutoff):
+                news_by_id[item['id']]=item
+        news=sorted(news_by_id.values(),key=lambda item:(item['published_at'],item['id']),reverse=True)[:100]
+        summaries=flow_summaries(connection,repository,symbols,cutoff)
     return {'symbol':symbol,'source':source,'period':period,'cutoff':cutoff,
-        'window_start':start,'window_end':end,
+        'window_start':start,'window_end':end,'summaries':summaries,'analysis_window':'4h',
         'zones':[{**row,'bucket':int(row['bucket'])//1000,'buy_notional':float(row['buy_notional']),
-                   'sell_notional':float(row['sell_notional'])} for row in zones],
+                   'sell_notional':float(row['sell_notional']),'buy_count':int(row['buy_count']),
+                   'sell_count':int(row['sell_count'])} for row in zones],
         'news':news,'news_basis':'PUBLISHED_AND_INGESTED_BY_CUTOFF_CURRENT_SYMBOL_LABELS'}
 
 

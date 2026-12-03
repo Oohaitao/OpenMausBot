@@ -158,6 +158,37 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
                'resources':snapshot['effective_budget'], 'current_research_job_id':job['id'],
                'origin': {k:saved[k] for k in ('campaign_id','campaign_topic','initialization_exploration','trigger',
                        'review_feedback','review_revision_of','bot_origin') if k in saved}}
+    from services.research_market_context import build_research_market_context,model_market_context
+    from services.strategy_backtester import aggregate
+    from services.strategy_schema import MatchSettings
+    execution=snapshot.get('market_execution_timeframe')
+    if execution is None:
+        # Old accepted jobs did not yet freeze this original account setting.
+        settings=connection.execute(text('SELECT values FROM adaptive_account_settings WHERE account_id=:account'),
+                                    {'account':job['account_id']}).scalar_one_or_none()
+        if settings is None:
+            raise ValueError('ACCOUNT_EXECUTION_CONFIGURATION_REQUIRED')
+        execution=MatchSettings.model_validate(settings).execution_timeframe
+    periods=list(dict.fromkeys(request.factor_periods))
+    analysis=max(periods,key=lambda period:TIMEFRAMES[period])
+    selected={(combo.period,name) for combo in request.factor_combinations for name in combo.factors}
+    rows={period:[row for row in factors['rows'] if (row['period'],row['factor_name']) in selected and row['period']==period]
+          for period in ('4h','1h')}
+    macro=connection.execute(text("""
+        SELECT id,summary,facts,evidence_hash,available_at,window_end FROM macro_digest_versions
+        WHERE owner_id=:owner AND available_at<=:cutoff AND window_end<=:cutoff
+        ORDER BY available_at DESC,window_end DESC,id DESC LIMIT 1
+    """),{'owner':job['owner_id'],'cutoff':request.end}).mappings().one_or_none()
+    market=build_research_market_context(context={'dataset':{**dataset,'bars':aggregate(bars,execution)},
+        'macro_latest':dict(macro) if macro else {'status':'EMPTY'},
+        'research_conclusions':[baseline] if baseline else []},
+        as_of=request.end,symbol=request.symbol,venue=request.market_source,
+        matching_timeframe=request.matching_timeframe,factor_combinations=periods,
+        factor_snapshot_hash=dataset['factor_snapshot_hash'],factor_rows=rows,
+        analysis_timeframe=analysis,execution_timeframe=execution)
+    context['market_context']=model_market_context(market)
+    context['market_context_audit']={'context_hash':market['context_hash'],'provenance':market['provenance'],
+                                    'data_cutoff':request.end,'factor_snapshot_hash':dataset['factor_snapshot_hash']}
     return store.write(dataset['dataset_id'],'continuation.json',context), baseline
 
 
