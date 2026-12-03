@@ -30,6 +30,15 @@ def _memory_write_engine():
 
 
 def _permission(connection, account_id, agent_key, capability):
+    engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account'),
+                              {'account':account_id}).scalar_one_or_none()
+    if engine=='CONFIG_DRIVEN':
+        if agent_key!='reflection' or os.getenv('GBRAIN_ENABLED','').lower() not in {'1','true','yes','on'}:
+            return False
+        return connection.execute(text(f"""
+            SELECT EXISTS(SELECT 1 FROM account_agent_configs
+              WHERE account_id=:account AND agent_key=:agent AND enabled AND memory_{capability}_enabled)
+        """),{'account':account_id,'agent':agent_key}).scalar_one()
     if os.getenv('ADAPTIVE_MEMORY_ENABLED', '').strip().lower() not in {'1', 'true', 'yes', 'on'}:
         return False
     return connection.execute(text(f'''
@@ -305,8 +314,10 @@ def publish_reflection_memory(owner_id, account_id, episode_id):
                            {'operation': f'openmausbot:reflection-memory:{account_id}:{episode_id}'})
         row = connection.execute(text('''
             SELECT episode.trade_id, episode.symbol, episode.market_source, episode.closed_at,
+                   account.engine_type,
                    episode.context, episode.reflection, run.run_id, run.snapshot_id, run.finished_at
             FROM reflection_episodes AS episode
+            JOIN accounts AS account ON account.id=episode.account_id
             JOIN agent_runs AS run ON run.run_id = episode.reflection_run_id AND run.account_id = episode.account_id
                 AND run.agent_key = 'reflection' AND run.status = 'succeeded' AND run.finished_at >= episode.closed_at
                 AND run.finished_at <= timezone('UTC', now())
@@ -325,18 +336,19 @@ def publish_reflection_memory(owner_id, account_id, episode_id):
             return {'status': 'RECORDED', 'receipt_id': existing.id, 'receipt_status': existing.status,
                     'gbrain_id': existing.remote_id}
         return _stage_memory(connection, owner_id, account_id, 'reflection:' + str(episode_id),
-                             'strategy_lifecycle_lesson', 'TRADE_REFLECTION', row.symbol, row.market_source, payload)
+                             'strategy_lifecycle_lesson', 'TRADE_REFLECTION', row.symbol, row.market_source, payload,engine_type=row.engine_type)
 
 
 def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, origin, symbol, source,
-                  payload, *, ttl=None, strategy_version_id=None):
+                  payload, *, ttl=None, strategy_version_id=None,engine_type='FACTOR_DRIVEN'):
     if not symbol or source not in ('binance', 'hyperliquid'):
         return {'status': 'UNAVAILABLE', 'reason': 'MEMORY_SOURCE_MISSING'}
     content_hash = digest(payload)
     identity = f'adaptive:{evidence_ref}:{content_hash}'
     now = int(time.time())
     record = {'id': str(uuid5(NAMESPACE_URL, identity)), 'account': account_id,
-              'entity': os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive').replace(':', '-') + f'-account-{account_id}',
+              'entity': f'alpha-arena-account-{account_id}' if engine_type=='CONFIG_DRIVEN' else os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive').replace(':', '-') + f'-account-{account_id}',
+              'engine_type':engine_type,
               'type': memory_type, 'symbol': symbol, 'source': source, 'origin': origin, 'version': strategy_version_id,
               'evidence_ref': evidence_ref, 'hash': content_hash, 'payload': canonical_json(payload), 'now': now,
               'expires_at': now + ttl if ttl is not None else None}
@@ -350,7 +362,7 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
             INSERT INTO adaptive_memory_records (
                 id, account_id, engine_type, scope, entity, memory_type, symbol, market_source, evidence_ref,
                 content_hash, evidence_origin, verification_status, payload, created_at, expires_at, strategy_version_id
-            ) VALUES (:id, :account, 'FACTOR_DRIVEN', 'ACCOUNT_PRIVATE', :entity, :type, :symbol, :source,
+            ) VALUES (:id, :account, :engine_type, 'ACCOUNT_PRIVATE', :entity, :type, :symbol, :source,
                 :evidence_ref, :hash, :origin, 'PROVISIONAL', CAST(:payload AS json), :now, :expires_at, :version)
             ON CONFLICT (account_id, memory_type, evidence_ref, content_hash) DO NOTHING
     '''), record)
@@ -374,7 +386,7 @@ def deliver_pending_memory():
             SELECT receipt.id, receipt.account_id, receipt.idempotency_key, receipt.attempts, receipt.max_attempts,
                    receipt.payload AS receipt_payload, account.user_id AS current_owner_id,
                    owner.is_active AS owner_active, account.is_deleted AS account_deleted,
-                   memory.id AS memory_id, memory.entity, memory.memory_type, memory.evidence_ref, memory.payload,
+                   memory.id AS memory_id, memory.entity, memory.engine_type,memory.memory_type, memory.evidence_ref, memory.payload,
                    memory.content_hash, memory.revoked_at, memory.expires_at, memory.gbrain_id
             FROM pending_memory_receipts AS receipt
             JOIN adaptive_memory_records AS memory ON memory.id = (receipt.payload ->> 'adaptive_memory_id')
@@ -408,9 +420,10 @@ def deliver_pending_memory():
                     'request_id': str(uuid5(NAMESPACE_URL, item.idempotency_key)),
                     'fact': canonical_json({**item.payload, 'schema_version': 'adaptive_memory_v2',
                                             'memory_id': item.memory_id, 'account_id': item.account_id,
-                                            'engine_type': 'FACTOR_DRIVEN', 'type': item.memory_type,
+                                            'engine_type': item.engine_type, 'type': 'trade_lesson' if item.engine_type=='CONFIG_DRIVEN' else item.memory_type,
                                             'verification_status': 'PROVISIONAL',
-                                            'evidence_ref': item.evidence_ref}),
+                                            'evidence_ref': item.evidence_ref,
+                                            **({'provenance':{key:item.payload.get(key) for key in ('trade_id','decision_id','snapshot_id','analysis_run_id','decision_run_id','reflection_run_id','closed_at')}} if item.engine_type=='CONFIG_DRIVEN' else {})}),
                 })
                 response_source = result.get('source_id') or result.get('sourceId')
                 response_id = result.get('id')

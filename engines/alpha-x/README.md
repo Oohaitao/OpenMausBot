@@ -80,3 +80,5 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - S05：行情页支持闭合大单分时及按发布时间、入库时间过滤的新闻；历史标签使用当前保存分类，非历史分类版本证明。因子中心提供跨前瞻周期评分、计算心跳、原观测和重建记录数。原清算读取复用现有 `market_liquidation_snapshot`，缺失时返回不可用，不新增清算采集。
 
 - S05 收口：行情情报提供四小时多标的资金流与原三秒 SSE（快照/变更/心跳），由 Bot 既有鉴权和 Relay 转发，历史查询使用截止点。因子中心全因子表复用原观测及统计，批量计算由现有 factor_worker 消费 Redis 单批请求，记录真实计算阶段及结果；需要 Redis 和同库因子写入角色。任务请求及进度保留24小时，单一Worker负责执行，未承诺跨进程恢复精确进度；重跑沿用既有幂等物化。研究模型上下文使用原训练冻结工件和已发布宏观摘要，账户执行周期与训练时点一致。
+
+- S06：原信号七日统计及闭合行情事件回放、Classic决策归因读取、原闭合episode结构化复盘消费者已接。Classic消费者仅在原队列所有权释放后显式配置 `QUANT_CLASSIC_REFLECTION_OWNER=openmausbot`，沿用原 `GBRAIN_ENABLED` 与角色权限。Classic执行器及闭合证据生产仍属Alpha-X；AI归因生成、离线反事实评价和跨事务记忆恢复仍待迁入。

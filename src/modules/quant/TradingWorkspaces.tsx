@@ -1605,6 +1605,39 @@ function RiskSettingsEditor({ accountId, limits, onSaved }: {
   </div>;
 }
 
+type ClassicAttribution={
+  items:Array<{id:number;symbol:string;operation:string;realized_pnl:string;observed_at:string;reason:string;
+    entry_price:string|number|null;stop_loss:string|number|null;take_profit:string|number|null;observed_fees:string|null;signal:unknown}>;
+  total:number;fee_status:string;
+  groups:Array<{kind:string;key:string;count:number;win_rate:number;gross_pnl:string;observed_fees:string|null;fee_covered:number;net_pnl:string|null}>;
+};
+const CLASSIC_ATTRIBUTION_LISTS=["items","groups"] as const;
+function ClassicAttributionPanel({account}:{account:number}){
+  const [source,setSource]=useState<QuantSource>("hyperliquid");
+  const [days,setDays]=useState("30");
+  const [outcome,setOutcome]=useState("all");
+  const query=useQuantQuery<ClassicAttribution>("/api/quant/trading/classic-attribution?"+new URLSearchParams({account_id:String(account),source,days,outcome}),0,CLASSIC_ATTRIBUTION_LISTS);
+  return <Panel title="trading.classicAttribution">
+    <div className="flex flex-wrap gap-2">
+      <select aria-label={t("trading.source")} className={CONTROL} value={source} onChange={event=>setSource(event.target.value as QuantSource)}><option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option></select>
+      <select aria-label={t("trading.attributionDays")} className={CONTROL} value={days} onChange={event=>setDays(event.target.value)}>{[7,30,90].map(n=><option key={n} value={n}>{n}</option>)}</select>
+      <select aria-label={t("trading.attributionOutcome")} className={CONTROL} value={outcome} onChange={event=>setOutcome(event.target.value)}><option value="all">{t("trading.allDecisions")}</option><option value="wins">{t("trading.winningDecisions")}</option><option value="losses">{t("trading.losingDecisions")}</option></select>
+    </div>
+    <QueryStatus error={query?.error} loading={!query}/>
+    {query?.data&&<>
+      <p className="text-xs text-ink-secondary">{t("trading.classicAttributionHelp")} · {query.data.fee_status} · {query.data.items.length}/{query.data.total}</p>
+      <Records columns={["trading.group","trading.observationCount","trading.winRate","trading.realizedPnl","trading.observedFees","trading.ledgerNetPnl"]}
+        records={query.data.groups.map(item=>({key:item.kind+":"+item.key,cells:[item.kind+" · "+item.key,item.count,formatNumber(item.win_rate,true),formatNumber(item.gross_pnl),formatNumber(item.observed_fees)+" ("+item.fee_covered+"/"+item.count+")",formatNumber(item.net_pnl)]}))}/>
+      <div className="divide-y divide-hairline max-h-[36rem] overflow-auto">{query.data.items.map(item=><details key={item.id} className="py-2 text-sm">
+        <summary className="cursor-pointer">{item.symbol} · {item.operation} · {formatNumber(item.realized_pnl)} · {formatTime(item.observed_at)}</summary>
+        <p className="py-2 break-words">{item.reason}</p>
+        <Fields fields={[["trading.entryPrice",formatNumber(item.entry_price)],["trading.stopPrice",formatNumber(item.stop_loss)],["trading.takeProfitPrice",formatNumber(item.take_profit)],["trading.observedFees",formatNumber(item.observed_fees)]]}/>
+        {item.signal!=null&&<pre className="whitespace-pre-wrap break-all text-xs max-h-40 overflow-auto">{JSON.stringify(item.signal,null,2)}</pre>}
+      </details>)}</div>
+    </>}
+  </Panel>;
+}
+
 export function AttributionWorkspace() {
   const workspace = useAccountWorkspace<TradingAttribution>("attribution", ATTRIBUTION_LISTS, 60_000);
   const data = workspace.query?.data;
@@ -1617,6 +1650,7 @@ export function AttributionWorkspace() {
   return <section className={PAGE}>
     <AccountToolbar title="trading.attribution" {...workspace} />
     <PortfolioAccountStatus {...workspace} />
+    {workspace.account&&<ClassicAttributionPanel key={workspace.account.id} account={workspace.account.id}/>}
     {data && <>
       <Panel title="trading.performance">
         <SnapshotStatus status={data.hyperliquid_equity} />
@@ -1672,7 +1706,7 @@ export function AttributionWorkspace() {
       <Panel title="trading.reflections">
         <Records columns={["quant.symbol", "trading.order", "trading.state", "trading.summary", "trading.observedAt"]}
           records={data.reflections.map((item) => ({ key: item.id, cells: [
-            item.symbol, item.trade_id, item.status, item.summary ?? item.error_code, formatTime(item.created_at),
+            item.symbol, item.trade_id, item.status, <details><summary className="cursor-pointer">{item.summary??item.error_code??item.status}</summary>{item.reflection&&<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.reflection,null,2)}</pre>}</details>, formatTime(item.created_at),
           ] }))} />
       </Panel>
     </>}

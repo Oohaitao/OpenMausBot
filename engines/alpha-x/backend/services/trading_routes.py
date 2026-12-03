@@ -6,7 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from services.strategy_schema import ExecutionTimeframe, MatchingTimeframe
-from services.trading_account_views import attribution, connection_probe, connections, risk, trader, plan_evidence
+from services.trading_account_views import attribution, classic_decision_evidence, connection_probe, connections, risk, trader, plan_evidence
 from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
@@ -304,3 +304,9 @@ def write_profile_import(x_quant_user_id:OwnerId,draft:ImportModelProfile):
 @router.get('/account-deletion-dependencies')
 def read_deletion_dependencies(x_quant_user_id:OwnerId,account_id:AccountId):
     return account_deletion_dependencies(x_quant_user_id,account_id)
+
+@router.get('/classic-attribution')
+def read_classic_attribution(x_quant_user_id:OwnerId,account_id:AccountId,source:Source,
+                             days:Annotated[int,Query(ge=1,le=90)]=30,
+                             outcome:Literal['all','wins','losses']='all'):
+    return classic_decision_evidence(x_quant_user_id,account_id,source,days,outcome)

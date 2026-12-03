@@ -1,20 +1,26 @@
-import { useState, type FormEvent } from "react";
+import { useEffect,useState, type FormEvent } from "react";
 import type {
   QuantPageResult, QuantSignalCatalog, QuantSignalDefinition, QuantSignalEvent, QuantSignalPool, QuantSignalState, QuantSignalVenue,
 } from "../../../shared/quant-news-signals";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { MarketChart } from "./MarketChart";
+import type { QuantMarketChart,QuantPeriod } from "../../../shared/quant-market";
 
 const CATALOG = ["signals", "pools"] as const;
 const HISTORY = ["items"] as const;
 const STATES = [] as const;
+const CHART_ROWS=["klines","cvd"] as const;
+const ignoreInspect=()=>{};
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 const LABEL = "flex min-w-0 flex-col gap-1 text-xs text-ink-secondary";
 const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
 type Language = (en: string, zh: string, tw: string) => string;
 type MutationResult = { state: string; reason?: string; id?: number };
 type ReplayResult = MutationResult & { total?: number; samples?: number; items?: Array<{time: number; matches: unknown[]}> };
+type SignalStatistics={items:Array<{day:string;count:number}>;total:number;confidence_samples:number;average_confidence:number|null};
+type SignalBindings={items:Array<{account_id:number;name:string;signal_pool_ids:number[];trigger_interval:number;price_threshold:number;enabled:string;scheduled_trigger_enabled:boolean}>};
 type AnalysisResult = MutationResult & { sample_count?: number; statistics?: Record<string, number> };
 
 export function SignalWorkspace() {
@@ -46,6 +52,12 @@ export function SignalWorkspace() {
     unavailable: tr("Connection unavailable", "连接不可用", "連線無法使用"),
     unknown: tr("Unknown", "未知", "未知"),
   };
+  const [statTarget,setStatTarget]=useState("");
+  const selectedStat=statTarget.split(":");
+  const statsQuery=new URLSearchParams({source:venue,...(normalized?{symbol:normalized}:{}),
+    ...(selectedStat[1]?{[selectedStat[0]==="pool"?"pool_id":"signal_id"]:selectedStat[1]}:{})});
+  const stats=useQuantQuery<SignalStatistics>(valid?"/api/quant/signals/statistics?"+statsQuery:null,revision,HISTORY,60_000);
+  const bindings=useQuantQuery<SignalBindings>("/api/quant/signals/account-bindings?source="+venue,revision,HISTORY);
   const definitions = catalog?.data?.signals.filter((item) => item.exchange === venue) ?? [];
   const pools = catalog?.data?.pools.filter((item) => item.exchange === venue) ?? [];
 
@@ -59,7 +71,7 @@ export function SignalWorkspace() {
     <div className="flex flex-wrap gap-3">
       <label className={LABEL}>{tr("Exchange", "交易所", "交易所")}
         <select className={CONTROL} value={venue}
-          onChange={(event) => { setVenue(event.target.value as QuantSignalVenue); setPage(0); }}>
+          onChange={(event) => { setStatTarget("");setVenue(event.target.value as QuantSignalVenue); setPage(0); }}>
           <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
         </select>
       </label>
@@ -82,6 +94,31 @@ export function SignalWorkspace() {
     </p>}
     {catalog?.data && valid && normalized && <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
       definitions={definitions} pools={pools.filter((item) => item.source_type === "market_signals")} />}
+    <section className={SECTION}>
+      <h3 className="font-semibold">{tr("Seven-day trigger statistics","最近七日触发统计","最近七日觸發統計")}</h3>
+      <select className={CONTROL} aria-label={tr("Filter signal","筛选信号","篩選訊號")} value={statTarget} onChange={event=>setStatTarget(event.target.value)}>
+        <option value="">{tr("All signals","所有信号","所有訊號")}</option>
+        {definitions.map(item=><option key={"signal:"+item.id} value={"signal:"+item.id}>{item.signal_name}</option>)}
+        {pools.map(item=><option key={"pool:"+item.id} value={"pool:"+item.id}>{item.pool_name}</option>)}
+      </select>
+      {stats?.error&&<p className="text-danger text-sm" role="alert">{stats.error}</p>}
+      {stats?.data&&<>
+        <p className="text-sm tabular-nums">{tr("Triggers","触发次数","觸發次數")} {stats.data.total} · {tr("Mean recorded confidence","平均已记录置信度","平均已記錄信心度")} {stats.data.average_confidence===null?"—":stats.data.average_confidence.toFixed(1)+"%"} ({stats.data.confidence_samples})</p>
+        <div className="grid grid-cols-7 gap-2 items-end">{stats.data.items.map(item=><div key={item.day} className="text-center text-xs">
+          <div className="tabular-nums">{item.count}</div><div className="h-20 flex items-end justify-center"><div className="bg-accent rounded-t w-3/4" style={{height:100*item.count/Math.max(1,...stats.data!.items.map(row=>row.count))+"%"}}/></div><span>{item.day.slice(5)}</span>
+        </div>)}</div>
+        <p className="text-xs text-ink-secondary">{tr("UTC days. No forward return is estimated.","按 UTC 日统计，不估算未来收益。","按 UTC 日統計，不估算未來收益。")}</p>
+      </>}
+    </section>
+    <section className={SECTION}>
+      <h3 className="font-semibold">{tr("Account signal pool bindings","账户信号池关联","帳戶訊號池關聯")}</h3>
+      <p className="text-xs text-ink-secondary">{tr("Classic execution remains with Alpha-X. Edit bindings in AI Trader settings.","Classic 执行仍归 Alpha-X，关联配置在 AI Trader 中修改。","Classic 執行仍歸 Alpha-X，關聯設定在 AI Trader 中修改。")}</p>
+      {bindings?.error&&<p className="text-danger text-sm">{bindings.error}</p>}
+      {bindings?.data?.items.map(item=><div key={item.account_id} className="border-t border-hairline pt-2 text-sm">
+        <strong>{item.name}</strong> · {item.signal_pool_ids.map(id=>pools.find(pool=>pool.id===id)?.pool_name??String(id)).join(" / ")||"—"}
+        <p className="text-xs text-ink-secondary">{item.trigger_interval}s · {item.price_threshold} · {item.enabled==="true"?tr("Enabled","已启用","已啟用"):tr("Disabled","已停用","已停用")}</p>
+      </div>)}
+    </section>
     <details className={SECTION}>
       <summary className="cursor-pointer font-semibold text-ink">{tr("Current conditions", "当前触发状态", "目前觸發狀態")}</summary>
       {snapshot?.error && <p role="alert" className="text-sm text-danger">{snapshot.error}</p>}
@@ -315,6 +352,20 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
   const [target, setTarget] = useState("");
   const [analysis, setAnalysis] = useState<AnalysisResult>();
   const [replay, setReplay] = useState<ReplayResult>();
+  const [cursor,setCursor]=useState<number|null>(null);
+  const [playing,setPlaying]=useState(false);
+  const [speed,setSpeed]=useState(1);
+  const count=replay?.items?.length??0;
+  const [chartEnd,setChartEnd]=useState<number|null>(null);
+  const chartPeriod:QuantPeriod=Number(days)>7?"4h":Number(days)>3?"1h":"15m";
+  const chart=useQuantQuery<QuantMarketChart>(chartEnd!==null?"/api/quant/market/chart?"+new URLSearchParams({source:venue,symbol,period:chartPeriod,end_time:String(chartEnd)}):null,0,CHART_ROWS);
+  const shownEvents=replay?.items?.slice(0,cursor===null?undefined:cursor+1)??[];
+  const width=chartPeriod==="4h"?14400:chartPeriod==="1h"?3600:900;
+  const cutoff=cursor===null?chartEnd:replay?.items?.[cursor]?.time??chartEnd;
+  const visibleBars=chart?.data?.klines.filter(bar=>cutoff!==null&&bar.timestamp+width<=cutoff)??[];
+
+  useEffect(()=>{if(!playing||cursor===null||cursor>=count-1)return;const timer=setTimeout(()=>setCursor(cursor+1),1000/speed);return()=>clearTimeout(timer);},[playing,cursor,count,speed]);
+  useEffect(()=>{if(cursor===null||cursor>=count-1)setPlaying(false);},[cursor,count]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const time = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
@@ -331,10 +382,11 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
         const query = new URLSearchParams({ symbol, source: venue, start: String(start), end: String(end), metric, period });
         setAnalysis(await api<AnalysisResult>("/api/quant/signals/analysis?" + query, { timeoutMs: 40_000 }));
       } else {
-        setReplay(undefined);
+        setReplay(undefined);setChartEnd(null);setPlaying(false);setCursor(null);
         const [kind, id] = target.split(":");
         setReplay(await api<ReplayResult>("/api/quant/signals/replay", { method: "POST", timeoutMs: 40_000,
           body: JSON.stringify({ ...scope, [kind === "pool" ? "pool_id" : "signal_id"]: Number(id) }) }));
+        setChartEnd(end);
       }
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -380,7 +432,22 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
     </dl>}
     {replay?.state === "AVAILABLE" && <div className="space-y-2 text-sm">
       <p>{tr("Triggers", "触发次数", "觸發次數")} {number.format(replay.total ?? 0)}</p>
-      {replay.items?.map((item) => <details key={item.time}>
+      {count>0&&<div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={CONTROL} onClick={()=>{if(playing){setPlaying(false);return;}if(cursor===null||cursor>=count-1)setCursor(0);setPlaying(true);}}>{playing?tr("Pause","暂停","暫停"):tr("Play","播放","播放")}</button>
+        <button type="button" className={CONTROL} disabled={cursor===null||cursor===0} onClick={()=>{setPlaying(false);setCursor(Math.max(0,(cursor??0)-1));}}>‹</button>
+        <button type="button" className={CONTROL} disabled={cursor===count-1} onClick={()=>{setPlaying(false);setCursor(Math.min(count-1,(cursor??-1)+1));}}>›</button>
+        <input type="range" aria-label={tr("Replay position","回放位置","回放位置")} min={0} max={Math.max(0,count-1)} value={cursor??count-1} onChange={event=>{setPlaying(false);setCursor(Number(event.target.value));}}/>
+        <select className={CONTROL} aria-label={tr("Playback speed","播放速度","播放速度")} value={speed} onChange={event=>setSpeed(Number(event.target.value))}>{[1,2,4].map(n=><option key={n} value={n}>{n}×</option>)}</select>
+        <button type="button" className={CONTROL} onClick={()=>{setPlaying(false);setCursor(null);}}>{tr("All returned events","全部返回事件","全部返回事件")}</button>
+        <span>{cursor===null?count:cursor+1}/{count}</span>
+      </div>}
+      {chart?.error&&<p className="text-sm text-danger">{chart.error}</p>}
+      {chart?.data&&visibleBars.length>0&&<MarketChart data={{...chart.data,klines:visibleBars,indicators:{},cvd:[]}}
+        type="candles" overlays={[]} markers={false} log={false} levels={[]} onInspect={ignoreInspect}
+        label={tr("Closed signal replay chart","闭合信号回放行情","閉合訊號回放行情")} locale={intlLocale()} signalTimes={shownEvents.map(item=>item.time)}/>}
+      {chart?.data&&<p className="text-xs text-ink-secondary">{tr("Chart covers stored closed candles only; signals outside this chart range are retained in the event list.","图表仅覆盖已保存闭合K线，超出范围的信号仍保留在事件列表。","圖表僅涵蓋已儲存閉合K線，超出範圍的訊號仍保留於事件清單。")}</p>}
+      {count<(replay.total??0)&&<p className="text-xs text-ink-secondary">{tr("Playback is limited to the first 250 returned events.","回放限于前250条返回事件。","回放限於前250條返回事件。")}</p>}
+      {replay.items?.slice(0,cursor===null?undefined:cursor+1).map((item) => <details key={item.time} open={cursor!==null&&item.time===replay.items?.[cursor]?.time||undefined}>
         <summary className="cursor-pointer">{time.format(item.time * 1000)}</summary>
         <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">
           {JSON.stringify(item.matches, null, 2)}

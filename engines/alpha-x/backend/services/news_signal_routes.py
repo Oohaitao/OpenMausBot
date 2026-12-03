@@ -242,3 +242,58 @@ def signal_history(symbol: Symbol | None = None, source: Venue | None = None,
         '''), values).mappings().all()
     items = [decode_row(row, objects=('trigger_value', 'market_regime'), timestamps=('triggered_at',)) for row in rows[:limit]]
     return {'items': items, 'offset': offset, 'has_more': len(rows) > limit}
+
+
+@router.get('/signals/statistics')
+def signal_statistics(source:Venue,symbol:Symbol|None=None,
+                      pool_id:Annotated[int|None,Query(gt=0)]=None,
+                      signal_id:Annotated[int|None,Query(gt=0)]=None):
+    end=datetime.now(timezone.utc).replace(tzinfo=None)
+    start=(end-timedelta(days=6)).replace(hour=0,minute=0,second=0,microsecond=0)
+    with read_engine().connect() as connection:
+        records=connection.execute(text('''
+            SELECT date_trunc('day',l.triggered_at) AS day,count(*) AS count,
+              sum(CASE WHEN jsonb_typeof(l.trigger_value::jsonb->'confidence')='number' THEN
+                       CASE WHEN (l.trigger_value::jsonb->>'confidence')::numeric BETWEEN 0 AND 100 THEN
+                         CASE WHEN (l.trigger_value::jsonb->>'confidence')::numeric<=1
+                            THEN (l.trigger_value::jsonb->>'confidence')::numeric*100
+                            ELSE (l.trigger_value::jsonb->>'confidence')::numeric END END END) AS confidence_sum,
+              count(CASE WHEN jsonb_typeof(l.trigger_value::jsonb->'confidence')='number' THEN
+                    CASE WHEN (l.trigger_value::jsonb->>'confidence')::numeric BETWEEN 0 AND 100 THEN 1 END END) AS valid_confidence_count
+            FROM signal_trigger_logs l
+            LEFT JOIN signal_definitions d ON d.id=l.signal_id
+            LEFT JOIN signal_pools p ON p.id=l.pool_id
+            WHERE COALESCE(d.exchange,p.exchange)=:source AND l.triggered_at>=:start AND l.triggered_at<=:end
+              AND (CAST(:symbol AS text) IS NULL OR l.symbol=:symbol)
+              AND (CAST(:pool AS integer) IS NULL OR l.pool_id=:pool)
+              AND (CAST(:signal AS integer) IS NULL OR l.signal_id=:signal)
+            GROUP BY 1 ORDER BY 1
+        '''),{'source':source,'symbol':symbol.upper() if symbol else None,'pool':pool_id,'signal':signal_id,
+              'start':start,'end':end}).mappings().all()
+    by_day={r['day'].date():r for r in records}
+    days=[(start+timedelta(days=i)).date() for i in range(7)]
+    count=sum(r['valid_confidence_count'] for r in records)
+    return {'items':[{'day':day.isoformat(),'count':by_day[day]['count'] if day in by_day else 0} for day in days],
+            'total':sum(r['count'] for r in records),'confidence_samples':count,
+            'average_confidence':float(sum(r['confidence_sum'] or 0 for r in records)/count) if count else None,
+            'average_forward_return':None,'source':'stored_trigger_logs','timezone':'UTC'}
+
+
+@router.get('/signals/account-bindings')
+def signal_account_bindings(x_quant_user_id:Identity,source:Venue):
+    with read_engine().connect() as connection:
+        rows=connection.execute(text('''
+            SELECT a.id AS account_id,a.name,c.signal_pool_id,c.signal_pool_ids,c.price_threshold,
+                   c.trigger_interval,c.scheduled_trigger_enabled,c.enabled
+            FROM accounts a JOIN account_strategy_configs c ON c.account_id=a.id
+            JOIN users u ON u.id=a.user_id
+            WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true' AND c.exchange=:source
+            ORDER BY a.id
+        '''),{'owner':x_quant_user_id,'source':source}).mappings().all()
+    items=[]
+    for row in rows:
+        item=decode_row(row,arrays=('signal_pool_ids',))
+        if item['signal_pool_id'] is not None and item['signal_pool_id'] not in item['signal_pool_ids']:
+            item['signal_pool_ids'].append(item['signal_pool_id'])
+        items.append(item)
+    return {'items':items,'execution_owner':'Alpha-X Classic'}

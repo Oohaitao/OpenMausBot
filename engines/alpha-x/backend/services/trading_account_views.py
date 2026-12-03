@@ -393,7 +393,7 @@ def attribution(owner, account_id):
         ''', scope)
         reflections = rows(connection, '''
             SELECT id, trade_id, symbol, market_source, status, reflection_run_id, error_code,
-                created_at, closed_at, reflection->>'summary' AS summary
+                created_at, closed_at, reflection, COALESCE(reflection->>'summary',reflection->>'lesson') AS summary
             FROM reflection_episodes WHERE account_id = :account ORDER BY created_at DESC, id DESC LIMIT 100
         ''', scope)
         plans = rows(connection, '''
@@ -451,3 +451,87 @@ def plan_evidence(owner,account_id):
             WHERE account_id=:account ORDER BY updated_at DESC,id DESC LIMIT 100""",params)
     return {'plans':plans,'execution_journal':journals,'limit_per_collection':100,
             'authority':'READ_ONLY','orders_authorized':False}
+
+
+def classic_decision_evidence(owner,account_id,source,days=30,outcome='all'):
+    """Original attribution decision chain, scoped to the actual owner's account."""
+    from sqlalchemy.exc import SQLAlchemyError
+    from services.trading_portfolio import snapshot_engine
+    args={'owner':owner,'account':account_id,'source':source,'days':days,'outcome':outcome}
+    with read_engine().connect() as connection:
+        require_owned_account(account_id,owner,connection=connection)
+        records=rows(connection,"""
+            SELECT id,symbol,operation,realized_pnl,decision_time AS observed_at,
+                reason,decision_snapshot,decision_source_type,prompt_template_id,signal_trigger_id,
+                hyperliquid_order_id AS exchange_order_id,tp_order_id,sl_order_id
+            FROM ai_decision_logs
+            WHERE account_id=:account AND COALESCE(exchange,'hyperliquid')=:source
+              AND hyperliquid_environment='mainnet' AND executed='true' AND realized_pnl IS NOT NULL
+              AND created_at>=timezone('UTC',now())-CAST(:days AS integer)*interval '1 day'
+              AND (:outcome='all' OR (:outcome='wins' AND realized_pnl>0) OR (:outcome='losses' AND realized_pnl<0))
+            ORDER BY decision_time DESC,id DESC
+        """,args)
+        bindings=rows(connection,"""
+            SELECT c.exchange,c.price_threshold,c.trigger_interval,c.scheduled_trigger_enabled,
+                c.signal_pool_id,c.signal_pool_ids,c.enabled
+            FROM account_strategy_configs c WHERE c.account_id=:account
+        """,args)
+        ids=list({r['signal_trigger_id'] for r in records if r['signal_trigger_id'] is not None})
+        triggers=rows(connection,"""
+            SELECT l.id,l.symbol,l.triggered_at,l.trigger_value,l.market_regime,p.pool_name,d.signal_name
+            FROM signal_trigger_logs l LEFT JOIN signal_pools p ON p.id=l.pool_id
+            LEFT JOIN signal_definitions d ON d.id=l.signal_id WHERE l.id=ANY(:ids)
+        """,{'ids':ids}) if ids else []
+    by_trigger={r['id']:r for r in triggers}
+    fees={}
+    order_ids=sorted({str(r[k]) for r in records for k in ('exchange_order_id','tp_order_id','sl_order_id') if r[k]})
+    fee_status='unsupported' if source=='binance' else 'not_configured'
+    if source=='hyperliquid' and os.getenv('SNAPSHOT_DATABASE_URL') and order_ids:
+        try:
+            with snapshot_engine().connect() as connection:
+                fees={str(r['order_id']):Decimal(r['fee']) for r in rows(connection,"""
+                    SELECT order_id,sum(fee) AS fee FROM hyperliquid_trades
+                    WHERE account_id=:account AND environment='mainnet' AND order_status='filled'
+                      AND order_id=ANY(:ids) GROUP BY order_id HAVING count(*)=count(fee)
+                """,{'account':account_id,'ids':order_ids})}
+            fee_status='observed'
+        except SQLAlchemyError:
+            fee_status='unavailable'
+    order_owners={}
+    for r in records:
+        for order in {str(r[k]) for k in ('exchange_order_id','tp_order_id','sl_order_id') if r[k]}:
+            order_owners[order]=order_owners.get(order,0)+1
+    groups={}
+    for record in records:
+        orders={str(record[k]) for k in ('exchange_order_id','tp_order_id','sl_order_id') if record[k]}
+        fee=sum((fees[oid] for oid in orders),Decimal(0)) if orders and all(oid in fees and order_owners[oid]==1 for oid in orders) else None
+        raw=record.pop('decision_snapshot')
+        try:
+            snapshot=json.loads(raw) if isinstance(raw,str) else raw or {}
+        except json.JSONDecodeError:
+            snapshot={}
+        if not isinstance(snapshot,dict):
+            snapshot={}
+        record.update(entry_price=snapshot.get('max_price',snapshot.get('entry_price')),
+            take_profit=snapshot.get('take_profit_price',snapshot.get('tp_price')),
+            stop_loss=snapshot.get('stop_loss_price',snapshot.get('sl_price')),
+            observed_fees=str(fee) if fee is not None else None,
+            signal=by_trigger.get(record['signal_trigger_id']))
+        pnl=Decimal(record['realized_pnl'])
+        if not pnl:
+            continue
+        for kind,key in [('symbol',record['symbol'] or 'UNKNOWN'),('operation',record['operation'])]:
+            group=groups.setdefault((kind,key),{'kind':kind,'key':key,'count':0,'wins':0,'gross_pnl':Decimal(0),'observed_fees':Decimal(0),'fee_covered':0})
+            group['count']+=1
+            group['wins']+=int(pnl>0)
+            group['gross_pnl']+=pnl
+            if fee is not None:
+                group['observed_fees']+=fee
+                group['fee_covered']+=1
+    summaries=[{**g,'gross_pnl':str(g['gross_pnl']),'observed_fees':str(g['observed_fees']) if g['fee_covered'] else None,
+                'win_rate':g['wins']/g['count'],
+                'net_pnl':str(g['gross_pnl']-g['observed_fees']) if g['fee_covered']==g['count'] else None}
+               for g in groups.values()]
+    return {'items':records[:100],'total':len(records),'groups':summaries,'fee_status':fee_status,
+            'bindings':bindings,'days':days,'source':source,'pnl_basis':'original_decision_log_nonzero_realized_pnl',
+            'limit':100}

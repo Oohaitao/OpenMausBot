@@ -3,7 +3,7 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
-export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution",
+export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution", "classic_attribution",
   "strategy_versions", "strategy_evidence", "strategy_revalidation", "match_preview", "entry_pool", "plan_evidence", "order_review", "research_jobs", "research_job", "research_links", "research_campaigns",
   "research_submit", "research_cancel", "research_resume", "research_campaign_start", "research_campaign_finalize",
   "backtest_submit", "revalidate_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
@@ -27,6 +27,8 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
     additionalProperties: false,
     properties: {
       action: { type: "string", enum: [...QUANT_WORKBENCH_ACTIONS] },
+      days: {type:"string",pattern:"^[1-9][0-9]?$"},
+      outcome: {type:"string",enum:["all","wins","losses"]},
       account_id: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
       symbol: { type: "string", maxLength: 48 },
       source: { type: "string", enum: [...QUANT_SOURCES] },

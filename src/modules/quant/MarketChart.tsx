@@ -14,12 +14,13 @@ export type Overlay = typeof OVERLAYS[number];
 
 const periodSeconds = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 };
 
-export function MarketChart({ data, comparison, type, overlays, evidence, markers, log, levels, onInspect, label, locale }: {
+export function MarketChart({ data, comparison, type, overlays, evidence, markers, log, levels, onInspect, label, locale, signalTimes }:  {
   data: QuantMarketChart;
   comparison?: QuantMarketChart;
   type: ChartType;
   overlays: Overlay[];
   evidence?: QuantMarketEvidence;
+  signalTimes?:number[];
   markers: boolean;
   log: boolean;
   levels: number[];
@@ -79,6 +80,12 @@ export function MarketChart({ data, comparison, type, overlays, evidence, marker
         text: planned.operation,
       });
     }
+    for(const at of signalTimes??[]){
+      const time=Math.floor((at-1)/period)*period;
+      if(byTime.has(time)&&!eventMarkers.some(marker=>marker.time===time))
+        eventMarkers.push({time:time as UTCTimestamp,position:"aboveBar",shape:"circle",color:accent,text:""});
+    }
+    eventMarkers.sort((a,b)=>Number(a.time)-Number(b.time));
     function mainSeries() {
       if (type === "candles") {
         const series = chart.addSeries(CandlestickSeries, { upColor: up, downColor: down, borderVisible: false, wickUpColor: up, wickDownColor: down });
@@ -159,7 +166,7 @@ export function MarketChart({ data, comparison, type, overlays, evidence, marker
     chart.timeScale().fitContent();
     chart.subscribeCrosshairMove(({ time }) => onInspect(typeof time === "number" ? byTime.get(time) ?? null : null));
     return () => { chart.remove(); };
-  }, [comparison, data, evidence, levels, locale, log, markers, onInspect, overlays, theme, type]);
+  }, [comparison, data, evidence, levels, locale, log, markers, onInspect, overlays, theme, type, signalTimes]);
 
   return <div ref={host} role="img" aria-label={label} className="h-[300px] w-full sm:h-[380px]" />;
 }

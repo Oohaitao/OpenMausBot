@@ -260,7 +260,7 @@ export interface TradingAttribution {
   }[];
   reflections: {
     id: string; trade_id: string; symbol: string; status: string; reflection_run_id: string | null;
-    error_code: string | null; created_at: string; summary: string | null;
+    error_code: string | null; created_at: string; summary: string | null; reflection?:Record<string,unknown>|null;
   }[];
   plans: {
     id: string; symbol: string; state: string; execution_mode: string; revision: number;
