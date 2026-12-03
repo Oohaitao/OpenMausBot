@@ -140,3 +140,45 @@ git worktree add -b migration/p0-trading ../omb-p0-trading origin/main
 - 双方源码、进度文档均有远程分支提交证据，公共契约合并清楚。
 - 不运行测试、构建、部署和真实业务；完成率明确为源码台账，不是验收结果。
 - 完成后再由用户安排统一测试、性能验证与部署。本任务书不授权改变生产交易状态。
+
+## 9. S09 最终剩余任务并行分派（2026-12-03）
+
+本节接续已统一集成的 main @ 60d7898。当前台账 144/153 CODE_DONE、7 DOING、2 BLOCKED、0 TODO，另有7 EXCLUDED。此前研究及交易并行批次已合并；本节仅分派尚未关闭的9项，不重复开发已完成业务。按现有 Antigravity 接替 Codex 的安排，由 Antigravity 和 ChatGPT 两线执行，ChatGPT 担任最终集成方。第2节及第4节简化开发规则继续强制生效。
+
+### 9.1 Antigravity：GBrain 统一记忆线（4项）
+
+分支 migration/s09-memory；独立进度 docs/QUANT_MIGRATION_ANTIGRAVITY_PROGRESS.md。
+
+| 顺序 | 父任务 | 交付目标 |
+|---|---|---|
+| A1 | G02（BLOCKED） | 查明已部署GBrain精确版本及对应源码/原生API契约；核对语义去重、自动合并、冲突及版本管理，优先复用GBrain已有能力；不在Bot建设第二套记忆服务。未取得可核实契约仍保留BLOCKED。 |
+| A2 | G05（DOING） | 原历史来源、远端ID、实体、本地证据及归并目标映射；利用原回执及源版本契约，保留原始ID和来源，不按裸ID猜测，不恢复多Source常规业务。 |
+| A3 | G03（DOING） | 基于G05映射完成原历史记忆撤销、退役索引清理源码及远端回执状态；输出供M04复用的统一账户记忆清理契约。未验证的远端结果不得报成功。 |
+| A4 | G04（DOING） | 原生共享记忆页面接通已确认的原生冲突、版本及生命周期能力；展示真实历史映射与回执，不提供假操作。 |
+
+A1与A2静态历史契约盘点可以并行；G02阻塞不应妨碍G05的独立部分。G04先完成与已知契约有关的部分。所有原生语义操作以GBrain实际能力为准。
+
+独占文件：server/shared-memory.ts、server/routes/shared-memory.ts、shared/shared-memory.ts、src/modules/memory/、engines/alpha-x/backend/services/{quant_memory,gbrain_client,news_memory_outbox}.py、quant_memory_routes.py及现有记忆Worker。只按业务职责修改原文件；确有需要才增加独立模块。
+
+### 9.2 ChatGPT：交易、历史与最终集成线（5项）
+
+分支 migration/s09-trading-integration；独立进度 docs/QUANT_MIGRATION_CHATGPT_PROGRESS.md。
+
+| 顺序 | 父任务 | 交付目标 |
+|---|---|---|
+| B1 | H02（DOING） | 原独立分析/决策委派预览等价接入Bot专业任务，持久化真实业务回执，不调用会执行订单的交易周期替代预览。 |
+| B2 | H05（DOING） | 补原X-Brain独立任务历史与可确认的原账户/业务ID关联，保留状态及来源，不重放旧任务，不伪造归属。 |
+| B3 | M04（DOING） | 原DeletionPlan的本地业务关联、主库/快照/ClickHouse/工件依赖与清理契约；等待A3提供统一远端记忆清理接口后完成源码闭环。保留交易状态及必要删除确认边界，不实际删除任何数据。 |
+| B4 | M11（BLOCKED） | 复核原手动交易接口与原生页面、账户授权、已有风控和幂等边界；此前工具限制仍生效，不绕过限制。仅在允许的源码操作及完整契约具备时进行等价迁移；否则保持BLOCKED，不虚报完成，不执行真实委托。 |
+| B5 | F10（DOING） | 汇总两线实际提交、逐项核对父任务、共享接口、原数据兼容及所有权；明确遗留阻塞和统一验收清单。未全部交付前不标记最终完成。 |
+
+B1、B2、B3的本地部分和B4的静态核对可独立推进；B3远端部分依赖A3，B5依赖两线交付。独占文件为现有trading_account_views.py、trading_trader_settings.py、trading_routes.py、trading_plans及原生交易/历史页面、原专业任务业务适配。不得复制记忆删除引擎。
+
+### 9.3 共用契约与合并
+
+- Antigravity 负责提供账户级记忆清理的函数签名、输入（owner/account及原有身份）、持久化回执和待确认/已确认/失败状态；ChatGPT在M04消费同一实现，不重复建设。具体签名在核对原契约后写入各自进度。
+- quant_api.py、server/routes/quant.ts、server/index.ts、shared公共类型、三语locales及引擎README属共享入口；双方只做局部修改，最终由ChatGPT逐处合并，禁止整文件覆盖。
+- 从包含本分派的最新origin/main建立独立分支/工作树。每个业务子任务源码及本方进度同一commit，推送各自分支，使用[skip ci]；仅最终集成方更新总台账并提交main。不得强制推送或清理他人工作区。
+- 不等待无关阻塞；完成独立任务后继续后续可执行项。G02与M11保留真实阻塞，未获外部条件不得为追求153/153更改状态。
+- 仅源码开发及静态核对：不执行测试、构建、部署、测速、真实模型任务、生产数据库操作、记忆删除、账户删除、实际订单或配置切换。
+- 此分派仅为仓库任务书安排，不代表外部Agent已经接单或开始运行。总进度不因分派改变。
