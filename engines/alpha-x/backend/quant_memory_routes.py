@@ -6,8 +6,8 @@ from fastapi import APIRouter, Header, Query, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from services.quant_memory import (
-    publish_outcome_memory, publish_reflection_memory, publish_research_memory, read_quant_memory_history,
-    recall_research_memory,revoke_memory,MemoryUnavailable,
+    inspect_account_memory_cleanup, publish_outcome_memory, publish_reflection_memory, publish_research_memory,
+    read_quant_memory_history, recall_research_memory, retire_legacy_index_memories, revoke_memory, MemoryUnavailable,
 )
 
 
@@ -74,16 +74,40 @@ def publish_reflection_candidate(request: ReflectionCandidateRequest, x_quant_us
     return publish_reflection_memory(x_quant_user_id, request.account_id, str(request.episode_id))
 
 class RevokeRequest(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    account_id:Annotated[int,Field(gt=0,le=2147483647)]
-    memory_id:UUID
+    model_config = ConfigDict(extra='forbid')
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    memory_id: UUID
+
+
+class RetireIndexRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    request_id: UUID | None = None
+
+
+@router.get('/memory/cleanup-status')
+def cleanup_status(account_id: AccountId, x_quant_user_id: Owner, check_remote: bool = False):
+    return inspect_account_memory_cleanup(x_quant_user_id, account_id, check_remote=check_remote)
 
 
 @router.post('/memory/revoke')
-def revoke(request:RevokeRequest,x_quant_user_id:Owner):
+def revoke(request: RevokeRequest, x_quant_user_id: Owner):
     try:
-        return revoke_memory(x_quant_user_id,request.account_id,str(request.memory_id))
+        return revoke_memory(x_quant_user_id, request.account_id, str(request.memory_id))
     except MemoryUnavailable as error:
-        raise HTTPException(503,str(error)) from error
+        raise HTTPException(503, str(error)) from error
     except ValueError as error:
-        raise HTTPException(409,str(error)) from error
+        raise HTTPException(409, str(error)) from error
+
+
+@router.post('/memory/retire-index')
+def retire_index(request: RetireIndexRequest, x_quant_user_id: Owner):
+    try:
+        return retire_legacy_index_memories(
+            x_quant_user_id, request.account_id,
+            request_id=str(request.request_id) if request.request_id else None,
+        )
+    except MemoryUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error

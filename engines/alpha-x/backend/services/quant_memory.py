@@ -21,6 +21,9 @@ MEMORY_TYPES = ('factor_regime_insight', 'strategy_research_finding', 'strategy_
 RESEARCH_STATES = ('COMPLETED', 'FAILED')
 RETIRED_INDEX_SOURCE = 'alpha-x-research-index'
 CLASSIC_OPERATIONS = ('remember_trade_lesson', 'remember_pattern', 'correct_memory', 'withdraw_memory')
+CLEANUP_STATUS_CONFIRMED = 'CONFIRMED'
+CLEANUP_STATUS_PENDING_CONFIRMATION = 'PENDING_CONFIRMATION'
+CLEANUP_STATUS_FAILED = 'FAILED'
 
 
 def _adaptive_entity(account_id):
@@ -737,13 +740,13 @@ def _remember_fact(entity,key,fact,provenance):
     return str(response_id)
 
 
-def _finish_receipt(connection,item,status,error,payload):
+def _finish_receipt(connection, item, status, error, payload):
     connection.execute(text("""
         UPDATE pending_memory_receipts SET status=:status,error_code=:error,attempts=attempts+1,
             payload=CAST(:payload AS json),updated_at=timezone('UTC',now()),
             next_attempt_at=timezone('UTC',now())+:delay*interval '1 second' WHERE id=:id
-    """),{'status':status,'error':error,'payload':canonical_json(payload),
-          'delay':min(300,15*2**item.attempts),'id':item.id})
+    """), {'status': status, 'error': error, 'payload': canonical_json(payload),
+           'delay': min(300, 15 * 2 ** item['attempts']), 'id': item['id']})
 
 
 def _delivery_receipt(payload,remote_id):
@@ -793,137 +796,762 @@ def _deliver_classic_pending(connection):
     return True
 
 
-def revoke_memory(owner,account,memory_id):
-    now=int(time.time())
+def _retired_index_configuration():
+    client_id = os.getenv('GBRAIN_RESEARCH_INDEX_CLIENT_ID', '').strip()
+    client_secret = os.getenv('GBRAIN_RESEARCH_INDEX_CLIENT_SECRET', '').strip()
+    if not client_id or not client_secret:
+        raise MemoryUnavailable('RETIRED_INDEX_CREDENTIALS_NOT_CONFIGURED')
+    return {
+        'GBRAIN_MCP_URL': os.getenv('GBRAIN_MCP_URL', ''),
+        'GBRAIN_OAUTH_TOKEN_URL': os.getenv('GBRAIN_OAUTH_TOKEN_URL', ''),
+        'GBRAIN_TOKEN_URL': os.getenv('GBRAIN_TOKEN_URL', ''),
+        'GBRAIN_CLIENT_ID': client_id,
+        'GBRAIN_CLIENT_SECRET': client_secret,
+        'GBRAIN_OAUTH_SCOPE': 'read write',
+        'GBRAIN_HTTP_ALLOWED_HOSTS': os.getenv('GBRAIN_HTTP_ALLOWED_HOSTS', ''),
+        'GBRAIN_TIMEOUT_SECONDS': os.getenv('GBRAIN_TIMEOUT_SECONDS', '20'),
+    }
+
+
+def _stage_retired_index_withdrawal(connection, owner, account, memory_id, *, cleanup_scope=None, request_id=None):
+    args = {'account': account, 'id': memory_id}
+    connection.execute(text("""
+        UPDATE pending_memory_receipts SET status='cancelled', updated_at=timezone('UTC', now())
+        WHERE account_id=:account AND payload->>'adaptive_memory_id'=:id
+          AND operation='adaptive_index_remember' AND status<>'succeeded' AND attempts=0
+    """), args)
+    published = connection.execute(text("""
+        SELECT id, payload -> 'delivery_receipt' ->> 'memory_id' AS fact_id,
+               COALESCE(payload ->> 'index_source', :source) AS index_source
+        FROM pending_memory_receipts
+        WHERE account_id=:account AND operation='adaptive_index_remember' AND status='succeeded'
+          AND payload ->> 'adaptive_memory_id' = :id
+          AND payload -> 'delivery_receipt' ->> 'memory_id' IS NOT NULL
+        ORDER BY updated_at DESC, id DESC LIMIT 1
+    """), {**args, 'source': RETIRED_INDEX_SOURCE}).mappings().one_or_none()
+    if published is None:
+        return None
+    key = 'adaptive-index-forget:' + memory_id
+    base_payload = {
+        'adaptive_memory_id': memory_id,
+        'index_source': published['index_source'] or RETIRED_INDEX_SOURCE,
+        'fact_id': str(published['fact_id']),
+        'owner_id': owner,
+        'producer': 'OpenMausBot',
+        'retire_only': True,
+    }
+    if cleanup_scope:
+        base_payload['cleanup_scope'] = cleanup_scope
+    if request_id:
+        base_payload['cleanup_request_id'] = str(request_id)
+    connection.execute(text("""
+        INSERT INTO pending_memory_receipts(
+            id, account_id, idempotency_key, operation, payload, status, attempts, max_attempts,
+            next_attempt_at, created_at, updated_at
+        ) VALUES (
+            :receipt, :account, :key, 'adaptive_index_forget', CAST(:payload AS json), 'pending', 0, 10,
+            timezone('UTC', now()), timezone('UTC', now()), timezone('UTC', now())
+        ) ON CONFLICT(idempotency_key) DO NOTHING
+    """), {
+        'receipt': str(uuid5(NAMESPACE_URL, key)), 'account': account, 'key': key,
+        'payload': canonical_json(base_payload),
+    })
+    connection.execute(text("""
+        UPDATE pending_memory_receipts
+        SET payload = CAST(CAST(payload AS jsonb) || CAST(:payload AS jsonb) AS json),
+            status = 'pending', error_code = NULL,
+            next_attempt_at = timezone('UTC', now()), updated_at = timezone('UTC', now())
+        WHERE account_id=:account AND idempotency_key=:key AND operation='adaptive_index_forget'
+          AND status IN ('pending', 'cancelled', 'exhausted') AND attempts < max_attempts
+          AND payload ->> 'adaptive_memory_id' = :id
+          AND COALESCE(payload ->> 'index_source', :source) = :source
+    """), {
+        'account': account, 'key': key, 'id': memory_id, 'source': RETIRED_INDEX_SOURCE,
+        'payload': canonical_json({**base_payload, 'legacy_receipt_adopted': True}),
+    })
+    row = connection.execute(text("""
+        SELECT id, operation, status, error_code, payload -> 'delivery_receipt' ->> 'confirmation' AS confirmation
+        FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key
+    """), {'account': account, 'key': key}).mappings().one()
+    return dict(row)
+
+
+def _revoke_memory_in_connection(connection, owner, account, memory_id, *, cleanup_scope=None, request_id=None):
+    now = int(time.time())
+    args = {'account': account, 'id': memory_id, 'now': now}
+    row = connection.execute(text("""
+        SELECT id, symbol, entity, engine_type, scope, revoked_at, gbrain_id FROM adaptive_memory_records
+        WHERE account_id=:account AND id=:id FOR UPDATE
+    """), args).mappings().one_or_none()
+    if row is None or row['scope'] != 'ACCOUNT_PRIVATE':
+        raise ValueError('MEMORY_NOT_OWNED')
+    expected_entity = _classic_entity(account) if row['engine_type'] == 'CONFIG_DRIVEN' else _adaptive_entity(account)
+    if row['engine_type'] not in ('FACTOR_DRIVEN', 'CONFIG_DRIVEN') or row['entity'] != expected_entity:
+        raise ValueError('MEMORY_SCOPE_MISMATCH')
+    if row['revoked_at'] is None:
+        connection.execute(text('UPDATE adaptive_memory_records SET revoked_at=:now WHERE account_id=:account AND id=:id'), args)
+        connection.execute(text("""
+            INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,occurred_at,available_at,payload)
+            VALUES(:event,:owner,:account,:symbol,'MEMORY_REVOKED','memory',:id,:key,:now,:now,CAST(:payload AS json))
+            ON CONFLICT(event_key) DO NOTHING
+        """), {**args, 'event': str(uuid5(NAMESPACE_URL, 'memory-revoked:' + memory_id)),
+               'owner': owner, 'symbol': row['symbol'], 'key': 'memory-revoked:' + memory_id,
+               'payload': canonical_json({'reason': cleanup_scope or 'user_revoked'})})
+    connection.execute(text("""
+        UPDATE pending_memory_receipts SET status='cancelled', updated_at=timezone('UTC', now())
+        WHERE account_id=:account AND payload->>'adaptive_memory_id'=:id
+          AND operation='adaptive_remember' AND status<>'succeeded' AND attempts=0
+    """), args)
+    key = 'adaptive-forget:' + memory_id
+    forget_payload = {'adaptive_memory_id': memory_id, 'source_id': SOURCE, 'owner_id': owner, 'producer': 'OpenMausBot'}
+    if cleanup_scope:
+        forget_payload['cleanup_scope'] = cleanup_scope
+    if request_id:
+        forget_payload['cleanup_request_id'] = str(request_id)
+    connection.execute(text("""
+        INSERT INTO pending_memory_receipts(id,account_id,idempotency_key,operation,payload,status,attempts,max_attempts,next_attempt_at,created_at,updated_at)
+        VALUES(:receipt,:account,:key,'adaptive_forget',CAST(:payload AS json),'pending',0,100,timezone('UTC',now()),timezone('UTC',now()),timezone('UTC',now()))
+        ON CONFLICT(idempotency_key) DO NOTHING
+    """), {**args, 'receipt': str(uuid5(NAMESPACE_URL, key)), 'key': key, 'payload': canonical_json(forget_payload)})
+    connection.execute(text("""
+        UPDATE pending_memory_receipts SET payload=CAST(CAST(payload AS jsonb)||CAST(:payload AS jsonb) AS json), status='pending',
+            error_code=NULL,next_attempt_at=timezone('UTC',now()),updated_at=timezone('UTC',now())
+        WHERE account_id=:account AND idempotency_key=:key AND operation='adaptive_forget'
+          AND status IN ('pending','cancelled','exhausted') AND attempts<max_attempts
+          AND payload->>'adaptive_memory_id'=:id AND COALESCE(payload->>'producer','')=''
+          AND COALESCE(payload->>'source_id',payload->>'index_source','default')='default'
+    """), {**args, 'key': key, 'payload': canonical_json({**forget_payload, 'legacy_receipt_adopted': True})})
+    receipt = connection.execute(text("SELECT id,status,error_code FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key"),
+                                 {'account': account, 'key': key}).mappings().one()
+    retired_receipt = _stage_retired_index_withdrawal(
+        connection, owner, account, memory_id, cleanup_scope=cleanup_scope, request_id=request_id)
+    return {'memory_id': memory_id, 'revoked_at': row['revoked_at'] or now,
+            'receipt': dict(receipt), 'retired_index_receipt': retired_receipt}
+
+
+def revoke_memory(owner, account, memory_id):
     with _memory_write_engine().begin() as connection:
-        require_owned_account(account,owner,connection=connection)
-        args={'account':account,'id':memory_id,'now':now}
-        row=connection.execute(text("""
-            SELECT id,symbol,entity,engine_type,scope,revoked_at,gbrain_id FROM adaptive_memory_records
-            WHERE account_id=:account AND id=:id FOR UPDATE
-        """),args).mappings().one_or_none()
-        if row is None or row['scope']!='ACCOUNT_PRIVATE':
-            raise ValueError('MEMORY_NOT_OWNED')
-        entity=os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive').replace(':','-')+f'-account-{account}'
-        if row['engine_type']!='FACTOR_DRIVEN' or row['entity']!=entity:
-            raise ValueError('MEMORY_SCOPE_MISMATCH')
-        if row['revoked_at'] is None:
-            connection.execute(text('UPDATE adaptive_memory_records SET revoked_at=:now WHERE account_id=:account AND id=:id'),args)
-            connection.execute(text("""
-                INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,occurred_at,available_at,payload)
-                VALUES(:event,:owner,:account,:symbol,'MEMORY_REVOKED','memory',:id,:key,:now,:now,CAST(:payload AS json))
-                ON CONFLICT(event_key) DO NOTHING
-            """),{**args,'event':str(uuid5(NAMESPACE_URL,'memory-revoked:'+memory_id)),
-                'owner':owner,'symbol':row['symbol'],'key':'memory-revoked:'+memory_id,'payload':canonical_json({'reason':'user_revoked'})})
-        connection.execute(text("""
-            UPDATE pending_memory_receipts SET status='cancelled',updated_at=timezone('UTC',now())
-            WHERE account_id=:account AND payload->>'adaptive_memory_id'=:id
-              AND operation IN ('adaptive_remember','adaptive_index_remember') AND status!='succeeded'
-        """),args)
-        key='adaptive-forget:'+memory_id
-        connection.execute(text("""
-            INSERT INTO pending_memory_receipts(id,account_id,idempotency_key,operation,payload,status,attempts,max_attempts,next_attempt_at,created_at,updated_at)
-            VALUES(:receipt,:account,:key,'adaptive_forget',CAST(:payload AS json),'pending',0,100,timezone('UTC',now()),timezone('UTC',now()),timezone('UTC',now()))
-            ON CONFLICT(idempotency_key) DO NOTHING
-        """),{**args,'receipt':str(uuid5(NAMESPACE_URL,key)),'key':key,
-            'payload':canonical_json({'adaptive_memory_id':memory_id,'source_id':SOURCE,'owner_id':owner,'producer':'OpenMausBot'})})
-        connection.execute(text("""
-            UPDATE pending_memory_receipts SET payload=CAST(CAST(payload AS jsonb)||CAST(:payload AS jsonb) AS json), status='pending',
-                error_code=NULL,next_attempt_at=timezone('UTC',now()),updated_at=timezone('UTC',now())
-            WHERE account_id=:account AND idempotency_key=:key AND operation='adaptive_forget'
-              AND status IN ('pending','cancelled','exhausted') AND attempts<max_attempts
-              AND payload->>'adaptive_memory_id'=:id AND COALESCE(payload->>'producer','')=''
-              AND COALESCE(payload->>'source_id',payload->>'index_source','default')='default'
-        """),{**args,'key':key,'payload':canonical_json({'adaptive_memory_id':memory_id,'source_id':SOURCE,
-            'owner_id':owner,'producer':'OpenMausBot','legacy_receipt_adopted':True})})
-        receipt=connection.execute(text("SELECT id,status,error_code FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key"),
-            {'account':account,'key':key}).mappings().one()
-        return {'memory_id':memory_id,'revoked_at':row['revoked_at'] or now,'receipt':dict(receipt)}
+        require_owned_account(account, owner, connection=connection)
+        return _revoke_memory_in_connection(connection, owner, account, memory_id)
 
 
-def _deliver_revoked_memory(connection):
-    item=connection.execute(text("""
-        SELECT p.id,p.account_id,p.idempotency_key,p.payload,p.attempts,p.max_attempts,m.gbrain_id,
-            m.revoked_at,m.entity,m.evidence_ref,m.content_hash,m.payload AS memory_payload,a.user_id AS owner
-        FROM pending_memory_receipts p JOIN adaptive_memory_records m
-            ON m.id=p.payload->>'adaptive_memory_id' AND m.account_id=p.account_id
-        JOIN accounts a ON a.id=m.account_id JOIN users u ON u.id=a.user_id
-        WHERE p.operation='adaptive_forget' AND p.status='pending'
-          AND p.payload->>'producer'='OpenMausBot' AND p.payload->>'source_id'='default'
-          AND p.attempts<p.max_attempts AND p.next_attempt_at<=timezone('UTC',now())
-          AND NOT a.is_deleted AND u.is_active='true'
-        ORDER BY p.next_attempt_at,p.id LIMIT 1 FOR UPDATE OF p,m SKIP LOCKED
-    """)).mappings().one_or_none()
+def retire_legacy_index_memories(owner, account, *, request_id=None):
+    """Stage withdrawal receipts for retired alpha-x-research-index entries without restoring multi-source writes."""
+    with _memory_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection)
+        rows = connection.execute(text("""
+            SELECT id, status, attempts, payload ->> 'adaptive_memory_id' AS memory_id,
+                   payload -> 'delivery_receipt' ->> 'memory_id' AS fact_id
+            FROM pending_memory_receipts
+            WHERE account_id=:account AND operation='adaptive_index_remember'
+            ORDER BY updated_at DESC, id DESC
+        """), {'account': account}).mappings().all()
+        staged = []
+        unverified = 0
+        for row in rows:
+            memory_id = row['memory_id']
+            if not memory_id:
+                if (row['attempts'] or 0) > 0:
+                    unverified += 1
+                continue
+            if row['status'] == 'succeeded' and row['fact_id']:
+                receipt = _stage_retired_index_withdrawal(
+                    connection, owner, account, memory_id,
+                    cleanup_scope='retired_index_retirement', request_id=request_id)
+                if receipt is not None:
+                    staged.append(receipt)
+            elif (row['attempts'] or 0) == 0 and row['status'] != 'succeeded':
+                connection.execute(text("""
+                    UPDATE pending_memory_receipts SET status='cancelled', updated_at=timezone('UTC', now())
+                    WHERE id=:id AND account_id=:account AND status<>'succeeded' AND attempts=0
+                """), {'id': row['id'], 'account': account})
+            elif not row['fact_id']:
+                unverified += 1
+    if unverified:
+        status = CLEANUP_STATUS_FAILED
+    elif any(item['status'] != 'succeeded' for item in staged):
+        status = CLEANUP_STATUS_PENDING_CONFIRMATION
+    else:
+        status = CLEANUP_STATUS_CONFIRMED
+    return {'account_id': account, 'source': RETIRED_INDEX_SOURCE, 'status': status,
+            'staged': staged, 'unverified_count': unverified}
+
+
+def _verify_legacy_default_fact(entity, remote_id, predicate):
+    reply = call_memory_tool('recall', {'entity': entity, 'limit': 100})
+    facts = reply.get('facts')
+    if not isinstance(facts, list):
+        raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+    for fact in facts:
+        if (not isinstance(fact, dict) or (fact.get('source_id') or fact.get('sourceId')) != SOURCE
+                or str(fact.get('id')) != str(remote_id) or fact.get('entity_slug') != entity
+                or fact.get('superseded_by') or fact.get('expired_at')):
+            continue
+        raw = fact.get('fact')
+        try:
+            body = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            continue
+        if isinstance(body, dict) and predicate(body):
+            return True
+    return False
+
+
+def _deliver_revoked_memory(connection, *, account_id=None):
+    where_account = 'AND p.account_id = :account' if account_id is not None else ''
+    item = connection.execute(text(f"""
+        SELECT p.id, p.account_id, p.idempotency_key, p.payload, p.attempts, p.max_attempts,
+               m.id AS linked_memory_id, m.gbrain_id, m.revoked_at, m.entity, m.engine_type,
+               m.evidence_ref, m.content_hash, m.payload AS memory_payload, a.user_id AS owner
+        FROM pending_memory_receipts p
+        LEFT JOIN adaptive_memory_records m
+            ON m.id = p.payload ->> 'adaptive_memory_id' AND m.account_id = p.account_id
+        JOIN accounts a ON a.id = p.account_id
+        JOIN users u ON u.id = a.user_id
+        WHERE p.operation = 'adaptive_forget' AND p.status = 'pending'
+          AND p.payload ->> 'producer' = 'OpenMausBot' AND p.payload ->> 'source_id' = 'default'
+          AND p.attempts < p.max_attempts AND p.next_attempt_at <= timezone('UTC', now())
+          AND NOT a.is_deleted AND u.is_active = 'true' {where_account}
+        ORDER BY p.next_attempt_at, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+    """), {'account': account_id} if account_id is not None else {}).mappings().one_or_none()
     if item is None:
         return False
-    payload=item.payload
-    status,error='succeeded',None
-    if not item.revoked_at or payload.get('owner_id')!=item.owner:
-        status,error='cancelled','MEMORY_REVOCATION_SCOPE_CHANGED'
+    payload = dict(item['payload'])
+    status, error = 'succeeded', None
+    classic_receipt_id = payload.get('classic_receipt_id')
+    if payload.get('owner_id') != item['owner']:
+        status, error = 'cancelled', 'MEMORY_REVOCATION_SCOPE_CHANGED'
+    elif classic_receipt_id:
+        try:
+            remote_id = payload.get('memory_id')
+            if not remote_id:
+                raise MemoryUnavailable('MEMORY_REMOTE_ID_UNVERIFIED')
+            origin = connection.execute(text("""
+                SELECT payload, status FROM pending_memory_receipts
+                WHERE id = :id AND account_id = :account AND operation IN ('remember_trade_lesson', 'remember_pattern')
+            """), {'id': classic_receipt_id, 'account': item['account_id']}).mappings().one_or_none()
+            if origin is None:
+                raise MemoryUnavailable('MEMORY_DEFAULT_SOURCE_IDENTITY_UNVERIFIED')
+            origin_payload = origin['payload'] or {}
+            proven = (origin['status'] == 'succeeded' and origin_payload.get('source_id') == SOURCE
+                      and str((origin_payload.get('delivery_receipt') or {}).get('memory_id') or '') == str(remote_id))
+            if not proven:
+                entity = payload.get('entity') or _classic_entity(item['account_id'])
+                trade_id = (origin_payload.get('provenance') or {}).get('trade_id')
+                lesson = origin_payload.get('lesson')
+                matched = _verify_legacy_default_fact(
+                    entity, remote_id,
+                    lambda body: (
+                        body.get('account_id') == item['account_id']
+                        and (lesson is None or body.get('lesson') == lesson)
+                        and (trade_id is None or (body.get('provenance') or {}).get('trade_id') == trade_id)
+                    ),
+                )
+                if not matched:
+                    raise MemoryUnavailable('MEMORY_DEFAULT_SOURCE_IDENTITY_UNVERIFIED')
+                payload['identity_proof'] = 'DEFAULT_RECALL_MATCHED_LEGACY_FACT'
+            result = call_memory_tool('forget', {
+                'id': str(remote_id),
+                'request_id': str(uuid5(NAMESPACE_URL, item['idempotency_key'])),
+                'reason': payload.get('reason') or 'Account memory cleanup',
+                'semantic_review': False,
+            })
+            source = result.get('source_id') or result.get('sourceId')
+            if source not in (None, SOURCE) or result.get('state') != 'committed' or result.get('expired') is not True or result.get('already_absent'):
+                raise MemoryUnavailable('MEMORY_REMOTE_REVOCATION_UNVERIFIED')
+            payload = _delivery_receipt(payload, str(remote_id))
+            payload['delivery_receipt']['confirmation'] = 'REMOTE_FORGET_COMMITTED'
+        except MemoryUnavailable as failure:
+            status = 'pending' if item['attempts'] + 1 < item['max_attempts'] else 'exhausted'
+            error = str(failure)
+    elif not item['linked_memory_id'] or not item['revoked_at']:
+        status, error = 'cancelled', 'MEMORY_REVOCATION_SCOPE_CHANGED'
     else:
         try:
-            if item.gbrain_id:
-                proven=connection.execute(text("""
+            if item['gbrain_id']:
+                proven = connection.execute(text("""
                     SELECT EXISTS(SELECT 1 FROM pending_memory_receipts WHERE account_id=:account
                       AND operation='adaptive_remember' AND status='succeeded'
                       AND payload->>'adaptive_memory_id'=:id AND payload->>'source_id'='default'
                       AND payload->'delivery_receipt'->>'memory_id'=:remote)
-                """),{'account':item.account_id,'id':payload['adaptive_memory_id'],'remote':item.gbrain_id}).scalar_one()
+                """), {'account': item['account_id'], 'id': payload['adaptive_memory_id'], 'remote': item['gbrain_id']}).scalar_one()
                 if not proven:
-                    # Historical Alpha-X receipts omit source_id. Verify the actual default
-                    # fact, not merely a reused remote numeric identifier.
-                    reply=call_memory_tool('recall',{'entity':item.entity,'limit':100})
-                    facts=reply.get('facts')
-                    if not isinstance(facts,list):
-                        raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-                    for fact in facts:
-                        if (not isinstance(fact,dict) or (fact.get('source_id') or fact.get('sourceId'))!=SOURCE
-                            or str(fact.get('id'))!=str(item.gbrain_id) or fact.get('entity_slug')!=item.entity
-                            or fact.get('superseded_by') or fact.get('expired_at')):
-                            continue
-                        raw=fact.get('fact')
-                        try:
-                            body=json.loads(raw) if isinstance(raw,str) else raw
-                        except ValueError:
-                            continue
-                        if (isinstance(body,dict) and body.get('schema_version')=='adaptive_memory_v2'
-                            and body.get('memory_id')==payload['adaptive_memory_id']
-                            and body.get('account_id')==item.account_id and body.get('evidence_ref')==item.evidence_ref
-                            and all(body.get(key)==value for key,value in item.memory_payload.items())):
-                            proven=True
-                            payload={**payload,'identity_proof':'DEFAULT_RECALL_MATCHED_LEGACY_FACT'}
-                            break
-                    if not proven:
+                    if item['engine_type'] == 'CONFIG_DRIVEN':
+                        mem = item['memory_payload'] or {}
+                        matched = _verify_legacy_default_fact(
+                            item['entity'], item['gbrain_id'],
+                            lambda body: (
+                                body.get('account_id') == item['account_id']
+                                and body.get('lesson') == mem.get('lesson')
+                                and (body.get('provenance') or {}).get('trade_id') == mem.get('trade_id')
+                            ),
+                        )
+                    else:
+                        matched = _verify_legacy_default_fact(
+                            item['entity'], item['gbrain_id'],
+                            lambda body: (
+                                body.get('schema_version') == 'adaptive_memory_v2'
+                                and body.get('memory_id') == payload['adaptive_memory_id']
+                                and body.get('account_id') == item['account_id']
+                                and body.get('evidence_ref') == item['evidence_ref']
+                                and all(body.get(k) == v for k, v in (item['memory_payload'] or {}).items())
+                            ),
+                        )
+                    if not matched:
                         raise MemoryUnavailable('MEMORY_DEFAULT_SOURCE_IDENTITY_UNVERIFIED')
-                result=call_memory_tool('forget',{'id':item.gbrain_id,
-                    'request_id':str(uuid5(NAMESPACE_URL,item.idempotency_key)),
-                    'reason':'User revoked account-private research memory','semantic_review':False})
-                source=result.get('source_id') or result.get('sourceId')
-                if source not in (None,SOURCE) or result.get('state')!='committed' or result.get('expired') is not True or result.get('already_absent'):
+                    payload['identity_proof'] = 'DEFAULT_RECALL_MATCHED_LEGACY_FACT'
+                result = call_memory_tool('forget', {
+                    'id': item['gbrain_id'],
+                    'request_id': str(uuid5(NAMESPACE_URL, item['idempotency_key'])),
+                    'reason': 'User revoked account-private research memory',
+                    'semantic_review': False,
+                })
+                source = result.get('source_id') or result.get('sourceId')
+                if source not in (None, SOURCE) or result.get('state') != 'committed' or result.get('expired') is not True or result.get('already_absent'):
                     raise MemoryUnavailable('MEMORY_REMOTE_REVOCATION_UNVERIFIED')
-                payload=_delivery_receipt(payload,item.gbrain_id)
-                payload['delivery_receipt']['confirmation']='REMOTE_FORGET_COMMITTED'
+                payload = _delivery_receipt(payload, item['gbrain_id'])
+                payload['delivery_receipt']['confirmation'] = 'REMOTE_FORGET_COMMITTED'
             else:
-                # No stored remote ID does not establish remote absence after an uncertain write.
-                attempted=connection.execute(text("""
+                attempted = connection.execute(text("""
                     SELECT EXISTS(SELECT 1 FROM pending_memory_receipts WHERE account_id=:account
                     AND operation='adaptive_remember' AND payload->>'adaptive_memory_id'=:id AND attempts>0)
-                """),{'account':item.account_id,'id':payload['adaptive_memory_id']}).scalar_one()
+                """), {'account': item['account_id'], 'id': payload['adaptive_memory_id']}).scalar_one()
                 if attempted:
                     raise MemoryUnavailable('MEMORY_REMOTE_ID_UNVERIFIED')
-                payload=_delivery_receipt(payload,payload['adaptive_memory_id'])
-                payload['delivery_receipt']['confirmation']='LOCAL_ONLY_NO_DELIVERY_ATTEMPT'
+                payload = _delivery_receipt(payload, payload['adaptive_memory_id'])
+                payload['delivery_receipt']['confirmation'] = 'LOCAL_ONLY_NO_DELIVERY_ATTEMPT'
         except MemoryUnavailable as failure:
-            status='pending' if item.attempts+1<item.max_attempts else 'exhausted'
-            error=str(failure)
-    _finish_receipt(connection,item,status,error,payload)
+            status = 'pending' if item['attempts'] + 1 < item['max_attempts'] else 'exhausted'
+            error = str(failure)
+    _finish_receipt(connection, item, status, error, payload)
     return True
+
+
+def _deliver_retired_index_withdrawal(connection, *, account_id=None):
+    where_account = 'AND p.account_id = :account' if account_id is not None else ''
+    item = connection.execute(text(f"""
+        SELECT p.id, p.account_id, p.idempotency_key, p.payload, p.attempts, p.max_attempts,
+               m.revoked_at, a.user_id AS owner
+        FROM pending_memory_receipts p
+        LEFT JOIN adaptive_memory_records m
+            ON m.id = p.payload ->> 'adaptive_memory_id' AND m.account_id = p.account_id
+        JOIN accounts a ON a.id = p.account_id
+        JOIN users u ON u.id = a.user_id
+        WHERE p.operation = 'adaptive_index_forget' AND p.status = 'pending'
+          AND p.payload ->> 'producer' = 'OpenMausBot'
+          AND p.payload ->> 'index_source' = :source
+          AND p.attempts < p.max_attempts AND p.next_attempt_at <= timezone('UTC', now())
+          AND NOT a.is_deleted AND u.is_active = 'true' {where_account}
+        ORDER BY p.next_attempt_at, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+    """), {'source': RETIRED_INDEX_SOURCE, **({'account': account_id} if account_id is not None else {})}).mappings().one_or_none()
+    if item is None:
+        return False
+    payload = dict(item['payload'])
+    status, error = 'succeeded', None
+    cleanup_allowed = payload.get('cleanup_scope') in ('account_cleanup', 'retired_index_retirement')
+    if payload.get('owner_id') != item['owner'] or (item['revoked_at'] is None and not cleanup_allowed):
+        status, error = 'cancelled', 'RETIRED_INDEX_WITHDRAWAL_SCOPE_CHANGED'
+    else:
+        try:
+            fact_id = str(payload.get('fact_id') or '')
+            memory_id = str(payload.get('adaptive_memory_id') or '')
+            published = connection.execute(text("""
+                SELECT EXISTS(SELECT 1 FROM pending_memory_receipts
+                  WHERE account_id=:account AND operation='adaptive_index_remember' AND status='succeeded'
+                    AND payload ->> 'adaptive_memory_id' = :memory_id
+                    AND payload -> 'delivery_receipt' ->> 'memory_id' = :fact_id)
+            """), {'account': item['account_id'], 'memory_id': memory_id, 'fact_id': fact_id}).scalar_one()
+            if not fact_id or not published:
+                raise MemoryUnavailable('RETIRED_INDEX_RECEIPT_UNVERIFIED')
+            index_config = _retired_index_configuration()
+            identity = call_memory_tool('whoami', {}, configuration=index_config, source_id=None)
+            scopes = set(identity.get('scopes') or []) if isinstance(identity, dict) else set()
+            if (not isinstance(identity, dict) or identity.get('transport') != 'oauth'
+                    or identity.get('client_id') != index_config['GBRAIN_CLIENT_ID']
+                    or identity.get('source_id') != RETIRED_INDEX_SOURCE
+                    or not {'read', 'write'} <= scopes or 'admin' in scopes):
+                raise MemoryUnavailable('RETIRED_INDEX_SCOPE_INVALID')
+            result = call_memory_tool('forget', {
+                'id': fact_id,
+                'request_id': str(uuid5(NAMESPACE_URL, item['idempotency_key'])),
+                'reason': 'OpenMausBot retired legacy research reference index',
+                'semantic_review': False,
+            }, configuration=index_config, source_id=RETIRED_INDEX_SOURCE)
+            source = result.get('source_id') or result.get('sourceId')
+            if (source not in (None, RETIRED_INDEX_SOURCE) or result.get('state') != 'committed'
+                    or result.get('expired') is not True or result.get('already_absent')):
+                raise MemoryUnavailable('RETIRED_INDEX_REMOTE_FORGET_UNVERIFIED')
+            payload = _delivery_receipt(payload, fact_id)
+            payload['delivery_receipt']['source_id'] = RETIRED_INDEX_SOURCE
+            payload['delivery_receipt']['confirmation'] = 'RETIRED_INDEX_FORGET_COMMITTED'
+        except MemoryUnavailable as failure:
+            status = 'pending' if item['attempts'] + 1 < item['max_attempts'] else 'exhausted'
+            error = str(failure)
+    _finish_receipt(connection, item, status, error, payload)
+    return True
+
+
+def _deliver_ecosystem_forget(connection, *, account_id=None):
+    where_account = 'AND o.account_id = :account' if account_id is not None else ''
+    now = int(time.time())
+    row = connection.execute(text(f"""
+        SELECT o.id, o.owner_id, o.account_id, o.fact_key, o.attempts, o.payload, o.receipt
+        FROM ecosystem_memory_outbox o
+        JOIN accounts a ON a.id = o.account_id AND a.user_id = o.owner_id
+        JOIN users u ON u.id = a.user_id
+        WHERE o.state = 'DELETION_PENDING' AND o.next_attempt_at <= :now
+          AND COALESCE(o.receipt ->> 'memory_id', '') <> ''
+          AND NOT a.is_deleted AND u.is_active = 'true' {where_account}
+        ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
+    """), {'now': now, **({'account': account_id} if account_id is not None else {})}).mappings().one_or_none()
+    if row is None:
+        return False
+    receipt = dict(row['receipt'] or {})
+    remote_id = str(receipt['memory_id'])
+    state, due = 'FORGOTTEN', now
+    try:
+        if receipt.get('source_id') != SOURCE:
+            entities = [receipt['entity']] if receipt.get('entity') else _ecosystem_entities(row['owner_id'])
+            digest_id = (row['payload'] or {}).get('digest_id')
+            evidence_hash = (row['payload'] or {}).get('evidence_hash')
+            matched = False
+            for entity in entities:
+                if _verify_legacy_default_fact(
+                    entity, remote_id,
+                    lambda body: (
+                        body.get('type') == 'macro_digest'
+                        and (digest_id is None or body.get('digest_id') == digest_id)
+                        and (evidence_hash is None or body.get('evidence_hash') == evidence_hash)
+                    ),
+                ):
+                    matched = True
+                    receipt['entity'] = entity
+                    receipt['identity_proof'] = 'DEFAULT_RECALL_MATCHED_LEGACY_FACT'
+                    break
+            if not matched:
+                raise MemoryUnavailable('ECOSYSTEM_MEMORY_DEFAULT_IDENTITY_UNVERIFIED')
+        result = call_memory_tool('forget', {
+            'id': remote_id,
+            'request_id': str(uuid5(NAMESPACE_URL, 'delete-ecosystem:' + row['id'])),
+            'reason': 'Account ecosystem memory cleanup',
+            'semantic_review': False,
+        })
+        source = result.get('source_id') or result.get('sourceId')
+        if source not in (None, SOURCE) or result.get('state') != 'committed' or result.get('expired') is not True or result.get('already_absent'):
+            raise MemoryUnavailable('ECOSYSTEM_MEMORY_REMOTE_FORGET_UNVERIFIED')
+        receipt['source_id'] = SOURCE
+        receipt['confirmation'] = 'REMOTE_FORGET_COMMITTED'
+        receipt['forgotten_at'] = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+        receipt.pop('error_code', None)
+    except MemoryUnavailable as failure:
+        state = 'DELETION_PENDING'
+        due = now + min(300, 15 * 2 ** min(row['attempts'], 5))
+        receipt['error_code'] = str(failure)
+    connection.execute(text("""
+        UPDATE ecosystem_memory_outbox
+        SET state = :state, attempts = attempts + 1, next_attempt_at = :due, receipt = CAST(:receipt AS json)
+        WHERE id = :id
+    """), {'state': state, 'due': due, 'receipt': canonical_json(receipt), 'id': row['id']})
+    return True
+
+
+def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, check_remote=True):
+    """Unified read-only account memory cleanup inspection shared with M04 DeletionPlan."""
+    def _inspect(conn):
+        require_owned_account(account_id, owner_id, connection=conn)
+        legacy = _legacy_mappings_in_connection(conn, owner_id, account_id, limit=500)
+        running = conn.execute(text("""
+            SELECT EXISTS(
+                SELECT 1 FROM pending_memory_receipts
+                WHERE account_id = :account AND upper(status) IN ('DELIVERING', 'PROCESSING', 'RUNNING')
+            )
+        """), {'account': account_id}).scalar_one()
+        cleanup_receipts = conn.execute(text("""
+            SELECT id, operation, status, error_code, updated_at,
+                   COALESCE(payload ->> 'source_id', payload ->> 'index_source') AS source_id,
+                   COALESCE(payload -> 'delivery_receipt' ->> 'memory_id', payload ->> 'fact_id', payload ->> 'memory_id') AS remote_id,
+                   payload -> 'delivery_receipt' ->> 'confirmation' AS confirmation
+            FROM pending_memory_receipts
+            WHERE account_id = :account AND operation IN ('adaptive_forget', 'adaptive_index_forget')
+            ORDER BY updated_at DESC, id DESC LIMIT 200
+        """), {'account': account_id}).mappings().all()
+        ecosystem_receipts = conn.execute(text("""
+            SELECT id, state AS status, receipt ->> 'error_code' AS error_code,
+                   receipt ->> 'source_id' AS source_id, receipt ->> 'memory_id' AS remote_id,
+                   receipt ->> 'confirmation' AS confirmation
+            FROM ecosystem_memory_outbox
+            WHERE owner_id = :owner AND account_id = :account
+              AND state IN ('DELETION_PENDING', 'FORGOTTEN', 'CANCELLED')
+            ORDER BY id DESC LIMIT 100
+        """), {'owner': owner_id, 'account': account_id}).mappings().all()
+        return legacy, running, [dict(r) for r in cleanup_receipts], [
+            {'operation': 'ecosystem_macro_forget', **dict(r)} for r in ecosystem_receipts
+        ]
+
+    if connection is not None:
+        legacy, running, cleanup_receipts, ecosystem_receipts = _inspect(connection)
+    else:
+        with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as conn:
+            legacy, running, cleanup_receipts, ecosystem_receipts = _inspect(conn)
+
+    identities = legacy['identities']
+    items = legacy['items']
+    counts = {
+        'adaptive_active': 0,
+        'adaptive_pending_forget': 0,
+        'retired_index_published': 0,
+        'retired_index_pending_forget': 0,
+        'classic_recorded_remote': 0,
+        'classic_unverified_remote': 0,
+        'ecosystem_delivered': 0,
+        'ecosystem_pending_forget': 0,
+        'ecosystem_unverified_remote': 0,
+        'remote_default_active_facts': None,
+    }
+    blockers = []
+    pending_items = []
+    if running:
+        blockers.append('MEMORY_DELIVERY_RUNNING')
+
+    for entry in items:
+        family = entry['origin_family']
+        status = entry['identity_status']
+        if family == 'adaptive_private':
+            if status in ('revoked_confirmed', 'local_only'):
+                continue
+            if entry['receipt_operation'] == 'adaptive_forget' and entry['receipt_status'] != 'succeeded':
+                counts['adaptive_pending_forget'] += 1
+            else:
+                counts['adaptive_active'] += 1
+            if status == 'remote_id_unverified' and 'MEMORY_REMOTE_ID_UNVERIFIED' not in blockers:
+                blockers.append('MEMORY_REMOTE_ID_UNVERIFIED')
+            pending_items.append(entry)
+        elif family == 'retired_research_index':
+            if status in ('retired_source_confirmed_withdrawn', 'retired_source_cancelled'):
+                continue
+            if entry['receipt_operation'] == 'adaptive_index_forget' and entry['receipt_status'] != 'succeeded':
+                counts['retired_index_pending_forget'] += 1
+            elif status == 'retired_source_published':
+                counts['retired_index_published'] += 1
+            if status == 'retired_source_unverified' and 'RETIRED_INDEX_REMOTE_ID_UNVERIFIED' not in blockers:
+                blockers.append('RETIRED_INDEX_REMOTE_ID_UNVERIFIED')
+            pending_items.append(entry)
+        elif family == 'classic_reflection':
+            if status in ('revoked_confirmed', 'local_only'):
+                continue
+            if status == 'remote_id_unverified':
+                counts['classic_unverified_remote'] += 1
+            else:
+                counts['classic_recorded_remote'] += 1
+            pending_items.append(entry)
+        elif family == 'ecosystem_macro':
+            if status in ('revoked_confirmed', 'local_only'):
+                continue
+            if status == 'remote_id_unverified':
+                counts['ecosystem_unverified_remote'] += 1
+            elif entry['receipt_status'] == 'DELETION_PENDING':
+                counts['ecosystem_pending_forget'] += 1
+            else:
+                counts['ecosystem_delivered'] += 1
+            pending_items.append(entry)
+
+    if counts['adaptive_pending_forget']:
+        blockers.append('MEMORY_REVOCATION_UNCONFIRMED')
+    if counts['retired_index_published'] or counts['retired_index_pending_forget']:
+        blockers.append('RETIRED_INDEX_HISTORY_REQUIRES_RECONCILIATION')
+    if counts['classic_unverified_remote']:
+        blockers.append('CLASSIC_MEMORY_REMOTE_ID_UNVERIFIED')
+    if counts['ecosystem_unverified_remote']:
+        blockers.append('ECOSYSTEM_MEMORY_DELIVERY_ID_UNVERIFIED')
+    if counts['ecosystem_pending_forget']:
+        blockers.append('ECOSYSTEM_MEMORY_REVOCATION_UNCONFIRMED')
+
+    remote_error = False
+    if check_remote:
+        try:
+            active_facts = 0
+            for entity in sorted({identities['adaptive_entity'], identities['classic_entity']}):
+                result = call_memory_tool('recall', {'entity': entity, 'limit': 100})
+                facts = result.get('facts')
+                if not isinstance(facts, list):
+                    raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+                active_facts += sum(
+                    1 for fact in facts
+                    if isinstance(fact, dict) and fact.get('entity_slug') == entity
+                    and (fact.get('source_id') or fact.get('sourceId')) == SOURCE
+                    and not (fact.get('expired_at') or fact.get('superseded_by'))
+                )
+            counts['remote_default_active_facts'] = active_facts
+            if active_facts > 0:
+                blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
+        except MemoryUnavailable:
+            remote_error = True
+            blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
+
+    receipts = cleanup_receipts + ecosystem_receipts
+    has_exhausted = any(r.get('status') == 'exhausted' for r in receipts)
+    if (remote_error or has_exhausted or running
+            or counts['classic_unverified_remote'] or counts['ecosystem_unverified_remote']
+            or 'MEMORY_REMOTE_ID_UNVERIFIED' in blockers or 'RETIRED_INDEX_REMOTE_ID_UNVERIFIED' in blockers):
+        cleanup_status = CLEANUP_STATUS_FAILED
+    elif blockers or pending_items or (not check_remote and (
+            counts['adaptive_active'] or counts['classic_recorded_remote'] or counts['ecosystem_delivered'])):
+        cleanup_status = CLEANUP_STATUS_PENDING_CONFIRMATION
+    else:
+        cleanup_status = CLEANUP_STATUS_CONFIRMED
+
+    return {
+        'owner_id': owner_id,
+        'account_id': account_id,
+        'status': cleanup_status,
+        'identities': identities,
+        'counts': counts,
+        'blockers': blockers,
+        'receipts': receipts,
+        'mappings': pending_items,
+    }
+
+
+def cleanup_account_memories(owner_id, account_id, *, request_id=None, reason='Account memory cleanup',
+                             execute_remote=False, include_retired_index=True,
+                             include_ecosystem=True, include_classic=True):
+    """Unified account-level memory cleanup contract shared with M04 DeletionPlan.
+
+    Stage 1 persists durable local revocation/deletion fences and receipts before
+    any remote call. Stage 2 (when execute_remote=True) attempts confirmed remote
+    forget calls and never reports CONFIRMED for unverified remote outcomes.
+    """
+    resolved_request = str(request_id or uuid5(NAMESPACE_URL, f'account-memory-cleanup:{owner_id}:{account_id}'))
+    with _memory_write_engine().begin() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        running = connection.execute(text("""
+            SELECT EXISTS(
+                SELECT 1 FROM pending_memory_receipts
+                WHERE account_id = :account AND upper(status) IN ('DELIVERING', 'PROCESSING', 'RUNNING')
+            )
+        """), {'account': account_id}).scalar_one()
+        if running:
+            report = inspect_account_memory_cleanup(owner_id, account_id, connection=connection, check_remote=False)
+            return {**report, 'request_id': resolved_request, 'execute_remote': execute_remote,
+                    'status': CLEANUP_STATUS_FAILED}
+
+        memory_ids = connection.execute(text("""
+            SELECT id FROM adaptive_memory_records
+            WHERE account_id = :account AND scope = 'ACCOUNT_PRIVATE'
+            ORDER BY created_at, id
+        """), {'account': account_id}).scalars().all()
+        for memory_id in memory_ids:
+            _revoke_memory_in_connection(
+                connection, owner_id, account_id, memory_id,
+                cleanup_scope='account_cleanup', request_id=resolved_request)
+
+        if include_retired_index:
+            index_rows = connection.execute(text("""
+                SELECT id, status, attempts, payload ->> 'adaptive_memory_id' AS memory_id,
+                       payload -> 'delivery_receipt' ->> 'memory_id' AS fact_id
+                FROM pending_memory_receipts
+                WHERE account_id = :account AND operation = 'adaptive_index_remember'
+            """), {'account': account_id}).mappings().all()
+            for row in index_rows:
+                if row['status'] == 'succeeded' and row['fact_id'] and row['memory_id']:
+                    _stage_retired_index_withdrawal(
+                        connection, owner_id, account_id, row['memory_id'],
+                        cleanup_scope='account_cleanup', request_id=resolved_request)
+                elif row['status'] != 'succeeded' and (row['attempts'] or 0) == 0:
+                    connection.execute(text("""
+                        UPDATE pending_memory_receipts SET status='cancelled', updated_at=timezone('UTC', now())
+                        WHERE id=:id AND account_id=:account AND attempts=0
+                    """), {'id': row['id'], 'account': account_id})
+
+        if include_classic:
+            classic_rows = connection.execute(text("""
+                SELECT id, status, attempts,
+                       COALESCE(payload -> 'delivery_receipt' ->> 'memory_id', payload ->> 'memory_id') AS remote_id
+                FROM pending_memory_receipts
+                WHERE account_id = :account AND operation IN ('remember_trade_lesson', 'remember_pattern')
+            """), {'account': account_id}).mappings().all()
+            for row in classic_rows:
+                if row['status'] != 'succeeded' and (row['attempts'] or 0) == 0:
+                    connection.execute(text("""
+                        UPDATE pending_memory_receipts SET status='cancelled', updated_at=timezone('UTC', now())
+                        WHERE id=:id AND account_id=:account AND attempts=0
+                    """), {'id': row['id'], 'account': account_id})
+                    continue
+                if row['remote_id']:
+                    key = f'classic-forget:{account_id}:{row["remote_id"]}'
+                    connection.execute(text("""
+                        INSERT INTO pending_memory_receipts(
+                            id, account_id, idempotency_key, operation, payload, status, attempts, max_attempts,
+                            next_attempt_at, created_at, updated_at
+                        ) VALUES (
+                            :receipt, :account, :key, 'adaptive_forget', CAST(:payload AS json), 'pending', 0, 20,
+                            timezone('UTC', now()), timezone('UTC', now()), timezone('UTC', now())
+                        ) ON CONFLICT(idempotency_key) DO NOTHING
+                    """), {
+                        'receipt': str(uuid5(NAMESPACE_URL, key)),
+                        'account': account_id,
+                        'key': key,
+                        'payload': canonical_json({
+                            'classic_receipt_id': row['id'],
+                            'memory_id': str(row['remote_id']),
+                            'entity': _classic_entity(account_id),
+                            'source_id': SOURCE,
+                            'owner_id': owner_id,
+                            'producer': 'OpenMausBot',
+                            'cleanup_scope': 'account_cleanup',
+                            'cleanup_request_id': resolved_request,
+                            'reason': reason,
+                        }),
+                    })
+
+        if include_ecosystem:
+            outbox_rows = connection.execute(text("""
+                SELECT id, state, attempts, receipt FROM ecosystem_memory_outbox
+                WHERE owner_id = :owner AND account_id = :account
+                  AND state NOT IN ('FORGOTTEN', 'CANCELLED')
+                FOR UPDATE
+            """), {'owner': owner_id, 'account': account_id}).mappings().all()
+            now = int(time.time())
+            for row in outbox_rows:
+                receipt = dict(row['receipt'] or {})
+                if (row['attempts'] or 0) == 0 and not receipt.get('memory_id'):
+                    receipt['confirmation'] = 'LOCAL_ONLY_NO_DELIVERY_ATTEMPT'
+                    connection.execute(text("""
+                        UPDATE ecosystem_memory_outbox
+                        SET state = 'CANCELLED', receipt = CAST(:receipt AS json)
+                        WHERE id = :id
+                    """), {'id': row['id'], 'receipt': canonical_json(receipt)})
+                else:
+                    receipt['cleanup_request_id'] = resolved_request
+                    connection.execute(text("""
+                        UPDATE ecosystem_memory_outbox
+                        SET state = 'DELETION_PENDING', next_attempt_at = :now, receipt = CAST(:receipt AS json)
+                        WHERE id = :id
+                    """), {'id': row['id'], 'now': now, 'receipt': canonical_json(receipt)})
+
+    if execute_remote:
+        for _ in range(200):
+            with _memory_write_engine().begin() as connection:
+                progressed = _deliver_revoked_memory(connection, account_id=account_id)
+                if not progressed and include_retired_index:
+                    progressed = _deliver_retired_index_withdrawal(connection, account_id=account_id)
+                if not progressed and include_ecosystem:
+                    progressed = _deliver_ecosystem_forget(connection, account_id=account_id)
+                if not progressed:
+                    break
+
+    report = inspect_account_memory_cleanup(owner_id, account_id, check_remote=execute_remote)
+    return {**report, 'request_id': resolved_request, 'execute_remote': execute_remote}
 
 
 def deliver_pending_memory():
     writer = _memory_write_engine()
     with writer.begin() as connection:
         if _deliver_revoked_memory(connection):
+            return True
+        if _deliver_retired_index_withdrawal(connection):
+            return True
+        if _deliver_ecosystem_forget(connection):
             return True
         item = connection.execute(text('''
             SELECT receipt.id, receipt.account_id, receipt.idempotency_key, receipt.attempts, receipt.max_attempts,

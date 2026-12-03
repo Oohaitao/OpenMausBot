@@ -11,8 +11,8 @@
 - 任务状态：
   - **A1 / G02（BLOCKED）**：已完成部署版本与已知原生 MCP 契约静态核对，接通已证实原生能力（`tools/list` schema 能力矩阵、`get_versions` 0.60.739 单源守卫、`get_links`、`remember(replaces)`、`forget`）；服务端精确源码缺失，**保持 `BLOCKED`**。
   - **A2 / G05（CODE_DONE）**：完成四类原历史记忆（Adaptive 私有记录、已退役 `alpha-x-research-index` 研究索引、Classic 交易复盘/模式回执、生态宏观 Outbox）的来源、远端 ID、实体、本地证据及 `default` 归并目标映射，保留原始 ID 与回执，不按裸 ID 猜测，不恢复多 Source 常规业务。
-  - **A3 / G03（DOING）**：进行中。
-  - **A4 / G04（DOING）**：待推进。
+  - **A3 / G03（CODE_DONE）**：基于 G05 映射完成原历史记忆撤销（含 `FACTOR_DRIVEN` / `CONFIG_DRIVEN`、Classic 回执及生态 Outbox）、退役索引 `alpha-x-research-index` 清理源码与 Worker 投递，并输出供 M04 复用的统一账户记忆清理契约（`inspect_account_memory_cleanup` / `cleanup_account_memories`）。
+  - **A4 / G04（DOING）**：进行中。
 
 ## 任务状态表
 
@@ -20,7 +20,7 @@
 |---|---|---|---|
 | A1 | G02 | BLOCKED | `server/shared-memory.ts`、`server/routes/shared-memory.ts`、`shared/shared-memory.ts`、`engines/alpha-x/backend/services/gbrain_client.py`；见下方 G02 核对明细 |
 | A2 | G05 | CODE_DONE | `engines/alpha-x/backend/services/quant_memory.py`、`engines/alpha-x/backend/services/news_memory_outbox.py`、`shared/shared-memory.ts`；见下方 G05 映射明细 |
-| A3 | G03 | DOING | 计划中 |
+| A3 | G03 | CODE_DONE | `engines/alpha-x/backend/services/quant_memory.py`、`engines/alpha-x/backend/quant_memory_routes.py`、`server/routes/quant.ts`、`shared/shared-memory.ts`；见下方 G03 与 M04 共用契约 |
 | A4 | G04 | DOING | 计划中 |
 
 ---
@@ -71,3 +71,87 @@
 - `attempts > 0` 且缺少远端 `memory_id` 的记录统一标记 `remote_id_unverified` / `retired_source_unverified`，禁止按裸 ID 猜测。
 - 新投递的 `news_memory_outbox.py` 显式持久化 `source_id = "default"`、`entity` 与 `producer = "OpenMausBot"`。
 - `read_quant_memory_history` 同快照返回 `legacy_mappings`、`mapping_summary`、`identities`，供 G03 清理与 G04 页面复用。
+
+---
+
+## A3 · G03 历史记忆撤销、退役索引清理与 M04 共用清理契约（CODE_DONE）
+
+### 1. 历史记忆撤销与退役索引清理源码
+
+- **单条记忆撤销（`revoke_memory`）**：
+  - 同时支持 `FACTOR_DRIVEN`（`{namespace}-account-{account_id}`）与 `CONFIG_DRIVEN`（`alpha-arena-account-{account_id}`）的 `adaptive_memory_records`。
+  - 写入 `revoked_at`、`MEMORY_REVOKED` 事件，取消未投递（`attempts=0`）的 `adaptive_remember` / `adaptive_index_remember`，排队/接续 `adaptive_forget`，并对已成功发布到退役来源 `alpha-x-research-index` 的关联记录自动排队 `adaptive_index_forget` 回执（绝不新增 `adaptive_index_remember`）。
+- **退役索引清理（`retire_legacy_index_memories` + `_deliver_retired_index_withdrawal`）**：
+  - `POST /memory/retire-index`（Bot 代理 `/api/quant/memory/retire-index`）为账户所有已发布的 `adaptive_index_remember` 记录排队 `adaptive_index_forget`（`retire_only=True`），取消未尝试的写入，未获 `memory_id` 的历史尝试按 `FAILED` 保留。
+  - Worker（`memory_worker.py` -> `deliver_pending_memory()`）消费 `adaptive_index_forget` 时严格要求独立退役索引凭据（`GBRAIN_RESEARCH_INDEX_CLIENT_ID` / `GBRAIN_RESEARCH_INDEX_CLIENT_SECRET`，绝不回退到 `default` 写凭据），先 `whoami` 校验 `oauth` + `source_id='alpha-x-research-index'` + `read/write` 且非 `admin`，再调用 `forget(source_id='alpha-x-research-index', semantic_review=False)`；仅在 `state=='committed' && expired is True && !already_absent` 时写入 `RETIRED_INDEX_FORGET_COMMITTED`。
+- **Classic 复盘与生态宏观记忆撤销（`_deliver_revoked_memory` / `_deliver_ecosystem_forget`）**：
+  - 支持 `classic-forget:{account_id}:{remote_id}` 与 `ecosystem_memory_outbox`（`DELETION_PENDING` -> `FORGOTTEN`）的远端 `forget`；缺失显式 `source_id='default'` 的旧回执先经 `recall(entity=...)` 核对原始实体、账户与内容字段后再执行 `forget`，严禁按裸 ID 猜测；`already_absent` / `not_found` / 未确认回执均不报成功。
+
+### 2. 供 M04 复用的统一账户记忆清理契约（第 9.3 节约定）
+
+导出模块：`engines/alpha-x/backend/services/quant_memory.py`
+
+#### 状态常量
+- `CLEANUP_STATUS_CONFIRMED = 'CONFIRMED'`（所有账户本地与远端记忆均已证实清理或零投递本地取消，且当 `check_remote=True` 时 `default` 实体活跃事实数为 0）
+- `CLEANUP_STATUS_PENDING_CONFIRMATION = 'PENDING_CONFIRMATION'`（已持久化本地撤销/删除围栏与回执，等待远端确认或 Worker 完成）
+- `CLEANUP_STATUS_FAILED = 'FAILED'`（存在进行中投递、耗尽回执、无远端 ID 的历史尝试、退役索引凭据缺失或 GBrain 不可达/未确认；回执完整保留，绝不报成功）
+
+#### 只读依赖与清理状态核查（供 M04 `account_deletion_dependencies` / `DeletionPlan` 预览）
+```python
+inspect_account_memory_cleanup(
+    owner_id: int,
+    account_id: int,
+    *,
+    connection=None,
+    check_remote: bool = True,
+) -> {
+    'owner_id': int,
+    'account_id': int,
+    'status': 'CONFIRMED' | 'PENDING_CONFIRMATION' | 'FAILED',
+    'identities': {
+        'adaptive_entity': str,
+        'classic_entity': str,
+        'retired_index_entity': str,
+        'ecosystem_entities': list[str],
+        'canonical_source': 'default',
+        'retired_sources': ['alpha-x-research-index'],
+    },
+    'counts': {
+        'adaptive_active': int,
+        'adaptive_pending_forget': int,
+        'retired_index_published': int,
+        'retired_index_pending_forget': int,
+        'classic_recorded_remote': int,
+        'classic_unverified_remote': int,
+        'ecosystem_delivered': int,
+        'ecosystem_pending_forget': int,
+        'ecosystem_unverified_remote': int,
+        'remote_default_active_facts': int | None,
+    },
+    'blockers': list[str],
+    'receipts': list[dict],   # 持久化 pending_memory_receipts / ecosystem_memory_outbox 清理回执
+    'mappings': list[dict],   # 仍待清理/对账的 G05 历史映射项
+}
+```
+对应只读路由：`GET /memory/cleanup-status?account_id=<id>&check_remote=false|true`（Bot 代理 `/api/quant/memory/cleanup-status`）。
+
+#### 统一账户记忆清理执行（供 M04 `DeletionPlan` 消费，不在交易侧重复建设）
+```python
+cleanup_account_memories(
+    owner_id: int,
+    account_id: int,
+    *,
+    request_id: str | None = None,
+    reason: str = 'Account memory cleanup',
+    execute_remote: bool = False,
+    include_retired_index: bool = True,
+    include_ecosystem: bool = True,
+    include_classic: bool = True,
+) -> {
+    ...inspect_account_memory_cleanup(...),
+    'request_id': str,
+    'execute_remote': bool,
+}
+```
+- 阶段 1 在 `_memory_write_engine()` 事务内先提交本地围栏（撤销 `adaptive_memory_records`、取消零尝试写入、排队 `adaptive_forget` / `adaptive_index_forget` / `classic-forget`、置 `ecosystem_memory_outbox` 为 `CANCELLED` 或 `DELETION_PENDING`）。
+- 阶段 2（仅当 `execute_remote=True`）同步消费该账户待确认的远端 `forget` 并调用 `inspect_account_memory_cleanup(..., check_remote=True)` 得出最终状态；任一远端未确认即返回 `PENDING_CONFIRMATION` 或 `FAILED`，供 M04 阻断物理删除。

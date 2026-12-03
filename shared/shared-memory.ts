@@ -163,3 +163,33 @@ export interface QuantMemoryMappingSummary {
   retired_index_published: number;
   unverified_remote_ids: number;
 }
+
+export interface QuantMemoryCleanupStatus {
+  owner_id: number;
+  account_id: number;
+  status: "CONFIRMED" | "PENDING_CONFIRMATION" | "FAILED";
+  identities: QuantMemoryIdentities;
+  counts: {
+    adaptive_active: number;
+    adaptive_pending_forget: number;
+    retired_index_published: number;
+    retired_index_pending_forget: number;
+    classic_recorded_remote: number;
+    classic_unverified_remote: number;
+    ecosystem_delivered: number;
+    ecosystem_pending_forget: number;
+    ecosystem_unverified_remote: number;
+    remote_default_active_facts: number | null;
+  };
+  blockers: string[];
+  receipts: Array<{
+    id: string;
+    operation: string;
+    status: string;
+    error_code: string | null;
+    source_id: string | null;
+    remote_id: string | null;
+    confirmation: string | null;
+  }>;
+  mappings: QuantMemoryLegacyMapping[];
+}
