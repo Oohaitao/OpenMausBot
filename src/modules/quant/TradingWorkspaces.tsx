@@ -11,7 +11,7 @@ import type {
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
-import { useQuantQuery } from "./query";
+import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
 import { quantHref,quantAccountId } from "./location";
@@ -104,7 +104,10 @@ function useAccountWorkspace<T>(name: string, lists: readonly (keyof T)[], stale
   const accounts = accountsQuery?.data?.accounts;
   const account = accounts?.find((item) => String(item.id) === accountId) ?? accounts?.[0];
   const path = account ? "/api/quant/trading/" + name + "?account_id=" + account.id : null;
-  const query = useQuantQuery<T>(path, revision, lists, staleAfter);
+  const streamPath = account && name === "portfolio" ? "/api/quant/trading/portfolio-stream?account_id=" + account.id : null;
+  const stream = useQuantStream<T>(streamPath, revision);
+  const snapshot = useQuantQuery<T>(!streamPath || stream?.error ? path : null, revision, lists, staleAfter);
+  const query = streamPath && !stream?.error ? stream : snapshot;
   return {
     accounts, account, selectAccount, query, revision,
     error: accountsQuery?.error ?? query?.error,
@@ -290,7 +293,9 @@ function FillRecords({ fills }: { fills: TradingFill[] }) {
 const OVERVIEW_LISTS=["items"] as const;
 function AllAccountOverview({revision,select}:{revision:number;select:(id:string)=>void}) {
   const [all,setAll]=useState(false);
-  const overview=useQuantQuery<TradingOverview>("/api/quant/trading/overview",revision,OVERVIEW_LISTS,60_000);
+  const stream=useQuantStream<TradingOverview>("/api/quant/trading/overview-stream",revision);
+  const snapshot=useQuantQuery<TradingOverview>(stream?.error?"/api/quant/trading/overview":null,revision,OVERVIEW_LISTS,30_000);
+  const overview=stream?.error?snapshot:stream;
   const data=overview?.data;
   return <Panel title="trading.allAccounts">
     <QueryStatus error={overview?.error} loading={!overview}/>

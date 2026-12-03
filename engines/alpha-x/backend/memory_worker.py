@@ -16,9 +16,11 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("memory_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     if not os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The memory writer database is not configured')
-    while True:
+    while not stopped.is_set():
         try:
             recovered = recover_reflection_memory()
             outcome_recovered = recover_outcome_memory()
@@ -29,7 +31,7 @@ def main():
         except (MemoryUnavailable, SQLAlchemyError) as error:
             log.warning('GBrain memory delivery cycle unavailable (%s)', type(error).__name__)
             write_cache('quant:worker:memory', {'observed_at': int(time.time()), 'error': type(error).__name__}, 180)
-        time.sleep(5)
+        stopped.wait(5)
 
 
 if __name__ == '__main__':

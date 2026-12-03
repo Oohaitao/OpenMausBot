@@ -251,10 +251,22 @@ type RuntimeConfig={environment:string;market_source:string;configuration_owner:
 function RuntimeConfiguration({revision}:{revision:number}){
   const [open,setOpen]=useState(false);
   const config=useQuantQuery<RuntimeConfig>(open?"/api/quant/settings/runtime":null,revision,NO_LISTS);
+  const services=useQuantQuery<{services:Array<{id:string;status:string;version?:string;bytes?:number}>;workers:Array<{id:string;status:string;observedAt?:number}>}>(open?"/api/quant/settings/services":null,revision,NO_LISTS,30_000);
   return <details className={SECTION} onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{t("quant.runtimeConfiguration")}</summary>
     <p className="text-sm text-ink-secondary">{t("quant.runtimeConfigurationHelp")}</p>
     {config?.error&&<p className="text-danger">{config.error}</p>}
+    {services?.error&&<p className="text-danger">{services.error}</p>}
+    {services?.data&&<div className="space-y-3">
+      <h4 className="text-xs font-semibold">{t("quant.runtimeStorageDetails")}</h4>
+      <dl className="grid gap-2 text-xs">{services.data.services.map(service=><div key={service.id} className="flex flex-wrap justify-between gap-2">
+        <dt>{service.id}</dt><dd>{service.status} · {service.version??"—"} · {service.bytes==null?"—":(service.bytes/1048576).toFixed(1)+" MiB"}</dd>
+      </div>)}</dl>
+      <h4 className="text-xs font-semibold">{t("quant.runtimeWorkerDetails")}</h4>
+      <dl className="grid gap-2 text-xs">{services.data.workers.map(worker=><div key={worker.id} className="flex flex-wrap justify-between gap-2">
+        <dt>{worker.id}</dt><dd>{worker.status} · {worker.observedAt?new Date(worker.observedAt*1000).toLocaleString():"—"}</dd>
+      </div>)}</dl>
+    </div>}
     {config?.data&&<>
       <p className="text-sm">{config.data.environment} · {config.data.market_source} · GBrain: {config.data.memory_source}</p>
       {Object.entries(config.data.groups).map(([group,values])=><details key={group}>

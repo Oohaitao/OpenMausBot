@@ -178,6 +178,8 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("factor_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The factor writer database is not configured')
     periods = ('3m', '15m', '1h', '4h')
@@ -186,7 +188,7 @@ def main():
     completed = {}
     effectiveness_completed = {}
     startup = True
-    while True:
+    while not stopped.is_set():
         started = time.monotonic()
         try:
             now = int(time.time())
@@ -198,7 +200,7 @@ def main():
             log.warning('Factor cycle unavailable (%s)', type(error).__name__)
             write_cache('quant:worker:factor', {'observed_at': int(time.time()), 'error': type(error).__name__}, 180)
         startup = False
-        time.sleep(max(1, 60 - (time.monotonic() - started)))
+        stopped.wait(max(1, 60 - (time.monotonic() - started)))
 
 
 if __name__ == '__main__':

@@ -20,10 +20,12 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("research_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL'):
         raise SystemExit('Strategy writer is not configured')
     require_research_dispatch_owner()
-    while True:
+    while not stopped.is_set():
         try:
             dispatch_campaigns()
             dispatch_review_followups()
@@ -42,7 +44,7 @@ def main():
         except SQLAlchemyError as error:
             logging.warning('Research store is unavailable (%s)', type(error).__name__)
             write_cache(RESEARCH_WORKER_KEY, {'observed_at': int(time.time()), 'error': type(error).__name__}, 180)
-        time.sleep(5)
+        stopped.wait(5)
 
 
 if __name__ == '__main__':

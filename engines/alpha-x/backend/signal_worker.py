@@ -14,7 +14,8 @@ def main():
     from services.quant_diagnostics import install_system_logging
     install_system_logging("signal_worker")
     write_engine()
-    interval = Event()
+    from services.service_health import worker_stop_event
+    interval = worker_stop_event()
     wallet = Thread(target=watch_wallet_events, args=(interval,), name='wallet-signals', daemon=True)
     wallet.start()
     try:

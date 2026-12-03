@@ -5,6 +5,7 @@ import json
 from starlette.concurrency import run_in_threadpool
 from fastapi import Request
 from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
 from services.evidence_hash import digest
 from secrets import compare_digest
 from typing import Annotated, Literal
@@ -49,6 +50,7 @@ from services.python_laboratory import (
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
+from services.trading_portfolio import portfolio, portfolio_overview
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
@@ -57,7 +59,7 @@ from services.research_jobs import (
 )
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
-from services.service_health import store_health,quant_runtime_configuration
+from services.service_health import store_health,quant_runtime_configuration,runtime_service_details
 from services.strategy_evidence import strategy_evidence, research_rankings
 from services.strategy_match_preview import match_preview, publish_match
 from services.entry_candidate_service import preview as entry_pool_preview
@@ -260,6 +262,11 @@ def runtime_configuration():
     return quant_runtime_configuration()
 
 
+@app.get('/settings/services')
+async def runtime_services():
+    return {'services': await runtime_service_details(), 'workers': await store_health(include_stores=False)}
+
+
 @app.get('/accounts')
 def accounts(x_quant_user_id: QuantUserId):
     return {'accounts': list_accounts(x_quant_user_id)}
@@ -300,6 +307,34 @@ async def diagnostics_stream(request:Request,account_id:AccountId,x_quant_user_i
                 yield 'data: {"kind":"heartbeat"}\n\n'
             await asyncio.sleep(5)
     return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+
+
+def account_snapshot_stream(request, read, *args):
+    async def events():
+        previous = None
+        while not await request.is_disconnected():
+            snapshot = jsonable_encoder(await run_in_threadpool(read, *args))
+            signature = digest(snapshot)
+            if signature != previous:
+                yield 'data: ' + json.dumps({'kind': 'snapshot' if previous is None else 'update',
+                    'snapshot': snapshot}, allow_nan=False) + '\n\n'
+                previous = signature
+            else:
+                yield 'data: {"kind":"heartbeat"}\n\n'
+            await asyncio.sleep(10)
+    return StreamingResponse(events(), media_type='text/event-stream',
+        headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+
+
+@app.get('/trading/portfolio-stream')
+async def stream_portfolio(request: Request, account_id: AccountId, x_quant_user_id: QuantUserId):
+    await run_in_threadpool(require_owned_account, account_id, x_quant_user_id)
+    return account_snapshot_stream(request, portfolio, x_quant_user_id, account_id)
+
+
+@app.get('/trading/overview-stream')
+async def stream_portfolio_overview(request: Request, x_quant_user_id: QuantUserId):
+    return account_snapshot_stream(request, portfolio_overview, x_quant_user_id)
 
 
 @app.get('/diagnostics/detail')

@@ -1,6 +1,8 @@
 {
   "quant.runtimeConfigured": "Configured",
   "quant.runtimeConfiguration": "Runtime configuration",
+  "quant.runtimeStorageDetails": "Storage version and used space",
+  "quant.runtimeWorkerDetails": "Worker lifecycle and last heartbeat",
   "quant.runtimeConfigurationHelp": "Connections and ownership are supplied by the deployment environment. This page shows configuration presence, not connection success; credentials are never returned. Use existing Bot settings and project monitoring for shared services.",
   "quant.runtimeFlags": "Feature flags and ownership",
   "quant.currentSystemLogs": "Current system logs",

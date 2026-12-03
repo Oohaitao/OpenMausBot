@@ -1,7 +1,9 @@
 """Read-only service probes for the Bot project monitor."""
 import asyncio
 import os
+import signal
 import time
+from threading import Event
 from clickhouse_connect.driver.exceptions import ClickHouseError
 from redis import Redis
 from redis.exceptions import RedisError
@@ -11,6 +13,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, RESEARCH_WORKER_KEY, read_cache
+
+
+def worker_stop_event():
+    stopped = Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stopped.set())
+    return stopped
 
 
 def postgres_ready():
@@ -27,7 +36,7 @@ def redis_ready():
         return bool(client.ping())
 
 
-async def store_health():
+async def store_health(include_stores=True):
     services = (
         ('postgres', 'DATABASE_URL', postgres_ready),
         ('clickhouse', 'CLICKHOUSE_HOST', clickhouse_ready),
@@ -65,9 +74,9 @@ async def store_health():
                 'observedAt':heartbeat.get('observed_at') or heartbeat.get('timestamp'),
                 'counters':counters,'errorCode':report.get('error') if isinstance(report.get('error'),str) else None}
 
-    return await asyncio.gather(*(observe(*service) for service in services),
+    return await asyncio.gather(*(observe(*service) for service in services if include_stores),
         worker('worker',COLLECTION_WORKER_KEY),
-        worker('researchWorker',RESEARCH_WORKER_KEY),
+        worker('researchWorker',RESEARCH_WORKER_KEY,'QUANT_RESEARCH_DISPATCH_OWNER'),
         worker('matchingWorker','quant:worker:matching','QUANT_MATCHING_DISPATCH_OWNER'),
         worker('shadowCycleWorker','quant:worker:shadow-cycle','QUANT_SHADOW_DISPATCH_OWNER','shadow'),
         worker('liveCycleWorker','quant:worker:shadow-cycle','QUANT_LIVE_EXECUTION_OWNER','live'),
@@ -77,17 +86,47 @@ async def store_health():
         worker('newsWorker','quant:worker:news'),worker('signalWorker','quant:worker:signal'),
         worker('factorWorker','quant:worker:factor'),worker('memoryWorker','quant:worker:memory'))
 
+async def runtime_service_details():
+    def postgres():
+        with read_engine().connect() as connection:
+            value = connection.execute(text("SELECT current_setting('server_version'), pg_database_size(current_database())")).one()
+            return {'version': value[0], 'bytes': value[1]}
+
+    def clickhouse():
+        client = get_clickhouse_client()
+        version = client.query('SELECT version()').result_rows[0][0]
+        size = client.query('SELECT sum(bytes_on_disk) FROM system.parts WHERE active AND database = currentDatabase()').result_rows[0][0]
+        return {'version': version, 'bytes': int(size or 0)}
+
+    def redis():
+        with Redis.from_url(os.environ['REDIS_URL'], socket_connect_timeout=3, socket_timeout=3) as client:
+            server = client.info('server')
+            memory = client.info('memory')
+            return {'version': server['redis_version'], 'bytes': memory['used_memory']}
+
+    async def inspect(service, key, read):
+        if not os.getenv(key):
+            return {'id': service, 'status': 'notConfigured'}
+        try:
+            return {'id': service, 'status': 'available', **await asyncio.to_thread(read)}
+        except (ClickHouseError, RedisError, SQLAlchemyError, OSError, ValueError, KeyError):
+            return {'id': service, 'status': 'unavailable'}
+
+    return await asyncio.gather(inspect('postgres', 'DATABASE_URL', postgres),
+        inspect('clickhouse', 'CLICKHOUSE_HOST', clickhouse), inspect('redis', 'REDIS_URL', redis))
+
+
 def quant_runtime_configuration():
     from services.canonical_market.source import get_primary_source
     # Deployment environment is authoritative. Never return connection strings or secrets.
-    groups={'storage':('DATABASE_URL','CLICKHOUSE_HOST','REDIS_URL'),
+    groups={'storage':('DATABASE_URL','SNAPSHOT_DATABASE_URL','CLICKHOUSE_HOST','CLICKHOUSE_PORT','CLICKHOUSE_DATABASE','REDIS_URL'),
         'writers':('QUANT_COLLECTION_WRITE_DATABASE_URL','QUANT_FACTOR_WRITE_DATABASE_URL',
             'QUANT_STRATEGY_WRITE_DATABASE_URL','QUANT_TRADING_WRITE_DATABASE_URL','QUANT_MEMORY_WRITE_DATABASE_URL',
             'QUANT_NEWS_WRITE_DATABASE_URL','QUANT_SIGNAL_WRITE_DATABASE_URL'),
         'memory':('GBRAIN_MCP_URL','GBRAIN_OAUTH_TOKEN_URL','GBRAIN_CLIENT_ID','GBRAIN_CLIENT_SECRET'),
         'roles':('QUANT_PROFESSIONAL_BINDINGS',)}
     flags=('GBRAIN_ENABLED','ADAPTIVE_MEMORY_ENABLED','QUANT_LIVE_EXECUTION_ENABLED','QUANT_OFFLINE_EXPERIENCE_EVALUATION_ENABLED')
-    owners=('QUANT_MATCHING_DISPATCH_OWNER','QUANT_SHADOW_DISPATCH_OWNER','QUANT_SHADOW_RISK_DISPATCH_OWNER',
+    owners=('QUANT_RESEARCH_DISPATCH_OWNER','QUANT_ECOSYSTEM_DISPATCH_OWNER','QUANT_MATCHING_DISPATCH_OWNER','QUANT_SHADOW_DISPATCH_OWNER','QUANT_SHADOW_RISK_DISPATCH_OWNER',
         'QUANT_LIVE_EXECUTION_OWNER','QUANT_LIVE_CAPITAL_OWNER','QUANT_LIVE_RECONCILIATION_OWNER',
         'QUANT_LIVE_RISK_OBSERVATION_OWNER','QUANT_CLASSIC_REFLECTION_OWNER')
     return {'environment':'mainnet','market_source':get_primary_source(),'configuration_owner':'deployment',

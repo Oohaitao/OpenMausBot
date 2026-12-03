@@ -1,6 +1,8 @@
 {
   "quant.runtimeConfigured": "已配置",
   "quant.runtimeConfiguration": "运行配置",
+  "quant.runtimeStorageDetails": "存储版本与已使用空间",
+  "quant.runtimeWorkerDetails": "Worker 生命周期与最近心跳",
   "quant.runtimeConfigurationHelp": "连接与执行所有权由部署环境提供。这里只显示配置是否存在，不代表连接成功，也不返回凭据。公共服务沿用 Bot 设置与项目监控。",
   "quant.runtimeFlags": "功能开关与所有权",
   "quant.currentSystemLogs": "当前系统日志",

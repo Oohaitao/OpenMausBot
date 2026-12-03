@@ -15,7 +15,8 @@ def main():
     from services.quant_diagnostics import install_system_logging
     install_system_logging("news_worker")
     write_engine()
-    stopped = Event()
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     last_fetch = {}
     while not stopped.is_set():
         failed = False

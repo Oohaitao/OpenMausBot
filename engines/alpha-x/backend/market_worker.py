@@ -56,6 +56,8 @@ def main():
     logging.basicConfig(level=logging.INFO)
     from services.quant_diagnostics import install_system_logging
     install_system_logging("market_worker")
+    from services.service_health import worker_stop_event
+    stopped = worker_stop_event()
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The collection writer database is not configured')
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix='market-worker') as executor:
@@ -66,7 +68,7 @@ def main():
         collector = None
         last_minute = None
         try:
-            while True:
+            while not stopped.is_set():
                 if active_backfill is not None and active_backfill.done():
                     try:
                         active_backfill.result()
@@ -112,7 +114,7 @@ def main():
                     'observed_at': int(time.time()), 'source': source, 'error': cycle_error,
                     'stream_running': stream is not None and not stream.done(),
                 }, 180)
-                time.sleep(5)
+                stopped.wait(5)
         finally:
             stream_stop.set()
 

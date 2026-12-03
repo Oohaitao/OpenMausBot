@@ -90,3 +90,5 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - S06收尾/S07第一批：已验证Classic规则通过原experience_validation任务和remember_pattern持久化回执发布，沿用memory_worker与GBrain default；memory writer需具备原system_configs及pending_memory_receipts事务权限。原Classic记忆消费者所有权释放后使用QUANT_CLASSIC_REFLECTION_OWNER=openmausbot及原GBRAIN_ENABLED/角色权限；回执入队不代表远端成功。统一诊断增加原Agent、交易、记忆、匹配及Classic执行持久记录、过滤统计分页；数据流时间线补充真实关联回执；项目监控分列SHADOW/LIVE现有周期心跳。撤销/历史索引、原进程内存日志和完整快照详情尚待迁移。
 
 - S07第二批：原账户私有FACTOR_DRIVEN记忆撤销先停止本地检索，再经原adaptive_forget回执处理已确认default的远端记录；旧索引历史只读、未确认来源不猜测远端ID。memory writer还需原adaptive_engine_events写入权限。数据流支持原保存快照、真实业务输入/输出及模型回执钻取，原日志工作台增加八类记录详情、Redis最近500条非阻塞当前日志模板及账户诊断SSE。运行配置仅展示部署环境的配置存在性和原功能/所有权，不修改连接环境。原退役来源远端映射、服务连接编辑和完整账户实时事件仍待迁移。
+
+- S07第三批：原生交易总览、只读手动交易页与账户总览通过既有Bot/Relay SSE读取账户快照，10秒采样、初始/变化/心跳、断线原API轮询。该方式读取现有余额、仓位和成交数据，不是交易所逐笔推送。运行设置显示三个存储的版本与已使用空间及Worker实际心跳；采集、研究、因子、新闻、信号、记忆进程收到SIGTERM/SIGINT后在循环边界停止。连接编辑及其余生命周期待迁移。

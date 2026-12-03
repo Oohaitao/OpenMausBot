@@ -279,6 +279,8 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
+  "/api/quant/trading/portfolio-stream": { upstream: "/trading/portfolio-stream", query: strategyAccount, account: true },
+  "/api/quant/trading/overview-stream": { upstream: "/trading/overview-stream", query: emptyQuery, account: true },
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
   "/api/quant/trading/experience-validation": {upstream:"/trading/experience-validation",account:true,query:strategyAccount},
@@ -344,6 +346,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/ticker": { upstream: "/market/ticker", query: liveMarketQuery },
   "/api/quant/market/context": { upstream: "/market/context", query: regimeQuery },
   "/api/quant/settings/runtime": {upstream:"/settings/runtime",query:emptyQuery},
+  "/api/quant/settings/services": {upstream:"/settings/services",query:emptyQuery},
   "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
   "/api/quant/diagnostics/system": {upstream:"/diagnostics/system",query:z.object({level:z.enum(["INFO","WARNING","ERROR"]).optional(),category:z.enum(["price_update","system_error","system_event"]).optional(),keyword:z.string().max(160).optional(),limit:numericQuery.optional()}).strict()},
   "/api/quant/diagnostics": {upstream:"/diagnostics",query:diagnosticQuery,account:true},
@@ -464,7 +467,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
     const owner = route.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if (route.account === true && owner === undefined) return json(res, 403, noAccount().body);
 
-    if (route.upstream === "/market/intelligence-stream" || route.upstream === "/diagnostics/stream") {
+    if (route.upstream === "/market/intelligence-stream" || route.upstream === "/diagnostics/stream" || route.upstream === "/trading/portfolio-stream" || route.upstream === "/trading/overview-stream") {
       const connection=quantEngineConnection(env);
       if (!connection) return json(res,503,problem(503,"The quant engine connection is not configured.","config").body);
       const endpoint=new URL(route.upstream,connection.origin);
