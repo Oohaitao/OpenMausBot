@@ -12871,6 +12871,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,
           canManageResearch: () => quantProfessionalRole(internalSender.id) === "research",
           canManageReflection: () => quantProfessionalRole(internalSender.id) === "reflection",
+          canSubmitCognition: () => chiefLevel(internalSender) && !store.taskByThread(internalSender.id,internalCapability.threadId)?.professionalTask,
           origin: { bot_id: internalSender.id, thread_id: internalCapability.threadId },
           linkedResearch: (owner) => (store.taskByThread(internalSender.id, internalCapability.threadId)?.quantJobs ?? [])
             .filter((link) => link.owner === owner).map(({ account_id, job_id }) => ({ account_id, job_id })),

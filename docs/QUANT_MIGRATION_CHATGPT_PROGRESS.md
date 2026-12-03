@@ -521,3 +521,17 @@
 - 统一集成要求：合并 migration/p0-research 2b5069434 或后续包含 XT02 的版本；公共路由/工具/三语文案保留两侧增量，统一方更新全局台账。本分支未修改研究独占源码。
 - Git commit：本次源码与本方进度同一提交。
 - 未执行测试、构建、部署、测速、业务 Worker、生产数据库操作、真实模型调用、实盘授权或交易。仅静态阅读、源码语法/名称/路径和 Git 差异检查。本批两次补丁脚本嵌套引号错误已修正，未执行业务。
+
+## 2026-12-03 · S09 交易与集成线第一批
+
+基线 main @ fd4ee6d；分支 migration/s09-trading-integration。遵循任务书第9节，不改Antigravity独占的记忆实现及总台账。
+
+| 任务 | 状态 | 原源码与实际交付 |
+|---|---|---|
+| H02-S09-01 | CODE_DONE | Alpha-X delegated_cognition.py、agents/schemas.py、ecosystem_worker.py：独立分析/决策预览复用ecosystem_agent_jobs原表、research_worker、Bot professional-task及agent_runs，实际市场快照、SHADOW模拟组合、账户原角色读权限及原限额审查；原分析字段、单意图及可选候选结构、来源关联、持久化状态、幂等提交、超时及不自动重放。Trader页面和Chief工具提交、查询、历史结果接通。无交易周期、计划、订单或连续决策写入。 |
+| H05-S09-01 | CODE_DONE | X-Brain 034/045原表：可选独立只读数据库及项目配置；从原账户research/approval/ecosystem持久ID关联真实handoff及状态历史，按原项目/线程/角色绑定过滤；页面展示已匹配状态和逐次转换。无匹配明确标注，不重放、不创建Bot假历史。 |
+| M04-S09-01 | CODE_DONE | Alpha-X DeletionPlan.research/strategy/preserve_exposures、snapshot_deletion.account_dependencies：原本地删除依赖补研究候选及实验策略关联、跨研究引用、历史交易引用、保留验证窗口暴露标识、工件目录身份与存在性、独立快照需先清理、活跃生态及初始化任务。仅只读盘点；不开放删除、不自动删除共享策略。 |
+
+父任务状态：H02 DOING（原可选analysis_evidence_loop及原memory_verification的完整指纹语义尚未复现；本次是独立结构化预览，不是原高级认知的全部等价实现）；H05 DOING（独立X-Brain数据库/项目需真实配置验证；历史绑定已变更或无原账户凭据的记录仍未关联）；M04 DOING（完整原逻辑级联、原主库事务与跨存储清理回执待开发，需等待G03共享清理契约，原独立快照清理作为显式前置）；M11 BLOCKED（先前工具限制保留，静态核对原hyperliquid_routes.py手动委托入口，现只读页面不变）；F10 DOING（等待两线源码及阻塞处理）。本批3个子任务源码接入不关闭任何父任务，主台账不改。
+
+S09下一步：H02核对原可选认知扩展；H05补绑定历史及证据不足状态；M04本地原DeletionPlan计划与持久清理契约、接A3；M11不绕过既有阻塞。已执行Python AST、JSON、TS/TSX语法解析及git diff --check；未执行应用、测试、构建、部署、模型调用、生产数据库查询或数据删除、任何交易。提交身份以本进度文件所属Git commit为准。

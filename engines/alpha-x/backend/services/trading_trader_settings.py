@@ -256,6 +256,61 @@ def account_deletion_dependencies(owner,account):
         if artifact_ids:
             entries.append({'store':'artifacts','table':'research_artifact_references','count':len(artifact_ids),
                             'count_basis':'references_only'})
+        # Original research deletion reaches owner-scoped versions through actual job results.
+        studies=connection.execute(text("""
+            SELECT id,account_id,result FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner
+        """),args).mappings().all()
+
+        def versions(result):
+            return {value for value in (
+                result.get('strategy_version_id'),
+                *(item.get('strategy_version_id') for field in ('candidates','trials')
+                  for item in (result.get(field) or []) if isinstance(item,dict)))
+                if isinstance(value,str) and value}
+
+        selected=set().union(*(versions(study['result'] or {}) for study in studies if study['account_id']==account))
+        experiments=connection.execute(text("""
+            SELECT DISTINCT strategy_version_id FROM adaptive_research_experiments
+            WHERE account_id=:account AND strategy_version_id IS NOT NULL
+        """),args).scalars().all()
+        selected.update(experiments)
+        if selected:
+            owned=connection.execute(text("""
+                SELECT id FROM adaptive_strategy_versions WHERE owner_id=:owner AND id=ANY(:ids)
+            """),{**args,'ids':sorted(selected)}).scalars().all()
+            if set(owned)!=selected:
+                blockers.append('RESEARCH_STRATEGY_OWNERSHIP_UNVERIFIED')
+            shared=set().union(*(versions(study['result'] or {}) for study in studies if study['account_id']!=account))
+            if shared&selected:
+                blockers.append('STRATEGY_REFERENCED_BY_OTHER_RESEARCH')
+            scope={**args,'ids':sorted(selected)}
+            for table,column in (
+                ('adaptive_account_active_strategies','strategy_version_id'),
+                ('adaptive_trading_plans','origin_strategy_version_id'),
+                ('adaptive_trading_theses','strategy_version_id'),
+                ('adaptive_execution_journal','strategy_version_id'),
+                ('adaptive_execution_admissions','strategy_version_id'),
+                ('adaptive_strategy_match_runs','selected_version_id'),
+            ):
+                count=connection.execute(text(f"""
+                    SELECT count(*) FROM {table} WHERE {column}=ANY(:ids)
+                """),scope).scalar_one()
+                if count:
+                    entries.append({'store':'references','table':table,'count':count,'count_basis':'references_only'})
+                    blockers.append('STRATEGY_TRADING_HISTORY_REFERENCE:'+table)
+            for table,column in (
+                ('adaptive_strategy_versions','id'),
+                ('adaptive_strategy_validation_runs','strategy_version_id'),
+                ('adaptive_validation_exposures','strategy_version_id'),
+            ):
+                count=connection.execute(text(f"""
+                    SELECT count(*) FROM {table} WHERE owner_id=:owner AND {column}=ANY(:ids)
+                """),scope).scalar_one()
+                if count:
+                    entries.append({'store':'preserve' if table=='adaptive_validation_exposures' else 'references',
+                                    'table':table,'count':count,'count_basis':'references_only'})
+
         remote=connection.execute(text("""
             SELECT count(*) FILTER (WHERE operation='adaptive_index_remember'
                  AND status='succeeded' AND payload->'delivery_receipt'->>'memory_id' IS NOT NULL) AS index_published,
@@ -288,11 +343,40 @@ def account_deletion_dependencies(owner,account):
             'OPEN_HYPERLIQUID_POSITION_SNAPSHOT':"SELECT EXISTS(SELECT 1 FROM hyperliquid_positions WHERE account_id=:account AND position_size<>0 AND snapshot_time=(SELECT max(snapshot_time) FROM hyperliquid_positions WHERE account_id=:account))",
             'BINANCE_ACTIVE_PLAN':"SELECT EXISTS(SELECT 1 FROM binance_strategy_states WHERE account_id=:account AND (active_plan_id IS NOT NULL OR upper(position_stage)<>'FLAT'))",
             'REVIEW_RUNNING':"SELECT EXISTS(SELECT 1 FROM strategy_review_sessions WHERE account_id=:account AND closed_at IS NULL)",
+            'ECO_SYSTEM_JOB_RUNNING':"SELECT EXISTS(SELECT 1 FROM ecosystem_agent_jobs WHERE account_id=:account AND state IN ('REQUESTED','QUEUED','RUNNING','WAITING'))",
+            'RESEARCH_INITIALIZATION_RUNNING':"SELECT EXISTS(SELECT 1 FROM adaptive_strategy_initializations WHERE account_id=:account AND status IN ('REQUESTED','QUEUED','RUNNING','CANCELLING','WAITING_NEXT_BATCH'))",
             'RESEARCH_RUNNING':"SELECT EXISTS(SELECT 1 FROM adaptive_strategy_research_jobs WHERE account_id=:account AND state IN ('REQUESTED','QUEUED','RUNNING','CANCELLING','WAITING_NEXT_BATCH','WAITING_CONTINUATION'))",
         }.items():
             if connection.execute(text(query),args).scalar_one():
                 blockers.append(name)
     coverage={'postgresql':'available','snapshot':'not_configured','clickhouse':'unavailable','gbrain':'unavailable','artifacts':'references_only'}
+    # Inspect only existing ID-addressed directories; do not create an artifact root.
+    from pathlib import Path
+    from uuid import UUID
+    artifact_root=Path(os.getenv('RESEARCH_ARTIFACT_ROOT') or '/app/data/research-experiments').absolute()
+    if artifact_ids:
+        present=0
+        if artifact_root.is_dir() and not any(path.is_symlink() for path in [artifact_root,*artifact_root.parents]):
+            for identifier in artifact_ids:
+                try:
+                    if str(UUID(identifier))!=identifier:
+                        raise ValueError('Invalid artifact identity')
+                    directory=artifact_root/identifier
+                    if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                        raise ValueError('Invalid artifact directory')
+                    if directory.is_dir():
+                        if any(path.is_symlink() or not path.is_file() for path in directory.iterdir()):
+                            raise ValueError('Invalid artifact contents')
+                        present+=1
+                except (TypeError,ValueError,OSError):
+                    blockers.append('ARTIFACT_IDENTITY_OR_CONTENT_UNVERIFIED')
+            coverage['artifacts']='observed_directories'
+            entries.append({'store':'artifacts','table':'existing_research_directories','count':present})
+            if present!=len(artifact_ids):
+                blockers.append('ARTIFACT_REFERENCE_DIRECTORY_MISMATCH')
+        else:
+            blockers.append('ARTIFACT_ROOT_UNAVAILABLE')
+
     if os.getenv('SNAPSHOT_DATABASE_URL'):
         try:
             with snapshot_engine().connect() as connection:
@@ -300,6 +384,7 @@ def account_deletion_dependencies(owner,account):
                     count=connection.execute(text(f"SELECT count(*) FROM {name} WHERE account_id=:account"),args).scalar_one()
                     if count:
                         entries.append({'store':'snapshot','table':name,'count':count})
+                        blockers.append('SNAPSHOT_HISTORY_REQUIRES_EXPLICIT_CLEANUP:'+name)
             coverage['snapshot']='available'
         except SQLAlchemyError:
             coverage['snapshot']='unavailable'
@@ -338,4 +423,4 @@ def account_deletion_dependencies(owner,account):
         blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
     blockers.append('ORIGINAL_CASCADE_DELETE_NOT_MIGRATED')
     return {'account_id':account,'account':dict(state),'items':entries,'coverage':coverage,
-            'blockers':blockers,'can_delete':False}
+            'blockers':list(dict.fromkeys(blockers)),'can_delete':False}

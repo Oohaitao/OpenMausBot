@@ -3,6 +3,10 @@ import json
 import math
 import os
 import time
+from functools import cache
+from uuid import UUID
+from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from decimal import Decimal, InvalidOperation
 
 from cryptography.fernet import InvalidToken
@@ -118,6 +122,54 @@ def trader(owner, account_id):
             'cycles': cycles,'runs':runs,'signal_pools':signal_pools,'legacy_profiles':legacy_profiles, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
 
 
+@cache
+def legacy_xbrain_engine():
+    return create_engine(os.environ['QUANT_LEGACY_XBRAIN_DATABASE_URL'],
+        pool_pre_ping=True,connect_args={'connect_timeout':5,'options':'-c default_transaction_read_only=on -c statement_timeout=5000'})
+
+
+def _legacy_handoffs(items):
+    project=os.getenv('QUANT_LEGACY_XBRAIN_PROJECT_ID','').strip()
+    if not project or not os.getenv('QUANT_LEGACY_XBRAIN_DATABASE_URL'):
+        return 'not_configured'
+    keys={}
+    for item in items:
+        if item['kind'] not in ('research_job','ecosystem_job','strategy_review'):
+            continue
+        try:
+            identifier=str(UUID(item['legacy_key'].split(':',1)[0]))
+        except (ValueError,AttributeError):
+            continue
+        keys.setdefault(identifier,[]).append(item)
+    if not keys:
+        return 'no_linked_ids'
+    try:
+        with legacy_xbrain_engine().connect() as connection:
+            handoffs=rows(connection,"""
+                SELECT h.id::text AS id,h.thread_id,h.target_agent_id,h.target_instance_id::text AS instance_id,
+                       h.state,h.version,h.created_at,h.finished_at,b.role
+                FROM agent_collaboration_handoffs h JOIN alphax_bridge_bindings b
+                   ON b.project_id=h.project_id AND b.thread_id=h.thread_id AND b.agent_id=h.target_agent_id
+                WHERE h.project_id=:project AND CAST(h.id AS text)=ANY(:ids)
+            """,{'project':project,'ids':list(keys)})
+            for handoff in handoffs:
+                matches=[item for item in keys[handoff['id']] if item['role']==handoff['role']]
+                if not matches:
+                    continue
+                transitions=rows(connection,"""
+                    SELECT version,action,from_state,to_state,created_at
+                    FROM agent_collaboration_handoff_history WHERE handoff_id=CAST(:id AS uuid)
+                    ORDER BY version
+                """,{'id':handoff['id']})
+                for item in matches:
+                    item['xbrain_handoff']={**handoff,'history':transitions}
+        matched=sum(1 for group in keys.values() for item in group if item.get('xbrain_handoff'))
+        expected=sum(len(group) for group in keys.values())
+        return 'available' if matched==expected else 'partial' if matched else 'no_verified_matches'
+    except (SQLAlchemyError,ValueError,OSError):
+        return 'unavailable'
+
+
 def legacy_bridge_history(owner, account, offset=0, limit=50):
     with read_engine().connect() as connection:
         require_owned_account(account,owner,connection=connection)
@@ -155,7 +207,9 @@ def legacy_bridge_history(owner, account, offset=0, limit=50):
             FROM xbrain_bridge_outbox o JOIN agent_runs r ON r.run_id=o.run_id AND r.agent_key=o.agent_key
             WHERE r.account_id=:account ORDER BY o.created_at DESC,o.run_id DESC OFFSET :offset LIMIT :limit
         """,args) if has_outbox else []
-    return {'items':jobs+ecosystem+reviews+outbox,'coverage':{'research':'available','ecosystem':'available',
+    items=jobs+ecosystem+reviews+outbox
+    remote_coverage=_legacy_handoffs(items)
+    return {'items':items,'coverage':{'research':'available','ecosystem':'available','xbrain_handoffs':remote_coverage,
             'inbox':'available' if has_inbox else 'not_present','outbox':'available' if has_outbox else 'not_present'},
             'next_offset':offset+limit if any(len(group)==limit for group in (jobs,ecosystem,reviews,outbox)) else None}
 

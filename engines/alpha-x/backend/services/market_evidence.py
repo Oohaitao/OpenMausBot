@@ -88,13 +88,13 @@ def _native_evidence(account_id,symbol,source,snapshot_id):
             if row['status']=='completed':
                 ref={'run_id':row['run_id'],'observed_at':finished}
                 if role=='analysis':
-                    result['analysis']={**ref,'summary':value.get('summary'),'direction':None,'confidence':None}
+                    result['analysis']={**ref,'summary':value.get('summary'),'direction':value.get('directional_bias'),'confidence':value.get('confidence')}
                 elif role=='decision':
-                    intent=value.get('intent') or {}
+                    intent=value.get('intent') or (value if meta.get('preview_only') else {})
                     result['decision']={**ref,'operation':intent.get('operation') or value.get('plan_action'),
                         'direction':intent.get('direction'),'confidence':intent.get('confidence'),
                         'entry':_price(intent,'entry_plan'),'stop_loss':_price(intent,'stop_loss'),
-                        'take_profit':_price(intent,'take_profit'),'shadow':meta.get('execution_mode')=='SHADOW'}
+                        'take_profit':_price(intent,'take_profit'),'shadow':meta.get('execution_mode')=='SHADOW' or bool(meta.get('preview_only')),'preview_only':bool(meta.get('preview_only'))}
                 elif role=='reflection':
                     result['reflection']=ref
     for event in cycle_events:

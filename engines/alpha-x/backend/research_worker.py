@@ -6,6 +6,7 @@ import time
 from sqlalchemy.exc import SQLAlchemyError
 
 from services.assistant_reports import run_report_once
+from services.trading_plans.delegated_cognition import run_once as run_cognition_once
 from services.research_jobs import require_research_dispatch_owner, run_once
 from services.research_campaign import dispatch_campaigns
 from services.native_initialization import advance
@@ -36,10 +37,11 @@ def main():
             dispatch_automatic_reviews()
             review_processed = run_review_once()
             report_processed = run_report_once()
+            cognition_processed = run_cognition_once()
             matured = mature_shadow_once()
             reflection_processed = run_reflection_once()
             classic_reflection_processed = run_classic_reflection_once()
-            if research_processed or review_processed or reflection_processed or classic_reflection_processed or matured or report_processed:
+            if research_processed or review_processed or reflection_processed or classic_reflection_processed or matured or report_processed or cognition_processed:
                 continue
         except SQLAlchemyError as error:
             logging.warning('Research store is unavailable (%s)', type(error).__name__)

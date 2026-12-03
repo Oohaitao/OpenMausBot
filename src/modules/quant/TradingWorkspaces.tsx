@@ -147,10 +147,48 @@ function RunRecords({runs}:{runs:TradingRun[]}) {
       </details>]}))}/>
 }
 
+function CognitionPreviews({account,symbols}:{account:number;symbols:string[]}){
+  const [open,setOpen]=useState(false);
+  const [symbol,setSymbol]=useState(symbols[0]??"BTC");
+  const [role,setRole]=useState<"analysis"|"decision">("analysis");
+  const [revision,refresh]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [submitted,setSubmitted]=useState("");
+  const pending=useRef<{key:string;id:string}|null>(null);
+  const query=useQuantQuery<{items:{id:string;agent_key:string;state:string;error_code?:string;result:unknown;created_at:string}[]}>(
+    open?"/api/quant/trading/cognition-previews?account_id="+account:null,revision,ITEMS,10_000);
+  async function submit(){
+    const key=role+":"+symbol;
+    if(pending.current?.key!==key)pending.current={key,id:crypto.randomUUID()};
+    setBusy(true);setError("");setSubmitted("");
+    try{
+      const reply=await api<{id:string;state:string}>("/api/quant/trading/cognition-preview",{method:"POST",
+        body:JSON.stringify({account_id:account,role,symbol,request_id:pending.current.id})});
+      setSubmitted(reply.id);pending.current=null;refresh(n=>n+1);
+    }catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy(false);}
+  }
+  return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">{t("trading.cognitionPreview")}</summary>
+    <p className="text-xs text-ink-secondary">{t("trading.cognitionPreviewHelp")}</p>
+    <form className="flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void submit();}}>
+      <input className={CONTROL} aria-label={t("quant.symbol")} value={symbol} maxLength={20} pattern="[A-Z0-9]+" required onChange={e=>setSymbol(e.target.value.toUpperCase())}/>
+      <select className={CONTROL} aria-label={t("trading.role")} value={role} onChange={e=>setRole(e.target.value as "analysis"|"decision")}><option value="analysis">analysis</option><option value="decision">decision</option></select>
+      <button className={CONTROL} type="submit" disabled={busy||!symbol}>{t("trading.cognitionSubmit")}</button>
+    </form>
+    {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
+    {submitted&&<p role="status" className="text-xs break-all">{submitted}</p>}
+    <QueryStatus error={query?.error} loading={open&&!query}/>
+    {query?.data&&<Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map(item=>({key:item.id,cells:[item.agent_key,item.state,
+      <details><summary className="cursor-pointer break-all text-xs">{item.error_code??item.id}</summary><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.result,null,2)}</pre></details>]}))}/>}
+  </details>;
+}
+
 function LegacyBridgeHistory({account}:{account:number}){
   const [open,setOpen]=useState(false);
   const [offset,setOffset]=useState(0);
-  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string}[];coverage:Record<string,string>;next_offset:number|null}>(
+  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string;xbrain_handoff?:{id:string;state:string;history:{version:number;action:string;from_state?:string;to_state:string;created_at:string}[]}}[];coverage:Record<string,string>;next_offset:number|null}>(
     open?"/api/quant/trading/legacy-bridge-history?"+new URLSearchParams({account_id:String(account),offset:String(offset)}):null,0,ITEMS);
   return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">{t("trading.legacyBridgeHistory")}</summary>
@@ -158,7 +196,10 @@ function LegacyBridgeHistory({account}:{account:number}){
     <QueryStatus error={query?.error} loading={open&&!query}/>
     {query?.data&&<>
       <p className="text-xs break-all">{Object.entries(query.data.coverage).map(([name,state])=>name+": "+state).join(" · ")}</p>
-      <Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map((item,index)=>({key:item.kind+":"+item.business_id+":"+index,cells:[item.role,item.state,<div className="break-all text-xs">{[item.kind,item.business_id,item.legacy_key,item.ack_event_id,item.error_code].filter(Boolean).join(" · ")}</div>]}))}/>
+      <Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map((item,index)=>({key:item.kind+":"+item.business_id+":"+index,cells:[item.role,item.state,<div className="break-all text-xs">{[item.kind,item.business_id,item.legacy_key,item.ack_event_id,item.error_code].filter(Boolean).join(" · ")}
+        {item.xbrain_handoff&&<details><summary className="cursor-pointer">X-Brain · {item.xbrain_handoff.state}</summary>
+          {item.xbrain_handoff.history.map(event=><p key={event.version}>{event.version} · {event.action} · {event.from_state??"—"} → {event.to_state} · {formatTime(event.created_at)}</p>)}</details>}
+      </div>]}))}/>
       <div className="flex gap-2"><button type="button" className={CONTROL} disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>←</button>
         <button type="button" className={CONTROL} disabled={query.data.next_offset==null} onClick={()=>setOffset(query.data!.next_offset!)}>→</button></div>
     </>}
@@ -526,6 +567,7 @@ export function TraderWorkspace() {
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(profile.value,null,2)}</pre>
         </details>)}
       </Panel>}
+      {data.account.engine_type==="FACTOR_DRIVEN"&&<CognitionPreviews key={data.account.id} account={data.account.id} symbols={data.adaptive_settings?.symbols??[]}/>}
       <Panel title="trading.runHistory"><RunRecords runs={data.runs??[]}/></Panel>
       <LegacyBridgeHistory key={data.account.id} account={data.account.id}/>
       <Panel title="trading.agentBindings">

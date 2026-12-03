@@ -14,6 +14,7 @@ from services.trading_execution_identity import verify_identity
 from services.trading_engines.live_mandate import MandateWrite,save_mandate,emergency_stop
 from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
+from services.trading_plans.delegated_cognition import CognitionRequest,submit as submit_cognition,history as cognition_history
 from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
@@ -87,6 +88,16 @@ class OrderReview(BaseModel):
     model_config = ConfigDict(extra='forbid')
     account_id: int = Field(gt=0, le=2147483647)
     id: UUID
+
+
+@router.post('/cognition-preview')
+def cognition_preview(x_quant_user_id:OwnerId, request:CognitionRequest):
+    return submit_cognition(x_quant_user_id,request)
+
+
+@router.get('/cognition-previews')
+def cognition_previews(x_quant_user_id:OwnerId,account_id:AccountId,job_id:UUID|None=None):
+    return cognition_history(x_quant_user_id,account_id,str(job_id) if job_id else None)
 
 
 @router.get('/portfolio')
