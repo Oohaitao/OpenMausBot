@@ -240,6 +240,15 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/factors/expression-preview": { upstream: "/factors/expression-preview", body: expressionPreview },
   "/api/quant/factors/expression-save": { upstream: "/factors/expression-save", body: expressionSave },
   "/api/quant/factors/expression-delete": { upstream: "/factors/expression-delete", body: expressionDelete },
+  "/api/quant/trading/experience-validation": {upstream:"/trading/experience-validation",account:true,body:z.object({
+    account_id:signalId,source_episode_id:z.uuid().optional(),rule:z.object({
+      symbol:z.string().regex(/^[A-Z0-9]{1,20}$/),timeframe:z.enum(["3m","15m","1h","4h"]),
+      conditions:z.array(z.object({field:z.enum(["ema20_deviation","ema50_deviation","rsi14","atr14","macd_histogram","price_atr","price_range_atr","volume_ratio_20","return_10","cvd_ratio","oi_delta"]),operator:z.enum(["gt","gte","lt","lte","eq"]),threshold:z.number()}).strict()).min(1).max(4),
+      direction:z.enum(["long","short"]),entry:z.literal("market"),horizon_seconds:z.number().int().min(60).max(86400).multipleOf(60),
+      fee_bps:z.number().min(0).max(1000),slippage_bps:z.number().min(0).max(1000),
+      take_profit_fraction:z.number().positive().max(1).nullable().optional(),stop_loss_fraction:z.number().positive().lt(1).nullable().optional()
+    }).strict()}).strict()},
+  "/api/quant/trading/experience-validation/run": {upstream:"/trading/experience-validation/run",account:true,body:z.object({account_id:signalId,task_id:z.uuid()}).strict()},
   "/api/quant/assistant/report": {upstream:"/assistant/report",account:true,body:z.object({account_id:signalId,request_id:z.uuid(),kind:z.enum(["signal","attribution"]),source,symbol:z.string().max(20),period:z.string().max(12),days:z.union([z.literal(1),z.literal(3),z.literal(7),z.literal(14),z.literal(30)]),metrics:z.array(z.string().max(100)).max(6),question:z.string().trim().min(1).max(2000),previous_id:z.uuid().optional()}).strict()},
   "/api/quant/assistant/draft-preview": {upstream:"/assistant/draft-preview",account:true,body:z.object({account_id:signalId,job_id:z.uuid(),index:z.number().int().min(0).max(2)}).strict()},
   "/api/quant/assistant/draft-save": {upstream:"/assistant/draft-save",account:true,body:z.object({account_id:signalId,job_id:z.uuid(),index:z.number().int().min(0).max(2)}).strict()},
@@ -263,6 +272,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
+  "/api/quant/trading/experience-validation": {upstream:"/trading/experience-validation",account:true,query:strategyAccount},
   "/api/quant/trading/reflection-review": {upstream:"/trading/reflection-review",account:true,query:strategyAccount.extend({symbol:symbol.optional()})},
   "/api/quant/trading/classic-attribution": {upstream:"/trading/classic-attribution",account:true,query:strategyAccount.extend({source,days:numericQuery.optional(),outcome:z.enum(["all","wins","losses"]).optional()})},
   "/api/quant/trading/attribution": { upstream: "/trading/attribution", query: strategyAccount, account: true },
@@ -491,6 +501,7 @@ const workbenchReads = {
   attribution: "/api/quant/trading/attribution",
   classic_attribution: "/api/quant/trading/classic-attribution",
   reflection_review: "/api/quant/trading/reflection-review",
+  experience_validation: "/api/quant/trading/experience-validation",
   strategy_versions: "/api/quant/strategy/versions",
   strategy_evidence: "/api/quant/strategy/evidence",
   strategy_revalidation: "/api/quant/strategy/revalidation",
@@ -507,6 +518,8 @@ const workbenchReads = {
   classic_backtest: "/api/quant/strategy/classic-backtest",
 } as const;
 const workbenchWrites = {
+  experience_freeze: "/api/quant/trading/experience-validation",
+  experience_evaluate: "/api/quant/trading/experience-validation/run",
   research_submit: "/api/quant/strategy/research-submit",
   research_cancel: "/api/quant/strategy/research-cancel",
   research_resume: "/api/quant/strategy/research-resume",
@@ -523,6 +536,7 @@ const workbenchWrites = {
 export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
   identity: () => string | null | undefined;
   canManageResearch: () => boolean;
+  canManageReflection?: () => boolean;
   origin: { bot_id: string; thread_id: string };
   linkedResearch: (owner: number) => ReadonlyArray<{ account_id: number; job_id: string }>;
   linkResearch: (owner: number, accountId: number, jobId: string) => void;
@@ -547,7 +561,8 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       return json(res, 200, { items: deps.linkedResearch(owner) });
     }
     if (Object.hasOwn(workbenchWrites, action)) {
-      if (!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change quant research records." });
+      const experience=action==="experience_freeze"||action==="experience_evaluate";
+      if (experience?!deps.canManageReflection?.():!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change the requested quant research records." });
       const route = quantWrites[workbenchWrites[action as keyof typeof workbenchWrites]]!;
       const parsed = route.body.safeParse(input);
       if (!parsed.success) return json(res, 400, invalidQuery().body);

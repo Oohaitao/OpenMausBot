@@ -369,15 +369,27 @@ def _factor_series(name, symbol, source, period, start, end):
 
 
 def analyze(metric, symbol, source, period, start, end):
-    points = metric_series(metric, symbol.upper(), source, period, start, end)
-    values = [value['total'] if metric == 'taker_volume' else value['histogram'] if metric == 'macd' else value
-              for _, value in points]
+    metric=METRIC_ALIASES.get(metric,metric)
+    points=metric_series(metric,symbol.upper(),source,period,start,end)
+    values=[value['total'] if metric=='taker_volume' else value['histogram'] if metric=='macd' else value for _,value in points]
     if not values:
-        return {'state': 'NO_DATA', 'sample_count': 0}
-    quantiles = statistics.quantiles(values, n=100, method='inclusive') if len(values) > 1 else [values[0]] * 99
-    return {'state': 'AVAILABLE', 'sample_count': len(values),
-            'statistics': {'min': min(values), 'max': max(values), 'mean': statistics.mean(values),
-                           'median': statistics.median(values), 'p5': quantiles[4], 'p95': quantiles[94]}}
+        return {'state':'NO_DATA','sample_count':0}
+    def distribution(numbers):
+        if not numbers:
+            return None
+        quantiles=statistics.quantiles(numbers,n=100,method='inclusive') if len(numbers)>1 else [numbers[0]]*99
+        return {'min':min(numbers),'max':max(numbers),'mean':statistics.mean(numbers),
+                'median':statistics.median(numbers),'std':statistics.pstdev(numbers),
+                'p5':quantiles[4],'p50':quantiles[49],'p75':quantiles[74],'p90':quantiles[89],
+                'p95':quantiles[94],'p99':quantiles[98]}
+    result={'state':'AVAILABLE','sample_count':len(values),'statistics':distribution(values)}
+    if metric=='taker_volume':
+        result['ratio_statistics']=distribution([v['ratio'] for _,v in points if _finite(v['ratio'])])
+        result['statistics_basis']='total_quote_notional'
+    elif metric=='macd':
+        result['event_counts']={name:sum(name in value['events'] for _,value in points) for name in sorted(MACD_EVENTS)}
+        result['statistics_basis']='histogram'
+    return result
 
 
 def _met(condition, metric, value):

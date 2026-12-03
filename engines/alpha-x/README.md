@@ -84,3 +84,5 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - S06：原信号七日统计及闭合行情事件回放、Classic决策归因读取、原闭合episode结构化复盘消费者已接。Classic消费者仅在原队列所有权释放后显式配置 `QUANT_CLASSIC_REFLECTION_OWNER=openmausbot`，沿用原 `GBRAIN_ENABLED` 与角色权限。Classic执行器及闭合证据生产仍属Alpha-X；AI归因生成、离线反事实评价和跨事务记忆恢复仍待迁入。
 
 - S06 第二批：信号草稿/归因诊断使用原 ecosystem_agent_jobs 和既有 research_worker，通过统一 research/reflection 专业模型绑定；需原生态队列所有权及策略库/信号库权限。历史AI会话只读保留，新的报告支持沿已有完成报告续问。信号草稿显式保存为停用，不自动绑定账户。Classic反事实评价可使用 QUANT_OFFLINE_EXPERIENCE_EVALUATION_ENABLED（默认false），依据原冻结政策及决策身份；SHADOW 24h成熟只记录真实闭合行情市场变化。记忆Worker恢复已完成但未暂存的Classic经验。仍需运行验收及原动态工具、冻结规则/OOS、反事实成熟完整性迁移。
+
+- S06 第三批：AI信号/归因任务支持原工具的多轮结构化证据读取并保存回执；原复合信号及MACD事件仍由Classic现有执行者消费。冻结规则验证沿用原Hyperliquid主网决策快照、SystemConfig任务、30日训练及前向30日OOS、原样本阈值及成本建模，提供页面和reflection原生冻结/评价工具。SHADOW成熟支持4h/24h/72h/7d及24h决策反事实市场观察。已验证经验远端发布适配尚未接通，不允许把本地支持结果冒充已发布经验。原Binance历史手续费没有原数据源；原周期建议按需读取。

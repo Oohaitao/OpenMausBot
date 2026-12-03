@@ -316,3 +316,50 @@ def read_classic_attribution(x_quant_user_id:OwnerId,account_id:AccountId,source
 def read_reflection_review(x_quant_user_id:OwnerId,account_id:AccountId,symbol:Symbol|None=None):
     from services.native_reflection import reflection_review
     return reflection_review(x_quant_user_id,account_id,symbol)
+
+
+from services.native_reflection import FrozenRule
+from services.experience_validation import ExperienceValidationService,validation_list
+from database.connection import strategy_write_engine
+from services.account_scope import require_owned_account
+
+
+class ExperienceCreate(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0)
+    rule:FrozenRule
+    source_episode_id:UUID|None=None
+
+
+class ExperienceTask(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0)
+    task_id:UUID
+
+
+@router.get('/experience-validation')
+def experience_validations(x_quant_user_id:OwnerId,account_id:AccountId):
+    return validation_list(x_quant_user_id,account_id)
+
+
+@router.post('/experience-validation')
+def create_experience(request:ExperienceCreate,x_quant_user_id:OwnerId):
+    try:
+        with strategy_write_engine().begin() as connection:
+            require_owned_account(request.account_id,x_quant_user_id,connection=connection)
+            service=ExperienceValidationService()
+            return service.summary(service.create(connection,account_id=request.account_id,rule=request.rule.model_dump(mode='json'),
+                source_episode_id=str(request.source_episode_id) if request.source_episode_id else None))
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from error
+
+
+@router.post('/experience-validation/run')
+def run_experience(request:ExperienceTask,x_quant_user_id:OwnerId):
+    try:
+        with strategy_write_engine().begin() as connection:
+            require_owned_account(request.account_id,x_quant_user_id,connection=connection)
+            service=ExperienceValidationService()
+            return service.summary(service.run(connection,account_id=request.account_id,task_id=str(request.task_id)))
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from error

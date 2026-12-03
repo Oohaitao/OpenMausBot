@@ -11,7 +11,7 @@ const ACCOUNTS=["accounts"] as const;
 type Kind="signal"|"attribution";
 type Draft={name:string;description:string;logic:string;signals:Array<{name:string;description:string;trigger_condition:Record<string,unknown>}>};
 type Report={summary:string;drafts?:Draft[];diagnoses?:Array<{title:string;severity:string;description:string;evidence_ids:number[]}>;prompt_suggestions?:Array<{title:string;current:string;suggested:string;reason:string}>};
-type Job={id:string;state:string;payload:{question:string;source:QuantSource;previous_id?:string;symbol:string};result:{report?:Report;professional_receipt?:{thread:string;actual_model?:string;task_id:string}};error_code?:string;created_at:string};
+type Job={id:string;state:string;payload:{question:string;source:QuantSource;previous_id?:string;symbol:string};result:{report?:Report;dynamic_evidence?:{rounds:Array<{receipt:{actual_model?:string;task_id:string}}> ;results:Array<{tool:string;request:unknown;result:unknown}>};professional_receipt?:{thread:string;actual_model?:string;task_id:string}};error_code?:string;created_at:string};
 type Legacy={id:number;title?:string;role?:string;content?:string;structured_result?:string;is_complete?:boolean};
 type Preview={state:string;total:number;samples:number;items:Array<{time:number;matches:unknown[]}>};
 
@@ -83,6 +83,11 @@ function ReportSession({kind,account,initialSource,symbol,onSaved}:{kind:Kind;ac
       <summary className="cursor-pointer break-words">{job.state} · {job.payload.question}</summary>
       <p className="text-xs text-ink-secondary break-words">{job.created_at} · {job.result.professional_receipt?.actual_model??"—"} · {job.id}</p>
       {job.error_code&&<p className="text-danger">{job.error_code}</p>}
+      {job.result.dynamic_evidence&&<details className="py-2"><summary>{t("quant.reportToolEvidence")} · {job.result.dynamic_evidence.results.length}</summary>
+        {job.result.dynamic_evidence.results.map((entry,index)=><details key={index}><summary>{entry.tool}</summary>
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify({request:entry.request,result:entry.result},null,2)}</pre>
+        </details>)}
+      </details>}
       {job.result.report&&<div className="space-y-2 pt-2">
         <p className="whitespace-pre-wrap">{job.result.report.summary}</p>
         {job.result.report.drafts?.map((draft,index)=><DraftCard key={index} draft={draft} account={account} job={job.id} index={index} onSaved={onSaved}/>)}

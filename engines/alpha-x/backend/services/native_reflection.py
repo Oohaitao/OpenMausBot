@@ -5,6 +5,7 @@ import math
 import hashlib
 import json
 import re
+import operator
 from collections import Counter
 from pydantic import BaseModel,ConfigDict
 from clickhouse_connect.driver.exceptions import ClickHouseError
@@ -50,22 +51,29 @@ def run_reflection_once():
         '''), {'now': int(time.time())})
         outcome = connection.execute(text('''
             SELECT outcome.id,outcome.account_id,outcome.target_id,outcome.cutoff,outcome.report,
-              account.user_id AS owner_id,plan.symbol,plan.origin_strategy_version_id,
-              plan.match_run_id,plan.payload
+              account.user_id AS owner_id,maturity.symbol,
+              COALESCE(plan.origin_strategy_version_id,source.payload->>'selected_version_id') AS origin_strategy_version_id,
+              plan.match_run_id,COALESCE(plan.payload,source.payload) AS payload,
+              maturity.event_type AS maturity_type
             FROM adaptive_outcome_evaluations AS outcome
             JOIN accounts AS account ON account.id=outcome.account_id AND account.is_deleted IS FALSE
             JOIN users AS member ON member.id=account.user_id AND member.is_active='true'
-            JOIN adaptive_trading_plans AS plan ON plan.id=outcome.target_id AND plan.account_id=outcome.account_id
-              AND plan.execution_mode='SHADOW'
+            JOIN adaptive_engine_events maturity ON maturity.target_id=outcome.id AND maturity.account_id=outcome.account_id
+              AND maturity.owner_id=account.user_id AND maturity.target_type='outcome'
+              AND maturity.event_type IN ('OUTCOME_MATURED','COUNTERFACTUAL_OUTCOME_MATURED')
+              AND maturity.available_at BETWEEN outcome.cutoff AND :now
+              AND maturity.payload::jsonb=outcome.report::jsonb
+            LEFT JOIN adaptive_trading_plans AS plan ON plan.id=outcome.target_id AND plan.account_id=outcome.account_id
+              AND plan.execution_mode='SHADOW' AND maturity.event_type='OUTCOME_MATURED'
+            LEFT JOIN adaptive_engine_events source ON source.id=outcome.target_id AND source.account_id=outcome.account_id
+              AND source.owner_id=account.user_id AND source.symbol=maturity.symbol AND source.available_at<outcome.cutoff
+              AND maturity.event_type='COUNTERFACTUAL_OUTCOME_MATURED'
+              AND source.event_type IN ('SHADOW_CYCLE_COMPLETED','STRATEGY_MATCH_MATCHED','STRATEGY_MATCH_KEPT','STRATEGY_MATCH_NO_ELIGIBLE_STRATEGY')
             JOIN account_agent_configs AS agent ON agent.account_id=account.id AND agent.agent_key='reflection'
               AND agent.enabled IS TRUE
             WHERE outcome.state='MATURED' AND outcome.cutoff <= :now
               AND outcome.report ->> 'evidence_origin'='SHADOW'
-              AND EXISTS (SELECT 1 FROM adaptive_engine_events AS maturity
-                WHERE maturity.target_id=outcome.id AND maturity.account_id=outcome.account_id
-                  AND maturity.owner_id=account.user_id AND maturity.event_type='OUTCOME_MATURED'
-                  AND maturity.available_at BETWEEN outcome.cutoff AND :now
-                  AND CAST(maturity.payload AS jsonb)=CAST(outcome.report AS jsonb))
+              AND (plan.id IS NOT NULL OR source.id IS NOT NULL)
               AND NOT EXISTS (SELECT 1 FROM adaptive_engine_events AS history
                 WHERE history.event_key='outcome-reflection:' || outcome.id)
             ORDER BY outcome.cutoff,outcome.id LIMIT 1 FOR UPDATE OF outcome SKIP LOCKED
@@ -88,7 +96,7 @@ def run_reflection_once():
     if not claimed:
         return False
     facts = {'outcome_id': outcome['id'], 'observed_at': outcome['cutoff'], 'outcome': outcome['report'],
-             'symbol': outcome['symbol'], 'plan_id': outcome['target_id'], 'match_run_id': outcome['match_run_id'],
+             'symbol': outcome['symbol'], 'target_id': outcome['target_id'], 'maturity_type':outcome['maturity_type'], 'match_run_id': outcome['match_run_id'],
              'strategy_version_id': outcome['origin_strategy_version_id'],
              'plan': {key: outcome['payload'].get(key) for key in ('market_source','realized_pnl','closed_at','performance_eligible')}}
     clock = deadline.set(time.monotonic() + 120)
@@ -769,54 +777,190 @@ def reflection_review(owner,account,symbol=None):
 def mature_shadow_once():
     if not owns_ecosystem_dispatch():
         return False
-    now=int(time.time())
-    horizon=86400
+    now=int(time.time())//60*60
     with read_engine().connect() as connection:
         plans=connection.execute(text("""
-            SELECT p.id,p.account_id,p.symbol,p.origin_strategy_version_id,p.payload,a.user_id AS owner
+            SELECT p.id,p.account_id,p.symbol,p.origin_strategy_version_id,p.payload,a.user_id AS owner,
+              h.horizon,(p.payload->>'created_at_epoch')::bigint AS begin,'plan' AS kind
             FROM adaptive_trading_plans p JOIN accounts a ON a.id=p.account_id
-            JOIN users u ON u.id=a.user_id
+            JOIN users u ON u.id=a.user_id CROSS JOIN (VALUES (14400),(86400),(259200),(604800)) h(horizon)
             WHERE p.execution_mode='SHADOW' AND a.is_deleted IS FALSE AND u.is_active='true'
-              AND (p.payload->>'created_at_epoch')::bigint<=:cutoff
-              AND NOT EXISTS(SELECT 1 FROM adaptive_outcome_evaluations o WHERE o.target_id=p.id AND o.horizon_seconds=:horizon)
-            ORDER BY p.created_at,p.id LIMIT 20
-        """),{'cutoff':now-horizon,'horizon':horizon}).mappings().all()
-    for plan in plans:
-        payload=plan['payload']
-        begin=payload['created_at_epoch']
-        cutoff=begin+horizon
-        source=payload.get('market_source')
-        if source not in ('binance','hyperliquid'):
-            continue
-        start=(begin+59)//60*60
-        end=cutoff//60*60
-        try:
-            bars=validate_canonical_bars(MarketDataRepository(source=source).read_1m(plan['symbol'],start,end),
-                                        plan['symbol'],start,end,datetime.fromtimestamp(now,timezone.utc))
-        except (ValueError,ClickHouseError):
-            continue
-        report={'price_change':bars[-1]['close']/bars[0]['open']-1,
-            'interpretation':'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT','evidence_origin':'SHADOW',
-            'plan_id':plan['id'],'strategy_version_id':plan['origin_strategy_version_id'],
-            'market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars)}
-        identifier=str(uuid5(NAMESPACE_URL,'openmausbot:shadow-outcome:'+plan['id']+':86400'))
-        args={'id':identifier,'account':plan['account_id'],'owner':plan['owner'],'target':plan['id'],
-            'symbol':plan['symbol'],'cutoff':cutoff,'horizon':horizon,'now':now,'report':canonical_json(report)}
-        with strategy_write_engine().begin() as connection:
-            require_owned_account(plan['account_id'],plan['owner'],connection=connection)
-            inserted=connection.execute(text("""
-                INSERT INTO adaptive_outcome_evaluations(id,account_id,target_id,horizon_seconds,cutoff,state,report)
-                VALUES(:id,:account,:target,:horizon,:cutoff,'MATURED',CAST(:report AS json))
-                ON CONFLICT(target_id,horizon_seconds) DO NOTHING
-            """),args).rowcount
+              AND (p.payload->>'created_at_epoch')::bigint+h.horizon<=:now
+              AND NOT EXISTS(SELECT 1 FROM adaptive_outcome_evaluations o WHERE o.target_id=p.id AND o.horizon_seconds=h.horizon)
+            ORDER BY (p.payload->>'created_at_epoch')::bigint+h.horizon,p.id LIMIT 40
+        """),{'now':now}).mappings().all()
+        events=connection.execute(text("""
+            SELECT e.id,e.account_id,e.symbol,e.payload,e.owner_id AS owner,
+              e.payload->>'selected_version_id' AS origin_strategy_version_id,e.event_type,
+              86400 AS horizon,((e.available_at+59)/60)*60 AS begin,'event' AS kind
+            FROM adaptive_engine_events e JOIN accounts a ON a.id=e.account_id AND a.user_id=e.owner_id
+            JOIN users u ON u.id=a.user_id
+            WHERE NOT a.is_deleted AND u.is_active='true' AND a.engine_type='FACTOR_DRIVEN'
+              AND e.event_type IN ('SHADOW_CYCLE_COMPLETED','STRATEGY_MATCH_MATCHED',
+                  'STRATEGY_MATCH_KEPT','STRATEGY_MATCH_NO_ELIGIBLE_STRATEGY')
+              AND e.symbol IS NOT NULL AND ((e.available_at+59)/60)*60+86400<=:now
+              AND e.payload->>'market_source' IN ('binance','hyperliquid')
+              AND NOT EXISTS(SELECT 1 FROM adaptive_outcome_evaluations o WHERE o.target_id=e.id AND o.horizon_seconds=86400)
+            ORDER BY e.available_at DESC,e.id LIMIT 40
+        """),{'now':now}).mappings().all()
+    # Alternate kinds so one old backlog cannot starve the other.
+    from itertools import zip_longest
+    for pair in zip_longest(events,plans):
+        for target in (item for item in pair if item is not None):
+            payload=target['payload']
+            begin=target['begin']
+            horizon=target['horizon']
+            cutoff=begin+horizon
+            source=payload.get('market_source')
+            if source not in ('binance','hyperliquid'):
+                continue
+            start=(begin+59)//60*60
+            end=cutoff//60*60
+            try:
+                bars=validate_canonical_bars(MarketDataRepository(source=source).read_1m(target['symbol'],start,end),
+                                            target['symbol'],start,end,datetime.fromtimestamp(now,timezone.utc))
+            except (ValueError,ClickHouseError):
+                continue
+            event=target['kind']=='event'
+            report={'price_change':bars[-1]['close']/bars[0]['open']-1,
+                'interpretation':'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT' if event else 'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT',
+                'evidence_origin':'SHADOW','market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars)}
+            if event:
+                report.update(event_type=target['event_type'],event_id=target['id'],symbol=target['symbol'],
+                              decision_status=payload.get('status'),candidates=payload.get('candidates',[]))
+            else:
+                report.update(plan_id=target['id'],strategy_version_id=target['origin_strategy_version_id'])
+            identifier=str(uuid5(NAMESPACE_URL,f"openmausbot:shadow-outcome:{target['id']}:{horizon}"))
+            args={'id':identifier,'account':target['account_id'],'owner':target['owner'],'target':target['id'],
+                'symbol':target['symbol'],'cutoff':cutoff,'horizon':horizon,'now':now,'report':canonical_json(report),
+                'type':'COUNTERFACTUAL_OUTCOME_MATURED' if event else 'OUTCOME_MATURED'}
+            with strategy_write_engine().begin() as connection:
+                require_owned_account(target['account_id'],target['owner'],connection=connection)
+                inserted=connection.execute(text("""
+                    INSERT INTO adaptive_outcome_evaluations(id,account_id,target_id,horizon_seconds,cutoff,state,report)
+                    VALUES(:id,:account,:target,:horizon,:cutoff,'MATURED',CAST(:report AS json))
+                    ON CONFLICT(target_id,horizon_seconds) DO NOTHING
+                """),args).rowcount
+                if inserted:
+                    connection.execute(text("""
+                        INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,
+                            occurred_at,available_at,payload)
+                        VALUES(:event,:owner,:account,:symbol,:type,'outcome',:id,:key,:now,:now,CAST(:report AS json))
+                        ON CONFLICT(event_key) DO NOTHING
+                    """),{**args,'event':str(uuid4()),'key':'outcome-matured:'+identifier})
             if inserted:
-                connection.execute(text("""
-                    INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,
-                        occurred_at,available_at,payload)
-                    VALUES(:event,:owner,:account,:symbol,'OUTCOME_MATURED','outcome',:id,:key,:now,:now,CAST(:report AS json))
-                    ON CONFLICT(event_key) DO NOTHING
-                """),{**args,'event':str(uuid4()),'key':'outcome-matured:'+identifier})
-        if inserted:
-            publish_outcome_memory(plan['owner'],plan['account_id'],identifier)
-            return True
+                publish_outcome_memory(target['owner'],target['account_id'],identifier)
+                return True
     return False
+
+
+COMPARISONS={name:getattr(operator,name) for name in ("gt","ge","lt","le","eq")}
+COMPARISONS.update(gte=operator.ge,lte=operator.le)
+class RuleCondition(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True, allow_inf_nan=False)
+    field: Literal['ema20_deviation', 'ema50_deviation', 'rsi14', 'atr14', 'macd_histogram',
+        'price_atr', 'price_range_atr', 'volume_ratio_20', 'return_10', 'cvd_ratio', 'oi_delta']
+    operator: Literal['gt', 'gte', 'lt', 'lte', 'eq']
+    threshold: float = Field(strict=True)
+
+
+class FrozenRule(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True, allow_inf_nan=False)
+    symbol: str = Field(pattern='^[A-Z0-9]{1,20}$')
+    timeframe: Literal['3m', '15m', '1h', '4h']
+    conditions: tuple[RuleCondition, ...] = Field(min_length=1, max_length=4)
+    direction: Literal['long', 'short']
+    entry: Literal['market']
+    horizon_seconds: int = Field(strict=True, ge=60, le=86400)
+    fee_bps: float = Field(strict=True, ge=0, le=1000)
+    slippage_bps: float = Field(strict=True, ge=0, le=1000)
+    take_profit_fraction: float | None = Field(default=None, strict=True, gt=0, le=1)
+    stop_loss_fraction: float | None = Field(default=None, strict=True, gt=0, lt=1)
+
+    @model_validator(mode='after')
+    def fixed_minutes(self):
+        if self.horizon_seconds % 60:
+            raise ValueError('horizon_must_be_complete_minutes')
+        return self
+
+
+def _statistics(samples):
+    values = [value for _, _, value in samples]
+    equity, peak, drawdown = 1.0, 1.0, 0.0
+    finite = True
+    for value in values:
+        equity *= 1+value
+        if not numeric(equity):
+            finite = False
+            break
+        peak = max(peak, equity)
+        drawdown = max(drawdown, (peak-equity)/peak)
+    expectation = sum(values)/len(values) if values else None
+    finite = finite and (expectation is None or numeric(expectation)) and numeric(drawdown)
+    result = {'sample_count': len(values), 'start': samples[0][0] if samples else None,
+        'end': samples[-1][1] if samples else None,
+        'net_expectation': expectation if finite else None,
+        'win_rate': sum(value > 0 for value in values)/len(values) if values and finite else None,
+        'max_drawdown': drawdown if values and finite else None}
+    if not finite:
+        result['reason'] = 'nonfinite_statistics'
+    return result
+
+
+def evaluate_frozen_rule(rule, observations, bars, *, split_timestamp):
+    """Chronological non-overlapping matching windows; purge split crossing trades."""
+    rule = FrozenRule.model_validate(rule)
+    digest = hashlib.sha256(json.dumps(rule.model_dump(mode='json'), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result = {'status': 'insufficient_data', 'reason': 'insufficient_independent_samples', 'frozen_rule_hash': digest,
+        'source_type': 'deterministic_historical_validation', 'minimum_train_samples': MIN_TRAIN_SAMPLES,
+        'minimum_oos_samples': MIN_OOS_SAMPLES, 'purged_overlap_count': 0, 'unavailable_count': 0}
+    train, oos = [], []
+    try:
+        split = epoch(split_timestamp)
+        timestamps = [epoch(row['timestamp']) for row in observations]
+        if any(b <= a for a, b in zip(timestamps, timestamps[1:])):
+            raise ValueError('observations_not_chronological')
+        last_end = -math.inf
+        for row, start in zip(observations, timestamps):
+            if row.get('symbol') != rule.symbol:
+                continue
+            if row.get('available_at') is None or epoch(row['available_at']) > start:
+                result['unavailable_count'] += 1
+                continue
+            factors = row.get('factors', {}).get(rule.timeframe, {})
+            if not all(numeric(factors.get(c.field)) for c in rule.conditions):
+                result['unavailable_count'] += 1
+                continue
+            if not all(COMPARISONS[c.operator](factors[c.field], c.threshold) for c in rule.conditions):
+                continue
+            end = start+rule.horizon_seconds
+            if start < last_end or start < split < end:
+                result['purged_overlap_count'] += 1
+                continue
+            path, reason = _path_window(bars, start, rule.horizon_seconds)
+            if path is not None and any(bar.get('symbol', rule.symbol) != rule.symbol for bar in path):
+                reason = 'price_path_symbol_mismatch'
+            if reason:
+                result['unavailable_count'] += 1
+                continue
+            entry = path[0]['open']
+            sign = 1 if rule.direction == 'long' else -1
+            tp = entry*(1+sign*rule.take_profit_fraction) if rule.take_profit_fraction is not None else None
+            sl = entry*(1-sign*rule.stop_loss_fraction) if rule.stop_loss_fraction is not None else None
+            net, status, _ = _market_return(path, rule.direction, {'fee_bps': rule.fee_bps, 'slippage_bps': rule.slippage_bps}, tp, sl)
+            if status != 'available':
+                result['unavailable_count'] += 1
+                continue
+            (train if end <= split else oos).append((start, end, net))
+            last_end = end
+    except (ValueError, TypeError, KeyError, AttributeError):
+        result['reason'] = 'invalid_chronology_or_observations'
+        train, oos = [], []
+    result.update(train=_statistics(train), oos=_statistics(oos), split_timestamp=split_timestamp)
+    if any(result[part].get('reason') == 'nonfinite_statistics' for part in ('train', 'oos')):
+        result['reason'] = 'nonfinite_statistics'
+        return result
+    if len(train) >= MIN_TRAIN_SAMPLES and len(oos) >= MIN_OOS_SAMPLES:
+        result['status'] = 'supported' if result['train']['net_expectation'] > 0 and result['oos']['net_expectation'] > 0 else 'rejected'
+        result['reason'] = 'positive_train_and_oos_net_expectation' if result['status'] == 'supported' else 'nonpositive_train_or_oos_net_expectation'
+    return result

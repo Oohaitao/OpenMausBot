@@ -3,7 +3,7 @@ import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
 export const QUANT_WORKBENCH_TOOL = "quant_workbench";
-export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution", "classic_attribution","reflection_review",
+export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "trader", "portfolio", "positions", "risk", "attribution", "classic_attribution","reflection_review","experience_validation","experience_freeze","experience_evaluate",
   "strategy_versions", "strategy_evidence", "strategy_revalidation", "match_preview", "entry_pool", "plan_evidence", "order_review", "research_jobs", "research_job", "research_links", "research_campaigns",
   "research_submit", "research_cancel", "research_resume", "research_campaign_start", "research_campaign_finalize",
   "backtest_submit", "revalidate_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
@@ -13,7 +13,7 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
   description: "Read the authorized quant workspace and its saved records. Start with accounts to resolve the trader ID. "
     + "Strategy evidence includes formal seats, active versions, matching reasons, approvals and admission; strategy_revalidation reads the latest REVALIDATE status and approval currency for an approved or suspended version. Match preview scores the formal pool for the supplied market source and symbol. "
-    + "Entry pool reads formal ready opportunities for the specified SHADOW/LIVE account mode. Plan evidence reads durable plans and execution journals; order_review reads actual venue evidence for a journal id. Reflection_review reads saved offline counterfactual results and deterministic periodic review suggestions. These actions do not submit orders. "
+    + "Entry pool reads formal ready opportunities for the specified SHADOW/LIVE account mode. Plan evidence reads durable plans and execution journals; order_review reads actual venue evidence for a journal id. Reflection_review reads saved offline counterfactual results and deterministic periodic review suggestions; experience_validation reads original frozen-rule training and forward OOS validation results. The reflection role may freeze a rule with account_id, rule and optional source_episode_id, then evaluate its available forward OOS observations using the original task_id. These actions do not submit orders. "
     + "Research job reads progress, professional receipts, frozen dataset hash, experiments, saved strategy versions and validation evidence. Research links lists jobs filed from this task. "
     + "Research campaigns lists account campaigns, global freeze membership, formal replay evaluations and linked reviews. "
     + "Classic bindings, classic backtests and classic backtest read saved bound-program backtest configurations, histories and trigger logs (same-window replay, not independent OOS). "
@@ -65,6 +65,17 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
           period: { type: "string", enum: ["1m", "3m", "5m", "15m", "1h", "4h", "1d"] },
         },
       } },
+      task_id: {type:"string",format:"uuid",description:"Frozen rule validation task ID."},
+      source_episode_id: {type:"string",format:"uuid",description:"Optional original completed Hyperliquid source episode."},
+      rule: {type:"object",additionalProperties:false,required:["symbol","timeframe","conditions","direction","entry","horizon_seconds","fee_bps","slippage_bps"],properties:{
+        symbol:{type:"string",pattern:"^[A-Z0-9]{1,20}$"},timeframe:{type:"string",enum:["3m","15m","1h","4h"]},
+        conditions:{type:"array",minItems:1,maxItems:4,items:{type:"object",additionalProperties:false,required:["field","operator","threshold"],properties:{
+          field:{type:"string",enum:["ema20_deviation","ema50_deviation","rsi14","atr14","macd_histogram","price_atr","price_range_atr","volume_ratio_20","return_10","cvd_ratio","oi_delta"]},
+          operator:{type:"string",enum:["gt","gte","lt","lte","eq"]},threshold:{type:"number"}}}},
+        direction:{type:"string",enum:["long","short"]},entry:{type:"string",enum:["market"]},horizon_seconds:{type:"integer",minimum:60,maximum:86400,multipleOf:60},
+        fee_bps:{type:"number",minimum:0,maximum:1000},slippage_bps:{type:"number",minimum:0,maximum:1000},
+        take_profit_fraction:{type:"number",exclusiveMinimum:0,maximum:1},stop_loss_fraction:{type:"number",exclusiveMinimum:0,exclusiveMaximum:1}
+      }},
       request: { type: "object", additionalProperties: true, description: "Existing Alpha-X ResearchSubmission fields." },
     },
     required: ["action"],

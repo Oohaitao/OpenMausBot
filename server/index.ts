@@ -12870,6 +12870,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         createQuantNewsSignalToolRoute(ownedQuantToolScope),
         createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,
           canManageResearch: () => quantProfessionalRole(internalSender.id) === "research",
+          canManageReflection: () => quantProfessionalRole(internalSender.id) === "reflection",
           origin: { bot_id: internalSender.id, thread_id: internalCapability.threadId },
           linkedResearch: (owner) => (store.taskByThread(internalSender.id, internalCapability.threadId)?.quantJobs ?? [])
             .filter((link) => link.owner === owner).map(({ account_id, job_id }) => ({ account_id, job_id })),

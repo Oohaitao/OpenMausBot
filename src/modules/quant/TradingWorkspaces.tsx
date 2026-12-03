@@ -1657,6 +1657,91 @@ function OfflineReflectionPanel({account}:{account:number}){
   </details>;
 }
 
+const EXPERIENCE_FIELDS=["ema20_deviation","ema50_deviation","rsi14","atr14","macd_histogram","price_atr","price_range_atr","volume_ratio_20","return_10","cvd_ratio","oi_delta"] as const;
+type ExperienceCondition={field:string;operator:string;threshold:string};
+type ExperienceTask={task_id:string;status:string;frozen_at:string;frozen_rule_hash:string;train_observation_count:number;oos_observation_count:number;oos_end:number;train_data_status:string;train_data_reason?:string;result?:{reason:string;train:ExperienceStats;oos:ExperienceStats}};
+type ExperienceStats={sample_count:number;net_expectation:number|null;win_rate:number|null;max_drawdown:number|null};
+type ExperienceList={items:ExperienceTask[];source_episodes:Array<{id:string;symbol:string;trade_id:string;pattern?:string}>};
+const EXPERIENCE_LISTS=["items","source_episodes"] as const;
+
+function ExperienceValidationPanel({account}:{account:number}){
+  const [open,setOpen]=useState(false);
+  const [revision,refresh]=useState(0);
+  const query=useQuantQuery<ExperienceList>(open?"/api/quant/trading/experience-validation?account_id="+account:null,revision,EXPERIENCE_LISTS);
+  const [symbol,setSymbol]=useState("BTC");
+  const [episode,setEpisode]=useState("");
+  const [period,setPeriod]=useState("15m");
+  const [direction,setDirection]=useState("long");
+  const [horizon,setHorizon]=useState("1800");
+  const [fee,setFee]=useState("4.5");
+  const [slippage,setSlippage]=useState("2");
+  const [tp,setTp]=useState("");
+  const [sl,setSl]=useState("");
+  const [conditions,setConditions]=useState<ExperienceCondition[]>([{field:"rsi14",operator:"lt",threshold:""}]);
+  const [pending,setPending]=useState("");
+  const [error,setError]=useState("");
+  function edit(index:number,patch:Partial<ExperienceCondition>){
+    setConditions(old=>old.map((condition,i)=>i===index?{...condition,...patch}:condition));
+  }
+  async function act(task?:string){
+    setPending(task??"create");setError("");
+    try{
+      const body=task?{account_id:account,task_id:task}:{account_id:account,...(episode?{source_episode_id:episode}:{}),
+        rule:{symbol:symbol.trim().toUpperCase(),timeframe:period,direction,entry:"market",horizon_seconds:Number(horizon),
+          fee_bps:Number(fee),slippage_bps:Number(slippage),take_profit_fraction:tp===""?null:Number(tp)/100,
+          stop_loss_fraction:sl===""?null:Number(sl)/100,conditions:conditions.map(c=>({...c,threshold:Number(c.threshold)}))}};
+      await api("/api/quant/trading/experience-validation"+(task?"/run":""),{method:"POST",body:JSON.stringify(body),timeoutMs:40_000});
+      refresh(n=>n+1);
+    }catch(e){setError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setPending("");}
+  }
+  return <details className="min-w-0 space-y-3 rounded-xl border border-hairline bg-card p-4" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold text-sm">{t("trading.experienceValidation")}</summary>
+    <p className="text-xs text-ink-secondary">{t("trading.experienceValidationHelp")}</p>
+    <form onSubmit={event=>{event.preventDefault();void act();}} className="space-y-3">
+      <fieldset disabled={Boolean(pending)} className="space-y-3">
+        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.experienceSource")}
+          <select className={CONTROL} value={episode} onChange={event=>{setEpisode(event.target.value);const source=query?.data?.source_episodes.find(item=>item.id===event.target.value);if(source)setSymbol(source.symbol);}}>
+            <option value="">—</option>{query?.data?.source_episodes.map(item=><option key={item.id} value={item.id}>{item.symbol} · {item.trade_id}</option>)}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("quant.symbol")}<input required className={CONTROL} pattern="[A-Z0-9]{1,20}" value={symbol} disabled={Boolean(episode)} onChange={event=>setSymbol(event.target.value.toUpperCase())}/></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("quant.period")}<select className={CONTROL} value={period} onChange={event=>setPeriod(event.target.value)}>{["3m","15m","1h","4h"].map(item=><option key={item}>{item}</option>)}</select></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.experienceDirection")}<select className={CONTROL} value={direction} onChange={event=>setDirection(event.target.value)}><option value="long">LONG</option><option value="short">SHORT</option></select></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.experienceHorizon")}<input required className={CONTROL} type="number" min="60" max="86400" step="60" value={horizon} onChange={event=>setHorizon(event.target.value)}/></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.experienceFee")}<input required className={CONTROL} type="number" min="0" max="1000" step="any" value={fee} onChange={event=>setFee(event.target.value)}/></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.experienceSlippage")}<input required className={CONTROL} type="number" min="0" max="1000" step="any" value={slippage} onChange={event=>setSlippage(event.target.value)}/></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.takeProfitPrice")} (%)<input className={CONTROL} type="number" min="0.0001" max="100" step="any" value={tp} onChange={event=>setTp(event.target.value)}/></label>
+          <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.stopPrice")} (%)<input className={CONTROL} type="number" min="0.0001" max="99.9999" step="any" value={sl} onChange={event=>setSl(event.target.value)}/></label>
+        </div>
+        {conditions.map((condition,index)=><div key={index} className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
+          <select className={CONTROL} aria-label={t("trading.experienceFactor")} value={condition.field} onChange={event=>edit(index,{field:event.target.value})}>{EXPERIENCE_FIELDS.map(field=><option key={field}>{field}</option>)}</select>
+          <select className={CONTROL} aria-label={t("trading.experienceOperator")} value={condition.operator} onChange={event=>edit(index,{operator:event.target.value})}>{[["gt",">"],["gte",">="],["lt","<"],["lte","<="],["eq","="]].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+          <input className={CONTROL} aria-label={t("trading.experienceThreshold")} required type="number" step="any" value={condition.threshold} onChange={event=>edit(index,{threshold:event.target.value})}/>
+          <button type="button" className={CONTROL} disabled={conditions.length===1} onClick={()=>setConditions(old=>old.filter((_,i)=>i!==index))}>×</button>
+        </div>)}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={CONTROL} disabled={conditions.length>=4} onClick={()=>setConditions(old=>[...old,{field:"rsi14",operator:"lt",threshold:""}])}>{t("trading.experienceAddCondition")}</button>
+          <button type="submit" className={CONTROL}>{t("trading.experienceFreeze")}</button>
+        </div>
+      </fieldset>
+    </form>
+    <QueryStatus error={error||query?.error} loading={open&&!query}/>
+    {query?.data?.items.map(task=><details key={task.task_id} className="space-y-2 border-t border-hairline py-2 text-sm">
+      <summary className="cursor-pointer">{task.status} · {formatTime(task.frozen_at)} · {task.train_observation_count} / {task.oos_observation_count}</summary>
+      <p className="text-xs break-all text-ink-secondary">{task.frozen_rule_hash}</p>
+      <p>{t("trading.experienceOosEnd")} · {formatTime(task.oos_end)} · {task.train_data_status} {task.train_data_reason??""}</p>
+      {task.result&&<><p>{task.result.reason}</p><Records columns={["trading.group","trading.observationCount","trading.return","trading.winRate","trading.drawdown"]} records={[
+        {key:"train",cells:["TRAIN",task.result.train.sample_count,formatNumber(task.result.train.net_expectation,true),formatNumber(task.result.train.win_rate,true),formatNumber(task.result.train.max_drawdown,true)]},
+        {key:"oos",cells:["OOS",task.result.oos.sample_count,formatNumber(task.result.oos.net_expectation,true),formatNumber(task.result.oos.win_rate,true),formatNumber(task.result.oos.max_drawdown,true)]}
+      ]}/></>}
+      <button type="button" className={CONTROL} disabled={Boolean(pending)} onClick={()=>void act(task.task_id)}>{t("trading.experienceEvaluate")}</button>
+      <p className="text-xs text-ink-secondary">{t("trading.experiencePublishUnavailable")}</p>
+    </details>)}
+  </details>;
+}
+
 export function AttributionWorkspace() {
   const workspace = useAccountWorkspace<TradingAttribution>("attribution", ATTRIBUTION_LISTS, 60_000);
   const data = workspace.query?.data;
@@ -1672,6 +1757,7 @@ export function AttributionWorkspace() {
     {workspace.account&&<ClassicAttributionPanel key={workspace.account.id} account={workspace.account.id}/>}
     {workspace.account&&<AssistantReports kind="attribution" accountId={workspace.account.id}/>}
     {workspace.account&&<OfflineReflectionPanel account={workspace.account.id}/>}
+    {workspace.account&&<ExperienceValidationPanel key={workspace.account.id} account={workspace.account.id}/>}
 
     {data && <>
       <Panel title="trading.performance">

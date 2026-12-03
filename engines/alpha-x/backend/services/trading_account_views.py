@@ -467,6 +467,7 @@ def classic_decision_evidence(owner,account_id,source,days=30,outcome='all'):
             FROM ai_decision_logs
             WHERE account_id=:account AND COALESCE(exchange,'hyperliquid')=:source
               AND hyperliquid_environment='mainnet' AND executed='true' AND realized_pnl IS NOT NULL
+              AND operation IN ('buy','sell','close') AND realized_pnl<>0
               AND created_at>=timezone('UTC',now())-CAST(:days AS integer)*interval '1 day'
               AND (:outcome='all' OR (:outcome='wins' AND realized_pnl>0) OR (:outcome='losses' AND realized_pnl<0))
             ORDER BY decision_time DESC,id DESC
@@ -478,14 +479,14 @@ def classic_decision_evidence(owner,account_id,source,days=30,outcome='all'):
         """,args)
         ids=list({r['signal_trigger_id'] for r in records if r['signal_trigger_id'] is not None})
         triggers=rows(connection,"""
-            SELECT l.id,l.symbol,l.triggered_at,l.trigger_value,l.market_regime,p.pool_name,d.signal_name
+            SELECT l.id,l.symbol,l.triggered_at,l.trigger_type,l.trigger_value,l.market_regime,p.pool_name,d.signal_name
             FROM signal_trigger_logs l LEFT JOIN signal_pools p ON p.id=l.pool_id
             LEFT JOIN signal_definitions d ON d.id=l.signal_id WHERE l.id=ANY(:ids)
         """,{'ids':ids}) if ids else []
     by_trigger={r['id']:r for r in triggers}
     fees={}
     order_ids=sorted({str(r[k]) for r in records for k in ('exchange_order_id','tp_order_id','sl_order_id') if r[k]})
-    fee_status='unsupported' if source=='binance' else 'not_configured'
+    fee_status='no_original_binance_fee_source' if source=='binance' else 'not_configured'
     if source=='hyperliquid' and os.getenv('SNAPSHOT_DATABASE_URL') and order_ids:
         try:
             with snapshot_engine().connect() as connection:
@@ -520,7 +521,11 @@ def classic_decision_evidence(owner,account_id,source,days=30,outcome='all'):
         pnl=Decimal(record['realized_pnl'])
         if not pnl:
             continue
-        for kind,key in [('symbol',record['symbol'] or 'UNKNOWN'),('operation',record['operation'])]:
+        dimensions=[('total','all'),('symbol',record['symbol'] or 'UNKNOWN'),('operation',record['operation'])]
+        trigger=record['signal']
+        if trigger and (trigger.get('trigger_type') or '').startswith('factor:'):
+            dimensions.append(('factor',trigger['trigger_type'].split(':',1)[1]))
+        for kind,key in dimensions:
             group=groups.setdefault((kind,key),{'kind':kind,'key':key,'count':0,'wins':0,'gross_pnl':Decimal(0),'observed_fees':Decimal(0),'fee_covered':0})
             group['count']+=1
             group['wins']+=int(pnl>0)

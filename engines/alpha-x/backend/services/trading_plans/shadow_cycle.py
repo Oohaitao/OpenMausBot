@@ -147,6 +147,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
             scope,plan,market,pool,envelope,limits,refs=_facts(connection,owner,account,symbol,source,claim)
             assets=portfolio(plans_for_account(connection,account),scope['initial_capital'])
             owned=_version(connection,owner,plan['origin_strategy_version_id']) if plan else None
+        result['candidates']=[{key:item.get(key) for key in ('strategy_version_id','eligibility','readiness','eligibility_reasons','readiness_reasons')} for item in pool['candidates']]
         if not plan and not pool['ready_ids']:
             result['reason']='NO_READY_OPPORTUNITY'
             return result
@@ -179,6 +180,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
                 return result
         else:
             selected=owned['id']
+        result['selected_version_id']=selected
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
             cycle_guard.check(connection,envelope)
             version=_version(connection,owner,selected)
