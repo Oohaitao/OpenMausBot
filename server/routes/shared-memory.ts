@@ -10,7 +10,8 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
   const memory = createSharedMemory(env);
   return async ({ path, method, auth, url, req, res, json, readBody }) => {
     const write = method === "POST" && path === "/api/shared-memory/remember";
-    if (!write && (method !== "GET" || path !== "/api/shared-memory")) return PASS;
+    const capabilities=method==="GET"&&path==="/api/shared-memory/capabilities";
+    if (!write && !capabilities && (method !== "GET" || path !== "/api/shared-memory")) return PASS;
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Shared memory requires workspace owner access." });
     res.setHeader("Cache-Control", "no-store");
     if (!memory.configured) return json(res, 503, { error: "GBrain connection is not configured.", errorKey: "serverError.sharedMemory.config" });
@@ -24,6 +25,10 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
       } catch {
         return json(res, 502, { error: "GBrain did not return a write receipt.", errorKey: "serverError.sharedMemory.writeReceipt" });
       }
+    }
+    if(capabilities){
+      try{return json(res,200,await memory.capabilities());}
+      catch{return json(res,502,{error:"GBrain capability discovery unavailable.",errorKey:"serverError.sharedMemory.unavailable"});}
     }
     const query = routeQuery.safeParse(Object.fromEntries(url.searchParams));
     if (!query.success) return json(res, 400, { error: "Invalid shared memory query.", errorKey: "serverError.sharedMemory.query" });

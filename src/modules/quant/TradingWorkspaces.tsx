@@ -147,6 +147,24 @@ function RunRecords({runs}:{runs:TradingRun[]}) {
       </details>]}))}/>
 }
 
+function LegacyBridgeHistory({account}:{account:number}){
+  const [open,setOpen]=useState(false);
+  const [offset,setOffset]=useState(0);
+  const query=useQuantQuery<{items:{business_id:string;kind:string;role:string;state:string;legacy_key:string;ack_event_id?:string;error_code?:string;created_at?:string}[];coverage:Record<string,string>;next_offset:number|null}>(
+    open?"/api/quant/trading/legacy-bridge-history?"+new URLSearchParams({account_id:String(account),offset:String(offset)}):null,0,ITEMS);
+  return <details className="rounded-lg border border-hairline p-3 space-y-2" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">{t("trading.legacyBridgeHistory")}</summary>
+    <p className="text-xs text-ink-secondary">{t("trading.legacyBridgeHelp")}</p>
+    <QueryStatus error={query?.error} loading={open&&!query}/>
+    {query?.data&&<>
+      <p className="text-xs break-all">{Object.entries(query.data.coverage).map(([name,state])=>name+": "+state).join(" · ")}</p>
+      <Records columns={["trading.role","trading.state","trading.executionEvidence"]} records={query.data.items.map((item,index)=>({key:item.kind+":"+item.business_id+":"+index,cells:[item.role,item.state,<div className="break-all text-xs">{[item.kind,item.business_id,item.legacy_key,item.ack_event_id,item.error_code].filter(Boolean).join(" · ")}</div>]}))}/>
+      <div className="flex gap-2"><button type="button" className={CONTROL} disabled={!offset} onClick={()=>setOffset(Math.max(0,offset-50))}>←</button>
+        <button type="button" className={CONTROL} disabled={query.data.next_offset==null} onClick={()=>setOffset(query.data!.next_offset!)}>→</button></div>
+    </>}
+  </details>;
+}
+
 function AccountLinks({accountId}:{accountId:number}) {
   return <nav className="flex flex-wrap gap-2" aria-label={t("quant.account")}>
     {([["portfolio","trading.portfolio"],["trader","trading.trader"],["strategy","strategy.title"],
@@ -509,6 +527,7 @@ export function TraderWorkspace() {
         </details>)}
       </Panel>}
       <Panel title="trading.runHistory"><RunRecords runs={data.runs??[]}/></Panel>
+      <LegacyBridgeHistory key={data.account.id} account={data.account.id}/>
       <Panel title="trading.agentBindings">
         <p className="text-sm text-ink-secondary">{t("trading.modelBindingHelp")}</p>
         <Records columns={["trading.role", "trading.state", "trading.model", "trading.timeout", "trading.retries"]}

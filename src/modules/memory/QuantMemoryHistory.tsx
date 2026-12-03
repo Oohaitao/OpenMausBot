@@ -40,13 +40,13 @@ export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
     <div className="flex flex-wrap items-end gap-3">
       {fixedAccount == null && <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
         <select className={FIELD} value={account?.id ?? ""} disabled={!account}
-          onChange={(event) => { setAccountId(event.target.value); setMemoryId(""); }}>
+          onChange={(event) => { setAccountId(event.target.value); setMemoryId(""); setConfirmId(""); }}>
           {!account && <option value="">—</option>}
           {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>}
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("sharedMemory.quantRecord")}
-        <select className={FIELD} value={selected?.id ?? ""} disabled={!selected} onChange={(event) => setMemoryId(event.target.value)}>
+        <select className={FIELD} value={selected?.id ?? ""} disabled={!selected} onChange={(event) => {setMemoryId(event.target.value);setConfirmId("");}}>
           {!selected && <option value="">—</option>}
           {data?.items.map((item) => <option key={item.id} value={item.id}>
             {item.symbol} · {item.memory_type} · {time(item.created_at)}
@@ -76,7 +76,10 @@ export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
             selected.receipt_delivered_at].filter(Boolean).join(" · ") || "—"}</dd>
         </div>
       </dl>
-      {selected.revoked_at!=null?<p className="text-xs text-ink-secondary">{t("sharedMemory.quantRevoked")} · {time(selected.revoked_at)}</p>:
+      {selected.revoked_at!=null?<div className="space-y-1"><p className="text-xs text-ink-secondary">{t("sharedMemory.quantRevoked")} · {time(selected.revoked_at)}</p>
+        {selected.engine_type==="FACTOR_DRIVEN"&&selected.receipt_status!=="succeeded"&&selected.receipt_status!=="exhausted"&&<button type="button" className={FIELD} disabled={busy} onClick={()=>setConfirmId(selected.id)}>{t("sharedMemory.quantResumeRevocation")}</button>}
+        {confirmId===selected.id&&<button type="button" className={FIELD} disabled={busy} onClick={()=>void revoke()}>{t("sharedMemory.quantRevoke")}</button>}
+      </div>:
         selected.engine_type==="FACTOR_DRIVEN"&&<div className="flex flex-wrap items-center gap-2">
           {confirmId===selected.id?<><p className="text-xs text-ink-secondary">{t("sharedMemory.quantRevokeHelp")}</p>
             <button className={FIELD+" text-danger"} disabled={busy} onClick={()=>void revoke()}>{t("sharedMemory.quantRevoke")}</button>
@@ -96,7 +99,7 @@ export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
       <summary className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-focus">{t("sharedMemory.quantLegacy")}</summary>
       <ul className="max-h-52 divide-y divide-hairline overflow-auto">
         {data.legacy_receipts.map((item) => <li key={item.id} className="break-all py-2 text-xs" translate="no">
-          {[item.operation, item.trade_id, item.memory_id, item.status, item.id, item.error_code, item.delivered_at,item.source_id,item.local_memory_id,item.confirmation].filter(Boolean).join(" · ")}
+          {[item.operation, item.trade_id, item.memory_id, item.status, item.id, item.error_code, item.delivered_at,item.source_id,item.local_memory_id,item.confirmation,item.identity_status].filter(Boolean).join(" · ")}
         </li>)}
       </ul>
     </details>}

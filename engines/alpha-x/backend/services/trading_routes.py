@@ -312,6 +312,13 @@ def dashboard_visibility(x_quant_user_id:OwnerId, draft:DashboardVisibility):
     return save_dashboard_visibility(x_quant_user_id,draft.account_id,draft.show_on_dashboard)
 
 
+@router.get('/legacy-bridge-history')
+def read_legacy_bridge_history(x_quant_user_id:OwnerId,account_id:AccountId,
+                               offset:Annotated[int,Query(ge=0)]=0,limit:Annotated[int,Query(ge=1,le=100)]=50):
+    from services.trading_account_views import legacy_bridge_history
+    return legacy_bridge_history(x_quant_user_id,account_id,offset,limit)
+
+
 @router.get('/account-deletion-dependencies')
 def read_deletion_dependencies(x_quant_user_id:OwnerId,account_id:AccountId):
     return account_deletion_dependencies(x_quant_user_id,account_id)

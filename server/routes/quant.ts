@@ -289,6 +289,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/portfolio-stream": { upstream: "/trading/portfolio-stream", query: strategyAccount, account: true },
   "/api/quant/trading/overview-stream": { upstream: "/trading/overview-stream", query: emptyQuery, account: true },
+  "/api/quant/trading/legacy-bridge-history": {upstream:"/trading/legacy-bridge-history",query:strategyAccount.extend({offset:numericQuery.optional(),limit:z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional()}),account:true},
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
   "/api/quant/trading/experience-validation": {upstream:"/trading/experience-validation",account:true,query:strategyAccount},

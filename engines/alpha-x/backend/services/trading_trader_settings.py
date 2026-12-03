@@ -256,6 +256,25 @@ def account_deletion_dependencies(owner,account):
         if artifact_ids:
             entries.append({'store':'artifacts','table':'research_artifact_references','count':len(artifact_ids),
                             'count_basis':'references_only'})
+        remote=connection.execute(text("""
+            SELECT count(*) FILTER (WHERE operation='adaptive_index_remember'
+                 AND status='succeeded' AND payload->'delivery_receipt'->>'memory_id' IS NOT NULL) AS index_published,
+              count(*) FILTER (WHERE operation='adaptive_forget' AND status<>'succeeded') AS forget_unconfirmed
+            FROM pending_memory_receipts WHERE account_id=:account
+        """),args).mappings().one()
+        if remote['index_published']:
+            entries.append({'store':'gbrain','table':'legacy_index_publication_receipts',
+                            'count':remote['index_published'],'count_basis':'references_only'})
+            blockers.append('RETIRED_INDEX_HISTORY_REQUIRES_RECONCILIATION')
+        if remote['forget_unconfirmed']:
+            blockers.append('MEMORY_REVOCATION_UNCONFIRMED')
+        outbox=connection.execute(text("""
+            SELECT count(*) FROM ecosystem_memory_outbox WHERE account_id=:account
+              AND attempts>0 AND COALESCE(receipt->>'memory_id','')=''
+        """),args).scalar_one()
+        if outbox:
+            blockers.append('ECOSYSTEM_MEMORY_DELIVERY_ID_UNVERIFIED')
+
         for name,query in {
             'PROMPT_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_prompt_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",
             'PROGRAM_BINDING_PRESENT':"SELECT EXISTS(SELECT 1 FROM account_program_bindings WHERE account_id=:account AND is_deleted IS NOT TRUE)",

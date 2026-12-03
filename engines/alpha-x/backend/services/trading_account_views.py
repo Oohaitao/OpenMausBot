@@ -118,6 +118,48 @@ def trader(owner, account_id):
             'cycles': cycles,'runs':runs,'signal_pools':signal_pools,'legacy_profiles':legacy_profiles, 'worker_heartbeat_at': _worker_heartbeat(account['execution_mode']) if account['engine_type'] == 'FACTOR_DRIVEN' else None}
 
 
+def legacy_bridge_history(owner, account, offset=0, limit=50):
+    with read_engine().connect() as connection:
+        require_owned_account(account,owner,connection=connection)
+        args={'owner':owner,'account':account,'limit':limit,'offset':offset,
+              'research_prefix':f'saved:{account}:xbrain-handoff:'}
+        jobs=rows(connection,"""
+            SELECT id AS business_id,'research_job' AS kind,'research' AS role,state,error_code,
+                   substring(idempotency_key from :research_prefix_length) AS legacy_key,created_at,finished_at
+            FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account
+              AND left(idempotency_key,length(:research_prefix))=:research_prefix
+            ORDER BY created_at DESC,id DESC OFFSET :offset LIMIT :limit
+        """,{**args,'research_prefix_length':len(args['research_prefix'])+1})
+        ecosystem=rows(connection,"""
+            SELECT id AS business_id,'ecosystem_job' AS kind,agent_key AS role,state,error_code,
+                   substring(idempotency_key from 17) AS legacy_key,created_at,finished_at
+            FROM ecosystem_agent_jobs WHERE owner_id=:owner AND account_id=:account
+              AND left(idempotency_key,16)='xbrain-business:'
+            ORDER BY created_at DESC,id DESC OFFSET :offset LIMIT :limit
+        """,args)
+        # Original review-binding inbox can be scoped through the review record.
+        has_inbox=connection.execute(text("SELECT to_regclass('xbrain_bridge_inbox') IS NOT NULL")).scalar_one()
+        reviews=rows(connection,"""
+            SELECT r.id AS business_id,'strategy_review' AS kind,'approval' AS role,r.state,
+                   i.event_id AS legacy_key,i.received_at AS created_at,r.closed_at AS finished_at
+            FROM xbrain_bridge_inbox i JOIN strategy_review_sessions r ON r.id=i.summary
+            WHERE r.owner_id=:owner AND r.account_id=:account AND i.kind='approval_job_binding'
+            ORDER BY i.received_at DESC,i.event_key DESC OFFSET :offset LIMIT :limit
+        """,args) if has_inbox else []
+        has_outbox=connection.execute(text("SELECT to_regclass('xbrain_bridge_outbox') IS NOT NULL")).scalar_one()
+        outbox=rows(connection,"""
+            SELECT o.run_id AS business_id,'agent_run' AS kind,o.agent_key AS role,o.state,
+                   o.request_id AS legacy_key,o.ack_event_id,o.last_error AS error_code,
+                   o.created_at,o.delivered_at AS finished_at
+            FROM xbrain_bridge_outbox o JOIN agent_runs r ON r.run_id=o.run_id AND r.agent_key=o.agent_key
+            WHERE r.account_id=:account ORDER BY o.created_at DESC,o.run_id DESC OFFSET :offset LIMIT :limit
+        """,args) if has_outbox else []
+    return {'items':jobs+ecosystem+reviews+outbox,'coverage':{'research':'available','ecosystem':'available',
+            'inbox':'available' if has_inbox else 'not_present','outbox':'available' if has_outbox else 'not_present'},
+            'next_offset':offset+limit if any(len(group)==limit for group in (jobs,ecosystem,reviews,outbox)) else None}
+
+
 def _execution_bindings(connection, scope):
     return rows(connection, '''
         SELECT id, exchange, environment, engine_type, write_enabled, status, verified_at

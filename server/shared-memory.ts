@@ -98,7 +98,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     return authorizing;
   }
 
-  async function call(name: GBrainTool, args: Record<string, unknown>): Promise<unknown> {
+  async function call(name: GBrainTool | null, args: Record<string, unknown>): Promise<unknown> {
     if (!config) throw new Error("gbrain_not_configured");
     const token = await authorize(config);
     const client = new RemoteMcpClient({ type: "http", url: config.endpoint.href, headers: { Authorization: `Bearer ${token}` } }, {
@@ -108,6 +108,17 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     const signal = AbortSignal.timeout(15_000);
     try {
       await client.initialize("OpenMausBot shared memory", signal);
+      if (name === null) {
+        const tools: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = z.object({tools:z.array(z.object({name:z.string()})),nextCursor:z.string().optional()})
+            .parse(await client.request("tools/list",cursor?{cursor}:{},signal));
+          tools.push(...page.tools.map(tool=>tool.name));
+          cursor=page.nextCursor;
+        } while(cursor && tools.length<1000);
+        return {tools:[...new Set(tools)].sort(),complete:!cursor};
+      }
       return unwrapTool(await client.request("tools/call", { name, arguments: { ...args, source_id: SOURCE } }, signal));
     } finally {
       await client.close();
@@ -117,6 +128,10 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
   return {
     configured: Boolean(config),
     writable: config?.scope.split(/\s+/).includes("write") === true,
+    async capabilities() {
+      const found=z.object({tools:z.array(z.string()),complete:z.boolean()}).parse(await call(null,{}));
+      return {source:SOURCE,...found,writeEnabled:config?.scope.split(/\s+/).includes("write")===true};
+    },
     async list(): Promise<SharedMemoryList> {
       const value = await call("list_pages", { sort: "updated_desc", limit: LIMIT });
       const collection = Array.isArray(value) ? value : record.parse(value);

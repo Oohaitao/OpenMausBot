@@ -79,6 +79,7 @@ export interface QuantMemoryHistory {
     source_id:string|null;
     local_memory_id:string|null;
     confirmation:string|null;
+    identity_status?:string;
   }>;
   matured_outcomes:Array<{id:string;target_id:string;cutoff:number;horizon_seconds:number;symbol:string;available_at:number;interpretation:string}>;
 }

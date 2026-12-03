@@ -207,7 +207,11 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
                    payload -> 'provenance' ->> 'trade_id' AS trade_id,
                    COALESCE(payload->>'source_id',payload->>'index_source') AS source_id,
                    payload->>'adaptive_memory_id' AS local_memory_id,
-                   payload->'delivery_receipt'->>'confirmation' AS confirmation
+                   payload->'delivery_receipt'->>'confirmation' AS confirmation,
+                   CASE WHEN payload->>'legacy_receipt_adopted'='true' AND payload->>'identity_proof' IS NULL THEN 'source_unverified'
+                        WHEN COALESCE(payload->>'source_id',payload->>'index_source')='default' THEN 'recorded_default'
+                        WHEN COALESCE(payload->>'source_id',payload->>'index_source') IS NOT NULL THEN 'retired_source'
+                        ELSE 'source_unverified' END AS identity_status
             FROM pending_memory_receipts WHERE account_id = :account AND operation IN ('remember_trade_lesson','remember_pattern','adaptive_forget','adaptive_index_remember','adaptive_index_forget')
             ORDER BY updated_at DESC, id DESC LIMIT :limit
         '''), params).mappings().all() if memory_id is None else []
@@ -487,6 +491,15 @@ def revoke_memory(owner,account,memory_id):
             ON CONFLICT(idempotency_key) DO NOTHING
         """),{**args,'receipt':str(uuid5(NAMESPACE_URL,key)),'key':key,
             'payload':canonical_json({'adaptive_memory_id':memory_id,'source_id':SOURCE,'owner_id':owner,'producer':'OpenMausBot'})})
+        connection.execute(text("""
+            UPDATE pending_memory_receipts SET payload=CAST(CAST(payload AS jsonb)||CAST(:payload AS jsonb) AS json), status='pending',
+                error_code=NULL,next_attempt_at=timezone('UTC',now()),updated_at=timezone('UTC',now())
+            WHERE account_id=:account AND idempotency_key=:key AND operation='adaptive_forget'
+              AND status IN ('pending','cancelled','exhausted') AND attempts<max_attempts
+              AND payload->>'adaptive_memory_id'=:id AND COALESCE(payload->>'producer','')=''
+              AND COALESCE(payload->>'source_id',payload->>'index_source','default')='default'
+        """),{**args,'key':key,'payload':canonical_json({'adaptive_memory_id':memory_id,'source_id':SOURCE,
+            'owner_id':owner,'producer':'OpenMausBot','legacy_receipt_adopted':True})})
         receipt=connection.execute(text("SELECT id,status,error_code FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key"),
             {'account':account,'key':key}).mappings().one()
         return {'memory_id':memory_id,'revoked_at':row['revoked_at'] or now,'receipt':dict(receipt)}
@@ -495,7 +508,7 @@ def revoke_memory(owner,account,memory_id):
 def _deliver_revoked_memory(connection):
     item=connection.execute(text("""
         SELECT p.id,p.account_id,p.idempotency_key,p.payload,p.attempts,p.max_attempts,m.gbrain_id,
-            m.revoked_at,m.entity,a.user_id AS owner
+            m.revoked_at,m.entity,m.evidence_ref,m.content_hash,m.payload AS memory_payload,a.user_id AS owner
         FROM pending_memory_receipts p JOIN adaptive_memory_records m
             ON m.id=p.payload->>'adaptive_memory_id' AND m.account_id=p.account_id
         JOIN accounts a ON a.id=m.account_id JOIN users u ON u.id=a.user_id
@@ -521,7 +534,31 @@ def _deliver_revoked_memory(connection):
                       AND payload->'delivery_receipt'->>'memory_id'=:remote)
                 """),{'account':item.account_id,'id':payload['adaptive_memory_id'],'remote':item.gbrain_id}).scalar_one()
                 if not proven:
-                    raise MemoryUnavailable('MEMORY_DEFAULT_SOURCE_IDENTITY_UNVERIFIED')
+                    # Historical Alpha-X receipts omit source_id. Verify the actual default
+                    # fact, not merely a reused remote numeric identifier.
+                    reply=call_memory_tool('recall',{'entity':item.entity,'limit':100})
+                    facts=reply.get('facts')
+                    if not isinstance(facts,list):
+                        raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+                    for fact in facts:
+                        if (not isinstance(fact,dict) or (fact.get('source_id') or fact.get('sourceId'))!=SOURCE
+                            or str(fact.get('id'))!=str(item.gbrain_id) or fact.get('entity_slug')!=item.entity
+                            or fact.get('superseded_by') or fact.get('expired_at')):
+                            continue
+                        raw=fact.get('fact')
+                        try:
+                            body=json.loads(raw) if isinstance(raw,str) else raw
+                        except ValueError:
+                            continue
+                        if (isinstance(body,dict) and body.get('schema_version')=='adaptive_memory_v2'
+                            and body.get('memory_id')==payload['adaptive_memory_id']
+                            and body.get('account_id')==item.account_id and body.get('evidence_ref')==item.evidence_ref
+                            and all(body.get(key)==value for key,value in item.memory_payload.items())):
+                            proven=True
+                            payload={**payload,'identity_proof':'DEFAULT_RECALL_MATCHED_LEGACY_FACT'}
+                            break
+                    if not proven:
+                        raise MemoryUnavailable('MEMORY_DEFAULT_SOURCE_IDENTITY_UNVERIFIED')
                 result=call_memory_tool('forget',{'id':item.gbrain_id,
                     'request_id':str(uuid5(NAMESPACE_URL,item.idempotency_key)),
                     'reason':'User revoked account-private research memory','semantic_review':False})

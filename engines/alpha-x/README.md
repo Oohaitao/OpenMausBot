@@ -114,3 +114,10 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - F07/T12：Bot 当前任务原有研究job引用保留；研究Campaign及经验冻结任务写入实际bot_origin，训练/正式验证子job继承来源；Bot任务私有quantRefs保存业务ID，task_links使用原源记录反查恢复，并返回当前专业任务business_ref及状态。未由Bot提交的原记录不伪造来源；本地已有引用与源记录并列去重，源不可用明确标注。研究、Campaign及经验页面显示来源ID。原专业角色业务回执和既有任务执行器不替换；历史X-Brain任务导入另由H05完成。
 - 工件工具 `python_artifacts` / `python_artifact` 使用原账户授权、实验manifest、源代码归档及SHA256校验读取，前者为实际清单，后者返回最多64KiB已验证文本及截断状态；原网页完整下载入口保留，模型不提供文件路径、不执行工件。
 - M04新增原show_on_dashboard管理，与总览现有过滤联动，不更改交易开关。删除依赖清单增加原prompt/program绑定、未终结实盘计划、记忆投递及历史配置、工件引用等检查；工件为数据库引用数而非磁盘实际文件数，GBrain当前默认来源返回数量不代表历史来源已清空。原DeletionPlan涉及跨存储清理、关联研究/策略及远端删除回执，仍未完整迁入；不开放物理删除或以软删除代替。独立交易所连接继续保留。
+
+## S08剩余任务：历史证据和最终交付边界
+
+- Trader 的 legacy-bridge-history 按所属账户读旧研究幂等键、生态任务、审批绑定inbox与agent_runs关联outbox；原数据保留，不复制为新任务、不执行历史命令。缺少原桥表显示not_present；独立X-Brain任务历史及无法证明归属的inbox未导入。两个历史桥表为可选schema契约，不是原生调度前置条件。
+- 原生量化分析/决策通过 recorded_agent -> run_professional；研究、审批、宏观、复盘亦使用既有Bot专业任务。原独立delegated_cognition无执行预览尚未等价迁入，不能调用真实交易周期冒充预览。原生引擎不运行旧X-Brain桥接器，不重复建设平台；保留原Bot应用发布、X-Brain外部项目及独立Classic所有权。
+- 共享记忆实际工具发现仅调用MCP tools/list，source仍为default。旧撤销回执接续不重置重试次数、不恢复旧source；原历史default事实需要实体、来源、ID与原账户内容一致，才走现有远端确认。退役索引发布记录仍需独立历史清理；未获得实际部署GBrain源码，通用合并/冲突/版本接口不伪造。账户删除仍只有依赖检查，不开放物理删除。
+- 阶段交付：源码、台账与原契约；下一阶段完成剩余业务后，再由用户统一安排运行验证。生产接管前必须核对原所有权、各writer与实际数据库、GBrain凭据/版本、历史引用、原研究工件及独立Worker；不得在本源码阶段直接启用交易授权或切换服务。本次未执行运行测试、构建、部署或实际业务。

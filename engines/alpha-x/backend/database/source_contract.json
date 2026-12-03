@@ -97,5 +97,9 @@
     "market_snapshots": {"account_id": "UInt64", "ingested_at": "DateTime64(3, 'UTC')", "payload": "String", "snapshot_id": "String", "symbol": "LowCardinality(String)", "ts": "DateTime64(3, 'UTC')", "version": "UInt64"},
     "trade_decisions": {"account_id": "UInt64", "ingested_at": "DateTime64(3, 'UTC')", "payload": "String", "run_id": "String", "snapshot_id": "String", "symbol": "LowCardinality(String)", "ts": "DateTime64(3, 'UTC')", "version": "UInt64"},
     "trade_reflections": {"account_id": "UInt64", "ingested_at": "DateTime64(3, 'UTC')", "payload": "String", "run_id": "String", "snapshot_id": "String", "symbol": "LowCardinality(String)", "ts": "DateTime64(3, 'UTC')", "version": "UInt64"}
+  },
+  "legacy_optional": {
+    "xbrain_bridge_inbox": {"agent_key": "character varying", "event_id": "character varying", "event_key": "character varying", "instance_id": "character varying", "kind": "character varying", "received_at": "timestamp without time zone", "summary": "character varying", "thread_id": "character varying"},
+    "xbrain_bridge_outbox": {"ack_event_id": "character varying", "agent_key": "character varying", "attempts": "integer", "created_at": "timestamp without time zone", "delivered_at": "timestamp without time zone", "last_error": "character varying", "next_at": "timestamp without time zone", "request_id": "character varying", "run_id": "character varying", "state": "character varying", "text": "character varying"}
   }
 }

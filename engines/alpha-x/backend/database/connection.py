@@ -123,6 +123,11 @@ def source_compatibility():
             clickhouse = {'status':'incomplete' if any(table['missing'] or table['type_mismatches'] for table in tables) else 'available','tables':tables}
         except (ClickHouseError, OSError, ValueError):
             clickhouse = {'status':'unavailable','tables':[]}
-    return {'primary':report('DATABASE_URL',read_engine,CORE_READ_COLUMNS,declared['primary']),
+    legacy = report('DATABASE_URL',read_engine,{},declared.get('legacy_optional',{}))
+    if legacy['status']=='incomplete' and all(len(table['missing'])==len(declared['legacy_optional'][table['table']])
+                                             for table in legacy['tables']):
+        legacy['status']='not_present'
+    return {'legacy_optional':legacy,
+            'primary':report('DATABASE_URL',read_engine,CORE_READ_COLUMNS,declared['primary']),
             'snapshot':report('SNAPSHOT_DATABASE_URL',snapshot_engine,SNAPSHOT_READ_COLUMNS,declared['snapshot']),
             'clickhouse':clickhouse}

@@ -97,6 +97,7 @@ export function SharedMemoryPage() {
           <p className="whitespace-pre-wrap break-words text-sm text-ink">{data.page.content}</p>
         </article>}
         {data?.writeEnabled && <MemoryForm />}
+        <MemoryCapabilities/>
         <details className="rounded-xl border border-hairline bg-card p-4" onToggle={(event) => setShowQuantHistory(event.currentTarget.open)}>
           <summary className="cursor-pointer rounded text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus">{t("sharedMemory.quantHistory")}</summary>
           {showQuantHistory && <QuantMemoryHistory />}
@@ -104,6 +105,26 @@ export function SharedMemoryPage() {
       </section>
     </div>
   </ToolPage>;
+}
+
+function MemoryCapabilities(){
+  const [busy,setBusy]=useState(false);
+  const [result,setResult]=useState<{source:string;tools:string[];complete:boolean;writeEnabled:boolean}>();
+  const [error,setError]=useState("");
+  async function discover(){
+    setBusy(true);setError("");setResult(undefined);
+    try{setResult(await api<{source:string;tools:string[];complete:boolean;writeEnabled:boolean}>("/api/shared-memory/capabilities",{timeoutMs:25_000}));}
+    catch(e){setError(e instanceof ApiError?e.message:t("sharedMemory.error"));}
+    finally{setBusy(false);}
+  }
+  return <details className="rounded-xl border border-hairline bg-card p-4 space-y-2">
+    <summary className="cursor-pointer text-sm font-medium">{t("sharedMemory.capabilities")}</summary>
+    <p className="text-xs text-ink-secondary">{t("sharedMemory.capabilitiesHelp")}</p>
+    <button className={INPUT} type="button" disabled={busy} onClick={()=>void discover()}>{t("monitoring.refresh")}</button>
+    {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
+    {result&&<><p className="text-xs">{result.source} · {result.tools.length} · {result.complete?t("sharedMemory.capabilitiesComplete"):t("sharedMemory.capabilitiesPartial")}</p>
+      <ul className="grid grid-cols-2 gap-1 text-xs break-all">{result.tools.map(name=><li key={name}>{name}</li>)}</ul></>}
+  </details>;
 }
 
 function MemoryForm() {
