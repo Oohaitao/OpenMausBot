@@ -53,6 +53,7 @@ import { approvalHeldNote, approvalHeldReason, approvalModeForOrigin, autoVerdic
 import { bindSafetyFloor, denyAtSafetyFloor, heldAtSafetyFloor, safetyFloorOn } from "./safety-floor-gate.ts";
 import { CommandAllowlistStore, commandAllowlistCandidate } from "./command-allowlist.ts";
 import { providerMcpTool, providerToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts";
+import { quantReadGrant } from "./agent-tool-policy.ts";
 import type { CommandAllowlistCandidate, CommandAllowlistResponse } from "../shared/command-allowlist.ts";
 import { claudeAccountInfo } from "./claude-accounts.ts";
 import {
@@ -6484,11 +6485,19 @@ bus.subscribe((event: RuntimeEvent) => {
       const toolAllowKey = configuredMcp === undefined
         ? null
         : providerToolAllowKey(providerInstanceId, event.tool, configuredMcp);
+      // Personal workspace owner opt-in. Preserve the existing capability,
+      // account/role checks, explicit approval and guest/room boundaries.
+      const quantReadAllowed = process.env.QUANT_READ_AUTO_APPROVE === "true" &&
+        !CLOUD_HOME && !CLOUD_TEAM && !!asker && !!providerTool && providerTool.server === "agents" &&
+        !Object.hasOwn(engineMcpServers(asker), "agents") &&
+        !guestDriven && !linkHeld && !group && !outsideWorkStaysHere(event.threadId) &&
+        !event.command && !event.commandLine && event.origin !== "output" &&
+        quantMarketForBot(asker) && quantReadGrant(event.tool, quantProfessionalRole(asker.id), chiefLevel(asker));
       const verdict = permission && asker && event.requestId
         ? heldAtSafetyFloor(event, autoVerdict(effectiveApprovalMode, event.tool, {
           requiresExplicitApproval: event.requiresExplicitApproval,
           commandAllowed: Boolean(command && commandAllowlist.matches(asker.id, command)),
-          summary: event.summary, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event), // never in a guest's turn: the folder holds its owner's memory
+          summary: event.summary, toolAllowed: quantReadAllowed || savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event), // never in a guest's turn: the folder holds its owner's memory
         }))
         : null;
       // Claude accepts --permission-mode auto for any model but silently starts in Manual where auto is unavailable (Haiku 4.5, Sonnet 4.5, an org that disabled it).
@@ -6549,7 +6558,7 @@ bus.subscribe((event: RuntimeEvent) => {
             summary,
             decision: "auto-approved",
             source: verdict.source,
-            rule: verdict.source === "tool-allowlist" ? toolAllowKey ?? undefined : undefined,
+            rule: verdict.source === "tool-allowlist" ? (quantReadAllowed ? "quant-read-policy" : toolAllowKey ?? undefined) : undefined,
           });
         })().catch(() => {
           // Never crash or manufacture a new permission request after the provider took our answer.

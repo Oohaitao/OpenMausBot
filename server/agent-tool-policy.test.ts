@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentToolAnnotations, isReadOnlyAgentTool, READ_ONLY_AGENT_TOOL_NAMES } from "./agent-tool-policy.ts";
+import { agentToolAnnotations, isReadOnlyAgentTool, READ_ONLY_AGENT_TOOL_NAMES, antigravityQuantPermissionTitle, quantReadGrant } from "./agent-tool-policy.ts";
 
 describe("built-in agent tool read policy", () => {
   it("includes only the reviewed local reads", () => {
@@ -20,6 +20,9 @@ describe("built-in agent tool read policy", () => {
       "usage_limits",
       "what_changed",
       "board_list",
+      "quant_market_read",
+      "quant_factor_read",
+      "quant_news_signals_read",
     ]);
     for (const name of READ_ONLY_AGENT_TOOL_NAMES) {
       expect(isReadOnlyAgentTool(name)).toBe(true);
@@ -46,5 +49,31 @@ describe("built-in agent tool read policy", () => {
   ])("does not infer read access for %s", (name) => {
     expect(isReadOnlyAgentTool(name)).toBe(false);
     expect(agentToolAnnotations(name)).toBeUndefined();
+  });
+});
+
+describe("owner-enabled quant read permission", () => {
+  it("normalizes the exact Antigravity permission titles", () => {
+    for (const name of ["quant_market_read", "quant_factor_read", "quant_news_signals_read", "quant_workbench", "tool_result_read"]) {
+      expect(antigravityQuantPermissionTitle("Run mcp_agents_" + name)).toBe("mcp__agents__" + name);
+    }
+    for (const title of ["Run mcp_agents_quant_memory", "Run mcp_agents_quant_workbench_extra", "shell", "Run mcp_other_quant_market_read"]) {
+      expect(antigravityQuantPermissionTitle(title)).toBeUndefined();
+    }
+  });
+  it("allows only read-only roles on the mixed workbench", () => {
+    for (const role of ["analysis", "decision", "news", "approval"]) {
+      expect(quantReadGrant("mcp__agents__quant_workbench", role, false)).toBe(true);
+      expect(quantReadGrant("mcp__agents__quant_workbench", role, true)).toBe(false);
+    }
+    for (const role of ["research", "reflection", undefined]) {
+      expect(quantReadGrant("mcp__agents__quant_workbench", role, false)).toBe(false);
+    }
+    expect(quantReadGrant("mcp__agents__quant_market_read", "research", false)).toBe(true);
+    expect(quantReadGrant("mcp__agents__quant_market_read", undefined, true)).toBe(true);
+    expect(quantReadGrant("mcp__agents__quant_market_read", undefined, false)).toBe(false);
+    expect(quantReadGrant("mcp__agents__quant_memory", "analysis", false)).toBe(false);
+    expect(quantReadGrant("mcp__other__quant_market_read", "analysis", false)).toBe(false);
+    expect(quantReadGrant("shell", "analysis", false)).toBe(false);
   });
 });
