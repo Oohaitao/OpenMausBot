@@ -10,8 +10,8 @@
 - 负责范围：A1（G02）、A2（G05）、A3（G03）、A4（G04）
 - 任务状态：
   - **A1 / G02（BLOCKED）**：已完成部署版本与已知原生 MCP 契约静态核对，接通已证实原生能力（`tools/list` schema 能力矩阵、`get_versions` 0.60.739 单源守卫、`get_links`、`remember(replaces)`、`forget`）；服务端精确源码缺失，**保持 `BLOCKED`**。
-  - **A2 / G05（DOING）**：待推进。
-  - **A3 / G03（DOING）**：待推进。
+  - **A2 / G05（CODE_DONE）**：完成四类原历史记忆（Adaptive 私有记录、已退役 `alpha-x-research-index` 研究索引、Classic 交易复盘/模式回执、生态宏观 Outbox）的来源、远端 ID、实体、本地证据及 `default` 归并目标映射，保留原始 ID 与回执，不按裸 ID 猜测，不恢复多 Source 常规业务。
+  - **A3 / G03（DOING）**：进行中。
   - **A4 / G04（DOING）**：待推进。
 
 ## 任务状态表
@@ -19,7 +19,7 @@
 | 顺序 | 父任务 | 状态 | 变更文件 / 静态核对记录 |
 |---|---|---|---|
 | A1 | G02 | BLOCKED | `server/shared-memory.ts`、`server/routes/shared-memory.ts`、`shared/shared-memory.ts`、`engines/alpha-x/backend/services/gbrain_client.py`；见下方 G02 核对明细 |
-| A2 | G05 | DOING | 计划中 |
+| A2 | G05 | CODE_DONE | `engines/alpha-x/backend/services/quant_memory.py`、`engines/alpha-x/backend/services/news_memory_outbox.py`、`shared/shared-memory.ts`；见下方 G05 映射明细 |
 | A3 | G03 | DOING | 计划中 |
 | A4 | G04 | DOING | 计划中 |
 
@@ -51,3 +51,23 @@
 ### 3. 解除 G02 BLOCKED 所需条件
 
 提供与部署版本 `0.60.739` 一致的独立 GBrain 服务端源码或可核实的官方 API/Schema 契约，以确认服务端原生语义去重、自动合并及冲突解决写接口是否存在。
+
+---
+
+## A2 · G05 历史来源与身份映射（CODE_DONE）
+
+### 1. 四类原历史记忆映射契约（`read_legacy_memory_mappings`）
+
+| 历史家族 (`origin_family`) | 原始来源 (`original_source`) | 原始实体 (`original_entity`) | 远端 ID (`remote_id`) | 本地证据 (`local_record_id` / `local_evidence_ref`) | 归并目标 (`consolidation_target`) |
+|---|---|---|---|---|---|
+| `adaptive_private` | 回执显式 `source_id`（旧 Alpha-X 为 `null`） | `{namespace}-account-{account_id}` / `alpha-arena-account-{account_id}` | `adaptive_memory_records.gbrain_id` / `delivery_receipt.memory_id` | `adaptive_memory_records.id` + `evidence_ref` | `default` / 原实体（不凭裸 ID 猜源，旧回执须 `adaptive_memory_v2` 内容核验） |
+| `retired_research_index` | `alpha-x-research-index`（已退役） | `alpha-x/research-index/account-{account_id}` | `adaptive_index_remember.delivery_receipt.memory_id` / `fact_id` | `payload.adaptive_memory_id` -> `adaptive_memory_records` | `default` / 原自适应实体，`action = retire_index_only`（绝不恢复多 Source 写入） |
+| `classic_reflection` | 回执显式 `source_id`（旧 Alpha-X 为 `null`） | `alpha-arena-account-{account_id}` | `delivery_receipt.memory_id` / `payload.memory_id` | `reflection_episodes.id` / `verification.task_id` / `idempotency_key` | `default` / `alpha-arena-account-{account_id}` |
+| `ecosystem_macro` | `receipt.source_id`（新写入显式记 `default`；旧 Alpha-X 为 `null`） | `alpha-x-openmausbot-owner-{owner_id}` 或旧 `alpha-x-{namespace}-owner-{owner_id}` | `ecosystem_memory_outbox.receipt.memory_id` | `ecosystem_memory_outbox.id` + `fact_key` -> `macro_digest_versions` | `default` / `alpha-x-openmausbot-owner-{owner_id}` |
+
+### 2. 不变量与回执保护
+
+- 保留原有 `pending_memory_receipts`、`adaptive_memory_records`、`ecosystem_memory_outbox` 字段与原始 ID，不修改历史表结构。
+- `attempts > 0` 且缺少远端 `memory_id` 的记录统一标记 `remote_id_unverified` / `retired_source_unverified`，禁止按裸 ID 猜测。
+- 新投递的 `news_memory_outbox.py` 显式持久化 `source_id = "default"`、`entity` 与 `producer = "OpenMausBot"`。
+- `read_quant_memory_history` 同快照返回 `legacy_mappings`、`mapping_summary`、`identities`，供 G03 清理与 G04 页面复用。

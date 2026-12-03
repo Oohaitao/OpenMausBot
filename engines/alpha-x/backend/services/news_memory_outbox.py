@@ -34,9 +34,10 @@ def deliver_macro_memory():
         state, due = 'PENDING', now + min(3600, 15 * 2 ** min(row['attempts'] + 1, 8))
         try:
             require_owned_account(row['account_id'], row['owner_id'], connection=connection)
+            entity = f'alpha-x-openmausbot-owner-{row["owner_id"]}'
             key = f'openmausbot:macro:{row["owner_id"]}:{row["account_id"]}:{row["fact_key"]}'
             result = call_memory_tool('remember', {
-                'entity': f'alpha-x-openmausbot-owner-{row["owner_id"]}', 'infer_entity': False,
+                'entity': entity, 'infer_entity': False,
                 'kind': 'belief', 'visibility': 'private', 'content_origin': 'inferred',
                 'provenance': row['fact_key'], 'fact': canonical_json(row['payload']),
                 'request_id': str(uuid5(NAMESPACE_URL, key)),
@@ -47,7 +48,8 @@ def deliver_macro_memory():
                     or result.get('status') not in ('inserted', 'duplicate', 'superseded')
                     or type(remote_id) not in (str, int) or not 0 < len(str(remote_id)) <= 100):
                 raise MemoryUnavailable('GBRAIN_MACRO_WRITE_NOT_COMMITTED')
-            state, receipt = 'DELIVERED', {'memory_id': str(remote_id)}
+            state = 'DELIVERED'
+            receipt = {'memory_id': str(remote_id), 'source_id': SOURCE, 'entity': entity, 'producer': 'OpenMausBot'}
         except MemoryUnavailable as error:
             receipt = {'error_code': str(error)}
         except HTTPException as error:

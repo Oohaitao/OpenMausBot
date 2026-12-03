@@ -120,4 +120,46 @@ export interface QuantMemoryHistory {
     identity_status?:string;
   }>;
   matured_outcomes:Array<{id:string;target_id:string;cutoff:number;horizon_seconds:number;symbol:string;available_at:number;interpretation:string}>;
+  legacy_mappings?: QuantMemoryLegacyMapping[];
+  mapping_summary?: QuantMemoryMappingSummary | null;
+  identities?: QuantMemoryIdentities | null;
+}
+
+export interface QuantMemoryIdentities {
+  adaptive_entity: string;
+  classic_entity: string;
+  retired_index_entity: string;
+  ecosystem_entities: string[];
+  canonical_source: "default";
+  retired_sources: string[];
+}
+
+export interface QuantMemoryLegacyMapping {
+  mapping_id: string;
+  origin_family: "adaptive_private" | "retired_research_index" | "classic_reflection" | "ecosystem_macro";
+  original_source: string | null;
+  original_entity: string;
+  remote_id: string | null;
+  local_record_id: string | null;
+  local_evidence_ref: string;
+  local_evidence_status: string;
+  receipt_id: string | null;
+  receipt_operation: string | null;
+  receipt_status: string | null;
+  receipt_confirmation: string | null;
+  receipt_error: string | null;
+  identity_status: string;
+  consolidation_target: {
+    source_id: "default";
+    entity: string;
+    action: string;
+  };
+}
+
+export interface QuantMemoryMappingSummary {
+  total: number;
+  by_family: Record<string, number>;
+  by_identity_status: Record<string, number>;
+  retired_index_published: number;
+  unverified_remote_ids: number;
 }

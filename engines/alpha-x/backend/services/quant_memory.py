@@ -19,6 +19,41 @@ from services.reflection_evidence import candidate_payload
 MEMORY_TYPES = ('factor_regime_insight', 'strategy_research_finding', 'strategy_failure_pattern',
                 'strategy_lifecycle_lesson')
 RESEARCH_STATES = ('COMPLETED', 'FAILED')
+RETIRED_INDEX_SOURCE = 'alpha-x-research-index'
+CLASSIC_OPERATIONS = ('remember_trade_lesson', 'remember_pattern', 'correct_memory', 'withdraw_memory')
+
+
+def _adaptive_entity(account_id):
+    return os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive').replace(':', '-') + f'-account-{account_id}'
+
+
+def _classic_entity(account_id):
+    return f'alpha-arena-account-{account_id}'
+
+
+def _retired_index_entity(account_id):
+    return f'alpha-x/research-index/account-{account_id}'
+
+
+def _ecosystem_entities(owner_id):
+    scope = os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive')
+    legacy_slug = f'alpha-x-{scope.replace(":", "-")}-owner-{owner_id}'
+    return list(dict.fromkeys([
+        f'alpha-x-openmausbot-owner-{owner_id}',
+        f'alpha-x-{scope}-owner-{owner_id}',
+        legacy_slug,
+    ]))
+
+
+def account_memory_identities(owner_id, account_id):
+    return {
+        'adaptive_entity': _adaptive_entity(account_id),
+        'classic_entity': _classic_entity(account_id),
+        'retired_index_entity': _retired_index_entity(account_id),
+        'ecosystem_entities': _ecosystem_entities(owner_id),
+        'canonical_source': SOURCE,
+        'retired_sources': [RETIRED_INDEX_SOURCE],
+    }
 
 
 @cache
@@ -176,6 +211,299 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote}
 
 
+def _legacy_mappings_in_connection(connection, owner_id, account_id, *, limit=200):
+    args = {'owner': owner_id, 'account': account_id, 'limit': limit}
+    identities = account_memory_identities(owner_id, account_id)
+    now = int(time.time())
+    mappings = []
+
+    adaptive_rows = connection.execute(text('''
+        SELECT m.id, m.entity, m.engine_type, m.evidence_ref, m.content_hash, m.gbrain_id,
+               m.revoked_at, m.expires_at,
+               rem.id AS remember_id, rem.status AS remember_status, rem.attempts AS remember_attempts,
+               rem.payload ->> 'source_id' AS remember_source_id,
+               rem.payload -> 'delivery_receipt' ->> 'memory_id' AS remember_remote_id,
+               fgt.id AS forget_id, fgt.status AS forget_status, fgt.error_code AS forget_error,
+               fgt.payload ->> 'identity_proof' AS forget_identity_proof,
+               fgt.payload -> 'delivery_receipt' ->> 'confirmation' AS forget_confirmation
+        FROM adaptive_memory_records AS m
+        LEFT JOIN LATERAL (
+            SELECT id, status, attempts, payload FROM pending_memory_receipts
+            WHERE account_id = :account AND operation = 'adaptive_remember'
+              AND payload ->> 'adaptive_memory_id' = m.id
+            ORDER BY updated_at DESC, id DESC LIMIT 1
+        ) AS rem ON true
+        LEFT JOIN LATERAL (
+            SELECT id, status, error_code, payload FROM pending_memory_receipts
+            WHERE account_id = :account AND operation = 'adaptive_forget'
+              AND payload ->> 'adaptive_memory_id' = m.id
+            ORDER BY updated_at DESC, id DESC LIMIT 1
+        ) AS fgt ON true
+        WHERE m.account_id = :account
+        ORDER BY m.created_at DESC, m.id LIMIT :limit
+    '''), args).mappings().all()
+    for row in adaptive_rows:
+        remote_id = row['gbrain_id'] or row['remember_remote_id']
+        recorded_source = row['remember_source_id']
+        if row['forget_status'] == 'succeeded' and row['forget_confirmation'] in (
+                'REMOTE_FORGET_COMMITTED', 'LOCAL_ONLY_NO_DELIVERY_ATTEMPT'):
+            identity_status = 'revoked_confirmed'
+            action = 'revoked_confirmed'
+        elif not remote_id:
+            if (row['remember_attempts'] or 0) > 0:
+                identity_status = 'remote_id_unverified'
+                action = 'reconcile_before_cleanup'
+            else:
+                identity_status = 'local_only'
+                action = 'local_only'
+        elif recorded_source == SOURCE or row['forget_identity_proof'] == 'DEFAULT_RECALL_MATCHED_LEGACY_FACT':
+            identity_status = 'recorded_default'
+            action = 'verify_then_revoke' if row['revoked_at'] is not None else 'retain_in_default'
+        elif recorded_source and recorded_source != SOURCE:
+            identity_status = 'retired_source'
+            action = 'retire_only'
+        else:
+            identity_status = 'legacy_default_requires_content_proof'
+            action = 'verify_then_revoke' if row['revoked_at'] is not None else 'retain_in_default'
+        local_status = 'revoked' if row['revoked_at'] is not None else (
+            'expired' if row['expires_at'] is not None and row['expires_at'] <= now else 'verified_present')
+        mappings.append({
+            'mapping_id': f'adaptive:{row["id"]}',
+            'origin_family': 'adaptive_private',
+            'original_source': recorded_source,
+            'original_entity': row['entity'],
+            'remote_id': remote_id,
+            'local_record_id': row['id'],
+            'local_evidence_ref': row['evidence_ref'],
+            'local_evidence_status': local_status,
+            'receipt_id': row['forget_id'] or row['remember_id'],
+            'receipt_operation': 'adaptive_forget' if row['forget_id'] else ('adaptive_remember' if row['remember_id'] else None),
+            'receipt_status': row['forget_status'] or row['remember_status'],
+            'receipt_confirmation': row['forget_confirmation'] or row['forget_identity_proof'],
+            'receipt_error': row['forget_error'],
+            'identity_status': identity_status,
+            'consolidation_target': {'source_id': SOURCE, 'entity': row['entity'], 'action': action},
+        })
+
+    retired_rows = connection.execute(text('''
+        SELECT pub.id, pub.idempotency_key, pub.status, pub.attempts, pub.error_code,
+               pub.payload ->> 'adaptive_memory_id' AS local_memory_id,
+               COALESCE(pub.payload ->> 'index_source', pub.payload ->> 'source_id') AS index_source,
+               pub.payload -> 'delivery_receipt' ->> 'memory_id' AS remote_id,
+               m.entity AS local_entity, m.evidence_ref, m.revoked_at,
+               w.id AS withdraw_id, w.status AS withdraw_status, w.error_code AS withdraw_error,
+               w.payload ->> 'fact_id' AS withdraw_fact_id,
+               w.payload -> 'delivery_receipt' ->> 'confirmation' AS withdraw_confirmation
+        FROM pending_memory_receipts AS pub
+        LEFT JOIN adaptive_memory_records AS m
+            ON m.account_id = pub.account_id AND m.id = pub.payload ->> 'adaptive_memory_id'
+        LEFT JOIN pending_memory_receipts AS w
+            ON w.account_id = pub.account_id AND w.operation = 'adaptive_index_forget'
+           AND w.idempotency_key = 'adaptive-index-forget:' || (pub.payload ->> 'adaptive_memory_id')
+        WHERE pub.account_id = :account AND pub.operation = 'adaptive_index_remember'
+        ORDER BY pub.updated_at DESC, pub.id DESC LIMIT :limit
+    '''), args).mappings().all()
+    for row in retired_rows:
+        remote_id = row['remote_id'] or row['withdraw_fact_id']
+        if row['withdraw_status'] == 'succeeded' and row['withdraw_confirmation'] == 'RETIRED_INDEX_FORGET_COMMITTED':
+            identity_status = 'retired_source_confirmed_withdrawn'
+            action = 'retired_withdrawn'
+        elif row['status'] == 'succeeded' and remote_id:
+            identity_status = 'retired_source_published'
+            action = 'retire_index_only'
+        elif row['status'] == 'cancelled' and (row['attempts'] or 0) == 0:
+            identity_status = 'retired_source_cancelled'
+            action = 'local_only'
+        elif (row['attempts'] or 0) > 0 and not remote_id:
+            identity_status = 'retired_source_unverified'
+            action = 'reconcile_before_cleanup'
+        else:
+            identity_status = 'retired_source_pending'
+            action = 'retire_index_only'
+        local_status = ('local_record_missing' if row['evidence_ref'] is None else
+                        'linked_revoked' if row['revoked_at'] is not None else 'linked_active')
+        mappings.append({
+            'mapping_id': f'retired_index:{row["id"]}',
+            'origin_family': 'retired_research_index',
+            'original_source': row['index_source'] or RETIRED_INDEX_SOURCE,
+            'original_entity': identities['retired_index_entity'],
+            'remote_id': remote_id,
+            'local_record_id': row['local_memory_id'],
+            'local_evidence_ref': row['evidence_ref'] or row['idempotency_key'],
+            'local_evidence_status': local_status,
+            'receipt_id': row['withdraw_id'] or row['id'],
+            'receipt_operation': 'adaptive_index_forget' if row['withdraw_id'] else 'adaptive_index_remember',
+            'receipt_status': row['withdraw_status'] or row['status'],
+            'receipt_confirmation': row['withdraw_confirmation'],
+            'receipt_error': row['withdraw_error'] or row['error_code'],
+            'identity_status': identity_status,
+            'consolidation_target': {
+                'source_id': SOURCE,
+                'entity': row['local_entity'] or identities['adaptive_entity'],
+                'action': action,
+            },
+        })
+
+    classic_rows = connection.execute(text('''
+        SELECT p.id, p.idempotency_key, p.operation, p.status, p.attempts, p.error_code,
+               p.payload ->> 'source_id' AS source_id,
+               COALESCE(p.payload -> 'delivery_receipt' ->> 'memory_id', p.payload ->> 'memory_id') AS remote_id,
+               p.payload -> 'provenance' ->> 'trade_id' AS trade_id,
+               p.payload -> 'provenance' ->> 'reflection_run_id' AS reflection_run_id,
+               p.payload -> 'provenance' ->> 'source' AS provenance_source,
+               p.payload -> 'verification' ->> 'task_id' AS validation_task_id,
+               e.id AS episode_id,
+               fgt.id AS forget_id, fgt.status AS forget_status, fgt.error_code AS forget_error,
+               fgt.payload -> 'delivery_receipt' ->> 'confirmation' AS forget_confirmation
+        FROM pending_memory_receipts AS p
+        LEFT JOIN reflection_episodes AS e
+            ON e.account_id = p.account_id AND e.trade_id = p.payload -> 'provenance' ->> 'trade_id'
+           AND (p.payload -> 'provenance' ->> 'reflection_run_id' IS NULL
+                OR e.reflection_run_id = p.payload -> 'provenance' ->> 'reflection_run_id')
+        LEFT JOIN pending_memory_receipts AS fgt
+            ON fgt.account_id = p.account_id AND fgt.operation = 'adaptive_forget'
+           AND fgt.idempotency_key = 'classic-forget:' || p.account_id || ':' ||
+               COALESCE(p.payload -> 'delivery_receipt' ->> 'memory_id', p.payload ->> 'memory_id', '')
+        WHERE p.account_id = :account
+          AND p.operation IN ('remember_trade_lesson', 'remember_pattern', 'correct_memory', 'withdraw_memory')
+        ORDER BY p.updated_at DESC, p.id DESC LIMIT :limit
+    '''), args).mappings().all()
+    for row in classic_rows:
+        remote_id = row['remote_id']
+        if row['forget_status'] == 'succeeded' and row['forget_confirmation'] == 'REMOTE_FORGET_COMMITTED':
+            identity_status = 'revoked_confirmed'
+            action = 'revoked_confirmed'
+        elif not remote_id:
+            if (row['attempts'] or 0) > 0:
+                identity_status = 'remote_id_unverified'
+                action = 'reconcile_before_cleanup'
+            else:
+                identity_status = 'local_only'
+                action = 'local_only'
+        elif row['source_id'] == SOURCE:
+            identity_status = 'recorded_default'
+            action = 'retain_in_default'
+        else:
+            identity_status = 'legacy_default_requires_content_proof'
+            action = 'retain_in_default'
+        if row['episode_id']:
+            local_record_id = row['episode_id']
+            local_evidence_ref = f'trade:{row["trade_id"]}' if row['trade_id'] else row['idempotency_key']
+            local_status = 'episode_linked'
+        elif row['validation_task_id']:
+            local_record_id = row['validation_task_id']
+            local_evidence_ref = f'validation:{row["validation_task_id"]}'
+            local_status = 'validation_linked'
+        elif row['provenance_source'] == 'manual':
+            local_record_id = row['id']
+            local_evidence_ref = row['idempotency_key']
+            local_status = 'manual_entry'
+        else:
+            local_record_id = row['id']
+            local_evidence_ref = row['idempotency_key']
+            local_status = 'receipt_only'
+        mappings.append({
+            'mapping_id': f'classic:{row["id"]}',
+            'origin_family': 'classic_reflection',
+            'original_source': row['source_id'],
+            'original_entity': identities['classic_entity'],
+            'remote_id': remote_id,
+            'local_record_id': local_record_id,
+            'local_evidence_ref': local_evidence_ref,
+            'local_evidence_status': local_status,
+            'receipt_id': row['forget_id'] or row['id'],
+            'receipt_operation': 'adaptive_forget' if row['forget_id'] else row['operation'],
+            'receipt_status': row['forget_status'] or row['status'],
+            'receipt_confirmation': row['forget_confirmation'],
+            'receipt_error': row['forget_error'] or row['error_code'],
+            'identity_status': identity_status,
+            'consolidation_target': {'source_id': SOURCE, 'entity': identities['classic_entity'], 'action': action},
+        })
+
+    ecosystem_rows = connection.execute(text('''
+        SELECT o.id, o.fact_key, o.state, o.attempts,
+               o.payload ->> 'digest_id' AS digest_id,
+               o.receipt ->> 'memory_id' AS remote_id,
+               o.receipt ->> 'source_id' AS source_id,
+               o.receipt ->> 'entity' AS entity,
+               o.receipt ->> 'producer' AS producer,
+               o.receipt ->> 'confirmation' AS confirmation,
+               o.receipt ->> 'error_code' AS error_code,
+               d.id AS matched_digest_id
+        FROM ecosystem_memory_outbox AS o
+        LEFT JOIN macro_digest_versions AS d
+            ON d.id = o.payload ->> 'digest_id' AND d.owner_id = o.owner_id
+        WHERE o.owner_id = :owner AND o.account_id = :account
+        ORDER BY o.id DESC LIMIT :limit
+    '''), args).mappings().all()
+    for row in ecosystem_rows:
+        remote_id = row['remote_id']
+        origin_entity = row['entity'] or (
+            identities['ecosystem_entities'][0] if row['producer'] == 'OpenMausBot'
+            else identities['ecosystem_entities'][1]
+        )
+        if row['state'] == 'FORGOTTEN' and row['confirmation'] == 'REMOTE_FORGET_COMMITTED':
+            identity_status = 'revoked_confirmed'
+            action = 'revoked_confirmed'
+        elif row['state'] == 'CANCELLED' and (row['attempts'] or 0) == 0 and not remote_id:
+            identity_status = 'local_only'
+            action = 'local_only'
+        elif not remote_id:
+            if (row['attempts'] or 0) > 0:
+                identity_status = 'remote_id_unverified'
+                action = 'reconcile_before_cleanup'
+            else:
+                identity_status = 'local_only'
+                action = 'local_only'
+        elif row['source_id'] == SOURCE:
+            identity_status = 'recorded_default'
+            action = 'retain_in_default'
+        else:
+            identity_status = 'legacy_default_requires_content_proof'
+            action = 'retain_in_default'
+        mappings.append({
+            'mapping_id': f'ecosystem:{row["id"]}',
+            'origin_family': 'ecosystem_macro',
+            'original_source': row['source_id'],
+            'original_entity': origin_entity,
+            'remote_id': remote_id,
+            'local_record_id': row['id'],
+            'local_evidence_ref': row['fact_key'],
+            'local_evidence_status': 'digest_linked' if row['matched_digest_id'] else 'outbox_only',
+            'receipt_id': row['id'],
+            'receipt_operation': 'ecosystem_macro_outbox',
+            'receipt_status': row['state'],
+            'receipt_confirmation': row['confirmation'],
+            'receipt_error': row['error_code'],
+            'identity_status': identity_status,
+            'consolidation_target': {'source_id': SOURCE, 'entity': identities['ecosystem_entities'][0], 'action': action},
+        })
+
+    by_family = {}
+    by_status = {}
+    for item in mappings:
+        by_family[item['origin_family']] = by_family.get(item['origin_family'], 0) + 1
+        by_status[item['identity_status']] = by_status.get(item['identity_status'], 0) + 1
+    summary = {
+        'total': len(mappings),
+        'by_family': by_family,
+        'by_identity_status': by_status,
+        'retired_index_published': by_status.get('retired_source_published', 0),
+        'unverified_remote_ids': by_status.get('remote_id_unverified', 0) + by_status.get('retired_source_unverified', 0),
+    }
+    return {'identities': identities, 'summary': summary, 'items': mappings}
+
+
+def read_legacy_memory_mappings(owner_id, account_id, *, connection=None, limit=200):
+    """Map legacy sources, remote IDs, entities, local evidence and default consolidation targets."""
+    if connection is not None:
+        require_owned_account(account_id, owner_id, connection=connection)
+        return _legacy_mappings_in_connection(connection, owner_id, account_id, limit=limit)
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as conn:
+        require_owned_account(account_id, owner_id, connection=conn)
+        return _legacy_mappings_in_connection(conn, owner_id, account_id, limit=limit)
+
+
 def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60):
     params = {'account': account_id, 'memory_id': memory_id or '', 'limit': limit}
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
@@ -227,8 +555,16 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
                 AND event.available_at <= :now
             ORDER BY event.available_at DESC, outcome.id LIMIT :limit
         '''), {**params, 'owner': owner_id, 'now': int(time.time())}).mappings().all() if memory_id is None else []
-    return {'items': [dict(row) for row in records], 'episodes': [dict(row) for row in episodes],
-            'legacy_receipts': [dict(row) for row in old_receipts], 'matured_outcomes': [dict(row) for row in outcomes]}
+        legacy = _legacy_mappings_in_connection(connection, owner_id, account_id, limit=limit) if memory_id is None else None
+    return {
+        'items': [dict(row) for row in records],
+        'episodes': [dict(row) for row in episodes],
+        'legacy_receipts': [dict(row) for row in old_receipts],
+        'matured_outcomes': [dict(row) for row in outcomes],
+        'legacy_mappings': legacy['items'] if legacy else [],
+        'mapping_summary': legacy['summary'] if legacy else None,
+        'identities': legacy['identities'] if legacy else None,
+    }
 
 
 def publish_research_memory(owner_id, account_id, job_id):
