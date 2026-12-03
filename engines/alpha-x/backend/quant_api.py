@@ -38,11 +38,11 @@ from services.live_market import live_market
 from services.market_ticker import market_ticker
 from services.market_chart import chart_workspace,market_intelligence
 from services.market_context import market_context
-from services.market_evidence import list_account_timeline, list_market_snapshots, read_account_timeline, read_market_evidence
+from services.market_evidence import list_account_timeline, list_market_snapshots, read_account_timeline, read_market_evidence,timeline_snapshot,run_evidence,locate_snapshot
 from services.market_regime import market_regime
 from services.native_initialization import cancel as cancel_initialization, initialize
 from services.native_research_schedule import ResearchScheduleWrite, read_schedule, save_schedule
-from services.quant_diagnostics import diagnostics
+from services.quant_diagnostics import diagnostics,current_system_logs,install_system_logging,diagnostic_detail
 from services.python_laboratory import (
     listing as list_python_experiments, experiment_detail, hide_experiment_history, read_experiment_artifact,
 )
@@ -57,7 +57,7 @@ from services.research_jobs import (
 )
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
-from services.service_health import store_health
+from services.service_health import store_health,quant_runtime_configuration
 from services.strategy_evidence import strategy_evidence, research_rankings
 from services.strategy_match_preview import match_preview, publish_match
 from services.entry_candidate_service import preview as entry_pool_preview
@@ -230,7 +230,16 @@ def require_bot(authorization: Annotated[str | None, Header()] = None):
         raise HTTPException(401, 'Invalid quant engine credential')
 
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(require_bot)])
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def lifespan(app):
+    install_system_logging("quant_api")
+    yield
+
+
+app = FastAPI(lifespan=lifespan,docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(require_bot)])
 app.include_router(news_signal_router)
 app.include_router(trading_router)
 app.include_router(quant_memory_router)
@@ -244,6 +253,11 @@ def health():
 @app.get('/health/services')
 async def health_services():
     return {'status': 'available', 'services': await store_health()}
+
+
+@app.get('/settings/runtime')
+def runtime_configuration():
+    return quant_runtime_configuration()
 
 
 @app.get('/accounts')
@@ -261,6 +275,46 @@ def quant_diagnostics(account_id: AccountId, x_quant_user_id: QuantUserId,
                       keyword: Annotated[str|None,Query(max_length=160)]=None,
                       offset: Annotated[int,Query(ge=0)]=0):
     return diagnostics(x_quant_user_id,account_id,since,limit,until=until,source=source,level=level,keyword=keyword,offset=offset)
+
+
+@app.get('/diagnostics/stream')
+async def diagnostics_stream(request:Request,account_id:AccountId,x_quant_user_id:QuantUserId,
+                      since:Annotated[int,Query(ge=0,le=253402300799)],
+                      limit:Annotated[int,Query(ge=1,le=200)]=25,
+                      until:Annotated[int|None,Query(ge=0,le=253402300799)]=None,
+                      source:Literal['engine','research','professional','agent','execution','memory','matching','legacy_execution']|None=None,
+                      level:Literal['INFO','WARNING','ERROR','SUCCESS']|None=None,
+                      keyword:Annotated[str|None,Query(max_length=160)]=None,
+                      offset:Annotated[int,Query(ge=0)]=0):
+    await run_in_threadpool(require_owned_account,account_id,x_quant_user_id)
+    async def events():
+        previous=None
+        while not await request.is_disconnected():
+            snapshot=await run_in_threadpool(diagnostics,x_quant_user_id,account_id,since,limit,
+                until=until,source=source,level=level,keyword=keyword,offset=offset)
+            signature=digest(snapshot)
+            if signature!=previous:
+                yield 'data: '+json.dumps({'kind':'snapshot' if previous is None else 'update','snapshot':snapshot},allow_nan=False)+'\n\n'
+                previous=signature
+            else:
+                yield 'data: {"kind":"heartbeat"}\n\n'
+            await asyncio.sleep(5)
+    return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
+
+
+@app.get('/diagnostics/detail')
+def read_diagnostic_detail(account_id:AccountId,x_quant_user_id:QuantUserId,
+                           source:Literal['engine','research','professional','agent','execution','memory','matching','legacy_execution'],
+                           id:Annotated[str,Query(min_length=1,max_length=100)]):
+    return diagnostic_detail(x_quant_user_id,account_id,source,id)
+
+
+@app.get('/diagnostics/system')
+def system_diagnostics(level:Literal['INFO','WARNING','ERROR']|None=None,
+                       category:Literal['price_update','system_error','system_event']|None=None,
+                       keyword:Annotated[str|None,Query(max_length=160)]=None,
+                       limit:Annotated[int,Query(ge=1,le=500)]=100):
+    return current_system_logs(level=level,category=category,keyword=keyword,limit=limit)
 
 
 @app.get('/market/catalog')
@@ -400,6 +454,24 @@ def market_timeline(account_id: AccountId, x_quant_user_id: QuantUserId, source:
 def market_timeline_detail(account_id: AccountId, x_quant_user_id: QuantUserId, symbol: Symbol, source: MarketSource, snapshot: UUID):
     require_owned_account(account_id, x_quant_user_id)
     return read_account_timeline(account_id, symbol, source, str(snapshot))
+
+
+@app.get('/collection/snapshot-location')
+def snapshot_location(account_id:AccountId,x_quant_user_id:QuantUserId,snapshot:UUID):
+    require_owned_account(account_id,x_quant_user_id)
+    return locate_snapshot(account_id,str(snapshot))
+
+
+@app.get('/collection/snapshot-evidence')
+def snapshot_evidence(account_id:AccountId,x_quant_user_id:QuantUserId,symbol:Symbol,source:MarketSource,snapshot:UUID):
+    require_owned_account(account_id,x_quant_user_id)
+    return timeline_snapshot(account_id,symbol,source,str(snapshot))
+
+
+@app.get('/collection/run-evidence')
+def saved_run_evidence(account_id:AccountId,x_quant_user_id:QuantUserId,run_id:UUID):
+    require_owned_account(account_id,x_quant_user_id)
+    return run_evidence(account_id,str(run_id))
 
 
 @app.get('/strategy/templates')

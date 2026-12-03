@@ -18,6 +18,8 @@ from services.canonical_market.realtime_cache import RESEARCH_WORKER_KEY, write_
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("research_worker")
     if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL'):
         raise SystemExit('Strategy writer is not configured')
     require_research_dispatch_owner()

@@ -109,6 +109,8 @@ class Runtime:
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("live_risk_observation_worker")
     if not owns_dispatch() or market_redis() is None:
         raise SystemExit('Live risk observation is not configured')
     Runtime().run()

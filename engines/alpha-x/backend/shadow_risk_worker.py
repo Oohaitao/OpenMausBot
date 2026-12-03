@@ -136,6 +136,8 @@ class ShadowRiskRuntime:
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("shadow_risk_worker")
     if not owns_dispatch() or not os.getenv('QUANT_TRADING_WRITE_DATABASE_URL') or not market_redis():
         raise SystemExit('Native shadow risk dispatcher is not configured')
     ShadowRiskRuntime().run()

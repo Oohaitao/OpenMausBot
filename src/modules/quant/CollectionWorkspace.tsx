@@ -21,7 +21,7 @@ export function CollectionWorkspace() {
   const [source, setSource] = useState<QuantSource>();
   const [rangeDays, setRangeDays] = useState("7");
   const [streamId, setStreamId] = useState<QuantStreamId>("klines");
-  const [showTimeline, setShowTimeline] = useState(false);
+  const [showTimeline, setShowTimeline] = useState(()=>new URLSearchParams(location.hash.split("?")[1]).has("snapshot"));
   const [revision, refresh] = useState(0);
   const query = new URLSearchParams({ days: rangeDays, ...(source ? { source } : {}) });
   const response = useQuantQuery<QuantCollectionStatus>("/api/quant/collection/status?" + query, revision, LISTS, 15_000);
@@ -67,7 +67,7 @@ export function CollectionWorkspace() {
         <div><dt className="text-xs text-ink-secondary">{t("collection.cutoff")}</dt><dd>{time(data.cutoff)}</dd></div>
       </dl>
       <CollectionSettings key={data.source} data={data} saved={() => refresh((value) => value + 1)} />
-      <details className={SECTION} onToggle={(event) => setShowTimeline(event.currentTarget.open)}>
+      <details className={SECTION} open={showTimeline} onToggle={(event) => setShowTimeline(event.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold text-ink">{t("collection.timeline")}</summary>
         {showTimeline && <CollectionTimeline key={data.source} source={data.source} revision={revision} />}
       </details>

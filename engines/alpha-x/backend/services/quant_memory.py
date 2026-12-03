@@ -181,17 +181,17 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account_id, owner_id, connection=connection)
         records = connection.execute(text('''
-            SELECT memory.id, memory.entity, memory.scope, memory.memory_type, memory.symbol, memory.market_source,
+            SELECT memory.id, memory.entity, memory.scope, memory.engine_type, memory.memory_type, memory.symbol, memory.market_source,
                    memory.evidence_ref, memory.evidence_origin, memory.verification_status, memory.content_hash,
                    memory.created_at, memory.verified_at, memory.revoked_at, memory.expires_at, memory.gbrain_id,
                    memory.payload ->> 'finding' AS finding, receipt.id AS receipt_id,
-                   receipt.status AS receipt_status, receipt.error_code AS receipt_error,
+                   receipt.status AS receipt_status, receipt.error_code AS receipt_error,receipt.operation AS receipt_operation,
                    receipt.payload -> 'delivery_receipt' ->> 'received_at' AS receipt_delivered_at
             FROM adaptive_memory_records AS memory
             LEFT JOIN LATERAL (
-                SELECT id, status, error_code, payload FROM pending_memory_receipts
+                SELECT id, status, error_code, payload, operation FROM pending_memory_receipts
                 WHERE account_id = :account AND payload ->> 'adaptive_memory_id' = memory.id
-                ORDER BY updated_at DESC, id DESC LIMIT 1
+                ORDER BY (operation='adaptive_forget') DESC,updated_at DESC, id DESC LIMIT 1
             ) AS receipt ON true
             WHERE memory.account_id = :account AND (:memory_id = '' OR memory.id = :memory_id)
             ORDER BY memory.created_at DESC, memory.id LIMIT :limit
@@ -204,8 +204,11 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
             SELECT id, operation, status, error_code, updated_at,
                    COALESCE(payload -> 'delivery_receipt' ->> 'memory_id', payload ->> 'memory_id') AS memory_id,
                    payload -> 'delivery_receipt' ->> 'received_at' AS delivered_at,
-                   payload -> 'provenance' ->> 'trade_id' AS trade_id
-            FROM pending_memory_receipts WHERE account_id = :account AND operation IN ('remember_trade_lesson','remember_pattern')
+                   payload -> 'provenance' ->> 'trade_id' AS trade_id,
+                   COALESCE(payload->>'source_id',payload->>'index_source') AS source_id,
+                   payload->>'adaptive_memory_id' AS local_memory_id,
+                   payload->'delivery_receipt'->>'confirmation' AS confirmation
+            FROM pending_memory_receipts WHERE account_id = :account AND operation IN ('remember_trade_lesson','remember_pattern','adaptive_forget','adaptive_index_remember','adaptive_index_forget')
             ORDER BY updated_at DESC, id DESC LIMIT :limit
         '''), params).mappings().all() if memory_id is None else []
         outcomes = connection.execute(text('''
@@ -344,7 +347,7 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
     if not symbol or source not in ('binance', 'hyperliquid'):
         return {'status': 'UNAVAILABLE', 'reason': 'MEMORY_SOURCE_MISSING'}
     content_hash = digest(payload)
-    identity = f'adaptive:{evidence_ref}:{content_hash}'
+    identity = f'adaptive:{account_id}:{evidence_ref}:{content_hash}'
     now = int(time.time())
     record = {'id': str(uuid5(NAMESPACE_URL, identity)), 'account': account_id,
               'entity': f'alpha-arena-account-{account_id}' if engine_type=='CONFIG_DRIVEN' else os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive').replace(':', '-') + f'-account-{account_id}',
@@ -353,11 +356,11 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
               'evidence_ref': evidence_ref, 'hash': content_hash, 'payload': canonical_json(payload), 'now': now,
               'expires_at': now + ttl if ttl is not None else None}
     existing = connection.execute(text('''
-            SELECT id, gbrain_id FROM adaptive_memory_records
+            SELECT id, gbrain_id, revoked_at FROM adaptive_memory_records
             WHERE account_id = :account AND evidence_ref = :evidence_ref ORDER BY created_at, id LIMIT 1
     '''), record).mappings().one_or_none()
     if existing is not None:
-        return {'status': 'RECORDED', 'memory_id': existing.id, 'gbrain_id': existing.gbrain_id}
+        return {'status': 'REVOKED' if existing.revoked_at else 'RECORDED', 'memory_id': existing.id, 'gbrain_id': existing.gbrain_id}
     connection.execute(text('''
             INSERT INTO adaptive_memory_records (
                 id, account_id, engine_type, scope, entity, memory_type, symbol, market_source, evidence_ref,
@@ -450,9 +453,105 @@ def _deliver_classic_pending(connection):
     return True
 
 
+def revoke_memory(owner,account,memory_id):
+    now=int(time.time())
+    with _memory_write_engine().begin() as connection:
+        require_owned_account(account,owner,connection=connection)
+        args={'account':account,'id':memory_id,'now':now}
+        row=connection.execute(text("""
+            SELECT id,symbol,entity,engine_type,scope,revoked_at,gbrain_id FROM adaptive_memory_records
+            WHERE account_id=:account AND id=:id FOR UPDATE
+        """),args).mappings().one_or_none()
+        if row is None or row['scope']!='ACCOUNT_PRIVATE':
+            raise ValueError('MEMORY_NOT_OWNED')
+        entity=os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive').replace(':','-')+f'-account-{account}'
+        if row['engine_type']!='FACTOR_DRIVEN' or row['entity']!=entity:
+            raise ValueError('MEMORY_SCOPE_MISMATCH')
+        if row['revoked_at'] is None:
+            connection.execute(text('UPDATE adaptive_memory_records SET revoked_at=:now WHERE account_id=:account AND id=:id'),args)
+            connection.execute(text("""
+                INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,occurred_at,available_at,payload)
+                VALUES(:event,:owner,:account,:symbol,'MEMORY_REVOKED','memory',:id,:key,:now,:now,CAST(:payload AS json))
+                ON CONFLICT(event_key) DO NOTHING
+            """),{**args,'event':str(uuid5(NAMESPACE_URL,'memory-revoked:'+memory_id)),
+                'owner':owner,'symbol':row['symbol'],'key':'memory-revoked:'+memory_id,'payload':canonical_json({'reason':'user_revoked'})})
+        connection.execute(text("""
+            UPDATE pending_memory_receipts SET status='cancelled',updated_at=timezone('UTC',now())
+            WHERE account_id=:account AND payload->>'adaptive_memory_id'=:id
+              AND operation IN ('adaptive_remember','adaptive_index_remember') AND status!='succeeded'
+        """),args)
+        key='adaptive-forget:'+memory_id
+        connection.execute(text("""
+            INSERT INTO pending_memory_receipts(id,account_id,idempotency_key,operation,payload,status,attempts,max_attempts,next_attempt_at,created_at,updated_at)
+            VALUES(:receipt,:account,:key,'adaptive_forget',CAST(:payload AS json),'pending',0,100,timezone('UTC',now()),timezone('UTC',now()),timezone('UTC',now()))
+            ON CONFLICT(idempotency_key) DO NOTHING
+        """),{**args,'receipt':str(uuid5(NAMESPACE_URL,key)),'key':key,
+            'payload':canonical_json({'adaptive_memory_id':memory_id,'source_id':SOURCE,'owner_id':owner,'producer':'OpenMausBot'})})
+        receipt=connection.execute(text("SELECT id,status,error_code FROM pending_memory_receipts WHERE account_id=:account AND idempotency_key=:key"),
+            {'account':account,'key':key}).mappings().one()
+        return {'memory_id':memory_id,'revoked_at':row['revoked_at'] or now,'receipt':dict(receipt)}
+
+
+def _deliver_revoked_memory(connection):
+    item=connection.execute(text("""
+        SELECT p.id,p.account_id,p.idempotency_key,p.payload,p.attempts,p.max_attempts,m.gbrain_id,
+            m.revoked_at,m.entity,a.user_id AS owner
+        FROM pending_memory_receipts p JOIN adaptive_memory_records m
+            ON m.id=p.payload->>'adaptive_memory_id' AND m.account_id=p.account_id
+        JOIN accounts a ON a.id=m.account_id JOIN users u ON u.id=a.user_id
+        WHERE p.operation='adaptive_forget' AND p.status='pending'
+          AND p.payload->>'producer'='OpenMausBot' AND p.payload->>'source_id'='default'
+          AND p.attempts<p.max_attempts AND p.next_attempt_at<=timezone('UTC',now())
+          AND NOT a.is_deleted AND u.is_active='true'
+        ORDER BY p.next_attempt_at,p.id LIMIT 1 FOR UPDATE OF p,m SKIP LOCKED
+    """)).mappings().one_or_none()
+    if item is None:
+        return False
+    payload=item.payload
+    status,error='succeeded',None
+    if not item.revoked_at or payload.get('owner_id')!=item.owner:
+        status,error='cancelled','MEMORY_REVOCATION_SCOPE_CHANGED'
+    else:
+        try:
+            if item.gbrain_id:
+                proven=connection.execute(text("""
+                    SELECT EXISTS(SELECT 1 FROM pending_memory_receipts WHERE account_id=:account
+                      AND operation='adaptive_remember' AND status='succeeded'
+                      AND payload->>'adaptive_memory_id'=:id AND payload->>'source_id'='default'
+                      AND payload->'delivery_receipt'->>'memory_id'=:remote)
+                """),{'account':item.account_id,'id':payload['adaptive_memory_id'],'remote':item.gbrain_id}).scalar_one()
+                if not proven:
+                    raise MemoryUnavailable('MEMORY_DEFAULT_SOURCE_IDENTITY_UNVERIFIED')
+                result=call_memory_tool('forget',{'id':item.gbrain_id,
+                    'request_id':str(uuid5(NAMESPACE_URL,item.idempotency_key)),
+                    'reason':'User revoked account-private research memory','semantic_review':False})
+                source=result.get('source_id') or result.get('sourceId')
+                if source not in (None,SOURCE) or result.get('state')!='committed' or result.get('expired') is not True or result.get('already_absent'):
+                    raise MemoryUnavailable('MEMORY_REMOTE_REVOCATION_UNVERIFIED')
+                payload=_delivery_receipt(payload,item.gbrain_id)
+                payload['delivery_receipt']['confirmation']='REMOTE_FORGET_COMMITTED'
+            else:
+                # No stored remote ID does not establish remote absence after an uncertain write.
+                attempted=connection.execute(text("""
+                    SELECT EXISTS(SELECT 1 FROM pending_memory_receipts WHERE account_id=:account
+                    AND operation='adaptive_remember' AND payload->>'adaptive_memory_id'=:id AND attempts>0)
+                """),{'account':item.account_id,'id':payload['adaptive_memory_id']}).scalar_one()
+                if attempted:
+                    raise MemoryUnavailable('MEMORY_REMOTE_ID_UNVERIFIED')
+                payload=_delivery_receipt(payload,payload['adaptive_memory_id'])
+                payload['delivery_receipt']['confirmation']='LOCAL_ONLY_NO_DELIVERY_ATTEMPT'
+        except MemoryUnavailable as failure:
+            status='pending' if item.attempts+1<item.max_attempts else 'exhausted'
+            error=str(failure)
+    _finish_receipt(connection,item,status,error,payload)
+    return True
+
+
 def deliver_pending_memory():
     writer = _memory_write_engine()
     with writer.begin() as connection:
+        if _deliver_revoked_memory(connection):
+            return True
         item = connection.execute(text('''
             SELECT receipt.id, receipt.account_id, receipt.idempotency_key, receipt.attempts, receipt.max_attempts,
                    receipt.payload AS receipt_payload, account.user_id AS current_owner_id,

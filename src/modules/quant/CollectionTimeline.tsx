@@ -8,13 +8,16 @@ import { useQuantQuery } from "./query";
 const ACCOUNTS = ["accounts"] as const;
 const ITEMS = ["items"] as const;
 const NO_LISTS = [] as const;
+const initialSnapshot=()=>new URLSearchParams(location.hash.split("?")[1]).get("snapshot")??"";
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 const STAGES = { analysis: "collection.timelineAnalysis", decision: "collection.timelineDecision",
   reflection: "collection.timelineReflection" } as const;
 
 export function CollectionTimeline({ source, revision, fixedAccount }: { source: QuantSource; revision: number; fixedAccount?: number }) {
   const [accountId, setAccountId] = useState(quantAccountId);
-  const [snapshotId, setSnapshotId] = useState("");
+  const [snapshotId, setSnapshotId] = useState(initialSnapshot);
+  const [snapshotOpen,setSnapshotOpen]=useState(false);
+  const [selectedRun,setSelectedRun]=useState("");
   const [step,setStep]=useState<number|null>(null);
   const [playing,setPlaying]=useState(false);
   const [eventFilter,setEventFilter]=useState("");
@@ -22,24 +25,28 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(fixedAccount == null ? "/api/quant/accounts" : null, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const selectedAccountId = fixedAccount ?? account?.id;
-  const scope = selectedAccountId != null ? { account_id: String(selectedAccountId), source } : null;
+  const linked=useQuantQuery<{snapshot_id:string;source:QuantSource;symbol:string}>(snapshotId&&selectedAccountId!=null?"/api/quant/collection/snapshot-location?"+new URLSearchParams({account_id:String(selectedAccountId),snapshot:snapshotId}):null,revision,NO_LISTS);
+  const selectedSource=linked?.data?.source??source;
+  const scope = selectedAccountId != null ? { account_id: String(selectedAccountId), source:selectedSource } : null;
   const timeline = useQuantQuery<{ items: QuantTimelineItem[] }>(
     scope ? "/api/quant/collection/timeline?" + new URLSearchParams(scope) : null, revision, ITEMS, 15_000);
-  const snapshot = timeline?.data?.items.find((item) => item.snapshot_id === snapshotId) ?? timeline?.data?.items[0];
-  const snapshotQuery = scope && snapshot ? new URLSearchParams({ ...scope, snapshot: snapshot.snapshot_id, symbol: snapshot.symbol }) : null;
+  const snapshot = snapshotId?timeline?.data?.items.find(item=>item.snapshot_id===snapshotId):timeline?.data?.items[0];
+  const target=snapshotId&&linked?.data?{snapshot_id:linked.data.snapshot_id,symbol:linked.data.symbol}:snapshotId?null:snapshot;
+  const snapshotQuery = scope && target ? new URLSearchParams({ ...scope, snapshot: target.snapshot_id, symbol: target.symbol }) : null;
   const detail = useQuantQuery<QuantTimelineDetail>(
     snapshotQuery ? "/api/quant/collection/timeline-detail?" + snapshotQuery : null, revision, NO_LISTS, 15_000);
+  const savedSnapshot=useQuantQuery<Record<string,unknown>>(snapshotOpen&&step==null&&snapshotQuery?"/api/quant/collection/snapshot-evidence?"+snapshotQuery:null,revision,NO_LISTS);
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "medium" });
   const time = (value: number | null) => value === null ? "—" : dates.format(value * 1_000);
   const eventTime = (value: string) => {
     const timestamp = Date.parse(/Z$|[+-]\d\d:\d\d$/.test(value) ? value : value + "Z");
     return Number.isFinite(timestamp) ? dates.format(timestamp) : "—";
   };
-  const error = accounts?.error ?? timeline?.error ?? detail?.error;
+  const error = accounts?.error ?? linked?.error ?? timeline?.error ?? detail?.error;
   const evidence = detail?.data;
   const events=evidence?.events??[];
   const eventCount=events.length;
-  useEffect(()=>{setStep(null);setPlaying(false);setEventFilter("");setEventQuery("");},[snapshot?.snapshot_id,source,selectedAccountId]);
+  useEffect(()=>{setStep(null);setPlaying(false);setEventFilter("");setEventQuery("");setSelectedRun("");setSnapshotOpen(false);},[target?.snapshot_id,selectedSource,selectedAccountId]);
   useEffect(()=>{
     if(!playing) return;
     if(step==null || step>=eventCount-1){setPlaying(false);return;}
@@ -65,9 +72,11 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
         </select>
       </label>}
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("collection.timelineSnapshot")}
-        <select className={CONTROL + " max-w-full"} value={snapshot?.snapshot_id ?? ""} disabled={!snapshot}
+        <select className={CONTROL + " max-w-full"} value={target?.snapshot_id ?? snapshotId} disabled={!timeline?.data?.items.length && !target}
           onChange={(event) => setSnapshotId(event.target.value)}>
-          {!snapshot && <option value="">—</option>}
+          {snapshotId&&<option value="">{t("collection.replayLatest")}</option>}
+          {!target&&<option value={snapshotId}>—</option>}
+          {target&&!snapshot&&<option value={target.snapshot_id}>{target.symbol} · {target.snapshot_id}</option>}
           {timeline?.data?.items.map((item) => <option key={item.snapshot_id} value={item.snapshot_id}>
             {item.symbol} · {time(item.observed_at)}
           </option>)}
@@ -78,12 +87,17 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
       </a>}
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {!error && ((fixedAccount == null && !accounts) || (scope && !timeline) || (snapshot && !detail)) &&
+    {!error && ((fixedAccount == null && !accounts) || (scope && !timeline) || (target && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
-    {!error && ((fixedAccount == null && accounts?.data && !account) || (timeline?.data && !snapshot)) &&
+    {!error && ((fixedAccount == null && accounts?.data && !account) || (timeline?.data && !target&&!snapshotId)) &&
       <p className="text-ink-secondary">{t("collection.timelineEmpty")}</p>}
     {snapshot?.cycle_status && <p className="text-ink-secondary">{t("collection.timelineCycle", { status: snapshot.cycle_status })}</p>}
     {evidence && <>
+      {step==null&&snapshotQuery&&<details className="rounded-lg border border-hairline p-3" onToggle={e=>setSnapshotOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer">{t("collection.savedSnapshot")}</summary>
+        {savedSnapshot?.error&&<p className="text-danger">{savedSnapshot.error}</p>}
+        {savedSnapshot?.data&&<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(savedSnapshot.data,null,2)}</pre>}
+      </details>}
       {eventCount>0 && <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={CONTROL} onClick={()=>{setStep(null);setPlaying(false);}}>{t("collection.replayLatest")}</button>
         <button type="button" className={CONTROL} disabled={step===0} onClick={()=>{setPlaying(false);setStep(value=>value==null?eventCount-1:Math.max(0,value-1));}}>{t("strategy.previous")}</button>
@@ -109,9 +123,11 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
             <span className="tabular-nums">{time(run.started_at)}</span>
             <span translate="no">{run.agent_key} · {run.finished_at!=null&&run.finished_at<=cutoff?run.status:"running"}</span>
             {run.finished_at!=null&&run.finished_at<=cutoff&&<span className="text-xs text-ink-secondary">{[run.actual_model,run.latency_ms==null?null:run.latency_ms+" ms",run.input_tokens==null?null:"IN "+run.input_tokens,run.output_tokens==null?null:"OUT "+run.output_tokens].filter(Boolean).join(" · ")}</span>}
+            {step==null&&<button type="button" className={CONTROL} onClick={()=>setSelectedRun(selectedRun===run.run_id?"":run.run_id)}>{t("collection.savedRun")}</button>}
             {run.error_code && run.finished_at!=null && run.finished_at<=cutoff && <span className="break-all text-danger" translate="no">{run.error_code}</span>}
           </li>)}
         </ol>}
+      {step==null&&selectedRun&&selectedAccountId!=null&&<RunEvidencePanel account={selectedAccountId} runId={selectedRun} revision={revision}/>}
       {evidence.events.length > 0 && <details open={step!=null||undefined} className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer font-medium">{t("collection.timelineEvents")}</summary>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -132,4 +148,14 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
       </details>}
     </>}
   </div>;
+}
+
+export function RunEvidencePanel({account,runId,revision=0}:{account:number;runId:string;revision?:number}){
+  const evidence=useQuantQuery<Record<string,unknown>>("/api/quant/collection/run-evidence?"+new URLSearchParams({account_id:String(account),run_id:runId}),revision,NO_LISTS);
+  return <section className="min-w-0 space-y-2 rounded-lg border border-hairline p-3">
+    <h3 className="font-medium">{t("collection.savedRun")}</h3>
+    {evidence?.error&&<p className="text-danger">{evidence.error}</p>}
+    {!evidence&&<p className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
+    {evidence?.data&&<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(evidence.data,null,2)}</pre>}
+  </section>;
 }

@@ -93,7 +93,7 @@ def _tool_data(result):
 def call_memory_tool(name, arguments):
     try:
         endpoint, token_url, client_id, secret, scope = _configuration()
-        if name == 'remember' and 'write' not in scope.split():
+        if name in ('remember','forget') and 'write' not in scope.split():
             raise MemoryUnavailable('GBRAIN_WRITE_SCOPE_REQUIRED')
         deadline = time.monotonic() + 20
         with requests.Session() as session:

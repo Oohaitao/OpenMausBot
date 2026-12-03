@@ -38,6 +38,7 @@ export interface QuantMemoryHistory {
   items: Array<{
     id: string;
     entity: string;
+    engine_type:string;
     memory_type: string;
     symbol: string;
     market_source: string;
@@ -53,6 +54,7 @@ export interface QuantMemoryHistory {
     finding: string | null;
     receipt_id: string | null;
     receipt_status: string | null;
+    receipt_operation:string|null;
     receipt_error: string | null;
     receipt_delivered_at: string | null;
   }>;
@@ -74,5 +76,9 @@ export interface QuantMemoryHistory {
     trade_id: string | null;
     error_code: string | null;
     delivered_at: string | null;
+    source_id:string|null;
+    local_memory_id:string|null;
+    confirmation:string|null;
   }>;
+  matured_outcomes:Array<{id:string;target_id:string;cutoff:number;horizon_seconds:number;symbol:string;available_at:number;interpretation:string}>;
 }

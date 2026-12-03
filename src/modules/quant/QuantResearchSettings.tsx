@@ -3,7 +3,7 @@ import type { QuantAccount } from "../../../shared/quant-market";
 import { t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import { quantAccountId } from "./location";
+import { quantAccountId,quantHref } from "./location";
 
 const ACCOUNTS = ["accounts"] as const;
 const NO_LISTS = [] as const;
@@ -44,6 +44,7 @@ export function QuantResearchSettings() {
   return <section className="mx-auto max-w-7xl space-y-4">
     <h2 className="text-lg font-semibold">{t("quant.researchSettings")}</h2>
     <p className="text-sm text-ink-secondary">{t("quant.researchSettingsIntro")}</p>
+    <RuntimeConfiguration revision={revision}/>
     <label className="flex flex-wrap items-center gap-2 text-sm">{t("quant.settingsAccount")}
       <select className={CONTROL} value={account?.id ?? ""} onChange={(event) => setAccountId(event.target.value)}>
         {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -244,4 +245,31 @@ function PresetFields({ value, change, topics, disabled }: {
       <textarea className={CONTROL} rows={4} value={value.goal} disabled={disabled} onChange={(event) => change({ ...value, goal: event.target.value })} />
     </label>
   </div>;
+}
+
+type RuntimeConfig={environment:string;market_source:string;configuration_owner:string;memory_source:string;groups:Record<string,Record<string,boolean>>;features:Record<string,boolean>;owners:Record<string,string>};
+function RuntimeConfiguration({revision}:{revision:number}){
+  const [open,setOpen]=useState(false);
+  const config=useQuantQuery<RuntimeConfig>(open?"/api/quant/settings/runtime":null,revision,NO_LISTS);
+  return <details className={SECTION} onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer font-semibold">{t("quant.runtimeConfiguration")}</summary>
+    <p className="text-sm text-ink-secondary">{t("quant.runtimeConfigurationHelp")}</p>
+    {config?.error&&<p className="text-danger">{config.error}</p>}
+    {config?.data&&<>
+      <p className="text-sm">{config.data.environment} · {config.data.market_source} · GBrain: {config.data.memory_source}</p>
+      {Object.entries(config.data.groups).map(([group,values])=><details key={group}>
+        <summary className="cursor-pointer">{group} · {Object.values(values).filter(Boolean).length}/{Object.keys(values).length}</summary>
+        <dl className="grid gap-2 text-xs">{Object.entries(values).map(([key,value])=><div className="flex flex-wrap justify-between gap-2" key={key}><dt className="break-all">{key}</dt><dd>{t(value?"quant.runtimeConfigured":"monitoring.state.notConfigured")}</dd></div>)}</dl>
+      </details>)}
+      <details><summary className="cursor-pointer">{t("quant.runtimeFlags")}</summary>
+        <dl className="grid gap-2 text-xs">{Object.entries(config.data.features).map(([key,value])=><div className="flex flex-wrap justify-between gap-2" key={key}><dt className="break-all">{key}</dt><dd>{String(value)}</dd></div>)}
+          {Object.entries(config.data.owners).map(([key,value])=><div className="flex flex-wrap justify-between gap-2" key={key}><dt className="break-all">{key}</dt><dd>{value}</dd></div>)}</dl>
+      </details>
+    </>}
+    <div className="flex flex-wrap gap-2">
+      <a className={CONTROL+" inline-flex items-center"} href={quantHref("collection")}>{t("collection.title")}</a>
+      <a className={CONTROL+" inline-flex items-center"} href={quantHref("trader")}>{t("trading.trader")}</a>
+      <a className={CONTROL+" inline-flex items-center"} href={quantHref("diagnostics")}>{t("quant.diagnostics")}</a>
+    </div>
+  </details>;
 }

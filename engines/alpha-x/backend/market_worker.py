@@ -54,6 +54,8 @@ def process_collection_jobs(source):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("market_worker")
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The collection writer database is not configured')
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix='market-worker') as executor:

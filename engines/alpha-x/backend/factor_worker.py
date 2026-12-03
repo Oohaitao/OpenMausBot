@@ -176,6 +176,8 @@ def process_batch():
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("factor_worker")
     if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The factor writer database is not configured')
     periods = ('3m', '15m', '1h', '4h')

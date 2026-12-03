@@ -2,9 +2,10 @@ import { useState } from "react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import type { QuantMemoryHistory as History } from "../../../shared/shared-memory";
 import { intlLocale, t } from "@/lib/i18n";
+import { api,ApiError } from "@/state/api";
 import { useQuantQuery } from "../quant/query";
 
-const LISTS = ["items", "episodes", "legacy_receipts"] as const;
+const LISTS = ["items", "episodes", "legacy_receipts","matured_outcomes"] as const;
 const ACCOUNTS = ["accounts"] as const;
 const FIELD = "min-h-11 min-w-0 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
@@ -12,16 +13,28 @@ export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
   const [accountId, setAccountId] = useState("");
   const [memoryId, setMemoryId] = useState("");
   const [revision, refresh] = useState(0);
+  const [busy,setBusy]=useState(false);
+  const [actionError,setActionError]=useState("");
+  const [confirmId,setConfirmId]=useState("");
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(fixedAccount == null ? "/api/quant/accounts" : null, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const selectedAccount = fixedAccount ?? account?.id;
   const history = useQuantQuery<History>(selectedAccount != null ? "/api/quant/memory/history?" +
-    new URLSearchParams({ account_id: String(selectedAccount) }) : null, revision, LISTS);
+    new URLSearchParams({ account_id: String(selectedAccount) }) : null, revision, LISTS,10000);
   const data = history?.data;
   const selected = data?.items.find((item) => item.id === memoryId) ?? data?.items[0];
   const format = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" });
   const time = (epoch: number) => format.format(epoch * 1_000);
-  const error = accounts?.error ?? history?.error;
+  const error = actionError || accounts?.error || history?.error;
+  async function revoke(){
+    if(!selected||selectedAccount==null||confirmId!==selected.id)return;
+    setBusy(true);setActionError("");
+    try{
+      await api("/api/quant/memory/revoke",{method:"POST",body:JSON.stringify({account_id:selectedAccount,memory_id:selected.id})});
+      setConfirmId("");refresh(n=>n+1);
+    }catch(e){setActionError(e instanceof ApiError?e.message:t("quant.unavailable"));}
+    finally{setBusy(false);}
+  }
 
   return <section className="mt-3 space-y-3 text-sm">
     <div className="flex flex-wrap items-end gap-3">
@@ -59,10 +72,17 @@ export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
           <dd className="break-all" translate="no">{[selected.evidence_origin, selected.evidence_ref].join(" · ")}</dd>
         </div>
         <div><dt className="text-xs text-ink-secondary">{t("sharedMemory.quantDelivery")}</dt>
-          <dd className="break-all" translate="no">{[selected.receipt_status, selected.receipt_error, selected.receipt_id,
+          <dd className="break-all" translate="no">{[selected.receipt_operation,selected.receipt_status, selected.receipt_error, selected.receipt_id,
             selected.receipt_delivered_at].filter(Boolean).join(" · ") || "—"}</dd>
         </div>
       </dl>
+      {selected.revoked_at!=null?<p className="text-xs text-ink-secondary">{t("sharedMemory.quantRevoked")} · {time(selected.revoked_at)}</p>:
+        selected.engine_type==="FACTOR_DRIVEN"&&<div className="flex flex-wrap items-center gap-2">
+          {confirmId===selected.id?<><p className="text-xs text-ink-secondary">{t("sharedMemory.quantRevokeHelp")}</p>
+            <button className={FIELD+" text-danger"} disabled={busy} onClick={()=>void revoke()}>{t("sharedMemory.quantRevoke")}</button>
+            <button className={FIELD} onClick={()=>setConfirmId("")} disabled={busy}>{t("sharedMemory.quantRevokeCancel")}</button></>:
+            <button className={FIELD} disabled={busy} onClick={()=>setConfirmId(selected.id)}>{t("sharedMemory.quantRevoke")}</button>}
+        </div>}
     </article>}
     {!!data?.episodes.length && <details>
       <summary className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-focus">{t("sharedMemory.quantEpisodes")}</summary>
@@ -76,9 +96,13 @@ export function QuantMemoryHistory({fixedAccount}:{fixedAccount?:number} = {}) {
       <summary className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-focus">{t("sharedMemory.quantLegacy")}</summary>
       <ul className="max-h-52 divide-y divide-hairline overflow-auto">
         {data.legacy_receipts.map((item) => <li key={item.id} className="break-all py-2 text-xs" translate="no">
-          {[item.operation, item.trade_id, item.memory_id, item.status, item.id, item.error_code, item.delivered_at].filter(Boolean).join(" · ")}
+          {[item.operation, item.trade_id, item.memory_id, item.status, item.id, item.error_code, item.delivered_at,item.source_id,item.local_memory_id,item.confirmation].filter(Boolean).join(" · ")}
         </li>)}
       </ul>
+    </details>}
+    {!!data?.matured_outcomes.length&&<details>
+      <summary className="cursor-pointer">{t("sharedMemory.quantMaturedOutcomes")}</summary>
+      <ul className="max-h-52 divide-y divide-hairline overflow-auto">{data.matured_outcomes.map(item=><li key={item.id} className="break-all py-2 text-xs">{item.symbol} · {item.horizon_seconds/3600} h · {time(item.cutoff)} · {item.interpretation} · {item.id}</li>)}</ul>
     </details>}
   </section>;
 }

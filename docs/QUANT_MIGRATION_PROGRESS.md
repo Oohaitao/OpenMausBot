@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-03（S06收尾及S07第一批）
+- 最后更新时间：2026-12-03（S07第二批）
 - OpenMausBot 最初迁移基线：main @ 58dec20；统一集成基线 origin/main @ 5932074d5；研究 @ 2b5069434、交易 @ e4faaacf5
 - Alpha-X 源码基线：main @ 48e41c6
 - GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
 - X-Brain 源码基线：main @ ee85eb0
-- 当前批次：S06收尾 / S07数据流、日志与运行监控（根据剩余业务台账划分）
-- 当前任务：D05/R05已验证经验发布源码收口；P02完成；S07 M10/M13/P04独立业务已推进，G03剩余撤销和历史索引兼容。
+- 当前批次：S07第二批（数据流、日志、运行配置与记忆生命周期）
+- 当前任务：M10/M13/P04核心源码收口，G03撤销/default回执接入，M14/D06运行配置与实时诊断推进；原退役索引远端身份仍待核对。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：130 / 153
+- CODE_DONE：133 / 153
 - EXCLUDED：7 / 7
-- DOING：16
+- DOING：13
 - BLOCKED：2
 - TODO：5
-- 下一任务：G03原撤销/远端回执与单Source历史索引兼容；S07 M10完整快照钻取、M13/P04进程内存日志及关联详情；随后M14/D06等。
+- 下一任务：M14/D06剩余服务配置与账户业务实时推送，D07/D08数据兼容和生命周期，G03/G04/G05历史远端映射及G02实际服务端源码依赖；继续其他独立任务。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -60,11 +60,11 @@
 | M07 | 信号中心（`signal-management`） | CODE_DONE | S06 第三批：原指标分布、复合主动买卖量、六类MACD事件、阈值/组合回放、K线上下文及AI动态取证、草稿保存、历史报告与信号中心接通；Classic执行仍由原服务消费。 |
 | M08 | 交易分析（`attribution`） | CODE_DONE | S06 第三批：标的/操作/总计/因子归因、原账户策略/提示词/信号池/决策链动态取证，诊断与建议、回执、原历史会话及原生页面接通；原Binance历史手续费无数据源，不伪造净收益。 |
 | M09 | 交易所管理（`exchange-management`） | CODE_DONE | TradingWorkspaces.tsx；加密维护、账户绑定、删除、连接能力及余额检查 |
-| M10 | 数据中心（`data-collection`、`data-flow-monitor`） | DOING | S07第一批：原采集页基础与真实闭合数据统计已接；时间线新增原模型回执、耗时/令牌、实际关联订单及记忆回执、事件类型/关键词过滤。原完整输入输出快照钻取待收口。 |
+| M10 | 数据中心（`data-collection`、`data-flow-monitor`） | CODE_DONE | S07第二批：原已保存市场快照、原决策/分析/复盘业务输出与实际请求context钻取，native专业任务输入/输出及真实回执，历史深链接按保存的标的与来源定位，配合原采集/回填/监控/回放页面收口。不复制原提供方原始请求头或含凭据传输记录。 |
 | M11 | 交易中心内手动交易（`hyperliquid`（原手动交易）） | BLOCKED | S04：只读手动交易入口、账户余额、仓位及挂单已接；手动委托写入源码操作被工具安全检查拦截，未执行，未写入交易模块。 |
 | M12 | 风险管理（AI Trader / 策略实验室中的风控页面） | CODE_DONE | S04：既有风控设置、授权、保护、恢复及独立风控证据页面收口；修正风险交易所选择，展示运行限额、资本状态、准入与再验证回执。仅源码完成。 |
-| M13 | 量化模块日志 + 项目监控（`system-logs`） | DOING | S07第一批：八种持久化业务诊断来源、时间/级别/来源/关键词服务端过滤、完整范围统计、分页、自动刷新及本页导出接通。原进程内存系统日志的当前采集与统一展示仍待接。 |
-| M14 | 量化模块设置（`settings` 中量化专用部分） | DOING | 原账户研究配置 API、原生设置菜单和调度消费已接；服务连接及未迁业务设置待核对 |
+| M13 | 量化模块日志 + 项目监控（`system-logs`） | CODE_DONE | S07第二批：持久化八类业务日志与原进程当前日志滚动窗口接通；现有Worker通过标准非阻塞日志队列投递Redis最近500条，级别/来源/关键词/统计、原业务详情、SSE与断线轮询。当前窗口仅应用日志模板/异常类型，原进程历史内存日志无法迁移。 |
+| M14 | 量化模块设置（`settings` 中量化专用部分） | DOING | S07第二批：原研究配置、实际运行配置存在性、原数据来源、记忆default、功能开关、执行所有权、业务菜单关联已接；部署环境是配置权威，连接编辑、原服务版本/容量及全量设置能力仍待核对。 |
 | M15 | 公共共享记忆入口（`gbrain-memory`） | CODE_DONE | Bot 设置概览、src/modules/memory、GBrain default 直连路由 |
 | M16 | 公共项目监控入口（X-Brain 已有系统总览） | CODE_DONE | server/routes/project-monitoring.ts；src/modules/monitoring；engines/.../service_health.py |
 
@@ -119,7 +119,7 @@
 | D03 | 信号系统 | CODE_DONE | S06 第三批：原信号规则、池边沿、复合条件、六种MACD、历史回放及专业任务工具链收口；核对原signal_detection_service到trading_strategy的pool_id/trigger_log_id契约，保留原Classic消费所有权。 |
 | D04 | 归因及绩效 | CODE_DONE | S06 第三批：按原非零已实现收益和factor:触发类型分组，动态归因工具消费实际证据；原手续费函数仅查询HyperliquidTrade，Binance旧费用缺失作为原能力边界记录。 |
 | D05 | 复盘与专业经验 | CODE_DONE | S06收尾：原冻结规则、真实来源episode、原确定性训练/OOS结果再评价、原remember_pattern回执与发布事务接通；原成熟计划/反事实、离线评价及周期建议链路已接。真实运行待统一验收。 |
-| D06 | 业务 API 与实时传输 | DOING | 接入私有量化 API、Bot 授权代理与原生轮询。原实时事件推送覆盖待核对 |
+| D06 | 业务 API 与实时传输 | DOING | S07第二批：复用原Bot授权和已有SSE Relay，诊断初始/更新/心跳及断线轮询已接，新增快照与日志详情等实际业务API；原资产曲线/持仓/成交/账户等实时事件契约尚待统一覆盖。 |
 | D07 | 数据与配置兼容 | DOING | 复用原账户、研究、策略、订单、因子、信号与记忆记录。余下切换证据与数据兼容待核对 |
 | D08 | 模块生命周期与资源边界 | DOING | 采集、因子、研究、新闻、信号和记忆 Worker 拥有独立入口及监控。连续交易及风控 Worker 待迁移 |
 
@@ -158,9 +158,9 @@
 |---|---|---|---|
 | G01 | 直接访问与契约 | CODE_DONE | server/shared-memory.ts、quant_memory.py、memory_worker.py；Bot 与独立引擎直连 GBrain default |
 | G02 | 通用记忆管理 | BLOCKED | 无独立 GBrain 服务端工作树，缺少语义合并和冲突管理实现基线 |
-| G03 | 记忆生命周期 | DOING | S06收尾：已验证经验发布、原Classic remember_pattern/remember_trade_lesson原队列与远端fact/receipt格式兼容、成熟outcome补暂存恢复已接。原撤销/远端forget、旧研究索引生命周期仍待适配；不得恢复多Source业务。 |
-| G04 | 原生记忆页面 | DOING | 原生共享记忆中的搜索、详情、来源和历史已接入。冲突和版本操作依赖 G02 |
-| G05 | 历史兼容 | DOING | 现有记录与来源 ID 映射已接入。跨来源历史归并仍需真实部署的来源清单 |
+| G03 | 记忆生命周期 | DOING | S07第二批：原FACTOR_DRIVEN账户私有记忆撤销、停止检索、待投递取消、MEMORY_REVOKED事件、原adaptive_forget持久化队列与default远端确认源码接通。旧索引回执只读保留；缺少原source证明的历史远端ID及原多Source索引远端清理未完成。 |
+| G04 | 原生记忆页面 | DOING | S07第二批：原生共享记忆页新增账户私有记忆撤销、真实远端确认状态、旧索引及历史回执来源、成熟影子观察；通用冲突/版本操作仍依赖G02。 |
+| G05 | 历史兼容 | DOING | S07第二批：原退役索引source_id、local_memory_id、远端回执和确认只读保留，不恢复多Source业务；缺少已部署来源清单及真实归并/远端身份映射仍待解决。 |
 
 ### X-Brain 依赖解除
 
@@ -179,7 +179,7 @@
 | P01 | 服务目录与状态 | CODE_DONE | 项目监控读取 Bot、引擎、采集 Worker、GBrain 和三种基础设施状态；开发流水 P01 |
 | P02 | 量化运行状态 | CODE_DONE | S07第一批：已有交易周期/独立风险/成交对账实际心跳接入统一监控；分开SHADOW/LIVE周期状态，按实际所有权配置及worker报告展示处理数、失败、风险通过和对账统计，不推断交易授权。 |
 | P03 | 基础设施状态 | DOING | 沿用 Bot 主机探测读取 CPU 核心和负载、内存、磁盘。容器与网络指标显示未配置 |
-| P04 | 统一日志与诊断 | DOING | S07第一批：原Agent、交易日志、GBrain回执、匹配、Classic执行来源并入持久化诊断；真实时间/关联ID、分类统计、过滤分页和导出接通；进程内存系统日志与完整关联详情仍待接。 |
+| P04 | 统一日志与诊断 | CODE_DONE | S07第二批：原统一日志工作台的八类持久记录关联钻取、原模型与市场证据、原交易/记忆/研究/匹配回执详情、当前进程日志滚动窗口及真实级别统计、过滤、分页、导出与实时刷新接通。日志原始敏感参数不返回。 |
 | P05 | 原生监控页面 | CODE_DONE | src/modules/monitoring/ProjectMonitoringPage.tsx；Bot 设置概览入口 |
 
 ### 排除与重复能力处置
@@ -1288,3 +1288,20 @@ M01/M06 页面源码收口；不将全账户独立权益重复相加，不复制
 | P02-S07-01 | P02 | CODE_DONE | 原统一监控实际心跳读取，SHADOW/LIVE周期分别显示既有worker的modes报告；按真实owner配置、独立风控与成交对账心跳和实际处理统计显示状态，不开启交易。 |
 
 本轮完成D05/R05/P02三个父任务；全局130/153 CODE_DONE、16 DOING、5 TODO、2 BLOCKED。上一轮工具调用安全检查拦截的发布源码未曾写入，本轮经既有公开业务契约及现有队列适配完成源码，未调用实际GBrain写入。仍未完成：G03原撤销/远端forget和历史引用索引单Source兼容；G02真实服务端源码仍缺失。M10完整输入/输出快照详情、M13/P04原进程内存系统日志当前采集与关联详情待收口；既有原进程内存日志不能追造历史。原memory writer在部署时需具备原system_configs及pending_memory_receipts事务权限，Classic队列需原所有权释放。所有状态为源码进度，不代表实际GBrain已投递、真实数据或运行成功。静态AST/全局名称/本地引用/三语JSON与文案键检查及Git差异检查通过；未运行测试、构建、部署、Worker、真实模型、生产数据库操作或交易。
+
+
+## 2026-12-03 · S07第二批：记忆撤销、完整业务证据、当前日志及实时诊断
+
+基线 `cd1e85861`。原源码核对：memory/adaptive_memory_facade.py、research_reference_index.py、trader_runtime_routes.py 的市场上下文与run证据、system_logger.py/system_log_routes.py、原DataFlowMonitor/SystemLogs/SettingsPage、api/ws.py。继续复用现有Bot API、Redis、GBrain default、原数据库表与Worker。
+
+| 子任务 | 父任务 | 状态 | 实际实现 |
+|---|---|---|---|
+| G03-S07-01 | G03/G04 | CODE_DONE | 原账户私有FACTOR_DRIVEN记录本地撤销、MEMORY_REVOKED事件、取消未投递原记忆/索引写入，原adaptive_forget持久化回执、default远端失效确认，现有memory_worker消费与原生记忆页显式操作。只有已确认default投递ID才可作为远端清理目标；不将不确定远端缺失冒充清理成功。 |
+| G03-S07-02 | G03/G05 | CODE_DONE | 旧remember、forget及研究引用索引的历史source/local/remote/confirmation回执只读保留，原成熟outcome页面接通；新增记忆幂等身份纳入account_id。退役来源不重新启用、不猜测历史远端ID。 |
+| M10-S07-02 | M10 | CODE_DONE | 原market snapshot、原trace实际提交context、分析/决策/复盘业务输出及native request_facts/result/professional_receipt按需读取；原生时间线详情、运行证据及跨交易所历史快照深链接按实际保存身份定位。完整详情仅最新视图，逐步回放仍尊重已可得时点。 |
+| M13-S07-02 | M13/P04 | CODE_DONE | 原最近500条当前日志窗口适配现有Redis，使用Python标准QueueHandler/QueueListener非阻塞投递，原有各Worker与API启动时接入，不新增服务；只存应用模板、模块、级别、来源、异常类型，不存任意请求参数或原始响应。页面可查级别、分类、关键词及真实统计。 |
+| P04-S07-02 | P04 | CODE_DONE | 八类持久化日志原业务详情全部按所属账户读取，实际原交易journal、记忆回执、匹配、研究、专业任务、agent run及Classic执行记录关联，不额外探测实时交易所；同一快照内读取统计与分页，关联跳转至原市场证据。 |
+| D06-S07-01 | D06 | CODE_DONE | 已有Bot/Relay SSE桥接增加按账户授权的diagnostics/stream，首帧/实际变更/心跳，浏览器断线轮询；复用JSON查询过滤契约。剩余账户资产/持仓等推送未完成。 |
+| M14-S07-01 | M14 | CODE_DONE | 原生量化设置显示实际部署环境配置存在性、原数据源、GBrain default、原功能开关及执行所有权；不把已配置冒充连接成功，不返回任何连接串或密钥。公共服务管理继续用Bot和部署配置。 |
+
+本轮M10/M13/P04三个父任务收口，全局133/153 CODE_DONE、13 DOING、5 TODO、2 BLOCKED。保留G03/G04/G05未完成项：原退役研究索引远端清理和缺失default回执的旧记忆远端身份不能凭ID猜测，等待真实来源及回执映射；G02依赖真实GBrain服务端源码。原系统日志API的清空内存缓冲操作不自动迁入，当前窗口为只读诊断；原始模型传输内容/日志参数不复制，仅业务输入输出及应用模板。M14原服务连接编辑/版本容量未完成，D06原账户资产/持仓/交易等实时推送未完成。本轮检查Python AST、全局名称、本地引用、三语JSON及页面文案键和Git差异；当前源码工作区未安装TypeScript解析器，未执行TS类型检查、测试、构建、部署、Worker、真实模型、生产数据库写入、实际GBrain记忆撤销或交易。

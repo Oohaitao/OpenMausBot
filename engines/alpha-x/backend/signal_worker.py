@@ -11,6 +11,8 @@ from services.wallet_signal_runtime import watch_wallet_events
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("signal_worker")
     write_engine()
     interval = Event()
     wallet = Thread(target=watch_wallet_events, args=(interval,), name='wallet-signals', daemon=True)

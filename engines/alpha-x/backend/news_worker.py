@@ -12,6 +12,8 @@ from services.news_schedules import dispatch_due_macro_schedules
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("news_worker")
     write_engine()
     stopped = Event()
     last_fetch = {}

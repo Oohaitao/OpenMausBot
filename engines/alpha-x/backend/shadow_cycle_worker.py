@@ -112,6 +112,8 @@ def tick_live(token_budget):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("shadow_cycle_worker")
     shadow=os.getenv('QUANT_SHADOW_DISPATCH_OWNER')=='openmausbot'
     live=dispatch_enabled()
     if not (shadow or live):

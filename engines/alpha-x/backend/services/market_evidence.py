@@ -5,6 +5,7 @@ from datetime import datetime,timezone
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from clickhouse_connect.driver.exceptions import ClickHouseError
 
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine
@@ -266,3 +267,130 @@ def read_account_timeline(account_id, symbol, source, snapshot_id):
     result['runs'] = [{**{key: row[key] for key in fields}, 'started_at': _run_time(row['started_at']),
                        'finished_at': _run_time(row['finished_at'])} for row in rows]
     return _append_business_events(result,account_id,symbol,source,snapshot_id)
+
+def _safe_evidence(value):
+    # Original historical evidence contract: omit credential-bearing fields and transport headers.
+    blocked={'api_key','api_key_encrypted','private_key','private_key_encrypted','secret','client_secret',
+        'authorization','access_token','refresh_token','api_secret','password','headers','default_headers_json'}
+    if isinstance(value,dict):
+        return {key:_safe_evidence(item) for key,item in value.items()
+            if key.lower() not in blocked and not key.lower().endswith('_private_key')}
+    if isinstance(value,list):
+        return [_safe_evidence(item) for item in value]
+    return value
+
+
+def timeline_snapshot(account,symbol,source,snapshot):
+    native=_native_evidence(account,symbol,source,snapshot)
+    if native is not None:
+        with read_engine().connect() as connection:
+            rows=connection.execute(text("""
+                SELECT run_id,agent_key,prompt_metadata,COALESCE(started_at,created_at) AS started_at,finished_at
+                FROM agent_runs WHERE account_id=:account AND snapshot_id=:snapshot
+                  AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
+                  AND prompt_metadata->'request_facts'->>'symbol'=:symbol
+                  AND prompt_metadata->'request_facts'->'market'->>'market_source'=:source
+                ORDER BY COALESCE(started_at,created_at),run_id LIMIT 100
+            """),{'account':account,'snapshot':snapshot,'symbol':symbol,'source':source}).mappings().all()
+        first=rows[0]['prompt_metadata']['request_facts']
+        return {'basis':'native_receipt','observed_at':native['observed_at'],
+            'snapshot':_safe_evidence(first.get('market')),
+            'runs':[{'run_id':r['run_id'],'role':r['agent_key'],'started_at':_run_time(r['started_at']),
+                     'finished_at':_run_time(r['finished_at'])} for r in rows]}
+    client=get_clickhouse_client()
+    rows=client.query(f"""
+        SELECT payload,ts FROM decision_context_snapshots FINAL
+        WHERE {_CONTEXT_FILTER} AND snapshot_id={{snapshot:String}}
+        ORDER BY ts DESC LIMIT 1
+    """,parameters={'account':account,'symbol':symbol,'source':source,'snapshot':snapshot}).result_rows
+    if not rows:
+        raise HTTPException(404,'Market snapshot not found')
+    payload,at=rows[0]
+    return {'basis':'legacy_snapshot','observed_at':int(utc_seconds(at)),'snapshot':_safe_evidence(json.loads(payload))}
+
+
+def _saved_requests(trace):
+    records=trace.get('requests') or []
+    basis='saved_final_request'
+    if not records and trace.get('prompt_snapshot'):
+        records=[{'payload':{'messages':trace['prompt_snapshot']}}]
+        basis='legacy_prompt_snapshot'
+    output=[]
+    for record in records:
+        payload=record.get('payload') or {}
+        contexts=[]
+        for message in payload.get('messages',[]):
+            if message.get('role')!='user':
+                continue
+            try:
+                value=json.loads(message.get('content',''))
+            except (ValueError,TypeError):
+                continue
+            if isinstance(value,dict) and isinstance(value.get('context'),dict):
+                contexts.append(_safe_evidence(value['context']))
+        metrics=record.get('metrics') or {}
+        usage=record.get('usage') or {}
+        output.append({'context':contexts[-1] if contexts else None,'model':payload.get('model'),
+            'sent':record.get('sent'),'context_bytes':metrics.get('context_bytes'),
+            'request_bytes':metrics.get('request_bytes'),'estimated_tokens':metrics.get('estimated_tokens'),
+            'estimate_method':metrics.get('estimate_method'),'actual_input_tokens':usage.get('prompt_tokens'),
+            'actual_output_tokens':usage.get('completion_tokens'),'usage_status':record.get('usage_status','unknown')})
+    return {'basis':basis,'requests':output}
+
+
+def run_evidence(account,run_id):
+    with read_engine().connect() as connection:
+        row=connection.execute(text("""
+            SELECT run_id,agent_key,status,snapshot_id,latency_ms,input_tokens,output_tokens,
+                COALESCE(started_at,created_at) AS started_at,finished_at,prompt_metadata
+            FROM agent_runs WHERE account_id=:account AND run_id=:run
+        """),{'account':account,'run':run_id}).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404,'Agent run not found')
+    metadata=row['prompt_metadata'] or {}
+    result={key:row[key] for key in ('run_id','agent_key','status','snapshot_id','latency_ms','input_tokens','output_tokens')}
+    result.update(started_at=_run_time(row['started_at']),finished_at=_run_time(row['finished_at']))
+    if 'request_facts' in metadata:
+        result.update(basis='native_receipt',availability='available',input=_safe_evidence(metadata['request_facts']),
+            output=_safe_evidence(metadata.get('result')),receipt=_safe_evidence(metadata.get('professional_receipt')))
+        return result
+    try:
+        client=get_clickhouse_client()
+        for key,table in (('trace','agent_llm_traces'),('analysis','analysis_results'),('decision','trade_decisions'),('reflection','trade_reflections')):
+            rows=client.query(f"""
+                SELECT payload,ts FROM {table} FINAL WHERE account_id={{account:UInt64}}
+                    AND run_id={{run:String}} ORDER BY ts DESC LIMIT 1
+            """,parameters={'account':account,'run':run_id}).result_rows
+            if rows:
+                data=json.loads(rows[0][0])
+                result[key]={'observed_at':int(utc_seconds(rows[0][1])),
+                    'payload':_saved_requests(data) if key=='trace' else _safe_evidence(data)}
+            else:
+                result[key]=None
+    except ClickHouseError:
+        return {**result,'availability':'unavailable','basis':'legacy_trace','error_code':'TRACE_STORAGE_UNAVAILABLE'}
+    result.update(basis='legacy_trace',availability='available' if any(result[k] for k in ('trace','analysis','decision','reflection')) else 'not_recorded')
+    return result
+
+def locate_snapshot(account,snapshot):
+    with read_engine().connect() as connection:
+        native=connection.execute(text("""
+            SELECT DISTINCT prompt_metadata->'request_facts'->>'symbol' AS symbol,
+                prompt_metadata->'request_facts'->'market'->>'market_source' AS source
+            FROM agent_runs WHERE account_id=:account AND snapshot_id=:snapshot
+                AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
+        """),{'account':account,'snapshot':snapshot}).mappings().all()
+    identities={(r['source'],r['symbol']) for r in native if r['source'] in ('binance','hyperliquid') and r['symbol']}
+    if not identities:
+        rows=get_clickhouse_client().query("""
+            SELECT DISTINCT JSONExtractString(payload,'market_source'),symbol
+            FROM decision_context_snapshots FINAL
+            WHERE account_id={account:UInt64} AND snapshot_id={snapshot:String}
+              AND JSONExtractString(payload,'environment')='mainnet'
+              AND JSONExtractString(payload,'market_source') IN ('binance','hyperliquid')
+        """,parameters={'account':account,'snapshot':snapshot}).result_rows
+        identities=set(rows)
+    if len(identities)!=1:
+        raise HTTPException(404 if not identities else 409,'Snapshot identity unavailable')
+    source,symbol=identities.pop()
+    return {'snapshot_id':snapshot,'source':source,'symbol':symbol}

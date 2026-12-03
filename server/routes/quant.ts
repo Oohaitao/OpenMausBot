@@ -45,6 +45,13 @@ const strategyResearch = strategyReplay.omit({ strategy_version_id: true, valida
 const researchCancel = z.object({ account_id: z.number().int().positive().max(2_147_483_647), job_id: z.uuid() }).strict();
 const snapshotsQuery = z.object({ account_id: z.string().regex(/^[1-9][0-9]{0,9}$/), source, symbol }).strict();
 const strategyAccount = snapshotsQuery.pick({ account_id: true });
+const diagnosticSources=z.enum(["engine","research","professional","agent","execution","memory","matching","legacy_execution"]);
+const diagnosticQuery=strategyAccount.extend({
+    since: z.string().regex(/^\d{1,12}$/), limit: numericQuery.optional(),
+    until:z.string().regex(/^\d{1,12}$/).optional(),offset:z.string().regex(/^\d{1,12}$/).optional(),
+    source:diagnosticSources.optional(),
+    level:z.enum(["INFO","WARNING","ERROR","SUCCESS"]).optional(),keyword:z.string().max(160).optional(),
+  });
 const strategyInitialization = strategyAccount.extend({ initialization_id: z.uuid() });
 const strategyReviewVersion = strategyAccount.extend({ strategy_version_id: z.uuid() });
 const strategyResearchJob = strategyAccount.extend({ job_id: z.uuid() });
@@ -229,6 +236,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/initialization-cancel": { upstream: "/strategy/initialization-cancel", body:
     z.object({ account_id: signalId, initialization_id: z.uuid() }).strict(), account: true },
   "/api/quant/memory/recall": { upstream: "/memory/recall", body: memoryRecall, account: true },
+  "/api/quant/memory/revoke": {upstream:"/memory/revoke",body:z.object({account_id:signalId,memory_id:z.uuid()}).strict(),account:true},
   "/api/quant/memory/research-candidate": { upstream: "/memory/research-candidate", body: researchCancel, account: true },
   "/api/quant/news/macro": { upstream: "/news/macro", body: z.object({ account_id: signalId,
     hours: z.number().int().min(1).max(168).optional(), retry_job_id: z.uuid().optional() }).strict(), account: true },
@@ -324,6 +332,9 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/catalog": { upstream: "/market/catalog", query: catalogQuery },
   "/api/quant/collection/status": { upstream: "/collection/status", query: collectionQuery },
   "/api/quant/collection/timeline": { upstream: "/collection/timeline", query: snapshotsQuery.omit({ symbol: true }), account: true },
+  "/api/quant/collection/snapshot-location": {upstream:"/collection/snapshot-location",query:strategyAccount.extend({snapshot:z.uuid()}),account:true},
+  "/api/quant/collection/snapshot-evidence": {upstream:"/collection/snapshot-evidence",query:evidenceQuery,account:true},
+  "/api/quant/collection/run-evidence": {upstream:"/collection/run-evidence",query:strategyAccount.extend({run_id:z.uuid()}),account:true},
   "/api/quant/collection/timeline-detail": { upstream: "/collection/timeline-detail", query: evidenceQuery, account: true },
   "/api/quant/market/intelligence": {upstream:"/market/intelligence",query:chartQuery.extend({symbols:z.string().max(490).optional()})},
   "/api/quant/market/intelligence-stream": {upstream:"/market/intelligence-stream",query:chartQuery.omit({end_time:true}).extend({symbols:z.string().max(490).optional()})},
@@ -332,13 +343,12 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/live": { upstream: "/market/live", query: liveMarketQuery },
   "/api/quant/market/ticker": { upstream: "/market/ticker", query: liveMarketQuery },
   "/api/quant/market/context": { upstream: "/market/context", query: regimeQuery },
+  "/api/quant/settings/runtime": {upstream:"/settings/runtime",query:emptyQuery},
   "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
-  "/api/quant/diagnostics": { upstream: "/diagnostics", query: strategyAccount.extend({
-    since: z.string().regex(/^\d{1,12}$/), limit: numericQuery.optional(),
-    until:z.string().regex(/^\d{1,12}$/).optional(),offset:z.string().regex(/^\d{1,12}$/).optional(),
-    source:z.enum(["engine","research","professional","agent","execution","memory","matching","legacy_execution"]).optional(),
-    level:z.enum(["INFO","WARNING","ERROR","SUCCESS"]).optional(),keyword:z.string().max(160).optional(),
-  }), account: true },
+  "/api/quant/diagnostics/system": {upstream:"/diagnostics/system",query:z.object({level:z.enum(["INFO","WARNING","ERROR"]).optional(),category:z.enum(["price_update","system_error","system_event"]).optional(),keyword:z.string().max(160).optional(),limit:numericQuery.optional()}).strict()},
+  "/api/quant/diagnostics": {upstream:"/diagnostics",query:diagnosticQuery,account:true},
+  "/api/quant/diagnostics/stream": {upstream:"/diagnostics/stream",query:diagnosticQuery,account:true},
+  "/api/quant/diagnostics/detail": {upstream:"/diagnostics/detail",query:strategyAccount.extend({source:diagnosticSources,id:z.string().min(1).max(100)}),account:true},
   "/api/quant/market/snapshots": { upstream: "/market/snapshots", query: snapshotsQuery, account: true },
   "/api/quant/market/evidence": { upstream: "/market/evidence", query: evidenceQuery, account: true },
   "/api/quant/factors/catalog": { upstream: "/factors/catalog", query: z.object({ include_inactive: z.literal("1").optional() }).strict(), account: "ifLinked" },
@@ -454,7 +464,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
     const owner = route.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if (route.account === true && owner === undefined) return json(res, 403, noAccount().body);
 
-    if (route.upstream === "/market/intelligence-stream") {
+    if (route.upstream === "/market/intelligence-stream" || route.upstream === "/diagnostics/stream") {
       const connection=quantEngineConnection(env);
       if (!connection) return json(res,503,problem(503,"The quant engine connection is not configured.","config").body);
       const endpoint=new URL(route.upstream,connection.origin);
@@ -466,7 +476,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
       const expiry=auth.kind==="session"?Math.max(1,Math.min(300_000,auth.session.expiresAt-Date.now())):300_000;
       const timer=setTimeout(()=>controller.abort(),expiry);
       try {
-        const response=await fetch(endpoint,{headers:{Authorization:`Bearer ${connection.token}`,Accept:"text/event-stream"},redirect:"error",signal:controller.signal});
+        const response=await fetch(endpoint,{headers:{Authorization:`Bearer ${connection.token}`,Accept:"text/event-stream",...(owner!==undefined?{"X-Quant-User-Id":String(owner)}:{})},redirect:"error",signal:controller.signal});
         if(!response.ok||!response.body) return json(res,502,problem(502,"Market stream unavailable.","unavailable").body);
         res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache, no-transform","x-accel-buffering":"no"});
         await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),res);

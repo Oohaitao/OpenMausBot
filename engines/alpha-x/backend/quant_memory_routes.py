@@ -2,12 +2,12 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from services.quant_memory import (
     publish_outcome_memory, publish_reflection_memory, publish_research_memory, read_quant_memory_history,
-    recall_research_memory,
+    recall_research_memory,revoke_memory,MemoryUnavailable,
 )
 
 
@@ -72,3 +72,18 @@ def publish_outcome_candidate(request: OutcomeCandidateRequest, x_quant_user_id:
 @router.post('/memory/reflection-candidate')
 def publish_reflection_candidate(request: ReflectionCandidateRequest, x_quant_user_id: Owner):
     return publish_reflection_memory(x_quant_user_id, request.account_id, str(request.episode_id))
+
+class RevokeRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:Annotated[int,Field(gt=0,le=2147483647)]
+    memory_id:UUID
+
+
+@router.post('/memory/revoke')
+def revoke(request:RevokeRequest,x_quant_user_id:Owner):
+    try:
+        return revoke_memory(x_quant_user_id,request.account_id,str(request.memory_id))
+    except MemoryUnavailable as error:
+        raise HTTPException(503,str(error)) from error
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from error

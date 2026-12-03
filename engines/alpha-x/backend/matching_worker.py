@@ -63,6 +63,8 @@ def tick():
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("matching_worker")
     if os.getenv('QUANT_MATCHING_DISPATCH_OWNER') != 'openmausbot':
         raise SystemExit('Native matching dispatcher does not own the schedule')
     if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL'):

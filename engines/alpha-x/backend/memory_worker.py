@@ -14,6 +14,8 @@ log = logging.getLogger(__name__)
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from services.quant_diagnostics import install_system_logging
+    install_system_logging("memory_worker")
     if not os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The memory writer database is not configured')
     while True:
