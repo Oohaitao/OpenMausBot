@@ -45,6 +45,7 @@ const strategyResearch = strategyReplay.omit({ strategy_version_id: true, valida
 const researchCancel = z.object({ account_id: z.number().int().positive().max(2_147_483_647), job_id: z.uuid() }).strict();
 const snapshotsQuery = z.object({ account_id: z.string().regex(/^[1-9][0-9]{0,9}$/), source, symbol }).strict();
 const strategyAccount = snapshotsQuery.pick({ account_id: true });
+const numericQuery = z.string().regex(/^\d{1,10}$/);
 const diagnosticSources=z.enum(["engine","research","professional","agent","execution","memory","matching","legacy_execution"]);
 const diagnosticQuery=strategyAccount.extend({
     since: z.string().regex(/^\d{1,12}$/), limit: numericQuery.optional(),
@@ -85,7 +86,6 @@ const freezeFactorSnapshot = z.object({
   requirements: z.array(z.object({ name: factorName.refine((name) => name.length <= 80), period: adaptivePeriod }).strict()).min(1).max(64),
   request_id: z.uuid(),
 }).strict();
-const numericQuery = z.string().regex(/^\d{1,10}$/);
 const optionalSymbol = symbol.refine((value) => value.length <= 20).optional();
 const signalId = z.number().int().positive().max(2_147_483_647);
 const memoryRecall = z.object({ account_id: signalId, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/), source,

@@ -588,15 +588,8 @@ def delete_confirmed_account(owner,account,expected_fingerprint):
         plan=LocalDeletionPlan(connection,owner,account,config_keys=account_config_keys(connection,owner,account),lock=True)
         if plan.blockers or plan.token()!=expected_fingerprint:
             raise HTTPException(409,'ACCOUNT_DELETION_PLAN_CHANGED')
-        # G03 inspection currently limits each history family to 500 rows. Do not
-        # accept a truncated report as proof that every identity was withdrawn.
-        rows=plan.rows
-        if (len(rows.get('adaptive_memory_records',{}))>=500
-            or len(rows.get('pending_memory_receipts',{}))>=500
-            or len(rows.get('ecosystem_memory_outbox',{}))>=500):
-            raise HTTPException(409,'G03_CLEANUP_HISTORY_COVERAGE_UNVERIFIED')
         memory=inspect_account_memory_cleanup(owner,account,connection=connection,check_remote=True)
-        mappings=read_legacy_memory_mappings(owner,account,connection=connection,limit=500)
+        mappings=read_legacy_memory_mappings(owner,account,connection=connection,limit=None)
         terminal={'revoked_confirmed','local_only','retired_source_confirmed_withdrawn','retired_source_cancelled'}
         if memory.get('coverage_complete') is not True or memory['status']!='CONFIRMED' or memory['blockers'] or memory['counts'].get('remote_default_active_facts')!=0 or any(
                 item['identity_status'] not in terminal for item in mappings['items']):

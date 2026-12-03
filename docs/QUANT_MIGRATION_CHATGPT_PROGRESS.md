@@ -584,3 +584,7 @@ GET /trading/account-deletion-receipts
 POST /trading/account-deletion-retry
 
 只做源码、AST/JSON/TS/TSX静态解析、接口签名核对及git diff检查；没有运行测试、构建、部署、实际MCP/模型调用、生产数据库操作、删除、清理或交易。
+
+## S10 集成复核（2026-12-03）
+
+双方源码已统一集成，H02/H05源码关闭。G03本地完整清理核对与M04共享；移除重复500条判定，仍以完整远端覆盖为必要前提。当前GBrain部署版本没有可核实的全量远端枚举契约，M04及F10保持DOING，M11保留BLOCKED。只进行源码和静态检查。

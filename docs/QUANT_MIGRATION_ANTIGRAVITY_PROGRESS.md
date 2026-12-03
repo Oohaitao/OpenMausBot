@@ -181,3 +181,7 @@ cleanup_account_memories(
   - `GET /api/quant/memory/cleanup-status` -> `GET /memory/cleanup-status`、`POST /api/quant/memory/retire-index` -> `POST /memory/retire-index` 与 `quant_memory_routes.py` / `QuantMemoryHistory.tsx` 一一对应。
 - **所有权边界**：仅修改第 9.1 节独占文件及第 9.3 节允许局部修改的共享入口（`server/routes/quant.ts`、`src/locales/{en,zh,zh-tw}.json`），未触碰任何 ChatGPT 独占文件（`trading_*`、`docs/QUANT_MIGRATION_PROGRESS.md` 等）。
 - **未执行项声明**：本轮严格遵守研发规则，未执行测试、构建、部署、真实 MCP/模型调用、生产库写入、实际记忆删除或交易；最终集成与总台账更新由 ChatGPT（B5/F10）统一执行。
+
+## S10 集成复核（2026-12-03）
+
+本线已由最终集成方统一合并。G04/G05维持CODE_DONE；G02维持BLOCKED。G03撤销、历史索引、Classic及生态清理源码保留，但账户完整覆盖契约未获远端证实，因此总台账G03为DOING。本地清理检查已取消映射和回执截断；新增coverage_complete、local_history_enumerated、remote_coverage。未获得部署版本全量枚举契约时不返回CONFIRMED，M04不放行。以总台账最新状态为准；不重写本文件原提交历史。

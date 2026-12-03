@@ -191,6 +191,7 @@
   "sharedMemory.cleanupTitle": "帳戶記憶清理狀態",
   "sharedMemory.cleanupInspectLocal": "核查本地回執",
   "sharedMemory.cleanupInspectRemote": "連同 GBrain 核查",
+  "sharedMemory.cleanupCoverageUnverified": "遠端完整清理覆蓋尚未核實。本地歷史已列舉，遠端檢索結果不代表完整清單。",
   "sharedMemory.cleanupStatus": "清理狀態",
   "sharedMemory.cleanupBlockers": "阻塞項",
   "sharedMemory.retireIndexAction": "排隊清理退役索引（{count}）",

@@ -121,3 +121,10 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - 原生量化分析/决策通过 recorded_agent -> run_professional；研究、审批、宏观、复盘亦使用既有Bot专业任务。原独立delegated_cognition无执行预览尚未等价迁入，不能调用真实交易周期冒充预览。原生引擎不运行旧X-Brain桥接器，不重复建设平台；保留原Bot应用发布、X-Brain外部项目及独立Classic所有权。
 - 共享记忆实际工具发现仅调用MCP tools/list，source仍为default。旧撤销回执接续不重置重试次数、不恢复旧source；原历史default事实需要实体、来源、ID与原账户内容一致，才走现有远端确认。退役索引发布记录仍需独立历史清理；未获得实际部署GBrain源码，通用合并/冲突/版本接口不伪造。账户删除仍只有依赖检查，不开放物理删除。
 - 阶段交付：源码、台账与原契约；下一阶段完成剩余业务后，再由用户统一安排运行验证。生产接管前必须核对原所有权、各writer与实际数据库、GBrain凭据/版本、历史引用、原研究工件及独立Worker；不得在本源码阶段直接启用交易授权或切换服务。本次未执行运行测试、构建、部署或实际业务。
+
+## S10：S09两线统一源码交付
+
+- 独立专业任务：Chief/Trader原生提交与查询，冻结快照、双轮取证、历史经验、独立预览与真实回执；不进入实际订单执行。旧X-Brain历史只读连接通过QUANT_LEGACY_XBRAIN_DATABASE_URL/QUANT_LEGACY_XBRAIN_PROJECT_ID显式配置，不用于派发。
+- 统一记忆：GBrain default、原身份映射与版本/撤销/退役索引回执；服务端语义合并接口未获精确版本证明，G02保持BLOCKED。
+- M04：原生依赖、记忆准备、账户确认、清理回执和重试源码已接；QUANT_ACCOUNT_DELETION_ENABLED默认false。G03完整远端覆盖未确认时不能物理删除；本地完整历史与有限远端观察明确区分。
+- 总台账148/153 CODE_DONE、3 DOING、2 BLOCKED，7 EXCLUDED。参见docs/QUANT_MIGRATION_PROGRESS.md及两线独立记录。未运行验收、未部署、未写生产配置及数据。

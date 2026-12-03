@@ -191,6 +191,7 @@
   "sharedMemory.cleanupTitle": "Account memory cleanup readiness",
   "sharedMemory.cleanupInspectLocal": "Check local receipts",
   "sharedMemory.cleanupInspectRemote": "Check with GBrain",
+  "sharedMemory.cleanupCoverageUnverified": "Full remote cleanup coverage has not been verified. Local history was enumerated; observed facts are not a complete remote inventory.",
   "sharedMemory.cleanupStatus": "Cleanup status",
   "sharedMemory.cleanupBlockers": "Blockers",
   "sharedMemory.retireIndexAction": "Stage retired index withdrawal ({count})",

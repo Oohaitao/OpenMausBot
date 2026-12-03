@@ -168,6 +168,9 @@ export interface QuantMemoryCleanupStatus {
   owner_id: number;
   account_id: number;
   status: "CONFIRMED" | "PENDING_CONFIRMATION" | "FAILED";
+  coverage_complete: boolean;
+  local_history_enumerated: boolean;
+  remote_coverage: "unverified" | "not_checked";
   identities: QuantMemoryIdentities;
   counts: {
     adaptive_active: number;

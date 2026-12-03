@@ -166,11 +166,12 @@ export function QuantMemoryHistory({ fixedAccount }: { fixedAccount?: number } =
       {cleanup && <div className="space-y-1 text-xs text-ink-secondary">
         <p translate="no">
           {t("sharedMemory.cleanupStatus")}: <strong className="text-ink">{cleanup.status}</strong>
-          {cleanup.counts.remote_default_active_facts != null ? ` · default active: ${cleanup.counts.remote_default_active_facts}` : ""}
+          {cleanup.counts.remote_default_active_facts != null ? ` · default observed active: ${cleanup.counts.remote_default_active_facts}` : ""}
         </p>
         <p translate="no">
           adaptive={cleanup.counts.adaptive_active} (pending forget={cleanup.counts.adaptive_pending_forget}) · retired_index={cleanup.counts.retired_index_published} (pending={cleanup.counts.retired_index_pending_forget}) · classic={cleanup.counts.classic_recorded_remote} (unverified={cleanup.counts.classic_unverified_remote}) · ecosystem={cleanup.counts.ecosystem_delivered} (unverified={cleanup.counts.ecosystem_unverified_remote})
         </p>
+        {!cleanup.coverage_complete && <p className="text-danger" translate="no">{t("sharedMemory.cleanupCoverageUnverified")}</p>}
         {cleanup.blockers.length > 0 && <p className="break-all text-danger" translate="no">
           {t("sharedMemory.cleanupBlockers")}: {cleanup.blockers.join(" · ")}
         </p>}

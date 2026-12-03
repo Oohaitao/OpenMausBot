@@ -1259,7 +1259,7 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
     """Unified read-only account memory cleanup inspection shared with M04 DeletionPlan."""
     def _inspect(conn):
         require_owned_account(account_id, owner_id, connection=conn)
-        legacy = _legacy_mappings_in_connection(conn, owner_id, account_id, limit=500)
+        legacy = _legacy_mappings_in_connection(conn, owner_id, account_id, limit=None)
         running = conn.execute(text("""
             SELECT EXISTS(
                 SELECT 1 FROM pending_memory_receipts
@@ -1273,7 +1273,7 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
                    payload -> 'delivery_receipt' ->> 'confirmation' AS confirmation
             FROM pending_memory_receipts
             WHERE account_id = :account AND operation IN ('adaptive_forget', 'adaptive_index_forget')
-            ORDER BY updated_at DESC, id DESC LIMIT 200
+            ORDER BY updated_at DESC, id DESC
         """), {'account': account_id}).mappings().all()
         ecosystem_receipts = conn.execute(text("""
             SELECT id, state AS status, receipt ->> 'error_code' AS error_code,
@@ -1282,17 +1282,29 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
             FROM ecosystem_memory_outbox
             WHERE owner_id = :owner AND account_id = :account
               AND state IN ('DELETION_PENDING', 'FORGOTTEN', 'CANCELLED')
-            ORDER BY id DESC LIMIT 100
+            ORDER BY id DESC
         """), {'owner': owner_id, 'account': account_id}).mappings().all()
-        return legacy, running, [dict(r) for r in cleanup_receipts], [
+        outstanding = conn.execute(text("""
+            SELECT EXISTS(
+                SELECT 1 FROM pending_memory_receipts
+                WHERE account_id=:account AND operation IN ('adaptive_remember','adaptive_index_remember',
+                    'remember_trade_lesson','remember_pattern','correct_memory','withdraw_memory')
+                  AND lower(status) NOT IN ('succeeded','cancelled')
+                UNION ALL
+                SELECT 1 FROM ecosystem_memory_outbox
+                WHERE owner_id=:owner AND account_id=:account
+                  AND state NOT IN ('FORGOTTEN','CANCELLED')
+            )
+        """), {'owner':owner_id,'account':account_id}).scalar_one()
+        return legacy, running, outstanding, [dict(r) for r in cleanup_receipts], [
             {'operation': 'ecosystem_macro_forget', **dict(r)} for r in ecosystem_receipts
         ]
 
     if connection is not None:
-        legacy, running, cleanup_receipts, ecosystem_receipts = _inspect(connection)
+        legacy, running, outstanding, cleanup_receipts, ecosystem_receipts = _inspect(connection)
     else:
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as conn:
-            legacy, running, cleanup_receipts, ecosystem_receipts = _inspect(conn)
+            legacy, running, outstanding, cleanup_receipts, ecosystem_receipts = _inspect(conn)
 
     identities = legacy['identities']
     items = legacy['items']
@@ -1312,6 +1324,8 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
     pending_items = []
     if running:
         blockers.append('MEMORY_DELIVERY_RUNNING')
+    if outstanding:
+        blockers.append('MEMORY_PUBLICATION_OR_CLEANUP_PENDING')
 
     for entry in items:
         family = entry['origin_family']
@@ -1366,6 +1380,9 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
     if counts['ecosystem_pending_forget']:
         blockers.append('ECOSYSTEM_MEMORY_REVOCATION_UNCONFIRMED')
 
+    # The verified deployment contract is retrieval, not authoritative enumeration.
+    # An empty or short recall result cannot certify account-wide absence.
+    coverage_complete = False
     remote_error = False
     if check_remote:
         try:
@@ -1382,14 +1399,19 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
                     and not (fact.get('expired_at') or fact.get('superseded_by'))
                 )
             counts['remote_default_active_facts'] = active_facts
+            blockers.append('GBRAIN_REMOTE_ENUMERATION_UNVERIFIED')
             if active_facts > 0:
                 blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
         except MemoryUnavailable:
             remote_error = True
             blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
 
+    if not check_remote:
+        blockers.append('GBRAIN_REMOTE_COVERAGE_NOT_CHECKED')
     receipts = cleanup_receipts + ecosystem_receipts
-    has_exhausted = any(r.get('status') == 'exhausted' for r in receipts)
+    has_exhausted = any(str(r.get('status')).lower() == 'exhausted' for r in receipts)
+    if any(str(r.get('status')).lower() not in ('succeeded','forgotten','cancelled') for r in receipts):
+        blockers.append('MEMORY_CLEANUP_RECEIPTS_UNCONFIRMED')
     if (remote_error or has_exhausted or running
             or counts['classic_unverified_remote'] or counts['ecosystem_unverified_remote']
             or 'MEMORY_REMOTE_ID_UNVERIFIED' in blockers or 'RETIRED_INDEX_REMOTE_ID_UNVERIFIED' in blockers):
@@ -1398,12 +1420,15 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
             counts['adaptive_active'] or counts['classic_recorded_remote'] or counts['ecosystem_delivered'])):
         cleanup_status = CLEANUP_STATUS_PENDING_CONFIRMATION
     else:
-        cleanup_status = CLEANUP_STATUS_CONFIRMED
+        cleanup_status = CLEANUP_STATUS_CONFIRMED if coverage_complete else CLEANUP_STATUS_PENDING_CONFIRMATION
 
     return {
         'owner_id': owner_id,
         'account_id': account_id,
         'status': cleanup_status,
+        'coverage_complete': coverage_complete,
+        'local_history_enumerated': True,
+        'remote_coverage': 'unverified' if check_remote else 'not_checked',
         'identities': identities,
         'counts': counts,
         'blockers': blockers,
