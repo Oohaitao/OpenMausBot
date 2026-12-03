@@ -16,7 +16,8 @@ _SERVICE_KEYS = {
     'clickhouse': {'host':'CLICKHOUSE_HOST', 'port':'CLICKHOUSE_PORT', 'database':'CLICKHOUSE_DATABASE',
                    'user':'CLICKHOUSE_USER', 'password':'CLICKHOUSE_PASSWORD', 'secure':'CLICKHOUSE_SECURE'},
     'gbrain': {'endpoint':'GBRAIN_MCP_URL', 'token_url':'GBRAIN_OAUTH_TOKEN_URL', 'client_id':'GBRAIN_CLIENT_ID',
-               'client_secret':'GBRAIN_CLIENT_SECRET'},
+               'client_secret':'GBRAIN_CLIENT_SECRET','timeout':'GBRAIN_TIMEOUT_SECONDS'},
+    'features': {'memory_enabled':'GBRAIN_ENABLED','adaptive_memory_enabled':'ADAPTIVE_MEMORY_ENABLED'},
 }
 _SECRET_FIELDS = {'password', 'client_secret'}
 
@@ -41,16 +42,16 @@ def settings_public(values):
                   'user':unquote(rd.username or ''), 'password_configured':bool(rd.password), 'secure':rd.scheme == 'rediss'},
     }
     defaults = {'CLICKHOUSE_HOST':'clickhouse', 'CLICKHOUSE_PORT':'8123', 'CLICKHOUSE_DATABASE':'alpha_market',
-                'CLICKHOUSE_USER':'default', 'GBRAIN_CLIENT_ID':''}
+                'CLICKHOUSE_USER':'default', 'GBRAIN_CLIENT_ID':'','GBRAIN_TIMEOUT_SECONDS':'20'}
     for service, keys in _SERVICE_KEYS.items():
         result[service] = {}
         for field, key in keys.items():
             value = values.get(key) or (values.get('GBRAIN_TOKEN_URL') if key == 'GBRAIN_OAUTH_TOKEN_URL' else None) or defaults.get(key, '')
             if field in _SECRET_FIELDS:
                 result[service][field+'_configured'] = bool(value)
-            elif field == 'secure':
-                result[service][field] = str(value).lower() == 'true'
-            elif field == 'port':
+            elif field in ('secure','memory_enabled','adaptive_memory_enabled'):
+                result[service][field] = str(value).lower() in ('true','1','yes','on') if field != 'secure' else str(value).lower() == 'true'
+            elif field in ('port','timeout'):
                 result[service][field] = int(value)
             elif service == 'gbrain' and field in {'endpoint','token_url'}:
                 parsed = urlsplit(value)
@@ -68,11 +69,11 @@ def settings_changes(groups, values):
         if service not in allowed or not isinstance(fields, dict) or set(fields)-allowed[service]:
             raise HTTPException(422, '不支持的配置项')
         for field, value in fields.items():
-            if field == 'secure':
+            if field in ('secure','memory_enabled','adaptive_memory_enabled'):
                 if not isinstance(value, bool):
                     raise HTTPException(422, '开关必须为布尔值')
-            elif field == 'port':
-                if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+            elif field in ('port','timeout'):
+                if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= (300 if field == 'timeout' else 65535):
                     raise HTTPException(422, '端口或超时超出范围')
             elif not isinstance(value, str) or len(value) > 2048 or any(c in value for c in ('\n','\r','\0')):
                 raise HTTPException(422, '配置格式不正确')
@@ -107,11 +108,30 @@ def settings_changes(groups, values):
                 changes[_SERVICE_KEYS[service][field]] = str(value).lower() if isinstance(value, bool) else str(value)
     return changes
 
+def writer_compatibility(values):
+    keys = ('QUANT_COLLECTION_WRITE_DATABASE_URL','QUANT_FACTOR_WRITE_DATABASE_URL',
+            'QUANT_STRATEGY_WRITE_DATABASE_URL','QUANT_TRADING_WRITE_DATABASE_URL',
+            'QUANT_MEMORY_WRITE_DATABASE_URL','QUANT_NEWS_WRITE_DATABASE_URL','QUANT_SIGNAL_WRITE_DATABASE_URL')
+    def location(raw):
+        url = make_url(raw)
+        return (url.get_backend_name(), url.host, url.port or 5432, url.database)
+    from sqlalchemy.exc import ArgumentError
+    def configured(raw):
+        try:
+            return location(raw) if raw else None
+        except (ArgumentError, ValueError):
+            return None
+    primary = configured(values.get('DATABASE_URL'))
+    return {key: ('notConfigured' if not values.get(key) else 'unknown' if not configured(values[key])
+                  else 'sameConfiguredLocation' if configured(values[key]) == primary else 'differentConfiguredLocation')
+            for key in keys}
+
+
 def read_service_settings():
     path = settings_env_path()
     values = settings_environment()
     keys = {'DATABASE_URL','REDIS_URL', *[key for fields in _SERVICE_KEYS.values() for key in fields.values()]}
-    return {'config': settings_public(values),
+    return {'config': settings_public(values), 'writer_compatibility': writer_compatibility(values),
             'pending_restart': any(values.get(key,'') != os.getenv(key,'') for key in keys),
             'editable': bool(path is not None and path.is_file() and os.access(path, os.W_OK)
                              and os.access(path.parent, os.W_OK))}

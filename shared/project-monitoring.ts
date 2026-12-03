@@ -23,7 +23,9 @@ export interface ProjectMonitoring {
     availableBytes: number;
     rssBytes: number;
     disk: { totalBytes: number; freeBytes: number } | null;
-    containers: "notConfigured";
-    network: "notConfigured";
+    containers: ServiceStatus;
+    network: ServiceStatus;
+    containerCounts?: { total: number; running: number; stopped: number; unhealthy: number };
+    networkInterfaces?: { name: string; receivedBytes: number; transmittedBytes: number }[];
   };
 }

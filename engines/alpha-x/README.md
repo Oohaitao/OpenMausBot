@@ -99,3 +99,10 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - 设置连接编辑支持 PostgreSQL、ClickHouse、Redis 与 GBrain OAuth/MCP；沿用原工作区配置结构。部署环境仍为运行权威。仅在显式设置 `QUANT_SETTINGS_ENV_FILE` 为既有可写绝对路径时允许保存，原文件的其他键保留，使用同目录临时文件原子替换（新文件权限0600）；不支持仅挂载文件 inode，部署须挂载目录且服务用户能读取。不得自动加载或重启运行进程。保存不改独立 writer DSN、实盘开关或账户授权；变更读取数据库时，应先核对所有 writer 指向同一业务数据库。连接检查针对保存值或未保存草稿，使用临时连接及只读查询；GBrain仅 OAuth、MCP initialize 与 tools/list。检查不改变持久化配置。
 - 全部11个独立 Worker 支持SIGTERM/SIGINT在现有循环边界停止，独立风险线程在账户退出时收回并在进程退出时等待当前检查结束。停止服务不意味着取消交易所现有挂单或结束仓位，监控心跳按原TTL过期。不得在实盘期间随意停止独立风控服务。
 - `deploy/systemd/` 为未安装的原生服务模板：API 与 Worker 独立运行，统一 target 管理生命周期，Worker 实例由部署者显式选择并启用，模板不会自动启动任何 Worker。路径示例为 /opt/openmausbot 与 /etc/openmausbot/quant.env，实际部署调整；统一使用 dotenv 读取同一配置文件，需设置 QUANT_SETTINGS_ENV_FILE 为该文件的绝对路径（仅 API 编辑使用）。Worker 名称为 market/research/factor/news/signal/memory/matching/shadow_cycle/shadow_risk/live_reconciliation/live_risk_observation。沿用原归属、开关与配置前置条件；先交接旧生产者再部署原生写入者。systemd 超过300秒的停止超时可能终止未结束业务，不能视为任意任务安全中断保证。未安装、未启用、未运行这些模板。
+
+## S07第五批：源数据通知、兼容性与主机监控
+
+- 可选 `deploy/sql/portfolio_notifications.sql` 在原应用库及独立快照库的实际 schema 安装 PostgreSQL AFTER 行触发器，事务提交后通知账户ID；原生SSE监听仅用专用连接、按已授权账户或总览已有账户过滤并重新读取原快照，仍保留10秒采样（无订阅或断线亦可读取）。通知不是成交记录本身，也不是交易所逐笔订阅。未安装SQL、未启用QUANT_PORTFOLIO_NOTIFY_ENABLED。部署时先审查表、触发器权限、连接数量和额外负载；无需新中间件。外部行情、未持久化交易所变化仍由原10秒采样读取。
+- 设置支持原GBRAIN_ENABLED、原生ADAPTIVE_MEMORY_ENABLED及GBRAIN_TIMEOUT_SECONDS，仍以保存配置与运行环境分离为准；旧AGENT_BRAIN_V2_ENABLED、MARKET_DATA_CLICKHOUSE_ENABLED没有独立原生消费路径（原生专业任务与ClickHouse固定接入），不生成无效开关。执行所有权、LIVE许可不由此编辑。GBrain超时默认保留现有20秒，配置范围1–300秒；Bot代理35秒超时仍独立存在。
+- `GET /api/quant/settings/compatibility` 按原模型表、独立快照库及原ClickHouse schema检查核心字段存在性，仅元数据读取、不修复或初始化数据库；配置编辑显示七个写入DSN与主库配置位置的比较，不输出DSN或凭据，不将DNS别名差异视作物理数据库不同的证明。原数据、账户、策略、记忆ID不重建。当前尚无完整数据库字段类型、迁移差异和历史一致性运行证据；D07保留未完成。
+- 项目监控保留Bot本地CPU、内存和磁盘，增加显式 `PROJECT_MONITOR_DOCKER=true` 后的Docker只读容器数、运行/非运行/健康异常数；Linux从/proc/net/dev获取当前网络命名空间累计收发字节，不伪装主机全量流量或实时速率。Docker权限不足显示不可用，未配置显示未配置；不增加socket挂载，不管理容器。远端机器资源未采集。

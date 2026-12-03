@@ -355,6 +355,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/context": { upstream: "/market/context", query: regimeQuery },
   "/api/quant/settings/runtime": {upstream:"/settings/runtime",query:emptyQuery},
   "/api/quant/settings/services": {upstream:"/settings/services",query:emptyQuery},
+  "/api/quant/settings/compatibility": {upstream:"/settings/compatibility",query:emptyQuery},
   "/api/quant/settings/connections": {upstream:"/settings/connections",query:emptyQuery},
   "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
   "/api/quant/diagnostics/system": {upstream:"/diagnostics/system",query:z.object({level:z.enum(["INFO","WARNING","ERROR"]).optional(),category:z.enum(["price_update","system_error","system_event"]).optional(),keyword:z.string().max(160).optional(),limit:numericQuery.optional()}).strict()},

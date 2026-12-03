@@ -50,7 +50,8 @@ from services.python_laboratory import (
 from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
-from services.trading_portfolio import portfolio, portfolio_overview, account_positions
+from services.trading_portfolio import portfolio, portfolio_overview, account_positions, portfolio_notifications
+from database.connection import source_compatibility
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
@@ -287,6 +288,11 @@ def probe_connection_settings(request: ServiceProbeRequest):
     return {**probe_service_settings(request.service, request.config), 'target':'saved_or_draft_configuration'}
 
 
+@app.get('/settings/compatibility')
+def database_compatibility():
+    return source_compatibility()
+
+
 @app.get('/settings/services')
 async def runtime_services():
     return {'services': await runtime_service_details(), 'workers': await store_health(include_stores=False)}
@@ -334,19 +340,20 @@ async def diagnostics_stream(request:Request,account_id:AccountId,x_quant_user_i
     return StreamingResponse(events(),media_type='text/event-stream',headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
 
-def account_snapshot_stream(request, read, *args):
+def account_snapshot_stream(request, read, *args, account_id=None):
     async def events():
         previous = None
-        while not await request.is_disconnected():
-            snapshot = jsonable_encoder(await run_in_threadpool(read, *args))
-            if previous is None:
-                frame = {'kind': 'snapshot', 'snapshot': snapshot}
-            else:
-                changes = {key: value for key, value in snapshot.items() if value != previous.get(key)}
-                frame = {'kind': 'update', 'changes': changes} if changes else {'kind': 'heartbeat'}
-            previous = snapshot
-            yield 'data: ' + json.dumps(frame, allow_nan=False) + '\n\n'
-            await asyncio.sleep(10)
+        async with portfolio_notifications(account_id) as wait:
+            while not await request.is_disconnected():
+                snapshot = jsonable_encoder(await run_in_threadpool(read, *args))
+                if previous is None:
+                    frame = {'kind': 'snapshot', 'snapshot': snapshot}
+                else:
+                    changes = {key: value for key, value in snapshot.items() if value != previous.get(key)}
+                    frame = {'kind': 'update', 'changes': changes} if changes else {'kind': 'heartbeat'}
+                previous = snapshot
+                yield 'data: ' + json.dumps(frame, allow_nan=False) + '\n\n'
+                await wait({str(item['id']) for item in snapshot.get('items', [])} if account_id is None else None)
     return StreamingResponse(events(), media_type='text/event-stream',
         headers={'Cache-Control':'no-cache','X-Accel-Buffering':'no'})
 
@@ -354,14 +361,14 @@ def account_snapshot_stream(request, read, *args):
 @app.get('/trading/portfolio-stream')
 async def stream_portfolio(request: Request, account_id: AccountId, x_quant_user_id: QuantUserId):
     await run_in_threadpool(require_owned_account, account_id, x_quant_user_id)
-    return account_snapshot_stream(request, portfolio, x_quant_user_id, account_id)
+    return account_snapshot_stream(request, portfolio, x_quant_user_id, account_id, account_id=account_id)
 
 
 @app.get('/trading/positions-stream')
 async def stream_positions(request: Request, account_id: AccountId, x_quant_user_id: QuantUserId,
                            source: MarketSource | None = None, symbol: Symbol | None = None):
     await run_in_threadpool(require_owned_account, account_id, x_quant_user_id)
-    return account_snapshot_stream(request, account_positions, x_quant_user_id, account_id, source, symbol)
+    return account_snapshot_stream(request, account_positions, x_quant_user_id, account_id, source, symbol, account_id=account_id)
 
 
 @app.get('/trading/overview-stream')

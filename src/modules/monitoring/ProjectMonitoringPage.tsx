@@ -49,6 +49,7 @@ export function ProjectMonitoringPage() {
     return () => controller.abort();
   }, [revision]);
 
+
   return <ToolPage label={t("monitoring.title")}>
     <ToolPageHeader backLabel={t("settings.backTo")} backRef={back} onBack={() => {
       dispatch({ type: "showChat" });
@@ -97,6 +98,22 @@ export function ProjectMonitoringPage() {
               <dd className="text-sm tabular-nums">{value}</dd>
             </div>)}
           </dl>
+          {data.host.containerCounts && <dl className="grid grid-cols-2 gap-3 rounded-xl border border-hairline bg-card p-4 sm:grid-cols-4">
+            {([["monitoring.containerTotal", data.host.containerCounts.total],
+              ["monitoring.containerRunning", data.host.containerCounts.running],
+              ["monitoring.containerOther", data.host.containerCounts.stopped],
+              ["monitoring.containerUnhealthy", data.host.containerCounts.unhealthy]] as const).map(([key,value]) =>
+              <div key={key}><dt className="text-xs text-ink-secondary">{t(key)}</dt><dd className="text-sm tabular-nums">{number.format(value)}</dd></div>)}
+          </dl>}
+          {data.host.networkInterfaces && <section className="rounded-xl border border-hairline bg-card p-4">
+            <h3 className="text-sm font-medium">{t("monitoring.networkCounters")}</h3>
+            <p className="text-xs text-ink-secondary">{t("monitoring.networkScope")}</p>
+            <table className="mt-2 w-full text-sm tabular-nums"><thead className="text-xs text-ink-secondary"><tr>
+              <th className="text-start">{t("monitoring.networkInterface")}</th><th className="text-end">RX</th><th className="text-end">TX</th>
+            </tr></thead><tbody>{data.host.networkInterfaces.map(item=><tr key={item.name}>
+              <td>{item.name}</td><td className="text-end">{size(item.receivedBytes)}</td><td className="text-end">{size(item.transmittedBytes)}</td>
+            </tr>)}</tbody></table>
+          </section>}
         </div>}
       </section>
     </div>

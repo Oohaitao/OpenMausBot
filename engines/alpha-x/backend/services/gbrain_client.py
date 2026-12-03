@@ -96,10 +96,14 @@ def call_memory_tool(name, arguments, *, configuration=None):
         endpoint, token_url, client_id, secret, scope = _configuration(configuration)
         if name in ('remember','forget') and 'write' not in scope.split():
             raise MemoryUnavailable('GBRAIN_WRITE_SCOPE_REQUIRED')
-        deadline = time.monotonic() + 20
+        values = os.environ if configuration is None else configuration
+        timeout = int(values.get('GBRAIN_TIMEOUT_SECONDS') or '20')
+        if not 1 <= timeout <= 300:
+            raise MemoryUnavailable('GBRAIN_INVALID_TIMEOUT')
+        deadline = time.monotonic() + timeout
         with requests.Session() as session:
             with session.post(token_url, data={'grant_type': 'client_credentials', 'scope': scope},
-                              auth=(client_id, secret), timeout=(4, 8), stream=True,
+                              auth=(client_id, secret), timeout=(min(4, timeout), min(8, timeout)), stream=True,
                               allow_redirects=False) as response:
                 if not 200 <= response.status_code < 300:
                     raise MemoryUnavailable('GBRAIN_OAUTH_UNAVAILABLE')

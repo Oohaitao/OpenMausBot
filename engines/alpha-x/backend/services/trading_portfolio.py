@@ -1,6 +1,10 @@
 """Read persisted portfolio and order facts for an owned trader."""
+import asyncio
 import logging
 import os
+import time
+from contextlib import asynccontextmanager
+from psycopg2 import Error as PostgresError
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, InvalidOperation
@@ -10,6 +14,7 @@ from functools import cache
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.pool import NullPool
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
@@ -257,3 +262,61 @@ def portfolio_overview(owner):
                   for source,data in [('ledger',ledgers),('binance',binance),('hyperliquid',hyperliquid)]}
     return {'items':[{**account,'equity':{source:records.get(account['id']) for source,records in observations.items()}}
                      for account in accounts],'hyperliquid_equity':status}
+
+@cache
+def notification_engine(key):
+    return create_engine(os.environ[key], poolclass=NullPool, connect_args={'connect_timeout': 5})
+
+
+@asynccontextmanager
+async def portfolio_notifications(account_id=None):
+    """Optional committed source notifications; snapshots remain the authority."""
+    listeners = []
+    try:
+        if os.getenv('QUANT_PORTFOLIO_NOTIFY_ENABLED') == 'true':
+            keys = ['DATABASE_URL']
+            if os.getenv('SNAPSHOT_DATABASE_URL'):
+                keys.append('SNAPSHOT_DATABASE_URL')
+            for key in keys:
+                connection = None
+                try:
+                    connection = await asyncio.to_thread(notification_engine(key).raw_connection)
+                    driver = connection.driver_connection
+                    driver.autocommit = True
+                    with driver.cursor() as cursor:
+                        cursor.execute('LISTEN omb_portfolio_changed')
+                    listeners.append(connection)
+                except (SQLAlchemyError, PostgresError, OSError):
+                    if connection is not None:
+                        connection.invalidate()
+                        connection.close()
+                    log.warning('Portfolio notifications unavailable')
+        async def wait(account_ids=None):
+            deadline = time.monotonic() + 10
+            while listeners and time.monotonic() < deadline:
+                changed = False
+                for connection in list(listeners):
+                    try:
+                        driver = connection.driver_connection
+                        driver.poll()
+                        notifications = driver.notifies[:]
+                        driver.notifies.clear()
+                        changed = changed or any(item.payload == str(account_id) if account_id is not None else
+                                                 item.payload in (account_ids or set()) for item in notifications)
+                    except (SQLAlchemyError, PostgresError, OSError):
+                        listeners.remove(connection)
+                        connection.invalidate()
+                        connection.close()
+                if changed:
+                    await asyncio.sleep(.5)
+                    return
+                await asyncio.sleep(.5)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+        yield wait
+    finally:
+        for connection in listeners:
+            # Discard the dedicated LISTEN session rather than returning its subscription to the pool.
+            connection.invalidate()
+            connection.close()

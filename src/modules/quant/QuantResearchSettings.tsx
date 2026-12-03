@@ -248,7 +248,7 @@ function PresetFields({ value, change, topics, disabled }: {
 }
 
 type ConnectionFields=Record<string,string|number|boolean>;
-type ServiceConnections={config:Record<string,ConnectionFields>;editable:boolean;pending_restart:boolean};
+type ServiceConnections={config:Record<string,ConnectionFields>;editable:boolean;pending_restart:boolean;writer_compatibility:Record<string,string>};
 const SERVICE_SECRETS:Record<string,string>={postgresql:"password",redis:"password",clickhouse:"password",gbrain:"client_secret"};
 
 function ConnectionEditor({value,onSaved}:{value:ServiceConnections;onSaved:(value:ServiceConnections)=>void}){
@@ -286,6 +286,10 @@ function ConnectionEditor({value,onSaved}:{value:ServiceConnections;onSaved:(val
     </select>
     {!value.editable&&<p className="text-xs text-ink-secondary">{t("quant.serviceConnectionsReadOnly")}</p>}
     {value.pending_restart&&<p role="status" className="text-sm text-ink-secondary">{t("quant.serviceConnectionsPending")}</p>}
+    <details><summary className="cursor-pointer text-xs">{t("quant.writerCompatibility")}</summary>
+      <dl className="grid gap-1 text-xs">{Object.entries(value.writer_compatibility).map(([key,status])=>
+        <div key={key} className="flex flex-wrap justify-between gap-2"><dt className="break-all">{key}</dt><dd>{status}</dd></div>)}</dl>
+    </details>
     <div className="grid gap-2 sm:grid-cols-2">
       {Object.entries(fields).filter(([key])=>!key.endsWith("_configured")).map(([key,original])=>{
         const current=draft[key]??original;
@@ -307,7 +311,7 @@ function ConnectionEditor({value,onSaved}:{value:ServiceConnections;onSaved:(val
     <div className="flex flex-wrap gap-2">
       <button type="button" className={CONTROL+" disabled:opacity-60"} disabled={!value.editable||busy||!Object.keys(draft).length}
         onClick={()=>void save()}>{t("quant.settingsSave")}</button>
-      <button type="button" className={CONTROL+" disabled:opacity-60"} disabled={busy}
+      <button type="button" className={CONTROL+" disabled:opacity-60"} disabled={busy||service==="features"}
         onClick={()=>void check()}>{t("quant.serviceConnectionProbe")}</button>
     </div>
   </section>;
@@ -317,6 +321,8 @@ type RuntimeConfig={environment:string;market_source:string;configuration_owner:
 function RuntimeConfiguration({revision}:{revision:number}){
   const [open,setOpen]=useState(false);
   const [connectionSaved,setConnectionSaved]=useState<ServiceConnections>();
+  const [showCompatibility,setShowCompatibility]=useState(false);
+  const compatibility=useQuantQuery<Record<string,{status:string;tables:{table:string;missing:string[]}[]}>>(open&&showCompatibility?"/api/quant/settings/compatibility":null,revision,NO_LISTS);
   const connections=useQuantQuery<ServiceConnections>(open?"/api/quant/settings/connections":null,revision,NO_LISTS);
   const config=useQuantQuery<RuntimeConfig>(open?"/api/quant/settings/runtime":null,revision,NO_LISTS);
   const services=useQuantQuery<{services:Array<{id:string;status:string;version?:string;bytes?:number}>;workers:Array<{id:string;status:string;observedAt?:number}>}>(open?"/api/quant/settings/services":null,revision,NO_LISTS,30_000);
@@ -326,6 +332,16 @@ function RuntimeConfiguration({revision}:{revision:number}){
     {config?.error&&<p className="text-danger">{config.error}</p>}
     {connections?.error&&<p className="text-danger">{connections.error}</p>}
     {connections?.data&&<ConnectionEditor value={connectionSaved??connections.data} onSaved={setConnectionSaved}/>}
+    <details onToggle={e=>setShowCompatibility(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm">{t("quant.sourceCompatibility")}</summary>
+      {compatibility?.error&&<p role="alert" className="text-danger">{compatibility.error}</p>}
+      {compatibility?.data&&Object.entries(compatibility.data).map(([group,result])=><div key={group} className="space-y-1 text-xs">
+        <p className="font-medium">{group} · {result.status}</p>
+        {result.tables.map(table=><div key={table.table} className="flex flex-wrap justify-between gap-2">
+          <span>{table.table}</span><span>{table.missing.length?table.missing.join(", "):"✓"}</span>
+        </div>)}
+      </div>)}
+    </details>
     {services?.error&&<p className="text-danger">{services.error}</p>}
     {services?.data&&<div className="space-y-3">
       <h4 className="text-xs font-semibold">{t("quant.runtimeStorageDetails")}</h4>

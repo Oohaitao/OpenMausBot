@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
 import { PROJECT_STORE_IDS, PROJECT_WORKER_IDS, type ProjectMonitoring, type ProjectServiceStatus } from "../../shared/project-monitoring.ts";
 import { ownerOrAdmin } from "../request-auth.ts";
 import { DATA_DIR } from "../config.ts";
@@ -50,16 +53,54 @@ async function gbrainService(raw: string | undefined): Promise<ProjectServiceSta
   }
 }
 
+const runFile = promisify(execFile);
+
+async function containerResources(env: NodeJS.ProcessEnv) {
+  if (env.PROJECT_MONITOR_DOCKER !== "true") return { containers: "notConfigured" as const };
+  try {
+    const { stdout } = await runFile("docker", ["ps", "-a", "--format", "{{json .}}"],
+      { timeout: 3000, maxBuffer: 1024 * 1024 });
+    const rows = stdout.trim().split("\n").filter(Boolean).map(line =>
+      JSON.parse(line) as { State: string; Status: string });
+    const running = rows.filter(row => row.State === "running").length;
+    return { containers: "available" as const, containerCounts: {
+      total: rows.length, running, stopped: rows.length - running,
+      unhealthy: rows.filter(row => row.Status.includes("(unhealthy)")).length,
+    }};
+  } catch {
+    return { containers: "unavailable" as const };
+  }
+}
+
+async function networkResources() {
+  if (process.platform !== "linux") return { network: "notConfigured" as const };
+  try {
+    const content = await readFile("/proc/net/dev", "utf8");
+    const networkInterfaces = content.trim().split("\n").slice(2).flatMap(line => {
+      const separator = line.lastIndexOf(":");
+      const name = line.slice(0, separator).trim();
+      const fields = line.slice(separator + 1).trim().split(/\s+/).map(Number);
+      return name && name !== "lo" && fields.length >= 16 && Number.isFinite(fields[0]) && Number.isFinite(fields[8])
+        ? [{ name, receivedBytes: fields[0]!, transmittedBytes: fields[8]! }] : [];
+    });
+    return { network: "available" as const, networkInterfaces };
+  } catch {
+    return { network: "unavailable" as const };
+  }
+}
+
 export function createProjectMonitoringRoutes(env: NodeJS.ProcessEnv = process.env): RouteHandler {
   return async ({ path, method, auth, res, json }) => {
     if (method !== "GET" || path !== "/api/project-monitoring") return PASS;
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Project monitoring requires workspace owner access." });
     res.setHeader("Cache-Control", "no-store");
-    const [quant, gbrain] = await Promise.all([quantServices(env), gbrainService(env.PROJECT_GBRAIN_ORIGIN)]);
+    const [quant, gbrain, containers, network] = await Promise.all([
+      quantServices(env), gbrainService(env.PROJECT_GBRAIN_ORIGIN), containerResources(env), networkResources(),
+    ]);
     return json(res, 200, {
       observedAt: new Date().toISOString(),
       services: [{ id: "bot", status: "available" }, ...quant, gbrain],
-      host: { ...readLocalHostResources(DATA_DIR), placement: "bot", containers: "notConfigured", network: "notConfigured" },
+      host: { ...readLocalHostResources(DATA_DIR), placement: "bot", ...containers, ...network },
     } satisfies ProjectMonitoring);
   };
 }
