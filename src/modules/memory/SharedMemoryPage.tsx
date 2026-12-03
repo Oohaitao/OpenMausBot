@@ -348,7 +348,9 @@ function MemoryForm({ replaceId, onClearReplace }: { replaceId: string; onClearR
       </button>
       {receipt && <p role="status" className="break-words text-sm text-ink-secondary">
         {t("sharedMemory.receipt", { id: receipt.id, status: t(`sharedMemory.status.${receipt.status}`) })}
-        {receipt.replacedId ? ` · replaces ${receipt.replacedId}` : ""}
+        {receipt.replacedId ? " · replaces "+receipt.replacedId : ""}
+        {receipt.degradedDedup && <span className="block text-danger">{t("sharedMemory.degradedDedup")}</span>}
+        {receipt.conflictProposalRef && <span className="block">{t("sharedMemory.conflictProposal",{ref:receipt.conflictProposalRef})}</span>}
       </p>}
       {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
     </form>

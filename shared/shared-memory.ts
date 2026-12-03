@@ -33,6 +33,8 @@ export interface SharedMemoryReceipt {
   id: string;
   status: "inserted" | "duplicate" | "superseded";
   replacedId?: string | null;
+  degradedDedup?: boolean;
+  conflictProposalRef?: string;
 }
 
 export interface SharedMemoryForgetReceipt {
@@ -170,7 +172,10 @@ export interface QuantMemoryCleanupStatus {
   status: "CONFIRMED" | "PENDING_CONFIRMATION" | "FAILED";
   coverage_complete: boolean;
   local_history_enumerated: boolean;
-  remote_coverage: "unverified" | "not_checked";
+  remote_coverage: "native_inventory" | "unverified" | "not_checked";
+  remote_contract_version?: string;
+  remote_visibility?: "world_only" | "all_fact_metadata";
+  native_inventory?: {default_active:number;private_active:number;retired_active:number;unattributed_owner_facts:number;pending_native_writes:number} | null;
   identities: QuantMemoryIdentities;
   counts: {
     adaptive_active: number;

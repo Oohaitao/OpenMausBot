@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from database.connection import read_engine, source_pool_options
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
-from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool
+from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool, native_account_inventory
 from services.reflection_evidence import candidate_payload
 
 
@@ -733,7 +733,7 @@ def _remember_fact(entity,key,fact,provenance):
     response_source=result.get('source_id') or result.get('sourceId')
     response_id=result.get('id')
     if (response_source is not None and response_source!=SOURCE
-            or result.get('state') not in (None,'committed')
+            or result.get('state') != 'committed'
             or result.get('status') not in ('inserted','duplicate','superseded')
             or type(response_id) not in (str,int) or not 0<len(str(response_id))<=100):
         raise MemoryUnavailable('GBRAIN_WRITE_NOT_COMMITTED')
@@ -1210,6 +1210,12 @@ def _deliver_ecosystem_forget(connection, *, account_id=None):
     remote_id = str(receipt['memory_id'])
     state, due = 'FORGOTTEN', now
     try:
+        if connection.execute(text("""
+            SELECT EXISTS(SELECT 1 FROM ecosystem_memory_outbox
+              WHERE owner_id=:owner AND account_id<>:account
+                AND receipt->>'memory_id'=:remote AND state NOT IN ('FORGOTTEN','CANCELLED'))
+        """),{'owner':row['owner_id'],'account':row['account_id'],'remote':remote_id}).scalar_one():
+            raise MemoryUnavailable('GBRAIN_SHARED_MACRO_REFERENCE_PRESENT')
         if receipt.get('source_id') != SOURCE:
             entities = [receipt['entity']] if receipt.get('entity') else _ecosystem_entities(row['owner_id'])
             digest_id = (row['payload'] or {}).get('digest_id')
@@ -1296,15 +1302,20 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
                   AND state NOT IN ('FORGOTTEN','CANCELLED')
             )
         """), {'owner':owner_id,'account':account_id}).scalar_one()
-        return legacy, running, outstanding, [dict(r) for r in cleanup_receipts], [
+        other_macro_ids = set(conn.execute(text("""
+            SELECT DISTINCT receipt->>'memory_id' FROM ecosystem_memory_outbox
+            WHERE owner_id=:owner AND account_id<>:account
+              AND receipt->>'source_id'='default' AND receipt->>'memory_id' IS NOT NULL
+        """), {'owner':owner_id,'account':account_id}).scalars())
+        return legacy, running, outstanding, other_macro_ids, [dict(r) for r in cleanup_receipts], [
             {'operation': 'ecosystem_macro_forget', **dict(r)} for r in ecosystem_receipts
         ]
 
     if connection is not None:
-        legacy, running, outstanding, cleanup_receipts, ecosystem_receipts = _inspect(connection)
+        legacy, running, outstanding, other_macro_ids, cleanup_receipts, ecosystem_receipts = _inspect(connection)
     else:
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as conn:
-            legacy, running, outstanding, cleanup_receipts, ecosystem_receipts = _inspect(conn)
+            legacy, running, outstanding, other_macro_ids, cleanup_receipts, ecosystem_receipts = _inspect(conn)
 
     identities = legacy['identities']
     items = legacy['items']
@@ -1380,31 +1391,49 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
     if counts['ecosystem_pending_forget']:
         blockers.append('ECOSYSTEM_MEMORY_REVOCATION_UNCONFIRMED')
 
-    # The verified deployment contract is retrieval, not authoritative enumeration.
-    # An empty or short recall result cannot certify account-wide absence.
+    # Native MCP recall is world-only and capped. An owner-provisioned
+    # read-only inventory uses the verified upstream SQL schema instead.
     coverage_complete = False
+    native_inventory = None
     remote_error = False
     if check_remote:
         try:
-            active_facts = 0
-            for entity in sorted({identities['adaptive_entity'], identities['classic_entity']}):
-                result = call_memory_tool('recall', {'entity': entity, 'limit': 100})
-                facts = result.get('facts')
-                if not isinstance(facts, list):
-                    raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-                active_facts += sum(
-                    1 for fact in facts
-                    if isinstance(fact, dict) and fact.get('entity_slug') == entity
-                    and (fact.get('source_id') or fact.get('sourceId')) == SOURCE
-                    and not (fact.get('expired_at') or fact.get('superseded_by'))
-                )
-            counts['remote_default_active_facts'] = active_facts
-            blockers.append('GBRAIN_REMOTE_ENUMERATION_UNVERIFIED')
-            if active_facts > 0:
+            native_inventory = native_account_inventory(identities, items, other_macro_ids)
+            coverage_complete = not native_inventory['unattributed_owner_facts'] and not any(
+                item.get('original_source') not in (None,SOURCE,RETIRED_INDEX_SOURCE) for item in items)
+            counts['remote_default_active_facts'] = native_inventory['default_active']
+            if native_inventory['default_active']:
                 blockers.append('GBRAIN_ACCOUNT_MEMORY_PRESENT')
-        except MemoryUnavailable:
+            if native_inventory['private_active']:
+                blockers.append('GBRAIN_PRIVATE_FACTS_REQUIRE_NATIVE_OWNER_SURFACE')
+            if native_inventory['retired_active']:
+                blockers.append('GBRAIN_RETIRED_INDEX_FACTS_PRESENT')
+            if native_inventory['unattributed_owner_facts']:
+                blockers.append('GBRAIN_OWNER_SHARED_FACT_ATTRIBUTION_UNVERIFIED')
+            if native_inventory['pending_native_writes']:
+                blockers.append('GBRAIN_NATIVE_WRITE_PENDING')
+            if any(item.get('original_source') not in (None,SOURCE,RETIRED_INDEX_SOURCE) for item in items):
+                blockers.append('GBRAIN_LEGACY_SOURCE_OUTSIDE_INVENTORY')
+        except MemoryUnavailable as failure:
             remote_error = True
-            blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
+            blockers.append(str(failure))
+            blockers.append('GBRAIN_REMOTE_ENUMERATION_UNVERIFIED')
+            blockers.append('GBRAIN_PRIVATE_FACTS_REQUIRE_NATIVE_OWNER_SURFACE')
+            # Diagnostic retrieval only, never authoritative coverage.
+            try:
+                observed = 0
+                for entity in sorted({identities['adaptive_entity'], identities['classic_entity']}):
+                    result = call_memory_tool('recall', {'entity':entity,'limit':100})
+                    facts = result.get('facts')
+                    if not isinstance(facts,list):
+                        raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+                    observed += sum(1 for fact in facts if isinstance(fact,dict)
+                        and fact.get('entity_slug')==entity
+                        and (fact.get('source_id') or fact.get('sourceId'))==SOURCE
+                        and not (fact.get('expired_at') or fact.get('superseded_by')))
+                counts['remote_default_active_facts'] = observed
+            except MemoryUnavailable:
+                blockers.append('GBRAIN_DEPENDENCIES_UNVERIFIED')
 
     if not check_remote:
         blockers.append('GBRAIN_REMOTE_COVERAGE_NOT_CHECKED')
@@ -1428,13 +1457,72 @@ def inspect_account_memory_cleanup(owner_id, account_id, *, connection=None, che
         'status': cleanup_status,
         'coverage_complete': coverage_complete,
         'local_history_enumerated': True,
-        'remote_coverage': 'unverified' if check_remote else 'not_checked',
+        'remote_coverage': 'native_inventory' if native_inventory is not None else 'unverified' if check_remote else 'not_checked',
+        'remote_contract_version': '0.60.411.0',
+        'remote_visibility': 'all_fact_metadata' if native_inventory is not None else 'world_only',
+        'native_inventory': native_inventory,
         'identities': identities,
         'counts': counts,
         'blockers': blockers,
         'receipts': receipts,
         'mappings': pending_items,
     }
+
+
+def _reconcile_native_owner_withdrawals(owner_id, account_id):
+    """Reconcile only already-requested local cleanup against durable native owner receipts."""
+    with _memory_write_engine().begin() as connection:
+        require_owned_account(account_id, owner_id, connection=connection)
+        legacy = _legacy_mappings_in_connection(connection, owner_id, account_id, limit=None)
+        items = legacy['items']
+        try:
+            inventory = native_account_inventory(legacy['identities'], items, set(), include_withdrawals=True)
+        except MemoryUnavailable:
+            return
+        proofs = {(row['source_id'],row['id'],row['entity_slug']):row['request_id']
+                  for row in inventory['withdrawals']}
+        for item in items:
+            source, remote, entity = item['original_source'],item['remote_id'],item['original_entity']
+            # Unknown historical source/content cannot be inferred from an ID.
+            if not remote or source not in (SOURCE,RETIRED_INDEX_SOURCE):
+                continue
+            native_request = proofs.get((source,str(remote),entity))
+            if not native_request or not item['receipt_id']:
+                continue
+            confirmation = ('RETIRED_INDEX_FORGET_COMMITTED' if source==RETIRED_INDEX_SOURCE
+                            else 'REMOTE_FORGET_COMMITTED')
+            proof = {'memory_id':str(remote),'source_id':source,'confirmation':confirmation,
+                     'native_owner_request_id':native_request,
+                     'received_at':datetime.now(timezone.utc).isoformat()}
+            if item['origin_family']=='ecosystem_macro' and source==SOURCE:
+                connection.execute(text("""
+                    UPDATE ecosystem_memory_outbox SET state='FORGOTTEN',
+                      receipt=CAST(CAST(receipt AS jsonb)||CAST(:proof AS jsonb) AS json)
+                    WHERE id=:id AND owner_id=:owner AND account_id=:account AND state='DELETION_PENDING'
+                      AND receipt->>'memory_id'=:remote AND receipt->>'source_id'=:source
+                      AND receipt->>'cleanup_request_id' IS NOT NULL
+                """),{'id':item['receipt_id'],'owner':owner_id,'account':account_id,
+                      'remote':str(remote),'source':source,'proof':canonical_json(proof)})
+            elif item['receipt_operation'] in ('adaptive_forget','adaptive_index_forget'):
+                # Preserve original local request identity and don't touch unrelated
+                # or cancelled requests. The account cleanup fence already exists.
+                if item['origin_family']=='adaptive_private' and item['local_evidence_status']!='revoked':
+                    continue
+                connection.execute(text("""
+                    UPDATE pending_memory_receipts SET status='succeeded',error_code=NULL,
+                      payload=CAST(CAST(payload AS jsonb)||CAST(:proof AS jsonb) AS json),
+                      updated_at=timezone('UTC',now())
+                    WHERE id=:id AND account_id=:account AND status IN ('pending','exhausted')
+                      AND operation=:operation AND payload->>'owner_id'=:owner
+                      AND payload->>'cleanup_scope' IN ('account_cleanup','retired_index_retirement')
+                      AND payload->>'producer'='OpenMausBot'
+                      AND COALESCE(payload->>'index_source',payload->>'source_id')=:source
+                      AND (payload->>'adaptive_memory_id'=:local_id
+                        OR payload->>'classic_receipt_id'=:local_id
+                        OR payload->>'memory_id'=:remote OR payload->>'fact_id'=:remote)
+                """),{'id':item['receipt_id'],'account':account_id,'owner':str(owner_id),
+                      'source':source,'operation':item['receipt_operation'],'local_id':item['local_record_id'],'remote':str(remote),
+                      'proof':canonical_json({'delivery_receipt':proof})})
 
 
 def cleanup_account_memories(owner_id, account_id, *, request_id=None, reason='Account memory cleanup',
@@ -1539,6 +1627,12 @@ def cleanup_account_memories(owner_id, account_id, *, request_id=None, reason='A
             now = int(time.time())
             for row in outbox_rows:
                 receipt = dict(row['receipt'] or {})
+                if receipt.get('memory_id') and connection.execute(text("""
+                    SELECT EXISTS(SELECT 1 FROM ecosystem_memory_outbox
+                      WHERE owner_id=:owner AND account_id<>:account
+                        AND receipt->>'memory_id'=:remote AND state NOT IN ('FORGOTTEN','CANCELLED'))
+                """),{'owner':owner_id,'account':account_id,'remote':str(receipt['memory_id'])}).scalar_one():
+                    continue
                 if (row['attempts'] or 0) == 0 and not receipt.get('memory_id'):
                     receipt['confirmation'] = 'LOCAL_ONLY_NO_DELIVERY_ATTEMPT'
                     connection.execute(text("""
@@ -1555,6 +1649,7 @@ def cleanup_account_memories(owner_id, account_id, *, request_id=None, reason='A
                     """), {'id': row['id'], 'now': now, 'receipt': canonical_json(receipt)})
 
     if execute_remote:
+        _reconcile_native_owner_withdrawals(owner_id, account_id)
         for _ in range(200):
             with _memory_write_engine().begin() as connection:
                 progressed = _deliver_revoked_memory(connection, account_id=account_id)

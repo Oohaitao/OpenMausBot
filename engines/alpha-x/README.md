@@ -128,3 +128,9 @@ The existing cycle worker has an opt-in LIVE lane, using the native execution ga
 - 统一记忆：GBrain default、原身份映射与版本/撤销/退役索引回执；服务端语义合并接口未获精确版本证明，G02保持BLOCKED。
 - M04：原生依赖、记忆准备、账户确认、清理回执和重试源码已接；QUANT_ACCOUNT_DELETION_ENABLED默认false。G03完整远端覆盖未确认时不能物理删除；本地完整历史与有限远端观察明确区分。
 - 总台账148/153 CODE_DONE、3 DOING、2 BLOCKED，7 EXCLUDED。参见docs/QUANT_MIGRATION_PROGRESS.md及两线独立记录。未运行验收、未部署、未写生产配置及数据。
+
+## S11 GBrain 精确版本与账户库存
+
+实际 GBrain 版本 0.60.411.0；官方源码 tag v0.60.411.0，commit 62f924ccf13bb75fdf14dc6cd2767e62aa5ab46a。原生 remember 回执展示去重、替换、降级与争议提案；原生所有者审查不由 Bot 模拟。
+
+远端 recall 不提供全量事实且不显示 private。G03 选配 GBRAIN_INVENTORY_DATABASE_URL（由所有者提供专用只读账号，只需 facts、sources、persistence_requests 所用身份/状态列的读取权限）与 GBRAIN_INVENTORY_DEFAULT_INCARNATION（权威数据库 default 来源实例标识）。不读取事实正文，不使用超级用户、不调整RLS，不修改GBrain数据库；已有账户归属和撤销回执仍为必要条件。原生 owner 在脑主机完成合法撤销后，已有本地清理请求可对账同源/同实体/同ID的 committed local_cli 回执。未知旧来源仍不能凭ID自动确认。账户删除开关保持默认false；本轮未配置或运行这些连接。G03/M04待授权配置与真实清理链验证。

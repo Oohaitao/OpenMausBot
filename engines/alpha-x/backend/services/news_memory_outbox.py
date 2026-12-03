@@ -44,7 +44,7 @@ def deliver_macro_memory():
             })
             remote_id = result.get('id')
             remote_source = result.get('source_id') or result.get('sourceId')
-            if (remote_source not in (None, SOURCE) or result.get('state') not in (None, 'committed')
+            if (remote_source not in (None, SOURCE) or result.get('state') != 'committed'
                     or result.get('status') not in ('inserted', 'duplicate', 'superseded')
                     or type(remote_id) not in (str, int) or not 0 < len(str(remote_id)) <= 100):
                 raise MemoryUnavailable('GBRAIN_MACRO_WRITE_NOT_COMMITTED')

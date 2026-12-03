@@ -252,7 +252,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result };
         } catch (error) {
           if (!(error instanceof Error) || error.message !== "gbrain_tool_failed") throw error;
-          // GBrain 0.60.739 exposes source_id on get_versions only with known_as_of.
+          // GBrain 0.60.411.0 exposes source_id on get_versions only with known_as_of.
           // Slug-only fallback is allowed strictly when sources_list proves this bearer sees only default.
           if (!supported.sourcesList) throw new Error("gbrain_version_history_source_scope_unproven");
           const accessible = sourceIds(unwrapTool(await client.request("tools/call", { name: "sources_list", arguments: {} }, signal)));
@@ -272,10 +272,16 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       if (input.replaces) args.replaces = input.replaces;
       const response = record.parse(await call("remember", args));
       if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);
-      if (response.state !== undefined && response.state !== "committed") throw new Error("gbrain_write_unconfirmed");
+      if (response.state !== "committed") throw new Error("gbrain_write_unconfirmed");
       const status = z.enum(["inserted", "duplicate", "superseded"]).parse(response.status);
       const id = String(z.union([z.string().min(1), z.number().int()]).parse(response.id));
-      return { source: SOURCE, id, status, ...(input.replaces ? { replacedId: input.replaces } : {}) };
+      const replacedId = status === "superseded" && response.superseded_fact_id != null
+        ? String(z.union([z.string().min(1),z.number().int().positive()]).parse(response.superseded_fact_id)) : undefined;
+      const contested = record.safeParse(response.contested);
+      const proposal = contested.success ? text(contested.data.proposal_ref) : null;
+      return { source: SOURCE, id, status, ...(replacedId ? { replacedId } : {}),
+        ...(proposal ? { conflictProposalRef: proposal } : {}),
+        ...(response.degraded_dedup === true ? { degradedDedup: true } : {}) };
     },
     async forget(input: z.infer<typeof memoryForget>): Promise<SharedMemoryForgetReceipt> {
       return withClient(async (client, signal) => {

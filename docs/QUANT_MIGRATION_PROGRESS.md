@@ -8,21 +8,21 @@
 ## 当前状态
 
 - 实际开始时间：2026-12-02 04:38 +08:00
-- 最后更新时间：2026-12-03（S10统一源码集成）
+- 最后更新时间：2026-12-03（S11 GBrain精确版本核对与原生契约）
 - OpenMausBot 最初迁移基线：main @ 58dec20；统一集成基线 origin/main @ 5932074d5；研究 @ 2b5069434、交易 @ e4faaacf5
 - Alpha-X 源码基线：main @ 48e41c6
-- GBrain 源码位置及基线：本地无独立工作树；已核对公开上游 garrytan/gbrain 的 MCP 工具目录和已知客户端。X-Brain 记录的 0.60.739 无同名公开标签，实际部署源码基线仍未确认
+- GBrain 源码位置及基线：实际容器二进制 --version = 0.60.411.0；官方 v0.60.411.0 @ 62f924ccf13bb75fdf14dc6cd2767e62aa5ab46a，已从 /tmp/gbrain-p013-upstream Git 对象核对。历史 X-Brain 0.60.739 引用不代表当前部署。
 - X-Brain 源码基线：main @ ee85eb0
-- 当前批次：S10统一源码集成（S09两线合并及跨模块契约修正）
-- 当前任务：G04/G05/H02/H05源码合并收口；G03本地完整核对及M04联动；F10阶段性交付。
+- 当前批次：S11 精确 GBrain 版本、原生语义回执及完整库存适配。
+- 当前任务：G02 原生源码契约收口；G03/M04 原生只读库存及所有者真实撤销回执接续。
 - 必做源码任务：153 项
 - 排除/重复能力处置核对：7 项（核对完成后标记 EXCLUDED）
-- CODE_DONE：148 / 153
+- CODE_DONE：149 / 153
 - EXCLUDED：7 / 7
 - DOING：3
-- BLOCKED：2
+- BLOCKED：1
 - TODO：0
-- 下一任务：取得GBrain精确版本可验证的远端全量枚举/语义合并契约，关闭G03/M04/G02；M11原阻塞仍保留；F10完成全部剩余项后收口。
+- 下一任务：GBrain 权威只读库存连接配置及历史私有事实原生所有者清理/回执验证；G03/M04完整交付；M11原阻塞仍保留；F10待全部剩余项。
 - 运行测试 / 构建 / 部署：未执行，且本轮不执行
 - 生产数据及交易配置：本轮不操作
 
@@ -54,7 +54,7 @@
 | M01 | 交易中心 / 交易总览（`steady-trader`、`comprehensive`、`arena-assets`） | CODE_DONE | S04：全账户资产总览（分来源、时间及账户钻取）、原新旧账户快照证据、逐事件播放/暂停/步进与历史行情回放已接。沿用统一头像，不复制旧 sprite。仅源码完成。 |
 | M02 | 市场行情（`klines`） | CODE_DONE | S05 第二批：四小时多标的资金流、大小单净额、OI及资金费对照；原三秒 SSE 初始/变更/心跳通过 Bot 认证及 Relay，历史使用只读截止点，原生市场工具接通。 |
 | M03 | 宏观情报（`macro-intelligence`） | CODE_DONE | MacroWorkspace.tsx、news_signal_routes.py；原生宏观摘要、同期市场、来源、计划和历史任务 |
-| M04 | AI Trader（trader-management） | DOING | S10：原生行级依赖预览、事务清理及持久回执/重试、G03准备与确认接口、Trader页面已合并；G03完整远端覆盖尚不能确认，物理删除仍不可执行，默认关闭。 |
+| M04 | AI Trader（trader-management） | DOING | S11：复用G03权威只读库存和既有清理回执，私有/退役/共享归属未知/未完写入均明确阻断；未配置原生库存及验收，物理删除默认关闭。 |
 | M05 | 因子中心（`factor-library`） | CODE_DONE | S05 第二批：全因子最新值、IC/ICIR、原始符号一致率、衰减、近7日趋势、样本数、排序/筛选/收藏/复制；原批量计算估算、Worker分阶段进度和实际写入回执接通。通用物理删除仍归既有未完成项。 |
 | M06 | 策略实验室（`strategy-lab`） | CODE_DONE | S04：策略历史回放净收益排名、因子评分（IC/ICIR、符号一致率、7日IC）、账户策略记忆及回执接入；复用原研究、审批、策略池与再验证页面。仅源码完成。 |
 | M07 | 信号中心（`signal-management`） | CODE_DONE | S06 第三批：原指标分布、复合主动买卖量、六类MACD事件、阈值/组合回放、K线上下文及AI动态取证、草稿保存、历史报告与信号中心接通；Classic执行仍由原服务消费。 |
@@ -157,9 +157,9 @@
 | ID | 任务 | 状态 | 变更文件 / 记录引用 |
 |---|---|---|---|
 | G01 | 直接访问与契约 | CODE_DONE | server/shared-memory.ts、quant_memory.py、memory_worker.py；Bot 与独立引擎直连 GBrain default |
-| G02 | 通用记忆管理 | BLOCKED | /app/gbrain仅有部署文件、下载预编译二进制的Dockerfile及数据目录，压缩包也非独立服务端源码；新增实际MCP工具发现，但无法验证部署版本的语义合并、冲突及版本写契约。 |
-| G03 | 记忆生命周期 | DOING | S10：已合并原撤销、退役索引、Classic与生态清理回执/Worker；取消账户清理检查本地查询上限，增加完整覆盖状态，未核实远端枚举时不返回CONFIRMED。部署版本缺可靠全量查询/分页契约，远端覆盖仍未确认。 |
-| G04 | 原生记忆页面 | CODE_DONE | S09/S10：原生页面接通已知版本/关联、replaces、forget及真实回执；历史身份与退役索引清理状态，完整覆盖未验证明确显示；G02未确认的语义合并不提供模拟入口。 |
+| G02 | 通用记忆管理 | CODE_DONE | S11：实测二进制版本0.60.411.0及官方同版本源提交，原生指纹/向量去重、supersession、contested提案及版本契约核对；Bot严格committed、真实替换ID、降级及冲突提案回执。所有者提案按原生GBrain授权处理，不重建。 |
+| G03 | 记忆生命周期 | DOING | S11：原生PG facts/sources/persistence_requests只读库存及同源/实体/ID的原生所有者committed撤销回执接续源码已接；独立只读角色与Source incarnation尚未配置/验收，历史私有事实须原生所有者权限，未知来源仍需内容核证。 |
+| G04 | 原生记忆页面 | CODE_DONE | S09/S10：原生页面接通已知版本/关联、replaces、forget及真实回执；历史身份与退役索引清理状态，完整覆盖未验证明确显示；S11原生去重、替换及冲突提案回执，不提供模拟合并。 |
 | G05 | 历史兼容 | CODE_DONE | S09/S10：Adaptive、退役索引、Classic、生态四类历史来源及远端ID、本地证据、归并目标映射已接，保留原身份和回执，常规业务统一default。 |
 
 ### X-Brain 依赖解除
@@ -199,11 +199,11 @@
 
 | 任务 ID | 具体阻塞 | 已完成部分 | 继续执行的其他任务 | 解除条件 |
 |---|---|---|---|---|
-| G02 | 本地没有独立 GBrain 服务端源码；Alpha-X 和 X-Brain 仅提供客户端实现，无法确认 GBrain 服务端去重、冲突与版本扩展点 | 已核对两边的 MCP 调用、X-Brain 语义匹配与发布逻辑 | A06、A07、A08、M05 以及其他源码项 | 提供独立 GBrain 源码 checkout 或可查阅的版本化服务源码 |
+| G02 | 已解除原源码缺失阻塞 | 精确版本0.60.411.0及原生去重、版本及冲突回执契约已核对与接通 | G03/M04 | 所有者专属审查继续使用原生GBrain，不在Bot代决策 |
 
 | M11 | 远程手动委托写入模块源码操作被工具安全检查拦截 | 双交易所只读交易页面、真实余额/仓位/挂单及现有成交记录 | M01、M04、M06、M12 | 获得可审阅的实际手动交易实现，且仍需静态核对原业务及资金风控边界 |
 
-| G03/M04 | GBrain recall仅证实检索契约，未证实全量枚举、分页或完整性标识 | 本地四类映射、清理回执全量核查与M04原生接线 | G04、G05、H02、H05及阶段集成 | 取得部署版本可信全量远端清单与来源证明；不得以空检索结果替代 |
+| G03/M04 | 原生远端recall仅world、最多100且折叠副本；私有forget限制为原生所有者 | 可选权威只读PG库存及已提交原生所有者撤销回执对账源码 | G04/G05/H02/H05 | 由所有者提供独立只读角色及default incarnation，核对真实库存及原生撤销回执；未知归属不按ID猜测 |
 
 ## 新增业务子任务
 
@@ -1383,3 +1383,11 @@ D07/F07/T12父任务按已迁原业务及源码契约收口，140/153 CODE_DONE�
 - 修复server/routes/quant.ts中numericQuery在初始化前被diagnosticQuery读取的顺序错误。
 - 原业务身份、已有配置、用户记录及历史表不重建；未查询生产数据或凭据，不执行实际MCP、模型、交易、删除、测试、构建、部署。
 - 本次集成为阶段源码交付；真实运行验收尚未进行。远端全量枚举契约、精确服务端语义接口与原M11限制为实际剩余条件，不以伪造成功关闭台账。
+
+### 2026-12-03 · S11 精确 GBrain 契约核对
+
+- 本地现有运行容器仅执行二进制版本查询：gbrain 0.60.411.0。官方 tag v0.60.411.0 @ 62f924ccf13bb75fdf14dc6cd2767e62aa5ab46a，与现有上游 Git 对象匹配。X-Brain 历史0.60.739 对应tag实际为v0.60.739.0 @ 5c48d7998，并非当前运行版本。
+- G02：原生 src/core/facts/single-prepare.ts 的指纹精确去重及向量候选，src/core/persistence/memory-prepare.ts 原生替换/争议事实提案/降级结果，src/core/persistence/journal.ts 的 committed 回执，src/core/ops/admin.ts 的版本契约，以及 src/core/ops/trust.ts 的所有者专属提案限制。Bot展示真实superseded_fact_id、degraded_dedup、contested.proposal_ref，不把提交替换请求当替换成功；写入端明确要求committed。G02源码契约CODE_DONE，不声称所有语义冲突均自动合并。
+- G03：src/core/ops/facts.ts 的远程 recall world-only、最多100且折叠副本；src/core/persistence/memory-mutations.ts 的远程forget排除private且高信任事实须所有者。src/core/engine-sql/facts.ts、src/core/schema-migrations/v045-facts-hot-memory-v0-31.ts、src/core/persistence/schema.ts 提供权威原生PG库存依据。新增可选只读库存连接，仅取事实身份与状态元数据（无事实正文），核对默认来源incarnation、非高权限只读角色、完整可见性、未结束原生写入、账户及退役实体、原共享宏观归属。不配置不放行，MCP回退仅诊断。
+- 账户清理准备完成后，可从同源、同实体、同ID的已提交原生local_cli forget回执与已撤销事实对账已存在本地围栏；未证实原来源、过期、缺失或 superseded 均不冒充删除确认。其他账户引用的宏观事实不由账户清理隐式撤销。G03/M04保留DOING：独立只读连接及真实来源绑定未配置；私有事实原生所有者撤销与旧未证实来源对账待验收。不增加私有事实远程访问权限，不从Bot调用特权CLI。
+- 总台账149/153 CODE_DONE、3 DOING、1 BLOCKED、7 EXCLUDED。未执行MCP、生产数据库查询或写入、权限调整、原生撤销、部署、构建、测试、模型调用及交易。仅版本查询、上游Git对象阅读与源码静态核对。

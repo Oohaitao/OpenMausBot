@@ -96,6 +96,8 @@ def _tool_data(result, *, tool_name=None, arguments=None):
         if result.get('isError'):
             if tool_name == 'forget':
                 body = _extract_error_body(result)
+                if body.get('code') == 'forget_requires_owner' or body.get('canonical') == 'forget_requires_owner':
+                    raise MemoryUnavailable('GBRAIN_NATIVE_OWNER_REVIEW_REQUIRED')
                 if body.get('code') == 'not_found':
                     return {'state': 'committed', 'expired': True, 'already_absent': True,
                             'id': (arguments or {}).get('id'), 'confirmation': 'REMOTE_NOT_FOUND'}
@@ -188,3 +190,109 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
         raise
     except (requests.RequestException, ValueError, UnicodeError):
         raise MemoryUnavailable('GBRAIN_TRANSPORT_UNAVAILABLE') from None
+
+# Optional owner-provisioned, read-only native inventory, not an MCP visibility bypass.
+# Upstream v0.60.411.0: facts, sources and persistence_requests.
+def native_account_inventory(identities, mappings, other_macro_ids, *, include_withdrawals=False):
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import SQLAlchemyError
+    from uuid import UUID
+    url = os.getenv('GBRAIN_INVENTORY_DATABASE_URL', '').strip()
+    incarnation = os.getenv('GBRAIN_INVENTORY_DEFAULT_INCARNATION', '').strip()
+    if not url or not incarnation:
+        raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_NOT_CONFIGURED')
+    try:
+        incarnation = str(UUID(incarnation))
+        engine = create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5,
+            'options': '-c default_transaction_read_only=on -c statement_timeout=8000'})
+    except (ValueError, SQLAlchemyError):
+        raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_CONFIG_INVALID') from None
+    try:
+        with engine.connect().execution_options(isolation_level='REPEATABLE READ') as conn:
+            role = conn.execute(text("""
+                SELECT current_setting('transaction_read_only')='on' AS readonly,
+                       NOT rolsuper AND NOT rolbypassrls AS restricted,
+                       NOT has_table_privilege(current_user,'public.facts','INSERT,UPDATE,DELETE,TRUNCATE') AS no_write,
+                       NOT row_security_active('public.facts') AND NOT row_security_active('public.sources')
+                           AND NOT row_security_active('public.persistence_requests') AS complete_view
+                FROM pg_roles WHERE rolname=current_user
+            """)).mappings().one()
+            if not all(role.values()):
+                raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_ROLE_INVALID')
+            source = conn.execute(text("""
+                SELECT incarnation::text FROM public.sources WHERE id='default' AND NOT archived
+            """)).scalar_one_or_none()
+            if source != incarnation:
+                raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_SOURCE_MISMATCH')
+            dedicated = {identities['adaptive_entity'], identities['classic_entity']}
+            retired = {identities['retired_index_entity']}
+            macro = set(identities['ecosystem_entities'])
+            ids = set()
+            for item in mappings:
+                entity = item['original_entity']
+                if item['origin_family'] == 'ecosystem_macro':
+                    if entity: macro.add(entity)
+                elif item['origin_family'] == 'retired_research_index':
+                    if entity: retired.add(entity)
+                elif entity:
+                    dedicated.add(entity)
+                if item.get('remote_id') is not None:
+                    ids.add(str(item['remote_id']))
+            args = {'dedicated': sorted(dedicated), 'retired': sorted(retired),
+                    'macro': sorted(macro), 'ids': sorted(ids)}
+            rows = conn.execute(text("""
+                SELECT id::text AS id, source_id, entity_slug, source_markdown_slug, visibility
+                FROM public.facts
+                WHERE source_id IN ('default','alpha-x-research-index')
+                  AND expired_at IS NULL AND (valid_until IS NULL OR valid_until>now())
+                  AND (entity_slug=ANY(:dedicated) OR source_markdown_slug=ANY(:dedicated)
+                    OR entity_slug=ANY(:retired) OR source_markdown_slug=ANY(:retired)
+                    OR entity_slug=ANY(:macro) OR source_markdown_slug=ANY(:macro)
+                    OR id::text=ANY(:ids))
+            """), args).mappings().all()
+            active, private, retired_active, unknown_macro = 0, 0, 0, 0
+            for row in rows:
+                slugs = {row['entity_slug'],row['source_markdown_slug']}
+                if slugs & macro and not slugs & (dedicated|retired) and row['id'] not in ids:
+                    if row['source_id']==SOURCE and row['id'] in other_macro_ids:
+                        continue
+                    unknown_macro += 1
+                    continue
+                active += row['source_id'] == SOURCE
+                private += row['visibility'] == 'private'
+                retired_active += row['source_id'] == 'alpha-x-research-index'
+            pending = conn.execute(text("""
+                SELECT count(*) FROM public.persistence_requests
+                WHERE source_id IN ('default','alpha-x-research-index')
+                  AND state IN ('queued','running','recovering')
+                  AND (slug=ANY(:dedicated) OR slug=ANY(:retired) OR slug=ANY(:macro)
+                    OR operation IN ('remember','forget','forget_fact'))
+            """), args).scalar_one()
+            report = {'default_active': active, 'private_active': private,
+                      'retired_active': retired_active, 'unattributed_owner_facts': unknown_macro,
+                      'pending_native_writes': pending}
+            if include_withdrawals:
+                # Only consume a real native committed owner withdrawal and its
+                # existing fact identity; absence, TTL and supersession aren't proof.
+                proofs = conn.execute(text("""
+                    SELECT DISTINCT ON (f.id) f.id::text AS id, f.source_id, f.entity_slug,
+                           r.request_id::text AS request_id
+                    FROM public.facts f
+                    JOIN public.sources s ON s.id=f.source_id
+                    JOIN public.persistence_requests r ON r.source_id=f.source_id
+                        AND r.source_incarnation=s.incarnation
+                        AND r.slug=COALESCE(f.source_markdown_slug,f.entity_slug,'memory/unattributed')
+                        AND r.outcome->>'id'=f.id::text
+                    WHERE f.id::text=ANY(:ids) AND f.source_id IN ('default','alpha-x-research-index')
+                      AND f.expired_at IS NOT NULL
+                      AND r.principal_kind='local_cli'
+                      AND r.operation IN ('forget','forget_fact') AND r.state='committed'
+                      AND r.outcome->>'expired'='true'
+                    ORDER BY f.id,r.completed_at DESC,r.request_id
+                """),args).mappings().all()
+                report['withdrawals'] = [dict(row) for row in proofs]
+            return report
+    except SQLAlchemyError:
+        raise MemoryUnavailable('GBRAIN_NATIVE_INVENTORY_UNAVAILABLE') from None
+    finally:
+        engine.dispose()

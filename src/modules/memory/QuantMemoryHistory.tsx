@@ -171,6 +171,7 @@ export function QuantMemoryHistory({ fixedAccount }: { fixedAccount?: number } =
         <p translate="no">
           adaptive={cleanup.counts.adaptive_active} (pending forget={cleanup.counts.adaptive_pending_forget}) · retired_index={cleanup.counts.retired_index_published} (pending={cleanup.counts.retired_index_pending_forget}) · classic={cleanup.counts.classic_recorded_remote} (unverified={cleanup.counts.classic_unverified_remote}) · ecosystem={cleanup.counts.ecosystem_delivered} (unverified={cleanup.counts.ecosystem_unverified_remote})
         </p>
+        {cleanup.native_inventory && <p translate="no">native inventory · private={cleanup.native_inventory.private_active} · retired={cleanup.native_inventory.retired_active} · unattributed={cleanup.native_inventory.unattributed_owner_facts} · pending={cleanup.native_inventory.pending_native_writes}</p>}
         {!cleanup.coverage_complete && <p className="text-danger" translate="no">{t("sharedMemory.cleanupCoverageUnverified")}</p>}
         {cleanup.blockers.length > 0 && <p className="break-all text-danger" translate="no">
           {t("sharedMemory.cleanupBlockers")}: {cleanup.blockers.join(" · ")}
