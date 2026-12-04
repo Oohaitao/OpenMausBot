@@ -1,0 +1,2559 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenMausBot · 智能体虚拟交易办公室</title>
+  <style>
+    /* ==========================================================================
+       1. PURE BLACK OBSIDIAN DESIGN TOKENS & BASE RESET
+       ========================================================================== */
+    :root {
+      --bg-black: #020305;
+      --bg-obsidian: #05070c;
+      --glass-dock: rgba(8, 10, 16, 0.84);
+      --glass-drawer: rgba(9, 12, 18, 0.92);
+      --glass-card: rgba(18, 24, 36, 0.52);
+      --border-hairline: rgba(148, 197, 255, 0.16);
+      --border-bright: rgba(148, 197, 255, 0.34);
+
+      --text-primary: #edf4ff;
+      --text-secondary: #98abc4;
+      --text-muted: #5d708a;
+
+      --up: #4ade80;
+      --down: #f87171;
+      --warn: #fb923c;
+      --teal: #22d3ee;
+      --sky: #38bdf8;
+      --violet: #a78bfa;
+      --coral: #fb923c;
+      --gold: #fbbf24;
+      --emerald: #4ade80;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(ellipse at 50% 24%, #070a12 0%, #030407 52%, #020305 100%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+      outline: none;
+    }
+
+    /* ==========================================================================
+       2. FULL-VIEWPORT PURE BLACK INTERACTIVE PAN/ZOOM HALL
+       ========================================================================== */
+    .hall-viewport {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      cursor: grab;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-black);
+    }
+
+    .hall-viewport.dragging {
+      cursor: grabbing;
+    }
+
+    .hall-stage {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center center;
+      transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+      will-change: transform;
+    }
+
+    .hall-stage.no-transition {
+      transition: none;
+    }
+
+    #hall-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+    }
+
+    /* ==========================================================================
+       3. SVG AGENT, OVERHEAD SCREEN & BEAM ANIMATIONS
+       ========================================================================== */
+    @keyframes orbitCW {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes gentleBreathe {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-2.2px); }
+    }
+
+    @keyframes activeWorkBob {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+
+    @keyframes overheadFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-2.6px); }
+    }
+
+    @keyframes beamFadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes ringRipple {
+      0% { r: 24; opacity: 0.9; stroke-width: 2.4; }
+      100% { r: 52; opacity: 0; stroke-width: 0.5; }
+    }
+
+    .agent-ring-orbit {
+      transform-origin: 0px -60px;
+    }
+
+    .agent-state-normal .agent-ring-orbit {
+      animation: orbitCW 16s linear infinite;
+    }
+
+    .agent-state-thinking .agent-ring-orbit {
+      animation: orbitCW 5s linear infinite;
+    }
+
+    .agent-state-executing .agent-ring-orbit {
+      animation: orbitCW 2.1s linear infinite;
+    }
+
+    .agent-state-profit .agent-ring-orbit {
+      animation: orbitCW 7s linear infinite;
+    }
+
+    .agent-state-loss .agent-ring-orbit {
+      animation: orbitCW 14s linear infinite;
+    }
+
+    .agent-state-risk .agent-ring-orbit {
+      animation: orbitCW 1.6s linear infinite;
+    }
+
+    .agent-state-sleep .agent-ring-orbit,
+    .agent-state-offline .agent-ring-orbit {
+      animation: none;
+    }
+
+    .agent-body-bob {
+      animation: gentleBreathe 4.2s ease-in-out infinite;
+    }
+
+    .agent-state-executing .agent-body-bob,
+    .agent-state-profit .agent-body-bob {
+      animation: activeWorkBob 1.9s ease-in-out infinite;
+    }
+
+    .agent-state-sleep .agent-body-bob,
+    .agent-state-offline .agent-body-bob {
+      animation: none;
+    }
+
+    .agent-state-sleep {
+      opacity: 0.76;
+    }
+
+    .agent-state-offline {
+      filter: grayscale(0.88) opacity(0.5);
+    }
+
+    .overhead-screen-float {
+      animation: overheadFloat 5.4s ease-in-out infinite;
+    }
+
+    .hall-agent-unit {
+      cursor: pointer;
+    }
+
+    .hall-agent-unit .select-ring {
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .hall-agent-unit:hover .select-ring {
+      opacity: 0.52;
+    }
+
+    .hall-agent-unit.selected .select-ring {
+      opacity: 0.95;
+    }
+
+    .collab-beam {
+      animation: beamFadeIn 0.22s ease forwards;
+      transition: opacity 0.42s ease;
+    }
+
+    .arrival-ripple {
+      animation: ringRipple 0.78s ease-out forwards;
+    }
+
+    .risk-floor-halo {
+      transition: opacity 0.45s ease;
+    }
+
+    /* ==========================================================================
+       4. MINIMAL FLOATING DARK BOTTOM CONTROL CAPSULE
+       ========================================================================== */
+    .control-dock {
+      position: fixed;
+      left: 50%;
+      bottom: 12px;
+      transform: translateX(-50%);
+      height: 44px;
+      padding: 0 12px;
+      background: var(--glass-dock);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-hairline);
+      border-radius: 999px;
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(186, 224, 255, 0.06);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      z-index: 30;
+      max-width: calc(100vw - 24px);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .control-dock::-webkit-scrollbar {
+      display: none;
+    }
+
+    .dock-kpis {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-left: 4px;
+      white-space: nowrap;
+    }
+
+    .dock-kpi {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+    }
+
+    .dock-kpi-label {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .dock-kpi-val {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .dock-kpi-val.up { color: var(--up); }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 99px;
+      background: rgba(74, 222, 128, 0.11);
+      border: 1px solid rgba(74, 222, 128, 0.28);
+      font-size: 11px;
+      color: #a7f3d0;
+    }
+
+    .status-pill.collab {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.34);
+      color: #bae6fd;
+    }
+
+    .status-pill.warn {
+      background: rgba(251, 146, 60, 0.14);
+      border-color: rgba(251, 146, 60, 0.36);
+      color: #fed7aa;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--up);
+    }
+
+    .status-pill.collab .status-dot { background: var(--sky); }
+    .status-pill.warn .status-dot { background: var(--warn); }
+
+    .dock-sep {
+      width: 1px;
+      height: 18px;
+      background: rgba(148, 197, 255, 0.14);
+      flex-shrink: 0;
+    }
+
+    .dock-btn {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-primary);
+      background: rgba(24, 32, 48, 0.65);
+      border: 1px solid rgba(148, 197, 255, 0.16);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+
+    .dock-btn:hover {
+      background: rgba(36, 48, 72, 0.8);
+      border-color: var(--border-bright);
+    }
+
+    .dock-btn:active {
+      transform: translateY(1px);
+    }
+
+    .dock-btn.primary {
+      background: rgba(74, 222, 128, 0.14);
+      border-color: rgba(74, 222, 128, 0.32);
+      color: #bbf7d0;
+    }
+
+    .dock-btn.primary:hover {
+      background: rgba(74, 222, 128, 0.24);
+    }
+
+    .dock-btn.warn {
+      background: rgba(251, 146, 60, 0.14);
+      border-color: rgba(251, 146, 60, 0.34);
+      color: #fed7aa;
+    }
+
+    .dock-btn.warn:hover {
+      background: rgba(251, 146, 60, 0.24);
+    }
+
+    .dock-btn.active {
+      background: rgba(56, 189, 248, 0.20);
+      border-color: rgba(56, 189, 248, 0.44);
+      color: #e0f2fe;
+    }
+
+    .dock-icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      transition: background 0.15s, color 0.15s;
+      flex-shrink: 0;
+    }
+
+    .dock-icon-btn:hover {
+      background: rgba(148, 197, 255, 0.14);
+      color: var(--text-primary);
+    }
+
+    .zoom-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      min-width: 34px;
+      text-align: center;
+    }
+
+    .badge-count {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      background: rgba(56, 189, 248, 0.22);
+      color: #e0f2fe;
+      padding: 0 5px;
+      border-radius: 99px;
+      line-height: 16px;
+    }
+
+    /* ==========================================================================
+       5. SLIDE-OVER DARK GLASS DRAWERS (Overlay, never squishing the hall)
+       ========================================================================== */
+    .glass-drawer {
+      position: fixed;
+      top: 16px;
+      bottom: 70px;
+      width: 334px;
+      max-width: calc(100vw - 24px);
+      background: var(--glass-drawer);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--border-hairline);
+      border-radius: 16px;
+      box-shadow: 0 20px 54px rgba(0, 0, 0, 0.8);
+      display: flex;
+      flex-direction: column;
+      z-index: 40;
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+
+    .drawer-right {
+      right: 16px;
+      transform: translateX(calc(100% + 28px));
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .drawer-right.open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer-left {
+      left: 16px;
+      width: 318px;
+      transform: translateX(calc(-100% - 28px));
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .drawer-left.open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drawer-header {
+      height: 46px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .drawer-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+    }
+
+    .drawer-body::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    .drawer-body::-webkit-scrollbar-thumb {
+      background: rgba(148, 197, 255, 0.18);
+      border-radius: 99px;
+    }
+
+    .agent-preview-hero {
+      background: radial-gradient(circle at 50% 60%, rgba(28, 38, 56, 0.45), rgba(6, 8, 14, 0.85));
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .preview-svg-box {
+      width: 128px;
+      height: 132px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .preview-name {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .preview-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      letter-spacing: 0.3px;
+    }
+
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .state-btn {
+      height: 30px;
+      padding: 0 9px;
+      border-radius: 8px;
+      background: var(--glass-card);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+
+    .state-btn:hover {
+      background: rgba(34, 46, 68, 0.7);
+      color: var(--text-primary);
+    }
+
+    .state-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(125, 211, 252, 0.42);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .state-btn-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot-xs {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .info-box {
+      background: var(--glass-card);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .info-k { color: var(--text-muted); flex-shrink: 0; }
+    .info-v { color: var(--text-primary); text-align: right; font-family: var(--font-mono); font-size: 11px; }
+    .info-v.sans { font-family: var(--font-sans); font-size: 11.5px; }
+
+    .drawer-footer {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border-hairline);
+      flex-shrink: 0;
+    }
+
+    .btn-session {
+      width: 100%;
+      height: 36px;
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.15);
+      border: 1px solid rgba(125, 211, 252, 0.30);
+      color: #e0f2fe;
+      font-size: 12.5px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: background 0.15s;
+    }
+
+    .btn-session:hover {
+      background: rgba(56, 189, 248, 0.24);
+    }
+
+    .event-item {
+      background: var(--glass-card);
+      border: 1px solid var(--border-hairline);
+      border-radius: 10px;
+      padding: 9px 10px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .event-item:hover {
+      background: rgba(30, 42, 62, 0.72);
+      border-color: var(--border-bright);
+    }
+
+    .event-item.alert {
+      background: rgba(251, 146, 60, 0.12);
+      border-color: rgba(251, 146, 60, 0.38);
+    }
+
+    .event-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 3px;
+    }
+
+    .event-who {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .event-ts {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .event-desc {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.42;
+    }
+
+    .toast {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-16px);
+      background: rgba(9, 12, 18, 0.94);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-bright);
+      color: var(--text-primary);
+      padding: 8px 16px;
+      border-radius: 99px;
+      font-size: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.75);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 60;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 1024px) {
+      .dock-kpis { display: none; }
+      .control-dock { bottom: 10px; height: 40px; padding: 0 8px; gap: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- ==================== PURE BLACK PANORAMIC TRADING HALL ==================== -->
+  <main class="hall-viewport" id="hall-viewport">
+    <div class="hall-stage" id="hall-stage">
+      <svg id="hall-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <!-- Pure Black Obsidian Environment & Floor Gradients -->
+          <radialGradient id="obsidian-floor" cx="50%" cy="38%" r="68%">
+            <stop offset="0%" stop-color="#0b1019"/>
+            <stop offset="38%" stop-color="#06090f"/>
+            <stop offset="72%" stop-color="#030508"/>
+            <stop offset="100%" stop-color="#020305"/>
+          </radialGradient>
+
+          <!-- Ultra-subtle dark glass reflection cast below giant rear screen -->
+          <radialGradient id="wall-floor-reflection" cx="50%" cy="0%" r="72%">
+            <stop offset="0%" stop-color="#94c5ff" stop-opacity="0.11"/>
+            <stop offset="38%" stop-color="#4e80b8" stop-opacity="0.04"/>
+            <stop offset="100%" stop-color="#020305" stop-opacity="0"/>
+          </radialGradient>
+
+          <!-- Enlarged Rear Curved Transparent Glass Mega-Screen Material -->
+          <linearGradient id="mega-glass-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#101826" stop-opacity="0.56"/>
+            <stop offset="50%" stop-color="#0a0f18" stop-opacity="0.48"/>
+            <stop offset="100%" stop-color="#0e1624" stop-opacity="0.58"/>
+          </linearGradient>
+
+          <linearGradient id="mega-glass-sheen" x1="0" y1="0" x2="1" y2="0.18">
+            <stop offset="0%" stop-color="#b8dcff" stop-opacity="0.07"/>
+            <stop offset="24%" stop-color="#ffffff" stop-opacity="0.015"/>
+            <stop offset="50%" stop-color="#ffffff" stop-opacity="0.045"/>
+            <stop offset="76%" stop-color="#ffffff" stop-opacity="0.015"/>
+            <stop offset="100%" stop-color="#b8dcff" stop-opacity="0.07"/>
+          </linearGradient>
+
+          <linearGradient id="mega-rim-stroke" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#94c5ff" stop-opacity="0.14"/>
+            <stop offset="22%" stop-color="#94c5ff" stop-opacity="0.34"/>
+            <stop offset="50%" stop-color="#cde4ff" stop-opacity="0.48"/>
+            <stop offset="78%" stop-color="#94c5ff" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="#94c5ff" stop-opacity="0.14"/>
+          </linearGradient>
+
+          <!-- Overhead Floating Curved Transparent Display Glass Material -->
+          <linearGradient id="overhead-glass-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#121a28" stop-opacity="0.52"/>
+            <stop offset="52%" stop-color="#0a0f18" stop-opacity="0.46"/>
+            <stop offset="100%" stop-color="#101826" stop-opacity="0.56"/>
+          </linearGradient>
+
+          <linearGradient id="overhead-glass-sheen" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.08"/>
+            <stop offset="45%" stop-color="#ffffff" stop-opacity="0.01"/>
+            <stop offset="100%" stop-color="#94c5ff" stop-opacity="0.05"/>
+          </linearGradient>
+
+          <linearGradient id="overhead-rim-stroke" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#94c5ff" stop-opacity="0.16"/>
+            <stop offset="30%" stop-color="#94c5ff" stop-opacity="0.36"/>
+            <stop offset="70%" stop-color="#94c5ff" stop-opacity="0.36"/>
+            <stop offset="100%" stop-color="#94c5ff" stop-opacity="0.16"/>
+          </linearGradient>
+
+          <!-- Localized Soft Risk Alert Glow (Only active on Risk Control warning) -->
+          <radialGradient id="risk-local-glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#fb923c" stop-opacity="0.30"/>
+            <stop offset="55%" stop-color="#f97316" stop-opacity="0.10"/>
+            <stop offset="100%" stop-color="#020305" stop-opacity="0"/>
+          </radialGradient>
+
+          <!-- Soft Ground Contact Shadow -->
+          <radialGradient id="ground-shadow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#000000" stop-opacity="0.82"/>
+            <stop offset="65%" stop-color="#000000" stop-opacity="0.32"/>
+            <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+          </radialGradient>
+
+          <!-- Restrained Luminous Glow Filter -->
+          <filter id="soft-glow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="2.4" result="blur"/>
+            <feMerge>
+              <feMergeNode in="blur"/>
+              <feMergeNode in="SourceGraphic"/>
+            </feMerge>
+          </filter>
+
+          <!-- Clip Path for Seamless Gigantic Rear Curved Mega-Screen (x:30..1890, y:18..390) -->
+          <clipPath id="mega-screen-clip">
+            <path d="M 30,18 Q 960,74 1890,18 L 1890,390 Q 960,330 30,390 Z"/>
+          </clipPath>
+        </defs>
+
+        <!-- ==================== LAYER 0: PURE BLACK OBSIDIAN HALL & CLEAN FLOOR ==================== -->
+        <g id="layer-architecture">
+          <rect x="0" y="0" width="1920" height="1080" fill="#020305"/>
+
+          <!-- Clean Dark Obsidian Floor in lower half -->
+          <path d="M 0,382 Q 960,322 1920,382 L 1920,1080 L 0,1080 Z" fill="url(#obsidian-floor)"/>
+
+          <!-- Ultra-subtle radial dark glass reflection under the giant rear screen -->
+          <path d="M 30,390 Q 960,330 1890,390 L 1920,560 Q 960,490 0,560 Z" fill="url(#wall-floor-reflection)"/>
+
+          <!-- Minimal hairline floor depth arcs (barely perceptible obsidian polish) -->
+          <g fill="none" stroke="rgba(148, 197, 255, 0.045)" stroke-width="1">
+            <ellipse cx="960" cy="705" rx="880" ry="265"/>
+            <ellipse cx="960" cy="705" rx="600" ry="180"/>
+          </g>
+        </g>
+
+        <!-- ==================== LAYER 1: ENLARGED GIGANTIC REAR CURVED TRANSPARENT MEGA-SCREEN ==================== -->
+        <g id="layer-mega-screen">
+          <!-- Single continuous concave transparent glass sheet -->
+          <path d="M 30,18 Q 960,74 1890,18 L 1890,390 Q 960,330 30,390 Z" fill="url(#mega-glass-fill)"/>
+          <path d="M 30,18 Q 960,74 1890,18 L 1890,390 Q 960,330 30,390 Z" fill="url(#mega-glass-sheen)"/>
+
+          <!-- 6 Seamlessly Integrated Real-Time Trading Modules -->
+          <g clip-path="url(#mega-screen-clip)">
+            <!-- Faint vertical hairline dividers (NO separate framed monitors) -->
+            <g stroke="rgba(148, 197, 255, 0.11)" stroke-width="1">
+              <line x1="358" y1="28" x2="358" y2="380"/>
+              <line x1="948" y1="44" x2="948" y2="364"/>
+              <line x1="1238" y1="44" x2="1238" y2="364"/>
+              <line x1="1454" y1="38" x2="1454" y2="372"/>
+              <line x1="1668" y1="30" x2="1668" y2="380"/>
+            </g>
+
+            <!-- MODULE 1: 交易对 (Market Pairs) -->
+            <g transform="translate(52, 46) skewY(1.4)">
+              <text x="0" y="18" fill="#c7e0ff" font-size="12.5" font-weight="600">交易对</text>
+              <text x="142" y="18" fill="#6b82a0" font-size="10.5" text-anchor="end">最新价</text>
+              <text x="218" y="18" fill="#6b82a0" font-size="10.5" text-anchor="end">24H涨跌</text>
+              <text x="292" y="18" fill="#6b82a0" font-size="10.5" text-anchor="end">24H成交额</text>
+              <line x1="0" y1="28" x2="292" y2="28" stroke="rgba(148,197,255,0.12)" stroke-width="0.9"/>
+              <g id="mega-pairs-rows"></g>
+            </g>
+
+            <!-- MODULE 2: BTC/USDT 主行情 K 线图 (Wide Centerpiece) -->
+            <g transform="translate(376, 58)">
+              <text x="0" y="18" fill="#edf4ff" font-size="15" font-weight="700">BTC/USDT</text>
+              <text x="92" y="18" fill="#edf4ff" font-family="ui-monospace, monospace" font-size="15.5" font-weight="700" id="mega-btc-price">97,264.35</text>
+              <text x="188" y="18" fill="#4ade80" font-family="ui-monospace, monospace" font-size="12.5" font-weight="600" id="mega-btc-pct">+2.31%</text>
+
+              <!-- Timeframe Pills (1m 5m 15m 1H 4H 1D) -->
+              <g transform="translate(332, 3)" font-family="ui-monospace, monospace" font-size="10">
+                <rect x="0" y="0" width="28" height="19" rx="4" fill="rgba(148,197,255,0.06)"/>
+                <text x="14" y="13" fill="#7d95b5" text-anchor="middle">1m</text>
+                <rect x="33" y="0" width="28" height="19" rx="4" fill="rgba(148,197,255,0.06)"/>
+                <text x="47" y="13" fill="#7d95b5" text-anchor="middle">5m</text>
+                <rect x="66" y="0" width="32" height="19" rx="4" fill="rgba(56,189,248,0.22)" stroke="rgba(56,189,248,0.45)" stroke-width="0.8"/>
+                <text x="82" y="13" fill="#e0f2fe" font-weight="600" text-anchor="middle">15m</text>
+                <rect x="103" y="0" width="28" height="19" rx="4" fill="rgba(148,197,255,0.06)"/>
+                <text x="117" y="13" fill="#7d95b5" text-anchor="middle">1H</text>
+                <rect x="136" y="0" width="28" height="19" rx="4" fill="rgba(148,197,255,0.06)"/>
+                <text x="150" y="13" fill="#7d95b5" text-anchor="middle">4H</text>
+                <rect x="169" y="0" width="28" height="19" rx="4" fill="rgba(148,197,255,0.06)"/>
+                <text x="183" y="13" fill="#7d95b5" text-anchor="middle">1D</text>
+              </g>
+
+              <!-- OHLC & MA Legend -->
+              <text x="0" y="38" fill="#7d95b5" font-family="ui-monospace, monospace" font-size="9.8" id="mega-btc-ohlc">开 95,048.12   高 97,653.40   低 94,812.56   量 68,320.17 BTC</text>
+              <g transform="translate(415, 38)" font-family="ui-monospace, monospace" font-size="9.5">
+                <text x="0" y="0" fill="#a78bfa">MA7: 96,842</text>
+                <text x="72" y="0" fill="#38bdf8">MA25: 95,910</text>
+              </g>
+
+              <!-- Horizontal Price Grid & Right Price Axis -->
+              <g stroke="rgba(148,197,255,0.07)" stroke-width="0.8">
+                <line x1="0" y1="56" x2="508" y2="56"/>
+                <line x1="0" y1="100" x2="508" y2="100"/>
+                <line x1="0" y1="144" x2="508" y2="144"/>
+                <line x1="0" y1="188" x2="508" y2="188"/>
+                <line x1="0" y1="232" x2="508" y2="232"/>
+              </g>
+              <g fill="#6b82a0" font-family="ui-monospace, monospace" font-size="9.8" text-anchor="end">
+                <text x="554" y="60">98,000</text>
+                <text x="554" y="104">96,000</text>
+                <text x="554" y="148">94,000</text>
+                <text x="554" y="192">92,000</text>
+                <text x="554" y="236">90,000</text>
+              </g>
+
+              <!-- 36+ Animated Candlesticks, MA7/MA25 Curves & Volume Histogram -->
+              <g id="mega-kline-container"></g>
+
+              <!-- Time Axis -->
+              <g fill="#6b82a0" font-family="ui-monospace, monospace" font-size="9.5">
+                <text x="10" y="286">08:00</text>
+                <text x="94" y="286">12:00</text>
+                <text x="178" y="286">16:00</text>
+                <text x="262" y="286">20:00</text>
+                <text x="346" y="286">00:00</text>
+                <text x="430" y="286">04:00</text>
+                <text x="498" y="286">08:00</text>
+              </g>
+            </g>
+
+            <!-- MODULE 3: 持仓信息 (USDT) -->
+            <g transform="translate(964, 62)">
+              <text x="0" y="16" fill="#c7e0ff" font-size="12.5" font-weight="600">持仓信息 (USDT)</text>
+              <text x="0" y="42" fill="#6b82a0" font-size="10">币种</text>
+              <text x="96" y="42" fill="#6b82a0" font-size="10" text-anchor="end">持仓数量</text>
+              <text x="184" y="42" fill="#6b82a0" font-size="10" text-anchor="end">持仓价值</text>
+              <text x="256" y="42" fill="#6b82a0" font-size="10" text-anchor="end">盈亏(%)</text>
+              <line x1="0" y1="51" x2="256" y2="51" stroke="rgba(148,197,255,0.12)" stroke-width="0.9"/>
+              <g id="mega-positions-rows"></g>
+            </g>
+
+            <!-- MODULE 4: 策略执行 & 市场扫描 -->
+            <g transform="translate(1254, 60) skewY(-0.5)">
+              <text x="0" y="16" fill="#c7e0ff" font-size="12.5" font-weight="600">策略执行</text>
+              <line x1="0" y1="26" x2="184" y2="26" stroke="rgba(148,197,255,0.12)" stroke-width="0.8"/>
+              <g font-size="10.8">
+                <circle cx="5" cy="48" r="3.4" fill="#4ade80"/>
+                <text x="15" y="52" fill="#dcebff">趋势跟踪</text>
+                <rect x="136" y="39" width="48" height="17" rx="4" fill="rgba(74,222,128,0.14)"/>
+                <text x="160" y="51" fill="#4ade80" font-size="9.8" text-anchor="middle">运行中</text>
+
+                <circle cx="5" cy="76" r="3.4" fill="#4ade80"/>
+                <text x="15" y="80" fill="#dcebff">网格交易</text>
+                <rect x="136" y="67" width="48" height="17" rx="4" fill="rgba(74,222,128,0.14)"/>
+                <text x="160" y="79" fill="#4ade80" font-size="9.8" text-anchor="middle">运行中</text>
+
+                <circle cx="5" cy="104" r="3.4" fill="#4ade80"/>
+                <text x="15" y="108" fill="#dcebff">套利策略</text>
+                <rect x="136" y="95" width="48" height="17" rx="4" fill="rgba(74,222,128,0.14)"/>
+                <text x="160" y="107" fill="#4ade80" font-size="9.8" text-anchor="middle">运行中</text>
+
+                <circle cx="5" cy="132" r="3.4" fill="#fbbf24"/>
+                <text x="15" y="136" fill="#dcebff">均值回归</text>
+                <rect x="136" y="123" width="48" height="17" rx="4" fill="rgba(251,191,36,0.15)"/>
+                <text x="160" y="135" fill="#fbbf24" font-size="9.8" text-anchor="middle">调参中</text>
+              </g>
+
+              <line x1="0" y1="162" x2="184" y2="162" stroke="rgba(148,197,255,0.14)" stroke-width="0.9"/>
+              <text x="0" y="186" fill="#c7e0ff" font-size="12.5" font-weight="600">市场扫描</text>
+              <g font-size="10.8">
+                <circle cx="5" cy="212" r="3.2" fill="#38bdf8"/>
+                <text x="15" y="216" fill="#dcebff">强势币种</text>
+                <text x="184" y="216" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">12 个</text>
+
+                <circle cx="5" cy="240" r="3.2" fill="#4ade80"/>
+                <text x="15" y="244" fill="#dcebff">异动上冲</text>
+                <text x="184" y="244" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">6 个</text>
+
+                <circle cx="5" cy="268" r="3.2" fill="#a78bfa"/>
+                <text x="15" y="272" fill="#dcebff">放量突破</text>
+                <text x="184" y="272" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">4 个</text>
+              </g>
+            </g>
+
+            <!-- MODULE 5: 订单流 (近1小时) & 风险检查 -->
+            <g transform="translate(1470, 56) skewY(-1.0)">
+              <text x="0" y="16" fill="#c7e0ff" font-size="12.5" font-weight="600">订单流 (近1小时)</text>
+              <line x1="0" y1="26" x2="182" y2="26" stroke="rgba(148,197,255,0.12)" stroke-width="0.8"/>
+              <g font-size="10.8">
+                <text x="0" y="50" fill="#98abc4">买单量</text>
+                <text x="182" y="50" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">6,842.36 万</text>
+
+                <text x="0" y="76" fill="#98abc4">卖单量</text>
+                <text x="182" y="76" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">6,297.81 万</text>
+
+                <text x="0" y="102" fill="#98abc4">净流入</text>
+                <text x="182" y="102" fill="#4ade80" font-family="ui-monospace, monospace" font-weight="600" text-anchor="end">+544.55 万</text>
+
+                <!-- Net inflow visual ratio bar -->
+                <rect x="0" y="118" width="182" height="6" rx="3" fill="rgba(248,113,113,0.38)"/>
+                <rect x="0" y="118" width="106" height="6" rx="3" fill="#4ade80"/>
+              </g>
+
+              <line x1="0" y1="162" x2="182" y2="162" stroke="rgba(148,197,255,0.14)" stroke-width="0.9"/>
+              <text x="0" y="186" fill="#c7e0ff" font-size="12.5" font-weight="600">风险检查</text>
+              <g font-size="10.8">
+                <circle id="mega-risk-dot" cx="5" cy="212" r="3.4" fill="#4ade80"/>
+                <text x="15" y="216" fill="#dcebff">账户风险</text>
+                <text id="mega-risk-level" x="182" y="216" fill="#4ade80" font-weight="600" text-anchor="end">低</text>
+
+                <circle cx="5" cy="240" r="3.4" fill="#38bdf8"/>
+                <text x="15" y="244" fill="#dcebff">持仓集中度</text>
+                <text id="mega-risk-conc" x="182" y="244" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">28.6%</text>
+
+                <circle cx="5" cy="268" r="3.4" fill="#22d3ee"/>
+                <text x="15" y="272" fill="#dcebff">杠杆水平</text>
+                <text id="mega-risk-lev" x="182" y="272" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">1.8x</text>
+              </g>
+            </g>
+
+            <!-- MODULE 6: 系统市场数据 & 数据同步 -->
+            <g transform="translate(1684, 50) skewY(-1.4)">
+              <text x="0" y="16" fill="#c7e0ff" font-size="12.5" font-weight="600">系统市场数据</text>
+              <line x1="0" y1="26" x2="188" y2="26" stroke="rgba(148,197,255,0.12)" stroke-width="0.8"/>
+              <g font-size="10.5">
+                <text x="0" y="48" fill="#98abc4">总市值</text>
+                <text x="128" y="48" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">3.42万亿</text>
+                <text x="188" y="48" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">+1.93%</text>
+
+                <text x="0" y="74" fill="#98abc4">24H成交额</text>
+                <text x="128" y="74" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">1,286亿</text>
+                <text x="188" y="74" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">+3.21%</text>
+
+                <text x="0" y="100" fill="#98abc4">市场情绪</text>
+                <text x="188" y="100" fill="#fbbf24" font-family="ui-monospace, monospace" text-anchor="end">71 贪婪</text>
+
+                <text x="0" y="126" fill="#98abc4">BTC占比</text>
+                <text x="128" y="126" fill="#edf4ff" font-family="ui-monospace, monospace" text-anchor="end">56.8%</text>
+                <text x="188" y="126" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">+0.21%</text>
+              </g>
+
+              <line x1="0" y1="162" x2="188" y2="162" stroke="rgba(148,197,255,0.14)" stroke-width="0.9"/>
+              <text x="0" y="186" fill="#c7e0ff" font-size="12.5" font-weight="600">数据同步</text>
+              <g font-size="10.8">
+                <circle cx="5" cy="212" r="3.4" fill="#4ade80"/>
+                <text x="15" y="216" fill="#dcebff">行情数据</text>
+                <text x="188" y="216" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">&lt;1s</text>
+
+                <circle cx="5" cy="240" r="3.4" fill="#4ade80"/>
+                <text x="15" y="244" fill="#dcebff">交易数据</text>
+                <text x="188" y="244" fill="#4ade80" text-anchor="end">已同步</text>
+
+                <circle cx="5" cy="268" r="3.4" fill="#4ade80"/>
+                <text x="15" y="272" fill="#dcebff">策略数据</text>
+                <text x="188" y="272" fill="#4ade80" text-anchor="end">已同步</text>
+              </g>
+            </g>
+          </g>
+
+          <!-- Thin, crisp concave top & bottom glass rim highlights -->
+          <path d="M 30,18 Q 960,74 1890,18" fill="none" stroke="url(#mega-rim-stroke)" stroke-width="1.3"/>
+          <path d="M 30,390 Q 960,330 1890,390" fill="none" stroke="url(#mega-rim-stroke)" stroke-width="1.4"/>
+        </g>
+
+        <!-- ==================== LAYER 2: LOCALIZED RISK ALERT FLOOR GLOW ==================== -->
+        <g id="layer-local-lighting">
+          <ellipse id="risk-floor-halo" class="risk-floor-halo" cx="1690" cy="835" rx="210" ry="72" fill="url(#risk-local-glow)" opacity="0"/>
+        </g>
+
+        <!-- ==================== LAYER 3: 6 SPREAD-OUT AGENTS + ENLARGED OVERHEAD CURVED DISPLAYS ==================== -->
+        <g id="layer-agents"></g>
+
+        <!-- ==================== LAYER 4: EVENT-DRIVEN DIRECTED COLLABORATION BEAMS ==================== -->
+        <g id="layer-beams"></g>
+
+        <!-- ==================== LAYER 5: EPHEMERAL TASK PILLS (ACTIVE EVENTS ONLY) ==================== -->
+        <g id="layer-pills"></g>
+      </svg>
+    </div>
+  </main>
+
+  <!-- ==================== MINIMAL FLOATING DARK BOTTOM CONTROL CAPSULE ==================== -->
+  <div class="control-dock" id="control-dock">
+    <div class="dock-kpis">
+      <div class="dock-kpi">
+        <span class="dock-kpi-label">账户权益</span>
+        <span class="dock-kpi-val" id="kpi-equity">$128,430.27</span>
+      </div>
+      <div class="dock-kpi">
+        <span class="dock-kpi-label">今日收益</span>
+        <span class="dock-kpi-val up" id="kpi-pnl">+$3,528.76</span>
+      </div>
+      <span class="status-pill" id="kpi-run-pill">
+        <span class="status-dot"></span>
+        <span id="kpi-run-text">运行中</span>
+      </span>
+    </div>
+
+    <div class="dock-sep"></div>
+
+    <button class="dock-btn primary" id="btn-sim-btc">▶ 模拟 BTC 信号成交</button>
+    <button class="dock-btn warn" id="btn-sim-risk">! 模拟风控拦截</button>
+    <button class="dock-btn" id="btn-sim-idle">重置静默</button>
+
+    <div class="dock-sep"></div>
+
+    <button class="dock-btn" id="btn-toggle-events">
+      <span>事件流</span>
+      <span class="badge-count" id="event-badge">3</span>
+    </button>
+
+    <div class="dock-sep"></div>
+
+    <button class="dock-icon-btn" id="btn-zoom-out" title="缩小">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </button>
+    <span class="zoom-tag" id="zoom-tag">100%</span>
+    <button class="dock-icon-btn" id="btn-zoom-in" title="放大">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </button>
+    <button class="dock-icon-btn" id="btn-zoom-reset" title="复位">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+    </button>
+    <button class="dock-icon-btn" id="btn-fullscreen" title="全屏">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+    </button>
+  </div>
+
+  <!-- ==================== LEFT FLOATING EVENT STREAM PANEL ==================== -->
+  <aside class="glass-drawer drawer-left" id="events-drawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div class="drawer-title">
+        <span>实时业务事件流</span>
+        <span class="badge-count" id="event-drawer-count">3</span>
+      </div>
+      <div style="display:flex; gap:4px;">
+        <button class="dock-icon-btn" id="btn-clear-events" title="清空">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        </button>
+        <button class="dock-icon-btn" id="btn-close-events" title="关闭">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="drawer-body" id="events-list"></div>
+  </aside>
+
+  <!-- ==================== RIGHT SLIDE-OVER AGENT DETAIL DRAWER ==================== -->
+  <aside class="glass-drawer drawer-right" id="agent-drawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div class="drawer-title">智能体详情</div>
+      <button class="dock-icon-btn" id="btn-close-agent" title="关闭">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="agent-drawer-body"></div>
+    <div class="drawer-footer">
+      <button class="btn-session" id="btn-enter-session">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>进入智能体会话</span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    /* ==========================================================================
+       1. OFFICIAL 8 STATES & SPACIOUS 2-2-2 AMPHITHEATER AGENT MODEL
+       ========================================================================== */
+    const STATES = [
+      { id: 'normal',    label: '正常运行', dot: '#38bdf8', desc: '仰望上方悬浮曲面屏稳定运行，瞳孔聚焦任务数据，状态环匀速缓转。' },
+      { id: 'thinking',  label: 'AI 思考',  dot: '#a78bfa', desc: '深度推演多因子与市场结构，瞳孔偏向一侧，状态环加速旋转。' },
+      { id: 'executing', label: '执行中',   dot: '#22d3ee', desc: '高频处理实时任务与外部接口调用，状态环高速运转。' },
+      { id: 'profit',    label: '盈利',     dot: '#4ade80', desc: '达成预期收益或成交目标，呈现愉悦弯眼与柔和腮红。' },
+      { id: 'loss',      label: '亏损',     dot: '#f87171', desc: '触发止损或负向回撤，记录复盘参数并保持低姿态观察。' },
+      { id: 'risk',      label: '风险预警', dot: '#fb923c', desc: '识别到敞口或回撤超限，局部亮起警示微光并拦截高危下单。' },
+      { id: 'sleep',     label: '休眠',     dot: '#64748b', desc: '暂无待处理任务，闭合双眼进入静默低功耗待机。' },
+      { id: 'offline',   label: '离线',     dot: '#475569', desc: '智能体节点断开连接，状态环静止并置灰等待恢复。' }
+    ];
+    const STATE_MAP = Object.fromEntries(STATES.map(s => [s.id, s]));
+
+    // Verified non-overlapping coordinates across 1920x1080 with wide central corridor (x: 830..1090)
+    const AGENTS = [
+      {
+        id: 'data',
+        name: '数据采集',
+        role: '多源行情、链上与盘口实时同步',
+        color: '#22d3ee', light: '#a5f3fc', mid: '#22d3ee', dark: '#0e7490',
+        x: 230, agentY: 775, feetY: 835, scale: 0.95,
+        screenX: 230, screenY: 595, screenW: 340, screenH: 160,
+        state: 'normal',
+        model: 'OpenMaus-FeedSync-v2',
+        task: '维持 4 路高频行情与链上数据毫秒级同步',
+        tools: 'sync_ws_feed · verify_onchain · check_depth',
+        lastLog: '多源同步率 99.98%，行情 WS 延迟 12ms',
+        pill: '',
+        metrics: { rate: '14.2k/s', sync: '99.98%', ws: '12ms' }
+      },
+      {
+        id: 'market',
+        name: '市场分析',
+        role: '多周期趋势结构与动能扫描',
+        color: '#38bdf8', light: '#bae6fd', mid: '#38bdf8', dark: '#0369a1',
+        x: 610, agentY: 648, feetY: 702, scale: 0.90,
+        screenX: 610, screenY: 480, screenW: 340, screenH: 156,
+        state: 'normal',
+        model: 'OpenMaus-MarketVision-v3',
+        task: '扫描 48 币种趋势结构，监测 BTC 15m 突破位',
+        tools: 'scan_trend · calc_rsi · detect_breakout',
+        lastLog: 'BTC 多头延续，动能 RSI 68.4，发现 2 个候选信号',
+        pill: '',
+        metrics: { trend: '多头延续', rsi: '68.4', support: '95,200', resistance: '99,500', signals: 2 }
+      },
+      {
+        id: 'strategy',
+        name: '策略研究',
+        role: '多因子模型回测与参数优化',
+        color: '#a78bfa', light: '#ddd6fe', mid: '#a78bfa', dark: '#6d28d9',
+        x: 1310, agentY: 648, feetY: 702, scale: 0.90,
+        screenX: 1310, screenY: 480, screenW: 340, screenH: 156,
+        state: 'normal',
+        model: 'OpenMaus-AlphaQuant-v4',
+        task: '运行 Alpha-v4 因子回测与自适应仓位优化',
+        tools: 'evaluate_alpha · run_backtest · optimize_params',
+        lastLog: 'Alpha-v4 回测收益 +26.4%，夏普比率 1.92',
+        pill: '',
+        metrics: { ret: '+26.4%', sharpe: '1.92', dd: '6.8%', win: '68.7%', progress: 78 }
+      },
+      {
+        id: 'risk',
+        name: '风险控制',
+        role: '持仓敞口、杠杆与回撤实时审计',
+        color: '#fb923c', light: '#fed7aa', mid: '#fb923c', dark: '#c2410c',
+        x: 1690, agentY: 775, feetY: 835, scale: 0.95,
+        screenX: 1690, screenY: 595, screenW: 340, screenH: 160,
+        state: 'normal',
+        model: 'OpenMaus-RiskGuard-v2',
+        task: '实时审计持仓集中度 (28.6%) 与 1.8x 杠杆限额',
+        tools: 'audit_exposure · check_margin · guard_drawdown',
+        lastLog: '账户风险等级低，保证金率 320%，日内回撤 -0.42%',
+        pill: '',
+        metrics: { isAlert: false, exposure: 28.6, lev: '1.8x / 3.0x', margin: '320%', dd: '-0.42%' }
+      },
+      {
+        id: 'coordinator',
+        name: '总体协调',
+        role: '全链路任务编排与子系统协同',
+        color: '#fbbf24', light: '#fde68a', mid: '#fbbf24', dark: '#b45309',
+        x: 650, agentY: 962, feetY: 1022, scale: 1.0,
+        screenX: 650, screenY: 795, screenW: 355, screenH: 165,
+        state: 'normal',
+        model: 'OpenMaus-Orchestrator-v3',
+        task: '统筹策略调度、仓位分配、风控联动与执行回报',
+        tools: 'dispatch_pipeline · balance_alloc · sync_nodes',
+        lastLog: '六节点 100% 协同在线，当前任务 3 / 队列 2',
+        pill: '',
+        metrics: { tasks: 3, queue: 2, synergy: 100, dispatch: '已就绪 · 监听实时业务事件' }
+      },
+      {
+        id: 'execution',
+        name: '交易执行',
+        role: '智能拆单路由与低滑点成交回报',
+        color: '#4ade80', light: '#bbf7d0', mid: '#4ade80', dark: '#15803d',
+        x: 1270, agentY: 962, feetY: 1022, scale: 1.0,
+        screenX: 1270, screenY: 795, screenW: 355, screenH: 165,
+        state: 'normal',
+        model: 'OpenMaus-ExecRouter-v2',
+        task: '直连 Binance 撮合引擎 (9ms) 跟踪订单成交',
+        tools: 'route_twap · submit_order · track_slippage',
+        lastLog: '今日成交 14 笔，平均滑点 0.02%',
+        pill: '',
+        metrics: {
+          fills: 14,
+          slippage: '0.02%',
+          orders: [
+            { pair: 'BTC/USDT', side: '买入', qty: '0.150', status: '已成交 ✓', ok: true },
+            { pair: 'ETH/USDT', side: '买入', qty: '2.400', status: '已成交 ✓', ok: true },
+            { pair: 'SOL/USDT', side: '卖出', qty: '18.00', status: '挂单中', ok: false },
+            { pair: 'BNB/USDT', side: '买入', qty: '4.000', status: '已成交 ✓', ok: true }
+          ]
+        }
+      }
+    ];
+    const AGENT_MAP = Object.fromEntries(AGENTS.map(a => [a.id, a]));
+
+    // Giant Rear Mega-Screen Live Market Data
+    const PAIRS = [
+      { sym: 'BTC/USDT',  star: true,  price: 97264.35, dec: 2, chg: 2.31, vol: '45.78亿' },
+      { sym: 'ETH/USDT',  star: true,  price: 3618.27,  dec: 2, chg: 1.86, vol: '28.40亿' },
+      { sym: 'SOL/USDT',  star: false, price: 192.48,   dec: 2, chg: 3.12, vol: '7.98亿'  },
+      { sym: 'BNB/USDT',  star: false, price: 711.06,   dec: 2, chg: 0.78, vol: '5.41亿'  },
+      { sym: 'XRP/USDT',  star: false, price: 2.4821,   dec: 4, chg: 2.07, vol: '4.93亿'  },
+      { sym: 'DOGE/USDT', star: false, price: 0.3872,   dec: 4, chg: 4.66, vol: '4.12亿'  }
+    ];
+
+    const POSITIONS = [
+      { coin: 'BTC', qty: 0.6521,  val: 63461.72, pnl: 2.48 },
+      { coin: 'ETH', qty: 12.3000, val: 44302.82, pnl: 1.67 },
+      { coin: 'SOL', qty: 180.00,  val: 34646.40, pnl: 3.21 },
+      { coin: 'BNB', qty: 40.00,   val: 28442.40, pnl: 0.92 }
+    ];
+
+    // 38 crisp candlesticks for the enlarged centerpiece K-line chart
+    const KLINES = [];
+    (function seedKlines() {
+      let p = 92400;
+      for (let i = 0; i < 38; i++) {
+        const drift = 128 + Math.sin(i * 0.42) * 240;
+        const delta = drift + (Math.sin(i * 1.7) * 320);
+        const o = p;
+        const c = Math.min(97700, Math.max(91200, +(o + delta).toFixed(2)));
+        const h = Math.max(o, c) + 120 + (i % 4) * 55;
+        const l = Math.min(o, c) - 110 - ((i + 2) % 3) * 60;
+        const v = 12 + ((i * 7) % 20);
+        KLINES.push({ o, c, h, l, v });
+        p = c;
+      }
+      KLINES[KLINES.length - 1].c = 97264.35;
+      KLINES[KLINES.length - 1].h = 97653.40;
+    })();
+
+    let selectedAgentId = null;
+    let eventsOpen = false;
+    let equity = 128430.27;
+    let todayPnl = 3528.76;
+    let events = [];
+    let directorTimers = [];
+
+    /* ==========================================================================
+       2. GIGANTIC REAR MEGA-SCREEN RENDERERS
+       ========================================================================== */
+    function renderMegaPairs() {
+      const container = document.getElementById('mega-pairs-rows');
+      container.innerHTML = PAIRS.map((p, i) => {
+        const y = 58 + i * 44;
+        const priceStr = p.price.toLocaleString('en-US', {
+          minimumFractionDigits: p.dec,
+          maximumFractionDigits: p.dec
+        });
+        const chgCol = p.chg >= 0 ? '#4ade80' : '#f87171';
+        const chgStr = `${p.chg >= 0 ? '+' : ''}${p.chg.toFixed(2)}%`;
+        return `
+          <g>
+            ${p.star ? `<text x="0" y="${y}" fill="#fbbf24" font-size="10.5">★</text>` : ''}
+            <text x="${p.star ? 15 : 0}" y="${y}" fill="#edf4ff" font-size="11.2" font-weight="500">${p.sym}</text>
+            <text x="142" y="${y}" fill="#edf4ff" font-family="ui-monospace, monospace" font-size="11" text-anchor="end">${priceStr}</text>
+            <text x="218" y="${y}" fill="${chgCol}" font-family="ui-monospace, monospace" font-size="11" text-anchor="end">${chgStr}</text>
+            <text x="292" y="${y}" fill="#8da3bf" font-family="ui-monospace, monospace" font-size="10.6" text-anchor="end">${p.vol}</text>
+            ${i < PAIRS.length - 1 ? `<line x1="0" y1="${y + 15}" x2="292" y2="${y + 15}" stroke="rgba(148,197,255,0.06)" stroke-width="0.8"/>` : ''}
+          </g>
+        `;
+      }).join('');
+    }
+
+    function renderMegaPositions() {
+      const container = document.getElementById('mega-positions-rows');
+      container.innerHTML = POSITIONS.map((p, i) => {
+        const y = 84 + i * 54;
+        const qtyStr = p.qty >= 100 ? p.qty.toFixed(2) : p.qty.toFixed(4);
+        const valStr = p.val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const barW = Math.min(82, Math.max(18, Math.round(p.pnl * 22)));
+        return `
+          <g>
+            <text x="0" y="${y}" fill="#edf4ff" font-size="11.5" font-weight="600">${p.coin}</text>
+            <text x="96" y="${y}" fill="#cbd9ec" font-family="ui-monospace, monospace" font-size="10.8" text-anchor="end">${qtyStr}</text>
+            <text x="184" y="${y}" fill="#edf4ff" font-family="ui-monospace, monospace" font-size="10.8" text-anchor="end">${valStr}</text>
+            <text x="256" y="${y}" fill="#4ade80" font-family="ui-monospace, monospace" font-size="10.8" font-weight="600" text-anchor="end">+${p.pnl.toFixed(2)}%</text>
+            <!-- Mini PnL progress bar -->
+            <rect x="0" y="${y + 9}" width="256" height="3.5" rx="2" fill="rgba(148,197,255,0.08)"/>
+            <rect x="0" y="${y + 9}" width="${barW}" height="3.5" rx="2" fill="#4ade80" opacity="0.78"/>
+          </g>
+        `;
+      }).join('');
+    }
+
+    function renderMegaKline() {
+      const container = document.getElementById('mega-kline-container');
+      const minP = 90000;
+      const maxP = 98200;
+      const mapY = (p) => 232 - ((p - minP) / (maxP - minP)) * 176;
+
+      let candlesSvg = '';
+      let ma7Pts = [];
+      let ma25Pts = [];
+
+      KLINES.forEach((k, i) => {
+        const x = 10 + i * 13.4;
+        const isUp = k.c >= k.o;
+        const col = isUp ? '#4ade80' : '#f87171';
+        const yH = mapY(k.h);
+        const yL = mapY(k.l);
+        const yT = mapY(Math.max(k.o, k.c));
+        const yB = mapY(Math.min(k.o, k.c));
+        const bodyH = Math.max(2.5, yB - yT);
+        const volH = Math.max(4, k.v * 0.95);
+
+        candlesSvg += `
+          <line x1="${x.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${x.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${col}" stroke-width="1.2"/>
+          <rect x="${(x - 3.6).toFixed(1)}" y="${yT.toFixed(1)}" width="7.2" height="${bodyH.toFixed(1)}" rx="1" fill="${col}"/>
+          <rect x="${(x - 3.0).toFixed(1)}" y="${(270 - volH).toFixed(1)}" width="6" height="${volH.toFixed(1)}" rx="1" fill="${col}" opacity="0.32"/>
+        `;
+
+        // Simple rolling averages for MA7 & MA25
+        let sum7 = 0, cnt7 = 0, sum25 = 0, cnt25 = 0;
+        for (let j = Math.max(0, i - 6); j <= i; j++) { sum7 += KLINES[j].c; cnt7++; }
+        for (let j = Math.max(0, i - 24); j <= i; j++) { sum25 += KLINES[j].c; cnt25++; }
+        ma7Pts.push(`${x.toFixed(1)},${mapY(sum7 / cnt7).toFixed(1)}`);
+        ma25Pts.push(`${x.toFixed(1)},${mapY(sum25 / cnt25).toFixed(1)}`);
+      });
+
+      container.innerHTML = `
+        <polyline points="${ma25Pts.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="1.2" opacity="0.58"/>
+        <polyline points="${ma7Pts.join(' ')}" fill="none" stroke="#a78bfa" stroke-width="1.4" opacity="0.82"/>
+        ${candlesSvg}
+      `;
+
+      const last = KLINES[KLINES.length - 1];
+      document.getElementById('mega-btc-price').textContent = last.c.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+    }
+
+    /* ==========================================================================
+       3. CONFIRMED SVG VECTOR SPHERE AGENT FACTORY (r=34, Ring r=26, Upward Gaze)
+       ========================================================================== */
+    function getRoleLogoSVG(agentId, color) {
+      switch (agentId) {
+        case 'data':
+          return `
+            <ellipse cx="0" cy="-7" rx="8.5" ry="3" fill="none" stroke="${color}" stroke-width="2"/>
+            <path d="M -8.5,-7 V 0 C -8.5,1.7 -4.7,3 0,3 C 4.7,3 8.5,1.7 8.5,0 V -7" fill="none" stroke="${color}" stroke-width="2"/>
+            <path d="M -8.5,0 V 7 C -8.5,8.7 -4.7,10 0,10 C 4.7,10 8.5,8.7 8.5,7 V 0" fill="none" stroke="${color}" stroke-width="2"/>
+          `;
+        case 'market':
+          return `
+            <polyline points="-11,7 -3,-1 2,4 10,-7" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <polyline points="4,-7 10,-7 10,-1" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          `;
+        case 'strategy':
+          return `
+            <path d="M -4,-9.5 H 4 M -2.8,-9.5 V -3.5 L -9,7.5 C -9.6,8.8 -8.6,10 -7,10 H 7 C 8.6,10 9.6,8.8 9,7.5 L 2.8,-3.5 V -9.5"
+                  fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <line x1="-5" y1="3.5" x2="5" y2="3.5" stroke="${color}" stroke-width="1.6" stroke-linecap="round"/>
+          `;
+        case 'risk':
+          return `
+            <path d="M 0,-10 L 9,-6.5 V 1 C 9,6 5,9.5 0,11 C -5,9.5 -9,6 -9,1 V -6.5 Z"
+                  fill="none" stroke="${color}" stroke-width="2.1" stroke-linejoin="round"/>
+            <path d="M -3,1 L -0.5,3.5 L 4,-1.8" fill="none" stroke="${color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+          `;
+        case 'coordinator':
+          return `
+            <circle cx="0" cy="0" r="4.4" fill="none" stroke="${color}" stroke-width="2.1"/>
+            <g stroke="${color}" stroke-width="2.6" stroke-linecap="round">
+              <line x1="0" y1="-9.5" x2="0" y2="-7"/>
+              <line x1="0" y1="7" x2="0" y2="9.5"/>
+              <line x1="-9.5" y1="0" x2="-7" y2="0"/>
+              <line x1="7" y1="0" x2="9.5" y2="0"/>
+              <line x1="-6.8" y1="-6.8" x2="-5" y2="-5"/>
+              <line x1="5" y1="5" x2="6.8" y2="6.8"/>
+              <line x1="6.8" y1="-6.8" x2="5" y2="-5"/>
+              <line x1="-5" y1="5" x2="-6.8" y2="6.8"/>
+            </g>
+          `;
+        case 'execution':
+          return `
+            <polygon points="2,-10.5 -7,1.5 -0.8,1.5 -2,10.5 7,-1.5 0.8,-1.5"
+                     fill="${color}" stroke="${color}" stroke-width="0.8" stroke-linejoin="round"/>
+          `;
+        default:
+          return '';
+      }
+    }
+
+    function getSphereFaceSVG(state) {
+      let eyes = '';
+      let mouth = '';
+      const blushOp = state === 'profit' ? 0.52 : (state === 'sleep' || state === 'offline' ? 0.14 : 0.30);
+
+      if (state === 'sleep' || state === 'offline') {
+        eyes = `
+          <path d="M -15,-4 Q -11,-1 -7,-4" fill="none" stroke="#162030" stroke-width="2.1" stroke-linecap="round"/>
+          <path d="M 7,-4 Q 11,-1 15,-4" fill="none" stroke="#162030" stroke-width="2.1" stroke-linecap="round"/>
+        `;
+        mouth = `<line x1="-3.5" y1="5" x2="3.5" y2="5" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.8"/>`;
+      } else if (state === 'profit') {
+        eyes = `
+          <path d="M -15,-4 Q -11,-10 -7,-4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M 7,-4 Q 11,-10 15,-4" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+        `;
+        mouth = `<path d="M -6,3 Q 0,9 6,3" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/>`;
+      } else if (state === 'risk') {
+        eyes = `
+          <circle cx="-11" cy="-5" r="4.6" fill="#ffffff"/>
+          <circle cx="-11" cy="-6" r="2.2" fill="#162030"/>
+          <circle cx="11" cy="-5" r="4.6" fill="#ffffff"/>
+          <circle cx="11" cy="-6" r="2.2" fill="#162030"/>
+          <line x1="-16" y1="-11.5" x2="-7" y2="-9" stroke="#162030" stroke-width="1.9" stroke-linecap="round"/>
+          <line x1="16" y1="-11.5" x2="7" y2="-9" stroke="#162030" stroke-width="1.9" stroke-linecap="round"/>
+        `;
+        mouth = `<ellipse cx="0" cy="6" rx="3.8" ry="2.4" fill="none" stroke="#ffffff" stroke-width="2"/>`;
+      } else if (state === 'loss') {
+        eyes = `
+          <circle cx="-11" cy="-5" r="4.4" fill="#ffffff"/>
+          <circle cx="-11" cy="-3.5" r="2.1" fill="#162030"/>
+          <circle cx="11" cy="-5" r="4.4" fill="#ffffff"/>
+          <circle cx="11" cy="-3.5" r="2.1" fill="#162030"/>
+        `;
+        mouth = `<path d="M -5,7 Q 0,3 5,7" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>`;
+      } else {
+        // normal, thinking, executing: pupils subtly angled UPWARD toward their overhead display (or sideways in thinking)
+        const px = state === 'thinking' ? 1.9 : 0;
+        const py = state === 'thinking' ? -0.9 : -1.6;
+        eyes = `
+          <circle cx="-11" cy="-5" r="4.8" fill="#ffffff"/>
+          <circle cx="${-11 + px}" cy="${-5 + py}" r="2.4" fill="#162030"/>
+          <circle cx="${-12.2 + px * 0.3}" cy="${-6.5 + py * 0.3}" r="0.9" fill="#ffffff"/>
+          <circle cx="11" cy="-5" r="4.8" fill="#ffffff"/>
+          <circle cx="${11 + px}" cy="${-5 + py}" r="2.4" fill="#162030"/>
+          <circle cx="${9.8 + px * 0.3}" cy="${-6.5 + py * 0.3}" r="0.9" fill="#ffffff"/>
+        `;
+        mouth = state === 'thinking'
+          ? `<line x1="-4" y1="5.5" x2="4" y2="5.5" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>`
+          : (state === 'executing'
+            ? `<circle cx="0" cy="5.5" r="2.2" fill="#ffffff"/>`
+            : `<path d="M -5.5,4 Q 0,8.5 5.5,4" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round"/>`);
+      }
+
+      const cheeks = `
+        <ellipse cx="-18.5" cy="3" rx="3.8" ry="2" fill="#ffffff" opacity="${blushOp}"/>
+        <ellipse cx="18.5" cy="3" rx="3.8" ry="2" fill="#ffffff" opacity="${blushOp}"/>
+      `;
+
+      return eyes + mouth + cheeks;
+    }
+
+    /**
+     * Renders the confirmed SVG vector sphere agent centered at (0, 0) = sphere center.
+     * Sphere r=34, short legs reach y=+60, thin status ring r=26 centered at y=-60.
+     */
+    function renderAgentBodyMarkup(agent, suffix, includeFloorEffects = true) {
+      const bodyGradId = `sphere-grad-${agent.id}-${suffix}`;
+      const limbGradId = `limb-grad-${agent.id}-${suffix}`;
+      const reflGradId = `refl-grad-${agent.id}-${suffix}`;
+      const ringColor = agent.state === 'risk' ? '#fb923c' : (agent.state === 'offline' ? '#64748b' : agent.color);
+
+      return `
+        <defs>
+          <radialGradient id="${bodyGradId}" cx="35%" cy="28%" r="72%">
+            <stop offset="0%" stop-color="${agent.light}"/>
+            <stop offset="48%" stop-color="${agent.mid}"/>
+            <stop offset="100%" stop-color="${agent.dark}"/>
+          </radialGradient>
+          <linearGradient id="${limbGradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${agent.mid}"/>
+            <stop offset="100%" stop-color="${agent.dark}"/>
+          </linearGradient>
+          <radialGradient id="${reflGradId}" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="${agent.color}" stop-opacity="0.24"/>
+            <stop offset="65%" stop-color="${agent.color}" stop-opacity="0.06"/>
+            <stop offset="100%" stop-color="${agent.color}" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+
+        ${includeFloorEffects ? `
+          <!-- Soft role-colored ground reflection & contact shadow on obsidian floor -->
+          <ellipse cx="0" cy="60" rx="52" ry="15" fill="url(#${reflGradId})"/>
+          <ellipse cx="0" cy="59" rx="28" ry="7.5" fill="url(#ground-shadow)"/>
+          <ellipse class="select-ring" cx="0" cy="59" rx="58" ry="17" fill="none"
+                   stroke="${ringColor}" stroke-width="1.4" stroke-dasharray="5 5"/>
+        ` : ''}
+
+        <!-- Short stubby rounded legs standing cleanly on obsidian floor -->
+        <rect x="-16" y="30" width="11" height="28" rx="5.5" fill="url(#${limbGradId})"/>
+        <rect x="5" y="30" width="11" height="28" rx="5.5" fill="url(#${limbGradId})"/>
+
+        <!-- Animated Sphere Body + Upper Status Ring -->
+        <g class="agent-body-bob">
+          <!-- Thin circular status ring (r=26) extending upward from top of sphere -->
+          <circle cx="0" cy="-60" r="26" fill="none" stroke="${ringColor}" stroke-opacity="0.22" stroke-width="2.2"/>
+
+          <!-- Orbiting active arc segment & status dot -->
+          <g class="agent-ring-orbit">
+            <circle cx="0" cy="-60" r="26" fill="none" stroke="${ringColor}" stroke-width="2.6"
+                    stroke-linecap="round" stroke-dasharray="48 118" stroke-dashoffset="16" filter="url(#soft-glow)"/>
+            <circle cx="22.5" cy="-47" r="3.2" fill="${agent.light}" stroke="${ringColor}" stroke-width="1"/>
+          </g>
+
+          <!-- Centered minimalist vector role logo inside status ring -->
+          <g transform="translate(0, -60)">
+            ${getRoleLogoSVG(agent.id, ringColor)}
+          </g>
+
+          <!-- Short stubby rounded arms on left/right -->
+          <path d="M -32,2 C -42,4 -42,16 -31,15" fill="url(#${limbGradId})" stroke="url(#${limbGradId})" stroke-width="8.5" stroke-linecap="round"/>
+          <path d="M 32,2 C 42,4 42,16 31,15" fill="url(#${limbGradId})" stroke="url(#${limbGradId})" stroke-width="8.5" stroke-linecap="round"/>
+
+          <!-- Smooth role-colored gradient sphere body (r=34) -->
+          <circle cx="0" cy="0" r="34" fill="url(#${bodyGradId})"/>
+          <!-- Subtle specular highlight -->
+          <ellipse cx="-11" cy="-18" rx="12" ry="6.5" transform="rotate(-24 -11 -18)" fill="#ffffff" opacity="0.2"/>
+
+          <!-- Expressive vector face -->
+          <g>${getSphereFaceSVG(agent.state)}</g>
+        </g>
+      `;
+    }
+
+    /* ==========================================================================
+       4. ENLARGED OVERHEAD FLOATING CURVED TRANSPARENT DISPLAYS (RICH CONTENT)
+       ========================================================================== */
+    function getOverheadContentSVG(agent) {
+      const hw = agent.screenW / 2;
+      const hh = agent.screenH / 2;
+      const left = -hw + 16;
+      const right = hw - 16;
+      const top = -hh + 24;
+
+      switch (agent.id) {
+        case 'data': {
+          const m = agent.metrics;
+          const boost = agent.state === 'executing' ? 6 : 0;
+          return `
+            <!-- Header: Role icon + 数据采集 + 14.2k/s badge -->
+            <g transform="translate(${left}, ${top})">
+              <ellipse cx="6" cy="-4" rx="5.5" ry="2" fill="none" stroke="#22d3ee" stroke-width="1.4"/>
+              <path d="M 0.5,-4 V 2 C 0.5,3.2 3,4.2 6,4.2 C 9,4.2 11.5,3.2 11.5,2 V -4" fill="none" stroke="#22d3ee" stroke-width="1.4"/>
+              <text x="18" y="3" fill="#edf4ff" font-size="12.5" font-weight="600">数据采集</text>
+              <rect x="${agent.screenW - 96}" y="-11" width="64" height="19" rx="9.5" fill="rgba(34,211,238,0.16)" stroke="rgba(34,211,238,0.38)" stroke-width="0.8"/>
+              <text x="${agent.screenW - 64}" y="2" fill="#a5f3fc" font-family="ui-monospace, monospace" font-size="10" font-weight="600" text-anchor="middle">${m.rate}</text>
+            </g>
+
+            <!-- Left: Multi-bar real-time latency histogram -->
+            <g transform="translate(${left}, ${top + 18})" fill="#22d3ee">
+              <text x="0" y="9" fill="#6b82a0" font-size="9">实时吞吐 / 延迟分布</text>
+              <rect x="0"  y="${54 - boost}" width="8" height="${22 + boost}" rx="2" opacity="0.55"/>
+              <rect x="13" y="${42 - boost}" width="8" height="${34 + boost}" rx="2" opacity="0.8"/>
+              <rect x="26" y="48"            width="8" height="28"            rx="2" opacity="0.65"/>
+              <rect x="39" y="${30 - boost}" width="8" height="${46 + boost}" rx="2" opacity="0.95"/>
+              <rect x="52" y="40"            width="8" height="36"            rx="2" opacity="0.75"/>
+              <rect x="65" y="${34 - boost}" width="8" height="${42 + boost}" rx="2" opacity="0.88"/>
+              <rect x="78" y="46"            width="8" height="30"            rx="2" opacity="0.68"/>
+              <rect x="91" y="38"            width="8" height="38"            rx="2" opacity="0.82"/>
+            </g>
+
+            <!-- Right: 4 live feed rows -->
+            <g transform="translate(${left + 116}, ${top + 27})" font-size="10.2">
+              <text x="0" y="0" fill="#cbd9ec">行情 WS</text>
+              <text x="192" y="0" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">${m.ws} ✓</text>
+
+              <text x="0" y="21" fill="#cbd9ec">链上资金流</text>
+              <text x="192" y="21" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">46ms ✓</text>
+
+              <text x="0" y="42" fill="#cbd9ec">深度盘口</text>
+              <text x="192" y="42" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">18ms ✓</text>
+
+              <text x="0" y="63" fill="#cbd9ec">宏观资讯</text>
+              <text x="192" y="63" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">115ms ✓</text>
+            </g>
+
+            <!-- Bottom progress bar -->
+            <g transform="translate(${left}, ${hh - 26})">
+              <text x="0" y="0" fill="#8da3bf" font-size="9.5">多源同步率</text>
+              <text x="${agent.screenW - 32}" y="0" fill="#a5f3fc" font-family="ui-monospace, monospace" font-size="9.8" font-weight="600" text-anchor="end">${m.sync}</text>
+              <rect x="0" y="6" width="${agent.screenW - 32}" height="4.5" rx="2.2" fill="rgba(148,197,255,0.12)"/>
+              <rect x="0" y="6" width="${agent.screenW - 34}" height="4.5" rx="2.2" fill="#22d3ee"/>
+            </g>
+          `;
+        }
+
+        case 'market': {
+          const m = agent.metrics;
+          return `
+            <g transform="translate(${left}, ${top})">
+              <polyline points="0,3 4,-2 8,1 13,-5" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <text x="19" y="3" fill="#edf4ff" font-size="12.5" font-weight="600">市场分析</text>
+              <rect x="${agent.screenW - 92}" y="-11" width="60" height="19" rx="9.5" fill="rgba(56,189,248,0.16)" stroke="rgba(56,189,248,0.38)" stroke-width="0.8"/>
+              <text x="${agent.screenW - 62}" y="2" fill="#bae6fd" font-family="ui-monospace, monospace" font-size="9.8" font-weight="600" text-anchor="middle">BTC 15m</text>
+            </g>
+
+            <!-- Left: Mini area/trend chart with dashed support & resistance -->
+            <g transform="translate(${left}, ${top + 18})">
+              <line x1="0" y1="12" x2="128" y2="12" stroke="#f87171" stroke-width="0.9" stroke-dasharray="3 3" opacity="0.65"/>
+              <line x1="0" y1="62" x2="128" y2="62" stroke="#4ade80" stroke-width="0.9" stroke-dasharray="3 3" opacity="0.65"/>
+              <path d="M 2,58 L 18,52 L 32,54 L 48,40 L 64,43 L 82,27 L 100,30 L 116,18 L 128,14 L 128,72 L 2,72 Z" fill="rgba(56,189,248,0.14)"/>
+              <path d="M 2,58 L 18,52 L 32,54 L 48,40 L 64,43 L 82,27 L 100,30 L 116,18 L 128,14" fill="none" stroke="#38bdf8" stroke-width="1.8"/>
+              <circle cx="128" cy="14" r="3" fill="#bae6fd"/>
+            </g>
+
+            <!-- Right: 2x2 metric grid -->
+            <g transform="translate(${left + 144}, ${top + 20})" font-size="9.8">
+              <rect x="0" y="0" width="78" height="33" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="7" y="13" fill="#6b82a0" font-size="8.8">趋势</text>
+              <text x="7" y="27" fill="#4ade80" font-weight="600">${m.trend}</text>
+
+              <rect x="84" y="0" width="78" height="33" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="91" y="13" fill="#6b82a0" font-size="8.8">动能 RSI</text>
+              <text x="91" y="27" fill="#edf4ff" font-family="ui-monospace, monospace" font-weight="600">${m.rsi}</text>
+
+              <rect x="0" y="39" width="78" height="33" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="7" y="52" fill="#6b82a0" font-size="8.8">支撑位</text>
+              <text x="7" y="66" fill="#edf4ff" font-family="ui-monospace, monospace">${m.support}</text>
+
+              <rect x="84" y="39" width="78" height="33" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="91" y="52" fill="#6b82a0" font-size="8.8">阻力位</text>
+              <text x="91" y="66" fill="#edf4ff" font-family="ui-monospace, monospace">${m.resistance}</text>
+            </g>
+
+            <!-- Footer live status -->
+            <g transform="translate(${left}, ${hh - 16})">
+              <circle cx="4" cy="-3" r="3" fill="#38bdf8"/>
+              <text x="13" y="0" fill="#98abc4" font-size="9.8">扫描 48 币种 · 发现 <tspan fill="#bae6fd" font-weight="600">${m.signals} 个候选信号</tspan></text>
+            </g>
+          `;
+        }
+
+        case 'strategy': {
+          const m = agent.metrics;
+          const barW = Math.round(((agent.screenW - 32) * m.progress) / 100);
+          return `
+            <g transform="translate(${left}, ${top})">
+              <path d="M 3,-6 H 9 M 4,-6 V -2 L 0.5,4 H 11.5 L 8,-2 V -6" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-linejoin="round"/>
+              <text x="18" y="3" fill="#edf4ff" font-size="12.5" font-weight="600">策略研究</text>
+              <rect x="${agent.screenW - 94}" y="-11" width="62" height="19" rx="9.5" fill="rgba(167,139,250,0.16)" stroke="rgba(167,139,250,0.38)" stroke-width="0.8"/>
+              <text x="${agent.screenW - 63}" y="2" fill="#ddd6fe" font-family="ui-monospace, monospace" font-size="9.8" font-weight="600" text-anchor="middle">Alpha-v4</text>
+            </g>
+
+            <!-- Left: Smooth backtest equity curve -->
+            <g transform="translate(${left}, ${top + 18})">
+              <path d="M 2,62 Q 22,56 38,44 T 76,34 T 112,20 T 130,8 L 130,68 L 2,68 Z" fill="rgba(167,139,250,0.16)"/>
+              <path d="M 2,62 Q 22,56 38,44 T 76,34 T 112,20 T 130,8" fill="none" stroke="#a78bfa" stroke-width="2"/>
+              <path d="M 2,64 Q 30,60 56,50 T 100,40 T 130,28" fill="none" stroke="#38bdf8" stroke-width="1.1" opacity="0.65"/>
+            </g>
+
+            <!-- Right: 2x2 metrics -->
+            <g transform="translate(${left + 144}, ${top + 18})" font-size="9.8">
+              <rect x="0" y="0" width="78" height="31" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="7" y="12" fill="#6b82a0" font-size="8.6">回测收益</text>
+              <text x="7" y="25" fill="#4ade80" font-family="ui-monospace, monospace" font-weight="600">${m.ret}</text>
+
+              <rect x="84" y="0" width="78" height="31" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="91" y="12" fill="#6b82a0" font-size="8.6">夏普比率</text>
+              <text x="91" y="25" fill="#edf4ff" font-family="ui-monospace, monospace" font-weight="600">${m.sharpe}</text>
+
+              <rect x="0" y="37" width="78" height="31" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="7" y="49" fill="#6b82a0" font-size="8.6">最大回撤</text>
+              <text x="7" y="62" fill="#edf4ff" font-family="ui-monospace, monospace">${m.dd}</text>
+
+              <rect x="84" y="37" width="78" height="31" rx="6" fill="rgba(148,197,255,0.06)"/>
+              <text x="91" y="49" fill="#6b82a0" font-size="8.6">胜率</text>
+              <text x="91" y="62" fill="#edf4ff" font-family="ui-monospace, monospace">${m.win}</text>
+            </g>
+
+            <!-- Footer progress bar -->
+            <g transform="translate(${left}, ${hh - 24})">
+              <text x="0" y="0" fill="#8da3bf" font-size="9.5">参数优化进度</text>
+              <text x="${agent.screenW - 32}" y="0" fill="#ddd6fe" font-family="ui-monospace, monospace" font-size="9.8" font-weight="600" text-anchor="end">${m.progress}%</text>
+              <rect x="0" y="6" width="${agent.screenW - 32}" height="4.5" rx="2.2" fill="rgba(148,197,255,0.12)"/>
+              <rect x="0" y="6" width="${barW}" height="4.5" rx="2.2" fill="#a78bfa"/>
+            </g>
+          `;
+        }
+
+        case 'risk': {
+          const m = agent.metrics;
+          const isWarn = m.isAlert || agent.state === 'risk';
+          const badgeBg = isWarn ? 'rgba(248,113,113,0.22)' : 'rgba(74,222,128,0.16)';
+          const badgeStroke = isWarn ? 'rgba(248,113,113,0.55)' : 'rgba(74,222,128,0.4)';
+          const badgeTxtCol = isWarn ? '#fecaca' : '#bbf7d0';
+          const badgeLabel = isWarn ? '预警拦截' : '低风险';
+          const gaugeCol = isWarn ? '#f87171' : '#4ade80';
+          const expVal = isWarn ? '68.4%' : `${m.exposure}%`;
+          const arcD = isWarn
+            ? 'M -112,24 A 38,38 0 1,1 -44,18'
+            : 'M -112,24 A 38,38 0 0,1 -74,-18';
+
+          return `
+            <g transform="translate(${left}, ${top})">
+              <path d="M 6,-7 L 12,-4.5 V 0 C 12,3.5 9.2,5.8 6,7 C 2.8,5.8 0,3.5 0,0 V -4.5 Z"
+                    fill="none" stroke="${isWarn ? '#f87171' : '#fb923c'}" stroke-width="1.6"/>
+              <text x="19" y="3" fill="#edf4ff" font-size="12.5" font-weight="600">风险控制</text>
+              <rect x="${agent.screenW - 94}" y="-11" width="62" height="19" rx="9.5" fill="${badgeBg}" stroke="${badgeStroke}" stroke-width="0.8"/>
+              <text x="${agent.screenW - 63}" y="2" fill="${badgeTxtCol}" font-size="9.8" font-weight="600" text-anchor="middle">${badgeLabel}</text>
+            </g>
+
+            <!-- Left: Circular Risk Arc Gauge -->
+            <g transform="translate(0, 12)">
+              <path d="M -112,24 A 38,38 0 1,1 -38,24" fill="none" stroke="rgba(148,197,255,0.14)" stroke-width="7.5" stroke-linecap="round"/>
+              <path d="${arcD}" fill="none" stroke="${gaugeCol}" stroke-width="7.5" stroke-linecap="round"/>
+              <text x="-75" y="10" fill="#edf4ff" font-family="ui-monospace, monospace" font-size="14" font-weight="700" text-anchor="middle">${expVal}</text>
+              <text x="-75" y="25" fill="#8da3bf" font-size="9.2" text-anchor="middle">敞口</text>
+            </g>
+
+            <!-- Right: 4 Live Check Rows -->
+            <g transform="translate(${left + 132}, ${top + 28})" font-size="10.2">
+              <text x="0" y="0" fill="#98abc4">持仓集中度</text>
+              <text x="176" y="0" fill="${isWarn ? '#f87171' : '#4ade80'}" font-family="ui-monospace, monospace" text-anchor="end">${expVal} ${isWarn ? '!' : '✓'}</text>
+
+              <text x="0" y="23" fill="#98abc4">账户杠杆</text>
+              <text x="176" y="23" fill="${isWarn ? '#fb923c' : '#4ade80'}" font-family="ui-monospace, monospace" text-anchor="end">${isWarn ? '3.4x / 3.0x !' : m.lev + ' ✓'}</text>
+
+              <text x="0" y="46" fill="#98abc4">保证金率</text>
+              <text x="176" y="46" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">${isWarn ? '185% !' : m.margin + ' ✓'}</text>
+
+              <text x="0" y="69" fill="#98abc4">日内回撤</text>
+              <text x="176" y="69" fill="#4ade80" font-family="ui-monospace, monospace" text-anchor="end">${m.dd} ✓</text>
+            </g>
+          `;
+        }
+
+        case 'execution': {
+          const m = agent.metrics;
+          return `
+            <g transform="translate(${left}, ${top})">
+              <polygon points="7,-7 1,1 5.5,1 4.5,7 11,-1 6.5,-1" fill="#4ade80"/>
+              <text x="18" y="3" fill="#edf4ff" font-size="12.5" font-weight="600">交易执行</text>
+              <rect x="${agent.screenW - 114}" y="-11" width="82" height="19" rx="9.5" fill="rgba(74,222,128,0.14)" stroke="rgba(74,222,128,0.34)" stroke-width="0.8"/>
+              <text x="${agent.screenW - 73}" y="2" fill="#bbf7d0" font-family="ui-monospace, monospace" font-size="9.6" font-weight="600" text-anchor="middle">Binance 9ms</text>
+            </g>
+
+            <!-- Compact 4-row order table -->
+            <g transform="translate(${left}, ${top + 20})" font-size="9.8">
+              <text x="0" y="4" fill="#6b82a0" font-size="9">交易对</text>
+              <text x="108" y="4" fill="#6b82a0" font-size="9">方向</text>
+              <text x="206" y="4" fill="#6b82a0" font-size="9" text-anchor="end">数量</text>
+              <text x="${agent.screenW - 32}" y="4" fill="#6b82a0" font-size="9" text-anchor="end">状态</text>
+              <line x1="0" y1="10" x2="${agent.screenW - 32}" y2="10" stroke="rgba(148,197,255,0.12)" stroke-width="0.8"/>
+              ${m.orders.map((o, i) => {
+                const y = 26 + i * 19;
+                const sCol = o.side === '买入' ? '#4ade80' : '#f87171';
+                const stCol = o.ok ? '#4ade80' : '#38bdf8';
+                return `
+                  <text x="0" y="${y}" fill="#edf4ff" font-family="ui-monospace, monospace">${o.pair}</text>
+                  <text x="108" y="${y}" fill="${sCol}">${o.side}</text>
+                  <text x="206" y="${y}" fill="#cbd9ec" font-family="ui-monospace, monospace" text-anchor="end">${o.qty}</text>
+                  <text x="${agent.screenW - 32}" y="${y}" fill="${stCol}" text-anchor="end">${o.status}</text>
+                `;
+              }).join('')}
+            </g>
+
+            <!-- Footer metrics -->
+            <g transform="translate(${left}, ${hh - 14})">
+              <text x="0" y="0" fill="#8da3bf" font-size="9.6">今日成交 <tspan fill="#edf4ff" font-family="ui-monospace, monospace" font-weight="600">${m.fills} 笔</tspan> · 平均滑点 <tspan fill="#4ade80" font-family="ui-monospace, monospace">${m.slippage}</tspan></text>
+            </g>
+          `;
+        }
+
+        case 'coordinator': {
+          const m = agent.metrics;
+          return `
+            <g transform="translate(${left}, ${top})">
+              <circle cx="6" cy="0" r="4" fill="none" stroke="#fbbf24" stroke-width="1.8"/>
+              <text x="18" y="3" fill="#edf4ff" font-size="12.5" font-weight="600">总体协调</text>
+              <rect x="${agent.screenW - 122}" y="-11" width="90" height="19" rx="9.5" fill="rgba(251,191,36,0.14)" stroke="rgba(251,191,36,0.36)" stroke-width="0.8"/>
+              <text x="${agent.screenW - 77}" y="2" fill="#fde68a" font-family="ui-monospace, monospace" font-size="9.6" font-weight="600" text-anchor="middle">任务 ${m.tasks} / 队列 ${m.queue}</text>
+            </g>
+
+            <!-- Left: Circular Synergy Ring -->
+            <g transform="translate(${left + 48}, ${top + 52})">
+              <circle cx="0" cy="0" r="34" fill="rgba(10,15,24,0.45)" stroke="rgba(148,197,255,0.14)" stroke-width="5.5"/>
+              <circle cx="0" cy="0" r="34" fill="none" stroke="#fbbf24" stroke-width="5.5"
+                      stroke-dasharray="214" stroke-dashoffset="0" stroke-linecap="round" transform="rotate(-90)"/>
+              <text x="0" y="0" fill="#edf4ff" font-family="ui-monospace, monospace" font-size="14.5" font-weight="700" text-anchor="middle">${m.synergy}%</text>
+              <text x="0" y="15" fill="#8da3bf" font-size="9" text-anchor="middle">协同</text>
+            </g>
+
+            <!-- Right: 4 Subsystem Rows -->
+            <g transform="translate(${left + 114}, ${top + 26})" font-size="10.2">
+              <circle cx="4" cy="-3" r="3" fill="#4ade80"/>
+              <text x="14" y="0" fill="#cbd9ec">策略调度</text>
+              <text x="208" y="0" fill="#4ade80" text-anchor="end">运行中</text>
+
+              <circle cx="4" cy="18" r="3" fill="#38bdf8"/>
+              <text x="14" y="21" fill="#cbd9ec">仓位分配</text>
+              <text x="208" y="21" fill="#bae6fd" text-anchor="end">平衡</text>
+
+              <circle cx="4" cy="39" r="3" fill="#fb923c"/>
+              <text x="14" y="42" fill="#cbd9ec">风控联动</text>
+              <text x="208" y="42" fill="#fed7aa" text-anchor="end">实时</text>
+
+              <circle cx="4" cy="60" r="3" fill="#4ade80"/>
+              <text x="14" y="63" fill="#cbd9ec">执行回报</text>
+              <text x="208" y="63" fill="#4ade80" text-anchor="end">正常</text>
+            </g>
+
+            <!-- Footer active dispatch line -->
+            <g transform="translate(${left}, ${hh - 14})">
+              <circle cx="4" cy="-3" r="2.8" fill="#fbbf24"/>
+              <text x="13" y="0" fill="#98abc4" font-size="9.6">${m.dispatch}</text>
+            </g>
+          `;
+        }
+
+        default:
+          return '';
+      }
+    }
+
+    /**
+     * Renders the enlarged frameless curved transparent glass screen floating ABOVE each agent,
+     * plus an understated vertical projection shimmer linking the agent's status ring to the screen bottom.
+     */
+    function renderOverheadDisplayMarkup(agent) {
+      const hw = agent.screenW / 2;
+      const hh = agent.screenH / 2;
+      const curve = 9;
+      const isRiskAlert = agent.id === 'risk' && (agent.state === 'risk' || agent.metrics.isAlert);
+      const accentColor = isRiskAlert ? '#f87171' : agent.color;
+      const rimStroke = isRiskAlert ? 'rgba(248, 113, 113, 0.55)' : 'url(#overhead-rim-stroke)';
+      const shimmerId = `shimmer-${agent.id}`;
+
+      // Concave curved top/bottom frameless glass path
+      const glassD = `
+        M ${-hw + 8},${-hh}
+        Q 0,${-hh + curve} ${hw - 8},${-hh}
+        Q ${hw},${-hh} ${hw},${-hh + 8}
+        L ${hw},${hh - 8}
+        Q ${hw},${hh} ${hw - 8},${hh}
+        Q 0,${hh - curve} ${-hw + 8},${hh}
+        Q ${-hw},${hh} ${-hw},${hh - 8}
+        L ${-hw},${-hh + 8}
+        Q ${-hw},${-hh} ${-hw + 8},${-hh} Z
+      `;
+
+      const topAccentD = `M ${-hw + 14},${-hh + 1.2} Q 0,${-hh + curve + 1.2} ${hw - 14},${-hh + 1.2}`;
+      const botRimD = `M ${-hw + 14},${hh - 0.8} Q 0,${hh - curve - 0.8} ${hw - 14},${hh - 0.8}`;
+
+      // Vertical projection shimmer from status ring top up to screen bottom
+      const ringTopY = agent.agentY - 86 * agent.scale;
+      const screenBotY = agent.screenY + hh - 4;
+      const beamTopW = 54;
+      const beamBotW = 14;
+
+      return `
+        <defs>
+          <linearGradient id="${shimmerId}" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stop-color="${accentColor}" stop-opacity="0.22"/>
+            <stop offset="55%" stop-color="${accentColor}" stop-opacity="0.06"/>
+            <stop offset="100%" stop-color="${accentColor}" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Understated vertical projection shimmer connecting status ring to overhead screen bottom -->
+        <polygon points="${agent.x - beamBotW},${ringTopY} ${agent.x + beamBotW},${ringTopY} ${agent.x + beamTopW},${screenBotY} ${agent.x - beamTopW},${screenBotY}"
+                 fill="url(#${shimmerId})" pointer-events="none"/>
+
+        <!-- Enlarged Overhead Floating Curved Transparent Glass Screen -->
+        <g transform="translate(${agent.screenX}, ${agent.screenY})">
+          <g class="overhead-screen-float">
+            <path d="${glassD}" fill="url(#overhead-glass-fill)" stroke="${rimStroke}" stroke-width="1"/>
+            <path d="${glassD}" fill="url(#overhead-glass-sheen)"/>
+            <!-- Subtle role-colored top accent line -->
+            <path d="${topAccentD}" fill="none" stroke="${accentColor}" stroke-width="1.6" stroke-opacity="0.72"/>
+            <path d="${botRimD}" fill="none" stroke="${rimStroke}" stroke-width="1"/>
+
+            <!-- Rich real-time business content -->
+            ${getOverheadContentSVG(agent)}
+          </g>
+        </g>
+      `;
+    }
+
+    /* ==========================================================================
+       5. RENDER HALL AGENTS, PILLS, DRAWERS & EVENTS
+       ========================================================================== */
+    function renderHallAgents() {
+      const layer = document.getElementById('layer-agents');
+      const pillsLayer = document.getElementById('layer-pills');
+      layer.innerHTML = '';
+      pillsLayer.innerHTML = '';
+
+      // Sort by agentY so back row renders before mid wings and front row
+      const sorted = [...AGENTS].sort((a, b) => a.agentY - b.agentY);
+
+      sorted.forEach(agent => {
+        const isSelected = selectedAgentId === agent.id;
+        const unit = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        unit.setAttribute('class', `hall-agent-unit agent-state-${agent.state} ${isSelected ? 'selected' : ''}`);
+        unit.dataset.agentId = agent.id;
+
+        unit.innerHTML = `
+          ${renderOverheadDisplayMarkup(agent)}
+          <g transform="translate(${agent.x}, ${agent.agentY}) scale(${agent.scale})">
+            ${renderAgentBodyMarkup(agent, 'hall', true)}
+          </g>
+        `;
+
+        unit.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectAgent(agent.id);
+        });
+
+        layer.appendChild(unit);
+
+        // Ephemeral task pill above overhead screen ONLY during active events
+        if (agent.pill) {
+          const pg = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+          const topY = agent.screenY - agent.screenH / 2 - 14;
+          pg.setAttribute('transform', `translate(${agent.screenX}, ${topY})`);
+          const pillW = Math.max(116, agent.pill.length * 10.5 + 26);
+          const isWarn = agent.state === 'risk';
+          pg.innerHTML = `
+            <rect x="${-pillW / 2}" y="-14" width="${pillW}" height="24" rx="12"
+                  fill="${isWarn ? 'rgba(56, 18, 16, 0.94)' : 'rgba(10, 14, 24, 0.92)'}"
+                  stroke="${isWarn ? 'rgba(248, 113, 113, 0.72)' : 'rgba(148, 197, 255, 0.36)'}" stroke-width="1"/>
+            <text x="0" y="2" fill="#edf4ff" font-size="11" font-weight="500" text-anchor="middle">${agent.pill}</text>
+          `;
+          pillsLayer.appendChild(pg);
+        }
+      });
+
+      // Localized Risk Alert Floor Glow
+      const riskAgent = AGENT_MAP['risk'];
+      const isRiskActive = riskAgent.state === 'risk' || riskAgent.metrics.isAlert;
+      document.getElementById('risk-floor-halo').setAttribute('opacity', isRiskActive ? '1' : '0');
+
+      // Sync Giant Rear Screen Risk Check module
+      document.getElementById('mega-risk-dot').setAttribute('fill', isRiskActive ? '#f87171' : '#4ade80');
+      const mrl = document.getElementById('mega-risk-level');
+      mrl.textContent = isRiskActive ? '高' : '低';
+      mrl.setAttribute('fill', isRiskActive ? '#f87171' : '#4ade80');
+      document.getElementById('mega-risk-conc').textContent = isRiskActive ? '68.4%' : '28.6%';
+      document.getElementById('mega-risk-lev').textContent = isRiskActive ? '3.4x' : '1.8x';
+    }
+
+    function renderAgentDrawer() {
+      const drawer = document.getElementById('agent-drawer');
+      const body = document.getElementById('agent-drawer-body');
+
+      if (!selectedAgentId) {
+        drawer.classList.remove('open');
+        drawer.setAttribute('aria-hidden', 'true');
+        return;
+      }
+
+      const agent = AGENT_MAP[selectedAgentId];
+      const st = STATE_MAP[agent.state];
+
+      body.innerHTML = `
+        <div class="agent-preview-hero">
+          <div class="preview-svg-box">
+            <svg width="124" height="128" viewBox="-58 -96 116 164" class="agent-state-${agent.state}" xmlns="http://www.w3.org/2000/svg">
+              ${renderAgentBodyMarkup(agent, 'drawer', false)}
+            </svg>
+          </div>
+          <div class="preview-name">${agent.name}</div>
+          <div class="preview-sub">${st.label} · ${agent.role}</div>
+        </div>
+
+        <div>
+          <div class="section-label">状态切换（实时同步大厅）</div>
+          <div class="state-grid">
+            ${STATES.map(s => `
+              <button class="state-btn ${agent.state === s.id ? 'active' : ''}" onclick="setAgentState('${agent.id}', '${s.id}')">
+                <span class="state-btn-left">
+                  <span class="dot-xs" style="background:${s.dot}"></span>
+                  <span>${s.label}</span>
+                </span>
+                <span>${agent.state === s.id ? '✓' : ''}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label">行为表现</div>
+          <div class="info-box">
+            <div>${st.desc}</div>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label">任务与工具摘要</div>
+          <div class="info-box">
+            <div class="info-row"><span class="info-k">当前任务</span><span class="info-v sans">${agent.task}</span></div>
+            <div class="info-row"><span class="info-k">驱动模型</span><span class="info-v">${agent.model}</span></div>
+            <div class="info-row"><span class="info-k">工具调用</span><span class="info-v">${agent.tools}</span></div>
+            <div class="info-row"><span class="info-k">最近记录</span><span class="info-v sans">${agent.lastLog}</span></div>
+          </div>
+        </div>
+      `;
+
+      drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+    }
+
+    function selectAgent(agentId) {
+      selectedAgentId = agentId;
+      renderAll();
+    }
+
+    function setAgentState(agentId, stateId) {
+      const agent = AGENT_MAP[agentId];
+      if (!agent) return;
+      agent.state = stateId;
+      if (agentId === 'risk') {
+        agent.metrics.isAlert = (stateId === 'risk');
+      }
+      renderAll();
+    }
+
+    function renderAll() {
+      renderHallAgents();
+      renderAgentDrawer();
+    }
+
+    /* ==========================================================================
+       6. EVENT STREAM & EVENT-DRIVEN COLLABORATION BEAMS (RING-TO-RING)
+       ========================================================================== */
+    function timeNow() {
+      const d = new Date();
+      return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+    }
+
+    function logEvent(agentId, msg, isAlert = false) {
+      const agent = AGENT_MAP[agentId];
+      agent.lastLog = msg;
+      events.unshift({
+        id: Date.now() + Math.random(),
+        agentId,
+        name: agent.name,
+        color: agent.color,
+        time: timeNow(),
+        msg,
+        isAlert
+      });
+      if (events.length > 32) events.pop();
+      renderEventsDrawer();
+    }
+
+    function renderEventsDrawer() {
+      document.getElementById('event-badge').textContent = events.length;
+      document.getElementById('event-drawer-count').textContent = events.length;
+      const list = document.getElementById('events-list');
+      list.innerHTML = events.map(ev => `
+        <div class="event-item ${ev.isAlert ? 'alert' : ''}" onclick="focusAgent('${ev.agentId}')">
+          <div class="event-head">
+            <span class="event-who">
+              <span class="dot-xs" style="background:${ev.color}"></span>
+              <span>${ev.name}</span>
+            </span>
+            <span class="event-ts">${ev.time}</span>
+          </div>
+          <div class="event-desc">${ev.msg}</div>
+        </div>
+      `).join('');
+    }
+
+    function focusAgent(agentId) {
+      const agent = AGENT_MAP[agentId];
+      if (!agent) return;
+      selectAgent(agentId);
+      const ringY = agent.agentY - 60 * agent.scale;
+      spawnRingRipple(agent.x, ringY, agent.color);
+    }
+
+    function clearBeams() {
+      document.getElementById('layer-beams').innerHTML = '';
+    }
+
+    function spawnRingRipple(cx, cy, color) {
+      const layer = document.getElementById('layer-beams');
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', cx);
+      circle.setAttribute('cy', cy);
+      circle.setAttribute('r', '24');
+      circle.setAttribute('fill', 'none');
+      circle.setAttribute('stroke', color);
+      circle.setAttribute('class', 'arrival-ripple');
+      layer.appendChild(circle);
+      setTimeout(() => circle.remove(), 800);
+    }
+
+    /**
+     * Emits a restrained 2px curved Bezier light beam with traveling energy pulse
+     * between two collaborating agents' status rings. Silent by default.
+     */
+    function emitDirectedBeam(fromId, toId, durationMs = 1650) {
+      const from = AGENT_MAP[fromId];
+      const to = AGENT_MAP[toId];
+      if (!from || !to) return;
+
+      const x1 = from.x;
+      const y1 = from.agentY - 60 * from.scale;
+      const x2 = to.x;
+      const y2 = to.agentY - 60 * to.scale;
+
+      const mx = (x1 + x2) / 2;
+      const my = Math.min(y1, y2) - 48;
+      const d = `M ${x1},${y1} Q ${mx},${my} ${x2},${y2}`;
+      const pathId = `beam-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const color = from.state === 'risk' ? '#f87171' : from.color;
+
+      const layer = document.getElementById('layer-beams');
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('class', 'collab-beam');
+      g.innerHTML = `
+        <path id="${pathId}" d="${d}" fill="none" stroke="${color}" stroke-width="2"
+              stroke-opacity="0.48" stroke-linecap="round" filter="url(#soft-glow)"/>
+        <path d="${d}" fill="none" stroke="${color}" stroke-width="1.1"
+              stroke-opacity="0.88" stroke-dasharray="6 7"/>
+        <circle r="4" fill="#ffffff" stroke="${color}" stroke-width="2" filter="url(#soft-glow)">
+          <animateMotion dur="0.82s" repeatCount="2" fill="freeze">
+            <mpath href="#${pathId}"/>
+          </animateMotion>
+        </circle>
+      `;
+      layer.appendChild(g);
+
+      setTimeout(() => spawnRingRipple(x2, y2, color), 780);
+      setTimeout(() => {
+        g.style.opacity = '0';
+        setTimeout(() => g.remove(), 420);
+      }, durationMs);
+    }
+
+    /* ==========================================================================
+       7. VISUAL DIRECTOR (BTC Signal Trade Flow & Risk Interception)
+       ========================================================================== */
+    function clearDirector() {
+      directorTimers.forEach(t => clearTimeout(t));
+      directorTimers = [];
+    }
+
+    function schedule(ms, fn) {
+      directorTimers.push(setTimeout(fn, ms));
+    }
+
+    function updateRunBadge(text, mode = 'normal') {
+      const pill = document.getElementById('kpi-run-pill');
+      document.getElementById('kpi-run-text').textContent = text;
+      pill.classList.remove('collab', 'warn');
+      if (mode === 'collab') pill.classList.add('collab');
+      if (mode === 'warn') pill.classList.add('warn');
+    }
+
+    function restoreStandby(shouldLog = true) {
+      clearDirector();
+      clearBeams();
+      AGENTS.forEach(a => {
+        a.state = 'normal';
+        a.pill = '';
+      });
+      AGENT_MAP['risk'].metrics.isAlert = false;
+      AGENT_MAP['coordinator'].metrics.dispatch = '已就绪 · 监听实时业务事件';
+      updateRunBadge('运行中', 'normal');
+      renderAll();
+      if (shouldLog) {
+        logEvent('coordinator', '已重置静默待机，六节点保持正常监听。');
+      }
+    }
+
+    function pushCandleAndSyncWall(delta) {
+      const last = KLINES[KLINES.length - 1];
+      const o = last.c;
+      const c = Math.min(97980, Math.max(91500, +(o + delta).toFixed(2)));
+      KLINES.shift();
+      KLINES.push({
+        o,
+        c,
+        h: Math.max(o, c) + 170,
+        l: Math.min(o, c) - 130,
+        v: 28
+      });
+      PAIRS[0].price = c;
+      PAIRS[0].chg = +(PAIRS[0].chg + (delta > 0 ? 0.14 : -0.09)).toFixed(2);
+      document.getElementById('mega-btc-pct').textContent = `${PAIRS[0].chg >= 0 ? '+' : ''}${PAIRS[0].chg.toFixed(2)}%`;
+      renderMegaPairs();
+      renderMegaKline();
+    }
+
+    // Sequence: 数据采集 -> 市场分析 -> 策略研究 -> 风险控制 -> 交易执行 -> 总体协调
+    function simulateBtcSignalFlow() {
+      restoreStandby(false);
+      updateRunBadge('协作中', 'collab');
+
+      schedule(80, () => {
+        const a = AGENT_MAP['data'];
+        a.state = 'executing';
+        a.pill = '同步 BTC 15m 放量行情';
+        pushCandleAndSyncWall(215);
+        logEvent('data', '采集到 Binance BTC/USDT 放量突破行情，后方巨幕 K 线已实时更新。');
+        renderAll();
+        emitDirectedBeam('data', 'market', 1650);
+      });
+
+      schedule(1700, () => {
+        AGENT_MAP['data'].state = 'normal';
+        AGENT_MAP['data'].pill = '';
+        const a = AGENT_MAP['market'];
+        a.state = 'thinking';
+        a.metrics.rsi = '72.1';
+        a.metrics.signals = 3;
+        a.pill = '发现 BTC 多头候选信号';
+        logEvent('market', '识别到 BTC/USDT 多头突破信号（RSI 72.1），移交策略研究验证。');
+        renderAll();
+        emitDirectedBeam('market', 'strategy', 1650);
+      });
+
+      schedule(3350, () => {
+        AGENT_MAP['market'].state = 'normal';
+        AGENT_MAP['market'].pill = '';
+        const a = AGENT_MAP['strategy'];
+        a.state = 'thinking';
+        a.metrics.progress = 94;
+        a.pill = 'Alpha-v4 验证通过 · 0.15 BTC';
+        logEvent('strategy', 'Alpha-v4 多因子校验通过，生成 0.150 BTC 买入计划并提交风控审核。');
+        renderAll();
+        emitDirectedBeam('strategy', 'risk', 1650);
+      });
+
+      schedule(5000, () => {
+        AGENT_MAP['strategy'].state = 'normal';
+        AGENT_MAP['strategy'].pill = '';
+        const a = AGENT_MAP['risk'];
+        a.state = 'executing';
+        a.pill = '敞口 28.6% · 审核放行';
+        logEvent('risk', '风控审核通过：持仓集中度 28.6%、杠杆 1.8x 均在安全阈值内，准予执行。');
+        renderAll();
+        emitDirectedBeam('risk', 'execution', 1650);
+      });
+
+      schedule(6650, () => {
+        AGENT_MAP['risk'].state = 'normal';
+        AGENT_MAP['risk'].pill = '';
+        const a = AGENT_MAP['execution'];
+        a.state = 'executing';
+        a.pill = '路由 BTC/USDT 0.150 买单';
+        a.metrics.orders = [
+          { pair: 'BTC/USDT', side: '买入', qty: '0.150', status: '执行中…', ok: false },
+          { pair: 'ETH/USDT', side: '买入', qty: '2.400', status: '已成交 ✓', ok: true },
+          { pair: 'SOL/USDT', side: '卖出', qty: '18.00', status: '挂单中', ok: false },
+          { pair: 'BNB/USDT', side: '买入', qty: '4.000', status: '已成交 ✓', ok: true }
+        ];
+        logEvent('execution', '已向 Binance 撮合引擎提交 BTC/USDT 买入指令 0.150 BTC。');
+        renderAll();
+      });
+
+      schedule(8150, () => {
+        const a = AGENT_MAP['execution'];
+        a.state = 'profit';
+        a.pill = '完全成交 +$312.40';
+        a.metrics.fills += 1;
+        a.metrics.orders[0].status = '已成交 ✓';
+        a.metrics.orders[0].ok = true;
+
+        POSITIONS[0].qty = +(POSITIONS[0].qty + 0.15).toFixed(4);
+        POSITIONS[0].val = +(POSITIONS[0].qty * PAIRS[0].price).toFixed(2);
+        POSITIONS[0].pnl = +(POSITIONS[0].pnl + 0.22).toFixed(2);
+        renderMegaPositions();
+
+        equity += 312.40;
+        todayPnl += 312.40;
+        document.getElementById('kpi-equity').textContent = '$' + equity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        document.getElementById('kpi-pnl').textContent = '+$' + todayPnl.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        logEvent('execution', 'BTC/USDT 0.150 BTC 已完全成交，持仓与账户权益已同步更新。');
+        renderAll();
+        emitDirectedBeam('execution', 'coordinator', 1650);
+      });
+
+      schedule(9850, () => {
+        AGENT_MAP['execution'].state = 'normal';
+        AGENT_MAP['execution'].pill = '';
+        const a = AGENT_MAP['coordinator'];
+        a.state = 'profit';
+        a.metrics.dispatch = 'BTC 交易闭环已归档 · 全节点正常';
+        a.pill = '交易闭环已归档';
+        logEvent('coordinator', '汇总成交回报与持仓变更，全系统协同状态 100%。');
+        renderAll();
+      });
+
+      schedule(11800, () => {
+        restoreStandby(false);
+      });
+    }
+
+    // Sequence: 市场分析 -> 策略研究 -> 风险控制拦截 -> 总体协调 (Execution blocked)
+    function simulateRiskInterception() {
+      restoreStandby(false);
+      updateRunBadge('风控预警', 'warn');
+
+      schedule(80, () => {
+        const a = AGENT_MAP['market'];
+        a.state = 'thinking';
+        a.pill = '监测到短时剧烈波动';
+        logEvent('market', '监测到 SOL/USDT 短时剧烈拉升，推送高波动候选信号。');
+        renderAll();
+        emitDirectedBeam('market', 'strategy', 1600);
+      });
+
+      schedule(1700, () => {
+        AGENT_MAP['market'].state = 'normal';
+        AGENT_MAP['market'].pill = '';
+        const a = AGENT_MAP['strategy'];
+        a.state = 'thinking';
+        a.pill = '申请 3.4x 高杠杆追涨';
+        logEvent('strategy', '生成激进追涨方案，请求杠杆提升至 3.4x，提交风控审查。');
+        renderAll();
+        emitDirectedBeam('strategy', 'risk', 1600);
+      });
+
+      schedule(3350, () => {
+        AGENT_MAP['strategy'].state = 'normal';
+        AGENT_MAP['strategy'].pill = '';
+        const a = AGENT_MAP['risk'];
+        a.state = 'risk';
+        a.metrics.isAlert = true;
+        a.pill = '敞口超限 · 已拦截执行';
+        logEvent('risk', '风险预警：预计集中度 68.4%、杠杆 3.4x 超限，已强制拦截并阻断交易执行。', true);
+        renderAll();
+        emitDirectedBeam('risk', 'coordinator', 1750);
+      });
+
+      schedule(5150, () => {
+        const a = AGENT_MAP['coordinator'];
+        a.state = 'executing';
+        a.metrics.dispatch = '已记录风控拦截 · 执行节点未触发';
+        a.pill = '已归档风控拦截';
+        logEvent('coordinator', '已记录本次风控拦截事件，流程终止，未下发执行指令。');
+        renderAll();
+      });
+
+      schedule(7600, () => {
+        restoreStandby(false);
+      });
+    }
+
+    /* ==========================================================================
+       8. SUBTLE LIVE TICKER HEARTBEAT (Keeps mega-screen genuinely alive)
+       ========================================================================== */
+    function startSubtleHeartbeat() {
+      setInterval(() => {
+        PAIRS.forEach((p, idx) => {
+          const step = (Math.random() - 0.48) * (idx === 0 ? 15 : idx === 1 ? 1.8 : 0.08);
+          p.price = Math.max(0.01, +(p.price + step).toFixed(p.dec));
+        });
+        const last = KLINES[KLINES.length - 1];
+        last.c = PAIRS[0].price;
+        last.h = Math.max(last.h, PAIRS[0].price);
+        last.l = Math.min(last.l, PAIRS[0].price);
+        renderMegaPairs();
+        renderMegaKline();
+      }, 3400);
+    }
+
+    /* ==========================================================================
+       9. PAN, ZOOM, FULLSCREEN & DRAWER CONTROLS
+       ========================================================================== */
+    let zoom = 1;
+    let panX = 0;
+    let panY = 0;
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+
+    const viewport = document.getElementById('hall-viewport');
+    const stage = document.getElementById('hall-stage');
+    const zoomTag = document.getElementById('zoom-tag');
+
+    function applyCamera() {
+      stage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+      zoomTag.textContent = `${Math.round(zoom * 100)}%`;
+    }
+
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.1 : -0.1;
+      zoom = Math.min(2.2, Math.max(0.75, +(zoom + step).toFixed(2)));
+      applyCamera();
+    }, { passive: false });
+
+    viewport.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.hall-agent-unit')) return;
+      dragging = true;
+      startX = e.clientX - panX;
+      startY = e.clientY - panY;
+      viewport.classList.add('dragging');
+      stage.classList.add('no-transition');
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      panX = e.clientX - startX;
+      panY = e.clientY - startY;
+      applyCamera();
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!dragging) return;
+      dragging = false;
+      viewport.classList.remove('dragging');
+      stage.classList.remove('no-transition');
+    });
+
+    viewport.addEventListener('click', (e) => {
+      if (!e.target.closest('.hall-agent-unit') && selectedAgentId) {
+        selectedAgentId = null;
+        renderAll();
+      }
+    });
+
+    document.getElementById('btn-zoom-in').addEventListener('click', () => {
+      zoom = Math.min(2.2, +(zoom + 0.15).toFixed(2));
+      applyCamera();
+    });
+
+    document.getElementById('btn-zoom-out').addEventListener('click', () => {
+      zoom = Math.max(0.75, +(zoom - 0.15).toFixed(2));
+      applyCamera();
+    });
+
+    document.getElementById('btn-zoom-reset').addEventListener('click', () => {
+      zoom = 1; panX = 0; panY = 0;
+      applyCamera();
+    });
+
+    document.getElementById('btn-fullscreen').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => showToast('当前环境不支持全屏切换'));
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+
+    document.getElementById('btn-sim-btc').addEventListener('click', simulateBtcSignalFlow);
+    document.getElementById('btn-sim-risk').addEventListener('click', simulateRiskInterception);
+    document.getElementById('btn-sim-idle').addEventListener('click', () => restoreStandby(true));
+
+    function toggleEventsDrawer(force) {
+      eventsOpen = typeof force === 'boolean' ? force : !eventsOpen;
+      const drawer = document.getElementById('events-drawer');
+      const btn = document.getElementById('btn-toggle-events');
+      drawer.classList.toggle('open', eventsOpen);
+      drawer.setAttribute('aria-hidden', String(!eventsOpen));
+      btn.classList.toggle('active', eventsOpen);
+    }
+
+    document.getElementById('btn-toggle-events').addEventListener('click', () => toggleEventsDrawer());
+    document.getElementById('btn-close-events').addEventListener('click', () => toggleEventsDrawer(false));
+    document.getElementById('btn-clear-events').addEventListener('click', () => {
+      events = [];
+      renderEventsDrawer();
+    });
+
+    document.getElementById('btn-close-agent').addEventListener('click', () => {
+      selectedAgentId = null;
+      renderAll();
+    });
+
+    document.getElementById('btn-enter-session').addEventListener('click', () => {
+      const a = AGENT_MAP[selectedAgentId];
+      if (a) showToast(`已打开「${a.name}」独立会话通道`);
+    });
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+    }
+
+    /* ==========================================================================
+       10. INITIALIZATION
+       ========================================================================== */
+    function init() {
+      renderMegaPairs();
+      renderMegaPositions();
+      renderMegaKline();
+
+      logEvent('coordinator', '黑曜石全息交易大厅已就绪，六节点 100% 协同待机。');
+      logEvent('data', '多源同步率 99.98%，行情 WS 延迟 12ms。');
+      logEvent('risk', '实时风控监测正常：持仓集中度 28.6%，杠杆 1.8x，保证金率 320%。');
+
+      renderAll();
+      startSubtleHeartbeat();
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
