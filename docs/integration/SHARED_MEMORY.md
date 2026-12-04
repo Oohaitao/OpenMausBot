@@ -50,3 +50,7 @@ GBrain 0.60.802.0 已运行。共享记忆与量化记忆分别使用原生 sour
 所有开启记忆的直属 owner 会话可以使用 `gbrain_memory` 的 search/read/remember/document/document_receipt；量化 Bot 对通用共享库只读，账户私有写入仍由 quant_memory 及记忆投递 worker 管理。按现有账户/Agent 开关执行，不默认打开任意账户或实盘交易。个人部署可以显式设置 `QUANT_MEMORY_WRITE_DATABASE_URL=@primary` 复用现有 PostgreSQL 连接，不新增数据库或保存第二份数据库凭据。
 
 真实 GBrain MCP 测试：14,332 Token（81,943 字节）合成长文档原样提交，32/32 分块均已向量化，原生 3 个分页覆盖完整 Markdown（82,052 字节，包含 GBrain 生成的文档元数据），全部 312 段原始内容存在，检索命中后按测试页 revision 原生精确 purge，确认不可见。远程返回仍遵循 GBrain 的信任标签和可见范围；部分历史事实未嵌入时须报告降级。账户私有报告自动文档索引与撤销仍需完成原生访问范围设计，不把私有内容写入共享页面以绕过限制。
+
+### 原生记忆 worker 运行
+
+个人部署显式 `@primary` 连接仅在记忆写入引擎上设置 PostgreSQL 读写事务；既有主查询连接仍保持默认只读。修正复盘恢复 SQL 字面量中的 SQLAlchemy 绑定参数误识别。原生 memory_worker 通过 systemd 与已有数据库、Redis、GBrain 连接运行；未启动交易、市场、新闻等其他 worker。保留已有账户级 memory_enabled 和 Agent 权限，不自动更改交易开关。正式发布后生产 HTTP 共享记忆能力发现及检索已通过；原私有证据文档索引及实际模型逐一回归尚未完成。

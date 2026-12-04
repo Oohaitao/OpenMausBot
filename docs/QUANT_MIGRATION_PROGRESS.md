@@ -1446,3 +1446,5 @@ D07/F07/T12父任务按已迁原业务及源码契约收口，140/153 CODE_DONE�
 - 已核实运行版本 0.60.802.0，独立共享/量化客户端通过真实 OAuth MCP 读调用；合成 14,332 Token 文档完整写入、32/32 向量、3 页连续读取、检索命中及精确清理通过。
 - 通用 gbrain_memory 已加入现有 Agent 记忆开关、工具目录与活动 owner turn 路由；量化 Bot 共享文档只读，私有业务证据仍由 quant_memory 管理。凭据文件由服务端加载，禁止自动转发给工具进程；现有 PostgreSQL 连接可显式 @primary 复用作记忆写入。
 - TypeScript 135 项及 Python 3 项测试通过，完整类型检查通过。未改变 GBrain 的隐私策略、交易执行配置或已有账户级权限。长篇私有报告的原生文档索引及真实模型调用验收仍需继续收口。
+
+- 正式发布 e447d4e 后，原生 memory_worker 启动验收发现历史复盘恢复 SQL 的字面后缀被 SQLAlchemy 当作绑定参数，已改为两个字面量连接；原主连接的事务默认只读，@primary 明确启用时仅记忆写入引擎使用 postgresql_readonly=False，不改变原 read_engine 或角色授权。实际 PostgreSQL 为主库且两张记忆表各 SELECT/INSERT/UPDATE 权限均存在。真实 recover_reflection_memory、recover_outcome_memory、deliver_pending_memory 执行成功（均无待处理）。Bot、量化 API、原生 memory_worker 已运行，共享记忆 HTTP 能力及检索返回成功。私有长文档索引和所有模型逐一调用仍需验收。

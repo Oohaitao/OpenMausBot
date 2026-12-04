@@ -62,11 +62,16 @@ def account_memory_identities(owner_id, account_id):
 @cache
 def _memory_write_engine():
     config = os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip()
-    if config == '@primary':
+    primary = config == '@primary'
+    if primary:
         config = os.getenv('DATABASE_URL', '').strip()
     if not config:
         raise MemoryUnavailable('QUANT_MEMORY_WRITER_NOT_CONFIGURED')
-    return create_engine(config, pool_pre_ping=True, connect_args={'connect_timeout': 5}, **source_pool_options())
+    # Explicit opt-in: the primary read DSN can have a read-only session default.
+    # Open a read/write transaction for this memory writer only; keep read_engine unchanged.
+    return create_engine(config, pool_pre_ping=True, connect_args={'connect_timeout': 5},
+                         execution_options={'postgresql_readonly': False} if primary else {},
+                         **source_pool_options())
 
 
 def _permission(connection, account_id, agent_key, capability):
@@ -1758,7 +1763,7 @@ def recover_reflection_memory():
               AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=e.account_id
                              AND m.evidence_ref='reflection:'||e.id)
               AND NOT EXISTS(SELECT 1 FROM pending_memory_receipts p WHERE p.account_id=e.account_id
-                             AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||r.run_id||':remember_trade_lesson')
+                             AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||r.run_id||':'||'remember_trade_lesson')
             ORDER BY e.closed_at,e.id LIMIT 20
         """)).mappings().all()
     for record in records:
