@@ -512,6 +512,7 @@ import { readProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
 import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
+import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
 import { createQuantNewsSignalToolRoute } from "./routes/quant-news-signal-tool.ts";
 import { browserIsThePlace, chosenPin, cloudPlaceRefusal, computerSelectionPrompt, computerSkippedNote, computerToolsRefusal, handoffUsesOwnCloud, isHandedWork, failedOnHostPath, openBrowserBeside, ownCloudStateWithin, parseSurface, pinSource, PlaceUnavailableError, placeUnavailable, resolveSurface, surfaceLabel, surfaceOfComputerKind, surfacePrompt, thisComputerSwitch, whereWorksControl, type ComputerWant, type PlaceSource, type Surface } from "./surface.ts"; import { chatComputer, runCloudComputerOwner, runComputerPin, type RunCloudComputerDeps } from "./routine-computer.ts"; import type { RoutineComputer } from "../shared/routines.ts";
@@ -12872,6 +12873,14 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         },
       };
       if (await dispatchRoutes([
+        createGBrainMemoryToolRoute({
+          active:requireActiveInternalCapability,
+          read:readInternalBody,
+          allowed:()=>internalSender.memoryEnabled!==false && !store.groupByThread(internalCapability.threadId) &&
+            !outsideWorkStaysHere(internalCapability.threadId) && !cloudGuestDriven(internalCapability.threadId) &&
+            Boolean(ownedQuantToolScope.identity()) && (!CLOUD_TEAM || teamConnections.actsForAdmin(internalCapability.threadId,internalCapability.generation)),
+          canWrite:()=>!quantMarketForBot(internalSender),
+        }),
         createQuantMarketToolRoute(quantToolScope),
         createQuantFactorToolRoute(ownedQuantToolScope),
         createQuantMemoryToolRoute({ ...ownedQuantToolScope,

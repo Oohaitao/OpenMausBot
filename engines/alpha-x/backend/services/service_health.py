@@ -130,6 +130,6 @@ def quant_runtime_configuration():
         'QUANT_LIVE_EXECUTION_OWNER','QUANT_LIVE_CAPITAL_OWNER','QUANT_LIVE_RECONCILIATION_OWNER',
         'QUANT_LIVE_RISK_OBSERVATION_OWNER','QUANT_CLASSIC_REFLECTION_OWNER')
     return {'environment':'mainnet','market_source':get_primary_source(),'configuration_owner':'deployment',
-        'memory_source':'default','groups':{group:{key:bool((os.getenv(key) or (os.getenv('GBRAIN_TOKEN_URL') if key=='GBRAIN_OAUTH_TOKEN_URL' else '') or '').strip()) for key in keys} for group,keys in groups.items()},
+        'memory_source':'default','groups':{group:{key:bool((os.getenv(key) or (os.getenv('GBRAIN_TOKEN_URL') if key=='GBRAIN_OAUTH_TOKEN_URL' else '') or (os.getenv('GBRAIN_CREDENTIAL_FILE') if key in ('GBRAIN_CLIENT_ID','GBRAIN_CLIENT_SECRET') else '') or '').strip()) for key in keys} for group,keys in groups.items()},
         'features':{key:os.getenv(key,'').lower() in ('true','1','yes','on') for key in flags},
         'owners':{key:'openmausbot' if os.getenv(key)=='openmausbot' else 'external' if os.getenv(key) else 'not_configured' for key in owners}}

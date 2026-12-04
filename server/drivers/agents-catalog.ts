@@ -26,6 +26,7 @@ import { RESEARCH_TOOL_DEFINITIONS, RESEARCH_TOOL_NAMES, X_TOOL_NAMES } from "./
 import { QUANT_MARKET_TOOL, QUANT_MARKET_TOOL_DEFINITION } from "./agents-quant-market.ts";
 import { QUANT_NEWS_SIGNAL_TOOL, QUANT_NEWS_SIGNAL_TOOL_DEFINITION } from "./agents-quant-news-signals.ts";
 import { QUANT_FACTOR_TOOL, QUANT_FACTOR_TOOL_DEFINITION } from "./agents-quant-factor.ts";
+import { GBRAIN_MEMORY_TOOL, GBRAIN_MEMORY_TOOL_DEFINITION } from "./agents-gbrain-memory.ts";
 import { QUANT_MEMORY_TOOL, QUANT_MEMORY_TOOL_DEFINITION } from "./agents-quant-memory.ts";
 import { QUANT_WORKBENCH_TOOL, QUANT_WORKBENCH_TOOL_DEFINITION } from "./agents-quant-workbench.ts";
 import { SHARE_TOOL_DEFINITIONS } from "./agents-share-tool.ts";
@@ -834,6 +835,7 @@ const TOOL_DEFINITIONS = [
   QUANT_NEWS_SIGNAL_TOOL_DEFINITION,
   QUANT_FACTOR_TOOL_DEFINITION,
   QUANT_MEMORY_TOOL_DEFINITION,
+  GBRAIN_MEMORY_TOOL_DEFINITION,
   QUANT_WORKBENCH_TOOL_DEFINITION,
 ].map((tool) => {
   const annotations = agentToolAnnotations(tool.name);
@@ -892,6 +894,7 @@ function catalogTools(profile: CatalogProfile) {
     (profile.botId === WATCHER_OPTIONS_CARD_BOT_ID || !WATCHER_TOOL_NAMES.has(tool.name)) &&
     (profile.memoryEnabled !== false || (tool.name !== "memory_update" && tool.name !== "memory_log")) &&
     ((profile.memoryEnabled !== false && profile.quantMarket === true) || tool.name !== QUANT_MEMORY_TOOL) &&
+    ((profile.memoryEnabled !== false && profile.gbrainMemory === true && !profile.room) || tool.name !== GBRAIN_MEMORY_TOOL) &&
     (profile.quantMarket === true || ![QUANT_MARKET_TOOL, QUANT_FACTOR_TOOL, QUANT_NEWS_SIGNAL_TOOL, QUANT_WORKBENCH_TOOL].some((name) => name === tool.name)) &&
     (profile.computerSelection === true || tool.name !== "select_computer") &&
     (profile.room !== true || !ROOM_REFUSED_TOOL_NAMES.has(tool.name)) && (profile.board === true || !BOARD_TOOL_NAMES.has(tool.name)) &&

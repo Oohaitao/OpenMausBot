@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import type {
   SharedMemoryCapabilities,
@@ -42,8 +43,18 @@ function gbrainConfig(env: NodeJS.ProcessEnv) {
   const httpHosts = new Set(["localhost", "127.0.0.1", "[::1]", ...(env.GBRAIN_HTTP_ALLOWED_HOSTS ?? "").toLowerCase().split(",").map((host) => host.trim())]);
   const endpoint = configuredUrl(env.GBRAIN_MCP_URL, httpHosts);
   const tokenUrl = configuredUrl(env.GBRAIN_OAUTH_TOKEN_URL, httpHosts);
-  const clientId = env.GBRAIN_CLIENT_ID?.trim();
-  const clientSecret = env.GBRAIN_CLIENT_SECRET?.trim();
+  let clientId = env.GBRAIN_CLIENT_ID?.trim();
+  let clientSecret = env.GBRAIN_CLIENT_SECRET?.trim();
+  // A native GBrain credential handoff can be mounted by systemd LoadCredential.
+  // The path is server-side only and is never passed to agent tools or returned by an API.
+  if (env.GBRAIN_CREDENTIAL_FILE) {
+    try {
+      const credential = z.object({source_id:z.literal(SOURCE),client_id:z.string().min(1),client_secret:z.string().min(1)})
+        .parse(JSON.parse(readFileSync(env.GBRAIN_CREDENTIAL_FILE,"utf8")));
+      clientId = credential.client_id;
+      clientSecret = credential.client_secret;
+    } catch { return null; }
+  }
   const scope = env.GBRAIN_OAUTH_SCOPE?.trim() || "read";
   return endpoint && tokenUrl && clientId && clientSecret ? { endpoint, tokenUrl, clientId, clientSecret, scope } : null;
 }
@@ -223,6 +234,20 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       specs.push(...page.tools);
       cursor = page.nextCursor;
     } while (cursor && specs.length < 1000);
+    if (!cursor && specs.some(spec=>spec.name==="request_tools")) {
+      const missing=["list_pages","get_page","put_page","get_write_request","get_versions","get_links","sources_list","schema_stats","forget"]
+        .filter(name=>!specs.some(spec=>spec.name===name));
+      if(missing.length) {
+        const raw=unwrapTool(await client.request("tools/call",{name:"request_tools",arguments:{tools:missing}},signal));
+        const row=record.parse(raw);
+        if(Array.isArray(row.tools)){
+          for(const value of row.tools){
+            const found=toolSpec.safeParse(value);
+            if(found.success && missing.includes(found.data.name))specs.push(found.data);
+          }
+        }
+      }
+    }
     return { specs, complete: !cursor };
   }
 

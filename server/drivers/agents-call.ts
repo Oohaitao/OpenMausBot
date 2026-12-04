@@ -26,6 +26,7 @@ import { callWaitTool, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts"; import {
 import { callQuantMarketTool, QUANT_MARKET_TOOL } from "./agents-quant-market.ts";
 import { callQuantNewsSignalTool, QUANT_NEWS_SIGNAL_TOOL } from "./agents-quant-news-signals.ts";
 import { callQuantFactorTool, QUANT_FACTOR_TOOL } from "./agents-quant-factor.ts";
+import { callGBrainMemoryTool, GBRAIN_MEMORY_TOOL } from "./agents-gbrain-memory.ts";
 import { callQuantMemoryTool, QUANT_MEMORY_TOOL } from "./agents-quant-memory.ts";
 import { callQuantWorkbenchTool, QUANT_WORKBENCH_TOOL } from "./agents-quant-workbench.ts";
 import { callBurstTool } from "./agents-burst-tool.ts";
@@ -266,6 +267,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (name === QUANT_NEWS_SIGNAL_TOOL) return callQuantNewsSignalTool(args, context);
   if (name === QUANT_FACTOR_TOOL) return callQuantFactorTool(args, context);
   if (name === QUANT_MEMORY_TOOL) return callQuantMemoryTool(args, context);
+  if (name === GBRAIN_MEMORY_TOOL) return callGBrainMemoryTool(args, context);
   if (name === QUANT_WORKBENCH_TOOL) return callQuantWorkbenchTool(args, context);
   if (WAIT_TOOL_NAMES.has(name)) return callWaitTool(name, args, context); if (CHECK_BACK_TOOL_NAMES.has(name)) return callCheckBackTool(args, context); if (BOARD_TOOL_NAMES.has(name)) return callBoardTool(name, args, context);
   if (name === USAGE_LIMITS_TOOL) return callUsageLimitsTool(context, args);

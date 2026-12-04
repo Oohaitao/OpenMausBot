@@ -1,0 +1,37 @@
+import { z } from "zod";
+import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite } from "../shared-memory.ts";
+import { PASS, type RouteHandler } from "./pass.ts";
+
+const input=z.discriminatedUnion("action",[
+  memorySearchInput.extend({action:z.literal("search")}),
+  z.object({action:z.literal("read"),slug:memorySlug,cursor:z.string().min(1).optional()}).strict(),
+  memoryWrite.omit({replaces:true}).extend({action:z.literal("remember")}),
+  memoryDocument.extend({action:z.literal("document")}),
+  z.object({action:z.literal("document_receipt"),requestId:z.uuid()}).strict(),
+]);
+type Memory = ReturnType<typeof createSharedMemory>;
+
+export function createGBrainMemoryToolRoute(deps:{
+  active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;
+},memory:Memory=createSharedMemory()):RouteHandler {
+  return async ({path,method,res,json})=>{
+    if(path!=="/api/internal/gbrain-memory"||method!=="POST")return PASS;
+    deps.active();
+    if(!deps.allowed())return json(res,403,{error:"Shared memory requires an authorized owner conversation."});
+    if(!memory.configured)return json(res,503,{error:"GBrain is not configured."});
+    const parsed=input.safeParse(await deps.read());
+    if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments."});
+    const args=parsed.data;
+    const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt";
+    if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
+    deps.active();
+    try{
+      const result=await (args.action==="search"?memory.search(args.query):
+        args.action==="read"?memory.page(args.slug,args.cursor):
+        args.action==="remember"?memory.remember({requestId:args.requestId,entity:args.entity,fact:args.fact,provenance:args.provenance}):
+        args.action==="document"?memory.document({requestId:args.requestId,content:args.content}):memory.documentReceipt(args.requestId));
+      deps.active();
+      return json(res,200,result);
+    }catch{return json(res,502,{error:"GBrain did not confirm the requested operation."});}
+  };
+}

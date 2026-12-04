@@ -62,6 +62,8 @@ def account_memory_identities(owner_id, account_id):
 @cache
 def _memory_write_engine():
     config = os.getenv('QUANT_MEMORY_WRITE_DATABASE_URL', '').strip()
+    if config == '@primary':
+        config = os.getenv('DATABASE_URL', '').strip()
     if not config:
         raise MemoryUnavailable('QUANT_MEMORY_WRITER_NOT_CONFIGURED')
     return create_engine(config, pool_pre_ping=True, connect_args={'connect_timeout': 5}, **source_pool_options())

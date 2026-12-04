@@ -42,3 +42,11 @@ GBrain 服务原生语义冲突、合并及版本管理仍待版本化契约确�
 ### 收口验证补充
 
 恢复家庭服务器连接后，完整 TypeScript 类型检查通过；共享记忆、Agent 权限及工具目录四套测试合计 116 项通过，Python GBrain 契约测试 3 项通过。现有 GBrain 0.60.411.0 的本地 CLI 只读真实调用确认了 recall 的 window、return_window=1、budget_tokens=8192 返回结构，以及 get_page Markdown 原生 cursor 相邻窗口字节连续性。82,800 字符合成查询成功返回事实与文档；此结果只证明接口接收及返回，尚不证明旧运行二进制执行完整的多向量语义路径。现有 Bot 与量化 API 进程没有 GBrain MCP 凭据配置；不擅自启用写权限或替换 GBrain 二进制。真实 MCP 授权调用、长文档写入及索引就绪验收仍待配置与版本对齐。
+
+### 2026-12-04 · 新版正式连接与智能体入口
+
+GBrain 0.60.802.0 已运行。共享记忆与量化记忆分别使用原生 source-scoped memory-writer 客户端，均仅有 read/write、default 来源，无 admin/delegate。支持 `GBRAIN_CREDENTIAL_FILE` 指向原生凭据文件，由 systemd LoadCredential 注入；URL/授权范围单独配置，不复制密钥到模型工具环境。新 grant 默认只列出 memory verbs，Bot 通过 request_tools 的描述模式补充自身所需页面操作，未改变原生授权范围。
+
+所有开启记忆的直属 owner 会话可以使用 `gbrain_memory` 的 search/read/remember/document/document_receipt；量化 Bot 对通用共享库只读，账户私有写入仍由 quant_memory 及记忆投递 worker 管理。按现有账户/Agent 开关执行，不默认打开任意账户或实盘交易。个人部署可以显式设置 `QUANT_MEMORY_WRITE_DATABASE_URL=@primary` 复用现有 PostgreSQL 连接，不新增数据库或保存第二份数据库凭据。
+
+真实 GBrain MCP 测试：14,332 Token（81,943 字节）合成长文档原样提交，32/32 分块均已向量化，原生 3 个分页覆盖完整 Markdown（82,052 字节，包含 GBrain 生成的文档元数据），全部 312 段原始内容存在，检索命中后按测试页 revision 原生精确 purge，确认不可见。远程返回仍遵循 GBrain 的信任标签和可见范围；部分历史事实未嵌入时须报告降级。账户私有报告自动文档索引与撤销仍需完成原生访问范围设计，不把私有内容写入共享页面以绕过限制。

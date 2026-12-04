@@ -48,7 +48,7 @@ def settings_public(values):
         for field, key in keys.items():
             value = values.get(key) or (values.get('GBRAIN_TOKEN_URL') if key == 'GBRAIN_OAUTH_TOKEN_URL' else None) or defaults.get(key, '')
             if field in _SECRET_FIELDS:
-                result[service][field+'_configured'] = bool(value)
+                result[service][field+'_configured'] = bool(value or (service=='gbrain' and values.get('GBRAIN_CREDENTIAL_FILE')))
             elif field in ('secure','memory_enabled','adaptive_memory_enabled'):
                 result[service][field] = str(value).lower() in ('true','1','yes','on') if field != 'secure' else str(value).lower() == 'true'
             elif field in ('port','timeout'):
@@ -122,7 +122,8 @@ def writer_compatibility(values):
         except (ArgumentError, ValueError):
             return None
     primary = configured(values.get('DATABASE_URL'))
-    return {key: ('notConfigured' if not values.get(key) else 'unknown' if not configured(values[key])
+    return {key: ('sameConfiguredLocation' if primary and key=='QUANT_MEMORY_WRITE_DATABASE_URL' and values.get(key)=='@primary'
+                  else 'notConfigured' if not values.get(key) else 'unknown' if not configured(values[key])
                   else 'sameConfiguredLocation' if configured(values[key]) == primary else 'differentConfiguredLocation')
             for key in keys}
 

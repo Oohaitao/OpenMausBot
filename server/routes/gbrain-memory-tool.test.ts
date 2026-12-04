@@ -1,0 +1,46 @@
+import { describe,expect,it,vi } from "vitest";
+import { createGBrainMemoryToolRoute } from "./gbrain-memory-tool.ts";
+import { createSharedMemory } from "../shared-memory.ts";
+import type { RouteContext } from "./pass.ts";
+import { availableTools,catalogProfileFromEnv } from "../drivers/agents-catalog.ts";
+
+const requestId="afac4aa0-470b-4211-8a61-ad353c302a04";
+const content="完整研究文档。".repeat(4000);
+function fixture(allowed=true,canWrite=true){
+  const memory=createSharedMemory({});
+  const search=vi.fn(async()=>({source:"default" as const,items:[],budgetTokens:8192}));
+  const document=vi.fn(async()=>({source:"default" as const,slug:"openmausbot/memory/"+requestId,requestId,state:"committed" as const}));
+  const native={...memory,configured:true,writable:true,search,document};
+  async function call(body:unknown){
+    const sent:{status?:number;body?:unknown}={};
+    const ctx={path:"/api/internal/gbrain-memory",method:"POST",res:{},json:(_res:unknown,status:number,data:unknown)=>{sent.status=status;sent.body=data}} as unknown as RouteContext;
+    await createGBrainMemoryToolRoute({active:()=>{},allowed:()=>allowed,canWrite:()=>canWrite,read:async()=>body},native)(ctx);
+    return sent;
+  }
+  return {call,search,document};
+}
+describe("GBrain memory agents",()=>{
+  it("mounts only when configured, memory enabled and outside rooms",()=>{
+    const listed=(env:Record<string,string>)=>availableTools(catalogProfileFromEnv(env)).map(x=>x.name);
+    expect(listed({OMB_GBRAIN_MEMORY:"1"})).toContain("gbrain_memory");
+    expect(listed({})).not.toContain("gbrain_memory");
+    expect(listed({OMB_GBRAIN_MEMORY:"1",OMB_MEMORY_ENABLED:"0"})).not.toContain("gbrain_memory");
+    expect(listed({OMB_GBRAIN_MEMORY:"1",OMB_ROOM:"1"})).not.toContain("gbrain_memory");
+  });
+  it("passes complete text and stable request identity",async()=>{
+    const f=fixture();
+    expect((await f.call({action:"search",query:content})).status).toBe(200);
+    expect(f.search).toHaveBeenCalledWith(content);
+    expect((await f.call({action:"document",requestId,content})).status).toBe(200);
+    expect(f.document).toHaveBeenCalledWith({requestId,content});
+  });
+  it("does not call GBrain for unauthorized turns or shared writes from quant bots",async()=>{
+    const guest=fixture(false);
+    expect((await guest.call({action:"search",query:content})).status).toBe(403);
+    expect(guest.search).not.toHaveBeenCalled();
+    const quant=fixture(true,false);
+    expect((await quant.call({action:"document",requestId,content})).status).toBe(403);
+    expect(quant.document).not.toHaveBeenCalled();
+    expect((await quant.call({action:"search",query:content})).status).toBe(200);
+  });
+});

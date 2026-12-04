@@ -2,6 +2,7 @@
 import json
 import os
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -57,6 +58,17 @@ def _configuration(values=None):
     client_id = get('GBRAIN_CLIENT_ID', '').strip()
     secret = get('GBRAIN_CLIENT_SECRET', '').strip()
     scope = get('GBRAIN_OAUTH_SCOPE', '').strip() or 'read'
+    credential_file = get('GBRAIN_CREDENTIAL_FILE', '').strip()
+    if credential_file:
+        try:
+            credential = json.loads(Path(credential_file).read_text(encoding='utf-8'))
+            if credential.get('source_id') != SOURCE:
+                raise ValueError('Unexpected source')
+            client_id, secret = credential['client_id'], credential['client_secret']
+            if not isinstance(client_id, str) or not isinstance(secret, str):
+                raise ValueError('Invalid credential')
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            raise MemoryUnavailable('GBRAIN_CREDENTIAL_FILE_INVALID') from None
     if not all((endpoint, token_url, client_id, secret)):
         raise MemoryUnavailable('GBRAIN_NOT_CONFIGURED')
     hosts = {'localhost', '127.0.0.1', '::1'}

@@ -14,6 +14,7 @@ export interface CatalogProfile {
    * Absent means off. */
   xResearch?: boolean;
   quantMarket?: boolean;
+  gbrainMemory?: boolean;
   /** As xResearch, and research works for that credential (the person's treg key, or a plan whose relay has research
    * on): research_search, research_endpoint and research_call are mounted too. Absent means off. */
   research?: boolean;
@@ -54,6 +55,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     sharedComputers: env.OMB_SHARED_COMPUTERS_ENABLED === "1",
     voiceNotes: env.OMB_VOICE_NOTES === "1",
     quantMarket: env.OMB_QUANT_MARKET === "1",
+    gbrainMemory: env.OMB_GBRAIN_MEMORY === "1",
     xResearch: env.OMB_X_RESEARCH === "1",
     research: env.OMB_RESEARCH === "1",
     cloudHome: env.OMB_CLOUD_HOME === "1",

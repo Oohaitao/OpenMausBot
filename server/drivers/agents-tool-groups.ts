@@ -25,7 +25,7 @@ export const TOOL_GROUP_MEMBERS: Readonly<Record<ToolGroup, { tools: ReadonlySet
 /** Groups with a bot switch of their own, kept where it was: Memory (`memoryEnabled`), Research (`xResearch`), and
  * Connected apps (`composio`) and the built-in browser (`browser`), which are whole servers. */
 export const OWN_SWITCH_TOOLS: Readonly<Record<"memory" | "research", ReadonlySet<string>>> = {
-  memory: new Set(["memory_update", "memory_log"]),
+  memory: new Set(["memory_update", "memory_log", "gbrain_memory"]),
   research: RESEARCH_TOOL_NAMES,
 };
 
