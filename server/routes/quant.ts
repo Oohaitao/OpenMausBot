@@ -89,7 +89,7 @@ const freezeFactorSnapshot = z.object({
 const optionalSymbol = symbol.refine((value) => value.length <= 20).optional();
 const signalId = z.number().int().positive().max(2_147_483_647);
 const memoryRecall = z.object({ account_id: signalId, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/), source,
-  as_of: signalId, training_cutoff: signalId, limit: z.number().int().min(1).max(8).optional() }).strict();
+  as_of: signalId, training_cutoff: signalId, limit: z.number().int().min(1).max(8).optional(), question: z.string().optional() }).strict();
 const signalCondition = z.record(z.string(), z.unknown());
 const signalDefinition = z.object({
   id: signalId.optional(), signal_name: z.string().trim().min(1).max(100),
@@ -446,7 +446,7 @@ export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, q
   const headers = new Headers({ Authorization: `Bearer ${connection.token}` });
   if (owner !== undefined) headers.set("X-Quant-User-Id", String(owner));
   if (body) headers.set("Content-Type", "application/json");
-  const timeout = AbortSignal.timeout(35_000);
+  const timeout = AbortSignal.timeout(path==='/memory/recall'?180_000:35_000);
   let status = 502;
   try {
     const response = await fetch(endpoint, {
@@ -477,7 +477,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
     if (write) {
       const owner = write.account ? accountOwner(auth, env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
       if (write.account && owner === undefined) return json(res, 403, noAccount().body);
-      const parsed = write.body.safeParse(await readBody(req, 24_000));
+      const parsed = write.body.safeParse(await readBody(req, write.upstream==='/memory/recall'?1_000_000:24_000));
       if (!parsed.success) return json(res, 400, invalidQuery().body);
       const reply = await requestQuantEngine(env, write.upstream, {}, owner, undefined, parsed.data);
       return json(res, reply.status, reply.body);

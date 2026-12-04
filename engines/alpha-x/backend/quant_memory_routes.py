@@ -25,6 +25,7 @@ class RecallRequest(BaseModel):
     as_of: Annotated[int, Field(gt=0)]
     training_cutoff: Annotated[int, Field(gt=0)]
     limit: Annotated[int, Field(ge=1, le=8)] = 5
+    question: str | None = None
 
 
 class CandidateRequest(BaseModel):
@@ -56,7 +57,7 @@ def memory_history(account_id: AccountId, x_quant_user_id: Owner, memory_id: UUI
 @router.post('/memory/recall')
 def recall_memory(request: RecallRequest, x_quant_user_id: Owner):
     return recall_research_memory(x_quant_user_id, request.account_id, request.symbol, request.source,
-                                  as_of=request.as_of, training_cutoff=request.training_cutoff, limit=request.limit)
+                                  as_of=request.as_of, training_cutoff=request.training_cutoff, limit=request.limit, question=request.question)
 
 
 @router.post('/memory/research-candidate')

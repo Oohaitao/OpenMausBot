@@ -1,25 +1,47 @@
 import { z } from "zod";
 import { ownerOrAdmin } from "../request-auth.ts";
-import { createSharedMemory, memoryForget, memoryHistoryQuery, memorySlug, memoryWrite } from "../shared-memory.ts";
+import { createSharedMemory, memoryForget, memoryHistoryQuery, memorySlug, memoryWrite, memorySearchInput, memoryDocument, MEMORY_BODY_BYTES } from "../shared-memory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
-const routeQuery = z.object({ q: z.string().trim().min(1).max(500).optional(), slug: memorySlug.optional() }).strict()
-  .refine(({ q, slug }) => q === undefined || slug === undefined);
+const routeQuery = z.object({ q: z.string().trim().min(1).optional(), slug: memorySlug.optional(), cursor: z.string().min(1).optional() }).strict()
+  .refine(({ q, slug, cursor }) => (q === undefined || slug === undefined) && (cursor===undefined || slug!==undefined));
 
 export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): RouteHandler {
   const memory = createSharedMemory(env);
   return async ({ path, method, auth, url, req, res, json, readBody }) => {
     const write = method === "POST" && path === "/api/shared-memory/remember";
+    const search = method === "POST" && path === "/api/shared-memory/search";
+    const document = method === "POST" && path === "/api/shared-memory/document";
+    const receipt = method === "GET" && path === "/api/shared-memory/document-receipt";
     const forget = method === "POST" && path === "/api/shared-memory/forget";
     const capabilities = method === "GET" && path === "/api/shared-memory/capabilities";
     const history = method === "GET" && path === "/api/shared-memory/history";
-    if (!write && !forget && !capabilities && !history && (method !== "GET" || path !== "/api/shared-memory")) return PASS;
+    if (!write && !search && !document && !receipt && !forget && !capabilities && !history && (method !== "GET" || path !== "/api/shared-memory")) return PASS;
     if (!ownerOrAdmin(auth)) return json(res, 403, { error: "Shared memory requires workspace owner access." });
     res.setHeader("Cache-Control", "no-store");
     if (!memory.configured) return json(res, 503, { error: "GBrain connection is not configured.", errorKey: "serverError.sharedMemory.config" });
+    if(search){
+      const parsed=memorySearchInput.safeParse(await readBody(req,MEMORY_BODY_BYTES));
+      if(!parsed.success)return json(res,400,{error:"Invalid shared memory query.",errorKey:"serverError.sharedMemory.query"});
+      try{return json(res,200,{...await memory.search(parsed.data.query),writeEnabled:memory.writable});}
+      catch{return json(res,502,{error:"GBrain search unavailable.",errorKey:"serverError.sharedMemory.unavailable"});}
+    }
+    if(document||receipt){
+      if(!memory.writable)return json(res,403,{error:"GBrain write access is not configured.",errorKey:"serverError.sharedMemory.writeScope"});
+      const parsedDocument=document?memoryDocument.safeParse(await readBody(req,MEMORY_BODY_BYTES)):undefined;
+      if(parsedDocument&&!parsedDocument.success)return json(res,400,{error:"Invalid document.",errorKey:"serverError.sharedMemory.writeInput"});
+      try{
+        if(receipt){
+          const parsed=z.uuid().safeParse(url.searchParams.get("requestId"));
+          if(!parsed.success)return json(res,400,{error:"Invalid request ID."});
+          return json(res,200,await memory.documentReceipt(parsed.data));
+        }
+        if(parsedDocument?.success)return json(res,200,await memory.document(parsedDocument.data));
+      }catch{return json(res,502,{error:"GBrain did not confirm the document write.",errorKey:"serverError.sharedMemory.writeReceipt"});}
+    }
     if (write) {
       if (!memory.writable) return json(res, 403, { error: "GBrain write access is not configured.", errorKey: "serverError.sharedMemory.writeScope" });
-      const result = memoryWrite.safeParse(await readBody(req, 40_000));
+      const result = memoryWrite.safeParse(await readBody(req, MEMORY_BODY_BYTES));
       if (!result.success) return json(res, 400, { error: "Invalid memory record.", errorKey: "serverError.sharedMemory.writeInput" });
       try {
         const receipt = await memory.remember(result.data);
@@ -61,8 +83,8 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
     const query = routeQuery.safeParse(Object.fromEntries(url.searchParams));
     if (!query.success) return json(res, 400, { error: "Invalid shared memory query.", errorKey: "serverError.sharedMemory.query" });
     try {
-      const { q, slug } = query.data;
-      const result = slug ? await memory.page(slug) : q ? await memory.search(q) : await memory.list();
+      const { q, slug, cursor } = query.data;
+      const result = slug ? await memory.page(slug,cursor) : q ? await memory.search(q) : await memory.list();
       return json(res, 200, { ...result, writeEnabled: memory.writable });
     } catch {
       return json(res, 502, { error: "GBrain could not return source-verified data.", errorKey: "serverError.sharedMemory.unavailable" });

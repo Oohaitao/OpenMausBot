@@ -9,7 +9,7 @@ const request = z.discriminatedUnion("action", [
   scoped.extend({ action: z.literal("history"), memory_id: z.uuid().optional() }),
   scoped.extend({
     action: z.literal("recall"), symbol: z.string().regex(/^[A-Z0-9]{1,20}$/), source: z.enum(QUANT_SOURCES),
-    as_of: epoch, training_cutoff: epoch, limit: z.number().int().min(1).max(8).optional(),
+    as_of: epoch, training_cutoff: epoch, limit: z.number().int().min(1).max(8).optional(), question: z.string().optional(),
   }),
   scoped.extend({ action: z.literal("candidate"), job_id: z.uuid() }),
   scoped.extend({ action: z.literal("outcome_candidate"), outcome_id: z.uuid() }),

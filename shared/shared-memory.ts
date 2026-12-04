@@ -11,6 +11,8 @@ export interface SharedMemoryHit {
   title: string | null;
   text: string;
   provenance: string | null;
+  kind?: "fact" | "document";
+  delivery?: unknown;
 }
 
 export interface SharedMemoryList {
@@ -21,11 +23,25 @@ export interface SharedMemoryList {
 export interface SharedMemorySearch {
   source: "default";
   items: SharedMemoryHit[];
+  budgetTokens?: number;
+  budgetUsed?: number;
+  droppedCount?: number;
+  degraded?: boolean;
+  delivery?: unknown;
 }
 
 export interface SharedMemoryPage {
   source: "default";
-  page: SharedMemoryPageRef & { content: string; tags: string[] };
+  page: SharedMemoryPageRef & { content: string; tags: string[]; nextCursor?: string; byteStart?: number; byteEnd?: number; totalBytes?: number };
+}
+
+export interface SharedMemoryDocumentReceipt {
+  source: "default";
+  slug: string;
+  requestId: string;
+  state: "committed" | "pending";
+  revision?: string;
+  searchable?: boolean | "pending";
 }
 
 export interface SharedMemoryReceipt {
@@ -48,6 +64,8 @@ export interface SharedMemoryForgetReceipt {
 export interface SharedMemoryCapabilityFlags {
   listPages: boolean;
   getPage: boolean;
+  putPage?: boolean;
+  writeRequest?: boolean;
   offsetPagination: boolean;
   getVersions: boolean;
   getLinks: boolean;

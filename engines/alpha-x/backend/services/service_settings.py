@@ -42,7 +42,7 @@ def settings_public(values):
                   'user':unquote(rd.username or ''), 'password_configured':bool(rd.password), 'secure':rd.scheme == 'rediss'},
     }
     defaults = {'CLICKHOUSE_HOST':'clickhouse', 'CLICKHOUSE_PORT':'8123', 'CLICKHOUSE_DATABASE':'alpha_market',
-                'CLICKHOUSE_USER':'default', 'GBRAIN_CLIENT_ID':'','GBRAIN_TIMEOUT_SECONDS':'20'}
+                'CLICKHOUSE_USER':'default', 'GBRAIN_CLIENT_ID':'','GBRAIN_TIMEOUT_SECONDS':'120'}
     for service, keys in _SERVICE_KEYS.items():
         result[service] = {}
         for field, key in keys.items():

@@ -11,10 +11,43 @@ import requests
 SOURCE = 'default'
 PROTOCOL = '2025-03-26'
 MAX_RESPONSE = 1024 * 1024
+RECALL_BUDGET = 8192
+RECALL_WINDOW = 1
+
+
+def recall_arguments(arguments):
+    """Only semantic queries use the evidence budget; entity-only inventory
+    and withdrawal checks must not lose records to the delivery budget."""
+    args = dict(arguments or {})
+    if isinstance(args.get('query'), str) and args['query'].strip():
+        args.setdefault('return_unit', 'window')
+        args.setdefault('return_window', RECALL_WINDOW)
+        args.setdefault('budget_tokens', RECALL_BUDGET)
+        args.setdefault('budget_policy', 'query_first')
+    return args
 
 
 class MemoryUnavailable(ValueError):
     pass
+
+
+def committed_fact_receipt(result):
+    """Keep the native fact identity and report embedding degradation explicitly."""
+    source = result.get('source_id') or result.get('sourceId')
+    fact_id = result.get('id')
+    if (source not in (None, SOURCE) or result.get('state') != 'committed'
+            or result.get('status') not in ('inserted', 'duplicate', 'superseded')
+            or type(fact_id) not in (str, int) or not 0 < len(str(fact_id)) <= 100):
+        raise MemoryUnavailable('GBRAIN_WRITE_NOT_COMMITTED')
+    receipt = {'memory_id': str(fact_id), 'source_id': SOURCE, 'status': result['status']}
+    if isinstance(result.get('degraded_dedup'), bool):
+        receipt['degraded_dedup'] = result['degraded_dedup']
+    if result.get('superseded_fact_id') is not None:
+        receipt['superseded_fact_id'] = str(result['superseded_fact_id'])
+    contested = result.get('contested')
+    if isinstance(contested, dict) and isinstance(contested.get('proposal_ref'), str):
+        receipt['conflict_proposal_ref'] = contested['proposal_ref']
+    return receipt
 
 
 def _configuration(values=None):
@@ -120,10 +153,10 @@ def _tool_data(result, *, tool_name=None, arguments=None):
 def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
     try:
         endpoint, token_url, client_id, secret, scope = _configuration(configuration)
-        if name in ('remember', 'forget') and 'write' not in scope.split():
+        if name in ('remember', 'forget', 'put_page', 'get_write_request') and 'write' not in scope.split():
             raise MemoryUnavailable('GBRAIN_WRITE_SCOPE_REQUIRED')
         values = os.environ if configuration is None else configuration
-        timeout = int(values.get('GBRAIN_TIMEOUT_SECONDS') or '20')
+        timeout = int(values.get('GBRAIN_TIMEOUT_SECONDS') or '120')
         if not 1 <= timeout <= 300:
             raise MemoryUnavailable('GBRAIN_INVALID_TIMEOUT')
         deadline = time.monotonic() + timeout
@@ -182,8 +215,8 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
                 names = sorted(set(tools))
                 return {'tools': len(names), 'names': names, 'complete': cursor is None,
                         'protocol': initialized['protocolVersion']}
-            args = dict(arguments or {})
-            if source_id is not None and name not in ('whoami', 'sources_list'):
+            args = recall_arguments(arguments) if name == 'recall' else dict(arguments or {})
+            if source_id is not None and name not in ('whoami', 'sources_list', 'get_write_request'):
                 args['source_id'] = source_id
             return _tool_data(rpc('tools/call', {'name': name, 'arguments': args}), tool_name=name, arguments=args)
     except MemoryUnavailable:

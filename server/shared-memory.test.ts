@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSharedMemory, memoryDocument, memorySearchInput, memoryWrite } from "./shared-memory.ts";
+
+const requestId = "afac4aa0-470b-4211-8a61-ad353c302a04";
+const slug = "openmausbot/memory/" + requestId;
+const longText = "完整研究报告与历史证据。".repeat(4000);
+const env = {
+  GBRAIN_MCP_URL: "http://localhost:17331/mcp",
+  GBRAIN_OAUTH_TOKEN_URL: "http://localhost:17331/token",
+  GBRAIN_CLIENT_ID: "test-client",
+  GBRAIN_CLIENT_SECRET: "test-secret",
+  GBRAIN_OAUTH_SCOPE: "read write",
+};
+function fixture(reply: (name: string, args: Record<string, unknown>) => unknown) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(input).endsWith("/token")) return Response.json({ access_token: "fixture", expires_in: 3600 });
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    const rpc = JSON.parse(String(init?.body));
+    if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
+    let result: unknown;
+    if (rpc.method === "initialize") result = { protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: "fixture", version: "1" } };
+    else if (rpc.method === "tools/call") {
+      calls.push({ name: rpc.params.name, args: rpc.params.arguments });
+      result = reply(rpc.params.name, rpc.params.arguments);
+    } else throw new Error("unexpected RPC " + rpc.method);
+    return Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+  });
+  return { memory: createSharedMemory(env), calls };
+}
+afterEach(() => vi.unstubAllGlobals());
+describe("GBrain native long memory contract", () => {
+  it("preserves long input and delivered text, with native window defaults and distinct fact identity", async () => {
+    const { memory, calls } = fixture(() => ({ structuredContent: {
+      facts: [{ source_id: "default", id: 7, fact: longText }],
+      results: [{ source_id: "default", id: 8, slug, chunk: longText, delivered: { unit: "window" } }],
+      budget_tokens: 8192, budget_used: 8100, dropped_count: 1, search_degraded: true,
+    } }));
+    const result = await memory.search(memorySearchInput.parse({ query: longText }).query);
+    expect(calls[0]).toEqual({ name: "recall", args: { source_id: "default", query: longText, limit: 20, return_unit: "window", return_window: 1, budget_tokens: 8192, budget_policy: "query_first", include_meta: true } });
+    expect(result.items.map(item => [item.kind, item.id, item.text])).toEqual([["fact", "7", longText], ["document", null, longText]]);
+    expect(result).toMatchObject({ budgetTokens: 8192, budgetUsed: 8100, droppedCount: 1, degraded: true });
+  });
+  it("follows native cursors and preserves complete markdown windows", async () => {
+    const total = Buffer.byteLength(longText);
+    const { memory, calls } = fixture((_name, args) => ({ structuredContent: {
+      source_id: "default", slug, revision: "r1", body: "window", size: { total_bytes: total * 2 },
+      window: { text: longText, byte_start: args.cursor ? total : 0, byte_end: args.cursor ? total * 2 : total },
+      ...(args.cursor ? {} : { next_cursor: "opaque-native-cursor" }),
+    } }));
+    const first = await memory.page(slug);
+    const second = await memory.page(slug, first.page.nextCursor);
+    expect(first.page.content + second.page.content).toBe(longText + longText);
+    expect(calls[0].args).toMatchObject({ body: "window", view: "markdown", bytes: { offset: 0, length: 40000 } });
+    expect(calls[1].args.cursor).toBe("opaque-native-cursor");
+    expect(calls[1].args).not.toHaveProperty("bytes");
+    expect(second.page.nextCursor).toBeUndefined();
+  });
+  it("rejects incomplete or source-mismatched windows", async () => {
+    const { memory } = fixture(() => ({ structuredContent: { source_id: "default", slug, body: "window", window: { text: "part", byte_end: 4 }, size: { total_bytes: 50 } } }));
+    await expect(memory.page(slug)).rejects.toThrow("gbrain_page_incomplete");
+    const other = fixture(() => ({ structuredContent: { source_id: "other", slug, content: "text" } }));
+    await expect(other.memory.page(slug)).rejects.toThrow("gbrain_source_unverified");
+  });
+  it("submits the unmodified document once and checks the same native receipt", async () => {
+    const { memory, calls } = fixture(name => name === "put_page"
+      ? { isError: true, structuredContent: { code: "write_pending", write_request: { request_id: requestId, state: "queued" } } }
+      : { structuredContent: { request_id: requestId, source_id: "default", slug, state: "committed", revision: "r2", searchable: "pending" } });
+    expect(await memory.document(memoryDocument.parse({ requestId, content: longText }))).toMatchObject({ state: "pending", requestId, slug });
+    expect(calls[0].args).toMatchObject({ slug, content: longText, request_id: requestId, source_id: "default" });
+    expect(await memory.documentReceipt(requestId)).toMatchObject({ state: "committed", searchable: "pending" });
+    expect(calls[1]).toEqual({ name: "get_write_request", args: { request_id: requestId } });
+  });
+  it("retains long native facts and reports degraded deduplication", async () => {
+    const { memory, calls } = fixture(() => ({ structuredContent: { source_id: "default", state: "committed", status: "inserted", id: 7, degraded_dedup: true } }));
+    const input = memoryWrite.parse({ requestId, entity: "research", provenance: "test", fact: longText });
+    expect(await memory.remember(input)).toMatchObject({ id: "7", degradedDedup: true });
+    expect(calls[0].args.fact).toBe(longText);
+  });
+});

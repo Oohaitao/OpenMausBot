@@ -12,7 +12,7 @@ from sqlalchemy import create_engine, text
 from database.connection import read_engine, source_pool_options
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
-from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool, native_account_inventory
+from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool, native_account_inventory, committed_fact_receipt
 from services.reflection_evidence import candidate_payload
 
 
@@ -141,7 +141,7 @@ def _proof(row, as_of, cutoff):
 
 
 def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
-                           exclude_job_id=None, limit=5, topic=None, factors=()):
+                           exclude_job_id=None, limit=5, topic=None, factors=(), question=None):
     as_of = min(as_of, int(time.time()))
     training_cutoff = min(training_cutoff, as_of)
     params = {'owner': owner_id, 'account': account_id, 'symbol': symbol, 'source': source, 'as_of': as_of,
@@ -175,9 +175,10 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         return {**empty, 'remote': 'LOCAL_PROOF_REQUIRED', 'status': 'EMPTY'}
     ranks = {}
     try:
-        question = ' '.join(filter(None, (symbol, source, topic or '', *tuple(factors)[:24], 'research evidence findings')))
-        data = call_memory_tool('recall', {'query': question, 'question': question, 'limit': 16,
-                                           'budget_tokens': 4_000, 'budget_policy': 'query_first', 'return_unit': 'chunk'})
+        question = ' '.join(filter(None, (symbol, source, topic or '', *tuple(factors), question or '', 'research evidence findings')))
+        data = call_memory_tool('recall', {'query': question, 'question': f'{symbol} {source} research evidence findings',
+                                           'entity': proof[0].entity, 'limit': 16,
+                                           'budget_policy': 'facts_first'})
         facts = data.get('facts')
         if not isinstance(facts, list):
             raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
@@ -188,7 +189,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                 identity = fact.get('id')
                 if type(identity) in (str, int) and str(identity) in visible_ids:
                     ranks.setdefault(str(identity), len(ranks))
-        remote = 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
+        remote = 'DEGRADED' if data.get('facts_degraded') or data.get('search_degraded') else 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
     except MemoryUnavailable:
         remote = 'UNAVAILABLE'
     names = {str(name).casefold() for name in factors}
@@ -594,7 +595,7 @@ def publish_research_memory(owner_id, account_id, job_id):
         summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
         if not isinstance(dataset_hash, str) or not dataset_hash or type(cutoff) is not int or not isinstance(summary, str) or not summary:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
-        payload = {'finding': summary[:600], 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
+        payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
                    'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE'}
         return _stage_memory(connection, owner_id, account_id, 'research:' + str(job_id),
                              'strategy_research_finding', 'RESEARCH_EXPERIMENT', request.get('symbol'),
@@ -730,14 +731,7 @@ def _remember_fact(entity,key,fact,provenance):
         'entity':entity,'infer_entity':False,'kind':'belief','visibility':'private',
         'content_origin':'inferred','provenance':provenance,
         'request_id':str(uuid5(NAMESPACE_URL,key)),'fact':canonical_json(fact)})
-    response_source=result.get('source_id') or result.get('sourceId')
-    response_id=result.get('id')
-    if (response_source is not None and response_source!=SOURCE
-            or result.get('state') != 'committed'
-            or result.get('status') not in ('inserted','duplicate','superseded')
-            or type(response_id) not in (str,int) or not 0<len(str(response_id))<=100):
-        raise MemoryUnavailable('GBRAIN_WRITE_NOT_COMMITTED')
-    return str(response_id)
+    return committed_fact_receipt(result)
 
 
 def _finish_receipt(connection, item, status, error, payload):
@@ -749,8 +743,8 @@ def _finish_receipt(connection, item, status, error, payload):
            'delay': min(300, 15 * 2 ** item['attempts']), 'id': item['id']})
 
 
-def _delivery_receipt(payload,remote_id):
-    return {**payload,'delivery_receipt':{'memory_id':remote_id,
+def _delivery_receipt(payload,remote_id, *, native=None):
+    return {**payload,'delivery_receipt':{**(native or {}),'memory_id':remote_id,
         'received_at':datetime.now(timezone.utc).isoformat().replace('+00:00','Z')}}
 
 
@@ -784,9 +778,9 @@ def _deliver_classic_pending(connection):
             if task.get('receipt_id')!=item.id or task['status']!='supported' or any(
                     proof[key]!=task[key] for key in ('frozen_rule_hash','dataset_digest','result_digest')):
                 raise ValueError('VALIDATED_PATTERN_PROOF_MISMATCH')
-        remote_id=_remember_fact(f'alpha-arena-account-{item.account_id}',item.idempotency_key,fact,
+        native=_remember_fact(f'alpha-arena-account-{item.account_id}',item.idempotency_key,fact,
             'Alpha-Arena structured reflection; '+fact['provenance']['trade_id'][:200])
-        payload=_delivery_receipt(payload,remote_id)
+        payload=_delivery_receipt(payload,native['memory_id'],native=native)
     except MemoryUnavailable as failure:
         status='pending' if item.attempts+1<item.max_attempts else 'exhausted'
         error=str(failure)
@@ -809,7 +803,7 @@ def _retired_index_configuration():
         'GBRAIN_CLIENT_SECRET': client_secret,
         'GBRAIN_OAUTH_SCOPE': 'read write',
         'GBRAIN_HTTP_ALLOWED_HOSTS': os.getenv('GBRAIN_HTTP_ALLOWED_HOSTS', ''),
-        'GBRAIN_TIMEOUT_SECONDS': os.getenv('GBRAIN_TIMEOUT_SECONDS', '20'),
+        'GBRAIN_TIMEOUT_SECONDS': os.getenv('GBRAIN_TIMEOUT_SECONDS', '120'),
     }
 
 
@@ -1708,6 +1702,7 @@ def deliver_pending_memory():
         status, error = 'succeeded', None
         receipt_payload = item.receipt_payload
         remote_id = item.gbrain_id
+        native = None
         agent = 'reflection' if item.evidence_ref.startswith(('outcome:', 'reflection:')) else 'research'
         if item.account_deleted or item.owner_active != 'true' or receipt_payload.get('owner_id') != item.current_owner_id:
             status, error = 'cancelled', 'MEMORY_OWNER_CHANGED'
@@ -1730,7 +1725,8 @@ def deliver_pending_memory():
                     fact={**item.payload,'schema_version':'adaptive_memory_v2','memory_id':item.memory_id,
                         'account_id':item.account_id,'engine_type':item.engine_type,'type':item.memory_type,
                         'verification_status':'PROVISIONAL','evidence_ref':item.evidence_ref}
-                remote_id=_remember_fact(item.entity,item.idempotency_key,fact,item.evidence_ref)
+                native=_remember_fact(item.entity,item.idempotency_key,fact,item.evidence_ref)
+                remote_id=native['memory_id']
                 connection.execute(text('UPDATE adaptive_memory_records SET gbrain_id = :id WHERE id = :memory_id'),
                                    {'id': remote_id, 'memory_id': item.memory_id})
             except MemoryUnavailable as failure:
@@ -1739,7 +1735,7 @@ def deliver_pending_memory():
             except (KeyError,TypeError):
                 status,error='exhausted','MEMORY_PAYLOAD_INVALID'
         if status == 'succeeded' and remote_id and 'delivery_receipt' not in receipt_payload:
-            receipt_payload=_delivery_receipt(receipt_payload,remote_id)
+            receipt_payload=_delivery_receipt(receipt_payload,remote_id,native=native)
         _finish_receipt(connection,item,status,error,receipt_payload)
     return True
 

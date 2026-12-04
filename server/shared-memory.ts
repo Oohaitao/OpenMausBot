@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type {
   SharedMemoryCapabilities,
+  SharedMemoryDocumentReceipt,
   SharedMemoryCapabilityFlags,
   SharedMemoryForgetReceipt,
   SharedMemoryHit,
@@ -15,6 +16,16 @@ import { RemoteMcpClient } from "./mcp-http.ts";
 
 const SOURCE = "default" as const;
 const LIMIT = 20;
+// GBrain owns tokenization, chunking, multi-vector retrieval and delivery.
+// This is a transport byte limit, not an embedding or document-token limit.
+export const MEMORY_BODY_BYTES = 1_000_000;
+export const MEMORY_TIMEOUT_MS = 180_000;
+export const memorySearchInput = z.object({ query: z.string().refine(v=>v.trim().length>0) }).strict();
+export const memoryDocument = z.object({
+  requestId: z.uuid(),
+  content: z.string().refine(v=>v.trim().length>0),
+}).strict();
+const WINDOW_RECALL = { return_unit: "window", return_window: 1, budget_tokens: 8192, budget_policy: "query_first" } as const;
 const record = z.record(z.string(), z.unknown());
 const oauthReply = z.object({ access_token: z.string().regex(/^\S+$/), expires_in: z.unknown().optional() });
 const toolSpec = z.object({ name: z.string(), inputSchema: z.unknown().optional() });
@@ -38,13 +49,13 @@ function gbrainConfig(env: NodeJS.ProcessEnv) {
 }
 
 type GBrainConfig = NonNullable<ReturnType<typeof gbrainConfig>>;
-type GBrainTool = "list_pages" | "get_page" | "get_versions" | "get_links" | "sources_list" | "recall" | "remember" | "forget";
+type GBrainTool = "list_pages" | "get_page" | "get_versions" | "get_links" | "sources_list" | "recall" | "remember" | "forget" | "put_page" | "get_write_request";
 type ToolSpec = z.infer<typeof toolSpec>;
 
 export const memoryWrite = z.object({
   requestId: z.uuid(),
   entity: z.string().trim().min(1).max(160),
-  fact: z.string().trim().min(1).max(8_000),
+  fact: z.string().refine(v=>v.trim().length>0),
   provenance: z.string().trim().min(1).max(500),
   replaces: z.string().trim().min(1).max(100).optional(),
 }).strict();
@@ -72,18 +83,20 @@ function pageRef(row: Record<string, unknown>): SharedMemoryPageRef {
   return { slug, title: text(row.title) || slug, revision: text(row.revision), updatedAt: text(row.updated_at ?? row.updatedAt) };
 }
 
-function hit(value: unknown): SharedMemoryHit | null {
+function hit(value: unknown, kind: "fact" | "document"): SharedMemoryHit | null {
   const row = record.parse(value);
   sameSource(row);
   const content = [row.fact, row.chunk, row.chunk_text, row.snippet, row.content, row.text].find((field) => typeof field === "string");
   if (typeof content !== "string" || !content.trim()) return null;
   const slug = memorySlug.safeParse(row.slug);
   return {
-    id: text(row.id ?? row.fact_id) ?? (typeof row.id === "number" ? String(row.id) : null),
+    id: kind==="fact" ? text(row.fact_id ?? row.id) ?? (typeof row.id === "number" ? String(row.id) : null) : null,
     slug: slug.success ? slug.data : null,
     title: text(row.title),
-    text: content.slice(0, 12_000),
-    provenance: text(row.provenance)?.slice(0, 2_000) ?? null,
+    text: content,
+    provenance: text(row.provenance),
+    kind,
+    ...(row.delivered!==undefined ? {delivery:row.delivered} : {}),
   };
 }
 
@@ -95,6 +108,8 @@ function capabilityFlags(specs: ToolSpec[]): SharedMemoryCapabilityFlags {
   return {
     listPages: names.has("list_pages"),
     getPage: names.has("get_page"),
+    putPage: names.has("put_page"),
+    writeRequest: names.has("get_write_request"),
     offsetPagination: Boolean(properties?.success && Object.hasOwn(properties.data, "offset")),
     getVersions: names.has("get_versions"),
     getLinks: names.has("get_links"),
@@ -122,11 +137,21 @@ function sourceIds(value: unknown): string[] {
     .filter((id): id is string => Boolean(id));
 }
 
-function unwrapTool(value: unknown): unknown {
+function unwrapTool(value: unknown, pendingWrite = false): unknown {
   for (let depth = 0; depth < 5; depth += 1) {
     const answer = record.safeParse(value);
     if (!answer.success) return value;
-    if (answer.data.isError === true) throw new Error("gbrain_tool_failed");
+    if (answer.data.isError === true) {
+      if (pendingWrite) {
+        const part = Array.isArray(answer.data.content) ? answer.data.content.find(item=>record.safeParse(item).success && (item as Record<string,unknown>).type==="text") : undefined;
+        const detail = record.safeParse(answer.data.structuredContent ?? (part && typeof part.text==="string" ? JSON.parse(part.text) : null));
+        if (detail.success && (detail.data.code==="write_pending"||detail.data.error==="write_pending"||detail.data.write_error==="write_pending")) {
+          const receipt=record.safeParse(detail.data.write_request);
+          if(receipt.success)return receipt.data;
+        }
+      }
+      throw new Error("gbrain_tool_failed");
+    }
     if (answer.data.structuredContent !== undefined) { value = answer.data.structuredContent; continue; }
     if (answer.data.result !== undefined) { value = answer.data.result; continue; }
     if (Array.isArray(answer.data.content)) {
@@ -138,6 +163,15 @@ function unwrapTool(value: unknown): unknown {
     return value;
   }
   throw new Error("gbrain_tool_reply_unverified");
+}
+
+function documentReceipt(response:Record<string,unknown>,requestId:string,slug:string):SharedMemoryDocumentReceipt {
+  if((response.client_request_id??response.request_id)!==requestId)throw new Error("gbrain_document_request_unverified");
+  if(response.state==="queued"||response.state==="running"||response.state==="recovering"||response.state==="deferred")
+    return {source:SOURCE,slug,requestId,state:"pending"};
+  if(response.state!=="committed"||response.slug!==slug)throw new Error("gbrain_document_write_unconfirmed");
+  sameSource(response);
+  return {source:SOURCE,slug,requestId,state:"committed",revision:text(response.revision)??undefined,searchable:typeof response.searchable==="boolean"||response.searchable==="pending"?response.searchable:undefined};
 }
 
 export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
@@ -171,7 +205,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       maxBytes: 1024 * 1024,
       fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
     });
-    const signal = AbortSignal.timeout(15_000);
+    const signal = AbortSignal.timeout(MEMORY_TIMEOUT_MS);
     try {
       await client.initialize("OpenMausBot shared memory", signal);
       return await run(client, signal);
@@ -195,7 +229,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
   async function call(name: GBrainTool, args: Record<string, unknown>, includeSource = true): Promise<unknown> {
     return withClient(async (client, signal) => {
       const toolArgs = includeSource ? { ...args, source_id: SOURCE } : args;
-      return unwrapTool(await client.request("tools/call", { name, arguments: toolArgs }, signal));
+      return unwrapTool(await client.request("tools/call", { name, arguments: toolArgs }, signal),name==="put_page");
     });
   }
 
@@ -221,19 +255,49 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       return { source: SOURCE, pages };
     },
     async search(query: string): Promise<SharedMemorySearch> {
-      const result = await call("recall", { query, question: query, limit: 10, budget_tokens: 6_000, budget_policy: "query_first", return_unit: "chunk" });
-      const answer = z.object({ facts: z.array(z.unknown()), results: z.array(z.unknown()) }).parse(result);
-      const items = [...answer.facts.slice(0, 10), ...answer.results.slice(0, 10)].map(hit).filter((item) => item !== null);
-      return { source: SOURCE, items };
+      const result = await call("recall", { query, limit: 20, ...WINDOW_RECALL, include_meta:true });
+      const answer = z.object({ facts: z.array(z.unknown()), results: z.array(z.unknown()).default([]),
+        budget_tokens:z.number().optional(),budget_used:z.number().optional(),dropped_count:z.number().optional(),
+        search_degraded:z.unknown().optional(),facts_degraded:z.unknown().optional(),delivery:z.unknown().optional() }).parse(result);
+      const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))].filter(item=>item!==null);
+      return { source: SOURCE, items, budgetTokens:answer.budget_tokens??WINDOW_RECALL.budget_tokens,
+        budgetUsed:answer.budget_used,droppedCount:answer.dropped_count,
+        degraded:Boolean(answer.search_degraded||answer.facts_degraded),delivery:answer.delivery };
     },
-    async page(slug: string): Promise<SharedMemoryPage> {
-      const answer = record.parse(await call("get_page", { slug, include_content: true }));
+    async page(slug: string, cursor?: string): Promise<SharedMemoryPage> {
+      // Native markdown windows work for small and large pages alike, and the
+      // opaque GBrain cursor pins source/page/revision. No local text slicing.
+      const answer = record.parse(await call("get_page", {slug,body:"window",view:"markdown",
+        ...(cursor?{cursor}:{bytes:{offset:0,length:40_000}}),max_bytes:40_000}));
       const row = record.parse(answer.page ?? answer);
       const page = pageRef(row);
-      const content = text(row.content ?? row.body);
-      if (page.slug !== slug || content === null) throw new Error("gbrain_page_unverified");
-      const tags = Array.isArray(row.tags) ? row.tags.filter((tag) => typeof tag === "string").slice(0, 50) : [];
-      return { source: SOURCE, page: { ...page, content: content.slice(0, 100_000), tags } };
+      const window = record.safeParse(row.window);
+      const content = window.success ? text(window.data.text) : (!cursor && row.truncated!==true ? text(row.content) : null);
+      if (page.slug !== slug || content === null || row.body_omitted===true) throw new Error("gbrain_page_unverified");
+      const tags = Array.isArray(row.tags) ? row.tags.filter((tag):tag is string=>typeof tag==="string") : [];
+      const size=record.safeParse(row.size);
+      const number=(value:unknown)=>typeof value==="number"?value:undefined;
+      const nextCursor=text(row.next_cursor)??undefined;
+      const byteEnd=window.success?number(window.data.byte_end):undefined;
+      const totalBytes=size.success?number(size.data.total_bytes):undefined;
+      if ((nextCursor && nextCursor===cursor) || (byteEnd!==undefined && totalBytes!==undefined && byteEnd<totalBytes && !nextCursor))
+        throw new Error("gbrain_page_incomplete");
+      return { source:SOURCE,page:{...page,content,tags,nextCursor,
+        byteStart:window.success?number(window.data.byte_start):undefined,
+        byteEnd,
+        totalBytes} };
+    },
+    async document(input:z.infer<typeof memoryDocument>):Promise<SharedMemoryDocumentReceipt> {
+      // Separate document writes from fact replacement. The stable request id
+      // makes creation idempotent; no force/overwrite, no client-made chunks.
+      const slug="openmausbot/memory/"+input.requestId;
+      const response=record.parse(await call("put_page", {slug,content:input.content,request_id:input.requestId,
+        content_origin:"tool_output",wait_ms:30_000}));
+      return documentReceipt(response,input.requestId,slug);
+    },
+    async documentReceipt(requestId:string):Promise<SharedMemoryDocumentReceipt> {
+      const response=record.parse(await call("get_write_request",{request_id:requestId},false));
+      return documentReceipt(response,requestId,"openmausbot/memory/"+requestId);
     },
     async pageHistory(slug: string, kind: "versions" | "links"): Promise<SharedMemoryPageHistory> {
       const toolName = kind === "versions" ? "get_versions" : "get_links";
@@ -252,7 +316,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           return { source: SOURCE, slug, kind, scopeVerification: "source_qualified", result };
         } catch (error) {
           if (!(error instanceof Error) || error.message !== "gbrain_tool_failed") throw error;
-          // GBrain 0.60.411.0 exposes source_id on get_versions only with known_as_of.
+          // Older deployments expose source_id on get_versions only with known_as_of.
           // Slug-only fallback is allowed strictly when sources_list proves this bearer sees only default.
           if (!supported.sourcesList) throw new Error("gbrain_version_history_source_scope_unproven");
           const accessible = sourceIds(unwrapTool(await client.request("tools/call", { name: "sources_list", arguments: {} }, signal)));

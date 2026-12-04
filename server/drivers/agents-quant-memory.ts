@@ -6,7 +6,7 @@ export const QUANT_MEMORY_TOOL = "quant_memory";
 
 export const QUANT_MEMORY_TOOL_DEFINITION = {
   name: QUANT_MEMORY_TOOL,
-  description: "Use the bound trader account's memory. History reads saved records, GBrain IDs, provenance, reflection episodes and mature shadow outcomes. Recall reads research evidence by Unix-second cutoffs. Candidate stages a completed research job finding. Outcome_candidate stages a mature shadow outcome lesson. Reflection_candidate stages a lesson from a completed reflection episode. Each uses the corresponding account memory permissions.",
+  description: "Use the bound trader account's memory. History reads saved records, GBrain IDs, provenance, reflection episodes and mature shadow outcomes. Recall accepts the complete optional question and reads proof-bearing research evidence by Unix-second cutoffs. GBrain handles query chunking; do not shorten to embedding length. Candidate stages a completed research job finding. Outcome_candidate stages a mature shadow outcome lesson. Reflection_candidate stages a lesson from a completed reflection episode. Each uses the corresponding account memory permissions.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
@@ -19,6 +19,7 @@ export const QUANT_MEMORY_TOOL_DEFINITION = {
       as_of: { type: "integer", minimum: 1 },
       training_cutoff: { type: "integer", minimum: 1 },
       limit: { type: "integer", minimum: 1, maximum: 8 },
+      question: { type: "string", description: "Complete optional research question. GBrain handles tokenization and query splitting." },
       job_id: { type: "string", format: "uuid" },
       outcome_id: { type: "string", format: "uuid" },
       episode_id: { type: "string", format: "uuid" },

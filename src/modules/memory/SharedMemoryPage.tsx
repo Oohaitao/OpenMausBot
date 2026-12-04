@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import type {
   SharedMemoryCapabilities,
   SharedMemoryForgetReceipt,
+  SharedMemoryDocumentReceipt,
   SharedMemoryList,
   SharedMemoryPage as MemoryPageData,
   SharedMemoryPageHistory,
@@ -21,6 +22,8 @@ const INPUT = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm t
 const CAPABILITY_KEYS: Array<keyof SharedMemoryCapabilities["supported"]> = [
   "listPages",
   "getPage",
+  "putPage",
+  "writeRequest",
   "offsetPagination",
   "getVersions",
   "getLinks",
@@ -37,6 +40,7 @@ export function SharedMemoryPage() {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [slug, setSlug] = useState("");
+  const [cursors,setCursors]=useState<string[]>([]);
   const [revision, refresh] = useState(0);
   const [showQuantHistory, setShowQuantHistory] = useState(false);
   const [capabilities, setCapabilities] = useState<SharedMemoryCapabilities>();
@@ -49,9 +53,10 @@ export function SharedMemoryPage() {
   const [forgetReceipt, setForgetReceipt] = useState<SharedMemoryForgetReceipt>();
   const forgetAttempt = useRef<{ key: string; requestId: string } | null>(null);
   const [result, setResult] = useState<{ key: string; data?: MemoryResult; error?: string }>();
-  const params = slug ? new URLSearchParams({ slug }) : query ? new URLSearchParams({ q: query }) : null;
+  const params = slug ? new URLSearchParams({ slug, ...(cursors.length?{cursor:cursors.at(-1)!}:{}) }) : null;
   const path = "/api/shared-memory" + (params ? `?${params}` : "");
-  const key = `${revision}:${path}`;
+  const searching=Boolean(!slug&&query.trim());
+  const key = JSON.stringify([revision,path,searching?query:null]);
   const current = result?.key === key ? result : undefined;
   const data = current?.data;
   const formatter = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" });
@@ -59,13 +64,15 @@ export function SharedMemoryPage() {
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void api<MemoryResult>(path, { signal: controller.signal, timeoutMs: 25_000 }).then((data) => {
+    void api<MemoryResult>(searching?"/api/shared-memory/search":path, {
+      signal:controller.signal,timeoutMs:195_000,...(searching?{method:"POST",body:JSON.stringify({query})}:{})
+    }).then((data) => {
       if (!controller.signal.aborted) setResult({ key, data });
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) setResult({ key, error: error instanceof ApiError ? error.message : t("sharedMemory.error") });
     });
     return () => controller.abort();
-  }, [key, path]);
+  }, [key, path, searching, query]);
 
   useEffect(() => {
     setHistoryState(undefined);
@@ -129,13 +136,13 @@ export function SharedMemoryPage() {
       <section className="mx-auto max-w-3xl space-y-4">
         <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
           event.preventDefault();
-          setQuery(draft.trim());
-          setSlug("");
+          setQuery(draft);
+          setSlug("");setCursors([]);
           refresh((n) => n + 1);
         }}>
           <label className="flex min-w-44 flex-1 flex-col gap-1 text-xs text-ink-secondary">
             {t("sharedMemory.search")}
-            <input type="search" name="q" autoComplete="off" maxLength={500} className={INPUT} value={draft} onChange={(event) => setDraft(event.target.value)} />
+            <textarea name="q" autoComplete="off" rows={3} className={INPUT+" py-2 resize-y"} value={draft} onChange={(event) => setDraft(event.target.value)} />
           </label>
           <button type="submit" className={`${INPUT} flex items-center gap-2 hover:bg-raised`}><Search size={15} aria-hidden="true" />{t("sharedMemory.searchAction")}</button>
         </form>
@@ -143,7 +150,7 @@ export function SharedMemoryPage() {
           <h2 className="text-lg font-semibold text-ink">{t(slug ? "sharedMemory.detail" : query ? "sharedMemory.results" : "sharedMemory.recent")}</h2>
           {data && <p className="text-xs text-ink-secondary">GBrain · <span translate="no">{data.source}</span></p>}
         </div>
-        {slug && <button type="button" className={`${INPUT} hover:bg-raised`} onClick={() => setSlug("")}>{t("sharedMemory.backToList")}</button>}
+        {slug && <button type="button" className={`${INPUT} hover:bg-raised`} onClick={() => {setSlug("");setCursors([])}}>{t("sharedMemory.backToList")}</button>}
         {!current && <p role="status" className="text-sm text-ink-secondary">{t("sharedMemory.loading")}</p>}
         {current?.error && <div className="flex flex-wrap items-center gap-3" role="alert">
           <p className="break-words text-sm text-danger">{current.error}</p>
@@ -156,12 +163,18 @@ export function SharedMemoryPage() {
         {data && "pages" in data && (data.pages.length ? <ul className="divide-y divide-hairline rounded-xl border border-hairline bg-card">
           {data.pages.map((page) => <li key={page.slug}>
             <button type="button" className="flex w-full min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 rounded-lg px-4 py-3 text-start hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus"
-              onClick={() => setSlug(page.slug)}>
+              onClick={() => {setSlug(page.slug);setCursors([])}}>
               <span className="mr-auto break-words text-sm font-medium text-ink">{page.title}</span>
               {page.updatedAt && !Number.isNaN(Date.parse(page.updatedAt)) && <span className="text-xs text-ink-secondary">{formatter.format(new Date(page.updatedAt))}</span>}
             </button>
           </li>)}
         </ul> : <p className="text-sm text-ink-secondary">{t("sharedMemory.empty")}</p>)}
+        {data && "items" in data && <p className="text-xs text-ink-secondary">
+          {t("sharedMemory.windowBudget",{budget:String(data.budgetTokens??8192)})}
+          {data.budgetUsed!==undefined&&" · "+t("sharedMemory.budgetUsed",{used:String(data.budgetUsed)})}
+          {!!data.droppedCount&&" · "+t("sharedMemory.moreEvidence",{count:String(data.droppedCount)})}
+          {data.degraded&&<span className="block text-danger">{t("sharedMemory.searchDegraded")}</span>}
+        </p>}
         {data && "items" in data && (data.items.length ? <ul className="divide-y divide-hairline rounded-xl border border-hairline bg-card">
           {data.items.map((item, index) => <li key={`${item.id ?? item.slug ?? "hit"}-${index}`} className="min-w-0 space-y-2 px-4 py-3">
             {(item.title || item.slug) && <h3 className="break-words text-sm font-medium text-ink">{item.title ?? item.slug}</h3>}
@@ -171,7 +184,7 @@ export function SharedMemoryPage() {
               {item.provenance && <span className="whitespace-pre-wrap break-words">{t("sharedMemory.provenance", { source: item.provenance })}</span>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {item.slug && <button type="button" onClick={() => setSlug(item.slug!)} className={`${INPUT} hover:bg-raised`}>{t("sharedMemory.openPage")}</button>}
+              {item.slug && <button type="button" onClick={() => {setSlug(item.slug!);setCursors([])}} className={`${INPUT} hover:bg-raised`}>{t("sharedMemory.openPage")}</button>}
               {data.writeEnabled && item.id && <button type="button" onClick={() => { setReplaceId(item.id!); setForgetTarget(""); }} className={`${INPUT} hover:bg-raised`}>{t("sharedMemory.replaceAction")}</button>}
               {data.writeEnabled && item.id && !forgetDisabled && (forgetTarget === item.id ? <>
                 <input
@@ -203,6 +216,12 @@ export function SharedMemoryPage() {
           </dl>
           {data.page.tags.length > 0 && <ul className="flex flex-wrap gap-2 text-xs text-ink-secondary">{data.page.tags.map((tag, index) => <li key={`${index}:${tag}`} className="break-words rounded-md bg-raised px-2 py-1">{tag}</li>)}</ul>}
           <p className="whitespace-pre-wrap break-words text-sm text-ink">{data.page.content}</p>
+          {(data.page.totalBytes!==undefined||cursors.length>0)&&<div className="flex items-center gap-3 text-xs text-ink-secondary">
+            <button className={INPUT} disabled={!cursors.length} onClick={()=>setCursors(v=>v.slice(0,-1))}>{t("sharedMemory.previousPage")}</button>
+            {cursors.length+1}
+            <button className={INPUT} disabled={!data.page.nextCursor} onClick={()=>setCursors(v=>[...v,data.page.nextCursor!])}>{t("sharedMemory.nextPage")}</button>
+            {data.page.totalBytes!==undefined&&<span>{data.page.byteEnd??0} / {data.page.totalBytes} B</span>}
+          </div>}
           <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
             <button
               type="button"
@@ -228,11 +247,14 @@ export function SharedMemoryPage() {
               {t(historyState.data.kind === "versions" ? "sharedMemory.pageVersions" : "sharedMemory.pageLinks")} · <span translate="no">{historyState.data.scopeVerification}</span>
             </summary>
             <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-ink-secondary" translate="no">
-              {JSON.stringify(historyState.data.result, null, 2)?.slice(0, 20_000)}
+              {JSON.stringify(historyState.data.result, null, 2)}
             </pre>
           </details>}
         </article>}
-        {data?.writeEnabled && <MemoryForm replaceId={replaceId} onClearReplace={() => setReplaceId("")} />}
+        {data?.writeEnabled && <>
+          <MemoryForm replaceId={replaceId} onClearReplace={() => setReplaceId("")} />
+          <DocumentForm onOpen={target=>{setSlug(target);setCursors([]);refresh(n=>n+1)}}/>
+        </>}
         <MemoryCapabilities result={capabilities} onDiscover={setCapabilities} />
         <details className="rounded-xl border border-hairline bg-card p-4" onToggle={(event) => setShowQuantHistory(event.currentTarget.open)}>
           <summary className="cursor-pointer rounded text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus">{t("sharedMemory.quantHistory")}</summary>
@@ -302,7 +324,7 @@ function MemoryForm({ replaceId, onClearReplace }: { replaceId: string; onClearR
   async function save() {
     const content = {
       entity: entity.trim(),
-      fact: fact.trim(),
+      fact,
       provenance: provenance.trim(),
       ...(replaceId.trim() ? { replaces: replaceId.trim() } : {}),
     };
@@ -313,7 +335,7 @@ function MemoryForm({ replaceId, onClearReplace }: { replaceId: string; onClearR
     try {
       if (!previous.current || previous.current.content !== serialized) previous.current = { content: serialized, id: crypto.randomUUID() };
       setReceipt(await api<SharedMemoryReceipt>("/api/shared-memory/remember", {
-        method: "POST", body: JSON.stringify({ ...content, requestId: previous.current.id }), timeoutMs: 25_000,
+        method: "POST", body: JSON.stringify({ ...content, requestId: previous.current.id }), timeoutMs: 195_000,
       }));
       setEntity("");
       setFact("");
@@ -338,7 +360,7 @@ function MemoryForm({ replaceId, onClearReplace }: { replaceId: string; onClearR
         <input className={INPUT} value={entity} name="entity" maxLength={160} required disabled={busy} onChange={(event) => setEntity(event.target.value)} />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("sharedMemory.fact")}
-        <textarea className={`${INPUT} py-2`} value={fact} name="fact" maxLength={8000} required disabled={busy} rows={4} onChange={(event) => setFact(event.target.value)} />
+        <textarea className={`${INPUT} py-2`} value={fact} name="fact" required disabled={busy} rows={4} onChange={(event) => setFact(event.target.value)} />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("sharedMemory.reference")}
         <input className={INPUT} value={provenance} name="provenance" maxLength={500} required disabled={busy} onChange={(event) => setProvenance(event.target.value)} />
@@ -355,4 +377,42 @@ function MemoryForm({ replaceId, onClearReplace }: { replaceId: string; onClearR
       {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
     </form>
   </details>;
+}
+
+function DocumentForm({onOpen}:{onOpen:(slug:string)=>void}) {
+  const [content,setContent]=useState("");
+  const [receipt,setReceipt]=useState<SharedMemoryDocumentReceipt>();
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const attempt=useRef<{content:string;requestId:string}|undefined>(undefined);
+  async function save(check=false){
+    setBusy(true);setError("");
+    try{
+      if(!attempt.current||attempt.current.content!==content)
+        attempt.current={content,requestId:crypto.randomUUID()};
+      const input=attempt.current;
+      const result=check
+        ? await api<SharedMemoryDocumentReceipt>("/api/shared-memory/document-receipt?"+new URLSearchParams({requestId:input.requestId}),{timeoutMs:195_000})
+        : await api<SharedMemoryDocumentReceipt>("/api/shared-memory/document",{method:"POST",body:JSON.stringify(input),timeoutMs:195_000});
+      setReceipt(result);
+      if(result.state==="committed"){setContent("");attempt.current=undefined}
+    }catch(e){setError(e instanceof ApiError?e.message:t("sharedMemory.error"))}
+    finally{setBusy(false)}
+  }
+  const pending=receipt?.state==="pending";
+  return <details className="rounded-xl border border-hairline bg-card p-4">
+    <summary className="cursor-pointer text-sm font-medium">{t("sharedMemory.addDocument")}</summary>
+    <form className="mt-4 space-y-3" onSubmit={e=>{e.preventDefault();void save()}}>
+      <p className="text-xs text-ink-secondary">{t("sharedMemory.documentHelp")}</p>
+      <textarea className={INPUT+" w-full py-2"} rows={10} value={content} disabled={busy||pending}
+        onChange={e=>{setContent(e.target.value);setReceipt(undefined)}} required/>
+      <div className="flex flex-wrap gap-2">
+        <button className={INPUT} disabled={busy||pending||!content.trim()}>{t(busy?"sharedMemory.saving":"sharedMemory.save")}</button>
+        {pending&&<button type="button" className={INPUT} disabled={busy} onClick={()=>void save(true)}>{t("sharedMemory.checkDocument")}</button>}
+        {receipt?.state==="committed"&&<button type="button" className={INPUT} onClick={()=>onOpen(receipt.slug)}>{t("sharedMemory.openPage")}</button>}
+      </div>
+      {receipt&&<p role="status" className="text-xs text-ink-secondary">{t(pending?"sharedMemory.documentPending":"sharedMemory.documentCommitted")} · {receipt.slug}{receipt.state==="committed" && receipt.searchable!==true && <span className="block">{t("sharedMemory.documentIndexUnconfirmed")}</span>}</p>}
+      {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
+    </form>
+  </details>
 }

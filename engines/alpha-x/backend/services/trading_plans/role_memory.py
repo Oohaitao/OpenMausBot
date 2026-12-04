@@ -54,8 +54,8 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
     if any(row.gbrain_id for row in records):
         try:
             response=call_memory_tool('recall',{'query':f'{symbol} {source} supported strategy lessons',
-                'question':f'{symbol} {source} supported strategy lessons','limit':8,
-                'budget_tokens':2000,'budget_policy':'query_first','return_unit':'chunk'})
+                'question':f'{symbol} {source} supported strategy lessons',
+                'entity':records[0].entity,'limit':8,'budget_policy':'facts_first'})
             facts=response.get('facts')
             if not isinstance(facts,list):
                 raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
@@ -65,7 +65,7 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
                         and not (fact.get('expired_at') or fact.get('superseded_by'))
                         and str(fact.get('id')) in visible):
                     ranks.setdefault(str(fact['id']),len(ranks))
-            remote='AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
+            remote='DEGRADED' if response.get('facts_degraded') or response.get('search_degraded') else 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
         except MemoryUnavailable:
             remote='UNAVAILABLE'
     items=[]

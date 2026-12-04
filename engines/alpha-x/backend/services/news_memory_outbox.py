@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json
-from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool
+from services.gbrain_client import MemoryUnavailable, call_memory_tool, committed_fact_receipt
 from services.news_collection import write_engine
 from services.news_publication import owns_ecosystem_dispatch
 
@@ -42,14 +42,8 @@ def deliver_macro_memory():
                 'provenance': row['fact_key'], 'fact': canonical_json(row['payload']),
                 'request_id': str(uuid5(NAMESPACE_URL, key)),
             })
-            remote_id = result.get('id')
-            remote_source = result.get('source_id') or result.get('sourceId')
-            if (remote_source not in (None, SOURCE) or result.get('state') != 'committed'
-                    or result.get('status') not in ('inserted', 'duplicate', 'superseded')
-                    or type(remote_id) not in (str, int) or not 0 < len(str(remote_id)) <= 100):
-                raise MemoryUnavailable('GBRAIN_MACRO_WRITE_NOT_COMMITTED')
+            receipt = {**committed_fact_receipt(result), 'entity': entity, 'producer': 'OpenMausBot'}
             state = 'DELIVERED'
-            receipt = {'memory_id': str(remote_id), 'source_id': SOURCE, 'entity': entity, 'producer': 'OpenMausBot'}
         except MemoryUnavailable as error:
             receipt = {'error_code': str(error)}
         except HTTPException as error:
