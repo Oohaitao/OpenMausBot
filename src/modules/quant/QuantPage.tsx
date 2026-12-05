@@ -59,23 +59,10 @@ const INSTRUMENT_STATUS_LABELS = {
   unavailable: "quant.usEquity.statusUnavailable",
   not_configured: "quant.usEquity.statusNotConfigured",
 } as const;
-const US_EQUITY_WORKSPACE_DEPENDENCY: Record<QuantPageId, string> = {
-  market: "H02 (EQ-02, EQ-05–08)",
-  collection: "H02 (EQ-04–07)",
-  diagnostics: "H02 (EQ-04–08)",
-  factors: "H03 (EQ-09)",
-  strategy: "H03 (EQ-13, EQ-14)",
-  macro: "H03 (EQ-10)",
-  signals: "H03 (EQ-09, EQ-13)",
-  settings: "H03 (EQ-13)",
-  portfolio: "H04 (EQ-15, EQ-16)",
-  manual: "H04 (EQ-15, EQ-16)",
-  attribution: "H04 (EQ-15)",
-  exchanges: "H04 (EQ-02, EQ-16)",
-  risk: "H04 (EQ-16)",
-  trader: "EQ-11 / EQ-18",
+const US_EQUITY_PENDING_DEPENDENCY: Record<"signals" | "diagnostics", string> = {
+  signals: "H03 (US_EQUITY signals endpoint pending)",
+  diagnostics: "H02 (US_EQUITY diagnostics endpoint pending)",
 };
-const TRADING_PAGES = new Set<QuantPageId>(["portfolio", "manual", "attribution", "exchanges", "risk", "trader"]);
 
 function marketReplay() {
   const query = new URLSearchParams(location.hash.split("?")[1]);
@@ -429,7 +416,7 @@ function UsEquityMarketWorkspace() {
             {activeBar.session_status && <span translate="no">{activeBar.session_status}</span>}
           </span>}
         </div>
-        <EquityCandlesChart klines={klines} locale={locale} onInspect={setHover}
+        <EquityCandlesChart klines={klines} flows={flows} locale={locale} onInspect={setHover}
           label={`${baseline?.venue_symbol ?? "US_EQUITY"} canonical 1m`} />
         <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
           <thead className="border-y border-hairline text-ink-secondary"><tr>
@@ -672,26 +659,16 @@ function UsEquityCollectionWorkspace() {
   </section>;
 }
 
-function UsEquityPendingWorkspace({ page }: { page: QuantPageId }) {
-  const tradingPage = TRADING_PAGES.has(page);
-  const accountsQuery = useQuantQuery<{ market_type?: QuantMarketType; accounts: QuantAccount[] }>(
-    tradingPage ? "/api/quant/accounts?market_type=US_EQUITY" : null, 0, ACCOUNT_LISTS,
-  );
-  const accounts = accountsQuery?.data?.accounts;
-
+function UsEquityPendingWorkspace({ page }: { page: "signals" | "diagnostics" }) {
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold text-ink">{t(PAGE_LABELS[page])}</h2>
       <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
       <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary">{t("quant.usEquity.statusUnavailable")}</span>
     </div>
-    {accountsQuery?.error && <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{accountsQuery.error}</p>}
     <div role="status" className="space-y-2 rounded-xl border border-hairline bg-card p-5 text-sm text-ink-secondary">
-      <p>{t("quant.usEquity.awaitingWorkspace", { dependency: US_EQUITY_WORKSPACE_DEPENDENCY[page] })}</p>
-      {tradingPage && <p className="text-xs">{t("quant.usEquity.shadowDefaultNotice")}</p>}
-      {tradingPage && accounts && <p className="text-xs">
-        {t("quant.account")}: {accounts.length ? accounts.map((item) => item.name).join(", ") : t("quant.noAccounts")}
-      </p>}
+      <p>{t("quant.usEquity.awaitingWorkspace", { dependency: US_EQUITY_PENDING_DEPENDENCY[page] })}</p>
+      <p className="text-xs">{t("quant.usEquity.shadowDefaultNotice")}</p>
     </div>
   </section>;
 }

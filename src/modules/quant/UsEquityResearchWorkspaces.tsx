@@ -59,6 +59,22 @@ type EquityReadiness = {
   orders_authorized: false;
   metrics: Record<string, unknown> | null;
   holdout: { state?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
+  live_admission?: {
+    state: "LIVE_ELIGIBLE" | "READY_FOR_LIVE_REVIEW" | "BLOCKED";
+    formal_review_evidence: {
+      scope?: "US_EQUITY";
+      instrument_id?: string;
+      holdout_id?: string;
+      holdout_job_id?: string;
+      holdout_report_hash?: string;
+      evidence_hash?: string;
+      baseline?: QuantEquityBaseline;
+      holdout_window?: unknown;
+    } | null;
+    formal_review_id: string | null;
+    blockers: string[];
+    orders_authorized: false;
+  };
   baseline?: QuantEquityBaseline | null;
   replay: {
     state?: string;
@@ -514,6 +530,10 @@ export function UsEquityStrategyWorkspace() {
   const [topicKey, setTopicKey] = useState<TopicKey>("ES01");
   const [researchMode, setResearchMode] = useState<"AI_DSL" | "AI_PYTHON">("AI_DSL");
   const [rosterId, setRosterId] = useState("");
+  const [referenceId, setReferenceId] = useState("");
+  const [benchmarkId, setBenchmarkId] = useState("");
+  const [cryptoSource, setCryptoSource] = useState<"" | QuantSource>("");
+  const [cryptoSymbol, setCryptoSymbol] = useState("");
   const [startDate, setStartDate] = useState(() => isoDateDaysAgo(7));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
   const [factorNames, setFactorNames] = useState("BASIS_PCT,SESSION_REGULAR");
@@ -604,6 +624,12 @@ export function UsEquityStrategyWorkspace() {
             research_goal: goal.trim() || `${topicKey} ${researchMode} evaluation`,
             research_mode: researchMode,
             ...(rosterId ? { roster_id: rosterId } : {}),
+            ...(referenceId ? { reference_instrument_id: referenceId } : {}),
+            ...(benchmarkId ? { benchmark_instrument_id: benchmarkId } : {}),
+            ...(cryptoSource && cryptoSymbol.trim() ? {
+              crypto_reference_source: cryptoSource,
+              crypto_reference_symbol: cryptoSymbol.trim().toUpperCase(),
+            } : {}),
           },
         }),
         timeoutMs: 40_000,
@@ -687,6 +713,15 @@ export function UsEquityStrategyWorkspace() {
 
   const readiness = readinessQuery?.data;
   const topics = topicsQuery?.data?.topics ?? [];
+  const selectedBaselineId = scope.instrument?.baseline?.instrument_id ?? scope.instrument?.instrument_id;
+  const crossVenueRefs = scope.instruments.filter((item) =>
+    item.instrument_type === "PERPETUAL"
+    && Boolean(scope.instrument?.underlying_id && item.underlying_id === scope.instrument.underlying_id)
+    && item.instrument_id !== selectedBaselineId,
+  );
+  const benchmarkCandidates = dedupeBaselineInstruments(scope.instruments).filter(
+    (item) => item.underlying_id !== scope.instrument?.underlying_id,
+  );
 
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="flex flex-wrap items-center gap-2">
@@ -772,6 +807,36 @@ export function UsEquityStrategyWorkspace() {
           <input className={CONTROL} value={goal} onChange={(event) => setGoal(event.target.value)} placeholder={tr("Hypothesis & cost-adjusted objective", "研究假设与扣费目标", "研究假設與扣費目標")} />
         </label>
       </div>
+      <details className="rounded-lg border border-hairline/70 px-3 py-2 text-xs">
+        <summary className="cursor-pointer text-ink-secondary">
+          {tr("Optional Topic References (ES06 Cross-Venue Basis / ES07 Crypto / ES09 Benchmark)", "按课题可选参考源（ES06 跨场所价差 / ES07 加密 / ES09 对比基准）", "按課題可選參考源（ES06 跨場所價差 / ES07 加密 / ES09 對比基準）")}
+        </summary>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Cross-Venue Perp Ref (ES06)", "跨场所永续价差参考 (ES06)", "跨場所永續價差參考 (ES06)")}
+            <select className={CONTROL} value={referenceId} onChange={(event) => setReferenceId(event.target.value)}>
+              <option value="">{tr("Default: NATIVE_MARK_ORACLE", "默认：NATIVE_MARK_ORACLE", "預設：NATIVE_MARK_ORACLE")}</option>
+              {crossVenueRefs.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}{item.dex ? `:${item.dex}` : ""}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Benchmark Underlying (ES09)", "对比基准标的 (ES09)", "對比基準標的 (ES09)")}
+            <select className={CONTROL} value={benchmarkId} onChange={(event) => setBenchmarkId(event.target.value)}>
+              <option value="">—</option>
+              {benchmarkCandidates.map((item) => <option key={item.baseline!.instrument_id} value={item.baseline!.instrument_id} translate="no">
+                {underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})
+              </option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Crypto Ref Source (ES07)", "加密参考源 (ES07)", "加密參考源 (ES07)")}
+            <select className={CONTROL} value={cryptoSource} onChange={(event) => setCryptoSource(event.target.value as "" | QuantSource)}>
+              <option value="">—</option>
+              {QUANT_SOURCES.map((src) => <option key={src} value={src}>{src}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Crypto Ref Symbol (ES07)", "加密参考标的 (ES07)", "加密參考標的 (ES07)")}
+            <input className={CONTROL} placeholder="BTC" value={cryptoSymbol} onChange={(event) => setCryptoSymbol(event.target.value)} maxLength={20} />
+          </label>
+        </div>
+      </details>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !scope.account || !scope.instrument}>
           {tr("Submit Research Task", "提交研究任务", "提交研究任務")}
@@ -813,8 +878,23 @@ export function UsEquityStrategyWorkspace() {
           </>}
         </p>}
         {readiness.gate_blockers.length > 0 && <p className="text-xs text-warning" translate="no">
-          {tr("Approval blockers", "审批阻断项", "審批阻斷項")}: {readiness.gate_blockers.join(", ")}
+          {tr("Shadow approval blockers", "影子审批阻断项", "影子審批阻斷項")}: {readiness.gate_blockers.join(", ")}
         </p>}
+        {readiness.live_admission && <div className="space-y-1 rounded-lg border border-hairline bg-raised p-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-ink">{tr("Formal Live Admission Readiness (H03 V1.4 — Separate from PASS_SHADOW & Live Authorization)", "正式实盘准入就绪度（独立于影子审批与用户实盘授权）", "正式實盤准入就緒度（獨立於影子審批與用戶實盤授權）")}</strong>
+            <span className="font-medium text-ink" translate="no">{readiness.live_admission.state} · orders_authorized=false</span>
+          </div>
+          {readiness.live_admission.formal_review_id && <p className="text-ink-secondary" translate="no">
+            formal_review_id={readiness.live_admission.formal_review_id}
+          </p>}
+          {readiness.live_admission.formal_review_evidence && <p className="text-ink-secondary" translate="no">
+            holdout={readiness.live_admission.formal_review_evidence.holdout_id?.slice(0, 8) ?? "—"} · evidence_hash={readiness.live_admission.formal_review_evidence.evidence_hash?.slice(0, 16) ?? "—"}…
+          </p>}
+          {readiness.live_admission.blockers.length > 0 && <p className="text-warning" translate="no">
+            {tr("Formal live blockers", "正式准入阻断项", "正式准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
+          </p>}
+        </div>}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
             {tr("Submit Shadow Approval", "提交影子审批 (PASS_SHADOW)", "提交影子審批 (PASS_SHADOW)")}

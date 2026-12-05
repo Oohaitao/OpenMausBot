@@ -4,7 +4,7 @@ import {
   AreaSeries, CandlestickSeries, ColorType, HistogramSeries, LineSeries, PriceScaleMode,
   createChart, createSeriesMarkers, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { QuantCandle, QuantEquityBar, QuantMarketChart, QuantMarketEvidence } from "../../../shared/quant-market";
+import type { QuantCandle, QuantEquityBar, QuantEquityInstrumentData, QuantMarketChart, QuantMarketEvidence } from "../../../shared/quant-market";
 import { useColorScheme } from "@/lib/color-scheme";
 
 export const CHART_TYPES = ["candles", "line", "area"] as const;
@@ -171,8 +171,9 @@ export function MarketChart({ data, comparison, type, overlays, evidence, marker
   return <div ref={host} role="img" aria-label={label} className="h-[300px] w-full sm:h-[380px]" />;
 }
 
-export function EquityCandlesChart({ klines, label, locale, onInspect }: {
+export function EquityCandlesChart({ klines, flows, label, locale, onInspect }: {
   klines: QuantEquityBar[];
+  flows?: QuantEquityInstrumentData["flows"];
   label: string;
   locale: string;
   onInspect: (bar: QuantEquityBar | null) => void;
@@ -205,17 +206,29 @@ export function EquityCandlesChart({ klines, label, locale, onInspect }: {
     candles.setData(klines.map((bar) => ({
       time: bar.timestamp as UTCTimestamp, open: bar.open, high: bar.high, low: bar.low, close: bar.close,
     })));
+    let nextPane = 0;
     if (klines.some((bar) => bar.volume != null)) {
-      const volume = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, 1);
+      const volume = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, ++nextPane);
       volume.setData(klines.flatMap((bar) => bar.volume == null ? [] : [{
         time: bar.timestamp as UTCTimestamp, value: bar.volume, color: bar.close >= bar.open ? up : down,
       }]));
+    }
+    const flowPoints = (flows ?? []).flatMap((point) =>
+      byTime.has(point.timestamp) && point.cvd_delta != null && Number.isFinite(point.cvd_delta)
+        ? [{ time: point.timestamp as UTCTimestamp, value: point.cvd_delta, color: point.cvd_delta >= 0 ? up : down }]
+        : [],
+    );
+    if (flowPoints.length > 0) {
+      const cvd = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, ++nextPane);
+      cvd.setData(flowPoints);
+    }
+    if (nextPane > 0) {
       chart.panes().forEach((pane, index) => pane.setStretchFactor(index === 0 ? 4 : 1));
     }
     chart.timeScale().fitContent();
     chart.subscribeCrosshairMove(({ time }) => onInspect(typeof time === "number" ? byTime.get(time) ?? null : null));
     return () => { chart.remove(); };
-  }, [klines, locale, onInspect, theme]);
+  }, [flows, klines, locale, onInspect, theme]);
 
   return <div ref={host} role="img" aria-label={label} className="h-[300px] w-full sm:h-[360px]" />;
 }

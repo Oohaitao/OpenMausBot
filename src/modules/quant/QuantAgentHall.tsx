@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { RotateCw } from "lucide-react";
-import type { QuantAccount, QuantInstrumentCatalog, QuantMarketType } from "../../../shared/quant-market";
+import type { QuantAccount, QuantInstrumentCatalog, QuantMarketCatalog, QuantMarketType } from "../../../shared/quant-market";
 import type { QuantMarketRisk } from "../../../shared/quant-trading";
 import type { RobotVisualRole } from "../../../packages/phone-protocol/src/robot-visual";
 import { AgentRobotAvatar } from "@/components/AgentRobotAvatar";
@@ -29,6 +29,7 @@ interface ProfessionalRolesResponse {
 const ROLE_LISTS = ["roles"] as const;
 const RISK_LISTS = ["accounts", "shared_collateral"] as const;
 const INSTRUMENT_LISTS = ["instruments"] as const;
+const CRYPTO_CATALOG_LISTS = ["sources", "symbols"] as const;
 const ACCOUNT_LISTS = ["accounts"] as const;
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
@@ -105,7 +106,10 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
     `/api/quant/trading/market-risk?market_type=${market}`, revision, RISK_LISTS, 30_000,
   );
   const catalogQuery = useQuantQuery<QuantInstrumentCatalog>(
-    `/api/quant/market/instruments?market_type=${market}`, revision, INSTRUMENT_LISTS, 60_000,
+    market === "US_EQUITY" ? "/api/quant/market/instruments?market_type=US_EQUITY" : null, revision, INSTRUMENT_LISTS, 60_000,
+  );
+  const cryptoCatalogQuery = useQuantQuery<QuantMarketCatalog>(
+    market === "CRYPTO" ? "/api/quant/market/catalog" : null, revision, CRYPTO_CATALOG_LISTS, 60_000,
   );
   const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(
     market === "US_EQUITY" ? "/api/quant/accounts?market_type=US_EQUITY" : null, revision, ACCOUNT_LISTS,
@@ -159,7 +163,15 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
   const activePrimary = activeInstances[0];
   const activeBound = activeInstances.length > 0;
   const risk = riskQuery?.data;
-  const instrumentCount = catalogQuery?.data?.instruments.length ?? 0;
+  const equityInstruments = catalogQuery?.data?.instruments ?? [];
+  const lockedBaselines = new Set(equityInstruments.flatMap((item) => item.baseline ? [item.baseline.instrument_id] : [])).size;
+  const cryptoSymbols = cryptoCatalogQuery?.data?.symbols.length ?? 0;
+  const catalogHeadline = market === "US_EQUITY"
+    ? (catalogQuery?.data ? `${lockedBaselines} / ${equityInstruments.length}` : "—")
+    : (cryptoCatalogQuery?.data ? `${cryptoSymbols} ${tr("symbols", "标的")}` : "—");
+  const catalogSubtext = market === "US_EQUITY"
+    ? `${tr("Baselines / instruments", "单基准 / 品种")}: ${catalogQuery?.data?.status ?? tr("unavailable", "待接入")}`
+    : `${tr("Sources", "数据源")}: ${cryptoCatalogQuery?.data?.sources.join(", ") || tr("unavailable", "待接入")}`;
 
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -215,13 +227,13 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
               {tr("Chief", "总控")}: ALPHA ({tr("shared", "共享协调")})
             </text>
 
-            <text x="274" y="48" fill="#B69AF7" fontSize="11" fontWeight="600" letterSpacing="1.2">INSTRUMENT CATALOG</text>
-            <text x="274" y="76" fill="#f8fafc" fontSize="20" fontWeight="700">{catalogQuery?.data ? instrumentCount : "—"}</text>
-            <text x="274" y="100" fill="#94a3b8" fontSize="11">
-              {tr("Catalog status", "目录状态")}: {catalogQuery?.data?.status ?? tr("unavailable", "待接入")}
+            <text x="274" y="48" fill="#B69AF7" fontSize="11" fontWeight="600" letterSpacing="1.2">
+              {market === "US_EQUITY" ? "CANONICAL CATALOG" : "CRYPTO CATALOG"}
             </text>
+            <text x="274" y="76" fill="#f8fafc" fontSize="20" fontWeight="700">{catalogHeadline}</text>
+            <text x="274" y="100" fill="#94a3b8" fontSize="11">{catalogSubtext}</text>
             <text x="274" y="122" fill="#94a3b8" fontSize="11">
-              {tr("Quotes & bars", "行情与K线")}: {tr("Read-only bound", "只读真实源")}
+              {market === "US_EQUITY" ? tr("Single baseline per underlying", "每标的唯一基准 K 线/流向") : tr("Read-only bound", "只读真实源")}
             </text>
 
             <text x="524" y="48" fill="#A3E635" fontSize="11" fontWeight="600" letterSpacing="1.2">ACCOUNT &amp; RISK</text>
@@ -266,6 +278,8 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
             const primary = instances[0];
             const bound = instances.length > 0;
             const selected = selectedRole === role;
+            const roleDanger = taskRisk(primary?.latest_task_state) === "danger";
+            const ringColor = !bound ? "#71717A" : roleDanger ? "#EF4444" : (role === "approval" && (risk?.shared_collateral.length ?? 0) > 0) ? "#FBBF24" : spec.color;
             const stateText = bound ? (primary?.latest_task_state ?? tr("Idle", "待机")) : tr("Pending", "待接入");
             const dx = 480 - spec.x;
             const dy = 342 - spec.y;
@@ -310,8 +324,8 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
                 <circle cx="-6.6" cy="9.2" r="1.2" fill="#0f172a" /><circle cx="7.4" cy="9.2" r="1.2" fill="#0f172a" />
                 <path d="M -5 16 Q 0 20 5 16" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" fill="none" />
                 {/* Thin status ring + centered fixed non-rotating role logo */}
-                <circle cx="0" cy="-24" r="15" fill="#050506" fillOpacity="0.82" stroke={spec.color} strokeOpacity="0.28" strokeWidth="1.8" />
-                <circle cx="0" cy="-24" r="15" fill="none" stroke={bound ? spec.color : "#71717A"} strokeWidth="2.2"
+                <circle cx="0" cy="-24" r="15" fill="#050506" fillOpacity="0.82" stroke={ringColor} strokeOpacity="0.28" strokeWidth="1.8" />
+                <circle cx="0" cy="-24" r="15" fill="none" stroke={ringColor} strokeWidth="2.2"
                   strokeDasharray={bound ? "36 60" : "12 84"} strokeLinecap="round" />
                 <g transform="translate(0 -24) scale(0.72)" fill="none" stroke={spec.color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d={spec.logoPath} />
