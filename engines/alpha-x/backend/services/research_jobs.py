@@ -290,7 +290,9 @@ def submit_equity_job(owner, submission, request_key):
                                              'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
                                                                   'token_budget': config.token_budget,
                                                                   'python_enabled': config.python_enabled,
-                                                                  'python_timeout_seconds': config.python_timeout_seconds},
+                                                                  'python_timeout_seconds': config.python_timeout_seconds,
+                                                                  'minimum_total_trades': config.minimum_total_trades,
+                                                                  'minimum_final_net_return_percent': config.minimum_final_net_return_percent},
                                              'product': product, 'topic': topic}}
         request.update(market_type='US_EQUITY', market_source=product['venue'], symbol=product['venue_symbol'])
         job_id = insert_job(connection, owner, account.id, 'RESEARCH', request, result, key)
@@ -642,20 +644,32 @@ def run_once():
             identifier = str(uuid5(NAMESPACE_URL, 'openmausbot:equity-research:' + job['id']))
             template = str(uuid5(NAMESPACE_URL, 'openmausbot:research-template:' + identifier))
             definition = report['strategy']['definition']
+            evaluation = str(uuid5(NAMESPACE_URL, 'openmausbot:equity-evaluation:' + job['id']))
+            ready = report['train_gate']['state'] == 'PASSED'
+            report.update(strategy_version_id=identifier, research_job_id=job['id'],
+                          replay_hash=digest(report['segments']['rolling_replay']))
             args = {'id': identifier, 'template': template, 'owner': job['owner_id'], 'code': f'omb_{identifier}',
                     'name': definition['name'], 'family': definition['family'], 'created': _utc(),
-                    'definition': canonical_json(definition), 'hash': report['strategy']['definition_hash']}
+                    'definition': canonical_json(definition), 'hash': report['strategy']['definition_hash'],
+                    'evaluation': evaluation, 'dataset_hash': report['dataset_hash'], 'cost_hash': report['cost_model_hash'],
+                    'evaluator': report['evaluator_version'], 'report': canonical_json(report),
+                    'version_state': 'BACKTESTED' if ready else 'DRAFT', 'evaluation_state': 'SUPPORTED' if ready else 'REJECTED'}
             connection.execute(text("""
                 INSERT INTO adaptive_strategy_templates (id, owner_id, code, name, family, source_type, created_at)
                 VALUES (:template, :owner, :code, :name, :family, 'research', :created)
             """), args)
             connection.execute(text("""
                 INSERT INTO adaptive_strategy_versions (id, template_id, owner_id, version, definition,
-                    definition_hash, state, created_at)
-                VALUES (:id, :template, :owner, 1, CAST(:definition AS json), :hash, 'DRAFT', :created)
+                    definition_hash, state, evaluation_id, created_at)
+                VALUES (:id, :template, :owner, 1, CAST(:definition AS json), :hash, :version_state, :evaluation, :created)
             """), args)
-            report['strategy_version_id'] = identifier
-            report['replay_hash'] = digest(report['segments'])
+            connection.execute(text("""
+                INSERT INTO adaptive_strategy_validation_runs (id, owner_id, strategy_version_id, strategy_hash, dataset_hash,
+                    cost_model_hash, evaluator_version, state, report, created_at)
+                VALUES (:evaluation, :owner, :id, :hash, :dataset_hash, :cost_hash, :evaluator,
+                    :evaluation_state, CAST(:report AS json), :created)
+            """), args)
+            report['evaluation_id'] = evaluation
         if report is not None:
             result.update(report=report, conclusion=report['state'])
             if report.get('dataset_hash'):

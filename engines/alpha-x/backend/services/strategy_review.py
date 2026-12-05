@@ -16,7 +16,7 @@ from services.news_publication import owns_ecosystem_dispatch
 from services.professional_quant import run_professional
 from services.research_budget import deadline
 from services.research_jobs import account_research_fenced
-from services.research_topics import TOPIC_KEYS
+from services.research_topics import EQUITY_TOPICS, TOPIC_KEYS
 from services.rolling_evaluation import verify_report
 from services.strategy_backtester import VALIDATION_COST_POLICY
 from services.strategy_schema import Strict
@@ -67,7 +67,9 @@ def _policy(connection, account):
     return ApprovalPolicy.model_validate(policy)
 
 
-def _evidence(connection, owner, account, version_id, *, lock=False, approved=False):
+def _evidence(connection, owner, account, version_id, *, lock=False, approved=False, market_type='CRYPTO'):
+    if market_type == 'US_EQUITY':
+        return _equity_evidence(connection, owner, account, version_id, lock=lock)
     require_owned_account(account, owner, connection=connection)
     params = {'owner': owner, 'account': account, 'version': version_id}
     if lock:
@@ -176,58 +178,88 @@ def readiness(owner, account, version_id):
     }
 
 
+def _equity_evidence(connection, owner, account, version_id, *, lock=False):
+    require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+    values = {'owner': owner, 'account': account, 'version': version_id}
+    suffix = ' FOR UPDATE OF v' if lock else ''
+    version = connection.execute(text("""
+        SELECT v.definition, v.definition_hash, v.state AS version_state,
+               e.id AS evaluation_id, e.report, e.state AS evaluation_state, e.strategy_hash, e.dataset_hash,
+               e.cost_model_hash, e.evaluator_version, a.execution_mode, a.engine_type
+        FROM adaptive_strategy_versions v
+        JOIN accounts a ON a.id=:account AND a.user_id=:owner AND a.market_type='US_EQUITY'
+        LEFT JOIN adaptive_strategy_validation_runs e ON e.id=v.evaluation_id
+            AND e.strategy_version_id=v.id AND e.owner_id=v.owner_id
+        WHERE v.id=:version AND v.owner_id=:owner AND v.deleted_at IS NULL
+            AND v.definition->>'market_type'='US_EQUITY' AND v.definition->>'account_id'=CAST(:account AS text)
+    """ + suffix), values).mappings().one_or_none()
+    if version is None:
+        raise HTTPException(404, 'Equity strategy version not found')
+    policy = _policy(connection, account)
+    report = version.report or {}
+    segment = report.get('segments', {}).get('rolling_replay')
+    blockers = []
+    if version.execution_mode != 'SHADOW' or version.engine_type != 'FACTOR_DRIVEN':
+        blockers.append('EQUITY_SHADOW_ACCOUNT_REQUIRED')
+    if account_research_fenced(connection, account):
+        blockers.append('RESEARCH_ACCOUNT_FENCED')
+    if policy.shadow_required:
+        blockers.append('ACCOUNT_POLICY_REQUIRES_OBSERVED_SHADOW_TRADES')
+    if version.version_state not in {'BACKTESTED', 'APPROVED'} or version.evaluation_state != 'SUPPORTED':
+        blockers.append('REVIEW_VALIDATION_REQUIRED')
+    if digest(version.definition) != version.definition_hash or version.strategy_hash != version.definition_hash:
+        blockers.append('STRATEGY_HASH_MISMATCH')
+    if (not segment or report.get('state') != 'REPLAYED' or report.get('replay_hash') != digest(segment)
+            or report.get('strategy_hash') != version.definition_hash
+            or report.get('instrument_id') != version.definition['instrument_id']
+            or report.get('dataset_hash') != version.dataset_hash or report.get('cost_model_hash') != version.cost_model_hash
+            or report.get('evaluator_version') != version.evaluator_version):
+        blockers.append('EQUITY_REPLAY_EVIDENCE_UNAVAILABLE')
+    if report.get('train_gate', {}).get('state') != 'PASSED' or report.get('train_gate', {}).get('reasons'):
+        blockers.append('CONFIGURED_REPLAY_GATE_FAILED')
+    topic = report.get('topic_key')
+    if topic not in {row[0] for row in EQUITY_TOPICS}:
+        blockers.append('STRATEGY_TOPIC_INVALID')
+    if not connection.execute(text("""
+        SELECT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs
+          WHERE id=:job AND owner_id=:owner AND account_id=:account AND state='COMPLETED'
+            AND request->>'market_type'='US_EQUITY' AND result->'report'->>'strategy_version_id'=:version)
+    """), {**values, 'job': report.get('research_job_id')}).scalar_one():
+        blockers.append('ACCOUNT_RESEARCH_EVIDENCE_REQUIRED')
+    bundle = digest({'definition_hash': version.definition_hash, 'evaluation_id': version.evaluation_id,
+                     'report_hash': digest(report), 'approval_policy': policy.model_dump()})
+    return {**dict(version), 'report': report, 'strategy_version_id': version_id, 'market_type': 'US_EQUITY',
+            'topic': topic, 'policy': policy, 'bundle_hash': bundle, 'blockers': blockers,
+            'metrics': segment.get('metrics') if segment else None}
+
+
 def equity_readiness(owner, account, version_id):
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
-        require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
-        params = {'owner': owner, 'account': account, 'version': version_id}
-        version = connection.execute(text("""
-            SELECT id, state, definition, definition_hash FROM adaptive_strategy_versions
-            WHERE id=:version AND owner_id=:owner AND deleted_at IS NULL
-                AND definition->>'market_type'='US_EQUITY' AND definition->>'account_id'=CAST(:account AS text)
-        """), params).mappings().one_or_none()
-        if version is None:
-            raise HTTPException(404, 'Equity strategy version not found')
-        report = connection.execute(text("""
-            SELECT result->'report' FROM adaptive_strategy_research_jobs
-            WHERE owner_id=:owner AND account_id=:account AND state='COMPLETED' AND request->>'market_type'='US_EQUITY'
-                AND result->'report'->>'strategy_version_id'=:version
-            ORDER BY finished_at DESC, id DESC LIMIT 1
-        """), params).scalar_one_or_none()
+        evidence = _equity_evidence(connection, owner, account, version_id)
         holdout = connection.execute(text("""
             SELECT result->'report' FROM adaptive_strategy_research_jobs
             WHERE owner_id=:owner AND account_id=:account AND state='COMPLETED'
                 AND result->>'operation'='EQUITY_HOLDOUT'
                 AND result->'holdout'->>'strategy_version_id'=:version
             ORDER BY finished_at DESC, id DESC LIMIT 1
-        """), params).scalar_one_or_none()
-    blockers = []
-    if not holdout or holdout.get('strategy_hash') != version.definition_hash or not holdout.get('qualified'):
-        blockers.append('INDEPENDENT_OOS_UNVERIFIED')
-    else:
-        blockers.append('EQUITY_APPROVAL_EXECUTION_GATE_UNAVAILABLE')
-    if holdout and holdout.get('qualification_blockers'):
-        blockers.extend(holdout['qualification_blockers'])
-    if not report or report.get('strategy_hash') != version.definition_hash:
-        blockers.append('EQUITY_REPLAY_EVIDENCE_UNAVAILABLE')
-    else:
-        if (report.get('corporate_action_evidence') or {}).get('status') != 'VERIFIED':
-            blockers.append('CORPORATE_ACTION_COVERAGE_UNVERIFIED')
-        if report.get('funding_coverage_verified') is False:
-            blockers.append('FUNDING_SETTLEMENT_COVERAGE_UNVERIFIED')
+        """), {'owner': owner, 'account': account, 'version': version_id}).scalar_one_or_none()
+    report = evidence['report']
+    configured = owns_ecosystem_dispatch()
     return {'market_type': 'US_EQUITY', 'account_id': account, 'strategy_version_id': version_id,
-            'instrument_id': version.definition['instrument_id'], 'version_state': version.state,
-            'gate_blockers': list(dict.fromkeys(blockers)), 'can_submit': False,
-            'holdout': {'state': holdout['state'], 'out_of_sample': holdout.get('out_of_sample', False),
-                        'qualified': holdout.get('qualified', False), 'windows': holdout.get('windows')} if holdout else None,
-            'replay': {'state': report['state'], 'dataset_hash': report['dataset_hash'],
-                       'cost_model_hash': report['cost_model_hash'], 'windows': report['windows']} if report else None}
+            'instrument_id': evidence['definition']['instrument_id'], 'version_state': evidence['version_state'],
+            'evaluation_id': evidence['evaluation_id'], 'gate_blockers': evidence['blockers'],
+            'can_submit': configured and not evidence['blockers'], 'dispatcher_configured': configured,
+            'approval_scope': 'SHADOW', 'orders_authorized': False, 'metrics': evidence['metrics'],
+            'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
+            'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
+                       'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence')} if report else None}
 
 
-def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None):
+def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None, market_type='CRYPTO'):
     if not owns_ecosystem_dispatch():
         raise ValueError('ECOSYSTEM_DISPATCH_DISABLED')
     with strategy_write_engine().begin() as connection:
-        evidence = _evidence(connection, owner, account, version_id, lock=True)
+        evidence = _evidence(connection, owner, account, version_id, lock=True, market_type=market_type)
         if expected_evaluation is not None and evidence['evaluation_id']!=expected_evaluation:
             return {'state':'UNAVAILABLE','gate_blockers':['CURRENT_EVALUATION_CHANGED']}
         if expected_evaluation is not None and not connection.execute(text("""
@@ -260,7 +292,8 @@ def submit_review(owner, account, version_id, *, automatic=False, expected_evalu
                 payload, result, created_at)
             VALUES (:job,:owner,:account,'approval','REQUESTED',:key,CAST(:payload AS json),'{}',:now)
         '''), {**args, 'job': job, 'key': 'openmausbot:review:' + args['id'],
-               'payload': canonical_json({'review_id': args['id'], 'strategy_version_id': version_id})})
+               'payload': canonical_json({'review_id': args['id'], 'strategy_version_id': version_id,
+                                          **({'market_type': market_type} if market_type != 'CRYPTO' else {})})})
     return {'review_id': args['id'], 'state': 'REQUESTED'}
 
 
@@ -360,10 +393,14 @@ def _binding_blockers(job, evidence):
 
 
 def _approve(connection, evidence, args):
-    connection.execute(text('''
+    equity = evidence.get('market_type') == 'US_EQUITY'
+    prior_state = 'BACKTESTED' if equity else 'SHADOW_VALIDATED'
+    updated = connection.execute(text('''
         UPDATE adaptive_strategy_versions SET state='APPROVED',approved_at=:stamp
-        WHERE id=:version AND owner_id=:owner AND state IN ('SHADOW_VALIDATED','APPROVED')
-    '''), args)
+        WHERE id=:version AND owner_id=:owner AND state IN (:prior_state,'APPROVED')
+    '''), {**args, 'prior_state': prior_state})
+    if updated.rowcount != 1:
+        raise ValueError('STRATEGY_STATE_CHANGED')
     connection.execute(text('''
         INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
         VALUES (:id,:account,:version,'SHADOW_PROBATION',CAST(:proof AS json),:stamp)
@@ -372,7 +409,7 @@ def _approve(connection, evidence, args):
         WHERE adaptive_execution_admissions.evidence ->> 'review_id' IS DISTINCT FROM :review
     '''), {**args, 'id': str(uuid4()), 'proof': canonical_json({
         'review_id': args['review'], 'approved_at': args['now'], 'policy_hash': evidence['bundle_hash']})})
-    for topic in TOPIC_KEYS:
+    for topic in ((evidence['topic'],) if equity else TOPIC_KEYS):
         connection.execute(text('''
             INSERT INTO adaptive_strategy_pool_seats (id,account_id,owner_id,topic_key,revision,created_at,updated_at)
             VALUES (:id,:account,:owner,:topic,0,:stamp,:stamp)
@@ -390,7 +427,8 @@ def _approve(connection, evidence, args):
         ON CONFLICT (event_key) DO NOTHING
     '''), {**args, 'id': str(uuid4()), 'key': 'approval:' + args['review'], 'event': canonical_json({
         'review_id': args['review'], 'evaluation_id': evidence['evaluation_id'],
-        'definition_hash': evidence['definition_hash'], 'admission_state': 'SHADOW_PROBATION'})})
+        'definition_hash': evidence['definition_hash'], 'admission_state': 'SHADOW_PROBATION',
+        **({'market_type': 'US_EQUITY', 'instrument_id': evidence['definition']['instrument_id']} if equity else {})})})
 
 
 def _evaluate(job, evidence, turns):
@@ -400,6 +438,13 @@ def _evaluate(job, evidence, turns):
         'windows', 'train_gate', 'risk_policy', 'risk_policy_version', 'holding_policy', 'validation_cost_policy',
         'funding_status', 'dataset_hash', 'factor_provenance_hash', 'replay_hash')}
     review_id = job['payload']['review_id']
+    equity = evidence.get('market_type') == 'US_EQUITY'
+    scope = {'owner_id': job['owner_id'], 'account_id': job['account_id'],
+             'instrument_id': evidence['definition']['instrument_id']} if equity else {}
+    if equity:
+        report_summary.update(corporate_action_evidence=report.get('corporate_action_evidence'),
+                              funding_coverage_verified=report.get('funding_coverage_verified'),
+                              cost_evidence=report.get('cost_evidence'))
     facts = {'review_id': review_id, 'strategy_version_id': evidence['strategy_version_id'],
              'definition_hash': evidence['definition_hash'], 'definition': evidence['definition'],
              'evaluation_id': evidence['evaluation_id'], 'evaluation_hash': job['evaluation_hash'],
@@ -414,10 +459,13 @@ def _evaluate(job, evidence, turns):
                 break
             output, receipt = run_professional('approval', f'quant-review-{review_id}-{round_no}',
                 'Review this immutable strategy and replay evidence. Use only the supplied references. '
-                'Record limitations and unresolved checks explicitly. A model opinion cannot grant live execution.',
+                'Record limitations and unresolved checks explicitly. A model opinion cannot grant live execution. '
+                + ('Only PASS_SHADOW is an allowed pass for US_EQUITY. This configured-window replay is exploratory.' if equity else ''),
                 {**facts, 'discussion': turns}, ReviewOutput.model_json_schema(), remaining,
-                business_ref={'module': 'quant', 'kind': 'strategy_review', 'id': review_id})
+                business_ref={'module': 'quant', 'kind': 'strategy_review', 'id': review_id}, **scope)
             output = ReviewOutput.model_validate(output).model_dump()
+            if equity and output['decision'] == 'PASS_LIVE_ELIGIBLE':
+                output = {**output, 'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': ['EQUITY_REVIEW_SHADOW_ONLY']}
             if not set(output['evidence_refs']) <= known:
                 raise ValueError('REVIEW_EVIDENCE_REFERENCE_INVALID')
             remaining -= receipt['charged_tokens']
@@ -436,7 +484,7 @@ def _evaluate(job, evidence, turns):
                 'Request a new research job when an experiment or rule revision is required. '
                 'Do not claim to have executed experiments or grant execution authorization.',
                 {**facts,'challenge':output,'discussion':turns}, ReviewResponse.model_json_schema(), remaining,
-                business_ref={'module':'quant','kind':'strategy_review','id':review_id})
+                business_ref={'module':'quant','kind':'strategy_review','id':review_id}, **scope)
             response = ReviewResponse.model_validate(response).model_dump()
             if not set(response['evidence_refs']) <= known:
                 raise ValueError('RESEARCH_RESPONSE_REFERENCE_INVALID')
@@ -464,10 +512,11 @@ def run_review_once():
         return False
     owner, account = job['owner_id'], job['account_id']
     version, review = job['payload']['strategy_version_id'], job['payload']['review_id']
+    market_type = job['payload'].get('market_type', 'CRYPTO')
     turns, error = [], None
     try:
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
-            evidence = _evidence(connection, owner, account, version)
+            evidence = _evidence(connection, owner, account, version, market_type=market_type)
         blockers = _binding_blockers(job, evidence)
         decision = ({'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': blockers} if blockers
                     else _evaluate(job, evidence, turns))
@@ -486,7 +535,7 @@ def run_review_once():
         state = 'FAILED' if error else 'REVISION_REQUIRED' if decision['decision'] == 'REVISE' else 'REJECTED'
         if decision['decision'] in {'PASS_SHADOW', 'PASS_LIVE_ELIGIBLE'} and not decision.get('gate_blockers'):
             try:
-                evidence = _evidence(connection, owner, account, version, lock=True)
+                evidence = _evidence(connection, owner, account, version, lock=True, market_type=market_type)
                 blockers = _binding_blockers(job, evidence)
                 if blockers:
                     decision['gate_blockers'] = blockers

@@ -1,5 +1,6 @@
 """Generate and evaluate drafts using the existing research role and strategy DSL."""
 import time
+from types import SimpleNamespace
 from typing import Annotated
 
 from pydantic import Field, create_model
@@ -227,5 +228,13 @@ def run_equity_research(connection, request, snapshot, job):
         initial=snapshot['initial_equity'], fee_rate=request.fee_rate, slippage=request.slippage, risk_policy=snapshot['risk'],
         prepared=prepared,
     )
+    if report['state'] == 'REPLAYED':
+        from services.rolling_evaluation import configured_gate
+
+        gate_request = SimpleNamespace(start=request.start, end=request.end, initial_equity=snapshot['initial_equity'])
+        report.update(train_gate=configured_gate(report['segments']['rolling_replay'], gate_request,
+                                                SimpleNamespace(**snapshot['effective_budget'])),
+                      risk_policy=snapshot['risk'], risk_policy_version=digest(snapshot['risk']),
+                      topic_key=request.topic_key)
     return {**report, 'strategy': strategy, 'fee_source': request.cost_source,
             **({'experiment': experiment} if experiment else {})}, receipt

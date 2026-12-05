@@ -59,7 +59,7 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
             JOIN adaptive_strategy_research_jobs AS job ON job.owner_id=version.owner_id
               AND job.result->'report'->>'strategy_version_id'=version.id
             WHERE version.id=:version AND version.owner_id=:owner AND version.deleted_at IS NULL
-              AND version.state='DRAFT' AND version.definition->>'market_type'='US_EQUITY'
+              AND version.state IN ('DRAFT','BACKTESTED','APPROVED') AND version.definition->>'market_type'='US_EQUITY'
               AND version.definition->>'account_id'=:account_key AND job.account_id=:account
               AND job.state='COMPLETED' AND job.request->>'market_type'='US_EQUITY'
             FOR SHARE OF version,job

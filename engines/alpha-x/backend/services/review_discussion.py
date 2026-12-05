@@ -8,10 +8,10 @@ from database.connection import read_engine
 from services.account_scope import require_owned_account
 
 
-def discussion_thread(owner, account, selected):
+def discussion_thread(owner, account, selected, *, market_type='CRYPTO'):
     scope = {'owner': owner, 'account': account}
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=market_type)
         reviews = {row['id']: dict(row) for row in connection.execute(text("""
             SELECT r.id,r.strategy_version_id,r.state,r.turns,r.decision,r.created_at,r.closed_at,
                 e.report->>'research_job_id' AS research_job_id

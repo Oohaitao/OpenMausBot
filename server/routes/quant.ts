@@ -258,7 +258,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/review-research": { upstream: "/strategy/review-research",
     body: z.object({ account_id: signalId, review_id: z.uuid() }).strict(), account: true },
   "/api/quant/strategy/review": { upstream: "/strategy/review",
-    body: z.object({ account_id: signalId, strategy_version_id: z.uuid() }).strict(), account: true },
+    body: z.object({ account_id: signalId, strategy_version_id: z.uuid(), market_type: marketType.optional() }).strict(), account: true },
   "/api/quant/strategy/match": { upstream: "/strategy/match", body: z.object({
     account_id: signalId, source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
   }).strict(), account: true },
@@ -356,7 +356,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/match-preview": { upstream: "/strategy/match-preview",
     query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/) }), account: true },
   "/api/quant/strategy/review-discussion": { upstream: "/strategy/review-discussion",
-    query: strategyAccount.extend({ review_id: z.uuid() }), account: true },
+    query: strategyAccount.extend({ review_id: z.uuid(), market_type: marketType.optional() }), account: true },
   "/api/quant/strategy/review-readiness": { upstream: "/strategy/review-readiness", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/revalidation": { upstream: "/strategy/revalidation", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },

@@ -226,6 +226,7 @@ class ReviewRevision(BaseModel):
 
 
 class ReviewSubmission(BaseModel):
+    market_type: MarketType = 'CRYPTO'
     account_id: int = Field(gt=0, le=2147483647)
     strategy_version_id: UUID
 
@@ -684,8 +685,9 @@ def strategy_publish_match(payload: MatchPublication, x_quant_user_id: QuantUser
 
 
 @app.get('/strategy/review-discussion')
-def strategy_review_discussion(account_id: AccountId, review_id: UUID, x_quant_user_id: QuantUserId):
-    return discussion_thread(x_quant_user_id, account_id, str(review_id))
+def strategy_review_discussion(account_id: AccountId, review_id: UUID, x_quant_user_id: QuantUserId,
+                               market_type: MarketType = 'CRYPTO'):
+    return discussion_thread(x_quant_user_id, account_id, str(review_id), market_type=market_type)
 
 
 @app.get('/strategy/review-readiness')
@@ -701,7 +703,7 @@ def strategy_review_submission(payload: ReviewSubmission, x_quant_user_id: Quant
     if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
         raise HTTPException(503, 'Strategy writer is not configured')
     try:
-        return submit_review(x_quant_user_id, payload.account_id, str(payload.strategy_version_id))
+        return submit_review(x_quant_user_id, payload.account_id, str(payload.strategy_version_id), market_type=payload.market_type)
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
 
