@@ -7,12 +7,28 @@ from sqlalchemy import text
 
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
+from services.canonical_market.source import require_market_instrument
 from services.evidence_hash import canonical_json, digest
 from services.strategy_backtester import EVALUATOR_VERSION, VALIDATION_COST_POLICY
 from services.validation_batches import require_member
 
 
 EQUITY_RESERVATION = 'EQUITY_FUTURE_HOLDOUT_RESERVATION'
+
+
+def equity_holdout_overlaps(connection, owner, instrument, start, end):
+    return connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM adaptive_validation_exposures AS exposure
+            LEFT JOIN quant_market_instruments AS saved
+              ON saved.instrument_id = exposure.payload->>'instrument_id' AND saved.market_type = 'US_EQUITY'
+            WHERE exposure.owner_id = :owner AND exposure.payload->>'exposure_reason' = :reason
+              AND exposure.window_start < :end AND exposure.window_end > :start
+              AND (exposure.payload->>'instrument_id' = :instrument
+                   OR COALESCE(exposure.payload->>'underlying_id', saved.underlying_id) = :underlying)
+        )
+    """), {'owner': owner, 'reason': EQUITY_RESERVATION, 'start': start, 'end': end,
+           'instrument': instrument['instrument_id'], 'underlying': instrument['underlying_id']}).scalar_one()
 
 
 def _equity_holdout(connection, owner, holdout_id):
@@ -83,15 +99,8 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
                 or dataset.get('training_cutoff') != request['end'] or request['end'] > start):
             raise ValueError('EQUITY_HOLDOUT_TRAINING_EVIDENCE_MISMATCH')
 
-        scope = {'owner': owner, 'instrument': instrument, 'start': start, 'end': end,
-                 'reason': EQUITY_RESERVATION}
-        if connection.execute(text("""
-            SELECT EXISTS (
-                SELECT 1 FROM adaptive_validation_exposures
-                WHERE owner_id=:owner AND payload->>'exposure_reason'=:reason
-                  AND payload->>'instrument_id'=:instrument AND window_start<:end AND window_end>:start
-            )
-        """), scope).scalar_one():
+        product = require_market_instrument('US_EQUITY', instrument, connection=connection)
+        if equity_holdout_overlaps(connection, owner, product, start, end):
             raise ValueError('EQUITY_HOLDOUT_WINDOW_ALREADY_RESERVED')
 
         reserved_at = connection.execute(text("""
@@ -100,6 +109,7 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
         if start <= reserved_at:
             raise ValueError('EQUITY_HOLDOUT_WINDOW_MUST_BE_FUTURE')
         payload = {**intent, 'holdout_id': holdout_id, 'instrument_id': instrument, 'market_type': 'US_EQUITY',
+                   'underlying_id': product['underlying_id'],
                    'exposure_reason': EQUITY_RESERVATION, 'reserved_at': reserved_at,
                    'training_job_id': evidence['training_job_id'], 'definition_hash': strategy_hash,
                    'training_dataset_hash': report['dataset_hash'], 'training_cutoff': dataset['training_cutoff'],
@@ -113,7 +123,8 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
             SELECT :id,:owner,:version,:symbol,:source,:start,:end,:family,CAST(:payload AS json),:created
             WHERE :start > EXTRACT(EPOCH FROM clock_timestamp())
             RETURNING id
-        """), {**scope, 'id': holdout_id, 'version': version_id, 'symbol': request['symbol'],
+        """), {'owner': owner, 'start': start, 'end': end, 'id': holdout_id,
+               'version': version_id, 'symbol': request['symbol'],
                'source': request['market_source'], 'family': digest(definition['family']),
                'payload': canonical_json(payload),
                'created': datetime.fromtimestamp(reserved_at, timezone.utc).isoformat()}).scalar_one_or_none()

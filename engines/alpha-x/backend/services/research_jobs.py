@@ -27,7 +27,7 @@ from services.research_configuration_contract import ResearchConfig
 from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
-from services.validation_exposure import EQUITY_RESERVATION, read_equity_holdout
+from services.validation_exposure import equity_holdout_overlaps, read_equity_holdout
 from services.quant_memory import publish_research_memory
 
 
@@ -268,13 +268,7 @@ def submit_equity_job(owner, submission, request_key):
             if existing.result.get('intent_hash') != intent:
                 raise ValueError('RESEARCH_REQUEST_CONFLICT')
             return {'state': existing.state, 'job_id': existing.id, 'market_type': 'US_EQUITY'}
-        if connection.execute(text('''
-            SELECT EXISTS (SELECT 1 FROM adaptive_validation_exposures
-                WHERE owner_id=:owner AND payload->>'exposure_reason'=:reason
-                  AND payload->>'instrument_id'=:instrument
-                  AND window_start<:end AND window_end>:start)
-        '''), {'owner': owner, 'reason': EQUITY_RESERVATION, 'instrument': submission.instrument_id,
-               'start': submission.start, 'end': submission.end}).scalar_one():
+        if equity_holdout_overlaps(connection, owner, product, submission.start, submission.end):
             raise ValueError('EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT')
         limits = configured_limits(connection, account.id, product['venue'], account.max_leverage).model_dump()
         raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),

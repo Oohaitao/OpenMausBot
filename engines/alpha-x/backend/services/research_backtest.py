@@ -336,7 +336,7 @@ def _equity_holdout_causal_coverage(definition, bars, features):
 
 
 def replay_equity_holdout(connection, instrument, strategy, features, *, reservation, start, end, as_of,
-                          initial, fee_rate, slippage, risk_policy):
+                          initial, fee_rate, slippage, risk_policy, requires_issuer_actions=False):
     from services.research_dataset import prepare_equity_replay
 
     frozen = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
@@ -376,12 +376,15 @@ def replay_equity_holdout(connection, instrument, strategy, features, *, reserva
     if segment.get('signal_diagnostics', {}).get('risk_atr_unavailable', 0):
         blockers.append('EQUITY_HOLDOUT_RISK_INPUT_COVERAGE_INCOMPLETE')
     actions = report['corporate_action_evidence']
-    if actions['status'] != 'VERIFIED':
+    perpetual = instrument['instrument_type'] == 'PERPETUAL'
+    issuer_coverage_required = requires_issuer_actions or not perpetual
+    if issuer_coverage_required and actions['status'] != 'VERIFIED':
         blockers.append(actions['reason'])
-    if instrument['instrument_type'] == 'PERPETUAL' and report['funding_coverage_verified'] is not True:
+    if perpetual and report['funding_coverage_verified'] is not True:
         blockers.append('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE')
     return {**report, **scope, 'out_of_sample': True, 'independent': True, 'qualified': not blockers,
             'qualification_blockers': blockers, 'causal_coverage': coverage,
+             'issuer_action_coverage_required': issuer_coverage_required,
             'validation_independence': {'independent': True, 'selection_consumed': False, **proof},
             'windows': {'oos': [start, end]}, 'segments': {'oos': segment}}
 

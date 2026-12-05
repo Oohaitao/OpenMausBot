@@ -29,7 +29,13 @@ def equity_corporate_action_evidence(connection, instrument, start, end, as_of):
         return {'status': 'UNAVAILABLE', 'reason': 'UNDERLYING_INSTRUMENT_REQUIRED'}
     start_date = datetime.fromtimestamp(start, EQUITY_LOCAL_TIME).date()
     end_date = datetime.fromtimestamp(end - 1, EQUITY_LOCAL_TIME).date()
-    actions, _ = read_corporate_actions(connection, underlying_id, start_date, end_date, as_of, limit=1)
+    action_tables = connection.execute(text("""
+        SELECT to_regclass('quant_equity_corporate_actions') IS NOT NULL AS actions,
+               to_regclass('quant_equity_corporate_action_collections') IS NOT NULL AS receipts
+    """)).mappings().one()
+    actions = []
+    if action_tables['actions']:
+        actions, _ = read_corporate_actions(connection, underlying_id, start_date, end_date, as_of, limit=1)
     transitions = connection.execute(text("""
         SELECT effective_at, source, received_at
         FROM quant_equity_token_ratios
@@ -40,6 +46,8 @@ def equity_corporate_action_evidence(connection, instrument, start, end, as_of):
     if actions or transitions is not None:
         return {'status': 'ADJUSTMENT_REQUIRED', 'action': actions[0] if actions else None,
                 'token_ratio_observation': dict(transitions) if transitions is not None else None}
+    if not action_tables['actions'] or not action_tables['receipts']:
+        return {'status': 'UNVERIFIED', 'reason': 'ISSUER_ACTION_STORAGE_UNAVAILABLE'}
     coverage = read_corporate_action_coverage(connection, underlying_id, start_date, end_date, as_of)
     if coverage is None:
         return {'status': 'UNVERIFIED', 'reason': 'NO_OBSERVED_ACTION_AND_NO_COVERAGE_RECEIPT'}
