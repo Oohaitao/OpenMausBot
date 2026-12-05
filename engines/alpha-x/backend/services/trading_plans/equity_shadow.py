@@ -169,7 +169,7 @@ def reduction_quantity(item,ledger,fraction):
 def queue_reduction(connection,owner,account,plan,item,fraction,now,*,decision=None):
     payload=plan['payload']
     ledger=payload['fill_ledger']
-    if plan['state'] not in ('POSITION_OPEN','POSITION_MANAGING') or payload.get('pending_position_action'):
+    if plan['state'] not in ('POSITION_OPEN','POSITION_MANAGING') or payload.get('pending_position_action') or payload.get('pending_protection'):
         raise ValueError('EQUITY_POSITION_ACTION_PENDING')
     authorize_action(ledger,'REDUCE',plan['origin_strategy_version_id'],payload['holding_policy'],now)
     if now-ledger['last_action_at']<payload['holding_policy']['min_action_interval_seconds']:
@@ -183,6 +183,50 @@ def queue_reduction(connection,owner,account,plan,item,fraction,now,*,decision=N
              'decision':decision}
     return transition(connection,owner,account,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_QUEUED',
         {'pending_position_action':pending},expected_revision=plan['revision'])
+
+
+def protection_values(position,ledger,action,price,reference,fx,minimum):
+    """Same tighter-stop and directional target rules as the original Shadow lane."""
+    from services.trading_risk_engine import take_profit_check
+    sign=1 if decimal(ledger['quantity'])>0 else -1
+    price,reference,fx=map(decimal,(price,reference,fx))
+    stop,take=map(decimal,(position['stop_loss'],position['take_profit']))
+    if min(price,reference,fx)<=0:
+        raise ValueError('EQUITY_PROTECTION_PRICE_INVALID')
+    if action=='MOVE_STOP':
+        if (price-stop)*sign<=0 or (reference-price)*sign<=0:
+            raise ValueError('STOP_MUST_REDUCE_RISK')
+        stop=price
+    elif action=='ADJUST_TAKE_PROFIT':
+        if (price-reference)*sign<=0 or not take_profit_check(
+                ledger['avg_cost'],price*fx,sign>0,minimum)['approved']:
+            raise ValueError('EQUITY_TAKE_PROFIT_INVALID')
+        take=price
+    else:
+        raise ValueError('EQUITY_PROTECTION_ACTION_INVALID')
+    if (take-stop)*sign<=0:
+        raise ValueError('EQUITY_PROTECTION_DIRECTION')
+    return {'stop_loss':float(stop),'take_profit':float(take)}
+
+
+def queue_protection(connection,owner,account,plan,item,action,price,now):
+    p=plan['payload']
+    if plan['state'] not in ('POSITION_OPEN','POSITION_MANAGING') or p.get('pending_protection') or p.get('pending_position_action'):
+        raise ValueError('EQUITY_POSITION_ACTION_PENDING')
+    market=equity_market_read(item['instrument_id'],minutes=1)
+    if market['stale'] or market['price'] is None or market['session']['session_status'] not in OPEN_SESSIONS:
+        raise ValueError('EQUITY_PROTECTION_MARKET_UNAVAILABLE')
+    at=market['as_of']
+    _,_,fx,fx_at=conversion_at(item,at,at)
+    if fx is None or fx_at is None or not 0<=at-fx_at<=120:
+        raise ValueError('EQUITY_PROTECTION_FX_UNAVAILABLE')
+    limits=configured_limits(connection,account['id'],item['venue'],account['max_leverage'])
+    ledger=p['fill_ledger']
+    authorize_action(ledger,action,plan['origin_strategy_version_id'],p['holding_policy'],now)
+    values=protection_values(p['position'],ledger,action,price,market['price'],fx,limits.take_profit_min)
+    return transition(connection,owner,account['id'],plan,'POSITION_MANAGING','PLAN_PROTECTION_PENDING',
+        {'pending_protection':{**values,'action':action,'effective_from':(max(now,at)//60+1)*60}},
+        expected_revision=plan['revision'])
 
 
 def queue_auto_reduction(owner,account,plan_id,revision,version,instrument,fraction,decision):
@@ -389,11 +433,11 @@ def funding_window_keys(windows,start,through):
     return expected
 
 
-def closed_funding_status(item,ledger,repo,through,known_at,missing):
-    """Prove closed Binance exposure with consistent, complete official windows."""
+def funding_coverage_status(item,ledger,repo,through,known_at,missing):
+    """Prove a Binance exposure interval, independent of its remaining quantity."""
     if item['instrument_type']!='PERPETUAL':
         return 'NOT_APPLICABLE'
-    if item['venue']!='binance' or missing or decimal(ledger['quantity'])!=0:
+    if item['venue']!='binance' or missing:
         return 'UNAVAILABLE'
     start=ledger['opened_at']
     if not start<through<=known_at:
@@ -416,10 +460,27 @@ def closed_funding_status(item,ledger,repo,through,known_at,missing):
         return 'UNAVAILABLE'
     expected={f"{item['instrument_id']}:{ms//1000}:{kind}" for ms,kind in events}
     receipts=ledger.get('funding_receipts',[])
-    actual={r['receipt_id'] for r in receipts}
-    if len(actual)!=len(receipts) or actual!=expected:
+    relevant=[r for r in receipts if r.get('at',through)<=through]
+    actual={r['receipt_id'] for r in relevant}
+    if len(actual)!=len(relevant) or actual!=expected:
         return 'UNAVAILABLE'
     return 'COMPLETE'
+
+
+def closed_funding_status(item,ledger,repo,through,known_at,missing):
+    if item['instrument_type']=='PERPETUAL' and decimal(ledger['quantity'])!=0:
+        return 'UNAVAILABLE'
+    return funding_coverage_status(item,ledger,repo,through,known_at,missing)
+
+
+def open_funding_evidence(item,ledger,repo,through,known_at,missing):
+    # The collector queries half-open minute ranges. Verify to the preceding
+    # second, not a settlement at the unobserved right boundary.
+    cutoff=through-1
+    status=funding_coverage_status(item,ledger,repo,cutoff,known_at,[t for t in missing if t<=cutoff])
+    return {'funding_status':'COVERED_THROUGH' if status=='COMPLETE' else status,
+            'funding_verified_through':cutoff if status=='COMPLETE' else None,
+            'funding_evidence_as_of':known_at}
 
 
 def wait_for(connection,plan,reason):
@@ -495,23 +556,42 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             'margin_budget':0,'fee_reserve_usd':0,'fill_account_risk':risk,'fill_model':'NEXT_CLOSED_MINUTE_OPEN',
             'funding_status':'NOT_APPLICABLE' if item['instrument_type']=='TOKENIZED_EQUITY' else 'UNAVAILABLE',
             'expires_at':at+payload['holding_policy']['max_holding_seconds']},expected_revision=plan['revision'])
+    # Preserve the old stop/target through the activation open. A gap cannot
+    # be erased by a protection amendment made after the preceding bar.
+    pending_protection=plan['payload'].get('pending_protection')
+    result=None
+    if pending_protection and at>=pending_protection['effective_from']:
+        position=plan['payload']['position']
+        if (decimal(bar['open'])-decimal(position['stop_loss']))*sign<=0:
+            result=(bar['open'],at,'STOP')
+        elif (decimal(position['take_profit'])-decimal(bar['open']))*sign<=0:
+            result=(position['take_profit'],at,'TAKE_PROFIT')
+        elif plan['state']!='EXIT_PENDING':
+            changes={k:pending_protection[k] for k in ('stop_loss','take_profit')}
+            plan=transition(connection,owner,aid,plan,'POSITION_MANAGING','PLAN_PROTECTION_UPDATED',
+                {'position':{**position,**changes},**changes,'pending_protection':None,
+                 'protection_effective_at':at},expected_revision=plan['revision'])
     # A stop and take-profit in the same observed bar uses the shared adverse-first rule.
-    result=protection_exit(plan,bar)
+    result=result or protection_exit(plan,bar)
     through=result[1] if result else at+60
     funded,funding_status,missing=settle_observed_funding(item,plan['payload']['fill_ledger'],repo,through,now)
     funding={'funding_status':funding_status,'funding_missing_observations':missing,
              'funding_checked_through':through}
+    if not result:
+        funding.update(open_funding_evidence(item,funded,repo,through,now,missing))
     if result:
         price,filled_at,reason=result
         ledger=equity_accounting_fill(funded,action='CLOSE',reference_price=price,
             at=filled_at,fill_id=plan['id']+':close',**common)
         funding['funding_status']=closed_funding_status(item,ledger,repo,filled_at,now,missing)
+        funding.update(funding_verified_through=filled_at if funding['funding_status']=='COMPLETE' else None,
+                       funding_evidence_as_of=now)
         if plan['state']!='EXIT_PENDING':
             plan=transition(connection,owner,aid,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
                             {'exit_reason':reason},expected_revision=plan['revision'])
         return transition(connection,owner,aid,plan,'CLOSED','SHADOW_ORDER_SIMULATED',{
             'position':None,'fill_ledger':ledger,'closed_at':filled_at,'exit_reason':reason,
-            'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,'pending_position_action':None,**funding},expected_revision=plan['revision'])
+            'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,'pending_position_action':None,'pending_protection':None,**funding},expected_revision=plan['revision'])
     pending=plan['payload'].get('pending_position_action')
     if pending and at>pending['at']:
         if pending.get('decision') and not auto_enabled(connection,aid):
@@ -572,7 +652,9 @@ def reconcile(owner,account_id):
             if (funded!=payload['fill_ledger'] or missing!=payload.get('funding_missing_observations')
                     or status!=payload.get('funding_status')):
                 _update_payload(connection,dict(saved),{'fill_ledger':funded,'funding_status':status,
-                    'funding_missing_observations':missing})
+                    'funding_missing_observations':missing,
+                    'funding_verified_through':payload['closed_at'] if status=='COMPLETE' else None,
+                    'funding_evidence_as_of':now})
         results=[]
         for saved in plans:
             result=dict(saved)
@@ -590,19 +672,27 @@ class EquityShadowAction(BaseModel):
     account_id:int=Field(gt=0,le=2147483647)
     id:UUID
     expected_revision:int=Field(ge=1)
-    action:Literal['CANCEL','EXIT','REDUCE']
+    action:Literal['CANCEL','EXIT','REDUCE','MOVE_STOP','ADJUST_TAKE_PROFIT']
     fraction:float|None=Field(default=None,gt=0,le=1)
+    price:float|None=Field(default=None,gt=0)
 
 
 def action(owner,request):
     with trading_write_engine().begin() as connection:
-        account_lock(connection,owner,request.account_id)
+        account=account_lock(connection,owner,request.account_id)
         plan=connection.execute(text("""
             SELECT * FROM adaptive_trading_plans WHERE id=:id AND account_id=:account
               AND market_type='US_EQUITY' AND execution_mode='SHADOW' FOR UPDATE
         """),dict(id=str(request.id),account=request.account_id)).mappings().one_or_none()
         if plan is None or plan['revision']!=request.expected_revision:
             raise ValueError('EQUITY_PLAN_REVISION_CONFLICT')
+        if request.action in ('MOVE_STOP','ADJUST_TAKE_PROFIT'):
+            if request.price is None or request.fraction is not None:
+                raise ValueError('EQUITY_PROTECTION_PRICE_REQUIRED')
+            item=require_market_instrument(MARKET,plan['payload']['instrument_id'],connection=connection)
+            return response(queue_protection(connection,owner,account,dict(plan),item,request.action,request.price,int(time.time())))
+        if request.price is not None:
+            raise ValueError('EQUITY_UNEXPECTED_PROTECTION_PRICE')
         if request.action=='REDUCE':
             if request.fraction is None:
                 raise ValueError('EQUITY_REDUCTION_FRACTION_REQUIRED')
@@ -613,7 +703,7 @@ def action(owner,request):
         if request.action=='CANCEL' and plan['state']=='ENTRY_PENDING':
             state,event,changes='CANCELLED','PENDING_ENTRY_CANCELLED',{'margin_budget':0,'fee_reserve_usd':0}
         elif request.action=='EXIT' and plan['state'] in ('POSITION_OPEN','POSITION_MANAGING'):
-            state,event,changes='EXIT_PENDING','PLAN_EXIT_REQUESTED',{'exit_requested_at':int(time.time()),'exit_reason':'OWNER_EXIT','pending_position_action':None}
+            state,event,changes='EXIT_PENDING','PLAN_EXIT_REQUESTED',{'exit_requested_at':int(time.time()),'exit_reason':'OWNER_EXIT','pending_position_action':None,'pending_protection':None}
         else:
             raise ValueError('EQUITY_PLAN_ACTION_UNAVAILABLE')
         return response(transition(connection,owner,request.account_id,dict(plan),state,event,changes,

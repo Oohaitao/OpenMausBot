@@ -127,7 +127,10 @@ def equity_shadow_assets(plans, initial_capital, marks):
             'created_at':payload.get('created_at_epoch'),'orders_authorized':False,
             'next_bar_at':payload.get('next_bar_at'),'reconciliation_blocker':payload.get('reconciliation_blocker'),
             'funding_status':payload.get('funding_status'),'funding_missing_observations':payload.get('funding_missing_observations',[]),
-            'pending_position_action':payload.get('pending_position_action')})
+            'pending_position_action':payload.get('pending_position_action'),
+            'pending_protection':payload.get('pending_protection'),
+            'funding_verified_through':payload.get('funding_verified_through'),
+            'funding_evidence_as_of':payload.get('funding_evidence_as_of')})
     cash=decimal(initial_capital)+realized-used-reserved
     equity=decimal(initial_capital)+realized+unrealized
     return {'currency':'USD','initial_capital':str(decimal(initial_capital)),
@@ -136,6 +139,8 @@ def equity_shadow_assets(plans, initial_capital, marks):
             'realized_pnl_usd':str(realized) if not blockers else None,
             'unrealized_pnl_usd':str(unrealized) if 'EQUITY_MARK_UNAVAILABLE' not in blockers else None,
             'equity':str(equity) if not blockers else None,
+            'observed_ledger_equity_usd':str(equity) if 'EQUITY_MARK_UNAVAILABLE' not in blockers else None,
+            'observed_ledger_equity_complete':not blockers,
             'status':'partial' if blockers else 'available','blockers':sorted(set(blockers)),
             'positions':positions,'reservations':reservations,'orders':orders,'fills':fills}
 

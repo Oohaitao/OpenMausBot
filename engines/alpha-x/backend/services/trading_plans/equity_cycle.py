@@ -133,7 +133,7 @@ def run(owner,account,version,instrument,*,token_budget):
                 and p['state'] in shadow.ACTIVE+('RECONCILIATION_REQUIRED',)]
         held=active[0] if len(active)==1 and active[0]['state'] in ('POSITION_OPEN','POSITION_MANAGING') else None
         if active and (held is None or held['origin_strategy_version_id']!=version
-                or held['payload'].get('pending_position_action') or held['payload'].get('origin')!='AUTONOMOUS_SHADOW'):
+                or held['payload'].get('pending_position_action') or held['payload'].get('pending_protection') or held['payload'].get('origin')!='AUTONOMOUS_SHADOW'):
             return {'status':'POSITION_EXISTS'}
         if dsl.signal_timeframe!='1m' or dsl.execution_timeframe!='1m' or any(r.period!='1m' for r in dsl.factor_requirements):
             return {'status':'UNAVAILABLE','reason':'EQUITY_AUTO_TIMEFRAME_UNSUPPORTED'}
