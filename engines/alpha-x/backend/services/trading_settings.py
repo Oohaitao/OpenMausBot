@@ -19,10 +19,10 @@ def trading_write_engine():
     return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5}, hide_parameters=True, **source_pool_options())
 
 
-def save_risk_limits(owner, account_id, limits):
+def save_risk_limits(owner, account_id, limits, market_type='CRYPTO'):
     scope = {'account': account_id, 'owner': owner, 'key': f'agent_risk.{account_id}'}
     with trading_write_engine().begin() as connection:
-        require_owned_account(account_id, owner, connection=connection)
+        require_owned_account(account_id, owner, connection=connection, market_type=market_type)
         locked = connection.execute(text('''
             SELECT id FROM accounts WHERE id = :account AND user_id = :owner AND NOT is_deleted FOR UPDATE
         '''), scope).scalar_one_or_none()

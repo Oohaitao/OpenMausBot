@@ -14,8 +14,11 @@ from services.trading_settings import trading_write_engine
 
 
 def create_trader(owner, draft):
-    values = MatchSettings(default_timeframe=draft.matching_timeframe, market_source=draft.exchange)
+    market=draft.market_type
     engine=draft.engine_type
+    if market=='US_EQUITY' and engine!='FACTOR_DRIVEN':
+        raise HTTPException(422,'EQUITY_SHADOW_FACTOR_ACCOUNT_REQUIRED')
+    values = MatchSettings(default_timeframe=draft.matching_timeframe, market_source=draft.exchange) if market=='CRYPTO' else None
     with trading_write_engine().begin() as connection:
         connection.execute(text("SELECT id FROM users WHERE id=:owner FOR UPDATE"),{'owner':owner})
         if connection.execute(text("SELECT EXISTS(SELECT 1 FROM accounts WHERE user_id=:owner AND name=:name AND NOT is_deleted AND is_active='true')"),{'owner':owner,'name':draft.name}).scalar_one():
@@ -23,15 +26,23 @@ def create_trader(owner, draft):
         account = connection.execute(text('''
             INSERT INTO accounts (user_id, version, name, account_type, engine_type, execution_mode,
                 auto_trading_enabled, is_active, model, base_url, api_key, initial_capital, current_cash,
-                frozen_cash, hyperliquid_enabled, max_leverage, default_leverage, show_on_dashboard)
+                frozen_cash, hyperliquid_enabled, max_leverage, default_leverage, show_on_dashboard,market_type,ledger_currency)
             SELECT id, 'v1', :name, 'AI', :engine, :mode, 'false', 'true', '', '', '',
-                :capital, :capital, 0, 'false', 3, 1, true
+                :capital, :capital, 0, 'false', :leverage, 1, true,:market,:currency
             FROM users WHERE id = :owner AND is_active = 'true'
             RETURNING id
-        '''), {'owner': owner, 'name': draft.name, 'capital': draft.initial_capital,'engine':engine,'mode':'SHADOW' if engine=='FACTOR_DRIVEN' else 'LIVE'}).scalar_one_or_none()
+        '''), {'owner': owner, 'name': draft.name, 'capital': draft.initial_capital,'engine':engine,'mode':'SHADOW' if engine=='FACTOR_DRIVEN' else 'LIVE','market':market,'currency':'USD' if market=='US_EQUITY' else None,'leverage':1 if market=='US_EQUITY' else 3}).scalar_one_or_none()
         if account is None:
             raise HTTPException(404, 'Trader identity not found')
-        if engine=='FACTOR_DRIVEN':
+        if market=='US_EQUITY':
+            # Do not seed the legacy BTC/ETH matching watchlist. Research is
+            # account/instrument scoped; matching requires the future H03 gate.
+            connection.execute(text('''
+                INSERT INTO system_configs(key,value) VALUES (:key,:value)
+                ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP
+            '''),{'key':f'equity.shadow.{account}','value':json.dumps({'venue':draft.exchange,
+                  'matching_timeframe':draft.matching_timeframe})})
+        elif engine=='FACTOR_DRIVEN':
             _save_settings(connection, account, 0, values)
         else:
             connection.execute(text("""
@@ -39,7 +50,7 @@ def create_trader(owner, draft):
                     scheduled_trigger_enabled,exchange)
                 VALUES (:account,1,150,'false',true,:exchange)
             """),{'account':account,'exchange':draft.exchange})
-    return {'id': account}
+    return {'id': account, 'market_type':market}
 
 
 def _save_settings(connection, account, expected, values):

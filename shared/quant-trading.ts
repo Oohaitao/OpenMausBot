@@ -302,6 +302,7 @@ export interface QuantMarketRisk {
     ledger_cash: Money; ledger_frozen_cash: Money; ledger_equity: Money;
     ledger_observed_at: number | null; ledger_stale: boolean;
     ledger_position_notional_usd: Money;
+    pending_reserved_usd?: Money; ledger_blockers?: string[];
     ledger_positions: {instrument_id: string | null; symbol: string; quantity: Money; gross_notional_usd: Money}[];
     shared_collateral: boolean; unverified_collateral: boolean; orders_authorized: false;
   }[];
@@ -309,4 +310,32 @@ export interface QuantMarketRisk {
   unverified_collateral?: {account_id: number; venue: string}[];
   manual_orders?: "observe_only";
   reason?: string;
+}
+
+/** Read-only USD simulation ledger; never an exchange balance or order receipt. */
+export interface QuantEquityShadowPortfolio {
+  market_type: "US_EQUITY";
+  execution_mode: "SHADOW";
+  orders_authorized: false;
+  physical_equity_usd: null;
+  account: {id:number;name:string;execution_mode:"SHADOW";ledger_currency:"USD";initial_capital:Money;max_leverage:number;is_active:string};
+  as_of: number;
+  currency: "USD";
+  status: "available" | "partial";
+  blockers: string[];
+  settings: {venue:QuantSource;matching_timeframe:string}|null;
+  limits: Record<string,number>|null;
+  initial_capital: Money;
+  cash: Money; frozen_cash: Money; equity: Money;
+  position_margin_usd: Money; pending_reserved_usd: Money;
+  realized_pnl_usd: Money; unrealized_pnl_usd: Money;
+  positions: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
+    underlying_id:string;quantity:Money;entry_price_usd:Money;mark_price_usd:Money;unrealized_pnl_usd:Money;
+    margin_usd:Money;gross_notional_usd:Money;leverage:number;stop_loss:Money;take_profit:Money}[];
+  reservations: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";underlying_id:string;quantity:Money;
+    reference_price:Money;stop_loss:Money;margin:Money;fee_reserve_usd:Money}[];
+  orders: {id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
+    state:string;execution_mode:"SHADOW";strategy_version_id:string;revision:number;created_at:number|null;orders_authorized:false}[];
+  fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
+    fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
 }

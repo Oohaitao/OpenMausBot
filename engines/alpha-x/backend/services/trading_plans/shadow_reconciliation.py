@@ -208,7 +208,7 @@ def reconcile_account(connection,owner,account,*,observed_at=None,allow_new_risk
     row=connection.execute(text("""
         SELECT a.initial_capital,a.max_leverage,s.values,s.revision
         FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
-        WHERE a.id=:account AND a.user_id=:owner AND a.engine_type='FACTOR_DRIVEN'
+        WHERE a.id=:account AND a.user_id=:owner AND a.market_type='CRYPTO' AND a.engine_type='FACTOR_DRIVEN'
           AND a.execution_mode='SHADOW' AND a.is_deleted IS FALSE
           AND NOT EXISTS (SELECT 1 FROM adaptive_live_mandates m WHERE m.account_id=a.id AND m.enabled IS TRUE)
         FOR UPDATE OF a

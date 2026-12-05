@@ -26,7 +26,7 @@ def tick():
             FROM adaptive_account_settings AS settings
             JOIN accounts AS account ON account.id=settings.account_id
             JOIN users AS owner ON owner.id=account.user_id
-            WHERE account.engine_type='FACTOR_DRIVEN'
+            WHERE account.market_type='CRYPTO' AND account.engine_type='FACTOR_DRIVEN'
               AND account.execution_mode IN ('SHADOW','LIVE')
               AND account.is_active='true'
               AND account.is_deleted IS FALSE

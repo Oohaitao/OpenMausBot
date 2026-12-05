@@ -103,3 +103,41 @@ def close_fill(connection,owner,account,plan,price,at,reason):
         changes['fill_ledger']=ledger
     return transition(connection,owner,account,plan,'CLOSED','SHADOW_ORDER_SIMULATED',changes,
                       expected_revision=plan['revision'])
+
+
+def equity_accounting_fill(ledger, *, instrument, action, quantity, reference_price,
+                           half_spread, slippage, fee_rate, quote_to_usd, direction,
+                           leverage, at, fill_id, strategy_version_id):
+    """Apply a verified simulated fill using native quote notional, not Crypto margin fees.
+
+    Caller owns the plan transaction and supplies causal observed market/cost
+    evidence. Persist the returned ledger through the existing plan transition.
+    No order submission, approval, or implicit FX/funding default here.
+    """
+    from .position_kernel import decimal
+    from .simulation_costs import EquityReplayCosts
+    if instrument['market_type']!='US_EQUITY' or instrument['instrument_type'] not in ('TOKENIZED_EQUITY','PERPETUAL'):
+        raise ValueError('EQUITY_INSTRUMENT_NOT_TRADABLE')
+    if instrument['instrument_type']=='PERPETUAL' and instrument.get('contract_multiplier')!=1:
+        raise ValueError('EQUITY_CONTRACT_UNIT_UNCONFIRMED')
+    if direction not in (-1,1) or leverage<1 or (instrument['instrument_type']=='TOKENIZED_EQUITY' and (direction!=1 or leverage!=1)):
+        raise ValueError('EQUITY_DIRECTION_OR_LEVERAGE_INVALID')
+    q,reference,spread,slip,rate,fx=(decimal(v) for v in
+        (quantity,reference_price,half_spread,slippage,fee_rate,quote_to_usd))
+    if min(q,reference,fx)<=0 or min(spread,slip,rate)<0:
+        raise ValueError('EQUITY_FILL_COST_UNAVAILABLE')
+    # Same spread and slippage formula as the research replay, with no invented
+    # order-book observation. Normalize each actual fill to the account USD unit.
+    costs=EquityReplayCosts(instrument['instrument_id'],instrument['quote_currency'],1.,
+        {at:spread},{},'NOT_APPLICABLE' if instrument['instrument_type']=='TOKENIZED_EQUITY' else 'OBSERVED_RATES_COVERAGE_UNVERIFIED')
+    native_price=costs.fill(at,reference,direction,slip,opening=action in ('OPEN','ADD'))
+    if native_price<=0:
+        raise ValueError('EQUITY_FILL_PRICE_INVALID')
+    if ledger and (ledger.get('currency')!='USD' or ledger.get('instrument_id')!=instrument['instrument_id']
+                   or ledger.get('direction')!=direction or decimal(ledger['leverage'])!=decimal(leverage)):
+        raise ValueError('EQUITY_FILL_LEDGER_SCOPE_MISMATCH')
+    state=ledger or {'direction':direction,'leverage':str(leverage),'currency':'USD',
+                     'instrument_id':instrument['instrument_id']}
+    return apply_fill(state,action=action,quantity=q,price=native_price*fx,
+        fee=q*native_price*fx*rate,at=at,fill_id=fill_id,
+        source_id=strategy_version_id,reference_price=reference*fx)

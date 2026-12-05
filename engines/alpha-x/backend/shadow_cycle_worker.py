@@ -29,7 +29,7 @@ def tick(token_budget):
             SELECT a.id,a.user_id,s.values FROM accounts a
             JOIN adaptive_account_settings s ON s.account_id=a.id
             JOIN users u ON u.id=a.user_id
-            WHERE a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='SHADOW'
+            WHERE a.market_type='CRYPTO' AND a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='SHADOW'
               AND a.is_active='true' AND a.is_deleted IS FALSE AND u.is_active='true'
               AND NOT EXISTS (SELECT 1 FROM adaptive_live_mandates m
                               WHERE m.account_id=a.id AND m.enabled IS TRUE)
@@ -76,7 +76,7 @@ def tick_live(token_budget):
             JOIN adaptive_account_settings s ON s.account_id=a.id
             JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
             JOIN users u ON u.id=a.user_id
-            WHERE a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='LIVE'
+            WHERE a.market_type='CRYPTO' AND a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='LIVE'
               AND a.is_active='true' AND NOT a.is_deleted AND u.is_active='true'
             ORDER BY a.id
         """)).mappings().all()
