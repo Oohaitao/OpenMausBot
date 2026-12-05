@@ -122,6 +122,37 @@ def prepare(account, version_id, intent_id, intent, binding, *, quantity, refere
             'request_hash':digest(frozen),'payload':frozen}
 
 
+def prepare_equity(account,version_id,intent_id,intent,binding,contract,*,quantity,reference_price,
+                   slippage,equity,risk_policy_version,holding_policy,account_risk,parent=None):
+    """Freeze exact rounded request in the existing journal contract, without dispatch."""
+    from services.trading_engines.live_exchange_adapters import prepare_equity_ioc
+    instrument=contract['instrument_id']
+    if (intent.get('market_type')!='US_EQUITY' or intent.get('instrument_id')!=instrument
+            or intent['symbol']!=contract['symbol'] or binding['exchange']!=contract['venue']):
+        raise ValueError('EQUITY_LIVE_JOURNAL_SCOPE_MISMATCH')
+    if parent and (parent['payload'].get('market_type')!='US_EQUITY'
+            or parent['payload'].get('instrument_id')!=instrument
+            or parent['payload'].get('capital_identity_digest')!=binding['canonical_identity_digest']):
+        raise ValueError('EQUITY_LIVE_POSITION_LINEAGE_CHANGED')
+    closing=intent['position_action'] in ('REDUCE','CLOSE')
+    direction=parent['payload']['intent']['operation'] if parent else intent['operation']
+    side=('sell' if direction=='buy' else 'buy') if closing else intent['operation']
+    if direction not in ('buy','sell') or (not closing and side!=direction):
+        raise ValueError('EQUITY_LIVE_DIRECTION_MISMATCH')
+    client_id='ax'+digest([account,intent_id])[:28]
+    native=prepare_equity_ioc(contract,side,quantity,reference_price,slippage,client_id,closing=closing)
+    if closing and decimal(native['quantity'])!=decimal(quantity):
+        raise ValueError('EQUITY_LIVE_REDUCTION_PRECISION_MISMATCH')
+    record=prepare(account,version_id,intent_id,intent,binding,quantity=native['quantity'],
+        reference_price=reference_price,equity=equity,risk_policy_version=risk_policy_version,
+        holding_policy=holding_policy,account_risk=account_risk,parent=parent)
+    payload={**record['payload'],'market_type':'US_EQUITY','instrument_id':instrument,
+             'venue_symbol':contract['symbol'],'venue_asset_id':str(contract['asset']),
+             'native_request':native,'native_side':side}
+    return {**record,'payload':payload,'request_hash':digest(payload),'dispatch_permitted':False}
+
+
+
 def existing(connection, account, intent_id, *, lock=False):
     result=connection.execute(text("""
         SELECT id,account_id,strategy_version_id,intent_id,client_order_id,state,payload,updated_at
@@ -141,6 +172,8 @@ def _same_request(row,record):
 
 def persist_before_dispatch(connection,owner,record):
     """Persist once inside the already authorized, account-locked transaction."""
+    if record['payload'].get('market_type')=='US_EQUITY':
+        raise ValueError('EQUITY_LIVE_DISPATCH_NOT_ENABLED')
     account=record['account_id']
     previous=existing(connection,account,record['intent_id'],lock=True)
     if previous:

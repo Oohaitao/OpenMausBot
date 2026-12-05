@@ -354,3 +354,116 @@ def close_expired_position(owner,account,root_id,*,lease):
                 'reason':'MAX_HOLDING_EXPIRED'}
         version=root['strategy_version_id']
     return execute_intent(owner,account,version,intent_id,intent,lease=lease,deadline=time.time()+60)
+
+
+def equity_protection_recovery(contract,prepared,actual_quantity,expected_quantity,orders,owned_ids):
+    """Assess a scoped observation; never perform a cancellation or submission.
+
+    A missing trigger may have filled, expired, or been submitted with an
+    unknown outcome. Only a fully observed replacement pair permits listing
+    older owned triggers as cancellation candidates.
+    """
+    instrument=contract['instrument_id']
+    result={'market_type':'US_EQUITY','instrument_id':instrument,
+            'orders_authorized':False,'protected':False,'cancel_candidates':[]}
+    if (prepared['instrument_id']!=instrument or prepared['market_type']!='US_EQUITY'
+            or not same_quantity(actual_quantity,expected_quantity)):
+        return {**result,'status':'POSITION_OR_SCOPE_MISMATCH'}
+    quantity=decimal(actual_quantity)
+    if not quantity:
+        return {**result,'status':'FLAT_REQUIRES_EXIT_RECONCILIATION'}
+    expected={}
+    if contract['venue']=='binance' and prepared['transport']=='BINANCE_PAPI_UM':
+        for p in prepared['parameters']:
+            if p['symbol']!=contract['symbol'] or p['reduceOnly']!='true':
+                raise ValueError('EQUITY_PROTECTION_SCOPE_MISMATCH')
+            expected[p['clientAlgoId']]=(p['side'].lower(),decimal(p['quantity']),
+                                        decimal(p['triggerPrice']),p['type'])
+    elif contract['venue']=='hyperliquid' and prepared['transport']=='HYPERLIQUID_HIP3':
+        for wire in prepared['action']['orders']:
+            if wire['a']!=contract['asset'] or wire['r'] is not True:
+                raise ValueError('EQUITY_PROTECTION_SCOPE_MISMATCH')
+            trigger=wire['t']['trigger']
+            expected[wire['c']]=('buy' if wire['b'] else 'sell',decimal(wire['s']),
+                decimal(trigger['triggerPx']),'STOP_MARKET' if trigger['tpsl']=='sl' else 'TAKE_PROFIT_MARKET')
+    else:
+        raise ValueError('EQUITY_PROTECTION_SCOPE_MISMATCH')
+    side='sell' if quantity>0 else 'buy'
+    if (len(expected)!=2 or {v[3] for v in expected.values()}!={'STOP_MARKET','TAKE_PROFIT_MARKET'}
+            or any(v[0]!=side or v[1]!=abs(quantity) for v in expected.values())):
+        return {**result,'status':'PROTECTION_QUANTITY_OR_DIRECTION_MISMATCH'}
+    owned={str(x) for x in owned_ids}
+    candidates=[o for o in orders if o['symbol']==contract['symbol'] and o['trigger_price'] is not None]
+    # Do not mistake manual triggers or an unclassified trigger for owned protection.
+    if any(o['reduce_only'] is not True or
+           (str(o['order_id']) not in owned and o['client_order_id'] not in expected) for o in candidates):
+        return {**result,'status':'EXTERNAL_PROTECTION_CONFLICT'}
+    confirmed={}
+    for client,(expected_side,size,trigger,kind) in expected.items():
+        found=[o for o in candidates if o['client_order_id']==client]
+        if len(found)!=1:
+            return {**result,'status':'PROTECTION_OUTCOME_UNCONFIRMED'}
+        order=found[0]
+        if (order['side']!=expected_side or order['order_type']!=kind
+                or decimal(order['quantity'])!=size or decimal(order['trigger_price'])!=trigger):
+            return {**result,'status':'PROTECTION_IDENTITY_CONFLICT'}
+        confirmed[kind]=str(order['order_id'])
+    if len(set(confirmed.values()))!=2:
+        return {**result,'status':'PROTECTION_IDENTITY_CONFLICT'}
+    older=[str(o['order_id']) for o in candidates if o['client_order_id'] not in expected]
+    return {**result,'status':'REPLACEMENT_PAIR_OBSERVED' if older else 'PAIR_CONFIRMED',
+            'protected':not older,'sl_order_id':confirmed['STOP_MARKET'],
+            'tp_order_id':confirmed['TAKE_PROFIT_MARKET'],'cancel_candidates':older}
+
+
+def observe_equity_protection(binding,wallet,root,rows,contract,prepared,projection):
+    """Read exact native position and trigger orders on the verified identity."""
+    from services.trading_venue_positions import (_binance_reader,BINANCE_PORTFOLIO_URL,
+        BINANCE_POSITION_RISK,_hyperliquid_info,_hyperliquid_address)
+    base=root['payload']
+    if (base.get('market_type')!='US_EQUITY' or base.get('instrument_id')!=contract['instrument_id']
+            or binding['exchange']!=contract['venue']
+            or not compatible_binding(rows,binding)
+            or base.get('capital_identity_digest')!=binding['canonical_identity_digest']
+            or projection.get('instrument_id')!=contract['instrument_id']
+            or projection.get('quantity') is None):
+        raise ValueError('EQUITY_LIVE_PROTECTION_SCOPE_MISMATCH')
+    if any(r['account_id']!=root['account_id'] or r['payload'].get('instrument_id')!=contract['instrument_id']
+           or (r['id']!=root['id'] and r['payload'].get('parent_id')!=root['id']) for r in rows):
+        raise ValueError('EQUITY_LIVE_POSITION_LINEAGE_CHANGED')
+    verify(binding,wallet)
+    symbol=contract['symbol']
+    orders=[]
+    if contract['venue']=='binance':
+        get=_binance_reader(wallet,synchronize=True)
+        positions=[p for p in get(BINANCE_POSITION_RISK) if p['symbol']==symbol and decimal(p['positionAmt'])]
+        if len(positions)>1 or any(p.get('positionSide')!='BOTH' for p in positions):
+            raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
+        actual=decimal(positions[0]['positionAmt']) if positions else decimal(0)
+        reply=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/algo/openAlgoOrders',symbol=symbol)
+        raw=reply['orders'] if isinstance(reply,dict) else reply
+        for o in raw:
+            if o['symbol']!=symbol:
+                continue
+            orders.append({'symbol':symbol,'order_id':str(o['algoId']),'client_order_id':o.get('clientAlgoId'),
+                'side':o['side'].lower(),'order_type':o.get('orderType') or o.get('type'),
+                'quantity':o['quantity'],'trigger_price':o['triggerPrice'],
+                'reduce_only':o.get('reduceOnly') is True})
+    else:
+        address=_hyperliquid_address(wallet)
+        state=_hyperliquid_info('clearinghouseState',address,contract['dex'])
+        positions=[a['position'] for a in state['assetPositions'] if a['position']['coin']==symbol
+                   and decimal(a['position']['szi'])]
+        if len(positions)>1:
+            raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
+        actual=decimal(positions[0]['szi']) if positions else decimal(0)
+        kinds={'Stop Market':'STOP_MARKET','Take Profit Market':'TAKE_PROFIT_MARKET'}
+        for o in _hyperliquid_info('frontendOpenOrders',address,contract['dex']):
+            if o['coin']!=symbol or not o.get('isTrigger'):
+                continue
+            orders.append({'symbol':symbol,'order_id':str(o['oid']),'client_order_id':o.get('cloid'),
+                'side':'buy' if o['side']=='B' else 'sell' if o['side']=='A' else None,
+                'order_type':kinds.get(o['orderType'],o['orderType']),'quantity':o['sz'],
+                'trigger_price':o['triggerPx'],'reduce_only':o.get('reduceOnly') is True})
+    return {**equity_protection_recovery(contract,prepared,actual,projection['quantity'],orders,
+                owned_protections(rows,root['id'])),'observed_quantity':str(actual),'observed_at':int(time.time())}

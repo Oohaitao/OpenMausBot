@@ -91,10 +91,74 @@ def observe_equity_receipt(binding,wallet,journal,item):
         raise ValueError('EQUITY_LIVE_RECEIPT_SCOPE_MISMATCH')
     verify(binding,wallet)
     observed=observe_order(source,wallet,symbol,journal['client_order_id'],native=True)
-    return {**observed,'market_type':'US_EQUITY','instrument_id':item['instrument_id'],
-            'venue_symbol':symbol,'assessment':order_evidence(journal,observed),
+    assessment=order_evidence(journal,observed)
+    prior=payload.get('native_reconciliation') or {}
+    if prior.get('order_id') is not None:
+        if observed.get('order_id') is not None and str(prior['order_id'])!=str(observed['order_id']):
+            raise ValueError('LIVE_ORDER_IDENTITY_CHANGED')
+        if (prior.get('filled_quantity') is not None and observed.get('filled_quantity') is not None
+                and decimal(observed['filled_quantity'])<decimal(prior['filled_quantity'])):
+            raise ValueError('LIVE_CUMULATIVE_FILL_DECREASED')
+    previous={'fill_receipts':prior.get('fill_receipts',[])}
+    cumulative=observed.get('filled_quantity')
+    receipts=None
+    if not assessment['blockers'] and cumulative is not None:
+        receipts=[] if not decimal(cumulative) else fill_receipts(source,wallet,journal,observed,native=True)
+    costs=ingest(previous,receipts,cumulative) if cumulative is not None else {
+        **previous,'fill_cost_status':'RECEIPTS_NOT_CONFIRMED'}
+    fees={}
+    for row in costs.get('fill_receipts',[]):
+        currency=row.get('fee_currency')
+        if not currency:
+            raise ValueError('EQUITY_LIVE_FEE_CURRENCY_UNAVAILABLE')
+        fees[currency]=fees.get(currency,decimal(0))+decimal(row['fee'])
+    return {**observed,**costs,'market_type':'US_EQUITY','instrument_id':item['instrument_id'],
+            'venue_symbol':symbol,'assessment':assessment,'fees_by_currency':{k:str(v) for k,v in fees.items()},
             'scope':'AUTHENTICATED_ORDER_OBSERVATION','observed_at':int(time.time()),
-            'orders_authorized':False}
+            'funding_coverage':'NOT_RECONCILED','orders_authorized':False}
+
+
+def project_equity_family(root,rows,observations):
+    """Project native signed quantity and fee currencies; no unverified USD PnL."""
+    base=root['payload'];instrument=base['instrument_id']
+    if root['payload'].get('parent_id') or base.get('position_action')!='OPEN':
+        raise ValueError('LIVE_ORIGINAL_POSITION_JOURNAL_REQUIRED')
+    if len({row['id'] for row in rows})!=len(rows) or root['id'] not in {row['id'] for row in rows}:
+        raise ValueError('EQUITY_LIVE_FAMILY_INVALID')
+    total=decimal(0);fees={};fill_ids=set();complete=True
+    direction=1 if base['intent']['operation']=='buy' else -1
+    for row in rows:
+        p=row['payload'];proof=observations.get(row['id'])
+        if (row['account_id']!=root['account_id'] or row['strategy_version_id']!=root['strategy_version_id']
+                or p.get('market_type')!='US_EQUITY' or p.get('instrument_id')!=instrument
+                or p.get('capital_identity_digest')!=base.get('capital_identity_digest')
+                or p.get('exchange')!=base.get('exchange')
+                or (row['id']!=root['id'] and p.get('parent_id')!=root['id'])):
+            raise ValueError('EQUITY_LIVE_POSITION_LINEAGE_CHANGED')
+        if not proof or proof.get('instrument_id')!=instrument or not proof['assessment']['terminal'] or proof['assessment']['blockers']:
+            return {'status':'ORDER_RECONCILIATION_REQUIRED','quantity':None,'orders_authorized':False}
+        action=p['position_action']
+        if action not in (('OPEN',) if row['id']==root['id'] else ('ADD','REDUCE','CLOSE')):
+            raise ValueError('LIVE_POSITION_ACTION_INVALID')
+        q=decimal(proof['filled_quantity'])
+        if q<0:
+            raise ValueError('LIVE_FILL_QUANTITY_INVALID')
+        total+=q*(1 if action in ('OPEN','ADD') else -1)
+        receipts=proof.get('fill_receipts',[])
+        complete=complete and proof.get('fill_cost_status')=='COMPLETE' and sum(
+            (decimal(r['quantity']) for r in receipts),decimal(0))==q
+        for receipt in receipts:
+            if receipt['fill_id'] in fill_ids:
+                raise ValueError('EXCHANGE_FILL_RECEIPT_OWNERSHIP_CONFLICT')
+            fill_ids.add(receipt['fill_id'])
+            currency=receipt['fee_currency']
+            fees[currency]=fees.get(currency,decimal(0))+decimal(receipt['fee'])
+    if total<0:
+        raise ValueError('LIVE_POSITION_REDUCTION_EXCEEDS_OWNERSHIP')
+    return {'status':'NATIVE_RECEIPTS_COMPLETE' if complete else 'FILL_COST_RECONCILIATION_REQUIRED',
+            'instrument_id':instrument,'quantity':str(total*direction),
+            'fees_by_currency':{k:str(v) for k,v in fees.items()},'fill_count':len(fill_ids),
+            'funding_coverage':'NOT_RECONCILED','net_pnl_usd':None,'orders_authorized':False}
 
 
 def project_ledger(root,rows,observations):
@@ -192,14 +256,14 @@ def read_windows(fetch,begin,end,*,limit,window_ms=6*86400*1000):
 
 
 
-def fill_receipts(source, wallet, journal, observed):
+def fill_receipts(source, wallet, journal, observed, *, native=False):
     order_id = observed.get('order_id')
     if order_id is None:
         return None
     payload = journal['payload']
     symbol = payload['intent']['symbol']
     if source == 'binance':
-        pair = symbol if symbol.endswith('USDT') else symbol+'USDT'
+        pair = symbol if native or symbol.endswith('USDT') else symbol+'USDT'
         get = _binance_reader(wallet, synchronize=True)
         trades = get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
                      symbol=pair, orderId=order_id, limit=1000)
@@ -212,10 +276,14 @@ def fill_receipts(source, wallet, journal, observed):
             if trades is None:
                 return None
         matched = [row for row in trades if str(row.get('orderId'))==str(order_id)]
-        if any(row['symbol']!=pair or row.get('commissionAsset')!='USDT' for row in matched):
+        if any(row['symbol']!=pair or (not native and row.get('commissionAsset')!='USDT') for row in matched):
+            return None
+        if native and any(not row.get('commissionAsset') or row.get('side','').lower()!=payload.get('native_side')
+                or row.get('positionSide')!='BOTH' for row in matched):
             return None
         return [{'fill_id':f"binance:{pair}:{row['id']}",'quantity':str(row['qty']),
-                 'price':str(row['price']),'fee':str(row['commission']),'at':int(row['time'])/1000}
+                 'price':str(row['price']),'fee':str(row['commission']),'at':int(row['time'])/1000,
+                 **({'fee_currency':row['commissionAsset'],'order_id':str(order_id)} if native else {})}
                 for row in matched]
     if source != 'hyperliquid':
         raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
@@ -228,10 +296,14 @@ def fill_receipts(source, wallet, journal, observed):
     if reply is None:
         return None
     matched=[row for row in reply if str(row.get('oid'))==str(order_id) and row.get('coin')==symbol]
-    if any(row.get('feeToken')!='USDC' for row in matched):
+    if not native and any(row.get('feeToken')!='USDC' for row in matched):
+        return None
+    if native and any(not row.get('feeToken') or row.get('side')!=('B' if payload.get('native_side')=='buy' else 'A')
+                      for row in matched):
         return None
     return [{'fill_id':f"hyperliquid:{symbol}:{row['tid']}",'quantity':str(row['sz']),
-             'price':str(row['px']),'fee':str(row['fee']),'at':int(row['time'])/1000}
+             'price':str(row['px']),'fee':str(row['fee']),'at':int(row['time'])/1000,
+             **({'fee_currency':row['feeToken'],'order_id':str(order_id)} if native else {})}
             for row in matched]
 
 
