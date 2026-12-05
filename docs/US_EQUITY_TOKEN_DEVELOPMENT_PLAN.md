@@ -474,6 +474,7 @@ OpenMausBot
 - 证据核对范围是所有者、账户、策略、定义哈希、当前训练评估、统一基准与可选对照基准、原生执行品种。正式评审采用当前训练证据对应的最早预注册留出窗口。等待到期后核对作业与预约一致性、独立性、成本、基准和评估器，且样本外须达到原帐户冻结的交易次数和净收益率。该窗口选择规则防止从多次样本外结果事后挑选通过项。
 - H04 消费 strategy_review.equity_live_review_evidence(connection, owner, account, version_id)。正式评审采用已有 strategy_review_sessions 的 APPROVED 和 PASS_LIVE_ELIGIBLE，decision.equity_live_evidence_hash 与当前回执一致。已有 adaptive_execution_admissions 应保存 state=LIVE_ELIGIBLE，evidence 中含 review_id、evaluation_id、equity_live_review 完整回执。H04 原生门槛已消费当前证据与正式评审记录（723b3e671）。交易授权、资金身份与完整风险继续由 H04 独立检查。
 - 显式正式评审复用 POST /api/quant/strategy/review。已有 LIVE/FACTOR_DRIVEN 美股账户在 READY_FOR_LIVE_REVIEW 时提交 account_id、strategy_version_id、market_type=US_EQUITY 及 formal_review_evidence.evidence_hash 作为 live_evidence_hash，沿用该账户的 approval 角色和评审队列。审批需引用预注册 OOS 作业，持久化前再次校验同一评估及证据哈希。通过后同事务写 APPROVED 和 LIVE_ELIGIBLE，响应 orders_authorized=false。普通审批请求及自动评审走原影子流程。账户的执行模式和用户下单授权另行管理。
+- 正式审批完成事务按所有者、账户、策略与领取租约锁定审批任务及仍在审的会话，再核对账户状态、审批角色和当前 OOS 证据。策略版本、LIVE_ELIGIBLE 准入、审批决定和任务结束状态在同一事务提交。更新行数异常时整批回滚，已经关闭的会话或失效租约不会触发写入。策略写入角色执行账户和角色行锁需要现有表对应权限，运行授权后核对实际授权。
 - EQ-20B 阶段 B/C 在统一版本就绪后按相应模块推进。先读取 /market/instruments、/market/instrument-data 和 /factors/equity/evidence 核对标的、基准版本、执行品种及有效观测。选一个满足覆盖的永续执行 /strategy/equity-research，保存 job ID、dataset_hash、原生会话、盘口、费用、FX 与结算证据。再检查 /strategy/equity-versions 和 /strategy/equity-review-readiness，按授权验证 PASS_SHADOW 文档及专业模型回执。结算后用 /trading/equity-review 和只读召回验证当前账本绑定及账户隔离。留出预约和回放证据单独记录；到期前保持待验收。
 
 ### H04 / EQ-20A V1.4 阶段 A：正式准入消费及统一运行准备
@@ -585,5 +586,6 @@ OpenMausBot
 | 2026-12-05 18:07 UTC | Codex | V1.4 EQ-13/14 / H03–H04 | 复用现有审批请求和 Worker，接通显式正式评审及 LIVE_ELIGIBLE 写入，消费端已采用 723b3e671 的重验。验证旧请求、错误市场和自动请求、OOS 引用、评审后证据变化、正式准入写入、无订单授权，原生执行 17 项回归通过。 |
 | 2026-12-05 18:11 UTC | Codex | V1.4 EQ-14/20B | 统一 DSL/Python 的研究数据预检，补留出费用来源。核对六角色任务入口、scope、回执、现有 GBrain 投递与召回，以及部署和迁移依赖。两种生成模式的缺覆盖检查与既有 GBrain 客户端 3 项测试通过。 |
 | 2026-12-05 18:27 UTC | ChatGPT | EQ-16 V1.4 | 影子开仓/加仓风险快照统一、原生标记价与 FX 证据复用、风险估值纠正；52项专项隔离回归通过，实际运行仍待授权。 |
+| 2026-12-05 18:30 UTC | Codex | EQ-13/14 / 正式审批事务 | 加固审批任务、会话及租约绑定，落库前重查账户、审批角色、评估版本和 OOS 证据。内存 PostgreSQL 执行实际 SQL 验证成功提交、单步未命中后的全部回滚及终态重复处理；服务器原生执行 17 项测试通过。现有 API 进程尚未配置策略写入连接。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

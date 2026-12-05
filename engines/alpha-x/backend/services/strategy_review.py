@@ -9,6 +9,7 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
@@ -188,7 +189,7 @@ def _equity_evidence(connection, owner, account, version_id, *, lock=False):
     version = connection.execute(text("""
         SELECT v.definition, v.definition_hash, v.state AS version_state,
                e.id AS evaluation_id, e.report, e.state AS evaluation_state, e.strategy_hash, e.dataset_hash,
-               e.cost_model_hash, e.evaluator_version, a.execution_mode, a.engine_type
+               e.cost_model_hash, e.evaluator_version, a.execution_mode, a.engine_type, a.is_active
         FROM adaptive_strategy_versions v
         JOIN accounts a ON a.id=:account AND a.user_id=:owner AND a.market_type='US_EQUITY'
         LEFT JOIN adaptive_strategy_validation_runs e ON e.id=v.evaluation_id
@@ -330,7 +331,8 @@ def equity_live_review_evidence(connection, owner, account, version_id, *, evide
     """), values).mappings().one_or_none()
     oos_blockers = _equity_oos_blockers(evidence, row, int(time.time()))
     blockers = [reason for reason in evidence['blockers'] if reason != 'EQUITY_SHADOW_ACCOUNT_REQUIRED']
-    if evidence['execution_mode'] != 'LIVE' or evidence['engine_type'] != 'FACTOR_DRIVEN':
+    if (evidence['execution_mode'] != 'LIVE' or evidence['engine_type'] != 'FACTOR_DRIVEN'
+            or evidence['is_active'] != 'true'):
         blockers.append('EQUITY_LIVE_ACCOUNT_REQUIRED')
     evidence_blockers = blockers + oos_blockers
     admission = connection.execute(text("""
@@ -389,12 +391,23 @@ def equity_readiness(owner, account, version_id):
 
 
 def _review_evidence(connection, owner, account, version_id, *, market_type, live_evidence_hash, lock=False):
+    args = {'account': account, 'owner': owner}
+    if live_evidence_hash is not None and lock:
+        connection.execute(text("""
+            SELECT id FROM accounts WHERE id=:account AND user_id=:owner FOR UPDATE
+        """), args)
     evidence = _evidence(connection, owner, account, version_id, lock=lock, market_type=market_type)
     if live_evidence_hash is None:
         return evidence
     live = equity_live_review_evidence(connection, owner, account, version_id, evidence=evidence)
-    return {**evidence, 'blockers': live['blockers'] if live['state'] == 'BLOCKED' else [],
-            'formal_review_evidence': live['formal_review_evidence'], 'holdout': live['holdout']}
+    blockers = list(live['blockers']) if live['state'] == 'BLOCKED' else []
+    if not connection.execute(text("""
+        SELECT account_id FROM account_agent_configs
+        WHERE account_id=:account AND agent_key='approval' AND enabled IS TRUE
+    """ + (' FOR SHARE' if lock else '')), args).scalar_one_or_none():
+        blockers.append('APPROVAL_AGENT_DISABLED')
+    return {**evidence, 'blockers': blockers, 'formal_review_evidence': live['formal_review_evidence'],
+            'holdout': live['holdout']}
 
 
 def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None, market_type='CRYPTO',
@@ -408,7 +421,7 @@ def submit_review(owner, account, version_id, *, automatic=False, expected_evalu
                                     live_evidence_hash=live_evidence_hash)
         if expected_evaluation is not None and evidence['evaluation_id']!=expected_evaluation:
             return {'state':'UNAVAILABLE','gate_blockers':['CURRENT_EVALUATION_CHANGED']}
-        if (expected_evaluation is not None or live_evidence_hash is not None) and not connection.execute(text("""
+        if expected_evaluation is not None and live_evidence_hash is None and not connection.execute(text("""
             SELECT EXISTS (SELECT 1 FROM account_agent_configs WHERE account_id=:account
                 AND agent_key='approval' AND enabled IS TRUE)
         """),{'account':account}).scalar_one():
@@ -518,17 +531,21 @@ def _claim(connection):
         FROM ecosystem_agent_jobs AS job JOIN strategy_review_sessions AS review
           ON review.id=job.payload ->> 'review_id' AND review.account_id=job.account_id AND review.owner_id=job.owner_id
         WHERE job.agent_key='approval' AND job.idempotency_key LIKE 'openmausbot:review:%' AND job.state='REQUESTED'
-        ORDER BY job.created_at,job.id LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+          AND review.strategy_version_id=job.payload ->> 'strategy_version_id'
+          AND review.state='REQUESTED' AND review.closed_at IS NULL
+        ORDER BY job.created_at,job.id LIMIT 1 FOR UPDATE OF job,review SKIP LOCKED
     ''')).mappings().one_or_none()
     if job:
+        expires = int(time.time()) + 1830
         connection.execute(text('''
             UPDATE ecosystem_agent_jobs SET state='RUNNING',
                 payload=CAST(jsonb_set(CAST(payload AS jsonb),'{lease_expires_at}',to_jsonb(CAST(:expires AS integer))) AS json)
             WHERE id=:job
-        '''), {'job': job['id'], 'expires': int(time.time()) + 1830})
+        '''), {'job': job['id'], 'expires': expires})
         connection.execute(text('UPDATE strategy_review_sessions SET state=\'REVIEWING\' WHERE id=:id'),
                            {'id': job['payload']['review_id']})
-    return job
+        return {**dict(job), 'lease_expires_at': expires}
+    return None
 
 
 def _binding_blockers(job, evidence):
@@ -587,20 +604,23 @@ def _approve(connection, evidence, args):
 
 
 def _approve_equity_live(connection, evidence, args):
+    receipt = evidence['formal_review_evidence']
     if connection.execute(text("""
         UPDATE adaptive_strategy_versions SET state='APPROVED',approved_at=:stamp
-        WHERE id=:version AND owner_id=:owner AND state IN ('BACKTESTED','APPROVED')
-    """), args).rowcount != 1:
+        WHERE id=:version AND owner_id=:owner AND evaluation_id=:evaluation AND deleted_at IS NULL
+          AND state IN ('BACKTESTED','APPROVED')
+    """), {**args, 'evaluation': receipt['evaluation_id']}).rowcount != 1:
         raise ValueError('STRATEGY_STATE_CHANGED')
-    receipt = evidence['formal_review_evidence']
     proof = {'review_id': args['review'], 'evaluation_id': receipt['evaluation_id'],
              'equity_live_review': receipt, 'orders_authorized': False}
-    connection.execute(text("""
+    updated = connection.execute(text("""
         INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
         VALUES (:id,:account,:version,'LIVE_ELIGIBLE',CAST(:proof AS json),:stamp)
         ON CONFLICT (account_id,strategy_version_id) DO UPDATE
         SET state=EXCLUDED.state,evidence=EXCLUDED.evidence,updated_at=EXCLUDED.updated_at
     """), {**args, 'id': str(uuid4()), 'proof': canonical_json(proof)})
+    if updated.rowcount != 1:
+        raise ValueError('EQUITY_LIVE_ADMISSION_WRITE_FAILED')
 
 
 def _evaluate(job, evidence, turns):
@@ -710,14 +730,21 @@ def run_review_once():
         error = str(err) if isinstance(err, ValueError) and str(err).replace('_', '').isalnum() else type(err).__name__
         decision = {'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': [error]}
     with strategy_write_engine().begin() as connection:
-        active = connection.execute(text('''
-            SELECT state,CAST(payload ->> 'lease_expires_at' AS integer) AS expires
-            FROM ecosystem_agent_jobs WHERE id=:job FOR UPDATE
-        '''), {'job': job['id']}).mappings().one()
-        if active['state'] != 'RUNNING' or active['expires'] <= int(time.time()):
-            return True
         args = {'review': review, 'owner': owner, 'account': account, 'version': version,
-                'now': int(time.time()), 'stamp': _clock(), 'job': job['id']}
+                'job': job['id'], 'expires': job['lease_expires_at']}
+        active = connection.execute(text("""
+            SELECT q.state, CAST(q.payload ->> 'lease_expires_at' AS integer) AS expires,
+                   r.state='REVIEWING' AND r.closed_at IS NULL AS review_open
+            FROM ecosystem_agent_jobs q JOIN strategy_review_sessions r
+              ON r.id=q.payload ->> 'review_id' AND r.owner_id=q.owner_id AND r.account_id=q.account_id
+            WHERE q.id=:job AND q.owner_id=:owner AND q.account_id=:account AND r.id=:review
+              AND r.strategy_version_id=:version
+            FOR UPDATE OF q,r
+        """), args).mappings().one_or_none()
+        if (active is None or active['state'] != 'RUNNING' or not active['review_open']
+                or active['expires'] != args['expires'] or active['expires'] <= int(time.time())):
+            return True
+        args.update(now=int(time.time()), stamp=_clock())
         state = 'FAILED' if error else 'REVISION_REQUIRED' if decision['decision'] == 'REVISE' else 'REJECTED'
         if decision['decision'] in {'PASS_SHADOW', 'PASS_LIVE_ELIGIBLE'} and not decision.get('gate_blockers'):
             try:
@@ -738,16 +765,22 @@ def run_review_once():
                     state = 'APPROVED'
             except (ValueError, HTTPException) as err:
                 decision['gate_blockers'] = [str(err) if isinstance(err, ValueError) else 'ACCOUNT_UNAVAILABLE']
+        if live_evidence_hash is not None and state != 'APPROVED' and decision['decision'] == 'PASS_LIVE_ELIGIBLE':
+            decision['decision'] = 'INSUFFICIENT_EVIDENCE'
         decision['orders_authorized'] = False
-        connection.execute(text('''
+        session_write = connection.execute(text('''
             UPDATE strategy_review_sessions SET state=:state,round_count=:rounds,turns=CAST(:turns AS json),
                 decision=CAST(:decision AS json),closed_at=:stamp
-            WHERE id=:review AND closed_at IS NULL
+            WHERE id=:review AND account_id=:account AND owner_id=:owner AND strategy_version_id=:version
+              AND state='REVIEWING' AND closed_at IS NULL
         '''), {**args, 'state': state, 'rounds': sum(turn['speaker']=='approval' for turn in turns), 'turns': canonical_json(turns),
                'decision': canonical_json(decision)})
-        connection.execute(text('''
+        job_write = connection.execute(text('''
             UPDATE ecosystem_agent_jobs SET state=:state,result=CAST(:result AS json),error_code=:error,finished_at=:stamp
-            WHERE id=:job
+            WHERE id=:job AND account_id=:account AND owner_id=:owner AND state='RUNNING'
+              AND CAST(payload ->> 'lease_expires_at' AS integer)=:expires
         '''), {**args, 'state': 'FAILED' if error else 'COMPLETED', 'error': error,
                'result': canonical_json({'review_id': review, 'state': state, 'decision': decision})})
+        if session_write.rowcount != 1 or job_write.rowcount != 1:
+            raise SQLAlchemyError('REVIEW_FINALIZATION_CONFLICT')
     return True
