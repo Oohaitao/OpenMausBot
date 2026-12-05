@@ -780,6 +780,26 @@ export function UsEquityRiskWorkspace() {
               <div><dt className="text-ink-secondary">{tr("Orders (Valued/Identified/Unclassified)", "非只减仓委托（估值/识别/未分类）", "非只減倉委託（估值/識別/未分類）")}</dt>
                 <dd>{capital.observed_equity_exposure.valued_equity_orders} / {capital.observed_equity_exposure.identified_equity_orders} / {capital.observed_equity_exposure.unclassified_non_reduce_only_orders}</dd></div>
             </dl>
+            {capital.observed_equity_exposure.by_market && capital.observed_equity_exposure.by_market.length > 0 && <div className="overflow-x-auto pt-1">
+              <table className="w-full text-xs tabular-nums">
+                <thead className="border-y border-hairline text-ink-secondary"><tr>
+                  <th className="p-1.5 text-start">{t("quant.marketScope")}</th>
+                  <th className="p-1.5 text-end">{tr("Positions (Valued/Total)", "持仓（估值/总数）", "持倉（估值/總數）")}</th>
+                  <th className="p-1.5 text-end">{tr("Position Gross (USD)", "持仓毛名义 (USD)", "持倉毛名義 (USD)")}</th>
+                  <th className="p-1.5 text-end">{tr("Limit Orders (Valued/Total)", "普通限价单（估值/总数）", "普通限價單（估值/總數）")}</th>
+                  <th className="p-1.5 text-end">{tr("Limit Order Notional (USD)", "限价委托名义 (USD)", "限價委託名義 (USD)")}</th>
+                </tr></thead>
+                <tbody className="divide-y divide-hairline">
+                  {capital.observed_equity_exposure.by_market.map((row) => <tr key={row.market_type}>
+                    <td className="p-1.5 font-medium" translate="no">{row.market_type}</td>
+                    <td className="p-1.5 text-end">{row.valued_positions} / {row.position_count}</td>
+                    <td className="p-1.5 text-end">{usd(row.observed_gross_usd)}</td>
+                    <td className="p-1.5 text-end">{row.valued_orders} / {row.order_count}</td>
+                    <td className="p-1.5 text-end">{usd(row.observed_limit_order_notional_usd)}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>}
             {capital.observed_equity_exposure.by_underlying && capital.observed_equity_exposure.by_underlying.length > 0 && <div className="overflow-x-auto pt-1">
               <table className="w-full text-xs tabular-nums">
                 <thead className="border-y border-hairline text-ink-secondary"><tr>
@@ -875,7 +895,7 @@ export function UsEquityRiskWorkspace() {
                     <th className="p-1 text-end">{t("quant.markPrice")}</th>
                     <th className="p-1 text-end">{tr("Venue Unrealized PnL", "交易所未实现盈亏", "交易所未實現盈虧")}</th>
                     <th className="p-1 text-end">{tr("Venue Margin", "交易所保证金", "交易所保證金")}</th>
-                    <th className="p-1 text-end">{tr("Gross (USD)", "名义敞口 (USD)", "名義敞口 (USD)")}</th>
+                    <th className="p-1 text-end">{tr("Notional", "名义敞口", "名義敞口")}</th>
                   </tr></thead>
                   <tbody className="divide-y divide-hairline">
                     {id.positions.map((pos, pIdx) => <tr key={`${pos.venue_symbol}-${pos.dex ?? ""}-${pIdx}`}>
@@ -886,7 +906,7 @@ export function UsEquityRiskWorkspace() {
                       <td className="p-1 text-end">{num(pos.mark_price)}</td>
                       <td className="p-1 text-end font-medium" translate="no">{native(pos.venue_reported_unrealized_pnl, pos.pnl_currency)}</td>
                       <td className="p-1 text-end" translate="no">{native(pos.venue_reported_margin, pos.pnl_currency)}</td>
-                      <td className="p-1 text-end">{usd(pos.gross_notional_usd)}</td>
+                      <td className="p-1 text-end" translate="no">{pos.gross_notional_usd != null ? usd(pos.gross_notional_usd) : native(pos.venue_reported_notional, pos.pnl_currency)}</td>
                     </tr>)}
                   </tbody>
                 </table></div>
