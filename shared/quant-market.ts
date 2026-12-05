@@ -41,6 +41,24 @@ export function quantInstrumentId(market: QuantMarketType, venue: string, kind: 
   return [market, venue, kind, nativeSymbol].map(encode).join("/");
 }
 
+export const QUANT_SESSION_STATUSES = ["OVERNIGHT", "PRE_MARKET", "REGULAR", "POST_MARKET", "MAINTENANCE", "WEEKEND", "HOLIDAY", "HALTED"] as const;
+export type QuantSessionStatus = typeof QUANT_SESSION_STATUSES[number];
+
+export interface QuantMarketSession {
+  instrument_id: string;
+  market_type: QuantMarketType;
+  status: "available" | "unavailable";
+  session_status: QuantSessionStatus | null;
+  trade_date: string | null;
+  starts_at: number | null;
+  ends_at: number | null;
+  source: string | null;
+  observed_at: number | null;
+  received_at: number | null;
+  as_of: number;
+  known_at: number;
+}
+
 export interface QuantLiveMarket {
   source: QuantSource;
   environment: "mainnet";

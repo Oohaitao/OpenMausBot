@@ -352,6 +352,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
       name: z.enum(["research.py", "manifest.json", "result.json", "stdout.log", "stderr.log", "done.json", "diagnostics.json"]),
     }), account: true },
   "/api/quant/strategy/research-job": { upstream: "/strategy/research-job", query: strategyResearchJob, account: true },
+  "/api/quant/market/session": {upstream:"/market/session",query:z.object({market_type:marketType,instrument_id:z.string().min(1).max(512),at:z.string().regex(/^[1-9][0-9]{0,11}$/).optional(),known_at:z.string().regex(/^[1-9][0-9]{0,11}$/).optional()}).strict()},
   "/api/quant/market/instruments": { upstream: "/market/instruments", query: instrumentCatalogQuery },
   "/api/quant/market/catalog": { upstream: "/market/catalog", query: catalogQuery },
   "/api/quant/collection/status": { upstream: "/collection/status", query: collectionQuery },
