@@ -166,7 +166,7 @@ OpenMausBot
 | EQ-08 | P0 | ChatGPT | 价格归一化、兑换系数历史、汇率、有效基差及陈旧标记 | EQ-03,05,06,07 | TODO | — |
 | EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,08 | TODO | — |
 | EQ-10 | P1 | Codex | 基本面、SEC 公告、财报、公司行为、宏观/新闻事件点时采集 | EQ-01,02 | TODO | — |
-| EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | TODO | — |
+| EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | DOING | 2026-12-05 06:43 UTC；Codex 领取，按 H01 接入独立角色绑定和账户市场任务范围。 |
 | EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | TODO | — |
 | EQ-13 | P1 | Codex | 因子/AI Python 研究、候选策略、审批版本及 ES01–ES10 研究任务配置 | EQ-09,10,11,12 | TODO | — |
 | EQ-14 | P1 | Codex | 多市场回测、交易会话、产品成本、公司行为及真实 OOS 证据 | EQ-03,08,09,10 | TODO | — |
@@ -234,5 +234,6 @@ OpenMausBot
 | 2026-12-05 06:37 UTC | Codex | EQ-09–14 开发准备 | 已读取 main 及既有迁移台账。EQ-11 优先复用 `server/professional-task.ts` 的机器人绑定和请求校验，市场需进入任务与工具授权。EQ-12 复用 `services/quant_memory.py` 的账户记忆、共享宏观及生命周期。EQ-10 复用 `services/news/registry.py` 的适配入口，采集落库需支持市场过滤及首次可见时间。EQ-09/13/14 复用 `services/research_dataset.py`、`services/research_topics.py`、`services/research_classic_backtest.py` 和 `services/strategy_review.py` 的冻结数据、课题、回放及审批。已登记 H06。EQ-01 开发中，H01 发布后领取 EQ-11。 |
 | 2026-12-05 06:39 UTC | Antigravity | EQ-17A 领取与 H05 登记 | 已读取最新 main、现有量化前端源码及机器人/3D 大厅 V3 视觉规范；登记前端接口需求 H05 供 EQ-01 及后续接口对齐；采用独立 worktree 开始实现 EQ-17A 无阻塞导航、市场切换与查询/状态隔离部分，保持 Crypto 默认行为不变。 |
 | 2026-12-05 06:41 UTC | ChatGPT | EQ-01 / H01 | CODE_DONE，公共契约已发布；保留三方并行记录；静态核对通过，尚未运行 SQL 或部署。后续 EQ-02/03/04。 |
+| 2026-12-05 06:43 UTC | Codex | EQ-11 | 已同步 EQ-01/H01，领取角色绑定、专业任务及工具的市场范围实现。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。
