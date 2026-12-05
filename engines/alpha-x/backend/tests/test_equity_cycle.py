@@ -85,3 +85,20 @@ class EquityCycleTest(TestCase):
         self.assertFalse(observed_signal_loss(missing))
         failed=signal_facts(strategy(),[{'name':'TEST','items':[{'timestamp':900,'available_at':961,'value':0}]}],bars(),1020)
         self.assertTrue(observed_signal_loss(failed))
+
+    def test_external_limit_order_notional_is_not_global_exposure(self):
+        report={'positions':[],'orders':[
+            {'venue':'binance','venue_symbol':'NVDAUSDT','quantity':'2','price':'100',
+             'reduce_only':False,'price_kind':'LIMIT','observed_at':120},
+            {'venue':'binance','venue_symbol':'NVDAUSDT','quantity':'1','price':'100',
+             'reduce_only':False,'price_kind':'CONDITIONAL','observed_at':120},
+            {'venue':'binance','venue_symbol':'NVDAUSDT','quantity':'1','price':'100',
+             'reduce_only':True,'price_kind':'LIMIT','observed_at':120}]}
+        with patch('services.trading_market_capital.conversion_at',return_value=(1,None,1,120)):
+            result=equity_position_marks(report,{('binance','NVDAUSDT'):ITEM},120)
+        summary=observed_equity_exposure([{'status':'partial',**result}],120)
+        self.assertEqual(Decimal(summary['observed_limit_order_notional_usd']),200)
+        self.assertEqual(summary['identified_equity_orders'],2)
+        self.assertEqual(summary['unvalued_equity_orders'],1)
+        self.assertFalse(summary['coverage_complete'])
+        self.assertIsNone(observed_equity_exposure([{'status':'partial',**result}],241)['observed_limit_order_notional_usd'])

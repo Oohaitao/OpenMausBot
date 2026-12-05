@@ -19,7 +19,7 @@ from services.strategy_schema import StrategyDSL,Strict,satisfied
 from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import equity_shadow as shadow
-from .position_kernel import decimal
+from .position_kernel import decimal, authorize_action
 from .recorded_agent import recorded_agent
 from .shadow_portfolio import plans_for_account,equity_shadow_assets,equity_marks
 from typing import Literal
@@ -33,7 +33,7 @@ class EquityAnalysis(Strict):
 
 class EquityDecision(Strict):
     snapshot_id:str
-    action:Literal['PROPOSE_ENTRY','PROPOSE_REDUCE','WAIT']
+    action:Literal['PROPOSE_ENTRY','PROPOSE_REDUCE','PROPOSE_ADD','WAIT']
     reason:str=Field(min_length=1,max_length=1200)
 
 
@@ -72,19 +72,28 @@ def observed_signal_loss(signal):
                 and any(not f['satisfied'] for f in required))
 
 
-def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,request_id,version):
+def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,request_id,version,*,held=None):
     sign=1 if dsl.direction=='long' else -1
     leverage=min(dsl.holding_policy.leverage_cap,limits.max_leverage)
+    if held:
+        leverage=held['payload']['position']['leverage']
     if item['instrument_type']=='TOKENIZED_EQUITY':
         leverage=1
     price=decimal(market['price'])
     fill=price+sign*(spread+price*decimal(cost['slippage']))
     fee=decimal(cost['fee_rate'])
-    if fill<=0 or assets['equity'] is None or assets['cash'] is None:
+    if fill<=0 or assets['equity'] is None or assets['cash'] is None or decimal(assets['equity'])<=0:
         raise ValueError('EQUITY_AUTO_CAPITAL_UNAVAILABLE')
     portion=min(decimal(dsl.management_rules.initial_position_portion),decimal(dsl.holding_policy.max_position_portion),
                 decimal(limits.margin_per_entry))
+    if held:
+        ledger=held['payload']['fill_ledger']
+        used=abs(decimal(ledger['quantity']))*decimal(ledger['avg_cost'])/leverage
+        portion=min(decimal(dsl.management_rules.addition_portion),decimal(limits.margin_per_entry),
+                    decimal(dsl.holding_policy.max_position_portion)-used/decimal(assets['equity']))
     usd=min(decimal(assets['equity'])*portion,decimal(assets['cash']))
+    if usd<=0:
+        raise ValueError('EQUITY_AUTO_CAPITAL_UNAVAILABLE')
     q=usd/(fill*fx*(decimal(1)/leverage+fee))
     meta=item['venue_metadata']
     if item['venue']=='hyperliquid' and meta.get('szDecimals') is not None:
@@ -101,6 +110,11 @@ def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,req
     shadow.quantity_valid(item,quantity)
     stop=price-sign*decimal(signal['atr'])*decimal(dsl.risk.stop_loss_atr)
     take=price+sign*decimal(signal['atr'])*decimal(dsl.risk.take_profit_atr)
+    if held:
+        # The evaluated ADD policy recalculates ATR protection but never widens
+        # the owned stop. The old protection stays in force until the fill.
+        old_stop=decimal(held['payload']['position']['stop_loss'])
+        stop=max(stop,old_stop) if sign>0 else min(stop,old_stop)
     return shadow.EquityShadowIntent(account_id=account,request_id=request_id,strategy_version_id=version,
            instrument_id=item['instrument_id'],quantity=float(quantity),leverage=leverage,
            stop_loss=float(stop),take_profit=float(take))
@@ -149,12 +163,19 @@ def run(owner,account,version,instrument,*,token_budget):
         repo=EquityRepository()
         bars=repo.bars(instrument,cutoff-1800,cutoff,limit=30,known_at=cutoff)
         signal=signal_facts(dsl,data['series'],bars,cutoff)
+        operation='OPEN'
         if held:
-            # Missing factor evidence is not a negative signal. Reduction is
-            # allowed only for an observed failed required condition.
-            loss=observed_signal_loss(signal)
-            if not (loss and dsl.management_rules.reduce_on_signal_loss and dsl.holding_policy.allow_reduce):
-                outcome={'status':'WAIT','reason':'EQUITY_REDUCTION_SIGNAL_NOT_READY','signal':signal}
+            if observed_signal_loss(signal) and dsl.management_rules.reduce_on_signal_loss and dsl.holding_policy.allow_reduce:
+                operation='REDUCE'
+            elif signal['ready'] and dsl.management_rules.add_on_new_signal:
+                ledger=held['payload']['fill_ledger']
+                if signal['bar_at']<=max(ledger['last_action_at'],held['payload'].get('last_add_signal_bar',0)):
+                    outcome={'status':'WAIT','reason':'EQUITY_ADD_REQUIRES_NEW_SIGNAL_BAR'}
+                    return outcome
+                authorize_action(ledger,'ADD',version,held['payload']['holding_policy'],cutoff,entry_ready=True)
+                operation='ADD'
+            else:
+                outcome={'status':'WAIT','reason':'EQUITY_MANAGEMENT_SIGNAL_NOT_READY','signal':signal}
                 return outcome
         elif not signal['ready']:
             outcome={'status':'WAIT','reason':'EQUITY_SIGNAL_NOT_READY','signal':signal}
@@ -162,18 +183,18 @@ def run(owner,account,version,instrument,*,token_budget):
         market=equity_market_read(instrument,minutes=15)
         now=market['as_of']
         if (market['stale'] or not market['ticker'] or market['session']['session_status'] not in OPEN_SESSIONS
-                or (not held and (market['basis'] or {}).get('status')!='available')
+                or (operation!='REDUCE' and (market['basis'] or {}).get('status')!='available')
                 or market_session('US_EQUITY',instrument,signal['bar_at'],cutoff)['session_status'] not in OPEN_SESSIONS):
             raise ValueError('EQUITY_AUTO_MARKET_EVIDENCE_UNAVAILABLE')
         fx,spread,_=shadow.market_cost(item,repo,now)
-        if held:
+        if operation=='REDUCE':
             fraction=dsl.management_rules.reduction_fraction
             qty=shadow.reduction_quantity(item,held['payload']['fill_ledger'],fraction)
             candidate={'action':'REDUCE','plan_id':held['id'],'revision':held['revision'],
                        'quantity':str(qty),'fraction':fraction}
         else:
-            intent=entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,identity,version)
-            candidate=intent.model_dump(mode='json')
+            intent=entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,identity,version,held=held)
+            candidate={**intent.model_dump(mode='json'),'action':operation}
         envelope={'cycle_id':str(identity),'snapshot_id':str(identity),'execution_mode':'SHADOW',
                   'market_type':'US_EQUITY','instrument_id':instrument,'deadline':cutoff+60}
         facts={'snapshot_id':str(identity),'market_type':'US_EQUITY','instrument_id':instrument,
@@ -186,15 +207,17 @@ def run(owner,account,version,instrument,*,token_budget):
             return outcome
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,'analysis':analysis.model_dump()},
                                            EquityDecision,token_budget=token_budget//2)
-        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!=('PROPOSE_REDUCE' if held else 'PROPOSE_ENTRY'):
+        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!={'OPEN':'PROPOSE_ENTRY','REDUCE':'PROPOSE_REDUCE','ADD':'PROPOSE_ADD'}[operation]:
             outcome={'status':'WAIT','reason':'DECISION_WAIT','decision_run_id':decision_id}
             return outcome
         cycle={'cycle_id':str(identity),'deadline':envelope['deadline'],'evaluation_id':evidence['evaluation_id'],
                'definition_hash':evidence['definition_hash'],'review_id':review,'reference_price':market['price'],
                'analysis_run_id':analysis_id,'decision_run_id':decision_id,'signal':signal,'facts_hash':digest(facts)}
-        if held:
+        if operation=='REDUCE':
             outcome={'status':'REDUCTION_QUEUED','plan':shadow.queue_auto_reduction(owner,account,held['id'],
                 held['revision'],version,instrument,fraction,cycle)}
+        elif operation=='ADD':
+            outcome={'status':'ADDITION_QUEUED','plan':shadow.queue_auto_addition(owner,held['id'],held['revision'],intent,cycle)}
         else:
             outcome={'status':'PLAN_CREATED','plan':shadow.submit(owner,intent,cycle=cycle)}
         return outcome

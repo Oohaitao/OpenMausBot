@@ -170,8 +170,8 @@ OpenMausBot
 | EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | CODE_DONE | 2026-12-05 10:11 UTC，复用反思角色、现有研究与记忆 Worker。已结算美股影子平仓形成带证据哈希的反思事件，按账户/角色/品种兑现 GBrain 出队与召回。运行联调留待 EQ-20B。 |
 | EQ-13 | P1 | Codex | 因子/AI Python 研究、候选策略、审批版本及 ES01–ES10 研究任务配置 | EQ-09,10,11,12 | CODE_DONE | 2026-12-05 10:21 UTC，ES01–ES10 均已接入研究任务输入，ES05/08 复用冻结名单与同源分钟线。真实模型、策略证据和审批联调留待 EQ-20B。 |
 | EQ-14 | P1 | Codex | 多市场回测、交易会话、产品成本、公司行为及真实 OOS 证据 | EQ-03,08,09,10 | BLOCKED | 2026-12-05 10:11 UTC，已接 H04 Binance 官方资金费事件、结算价、类型及完整空窗，保留晚到证据和估算状态。真实已到期留出窗口、公司行为生效日覆盖及跨场所数据仍待。 |
-| EQ-15 | P1 | ChatGPT | 美股影子交易，订单/成交/持仓/资金费及权益记账 | EQ-01,06,08,14,16 | DOING | 2026-12-05 10:11 UTC；新增手工影子止损收紧/止盈调整、未来闭合分钟生效及旧保护跳空优先；Binance 持仓资金费覆盖时点、观察账本权益与可用资金明确区分，累计 20 项隔离测试通过。自动加仓、自动动态保护、真实完整实时权益、其他场所资金费和复盘模型/GBrain 投递仍待。 |
-| EQ-16 | P1 | ChatGPT | 独立账户资金与市场风控、全局敞口、人工监控边界 | EQ-01,02,03 | DOING | 2026-12-05；资金身份观察基础上新增已识别且新鲜估值的美股持仓 gross 小计、未估值/未分类持仓、未覆盖身份及观察到的非 reduce-only 委托计数；实际授权联调、完整抵押品及全局敞口仍待。 |
+| EQ-15 | P1 | ChatGPT | 美股影子交易，订单/成交/持仓/资金费及权益记账 | EQ-01,06,08,14,16 | DOING | 2026-12-05 11:18 UTC；自主加仓源码接通已审批 1m 信号、分析/决策确认、资金预留、原生步长、填单风险检查、合并成本、ATR 保护更新及预留释放；Codex EQ-12 已交付反思/记忆源码；累计 22 项影子及资金观察隔离回归通过。未平仓永续完整实时资金费/权益、真实行情及端到端运行仍待。独立自动追踪止损未有已审批 DSL 规则，不新增未验证策略。 |
+| EQ-16 | P1 | ChatGPT | 独立账户资金与市场风控、全局敞口、人工监控边界 | EQ-01,02,03 | DOING | 2026-12-05 11:18 UTC；新增真实已观察非 reduce-only 普通限价委托剩余名义金额及可估值/未估值/未分类统计，条件单与触发价不冒充成交风险，已持仓与委托小计独立。完整抵押品、全局敞口和实际账户联调仍待。 |
 | EQ-17A | P1 | Antigravity | 统一市场切换、路由/查询键隔离、市场总览与行情页面 | EQ-01 契约；EQ-05/06/07/08 API 对接 | CODE_DONE | 2026-12-05 08:54 UTC；已接入 H01/H02 全部已发布接口：`location.ts`、`MarketChart.tsx`（新增 `EquityCandlesChart`）、`QuantPage.tsx` 实现持久化 `CRYPTO / US_EQUITY` 切换、URL/缓存隔离、按产品分类接入 `instruments`/`instrument-data`/`session`（真实价格、标记/预言机价、有效基差、资金费、时段、新鲜度、1m K 线与盘口；缺数明确 unavailable）及 `collection/equity-status` + `equity-backfill`。256 项文案键/27 处相对导入/41 处 API 路由及 `git diff --check` 静态核对通过；运行验收留待 EQ-20C。 |
 | EQ-17B | P1 | Antigravity | 因子/研究/策略/审批/Python 实验页面接入真实美股接口 | EQ-17A,09,13,14 | CODE_DONE | 2026-12-05 08:54 UTC；新增内聚模块 `src/modules/quant/UsEquityResearchWorkspaces.tsx` 接入 H03：`factors/equity/catalog` 与 `evidence`、ES01–ES10 `research-topics`、`AI_DSL/AI_PYTHON` `equity-research`、`equity-versions`、`equity-review-readiness`、`review`/`review-discussion`（显式 `PASS_SHADOW` 与 `orders_authorized=false`）、未来 OOS `equity-holdout` 及 `/run`、`news/equity-sec`/`equity-events`/`equity-corporate-actions`（含采集）与 `research-configuration`。静态核对通过；运行验收留待 EQ-20C。 |
 | EQ-17C | P1 | Antigravity | 交易、账户、风控页面及市场状态，影子/实盘区分 | EQ-17A,15,16 | CODE_DONE | 2026-12-05 08:57 UTC；新增内聚模块 `src/modules/quant/UsEquityTradingWorkspaces.tsx` 接入 H04（含第四批）：独立 USD 影子账户创建（`trader-create`）、`equity-portfolio` 账本/现货与永续持仓/预留/影子计划（`CANCEL`/`EXIT`、`reconcile` 与 `equity-shadow-auto` 开关）/成交、`equity-shadow-submit`、单市场与跨市场 `market-risk`、只读物理资金身份观察 `market-capital`、`risk-settings` 及只读场所能力视图。实盘默认关闭且观察态不展示为已授权；静态核对通过；运行验收留待 EQ-20C。 |
@@ -201,7 +201,7 @@ OpenMausBot
 | H01 | ChatGPT | Codex, Antigravity | EQ-01 市场/品种/账户公共契约，实际 API 路由、兼容默认值及示例响应 | 已发布：见下方 H01 契约（EQ-01 同次提交） |
 | H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 已发布采集、行情/基差查询契约；真实源权限和验收待补 |
 | H03 | Codex | ChatGPT, Antigravity | EQ-09–14 研究任务、因子证据、策略版本、审批及回测接口 | 分批发布，见下方 H03 |
-| H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | 已发布影子入场/减仓、持仓保护调整、复盘证据、资金费覆盖时点及风险观察；实时完整权益、自动加仓/保护、记忆与 EQ-19 仍待 |
+| H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | 已发布自主影子入场/加仓/减仓、保护调整、复盘及资金费证据、已观察持仓/限价委托敞口；完整实时权益、全局资金、EQ-19 仍待 |
 | H05 | Antigravity | ChatGPT, Codex | 前端接口与字段需求：EQ-17A 需 `/api/quant/market/*` 与 `/api/quant/collection/*` 支持可选 `market_type`（默认 `CRYPTO` 兼容旧调用）及 `instrument_id`、`instrument_type`、`venue`、`underlying_id`、`session_status`（底层/代币/永续）、`observed_at`/`received_at`/`stale`、可空 `basis`/`mark_price`/`oracle_price`/`funding_rate`（不适用返 `null` 或 `unavailable`）；EQ-17B 需 `/api/quant/factors/*`、`/api/quant/strategy/*`、`/api/quant/news/*`、`/api/quant/signals/*` 按 `market_type` 隔离并区分 OOS/样本状态；EQ-17C 需 `/api/quant/accounts` 与 `/api/quant/trading/*` 返回并过滤 `market_type`、`instrument_type`、`execution_mode`、`orders_authorized`（与观察态分离）及共享抵押品提示；EQ-18 需角色状态接口按 `market_type` 返回 6 类角色运行态、风险态与最近任务时间供 `AgentRobotAvatar` 与 V3 3D 大厅绑定。 | 已与 H01–H04、H07 对齐并完成 EQ-17A/B/C 与 EQ-18 接入；`signals`/`attribution`/`diagnostics` 尚无 US_EQUITY 后端端点，前端保持市场隔离 unavailable 不回落 Crypto |
 | H06 | Codex | ChatGPT | EQ-11/12 需要从已授权账户读取市场，并通过品种目录校验所属市场及原生标识。EQ-09/13/14 需要闭合行情的品种标识、会话状态、事件时间和有效基差，以及产品适用的成本数据，供因子与冻结回放复用。EQ-10 需要底层标识与交易品种映射，SEC CIK 属于发行人维度。 | 待 H01/H02 公布实际接口 |
 | H07 | Codex | ChatGPT, Antigravity | EQ-11：GET /api/quant/professional-roles?market_type=US_EQUITY 返回六类 role 与实际已绑定 instances（bot_id、name、latest_task_at 毫秒、latest_task_state）。空实例列表表示未绑定；未产生任务时返回 null。专业任务 scope 包含 market_type、account_id 和适用的 instrument_id；原 Crypto 请求兼容。配置见 docs/integration/PROFESSIONAL_TASK_API.md。 | EQ-11 同次交付 |
@@ -326,6 +326,12 @@ OpenMausBot
 
 - ES05 和 ES08 共用冻结名单。SEC 采集从真实接收时点保存发行人 SIC 代码与来源。ES05 只使用冻结时已知且 SIC 完全相同的发行人，至少两个同行，返回同源美元参考价格算出的 20 分钟相对收益。实际 SEC 连通和历史行业覆盖仍待。
 
+### H04 第八批：自主加仓与外部限价委托观察
+
+- 自主 ADD 接入既有 1m equity_cycle 与分析/决策角色，消费已批准 DSL 的 add_on_new_signal、addition_portion、max_additions、冷却期及新可见信号分钟（不重复消费同一信号）；PROPOSE_ADD 仅确认确定性候选。数量由可用 USD 现金、费用、已有仓位保证金、持仓预算及原生数量规则计算，账户锁下再次核查审批、当前行情/基差、风险及保护。原 plan pending_position_action=ADD 保存保证金和费用 reservation，equity_shadow_assets 同时统计已持仓和新增预留；不复制账户账本。成交前先处理旧保护，下一有效闭合分钟收盘重新验证风险、原生深度、实际成本、审批及预留；ADD 逐笔记账、更新均价和数量，复用已评估 ATR 加仓保护规则，止损不放宽且止盈同时满足新仓与合并成本。新保护仅在成交时生效。过期、关闭自动交易、拒绝、退出均释放对应预留。未平仓资金费覆盖不足时账户 cash/equity 仍为空，因此不授权永续加仓；当前验证为完整模拟账本上的隔离测试，不表示真实股票代币可交易。没有独立已评估追踪止损规则，不擅自新增。
+- market-capital.observed_equity_exposure 新增 observed_limit_order_notional_usd、identified_equity_orders、valued_equity_orders、unvalued_equity_orders、unclassified_non_reduce_only_orders。原生委托增加 price_kind、order_scope、observed_at、indicative_notional_usd 及估值/FX 时间；仅目录已核实的单位乘数 1 股票永续、非 reduce-only 普通限价、正的剩余数量与限价及有效 FX 计算参考金额。条件单、无价单及未知字段保持 null。小计仅反映观察到的参考名义金额，不是最大执行风险、可用资金或完整全局敞口；不得与持仓小计混作净余额。shared/quant-trading.ts 已同步。Antigravity 对接 H04 新字段。
+- 本轮同步 Codex 最新 EQ-09/12/13 CODE_DONE；反思与 GBrain 投递由原角色和 Worker 负责，不重复建设。22 项专项隔离回归通过，新增加仓预留/成交/关闭开关释放/旧保护优先及外部限价估值；真实账户、行情、模型、数据库和端到端验收仍未运行。仅在 box-home:/agent/OpenMausBot 正式 main 开发；无生产部署、迁移或真实交易。EQ-15/16 保持 DOING。
+
 ## 14. 最小验收标准与证据
 
 - 数据：对实际可用的样例标的，至少核对一种真实美股基准和一种代币/合约数据来源，品种映射、UTC、交易时段、缺失状态和基差正确；缺产品或权限如实阻塞，不要求所有候选上市。
@@ -371,5 +377,6 @@ OpenMausBot
 | 2026-12-05 10:11 UTC | Codex | EQ-12/14 | 合入 H04 最新影子复盘和官方资金费契约。17 项影子生命周期回归、反思事件与记忆隔离验证、资金费窗口验证、服务端类型检查通过。真实服务运行未验证。 |
 | 2026-12-05 10:17 UTC | Codex | EQ-09/13 | 交付 ES08 冻结名单、横截面动量和低波动排名、研究接线。名单与点时对齐测试、服务端类型检查及本地接口检查通过。 |
 | 2026-12-05 10:21 UTC | Codex | EQ-09/10/13/20B | 接通 SEC SIC 的接收时点和变更记录、ES05 同行业相对收益。隔离 SQL 与回放输入检查通过。真实 SEC 仍返回 HTTP 403，EQ-20B 待具备数据与运行授权。 |
+| 2026-12-05 11:18 UTC | ChatGPT | EQ-15/16 / H04 | 自主 ADD 预留、成交与经评估的加仓保护，以及外部普通限价委托参考金额交付；22 项隔离回归通过，保留实时资金和实际联调缺口。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

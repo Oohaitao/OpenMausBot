@@ -102,6 +102,15 @@ def equity_shadow_assets(plans, initial_capital, marks):
                 'market_type':'US_EQUITY','underlying_id':payload['underlying_id'],
                 'quantity':payload['reserved_quantity'],'reference_price':payload['reservation_price_usd'],
                 'stop_loss':payload['stop_loss_usd'],'margin':str(budget),'fee_reserve_usd':str(fee)})
+        pending=payload.get('pending_position_action')
+        if pending and pending['action']=='ADD':
+            reservation=pending['reservation']
+            budget,fee=decimal(reservation['margin']),decimal(reservation['fee_reserve_usd'])
+            if budget<=0 or fee<0:
+                raise ValueError('EQUITY_RESERVATION_INVALID')
+            reserved+=budget+fee
+            reservations.append({'plan_id':plan['id'],'instrument_id':instrument,
+                'market_type':'US_EQUITY','underlying_id':payload['underlying_id'],**reservation})
         if position:
             q=decimal(ledger['quantity'])
             entry=decimal(ledger['avg_cost'])

@@ -340,7 +340,7 @@ export interface QuantEquityShadowPortfolio {
     next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[];
     funding_verified_through?:number|null; funding_evidence_as_of?:number|null;
     pending_protection?:{action:"MOVE_STOP"|"ADJUST_TAKE_PROFIT";stop_loss:number;take_profit:number;effective_from:number}|null;
-    pending_position_action?:{action:"REDUCE";quantity:Money;at:number;id:string;decision?:Record<string,unknown>|null}|null}[];
+    pending_position_action?:{action:"REDUCE"|"ADD";quantity:Money;at:number;id:string;decision?:Record<string,unknown>|null;expires_at?:number;protection?:{stop_loss:number;take_profit:number};reservation?:{quantity:Money;reference_price:Money;stop_loss:Money;margin:Money;fee_reserve_usd:Money}}|null}[];
   fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
     fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
 }
@@ -357,6 +357,8 @@ export interface QuantMarketCapitalObservation {
     observed_positions:number;identified_equity_positions:number;valued_equity_positions:number;
     unvalued_equity_positions:number;unclassified_positions:number;unavailable_identity_scopes:number;
     observed_non_reduce_only_orders:number;coverage_complete:false;
+    observed_limit_order_notional_usd:Money; identified_equity_orders:number; valued_equity_orders:number;
+    unvalued_equity_orders:number; unclassified_non_reduce_only_orders:number;
   };
   orders_authorized:false;
   manual_orders:"observe_only";
@@ -372,7 +374,9 @@ export interface QuantMarketCapitalObservation {
       instrument_id:string|null;market_type:QuantMarketType|null;gross_notional_usd:Money;
       valuation_at?:number;fx_observed_at?:number}[];
     orders?:{venue:string;venue_symbol:string;dex:string|null;order_id:string;quantity:Money;price:Money;
-      reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null}[];
+      reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null;
+      price_kind:"LIMIT"|"CONDITIONAL"|"OTHER";order_scope:"REGULAR"|"ALGO";observed_at:number;
+      indicative_notional_usd:Money;valuation_at?:number;fx_observed_at?:number}[];
   }[];
 }
 

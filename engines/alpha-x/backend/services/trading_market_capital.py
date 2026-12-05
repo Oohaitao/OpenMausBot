@@ -49,11 +49,11 @@ def native_position(venue,symbol,quantity,mark,observed_at,*,dex=None):
             'mark_price':None if mark is None else str(decimal(mark)),'observed_at':observed_at}
 
 
-def native_order(venue,symbol,order_id,quantity,price,reduce_only,*,dex=None):
+def native_order(venue,symbol,order_id,quantity,price,reduce_only,*,dex=None,price_kind='LIMIT',order_scope='REGULAR'):
     return {'venue':venue,'venue_symbol':symbol,'dex':dex,'order_id':str(order_id),
             'quantity':str(decimal(quantity)) if quantity is not None else None,
             'price':str(decimal(price)) if price is not None else None,
-            'reduce_only':reduce_only is True}
+            'reduce_only':reduce_only is True,'price_kind':price_kind,'order_scope':order_scope,'observed_at':int(time())}
 
 
 def observe_binance(wallet):
@@ -68,13 +68,15 @@ def observe_binance(wallet):
     orders=[]
     for row in get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/openOrders'):
         remaining=max(decimal(0),decimal(row['origQty'])-decimal(row.get('executedQty','0')))
-        orders.append(native_order('binance',row['symbol'],row['orderId'],remaining,row.get('price'),row.get('reduceOnly')))
+        orders.append(native_order('binance',row['symbol'],row['orderId'],remaining,row.get('price'),row.get('reduceOnly'),
+            price_kind='LIMIT' if row.get('type')=='LIMIT' else 'OTHER'))
     errors=[]
     try:
         reply=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/algo/openAlgoOrders')
         for row in reply['orders'] if isinstance(reply,dict) else reply:
             orders.append(native_order('binance',row['symbol'],row['algoId'],row.get('quantity'),
-                                       row.get('price') or row.get('triggerPrice'),row.get('reduceOnly')))
+                                       row.get('price') or row.get('triggerPrice'),row.get('reduceOnly'),
+                                       price_kind='CONDITIONAL',order_scope='ALGO'))
     except (RequestException,ValueError,KeyError,TypeError):
         errors.append('BINANCE_UM_ALGO_ORDERS_UNAVAILABLE')
     # UM is not the complete portfolio: do not count omitted spot holdings,
@@ -108,7 +110,8 @@ def observe_hyperliquid(wallet,dexes):
                 symbol=row['coin']
                 if dex and ':' not in symbol and not symbol.startswith('@'): symbol=dex+':'+symbol
                 orders.append(native_order('hyperliquid',symbol,row['oid'],row['sz'],row.get('limitPx'),
-                                           row.get('reduceOnly'),dex=dex))
+                                           row.get('reduceOnly'),dex=dex,
+                                           price_kind='LIMIT' if row.get('isTrigger') is False and row.get('orderType')=='Limit' else 'OTHER'))
         except (RequestException,ValueError,KeyError,TypeError):
             blockers.append('HYPERLIQUID_DEX_SCOPE_UNAVAILABLE:'+dex)
     spot=None
@@ -142,7 +145,19 @@ def equity_position_marks(report,catalog,now):
     for order in report['orders']:
         item=catalog.get((order['venue'],order['venue_symbol']))
         order.update(instrument_id=item['instrument_id'] if item else None,
-                     market_type='US_EQUITY' if item else None)
+                     market_type='US_EQUITY' if item else None,indicative_notional_usd=None)
+        # Only actual remaining limit-order quantity and limit price, not a
+        # trigger price, market price approximation or an execution guarantee.
+        if (not item or item['contract_multiplier']!=1 or order['reduce_only']
+                or order.get('price_kind')!='LIMIT' or order['quantity'] is None or order['price'] is None):
+            continue
+        quantity,price=map(decimal,(order['quantity'],order['price']))
+        if quantity<=0 or price<=0:
+            continue
+        _,_,fx,fx_at=conversion_at(item,now,now)
+        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(fx)>0:
+            order.update(indicative_notional_usd=str(quantity*price*decimal(fx)),
+                         valuation_at=now,fx_observed_at=fx_at)
     return report
 
 
@@ -161,7 +176,18 @@ def observed_equity_exposure(identities,now):
         value=p.get('gross_notional_usd')
         if value is not None and all(t is not None and 0<=now-t<=120 for t in stamps):
             valued.append(decimal(value))
-    return {'status':'partial' if valued else 'unavailable',
+    orders=[o for identity in identities if identity['status']=='partial'
+            for o in identity.get('orders',[]) if not o.get('reduce_only')]
+    equity_orders=[o for o in orders if o.get('market_type')=='US_EQUITY']
+    valued_orders=[decimal(o['indicative_notional_usd']) for o in equity_orders
+                   if o.get('indicative_notional_usd') is not None
+                   and all(o.get(k) is not None and 0<=now-o[k]<=120
+                           for k in ('observed_at','valuation_at','fx_observed_at'))]
+    return {'status':'partial' if valued or valued_orders else 'unavailable',
+            'observed_limit_order_notional_usd':str(sum(valued_orders,decimal(0))) if valued_orders else None,
+            'identified_equity_orders':len(equity_orders),'valued_equity_orders':len(valued_orders),
+            'unvalued_equity_orders':len(equity_orders)-len(valued_orders),
+            'unclassified_non_reduce_only_orders':sum(o.get('market_type') is None for o in orders),
             'observed_gross_usd':str(sum(valued,decimal(0))) if valued else None,
             'observed_positions':len(positions),'identified_equity_positions':len(equity),
             'valued_equity_positions':len(valued),'unvalued_equity_positions':len(equity)-len(valued),

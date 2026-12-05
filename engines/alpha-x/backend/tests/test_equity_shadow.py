@@ -202,5 +202,48 @@ class EquityShadowTest(unittest.TestCase):
         self.assertIsNotNone(assets['observed_ledger_equity_usd'])
         self.assertFalse(assets['observed_ledger_equity_complete'])
 
+    def test_addition_reservation_fill_and_expiry(self):
+        from services.trading_plans.shadow_portfolio import equity_shadow_assets
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        p=opened['payload']
+        p['holding_policy'].update(max_additions=1,min_action_interval_seconds=0,
+                                   leverage_cap=1,allow_reduce=True)
+        p['pending_position_action']={'action':'ADD','quantity':'0.5','at':120,'expires_at':720,
+            'id':'test-add','decision':{'review_id':'r','evaluation_id':'e','definition_hash':'d',
+                                         'signal':{'ready':True}},
+            'reservation':{'quantity':'0.5','reference_price':'102.1','stop_loss':'90',
+                           'margin':'51.05','fee_reserve_usd':'0.05105'},
+            'protection':{'stop_loss':94,'take_profit':114}}
+        opened['state']='POSITION_MANAGING'
+        p['next_bar_at']=180
+        marks={ITEM['instrument_id']:'102'}
+        s.equity_marks.return_value=marks
+        before=equity_shadow_assets([opened],1000,marks)
+        self.assertEqual(Decimal(before['pending_reserved_usd']),Decimal('51.10105'))
+        self.repo.bars.return_value=[{'timestamp':180,'open':100,'high':105,'low':95,'close':102}]
+        self.repo.latest.return_value={'ts':240,'status':'available','reference_instrument_id':'REF'}
+        s.approved.return_value=({'evaluation_id':'e','definition_hash':'d','definition':{
+            'holding_policy':p['holding_policy'],'management_rules':{
+                'add_on_new_signal':True,'addition_portion':.1}}},'r',{})
+        s.configured_limits.return_value.take_profit_min=.005
+        with patch.object(s,'auto_enabled',return_value=True):
+            added=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,240)
+        self.assertEqual(Decimal(added['payload']['fill_ledger']['quantity']),Decimal('2.5'))
+        self.assertEqual(added['payload']['fill_ledger']['additions'],1)
+        self.assertIsNone(added['payload']['pending_position_action'])
+        self.assertEqual(Decimal(equity_shadow_assets([added],1000,marks)['pending_reserved_usd']),0)
+        self.assertEqual(added['payload']['position']['stop_loss'],94)
+        self.assertEqual(added['payload']['position']['take_profit'],114)
+        self.assertEqual(added['payload']['protection_effective_at'],240)
+        self.repo.bars.return_value=[{'timestamp':180,'open':85,'high':105,'low':80,'close':102}]
+        with patch.object(s,'auto_enabled',return_value=True):
+            closed=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,240)
+        self.assertEqual(closed['state'],'CLOSED')
+        self.assertEqual([f['action'] for f in closed['payload']['fill_ledger']['fills']],['OPEN','CLOSE'])
+        with patch.object(s,'auto_enabled',return_value=False):
+            cancelled=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,180)
+        self.assertIsNone(cancelled['payload']['pending_position_action'])
+        self.assertEqual(Decimal(cancelled['payload']['fill_ledger']['quantity']),2)
+
 if __name__=='__main__':
     unittest.main()

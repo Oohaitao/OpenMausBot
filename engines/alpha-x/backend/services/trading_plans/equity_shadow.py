@@ -252,6 +252,91 @@ def queue_auto_reduction(owner,account,plan_id,revision,version,instrument,fract
         return response(queue_reduction(connection,owner,account,dict(plan),item,fraction,int(time.time()),decision=decision))
 
 
+def addition_budget(connection,account,item,plan,plans,q,price,fx,fee,now,session,basis,definition,protection):
+    """Check the current position plus a new tranche; never release the existing margin."""
+    p=plan['payload'];ledger=p['fill_ledger'];position=p['position']
+    held=decimal(ledger['quantity'])
+    if q*held<=0:
+        raise ValueError('EQUITY_ADD_DIRECTION_MISMATCH')
+    leverage=position['leverage']
+    if leverage>definition['holding_policy']['leverage_cap']:
+        raise ValueError('EQUITY_STRATEGY_LEVERAGE_LIMIT')
+    stop,take=map(decimal,(protection['stop_loss'],protection['take_profit']))
+    sign=1 if held>0 else -1
+    if min(stop,take)<=0 or (stop-decimal(position['stop_loss']))*sign<0:
+        raise ValueError('STOP_MUST_REDUCE_RISK')
+    if (price-stop)*sign<=0 or (take-price)*sign<=0:
+        raise ValueError('EQUITY_ADD_PROTECTION_INVALID')
+    if not definition['management_rules']['add_on_new_signal']:
+        raise ValueError('EQUITY_ADD_POLICY_DISABLED')
+    risk=risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis)
+    assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
+    margin=abs(q)*price*fx/leverage
+    used=abs(held)*decimal(ledger['avg_cost'])/leverage
+    equity=decimal(assets['equity'])
+    if margin>equity*decimal(definition['management_rules']['addition_portion']) or used+margin>equity*decimal(p['holding_policy']['max_position_portion']):
+        raise ValueError('EQUITY_ADD_POSITION_LIMIT')
+    from services.trading_risk_engine import take_profit_check
+    limits=configured_limits(connection,account['id'],item['venue'],account['max_leverage'])
+    if not take_profit_check(price*fx,take*fx,sign>0,limits.take_profit_min,quantity=abs(q),
+           position={'quantity':held,'avg_cost':ledger['avg_cost']})['approved']:
+        raise ValueError('EQUITY_ADD_TARGET_DISTANCE')
+    return {'quantity':str(q),'reference_price':str(price*fx),'stop_loss':str(stop*fx),
+            'margin':str(margin),'fee_reserve_usd':str(fee)},risk
+
+
+def queue_auto_addition(owner,plan_id,revision,intent,decision):
+    aid=intent.account_id;version=str(intent.strategy_version_id);instrument=intent.instrument_id
+    with trading_write_engine().begin() as connection:
+        account=account_lock(connection,owner,aid)
+        if account['is_active']!='true' or not auto_enabled(connection,aid) or time.time()>=decision['deadline']:
+            raise ValueError('EQUITY_AUTO_CYCLE_EXPIRED_OR_DISABLED')
+        evidence,review,cost=approved(connection,owner,aid,version,instrument)
+        if (evidence['definition_hash']!=decision['definition_hash'] or review!=decision['review_id']
+                or evidence['evaluation_id']!=decision['evaluation_id']):
+            raise ValueError('EQUITY_AUTO_APPROVAL_CHANGED')
+        plan=connection.execute(text("""
+            SELECT * FROM adaptive_trading_plans WHERE id=:id AND account_id=:account
+              AND market_type='US_EQUITY' AND execution_mode='SHADOW' FOR UPDATE
+        """),dict(id=plan_id,account=aid)).mappings().one_or_none()
+        if (plan is None or plan['revision']!=revision or plan['origin_strategy_version_id']!=version
+                or plan['payload']['instrument_id']!=instrument or plan['state'] not in ('POSITION_OPEN','POSITION_MANAGING')):
+            raise ValueError('EQUITY_PLAN_REVISION_CONFLICT')
+        p=plan['payload'];ledger=p['fill_ledger']
+        if p.get('pending_protection') or p.get('pending_position_action') or p.get('origin')!='AUTONOMOUS_SHADOW':
+            raise ValueError('EQUITY_POSITION_ACTION_PENDING')
+        now=int(time.time());signal=decision['signal'];bar_at=signal['bar_at']
+        if not signal['ready'] or bar_at<=max(ledger['last_action_at'],p.get('last_add_signal_bar',0)):
+            raise ValueError('EQUITY_ADD_REQUIRES_NEW_SIGNAL_BAR')
+        authorize_action(ledger,'ADD',version,p['holding_policy'],now,entry_ready=True)
+        item=require_market_instrument(MARKET,instrument,connection=connection)
+        market=equity_market_read(instrument,minutes=1)
+        if market['stale'] or market['price'] is None:
+            raise ValueError('EQUITY_CURRENT_PRICE_UNAVAILABLE')
+        at=market['as_of']
+        if time.time()>=decision['deadline']:
+            raise ValueError('EQUITY_AUTO_CYCLE_EXPIRED_OR_DISABLED')
+        fx,spread,book=market_cost(item,EquityRepository(),at)
+        q=decimal(intent.quantity)
+        quantity_valid(item,q)
+        if abs(q)>decimal(book['ask_depth_avg'] if q>0 else book['bid_depth_avg']):
+            raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
+        sign=1 if q>0 else -1
+        ref=decimal(market['price'])
+        limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
+        if abs(ref/decimal(decision['reference_price'])-1)>decimal(limits.entry_deviation):
+            raise ValueError('EQUITY_AUTO_PRICE_CHANGED')
+        px=ref+sign*(spread+ref*decimal(p['slippage']))
+        fee=abs(q)*px*fx*decimal(p['fee_rate'])
+        protection={'stop_loss':intent.stop_loss,'take_profit':intent.take_profit}
+        reservation,risk=addition_budget(connection,account,item,plan,plans_for_account(connection,aid),
+            q,px,fx,fee,at,market['session']['session_status'],(market.get('basis') or {}).get('status'),evidence['definition'],protection)
+        pending={'action':'ADD','quantity':str(abs(q)),'at':now,'expires_at':now+600,
+                 'id':f"{plan_id}:add:{revision+1}",'decision':decision,'reservation':reservation,'protection':protection}
+        return response(transition(connection,owner,aid,dict(plan),'POSITION_MANAGING','SHADOW_POSITION_ACTION_QUEUED',
+            {'pending_position_action':pending,'last_add_signal_bar':bar_at,'addition_risk':risk},expected_revision=revision))
+
+
 def response(plan):
     return {'id':plan['id'],'state':plan['state'],'revision':plan['revision'],
             'market_type':MARKET,'execution_mode':'SHADOW','orders_authorized':False,
@@ -496,6 +581,11 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
     if state=='ENTRY_PENDING' and now>=payload['expires_at']:
         return transition(connection,owner,aid,plan,'CANCELLED','PENDING_ENTRY_CANCELLED',
                           {'margin_budget':0,'fee_reserve_usd':0,'reason':'ENTRY_EXPIRED'},expected_revision=plan['revision'])
+    pending=payload.get('pending_position_action')
+    if pending and pending['action']=='ADD' and (now>=pending['expires_at'] or not auto_enabled(connection,aid)):
+        plan=transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
+            {'pending_position_action':None,'reconciliation_blocker':'EQUITY_ADD_EXPIRED_OR_DISABLED'},expected_revision=plan['revision'])
+        payload=plan['payload']
     if at+60>now:
         return plan
     interval=market_session(MARKET,item['instrument_id'],at,at)
@@ -593,6 +683,49 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             'position':None,'fill_ledger':ledger,'closed_at':filled_at,'exit_reason':reason,
             'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,'pending_position_action':None,'pending_protection':None,**funding},expected_revision=plan['revision'])
     pending=plan['payload'].get('pending_position_action')
+    if pending and at>pending['at'] and pending['action']=='ADD':
+        try:
+            if (not auto_enabled(connection,aid) or account['is_active']!='true'
+                    or now>=pending['expires_at'] or now-(at+60)>120):
+                raise ValueError('EQUITY_ADD_EXPIRED_OR_DISABLED')
+            evidence,review,_=approved(connection,owner,aid,version,item['instrument_id'])
+            decision=pending['decision']
+            if (review!=decision['review_id'] or evidence['evaluation_id']!=decision['evaluation_id']
+                    or evidence['definition_hash']!=decision['definition_hash']):
+                raise ValueError('EQUITY_AUTO_APPROVAL_CHANGED')
+            authorize_action(funded,'ADD',version,payload['holding_policy'],at+60,entry_ready=decision['signal']['ready'])
+            close_at=at+60
+            close_fx,close_spread,close_book=market_cost(item,repo,close_at)
+            qty=decimal(pending['quantity'])
+            if qty>decimal(close_book['ask_depth_avg'] if sign>0 else close_book['bid_depth_avg']):
+                raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
+            basis=repo.latest('market_basis_1m',item['instrument_id'],close_at)
+            if (not basis or not 0<=close_at-basis['ts']<=120 or basis['status']!='available'
+                    or market_session(MARKET,basis['reference_instrument_id'],close_at,close_at)['session_status'] not in OPEN_SESSIONS):
+                raise ValueError('EQUITY_BASIS_UNAVAILABLE')
+            filled=equity_accounting_fill(funded,action='ADD',reference_price=bar['close'],at=close_at,
+                fill_id=pending['id'],**{**common,'quantity':qty,'quote_to_usd':close_fx,'half_spread':close_spread})
+            fill=filled['fills'][-1];px=decimal(fill['price'])/close_fx
+            limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
+            if abs(decimal(fill['price'])/decimal(pending['reservation']['reference_price'])-1)>decimal(limits.entry_deviation):
+                raise ValueError('EQUITY_ENTRY_DEVIATION')
+            current={**plan,'payload':{**plan['payload'],**funding,'fill_ledger':funded,'pending_position_action':None}}
+            plans=[current if x['id']==plan['id'] else x for x in plans_for_account(connection,aid)]
+            if not any(x['id']==plan['id'] for x in plans):
+                plans.append(current)
+            reservation,risk=addition_budget(connection,account,item,current,plans,qty*sign,px,close_fx,
+                decimal(fill['fee']),now,market_session(MARKET,item['instrument_id'],close_at,close_at)['session_status'],
+                basis['status'],evidence['definition'],pending['protection'])
+            position={**plan['payload']['position'],**pending['protection'],'quantity':float(decimal(filled['quantity']))}
+        except (ValueError,HTTPException) as error:
+            return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
+                {'pending_position_action':None,'next_bar_at':at+60,'fill_ledger':funded,
+                 'reconciliation_blocker':str(error) if isinstance(error,ValueError) else 'EQUITY_APPROVAL_UNAVAILABLE',**funding},
+                expected_revision=plan['revision'])
+        return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_ORDER_SIMULATED',
+            {'position':position,**pending['protection'],'protection_effective_at':close_at,
+             'fill_ledger':filled,'pending_position_action':None,'addition_risk':risk,
+             'next_bar_at':at+60,'reconciliation_blocker':None,**funding},expected_revision=plan['revision'])
     if pending and at>pending['at']:
         if pending.get('decision') and not auto_enabled(connection,aid):
             return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
