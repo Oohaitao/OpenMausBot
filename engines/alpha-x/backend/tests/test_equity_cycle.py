@@ -5,7 +5,7 @@ from uuid import uuid4
 from unittest import TestCase
 from unittest.mock import patch, MagicMock
 from services.trading_plans.equity_cycle import signal_facts, entry_intent
-from services.trading_market_capital import equity_position_marks
+from services.trading_market_capital import equity_position_marks, observed_equity_exposure
 from services.canonical_market.equity_market import store_binance_funding_window
 from services.strategy_schema import FactorRule
 
@@ -58,3 +58,24 @@ class EquityCycleTest(TestCase):
         repo.reset_mock()
         store_binance_funding_window(repo,ITEM,rows,60,180,200,limit=2)
         self.assertEqual(repo.records.call_count,1)
+
+    def test_observed_exposure_preserves_hedge_legs_and_unknown_scopes(self):
+        def pos(value,market='US_EQUITY',at=100):
+            return {'market_type':market,'gross_notional_usd':value,
+                    'observed_at':at,'valuation_at':at,'fx_observed_at':at}
+        identities=[{'status':'partial','positions':[pos('100'),pos('80'),pos(None),
+                     pos('50',at=1),pos(None,market=None)],
+                     'orders':[{'reduce_only':True},{'reduce_only':False}]},
+                    {'status':'unavailable'}]
+        # The hedge legs are gross, not net. Stale marks, missing valuation,
+        # unclassified products and unavailable identities do not become zero.
+        summary=observed_equity_exposure(identities,200)
+        self.assertEqual(summary['observed_gross_usd'],'180')
+        self.assertEqual(summary['valued_equity_positions'],2)
+        self.assertEqual(summary['unvalued_equity_positions'],2)
+        self.assertEqual(summary['unclassified_positions'],1)
+        self.assertEqual(summary['unavailable_identity_scopes'],1)
+        self.assertEqual(summary['observed_non_reduce_only_orders'],1)
+        self.assertFalse(summary['coverage_complete'])
+        self.assertIsNone(observed_equity_exposure(identities,221)['observed_gross_usd'])
+        self.assertIsNone(observed_equity_exposure([],200)['observed_gross_usd'])
