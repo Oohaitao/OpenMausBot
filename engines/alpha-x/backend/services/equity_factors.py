@@ -26,6 +26,7 @@ SESSION = ('SESSION_REGULAR', 'SESSION_OVERNIGHT')
 BASIS = ('BASIS_PCT',)
 BENCHMARK = ('BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT')
 CROSS_SECTION = ('CROSS_SECTION_MOMENTUM_RANK20', 'CROSS_SECTION_LOW_VOLATILITY_RANK20')
+INDUSTRY_RELATIVE = 'SEC_SIC_INDUSTRY_RELATIVE_RETURN20'
 CRYPTO_CORRELATION = 'CRYPTO_REFERENCE_CORRELATION20'
 OPEN_GAP = 'REGULAR_OPEN_GAP_PCT'
 OPEN_RANGE = 'REGULAR_OPEN_RANGE_BREAKOUT_PCT'
@@ -44,6 +45,7 @@ MAPPING = {
     'equity_market.market_basis_1m': BASIS,
     'quant_market_sessions + equity_market.market_klines_1m': (OPEN_GAP, OPEN_RANGE),
     'quant_equity_sec_evidence': (SEC_FILING, SEC_MARGIN),
+    'quant_equity_issuer_classifications + equity_market.market_klines_1m': (INDUSTRY_RELATIVE,),
     'macro_digest_versions': (MACRO_ACTUAL,),
 }
 
@@ -57,6 +59,7 @@ def equity_factor_catalog():
         'BENCHMARK_RELATIVE_RETURN_PCT': {'category': 'benchmark', 'unit': 'pp', 'display_name_zh': '相对基准收益'},
         CROSS_SECTION[0]: {'category': 'cross_section', 'unit': '0–1', 'display_name_zh': '横截面20分钟动量排名'},
         CROSS_SECTION[1]: {'category': 'cross_section', 'unit': '0–1', 'display_name_zh': '横截面20分钟低波动排名'},
+        INDUSTRY_RELATIVE: {'category': 'industry', 'unit': 'pp', 'display_name_zh': 'SEC SIC同行业20分钟相对收益'},
         CRYPTO_CORRELATION: {'category': 'benchmark', 'unit': '', 'display_name_zh': '20 分钟加密基准收益相关性'},
         OPEN_GAP: {'category': 'session', 'unit': '%', 'display_name_zh': '常规时段开盘跳空'},
         OPEN_RANGE: {'category': 'session', 'unit': '%', 'display_name_zh': '常规开盘后15分钟区间突破'},
@@ -242,7 +245,7 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         validate_source(crypto_reference_source)
         if not crypto_reference_symbol.isascii() or not crypto_reference_symbol.isalnum() or not crypto_reference_symbol.isupper():
             raise ValueError('Invalid public Crypto reference symbol')
-    selected_cross_section = set(names).intersection(CROSS_SECTION)
+    selected_cross_section = set(names).intersection((*CROSS_SECTION, INDUSTRY_RELATIVE))
     roster = None
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
@@ -343,10 +346,30 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
 
     if target_reference is not None and bar_by_time:
         try:
-            _cross_section_points(client, roster, target_reference, bar_by_time, selected_cross_section, start, end, add)
+            active_factors = selected_cross_section - {INDUSTRY_RELATIVE}
+            if active_factors:
+                _cross_section_points(client, roster, target_reference, bar_by_time, active_factors, start, end, add)
+            if INDUSTRY_RELATIVE in selected_cross_section:
+                from services.news.sec_edgar_adapter import read_issuer_classifications
+
+                with read_engine().connect() as connection:
+                    classifications = read_issuer_classifications(
+                        connection, [member['underlying_id'] for member in roster['members']], roster['created_at'])
+                classification = classifications.get(underlying)
+                peers = [member for member in roster['members'] if classification and
+                         (classifications.get(member['underlying_id']) or {}).get('code') == classification['code']]
+                if len(peers) < 3:
+                    series[INDUSTRY_RELATIVE]['reason'] = 'sic_peer_coverage_at_roster_freeze_unavailable'
+                else:
+                    _cross_section_points(client, {**roster, 'members': peers}, target_reference, bar_by_time,
+                        {INDUSTRY_RELATIVE}, start, end, add,
+                        industry=[classifications[member['underlying_id']] for member in peers])
         except ClickHouseError:
             for name in selected_cross_section:
-                series[name]['reason'] = 'cross_section_storage_unavailable'
+                if not series[name]['items']:
+                    series[name]['reason'] = 'cross_section_storage_unavailable'
+        except ProgrammingError:
+            series[INDUSTRY_RELATIVE]['reason'] = 'issuer_classification_storage_unavailable'
 
     session_factors = series.keys() & {OPEN_GAP, OPEN_RANGE}
     if session_factors and bar_by_time:
@@ -407,7 +430,7 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
     return result
 
 
-def _cross_section_points(client, roster, target, bars, names, start, end, add):
+def _cross_section_points(client, roster, target, bars, names, start, end, add, *, industry=None):
     identities = [member['instrument_id'] for member in roster['members']]
     history_start = max(start - 20 * PERIOD_SECONDS, roster['created_at'])
     if history_start + 21 * PERIOD_SECONDS > end:
@@ -440,11 +463,18 @@ def _cross_section_points(client, roster, target, bars, names, start, end, add):
                         *(_known_at(quote, 'observed_at', 'received_at')
                           for _, quotes in window for quote in quotes.values()))
         trajectories = {identity: [quotes[identity]['close'] for _, quotes in window] for identity in identities}
+        momentum = {key: closes[-1] / closes[0] - 1 for key, closes in trajectories.items()}
+        if industry:
+            peer_returns = [value for key, value in momentum.items() if key != target]
+            add(INDUSTRY_RELATIVE, product_bar, (momentum[target] - sum(peer_returns) / len(peer_returns)) * 100,
+                available, roster_id=roster['roster_id'], roster_created_at=roster['created_at'],
+                reference_instrument_id=target, industry_classifications=industry,
+                member_count=len(identities), first_reference_minute=window[0][0])
         for name in CROSS_SECTION:
             if name not in names:
                 continue
             if name == CROSS_SECTION[0]:
-                values = {key: closes[-1] / closes[0] - 1 for key, closes in trajectories.items()}
+                values = momentum
             else:
                 values = {key: -pvariance(after / before - 1 for before, after in zip(closes, closes[1:]))
                           for key, closes in trajectories.items()}

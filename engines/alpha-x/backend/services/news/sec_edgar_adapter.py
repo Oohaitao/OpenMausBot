@@ -15,6 +15,7 @@ COLUMNS = ('accessionNumber', 'acceptanceDateTime', 'form', 'primaryDocument', '
 ACCESSION = re.compile(r'[0-9]{10}-[0-9]{2}-[0-9]{6}')
 DOCUMENT = re.compile(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*')
 ARCHIVE = re.compile(r'CIK[0-9]{10}-submissions-[0-9]+[.]json')
+SEC_DATA_URL = 'https://data.sec.gov'
 _request_lock = Lock()
 
 
@@ -59,6 +60,22 @@ def fundamental_observations(company_facts, filings):
                     }
 
 
+def issuer_classification_observation(metadata, cik):
+    reported_cik = str(metadata.get('cik', ''))
+    if not re.fullmatch(r'[0-9]{1,10}', reported_cik) or reported_cik.zfill(10) != cik:
+        raise SecEvidenceUnavailable('SEC_SUBMISSION_CIK_MISMATCH')
+    if 'sic' not in metadata:
+        return None
+    raw_code = metadata['sic']
+    code = str(raw_code) if raw_code is not None else ''
+    if code and not re.fullmatch(r'[0-9]{4}', code):
+        return None
+    description = metadata.get('sicDescription')
+    return {'system': 'SEC_SIC', 'code': code or None, 'cik': cik, 'source': 'SEC_EDGAR',
+            'description': description if code and isinstance(description, str) and description else None,
+            'source_url': f'{SEC_DATA_URL}/submissions/CIK{cik}.json'}
+
+
 def fetch_evidence(cik, start, end, *, user_agent):
     if not re.fullmatch(r'[0-9]{1,10}', cik) or int(cik) == 0:
         raise SecEvidenceUnavailable('SEC_CIK_INVALID')
@@ -75,7 +92,7 @@ def fetch_evidence(cik, start, end, *, user_agent):
             # SEC limits requests per second across the client's concurrent requests.
             with _request_lock:
                 try:
-                    response = session.get('https://data.sec.gov' + path, timeout=(5, 15), allow_redirects=False)
+                    response = session.get(SEC_DATA_URL + path, timeout=(5, 15), allow_redirects=False)
                 except requests.RequestException as error:
                     raise SecEvidenceUnavailable('SEC_REQUEST_FAILED') from error
                 finally:
@@ -84,7 +101,9 @@ def fetch_evidence(cik, start, end, *, user_agent):
                 raise SecEvidenceUnavailable(f'SEC_HTTP_{response.status_code}')
             return response.json()
 
-        submission = get(f'/submissions/CIK{cik}.json')['filings']
+        metadata = get(f'/submissions/CIK{cik}.json')
+        classification = issuer_classification_observation(metadata, cik)
+        submission = metadata['filings']
         filings = list(filing_observations(submission['recent'], cik=cik, start=start, end=end))
         for archive in submission['files']:
             if date.fromisoformat(archive['filingTo']) < start_date or date.fromisoformat(archive['filingFrom']) > end_date:
@@ -94,7 +113,8 @@ def fetch_evidence(cik, start, end, *, user_agent):
             filings.extend(filing_observations(get('/submissions/' + archive['name']), cik=cik, start=start, end=end))
         filings = sorted({row['accession']: row for row in filings}.values(), key=lambda row: (row['published_at'], row['accession']))
         data = get(f'/api/xbrl/companyfacts/CIK{cik}.json') if filings else None
-    return {'filings': filings, 'fundamentals': list(fundamental_observations(data, filings)) if data else []}
+    return {'filings': filings, 'fundamentals': list(fundamental_observations(data, filings)) if data else [],
+            'issuer_classification': classification}
 
 
 def save_evidence(connection, underlying_id, evidence):
@@ -114,6 +134,44 @@ def save_evidence(connection, underlying_id, evidence):
             VALUES (:underlying_id, :kind, :key, :accession, :published_at, CAST(:payload AS jsonb))
             ON CONFLICT (underlying_id, evidence_key) DO NOTHING
         """), records)
+    classification = evidence.get('issuer_classification')
+    if classification is not None:
+        connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))'),
+                           {'scope': f'quant-sec-issuer-classification:{underlying_id}'})
+        connection.execute(text("""
+            INSERT INTO quant_equity_issuer_classifications
+                (underlying_id, system, code, description, cik, source, source_url)
+            SELECT :underlying_id, :system, :code, :description, :cik, :source, :source_url
+            WHERE NOT EXISTS (
+                SELECT 1 FROM (
+                    SELECT code, description, cik
+                    FROM quant_equity_issuer_classifications
+                    WHERE underlying_id = :underlying_id AND system = :system
+                    ORDER BY received_at DESC, observation_id DESC
+                    LIMIT 1
+                ) current
+                WHERE current.code IS NOT DISTINCT FROM :code
+                  AND current.description IS NOT DISTINCT FROM :description
+                  AND current.cik = :cik
+            )
+        """), {'underlying_id': underlying_id, **classification})
+
+
+def read_issuer_classifications(connection, underlying_ids, as_of):
+    if not underlying_ids:
+        return {}
+    rows = connection.execute(text("""
+        SELECT current.*, received_at AS available_at
+        FROM (
+            SELECT DISTINCT ON (underlying_id) underlying_id, observation_id, system, code,
+                   description, cik, source, source_url, received_at
+            FROM quant_equity_issuer_classifications
+            WHERE underlying_id = ANY(:underlying_ids) AND system = 'SEC_SIC' AND received_at <= :as_of
+            ORDER BY underlying_id, received_at DESC, observation_id DESC
+        ) current
+        WHERE code IS NOT NULL
+    """), {'underlying_ids': list(underlying_ids), 'as_of': as_of}).mappings().all()
+    return {row['underlying_id']: dict(row) for row in rows}
 
 
 def read_evidence(connection, underlying_id, start, end, as_of, *, kind=None, limit=100, offset=0):

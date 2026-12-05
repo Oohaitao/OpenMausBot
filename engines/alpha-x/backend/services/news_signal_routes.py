@@ -255,8 +255,12 @@ def collect_equity_sec(request: SecCollectRequest, x_quant_user_id: Identity):
             save_evidence(connection, underlying, evidence)
     except ProgrammingError as error:
         return {**scope, 'status': 'unavailable', 'reason': _storage_reason(error)}
-    return {**scope, 'status': 'available' if evidence['filings'] else 'unavailable',
-            'reason': None if evidence['filings'] else 'SEC_FILINGS_MISSING',
+    classification = evidence.get('issuer_classification')
+    observed = bool(classification and classification['code'])
+    available = observed or bool(evidence['filings'])
+    return {**scope, 'status': 'available' if available else 'unavailable',
+            'reason': None if available else 'SEC_FILINGS_MISSING',
+            'issuer_classification_observed': observed,
             'filing_count': len(evidence['filings']), 'fundamental_count': len(evidence['fundamentals'])}
 
 

@@ -28,7 +28,7 @@ EQUITY_TOPICS = (
     ('ES04', '财报事件', '#E276E7', ('SEC_FILING_EVENT', 'ATR14', 'VOLUME_SMA_RATIO'), EQUITY_PRODUCTS,
      ('closed_bars', 'earnings_available_at', 'session_history', 'product_costs'),
      '按财报首次可见时间区分盘前、盘中和盘后事件，检验价格、波动与流动性反应。'),
-    ('ES05', '行业轮动', '#39CB88', ('ROC20',), EQUITY_PRODUCTS,
+    ('ES05', '行业轮动', '#39CB88', ('SEC_SIC_INDUSTRY_RELATIVE_RETURN20', 'ROC20'), EQUITY_PRODUCTS,
      ('point_in_time_sector_membership', 'aligned_sector_returns', 'product_costs'),
      '检验同一时间可见的行业相对强弱是否具有跨样本解释力。'),
     ('ES06', '指数配对', '#648EFF', ('BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT'), EQUITY_PRODUCTS,
