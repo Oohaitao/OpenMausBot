@@ -348,6 +348,12 @@ export interface QuantMarketCapitalObservation {
   status:"partial"|"unavailable";
   physical_equity_usd:null;
   global_gross_exposure_usd:null;
+  observed_equity_exposure:{
+    status:"partial"|"unavailable";observed_gross_usd:Money;
+    observed_positions:number;identified_equity_positions:number;valued_equity_positions:number;
+    unvalued_equity_positions:number;unclassified_positions:number;unavailable_identity_scopes:number;
+    observed_non_reduce_only_orders:number;coverage_complete:false;
+  };
   orders_authorized:false;
   manual_orders:"observe_only";
   identities:{
@@ -359,7 +365,8 @@ export interface QuantMarketCapitalObservation {
     dex_balances?:{dex:string;account_value:Money;used_margin:Money}[];
     spot_balances?:{coin:string;token:number|null;total:Money;hold:Money}[]|null;
     positions?:{venue:string;venue_symbol:string;dex:string|null;quantity:Money;mark_price:Money;observed_at:number;
-      instrument_id:string|null;market_type:QuantMarketType|null;gross_notional_usd:Money}[];
+      instrument_id:string|null;market_type:QuantMarketType|null;gross_notional_usd:Money;
+      valuation_at?:number;fx_observed_at?:number}[];
     orders?:{venue:string;venue_symbol:string;dex:string|null;order_id:string;quantity:Money;price:Money;
       reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null}[];
   }[];
