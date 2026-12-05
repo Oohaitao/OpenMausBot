@@ -131,7 +131,7 @@ const signalReplay = z.object({
   pool_id: signalId.optional(), trigger_condition: signalCondition.optional(),
 }).strict().refine((value) => [value.signal_id, value.pool_id, value.trigger_condition].filter(Boolean).length === 1);
 const tradingRiskSettings = z.object({
-  account_id: signalId,
+  account_id: signalId, market_type:marketType.optional(),
   limits: z.object({ max_leverage: z.number().int().min(1).max(100), margin_per_entry: z.number().positive().max(1),
     margin_total: z.number().positive().max(1), position_portion_tolerance: z.number().min(0).max(1).optional(),
     entry_deviation: z.number().positive().max(.01), stop_min: z.number().positive().max(.1),
@@ -147,7 +147,7 @@ const connectionSave = z.object({
 const traderPeriod = z.enum(["3m", "5m", "15m", "1h", "4h", "1d"]);
 const traderCreate = z.object({
   name: z.string().trim().min(1).max(100), initial_capital: z.number().positive().max(100_000_000),
-  matching_timeframe: traderPeriod, exchange: source,engine_type:z.enum(["FACTOR_DRIVEN","CONFIG_DRIVEN"]).optional(),
+  matching_timeframe: traderPeriod, exchange: source,engine_type:z.enum(["FACTOR_DRIVEN","CONFIG_DRIVEN"]).optional(),market_type:marketType.optional(),
 }).strict();
 const traderSettings = z.object({
   account_id: signalId, expected_revision: z.number().int().nonnegative(),
@@ -319,6 +319,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/account-deletion-receipts": {upstream:"/trading/account-deletion-receipts",query:z.object({}).strict(),account:true},
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
+  "/api/quant/trading/equity-portfolio": {upstream:"/trading/equity-portfolio",query:strategyAccount.extend({market_type:z.literal("US_EQUITY")}),account:true},
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/portfolio-stream": { upstream: "/trading/portfolio-stream", query: strategyAccount, account: true },
   "/api/quant/trading/overview-stream": { upstream: "/trading/overview-stream", query: emptyQuery, account: true },

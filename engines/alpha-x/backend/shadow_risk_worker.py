@@ -25,7 +25,7 @@ HEARTBEAT='quant:worker:shadow-risk'
 SCOPE_SQL="""
     FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
     JOIN users u ON u.id=a.user_id
-    WHERE a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='SHADOW'
+    WHERE a.market_type='CRYPTO' AND a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='SHADOW'
       AND a.is_deleted IS FALSE AND u.is_active='true'
       AND NOT EXISTS (SELECT 1 FROM adaptive_live_mandates m WHERE m.account_id=a.id AND m.enabled IS TRUE)
 """

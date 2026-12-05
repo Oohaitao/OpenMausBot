@@ -34,6 +34,7 @@ class RiskSettingsWrite(BaseModel):
     model_config = ConfigDict(extra='forbid')
     account_id: int = Field(gt=0, le=2147483647)
     limits: RiskLimits
+    market_type: Literal['CRYPTO','US_EQUITY'] = 'CRYPTO'
 
 
 class CancelShadowEntry(BaseModel):
@@ -51,6 +52,8 @@ class TraderCreate(BaseModel):
     matching_timeframe: MatchingTimeframe
     exchange: Source
     engine_type: Literal["FACTOR_DRIVEN","CONFIG_DRIVEN"]="FACTOR_DRIVEN"
+    market_type: Literal['CRYPTO','US_EQUITY'] = 'CRYPTO'
+
 
 
 class TraderSettingsWrite(BaseModel):
@@ -98,6 +101,15 @@ def cognition_preview(x_quant_user_id:OwnerId, request:CognitionRequest):
 @router.get('/cognition-previews')
 def cognition_previews(x_quant_user_id:OwnerId,account_id:AccountId,job_id:UUID|None=None):
     return cognition_history(x_quant_user_id,account_id,str(job_id) if job_id else None)
+
+
+@router.get('/equity-portfolio')
+def read_equity_portfolio(x_quant_user_id:OwnerId,account_id:AccountId,market_type:Literal['US_EQUITY']):
+    from services.trading_plans.shadow_portfolio import read_equity_shadow_portfolio
+    try:
+        return read_equity_shadow_portfolio(x_quant_user_id,account_id)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
 
 
 @router.get('/portfolio')
@@ -173,7 +185,7 @@ def read_risk(x_quant_user_id: OwnerId, account_id: AccountId):
 
 @router.post('/risk-settings')
 def write_risk_settings(x_quant_user_id: OwnerId, draft: RiskSettingsWrite):
-    return save_risk_limits(x_quant_user_id, draft.account_id, draft.limits)
+    return save_risk_limits(x_quant_user_id, draft.account_id, draft.limits, draft.market_type)
 
 
 @router.post('/review-risk')

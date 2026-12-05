@@ -232,6 +232,20 @@ def market_risk_overview(owner, market_type=None, account_id=None):
                 'unverified_collateral':any(a['id']==w['account_id'] for w in unknown),
                 'orders_authorized':False}
         if (market_type is None or a['market_type']==market_type) and (account_id is None or a['id']==account_id):
+            if a['market_type']=='US_EQUITY' and a['execution_mode']=='SHADOW':
+                from services.trading_plans.shadow_portfolio import read_equity_shadow_portfolio
+                # Plan ledger, not exchange balances or the legacy positions table.
+                projection=read_equity_shadow_portfolio(owner,a['id'])
+                held=projection['positions']
+                result.update(ledger_cash=projection['cash'],ledger_frozen_cash=projection['frozen_cash'],
+                    ledger_equity=projection['equity'],ledger_observed_at=projection['as_of'],
+                    ledger_stale=projection['status']!='available',
+                    ledger_positions=[{'instrument_id':p['instrument_id'],'symbol':catalog[p['instrument_id']]['venue_symbol'],
+                        'quantity':p['quantity'],'gross_notional_usd':p['gross_notional_usd']} for p in held],
+                    ledger_position_notional_usd=str(sum((decimal(p['gross_notional_usd']) for p in held),decimal(0)))
+                        if all(p['gross_notional_usd'] is not None for p in held) else None,
+                    pending_reserved_usd=projection['pending_reserved_usd'],
+                    ledger_blockers=projection['blockers'])
             output.append(result)
     return {'market_type':market_type,'as_of':now,'accounts':output,'shared_collateral':groups,
             'unverified_collateral':unknown,'physical_equity_usd':None,'global_gross_exposure_usd':None,

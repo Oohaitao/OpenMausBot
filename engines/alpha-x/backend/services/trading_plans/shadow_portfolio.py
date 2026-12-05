@@ -54,3 +54,127 @@ def check_new_risk(plans,initial_capital,rules,*,symbol,quantity,price,stop,leve
     return check_limits(rules,equity=assets['total_assets'],margin_used=margin,
         positions=positions,reservations=reservations,
         proposed={'symbol':symbol,'quantity':quantity,'reference_price':price,'stop_loss':stop,'margin':abs(quantity)*price/leverage})
+
+
+def equity_shadow_assets(plans, initial_capital, marks):
+    """Project the existing plan/fill ledger in USD, without a second cash ledger.
+
+    marks is keyed by registered instrument ID and contains a current USD unit
+    price. Missing marks or unconfirmed funding keep net equity unavailable.
+    """
+    from .position_kernel import decimal
+    realized=decimal(0)
+    unrealized=decimal(0)
+    used=decimal(0)
+    reserved=decimal(0)
+    positions=[]
+    orders=[]
+    fills=[]
+    reservations=[]
+    blockers=[]
+    for plan in plans:
+        payload=plan['payload']
+        instrument=payload.get('instrument_id')
+        if payload.get('market_type')!='US_EQUITY' or not instrument:
+            raise ValueError('EQUITY_PLAN_SCOPE_UNCONFIRMED')
+        ledger=payload.get('fill_ledger')
+        position=payload.get('position')
+        mark=marks.get(instrument)
+        state=plan['state']
+        if ledger:
+            if ledger.get('currency')!='USD':
+                raise ValueError('EQUITY_LEDGER_CURRENCY_UNCONFIRMED')
+            realized+=decimal(ledger['realized_net_pnl'])
+            fills.extend({**f,'plan_id':plan['id'],'instrument_id':instrument,
+                          'market_type':'US_EQUITY','execution_mode':'SHADOW','currency':'USD'}
+                         for f in ledger['fills'])
+            if payload.get('instrument_type')=='PERPETUAL' and payload.get('funding_status')!='COMPLETE':
+                blockers.append('FUNDING_SETTLEMENT_UNCONFIRMED')
+        elif position or state=='CLOSED':
+            raise ValueError('EQUITY_FILL_LEDGER_UNAVAILABLE')
+        if state=='ENTRY_PENDING':
+            budget=decimal(payload['margin_budget'])
+            fee=decimal(payload['fee_reserve_usd'])
+            if budget<=0 or fee<0:
+                raise ValueError('EQUITY_RESERVATION_INVALID')
+            reserved+=budget+fee
+            reservations.append({'plan_id':plan['id'],'instrument_id':instrument,
+                'market_type':'US_EQUITY','underlying_id':payload['underlying_id'],
+                'quantity':payload['reserved_quantity'],'reference_price':payload['reservation_price_usd'],
+                'stop_loss':payload['stop_loss_usd'],'margin':str(budget),'fee_reserve_usd':str(fee)})
+        if position:
+            q=decimal(ledger['quantity'])
+            entry=decimal(ledger['avg_cost'])
+            leverage=decimal(position['leverage'])
+            if not q or entry<=0 or leverage<1:
+                raise ValueError('EQUITY_POSITION_LEDGER_INVALID')
+            margin=abs(q)*entry/leverage
+            used+=margin
+            pnl=None if mark is None else q*(decimal(mark)-entry)
+            if pnl is None:
+                blockers.append('EQUITY_MARK_UNAVAILABLE')
+            else:
+                unrealized+=pnl
+            positions.append({'plan_id':plan['id'],'instrument_id':instrument,'market_type':'US_EQUITY',
+                'instrument_type':payload['instrument_type'],'underlying_id':payload['underlying_id'],
+                'quantity':str(q),'entry_price_usd':str(entry),'mark_price_usd':None if mark is None else str(mark),
+                'unrealized_pnl_usd':None if pnl is None else str(pnl),'margin_usd':str(margin),
+                'gross_notional_usd':None if mark is None else str(abs(q)*decimal(mark)),
+                'leverage':position['leverage'],'stop_loss':position['stop_loss'],'take_profit':position['take_profit']})
+        orders.append({'id':plan['id'],'instrument_id':instrument,'market_type':'US_EQUITY',
+            'instrument_type':payload.get('instrument_type'),'state':state,'execution_mode':'SHADOW',
+            'strategy_version_id':plan['origin_strategy_version_id'],'revision':plan['revision'],
+            'created_at':payload.get('created_at_epoch'),'orders_authorized':False})
+    cash=decimal(initial_capital)+realized-used-reserved
+    equity=decimal(initial_capital)+realized+unrealized
+    return {'currency':'USD','initial_capital':str(decimal(initial_capital)),
+            'cash':str(cash) if not blockers else None,'frozen_cash':str(used+reserved),
+            'position_margin_usd':str(used),'pending_reserved_usd':str(reserved),
+            'realized_pnl_usd':str(realized) if not blockers else None,
+            'unrealized_pnl_usd':str(unrealized) if 'EQUITY_MARK_UNAVAILABLE' not in blockers else None,
+            'equity':str(equity) if not blockers else None,
+            'status':'partial' if blockers else 'available','blockers':sorted(set(blockers)),
+            'positions':positions,'reservations':reservations,'orders':orders,'fills':fills}
+
+
+def read_equity_shadow_portfolio(owner, account_id):
+    import time
+    from database.connection import read_engine
+    from services.account_scope import require_owned_account
+    from services.canonical_market.equity_market import conversion_at
+    from services.canonical_market.source import require_market_instrument
+    from services.canonical_market.realtime_cache import instrument_cache_key,read_cache
+    from services.trading_risk_policy import configured_limits
+    from .position_kernel import decimal
+    now=int(time.time())
+    with read_engine().connect() as connection:
+        require_owned_account(account_id,owner,connection=connection,market_type='US_EQUITY')
+        account=dict(connection.execute(text("""
+            SELECT id,name,execution_mode,ledger_currency,initial_capital,max_leverage,is_active
+            FROM accounts WHERE id=:id
+        """),{'id':account_id}).mappings().one())
+        if account['execution_mode']!='SHADOW' or account['ledger_currency']!='USD':
+            raise ValueError('EQUITY_SHADOW_ACCOUNT_REQUIRED')
+        plans=plans_for_account(connection,account_id)
+        import json
+        raw=connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                               {'key':f'equity.shadow.{account_id}'}).scalar_one_or_none()
+        settings=json.loads(raw) if raw else None
+        limits=configured_limits(connection,account_id,settings['venue'],account['max_leverage']).model_dump() if settings else None
+        marks={}
+        for plan in plans:
+            if not plan['payload'].get('position'):
+                continue
+            identifier=plan['payload']['instrument_id']
+            item=require_market_instrument('US_EQUITY',identifier,connection=connection)
+            quote=read_cache(instrument_cache_key('US_EQUITY',identifier,'ticker'))
+            at=quote.get('observed_at')
+            if at is None or not 0<=now-at<=120 or quote.get('price') is None:
+                continue
+            _,_,fx,fx_at=conversion_at(item,now,now)
+            if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(quote['price'])>0:
+                marks[identifier]=str(decimal(quote['price'])*decimal(fx))
+        assets=equity_shadow_assets(plans,account['initial_capital'],marks)
+    return {'market_type':'US_EQUITY','account':{**account,'initial_capital':str(account['initial_capital'])},
+            'as_of':now,'execution_mode':'SHADOW','orders_authorized':False,
+            'physical_equity_usd':None,'settings':settings,'limits':limits,**assets}
