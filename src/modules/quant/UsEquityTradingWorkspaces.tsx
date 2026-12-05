@@ -431,6 +431,7 @@ export function UsEquityManualTradingWorkspace() {
   const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
   const tradable = (catalogQuery?.data?.instruments ?? []).filter((item) => item.instrument_type !== "EQUITY_REFERENCE");
   const instrument = tradable.find((item) => item.instrument_id === instrumentId) ?? tradable[0];
+  const spotOnly = instrument?.instrument_type === "TOKENIZED_EQUITY" || instrument?.instrument_type === "SPOT";
   const versionsQuery = useQuantQuery<{ items: Array<{ id: string; version: number; state: string; definition?: { name?: string } }> }>(
     account ? `/api/quant/strategy/equity-versions?account_id=${account.id}&limit=50&offset=0` : null, 0, VERSIONS,
   );
@@ -450,7 +451,7 @@ export function UsEquityManualTradingWorkspace() {
           strategy_version_id: selectedVersion,
           instrument_id: instrument.instrument_id,
           quantity: Number(quantity),
-          leverage: Number(leverage),
+          leverage: spotOnly ? 1 : Number(leverage),
           stop_loss: Number(stopLoss),
           take_profit: Number(takeProfit),
         }),
@@ -503,8 +504,8 @@ export function UsEquityManualTradingWorkspace() {
           <input type="number" step="any" className={CONTROL} value={quantity} onChange={(event) => setQuantity(event.target.value)} required />
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Leverage (1x for spot)", "杠杆倍数（现货仅 1x）", "槓桿倍數（現貨僅 1x）")}
-          <input type="number" min="1" max="100" step="1" className={CONTROL} value={leverage}
-            disabled={instrument?.instrument_type === "TOKENIZED_EQUITY" || instrument?.instrument_type === "SPOT"}
+          <input type="number" min="1" max="100" step="1" className={CONTROL} value={spotOnly ? "1" : leverage}
+            disabled={spotOnly}
             onChange={(event) => setLeverage(event.target.value)} required />
         </label>
         <div className="grid grid-cols-2 gap-2">

@@ -231,7 +231,9 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
             <text x="524" y="100" fill="#94a3b8" fontSize="11">
               {tr("Risk status", "风控状态")}: {risk?.status ?? tr("unavailable", "待接入")}
             </text>
-            <text x="524" y="122" fill="#fbbf24" fontSize="11">orders_authorized: false · SHADOW</text>
+            <text x="524" y="122" fill="#fbbf24" fontSize="11">
+              {market === "US_EQUITY" ? "orders_authorized: false · SHADOW" : `MARKET: CRYPTO · ${risk?.status ?? "observe"}`}
+            </text>
 
             <text x="748" y="48" fill="#FF9364" fontSize="11" fontWeight="600" letterSpacing="1.2">GBRAIN &amp; HALL</text>
             <text x="748" y="76" fill="#f8fafc" fontSize="16" fontWeight="600">

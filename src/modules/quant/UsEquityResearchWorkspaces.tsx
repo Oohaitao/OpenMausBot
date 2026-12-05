@@ -9,6 +9,7 @@ import { useQuantQuery } from "./query";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCOUNTS = ["accounts"] as const;
 const INSTRUMENTS = ["instruments"] as const;
 const ITEMS = ["items"] as const;
@@ -180,7 +181,10 @@ function useEquityScope(revision: number) {
   const accounts = accountsQuery?.data?.accounts ?? [];
   const instruments = catalogQuery?.data?.instruments ?? [];
   const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
-  const instrument = instruments.find((item) => item.instrument_id === instrumentId) ?? instruments[0];
+  const defaultInstrument = instruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && Boolean(item.baseline))
+    ?? instruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE")
+    ?? instruments[0];
+  const instrument = instruments.find((item) => item.instrument_id === instrumentId) ?? defaultInstrument;
   return {
     accountsQuery, catalogQuery, accounts, instruments, account, instrument,
     setAccountId, setInstrumentId,
@@ -551,22 +555,26 @@ export function UsEquityStrategyWorkspace() {
     })
     : null;
   const readinessQuery = useQuantQuery<EquityReadiness>(readinessPath, revision, NO_LISTS);
+  const validJobId = UUID_RE.test(jobId) ? jobId : "";
+  const validHoldoutId = UUID_RE.test(holdoutId) ? holdoutId : "";
+  const validRetryJobId = UUID_RE.test(retryJobId) ? retryJobId : "";
+  const validReviewId = UUID_RE.test(reviewId) ? reviewId : "";
   const jobQuery = useQuantQuery<Record<string, unknown>>(
-    scope.account && jobId
-      ? "/api/quant/strategy/equity-research?" + new URLSearchParams({ account_id: String(scope.account.id), job_id: jobId })
+    scope.account && validJobId
+      ? "/api/quant/strategy/equity-research?" + new URLSearchParams({ account_id: String(scope.account.id), job_id: validJobId })
       : null,
     revision, NO_LISTS, 10_000,
   );
   const holdoutQuery = useQuantQuery<Record<string, unknown>>(
-    scope.account && holdoutId
-      ? "/api/quant/strategy/equity-holdout?" + new URLSearchParams({ account_id: String(scope.account.id), holdout_id: holdoutId })
+    scope.account && validHoldoutId
+      ? "/api/quant/strategy/equity-holdout?" + new URLSearchParams({ account_id: String(scope.account.id), holdout_id: validHoldoutId })
       : null,
     revision, NO_LISTS,
   );
   const discussionQuery = useQuantQuery<Record<string, unknown>>(
-    scope.account && reviewId
+    scope.account && validReviewId
       ? "/api/quant/strategy/review-discussion?" + new URLSearchParams({
-        account_id: String(scope.account.id), review_id: reviewId, market_type: "US_EQUITY",
+        account_id: String(scope.account.id), review_id: validReviewId, market_type: "US_EQUITY",
       })
       : null,
     revision, NO_LISTS,
@@ -657,15 +665,15 @@ export function UsEquityStrategyWorkspace() {
   }
 
   async function runHoldout() {
-    if (!scope.account || !holdoutId) return;
+    if (!scope.account || !validHoldoutId) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const reply = await api<{ state?: string; job_id?: string }>("/api/quant/strategy/equity-holdout/run", {
         method: "POST",
         body: JSON.stringify({
           account_id: scope.account.id,
-          holdout_id: holdoutId,
-          ...(retryJobId ? { retry_job_id: retryJobId } : {}),
+          holdout_id: validHoldoutId,
+          ...(validRetryJobId ? { retry_job_id: validRetryJobId } : {}),
         }),
       });
       setNotice(`${tr("Holdout replay triggered", "留出回放已触发", "留出回放已觸發")}: ${reply.state ?? "OK"}${reply.job_id ? ` (${reply.job_id})` : ""}`);
@@ -827,8 +835,8 @@ export function UsEquityStrategyWorkspace() {
           <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{tr("Reserve Future OOS", "预约未来 OOS 留出", "預約未來 OOS 留出")}</button>
           <input className={CONTROL} value={holdoutId} onChange={(event) => setHoldoutId(event.target.value.trim())} placeholder={tr("Holdout ID", "留出 ID", "留出 ID")} />
           <input className={CONTROL} value={retryJobId} onChange={(event) => setRetryJobId(event.target.value.trim())} placeholder={tr("Retry Job ID (optional)", "重试失败/不可用任务 ID（可选）", "重試失敗/不可用任務 ID（可選）")} />
-          <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !holdoutId} onClick={() => void runHoldout()}>
-            {retryJobId ? tr("Retry Unavailable Holdout", "重试不可用留出回放", "重試不可用留出回放") : tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
+          <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !validHoldoutId} onClick={() => void runHoldout()}>
+            {validRetryJobId ? tr("Retry Unavailable Holdout", "重试不可用留出回放", "重試不可用留出回放") : tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
           </button>
         </form>
         {holdoutQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(holdoutQuery.data, null, 2)}</pre>}
@@ -895,9 +903,9 @@ export function UsEquityMacroWorkspace() {
       <h2 className="text-lg font-semibold text-ink">{t("quant.macro")}</h2>
       <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
       <span className="text-xs text-ink-secondary">
-        {tr("V1.3: SEC filings & corporate actions are optional issuer-level evidence (required only by event-dependent strategies).",
-          "V1.3：SEC 公告与公司行为为按需可选的发行人证据（仅事件依赖型策略要求）。",
-          "V1.3：SEC 公告與公司行為為按需可選的發行人證據（僅事件依賴型策略要求）。")}
+        {tr("V1.4 (EQ-10 DEFERRED): SEC filings & corporate actions are deferred optional issuer evidence (not required for pure technical strategies or core acceptance).",
+          "V1.4（EQ-10 延期可选专项）：SEC 公告与公司行为保留既有接口，不作为纯技术策略与核心链路验收前置。",
+          "V1.4（EQ-10 延期可選專項）：SEC 公告與公司行為保留既有介面，不作為純技術策略與核心鏈路驗收前置。")}
       </span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
