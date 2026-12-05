@@ -51,6 +51,16 @@ class EquityCycleTest(TestCase):
             value=equity_position_marks(report,{('binance','NVDAUSDT'):ITEM},120)
         self.assertEqual(Decimal(value['positions'][0]['gross_notional_usd']),200)
         self.assertIsNone(value['positions'][1]['market_type'])
+        crypto={**ITEM,'instrument_id':'CRYPTO/binance/PERPETUAL/BTCUSDT','market_type':'CRYPTO','venue_symbol':'BTCUSDT'}
+        report={'positions':[{'venue':'binance','venue_symbol':'BTCUSDT','mark_price':'100','quantity':'2',
+                              'venue_reported_notional':'220','observed_at':120}],'orders':[]}
+        with patch('services.trading_market_capital.conversion_at',return_value=(1,None,1,120)):
+            value=equity_position_marks(report,{('binance','BTCUSDT'):crypto},120)
+        self.assertEqual(value['positions'][0]['gross_notional_usd'],'220')
+        self.assertEqual(value['positions'][0]['market_type'],'CRYPTO')
+        summary=observed_equity_exposure([{'status':'partial',**value}],120)
+        self.assertEqual(summary['by_market'][0]['observed_gross_usd'],'220')
+        self.assertIsNone(summary['by_market'][1]['observed_gross_usd'])
     def test_funding_window_retains_special_and_regular(self):
         repo=MagicMock()
         rows=[{'symbol':'NVDAUSDT','fundingTime':120000,'rateType':t,'markPrice':'100','fundingRate':'0.001'}

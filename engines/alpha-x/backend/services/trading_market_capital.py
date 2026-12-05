@@ -3,6 +3,7 @@
 One observation per verified venue identity, separate from the USD shadow ledger.
 Incomplete scopes are explicit instead of assigning an unknown balance to zero.
 """
+import json
 from hashlib import sha256
 from time import time
 
@@ -19,7 +20,7 @@ from services.trading_venue_positions import (
     REQUEST_TIMEOUT, canonical_identity,
 )
 from services.trading_plans.position_kernel import decimal
-from services.canonical_market.source import instrument_catalog
+from services.canonical_market.source import instrument_catalog, instrument_id
 from services.canonical_market.equity_market import conversion_at
 import requests
 
@@ -210,6 +211,7 @@ def observe_binance(wallet):
             positions.append({**native_position('binance',row['symbol'],q,row.get('markPrice'),int(time())),
                               'position_side':row.get('positionSide'),
                               'entry_price':optional_decimal(row.get('entryPrice')),
+                              'venue_reported_notional':optional_decimal(row.get('notional')),
                               'venue_reported_unrealized_pnl':optional_decimal(row.get('unRealizedProfit')),
                               'pnl_currency':'USDT' if row['symbol'].endswith('USDT') else None})
     orders=[]
@@ -258,6 +260,7 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
                     if dex and ':' not in symbol: symbol=dex+':'+symbol
                     positions.append({**native_position('hyperliquid',symbol,q,mark,int(time()),dex=dex),
                         'entry_price':optional_decimal(row.get('entryPx')),
+                        'venue_reported_notional':optional_decimal(row.get('positionValue')),
                         'venue_reported_unrealized_pnl':optional_decimal(row.get('unrealizedPnl')),
                         'pnl_currency':'USDC' if (collateral_tokens or {}).get(dex)==0 else None,
                         'venue_reported_margin':optional_decimal(row.get('marginUsed'))})
@@ -294,17 +297,22 @@ def equity_position_marks(report,catalog,now):
         position.update(instrument_id=None,market_type=None,underlying_id=None,gross_notional_usd=None)
         if not item:
             continue
-        position.update(instrument_id=item['instrument_id'],market_type='US_EQUITY',underlying_id=item.get('underlying_id'))
-        if item['instrument_type']!='PERPETUAL' or item['contract_multiplier']!=1 or position['mark_price'] is None or decimal(position['mark_price'])<=0:
+        position.update(instrument_id=item['instrument_id'],market_type=item['market_type'],underlying_id=item.get('underlying_id'))
+        native=position.get('venue_reported_notional')
+        if native is not None:
+            notional=abs(decimal(native))
+        elif item['instrument_type']=='PERPETUAL' and item['contract_multiplier']==1 and position['mark_price'] is not None and decimal(position['mark_price'])>0:
+            notional=abs(decimal(position['quantity']))*decimal(position['mark_price'])
+        else:
             continue
         _,_,fx,fx_at=conversion_at(item,now,now)
         if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(fx)>0:
-            position['gross_notional_usd']=str(abs(decimal(position['quantity']))*decimal(position['mark_price'])*decimal(fx))
+            position['gross_notional_usd']=str(notional*decimal(fx))
             position.update(valuation_at=now,fx_observed_at=fx_at)
     for order in report['orders']:
         item=catalog.get((order['venue'],order['venue_symbol']))
         order.update(instrument_id=item['instrument_id'] if item else None,
-                     market_type='US_EQUITY' if item else None,underlying_id=item.get('underlying_id') if item else None,indicative_notional_usd=None)
+                     market_type=item['market_type'] if item else None,underlying_id=item.get('underlying_id') if item else None,indicative_notional_usd=None)
         # Only actual remaining limit-order quantity and limit price, not a
         # trigger price, market price approximation or an execution guarantee.
         if (not item or item['contract_multiplier']!=1 or order['reduce_only']
@@ -359,8 +367,21 @@ def observed_equity_exposure(identities,now):
         'observed_gross_usd':str(g['gross']) if g['valued_positions'] else None,
         'observed_limit_order_notional_usd':str(g['orders']) if g['valued_orders'] else None,
         'coverage_complete':False} for g in sorted(groups.values(),key=lambda x:x['underlying_id'])]
+    by_market=[]
+    for market in ('CRYPTO','US_EQUITY'):
+        market_positions=[p for p in positions if p.get('market_type')==market]
+        market_orders=[o for o in orders if o.get('market_type')==market]
+        def amounts(records,field):
+            return [decimal(r[field]) for r in records if r.get(field) is not None and
+                    all(r.get(k) is not None and 0<=now-r[k]<=120 for k in ('observed_at','valuation_at','fx_observed_at'))]
+        gross=amounts(market_positions,'gross_notional_usd')
+        pending=amounts(market_orders,'indicative_notional_usd')
+        by_market.append({'market_type':market,'position_count':len(market_positions),'order_count':len(market_orders),
+            'valued_positions':len(gross),'valued_orders':len(pending),
+            'observed_gross_usd':str(sum(gross,decimal(0))) if gross else None,
+            'observed_limit_order_notional_usd':str(sum(pending,decimal(0))) if pending else None})
     return {'status':'partial' if valued or valued_orders else 'unavailable',
-            'by_underlying':underlying_exposure,
+            'by_market':by_market,'by_underlying':underlying_exposure,
             'observed_limit_order_notional_usd':str(sum(valued_orders,decimal(0))) if valued_orders else None,
             'identified_equity_orders':len(equity_orders),'valued_equity_orders':len(valued_orders),
             'unvalued_equity_orders':len(equity_orders)-len(valued_orders),
@@ -382,6 +403,25 @@ def observe_market_capital(owner,account_id=None):
         groups=_scope(connection,owner)
         catalog={(r['venue'],r['venue_symbol']):r for r in instrument_catalog(
             'US_EQUITY',connection=connection)['instruments'] if r['instrument_type']=='PERPETUAL'}
+        # Reuse the original Crypto symbol registry, not another instrument store.
+        rows=connection.execute(text("SELECT key,value FROM system_configs WHERE key IN ('binance_available_symbols','hyperliquid_available_symbols')")).all()
+        now=int(time())
+        for key,value in rows:
+            venue=key.split('_',1)[0]
+            for entry in json.loads(value):
+                symbol=entry.get('name')
+                if not symbol or entry.get('type',entry.get('category')) not in (None,'crypto','CRYPTO'):
+                    continue
+                if venue=='binance' and symbol.endswith('USDT'):
+                    currency='USDT'
+                elif venue=='hyperliquid' and ':' not in symbol and not symbol.startswith('@'):
+                    currency='USDC'
+                else:
+                    continue
+                catalog.setdefault((venue,symbol),{'instrument_id':instrument_id('CRYPTO',venue,'PERPETUAL',symbol),
+                    'market_type':'CRYPTO','instrument_type':'PERPETUAL','venue':venue,'venue_symbol':symbol,
+                    'quote_currency':currency,'contract_multiplier':1,'received_at':now,
+                    'underlying_id':None})
     results=[];dexes=None;collateral_tokens=None
     for (venue,identity),group in groups.items():
         if account_id is not None and account_id not in group['accounts']:
