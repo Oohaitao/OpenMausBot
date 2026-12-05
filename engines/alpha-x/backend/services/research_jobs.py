@@ -312,7 +312,7 @@ def equity_job(owner, account, job_id):
     return dict(job)
 
 
-def submit_equity_holdout_run(owner, account, holdout_id):
+def submit_equity_holdout_run(owner, account, holdout_id, *, retry_job_id=None):
     require_research_dispatch_owner()
     holdout = read_equity_holdout(owner, account, holdout_id)
     if holdout['state'] != 'DUE':
@@ -322,11 +322,21 @@ def submit_equity_holdout_run(owner, account, holdout_id):
         require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
         connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), {'owner': owner})
         existing = connection.execute(text("""
-            SELECT id, state FROM adaptive_strategy_research_jobs
-            WHERE owner_id=:owner AND account_id=:account AND idempotency_key=:key
-        """), {'owner': owner, 'account': account, 'key': key}).mappings().one_or_none()
+            SELECT id, state, result->'report'->>'state' AS report_state
+            FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND result->>'operation'='EQUITY_HOLDOUT'
+              AND result->'holdout'->>'holdout_id'=:holdout
+            ORDER BY created_at DESC, id DESC LIMIT 1
+        """), {'owner': owner, 'account': account, 'holdout': holdout_id}).mappings().one_or_none()
         if existing is not None:
-            return {'state': existing.state, 'job_id': existing.id, 'holdout_id': holdout_id}
+            if retry_job_id != existing.id:
+                return {'state': existing.state, 'job_id': existing.id, 'holdout_id': holdout_id}
+            if existing.state not in ('FAILED', 'CANCELLED') and not (
+                    existing.state == 'COMPLETED' and existing.report_state == 'UNAVAILABLE'):
+                raise ValueError('EQUITY_HOLDOUT_ATTEMPT_NOT_RETRYABLE')
+            key += ':' + existing.id
+        elif retry_job_id is not None:
+            raise ValueError('EQUITY_HOLDOUT_ATTEMPT_NOT_FOUND')
         training = connection.execute(text("""
             SELECT job.request, job.result->'configuration_snapshot' AS config, version.definition, version.definition_hash
             FROM adaptive_strategy_research_jobs job

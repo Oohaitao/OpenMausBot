@@ -144,6 +144,23 @@ def read_equity_factor_roster(owner_id, account_id, roster_id):
     return saved
 
 
+def list_equity_factor_rosters(owner_id, account_id, offset, limit):
+    from sqlalchemy import text
+    from database.connection import read_engine
+    from services.account_scope import require_owned_account
+
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
+        rows = connection.execute(text("""
+            SELECT value FROM system_configs WHERE key LIKE :prefix
+            ORDER BY (CAST(value AS jsonb)->>'created_at')::bigint DESC, key DESC
+            OFFSET :offset LIMIT :limit
+        """), {'prefix': _factor_roster_key(owner_id, account_id, '%'),
+               'offset': offset, 'limit': limit + 1}).scalars().all()
+    return {'market_type': MARKET, 'account_id': account_id,
+            'items': [json.loads(value) for value in rows[:limit]], 'has_more': len(rows) > limit}
+
+
 def _market_rows(client, table, columns, instrument, start, end, reference=None, minutes=None):
     conditions = []
     params = {'instrument': instrument, 'start': start, 'end': end}

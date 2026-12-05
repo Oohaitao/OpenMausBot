@@ -56,7 +56,7 @@ from services.research_window import ResearchSubmission, resolve as resolve_rese
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
 from services.equity_factors import (
-    equity_factor_catalog, freeze_equity_factor_roster, read_equity_factor_evidence, read_equity_factor_roster,
+    equity_factor_catalog, freeze_equity_factor_roster, list_equity_factor_rosters, read_equity_factor_evidence, read_equity_factor_roster,
 )
 from services.research_topics import equity_topic_catalog, topic_catalog
 from services.validation_exposure import read_equity_holdout, reserve_equity_holdout
@@ -854,12 +854,14 @@ class EquityHoldoutRun(BaseModel):
 
     account_id: int = Field(gt=0, le=2147483647)
     holdout_id: UUID
+    retry_job_id: UUID | None = None
 
 
 @app.post('/strategy/equity-holdout/run')
 def run_equity_holdout(payload: EquityHoldoutRun, x_quant_user_id: QuantUserId):
     try:
-        return submit_equity_holdout_run(x_quant_user_id, payload.account_id, str(payload.holdout_id))
+        return submit_equity_holdout_run(x_quant_user_id, payload.account_id, str(payload.holdout_id),
+                                         retry_job_id=str(payload.retry_job_id) if payload.retry_job_id else None)
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
 
@@ -1104,6 +1106,13 @@ def get_equity_roster(account_id: AccountId, roster_id: UUID, x_quant_user_id: Q
         return read_equity_factor_roster(x_quant_user_id, account_id, str(roster_id))
     except ValueError as error:
         raise HTTPException(404, str(error)) from None
+
+
+@app.get('/factors/equity/rosters')
+def get_equity_rosters(account_id: AccountId, x_quant_user_id: QuantUserId,
+                       offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+                       limit: Annotated[int, Query(ge=1, le=50)] = 20):
+    return list_equity_factor_rosters(x_quant_user_id, account_id, offset, limit)
 
 
 @app.get('/factors/equity/catalog')
