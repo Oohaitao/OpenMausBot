@@ -72,8 +72,9 @@ class BinancePublic:
         return {row['symbol'][:-4]: row['symbol'] for row in rows if row['status'] == 'TRADING'
                 and row['contractType'] == 'PERPETUAL' and row['quoteAsset'] == 'USDT' and row['symbol'].endswith('USDT')}
 
-    def equity_perpetual_catalog(self):
-        from .source import US_EQUITY_CANDIDATES, equity_instrument
+    def equity_perpetual_catalog(self, verified_underlyings=None):
+        from .source import US_EQUITY_CANDIDATES, equity_instrument, equity_underlying_id
+        underlyings = {'NVDAUSDT': 'NVDA'} if verified_underlyings is None else verified_underlyings
         rows = self._get('/fapi/v1/exchangeInfo')['symbols']
         observed = int(time())
         items = []
@@ -81,8 +82,10 @@ class BinancePublic:
             if (row['status'] != 'TRADING' or row['contractType'] != 'TRADIFI_PERPETUAL'
                     or row.get('underlyingType') != 'EQUITY' or row.get('baseAsset') not in US_EQUITY_CANDIDATES):
                 continue
+            ticker = underlyings.get(row['symbol'])
             items.append(equity_instrument('binance','PERPETUAL',row['symbol'], observed_at=observed,
                 venue_asset_id=row['symbol'],quote_currency=row['quoteAsset'],
+                underlying_id=equity_underlying_id(ticker) if ticker in US_EQUITY_CANDIDATES else None,
                 venue_metadata={k:row[k] for k in ('baseAsset','marginAsset','contractType','underlyingType',
                     'underlyingSubType','status','filters','pricePrecision','quantityPrecision') if k in row}))
         return items
