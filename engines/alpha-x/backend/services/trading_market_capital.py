@@ -138,11 +138,38 @@ def equity_position_marks(report,catalog,now):
         _,_,fx,fx_at=conversion_at(item,now,now)
         if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(fx)>0:
             position['gross_notional_usd']=str(abs(decimal(position['quantity']))*decimal(position['mark_price'])*decimal(fx))
+            position.update(valuation_at=now,fx_observed_at=fx_at)
     for order in report['orders']:
         item=catalog.get((order['venue'],order['venue_symbol']))
         order.update(instrument_id=item['instrument_id'] if item else None,
                      market_type='US_EQUITY' if item else None)
     return report
+
+
+def observed_equity_exposure(identities,now):
+    """Subtotal only: fresh, classified USD marks from verified identity scopes.
+
+    Count hedge legs separately for gross exposure; do not net them or sum
+    collateral balances. Unknown products and unobserved scopes stay unknown.
+    """
+    positions=[p for identity in identities if identity['status']=='partial'
+               for p in identity.get('positions',[])]
+    equity=[p for p in positions if p.get('market_type')=='US_EQUITY']
+    valued=[]
+    for p in equity:
+        stamps=(p.get('observed_at'),p.get('valuation_at'),p.get('fx_observed_at'))
+        value=p.get('gross_notional_usd')
+        if value is not None and all(t is not None and 0<=now-t<=120 for t in stamps):
+            valued.append(decimal(value))
+    return {'status':'partial' if valued else 'unavailable',
+            'observed_gross_usd':str(sum(valued,decimal(0))) if valued else None,
+            'observed_positions':len(positions),'identified_equity_positions':len(equity),
+            'valued_equity_positions':len(valued),'unvalued_equity_positions':len(equity)-len(valued),
+            'unclassified_positions':sum(p.get('market_type') is None for p in positions),
+            'unavailable_identity_scopes':sum(r['status']!='partial' for r in identities),
+            'observed_non_reduce_only_orders':sum(not o.get('reduce_only')
+                for r in identities if r['status']=='partial' for o in r.get('orders',[])),
+            'coverage_complete':False}
 
 
 def observe_market_capital(owner,account_id=None):
@@ -184,7 +211,9 @@ def observe_market_capital(owner,account_id=None):
         except (RequestException,InvalidToken,ValueError,KeyError,TypeError,OSError) as error:
             result['reason']=type(error).__name__
         results.append(result)
-    return {'as_of':int(time()),'scope':'VERIFIED_PHYSICAL_IDENTITIES',
+    now=int(time())
+    return {'as_of':now,'scope':'VERIFIED_PHYSICAL_IDENTITIES',
+            'observed_equity_exposure':observed_equity_exposure(results,now),
             'status':'partial' if any(r['status']=='partial' for r in results) else 'unavailable',
             'identities':results,'physical_equity_usd':None,'global_gross_exposure_usd':None,
             'orders_authorized':False,'manual_orders':'observe_only'}
