@@ -200,7 +200,8 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
     factor_snapshot = {'snapshot_hash': sha(encoded(factor_rows)), 'rows': factor_rows}
     metadata = {**scope, 'training_cutoff': request.end, 'topic_key': request.topic_key,
                 'evidence_kind': 'CONFIGURED_WINDOW_PYTHON_RESEARCH', 'oos_included': False,
-                'session_evidence_hash': prepared['session_evidence_hash']}
+                'session_evidence_hash': prepared['session_evidence_hash'],
+                'baseline': prepared['baseline']}
     costs = {'fee_rate': request.fee_rate, 'slippage': request.slippage, 'source': request.cost_source}
     payload = {**metadata, 'schema_version': 'equity_python_dataset_v1',
                'research_start': request.start, 'bars': bars, 'factor_snapshot': factor_snapshot,

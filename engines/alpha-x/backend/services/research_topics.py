@@ -55,15 +55,15 @@ def topic_catalog():
             for index, (key, name, color, factors, objective) in enumerate(TOPICS, 1)]
 
 
-def equity_topic_catalog(instrument=None):
+def equity_topic_catalog(instrument=None, *, has_baseline=False):
     topics = []
     for slot, (key, name, color, factors, products, evidence, objective) in enumerate(EQUITY_TOPICS, 1):
         if instrument is None:
             reason = 'INSTRUMENT_REQUIRED'
         elif instrument['instrument_type'] not in products:
             reason = 'INSTRUMENT_TYPE_UNSUPPORTED'
-        elif instrument['data_status'] != 'available':
-            reason = 'MARKET_DATA_UNAVAILABLE'
+        elif not has_baseline:
+            reason = 'EQUITY_BASELINE_MAPPING_UNAVAILABLE'
         else:
             reason = 'RESEARCH_WINDOW_EVIDENCE_REQUIRED'
         topics.append({

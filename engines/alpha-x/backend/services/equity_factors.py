@@ -11,6 +11,7 @@ from time import time
 from uuid import NAMESPACE_URL, uuid5
 
 from services.canonical_market.repository import utc_seconds
+from services.canonical_market.source import equity_baseline, equity_baseline_bindings, instrument_catalog, require_market_instrument
 from services.factor_registry import FACTOR_BY_NAME
 
 
@@ -90,7 +91,6 @@ def freeze_equity_factor_roster(owner_id, account_id, member_ids, request_id):
     from sqlalchemy import text
     from database.connection import strategy_write_engine
     from services.account_scope import require_owned_account
-    from services.canonical_market.source import instrument_catalog
     from services.evidence_hash import canonical_json
 
     member_ids = sorted(member_ids)
@@ -104,30 +104,31 @@ def freeze_equity_factor_roster(owner_id, account_id, member_ids, request_id):
         saved = _factor_roster(connection, key)
         if saved is None:
             catalog = instrument_catalog(MARKET, connection=connection)['instruments']
-            candidates = {row['instrument_id']: row for row in catalog
-                          if row['instrument_type'] == 'EQUITY_REFERENCE' and row['quote_currency'] == 'USD'
-                          and row['underlying_id']}
-            if any(identity not in candidates for identity in member_ids):
-                raise ValueError('EQUITY_FACTOR_ROSTER_REFERENCE_REQUIRED')
-            members = [{field: candidates[identity][field]
-                        for field in ('instrument_id', 'underlying_id', 'venue', 'observed_at', 'received_at')}
-                       for identity in member_ids]
-            if (len({row['venue'] for row in members}) != 1
-                    or len({row['underlying_id'] for row in members}) != len(members)):
-                raise ValueError('EQUITY_FACTOR_ROSTER_MIXED_FEED_OR_DUPLICATE_UNDERLYING')
+            bindings = equity_baseline_bindings(connection=connection)
+            candidates = {row['instrument_id']: row for row in catalog}
+            members = []
+            for identity in member_ids:
+                product = candidates.get(identity)
+                baseline = equity_baseline(product, bindings=bindings, catalog=catalog) if product else None
+                if baseline is None:
+                    raise ValueError('EQUITY_FACTOR_ROSTER_BASELINE_REQUIRED')
+                source = candidates[baseline['instrument_id']]
+                members.append({**baseline, 'observed_at': source['observed_at'], 'received_at': source['received_at']})
+            if len({row['underlying_id'] for row in members}) != len(members):
+                raise ValueError('EQUITY_FACTOR_ROSTER_DUPLICATE_UNDERLYING')
             created_at = connection.execute(text("""
                 SELECT CEIL(EXTRACT(EPOCH FROM clock_timestamp()))::bigint
             """)).scalar_one()
-            if any(max(row['observed_at'], row['received_at']) > created_at for row in members):
+            if any(max(row['observed_at'], row['received_at'], row['selected_at']) > created_at for row in members):
                 raise ValueError('EQUITY_FACTOR_ROSTER_MEMBER_NOT_YET_OBSERVED')
             selection = {'market_type': MARKET, 'account_id': account_id, 'roster_id': roster_id,
-                         'created_at': created_at, 'members': members}
+                         'created_at': created_at, 'member_ids': member_ids, 'members': members}
             written = connection.execute(text("""
                 INSERT INTO system_configs(key,value)
                 VALUES (:key,:value) ON CONFLICT (key) DO NOTHING RETURNING key
             """), {'key': key, 'value': canonical_json(selection)}).scalar_one_or_none()
             saved = selection if written is not None else _factor_roster(connection, key)
-        if [item['instrument_id'] for item in saved['members']] != member_ids:
+        if saved.get('member_ids', [item['instrument_id'] for item in saved['members']]) != member_ids:
             raise ValueError('EQUITY_FACTOR_ROSTER_REQUEST_CONFLICT')
     return saved
 
@@ -241,15 +242,27 @@ def _technical_points(names, bars, add):
                         add(name, bar, value, available)
 
 
+def equity_research_baselines(connection, instrument, benchmark_instrument_id):
+    baseline = equity_baseline(instrument, connection=connection)
+    benchmark = None
+    if benchmark_instrument_id is not None:
+        product = require_market_instrument(MARKET, benchmark_instrument_id, connection=connection)
+        if product['underlying_id'] == instrument['underlying_id']:
+            raise ValueError('Benchmark must have a distinct underlying equity')
+        benchmark = equity_baseline(product, connection=connection)
+    return {'baseline': baseline, 'benchmark_baseline': benchmark}
+
+
 def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, start, end, *,
                                 reference_instrument_id=None, benchmark_instrument_id=None,
-                                crypto_reference_source=None, crypto_reference_symbol=None, roster_id=None):
+                                crypto_reference_source=None, crypto_reference_symbol=None, roster_id=None,
+                                expected_baselines=None):
     from clickhouse_connect.driver.exceptions import ClickHouseError
     from sqlalchemy.exc import ProgrammingError
     from database.clickhouse_connection import get_clickhouse_client
     from database.connection import read_engine
     from services.account_scope import require_owned_account
-    from services.canonical_market.source import require_market_instrument, validate_source
+    from services.canonical_market.source import validate_source
 
     sources = {name: table for table, factors in MAPPING.items() for name in factors}
     names = list(dict.fromkeys(names))
@@ -263,42 +276,50 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         if not crypto_reference_symbol.isascii() or not crypto_reference_symbol.isalnum() or not crypto_reference_symbol.isupper():
             raise ValueError('Invalid public Crypto reference symbol')
     selected_cross_section = set(names).intersection((*CROSS_SECTION, INDUSTRY_RELATIVE))
-    roster = None
+    roster, roster_changed = None, False
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
         instrument = require_market_instrument(MARKET, instrument_id, connection=connection)
-        if reference_instrument_id is not None:
+        baselines = equity_research_baselines(connection, instrument, benchmark_instrument_id)
+        baseline, benchmark = baselines['baseline'], baselines['benchmark_baseline']
+        if 'BASIS_PCT' in names and reference_instrument_id is not None:
             reference = require_market_instrument(MARKET, reference_instrument_id, connection=connection)
-            if (reference['instrument_type'] != 'EQUITY_REFERENCE' or not instrument['underlying_id']
-                    or reference['underlying_id'] != instrument['underlying_id']):
+            if not instrument['underlying_id'] or reference['underlying_id'] != instrument['underlying_id']:
                 raise ValueError('Reference instrument does not match the underlying equity')
-        if benchmark_instrument_id is not None:
-            benchmark = require_market_instrument(MARKET, benchmark_instrument_id, connection=connection)
-            if benchmark['instrument_type'] != 'EQUITY_REFERENCE' or benchmark_instrument_id == instrument_id:
-                raise ValueError('Benchmark must be a distinct equity reference instrument')
         if selected_cross_section and roster_id is not None:
             roster = _factor_roster(connection, _factor_roster_key(owner_id, account_id, roster_id))
             if roster is None:
                 raise ValueError('EQUITY_FACTOR_ROSTER_NOT_FOUND')
+            bindings = equity_baseline_bindings(connection=connection)
+            for member in roster['members']:
+                binding = bindings.get(member['underlying_id'], {})
+                if 'version' not in member or any(binding.get(key) != member[key]
+                                                  for key in ('instrument_id', 'version', 'selected_at')):
+                    roster, roster_changed = None, True
+                    break
 
     series = {name: {'name': name, 'source': sources[name], 'status': 'unavailable',
                      'reason': 'no_eligible_observations', 'items': []} for name in names}
     result = {'market_type': MARKET, 'instrument_id': instrument_id, 'period': '1m', 'start': start,
-              'end': end, 'known_at': end, 'series': list(series.values())}
+              'end': end, 'known_at': end, **baselines, 'series': list(series.values())}
+    if baseline is None or (expected_baselines is not None and expected_baselines != baselines):
+        reason = 'baseline_mapping_unavailable' if baseline is None else 'baseline_mapping_changed'
+        for factor in series.values():
+            factor['reason'] = reason
+        return result
+    baseline_id = baseline['instrument_id']
     for name in ASSET:
-        if name in series and instrument['instrument_type'] != 'PERPETUAL':
+        if name in series and baseline['instrument_type'] != 'PERPETUAL':
             series[name].update(status='not_applicable', reason='requires_perpetual')
-    if 'BASIS_PCT' in series:
-        if instrument['instrument_type'] == 'EQUITY_REFERENCE':
-            series['BASIS_PCT'].update(status='not_applicable', reason='requires_tradeable_product')
-        elif reference_instrument_id is None:
-            series['BASIS_PCT']['reason'] = 'reference_instrument_required'
+    if 'BASIS_PCT' in series and reference_instrument_id is None:
+        series['BASIS_PCT']['reason'] = 'reference_instrument_required'
     benchmark_names = [name for name in BENCHMARK if name in series]
     for name in benchmark_names:
-        if benchmark_instrument_id is None:
-            series[name]['reason'] = 'benchmark_instrument_required'
+        if benchmark is None:
+            series[name]['reason'] = ('benchmark_mapping_unavailable' if benchmark_instrument_id is not None
+                                      else 'benchmark_instrument_required')
         else:
-            series[name]['benchmark_instrument_id'] = benchmark_instrument_id
+            series[name]['benchmark_instrument_id'] = benchmark['instrument_id']
     if CRYPTO_CORRELATION in series and (crypto_reference_source is None or crypto_reference_symbol is None):
         series[CRYPTO_CORRELATION]['reason'] = 'public_crypto_reference_required'
     underlying = instrument['underlying_id']
@@ -313,7 +334,8 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         result['roster_id'] = roster['roster_id']
     for name in selected_cross_section:
         if roster is None:
-            series[name]['reason'] = 'cross_section_roster_required'
+            series[name]['reason'] = ('cross_section_roster_baseline_changed' if roster_changed
+                                      else 'cross_section_roster_required')
         else:
             series[name]['reason'] = ('cross_section_target_not_in_roster' if target_reference is None
                                       else 'cross_section_aligned_history_unavailable')
@@ -323,13 +345,14 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
             factor = series[name]
             factor.update(status='available', reason=None)
             factor['items'].append({'timestamp': bar['timestamp'], 'value': float(value), 'available_at': available,
-                                    'session_status': bar['session_status'], **provenance})
+                                    'session_status': bar['session_status'], 'baseline_instrument_id': baseline_id,
+                                    'baseline_version': baseline['version'], **provenance})
 
     try:
         client = get_clickhouse_client()
         warmup_start = max(0, start - 100 * PERIOD_SECONDS)
         bars = _closed_bars(_market_rows(client, 'market_klines_1m', BAR_COLUMNS,
-                                         instrument_id, warmup_start, end), end)
+                                         baseline_id, warmup_start, end), end)
         bar_by_time = {bar['timestamp']: bar for bar in bars if bar['timestamp'] >= start}
     except ClickHouseError:
         for factor in series.values():
@@ -344,10 +367,10 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
                 value = bar['session_status'] == name.removeprefix('SESSION_')
                 add(name, bar, value, _known_at(bar, 'observed_at', 'received_at'))
 
-    if benchmark_names and benchmark_instrument_id and bar_by_time:
+    if benchmark_names and benchmark and bar_by_time:
         try:
             comparison = _closed_bars(_market_rows(client, 'market_klines_1m', BAR_COLUMNS,
-                                                    benchmark_instrument_id, warmup_start, end), end)
+                                                    benchmark['instrument_id'], warmup_start, end), end)
             _benchmark_points(benchmark_names, bars, comparison, add)
         except ClickHouseError:
             for name in benchmark_names:
@@ -392,9 +415,9 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
     if session_factors and bar_by_time:
         try:
             with read_engine().connect() as connection:
-                pairs = _regular_session_pairs(connection, instrument_id, start, end)
+                pairs = _regular_session_pairs(connection, baseline_id, start, end)
             if OPEN_GAP in series:
-                _gap_points(client, instrument_id, bars, pairs, end, add)
+                _gap_points(client, baseline_id, bars, pairs, end, add)
             if OPEN_RANGE in series:
                 _open_range_points(bar_by_time, pairs, add)
         except (ClickHouseError, ProgrammingError):
@@ -428,7 +451,7 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         timestamps = ('product_observed_at', 'reference_observed_at', 'fx_observed_at') if is_basis else ('observed_at',)
         try:
             rows = _market_rows(client, table, f'{columns}, received_at' + ('' if is_basis else ', observed_at'),
-                                instrument_id, start - PERIOD_SECONDS if selected == ASSET else start, end,
+                                baseline_id, start - PERIOD_SECONDS if selected == ASSET else start, end,
                                 reference=reference_instrument_id if is_basis else None)
         except ClickHouseError:
             for name in requested:

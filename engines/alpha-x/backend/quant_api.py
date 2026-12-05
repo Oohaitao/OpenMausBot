@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from quant_memory_routes import router as quant_memory_router
 from services.account_scope import list_accounts, require_owned_account
 from services.canonical_market.repository import MarketDataRepository
-from services.canonical_market.source import SOURCES, MarketType, get_primary_source, instrument_catalog, market_session, require_market_instrument
+from services.canonical_market.source import SOURCES, MarketType, equity_baseline, get_primary_source, instrument_catalog, market_session, require_market_instrument
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
     enqueue_backfill,
@@ -903,8 +903,10 @@ def research_topics(account_id: AccountId, x_quant_user_id: QuantUserId,
                 instrument = require_market_instrument(market_type, instrument_id, connection=connection)
             except ValueError as error:
                 raise HTTPException(404, str(error)) from None
-    topics = equity_topic_catalog(instrument) if market_type == 'US_EQUITY' else topic_catalog()
-    return {'account_id': account_id, 'market_type': market_type, 'instrument_id': instrument_id, 'topics': topics}
+        baseline = equity_baseline(instrument, connection=connection) if market_type == 'US_EQUITY' and instrument else None
+    topics = equity_topic_catalog(instrument, has_baseline=baseline is not None) if market_type == 'US_EQUITY' else topic_catalog()
+    result = {'account_id': account_id, 'market_type': market_type, 'instrument_id': instrument_id, 'topics': topics}
+    return {**result, 'baseline': baseline} if market_type == 'US_EQUITY' else result
 
 
 @app.post('/strategy/research-configuration')

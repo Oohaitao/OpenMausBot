@@ -151,6 +151,10 @@ def run_equity_research(connection, request, snapshot, job):
     product = snapshot['product']
     scope = {'market_type': 'US_EQUITY', 'instrument_id': request.instrument_id}
     unavailable = {**scope, 'state': 'UNAVAILABLE', 'out_of_sample': False}
+    baseline = snapshot.get('baseline')
+    if baseline is None:
+        return {**unavailable, 'reason': 'EQUITY_RESEARCH_BASELINE_NOT_FROZEN'}, None
+    baselines = {'baseline': baseline, 'benchmark_baseline': snapshot.get('benchmark_baseline')}
     required = EQUITY_REQUIRED_FACTORS.get(request.topic_key)
     if required is None:
         return {**unavailable, 'reason': 'TOPIC_REQUIRES_MULTI_INSTRUMENT_HISTORY'}, None
@@ -160,11 +164,13 @@ def run_equity_research(connection, request, snapshot, job):
         job['owner_id'], job['account_id'], request.instrument_id, request.names, request.start, request.end,
         reference_instrument_id=request.reference_instrument_id, benchmark_instrument_id=request.benchmark_instrument_id,
         crypto_reference_source=request.crypto_reference_source, crypto_reference_symbol=request.crypto_reference_symbol,
-        roster_id=request.roster_id,
+        roster_id=request.roster_id, expected_baselines=baselines,
     )
     missing = [series['name'] for series in evidence['series'] if not series['items']]
     if missing:
-        return {**unavailable, 'reason': 'FACTOR_EVIDENCE_UNAVAILABLE', 'missing_factors': missing}, None
+        return {**unavailable, 'reason': 'FACTOR_EVIDENCE_UNAVAILABLE', 'missing_factors': missing,
+                'factor_evidence_reasons': {series['name']: series['reason'] for series in evidence['series']
+                                            if not series['items']}}, None
     features = {}
     for series in evidence['series']:
         samples = [(point['available_at'], point['value'], {**point, **scope, 'source': series['source']})
@@ -175,7 +181,7 @@ def run_equity_research(connection, request, snapshot, job):
     try:
         if request.strategy is None:
             facts = {**scope, 'hypothesis': request.research_goal, 'topic': snapshot['topic'],
-                     'instrument': product, 'window': [request.start, request.end], 'risk': snapshot['risk'],
+                     'instrument': product, **baselines, 'window': [request.start, request.end], 'risk': snapshot['risk'],
                      'factor_evidence': [{**series, 'items': series['items'][-24:]} for series in evidence['series']],
                      'memory': recall_equity_memory(
                          job['owner_id'], job['account_id'], 'research', request.instrument_id,
@@ -183,7 +189,8 @@ def run_equity_research(connection, request, snapshot, job):
                      )}
             python_mode = request.research_mode == 'AI_PYTHON'
             if python_mode:
-                prepared = prepare_equity_replay(connection, product, request.start, request.end, as_of=evidence['known_at'])
+                prepared = prepare_equity_replay(connection, product, request.start, request.end,
+                                                 as_of=evidence['known_at'], expected_baseline=baseline)
                 if prepared['status'] != 'available':
                     return {**unavailable, 'reason': prepared['reason']}, None
                 response = create_model('EquityPythonCandidate', __base__=Strict, strategy=(StrategyDSL, ...),
@@ -228,11 +235,12 @@ def run_equity_research(connection, request, snapshot, job):
             as_of=int(time.time()), initial=snapshot['initial_equity'], fee_rate=request.fee_rate,
             slippage=request.slippage, risk_policy=snapshot['risk'],
             requires_issuer_actions=request.topic_key == 'ES04' or 'SEC_FILING_EVENT' in request.names,
+            expected_baseline=baseline,
         ), None
     report = equity_backtest(
         connection, product, strategy, features, start=request.start, end=request.end, as_of=evidence['known_at'],
         initial=snapshot['initial_equity'], fee_rate=request.fee_rate, slippage=request.slippage, risk_policy=snapshot['risk'],
-        prepared=prepared,
+        prepared=prepared, expected_baseline=baseline,
     )
     if report['state'] == 'REPLAYED':
         from services.rolling_evaluation import configured_gate
@@ -242,5 +250,6 @@ def run_equity_research(connection, request, snapshot, job):
                                                 SimpleNamespace(**snapshot['effective_budget'])),
                       risk_policy=snapshot['risk'], risk_policy_version=digest(snapshot['risk']),
                       topic_key=request.topic_key)
-    return {**report, 'strategy': strategy, 'fee_source': request.cost_source,
+    return {**report, 'benchmark_baseline': baselines['benchmark_baseline'],
+            'strategy': strategy, 'fee_source': request.cost_source,
             **({'experiment': experiment} if experiment else {})}, receipt

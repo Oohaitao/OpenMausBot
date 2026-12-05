@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
-from services.canonical_market.source import require_market_instrument
+from services.canonical_market.source import equity_baseline, require_market_instrument
 from services.evidence_hash import canonical_json, digest
 from services.strategy_backtester import EVALUATOR_VERSION, VALIDATION_COST_POLICY
 from services.validation_batches import require_member
@@ -100,6 +100,10 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
             raise ValueError('EQUITY_HOLDOUT_TRAINING_EVIDENCE_MISMATCH')
 
         product = require_market_instrument('US_EQUITY', instrument, connection=connection)
+        baseline = equity_baseline(product, connection=connection)
+        if (not baseline or report.get('baseline') != baseline
+                or (evidence['training_configuration'] or {}).get('baseline') != baseline):
+            raise ValueError('EQUITY_HOLDOUT_BASELINE_REVALIDATION_REQUIRED')
         if equity_holdout_overlaps(connection, owner, product, start, end):
             raise ValueError('EQUITY_HOLDOUT_WINDOW_ALREADY_RESERVED')
 
@@ -109,7 +113,7 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
         if start <= reserved_at:
             raise ValueError('EQUITY_HOLDOUT_WINDOW_MUST_BE_FUTURE')
         payload = {**intent, 'holdout_id': holdout_id, 'instrument_id': instrument, 'market_type': 'US_EQUITY',
-                   'underlying_id': product['underlying_id'],
+                   'underlying_id': product['underlying_id'], 'baseline': baseline,
                    'exposure_reason': EQUITY_RESERVATION, 'reserved_at': reserved_at,
                    'training_job_id': evidence['training_job_id'], 'definition_hash': strategy_hash,
                    'training_dataset_hash': report['dataset_hash'], 'training_cutoff': dataset['training_cutoff'],

@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
 from services.canonical_market.source import require_market_instrument
+from services.equity_factors import equity_research_baselines
 from services.evidence_hash import canonical_json, digest
 from services.factor_reads import factor_catalog, lock_factor_catalog
 from services.research_backtest import backtest, configuration, prepare_factor_history
@@ -251,9 +252,6 @@ def submit_equity_job(owner, submission, request_key):
         require_owned_account(submission.account_id, owner, connection=connection, market_type='US_EQUITY')
         connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), {'owner': owner})
         product = require_market_instrument('US_EQUITY', submission.instrument_id, connection=connection)
-        topic = next(item for item in equity_topic_catalog(product) if item['key'] == submission.topic_key)
-        if topic['status'] == 'unavailable':
-            raise ValueError(topic['reason'])
         account = connection.execute(text("""
             SELECT id, engine_type, max_leverage
             FROM accounts WHERE id=:account AND user_id=:owner AND NOT is_deleted FOR UPDATE
@@ -268,6 +266,13 @@ def submit_equity_job(owner, submission, request_key):
             if existing.result.get('intent_hash') != intent:
                 raise ValueError('RESEARCH_REQUEST_CONFLICT')
             return {'state': existing.state, 'job_id': existing.id, 'market_type': 'US_EQUITY'}
+        baselines = equity_research_baselines(connection, product, submission.benchmark_instrument_id)
+        if baselines['baseline'] is None:
+            raise ValueError('EQUITY_BASELINE_MAPPING_UNAVAILABLE')
+        topic = next(item for item in equity_topic_catalog(product, has_baseline=True)
+                     if item['key'] == submission.topic_key)
+        if topic['status'] == 'unavailable':
+            raise ValueError(topic['reason'])
         if equity_holdout_overlaps(connection, owner, product, submission.start, submission.end):
             raise ValueError('EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT')
         limits = configured_limits(connection, account.id, product['venue'], account.max_leverage).model_dump()
@@ -279,7 +284,24 @@ def submit_equity_job(owner, submission, request_key):
             raise ValueError('LAB_CONFIGURATION_REQUIRED')
         if submission.research_mode == 'AI_PYTHON' and (not config.python_enabled or not python_dispatch_configured()):
             raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
+        study_hash = None
+        if submission.strategy is None:
+            study = {key: request[key] for key in ('topic_key', 'start', 'end', 'roster_id', 'reference_instrument_id',
+                                                    'crypto_reference_source', 'crypto_reference_symbol',
+                                                    'research_goal', 'research_mode')}
+            study_hash = digest({**study, **baselines, 'names': sorted(set(submission.names))})
+            duplicate = connection.execute(text("""
+                SELECT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs
+                    WHERE owner_id=:owner AND account_id=:account AND result->>'baseline_study_hash'=:study
+                      AND request->>'instrument_id'<>:instrument
+                      AND (state IN ('REQUESTED','RUNNING')
+                           OR (state='COMPLETED' AND result->'report'->>'state'='REPLAYED')))
+            """), {'owner': owner, 'account': account.id, 'study': study_hash,
+                   'instrument': submission.instrument_id}).scalar_one()
+            if duplicate:
+                raise ValueError('EQUITY_BASELINE_STUDY_ALREADY_EXISTS')
         result = {'dispatcher': DISPATCHER, 'operation': 'EQUITY_RESEARCH', 'phase': 'QUEUED', 'intent_hash': intent,
+                  'baseline_study_hash': study_hash,
                   'configuration_snapshot': {'risk': limits, 'initial_equity': config.training_initial_equity,
                                              'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
                                                                   'token_budget': config.token_budget,
@@ -287,7 +309,7 @@ def submit_equity_job(owner, submission, request_key):
                                                                   'python_timeout_seconds': config.python_timeout_seconds,
                                                                   'minimum_total_trades': config.minimum_total_trades,
                                                                   'minimum_final_net_return_percent': config.minimum_final_net_return_percent},
-                                             'product': product, 'topic': topic}}
+                                             'product': product, 'topic': topic, **baselines}}
         request.update(market_type='US_EQUITY', market_source=product['venue'], symbol=product['venue_symbol'])
         job_id = insert_job(connection, owner, account.id, 'RESEARCH', request, result, key)
     return {'state': 'REQUESTED', 'job_id': job_id, 'market_type': 'US_EQUITY'}
@@ -342,6 +364,8 @@ def submit_equity_holdout_run(owner, account, holdout_id, *, retry_job_id=None):
                'version': holdout['strategy_version_id']}).mappings().one_or_none()
         if training is None or digest(training.definition) != holdout['definition_hash']:
             raise ValueError('EQUITY_HOLDOUT_TRAINING_VERSION_MISMATCH')
+        if not holdout.get('baseline') or training.config.get('baseline') != holdout['baseline']:
+            raise ValueError('EQUITY_HOLDOUT_BASELINE_REVALIDATION_REQUIRED')
         plan = {'definition_hash': training.definition_hash, 'request': training.request,
                 'training_configuration': training.config, 'window': [holdout['start'], holdout['end']]}
         if digest(plan) != holdout['validation_plan_hash']:

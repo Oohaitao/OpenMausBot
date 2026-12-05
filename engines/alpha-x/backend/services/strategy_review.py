@@ -11,6 +11,8 @@ from sqlalchemy import text
 
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
+from services.canonical_market.source import require_market_instrument
+from services.equity_factors import equity_research_baselines
 from services.evidence_hash import canonical_json, digest
 from services.news_publication import owns_ecosystem_dispatch
 from services.professional_quant import run_professional
@@ -215,6 +217,17 @@ def _equity_evidence(connection, owner, account, version_id, *, lock=False):
             or report.get('dataset_hash') != version.dataset_hash or report.get('cost_model_hash') != version.cost_model_hash
             or report.get('evaluator_version') != version.evaluator_version):
         blockers.append('EQUITY_REPLAY_EVIDENCE_UNAVAILABLE')
+    baseline = report.get('baseline')
+    benchmark = report.get('benchmark_baseline')
+    current_baselines = None
+    if baseline:
+        try:
+            product = require_market_instrument('US_EQUITY', version.definition['instrument_id'], connection=connection)
+            current_baselines = equity_research_baselines(connection, product, benchmark['instrument_id'] if benchmark else None)
+        except ValueError:
+            current_baselines = None
+    if current_baselines is None or current_baselines != {'baseline': baseline, 'benchmark_baseline': benchmark}:
+        blockers.append('EQUITY_REPLAY_BASELINE_REVALIDATION_REQUIRED')
     if report.get('train_gate', {}).get('state') != 'PASSED' or report.get('train_gate', {}).get('reasons'):
         blockers.append('CONFIGURED_REPLAY_GATE_FAILED')
     topic = report.get('topic_key')
@@ -252,7 +265,8 @@ def equity_readiness(owner, account, version_id):
             'approval_scope': 'SHADOW', 'orders_authorized': False, 'metrics': evidence['metrics'],
             'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
             'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
-                       'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence')} if report else None}
+                       'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence',
+                       'baseline', 'benchmark_baseline')} if report else None}
 
 
 def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None, market_type='CRYPTO'):

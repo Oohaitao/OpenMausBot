@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from database.clickhouse_connection import get_clickhouse_client
 from services.canonical_market.repository import MarketDataRepository
+from services.canonical_market.source import equity_baseline, require_market_instrument
 from services.evidence_hash import digest
 from services.news.equity_corporate_actions import read_corporate_action_coverage, read_corporate_actions
 from services.research_artifacts import ArtifactStore, freeze_dataset
@@ -57,7 +58,7 @@ def equity_corporate_action_evidence(connection, instrument, start, end, as_of):
                                   'closed_through': row['closed_through'].isoformat()} for row in coverage]}
 
 
-def prepare_equity_replay(connection, instrument, start, end, *, as_of):
+def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected_baseline=None):
     """Read a bounded replay window from the equity candle, order-book and session records."""
     result = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
               'start': start, 'end': end, 'as_of': as_of, 'out_of_sample': False}
@@ -67,8 +68,17 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of):
         raise ValueError('EQUITY_REPLAY_WINDOW_INVALID')
     if end - start > 180 * 86400:
         raise ValueError('RESEARCH_WINDOW_BUDGET_EXCEEDED_180_DAYS')
-    if instrument['data_status'] != 'available':
-        return {**result, 'status': 'unavailable', 'reason': 'MARKET_DATA_UNAVAILABLE'}
+    baseline = equity_baseline(instrument, connection=connection)
+    if baseline is None or (expected_baseline is not None and baseline != expected_baseline):
+        reason = 'EQUITY_BASELINE_MAPPING_UNAVAILABLE' if baseline is None else 'EQUITY_BASELINE_MAPPING_CHANGED'
+        return {**result, 'status': 'unavailable', 'reason': reason}
+    result['baseline'] = baseline
+    if baseline['instrument_id'] != instrument['instrument_id']:
+        source = require_market_instrument('US_EQUITY', baseline['instrument_id'], connection=connection)
+        if (baseline['quote_currency'] != instrument['quote_currency']
+                or source['instrument_type'] != 'PERPETUAL' or instrument['instrument_type'] != 'PERPETUAL'
+                or source['contract_multiplier'] != 1 or instrument['contract_multiplier'] != 1):
+            return {**result, 'status': 'unavailable', 'reason': 'EQUITY_REPLAY_CROSS_VENUE_UNITS_UNVERIFIED'}
     corporate_actions = equity_corporate_action_evidence(connection, instrument, start, end, as_of)
     result['corporate_action_evidence'] = corporate_actions
     if corporate_actions['status'] == 'ADJUSTMENT_REQUIRED':
@@ -107,12 +117,12 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of):
                toUnixTimestamp64Milli(observed_at) AS observed_at_ms,
                toUnixTimestamp64Milli(received_at) AS received_at_ms, version
         FROM equity_market.market_klines_1m
-        WHERE instrument_id = {instrument:String} AND is_closed = 1
+        WHERE instrument_id = {baseline:String} AND is_closed = 1
           AND toUnixTimestamp(ts) >= {start:Int64} AND toUnixTimestamp(ts)+60 <= {end:Int64}
           AND toUnixTimestamp64Milli(received_at) <= {as_of:Int64}*1000
           AND toUnixTimestamp64Milli(observed_at) <= {as_of:Int64}*1000
         ORDER BY ts, version DESC LIMIT 1 BY ts
-    """, parameters=params).named_results())
+    """, parameters={**params, 'baseline': baseline['instrument_id']}).named_results())
     bars = [dict(row, session_status=minute_status[row['timestamp']]) for row in bars if row['timestamp'] in expected]
     missing = expected - {row['timestamp'] for row in bars}
     if missing:
