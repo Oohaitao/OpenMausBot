@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCw, ChevronDown, Check } from "lucide-react";
-import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot, type QuantMarketTicker, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
-import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "@/components/ToolPageShell";
+import {
+  QUANT_MARKET_TYPES, QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle,
+  type QuantInstrument, type QuantInstrumentCatalog, type QuantInstrumentType, type QuantLiveMarket,
+  type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot,
+  type QuantMarketTicker, type QuantMarketType, type QuantPeriod, type QuantSource,
+} from "../../../shared/quant-market";
+import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "@/components/ToolPageShell";
 import { MessageBoundary } from "@/components/MessageBoundary";
 import { intlLocale, t } from "@/lib/i18n";
 import { useStoreDispatch } from "@/state/store-select";
 import { CHART_TYPES, MarketChart, OVERLAYS, type ChartType, type Overlay } from "./MarketChart";
-import { QUANT_PAGES, quantHref, readMarketFilters, saveMarketFilters, useQuantPage, PORTFOLIO_TABS, readPortfolioTab, portfolioHref, type PortfolioTab } from "./location";
+import {
+  QUANT_PAGES, QuantMarketContext, quantHref, readMarketFilters, saveMarketFilters,
+  useQuantMarketState, useQuantPage, PORTFOLIO_TABS, readPortfolioTab, portfolioHref,
+  type PortfolioTab, type QuantPageId,
+} from "./location";
 import { FactorWorkspace } from "./FactorWorkspace";
 import { CollectionWorkspace } from "./CollectionWorkspace";
 import { StrategyWorkspace } from "./StrategyWorkspace";
@@ -29,6 +38,40 @@ const NO_LISTS = [] as const;
 const PAGE_LABELS = { portfolio: "trading.portfolio", manual:"trading.manualTrading", market: "quant.market", macro: "quant.macro",
   trader: "trading.trader", factors: "factor.title", strategy: "strategy.title", signals: "quant.signals", attribution: "trading.attribution",
   exchanges: "trading.exchanges", risk: "trading.risk", collection: "collection.title", diagnostics: "quant.diagnostics", settings: "quant.researchSettings" } as const;
+const INSTRUMENT_LISTS = ["instruments"] as const;
+const MARKET_LABELS: Record<QuantMarketType, "quant.marketType.CRYPTO" | "quant.marketType.US_EQUITY"> = {
+  CRYPTO: "quant.marketType.CRYPTO",
+  US_EQUITY: "quant.marketType.US_EQUITY",
+};
+const US_EQUITY_PRODUCTS: readonly QuantInstrumentType[] = ["EQUITY_REFERENCE", "TOKENIZED_EQUITY", "PERPETUAL", "SPOT"];
+const US_EQUITY_PRODUCT_LABELS: Record<QuantInstrumentType, "quant.usEquity.product.EQUITY_REFERENCE" | "quant.usEquity.product.TOKENIZED_EQUITY" | "quant.usEquity.product.PERPETUAL" | "quant.usEquity.product.SPOT"> = {
+  EQUITY_REFERENCE: "quant.usEquity.product.EQUITY_REFERENCE",
+  TOKENIZED_EQUITY: "quant.usEquity.product.TOKENIZED_EQUITY",
+  PERPETUAL: "quant.usEquity.product.PERPETUAL",
+  SPOT: "quant.usEquity.product.SPOT",
+};
+const INSTRUMENT_STATUS_LABELS = {
+  available: "quant.usEquity.statusAvailable",
+  unavailable: "quant.usEquity.statusUnavailable",
+  not_configured: "quant.usEquity.statusNotConfigured",
+} as const;
+const US_EQUITY_WORKSPACE_DEPENDENCY: Record<QuantPageId, string> = {
+  market: "H02 (EQ-02, EQ-05–08)",
+  collection: "H02 (EQ-04–07)",
+  diagnostics: "H02 (EQ-04–08)",
+  factors: "H03 (EQ-09)",
+  strategy: "H03 (EQ-13, EQ-14)",
+  macro: "H03 (EQ-10)",
+  signals: "H03 (EQ-09, EQ-13)",
+  settings: "H03 (EQ-13)",
+  portfolio: "H04 (EQ-15, EQ-16)",
+  manual: "H04 (EQ-15, EQ-16)",
+  attribution: "H04 (EQ-15)",
+  exchanges: "H04 (EQ-02, EQ-16)",
+  risk: "H04 (EQ-16)",
+  trader: "EQ-11 / EQ-18",
+};
+const TRADING_PAGES = new Set<QuantPageId>(["portfolio", "manual", "attribution", "exchanges", "risk", "trader"]);
 
 function marketReplay() {
   const query = new URLSearchParams(location.hash.split("?")[1]);
@@ -39,6 +82,7 @@ export function QuantPage() {
   const dispatch = useStoreDispatch();
   const back = useRef<HTMLButtonElement>(null);
   const page = useQuantPage();
+  const [market, selectMarket] = useQuantMarketState();
   const [portfolioTab,setPortfolioTab]=useState(readPortfolioTab);
   const [portfolioMenuOpen,setPortfolioMenuOpen]=useState(false);
   const portfolioMenu=useRef<HTMLDivElement>(null);
@@ -59,65 +103,200 @@ export function QuantPage() {
   function choosePortfolio(tab:PortfolioTab){
     setPortfolioTab(tab);
     setPortfolioMenuOpen(false);
-    location.hash=portfolioHref(tab);
+    location.hash=portfolioHref(tab, market);
   }
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
   return <ToolPage label={t("quant.title")}>
     <ToolPageHeader backLabel={t("automations.back")} backRef={back} onBack={() => dispatch({ type: "showChat" })}>
       <h1 className={TOOL_PAGE_TITLE}>{t("quant.title")}</h1>
+      <ToolPageActions>
+        <div role="group" aria-label={t("quant.marketScope")} className="inline-flex rounded-lg border border-hairline bg-card p-0.5">
+          {QUANT_MARKET_TYPES.map((item) => <button key={item} type="button" aria-pressed={market === item}
+            onClick={() => { setPortfolioMenuOpen(false); selectMarket(item); }}
+            className="min-h-9 rounded-md px-3 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus sm:text-sm">
+            {t(MARKET_LABELS[item])}
+          </button>)}
+        </div>
+      </ToolPageActions>
     </ToolPageHeader>
-    <nav aria-label={t("quant.title")} className="flex flex-wrap gap-2 border-b border-hairline px-4 py-2 sm:px-6">
-      {QUANT_PAGES.map((item) => item==="portfolio"?
-        <div key={item} ref={portfolioMenu} className="relative">
-          <button ref={portfolioTrigger} type="button" aria-expanded={portfolioMenuOpen} aria-controls="quant-portfolio-menu"
-            aria-current={page==="portfolio"?"page":undefined}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus"
-            onClick={()=>setPortfolioMenuOpen(v=>!v)}
-            onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();setPortfolioMenuOpen(true);requestAnimationFrame(()=>portfolioMenu.current?.querySelector<HTMLAnchorElement>("a")?.focus())}}}>
-            {t(PAGE_LABELS.portfolio)}<ChevronDown size={13} aria-hidden="true" className={portfolioMenuOpen?"rotate-180":""}/>
-          </button>
-          {portfolioMenuOpen&&<div id="quant-portfolio-menu" aria-label={t("trading.portfolioSections")}
-            className="absolute start-0 top-full z-40 mt-1 max-h-[min(70vh,440px)] min-w-48 overflow-y-auto rounded-xl border border-hairline bg-card p-1.5 shadow-xl"
-            onKeyDown={event=>{
-              if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
-              const links=Array.from(event.currentTarget.querySelectorAll("a"));
-              const index=links.indexOf(document.activeElement as HTMLAnchorElement);
-              event.preventDefault();
-              links[event.key==="Home"?0:event.key==="End"?links.length-1:(index+(event.key==="ArrowDown"?1:-1)+links.length)%links.length]?.focus();
-            }}>
-            {PORTFOLIO_TABS.map(([id,label])=><a key={id} href={portfolioHref(id)}
-              aria-current={page==="portfolio"&&portfolioTab===id?"page":undefined}
-              className="flex min-h-9 items-center justify-between gap-4 rounded-md px-3 py-2 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus"
-              onClick={event=>{if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();choosePortfolio(id);portfolioTrigger.current?.focus()}}}>
-              {t(label)}{page==="portfolio"&&portfolioTab===id&&<Check size={14} className="text-accent" aria-hidden="true"/>}
-            </a>)}
-          </div>}
-        </div>:
-        <a key={item} href={quantHref(item)} aria-current={page === item ? "page" : undefined}
-          className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus">
-          {t(PAGE_LABELS[item])}
-        </a>)}
-    </nav>
-    <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
-      <MessageBoundary key={page} fallbackText={t("quant.unavailable")}>
-        {page === "market" && <MarketWorkspace />}
-        {page === "factors" && <FactorWorkspace />}
-        {page === "collection" && <CollectionWorkspace />}
-        {page === "strategy" && <StrategyWorkspace />}
-        {page === "portfolio" && <PortfolioWorkspace tab={portfolioTab} setTab={choosePortfolio} />}
-        {page === "manual" && <ManualTradingWorkspace />}
-        {page === "macro" && <MacroWorkspace />}
-        {page === "signals" && <SignalWorkspace />}
-        {page === "trader" && <TraderWorkspace />}
-        {page === "attribution" && <AttributionWorkspace />}
-        {page === "exchanges" && <ExchangeWorkspace />}
-        {page === "risk" && <RiskWorkspace />}
-        {page === "diagnostics" && <QuantDiagnostics />}
-        {page === "settings" && <QuantResearchSettings />}
-      </MessageBoundary>
-    </div>
+    <QuantMarketContext.Provider value={market}>
+      <nav aria-label={t("quant.title")} className="flex flex-wrap gap-2 border-b border-hairline px-4 py-2 sm:px-6">
+        {QUANT_PAGES.map((item) => item==="portfolio"?
+          <div key={item} ref={portfolioMenu} className="relative">
+            <button ref={portfolioTrigger} type="button" aria-expanded={portfolioMenuOpen} aria-controls="quant-portfolio-menu"
+              aria-current={page==="portfolio"?"page":undefined}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus"
+              onClick={()=>setPortfolioMenuOpen(v=>!v)}
+              onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();setPortfolioMenuOpen(true);requestAnimationFrame(()=>portfolioMenu.current?.querySelector<HTMLAnchorElement>("a")?.focus())}}}>
+              {t(PAGE_LABELS.portfolio)}<ChevronDown size={13} aria-hidden="true" className={portfolioMenuOpen?"rotate-180":""}/>
+            </button>
+            {portfolioMenuOpen&&<div id="quant-portfolio-menu" aria-label={t("trading.portfolioSections")}
+              className="absolute start-0 top-full z-40 mt-1 max-h-[min(70vh,440px)] min-w-48 overflow-y-auto rounded-xl border border-hairline bg-card p-1.5 shadow-xl"
+              onKeyDown={event=>{
+                if(!["ArrowDown","ArrowUp","Home","End"].includes(event.key))return;
+                const links=Array.from(event.currentTarget.querySelectorAll("a"));
+                const index=links.indexOf(document.activeElement as HTMLAnchorElement);
+                event.preventDefault();
+                links[event.key==="Home"?0:event.key==="End"?links.length-1:(index+(event.key==="ArrowDown"?1:-1)+links.length)%links.length]?.focus();
+              }}>
+              {PORTFOLIO_TABS.map(([id,label])=><a key={id} href={portfolioHref(id, market)}
+                aria-current={page==="portfolio"&&portfolioTab===id?"page":undefined}
+                className="flex min-h-9 items-center justify-between gap-4 rounded-md px-3 py-2 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus"
+                onClick={event=>{if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();choosePortfolio(id);portfolioTrigger.current?.focus()}}}>
+                {t(label)}{page==="portfolio"&&portfolioTab===id&&<Check size={14} className="text-accent" aria-hidden="true"/>}
+              </a>)}
+            </div>}
+          </div>:
+          <a key={item} href={quantHref(item, undefined, market)} aria-current={page === item ? "page" : undefined}
+            className="inline-flex min-h-10 items-center rounded-lg px-3 text-sm text-ink hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:font-medium focus-visible:outline-2 focus-visible:outline-focus">
+            {t(PAGE_LABELS[item])}
+          </a>)}
+      </nav>
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
+        <MessageBoundary key={`${market}:${page}`} fallbackText={t("quant.unavailable")}>
+          {market === "US_EQUITY" ? (
+            page === "market" ? <UsEquityMarketWorkspace /> : <UsEquityPendingWorkspace page={page} />
+          ) : <>
+            {page === "market" && <MarketWorkspace />}
+            {page === "factors" && <FactorWorkspace />}
+            {page === "collection" && <CollectionWorkspace />}
+            {page === "strategy" && <StrategyWorkspace />}
+            {page === "portfolio" && <PortfolioWorkspace tab={portfolioTab} setTab={choosePortfolio} />}
+            {page === "manual" && <ManualTradingWorkspace />}
+            {page === "macro" && <MacroWorkspace />}
+            {page === "signals" && <SignalWorkspace />}
+            {page === "trader" && <TraderWorkspace />}
+            {page === "attribution" && <AttributionWorkspace />}
+            {page === "exchanges" && <ExchangeWorkspace />}
+            {page === "risk" && <RiskWorkspace />}
+            {page === "diagnostics" && <QuantDiagnostics />}
+            {page === "settings" && <QuantResearchSettings />}
+          </>}
+        </MessageBoundary>
+      </div>
+    </QuantMarketContext.Provider>
   </ToolPage>;
+}
+
+function UsEquityMarketWorkspace() {
+  const [product, setProduct] = useState<QuantInstrumentType>("TOKENIZED_EQUITY");
+  const [selectedId, setSelectedId] = useState("");
+  const [revision, refresh] = useState(0);
+  const catalogQuery = useQuantQuery<QuantInstrumentCatalog>(
+    `${MARKET_API}/instruments?market_type=US_EQUITY`, revision, INSTRUMENT_LISTS,
+  );
+  const catalog = catalogQuery?.data;
+  const visibleProducts = US_EQUITY_PRODUCTS.filter((item) =>
+    item !== "SPOT" || Boolean(catalog?.instruments.some((entry) => entry.instrument_type === "SPOT")),
+  );
+  const activeProduct = visibleProducts.includes(product) ? product : "TOKENIZED_EQUITY";
+  const instruments = (catalog?.instruments ?? []).filter((entry) => entry.instrument_type === activeProduct);
+  const selected: QuantInstrument | undefined = instruments.find((entry) => entry.instrument_id === selectedId) ?? instruments[0];
+  const unavailable = t("quant.usEquity.statusUnavailable");
+  const locale = intlLocale();
+  const numeric = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 });
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const time = (value: number | null | undefined) => value == null ? "—" : dates.format(value * 1_000);
+  const catalogStatus = catalog ? t(INSTRUMENT_STATUS_LABELS[catalog.status]) : unavailable;
+  const quoteMetrics: Array<[string, string]> = activeProduct === "EQUITY_REFERENCE" ? [
+    [t("quant.usEquity.referencePrice"), unavailable],
+    [t("quant.usEquity.underlyingSession"), unavailable],
+    [t("quant.usEquity.freshness"), selected ? time(selected.observed_at) : unavailable],
+  ] : activeProduct === "PERPETUAL" ? [
+    [t("quant.usEquity.tokenPrice"), unavailable],
+    [t("quant.markPrice"), unavailable],
+    [t("quant.oraclePrice"), unavailable],
+    [t("quant.usEquity.basis"), unavailable],
+    [t("quant.funding"), unavailable],
+    [t("quant.usEquity.underlyingSession"), unavailable],
+    [t("quant.usEquity.venueSession"), unavailable],
+    [t("quant.usEquity.freshness"), selected ? time(selected.observed_at) : unavailable],
+  ] : [
+    [t("quant.usEquity.tokenPrice"), unavailable],
+    [t("quant.usEquity.referencePrice"), unavailable],
+    [t("quant.usEquity.basis"), unavailable],
+    [t("quant.usEquity.underlyingSession"), unavailable],
+    [t("quant.usEquity.venueSession"), unavailable],
+    [t("quant.usEquity.freshness"), selected ? time(selected.observed_at) : unavailable],
+  ];
+
+  return <section className="mx-auto max-w-7xl space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold text-ink">{t("quant.market")}</h2>
+        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
+        <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary">{catalogStatus}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label={t("quant.usEquity.productType")} className="inline-flex flex-wrap gap-1 rounded-lg border border-hairline bg-card p-0.5">
+          {visibleProducts.map((item) => <button key={item} type="button" aria-pressed={activeProduct === item}
+            onClick={() => { setProduct(item); setSelectedId(""); }}
+            className="min-h-9 rounded-md px-3 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus">
+            {t(US_EQUITY_PRODUCT_LABELS[item])}
+          </button>)}
+        </div>
+        <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
+          <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+        </button>
+      </div>
+    </div>
+    {catalogQuery?.error && <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{catalogQuery.error}</p>}
+    {!catalogQuery && <p role="status" className="text-sm text-ink-secondary">{t("quant.loading")}</p>}
+    {instruments.length > 0 ? <div className="space-y-4">
+      <label className="flex w-fit max-w-full flex-col gap-1 text-xs text-ink-secondary">
+        {t("quant.symbol")}
+        <select className={CONTROL} value={selected?.instrument_id ?? ""} onChange={(event) => setSelectedId(event.target.value)}>
+          {instruments.map((entry) => <option key={entry.instrument_id} value={entry.instrument_id} translate="no">
+            {entry.venue_symbol} · {entry.venue}{entry.dex ? ` (${entry.dex})` : ""}
+          </option>)}
+        </select>
+      </label>
+      {selected && <dl className="grid grid-cols-2 gap-4 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.venue")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{selected.venue}{selected.dex ? ` · ${selected.dex}` : ""}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.underlying")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{selected.underlying_id ?? "—"}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.quoteCurrency")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{selected.quote_currency ?? "—"}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.tokenRatio")}</dt><dd className="mt-1 font-medium text-ink tabular-nums">{selected.token_ratio == null ? "—" : numeric.format(selected.token_ratio)}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.dataStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[selected.data_status])}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.executionStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[selected.execution_status])}</dd></div>
+      </dl>}
+    </div> : catalogQuery?.data && <p role="status" className="rounded-xl border border-hairline bg-card px-4 py-3 text-sm text-ink-secondary">
+      {catalog?.status === "unavailable" ? t("quant.usEquity.awaitingMarketData") : t("quant.usEquity.noInstruments")} · {t("quant.usEquity.shadowDefaultNotice")}
+    </p>}
+    <dl className="grid grid-cols-2 gap-4 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-3 lg:grid-cols-4">
+      {quoteMetrics.map(([label, value]) => <div key={label} className="min-w-0">
+        <dt className="text-xs text-ink-secondary">{label}</dt>
+        <dd className="mt-1 font-medium text-ink-secondary tabular-nums">{value}</dd>
+      </div>)}
+    </dl>
+    <div className="flex min-h-48 items-center justify-center rounded-xl border border-hairline bg-card p-6 text-center text-sm text-ink-secondary">
+      {t("quant.usEquity.noChartData")}
+    </div>
+  </section>;
+}
+
+function UsEquityPendingWorkspace({ page }: { page: QuantPageId }) {
+  const tradingPage = TRADING_PAGES.has(page);
+  const accountsQuery = useQuantQuery<{ market_type?: QuantMarketType; accounts: QuantAccount[] }>(
+    tradingPage ? "/api/quant/accounts?market_type=US_EQUITY" : null, 0, ACCOUNT_LISTS,
+  );
+  const accounts = accountsQuery?.data?.accounts;
+
+  return <section className="mx-auto max-w-7xl space-y-4">
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="text-lg font-semibold text-ink">{t(PAGE_LABELS[page])}</h2>
+      <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
+      <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary">{t("quant.usEquity.statusUnavailable")}</span>
+    </div>
+    {accountsQuery?.error && <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{accountsQuery.error}</p>}
+    <div role="status" className="space-y-2 rounded-xl border border-hairline bg-card p-5 text-sm text-ink-secondary">
+      <p>{t("quant.usEquity.awaitingWorkspace", { dependency: US_EQUITY_WORKSPACE_DEPENDENCY[page] })}</p>
+      {tradingPage && <p className="text-xs">{t("quant.usEquity.shadowDefaultNotice")}</p>}
+      {tradingPage && accounts && <p className="text-xs">
+        {t("quant.account")}: {accounts.length ? accounts.map((item) => item.name).join(", ") : t("quant.noAccounts")}
+      </p>}
+    </div>
+  </section>;
 }
 
 type MarketIntelligence = {

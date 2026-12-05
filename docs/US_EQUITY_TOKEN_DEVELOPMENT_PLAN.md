@@ -172,7 +172,7 @@ OpenMausBot
 | EQ-14 | P1 | Codex | 多市场回测、交易会话、产品成本、公司行为及真实 OOS 证据 | EQ-03,08,09,10 | TODO | — |
 | EQ-15 | P1 | ChatGPT | 美股影子交易，订单/成交/持仓/资金费及权益记账 | EQ-01,06,08,14,16 | TODO | — |
 | EQ-16 | P1 | ChatGPT | 独立账户资金与市场风控、全局敞口、人工监控边界 | EQ-01,02,03 | TODO | — |
-| EQ-17A | P1 | Antigravity | 统一市场切换、路由/查询键隔离、市场总览与行情页面 | EQ-01 契约；EQ-05/06/07/08 API 对接 | DOING | 2026-12-05 06:39 UTC；Antigravity 领取，先行实现前端市场切换器、路由/缓存隔离与 US_EQUITY 行情占位结构（不伪造后端数据），行情真实对接待 H01/H02。 |
+| EQ-17A | P1 | Antigravity | 统一市场切换、路由/查询键隔离、市场总览与行情页面 | EQ-01 契约；EQ-05/06/07/08 API 对接 | DOING | 2026-12-05 06:46 UTC；已完成批次 A 导航与 H01 接入：`src/modules/quant/location.ts`、`QuantPage.tsx` 及 `en/zh/zh-tw` 国际化新增持久化 `CRYPTO / US_EQUITY` 市场切换、URL/状态/查询隔离、按产品分类接入 `GET /api/quant/market/instruments?market_type=US_EQUITY` 与交易页 `GET /api/quant/accounts?market_type=US_EQUITY`（不回落 Crypto 接口、不造假行情）；实盘行情/时段/基差/K 线对接阻塞于 ChatGPT H02（EQ-02–08）。 |
 | EQ-17B | P1 | Antigravity | 因子/研究/策略/审批/Python 实验页面接入真实美股接口 | EQ-17A,09,13,14 | TODO | — |
 | EQ-17C | P1 | Antigravity | 交易、账户、风控页面及市场状态，影子/实盘区分 | EQ-17A,15,16 | TODO | — |
 | EQ-18 | P2 | Antigravity | 智能体团队与 3D 大厅市场切换；遵循现有机器人与透明屏规范 | EQ-17A,11 | TODO | — |
@@ -236,5 +236,6 @@ OpenMausBot
 | 2026-12-05 06:41 UTC | ChatGPT | EQ-01 / H01 | CODE_DONE，公共契约已发布；保留三方并行记录；静态核对通过，尚未运行 SQL 或部署。后续 EQ-02/03/04。 |
 | 2026-12-05 06:43 UTC | Codex | EQ-11 | 已同步 EQ-01/H01，领取角色绑定、专业任务及工具的市场范围实现。 |
 | 2026-12-05 06:43 UTC | ChatGPT | EQ-02/03/04 | 领取真实品种目录、交易会话、市场存储；不操作生产数据库或启动 Worker。 |
+| 2026-12-05 06:46 UTC | Antigravity | EQ-17A（批次 A / H01 对接） | 已复用 H01 `QuantMarketType` / `QuantInstrumentCatalog` 实现持久化 `CRYPTO / US_EQUITY` 切换器、URL/状态/查询隔离及 US_EQUITY 产品分栏目录与账户隔离视图（`src/modules/quant/location.ts`、`QuantPage.tsx`、`src/locales/{en,zh,zh-tw}.json`），通过 `generate-locale.mjs --check` 与静态 diff 核对；Crypto 默认行为不变。待 H02 发布后继续完成 EQ-17A 实时行情/时段/基差接入，待 EQ-11/H03/H04 发布后推进 EQ-18/17B/17C。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。
