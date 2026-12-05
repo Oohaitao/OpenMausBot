@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from database.clickhouse_connection import get_clickhouse_client
+from services.canonical_market.equity_market import EquityRepository, OPEN_SESSIONS
 from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.source import equity_baseline, require_market_instrument
 from services.evidence_hash import digest
@@ -20,7 +21,6 @@ from services.research_request import TIMEFRAMES
 from services.strategy_backtester import verify_minutes
 
 
-EXECUTABLE_SESSIONS = {'OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET', 'CONTINUOUS'}
 EQUITY_LOCAL_TIME = ZoneInfo('America/New_York')
 
 
@@ -134,6 +134,7 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected
                starts_at, ends_at, session_status, source, observed_at, received_at
         FROM quant_market_sessions
         WHERE instrument_id = :instrument AND starts_at < :end
+          AND (ends_at IS NULL OR ends_at > :start)
           AND received_at <= :as_of AND observed_at <= :as_of
         ORDER BY starts_at, session_status, received_at DESC
     """), params).mappings().all()
@@ -142,17 +143,18 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected
     for session in sorted(sessions, key=lambda row: (row['session_status'] in ('HALTED','MAINTENANCE'), row['received_at'], row['starts_at'])):
         check_budget()
         first = max(start, session['starts_at'] // 60 * 60)
-        last = min(end, (session['ends_at'] + 59) // 60 * 60 if session['ends_at'] is not None else end)
+        session_end = session['ends_at'] if session['ends_at'] is not None else end
+        last = min(end, (session_end + 59) // 60 * 60)
         state = session['session_status']
         for minute in range(first, last, 60):
-            if state in EXECUTABLE_SESSIONS and (minute < session['starts_at'] or minute + 60 > session['ends_at']):
+            if state in OPEN_SESSIONS and (minute < session['starts_at'] or minute + 60 > session_end):
                 continue
             minute_status[minute] = state
     unknown = (end - start) // 60 - len(minute_status)
     if unknown:
         return {**result, 'status': 'unavailable', 'reason': 'SESSION_HISTORY_INCOMPLETE',
                 'unknown_minutes': unknown}
-    expected = {at for at, session in minute_status.items() if session in EXECUTABLE_SESSIONS}
+    expected = {at for at, session in minute_status.items() if session in OPEN_SESSIONS}
     if not expected:
         return {**result, 'status': 'unavailable', 'reason': 'NO_EXECUTABLE_SESSION'}
     client = get_clickhouse_client()
@@ -209,14 +211,27 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected
             if math.isfinite(spread):
                 half_spreads[at] = spread
                 spread_observations[at] = dict(last_quote)
+    settlements, funding = {}, {'status': 'NOT_APPLICABLE'}
+    if instrument['instrument_type'] == 'PERPETUAL':
+        same_product = baseline['instrument_id'] == instrument['instrument_id']
+        try:
+            settlements, funding = observed_equity_settlements(
+                instrument, start, end, as_of, bars, same_product=same_product)
+        except ValueError as error:
+            return {**result, 'status': 'unavailable', 'reason': str(error)}
+        needs_complete_history = not settlements or (not same_product and instrument['venue'] == 'binance')
+        if needs_complete_history and funding['status'] != 'OFFICIAL_SETTLEMENT_HISTORY':
+            return {**result, 'status': 'unavailable', 'reason': 'OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE',
+                    'funding_coverage': funding}
     return {**result, 'status': 'available', 'bars': bars, 'expected_minutes': len(expected),
+            'settlements': settlements, 'funding_coverage': funding,
             'nontrading_minutes': len(minute_status) - len(expected), 'half_spreads': half_spreads,
             'spread_missing_boundaries': len(boundaries) - len(half_spreads),
             'spread_observations': spread_observations,
             'session_evidence_hash': digest([dict(row) for row in sessions])}
 
 
-def observed_equity_settlements(instrument, start, end, as_of, bars):
+def observed_equity_settlements(instrument, start, end, as_of, bars, *, same_product=True):
     from services.trading_plans.equity_shadow import funding_window_keys
 
     prices = {row['timestamp']: row['open'] for row in bars}
@@ -248,6 +263,7 @@ def observed_equity_settlements(instrument, start, end, as_of, bars):
         # The Shadow helper covers its final millisecond inclusively. Replay ends just before end.
         expected = funding_window_keys(windows, start, Decimal(end) - Decimal('0.001'))
     by_timestamp = {}
+    native = EquityRepository() if not same_product else None
     for row in rows:
         at = row['settlement_at']
         rate = row['rate']
@@ -255,19 +271,28 @@ def observed_equity_settlements(instrument, start, end, as_of, bars):
             raise ValueError('SETTLEMENT_EXECUTABLE_MARK_UNAVAILABLE')
         mark = row['settlement_mark_price']
         official = row['rate_type'] in ('Regular', 'Special') and mark is not None and math.isfinite(mark) and mark > 0
-        event = {**row, 'reference_price': mark if official else prices[at], 'official_mark': official}
+        if not official:
+            if native is None:
+                mark = prices[at]
+            else:
+                observation = native.latest('market_asset_metrics', instrument['instrument_id'], at)
+                mark = observation.get('mark_price') if observation and 0 <= at - observation['observed_at'] <= 60 else None
+            if mark is None or not math.isfinite(mark) or mark <= 0:
+                raise ValueError('SETTLEMENT_EXECUTABLE_MARK_UNAVAILABLE')
+        event = {**row, 'reference_price': mark, 'official_mark': official}
         by_timestamp.setdefault(at, []).append(event)
     actual = {(row['settlement_at_ms'], row['rate_type']) for row in rows}
     confirmed = expected is not None and actual == expected and all(
         event['official_mark'] for events in by_timestamp.values() for event in events)
     settlements = {}
+    proxy = 'minute_open_proxy' if same_product else 'observed_native_mark'
     for at, events in by_timestamp.items():
         reference = Decimal(str(events[0]['reference_price']))
         rate = sum(Decimal(str(event['reference_price'])) * Decimal(str(event['rate'])) for event in events) / reference
         settlements[at] = {'reference_price': str(reference), 'rate': str(rate), 'events': events,
                            'source': (f"{instrument['venue']}:official_funding_mark" if all(
                                event['official_mark'] for event in events)
-                               else f"{instrument['venue']}:settlement_history_with_minute_open_proxy")}
+                               else f"{instrument['venue']}:settlement_history_with_{proxy}")}
     coverage = {'status': 'OFFICIAL_SETTLEMENT_HISTORY' if confirmed else 'OBSERVED_RATES_COVERAGE_UNVERIFIED',
                 'start': start, 'end': end, 'as_of': as_of, 'quote_currency': instrument['quote_currency'],
                 'windows': windows, 'expected_events': len(expected) if expected is not None else None,

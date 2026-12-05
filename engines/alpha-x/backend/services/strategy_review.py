@@ -581,8 +581,10 @@ def _approve(connection, evidence, args):
     if updated.rowcount != 1:
         raise ValueError('STRATEGY_STATE_CHANGED')
     proof = {'review_id': args['review'], 'approved_at': args['now'], 'policy_hash': evidence['bundle_hash']}
+    if equity:
+        proof['evaluation_id'] = evidence['evaluation_id']
     if receipt:
-        proof.update(evaluation_id=evidence['evaluation_id'], equity_live_review=receipt, orders_authorized=False)
+        proof.update(equity_live_review=receipt, orders_authorized=False)
     connection.execute(text("""
         INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
         VALUES (:id,:account,:version,:admission_state,CAST(:proof AS json),:stamp)

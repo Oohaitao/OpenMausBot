@@ -177,12 +177,12 @@ def freeze_dataset(store, request, bars, funding, *, factor_catalog=None, fundin
     return manifest
 
 
-def freeze_equity_experiment_dataset(store, job, request, product, features, prepared):
+def freeze_equity_experiment_dataset(store, job, request, product, features, prepared, *, initial_equity):
     scope = {'market_type': 'US_EQUITY', 'instrument_id': request.instrument_id,
              'account_id': request.account_id, 'owner_id': job['owner_id']}
     bar_rows = [dict(bar, available_at=max(
         int(bar['timestamp']) + 60, (max(bar['observed_at_ms'], bar['received_at_ms']) + 999) // 1000))
-        for bar in prepared.get('baseline_bars', prepared['bars'])]
+        for bar in prepared['bars']]
     bars = [bar for bar in bar_rows if bar['available_at'] <= request.end]
     if not bars:
         raise ValueError('EQUITY_PYTHON_TRAINING_BARS_UNAVAILABLE')
@@ -202,7 +202,10 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
                 'evidence_kind': 'CONFIGURED_WINDOW_PYTHON_RESEARCH', 'oos_included': False,
                 'session_evidence_hash': prepared['session_evidence_hash'],
                 'baseline': prepared['baseline']}
-    costs = {'fee_rate': request.fee_rate, 'slippage': request.slippage, 'source': request.cost_source}
+    costs = {'fee_rate': request.fee_rate, 'slippage': request.slippage, 'source': request.cost_source,
+             'quote_currency': product['quote_currency'], 'fee_basis': 'FILL_QUOTE_NOTIONAL',
+             'initial_equity': initial_equity, 'half_spreads': prepared['half_spreads'],
+             'funding': prepared['settlements'], 'funding_coverage': prepared['funding_coverage']}
     payload = {**metadata, 'schema_version': 'equity_python_dataset_v1',
                'research_start': request.start, 'bars': bars, 'factor_snapshot': factor_snapshot,
                'instrument': product, 'configured_costs': costs,

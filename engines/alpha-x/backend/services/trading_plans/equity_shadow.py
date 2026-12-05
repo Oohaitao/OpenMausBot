@@ -55,33 +55,37 @@ def account_lock(connection,owner,account):
 
 
 def approved(connection,owner,account,version,instrument):
-    from services.strategy_review import _equity_evidence
-    evidence=_equity_evidence(connection,owner,account,version,lock=True)
-    definition=evidence['definition']
-    if evidence['blockers'] or evidence['version_state']!='APPROVED' or definition['instrument_id']!=instrument:
-        raise ValueError('EQUITY_APPROVED_STRATEGY_REQUIRED')
-    review=connection.execute(text("""
-        SELECT r.id FROM adaptive_execution_admissions a
-        JOIN strategy_review_sessions r ON r.id=a.evidence->>'review_id'
-        JOIN adaptive_strategy_pool_seats s ON s.account_id=a.account_id AND s.strategy_version_id=a.strategy_version_id
-        WHERE a.account_id=:account AND a.strategy_version_id=:version AND a.state='SHADOW_PROBATION'
-          AND r.owner_id=:owner AND r.account_id=:account AND r.strategy_version_id=:version
-          AND r.state='APPROVED' AND r.decision->>'decision'='PASS_SHADOW'
-          AND r.evaluation_id=:evaluation AND r.definition_hash=:definition
-          AND r.policy_version=:policy AND s.topic_key=:topic
-          AND r.evaluation_hash=:report
-    """),dict(account=account,owner=owner,version=version,evaluation=evidence['evaluation_id'],
-          definition=evidence['definition_hash'],policy=evidence['bundle_hash'],topic=evidence['topic'],
-          report=digest(evidence['report']))).scalar_one_or_none()
-    if not review:
+    row=connection.execute(text("""
+        SELECT v.definition,v.definition_hash,v.evaluation_id,e.report,
+               a.evidence->>'review_id' AS review_id,j.request
+        FROM adaptive_strategy_versions v
+        JOIN adaptive_strategy_validation_runs e ON e.id=v.evaluation_id AND e.owner_id=v.owner_id
+          AND e.strategy_version_id=v.id AND e.state='SUPPORTED'
+        JOIN adaptive_execution_admissions a ON a.account_id=:account AND a.strategy_version_id=v.id
+          AND a.state='SHADOW_PROBATION'
+        LEFT JOIN strategy_review_sessions r ON a.evidence->>'evaluation_id' IS NULL
+          AND r.id=a.evidence->>'review_id' AND r.owner_id=:owner AND r.account_id=:account
+          AND r.strategy_version_id=v.id AND r.state='APPROVED' AND r.decision->>'decision'='PASS_SHADOW'
+        JOIN adaptive_strategy_pool_seats s ON s.account_id=a.account_id AND s.strategy_version_id=v.id
+          AND s.owner_id=:owner AND s.topic_key=e.report->>'topic_key'
+        JOIN adaptive_strategy_research_jobs j ON j.id=e.report->>'research_job_id'
+          AND j.owner_id=:owner AND j.account_id=:account AND j.state='COMPLETED'
+        WHERE v.id=:version AND v.owner_id=:owner AND v.state='APPROVED' AND v.deleted_at IS NULL
+          AND v.definition->>'market_type'='US_EQUITY' AND v.definition->>'account_id'=CAST(:account AS text)
+          AND v.definition->>'instrument_id'=:instrument AND j.request->>'instrument_id'=:instrument
+          AND COALESCE(a.evidence->>'evaluation_id',r.evaluation_id)=v.evaluation_id
+        FOR SHARE OF v
+    """),dict(account=account,owner=owner,version=version,instrument=instrument)).mappings().one_or_none()
+    if row is None:
         raise ValueError('EQUITY_SHADOW_ADMISSION_REQUIRED')
-    request=connection.execute(text("""
-        SELECT request FROM adaptive_strategy_research_jobs WHERE id=:job AND owner_id=:owner
-          AND account_id=:account AND state='COMPLETED'
-    """),dict(job=evidence['report']['research_job_id'],owner=owner,account=account)).scalar_one()
-    if request['instrument_id']!=instrument:
-        raise ValueError('EQUITY_RESEARCH_SCOPE_MISMATCH')
-    return evidence,review,request
+    benchmark=row['report'].get('benchmark_baseline')
+    if benchmark:
+        from services.canonical_market.source import equity_baseline
+
+        reference=require_market_instrument(MARKET,benchmark['instrument_id'],connection=connection)
+        if equity_baseline(reference,connection=connection)!=benchmark:
+            raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
+    return dict(row),row['review_id'],row['request']
 
 
 def market_cost(item,repo,at):

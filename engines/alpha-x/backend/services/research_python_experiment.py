@@ -149,7 +149,8 @@ def run_equity_experiment(job, request, snapshot, features, prepared, code):
         raise ValueError(status['error_code'])
     check_budget()
     store = ArtifactStore()
-    dataset = freeze_equity_experiment_dataset(store, job, request, product, features, prepared)
+    dataset = freeze_equity_experiment_dataset(store, job, request, product, features, prepared,
+                                               initial_equity=snapshot['initial_equity'])
     receipt = execute_experiment(job, dataset, {'code': code, 'dataset_id': dataset['dataset_id']},
                                  config, store=store)
     return {**receipt, 'dataset': dataset}

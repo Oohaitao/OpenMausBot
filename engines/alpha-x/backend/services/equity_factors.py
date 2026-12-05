@@ -10,6 +10,7 @@ from statistics import correlation, covariance, pvariance, variance
 from time import time
 from uuid import NAMESPACE_URL, uuid5
 
+from services.canonical_market.equity_market import OPEN_SESSIONS
 from services.canonical_market.repository import utc_seconds
 from services.canonical_market.source import equity_baseline, equity_baseline_bindings, instrument_catalog, require_market_instrument
 from services.factor_registry import FACTOR_BY_NAME
@@ -17,13 +18,12 @@ from services.factor_registry import FACTOR_BY_NAME
 
 MARKET = 'US_EQUITY'
 PERIOD_SECONDS = 60
-OPEN_SESSIONS = {'OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET', 'CONTINUOUS'}
 TECHNICAL = ('EMA20', 'EMA50', 'SMA20', 'MACD_HIST', 'MACD_SIGNAL', 'ATR14', 'BOLL_WIDTH',
              'BOLL_POSITION', 'ROC10', 'ROC20', 'VOLUME_SMA_RATIO', 'OBV')
 FLOW = ('CVD_RATIO', 'TAKER_BUY_RATIO')
 ORDERBOOK = ('DEPTH_RATIO',)
 ASSET = ('FUNDING_RATE', 'OI_CHANGE_PCT')
-SESSION = ('SESSION_REGULAR', 'SESSION_OVERNIGHT')
+SESSION = ('SESSION_REGULAR', 'SESSION_OVERNIGHT', 'SESSION_CONTINUOUS')
 BASIS = ('BASIS_PCT',)
 BENCHMARK = ('BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT')
 CROSS_SECTION = ('CROSS_SECTION_MOMENTUM_RANK20', 'CROSS_SECTION_LOW_VOLATILITY_RANK20')
@@ -56,6 +56,7 @@ def equity_factor_catalog():
         'BASIS_PCT': {'category': 'basis', 'unit': '%', 'display_name_zh': '美股参考基差'},
         'SESSION_REGULAR': {'category': 'session', 'unit': 'flag', 'display_name_zh': '常规交易时段'},
         'SESSION_OVERNIGHT': {'category': 'session', 'unit': 'flag', 'display_name_zh': '夜间交易时段'},
+        'SESSION_CONTINUOUS': {'category': 'session', 'unit': 'flag', 'display_name_zh': '连续交易时段'},
         'BENCHMARK_BETA20': {'category': 'benchmark', 'unit': '', 'display_name_zh': '20 分钟基准贝塔'},
         'BENCHMARK_RELATIVE_RETURN_PCT': {'category': 'benchmark', 'unit': 'pp', 'display_name_zh': '相对基准收益'},
         CROSS_SECTION[0]: {'category': 'cross_section', 'unit': '0–1', 'display_name_zh': '横截面20分钟动量排名'},

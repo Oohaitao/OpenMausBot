@@ -137,7 +137,10 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     continue
                 if action not in {'OPEN','ADD','REDUCE','CLOSE'}:
                     raise ValueError('REPLAY_UNSUPPORTED_ACTION')
-                size = abs(decimal(position['quantity'])) if action=='CLOSE' else decimal(decision['quantity'])
+                if action == 'CLOSE':
+                    size = abs(decimal(position['quantity']))
+                elif action == 'REDUCE':
+                    size = decimal(decision['quantity'])
                 if action=='REDUCE':
                     from .position_kernel import validate_management_intent
                     validate_management_intent(strategies[source]['definition'],action,
@@ -176,6 +179,10 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     from .position_kernel import validate_management_intent
                     if balance<=0:
                         raise ValueError('REPLAY_EQUITY_EXHAUSTED')
+                    if equity_costs is not None and signal_provider is not None and 'entry_portion' in decision:
+                        size = balance * decimal(decision['entry_portion']) * leverage / price
+                    else:
+                        size = decimal(decision['quantity'])
                     validate_management_intent(strategies[source]['definition'],action,
                         float(size*price/decimal(leverage)/balance),entry_ready=decision['entry_ready'],
                         relative_tolerance=portion_tolerance)

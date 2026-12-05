@@ -689,8 +689,20 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         dataset, conclusion = result.get('dataset') or {}, result.get('conclusion')
         dataset_hash, cutoff = dataset.get('data_hash'), dataset.get('training_cutoff')
         summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
-        if market == 'US_EQUITY' and (result.get('report') or {}).get('state') == 'REPLAYED':
-            summary = f"{request.get('topic_key')}: {request.get('research_goal')}. Historical replay {request.get('start')}–{cutoff}; independent OOS pending."
+        if market == 'US_EQUITY':
+            report = result.get('report') or {}
+            if result.get('operation') == 'EQUITY_HOLDOUT' or report.get('state') != 'REPLAYED':
+                return {'status': 'UNAVAILABLE', 'reason': 'EQUITY_TRAINING_REPLAY_REQUIRED'}
+            segment = report['segments']['rolling_replay']
+            ledger = segment['capital_ledger']
+            gate = report['train_gate']
+            summary = (
+                f"{request['topic_key']}: {request['research_goal'][:400]}. "
+                f"Training replay {request['start']}–{cutoff}, {segment['metrics']['trade_count']} trades, "
+                f"net PnL {ledger['net_pnl']:.4g} {ledger.get('currency') or request['market_source'] + ' quote'}, "
+                f"after fees and observed funding. Training gate: {gate['state']}. "
+                'Independent OOS was not included in this replay.'
+            )
         if not isinstance(dataset_hash, str) or not dataset_hash or type(cutoff) is not int or not isinstance(summary, str) or not summary:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,

@@ -25,7 +25,7 @@ def configured_gate(report, request, config):
             'thresholds': {'minimum_total_trades': config.minimum_total_trades,
                            'minimum_final_net_return_percent': config.minimum_final_net_return_percent},
             'threshold_source': 'FROZEN_ACCOUNT_CONFIGURATION',
-            'cost_basis': COST_BASIS, 'window': [request.start, request.end],
+            'cost_basis': ledger.get('cost_basis', COST_BASIS), 'window': [request.start, request.end],
             'evidence_kind': EVIDENCE_KIND, 'out_of_sample': False, 'independent': False}
 
 

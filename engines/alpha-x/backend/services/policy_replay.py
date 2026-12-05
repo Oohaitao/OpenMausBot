@@ -5,7 +5,7 @@ from .strategy_schema import TIMEFRAMES,digest,satisfied
 
 
 def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_policy=None,
-           trade_cooldown_minutes=0,equity_costs=None):
+           trade_cooldown_minutes=0,equity_costs=None,size_at_fill=False):
     from .strategy_backtester import aggregate
     from .research_regime import classify_regime
     from services.trading_plans.portfolio_replay import replay as portfolio_replay
@@ -116,13 +116,17 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
         from services.trading_plans.simulation_costs import fill_price
         if action == 'REDUCE':
             size = abs(float(position['quantity'])) * portion
+        elif size_at_fill:
+            size = None
         else:
             entry_price = float(equity_costs.fill(at, price, sign, slippage, opening=True)
                 if equity_costs is not None else fill_price(price, sign, slippage, policy['leverage_cap'], opening=True))
             if entry_price <= 0:
                 return None
             size = equity * portion * policy['leverage_cap'] / entry_price
-        return {'strategy_version_id':identity,'action':action,'quantity':size,'stop_loss':stop,'take_profit':take,
+        return {'strategy_version_id':identity,'action':action,
+             **({'entry_portion': portion} if size is None else {'quantity': size}),
+             'stop_loss':stop,'take_profit':take,
             'leverage':policy['leverage_cap'],'entry_ready':ready,'position_revision':position['revision'] if position else 0,
             'signal_evidence': {'decision_at': at, 'signal_timeframe': dsl.signal_timeframe or dsl.execution_timeframe,
                 'factors': facts, 'protection': {'reference_price': price, 'atr': atr, 'atr_closed_at': atr_times[index],
