@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS quant_market_instruments (
     received_at bigint NOT NULL,
     data_status text NOT NULL DEFAULT 'unavailable' CHECK (data_status IN ('available', 'unavailable')),
     execution_status text NOT NULL DEFAULT 'not_configured' CHECK (execution_status IN ('unavailable', 'not_configured', 'available')),
+    venue_metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
     UNIQUE (market_type, venue, instrument_type, venue_symbol),
     CHECK (instrument_type <> 'EQUITY_REFERENCE' OR execution_status = 'unavailable')
 );

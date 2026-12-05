@@ -1,12 +1,22 @@
 """Public mainnet endpoints used by Alpha-X's canonical market collectors."""
 from dataclasses import dataclass
 from decimal import Decimal
+from time import time
 
 from requests import Session
 
 
 HYPERLIQUID_INFO = 'https://api.hyperliquid.xyz/info'
 BINANCE_FUTURES = 'https://fapi.binance.com'
+BINANCE_SPOT = 'https://api.binance.com'
+
+# Reviewed trade.xyz product specifications (not a listing assumption).
+# TSM and ARM refer to their US-listed ADS; ASML to its US registry share.
+XYZ_EQUITY_SPECS = {
+    'xyz:' + ticker: (ticker, 'USD', 1)
+    for ticker in 'SMH NVDA AAPL MSFT GOOGL AMZN META TSLA AMD MU AVGO TSM ASML INTC ARM PLTR COIN MSTR HOOD'.split()
+}
+
 
 
 @dataclass(frozen=True)
@@ -62,6 +72,46 @@ class BinancePublic:
         return {row['symbol'][:-4]: row['symbol'] for row in rows if row['status'] == 'TRADING'
                 and row['contractType'] == 'PERPETUAL' and row['quoteAsset'] == 'USDT' and row['symbol'].endswith('USDT')}
 
+    def equity_perpetual_catalog(self):
+        from .source import US_EQUITY_CANDIDATES, equity_instrument
+        rows = self._get('/fapi/v1/exchangeInfo')['symbols']
+        observed = int(time())
+        items = []
+        for row in rows:
+            if (row['status'] != 'TRADING' or row['contractType'] != 'TRADIFI_PERPETUAL'
+                    or row.get('underlyingType') != 'EQUITY' or row.get('baseAsset') not in US_EQUITY_CANDIDATES):
+                continue
+            items.append(equity_instrument('binance','PERPETUAL',row['symbol'], observed_at=observed,
+                venue_asset_id=row['symbol'],quote_currency=row['quoteAsset'],
+                venue_metadata={k:row[k] for k in ('baseAsset','marginAsset','contractType','underlyingType',
+                    'underlyingSubType','status','filters','pricePrecision','quantityPrecision') if k in row}))
+        return items
+
+    def equity_token_catalog(self, api_key):
+        from .source import US_EQUITY_CANDIDATES, equity_instrument, equity_underlying_id
+        if not api_key:
+            raise ValueError('BINANCE_EQUITY_MARKET_DATA_KEY_REQUIRED')
+        response = self.session.get(BINANCE_SPOT + '/sapi/v1/equity/market/tokenized-assets',
+                                    headers={'X-MBX-APIKEY': api_key},timeout=10,allow_redirects=False)
+        response.raise_for_status()
+        assets = {row['assetCode']: row for row in response.json()
+                  if row.get('underlyingEquitySymbol') in US_EQUITY_CANDIDATES}
+        response = self.session.get(BINANCE_SPOT + '/api/v3/exchangeInfo', timeout=10,allow_redirects=False)
+        response.raise_for_status()
+        observed = int(time())
+        items = []
+        matched = set()
+        for row in response.json()['symbols']:
+            asset = assets.get(row['baseAsset'])
+            if not asset or row['status'] != 'TRADING' or not row.get('isSpotTradingAllowed'):
+                continue
+            matched.add(row['baseAsset'])
+            items.append(equity_instrument('binance','TOKENIZED_EQUITY',row['symbol'],observed_at=observed,
+                venue_asset_id=row['symbol'], underlying_id=equity_underlying_id(asset['underlyingEquitySymbol']),
+                quote_currency=row['quoteAsset'],
+                venue_metadata={'tokenized_asset':asset,'filters':row.get('filters',[]),'status':row['status']}))
+        return {'instruments':items,'unpaired_assets':sorted(set(assets)-matched)}
+
     def fetch_ticker(self, symbol):
         raw = self._get('/fapi/v1/ticker/24hr', {'symbol': symbol + 'USDT'})
         premium = self.fetch_premium_index(symbol)
@@ -110,6 +160,56 @@ class HyperliquidPublic:
         symbols = {row['name'].split(':', 1)[-1].upper(): row['name'] for row in hip3 if not row.get('isDelisted')}
         symbols.update({row['name'].upper(): row['name'] for row in primary if not row.get('isDelisted')})
         return symbols
+
+    def equity_perpetual_catalog(self, verified_specs=None):
+        from .source import US_EQUITY_CANDIDATES, equity_instrument, equity_underlying_id
+        specs = XYZ_EQUITY_SPECS if verified_specs is None else verified_specs
+        dexes = self._info({'type':'perpDexs'})
+        metas = self._info({'type':'allPerpMetas'})
+        observed = int(time())
+        items = []
+        for dex_index, dex in enumerate(dexes):
+            if not dex or dex_index == 0:
+                continue
+            name = dex['name']
+            meta = metas[dex_index]
+            for index, row in enumerate(meta['universe']):
+                native = row['name']
+                spec = specs.get(native)
+                if not spec or row.get('isDelisted') or not native.startswith(name + ':'):
+                    continue
+                ticker, quote_currency, multiplier = spec
+                if ticker not in US_EQUITY_CANDIDATES:
+                    continue
+                items.append(equity_instrument('hyperliquid','PERPETUAL',native,observed_at=observed,
+                    venue_asset_id=str(100000 + dex_index * 10000 + index), dex=name,
+                    underlying_id=equity_underlying_id(ticker), quote_currency=quote_currency,
+                    contract_multiplier=multiplier,
+                    venue_metadata={'dex_index':dex_index,'index_in_meta':index,
+                                    'collateral_token_index':meta.get('collateralToken'),
+                                    'szDecimals':row.get('szDecimals'),'maxLeverage':row.get('maxLeverage')}))
+        return items
+
+    def equity_spot_catalog(self, verified_tokens):
+        from .source import US_EQUITY_CANDIDATES, equity_instrument, equity_underlying_id
+        meta = self._info({'type':'spotMeta'})
+        observed = int(time())
+        tokens = {token['index']:token for token in meta['tokens']}
+        items = []
+        for pair in meta['universe']:
+            base, quote = (tokens[index] for index in pair['tokens'])
+            spec = verified_tokens.get(base['tokenId'])
+            if not spec or spec['ticker'] not in US_EQUITY_CANDIDATES:
+                continue
+            index = pair['index']
+            native = pair['name'] if index == 0 else '@' + str(index)
+            items.append(equity_instrument('hyperliquid','TOKENIZED_EQUITY',native,observed_at=observed,
+                venue_asset_id=str(10000 + index), underlying_id=equity_underlying_id(spec['ticker']),
+                quote_currency=quote['name'],token_ratio=spec.get('token_ratio'),
+                effective_at=spec.get('effective_at'),
+                venue_metadata={'pair':pair['name'],'spot_index':index,'base_token_id':base['tokenId'],
+                                'quote_token_id':quote['tokenId'],'szDecimals':base.get('szDecimals')}))
+        return items
 
     def fetch_ticker(self, symbol):
         # The canonical symbol registry uses the primary perpetual before a

@@ -1,4 +1,5 @@
 """Read the Alpha-X market source from its existing PostgreSQL configuration."""
+import json
 from datetime import date, datetime
 from time import time
 from typing import Literal
@@ -33,6 +34,7 @@ MarketType = Literal['CRYPTO', 'US_EQUITY']
 InstrumentType = Literal['SPOT', 'TOKENIZED_EQUITY', 'PERPETUAL', 'EQUITY_REFERENCE']
 MARKET_TYPES = ('CRYPTO', 'US_EQUITY')
 INSTRUMENT_TYPES = ('SPOT', 'TOKENIZED_EQUITY', 'PERPETUAL', 'EQUITY_REFERENCE')
+US_EQUITY_CANDIDATES = frozenset('QQQ SPY IWM DIA SMH NVDA AAPL MSFT GOOGL AMZN META TSLA AMD MU AVGO TSM ASML INTC ARM PLTR COIN MSTR HOOD MARA'.split())
 
 
 def instrument_id(market_type, venue, instrument_type, venue_symbol):
@@ -53,7 +55,7 @@ def instrument_catalog(market_type: MarketType, venue=None, instrument=None, *, 
         SELECT instrument_id, market_type, venue, instrument_type, venue_symbol,
             venue_asset_id, dex, underlying_id, quote_currency,
             contract_multiplier::double precision, token_ratio::double precision,
-            effective_at, observed_at, received_at, data_status, execution_status
+            effective_at, observed_at, received_at, data_status, execution_status, venue_metadata
         FROM quant_market_instruments
         WHERE market_type = :market_type
             AND (CAST(:venue AS text) IS NULL OR venue = :venue)
@@ -70,6 +72,68 @@ def require_market_instrument(market_type: MarketType, instrument: str, *, conne
     if not items:
         raise ValueError('Instrument is not registered in the requested market')
     return items[0]
+
+
+def equity_underlying_id(ticker):
+    if ticker not in US_EQUITY_CANDIDATES:
+        raise ValueError('Not an approved research candidate')
+    return 'US_EQUITY/US/' + ticker
+
+
+def equity_instrument(venue, kind, native_symbol, *, observed_at, **fields):
+    return {
+        'instrument_id': instrument_id('US_EQUITY', venue, kind, native_symbol),
+        'market_type': 'US_EQUITY', 'venue': venue, 'instrument_type': kind,
+        'venue_symbol': native_symbol, 'venue_asset_id': None, 'dex': None,
+        'underlying_id': None, 'quote_currency': None, 'contract_multiplier': None,
+        'token_ratio': None, 'effective_at': None, 'observed_at': observed_at,
+        'received_at': int(time()), 'data_status': 'unavailable',
+        'execution_status': 'unavailable' if kind == 'EQUITY_REFERENCE' else 'not_configured',
+        'venue_metadata': {}, **fields,
+    }
+
+
+def store_equity_instruments(connection, instruments):
+    columns = ('instrument_id','market_type','venue','instrument_type','venue_symbol',
+               'venue_asset_id','dex','underlying_id','quote_currency','contract_multiplier',
+               'token_ratio','effective_at','observed_at','received_at','data_status',
+               'execution_status','venue_metadata')
+    rows = []
+    for item in instruments:
+        if item['market_type'] != 'US_EQUITY' or item['instrument_id'] != instrument_id(
+                item['market_type'], item['venue'], item['instrument_type'], item['venue_symbol']):
+            raise ValueError('Invalid equity instrument identity')
+        row = {column: item[column] for column in columns}
+        row['venue_metadata'] = json.dumps(row['venue_metadata'], allow_nan=False)
+        rows.append(row)
+    if rows:
+        update = ('venue_asset_id','dex','underlying_id','quote_currency','contract_multiplier',
+                  'token_ratio','effective_at','observed_at','received_at','data_status','venue_metadata')
+        assignments = ','.join(f'{c}=EXCLUDED.{c}' for c in update)
+        values = ','.join('CAST(:venue_metadata AS jsonb)' if c == 'venue_metadata' else ':'+c for c in columns)
+        connection.execute(text(f"""
+            INSERT INTO quant_market_instruments ({','.join(columns)}) VALUES ({values})
+            ON CONFLICT (instrument_id) DO UPDATE SET {assignments}
+            WHERE EXCLUDED.received_at >= quant_market_instruments.received_at
+        """), rows)
+    return len(rows)
+
+
+def equity_research_pool(instruments, observations, *, min_quote_volume, max_spread_bps, min_depth):
+    selected = []
+    for item in instruments:
+        if item['market_type'] != 'US_EQUITY' or item['instrument_type'] == 'EQUITY_REFERENCE':
+            continue
+        sample = observations.get(item['instrument_id'])
+        if not item['underlying_id'] or not sample or sample.get('status') != 'available' or sample.get('stale') is not False:
+            continue
+        volume, spread, depth = (sample.get(k) for k in ('quote_volume_24h','spread_bps','depth_notional'))
+        if volume is None or spread is None or depth is None:
+            continue
+        if volume >= min_quote_volume and 0 <= spread <= max_spread_bps and depth >= min_depth:
+            selected.append(item)
+    return selected
+
 
 SESSION_STATUSES = ('OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET',
                     'MAINTENANCE', 'WEEKEND', 'HOLIDAY', 'HALTED')

@@ -27,6 +27,7 @@ export interface QuantInstrument {
   received_at: number;
   data_status: "available" | "unavailable";
   execution_status: "unavailable" | "not_configured" | "available";
+  venue_metadata?: Record<string, unknown>;
 }
 
 export interface QuantInstrumentCatalog {
