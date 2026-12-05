@@ -81,3 +81,159 @@ def runtime_policy(limits, account_leverage):
         max_stop_risk_ratio=limits.margin_total * limits.stop_risk,
         max_symbol_exposure_ratio=limits.margin_total * leverage, leverage_cap=leverage,
     )
+
+def equity_entry_limits(connection, account_id, instrument, *, equity, cash, margin_used,
+                        positions, reservations, quantity, price, stop, leverage,
+                        quote_to_usd, session_status, stale, basis_status):
+    """Shared deterministic check for a future EQ-15 shadow entry.
+
+    Values supplied by the server-side ledger and market reader, not by an
+    untrusted agent. USD ledger; quantities are native product units.
+    Existing positions/reservations must already be USD-normalized.
+    This does not authorize or submit orders.
+    """
+    from services.trading_plans.portfolio_risk import check_limits
+    from services.trading_plans.position_kernel import decimal
+    from services.canonical_market.equity_market import OPEN_SESSIONS
+    account=row(connection, """
+        SELECT market_type,ledger_currency,execution_mode,max_leverage,is_active
+        FROM accounts WHERE id=:id AND NOT is_deleted
+    """,{'id':account_id})
+    if not account or account['market_type']!='US_EQUITY' or account['ledger_currency']!='USD':
+        raise ValueError('EQUITY_ACCOUNT_CURRENCY_OR_MARKET')
+    if account['execution_mode']!='SHADOW' or account['is_active']!='true':
+        raise ValueError('EQUITY_SHADOW_ACCOUNT_REQUIRED')
+    if instrument['market_type']!='US_EQUITY' or instrument['instrument_type'] not in ('TOKENIZED_EQUITY','PERPETUAL'):
+        raise ValueError('EQUITY_INSTRUMENT_NOT_TRADABLE')
+    if not instrument['underlying_id'] or stale or session_status not in OPEN_SESSIONS or basis_status!='available':
+        raise ValueError('EQUITY_MARKET_EVIDENCE_UNAVAILABLE')
+    kind=instrument['instrument_type']
+    limits=configured_limits(connection,account_id,instrument['venue'],account['max_leverage'])
+    policy=runtime_policy(limits,account['max_leverage'])
+    q,p,sl,fx=(decimal(v) for v in (quantity,price,stop,quote_to_usd))
+    if not all(v.is_finite() for v in (q,p,sl,fx)) or not q or min(p,sl,fx)<=0:
+        raise ValueError('EQUITY_PRICE_OR_SIZE_INVALID')
+    if kind=='TOKENIZED_EQUITY' and (q<=0 or leverage!=1):
+        raise ValueError('EQUITY_SPOT_LONG_ONLY')
+    if leverage<1 or leverage>policy.leverage_cap:
+        raise ValueError('ACCOUNT_LEVERAGE_LIMIT')
+    if (q>0 and sl>=p) or (q<0 and sl<=p):
+        raise ValueError('EQUITY_STOP_DIRECTION')
+    # Products accepted here are priced per native unit. Do not interpret
+    # token redemption ratio as an additional multiplier of traded notional.
+    if kind=='PERPETUAL' and instrument.get('contract_multiplier')!=1:
+        raise ValueError('EQUITY_CONTRACT_UNIT_UNCONFIRMED')
+    margin=abs(q)*p*fx/decimal(leverage)
+    if margin>decimal(cash) or margin>decimal(equity)*decimal(limits.margin_per_entry):
+        raise ValueError('ACCOUNT_ENTRY_MARGIN_LIMIT')
+    if abs(p-sl)/p*decimal(leverage)>decimal(limits.stop_risk):
+        raise ValueError('ACCOUNT_ENTRY_STOP_LIMIT')
+    # Aggregate by verified underlying across venues, not by ticker aliases.
+    key=instrument['underlying_id']
+    facts=[*positions,*reservations]
+    if any(f.get('market_type')!='US_EQUITY' or not f.get('underlying_id') for f in facts):
+        raise ValueError('EQUITY_POSITION_SCOPE_UNCONFIRMED')
+    normalized=lambda f:{**f,'symbol':f['underlying_id']}
+    exposure=check_limits(policy,equity=equity,margin_used=margin_used,
+        positions=[normalized(f) for f in positions],
+        reservations=[normalized(f) for f in reservations],
+        proposed={'symbol':key,'quantity':q,'reference_price':p*fx,'stop_loss':sl*fx,'margin':margin})
+    return {'checks_passed':True,'orders_authorized':False,'execution_mode':'SHADOW',
+            'market_type':'US_EQUITY','instrument_id':instrument['instrument_id'],**exposure}
+
+
+def market_risk_overview(owner, market_type=None, account_id=None):
+    """Read existing ledgers and verified capital identities; never sum exchange wallets twice."""
+    import time
+    from datetime import timezone
+    from sqlalchemy import text
+    from database.connection import read_engine
+    from services.account_scope import require_owned_account
+    from services.canonical_market.equity_market import conversion_at
+    from services.canonical_market.realtime_cache import instrument_cache_key,read_cache
+    from services.canonical_market.source import instrument_catalog
+    from services.trading_plans.position_kernel import decimal
+
+    now=int(time.time())
+    with read_engine().connect() as connection:
+        if account_id is not None:
+            require_owned_account(account_id,owner,connection=connection,market_type=market_type)
+        accounts=[dict(r) for r in connection.execute(text("""
+            SELECT a.id,a.name,a.market_type,a.execution_mode,a.ledger_currency,
+                a.current_cash,a.frozen_cash,a.initial_capital,a.max_leverage,a.is_active,
+                s.total_assets,s.event_time
+            FROM accounts a JOIN users u ON u.id=a.user_id
+            LEFT JOIN LATERAL (
+                SELECT total_assets,event_time FROM account_asset_snapshots
+                WHERE account_id=a.id ORDER BY event_time DESC,id DESC LIMIT 1
+            ) s ON true
+            WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true'
+            ORDER BY a.id
+        """),{'owner':owner}).mappings()]
+        ids=[a['id'] for a in accounts]
+        if not ids:
+            return {'market_type':market_type,'as_of':now,'accounts':[],'shared_collateral':[],
+                    'physical_equity_usd':None,'global_gross_exposure_usd':None,'status':'unavailable','orders_authorized':False}
+        bindings=[dict(r) for r in connection.execute(text("""
+            SELECT account_id,exchange,canonical_identity_digest
+            FROM exchange_account_bindings WHERE account_id=ANY(:ids)
+                AND environment='mainnet' AND status='ACTIVE'
+        """),{'ids':ids}).mappings()]
+        wallets=connection.execute(text("""
+            SELECT account_id,'hyperliquid' AS exchange FROM hyperliquid_wallets
+            WHERE account_id=ANY(:ids) AND environment='mainnet' AND is_active='true'
+            UNION SELECT account_id,'binance' FROM binance_wallets
+            WHERE account_id=ANY(:ids) AND environment='mainnet' AND is_active='true'
+        """),{'ids':ids}).mappings().all()
+        positions=[dict(r) for r in connection.execute(text("""
+            SELECT account_id,id,symbol,instrument_id,quantity,avg_cost
+            FROM positions WHERE account_id=ANY(:ids) AND quantity<>0 ORDER BY account_id,id
+        """),{'ids':ids}).mappings()]
+    by_id={a['id']:a for a in accounts}
+    identities={}
+    for b in bindings:
+        identities.setdefault((b['exchange'],b['canonical_identity_digest']),set()).add(b['account_id'])
+    groups=[{'venue':key[0],'account_ids':sorted(members),
+             'markets':sorted({by_id[i]['market_type'] for i in members}),
+             'shared_collateral':True,'physical_equity_usd':None}
+            for key,members in identities.items() if len(members)>1]
+    unknown=[{'account_id':w['account_id'],'venue':w['exchange']}
+             for w in wallets if not any(b['account_id']==w['account_id'] and b['exchange']==w['exchange'] for b in bindings)]
+    catalog={i['instrument_id']:i for i in instrument_catalog('US_EQUITY')['instruments']}
+    output=[]
+    for a in accounts:
+        own=[p for p in positions if p['account_id']==a['id']]
+        observed=a['event_time']
+        ts=int(observed.replace(tzinfo=observed.tzinfo or timezone.utc).timestamp()) if observed else None
+        # Only the simulated ledger is valued here. Venue balance/risk and legacy
+        # adaptive plan reservations are separate evidence, not assumed zero.
+        facts=[]
+        for p in own:
+            item=catalog.get(p['instrument_id'])
+            usd=None
+            if a['market_type']=='US_EQUITY' and item and item['market_type']==a['market_type']:
+                sample=read_cache(instrument_cache_key('US_EQUITY',item['instrument_id'],'ticker'))
+                at=sample.get('observed_at')
+                if at is not None and 0<=now-at<=120 and sample.get('price') is not None and decimal(sample['price'])>0:
+                    _,_,fx,fx_at=conversion_at(item,now,now)
+                    if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and (item['instrument_type']!='PERPETUAL' or item['contract_multiplier']==1):
+                        usd=str(abs(decimal(p['quantity']))*decimal(sample['price'])*decimal(fx))
+            facts.append({'instrument_id':p['instrument_id'],'symbol':p['symbol'],
+                          'quantity':str(p['quantity']),'gross_notional_usd':usd})
+        result={'account_id':a['id'],'name':a['name'],'market_type':a['market_type'],
+                'execution_mode':a['execution_mode'],'ledger_currency':a['ledger_currency'],
+                'ledger_cash':str(a['current_cash']) if a['current_cash'] is not None else None,
+                'ledger_frozen_cash':str(a['frozen_cash']) if a['frozen_cash'] is not None else None,
+                'ledger_equity':str(a['total_assets']) if a['total_assets'] is not None else None,
+                'ledger_observed_at':ts,'ledger_stale':ts is None or now-ts>120,
+                'ledger_positions':facts,
+                'ledger_position_notional_usd':str(sum((decimal(f['gross_notional_usd']) for f in facts),decimal(0))) if facts and all(f['gross_notional_usd'] is not None for f in facts) else None,
+                'shared_collateral':any(a['id'] in g['account_ids'] for g in groups),
+                'unverified_collateral':any(a['id']==w['account_id'] for w in unknown),
+                'orders_authorized':False}
+        if (market_type is None or a['market_type']==market_type) and (account_id is None or a['id']==account_id):
+            output.append(result)
+    return {'market_type':market_type,'as_of':now,'accounts':output,'shared_collateral':groups,
+            'unverified_collateral':unknown,'physical_equity_usd':None,'global_gross_exposure_usd':None,
+            'status':'partial','orders_authorized':False,
+            'manual_orders':'observe_only','reason':'PHYSICAL_BALANCE_AND_RESERVATIONS_NOT_RECONCILED'}
