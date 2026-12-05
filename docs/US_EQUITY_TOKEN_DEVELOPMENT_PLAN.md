@@ -472,7 +472,8 @@ OpenMausBot
 
 - 现有 GET /api/quant/strategy/equity-review-readiness 新增 live_admission。BLOCKED 附缺口，READY_FOR_LIVE_REVIEW 附 formal_review_evidence，LIVE_ELIGIBLE 要求现有准入行和正式评审行都与当前证据一致。现有 approval_scope、can_submit 和 POST /strategy/review 继续服务于 PASS_SHADOW。响应 orders_authorized 保持 false。
 - 证据核对范围是所有者、账户、策略、定义哈希、当前训练评估、统一基准与可选对照基准、原生执行品种。正式评审采用当前训练证据对应的最早预注册留出窗口。等待到期后核对作业与预约一致性、独立性、成本、基准和评估器，且样本外须达到原帐户冻结的交易次数和净收益率。该窗口选择规则防止从多次样本外结果事后挑选通过项。
-- H04 消费 strategy_review.equity_live_review_evidence(connection, owner, account, version_id)。正式评审采用已有 strategy_review_sessions 的 APPROVED 和 PASS_LIVE_ELIGIBLE，decision.equity_live_evidence_hash 与当前回执一致。已有 adaptive_execution_admissions 应保存 state=LIVE_ELIGIBLE，evidence 中含 review_id、evaluation_id、equity_live_review 完整回执。正式决策和准入写入仍待 H03/H04 接线，交易授权、资金身份和完整风险继续由 H04 检查。
+- H04 消费 strategy_review.equity_live_review_evidence(connection, owner, account, version_id)。正式评审采用已有 strategy_review_sessions 的 APPROVED 和 PASS_LIVE_ELIGIBLE，decision.equity_live_evidence_hash 与当前回执一致。已有 adaptive_execution_admissions 应保存 state=LIVE_ELIGIBLE，evidence 中含 review_id、evaluation_id、equity_live_review 完整回执。H04 原生门槛已消费当前证据与正式评审记录（723b3e671）。交易授权、资金身份与完整风险继续由 H04 独立检查。
+- 显式正式评审复用 POST /api/quant/strategy/review。已有 LIVE/FACTOR_DRIVEN 美股账户在 READY_FOR_LIVE_REVIEW 时提交 account_id、strategy_version_id、market_type=US_EQUITY 及 formal_review_evidence.evidence_hash 作为 live_evidence_hash，沿用该账户的 approval 角色和评审队列。审批需引用预注册 OOS 作业，持久化前再次校验同一评估及证据哈希。通过后同事务写 APPROVED 和 LIVE_ELIGIBLE，响应 orders_authorized=false。普通审批请求及自动评审走原影子流程。账户的执行模式和用户下单授权另行管理。
 - EQ-20B 阶段 B/C 在统一版本就绪后按相应模块推进。先读取 /market/instruments、/market/instrument-data 和 /factors/equity/evidence 核对标的、基准版本、执行品种及有效观测。选一个满足覆盖的永续执行 /strategy/equity-research，保存 job ID、dataset_hash、原生会话、盘口、费用、FX 与结算证据。再检查 /strategy/equity-versions 和 /strategy/equity-review-readiness，按授权验证 PASS_SHADOW 文档及专业模型回执。结算后用 /trading/equity-review 和只读召回验证当前账本绑定及账户隔离。留出预约和回放证据单独记录；到期前保持待验收。
 
 ### H04 / EQ-20A V1.4 阶段 A：正式准入消费及统一运行准备
@@ -568,5 +569,6 @@ OpenMausBot
 | 2026-12-05 17:35 UTC | Codex | V1.4 EQ-14/20B / H03–H04 | 完成阶段 A 准入证据查询和集成准备。服务端验证待到期、旧证据、样本外不合格、影子记录、独立正式决策和九条 API 路径。同步 Antigravity 4810d733b，保留其 EQ-20C 状态。运行服务和表存在性已只读复查。 |
 | 2026-12-05 18:04 UTC | ChatGPT | V1.4 EQ-19/20A | 接入 H03 正式评审/OOS 证据，51项专项隔离回归通过；核对既有迁移及运行模板，统一部署仍待授权。 |
 | 2026-12-05 18:04 UTC | Antigravity | V1.4 / EQ-17A/B, EQ-18, EQ-20C 收口 | 同步 Codex H03 V1.4 `885b2c2b12` 并完成前端阶段 A 集中收口：`UsEquityResearchWorkspaces.tsx` 接入 `live_admission` 正式准入就绪展示（独立于 `PASS_SHADOW` 与 `orders_authorized=false`）及 ES06/07/09 研究可选参考；`MarketChart.tsx`/`QuantPage.tsx` 为单基准图接入真实 `flows.cvd_delta` 副图（无流向不补零）并清理旧冗余依赖表；`QuantAgentHall.tsx` 修正 Crypto 大厅改用 `/api/quant/market/catalog`、美股巨幕展示锁定单基准/品种数并联动任务/风控状态环（颜色与职责 Logo 与 `AgentRobotAvatar.tsx` 逐字一致）；第 13 节补齐 H05/EQ-20C 阶段 B/C 验收清单。40 路由、278 文案键、27 相对导入、`generate-locale.mjs --check`、`check-skin-contrast.mjs` 与 `git diff --check` 全绿；待统一部署与运行授权后执行一次必要构建及双市场真实浏览器冒烟。 |
+| 2026-12-05 18:07 UTC | Codex | V1.4 EQ-13/14 / H03–H04 | 复用现有审批请求和 Worker，接通显式正式评审及 LIVE_ELIGIBLE 写入，消费端已采用 723b3e671 的重验。验证旧请求、错误市场和自动请求、OOS 引用、评审后证据变化、正式准入写入、无订单授权，原生执行 17 项回归通过。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

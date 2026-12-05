@@ -269,7 +269,8 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/review-research": { upstream: "/strategy/review-research",
     body: z.object({ account_id: signalId, review_id: z.uuid() }).strict(), account: true },
   "/api/quant/strategy/review": { upstream: "/strategy/review",
-    body: z.object({ account_id: signalId, strategy_version_id: z.uuid(), market_type: marketType.optional() }).strict(), account: true },
+    body: z.object({ account_id: signalId, strategy_version_id: z.uuid(), market_type: marketType.optional(),
+      live_evidence_hash: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(), account: true },
   "/api/quant/strategy/match": { upstream: "/strategy/match", body: z.object({
     account_id: signalId, source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
   }).strict(), account: true },
