@@ -311,6 +311,7 @@ def write_trader_name(x_quant_user_id:OwnerId,draft:TraderRename):
 
 class TraderRoleWrite(BaseModel):
     model_config=ConfigDict(extra='forbid')
+    market_type:Literal['CRYPTO','US_EQUITY']='CRYPTO'
     account_id:int=Field(gt=0,le=2147483647)
     role:Literal['analysis','decision','news','reflection','research','approval']
     enabled:bool

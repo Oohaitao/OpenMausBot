@@ -136,7 +136,7 @@ def save_dashboard_visibility(owner, account, visible):
 
 def save_role(owner,draft):
     with trading_write_engine().begin() as connection:
-        require_owned_account(draft.account_id,owner,connection=connection)
+        require_owned_account(draft.account_id,owner,connection=connection,market_type=draft.market_type)
         engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account FOR UPDATE'),
             {'account':draft.account_id}).scalar_one()
         if draft.role in ('research','approval') and engine!='FACTOR_DRIVEN':

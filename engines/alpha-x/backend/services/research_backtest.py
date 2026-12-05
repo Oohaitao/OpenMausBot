@@ -195,8 +195,7 @@ def _funding(connection, request):
 
 
 def equity_backtest(connection, instrument, strategy, features, *, start, end, as_of, initial,
-                    fee_rate, slippage, risk_policy, funding_evidence=None, trade_cooldown_minutes=0,
-                    prepared=None):
+                    fee_rate, slippage, risk_policy, trade_cooldown_minutes=0, prepared=None):
     from services.policy_replay import replay as policy_replay
     from services.research_dataset import observed_equity_settlements, prepare_equity_replay
     from services.trading_plans.simulation_costs import EquityReplayCosts, EquitySpreadUnavailable
@@ -234,22 +233,9 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
     if not (math.isfinite(fee_rate) and 0 <= fee_rate <= .01 and math.isfinite(slippage) and 0 <= slippage <= .01):
         raise ValueError('REPLAY_COSTS_INVALID')
 
-    # The catalog identifies the venue rate snapshot but has no settlement schedule proof.
     settlements = {}
     funding_status = 'NOT_APPLICABLE'
-    if product == 'PERPETUAL' and funding_evidence is not None:
-        required = {'instrument_id': instrument_id, 'start': start, 'end': end,
-                    'status': 'OFFICIAL_SETTLEMENT_HISTORY'}
-        if any(funding_evidence.get(key) != value for key, value in required.items()):
-            return unavailable('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE')
-        for row in funding_evidence['rows']:
-            at = row['settlement_at']
-            if (not start <= at < end or at in settlements or not at <= row['received_at'] <= as_of
-                    or not math.isfinite(row['rate']) or not math.isfinite(row['reference_price'])
-                    or row['reference_price'] <= 0 or not row['source']):
-                raise ValueError('EQUITY_SETTLEMENT_EVIDENCE_INVALID')
-            settlements[at] = row
-        funding_status = required['status']
+    funding_coverage = None
 
     known_features = {}
     provenance = []
@@ -284,16 +270,15 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
         return {**unavailable(evidence['reason']),
                 'corporate_action_evidence': evidence.get('corporate_action_evidence')}
     bars = evidence['bars']
-    if product == 'PERPETUAL' and funding_evidence is None:
+    if product == 'PERPETUAL':
         try:
-            settlements = observed_equity_settlements(instrument, start, end, as_of, bars)
+            settlements, funding_coverage = observed_equity_settlements(instrument, start, end, as_of, bars)
         except ValueError as error:
             return unavailable(str(error))
-        if not settlements:
-            return unavailable('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE')
-        funding_status = 'OBSERVED_RATES_COVERAGE_UNVERIFIED'
-    if settlements.keys() - {row['timestamp'] for row in bars}:
-        return unavailable('SETTLEMENT_EXECUTABLE_MARK_UNAVAILABLE')
+        funding_status = funding_coverage['status']
+        if not settlements and funding_status != 'OFFICIAL_SETTLEMENT_HISTORY':
+            return {**unavailable('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE'),
+                    'funding_coverage_verified': False, 'funding_coverage': funding_coverage}
     equity_costs = EquityReplayCosts(instrument_id, currency, float(multiplier), evidence['half_spreads'],
                                     settlements, funding_status)
     try:
@@ -302,15 +287,19 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
                                 trade_cooldown_minutes=trade_cooldown_minutes, equity_costs=equity_costs)
     except EquitySpreadUnavailable as error:
         return {**unavailable('OBSERVED_SPREAD_UNAVAILABLE_AT_FILL'), 'timestamp': error.args[0]}
+    cost_evidence = {**equity_costs.evidence(), 'funding_coverage': funding_coverage}
+    if funding_status == 'OBSERVED_RATES_COVERAGE_UNVERIFIED':
+        cost_evidence['funding_valuation'] = 'OBSERVED_MARK_OR_MINUTE_OPEN_PROXY_TIMES_SIGNED_BASE_EXPOSURE'
+        segment['funding_valuation'] = cost_evidence['funding_valuation']
     dataset_hash = digest({'instrument_id': instrument_id, 'as_of': as_of, 'bars': bars, 'factors': provenance,
                            'sessions': evidence['session_evidence_hash'],
                            'corporate_actions': evidence['corporate_action_evidence']})
-    cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': equity_costs.evidence(),
+    cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': cost_evidence,
                               'spread_observations': evidence['spread_observations'], 'settlements': settlements})
     return {**scope, 'state': 'REPLAYED', 'evidence_kind': 'CONFIGURED_WINDOW_ROLLING_REPLAY',
             'dataset_hash': dataset_hash, 'strategy_hash': strategy['definition_hash'],
             'cost_model_hash': cost_model_hash, 'evaluator_version': 'equity_session_replay_v1',
-            'factor_provenance': provenance, 'cost_evidence': equity_costs.evidence(),
+            'factor_provenance': provenance, 'cost_evidence': cost_evidence,
             'session_evidence_hash': evidence['session_evidence_hash'],
             'funding_coverage_verified': funding_status == 'OFFICIAL_SETTLEMENT_HISTORY' if product == 'PERPETUAL' else None,
             'spread_missing_boundaries': evidence['spread_missing_boundaries'],
@@ -347,7 +336,7 @@ def _equity_holdout_causal_coverage(definition, bars, features):
 
 
 def replay_equity_holdout(connection, instrument, strategy, features, *, reservation, start, end, as_of,
-                          initial, fee_rate, slippage, risk_policy, funding_evidence=None):
+                          initial, fee_rate, slippage, risk_policy):
     from services.research_dataset import prepare_equity_replay
 
     frozen = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
@@ -370,7 +359,7 @@ def replay_equity_holdout(connection, instrument, strategy, features, *, reserva
     prepared = prepare_equity_replay(connection, instrument, start, end, as_of=as_of)
     report = equity_backtest(connection, instrument, strategy, features, start=start, end=end, as_of=as_of,
                              initial=initial, fee_rate=fee_rate, slippage=slippage, risk_policy=risk_policy,
-                             funding_evidence=funding_evidence, prepared=prepared)
+                             prepared=prepared)
     if report['state'] != 'REPLAYED':
         return {**report, **scope}
     if report['evaluator_version'] != reservation['evaluator_version']:

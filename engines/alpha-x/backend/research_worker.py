@@ -11,7 +11,7 @@ from services.research_jobs import require_research_dispatch_owner, run_once
 from services.research_campaign import dispatch_campaigns
 from services.native_initialization import advance
 from services.review_followup import dispatch_review_followups
-from services.native_reflection import run_reflection_once, run_classic_reflection_once,mature_shadow_once
+from services.native_reflection import mature_shadow_once, run_classic_reflection_once, run_equity_reflection_once, run_reflection_once
 from services.native_research_schedule import dispatch_due_research
 from services.strategy_review import dispatch_automatic_reviews, run_review_once
 from services.canonical_market.realtime_cache import RESEARCH_WORKER_KEY, write_cache
@@ -40,8 +40,10 @@ def main():
             cognition_processed = run_cognition_once()
             matured = mature_shadow_once()
             reflection_processed = run_reflection_once()
+            equity_reflection_processed = run_equity_reflection_once()
             classic_reflection_processed = run_classic_reflection_once()
-            if research_processed or review_processed or reflection_processed or classic_reflection_processed or matured or report_processed or cognition_processed:
+            if any((research_processed, review_processed, reflection_processed, equity_reflection_processed,
+                    classic_reflection_processed, matured, report_processed, cognition_processed)):
                 continue
         except SQLAlchemyError as error:
             logging.warning('Research store is unavailable (%s)', type(error).__name__)

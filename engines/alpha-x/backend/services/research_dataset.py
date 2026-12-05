@@ -2,6 +2,7 @@
 import math
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
@@ -146,26 +147,62 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of):
 
 
 def observed_equity_settlements(instrument, start, end, as_of, bars):
+    from services.trading_plans.equity_shadow import funding_window_keys
+
     prices = {row['timestamp']: row['open'] for row in bars}
-    settlements = {}
-    rows = get_clickhouse_client().query("""
+    params = {'instrument': instrument['instrument_id'], 'start': start, 'end': end, 'as_of': as_of}
+    client = get_clickhouse_client()
+    rows = list(client.query("""
         SELECT toUnixTimestamp(ts) AS settlement_at, toUnixTimestamp64Milli(ts) AS settlement_at_ms,
-               funding_rate AS rate,
+               funding_rate AS rate, rate_type, settlement_mark_price,
                toUnixTimestamp64Milli(received_at) AS received_at_ms, version
         FROM equity_market.market_funding_history
         WHERE instrument_id = {instrument:String}
-          AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
+          AND ts > fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
           AND toUnixTimestamp64Milli(received_at) <= {as_of:Int64}*1000
-        ORDER BY ts, version DESC LIMIT 1 BY ts
-    """, parameters={'instrument': instrument['instrument_id'], 'start': start, 'end': end, 'as_of': as_of}).named_results()
+        ORDER BY ts, rate_type, received_at DESC, version DESC LIMIT 1 BY ts, rate_type
+    """, parameters=params).named_results())
+    windows = []
+    expected = None
+    if instrument['venue'] == 'binance':
+        windows = list(client.query("""
+            SELECT toUnixTimestamp64Milli(starts_at) AS start_ms,
+                   toUnixTimestamp64Milli(ends_at) AS end_ms, event_keys, response_hash,
+                   toUnixTimestamp64Milli(received_at) AS received_at_ms
+            FROM equity_market.market_funding_windows
+            WHERE instrument_id = {instrument:String}
+              AND starts_at < fromUnixTimestamp({end:Int64}) AND ends_at > fromUnixTimestamp({start:Int64})
+              AND received_at >= ends_at AND toUnixTimestamp64Milli(received_at) <= {as_of:Int64}*1000
+            ORDER BY starts_at, ends_at, received_at DESC, response_hash DESC LIMIT 1 BY starts_at, ends_at
+        """, parameters=params).named_results())
+        # The Shadow helper covers its final millisecond inclusively. Replay ends just before end.
+        expected = funding_window_keys(windows, start, Decimal(end) - Decimal('0.001'))
+    by_timestamp = {}
     for row in rows:
         at = row['settlement_at']
         rate = row['rate']
         if at not in prices or row['settlement_at_ms'] != at * 1000 or not math.isfinite(rate):
             raise ValueError('SETTLEMENT_EXECUTABLE_MARK_UNAVAILABLE')
-        settlements[at] = {**row, 'reference_price': prices[at],
-                           'source': f"{instrument['venue']}:settlement_history_with_minute_open_proxy"}
-    return settlements
+        mark = row['settlement_mark_price']
+        official = row['rate_type'] in ('Regular', 'Special') and mark is not None and math.isfinite(mark) and mark > 0
+        event = {**row, 'reference_price': mark if official else prices[at], 'official_mark': official}
+        by_timestamp.setdefault(at, []).append(event)
+    actual = {(row['settlement_at_ms'], row['rate_type']) for row in rows}
+    confirmed = expected is not None and actual == expected and all(
+        event['official_mark'] for events in by_timestamp.values() for event in events)
+    settlements = {}
+    for at, events in by_timestamp.items():
+        reference = Decimal(str(events[0]['reference_price']))
+        rate = sum(Decimal(str(event['reference_price'])) * Decimal(str(event['rate'])) for event in events) / reference
+        settlements[at] = {'reference_price': str(reference), 'rate': str(rate), 'events': events,
+                           'source': (f"{instrument['venue']}:official_funding_mark" if all(
+                               event['official_mark'] for event in events)
+                               else f"{instrument['venue']}:settlement_history_with_minute_open_proxy")}
+    coverage = {'status': 'OFFICIAL_SETTLEMENT_HISTORY' if confirmed else 'OBSERVED_RATES_COVERAGE_UNVERIFIED',
+                'start': start, 'end': end, 'as_of': as_of, 'quote_currency': instrument['quote_currency'],
+                'windows': windows, 'expected_events': len(expected) if expected is not None else None,
+                'observed_events': len(rows)}
+    return settlements, coverage
 
 
 def _factor_rows(connection, request):

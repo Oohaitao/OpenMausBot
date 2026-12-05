@@ -39,6 +39,86 @@ class AdaptiveReflection(Strict):
     evidence_origin: str = Field(max_length=40)
 
 
+def run_equity_reflection_once():
+    from services.trading_plans.shadow_portfolio import equity_review_evidence
+
+    if not owns_ecosystem_dispatch():
+        return False
+    now = int(time.time())
+    with strategy_write_engine().begin() as connection:
+        connection.execute(text("""
+            UPDATE adaptive_engine_events SET event_type='REFLECTION_UNAVAILABLE', available_at=:now,
+                payload=CAST(CAST(payload AS jsonb) || '{"reason":"REFLECTION_RECEIPT_UNCONFIRMED"}'::jsonb AS json)
+            WHERE event_type='REFLECTION_REQUESTED' AND event_key LIKE 'equity-shadow-reflection:%'
+              AND CAST(payload->>'expires_at' AS bigint)<=:now
+        """), {'now': now})
+        plan = connection.execute(text("""
+            SELECT p.*, a.user_id AS owner_id, c.timeout_seconds
+            FROM adaptive_trading_plans p
+            JOIN accounts a ON a.id=p.account_id AND a.market_type='US_EQUITY' AND a.execution_mode='SHADOW'
+                AND NOT a.is_deleted AND a.is_active='true'
+            JOIN users u ON u.id=a.user_id AND u.is_active='true'
+            JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key='reflection' AND c.enabled
+            WHERE p.market_type='US_EQUITY' AND p.execution_mode='SHADOW' AND p.state='CLOSED'
+              AND p.payload->>'funding_status' IN ('COMPLETE','NOT_APPLICABLE')
+              AND CAST(p.payload->'fill_ledger'->>'quantity' AS numeric)=0 AND c.timeout_seconds>0
+              AND NOT EXISTS (
+                SELECT 1 FROM adaptive_engine_events e WHERE e.event_key='equity-shadow-reflection:' || p.id
+              )
+            ORDER BY p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED
+        """)).mappings().one_or_none()
+        if plan is None:
+            return False
+        report = equity_review_evidence(plan)
+        owner, account = plan['owner_id'], plan['account_id']
+        identifier = str(uuid4())
+        timeout = min(plan['timeout_seconds'], 120)
+        record = {'id': identifier, 'owner': owner, 'account': account, 'symbol': plan['symbol'],
+                  'plan': plan['id'], 'key': 'equity-shadow-reflection:' + plan['id'], 'now': now}
+        payload = {'market_type': 'US_EQUITY', 'instrument_id': report['instrument_id'],
+                   'expires_at': now + timeout + 30, 'evidence_hash': report['evidence_hash'],
+                   'plan_revision': report['revision']}
+        state = 'REFLECTION_REQUESTED' if report['status'] == 'available' else 'REFLECTION_UNAVAILABLE'
+        if state == 'REFLECTION_UNAVAILABLE':
+            payload['reason'] = 'EQUITY_SHADOW_LEDGER_NOT_RECONCILED'
+        claimed = connection.execute(text("""
+            INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,
+                occurred_at,available_at,payload)
+            VALUES (:id,:owner,:account,:symbol,:state,'plan',:plan,:key,:now,:now,CAST(:payload AS json))
+            ON CONFLICT (event_key) DO NOTHING
+        """), {**record, 'state': state, 'payload': canonical_json(payload)}).rowcount
+    if not claimed or state != 'REFLECTION_REQUESTED':
+        return bool(claimed)
+
+    clock = deadline.set(time.monotonic() + timeout)
+    try:
+        output, receipt = run_professional('reflection', 'quant-equity-reflection-' + identifier,
+            'Reflect on these simulated fills, costs, settlement and account-private decision evidence. '
+            'Use SHADOW as evidence_origin and record limitations and alternative explanations. '
+            'A single shadow result establishes neither causal alpha nor live performance.',
+            report, AdaptiveReflection.model_json_schema(), 12000,
+            business_ref={'module': 'quant', 'kind': 'shadow_outcome', 'id': identifier},
+            owner_id=owner, account_id=account, instrument_id=report['instrument_id'])
+        reflection = AdaptiveReflection.model_validate(output).model_dump()
+        if reflection['evidence_origin'] != 'SHADOW':
+            raise ValueError('REFLECTION_EVIDENCE_ORIGIN_INVALID')
+        result = {**payload, 'reflection': reflection, 'professional_receipt': receipt,
+                  'verification_status': 'PROVISIONAL'}
+        state = 'REFLECTION_COMPLETED'
+    except (ValueError, HTTPException, TypeError, KeyError) as error:
+        code = str(error) if isinstance(error, ValueError) and str(error).replace('_', '').isalnum() else type(error).__name__
+        result = {**payload, 'reason': code}
+        state = 'REFLECTION_UNAVAILABLE'
+    finally:
+        deadline.reset(clock)
+    with strategy_write_engine().begin() as connection:
+        connection.execute(text("""
+            UPDATE adaptive_engine_events SET event_type=:state, available_at=:available, payload=CAST(:payload AS json)
+            WHERE id=:id AND event_type='REFLECTION_REQUESTED'
+        """), {**record, 'state': state, 'available': int(time.time()), 'payload': canonical_json(result)})
+    return True
+
+
 def run_reflection_once():
     if not owns_ecosystem_dispatch():
         return False

@@ -189,7 +189,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/emergency-stop": { upstream: "/trading/emergency-stop",
     body: z.object({account_id: signalId}).strict(), account: true },
   "/api/quant/trading/role-settings": { upstream:"/trading/role-settings",account:true,body:z.object({
-    account_id:signalId,role:z.enum(["analysis","decision","news","reflection","research","approval"]),
+    account_id:signalId,market_type:marketType.optional(),role:z.enum(["analysis","decision","news","reflection","research","approval"]),
     enabled:z.boolean(),timeout_seconds:z.number().int().min(1).max(3600),memory_read_enabled:z.boolean(),memory_write_enabled:z.boolean()}).strict() },
   "/api/quant/trading/market-profile-import": {upstream:"/trading/market-profile-import",account:true,body:z.object({
     account_id:signalId,role:z.enum(["analysis","decision"]),model_id:signalId.nullable(),expected_revision:z.number().int().nonnegative()}).strict()},
