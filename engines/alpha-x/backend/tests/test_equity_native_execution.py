@@ -120,7 +120,7 @@ class NativeExecutionTest(TestCase):
         root={'id':'root','account_id':1,'strategy_version_id':'v','client_order_id':'id-1',
               'payload':{'market_type':'US_EQUITY','instrument_id':BINANCE['instrument_id'],
                  'exchange':'binance','capital_identity_digest':'wallet-proof','position_action':'OPEN',
-                 'intent':{'symbol':'NVDAUSDT','operation':'buy'},'native_side':'buy','quantity':'2'}}
+                 'intent':{'symbol':'NVDAUSDT','operation':'buy'},'native_side':'buy','quantity':'2','submitted_at':1}}
         trades=[{'orderId':11,'symbol':'NVDAUSDT','id':101,'qty':'1','price':'100',
                  'commission':'0.1','commissionAsset':'USDT','side':'BUY','positionSide':'BOTH','time':1000},
                 {'orderId':11,'symbol':'NVDAUSDT','id':102,'qty':'1','price':'101',
@@ -128,8 +128,11 @@ class NativeExecutionTest(TestCase):
         with patch('services.trading_engines.live_reconciliation.verify'),patch(
                 'services.trading_engines.live_reconciliation.observe_order',
                 return_value={'status':'FILLED','order_id':'11','filled_quantity':'2'}),patch(
-                'services.trading_engines.live_reconciliation._binance_reader',return_value=Mock(return_value=trades)):
+                'services.trading_engines.live_reconciliation._binance_reader',return_value=Mock(return_value=trades)) as reader,patch(
+                'services.trading_engines.live_reconciliation.time.time',return_value=2):
             observed=observe_equity_receipt(binding,{},root,BINANCE)
+            self.assertEqual(reader.return_value.call_args.kwargs,
+                             {'symbol':'NVDAUSDT','startTime':1000,'endTime':2000,'limit':1000})
         self.assertEqual(observed['fill_cost_status'],'COMPLETE')
         self.assertEqual(observed['fees_by_currency'],{'USDT':'0.1','BNB':'0.01'})
         child={**root,'id':'child','payload':{**root['payload'],'parent_id':'root',
@@ -403,3 +406,43 @@ class NativeExecutionTest(TestCase):
         self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders[:1]+[old],{'3'})['cancel_requests'],[])
         self.assertEqual(equity_protection_recovery(contract,prepared,'2.000001',2,orders+[old],{'3'})['cancel_requests'],[])
         self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders+[old],set())['cancel_requests'],[])
+
+    def test_binance_closed_settlement_checks_exact_fills_and_actual_assets(self):
+        from services.trading_engines.live_reconciliation import binance_equity_settlement
+        trade=lambda tid,oid,at,pnl,side: {'id':tid,'orderId':oid,'time':at,'symbol':'NVDAUSDT',
+            'positionSide':'BOTH','side':side,'qty':'1','price':'100' if side=='BUY' else '110',
+            'commission':'0.1','commissionAsset':'BNB','realizedPnl':pnl}
+        trades=[trade(1,11,1000,'0','BUY'),trade(2,12,3000,'10','SELL')]
+        receipts=[{'fill_id':f"binance:NVDAUSDT:{r['id']}",'order_id':str(r['orderId']),
+            'quantity':r['qty'],'price':r['price'],'fee':r['commission'],
+            'fee_currency':r['commissionAsset'],'venue_realized_pnl':r['realizedPnl'],'at':r['time']/1000}
+            for r in trades]
+        obs={'root':{'fill_receipts':[receipts[0]]},'close':{'fill_receipts':[receipts[1]]}}
+        projection={'status':'NATIVE_RECEIPTS_COMPLETE','quantity':'0'}
+        pnl={'symbol':'NVDAUSDT','incomeType':'REALIZED_PNL','tranId':'1','tradeId':'2',
+             'time':3000,'asset':'USDT','income':'10'}
+        funding={'symbol':'NVDAUSDT','incomeType':'FUNDING_FEE','tranId':'1','tradeId':'',
+                 'time':2000,'asset':'USDC','income':'-0.2'}
+        get=Mock(side_effect=[trades,[pnl],[funding]])
+        with patch('services.trading_engines.live_reconciliation._binance_reader',return_value=get):
+            result=binance_equity_settlement({},BINANCE,obs,projection,4)
+        self.assertEqual(result['status'],'OBSERVED')
+        self.assertEqual(result['amounts_by_type_currency'],{'REALIZED_PNL':{'USDT':'10'},'FUNDING_FEE':{'USDC':'-0.2'}})
+        self.assertIsNone(result['net_pnl_usd'])
+        self.assertTrue(result['evidence_hash'])
+        get=Mock(side_effect=[trades+[trade(3,13,2000,'0','BUY')]])
+        with patch('services.trading_engines.live_reconciliation._binance_reader',return_value=get):
+            self.assertEqual(binance_equity_settlement({},BINANCE,obs,projection,4)['reason'],
+                             'NATIVE_SETTLEMENT_LINEAGE_UNCONFIRMED')
+        get=Mock(side_effect=[trades,[],[funding]])
+        with patch('services.trading_engines.live_reconciliation._binance_reader',return_value=get):
+            self.assertEqual(binance_equity_settlement({},BINANCE,obs,projection,4)['reason'],
+                             'NATIVE_REALIZED_PNL_UNCONFIRMED')
+        get=Mock(side_effect=[trades,[pnl],[{**funding,'time':1000}]])
+        with patch('services.trading_engines.live_reconciliation._binance_reader',return_value=get):
+            self.assertEqual(binance_equity_settlement({},BINANCE,obs,projection,4)['reason'],
+                             'FUNDING_BOUNDARY_UNCONFIRMED')
+        with patch('services.trading_engines.live_reconciliation._binance_reader') as reader:
+            self.assertEqual(binance_equity_settlement({},BINANCE,obs,projection,100*86400)['reason'],
+                             'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE')
+            reader.assert_not_called()

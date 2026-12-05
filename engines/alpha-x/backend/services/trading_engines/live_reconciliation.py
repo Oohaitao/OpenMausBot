@@ -301,6 +301,87 @@ def reconcile_family(owner,account,root_id,*,lease):
     return {'root_id':root_id,'observed_orders':len(rows),
             'receipt_status':projection['status'],'orders_submitted':0}
 
+def binance_equity_settlement(wallet,item,observations,projection,now):
+    """Observe actual UM cashflow for a closed, exclusively owned native family.
+
+    A complete read window is evidence of the returned income records, not
+    proof that all delayed settlements have posted. Do not claim net PnL
+    until the funding window and final account outcome are reconciled.
+    """
+    base={'status':'UNAVAILABLE','funding_coverage':'NOT_RECONCILED',
+          'net_pnl_usd':None,'orders_authorized':False}
+    if item['venue']!='binance' or item['instrument_type']!='PERPETUAL':
+        return {**base,'reason':'NATIVE_SETTLEMENT_CURRENCY_UNCONFIRMED'}
+    if (projection['status']!='NATIVE_RECEIPTS_COMPLETE'
+            or projection.get('quantity') is None or decimal(projection['quantity'])!=0):
+        return {**base,'reason':'POSITION_NOT_RECONCILED_FLAT'}
+    receipts=[r for proof in observations.values() for r in proof.get('fill_receipts',[])]
+    if not receipts:
+        return {**base,'reason':'NO_CONFIRMED_FILLS'}
+    pair=item['venue_symbol'];prefix=f'binance:{pair}:'
+    if any(not r['fill_id'].startswith(prefix) or r.get('venue_realized_pnl') is None for r in receipts):
+        return {**base,'reason':'NATIVE_SETTLEMENT_RECEIPTS_UNAVAILABLE'}
+    expected={r['fill_id'][len(prefix):]:r for r in receipts}
+    begin=min(round(r['at']*1000) for r in receipts)
+    end=max(round(r['at']*1000) for r in receipts)
+    # PAPI income retains the most recent three months. Conservative 89-day
+    # boundary avoids treating aged-out empty replies as complete.
+    if len(expected)!=len(receipts) or not now*1000-89*86400000<=begin<=end<=now*1000:
+        return {**base,'reason':'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE'}
+    get=_binance_reader(wallet,synchronize=True)
+    trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+        symbol=pair,startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+    if trades is None or len(trades)!=len(expected):
+        return {**base,'reason':'NATIVE_SETTLEMENT_LINEAGE_UNCONFIRMED'}
+    seen=set()
+    for row in trades:
+        tid=str(row['id']);r=expected.get(tid)
+        if (not r or tid in seen or row['symbol']!=pair or row.get('positionSide')!='BOTH'
+                or str(row['orderId'])!=r.get('order_id') or round(r['at']*1000)!=int(row['time'])
+                or decimal(row['qty'])!=decimal(r['quantity'])
+                or decimal(row['price'])!=decimal(r['price'])
+                or row.get('commissionAsset')!=r['fee_currency']
+                or decimal(row['commission'])!=decimal(r['fee'])
+                or decimal(row['realizedPnl'])!=decimal(r['venue_realized_pnl'])):
+            return {**base,'reason':'NATIVE_SETTLEMENT_LINEAGE_UNCONFIRMED'}
+        seen.add(tid)
+    income=[]
+    for kind in ('REALIZED_PNL','FUNDING_FEE'):
+        rows=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/income',
+            symbol=pair,incomeType=kind,startTime=left,endTime=right,limit=1000),begin,end,limit=1000)
+        if rows is None:
+            return {**base,'reason':'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE'}
+        income.extend(rows)
+    ids=set();matched_pnl={};totals={};records=[]
+    for row in income:
+        kind=row['incomeType'];tid=str(row.get('tradeId') or '')
+        identity=(kind,str(row['tranId']))
+        at=int(row['time']);asset=row.get('asset')
+        if (row['symbol']!=pair or kind not in ('REALIZED_PNL','FUNDING_FEE') or not asset
+                or not row.get('tranId') or identity in ids):
+            return {**base,'reason':'NATIVE_SETTLEMENT_SCOPE_UNCONFIRMED'}
+        amount=decimal(row['income'])
+        if kind=='REALIZED_PNL':
+            if tid not in expected or tid in matched_pnl or amount!=decimal(expected[tid]['venue_realized_pnl']):
+                return {**base,'reason':'NATIVE_REALIZED_PNL_UNCONFIRMED'}
+            matched_pnl[tid]=amount
+        elif not begin<at<end:
+            return {**base,'reason':'FUNDING_BOUNDARY_UNCONFIRMED'}
+        ids.add(identity)
+        totals.setdefault(kind,{})
+        totals[kind][asset]=totals[kind].get(asset,decimal(0))+amount
+        records.append({'income_type':kind,'transaction_id':identity[1],'trade_id':tid or None,
+                        'currency':asset,'amount':str(amount),'at_ms':at})
+    # Zero-PnL entry fills need not have a realized-income row.
+    if any(decimal(r['venue_realized_pnl'])!=0 and tid not in matched_pnl for tid,r in expected.items()):
+        return {**base,'reason':'NATIVE_REALIZED_PNL_UNCONFIRMED'}
+    result={**base,'status':'OBSERVED','reason':None,'begin_ms':begin,'end_ms':end,
+            'instrument_id':item['instrument_id'],'observed_at':now,
+            'records':sorted(records,key=lambda r:(r['at_ms'],r['income_type'],r['transaction_id'])),
+            'amounts_by_type_currency':{kind:{a:str(v) for a,v in values.items()} for kind,values in totals.items()}}
+    return {**result,'evidence_hash':digest(result)}
+
+
 def reconcile_equity_family(owner,account,root_id,*,lease):
     """Reuse the existing two-phase observation transaction for equity.
 
@@ -329,6 +410,8 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
     verify(binding,wallet)
     observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
     projection=project_equity_family(root,rows,observations,item=item)
+    if projection.get('quantity') is not None and decimal(projection['quantity'])==0:
+        projection['native_settlement']=binance_equity_settlement(wallet,item,observations,projection,int(time.time()))
     observed_at=datetime.now(timezone.utc).isoformat()
     with trading_write_engine().begin() as connection:
         current_binding,current_wallet=scope(connection,owner,account,lock=True,market_type='US_EQUITY')
@@ -395,11 +478,21 @@ def fill_receipts(source, wallet, journal, observed, *, native=False):
     if source == 'binance':
         pair = symbol if native or symbol.endswith('USDT') else symbol+'USDT'
         get = _binance_reader(wallet, synchronize=True)
-        trades = get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
-                     symbol=pair, orderId=order_id, limit=1000)
+        if native:
+            # PAPI UM documents symbol/time windows, not orderId. Query the
+            # original submitted interval and filter by actual orderId locally.
+            submitted=payload.get('submitted_at')
+            if submitted is None:
+                return None
+            trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+                symbol=pair,startTime=left,endTime=right,limit=1000),
+                int(submitted*1000),int(time.time()*1000),limit=1000)
+        else:
+            trades=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
+                       symbol=pair,orderId=order_id,limit=1000)
         if not isinstance(trades,list):
             return None
-        if len(trades)>=1000:
+        if not native and len(trades)>=1000:
             trades=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/userTrades',
                 symbol=pair,startTime=left,endTime=right,limit=1000),
                 int(payload['submitted_at']*1000),int(time.time()*1000),limit=1000)
@@ -413,7 +506,8 @@ def fill_receipts(source, wallet, journal, observed, *, native=False):
             return None
         return [{'fill_id':f"binance:{pair}:{row['id']}",'quantity':str(row['qty']),
                  'price':str(row['price']),'fee':str(row['commission']),'at':int(row['time'])/1000,
-                 **({'fee_currency':row['commissionAsset'],'order_id':str(order_id)} if native else {})}
+                 **({'fee_currency':row['commissionAsset'],'order_id':str(order_id),
+                     'venue_realized_pnl':str(row['realizedPnl']) if row.get('realizedPnl') is not None else None} if native else {})}
                 for row in matched]
     if source != 'hyperliquid':
         raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
@@ -433,7 +527,8 @@ def fill_receipts(source, wallet, journal, observed, *, native=False):
         return None
     return [{'fill_id':f"hyperliquid:{symbol}:{row['tid']}",'quantity':str(row['sz']),
              'price':str(row['px']),'fee':str(row['fee']),'at':int(row['time'])/1000,
-             **({'fee_currency':row['feeToken'],'order_id':str(order_id)} if native else {})}
+             **({'fee_currency':row['feeToken'],'order_id':str(order_id),
+                 'venue_closed_pnl':str(row['closedPnl']) if row.get('closedPnl') is not None else None} if native else {})}
             for row in matched]
 
 
