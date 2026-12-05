@@ -231,13 +231,14 @@ def run_equity_research(connection, request, snapshot, job):
     if holdout := job['result'].get('holdout'):
         reservation = {**holdout, 'fee_rate': request.fee_rate, 'slippage': request.slippage,
                        'initial_equity': snapshot['initial_equity'], 'risk_policy_hash': digest(snapshot['risk'])}
-        return replay_equity_holdout(
+        report = replay_equity_holdout(
             connection, product, strategy, features, reservation=reservation, start=request.start, end=request.end,
             as_of=int(time.time()), initial=snapshot['initial_equity'], fee_rate=request.fee_rate,
             slippage=request.slippage, risk_policy=snapshot['risk'],
             requires_issuer_actions=request.topic_key == 'ES04' or 'SEC_FILING_EVENT' in request.names,
             expected_baseline=baseline,
-        ), None
+        )
+        return {**report, 'benchmark_baseline': baselines['benchmark_baseline']}, None
     report = equity_backtest(
         connection, product, strategy, features, start=request.start, end=request.end, as_of=evidence['known_at'],
         initial=snapshot['initial_equity'], fee_rate=request.fee_rate, slippage=request.slippage, risk_policy=snapshot['risk'],

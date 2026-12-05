@@ -1,5 +1,6 @@
 """Approval against the original immutable evaluation and account policy records."""
 import json
+import math
 import time
 from datetime import datetime, timezone
 from typing import Literal
@@ -246,16 +247,133 @@ def _equity_evidence(connection, owner, account, version_id, *, lock=False):
             'metrics': segment.get('metrics') if segment else None}
 
 
+def _equity_oos_blockers(evidence, row, now):
+    if row is None:
+        return ['EQUITY_LIVE_OOS_REQUIRED']
+    reservation = row['reservation']
+    start, end, reserved_at, cutoff = (reservation.get(key) for key in
+                                      ('start', 'end', 'reserved_at', 'training_cutoff'))
+    if not all(type(value) is int for value in (start, end, reserved_at, cutoff)) or not 0 < cutoff <= reserved_at < start < end:
+        return ['EQUITY_LIVE_OOS_BINDING_MISMATCH']
+    if now < end:
+        return ['EQUITY_LIVE_OOS_PENDING']
+    report = row['report']
+    if report is None:
+        return ['EQUITY_LIVE_OOS_RUN_REQUIRED']
+    training = evidence['report']
+    instrument = evidence['definition']['instrument_id']
+    identity = {'strategy_version_id': evidence['strategy_version_id'], 'definition_hash': evidence['definition_hash'],
+                'instrument_id': instrument, 'training_job_id': training.get('research_job_id'),
+                'training_dataset_hash': training.get('dataset_hash'), 'training_cost_model_hash': training.get('cost_model_hash'),
+                'evaluator_version': training.get('evaluator_version'), 'baseline': training.get('baseline')}
+    submitted = row['submitted_reservation'] or {}
+    if (not identity['baseline'] or any(reservation.get(key) != value for key, value in identity.items())
+            or not reservation.get('holdout_id')
+            or any(submitted.get(key) != value for key, value in reservation.items())
+            or not reservation.get('validation_plan_hash')
+            or (training.get('windows', {}).get('rolling_replay') or [None])[-1] != cutoff):
+        return ['EQUITY_LIVE_OOS_BINDING_MISMATCH']
+    proof = {key: reservation[key] for key in ('holdout_id', 'reserved_at', 'training_cutoff',
+                                              'training_dataset_hash', 'validation_plan_hash')}
+    if (report.get('state') != 'REPLAYED' or report.get('qualified') is not True
+            or report.get('out_of_sample') is not True or report.get('independent') is not True
+            or report.get('evidence_kind') != 'FUTURE_HOLDOUT_REPLAY'
+            or report.get('qualification_blockers') != []
+            or report.get('validation_independence') != {**proof, 'independent': True, 'selection_consumed': False}):
+        return ['EQUITY_LIVE_OOS_NOT_QUALIFIED']
+    if (report.get('holdout') != proof or report.get('market_type') != 'US_EQUITY'
+            or report.get('strategy_hash') != identity['definition_hash'] or report.get('instrument_id') != instrument
+            or report.get('baseline') != identity['baseline'] or report.get('evaluator_version') != identity['evaluator_version']
+            or report.get('benchmark_baseline') != training.get('benchmark_baseline')
+            or report.get('windows', {}).get('oos') != [start, end]
+            or not report.get('dataset_hash') or report['dataset_hash'] == identity['training_dataset_hash']
+            or not report.get('cost_model_hash')):
+        return ['EQUITY_LIVE_OOS_BINDING_MISMATCH']
+    thresholds = training.get('train_gate', {}).get('thresholds', {})
+    segment = report.get('segments', {}).get('oos') or {}
+    ledger = segment.get('capital_ledger') or {}
+    initial, ending = ledger.get('initial_equity'), ledger.get('ending_equity')
+    count = (segment.get('metrics') or {}).get('trade_count')
+    minimum = thresholds.get('minimum_total_trades')
+    floor = thresholds.get('minimum_final_net_return_percent')
+    if (type(count) is not int or type(minimum) is not int or minimum < 1 or count < minimum
+            or not all(type(value) in (int, float) and math.isfinite(value) for value in (initial, ending, floor))
+            or initial <= 0 or (ending / initial - 1) * 100 < floor):
+        return ['EQUITY_LIVE_OOS_PERFORMANCE_INSUFFICIENT']
+    return []
+
+
+def equity_live_review_evidence(connection, owner, account, version_id, *, evidence=None):
+    from services.validation_exposure import EQUITY_RESERVATION
+
+    if evidence is None:
+        evidence = _equity_evidence(connection, owner, account, version_id)
+    training = evidence['report']
+    values = {'owner': owner, 'account': account, 'version': version_id, 'reason': EQUITY_RESERVATION,
+              'definition': evidence['definition_hash'], 'training_dataset': training.get('dataset_hash')}
+    row = connection.execute(text("""
+        SELECT exposure.payload AS reservation, job.id AS job_id, job.result->'report' AS report,
+               job.result->'holdout' AS submitted_reservation
+        FROM adaptive_validation_exposures exposure
+        LEFT JOIN LATERAL (
+            SELECT id, result FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND state='COMPLETED'
+              AND result->>'operation'='EQUITY_HOLDOUT' AND result->'holdout'->>'holdout_id'=exposure.id
+            ORDER BY finished_at DESC,id DESC LIMIT 1
+        ) job ON TRUE
+        WHERE exposure.owner_id=:owner AND exposure.strategy_version_id=:version
+          AND exposure.payload->>'account_id'=CAST(:account AS text)
+          AND exposure.payload->>'exposure_reason'=:reason
+          AND exposure.payload->>'definition_hash'=:definition
+          AND exposure.payload->>'training_dataset_hash'=:training_dataset
+        ORDER BY exposure.created_at,exposure.id LIMIT 1
+    """), values).mappings().one_or_none()
+    oos_blockers = _equity_oos_blockers(evidence, row, int(time.time()))
+    blockers = [reason for reason in evidence['blockers'] if reason != 'EQUITY_SHADOW_ACCOUNT_REQUIRED']
+    if evidence['engine_type'] != 'FACTOR_DRIVEN':
+        blockers.append('EQUITY_LIVE_FACTOR_ACCOUNT_REQUIRED')
+    evidence_blockers = blockers + oos_blockers
+    admission = connection.execute(text("""
+        SELECT state,evidence FROM adaptive_execution_admissions
+        WHERE account_id=:account AND strategy_version_id=:version
+    """), values).mappings().one_or_none()
+    receipt = None
+    if not evidence_blockers:
+        report = row['report']
+        receipt = {'scope': 'US_EQUITY', 'owner_id': owner, 'account_id': account,
+                   'strategy_version_id': version_id, 'instrument_id': evidence['definition']['instrument_id'],
+                   'definition_hash': evidence['definition_hash'], 'evaluation_id': evidence['evaluation_id'],
+                   'approval_policy_hash': evidence['bundle_hash'],
+                   'training_report_hash': digest(training), 'baseline': training['baseline'],
+                   'holdout_id': row['reservation']['holdout_id'], 'holdout_job_id': row['job_id'],
+                   'holdout_report_hash': digest(report), 'holdout_window': report['windows']['oos']}
+        receipt['evidence_hash'] = digest(receipt)
+    saved = (admission['evidence'] or {}) if admission else {}
+    formal_review_id = None
+    if (receipt and evidence['version_state'] == 'APPROVED' and admission and admission['state'] == 'LIVE_ELIGIBLE'
+            and saved.get('evaluation_id') == receipt['evaluation_id'] and saved.get('equity_live_review') == receipt
+            and saved.get('review_id')):
+        formal_review_id = connection.execute(text("""
+            SELECT id FROM strategy_review_sessions
+            WHERE id=:review AND owner_id=:owner AND account_id=:account AND strategy_version_id=:version
+              AND state='APPROVED' AND closed_at IS NOT NULL
+              AND definition_hash=:definition AND evaluation_id=:evaluation AND evaluation_hash=:training_hash
+              AND decision->>'decision'='PASS_LIVE_ELIGIBLE'
+              AND decision->>'equity_live_evidence_hash'=:evidence_hash
+        """), {**values, 'review': saved['review_id'], 'evaluation': receipt['evaluation_id'],
+               'training_hash': receipt['training_report_hash'], 'evidence_hash': receipt['evidence_hash']}).scalar_one_or_none()
+    readiness = 'LIVE_ELIGIBLE' if formal_review_id else 'READY_FOR_LIVE_REVIEW' if receipt else 'BLOCKED'
+    return {'state': readiness, 'formal_review_evidence': receipt, 'formal_review_id': formal_review_id,
+            'blockers': sorted(set(evidence_blockers)) if not receipt else (
+                [] if formal_review_id else ['EQUITY_FORMAL_LIVE_ADMISSION_REQUIRED']),
+            'holdout': row['report'] if row else None, 'orders_authorized': False}
+
+
 def equity_readiness(owner, account, version_id):
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         evidence = _equity_evidence(connection, owner, account, version_id)
-        holdout = connection.execute(text("""
-            SELECT result->'report' FROM adaptive_strategy_research_jobs
-            WHERE owner_id=:owner AND account_id=:account AND state='COMPLETED'
-                AND result->>'operation'='EQUITY_HOLDOUT'
-                AND result->'holdout'->>'strategy_version_id'=:version
-            ORDER BY finished_at DESC, id DESC LIMIT 1
-        """), {'owner': owner, 'account': account, 'version': version_id}).scalar_one_or_none()
+        live = equity_live_review_evidence(connection, owner, account, version_id, evidence=evidence)
+    holdout = live.pop('holdout')
     report = evidence['report']
     configured = owns_ecosystem_dispatch()
     return {'market_type': 'US_EQUITY', 'account_id': account, 'strategy_version_id': version_id,
@@ -263,6 +381,7 @@ def equity_readiness(owner, account, version_id):
             'evaluation_id': evidence['evaluation_id'], 'gate_blockers': evidence['blockers'],
             'can_submit': configured and not evidence['blockers'], 'dispatcher_configured': configured,
             'approval_scope': 'SHADOW', 'orders_authorized': False, 'metrics': evidence['metrics'],
+            'live_admission': live,
             'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
             'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
                        'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence',
