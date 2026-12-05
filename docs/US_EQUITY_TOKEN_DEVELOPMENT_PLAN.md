@@ -156,7 +156,7 @@ OpenMausBot
 
 | ID | 优先级 | 负责人 | 任务/源码交付及完成条件 | 依赖 | 状态 | 更新 UTC / 证据或阻塞 |
 | --- | --- | --- | --- | --- | --- | --- |
-| EQ-01 | P0 | ChatGPT | 多市场模型、公共类型/API 兼容、账户市场标识；冻结契约并记录共享文件变更 | 无 | DOING | 2026-12-05 06:36 UTC；ChatGPT 领取，核对公共类型、市场路由与账户默认行为。 |
+| EQ-01 | P0 | ChatGPT | 多市场模型、公共类型/API 兼容、账户市场标识；冻结契约并记录共享文件变更 | 无 | CODE_DONE | 2026-12-05 06:41 UTC；公共市场/品种类型、账户市场列及过滤、品种目录 API、PG 增量 DDL 已提交；未运行迁移/测试/部署。 |
 | EQ-02 | P0 | ChatGPT | 真实品种目录、平台能力/权限只读核对、HIP-3 DEX 标识及研究池筛选 | EQ-01 | TODO | — |
 | EQ-03 | P0 | ChatGPT | 交易日历与底层/代币/合约会话状态，DST/假期/停牌 | EQ-01 | TODO | — |
 | EQ-04 | P0 | ChatGPT | ClickHouse 新市场数据表、现有 PG 增量迁移、Redis 键隔离；保留旧行情 | EQ-01 | TODO | — |
@@ -198,7 +198,7 @@ OpenMausBot
 
 | 记录号 | 提供者 | 消费者 | 接口/字段/约束 | 状态 |
 | --- | --- | --- | --- | --- |
-| H01 | ChatGPT | Codex, Antigravity | EQ-01 市场/品种/账户公共契约，实际 API 路由、兼容默认值及示例响应 | 待发布 |
+| H01 | ChatGPT | Codex, Antigravity | EQ-01 市场/品种/账户公共契约，实际 API 路由、兼容默认值及示例响应 | 已发布：见下方 H01 契约（EQ-01 同次提交） |
 | H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 待发布 |
 | H03 | Codex | ChatGPT, Antigravity | EQ-09–14 研究任务、因子证据、策略版本、审批及回测接口 | 待发布 |
 | H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | 待发布 |
@@ -206,6 +206,15 @@ OpenMausBot
 | H06 | Codex | ChatGPT | EQ-11/12 需要从已授权账户读取市场，并通过品种目录校验所属市场及原生标识。EQ-09/13/14 需要闭合行情的品种标识、会话状态、事件时间和有效基差，以及产品适用的成本数据，供因子与冻结回放复用。EQ-10 需要底层标识与交易品种映射，SEC CIK 属于发行人维度。 | 待 H01/H02 公布实际接口 |
 
 每条发布记录须注明实际文件/路由、请求与响应要点、缺失状态处理、变更兼容性及提交参考；本表不是已实现的 API 清单。
+
+### H01 已发布契约（EQ-01）
+
+- `shared/quant-market.ts`：`QuantMarketType` / `QuantInstrumentType` / `QuantInstrument` / `QuantInstrumentCatalog`；`quantInstrumentId(market, venue, type, venue_symbol)` 生成四段 RFC3986 percent-encoded 路径，保留原生大小写及 HIP-3 DEX 前缀（例如仅示意 `US_EQUITY/hyperliquid/PERPETUAL/xyz%3AEXAMPLE`）。不将旧 symbol 直接转换成美股 ID。venue 是场所/数据源，不扩大旧 QuantSource。数值、时间、状态见类型定义；事件/接收/生效时间为 UTC Unix 秒。
+- `GET /api/quant/market/instruments?market_type=US_EQUITY`（Python `/market/instruments`）：market_type 必填；可选 venue、instrument_id；返回 `{market_type:"US_EQUITY",status:"unavailable",instruments:[]}` 表示目录尚无记录；available 仅表示目录有记录，不代表行情新鲜或允许交易。每项 data_status 与 execution_status 独立，未知比例、乘数、币种、底层标识返回 null，真实股票执行状态固定 unavailable。目录仅存已核实产品；EQ-02 补实际产品。底层标识及事件映射由 EQ-02/10 协调，不能凭 ticker 猜测证券或发行人。
+- `GET /api/quant/accounts?market_type=US_EQUITY` 返回 `{market_type:"US_EQUITY",accounts:[]}`（没有该市场账户时），省略 market_type 默认为 CRYPTO，账户记录新增 market_type。原 `/market/catalog`、行情/研究/交易接口保留原语义；不能对它们传 US_EQUITY 或用旧 Crypto 数据填充美股。H02/H03/H04 逐步公布真实适配端点。
+- Python `services/account_scope.py:require_owned_account(account_id,user_id,connection=...,market_type="CRYPTO")` 默认只接受 Crypto 账户，返回实际 market_type；明确 market_type=None 仅用于已授权账户市场读取，后续业务必须指定自己的市场。 `services/canonical_market/source.py:require_market_instrument(market_type,instrument,connection=...)` 只返回该市场已登记品种，缺失/跨市场抛 ValueError。Codex EQ-11/12 可消费，策略绑定隔离由 EQ-13/15/16 完成。
+- `engines/alpha-x/deploy/sql/equity_market.sql` 先于新 API 发布执行，现有 accounts 默认 CRYPTO；新增 quant_market_instruments。更新 schema compatibility 账户必需列。当前仅 SQL 文件，未执行；不自动创建美股账户或启用任何 Worker。旧组合查询排除 US_EQUITY，旧账户创建仍走 CRYPTO 默认值。依赖任务完成前不接通美股交易/研究写入。原 Crypto 历史不重标记、不重写，历史 HIP-3 symbol 扁平化保留；新目录与行情库独立。
+- H05/H06 已读取：本次满足市场/账户与品种契约；会话、价格、基差、成本、研究证据、执行授权与角色状态等待 H02–H04。前端可按已发布契约接入，不允许将 unavailable 解释为 0 或调用旧 Crypto 端点替代。
 
 ## 14. 最小验收标准与证据
 
@@ -224,5 +233,6 @@ OpenMausBot
 | 2026-12-05 06:36 UTC | ChatGPT | EQ-01 | 领取；以最新 main 为基础实现公共契约，不启动 Worker 或部署。 |
 | 2026-12-05 06:37 UTC | Codex | EQ-09–14 开发准备 | 已读取 main 及既有迁移台账。EQ-11 优先复用 `server/professional-task.ts` 的机器人绑定和请求校验，市场需进入任务与工具授权。EQ-12 复用 `services/quant_memory.py` 的账户记忆、共享宏观及生命周期。EQ-10 复用 `services/news/registry.py` 的适配入口，采集落库需支持市场过滤及首次可见时间。EQ-09/13/14 复用 `services/research_dataset.py`、`services/research_topics.py`、`services/research_classic_backtest.py` 和 `services/strategy_review.py` 的冻结数据、课题、回放及审批。已登记 H06。EQ-01 开发中，H01 发布后领取 EQ-11。 |
 | 2026-12-05 06:39 UTC | Antigravity | EQ-17A 领取与 H05 登记 | 已读取最新 main、现有量化前端源码及机器人/3D 大厅 V3 视觉规范；登记前端接口需求 H05 供 EQ-01 及后续接口对齐；采用独立 worktree 开始实现 EQ-17A 无阻塞导航、市场切换与查询/状态隔离部分，保持 Crypto 默认行为不变。 |
+| 2026-12-05 06:41 UTC | ChatGPT | EQ-01 / H01 | CODE_DONE，公共契约已发布；保留三方并行记录；静态核对通过，尚未运行 SQL 或部署。后续 EQ-02/03/04。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

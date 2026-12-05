@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from quant_memory_routes import router as quant_memory_router
 from services.account_scope import list_accounts, require_owned_account
 from services.canonical_market.repository import MarketDataRepository
-from services.canonical_market.source import SOURCES, get_primary_source
+from services.canonical_market.source import SOURCES, MarketType, get_primary_source, instrument_catalog
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
     enqueue_backfill,
@@ -299,8 +299,8 @@ async def runtime_services():
 
 
 @app.get('/accounts')
-def accounts(x_quant_user_id: QuantUserId):
-    return {'accounts': list_accounts(x_quant_user_id)}
+def accounts(x_quant_user_id: QuantUserId, market_type: MarketType = 'CRYPTO'):
+    return {'accounts': list_accounts(x_quant_user_id, market_type), 'market_type': market_type}
 
 
 @app.get('/diagnostics')
@@ -389,6 +389,13 @@ def system_diagnostics(level:Literal['INFO','WARNING','ERROR']|None=None,
                        keyword:Annotated[str|None,Query(max_length=160)]=None,
                        limit:Annotated[int,Query(ge=1,le=500)]=100):
     return current_system_logs(level=level,category=category,keyword=keyword,limit=limit)
+
+
+@app.get('/market/instruments')
+def market_instruments(market_type: MarketType,
+                       venue: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+                       instrument_id: Annotated[str | None, Query(min_length=1, max_length=512)] = None):
+    return instrument_catalog(market_type, venue, instrument_id)
 
 
 @app.get('/market/catalog')

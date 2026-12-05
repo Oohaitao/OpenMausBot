@@ -36,7 +36,7 @@ def strategy_write_engine():
 # Core source schema required by the existing native readers. No initialization or repair is performed.
 CORE_READ_COLUMNS = {
     'users': ('id','is_active'),
-    'accounts': ('id','user_id','name','engine_type','execution_mode','is_active','is_deleted','current_cash','frozen_cash'),
+    'accounts': ('id','user_id','name','market_type','engine_type','execution_mode','is_active','is_deleted','current_cash','frozen_cash'),
     'system_configs': ('key','value'),
     'orders': ('id','account_id','order_no','symbol','status','filled_quantity','created_at'),
     'trades': ('id','account_id','order_id','symbol','quantity','price','commission','trade_time'),

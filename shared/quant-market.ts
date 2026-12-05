@@ -4,6 +4,43 @@ export const QUANT_PERIODS = ["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] 
 export type QuantSource = typeof QUANT_SOURCES[number];
 export type QuantPeriod = typeof QUANT_PERIODS[number];
 
+export const QUANT_MARKET_TYPES = ["CRYPTO", "US_EQUITY"] as const;
+export const QUANT_INSTRUMENT_TYPES = ["SPOT", "TOKENIZED_EQUITY", "PERPETUAL", "EQUITY_REFERENCE"] as const;
+export type QuantMarketType = typeof QUANT_MARKET_TYPES[number];
+export type QuantInstrumentType = typeof QUANT_INSTRUMENT_TYPES[number];
+
+/** Venue identifies an actual trading or data venue; QuantSource remains the legacy market source. */
+export interface QuantInstrument {
+  instrument_id: string;
+  market_type: QuantMarketType;
+  venue: string;
+  instrument_type: QuantInstrumentType;
+  venue_symbol: string;
+  venue_asset_id: string | null;
+  dex: string | null;
+  underlying_id: string | null;
+  quote_currency: string | null;
+  contract_multiplier: number | null;
+  token_ratio: number | null;
+  effective_at: number | null;
+  observed_at: number;
+  received_at: number;
+  data_status: "available" | "unavailable";
+  execution_status: "unavailable" | "not_configured" | "available";
+}
+
+export interface QuantInstrumentCatalog {
+  market_type: QuantMarketType;
+  status: "available" | "unavailable";
+  instruments: QuantInstrument[];
+}
+
+/** Full native symbol, including the HIP-3 dex prefix, is case-sensitive. */
+export function quantInstrumentId(market: QuantMarketType, venue: string, kind: QuantInstrumentType, nativeSymbol: string): string {
+  const encode = (part: string) => encodeURIComponent(part).replace(/[!'()*]/g, char => "%" + char.charCodeAt(0).toString(16).toUpperCase());
+  return [market, venue, kind, nativeSymbol].map(encode).join("/");
+}
+
 export interface QuantLiveMarket {
   source: QuantSource;
   environment: "mainnet";
@@ -108,6 +145,7 @@ export interface QuantMarketChart {
 }
 
 export interface QuantAccount {
+  market_type?: QuantMarketType;
   id: number;
   name: string;
   account_type: string;

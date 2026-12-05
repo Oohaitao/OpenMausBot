@@ -1,4 +1,4 @@
-import type { QuantSource } from "./quant-market";
+import type { QuantSource, QuantMarketType, QuantInstrumentType } from "./quant-market";
 
 type Money = string | number | null;
 export type SnapshotAvailability = "available" | "not_configured" | "unavailable";
@@ -6,6 +6,9 @@ export type PortfolioSource = QuantSource | "ledger";
 export type PositionCoverage = Partial<Record<QuantSource, "available" | "partial" | "not_configured" | "unavailable">>;
 
 export interface TradingPosition {
+  market_type?: QuantMarketType;
+  instrument_id?: string;
+  instrument_type?: QuantInstrumentType;
   id: number | string;
   symbol: string;
   side: "long" | "short";
@@ -30,6 +33,9 @@ export interface TradingEquity {
 }
 
 export interface TradingOrder {
+  market_type?: QuantMarketType;
+  instrument_id?: string;
+  instrument_type?: QuantInstrumentType;
   id: number;
   order_no: string;
   symbol: string;
@@ -43,6 +49,9 @@ export interface TradingOrder {
 }
 
 export interface ObservedTradingOrder {
+  market_type?: QuantMarketType;
+  instrument_id?: string;
+  instrument_type?: QuantInstrumentType;
   id: string;
   order_id: string;
   source: QuantSource;
@@ -57,6 +66,9 @@ export interface ObservedTradingOrder {
 }
 
 export interface TradingFill {
+  market_type?: QuantMarketType;
+  instrument_id?: string;
+  instrument_type?: QuantInstrumentType;
   id: number;
   order_id: number | string | null;
   symbol: string;
@@ -68,6 +80,7 @@ export interface TradingFill {
 }
 
 interface TraderAccount {
+  market_type?: QuantMarketType;
   id: number;
   engine_type: string;
   execution_mode: string;

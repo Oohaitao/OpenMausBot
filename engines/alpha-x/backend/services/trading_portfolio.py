@@ -175,7 +175,7 @@ def portfolio(owner, account_id):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection)
         account = row(connection, '''
-            SELECT id, name, account_type, engine_type, execution_mode, is_active = 'true' AS is_active,
+            SELECT id, name, account_type, engine_type, execution_mode, market_type, is_active = 'true' AS is_active,
                 auto_trading_enabled = 'true' AS auto_trading_enabled, currency.initial_capital,
                 currency.current_cash, currency.frozen_cash
             FROM accounts AS currency WHERE id = :account
@@ -223,10 +223,10 @@ def portfolio_overview(owner):
     """Owned dashboard accounts, with each venue and ledger shown separately."""
     with read_engine().connect() as connection:
         accounts=rows(connection,"""
-            SELECT a.id,a.name,a.engine_type,a.execution_mode,a.is_active='true' AS is_active,
+            SELECT a.id,a.name,a.engine_type,a.execution_mode,a.market_type,a.is_active='true' AS is_active,
                    a.initial_capital,a.show_on_dashboard
             FROM accounts a JOIN users u ON u.id=a.user_id
-            WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true'
+            WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true' AND a.market_type='CRYPTO'
             ORDER BY a.id
         """,{'owner':owner})
         ids=[item['id'] for item in accounts]

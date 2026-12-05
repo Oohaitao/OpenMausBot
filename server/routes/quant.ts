@@ -2,12 +2,14 @@ import { z } from "zod";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorEffectiveness, type FactorHistory } from "../../shared/quant-factors.ts";
-import { QUANT_PERIODS, QUANT_SOURCES, type QuantMarketChart } from "../../shared/quant-market.ts";
+import { QUANT_PERIODS, QUANT_SOURCES, QUANT_MARKET_TYPES, type QuantMarketChart } from "../../shared/quant-market.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { QUANT_WORKBENCH_ACTIONS } from "../drivers/agents-quant-workbench.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const source = z.enum(QUANT_SOURCES);
+const marketType = z.enum(QUANT_MARKET_TYPES);
+const instrumentCatalogQuery = z.object({market_type:marketType,venue:z.string().min(1).max(64).optional(),instrument_id:z.string().min(1).max(512).optional()}).strict();
 const symbol = z.string().max(48).regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]*$/);
 const catalogQuery = z.object({ source: source.optional() }).strict();
 const collectionQuery = catalogQuery.extend({ days: z.enum(["1", "7", "30"]).optional() });
@@ -350,6 +352,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
       name: z.enum(["research.py", "manifest.json", "result.json", "stdout.log", "stderr.log", "done.json", "diagnostics.json"]),
     }), account: true },
   "/api/quant/strategy/research-job": { upstream: "/strategy/research-job", query: strategyResearchJob, account: true },
+  "/api/quant/market/instruments": { upstream: "/market/instruments", query: instrumentCatalogQuery },
   "/api/quant/market/catalog": { upstream: "/market/catalog", query: catalogQuery },
   "/api/quant/collection/status": { upstream: "/collection/status", query: collectionQuery },
   "/api/quant/collection/timeline": { upstream: "/collection/timeline", query: snapshotsQuery.omit({ symbol: true }), account: true },
@@ -368,7 +371,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/settings/services": {upstream:"/settings/services",query:emptyQuery},
   "/api/quant/settings/compatibility": {upstream:"/settings/compatibility",query:emptyQuery},
   "/api/quant/settings/connections": {upstream:"/settings/connections",query:emptyQuery},
-  "/api/quant/accounts": { upstream: "/accounts", query: emptyQuery, account: true },
+  "/api/quant/accounts": { upstream: "/accounts", query: z.object({market_type:marketType.optional()}).strict(), account: true },
   "/api/quant/diagnostics/system": {upstream:"/diagnostics/system",query:z.object({level:z.enum(["INFO","WARNING","ERROR"]).optional(),category:z.enum(["price_update","system_error","system_event"]).optional(),keyword:z.string().max(160).optional(),limit:numericQuery.optional()}).strict()},
   "/api/quant/diagnostics": {upstream:"/diagnostics",query:diagnosticQuery,account:true},
   "/api/quant/diagnostics/stream": {upstream:"/diagnostics/stream",query:diagnosticQuery,account:true},
