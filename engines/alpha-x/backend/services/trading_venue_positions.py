@@ -226,11 +226,11 @@ def canonical_identity(source, wallet):
     return identifier
 
 
-def observe_order(source, wallet, symbol, client_id):
+def observe_order(source, wallet, symbol, client_id, *, native=False):
     if source == 'binance':
         get = _binance_reader(wallet, synchronize=True)
         symbol = symbol.upper()
-        pair = symbol if symbol.endswith('USDT') else symbol + 'USDT'
+        pair = symbol if native or symbol.endswith('USDT') else symbol + 'USDT'
         order = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/order', symbol=pair, origClientOrderId=client_id)
         if order['clientOrderId'] != client_id or order['symbol'] != pair:
             raise ValueError('BINANCE_ORDER_IDENTITY_MISMATCH')
@@ -248,7 +248,13 @@ def observe_order(source, wallet, symbol, client_id):
             raise ValueError('HYPERLIQUID_ORDER_IDENTITY_MISMATCH')
         identifier, status = str(order['oid']), result['status']
         size = _number(order['origSz'])
-        filled = size if status == 'filled' else max(Decimal(0), size - _number(order['sz']))
+        if native:
+            remaining=_number(order['sz'])
+            if size is None or remaining is None or not 0<=remaining<=size or (status=='filled' and remaining!=0):
+                raise ValueError('HYPERLIQUID_ORDER_QUANTITY_INVALID')
+            filled=size-remaining
+        else:
+            filled = size if status == 'filled' else max(Decimal(0), size - _number(order['sz']))
     return {'status': status, 'order_id': identifier, 'filled_quantity': str(filled)}
 
 

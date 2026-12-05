@@ -289,3 +289,165 @@ def exchange_adapter(binding,wallet,guard,*,owned_protection_ids,timeout):
     if binding['exchange']=='hyperliquid':
         return HyperliquidAdaptiveAdapter(binding,wallet,guard,owned_protection_ids=owned_protection_ids,timeout=timeout)
     raise ValueError('ADAPTIVE_EXCHANGE_ADAPTER_NOT_READY')
+
+
+def equity_native_contract(item, venue_meta):
+    """Freeze a registered perpetual's native identity against fresh venue metadata.
+
+    No wallet, private key, execution permission or exchange write in this path.
+    venue_meta is the actual Binance symbol row, or HL perpDexs + DEX meta.
+    """
+    from services.canonical_market.source import instrument_id
+    if (item['market_type']!='US_EQUITY' or item['instrument_type']!='PERPETUAL'
+            or not item.get('underlying_id')):
+        raise ValueError('EQUITY_NATIVE_PERPETUAL_REQUIRED')
+    venue,symbol=item['venue'],item['venue_symbol']
+    if item['instrument_id']!=instrument_id('US_EQUITY',venue,'PERPETUAL',symbol):
+        raise ValueError('EQUITY_NATIVE_IDENTITY_MISMATCH')
+    if venue=='binance':
+        row=venue_meta
+        if (row['symbol']!=symbol or item['venue_asset_id']!=symbol
+                or row['contractType']!='TRADIFI_PERPETUAL' or row.get('underlyingType')!='EQUITY'
+                or row['quoteAsset']!=item['quote_currency'] or row['status']!='TRADING'):
+            raise ValueError('EQUITY_NATIVE_IDENTITY_MISMATCH')
+        return {'venue':venue,'instrument_id':item['instrument_id'],'symbol':symbol,
+                'asset':symbol,'precision':BinanceTradingClient.precision_from_symbol(row),
+                'filters':{f['filterType']:f for f in row['filters']},
+                'contract_multiplier':item.get('contract_multiplier')}
+    if venue!='hyperliquid':
+        raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
+    dex=item.get('dex')
+    dexes=venue_meta['dexes']
+    matches=[i for i,d in enumerate(dexes) if d and d['name']==dex and i>0]
+    if not dex or len(matches)!=1 or not symbol.startswith(dex+':'):
+        raise ValueError('EQUITY_NATIVE_DEX_MISMATCH')
+    rows=venue_meta['meta']['universe']
+    matched=[(i,r) for i,r in enumerate(rows) if r['name']==symbol and not r.get('isDelisted')]
+    if len(matched)!=1:
+        raise ValueError('EQUITY_NATIVE_IDENTITY_MISMATCH')
+    index,row=matched[0]
+    asset=100000+matches[0]*10000+index
+    if str(asset)!=str(item['venue_asset_id']) or item.get('contract_multiplier')!=1:
+        raise ValueError('EQUITY_NATIVE_ASSET_MISMATCH')
+    decimals=int(row['szDecimals'])
+    if not 0<=decimals<=6:
+        raise ValueError('LIVE_EXCHANGE_PRECISION_UNAVAILABLE')
+    return {'venue':venue,'instrument_id':item['instrument_id'],'symbol':symbol,'dex':dex,'asset':asset,
+            'sz_decimals':decimals,'max_leverage':int(row['maxLeverage']),
+            'only_isolated':row.get('onlyIsolated') is True,'contract_multiplier':1}
+
+
+def _equity_hl_price(price,decimals,*,up):
+    from decimal import Decimal,ROUND_DOWN,ROUND_UP
+    px=decimal(price)
+    if not px.is_finite() or px<=0:
+        raise ValueError('LIVE_NORMALIZED_ORDER_INVALID')
+    # Integer prices are allowed regardless of significant figures. Otherwise
+    # at most five significant figures and 6-szDecimals decimal places.
+    exponent=min(0,max(px.adjusted()-4,decimals-6))
+    tick=Decimal(10)**exponent
+    rounded=(px/tick).to_integral_value(rounding=ROUND_UP if up else ROUND_DOWN)*tick
+    if rounded<=0:
+        raise ValueError('LIVE_ORDER_BELOW_EXCHANGE_PRECISION')
+    return rounded
+
+
+def prepare_equity_ioc(contract,side,quantity,reference,slippage,client_id,*,closing):
+    """Return unsigned request/action only. The existing LIVE gate is not invoked."""
+    from decimal import ROUND_DOWN
+    import re
+    q,ref,slip=map(decimal,(quantity,reference,slippage))
+    if (side not in ('buy','sell') or not isinstance(client_id,str)
+            or not re.fullmatch(r'[A-Za-z0-9_:-]{1,36}',client_id)
+            or not all(v.is_finite() for v in (q,ref,slip)) or min(q,ref)<=0 or not 0<=slip<1):
+        raise ValueError('LIVE_NORMALIZED_ORDER_INVALID')
+    bound=ref*(1+slip if side=='buy' else 1-slip)
+    if contract['venue']=='binance':
+        params=BinanceTradingClient.ioc_parameters(contract['symbol'],side,q,bound,
+                    contract['precision'],closing,client_id)
+        validate_equity_binance_bounds(contract,params['quantity'],params['price'])
+        return {'market_type':'US_EQUITY','instrument_id':contract['instrument_id'],
+                'transport':'BINANCE_PAPI_UM','method':'POST','endpoint':'/papi/v1/um/order',
+                'parameters':params,'quantity':params['quantity'],'limit_price':params['price'],
+                'client_order_id':client_id,'orders_authorized':False,
+                'contract_units_confirmed':contract['contract_multiplier']==1}
+    if contract['venue']!='hyperliquid':
+        raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
+    from hyperliquid.utils.signing import order_request_to_order_wire,order_wires_to_order_action
+    decimals=contract['sz_decimals']
+    step=decimal(10)**(-decimals)
+    size=(q/step).to_integral_value(rounding=ROUND_DOWN)*step
+    px=_equity_hl_price(bound,decimals,up=side=='sell')
+    if size<=0 or (px-bound)*(1 if side=='buy' else -1)>0:
+        raise ValueError('LIVE_ROUNDED_PRICE_EXCEEDS_SLIPPAGE')
+    wire=order_request_to_order_wire({'coin':contract['symbol'],'is_buy':side=='buy',
+        'sz':float(size),'limit_px':float(px),'order_type':{'limit':{'tif':'Ioc'}},
+        'reduce_only':closing,'cloid':HyperliquidAdaptiveAdapter.cloid(client_id)},contract['asset'])
+    return {'market_type':'US_EQUITY','instrument_id':contract['instrument_id'],
+            'transport':'HYPERLIQUID_HIP3','action':order_wires_to_order_action([wire]),
+            'quantity':str(size),'limit_price':str(px),'client_order_id':client_id,
+            'orders_authorized':False,'contract_units_confirmed':True}
+
+def validate_equity_binance_bounds(contract,quantity,price):
+    q,px=map(decimal,(quantity,price))
+    lot=contract['filters']['LOT_SIZE'];limits=contract['filters']['PRICE_FILTER']
+    if (not decimal(lot['minQty'])<=q<=decimal(lot['maxQty'])
+            or (decimal(limits['minPrice'])>0 and px<decimal(limits['minPrice']))
+            or (decimal(limits['maxPrice'])>0 and px>decimal(limits['maxPrice']))):
+        raise ValueError('EQUITY_NATIVE_ORDER_FILTER_LIMIT')
+
+
+def prepare_equity_protection(contract,position_quantity,reference,stop,take,client_id,slippage):
+    """Prepare paired reduce-only protection for a confirmed native position size.
+
+    This is not exchange acceptance or proof of protection. The future writer
+    must use the original owned-order checks and recovery path.
+    """
+    from decimal import ROUND_UP,ROUND_DOWN
+    q,ref,sl,tp,slip=map(decimal,(position_quantity,reference,stop,take,slippage))
+    if not all(v.is_finite() for v in (q,ref,sl,tp,slip)) or not q or min(ref,sl,tp)<=0 or not 0<=slip<1:
+        raise ValueError('LIVE_NORMALIZED_ORDER_INVALID')
+    long=q>0;side='sell' if long else 'buy'
+    sign=1 if long else -1
+    if (ref-sl)*sign<=0 or (tp-ref)*sign<=0 or not client_id:
+        raise ValueError('EQUITY_PROTECTION_DIRECTION')
+    size=abs(q)
+    result={'market_type':'US_EQUITY','instrument_id':contract['instrument_id'],
+            'orders_authorized':False,'protected':False,'status':'PREPARED_ONLY'}
+    if contract['venue']=='binance':
+        precision=contract['precision']
+        tick=precision['tick_size'];step=precision['step_size']
+        if size%step:
+            raise ValueError('LIVE_PROTECTION_QUANTITY_PRECISION_MISMATCH')
+        # Tighten rather than widen stop on tick rounding; preserve target distance.
+        triggers=[(v/tick).to_integral_value(rounding=ROUND_UP if long else ROUND_DOWN)*tick for v in (sl,tp)]
+        if (ref-triggers[0])*sign<=0 or (triggers[1]-ref)*sign<=0:
+            raise ValueError('EQUITY_PROTECTION_DIRECTION')
+        parameters=[]
+        for trigger,kind,suffix in zip(triggers,('STOP_MARKET','TAKE_PROFIT_MARKET'),('sl','tp')):
+            validate_equity_binance_bounds(contract,size,trigger)
+            parameters.append({'symbol':contract['symbol'],'side':side.upper(),'type':kind,
+                'algoType':'CONDITIONAL','quantity':str(size),'triggerPrice':str(trigger),
+                'workingType':'MARK_PRICE','reduceOnly':'true',
+                'clientAlgoId':suffix.upper()+'_'+digest(client_id+':'+suffix)[:24]})
+        return {**result,'transport':'BINANCE_PAPI_UM','endpoint':'/papi/v1/um/algo/order',
+                'parameters':parameters}
+    if contract['venue']!='hyperliquid':
+        raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')
+    from hyperliquid.utils.signing import order_request_to_order_wire,order_wires_to_order_action
+    decimals=contract['sz_decimals']
+    if size%(decimal(10)**(-decimals)):
+        raise ValueError('LIVE_PROTECTION_QUANTITY_PRECISION_MISMATCH')
+    triggers=[_equity_hl_price(v,decimals,up=long) for v in (sl,tp)]
+    if (ref-triggers[0])*sign<=0 or (triggers[1]-ref)*sign<=0:
+        raise ValueError('EQUITY_PROTECTION_DIRECTION')
+    wires=[]
+    for trigger,kind in zip(triggers,('sl','tp')):
+        # Separate trigger from its approved adverse execution bound.
+        bound=trigger*(1-slip if long else 1+slip)
+        px=_equity_hl_price(bound,decimals,up=long)
+        wires.append(order_request_to_order_wire({'coin':contract['symbol'],'is_buy':not long,
+            'sz':float(size),'limit_px':float(px),'reduce_only':True,
+            'order_type':{'trigger':{'triggerPx':float(trigger),'isMarket':True,'tpsl':kind}},
+            'cloid':HyperliquidAdaptiveAdapter.cloid(client_id+':'+kind)},contract['asset']))
+    return {**result,'transport':'HYPERLIQUID_HIP3','action':order_wires_to_order_action(wires)}

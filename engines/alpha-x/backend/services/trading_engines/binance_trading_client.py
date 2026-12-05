@@ -326,6 +326,11 @@ class BinanceTradingClient:
             Dict with tick_size, step_size, min_qty, min_notional
         """
         sym_info = self._get_symbol_info(symbol)
+        return self.precision_from_symbol(sym_info)
+
+
+    @staticmethod
+    def precision_from_symbol(sym_info):
         if not sym_info or sym_info.get("status") != "TRADING":
             raise ValueError('LIVE_EXCHANGE_PRECISION_UNAVAILABLE')
         result = {}
@@ -547,6 +552,50 @@ class BinanceTradingClient:
         )
 
 
+    @staticmethod
+    def ioc_parameters(binance_symbol, side, quantity, price, precision, reduce_only, client_order_id):
+        """Pure native IOC request construction shared by the transport and EQ-19."""
+        if not client_order_id or side.upper() not in ('BUY','SELL'):
+            raise ValueError('LIVE_DURABLE_CLIENT_ID_REQUIRED')
+        rounded_qty = (decimal(quantity)/precision["step_size"]).quantize(Decimal("1"), rounding=ROUND_DOWN)*precision["step_size"]
+
+        # Validate minimum quantity
+        if rounded_qty < precision["min_qty"]:
+            raise ValueError(
+                f"Quantity {rounded_qty} below minimum {precision['min_qty']} for {binance_symbol}"
+            )
+
+        # Build order params
+        params = {
+            "symbol": binance_symbol,
+            "side": side.upper(),
+            "type": "LIMIT",
+            "quantity": str(rounded_qty),
+            # ACK is the PAPI default and does not establish a fill.  RESULT
+            # returns the final state for MARKET and IOC/FOK LIMIT orders.
+            "newOrderRespType": "RESULT",
+            # Reuse the original durable journal client ID.
+            "newClientOrderId": client_order_id
+        }
+
+        if reduce_only:
+            params["reduceOnly"] = "true"
+
+        if price is None:
+            raise ValueError("Price required for LIMIT orders")
+        bound=decimal(price)
+        tick=precision['tick_size']
+        # Buy maximum and sell minimum must not exceed approved slippage.
+        rounded_price=(bound/tick).quantize(Decimal('1'),
+            rounding=ROUND_DOWN if side.upper()=='BUY' else ROUND_UP)*tick
+        params["price"] = str(rounded_price)
+        if rounded_price<=0 or (not reduce_only and rounded_price*rounded_qty<precision['min_notional']):
+            raise ValueError('LIVE_ORDER_BELOW_EXCHANGE_PRECISION')
+        params["timeInForce"] = "IOC"
+
+        return params
+
+
     def place_order(
         self,
         symbol: str,
@@ -581,44 +630,9 @@ class BinanceTradingClient:
             raise ValueError('LIVE_IOC_ORDER_REQUIRED')
         binance_symbol = self._to_binance_symbol(symbol)
 
-        # Get precision for rounding
-        precision = self._get_precision(binance_symbol)
-        rounded_qty = self._round_quantity(quantity, precision["step_size"])
-
-        # Validate minimum quantity
-        if rounded_qty < precision["min_qty"]:
-            raise ValueError(
-                f"Quantity {rounded_qty} below minimum {precision['min_qty']} for {binance_symbol}"
-            )
-
-        # Build order params
-        params = {
-            "symbol": binance_symbol,
-            "side": side.upper(),
-            "type": order_type.upper(),
-            "quantity": str(rounded_qty),
-            # ACK is the PAPI default and does not establish a fill.  RESULT
-            # returns the final state for MARKET and IOC/FOK LIMIT orders.
-            "newOrderRespType": "RESULT",
-            # Reuse the original durable journal client ID.
-            "newClientOrderId": client_order_id
-        }
-
-        if reduce_only:
-            params["reduceOnly"] = "true"
-
-        if order_type.upper() == "LIMIT":
-            if price is None:
-                raise ValueError("Price required for LIMIT orders")
-            bound=decimal(price)
-            tick=precision['tick_size']
-            # Buy maximum and sell minimum must not exceed approved slippage.
-            rounded_price=(bound/tick).quantize(Decimal('1'),
-                rounding=ROUND_DOWN if side.upper()=='BUY' else ROUND_UP)*tick
-            params["price"] = str(rounded_price)
-            if rounded_price<=0 or (not reduce_only and rounded_price*rounded_qty<precision['min_notional']):
-                raise ValueError('LIVE_ORDER_BELOW_EXCHANGE_PRECISION')
-            params["timeInForce"] = time_in_force
+        params = self.ioc_parameters(binance_symbol,side,quantity,price,
+            self._get_precision(binance_symbol),reduce_only,client_order_id)
+        rounded_qty=decimal(params["quantity"])
 
         if leverage and not reduce_only:
             if int(self.set_leverage(symbol,leverage)['leverage'])!=leverage:

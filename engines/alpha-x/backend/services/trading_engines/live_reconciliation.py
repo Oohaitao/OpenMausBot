@@ -73,6 +73,30 @@ def observe_receipt(binding,wallet,journal):
     return {**evidence,**costs}
 
 
+def observe_equity_receipt(binding,wallet,journal,item):
+    """Read an original equity order only, retaining native settlement units.
+
+    Reuse the journal's cumulative-fill assessment. No submission, wallet
+    mutation, replacement order or conversion of fee currencies by assumption.
+    """
+    from services.canonical_market.source import instrument_id
+    payload=journal['payload']
+    source=item['venue'];symbol=item['venue_symbol']
+    if (item['market_type']!='US_EQUITY' or item['instrument_type']!='PERPETUAL'
+            or source not in ('binance','hyperliquid')
+            or item['instrument_id']!=instrument_id('US_EQUITY',source,'PERPETUAL',symbol)
+            or payload.get('market_type')!='US_EQUITY' or payload.get('instrument_id')!=item['instrument_id']
+            or payload['intent']['symbol']!=symbol or payload['exchange']!=source
+            or binding['exchange']!=source or payload.get('capital_identity_digest')!=binding['canonical_identity_digest']):
+        raise ValueError('EQUITY_LIVE_RECEIPT_SCOPE_MISMATCH')
+    verify(binding,wallet)
+    observed=observe_order(source,wallet,symbol,journal['client_order_id'],native=True)
+    return {**observed,'market_type':'US_EQUITY','instrument_id':item['instrument_id'],
+            'venue_symbol':symbol,'assessment':order_evidence(journal,observed),
+            'scope':'AUTHENTICATED_ORDER_OBSERVATION','observed_at':int(time.time()),
+            'orders_authorized':False}
+
+
 def project_ledger(root,rows,observations):
     if any(proof.get('fill_cost_status')!='COMPLETE' or not proof['assessment']['terminal']
            for proof in observations.values()):
