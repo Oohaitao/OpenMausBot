@@ -257,6 +257,13 @@ class NativeExecutionTest(TestCase):
                     'filled_quantity':str(q),'fill_cost_status':'COMPLETE','fill_receipts':[
                     {'fill_id':id,'quantity':str(q),'price':str(px),'fee':'0.1','fee_currency':'USDC','at':at}]}
         observations={'root':proof(2,100,1,'a'),'child':proof(1,110,2,'b')}
+        observations['root']['fill_receipts'][0]['venue_closed_pnl']='0'
+        observations['child']['fill_receipts'][0]['venue_closed_pnl']='9.85'
+        reported=project_equity_family(root,[root,child],observations)
+        self.assertEqual(reported['venue_cashflows']['reported_realized_pnl'],'9.85')
+        self.assertEqual(reported['venue_cashflows']['fees_by_currency'],{'USDC':'0.2'})
+        self.assertIsNone(reported['native_price_accounting'])
+        self.assertIsNone(reported['net_pnl_usd'])
         result=project_equity_family(root,[root,child],observations,item=HL)
         self.assertEqual(result['native_price_accounting']['realized_gross_price_pnl'],'10')
         self.assertEqual(result['native_price_accounting']['average_entry_price'],'100')
@@ -283,7 +290,8 @@ class NativeExecutionTest(TestCase):
                 lr,'trading_write_engine',return_value=writer),patch.object(lr,'scope',return_value=(binding,{})),patch.object(
                 lr,'family',return_value=(root,[root])),patch.object(lr,'verify'),patch.object(
                 lr,'observe_equity_receipt',return_value=proof) as observe,patch(
-                'services.canonical_market.source.require_market_instrument',return_value=HL):
+                'services.canonical_market.source.require_market_instrument',return_value=HL),patch.object(
+                lr,'_hyperliquid_address',return_value='offline'),patch.object(lr,'read_windows',return_value=[]):
             result=lr.reconcile_equity_family(1,1,'root',lease=lease)
             self.assertEqual(result['orders_submitted'],0)
             self.assertEqual(result['receipt_status'],'NATIVE_RECEIPTS_COMPLETE')

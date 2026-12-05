@@ -392,7 +392,8 @@ export interface QuantMarketCapitalObservation {
     spot_balances?:{coin:string;token:number|null;total:Money;hold:Money}[]|null;
     positions?:{venue:string;venue_symbol:string;dex:string|null;quantity:Money;mark_price:Money;observed_at:number;
       instrument_id:string|null;market_type:QuantMarketType|null;underlying_id?:string|null;position_side?:string|null;gross_notional_usd:Money;
-      valuation_at?:number;fx_observed_at?:number}[];
+      entry_price?:Money;venue_reported_unrealized_pnl?:Money;pnl_currency?:string|null;
+      venue_reported_margin?:Money;valuation_at?:number;fx_observed_at?:number}[];
     orders?:{venue:string;venue_symbol:string;dex:string|null;order_id:string;quantity:Money;price:Money;
       reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null;underlying_id?:string|null;
       price_kind:"LIMIT"|"CONDITIONAL"|"OTHER";order_scope:"REGULAR"|"ALGO";observed_at:number;

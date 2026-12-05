@@ -208,7 +208,10 @@ def observe_binance(wallet):
         q=decimal(row['positionAmt'])
         if q:
             positions.append({**native_position('binance',row['symbol'],q,row.get('markPrice'),int(time())),
-                              'position_side':row.get('positionSide')})
+                              'position_side':row.get('positionSide'),
+                              'entry_price':optional_decimal(row.get('entryPrice')),
+                              'venue_reported_unrealized_pnl':optional_decimal(row.get('unRealizedProfit')),
+                              'pnl_currency':'USDT' if row['symbol'].endswith('USDT') else None})
     orders=[]
     for row in get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/openOrders'):
         remaining=max(decimal(0),decimal(row['origQty'])-decimal(row.get('executedQty','0')))
@@ -253,7 +256,11 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
                     mark=abs(decimal(row['positionValue'])/q) if row.get('positionValue') is not None else None
                     symbol=row['coin']
                     if dex and ':' not in symbol: symbol=dex+':'+symbol
-                    positions.append(native_position('hyperliquid',symbol,q,mark,int(time()),dex=dex))
+                    positions.append({**native_position('hyperliquid',symbol,q,mark,int(time()),dex=dex),
+                        'entry_price':optional_decimal(row.get('entryPx')),
+                        'venue_reported_unrealized_pnl':optional_decimal(row.get('unrealizedPnl')),
+                        'pnl_currency':'USDC' if (collateral_tokens or {}).get(dex)==0 else None,
+                        'venue_reported_margin':optional_decimal(row.get('marginUsed'))})
             for row in _hyperliquid_info('frontendOpenOrders',address,dex):
                 symbol=row['coin']
                 if dex and ':' not in symbol and not symbol.startswith('@'): symbol=dex+':'+symbol

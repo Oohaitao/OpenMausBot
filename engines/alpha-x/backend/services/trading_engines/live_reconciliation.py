@@ -126,6 +126,8 @@ def project_equity_family(root,rows,observations,*,item=None):
     if len({row['id'] for row in rows})!=len(rows) or root['id'] not in {row['id'] for row in rows}:
         raise ValueError('EQUITY_LIVE_FAMILY_INVALID')
     total=decimal(0);fees={};fill_ids=set();complete=True;ordered_fills=[]
+    reported_pnl=decimal(0);pnl_count=0
+    pnl_field='venue_closed_pnl' if base.get('exchange')=='hyperliquid' else 'venue_realized_pnl'
     direction=1 if base['intent']['operation']=='buy' else -1
     for row in rows:
         p=row['payload'];proof=observations.get(row['id'])
@@ -154,13 +156,21 @@ def project_equity_family(root,rows,observations,*,item=None):
             currency=receipt['fee_currency']
             fees[currency]=fees.get(currency,decimal(0))+decimal(receipt['fee'])
             ordered_fills.append((row,receipt))
+            if receipt.get(pnl_field) is not None:
+                reported_pnl+=decimal(receipt[pnl_field])
+                pnl_count+=1
     if total<0:
         raise ValueError('LIVE_POSITION_REDUCTION_EXCEEDS_OWNERSHIP')
     result={'status':'NATIVE_RECEIPTS_COMPLETE' if complete else 'FILL_COST_RECONCILIATION_REQUIRED',
             'instrument_id':instrument,'quantity':str(total*direction),
             'fees_by_currency':{k:str(v) for k,v in fees.items()},'fill_count':len(fill_ids),
             'funding_coverage':'NOT_RECONCILED','net_pnl_usd':None,'orders_authorized':False,
-            'native_price_accounting':None}
+            'native_price_accounting':None,
+            'venue_cashflows':{'source':base.get('exchange'),
+                'reported_pnl_field':'closedPnl' if pnl_field=='venue_closed_pnl' else 'realizedPnl',
+                'reported_realized_pnl':str(reported_pnl) if pnl_count else None,
+                'reported_pnl_fill_count':pnl_count,'fill_count':len(fill_ids),
+                'fees_by_currency':{k:str(v) for k,v in fees.items()}}}
     if complete and item and item['instrument_id']==instrument and item.get('contract_multiplier')==1:
         # Use the shared position kernel for average-cost gross price PnL.
         # Keep fees in actual fee currencies, not in the product quote currency.
@@ -291,7 +301,13 @@ def reconcile_family(owner,account,root_id,*,lease):
         for row in current_rows:
             payload={**row['payload'],'native_reconciliation':observations[row['id']]}
             if row['id']==root_id:
-                payload['native_fill_ledger']=projection
+                # Never replace a recovery lane's recorded settlement or risk
+                # outcome with a read-only display projection.
+                prior=row['payload'].get('native_fill_ledger') or {}
+                if prior:
+                    payload['native_fill_ledger']={**prior,'venue_cashflows':projection.get('venue_cashflows')}
+                else:
+                    payload['native_fill_ledger']=projection
             connection.execute(text("""
                 UPDATE adaptive_execution_journal SET payload=CAST(:payload AS json),updated_at=:at
                 WHERE id=:id AND account_id=:account
@@ -540,9 +556,41 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
         frozen=digest(rows)
     verify(binding,wallet)
     observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
-    projection=project_equity_family(root,rows,observations,item=item)
-    if projection.get('quantity') is not None and decimal(projection['quantity'])==0:
-        projection['native_settlement']=native_equity_settlement(wallet,item,observations,projection,int(time.time()))
+    projection=project_equity_family(root,rows,observations)
+    # A display refresh reads actual funding, without downloading the same
+    # authenticated fills again or reconstructing the exchange's settlement.
+    receipts=[r for proof in observations.values() for r in proof.get('fill_receipts',[])]
+    cashflows=projection.get('venue_cashflows')
+    if cashflows is not None and receipts:
+        cashflows['reported_pnl_currency']=(item.get('quote_currency') if item['venue']=='binance'
+            else 'USDC' if item.get('venue_metadata',{}).get('collateral_token_index')==0 else None)
+        begin=min(round(r['at']*1000) for r in receipts)
+        end=max(round(r['at']*1000) for r in receipts) if projection['quantity']=='0' else int(time.time()*1000)
+        symbol=item['venue_symbol']
+        try:
+            if item['venue']=='binance':
+                get=_binance_reader(wallet,synchronize=True)
+                funding=read_windows(lambda left,right:get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/income',
+                    symbol=symbol,incomeType='FUNDING_FEE',startTime=left,endTime=right,limit=1000),
+                    begin,end,limit=1000)
+                records=None if funding is None else {
+                    str(r['tranId']):{'at_ms':int(r['time']),'currency':r['asset'],'amount':r['income']}
+                    for r in funding if r['symbol']==symbol and r['incomeType']=='FUNDING_FEE'}
+            else:
+                address=_hyperliquid_address(wallet)
+                funding=read_windows(lambda left,right:_payload(requests.post(HYPERLIQUID_INFO,json={
+                    'type':'userFunding','user':address,'startTime':left,'endTime':right},
+                    timeout=REQUEST_TIMEOUT,allow_redirects=False)),begin,end,limit=500)
+                records=None if funding is None else {
+                    f"{r['time']}:{r['hash']}":{'at_ms':int(r['time']),'currency':'USDC' if item.get('venue_metadata',{}).get('collateral_token_index')==0 else None,
+                        'amount':r['delta']['usdc']}
+                    for r in funding if r['delta'].get('coin')==symbol}
+            cashflows['funding_receipts']=None if records is None else list(records.values())
+        except (requests.RequestException,ValueError,KeyError,TypeError,OSError):
+            cashflows['funding_receipts']=None
+        cashflows['funding_scope']='VENUE_SYMBOL_TIME_WINDOW'
+        cashflows['funding_begin_ms']=begin
+        cashflows['funding_end_ms']=end
     observed_at=datetime.now(timezone.utc).isoformat()
     with trading_write_engine().begin() as connection:
         current_binding,current_wallet=scope(connection,owner,account,lock=True,market_type='US_EQUITY')
@@ -550,11 +598,8 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
         if (not owns_dispatch() or not lease.owned() or current_binding!=binding
                 or current_wallet!=wallet or digest(current_rows)!=frozen):
             raise ValueError('LIVE_RECONCILIATION_SCOPE_CHANGED')
-        known_at=int(time.time())
-        projection['fee_valuation']=equity_fee_valuation(connection,observations,known_at)
-        if projection.get('native_settlement'):
-            projection['native_settlement']=value_binance_equity_settlement(
-                connection,item,projection['native_settlement'],projection['fee_valuation'],known_at)
+        # The read-only report uses native fee currencies. Historical FX and
+        # public funding coverage are not prerequisites for display.
         for row in current_rows:
             payload={**row['payload'],'native_reconciliation':observations[row['id']]}
             if row['id']==root_id:
