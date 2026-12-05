@@ -1,0 +1,92 @@
+"""Isolated shadow lifecycle tests: no DB, network, or exchange writer."""
+import unittest
+from unittest.mock import patch, MagicMock
+from decimal import Decimal
+from services.trading_plans import equity_shadow as s
+
+ITEM={'market_type':'US_EQUITY','instrument_type':'TOKENIZED_EQUITY','instrument_id':'US_EQUITY/binance/TOKENIZED_EQUITY/TEST',
+      'venue':'binance','quote_currency':'USD','venue_metadata':{'filters':[{'filterType':'LOT_SIZE','stepSize':'0.01','minQty':'0.01','maxQty':'100'}]}}
+ACCOUNT={'id':1,'initial_capital':1000,'max_leverage':1,'is_active':'true'}
+BOOK={'bid_depth_avg':10,'ask_depth_avg':10}
+def plan():
+    return {'id':'test-plan','account_id':1,'origin_strategy_version_id':'v','execution_mode':'SHADOW','state':'ENTRY_PENDING','revision':3,
+            'payload':{'market_type':'US_EQUITY','instrument_id':ITEM['instrument_id'],'instrument_type':'TOKENIZED_EQUITY',
+                'underlying_id':'TEST','reserved_quantity':'2','reservation_price_usd':'100.1','margin_budget':'200.2',
+                'fee_reserve_usd':'0.2002','next_bar_at':60,'expires_at':600,'review_id':'r','evaluation_id':'e',
+                'stop_loss':90,'take_profit':120,'fee_rate':'0.001','slippage':'0','leverage':1,
+                'holding_policy':{'max_holding_seconds':600,'max_position_portion':.3}}}
+def update(conn,p,changes):
+    return {**p,'payload':{**p['payload'],**changes}}
+def transition(conn,owner,account,p,state,event,changes,*,expected_revision):
+    assert expected_revision==p['revision']
+    return {**update(conn,p,changes),'state':state,'revision':expected_revision+1}
+
+class EquityShadowTest(unittest.TestCase):
+    def setUp(self):
+        self.repo=MagicMock()
+        self.repo.latest.return_value={'ts':60,'status':'available','reference_instrument_id':'REF'}
+        self.repo.bars.return_value=[{'timestamp':60,'open':100,'high':105,'low':95,'close':102}]
+        patches={
+            'require_market_instrument':ITEM,'market_session':{'session_status':'REGULAR','ends_at':1000},
+            'market_cost':(Decimal(1),Decimal('.1'),BOOK),'plans_for_account':[],
+            'equity_marks':{},'risk_check':{'checks_passed':True},
+            'approved':({'evaluation_id':'e','definition':{'management_rules':{'initial_position_portion':.3}}},'r',{}),
+            'configured_limits':MagicMock(entry_deviation=.01),
+        }
+        for name,value in patches.items():
+            p=patch.object(s,name,return_value=value);p.start();self.addCleanup(p.stop)
+        for name,fn in [('transition',transition),('_update_payload',update)]:
+            p=patch.object(s,name,side_effect=fn);p.start();self.addCleanup(p.stop)
+
+    def test_entry_and_exit_with_shared_ledger(self):
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        self.assertEqual(opened['state'],'POSITION_OPEN')
+        self.assertEqual(opened['payload']['next_bar_at'],120)
+        self.assertEqual(Decimal(opened['payload']['fill_ledger']['avg_cost']),Decimal('100.1'))
+        self.repo.bars.return_value=[{'timestamp':120,'open':100,'high':125,'low':85,'close':102}]
+        closed=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,180)
+        self.assertEqual(closed['state'],'CLOSED')
+        self.assertEqual(closed['payload']['exit_reason'],'AMBIGUOUS_STOP_FIRST')
+        self.assertEqual(closed['payload']['fill_ledger']['quantity'],'0')
+        self.assertFalse(closed['payload']['performance_eligible'])
+        self.assertEqual(closed['payload']['funding_status'],'NOT_APPLICABLE')
+
+    def test_missing_bar_does_not_advance(self):
+        self.repo.bars.return_value=[]
+        waiting=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        self.assertEqual(waiting['payload']['next_bar_at'],60)
+        self.assertEqual(waiting['payload']['reconciliation_blocker'],'EQUITY_CLOSED_BAR_UNAVAILABLE')
+
+    def test_expired_releases_reservation(self):
+        cancelled=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,600)
+        self.assertEqual(cancelled['state'],'CANCELLED')
+        self.assertEqual(cancelled['payload']['margin_budget'],0)
+        self.assertEqual(cancelled['payload']['fee_reserve_usd'],0)
+
+    def test_changed_approval_blocks(self):
+        s.approved.return_value=({'evaluation_id':'new'},'r',{})
+        blocked=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        self.assertEqual(blocked['state'],'BLOCKED')
+        self.assertEqual(blocked['payload']['reason'],'EQUITY_APPROVAL_CHANGED')
+
+    def test_precision(self):
+        s.quantity_valid(ITEM,Decimal('1.01'))
+        with self.assertRaises(ValueError): s.quantity_valid(ITEM,Decimal('1.001'))
+
+    def test_official_funding_receipt_idempotent_but_coverage_unknown(self):
+        from services.trading_plans.shadow_fills import equity_accounting_fill
+        perp={**ITEM,'instrument_type':'PERPETUAL','contract_multiplier':1}
+        ledger=equity_accounting_fill(None,instrument=perp,action='OPEN',quantity=2,reference_price=100,
+              half_spread=0,slippage=0,fee_rate=0,quote_to_usd=1,direction=1,leverage=1,at=60,fill_id='open',strategy_version_id='v')
+        self.repo.client.query.return_value.named_results.return_value=[
+            {'settlement_at':120,'settlement_at_ms':120000,'settlement_mark_price':100,'funding_rate':.001}]
+        with patch.object(s,'conversion_at',return_value=(1,None,1,120)):
+            funded,status,missing=s.settle_observed_funding(perp,ledger,self.repo,120,180)
+            again,_,_=s.settle_observed_funding(perp,funded,self.repo,120,180)
+        self.assertEqual(Decimal(funded['funding_paid']),Decimal('.2'))
+        self.assertEqual(funded,again)
+        self.assertEqual(status,'UNAVAILABLE')
+        self.assertEqual(missing,[])
+
+if __name__=='__main__':
+    unittest.main()

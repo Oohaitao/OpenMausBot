@@ -83,4 +83,16 @@ CREATE TABLE IF NOT EXISTS quant_equity_backfill_tasks (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS quant_equity_backfill_active
     ON quant_equity_backfill_tasks(instrument_id) WHERE status IN ('pending','running');
+-- The legacy plan has mandatory Crypto thesis/match references. An owner-requested
+-- equity simulation has a real approval reference instead, never fabricated matches.
+ALTER TABLE adaptive_trading_plans ADD COLUMN IF NOT EXISTS market_type text NOT NULL DEFAULT 'CRYPTO';
+ALTER TABLE adaptive_trading_plans ADD COLUMN IF NOT EXISTS instrument_id text REFERENCES quant_market_instruments(instrument_id);
+ALTER TABLE adaptive_trading_plans ADD COLUMN IF NOT EXISTS approval_review_id varchar(36);
+ALTER TABLE adaptive_trading_plans ALTER COLUMN match_run_id DROP NOT NULL;
+ALTER TABLE adaptive_trading_plans ALTER COLUMN thesis_id DROP NOT NULL;
+ALTER TABLE adaptive_trading_plans DROP CONSTRAINT IF EXISTS adaptive_plan_market_scope;
+ALTER TABLE adaptive_trading_plans ADD CONSTRAINT adaptive_plan_market_scope CHECK (
+    (market_type='CRYPTO' AND match_run_id IS NOT NULL AND thesis_id IS NOT NULL)
+    OR (market_type='US_EQUITY' AND execution_mode='SHADOW' AND instrument_id IS NOT NULL AND approval_review_id IS NOT NULL)
+);
 COMMIT;

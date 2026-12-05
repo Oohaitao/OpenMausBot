@@ -103,9 +103,12 @@ CREATE TABLE IF NOT EXISTS equity_market.market_funding_history
     ts DateTime64(3, 'UTC'),
     funding_rate Float64,
     premium Nullable(Float64),
+    settlement_mark_price Nullable(Float64),
     received_at DateTime64(3, 'UTC'),
     version UInt64
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (instrument_id, ts);
+ORDER BY (instrument_id, ts, received_at);
+
+ALTER TABLE equity_market.market_funding_history ADD COLUMN IF NOT EXISTS settlement_mark_price Nullable(Float64) AFTER premium;

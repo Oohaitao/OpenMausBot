@@ -335,7 +335,8 @@ export interface QuantEquityShadowPortfolio {
   reservations: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";underlying_id:string;quantity:Money;
     reference_price:Money;stop_loss:Money;margin:Money;fee_reserve_usd:Money}[];
   orders: {id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
-    state:string;execution_mode:"SHADOW";strategy_version_id:string;revision:number;created_at:number|null;orders_authorized:false}[];
+    state:string;execution_mode:"SHADOW";strategy_version_id:string;revision:number;created_at:number|null;orders_authorized:false;
+    next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[]}[];
   fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
     fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
 }

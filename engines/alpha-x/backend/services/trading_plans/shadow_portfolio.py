@@ -124,7 +124,9 @@ def equity_shadow_assets(plans, initial_capital, marks):
         orders.append({'id':plan['id'],'instrument_id':instrument,'market_type':'US_EQUITY',
             'instrument_type':payload.get('instrument_type'),'state':state,'execution_mode':'SHADOW',
             'strategy_version_id':plan['origin_strategy_version_id'],'revision':plan['revision'],
-            'created_at':payload.get('created_at_epoch'),'orders_authorized':False})
+            'created_at':payload.get('created_at_epoch'),'orders_authorized':False,
+            'next_bar_at':payload.get('next_bar_at'),'reconciliation_blocker':payload.get('reconciliation_blocker'),
+            'funding_status':payload.get('funding_status'),'funding_missing_observations':payload.get('funding_missing_observations',[])})
     cash=decimal(initial_capital)+realized-used-reserved
     equity=decimal(initial_capital)+realized+unrealized
     return {'currency':'USD','initial_capital':str(decimal(initial_capital)),
@@ -141,11 +143,7 @@ def read_equity_shadow_portfolio(owner, account_id):
     import time
     from database.connection import read_engine
     from services.account_scope import require_owned_account
-    from services.canonical_market.equity_market import conversion_at
-    from services.canonical_market.source import require_market_instrument
-    from services.canonical_market.realtime_cache import instrument_cache_key,read_cache
     from services.trading_risk_policy import configured_limits
-    from .position_kernel import decimal
     now=int(time.time())
     with read_engine().connect() as connection:
         require_owned_account(account_id,owner,connection=connection,market_type='US_EQUITY')
@@ -161,20 +159,29 @@ def read_equity_shadow_portfolio(owner, account_id):
                                {'key':f'equity.shadow.{account_id}'}).scalar_one_or_none()
         settings=json.loads(raw) if raw else None
         limits=configured_limits(connection,account_id,settings['venue'],account['max_leverage']).model_dump() if settings else None
-        marks={}
-        for plan in plans:
-            if not plan['payload'].get('position'):
-                continue
-            identifier=plan['payload']['instrument_id']
-            item=require_market_instrument('US_EQUITY',identifier,connection=connection)
-            quote=read_cache(instrument_cache_key('US_EQUITY',identifier,'ticker'))
-            at=quote.get('observed_at')
-            if at is None or not 0<=now-at<=120 or quote.get('price') is None:
-                continue
-            _,_,fx,fx_at=conversion_at(item,now,now)
-            if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(quote['price'])>0:
-                marks[identifier]=str(decimal(quote['price'])*decimal(fx))
+        marks=equity_marks(connection,plans,now)
         assets=equity_shadow_assets(plans,account['initial_capital'],marks)
     return {'market_type':'US_EQUITY','account':{**account,'initial_capital':str(account['initial_capital'])},
             'as_of':now,'execution_mode':'SHADOW','orders_authorized':False,
             'physical_equity_usd':None,'settings':settings,'limits':limits,**assets}
+
+
+def equity_marks(connection,plans,now):
+    from services.canonical_market.equity_market import conversion_at
+    from services.canonical_market.source import require_market_instrument
+    from services.canonical_market.realtime_cache import instrument_cache_key,read_cache
+    from .position_kernel import decimal
+    marks={}
+    for plan in plans:
+        if not plan['payload'].get('position'):
+            continue
+        identifier=plan['payload']['instrument_id']
+        item=require_market_instrument('US_EQUITY',identifier,connection=connection)
+        quote=read_cache(instrument_cache_key('US_EQUITY',identifier,'ticker'))
+        at=quote.get('observed_at')
+        if at is None or not 0<=now-at<=120 or quote.get('price') is None:
+            continue
+        _,_,fx,fx_at=conversion_at(item,now,now)
+        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(quote['price'])>0:
+            marks[identifier]=str(decimal(quote['price'])*decimal(fx))
+    return marks

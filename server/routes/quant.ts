@@ -207,6 +207,14 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/account-deletion-prepare": {upstream:"/trading/account-deletion-prepare",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/),request_id:z.uuid()}).strict()},
   "/api/quant/trading/account-deletion-confirm": {upstream:"/trading/account-deletion-confirm",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict()},
   "/api/quant/trading/account-deletion-retry": {upstream:"/trading/account-deletion-retry",account:true,body:z.object({cleanup_id:z.string().regex(/^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$/)}).strict()},
+  "/api/quant/trading/equity-shadow-submit": {upstream:"/trading/equity-shadow-submit",account:true,body:z.object({
+    account_id:signalId,request_id:z.uuid(),strategy_version_id:z.uuid(),instrument_id:z.string().min(1).max(512),
+    quantity:z.number().refine(v=>v!==0),leverage:z.number().int().min(1).max(100),
+    stop_loss:z.number().positive(),take_profit:z.number().positive()}).strict()},
+  "/api/quant/trading/equity-shadow-action": {upstream:"/trading/equity-shadow-action",account:true,body:z.object({
+    account_id:signalId,id:z.uuid(),expected_revision:z.number().int().positive(),action:z.enum(["CANCEL","EXIT"])}).strict()},
+  "/api/quant/trading/equity-shadow-reconcile": {upstream:"/trading/equity-shadow-reconcile",account:true,body:z.object({
+    account_id:signalId}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },

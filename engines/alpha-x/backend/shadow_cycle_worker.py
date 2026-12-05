@@ -60,7 +60,30 @@ def tick(token_budget):
         except (ValueError,KeyError,SQLAlchemyError,ClickHouseError,RedisError,OSError) as error:
             failures += 1
             log.warning('Shadow cycle unavailable account %s (%s)',row['id'],type(error).__name__)
-    return {'accounts':len(accounts),'processed':processed,'failures':failures}
+    equity=None
+    if os.getenv('QUANT_EQUITY_SHADOW_RECONCILIATION_ENABLED','false').lower()=='true':
+        from services.trading_plans.equity_shadow import reconcile
+        with read_engine().connect() as connection:
+            rows=connection.execute(text("""
+                SELECT DISTINCT a.id,a.user_id FROM accounts a
+                JOIN users u ON u.id=a.user_id JOIN adaptive_trading_plans p ON p.account_id=a.id
+                WHERE a.market_type='US_EQUITY' AND a.execution_mode='SHADOW'
+                  AND NOT a.is_deleted AND u.is_active='true' AND p.market_type='US_EQUITY'
+                  AND (p.state IN ('ENTRY_PENDING','POSITION_OPEN','EXIT_PENDING')
+                    OR (p.state='CLOSED' AND p.payload->>'instrument_type'='PERPETUAL'
+                        AND p.payload->>'funding_status' IS DISTINCT FROM 'COMPLETE'))
+            """)).mappings().all()
+        equity={'accounts':len(rows),'processed':0,'failures':0}
+        for row in rows:
+            try:
+                reconcile(row['user_id'],row['id'])
+                equity['processed']+=1
+            except (ValueError,KeyError,SQLAlchemyError,ClickHouseError,RedisError,OSError) as error:
+                equity['failures']+=1
+                log.warning('Equity shadow reconciliation unavailable account %s (%s)',row['id'],type(error).__name__)
+        failures+=equity['failures']
+    return {'accounts':len(accounts),'processed':processed,'failures':failures,
+            **({'equity_reconciliation':equity} if equity is not None else {})}
 
 
 

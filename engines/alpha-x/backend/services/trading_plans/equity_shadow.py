@@ -1,0 +1,416 @@
+"""Approved, owner-requested equity simulations on the existing plan ledger.
+
+No venue order client. Entry and reconciliation share the account row lock
+with risk settings, and every simulated fill has a deterministic identity.
+"""
+import time
+from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, UUID, uuid5
+from typing import Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+
+from services.account_scope import require_owned_account
+from services.canonical_market.equity_market import EquityRepository, OPEN_SESSIONS, conversion_at, equity_market_read
+from services.canonical_market.source import require_market_instrument, market_session
+from services.evidence_hash import canonical_json, digest
+from services.trading_risk_policy import equity_entry_limits, configured_limits
+from services.trading_settings import trading_write_engine
+from .plan_state import transition
+from .position_kernel import decimal, apply_funding
+from .shadow_fills import equity_accounting_fill, protection_exit
+from .shadow_portfolio import plans_for_account, equity_shadow_assets, equity_marks
+from .shadow_reconciliation import _update_payload
+
+MARKET='US_EQUITY'
+ACTIVE=('ENTRY_PENDING','POSITION_OPEN','EXIT_PENDING')
+
+
+class EquityShadowIntent(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    account_id:int=Field(gt=0,le=2147483647)
+    request_id:UUID
+    strategy_version_id:UUID
+    instrument_id:str=Field(min_length=1,max_length=512)
+    quantity:float
+    leverage:int=Field(ge=1,le=100)
+    stop_loss:float=Field(gt=0)
+    take_profit:float=Field(gt=0)
+
+
+def account_lock(connection,owner,account):
+    require_owned_account(account,owner,connection=connection,market_type=MARKET)
+    row=connection.execute(text("""
+        SELECT id,initial_capital,max_leverage,ledger_currency,execution_mode,is_active
+        FROM accounts WHERE id=:account AND user_id=:owner AND market_type='US_EQUITY' AND NOT is_deleted
+          AND NOT EXISTS (SELECT 1 FROM adaptive_live_mandates m WHERE m.account_id=accounts.id AND m.enabled IS TRUE) FOR UPDATE
+    """),dict(account=account,owner=owner)).mappings().one_or_none()
+    if row is None or row['execution_mode']!='SHADOW' or row['ledger_currency']!='USD':
+        raise ValueError('EQUITY_SHADOW_ACCOUNT_REQUIRED')
+    return dict(row)
+
+
+def approved(connection,owner,account,version,instrument):
+    from services.strategy_review import _equity_evidence
+    evidence=_equity_evidence(connection,owner,account,version,lock=True)
+    definition=evidence['definition']
+    if evidence['blockers'] or evidence['version_state']!='APPROVED' or definition['instrument_id']!=instrument:
+        raise ValueError('EQUITY_APPROVED_STRATEGY_REQUIRED')
+    review=connection.execute(text("""
+        SELECT r.id FROM adaptive_execution_admissions a
+        JOIN strategy_review_sessions r ON r.id=a.evidence->>'review_id'
+        JOIN adaptive_strategy_pool_seats s ON s.account_id=a.account_id AND s.strategy_version_id=a.strategy_version_id
+        WHERE a.account_id=:account AND a.strategy_version_id=:version AND a.state='SHADOW_PROBATION'
+          AND r.owner_id=:owner AND r.account_id=:account AND r.strategy_version_id=:version
+          AND r.state='APPROVED' AND r.decision->>'decision'='PASS_SHADOW'
+          AND r.evaluation_id=:evaluation AND r.definition_hash=:definition
+          AND r.policy_version=:policy AND s.topic_key=:topic
+          AND r.evaluation_hash=:report
+    """),dict(account=account,owner=owner,version=version,evaluation=evidence['evaluation_id'],
+          definition=evidence['definition_hash'],policy=evidence['bundle_hash'],topic=evidence['topic'],
+          report=digest(evidence['report']))).scalar_one_or_none()
+    if not review:
+        raise ValueError('EQUITY_SHADOW_ADMISSION_REQUIRED')
+    request=connection.execute(text("""
+        SELECT request FROM adaptive_strategy_research_jobs WHERE id=:job AND owner_id=:owner
+          AND account_id=:account AND state='COMPLETED'
+    """),dict(job=evidence['report']['research_job_id'],owner=owner,account=account)).scalar_one()
+    if request['instrument_id']!=instrument:
+        raise ValueError('EQUITY_RESEARCH_SCOPE_MISMATCH')
+    return evidence,review,request
+
+
+def market_cost(item,repo,at):
+    _,_,fx,fx_at=conversion_at(item,at,at)
+    book=repo.latest('market_orderbook_1m',item['instrument_id'],at)
+    if (not book or not 0<=at-book['observed_at']<=120 or
+            fx is None or fx_at is None or not 0<=at-fx_at<=120):
+        raise ValueError('EQUITY_EXECUTION_COST_UNAVAILABLE')
+    bid,ask=decimal(book['best_bid_avg']),decimal(book['best_ask_avg'])
+    if not 0<bid<=ask:
+        raise ValueError('EQUITY_BOOK_UNAVAILABLE')
+    return decimal(fx),(ask-bid)/2,book
+
+
+def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis):
+    marks=equity_marks(connection,plans,now)
+    assets=equity_shadow_assets(plans,account['initial_capital'],marks)
+    if assets['equity'] is None or assets['cash'] is None:
+        raise ValueError('EQUITY_LEDGER_INCOMPLETE')
+    facts=[]
+    for position in assets['positions']:
+        position_item=require_market_instrument(MARKET,position['instrument_id'],connection=connection)
+        _,_,position_fx,fx_at=conversion_at(position_item,now,now)
+        if position_fx is None or fx_at is None or not 0<=now-fx_at<=120:
+            raise ValueError('EQUITY_POSITION_FX_UNAVAILABLE')
+        facts.append({**position,'reference_price':position['mark_price_usd'],
+                      'stop_loss':str(decimal(position['stop_loss'])*decimal(position_fx))})
+    margin=abs(q)*price*fx/decimal(leverage)
+    if margin+fee>decimal(assets['cash']):
+        raise ValueError('EQUITY_FEE_AND_MARGIN_UNAVAILABLE')
+    return equity_entry_limits(connection,account['id'],item,equity=assets['equity'],
+        cash=assets['cash'],margin_used=assets['position_margin_usd'],positions=facts,
+        reservations=assets['reservations'],quantity=q,price=price,stop=stop,leverage=leverage,
+        quote_to_usd=fx,session_status=session,stale=False,basis_status=basis)
+
+
+def quantity_valid(item,quantity):
+    # Use native size increments, not the stock's share count.
+    meta=item['venue_metadata']
+    q=abs(decimal(quantity))
+    if q<=0:
+        raise ValueError('EQUITY_QUANTITY_REQUIRED')
+    if item['venue']=='hyperliquid' and meta.get('szDecimals') is not None:
+        step=decimal(10)**(-int(meta['szDecimals']))
+        if q%step:
+            raise ValueError('EQUITY_QUANTITY_PRECISION')
+    elif item['venue']=='binance':
+        filters=meta.get('filters',[])
+        lot=next((f for f in filters if f['filterType']=='MARKET_LOT_SIZE' and decimal(f['stepSize'])>0),None)
+        lot=lot or next((f for f in filters if f['filterType']=='LOT_SIZE'),None)
+        if not lot or q%decimal(lot['stepSize']) or not decimal(lot['minQty'])<=q<=decimal(lot['maxQty']):
+            raise ValueError('EQUITY_QUANTITY_PRECISION')
+    else:
+        raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
+
+
+def response(plan):
+    return {'id':plan['id'],'state':plan['state'],'revision':plan['revision'],
+            'market_type':MARKET,'execution_mode':'SHADOW','orders_authorized':False,
+            'instrument_id':plan['payload']['instrument_id'],'orders_submitted':0,
+            'next_bar_at':plan['payload'].get('next_bar_at'),
+            'reconciliation_blocker':plan['payload'].get('reconciliation_blocker')}
+
+
+def submit(owner,request):
+    account_id=request.account_id
+    data=request.model_dump(mode='json')
+    identity=digest(data)
+    plan_id=str(uuid5(NAMESPACE_URL,f'omb:equity-shadow:{owner}:{account_id}:{request.request_id}'))
+    with trading_write_engine().begin() as connection:
+        account=account_lock(connection,owner,account_id)
+        existing=connection.execute(text('SELECT * FROM adaptive_trading_plans WHERE id=:id AND account_id=:account'),
+                                    dict(id=plan_id,account=account_id)).mappings().one_or_none()
+        if existing:
+            if existing['payload'].get('request_hash')!=identity:
+                raise ValueError('EQUITY_SHADOW_REQUEST_CONFLICT')
+            return response(existing)
+        if account['is_active']!='true':
+            raise ValueError('EQUITY_SHADOW_ACCOUNT_INACTIVE')
+        version=str(request.strategy_version_id)
+        evidence,review,cost=approved(connection,owner,account_id,version,request.instrument_id)
+        item=require_market_instrument(MARKET,request.instrument_id,connection=connection)
+        plans=plans_for_account(connection,account_id)
+        if any(p['payload'].get('instrument_id')==request.instrument_id and p['state'] in ACTIVE+('RECONCILIATION_REQUIRED',) for p in plans):
+            raise ValueError('EQUITY_POSITION_ALREADY_OWNED')
+        now=int(time.time())
+        market=equity_market_read(request.instrument_id,minutes=1)
+        now=market['as_of']
+        ticker=market.get('ticker')
+        if market['stale'] or not ticker or ticker.get('price') is None:
+            raise ValueError('EQUITY_CURRENT_PRICE_UNAVAILABLE')
+        q=decimal(request.quantity)
+        quantity_valid(item,q)
+        sign=1 if q>0 else -1
+        definition=evidence['definition']
+        if not q or definition['direction']!=('long' if q>0 else 'short'):
+            raise ValueError('EQUITY_STRATEGY_DIRECTION_MISMATCH')
+        holding=definition['holding_policy']
+        if request.leverage>holding['leverage_cap']:
+            raise ValueError('EQUITY_STRATEGY_LEVERAGE_LIMIT')
+        fx,spread,book=market_cost(item,EquityRepository(),now)
+        ref=decimal(ticker['price'])
+        fee_rate,slip=decimal(cost['fee_rate']),decimal(cost['slippage'])
+        if not (0<=fee_rate<=decimal('.01') and 0<=slip<=decimal('.01')):
+            raise ValueError('EQUITY_COST_POLICY_INVALID')
+        if abs(q)>decimal(book['ask_depth_avg'] if q>0 else book['bid_depth_avg']):
+            raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
+        price=ref+sign*(spread+ref*slip)
+        stop,take=decimal(request.stop_loss),decimal(request.take_profit)
+        limits=configured_limits(connection,account_id,item['venue'],account['max_leverage'])
+        if price<=0 or (price-stop)*sign/price<decimal(limits.stop_min) or (take-price)*sign/price<decimal(limits.take_profit_min):
+            raise ValueError('EQUITY_PROTECTION_DIRECTION')
+        # Buy/sell market order notional and a separate entry fee reservation.
+        margin=abs(q)*price*fx/decimal(request.leverage)
+        fee=abs(q)*price*fx*fee_rate
+        risk=risk_check(connection,account,item,plans,q,price,stop,request.leverage,fx,fee,now,
+            market['session']['session_status'],(market.get('basis') or {}).get('status'))
+        assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
+        portion=margin/decimal(assets['equity'])
+        if portion>decimal(holding['max_position_portion']) or portion>decimal(definition['management_rules']['initial_position_portion']):
+            raise ValueError('EQUITY_STRATEGY_POSITION_LIMIT')
+        payload={'market_type':MARKET,'instrument_id':item['instrument_id'],'instrument_type':item['instrument_type'],
+            'underlying_id':item['underlying_id'],'market_source':item['venue'],'request_hash':identity,
+            'origin':'OWNER_REQUESTED_SHADOW','review_id':review,'evaluation_id':evidence['evaluation_id'],
+            'definition_hash':evidence['definition_hash'],'approval_policy_hash':evidence['bundle_hash'],
+            'created_at_epoch':now,'next_bar_at':(now//60+1)*60,'expires_at':now+600,
+            'reserved_quantity':str(q),'reservation_price_usd':str(price*fx),'stop_loss_usd':str(stop*fx),
+            'margin_budget':str(margin),'fee_reserve_usd':str(fee),'fee_rate':str(fee_rate),'slippage':str(slip),
+            'leverage':request.leverage,'stop_loss':float(stop),'take_profit':float(take),
+            'holding_policy':holding,'account_risk':risk,'performance_eligible':False}
+        plan={'id':plan_id,'account_id':account_id,'symbol':item['venue_symbol'],'origin_strategy_version_id':version,
+              'state':'DRAFT','revision':1,'execution_mode':'SHADOW','payload':payload}
+        connection.execute(text("""
+            INSERT INTO adaptive_trading_plans(id,account_id,symbol,origin_strategy_version_id,
+                market_type,instrument_id,approval_review_id,state,revision,execution_mode,payload,created_at)
+            VALUES (:id,:account_id,:symbol,:origin_strategy_version_id,'US_EQUITY',:instrument,:review,
+                :state,:revision,:execution_mode,CAST(:payload AS json),:created)
+        """),{**plan,'instrument':item['instrument_id'],'review':review,'payload':canonical_json(payload),
+               'created':datetime.now(timezone.utc).isoformat()})
+        plan=transition(connection,owner,account_id,plan,'WAITING_ENTRY','PLAN_CREATED',{},expected_revision=1)
+        return response(transition(connection,owner,account_id,plan,'ENTRY_PENDING','PLAN_ACTION_APPROVED',{},expected_revision=plan['revision']))
+
+
+def settle_observed_funding(item,ledger,repo,through,known_at):
+    """Apply official settlement marks only. Individual receipts do not prove coverage."""
+    if item['instrument_type']!='PERPETUAL':
+        return ledger, 'NOT_APPLICABLE', []
+    start=ledger['opened_at']
+    rows=repo.client.query("""
+        SELECT toUnixTimestamp(ts) AS settlement_at,
+            toUnixTimestamp64Milli(ts) AS settlement_at_ms,
+            settlement_mark_price,funding_rate
+        FROM equity_market.market_funding_history
+        WHERE instrument_id={instrument:String}
+          AND ts>fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
+          AND received_at<=fromUnixTimestamp({known:Int64})
+        ORDER BY ts,received_at DESC,version DESC LIMIT 1 BY ts
+    """,parameters={'instrument':item['instrument_id'],'start':start,'end':through,'known':known_at}).named_results()
+    missing=[]
+    for row in rows:
+        at=row['settlement_at'];mark=row['settlement_mark_price']
+        _,_,fx,fx_at=conversion_at(item,at,known_at)
+        if (row['settlement_at_ms']!=at*1000 or mark is None or decimal(mark)<=0
+                or fx is None or fx_at is None or not 0<=at-fx_at<=120 or decimal(fx)<=0):
+            missing.append(at)
+            continue
+        quantity=sum((decimal(f['quantity'])*(1 if f['action'] in ('OPEN','ADD') else -1)
+                      for f in ledger['fills'] if f['at']<at),decimal(0))*decimal(ledger['direction'])
+        if not quantity:
+            continue
+        amount=quantity*decimal(mark)*decimal(fx)*decimal(row['funding_rate'])
+        try:
+            ledger=apply_funding(ledger,amount=amount,at=at,
+                receipt_id=f"{item['instrument_id']}:{at}",
+                evidence_source=f"{item['venue']}:official_funding_mark")
+        except ValueError:
+            missing.append(at)
+    # No authoritative full-range proof yet, including the case of zero observed rates.
+    return ledger,'UNAVAILABLE',missing
+
+
+def wait_for(connection,plan,reason):
+    if plan['payload'].get('reconciliation_blocker')==reason:
+        return plan
+    return _update_payload(connection,plan,{'reconciliation_blocker':reason})
+
+
+def reconcile_plan(connection,owner,account,plan,repo,now):
+    payload=plan['payload'];aid=account['id'];state=plan['state']
+    item=require_market_instrument(MARKET,payload['instrument_id'],connection=connection)
+    at=payload['next_bar_at']
+    if state=='ENTRY_PENDING' and now>=payload['expires_at']:
+        return transition(connection,owner,aid,plan,'CANCELLED','PENDING_ENTRY_CANCELLED',
+                          {'margin_budget':0,'fee_reserve_usd':0,'reason':'ENTRY_EXPIRED'},expected_revision=plan['revision'])
+    if at+60>now:
+        return plan
+    interval=market_session(MARKET,item['instrument_id'],at,at)
+    session=interval['session_status']
+    if session is None:
+        return wait_for(connection,plan,'EQUITY_SESSION_UNAVAILABLE')
+    if session not in OPEN_SESSIONS:
+        if interval['ends_at'] is None:
+            return wait_for(connection,plan,'EQUITY_SESSION_RESUME_UNCONFIRMED')
+        resume=max(at+60,(interval['ends_at']+59)//60*60)
+        return _update_payload(connection,plan,{'next_bar_at':min(resume,now//60*60),'reconciliation_blocker':None})
+    bars=repo.bars(item['instrument_id'],at,at+60,limit=1,known_at=now)
+    if not bars:
+        return wait_for(connection,plan,'EQUITY_CLOSED_BAR_UNAVAILABLE')
+    bar=bars[0]
+    try:
+        fx,spread,book=market_cost(item,repo,at)
+    except ValueError:
+        return wait_for(connection,plan,'EQUITY_EXECUTION_COST_UNAVAILABLE')
+    q=decimal(payload['reserved_quantity']);sign=1 if q>0 else -1
+    leverage=payload['leverage'];version=plan['origin_strategy_version_id']
+    common=dict(instrument=item,quantity=abs(q),half_spread=spread,slippage=payload['slippage'],
+                fee_rate=payload['fee_rate'],quote_to_usd=fx,direction=sign,leverage=leverage,strategy_version_id=version)
+    if state=='ENTRY_PENDING':
+        try:
+            if account['is_active']!='true' or at>=payload['expires_at']:
+                raise ValueError('EQUITY_ENTRY_EXPIRED_OR_INACTIVE')
+            evidence,review,_=approved(connection,owner,aid,version,item['instrument_id'])
+            if review!=payload['review_id'] or evidence['evaluation_id']!=payload['evaluation_id']:
+                raise ValueError('EQUITY_APPROVAL_CHANGED')
+            basis=repo.latest('market_basis_1m',item['instrument_id'],at)
+            if not basis or at-basis['ts']>120 or basis['status']!='available' or market_session(
+                    MARKET,basis['reference_instrument_id'],at,at)['session_status'] not in OPEN_SESSIONS:
+                raise ValueError('EQUITY_BASIS_UNAVAILABLE')
+            if abs(q)>decimal(book['ask_depth_avg'] if q>0 else book['bid_depth_avg']):
+                raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
+            ledger=equity_accounting_fill(None,action='OPEN',reference_price=bar['open'],at=at,fill_id=plan['id']+':open',**common)
+            px=decimal(ledger['avg_cost'])/fx
+            if (px-decimal(payload['stop_loss']))*sign<=0 or (decimal(payload['take_profit'])-px)*sign<=0:
+                raise ValueError('EQUITY_ENTRY_GAP_PROTECTION')
+            limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
+            reservation=decimal(payload['reservation_price_usd'])
+            if abs(decimal(ledger['avg_cost'])/reservation-1)>decimal(limits.entry_deviation):
+                raise ValueError('EQUITY_ENTRY_DEVIATION')
+            plans=[p for p in plans_for_account(connection,aid) if p['id']!=plan['id']]
+            risk=risk_check(connection,account,item,plans,q,px,decimal(payload['stop_loss']),leverage,fx,
+                            decimal(ledger['fees']),now,session,basis['status'])
+            assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
+            portion=abs(q)*px*fx/decimal(leverage)/decimal(assets['equity'])
+            if portion>decimal(payload['holding_policy']['max_position_portion']) or portion>decimal(evidence['definition']['management_rules']['initial_position_portion']):
+                raise ValueError('EQUITY_STRATEGY_POSITION_LIMIT')
+        except (ValueError,HTTPException) as error:
+            return transition(connection,owner,aid,plan,'BLOCKED','SHADOW_ENTRY_BLOCKED',
+                {'reason':str(error) if isinstance(error,ValueError) else 'EQUITY_APPROVAL_UNAVAILABLE','margin_budget':0,'fee_reserve_usd':0},expected_revision=plan['revision'])
+        plan=transition(connection,owner,aid,plan,'POSITION_OPEN','SHADOW_ORDER_SIMULATED',{
+            'position':{'quantity':float(q),'leverage':leverage,'stop_loss':payload['stop_loss'],
+                        'take_profit':payload['take_profit']},'fill_ledger':ledger,'filled_at':at,
+            'margin_budget':0,'fee_reserve_usd':0,'fill_account_risk':risk,'fill_model':'NEXT_CLOSED_MINUTE_OPEN',
+            'funding_status':'NOT_APPLICABLE' if item['instrument_type']=='TOKENIZED_EQUITY' else 'UNAVAILABLE',
+            'expires_at':at+payload['holding_policy']['max_holding_seconds']},expected_revision=plan['revision'])
+    # A stop and take-profit in the same observed bar uses the shared adverse-first rule.
+    result=protection_exit(plan,bar)
+    through=result[1] if result else at+60
+    funded,funding_status,missing=settle_observed_funding(item,plan['payload']['fill_ledger'],repo,through,now)
+    funding={'funding_status':funding_status,'funding_missing_observations':missing,
+             'funding_checked_through':through}
+    if result:
+        price,filled_at,reason=result
+        ledger=equity_accounting_fill(funded,action='CLOSE',reference_price=price,
+            at=filled_at,fill_id=plan['id']+':close',**common)
+        if plan['state']!='EXIT_PENDING':
+            plan=transition(connection,owner,aid,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
+                            {'exit_reason':reason},expected_revision=plan['revision'])
+        return transition(connection,owner,aid,plan,'CLOSED','SHADOW_ORDER_SIMULATED',{
+            'position':None,'fill_ledger':ledger,'closed_at':filled_at,'exit_reason':reason,
+            'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,**funding},expected_revision=plan['revision'])
+    return _update_payload(connection,plan,{'next_bar_at':at+60,'fill_ledger':funded,'reconciliation_blocker':None,**funding})
+
+
+def reconcile(owner,account_id):
+    with trading_write_engine().begin() as connection:
+        account=account_lock(connection,owner,account_id)
+        plans=connection.execute(text("""
+            SELECT * FROM adaptive_trading_plans WHERE account_id=:account
+              AND market_type='US_EQUITY' AND execution_mode='SHADOW' AND state=ANY(:states)
+            ORDER BY created_at,id FOR UPDATE
+        """),dict(account=account_id,states=list(ACTIVE))).mappings().all()
+        now=int(time.time());repo=EquityRepository()
+        # Closed perpetuals may receive delayed official settlements.
+        closed=connection.execute(text("""
+            SELECT * FROM adaptive_trading_plans WHERE account_id=:account
+              AND market_type='US_EQUITY' AND execution_mode='SHADOW' AND state='CLOSED'
+              AND payload->>'instrument_type'='PERPETUAL'
+              AND payload->>'funding_status' IS DISTINCT FROM 'COMPLETE'
+            ORDER BY created_at DESC,id LIMIT 100 FOR UPDATE
+        """),dict(account=account_id)).mappings().all()
+        for saved in closed:
+            payload=saved['payload']
+            item=require_market_instrument(MARKET,payload['instrument_id'],connection=connection)
+            funded,status,missing=settle_observed_funding(item,payload['fill_ledger'],repo,payload['closed_at'],now)
+            if funded!=payload['fill_ledger'] or missing!=payload.get('funding_missing_observations'):
+                _update_payload(connection,dict(saved),{'fill_ledger':funded,'funding_status':status,
+                    'funding_missing_observations':missing})
+        results=[]
+        for saved in plans:
+            result=dict(saved)
+            for _ in range(60):
+                previous=result['payload']['next_bar_at']
+                result=reconcile_plan(connection,owner,account,result,repo,now)
+                if result['state'] not in ACTIVE or result['payload']['next_bar_at']<=previous:
+                    break
+            results.append(response(result))
+        return {'market_type':MARKET,'account_id':account_id,'plans':results,'orders_submitted':0}
+
+
+class EquityShadowAction(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    id:UUID
+    expected_revision:int=Field(ge=1)
+    action:Literal['CANCEL','EXIT']
+
+
+def action(owner,request):
+    with trading_write_engine().begin() as connection:
+        account_lock(connection,owner,request.account_id)
+        plan=connection.execute(text("""
+            SELECT * FROM adaptive_trading_plans WHERE id=:id AND account_id=:account
+              AND market_type='US_EQUITY' AND execution_mode='SHADOW' FOR UPDATE
+        """),dict(id=str(request.id),account=request.account_id)).mappings().one_or_none()
+        if plan is None or plan['revision']!=request.expected_revision:
+            raise ValueError('EQUITY_PLAN_REVISION_CONFLICT')
+        if request.action=='CANCEL' and plan['state']=='ENTRY_PENDING':
+            state,event,changes='CANCELLED','PENDING_ENTRY_CANCELLED',{'margin_budget':0,'fee_reserve_usd':0}
+        elif request.action=='EXIT' and plan['state']=='POSITION_OPEN':
+            state,event,changes='EXIT_PENDING','PLAN_EXIT_REQUESTED',{'exit_requested_at':int(time.time()),'exit_reason':'OWNER_EXIT'}
+        else:
+            raise ValueError('EQUITY_PLAN_ACTION_UNAVAILABLE')
+        return response(transition(connection,owner,request.account_id,dict(plan),state,event,changes,
+                                   expected_revision=request.expected_revision))

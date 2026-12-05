@@ -43,5 +43,6 @@ def transition(connection, owner, account, plan, state, event, changes, *, expec
     """),{**args,'event_id':str(uuid4()),'symbol':plan['symbol'],'event':event,
          'key':f"plan:{plan['id']}:{revision}",'now':now,
          'proof':canonical_json({'old_state':plan['state'],'new_state':state,
-           'prior_revision':expected_revision,'revision':revision,**changes})})
+           'prior_revision':expected_revision,'revision':revision,
+           **({'market_type':'US_EQUITY','instrument_id':payload['instrument_id']} if payload.get('market_type')=='US_EQUITY' else {}),**changes})})
     return {**plan,'revision':revision,'state':state,'payload':payload}

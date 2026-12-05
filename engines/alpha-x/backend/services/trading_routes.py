@@ -18,6 +18,7 @@ from services.trading_plans.delegated_cognition import CognitionRequest,submit a
 from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
+from services.trading_plans.equity_shadow import EquityShadowIntent, EquityShadowAction, submit as submit_equity_shadow, action as equity_shadow_action, reconcile as reconcile_equity_shadow
 from services.trading_risk_policy import RiskLimits, market_risk_overview
 from services.trading_risk_review import review_risk
 from services.trading_settings import save_risk_limits
@@ -101,6 +102,35 @@ def cognition_preview(x_quant_user_id:OwnerId, request:CognitionRequest):
 @router.get('/cognition-previews')
 def cognition_previews(x_quant_user_id:OwnerId,account_id:AccountId,job_id:UUID|None=None):
     return cognition_history(x_quant_user_id,account_id,str(job_id) if job_id else None)
+
+
+@router.post('/equity-shadow-submit')
+def write_equity_shadow(x_quant_user_id:OwnerId,draft:EquityShadowIntent):
+    try:
+        return submit_equity_shadow(x_quant_user_id,draft)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
+
+
+@router.post('/equity-shadow-action')
+def write_equity_shadow_action(x_quant_user_id:OwnerId,draft:EquityShadowAction):
+    try:
+        return equity_shadow_action(x_quant_user_id,draft)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
+
+
+class EquityShadowReconcile(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+
+
+@router.post('/equity-shadow-reconcile')
+def write_equity_shadow_reconcile(x_quant_user_id:OwnerId,draft:EquityShadowReconcile):
+    try:
+        return reconcile_equity_shadow(x_quant_user_id,draft.account_id)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
 
 
 @router.get('/equity-portfolio')

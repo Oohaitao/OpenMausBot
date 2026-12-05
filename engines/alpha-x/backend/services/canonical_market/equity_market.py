@@ -261,12 +261,13 @@ def collect_recent_equities():
                     write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
                 rows=client.equity_get(item,'fundingRate',{'startTime':(end-86400)*1000,'endTime':end*1000-1,'limit':100})
                 repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['fundingTime']/1000),
-                    funding_rate=float(r['fundingRate']),premium=None,received_at=utc(time.time()),version=time.time_ns())
+                    funding_rate=float(r['fundingRate']),premium=None,settlement_mark_price=finite(r.get('markPrice')),
+                    received_at=utc(time.time()),version=time.time_ns())
                     for r in rows if r['symbol']==item['venue_symbol']])
             if isinstance(client,HyperliquidPublic) and item['instrument_type']=='PERPETUAL':
                 rows=client.equity_funding_history(item,end-7200,end)
                 repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['time']/1000),
-                    funding_rate=float(r['fundingRate']),premium=finite(r.get('premium')),
+                    funding_rate=float(r['fundingRate']),premium=finite(r.get('premium')),settlement_mark_price=None,
                     received_at=utc(time.time()),version=time.time_ns()) for r in rows
                     if r.get('coin')==item['venue_symbol']])
             with collection_write_engine().begin() as conn:
