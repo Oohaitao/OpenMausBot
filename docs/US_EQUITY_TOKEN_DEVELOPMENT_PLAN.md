@@ -177,7 +177,7 @@ OpenMausBot
 | EQ-06 | P0 | ChatGPT | Hyperliquid HIP-3/现货候选基准及实际执行风险数据 | EQ-02,04；仅被选为基准的标的回填 K 线/资金流 | DOING | 2026-12-05 14:05 UTC；仅基准品种常规 K 线/资金流采集；非基准影子活跃计划按需读取原生单分钟执行证据不落第二份行情。原生资金费随基准回填窗口读取；HL 历史主动买卖量、真实结算标记价格与执行会话完整性待补。 |
 | EQ-07 | P0 | ChatGPT | 外部真实股票行情（已有适配保留，本期不需要） | 无；不再作为其他任务前置 | DEFERRED | 2026-12-05 13:28 UTC；用户明确仅采用 Binance/Hyperliquid 原生交易产品价格，不要求 Nasdaq/Alpaca 参考行情。历史适配保留，不继续开发或启用。 |
 | EQ-08 | P0 | ChatGPT | 单基准映射、可选原生/跨场所价差、真实单位与报价币种 | EQ-01,02,05/06；价差按策略需要 | DOING | 2026-12-05 14:39 UTC；新增 NATIVE_MARK_ORACLE / CROSS_VENUE_MARK 原生可选价差生产，统一基准不增加交易 K 线副本；本品种 mark/oracle 无需证券价，跨场所必须核实单位/FX/会话。历史价差、Codex 因子消费更新、真实落库仍待。 |
-| EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,05/06；价差因子另依赖 EQ-08 | CODE_DONE | 2026-12-05 13:57 UTC，因子、资金流、研究课题及截面名单使用 H02 唯一版本化基准。名单按 underlying_id 去重，每位成员保留实际源，历史同源覆盖待运行验收。 |
+| EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,05/06；价差因子另依赖 EQ-08 | CODE_DONE | 2026-12-05 14:42 UTC，因子、资金流、课题及截面名单使用版本化单基准。BASIS_PCT 接通 H02 第三批的原生标记价/预言机及显式跨场所标记价，按参考品种和类型逐条核对。真实历史因子覆盖待运行验收。 |
 | EQ-10 | P1 | Codex | 基本面、SEC 公告、财报、公司行为、宏观/新闻事件点时采集 | EQ-01,02 | BLOCKED | 2026-12-05 13:10 UTC，从 local-server 复测 NVDA、AMD、AVGO 的 SEC submissions 及 NVDA companyfacts 均为 HTTP 403，Alpaca 分钟线及公司行为匿名请求均为 HTTP 401。运行环境缺 SEC 请求标识与 CIK 映射、Alpaca 只读凭据和 SEC/公司行为四张表。此前 NVDA 成功样本的写入核对已登记。 |
 | EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | CODE_DONE | 2026-12-05 06:57 UTC；六类角色按市场独立绑定，Chief 按市场发现 Bot，专业请求/回执携带账户与品种。4 项专业任务契约测试通过，真实角色实例配置与模型回执待验收。 |
 | EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | CODE_DONE | 2026-12-05 10:11 UTC，复用反思角色、现有研究与记忆 Worker。已结算美股影子平仓形成带证据哈希的反思事件，按账户/角色/品种兑现 GBrain 出队与召回。运行联调留待 EQ-20B。 |
@@ -399,6 +399,7 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 ### H03 V1.3 基准研究与回放
 
 - 因子证据及研究课题接口返回 H02 的 baseline 对象。因子证据另有 benchmark_baseline，因子点携带 baseline_instrument_id、baseline_version，原 instrument_id 保留账户执行品种。缺基准返回不可用。策略报告和研究快照保存完整基准身份，审批和留出在基准变更后要求重新验证。
+- BASIS_PCT 默认读取唯一基准品种的原生标记价与预言机价差。显式选择同底层永续作为参考时读取跨场所标记价差，要求实际汇率。接口在基差序列及因子点返回 reference_instrument_id 与 reference_kind，使用原生观测时间和接收时间核对可见性。
 - Antigravity 在 EQ-17B 的研究页名单和基准选项使用 H02 目录 baseline。当前 UsEquityResearchWorkspaces 仍筛选 EQUITY_REFERENCE，需切换为具有 baseline 的可用交易品种并按 underlying_id 去重。POST 仍传 member_ids，返回 members 以实际基准 instrument_id 表示身份并附 version。旧名单可读，参与新因子计算前须重建。基准比较使用不同底层标的。
 - ChatGPT 的 H04 信号消费可读取审批评估报告的 baseline 与 benchmark_baseline。以这两项作为 read_equity_factor_evidence 的 expected_baselines，即可在换源后使旧批准策略的因子读取返回 baseline_mapping_changed；原生执行成本、会话和保护仍使用实际执行品种。
 - 跨品种永续回放要求双方合约乘数核实为 1。跨报价币种时，以每根 K 线开盘时已知且最近 120 秒的基准币种和执行币种兑 USD 价格，按二者比值换算该分钟 OHLC。使用目标场所的原生盘口、费用及官方结算。缺汇率返回 EQUITY_REPLAY_QUOTE_FX_UNAVAILABLE 及首个缺失分钟。v3 报告和审批摘要提供 quote_conversion 的币种、方法、观测数与哈希，Python 数据集保留原始基准 K 线和逐分钟换汇证据。
@@ -484,5 +485,6 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 | 2026-12-05 14:35 UTC | Codex | EQ-14 领取 | 接续 H02 结算回填，补跨报价币种回放的点时汇率及报告证据。 |
 | 2026-12-05 14:39 UTC | ChatGPT | V1.3 EQ-03/05/08 / H02 | 原生会话共享导入及分钟标签、Binance 历史指标回填、原生可选价差源码；公共接口 HTTP 200、37 项隔离回归通过，明确 Codex/Antigravity 消费契约。 |
 | 2026-12-05 14:39 UTC | Codex | EQ-14 / H03 | 补齐跨报价币种回放。共享服务器 PostgreSQL 只读 CTE 验证现有查询，覆盖 USDT/USDC、USD、未来或迟到报价、缺报和过期。针对性验证覆盖保留原生盘口成本、汇率改变数据集哈希、FastAPI 入口和留出窗口。真实汇率和正式样本外结果待运行验收。 |
+| 2026-12-05 14:42 UTC | Codex | EQ-09 / H03 | 对接 H02 第三批原生价差。验证默认参考、区分参考类型、跨场所缺 FX 拒绝、因子来源保留及查询过滤。现有 equity_cycle 15 项回归通过。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

@@ -162,12 +162,15 @@ def list_equity_factor_rosters(owner_id, account_id, offset, limit):
             'items': [json.loads(value) for value in rows[:limit]], 'has_more': len(rows) > limit}
 
 
-def _market_rows(client, table, columns, instrument, start, end, reference=None, minutes=None):
+def _market_rows(client, table, columns, instrument, start, end, reference=None, minutes=None, *, reference_kind=None):
     conditions = []
     params = {'instrument': instrument, 'start': start, 'end': end}
     if reference is not None:
         params['reference'] = reference
         conditions.append('AND reference_instrument_id={reference:String}')
+    if reference_kind is not None:
+        params['reference_kind'] = reference_kind
+        conditions.append('AND reference_kind={reference_kind:String}')
     if minutes is not None:
         params['minutes'] = minutes
         conditions.append('AND toInt64(toUnixTimestamp(ts)) IN {minutes:Array(Int64)}')
@@ -284,8 +287,9 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         baseline, benchmark = baselines['baseline'], baselines['benchmark_baseline']
         if 'BASIS_PCT' in names and reference_instrument_id is not None:
             reference = require_market_instrument(MARKET, reference_instrument_id, connection=connection)
-            if not instrument['underlying_id'] or reference['underlying_id'] != instrument['underlying_id']:
-                raise ValueError('Reference instrument does not match the underlying equity')
+            if (reference['instrument_type'] != 'PERPETUAL' or not instrument['underlying_id']
+                    or reference['underlying_id'] != instrument['underlying_id']):
+                raise ValueError('Reference must be a perpetual for the same underlying equity')
         if selected_cross_section and roster_id is not None:
             roster = _factor_roster(connection, _factor_roster_key(owner_id, account_id, roster_id))
             if roster is None:
@@ -311,8 +315,12 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
     for name in ASSET:
         if name in series and baseline['instrument_type'] != 'PERPETUAL':
             series[name].update(status='not_applicable', reason='requires_perpetual')
-    if 'BASIS_PCT' in series and reference_instrument_id is None:
-        series['BASIS_PCT']['reason'] = 'reference_instrument_required'
+    basis_reference = reference_instrument_id or baseline_id
+    basis_kind = 'NATIVE_MARK_ORACLE' if basis_reference == baseline_id else 'CROSS_VENUE_MARK'
+    if 'BASIS_PCT' in series:
+        series['BASIS_PCT'].update(reference_instrument_id=basis_reference, reference_kind=basis_kind)
+        if baseline['instrument_type'] != 'PERPETUAL':
+            series['BASIS_PCT'].update(status='not_applicable', reason='requires_perpetual')
     benchmark_names = [name for name in BENCHMARK if name in series]
     for name in benchmark_names:
         if benchmark is None:
@@ -442,17 +450,22 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         ('market_flow_1m', FLOW, 'taker_buy_volume, taker_sell_volume'),
         ('market_orderbook_1m', ORDERBOOK, 'bid_depth_avg, ask_depth_avg, sample_count'),
         ('market_asset_metrics', ASSET, 'funding_rate, open_interest'),
-        ('market_basis_1m', BASIS, 'basis, status, product_observed_at, reference_observed_at, ratio_effective_at, fx_observed_at'),
+        ('market_basis_1m', BASIS, 'basis, status, product_observed_at, reference_observed_at, fx_observed_at'),
     ):
         requested = [name for name in selected if name in series and series[name]['reason'] == 'no_eligible_observations']
         if not requested or not bar_by_time:
             continue
         is_basis = selected == BASIS
-        timestamps = ('product_observed_at', 'reference_observed_at', 'fx_observed_at') if is_basis else ('observed_at',)
+        timestamps = ('observed_at',)
+        if is_basis:
+            timestamps = ('product_observed_at', 'reference_observed_at')
+            if basis_kind == 'CROSS_VENUE_MARK':
+                timestamps += ('fx_observed_at',)
         try:
             rows = _market_rows(client, table, f'{columns}, received_at' + ('' if is_basis else ', observed_at'),
                                 baseline_id, start - PERIOD_SECONDS if selected == ASSET else start, end,
-                                reference=reference_instrument_id if is_basis else None)
+                                reference=basis_reference if is_basis else None,
+                                reference_kind=basis_kind if is_basis else None)
         except ClickHouseError:
             for name in requested:
                 series[name]['reason'] = 'storage_unavailable'
@@ -461,11 +474,12 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         for row in rows:
             bar = bar_by_time.get(row['timestamp'])
             if bar is not None and all(row[field] is not None for field in timestamps):
-                fields = (*timestamps, 'ratio_effective_at') if is_basis else timestamps
-                available = max(_known_at(bar, 'observed_at', 'received_at'), _known_at(row, *fields, 'received_at'))
+                available = max(_known_at(bar, 'observed_at', 'received_at'),
+                                _known_at(row, *timestamps, 'received_at'))
+                provenance = {'reference_instrument_id': basis_reference, 'reference_kind': basis_kind} if is_basis else {}
                 for name in requested:
                     value, first_known = _market_value(name, row, previous, available)
-                    add(name, bar, value, first_known)
+                    add(name, bar, value, first_known, **provenance)
             previous = row
     return result
 
