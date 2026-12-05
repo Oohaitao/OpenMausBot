@@ -155,5 +155,52 @@ class EquityShadowTest(unittest.TestCase):
         closed['payload']['funding_status']='UNAVAILABLE'
         self.assertIsNone(equity_review_evidence(closed)['net_pnl_usd'])
 
+    def test_protection_tightens_and_uses_blended_usd_cost(self):
+        pos={'stop_loss':90,'take_profit':120}
+        ledger={'quantity':'2','avg_cost':'100'}
+        self.assertEqual(s.protection_values(pos,ledger,'MOVE_STOP',95,100,1,.005),
+                         {'stop_loss':95.,'take_profit':120.})
+        with self.assertRaisesRegex(ValueError,'STOP_MUST_REDUCE_RISK'):
+            s.protection_values(pos,ledger,'MOVE_STOP',85,100,1,.005)
+        self.assertEqual(s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',110,100,1,.005)['take_profit'],110)
+        short={'quantity':'-2','avg_cost':'100'}
+        self.assertEqual(s.protection_values({'stop_loss':110,'take_profit':80},short,
+                         'MOVE_STOP',105,100,1,.005)['stop_loss'],105)
+        with self.assertRaises(ValueError):
+            s.protection_values(pos,ledger,'ADJUST_TAKE_PROFIT',100.1,99,1,.005)
+
+    def test_protection_activation_preserves_old_gap_and_new_stop(self):
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        opened['payload']['pending_protection']={'stop_loss':99,'take_profit':120,
+            'action':'MOVE_STOP','effective_from':120}
+        self.repo.bars.return_value=[{'timestamp':120,'open':85,'high':105,'low':80,'close':100}]
+        closed=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,180)
+        self.assertEqual(closed['state'],'CLOSED')
+        self.assertEqual(closed['payload']['exit_reason'],'STOP')
+        self.assertEqual(Decimal(closed['payload']['fill_ledger']['fills'][-1]['reference_price']),85)
+        self.repo.bars.return_value=[{'timestamp':120,'open':100,'high':105,'low':98,'close':102}]
+        closed=s.reconcile_plan(None,1,ACCOUNT,opened,self.repo,180)
+        self.assertEqual(closed['state'],'CLOSED')
+        self.assertEqual(Decimal(closed['payload']['fill_ledger']['fills'][-1]['reference_price']),99)
+        self.assertIsNone(closed['payload']['pending_protection'])
+
+    def test_open_funding_cutoff_is_not_complete_current_equity(self):
+        from services.trading_plans.shadow_portfolio import equity_shadow_assets
+        perp={**ITEM,'instrument_type':'PERPETUAL','contract_multiplier':1}
+        ledger={'quantity':'2','opened_at':60,'funding_receipts':[]}
+        self.repo.client.query.return_value.named_results.return_value=[
+            {'start_ms':60000,'end_ms':180000,'event_keys':[],'response_hash':'proof'}]
+        result=s.open_funding_evidence(perp,ledger,self.repo,180,190,[])
+        self.assertEqual(result['funding_status'],'COVERED_THROUGH')
+        self.assertEqual(result['funding_verified_through'],179)
+        self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,190,[]),'UNAVAILABLE')
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        opened['payload'].update(instrument_type='PERPETUAL',**result)
+        assets=equity_shadow_assets([opened],1000,{ITEM['instrument_id']:'102'})
+        self.assertIsNone(assets['cash'])
+        self.assertIsNone(assets['equity'])
+        self.assertIsNotNone(assets['observed_ledger_equity_usd'])
+        self.assertFalse(assets['observed_ledger_equity_complete'])
+
 if __name__=='__main__':
     unittest.main()

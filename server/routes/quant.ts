@@ -214,7 +214,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     quantity:z.number().refine(v=>v!==0),leverage:z.number().int().min(1).max(100),
     stop_loss:z.number().positive(),take_profit:z.number().positive()}).strict()},
   "/api/quant/trading/equity-shadow-action": {upstream:"/trading/equity-shadow-action",account:true,body:z.object({
-    account_id:signalId,id:z.uuid(),expected_revision:z.number().int().positive(),action:z.enum(["CANCEL","EXIT","REDUCE"]),fraction:z.number().positive().max(1).optional()}).strict()},
+    account_id:signalId,id:z.uuid(),expected_revision:z.number().int().positive(),action:z.enum(["CANCEL","EXIT","REDUCE","MOVE_STOP","ADJUST_TAKE_PROFIT"]),fraction:z.number().positive().max(1).optional(),price:z.number().positive().optional()}).strict()},
   "/api/quant/trading/equity-shadow-reconcile": {upstream:"/trading/equity-shadow-reconcile",account:true,body:z.object({
     account_id:signalId}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },

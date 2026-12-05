@@ -327,6 +327,7 @@ export interface QuantEquityShadowPortfolio {
   limits: Record<string,number>|null;
   initial_capital: Money;
   cash: Money; frozen_cash: Money; equity: Money;
+  observed_ledger_equity_usd:Money; observed_ledger_equity_complete:boolean;
   position_margin_usd: Money; pending_reserved_usd: Money;
   realized_pnl_usd: Money; unrealized_pnl_usd: Money;
   positions: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
@@ -337,6 +338,8 @@ export interface QuantEquityShadowPortfolio {
   orders: {id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
     state:string;execution_mode:"SHADOW";strategy_version_id:string;revision:number;created_at:number|null;orders_authorized:false;
     next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[];
+    funding_verified_through?:number|null; funding_evidence_as_of?:number|null;
+    pending_protection?:{action:"MOVE_STOP"|"ADJUST_TAKE_PROFIT";stop_loss:number;take_profit:number;effective_from:number}|null;
     pending_position_action?:{action:"REDUCE";quantity:Money;at:number;id:string;decision?:Record<string,unknown>|null}|null}[];
   fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
     fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
