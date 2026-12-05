@@ -168,7 +168,7 @@ class NativeExecutionTest(TestCase):
         self.assertEqual(equity_protection_recovery(contract,prepared,1,2,orders,[])['status'],
                          'POSITION_OR_SCOPE_MISMATCH')
 
-    def test_equity_mandate_rejects_shadow_only_admission(self):
+    def test_equity_mandate_rechecks_formal_holdout_admission(self):
         from services.trading_engines.live_execution_gate import equity_mandate_evidence
         from services.evidence_hash import digest
         item=HL
@@ -186,12 +186,29 @@ class NativeExecutionTest(TestCase):
         conn=Mock()
         conn.execute.return_value.mappings.return_value.one.return_value=mandate
         conn.execute.return_value.mappings.return_value.one_or_none.return_value=version
+        receipt={'baseline':baseline,'instrument_id':HL['instrument_id'],'evaluation_id':'eval'}
         with patch('services.account_scope.require_owned_account'),patch(
                 'services.canonical_market.source.require_market_instrument',return_value=item),patch(
-                'services.canonical_market.source.equity_baseline',return_value=baseline):
+                'services.canonical_market.source.equity_baseline',return_value=baseline),patch(
+                'services.strategy_review.equity_live_review_evidence') as review:
             proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
-        self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
-        self.assertFalse(proof['orders_authorized'])
+            self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
+            review.assert_not_called()
+            version.update(admission_state='LIVE_ELIGIBLE',evidence={'evaluation_id':'eval',
+                           'review_id':'review','equity_live_review':receipt})
+            review.return_value={'state':'BLOCKED','blockers':['EQUITY_LIVE_OOS_PENDING'],
+                                 'formal_review_evidence':None,'formal_review_id':None}
+            proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
+            self.assertIn('EQUITY_LIVE_OOS_PENDING',proof['local_blockers'])
+            review.return_value={'state':'LIVE_ELIGIBLE','blockers':[],
+                                 'formal_review_evidence':receipt,'formal_review_id':'review'}
+            proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
+            self.assertEqual(proof['local_blockers'],[])
+            self.assertFalse(proof['orders_authorized'])
+            version['evidence']['review_id']='other'
+            proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
+            self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
+
 
     def test_prepared_journal_never_becomes_submitted_and_conflicts_are_rejected(self):
         from services.trading_engines.live_journal import prepare_equity,persist_equity_prepared
