@@ -152,12 +152,12 @@ def _open_order(source, group, identifier, symbol, side, kind, quantity, price, 
             'observed_at': datetime.fromtimestamp(int(timestamp) / 1_000, tz=timezone.utc).isoformat() if timestamp else None}
 
 
-def _binance_open_orders(wallet):
+def _binance_open_orders(wallet,*,native=False):
     get = _binance_reader(wallet, synchronize=True)
     regular = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/openOrders')
     if not isinstance(regular, list):
         raise ValueError('BINANCE_OPEN_ORDERS_INVALID')
-    items = [_open_order('binance', 'regular', order['orderId'], order['symbol'].removesuffix('USDT'),
+    items = [_open_order('binance', 'regular', order['orderId'], (order['symbol'] if native else order['symbol'].removesuffix('USDT')),
                          order['side'].lower(), order['type'], order['origQty'], order['price'],
                          order.get('stopPrice'), order.get('reduceOnly') is True, order.get('time'),
                          order.get('clientOrderId'))
@@ -167,7 +167,7 @@ def _binance_open_orders(wallet):
         orders = reply['orders'] if isinstance(reply, dict) else reply
         if not isinstance(orders, list):
             raise ValueError('BINANCE_OPEN_ALGO_ORDERS_INVALID')
-        items.extend([_open_order('binance', 'algo', order['algoId'], order['symbol'].removesuffix('USDT'),
+        items.extend([_open_order('binance', 'algo', order['algoId'], (order['symbol'] if native else order['symbol'].removesuffix('USDT')),
                                   order['side'].lower(), order.get('orderType') or order['algoType'],
                                   order.get('quantity'), order.get('price'), order.get('triggerPrice'),
                                   order.get('reduceOnly') is True, order.get('createTime'),
@@ -177,14 +177,14 @@ def _binance_open_orders(wallet):
     return {'status': 'available', 'items': items}
 
 
-def _hyperliquid_open_orders(wallet):
+def _hyperliquid_open_orders(wallet,*,native=False,dexes=('','xyz')):
     address = _hyperliquid_address(wallet)
     items = []
-    for dex in ('', 'xyz'):
+    for dex in dexes:
         try:
             orders = _hyperliquid_info('frontendOpenOrders', address, dex)
             items.extend([_open_order(
-                'hyperliquid', dex, order['oid'], order['coin'].removeprefix('xyz:').upper(),
+                'hyperliquid', dex, order['oid'], (order['coin'] if native else order['coin'].removeprefix('xyz:').upper()),
                 'buy' if order['side'] == 'B' else 'sell', order['orderType'], order['sz'],
                 order.get('limitPx'), order.get('triggerPx') if order.get('isTrigger') else None,
                 order.get('reduceOnly') is True, order.get('timestamp'), order.get('cloid'),
@@ -196,11 +196,12 @@ def _hyperliquid_open_orders(wallet):
     return {'status': 'available', 'items': items}
 
 
-def observe_open_orders(source, wallet):
+def observe_open_orders(source, wallet, *, native=False, dexes=('','xyz')):
     if wallet is None:
         return {'status': 'not_configured', 'items': []}
     try:
-        return _hyperliquid_open_orders(wallet) if source == 'hyperliquid' else _binance_open_orders(wallet)
+        return (_hyperliquid_open_orders(wallet,native=native,dexes=dexes) if source == 'hyperliquid'
+                else _binance_open_orders(wallet,native=native))
     except (requests.RequestException, OSError, KeyError, TypeError, ValueError, InvalidToken, InvalidOperation) as error:
         log.warning('Open order observation unavailable for %s: %s', source, type(error).__name__)
         return {'status': 'unavailable', 'items': []}

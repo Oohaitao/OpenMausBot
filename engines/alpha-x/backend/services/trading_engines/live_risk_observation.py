@@ -16,12 +16,12 @@ def heartbeat_key(account):
     return f"{os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')}:omb:live:risk-observation:{account}"
 
 
-def frozen_context(connection, owner, account):
-    binding, wallet = scope(connection,owner,account)
+def frozen_context(connection, owner, account, *, market_type='CRYPTO'):
+    binding, wallet = scope(connection,owner,account,market_type=market_type)
     args={'owner':owner,'account':account}
     saved=connection.execute(text("""
         SELECT a.execution_mode,a.max_leverage,s.revision,s.values,m.limits,m.enabled
-        FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
+        FROM accounts a LEFT JOIN adaptive_account_settings s ON s.account_id=a.id
         JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
         WHERE a.id=:account AND a.user_id=:owner AND NOT a.is_deleted
     """),args).mappings().one()

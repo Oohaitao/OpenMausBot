@@ -112,7 +112,7 @@ def prepare(account, version_id, intent_id, intent, binding, *, quantity, refere
             'position_revision':0,'expected_parent_revision':revision if parent else None,
             'prior_position_quantity':str(decimal(intent.get('prior_position_quantity',0))),
             'quantity':str(decimal(quantity)),'reference_price':str(decimal(reference_price)),
-            'equity':str(decimal(equity)),'mandate_policy_hash':binding['policy_hash'],
+            'equity':None if closing and equity is None else str(decimal(equity)),'mandate_policy_hash':binding['policy_hash'],
             'mandate_revision':binding['revision'],'identity_binding_id':binding['identity_binding_id'],
             'capital_identity_digest':binding['canonical_identity_digest'],
             'risk_policy_version':risk_policy_version,'holding_policy':holding_policy,
@@ -174,7 +174,7 @@ def _same_request(row,record):
 
 def persist_before_dispatch(connection,owner,record):
     """Persist once inside the authorized account transaction."""
-    if record['payload'].get('market_type')=='US_EQUITY':
+    if record['payload'].get('market_type')=='US_EQUITY' and not record['payload']['closing']:
         raise ValueError('EQUITY_LIVE_DISPATCH_NOT_ENABLED')
     return _persist_intent(connection,record)
 
@@ -192,7 +192,7 @@ def _persist_intent(connection,record,*,prepared=False):
         if (not parent or parent['state']!='PROTECTED'
                 or parent['strategy_version_id']!=record['strategy_version_id']
                 or parent['payload'].get('position_revision',0)!=payload['expected_parent_revision']
-                or (prepared and (parent['payload'].get('instrument_id')!=payload['instrument_id']
+                or (payload.get('market_type')=='US_EQUITY' and (parent['payload'].get('instrument_id')!=payload['instrument_id']
                     or parent['payload'].get('capital_identity_digest')!=payload['capital_identity_digest']))):
             raise ValueError('LIVE_POSITION_REVISION_CHANGED')
     now=datetime.now(timezone.utc)
@@ -242,7 +242,7 @@ def unresolved_outcome(row,error_code):
 
 def persist_unknown_outcome(connection,owner,account,intent_id,request_hash,error_code):
     """Retain an unresolved attempt without overwriting a reconciler's result."""
-    require_owned_account(account,owner,connection=connection)
+    require_owned_account(account,owner,connection=connection,market_type=None)
     row=existing(connection,account,intent_id,lock=True)
     if not row or row['payload'].get('native_submission_request_hash')!=request_hash:
         raise ValueError('LIVE_SUBMISSION_RECORD_CHANGED')

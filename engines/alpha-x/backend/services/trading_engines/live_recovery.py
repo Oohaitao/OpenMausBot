@@ -10,10 +10,11 @@ from services.evidence_hash import canonical_json,digest
 from services.trading_engines.live_execution_gate import dispatch_enabled,gate
 from services.trading_engines.live_capital import apply_closed_result,disable_mandate
 from services.trading_engines.live_mandate import LiveLimits
-from services.trading_engines.live_exchange_adapters import exchange_adapter
+from services.trading_engines.live_exchange_adapters import exchange_adapter,load_equity_contract
 from services.trading_engines.live_executor import owned_protections
 from services.trading_engines.live_mandate import scope,verify
-from services.trading_engines.live_reconciliation import family,observe_receipt,project_ledger,closed_result,confirmed_flat_exit,venue_closed_result
+from services.trading_engines.live_reconciliation import (family,observe_receipt,project_ledger,closed_result,confirmed_flat_exit,venue_closed_result,
+    observe_equity_receipt,project_equity_family,binance_equity_settlement,equity_fee_valuation)
 from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_plans.position_kernel import decimal
 from services.trading_engines.live_journal import same_quantity
@@ -49,12 +50,13 @@ def _expected(root,rows,observations,quantity):
     return quantity,intent,ordered
 
 
-def recover_native_family(owner,account,root_id,*,lease):
+def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
     if not dispatch_enabled() or not lease.owned():
         raise ValueError('LIVE_RECOVERY_DISABLED_OR_LEASE_LOST')
+    native=market_type=='US_EQUITY'
     engine=trading_write_engine()
     with engine.begin() as connection:
-        binding,wallet=scope(connection,owner,account)
+        binding,wallet=scope(connection,owner,account,market_type=market_type)
         root,all_rows=family(connection,account,root_id,include_management=True)
         rows=[row for row in all_rows if not row['payload'].get('management_action')]
         management=[row for row in all_rows if row['payload'].get('management_action')
@@ -65,8 +67,12 @@ def recover_native_family(owner,account,root_id,*,lease):
         if any(row['strategy_version_id']!=root['strategy_version_id'] or
                row['payload']['intent']['symbol']!=symbol for row in all_rows):
             raise ValueError('LIVE_POSITION_LINEAGE_CHANGED')
-        gate(connection,owner,account,root['strategy_version_id'],symbol,closing=True,lease=lease)
-        context=frozen_context(connection,owner,account)
+        item=None
+        if native:
+            from services.canonical_market.source import require_market_instrument
+            item=require_market_instrument(market_type,root['payload']['instrument_id'],connection=connection)
+        gate(connection,owner,account,root['strategy_version_id'],symbol,closing=True,lease=lease,instrument=item)
+        context=frozen_context(connection,owner,account,market_type=market_type)
         if any(j['id'] not in {r['id'] for r in all_rows}
                 and j['payload'].get('intent',{}).get('symbol')==symbol
                 and j['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED')
@@ -74,14 +80,22 @@ def recover_native_family(owner,account,root_id,*,lease):
             raise ValueError('LIVE_OTHER_SYMBOL_FAMILY_UNRESOLVED')
         frozen=digest(all_rows)
     verify(binding,wallet)
-    observations={row['id']:observe_receipt(binding,wallet,row) for row in rows}
-    projection=project_ledger(root,rows,observations)
-    proof=observe_positions(binding['exchange'],wallet)
-    orders=observe_open_orders(binding['exchange'],wallet)
+    if native:
+        if any(row['state']=='INTENT_READY' or row['payload'].get('native_submission_phase')=='PREPARED_NOT_DISPATCHED' for row in rows):
+            raise ValueError('EQUITY_LIVE_ORDER_NOT_DISPATCHED')
+        observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
+        projection=project_equity_family(root,rows,observations,item=item)
+        native_scope={'native':True,'dexes':(item['dex'],)} if item['venue']=='hyperliquid' else {'native':True}
+    else:
+        observations={row['id']:observe_receipt(binding,wallet,row) for row in rows}
+        projection=project_ledger(root,rows,observations)
+        native_scope={}
+    proof=observe_positions(binding['exchange'],wallet,**native_scope)
+    orders=observe_open_orders(binding['exchange'],wallet,**native_scope)
     if proof['status']!='available' or orders['status']!='available':
         raise ValueError('LIVE_RECOVERY_OBSERVATION_UNAVAILABLE')
     matching=[p for p in proof['items'] if p['symbol']==symbol]
-    if len(matching)>1 or (binding['exchange']=='hyperliquid' and any(not p['id'].startswith(':') for p in matching)):
+    if len(matching)>1 or (binding['exchange']=='hyperliquid' and any(not p['id'].startswith((item['dex'] if native else '')+':') for p in matching)) or (native and binding['exchange']=='binance' and any(p['id']!=symbol+':BOTH' for p in matching)):
         raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
     actual=decimal(matching[0]['quantity']) if matching else decimal(0)
     ledger=projection.get('ledger')
@@ -94,7 +108,14 @@ def recover_native_family(owner,account,root_id,*,lease):
     venue_exit=None
     children=[]
     owned=owned_protections(all_rows,root_id)
-    if projection['status']=='NO_CONFIRMED_FILLS':
+    if native:
+        if projection.get('quantity') is None:
+            reason='LIVE_FILL_LEDGER_RECONCILIATION_REQUIRED'
+        else:
+            quantity,intent,children=_expected(root,rows,observations,projection['quantity'])
+            if actual!=quantity:
+                reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
+    elif projection['status']=='NO_CONFIRMED_FILLS':
         if actual:
             reason='LIVE_POSITION_CHANGED_OUTSIDE_EXECUTOR'
         quantity=decimal(0)
@@ -134,7 +155,7 @@ def recover_native_family(owner,account,root_id,*,lease):
     # symbol income when the position is flat. Preserve incomplete ledger evidence.
     known_flat=not actual and (root['state']=='PROTECTED' or root['payload'].get('position_closed_observed_at')
                        or (root['payload'].get('exchange_result') or {}).get('protected'))
-    if known_flat:
+    if known_flat and not native:
         if reason or cost_pending or (quantity and not protection_exit):
             venue_exit=root['payload'].get('native_closed_result') if root['payload'].get('capital_outcome_hash') else venue_closed_result(binding['exchange'],wallet,root)
             if venue_exit and venue_exit.get('status')=='COMPLETE':
@@ -163,19 +184,21 @@ def recover_native_family(owner,account,root_id,*,lease):
                 raise ValueError('LIVE_RECOVERY_REDUCE_ONLY')
             with engine.begin() as connection:
                 current_binding,current_wallet,_,_,_,_=gate(connection,owner,account,root['strategy_version_id'],
-                    symbol,closing=True,lease=lease,expected_binding=binding)
+                    symbol,closing=True,lease=lease,expected_binding=binding,instrument=item)
                 if current_wallet!=wallet:
                     raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
-            fresh=observe_positions(binding['exchange'],wallet)
+            fresh=observe_positions(binding['exchange'],wallet,**native_scope)
             positions=[p for p in fresh['items'] if p['symbol']==symbol]
             if (fresh['status']!='available' or len(positions)>1
                     or (decimal(positions[0]['quantity']) if positions else decimal(0))!=quantity):
                 raise ValueError('LIVE_PROTECTION_POSITION_CHANGED')
+        contract=load_equity_contract(item) if native else None
         adapter=exchange_adapter(binding,wallet,guard,owned_protection_ids=owned,
-                                 timeout=context['rules'].exchange_request_timeout_seconds)
+                                 timeout=context['rules'].exchange_request_timeout_seconds,contract=contract)
         try:
             if quantity:
-                protection=adapter.protect(symbol,abs(quantity),quantity>0,intent,latest['client_order_id'])
+                protection_intent={**intent,'protection_slippage':context['settings']['limits']['max_slippage']} if native else intent
+                protection=adapter.protect(symbol,abs(quantity),quantity>0,protection_intent,latest['client_order_id'])
                 if not protection or protection['status']!='protected':
                     reason='LIVE_PROTECTION_NOT_CONFIRMED'
             else:
@@ -185,13 +208,15 @@ def recover_native_family(owner,account,root_id,*,lease):
                     raise ValueError('LIVE_FLAT_POSITION_EXTERNAL_ORDER_CONFLICT')
                 for order in residual:
                     adapter.cancel_owned_protection(symbol,order)
-                final=observe_open_orders(binding['exchange'],wallet)
+                final=observe_open_orders(binding['exchange'],wallet,**native_scope)
                 if final['status']!='available' or any(o['symbol']==symbol for o in final['items']):
                     raise ValueError('LIVE_FLAT_POSITION_PROTECTION_CLEANUP_UNCONFIRMED')
         except (ValueError,RuntimeError,KeyError,TypeError,RequestException,RedisError) as error:
             reason=type(error).__name__
     outcome=venue_exit or (root['payload'].get('native_closed_result') if root['payload'].get('capital_outcome_hash') else None)
-    if reason is None and quantity==0 and not outcome and (ledger or known_flat):
+    if native and reason is None and quantity==0 and any(decimal(r['filled_quantity']) for r in observations.values()):
+        outcome=binance_equity_settlement(wallet,item,observations,projection,int(time.time()))
+    elif not native and reason is None and quantity==0 and not outcome and (ledger or known_flat):
         try:
             outcome=closed_result(binding['exchange'],wallet,symbol,ledger) if ledger else {'status':'FILL_COST_RECONCILIATION_REQUIRED'}
         except (ValueError,KeyError,TypeError,RequestException) as error:
@@ -202,11 +227,13 @@ def recover_native_family(owner,account,root_id,*,lease):
                 outcome=fallback
     root_state=None
     with engine.begin() as connection:
-        current_binding,current_wallet=scope(connection,owner,account,lock=True)
+        current_binding,current_wallet=scope(connection,owner,account,lock=True,market_type=market_type)
         _,current_rows=family(connection,account,root_id,lock=True,include_management=True)
         if (not dispatch_enabled() or not lease.owned() or current_binding!=binding
                 or current_wallet!=wallet or digest(current_rows)!=frozen):
             raise ValueError('LIVE_RECOVERY_CONTEXT_CHANGED')
+        if native:
+            projection['fee_valuation']=equity_fee_valuation(connection,observations,int(time.time()))
         for row in current_rows:
             if row['payload'].get('management_action'):
                 if change and row['id']==change['id']:
@@ -295,7 +322,9 @@ def recover_native_family(owner,account,root_id,*,lease):
                     if protection_exit:
                         payload['native_protection_exit_receipts']=protection_exit['receipts']
                     payload['position_closed_observed_at']=payload.get('position_closed_observed_at') or int(time.time())
-                    if outcome:
+                    if outcome and native:
+                        payload['native_fill_ledger']['native_settlement']=outcome
+                    elif outcome:
                         payload['native_closed_result']=outcome
                         if outcome['status']=='COMPLETE':
                             payload['realized_pnl']=outcome['realized_net_pnl']
@@ -319,12 +348,12 @@ def recover_native_family(owner,account,root_id,*,lease):
 
 
 
-def close_expired_position(owner,account,root_id,*,lease):
+def close_expired_position(owner,account,root_id,*,lease,market_type='CRYPTO'):
     """Original deterministic holding expiry, independent of model inference."""
     from services.trading_engines.live_executor import execute_intent
     from services.trading_engines.live_journal import existing
     with trading_write_engine().begin() as connection:
-        binding,_=scope(connection,owner,account,lock=True)
+        binding,_=scope(connection,owner,account,lock=True,market_type=market_type)
         root,rows=family(connection,account,root_id,lock=True,include_management=True)
         if root['state']!='PROTECTED' or not compatible_binding(rows,binding):
             return None
@@ -336,7 +365,7 @@ def close_expired_position(owner,account,root_id,*,lease):
         # Only an observed terminal zero-fill may create a subsequent attempt.
         # An unknown response remains owned by its original durable client ID.
         prefix=f'holding-expiry:{root_id}:{revision}'
-        context=frozen_context(connection,owner,account)
+        context=frozen_context(connection,owner,account,market_type=market_type)
         intent_id=prefix
         for attempt in range(context['rules'].recovery_retry_limit+1):
             intent_id=prefix if attempt==0 else f'{prefix}:{attempt}'

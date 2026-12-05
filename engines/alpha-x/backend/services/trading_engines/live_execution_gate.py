@@ -19,26 +19,27 @@ def dispatch_enabled():
     return os.getenv('QUANT_LIVE_EXECUTION_OWNER')=='openmausbot' and os.getenv('QUANT_LIVE_EXECUTION_ENABLED')=='true'
 
 
-def gate(connection,owner,account,version_id,symbol,*,closing,lease,exclude_id=None,expected_binding=None):
+def gate(connection,owner,account,version_id,symbol,*,closing,lease,exclude_id=None,expected_binding=None,instrument=None):
     if not dispatch_enabled() or not lease.owned():
         raise ValueError('LIVE_EXECUTION_DISABLED_OR_LEASE_LOST')
-    binding,wallet=scope(connection,owner,account,lock=True)
+    native=instrument is not None
+    binding,wallet=scope(connection,owner,account,lock=True,market_type='US_EQUITY' if native else 'CRYPTO')
     if expected_binding is not None and binding!=expected_binding:
         raise ValueError('LIVE_CAPITAL_BINDING_CHANGED')
     row=connection.execute(text("""
         SELECT a.execution_mode,a.is_active,a.max_leverage,m.enabled,m.limits,b.write_enabled,s.values,s.revision
         FROM accounts a JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
         JOIN exchange_account_bindings b ON b.id=m.identity_binding_id
-        JOIN adaptive_account_settings s ON s.account_id=a.id
+        LEFT JOIN adaptive_account_settings s ON s.account_id=a.id
         WHERE a.id=:account AND a.user_id=:owner
     """),{'account':account,'owner':owner}).mappings().one()
     if row['execution_mode']!='LIVE' or not row['write_enabled'] or (not closing and (not row['enabled'] or row['is_active']!='true')):
         raise ValueError('LIVE_EXECUTION_SCOPE_DISABLED')
-    if digest(row['limits'])!=binding['policy_hash']:
+    if not native and digest(row['limits'])!=binding['policy_hash']:
         raise ValueError('LIVE_MANDATE_POLICY_HASH_INVALID')
     limits=LiveLimits.model_validate(row['limits'])
-    settings=MatchSettings.model_validate(row['values'])
-    if symbol not in settings.symbols or symbol not in limits.symbols:
+    settings=None if native else MatchSettings.model_validate(row['values'])
+    if not native and (symbol not in settings.symbols or symbol not in limits.symbols):
         raise ValueError('LIVE_SYMBOL_NOT_AUTHORIZED')
     version=connection.execute(text("""
         SELECT id,definition,definition_hash,state,deleted_at,evaluation_id
@@ -46,6 +47,14 @@ def gate(connection,owner,account,version_id,symbol,*,closing,lease,exclude_id=N
     """),{'owner':owner,'version':version_id}).mappings().one_or_none()
     if not version or digest(version['definition'])!=version['definition_hash']:
         raise ValueError('LIVE_STRATEGY_HASH_INVALID')
+    if native:
+        definition=version['definition']
+        if (definition.get('market_type')!='US_EQUITY' or str(definition.get('account_id'))!=str(account)
+                or definition.get('instrument_id')!=instrument['instrument_id']
+                or instrument['venue']!=binding['exchange'] or instrument['venue_symbol']!=symbol):
+            raise ValueError('LIVE_POSITION_LINEAGE_CHANGED')
+        if not closing:
+            raise ValueError('EQUITY_LIVE_DISPATCH_NOT_ENABLED')
     if not closing:
         proof=approved_evidence(connection,owner,account,version_id)
         admission=connection.execute(text("""

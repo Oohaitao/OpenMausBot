@@ -606,3 +606,101 @@ class NativeExecutionTest(TestCase):
         self.assertIsNone(balance['available_balance'])
         self.assertFalse(balance['budget_complete'])
         self.assertTrue(balance['venue_capable'])
+
+    def test_shared_executor_native_close_uses_original_durable_order(self):
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        import time
+        from services.trading_engines import live_executor as executor,live_journal as journal
+        from services.trading_engines.live_mandate import LiveLimits
+        contract=equity_native_contract(HL,META)
+        binding={'exchange':'hyperliquid','canonical_identity_digest':'wallet-proof',
+                 'identity_binding_id':'binding','policy_hash':'policy','revision':1}
+        intent={'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'symbol':'xyz:NVDA',
+                'operation':'buy','position_action':'OPEN','stop_loss':90,'take_profit':120}
+        root={'id':'root','account_id':1,'strategy_version_id':'v','state':'PROTECTED',
+              'payload':{'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'intent':intent,
+              'identity_binding_id':'binding','capital_identity_digest':'wallet-proof',
+              'position_revision':0,'submitted_at':1,'reconciliation':{'filled_quantity':'2'},
+              'holding_policy':{'max_holding_seconds':60,'max_additions':0,'min_action_interval_seconds':0,
+                  'max_position_portion':.1,'leverage_cap':1,'allow_reduce':True}}}
+        close={**intent,'operation':'close','position_action':'REDUCE','portion':.5,'expected_position_revision':0}
+        engine=MagicMock();conn=engine.begin.return_value.__enter__.return_value
+        conn.execute.return_value.mappings.return_value.one_or_none.return_value=root
+        conn.execute.return_value.rowcount=1
+        adapter=Mock();adapter.price.return_value=100
+        adapter.submit.return_value={'order_id':'exit','terminal':True,'filled_quantity':'1'}
+        trader=Mock();trader.model_dump.return_value={'max_leverage':1}
+        rules=SimpleNamespace(exchange_request_timeout_seconds=3)
+        gate=(binding,{}, {'max_leverage':1,'revision':None},{'id':'v','definition':{}},LiveLimits(),None)
+        stored={}
+        def persist(connection,owner,record):
+            row=journal.persist_before_dispatch(connection,owner,record)
+            stored.update(row)
+            return row
+        with ExitStack() as stack:
+            mocks={name:stack.enter_context(patch.object(executor,name,return_value=value)) for name,value in {
+                'trading_write_engine':engine,'require_owned_account':None,'gate':gate,
+                'frozen_context':{'journals':[root]},'configured_limits':trader,'runtime_policy':rules,
+                'observe_positions':{'status':'available','items':[{'symbol':'xyz:NVDA','id':'xyz:xyz:NVDA','quantity':'2'}]},
+                'load_equity_contract':contract,'exchange_adapter':adapter}.items()}
+            stack.enter_context(patch('services.canonical_market.source.require_market_instrument',return_value=HL))
+            stack.enter_context(patch.object(journal,'existing',return_value=None))
+            stack.enter_context(patch.object(executor,'existing',side_effect=lambda *a,**kw:dict(stored) if stored else None))
+            stack.enter_context(patch.object(executor,'persist_before_dispatch',side_effect=persist))
+            balance=stack.enter_context(patch.object(executor,'_balance'))
+            result=executor.execute_intent(1,1,'v','close-1',close,lease=Mock(),deadline=time.time()+60)
+            self.assertEqual(result['state'],'RECONCILIATION_REQUIRED')
+            self.assertEqual(stored['state'],'SUBMITTED')
+            self.assertIsNone(stored['payload']['equity'])
+            self.assertTrue(stored['payload']['native_request']['action']['orders'][0]['r'])
+            self.assertEqual(adapter.submit.call_args.args[1:3],('sell',Decimal(1)))
+            self.assertEqual(adapter.submit.call_args.kwargs['native_request'],stored['payload']['native_request'])
+            balance.assert_not_called()
+            executor.execute_intent(1,1,'v','close-1',close,lease=Mock(),deadline=time.time()+60)
+            adapter.submit.assert_called_once()
+
+    def test_shared_recovery_native_flat_cleans_only_owned_protection(self):
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from services.trading_engines import live_recovery as recovery
+        contract=equity_native_contract(HL,META)
+        intent={'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'symbol':'xyz:NVDA',
+                'operation':'buy','stop_loss':90,'take_profit':120}
+        base={'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'exchange':'hyperliquid',
+              'identity_binding_id':'binding','capital_identity_digest':'wallet-proof','intent':intent,
+              'position_action':'OPEN','submitted_at':1,'protection_result':{'sl_order_id':'7','tp_order_id':'8'}}
+        root={'id':'root','account_id':1,'strategy_version_id':'v','client_order_id':'open','state':'PROTECTED','payload':base}
+        child={**root,'id':'close','client_order_id':'close','state':'SUBMITTED',
+               'payload':{**base,'parent_id':'root','position_action':'CLOSE','submitted_at':2}}
+        binding={'exchange':'hyperliquid','identity_binding_id':'binding','canonical_identity_digest':'wallet-proof'}
+        def receipt(row):
+            return {'instrument_id':HL['instrument_id'],'assessment':{'terminal':True,'blockers':[]},
+                'order_id':row['id'],'filled_quantity':'1','fill_cost_status':'COMPLETE',
+                'fill_receipts':[{'fill_id':row['id'],'quantity':'1','price':'100','fee':'0.1','fee_currency':'USD',
+                                  'at':row['payload']['submitted_at']}]}
+        residual={'symbol':'xyz:NVDA','order_id':'7','reduce_only':True,'trigger_price':90}
+        adapter=Mock();engine=MagicMock();lease=Mock();lease.owned.return_value=True
+        with ExitStack() as stack:
+            for name,value in {'dispatch_enabled':True,'trading_write_engine':engine,'scope':(binding,{}),
+                'family':(root,[root,child]),'gate':None,'verify':None,
+                'frozen_context':{'rules':SimpleNamespace(exchange_request_timeout_seconds=3),
+                                  'settings':{'limits':{'max_slippage':.002}},'journals':[root,child]},
+                'observe_positions':{'status':'available','items':[]},'load_equity_contract':contract,
+                'exchange_adapter':adapter,'binance_equity_settlement':{'status':'UNAVAILABLE'},
+                'equity_fee_valuation':{'status':'COMPLETE'},'disable_mandate':None}.items():
+                stack.enter_context(patch.object(recovery,name,return_value=value))
+            stack.enter_context(patch('services.canonical_market.source.require_market_instrument',return_value=HL))
+            stack.enter_context(patch.object(recovery,'observe_equity_receipt',side_effect=lambda b,w,r,i:receipt(r)))
+            orders=stack.enter_context(patch.object(recovery,'observe_open_orders',side_effect=[
+                {'status':'available','items':[residual]},{'status':'available','items':[]}]))
+            writes=stack.enter_context(patch.object(recovery,'_write'))
+            result=recovery.recover_native_family(1,1,'root',lease=lease,market_type='US_EQUITY')
+            self.assertEqual(result['state'],'RECONCILIATION_REQUIRED') # settlement still incomplete
+            adapter.cancel_owned_protection.assert_called_once_with('xyz:NVDA',residual)
+            self.assertEqual(orders.call_args.kwargs,{'native':True,'dexes':('xyz',)})
+            root_write=next(call for call in writes.call_args_list if call.args[2]['id']=='root')
+            self.assertEqual(root_write.args[4]['reconciliation']['filled_quantity'],'0')
+            self.assertEqual(root_write.args[4]['native_fill_ledger']['native_settlement']['status'],'UNAVAILABLE')

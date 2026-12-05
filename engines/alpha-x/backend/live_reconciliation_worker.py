@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis,write_cache
-from services.trading_engines.live_reconciliation import owns_dispatch,reconcile_family
+from services.trading_engines.live_reconciliation import owns_dispatch,reconcile_family,reconcile_equity_family
 from services.trading_engines.live_execution_gate import dispatch_enabled
 from services.trading_engines.live_recovery import recover_native_family,close_expired_position
 
@@ -28,7 +28,7 @@ def tick():
         raise ValueError('LIVE_RECONCILIATION_LEASE_UNAVAILABLE')
     with read_engine().connect() as connection:
         roots=connection.execute(text("""
-            SELECT a.user_id,a.id AS account_id,j.id,j.state,
+            SELECT a.user_id,a.id AS account_id,a.market_type,j.id,j.state,
                 (j.payload->>'position_closed_observed_at' IS NOT NULL
                  AND j.payload->'native_closed_result' IS NOT NULL
                  AND COALESCE(j.payload->>'capital_outcome_status','')<>'RECORDED') AS capital_pending
@@ -64,15 +64,16 @@ def tick():
                 continue
             try:
                 if dispatch_enabled() and (root['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED') or root['capital_pending']):
-                    result=recover_native_family(root['user_id'],root['account_id'],root['id'],lease=lease)
+                    result=recover_native_family(root['user_id'],root['account_id'],root['id'],lease=lease,market_type=root['market_type'])
                     recovered+=int(result['state']!='RECONCILIATION_REQUIRED')
                     incomplete+=int(result['state']=='RECONCILIATION_REQUIRED')
                     if result['state']=='PROTECTED':
-                        close_expired_position(root['user_id'],root['account_id'],root['id'],lease=lease)
+                        close_expired_position(root['user_id'],root['account_id'],root['id'],lease=lease,market_type=root['market_type'])
                 else:
-                    result=reconcile_family(root['user_id'],root['account_id'],root['id'],lease=lease)
+                    reconcile=reconcile_equity_family if root['market_type']=='US_EQUITY' else reconcile_family
+                    result=reconcile(root['user_id'],root['account_id'],root['id'],lease=lease)
                 processed+=1
-                incomplete+=int(result['receipt_status'] not in ('ACTUAL_FILL_LEDGER_FUNDING_SEPARATE','NO_CONFIRMED_FILLS'))
+                incomplete+=int(result['receipt_status'] not in ('ACTUAL_FILL_LEDGER_FUNDING_SEPARATE','NO_CONFIRMED_FILLS','NATIVE_RECEIPTS_COMPLETE'))
             finally:
                 if lease.owned():
                     lease.release()

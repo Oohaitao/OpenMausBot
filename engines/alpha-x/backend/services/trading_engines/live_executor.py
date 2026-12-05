@@ -15,10 +15,10 @@ from services.evidence_hash import canonical_json,digest
 from services.account_scope import require_owned_account
 from services.entry_candidate_service import reserve_signal
 from services.trading_engines.live_execution_gate import gate,current_risk,require_selection
-from services.trading_engines.live_exchange_adapters import exchange_adapter
+from services.trading_engines.live_exchange_adapters import exchange_adapter,load_equity_contract
 from services.trading_engines.live_journal import same_quantity,position_fingerprint,capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,assess,_balance
-from services.trading_engines.live_journal import prepare,existing,persist_before_dispatch,persist_unknown_outcome
+from services.trading_engines.live_journal import prepare,prepare_equity,existing,persist_before_dispatch,persist_unknown_outcome
 from services.trading_plans.portfolio_risk import check_limits,available_entry_margin
 from services.trading_plans.position_kernel import (decimal,authorize_action,validate_management_intent,
     evaluated_policy,exceeds_portion_limit)
@@ -147,6 +147,8 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
 
     Only the native cycle/recovery lanes may call this internal function.
     """
+    native=intent.get('market_type')=='US_EQUITY'
+    market='US_EQUITY' if native else 'CRYPTO'
     symbol=intent['symbol']
     closing=intent['operation']=='close'
     engine=trading_write_engine()
@@ -154,13 +156,17 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
     if not math.isfinite(deadline):
         raise ValueError("LIVE_CYCLE_DEADLINE_INVALID")
     with engine.begin() as connection:
-        require_owned_account(account,owner,connection=connection)
+        require_owned_account(account,owner,connection=connection,market_type=market)
+        item=None
+        if native:
+            from services.canonical_market.source import require_market_instrument
+            item=require_market_instrument(market,intent['instrument_id'],connection=connection)
         saved=existing(connection,account,intent_id)
         if saved:
             return saved
         binding,wallet,settings_row,version,limits,settings=gate(connection,owner,account,version_id,symbol,
-            closing=closing,lease=lease)
-        context=frozen_context(connection,owner,account)
+            closing=closing,lease=lease,instrument=item)
+        context=frozen_context(connection,owner,account,market_type=market)
         if not closing:
             current_risk(connection,owner,account)
             candidate=require_selection(pool,selection,version_id,account,symbol,settings,settings_row['revision'])
@@ -168,20 +174,29 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
         trader=configured_limits(connection,account,binding['exchange'],settings_row['max_leverage'])
         rules=runtime_policy(trader,settings_row['max_leverage'])
     # No account DB lock spans exchange network reads.
-    balance=_balance(binding['exchange'],wallet)
-    observed=observe_positions(binding['exchange'],wallet)
-    orders=observe_open_orders(binding['exchange'],wallet)
-    if observed['status']!='available' or not balance['venue_capable']:
+    # A reduce-only exit does not require opening capital or USD conversion.
+    # The existing binding and native owned-position check still apply.
+    if native:
+        balance={'equity':None}
+        native_scope={'native':True,'dexes':(item['dex'],)} if item['venue']=='hyperliquid' else {'native':True}
+    else:
+        balance=_balance(binding['exchange'],wallet)
+        native_scope={}
+    observed=observe_positions(binding['exchange'],wallet,**native_scope)
+    orders=None if closing else observe_open_orders(binding['exchange'],wallet,**native_scope)
+    if observed['status']!='available' or (not native and not balance['venue_capable']):
         raise ValueError('LIVE_ACCOUNT_STATE_UNAVAILABLE')
     positions=observed['items']
-    if binding['exchange']=='hyperliquid' and any(p['symbol']==symbol and not p['id'].startswith(':') for p in positions):
-        raise ValueError('LIVE_BUILDER_DEX_EXECUTION_NOT_MIGRATED')
+    if binding['exchange']=='hyperliquid' and any(p['symbol']==symbol and not p['id'].startswith((item['dex'] if native else '')+':') for p in positions):
+        raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
     if len({p['symbol'] for p in positions})!=len(positions):
         raise ValueError('LIVE_POSITION_IDENTITY_AMBIGUOUS')
     position=next((p for p in positions if p['symbol']==symbol),None)
     if any(j['state'] in ('INTENT_READY','SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED') and j['payload'].get('intent',{}).get('symbol')==symbol for j in context['journals']):
         raise ValueError('LIVE_SYMBOL_ORDER_UNRESOLVED')
     root=_owned(context['journals'],position,symbol,version_id)
+    if native and (not root or root['payload'].get('instrument_id')!=item['instrument_id']):
+        raise ValueError('LIVE_POSITION_LINEAGE_REQUIRED')
     if root and (root['payload'].get('identity_binding_id',binding['identity_binding_id'])!=binding['identity_binding_id']
                  or root['payload'].get('capital_identity_digest',binding['canonical_identity_digest'])!=binding['canonical_identity_digest']):
         raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
@@ -194,15 +209,16 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
             raise ValueError('LIVE_CYCLE_EXPIRED')
         with engine.begin() as connection:
             latest_binding,latest_wallet,latest,_,_,_=gate(connection,owner,account,version_id,symbol,
-                closing=closing,lease=lease,exclude_id=row['id'],expected_binding=binding)
+                closing=closing,lease=lease,exclude_id=row['id'],expected_binding=binding,instrument=item)
             if latest_wallet!=wallet or latest['revision']!=settings_row['revision']:
                 raise ValueError('LIVE_EXECUTION_CONTEXT_CHANGED')
         if not closing:
-            fresh=observe_positions(binding['exchange'],wallet)
+            fresh=observe_positions(binding['exchange'],wallet,**native_scope)
             if fresh['status']!='available' or position_fingerprint(fresh['items'])!=expected_positions:
                 raise ValueError('LIVE_POSITION_CHANGED_DURING_RISK_CHECK')
+    contract=load_equity_contract(item) if native else None
     adapter=exchange_adapter(binding,wallet,guard,owned_protection_ids=owned,
-                              timeout=rules.exchange_request_timeout_seconds)
+                              timeout=rules.exchange_request_timeout_seconds,contract=contract)
     price=decimal(adapter.price(symbol))
     if price<=0 or time.time()>=deadline:
         raise ValueError('LIVE_CYCLE_EXPIRED_OR_PRICE_UNAVAILABLE')
@@ -217,12 +233,17 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
     quantity,side,holding,risk=_normalise(intent,version,root,position,price,balance,positions,
                                          context['journals'],trader,limits,rules)
     normalized={**intent,'prior_position_quantity':str(abs(decimal(position['quantity']))) if position else '0'}
-    record=prepare(account,version_id,intent_id,normalized,binding,quantity=quantity,reference_price=price,
+    if native:
+        # A partial close keeps the originating strategy's current protection.
+        normalized.update(stop_loss=root['payload']['intent']['stop_loss'],take_profit=root['payload']['intent']['take_profit'])
+    prepare_order=prepare_equity if native else prepare
+    native_args={'contract':contract,'slippage':limits.max_slippage} if native else {}
+    record=prepare_order(account,version_id,intent_id,normalized,binding,quantity=quantity,reference_price=price,
         equity=balance['equity'],risk_policy_version=digest(trader.model_dump()),holding_policy=holding,
-        account_risk=risk,parent={**root,'account_id':account} if root else None)
+        account_risk=risk,parent={**root,'account_id':account} if root else None,**native_args)
     with engine.begin() as connection:
         latest,latest_wallet,_,_,_,_=gate(connection,owner,account,version_id,symbol,
-            closing=closing,lease=lease,expected_binding=binding)
+            closing=closing,lease=lease,expected_binding=binding,instrument=item)
         if latest_wallet!=wallet:
             raise ValueError('LIVE_CAPITAL_IDENTITY_CHANGED')
         if time.time()>=deadline:
@@ -241,7 +262,8 @@ def execute_intent(owner,account,version_id,intent_id,intent,*,lease,pool=None,s
         # Reduce orders require the unchanged owned position.
         if closing:
             adapter.require_position(symbol,abs(decimal(position['quantity'])),decimal(position['quantity'])>0)
-        result=adapter.submit(symbol,side,quantity,price,normalized,row['client_order_id'],limits.max_slippage,closing)
+        request={'native_request':row['payload']['native_request']} if native else {}
+        result=adapter.submit(symbol,side,quantity,price,normalized,row['client_order_id'],limits.max_slippage,closing,**request)
     except (ValueError,RuntimeError,RequestException,RedisError,KeyError,TypeError) as error:
         with engine.begin() as connection:
             return persist_unknown_outcome(connection,owner,account,intent_id,record['request_hash'],type(error).__name__)

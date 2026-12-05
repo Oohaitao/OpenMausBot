@@ -305,6 +305,19 @@ def exchange_adapter(binding,wallet,guard,*,owned_protection_ids,timeout,contrac
     raise ValueError('ADAPTIVE_EXCHANGE_ADAPTER_NOT_READY')
 
 
+def load_equity_contract(item):
+    from services.canonical_market.equity_market import provider
+    public=provider(item)
+    if item['venue']=='binance':
+        row=next((r for r in public._get('/fapi/v1/exchangeInfo')['symbols']
+                  if r['symbol']==item['venue_symbol']),None)
+        if row is None:
+            raise ValueError('EQUITY_NATIVE_IDENTITY_MISMATCH')
+        return equity_native_contract(item,row)
+    return equity_native_contract(item,{'dexes':public._info({'type':'perpDexs'}),
+        'meta':public._info({'type':'meta','dex':item['dex']})})
+
+
 def equity_native_contract(item, venue_meta):
     """Freeze a registered perpetual's native identity against fresh venue metadata.
 
