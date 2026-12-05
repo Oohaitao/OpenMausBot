@@ -129,9 +129,10 @@ def build_candidates(connection, request, snapshot, job, on_dispatch, on_receipt
 EQUITY_REQUIRED_FACTORS = {
     'ES01': {'BASIS_PCT'},
     'ES02': {'SESSION_OVERNIGHT'},
-    'ES03': {'SESSION_REGULAR', 'REGULAR_OPEN_GAP_PCT'},
+    'ES03': {'SESSION_REGULAR', 'REGULAR_OPEN_RANGE_BREAKOUT_PCT'},
     'ES04': {'SEC_FILING_EVENT'},
     'ES06': {'BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT'},
+    'ES07': {'CRYPTO_REFERENCE_CORRELATION20'},
     'ES09': {'FUNDING_RATE'},
     'ES10': {'ATR14', 'BOLL_WIDTH'},
 }
@@ -156,6 +157,7 @@ def run_equity_research(connection, request, snapshot, job):
     evidence = read_equity_factor_evidence(
         job['owner_id'], job['account_id'], request.instrument_id, request.names, request.start, request.end,
         reference_instrument_id=request.reference_instrument_id, benchmark_instrument_id=request.benchmark_instrument_id,
+        crypto_reference_source=request.crypto_reference_source, crypto_reference_symbol=request.crypto_reference_symbol,
     )
     missing = [series['name'] for series in evidence['series'] if not series['items']]
     if missing:

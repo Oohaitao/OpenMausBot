@@ -23,6 +23,8 @@ class EquityResearchRequest(Strict):
     names: list[str] = Field(min_length=1, max_length=12)
     reference_instrument_id: str | None = Field(default=None, max_length=512)
     benchmark_instrument_id: str | None = Field(default=None, max_length=512)
+    crypto_reference_source: Literal['binance', 'hyperliquid'] | None = None
+    crypto_reference_symbol: str | None = Field(default=None, pattern=r'^[A-Z0-9]{1,20}$')
     fee_rate: float = Field(ge=0, le=.01)
     slippage: float = Field(ge=0, le=.01)
     cost_source: str = Field(min_length=1, max_length=500)

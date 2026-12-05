@@ -5,7 +5,7 @@ from collections import deque
 from datetime import date
 from itertools import accumulate
 from math import ceil, isfinite
-from statistics import covariance, variance
+from statistics import correlation, covariance, variance
 from time import time
 
 from services.canonical_market.repository import utc_seconds
@@ -23,7 +23,9 @@ ASSET = ('FUNDING_RATE', 'OI_CHANGE_PCT')
 SESSION = ('SESSION_REGULAR', 'SESSION_OVERNIGHT')
 BASIS = ('BASIS_PCT',)
 BENCHMARK = ('BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT')
+CRYPTO_CORRELATION = 'CRYPTO_REFERENCE_CORRELATION20'
 OPEN_GAP = 'REGULAR_OPEN_GAP_PCT'
+OPEN_RANGE = 'REGULAR_OPEN_RANGE_BREAKOUT_PCT'
 SEC_FILING = 'SEC_FILING_EVENT'
 SEC_MARGIN = 'SEC_FY_NET_MARGIN_PCT'
 MACRO_ACTUAL = 'MACRO_ACTUAL_RELEASE_COUNT'
@@ -32,11 +34,12 @@ SEC_INCOME = 'NetIncomeLoss'
 BAR_COLUMNS = 'open, high, low, close, volume, is_closed, session_status, observed_at, received_at'
 MAPPING = {
     'equity_market.market_klines_1m': TECHNICAL + SESSION + BENCHMARK,
+    'equity_market.market_klines_1m + market_klines_1m': (CRYPTO_CORRELATION,),
     'equity_market.market_flow_1m': FLOW,
     'equity_market.market_orderbook_1m': ORDERBOOK,
     'equity_market.market_asset_metrics': ASSET,
     'equity_market.market_basis_1m': BASIS,
-    'quant_market_sessions + equity_market.market_klines_1m': (OPEN_GAP,),
+    'quant_market_sessions + equity_market.market_klines_1m': (OPEN_GAP, OPEN_RANGE),
     'quant_equity_sec_evidence': (SEC_FILING, SEC_MARGIN),
     'macro_digest_versions': (MACRO_ACTUAL,),
 }
@@ -49,7 +52,9 @@ def equity_factor_catalog():
         'SESSION_OVERNIGHT': {'category': 'session', 'unit': 'flag', 'display_name_zh': '夜间交易时段'},
         'BENCHMARK_BETA20': {'category': 'benchmark', 'unit': '', 'display_name_zh': '20 分钟基准贝塔'},
         'BENCHMARK_RELATIVE_RETURN_PCT': {'category': 'benchmark', 'unit': 'pp', 'display_name_zh': '相对基准收益'},
+        CRYPTO_CORRELATION: {'category': 'benchmark', 'unit': '', 'display_name_zh': '20 分钟加密基准收益相关性'},
         OPEN_GAP: {'category': 'session', 'unit': '%', 'display_name_zh': '常规时段开盘跳空'},
+        OPEN_RANGE: {'category': 'session', 'unit': '%', 'display_name_zh': '常规开盘后15分钟区间突破'},
         SEC_FILING: {'category': 'event', 'unit': 'count', 'display_name_zh': 'SEC 披露事件数'},
         SEC_MARGIN: {'category': 'fundamental', 'unit': '%', 'display_name_zh': 'SEC 年度净利率',
                      'description': 'Same-filing annual US GAAP NetIncomeLoss divided by USD contract revenue'},
@@ -143,13 +148,14 @@ def _technical_points(names, bars, add):
 
 
 def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, start, end, *,
-                                reference_instrument_id=None, benchmark_instrument_id=None):
+                                reference_instrument_id=None, benchmark_instrument_id=None,
+                                crypto_reference_source=None, crypto_reference_symbol=None):
     from clickhouse_connect.driver.exceptions import ClickHouseError
     from sqlalchemy.exc import ProgrammingError
     from database.clickhouse_connection import get_clickhouse_client
     from database.connection import read_engine
     from services.account_scope import require_owned_account
-    from services.canonical_market.source import require_market_instrument
+    from services.canonical_market.source import require_market_instrument, validate_source
 
     sources = {name: table for table, factors in MAPPING.items() for name in factors}
     names = list(dict.fromkeys(names))
@@ -158,6 +164,10 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
     if not (0 < start < end <= int(time()) and start % PERIOD_SECONDS == end % PERIOD_SECONDS == 0
             and end - start <= 10_000 * PERIOD_SECONDS):
         raise ValueError('Invalid equity factor window')
+    if crypto_reference_source is not None and crypto_reference_symbol is not None:
+        validate_source(crypto_reference_source)
+        if not crypto_reference_symbol.isascii() or not crypto_reference_symbol.isalnum() or not crypto_reference_symbol.isupper():
+            raise ValueError('Invalid public Crypto reference symbol')
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
         instrument = require_market_instrument(MARKET, instrument_id, connection=connection)
@@ -189,6 +199,8 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
             series[name]['reason'] = 'benchmark_instrument_required'
         else:
             series[name]['benchmark_instrument_id'] = benchmark_instrument_id
+    if CRYPTO_CORRELATION in series and (crypto_reference_source is None or crypto_reference_symbol is None):
+        series[CRYPTO_CORRELATION]['reason'] = 'public_crypto_reference_required'
     underlying = instrument['underlying_id']
     if not underlying:
         for name in (SEC_FILING, SEC_MARGIN):
@@ -229,14 +241,27 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         except ClickHouseError:
             for name in benchmark_names:
                 series[name]['reason'] = 'benchmark_storage_unavailable'
+    if CRYPTO_CORRELATION in series and crypto_reference_source and crypto_reference_symbol and bar_by_time:
+        try:
+            reference = _public_crypto_reference(client, crypto_reference_source, crypto_reference_symbol, warmup_start, end)
+            _benchmark_points([CRYPTO_CORRELATION], bars, reference, add,
+                              provenance={'reference_market_type': 'CRYPTO', 'reference_venue': crypto_reference_source,
+                                          'reference_symbol': crypto_reference_symbol})
+        except ClickHouseError:
+            series[CRYPTO_CORRELATION]['reason'] = 'benchmark_storage_unavailable'
 
-    if OPEN_GAP in series and bar_by_time:
+    session_factors = series.keys() & {OPEN_GAP, OPEN_RANGE}
+    if session_factors and bar_by_time:
         try:
             with read_engine().connect() as connection:
                 pairs = _regular_session_pairs(connection, instrument_id, start, end)
-            _gap_points(client, instrument_id, bars, pairs, end, add)
+            if OPEN_GAP in series:
+                _gap_points(client, instrument_id, bars, pairs, end, add)
+            if OPEN_RANGE in series:
+                _open_range_points(bar_by_time, pairs, add)
         except (ClickHouseError, ProgrammingError):
-            series[OPEN_GAP]['reason'] = 'session_storage_unavailable'
+            for name in session_factors:
+                series[name]['reason'] = 'session_storage_unavailable'
 
     if bar_by_time:
         for name, key, read_points in (
@@ -306,7 +331,20 @@ def _market_value(name, row, previous, available):
     return None, available
 
 
-def _benchmark_points(names, bars, reference_bars, add):
+def _public_crypto_reference(client, source, symbol, start, end):
+    rows = client.query("""
+        SELECT toUnixTimestamp(ts) AS timestamp, close, ts + INTERVAL 1 MINUTE AS observed_at,
+               ingested_at AS received_at
+        FROM market_klines_1m
+        WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+          AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
+          AND ingested_at <= fromUnixTimestamp({end:Int64})
+        ORDER BY ts, version DESC LIMIT 1 BY ts
+    """, parameters={'source': source, 'symbol': symbol, 'start': start, 'end': end}).named_results()
+    return [row for row in rows if _finite(row['close']) and row['close'] > 0]
+
+
+def _benchmark_points(names, bars, reference_bars, add, *, provenance=None):
     benchmark_by_time = {bar['timestamp']: bar for bar in reference_bars}
     returns = deque(maxlen=20)
     previous = None
@@ -326,11 +364,13 @@ def _benchmark_points(names, bars, reference_bars, add):
             returns.append((product_return, benchmark_return, known))
             if BENCHMARK[1] in names:
                 add(BENCHMARK[1], bar, (product_return - benchmark_return) * 100, known)
-            if BENCHMARK[0] in names and len(returns) == returns.maxlen:
+            if len(returns) == returns.maxlen:
                 products, benchmarks, known_times = zip(*returns)
                 benchmark_variance = variance(benchmarks)
-                if benchmark_variance > 0:
+                if BENCHMARK[0] in names and benchmark_variance > 0:
                     add(BENCHMARK[0], bar, covariance(products, benchmarks) / benchmark_variance, max(known_times))
+                if CRYPTO_CORRELATION in names and benchmark_variance > 0 and variance(products) > 0:
+                    add(CRYPTO_CORRELATION, bar, correlation(products, benchmarks), max(known_times), **provenance)
         else:
             returns.clear()
         previous = (timestamp, bar['close'], benchmark['close'], available)
@@ -358,12 +398,14 @@ def _regular_session_pairs(connection, instrument, start, end):
                       lag(received_at) OVER by_start AS previous_received_at
             FROM latest WINDOW by_start AS (ORDER BY starts_at)
         )
-        SELECT * FROM paired WHERE starts_at>=:start AND previous_end<=starts_at AND previous_trade_date<trade_date
+        SELECT * FROM paired WHERE ends_at>:start AND ends_at IS NOT NULL
         ORDER BY starts_at
     """), {'instrument': instrument, 'start': start, 'end': end}).mappings().all()
 
 
 def _gap_points(client, instrument, bars, pairs, end, add):
+    pairs = [row for row in pairs if row['previous_end'] is not None and row['previous_end'] <= row['starts_at']
+             and row['previous_trade_date'] < row['trade_date']]
     regular = {bar['timestamp']: bar for bar in bars if bar['session_status'] == 'REGULAR'}
     missing = sorted({row['previous_end'] - PERIOD_SECONDS for row in pairs
                       if row['starts_at'] in regular and row['previous_end'] - PERIOD_SECONDS not in regular})
@@ -380,6 +422,35 @@ def _gap_points(client, instrument, bars, pairs, end, add):
                     _known_at(opening, 'observed_at', 'received_at'), _known_at(closing, 'observed_at', 'received_at'))
         add(OPEN_GAP, opening, (opening['open'] / closing['close'] - 1) * 100, known,
             previous_close_timestamp=closing['timestamp'], session_source=row['source'])
+
+
+def _open_range_points(bars, sessions, add):
+    bars_end = max(bars) + PERIOD_SECONDS
+    for session in sessions:
+        opening = session['starts_at']
+        range_end = opening + 15 * PERIOD_SECONDS
+        if range_end >= min(session['ends_at'], bars_end):
+            continue
+        opening_bars = [bars.get(at) for at in range(opening, range_end, PERIOD_SECONDS)]
+        if any(row is None or row['session_status'] != 'REGULAR' for row in opening_bars):
+            continue
+        high = max(row['high'] for row in opening_bars)
+        low = min(row['low'] for row in opening_bars)
+        if not (_finite(high) and _finite(low) and high >= low > 0):
+            continue
+        range_known = max(range_end, session['observed_at'], session['received_at'],
+                          *(_known_at(row, 'observed_at', 'received_at') for row in opening_bars))
+        session_end = min(session['ends_at'], bars_end)
+        for at in range(range_end, session_end, PERIOD_SECONDS):
+            bar = bars.get(at)
+            if bar is None or bar['session_status'] != 'REGULAR':
+                continue
+            close = bar['close']
+            boundary = min(high, max(low, close))
+            add(OPEN_RANGE, bar, (close / boundary - 1) * 100,
+                max(range_known, _known_at(bar, 'observed_at', 'received_at')),
+                range_start=opening, range_end=range_end, range_high=high, range_low=low,
+                session_source=session['source'])
 
 
 def _filing_points(connection, underlying, bar_by_time, start, end, add):

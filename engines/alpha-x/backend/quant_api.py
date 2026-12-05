@@ -1075,6 +1075,8 @@ class EquityFactorEvidenceRequest(BaseModel):
     end: int = Field(gt=0)
     reference_instrument_id: str | None = Field(default=None, max_length=512)
     benchmark_instrument_id: str | None = Field(default=None, max_length=512)
+    crypto_reference_source: MarketSource | None = None
+    crypto_reference_symbol: str | None = Field(default=None, pattern=r'^[A-Z0-9]{1,20}$')
 
 
 @app.get('/factors/equity/catalog')
@@ -1088,7 +1090,8 @@ def equity_factor_evidence(payload: EquityFactorEvidenceRequest, x_quant_user_id
         return read_equity_factor_evidence(
             x_quant_user_id, payload.account_id, payload.instrument_id, payload.names, payload.start, payload.end,
             reference_instrument_id=payload.reference_instrument_id,
-            benchmark_instrument_id=payload.benchmark_instrument_id,
+            benchmark_instrument_id=payload.benchmark_instrument_id, crypto_reference_source=payload.crypto_reference_source,
+            crypto_reference_symbol=payload.crypto_reference_symbol,
         )
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
