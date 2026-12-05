@@ -180,6 +180,11 @@ def run_equity_research(connection, request, snapshot, job):
     receipt = experiment = prepared = None
     try:
         if request.strategy is None:
+            prepared = prepare_equity_replay(connection, product, request.start, request.end,
+                                             as_of=evidence['known_at'], expected_baseline=baseline)
+            if prepared['status'] != 'available':
+                return {**unavailable, 'reason': prepared['reason'],
+                        **({'timestamp': prepared['timestamp']} if 'timestamp' in prepared else {})}, None
             facts = {**scope, 'hypothesis': request.research_goal, 'topic': snapshot['topic'],
                      'instrument': product, **baselines, 'window': [request.start, request.end], 'risk': snapshot['risk'],
                      'factor_evidence': [{**series, 'items': series['items'][-24:]} for series in evidence['series']],
@@ -189,11 +194,6 @@ def run_equity_research(connection, request, snapshot, job):
                      )}
             python_mode = request.research_mode == 'AI_PYTHON'
             if python_mode:
-                prepared = prepare_equity_replay(connection, product, request.start, request.end,
-                                                 as_of=evidence['known_at'], expected_baseline=baseline)
-                if prepared['status'] != 'available':
-                    return {**unavailable, 'reason': prepared['reason'],
-                            **({'timestamp': prepared['timestamp']} if 'timestamp' in prepared else {})}, None
                 response = create_model('EquityPythonCandidate', __base__=Strict, strategy=(StrategyDSL, ...),
                                         code=(Annotated[str, Field(min_length=1, max_length=30000)], ...))
             else:
@@ -238,7 +238,7 @@ def run_equity_research(connection, request, snapshot, job):
             requires_issuer_actions=request.topic_key == 'ES04' or 'SEC_FILING_EVENT' in request.names,
             expected_baseline=baseline,
         )
-        return {**report, 'benchmark_baseline': baselines['benchmark_baseline']}, None
+        return {**report, 'benchmark_baseline': baselines['benchmark_baseline'], 'fee_source': request.cost_source}, None
     report = equity_backtest(
         connection, product, strategy, features, start=request.start, end=request.end, as_of=evidence['known_at'],
         initial=snapshot['initial_equity'], fee_rate=request.fee_rate, slippage=request.slippage, risk_policy=snapshot['risk'],
