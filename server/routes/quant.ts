@@ -165,7 +165,7 @@ const liveMandate = z.object({
   account_id: signalId, expected_revision: z.number().int().nonnegative(), exchange: source,
   enabled: z.boolean(), authorization: z.enum(["AUTO_LIVE","SHADOW_ONLY"]),
   limits: z.object({
-    symbols: z.array(z.string().regex(/^[A-Z0-9]{1,20}$/)).min(1).max(20),
+    symbols: z.array(z.string().regex(/^[A-Z0-9]{1,20}$/)).max(20).optional(),
     max_trade_risk: z.number().positive().max(.05), max_daily_loss: z.number().positive().max(.2),
     max_drawdown: z.number().positive().max(.5), max_slippage: z.number().positive().max(.02),
     max_positions: z.number().int().min(1).max(20), max_orders_per_hour: z.number().int().min(1).max(100),

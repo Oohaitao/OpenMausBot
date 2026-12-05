@@ -534,3 +534,61 @@ class NativeExecutionTest(TestCase):
             client._replace_position_protection('NVDAUSDT',90,120,position_size=2,is_long=True,
                 protection_link_id='id-2',_redis=Mock(),_lease=Mock(),_wallet='fixture',allowed_protection_ids={'1','2'})
         self.assertEqual(events,[])
+
+    def test_existing_account_configuration_reuses_equity_venue_without_symbol_grant(self):
+        from unittest.mock import MagicMock
+        from fastapi import HTTPException
+        from services.trading_engines import live_mandate as m
+        from services.trading_engines import live_execution_gate as gate
+        import json
+        limits=m.LiveLimits().model_dump(exclude={'symbols'})
+        draft=m.MandateWrite(account_id=1,expected_revision=0,exchange='hyperliquid',
+            enabled=False,authorization='SHADOW_ONLY',limits=limits)
+        state={'execution_mode':'SHADOW','market_type':'US_EQUITY','is_active':'true',
+               'engine_type':'FACTOR_DRIVEN','configured_venue':'hyperliquid','values':None}
+        engine=MagicMock()
+        connection=engine.begin.return_value.__enter__.return_value
+        writes=[]
+        def query(statement,params):
+            sql=str(statement)
+            result=Mock()
+            if 'SELECT * FROM adaptive_live_mandates' in sql:
+                result.mappings.return_value.one_or_none.return_value=None
+            elif 'SELECT id,write_enabled FROM exchange_account_bindings' in sql:
+                result.mappings.return_value.one_or_none.return_value={'id':'binding','write_enabled':False}
+            elif 'INSERT INTO adaptive_live_mandates' in sql:
+                writes.append(params)
+            return result
+        connection.execute.side_effect=query
+        with patch.object(m,'trading_write_engine',return_value=engine),patch.object(
+                m,'_account',return_value=state),patch.object(m,'_wallet',return_value={'fixture':True}),patch.object(
+                m,'canonical_identity',return_value='fixture'),patch.object(m,'_audit'),patch.object(
+                gate,'dispatch_enabled',return_value=True):
+            saved=m.save_mandate(1,draft)
+            self.assertFalse(saved['enabled'])
+            self.assertEqual(json.loads(writes[0]['limits'])['symbols'],[])
+            self.assertFalse(any('UPDATE accounts SET execution_mode' in str(call.args[0]) for call in connection.execute.call_args_list))
+            with self.assertRaises(HTTPException) as exc:
+                m.save_mandate(1,draft.model_copy(update={'enabled':True,'authorization':'AUTO_LIVE'}))
+            self.assertEqual(exc.exception.detail,'EQUITY_LIVE_DISPATCH_NOT_ENABLED')
+            state.update(market_type='CRYPTO')
+            with self.assertRaises(HTTPException) as exc:
+                m.save_mandate(1,draft)
+            self.assertEqual(exc.exception.detail,'LIVE_MANDATE_LIMITS_INCOMPLETE')
+
+    def test_existing_connection_binding_accepts_owned_equity_account(self):
+        from unittest.mock import MagicMock
+        from services import trading_connection_settings as settings
+        engine=MagicMock()
+        connection=engine.begin.return_value.__enter__.return_value
+        connection.execute.return_value.scalar_one_or_none.return_value=1
+        connection.execute.return_value.scalar_one.side_effect=[False,False,False]
+        record={'exchange':'binance','environment':'mainnet'}
+        with patch.object(settings,'trading_write_engine',return_value=engine),patch.object(
+                settings,'_owned_connection',return_value=record),patch.object(
+                settings,'require_owned_account',return_value='US_EQUITY') as own,patch.object(settings,'_sync_wallet') as sync:
+            result=settings.link_connection(1,settings.ConnectionLink(id=2,account_id=3,bind=True))
+        self.assertTrue(result['bound'])
+        own.assert_called_once_with(3,1,connection=connection,market_type=None)
+        sync.assert_called_once_with(connection,record,3)
+        self.assertTrue(any('INSERT INTO trader_exchange_bindings' in str(call.args[0]) for call in connection.execute.call_args_list))

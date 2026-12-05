@@ -270,7 +270,7 @@ def connections(owner, source=None):
                 CASE WHEN settings.exchange = 'hyperliquid' THEN
                     CAST(settings.credential_encrypted AS json)->>'master_wallet_address' END AS master_wallet_address,
                 COALESCE((
-                    SELECT json_agg(json_build_object('id', account.id, 'name', account.name, 'role', binding.role)
+                    SELECT json_agg(json_build_object('id', account.id, 'name', account.name, 'role', binding.role, 'market_type', account.market_type)
                         ORDER BY account.id, binding.role)
                     FROM trader_exchange_bindings AS binding JOIN accounts AS account ON account.id = binding.account_id
                     WHERE binding.connection_id = settings.id AND account.user_id = :owner AND NOT account.is_deleted

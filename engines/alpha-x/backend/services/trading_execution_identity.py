@@ -31,7 +31,7 @@ def _wallet(connection, exchange, scope, lock=''):
 def verify_identity(owner, account_id, exchange):
     scope = {'account': account_id, 'owner': owner, 'exchange': exchange}
     with read_engine().connect() as connection:
-        require_owned_account(account_id, owner, connection=connection)
+        require_owned_account(account_id, owner, connection=connection, market_type=None)
         wallet = _wallet(connection, exchange, scope)
     if wallet is None:
         raise HTTPException(409, 'Exchange wallet is not configured')
@@ -42,7 +42,7 @@ def verify_identity(owner, account_id, exchange):
     fingerprint = sha256(f'{exchange}:mainnet:{canonical}'.encode()).hexdigest()
     timestamp = datetime.now(timezone.utc).isoformat()
     with trading_write_engine().begin() as connection:
-        require_owned_account(account_id, owner, connection=connection)
+        require_owned_account(account_id, owner, connection=connection, market_type=None)
         engine = connection.execute(text('''
             SELECT engine_type FROM accounts WHERE id = :account AND user_id = :owner
                 AND NOT is_deleted AND is_active = 'true' FOR UPDATE

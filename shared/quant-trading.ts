@@ -134,7 +134,7 @@ export interface TradingConnection {
   default_leverage: number;
   public_address: string | null;
   master_wallet_address: string | null;
-  bound_traders: { id: number; name: string; role: string }[];
+  bound_traders: { id: number; name: string; role: string; market_type?: QuantMarketType }[];
 }
 
 export interface TradingConnectionObservation {

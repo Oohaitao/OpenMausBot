@@ -21,7 +21,7 @@ class LiveLimits(Strict):
     # The mandate payload may still contain retired duplicate fields. Ignore
     # them at the transport boundary; runtime risk comes from trader limits.
     model_config = ConfigDict(extra='ignore', allow_inf_nan=False, strict=True)
-    symbols: list[str] = Field(default_factory=lambda: ['BTC', 'ETH'], min_length=1, max_length=20)
+    symbols: list[str] = Field(default_factory=lambda: ['BTC', 'ETH'], max_length=20)
     max_trade_risk: float = Field(default=.005, gt=0, le=.05)
     max_daily_loss: float = Field(default=.02, gt=0, le=.2)
     max_drawdown: float = Field(default=.1, gt=0, le=.5)
@@ -171,13 +171,15 @@ class MandateWrite(Strict):
 
 
 def _account(connection,owner,account):
-    require_owned_account(account,owner,connection=connection)
+    require_owned_account(account,owner,connection=connection,market_type=None)
     params={'owner':owner,'account':account}
     row=connection.execute(text("""
-        SELECT a.execution_mode,a.is_active,a.engine_type,s.values
-        FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
+        SELECT a.execution_mode,a.is_active,a.engine_type,a.market_type,s.values,
+            cfg.value::jsonb->>'venue' AS configured_venue
+        FROM accounts a LEFT JOIN adaptive_account_settings s ON s.account_id=a.id
+        LEFT JOIN system_configs cfg ON cfg.key='equity.shadow.' || a.id::text
         WHERE a.id=:account AND a.user_id=:owner AND NOT a.is_deleted
-        FOR UPDATE OF a,s
+        FOR UPDATE OF a
     """),params).mappings().one_or_none()
     if not row or row['engine_type']!='FACTOR_DRIVEN':
         raise HTTPException(409,'ADAPTIVE_ACCOUNT_REQUIRED')
@@ -198,23 +200,37 @@ def save_mandate(owner,draft):
     from services.trading_engines.live_executor import _owned
     account=draft.account_id
     params={'owner':owner,'account':account,'exchange':draft.exchange}
-    if set(LiveLimits.model_fields)-draft.limits.model_fields_set:
-        raise HTTPException(422,'LIVE_MANDATE_LIMITS_INCOMPLETE')
     if draft.enabled and (draft.authorization!='AUTO_LIVE' or not dispatch_enabled()):
         raise HTTPException(409,'EXPLICIT_AUTO_LIVE_AND_DEPLOYMENT_HANDOFF_REQUIRED')
     try:
         with trading_write_engine().begin() as connection:
             state=_account(connection,owner,account)
+            equity=state['market_type']=='US_EQUITY'
+            required=set(LiveLimits.model_fields)-({'symbols'} if equity else set())
+            if required-draft.limits.model_fields_set:
+                raise HTTPException(422,'LIVE_MANDATE_LIMITS_INCOMPLETE')
+            # The actual equity scheduler/portfolio budget has not been wired
+            # yet. Save the existing account configuration in SHADOW; never
+            # change its mode before there is a working execution path.
+            if equity and draft.enabled:
+                raise ValueError('EQUITY_LIVE_DISPATCH_NOT_ENABLED')
             old=connection.execute(text("""
                 SELECT * FROM adaptive_live_mandates WHERE account_id=:account AND owner_id=:owner FOR UPDATE
             """),params).mappings().one_or_none()
             revision=old['revision'] if old else 0
             if revision!=draft.expected_revision:
                 raise ValueError('LIVE_MANDATE_REVISION_CONFLICT')
-            settings=MatchSettings.model_validate(state['values'])
             limits=draft.limits.model_dump()
-            if not set(limits['symbols'])<=set(settings.symbols):
-                raise ValueError('LIVE_SYMBOL_NOT_AUTHORIZED')
+            if equity:
+                if state['configured_venue']!=draft.exchange:
+                    raise ValueError('EQUITY_ACCOUNT_CONFIGURATION_REQUIRED')
+                # No duplicate authorization list; the saved strategy selects
+                # its native instrument.
+                limits['symbols']=[]
+            else:
+                settings=MatchSettings.model_validate(state['values'])
+                if not limits['symbols'] or not set(limits['symbols'])<=set(settings.symbols):
+                    raise ValueError('LIVE_SYMBOL_NOT_AUTHORIZED')
             if old and not draft.enabled and old['exchange']!=draft.exchange:
                 raise ValueError('DISABLED_MANDATE_EXCHANGE_MUST_MATCH')
             if old and not draft.enabled:
@@ -298,7 +314,7 @@ def save_mandate(owner,draft):
                 """),params).scalar_one():
                     raise ValueError('SHADOW_POSITION_PENDING')
                 connection.execute(text("UPDATE accounts SET execution_mode='LIVE' WHERE id=:account"),params)
-            elif state['execution_mode']=='LIVE':
+            elif state['execution_mode']=='LIVE' and not equity:
                 wallet=_wallet(connection,draft.exchange,params)
                 positions=observe_positions(draft.exchange,wallet)
                 if positions['status']=='available' and not positions['items'] and not connection.execute(text("""

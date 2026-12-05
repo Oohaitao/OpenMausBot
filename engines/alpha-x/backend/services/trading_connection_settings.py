@@ -203,7 +203,7 @@ def link_connection(owner, request):
     scope = {'id': request.id, 'account': request.account_id, 'owner': owner}
     with trading_write_engine().begin() as connection:
         record = _owned_connection(connection, owner, request.id)
-        require_owned_account(request.account_id, owner, connection=connection)
+        require_owned_account(request.account_id, owner, connection=connection, market_type=None)
         locked = connection.execute(text('''
             SELECT id FROM accounts WHERE id = :account AND user_id = :owner AND NOT is_deleted FOR UPDATE
         '''), scope).scalar_one_or_none()
