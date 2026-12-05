@@ -704,3 +704,32 @@ class NativeExecutionTest(TestCase):
             root_write=next(call for call in writes.call_args_list if call.args[2]['id']=='root')
             self.assertEqual(root_write.args[4]['reconciliation']['filled_quantity'],'0')
             self.assertEqual(root_write.args[4]['native_fill_ledger']['native_settlement']['status'],'UNAVAILABLE')
+
+    def test_native_standard_dex_budget_uses_actual_collateral_fx(self):
+        from services import trading_venue_positions as venue
+        from services.trading_engines import live_risk_observation as risk
+        address='0x'+'1'*40
+        credentials={'private_key':'offline-fixture','master_wallet_address':address}
+        get=Mock(side_effect=['disabled',{'marginSummary':{'accountValue':'1000','totalMarginUsed':'200'},
+                'withdrawable':'800'},{'role':'user'}])
+        with patch.object(venue,'existing_cipher'),patch.object(venue.EthereumAccount,'from_key',
+                return_value=Mock(address=address)),patch.object(venue,'_hyperliquid_info',get):
+            observed=venue.observe_connection('hyperliquid',credentials,dex='xyz')
+            self.assertEqual(observed['balance_scope'],'HYPERLIQUID_STANDARD_DEX:xyz')
+            self.assertTrue(observed['budget_complete'])
+            self.assertEqual(observed['equity'],'1000')
+            get.assert_any_call('clearinghouseState',address,'xyz')
+            get.side_effect=['unifiedAccount',{'role':'user'}]
+            shared=venue.observe_connection('hyperliquid',credentials,dex='xyz')
+            self.assertFalse(shared['budget_complete'])
+            self.assertIsNone(shared['available_balance'])
+        contract={'dex':'xyz','collateral_token':0,'contract_multiplier':1}
+        wallet={'private_key_encrypted':'offline-fixture','master_wallet_address':address}
+        with patch.object(risk,'observe_connection',return_value=observed),patch(
+                'services.canonical_market.equity_market.conversion_at',return_value=(1,None,.98,120)),patch.object(
+                risk.time,'time',return_value=120):
+            result=risk._balance('hyperliquid',wallet,instrument=HL,contract=contract)
+            self.assertEqual(result['equity'],'980.00')
+            self.assertEqual(result['used_margin'],'196.00')
+            self.assertEqual(result['available_balance'],'784.00')
+            self.assertEqual(result['price_to_usd'],'0.98')

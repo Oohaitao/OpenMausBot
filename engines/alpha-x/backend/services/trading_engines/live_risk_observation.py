@@ -41,13 +41,33 @@ def frozen_context(connection, owner, account, *, market_type='CRYPTO'):
             'capital':dict(capital) if capital else None,'journals':journals,'identity':identity}
 
 
-def _balance(source,wallet):
+def _balance(source,wallet,*,instrument=None,contract=None):
     if source=='binance':
         credentials={'api_key':wallet['api_key_encrypted'],'secret_key':wallet['secret_key_encrypted']}
     else:
         credentials={'private_key':wallet['private_key_encrypted'],
                      'master_wallet_address':wallet['master_wallet_address'] or wallet['wallet_address']}
-    return observe_connection(source,credentials)
+    if instrument is None:
+        return observe_connection(source,credentials)
+    # XYZ is the registered USD-quoted linear stock universe. Its actual
+    # collateral token must be USDC (spot token 0).
+    if (source!='hyperliquid' or contract['dex']!='xyz' or contract.get('collateral_token')!=0
+            or instrument['quote_currency']!='USD' or contract.get('contract_multiplier')!=1):
+        raise ValueError('LIVE_CAPITAL_BUDGET_UNAVAILABLE')
+    balance=observe_connection(source,credentials,dex=contract['dex'])
+    if not balance['budget_complete'] or not balance['venue_capable']:
+        raise ValueError('LIVE_CAPITAL_BUDGET_UNAVAILABLE')
+    from services.canonical_market.equity_market import conversion_at
+    now=int(time.time())
+    _,_,fx,at=conversion_at({**instrument,'quote_currency':'USDC'},now,now)
+    if fx is None or at is None or not 0<=now-at<=120 or decimal(fx)<=0:
+        raise ValueError('LIVE_CAPITAL_FX_UNAVAILABLE')
+    fx=decimal(fx)
+    # Convert balances and monetary risk together; never alter native prices.
+    return {**balance,**{k:str(decimal(balance[k])*fx) for k in
+            ('equity','used_margin','available_balance')},
+            'balance_currency':'USD','collateral_currency':'USDC','price_to_usd':str(fx),
+            'fx_observed_at':at}
 
 
 def capital_blockers(capital,equity,limits,now):
@@ -122,6 +142,7 @@ def assess(context,balance,positions,orders,now):
     if len(positions['items'])>limits.max_positions:
         reasons.append('LIVE_POSITION_COUNT_LIMIT')
     actual=[]
+    fx=decimal(balance.get('price_to_usd',1))
     claimed=set()
     confirmed_protection_ids=set()
     for position in positions['items']:
@@ -158,8 +179,8 @@ def assess(context,balance,positions,orders,now):
         if position['mark_price'] is None:
             reasons.append('LIVE_POSITION_MARK_UNAVAILABLE')
             continue
-        actual.append({'symbol':symbol,'quantity':str(quantity),'reference_price':str(position['mark_price']),
-                       'stop_loss':record['stop_loss']})
+        actual.append({'symbol':symbol,'quantity':str(quantity),'reference_price':str(decimal(position['mark_price'])*fx),
+                       'stop_loss':str(decimal(record['stop_loss'])*fx) if record['stop_loss'] is not None else None})
     for root in journals:
         if root['state']=='PROTECTED' and not root['payload'].get('parent_id'):
             if root['payload'].get('intent',{}).get('symbol') not in claimed:

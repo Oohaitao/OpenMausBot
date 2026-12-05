@@ -361,7 +361,8 @@ def equity_native_contract(item, venue_meta):
         raise ValueError('LIVE_EXCHANGE_PRECISION_UNAVAILABLE')
     return {'venue':venue,'instrument_id':item['instrument_id'],'symbol':symbol,'dex':dex,'asset':asset,
             'sz_decimals':decimals,'max_leverage':int(row['maxLeverage']),
-            'only_isolated':row.get('onlyIsolated') is True,'contract_multiplier':1}
+            'only_isolated':row.get('onlyIsolated') is True or row.get('marginMode') in ('strictIsolated','noCross'),
+            'collateral_token':venue_meta['meta'].get('collateralToken'),'contract_multiplier':1}
 
 
 def _equity_hl_price(price,decimals,*,up):

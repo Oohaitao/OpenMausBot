@@ -260,7 +260,7 @@ def observe_order(source, wallet, symbol, client_id, *, native=False):
     return {'status': status, 'order_id': identifier, 'filled_quantity': str(filled)}
 
 
-def observe_connection(source, credentials):
+def observe_connection(source, credentials, *, dex=None):
     if source == 'binance':
         get = _binance_reader({'api_key_encrypted': credentials['api_key'],
                                'secret_key_encrypted': credentials['secret_key']}, synchronize=True)
@@ -286,7 +286,19 @@ def observe_connection(source, credentials):
         mode=_hyperliquid_info('userAbstraction', address)
         currency='USDC'
         scope='HYPERLIQUID_DEFAULT_DEX'
-        if mode in ('unifiedAccount','portfolioMargin'):
+        if dex is not None and mode in ('disabled','standard'):
+            state=_hyperliquid_info('clearinghouseState',address,dex)
+            summary=state['marginSummary']
+            equity,margin,available=(_number(summary['accountValue']),_number(summary['totalMarginUsed']),
+                                     _number(state['withdrawable']))
+            scope='HYPERLIQUID_STANDARD_DEX:'+dex
+            budget_complete=all(v is not None for v in (equity,margin,available))
+        elif dex is not None:
+            # Shared collateral needs all participating markets, not a DEX subtotal.
+            equity=margin=available=None
+            scope='HYPERLIQUID_SHARED_COLLATERAL'
+            budget_complete=False
+        elif mode in ('unifiedAccount','portfolioMargin'):
             # The spot clearinghouse is the actual balance source; do not
             # add the per-DEX summary on top of a shared token balance.
             spot = _hyperliquid_info('spotClearinghouseState', address)
