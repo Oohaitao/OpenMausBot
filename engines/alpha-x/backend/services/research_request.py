@@ -21,6 +21,7 @@ class EquityResearchRequest(Strict):
     start: int = Field(gt=0)
     end: int = Field(gt=0)
     names: list[str] = Field(min_length=1, max_length=12)
+    roster_id: str | None = Field(default=None, pattern=r"^[0-9a-f-]{36}$")
     reference_instrument_id: str | None = Field(default=None, max_length=512)
     benchmark_instrument_id: str | None = Field(default=None, max_length=512)
     crypto_reference_source: Literal['binance', 'hyperliquid'] | None = None

@@ -1,12 +1,14 @@
 """Point-in-time factors built from canonical US equity market observations."""
 
+import json
 from bisect import bisect_left
 from collections import deque
 from datetime import date
 from itertools import accumulate
 from math import ceil, isfinite
-from statistics import correlation, covariance, variance
+from statistics import correlation, covariance, pvariance, variance
 from time import time
+from uuid import NAMESPACE_URL, uuid5
 
 from services.canonical_market.repository import utc_seconds
 from services.factor_registry import FACTOR_BY_NAME
@@ -23,6 +25,7 @@ ASSET = ('FUNDING_RATE', 'OI_CHANGE_PCT')
 SESSION = ('SESSION_REGULAR', 'SESSION_OVERNIGHT')
 BASIS = ('BASIS_PCT',)
 BENCHMARK = ('BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT')
+CROSS_SECTION = ('CROSS_SECTION_MOMENTUM_RANK20', 'CROSS_SECTION_LOW_VOLATILITY_RANK20')
 CRYPTO_CORRELATION = 'CRYPTO_REFERENCE_CORRELATION20'
 OPEN_GAP = 'REGULAR_OPEN_GAP_PCT'
 OPEN_RANGE = 'REGULAR_OPEN_RANGE_BREAKOUT_PCT'
@@ -33,7 +36,7 @@ SEC_REVENUE = 'RevenueFromContractWithCustomerExcludingAssessedTax'
 SEC_INCOME = 'NetIncomeLoss'
 BAR_COLUMNS = 'open, high, low, close, volume, is_closed, session_status, observed_at, received_at'
 MAPPING = {
-    'equity_market.market_klines_1m': TECHNICAL + SESSION + BENCHMARK,
+    'equity_market.market_klines_1m': TECHNICAL + SESSION + BENCHMARK + CROSS_SECTION,
     'equity_market.market_klines_1m + market_klines_1m': (CRYPTO_CORRELATION,),
     'equity_market.market_flow_1m': FLOW,
     'equity_market.market_orderbook_1m': ORDERBOOK,
@@ -52,6 +55,8 @@ def equity_factor_catalog():
         'SESSION_OVERNIGHT': {'category': 'session', 'unit': 'flag', 'display_name_zh': '夜间交易时段'},
         'BENCHMARK_BETA20': {'category': 'benchmark', 'unit': '', 'display_name_zh': '20 分钟基准贝塔'},
         'BENCHMARK_RELATIVE_RETURN_PCT': {'category': 'benchmark', 'unit': 'pp', 'display_name_zh': '相对基准收益'},
+        CROSS_SECTION[0]: {'category': 'cross_section', 'unit': '0–1', 'display_name_zh': '横截面20分钟动量排名'},
+        CROSS_SECTION[1]: {'category': 'cross_section', 'unit': '0–1', 'display_name_zh': '横截面20分钟低波动排名'},
         CRYPTO_CORRELATION: {'category': 'benchmark', 'unit': '', 'display_name_zh': '20 分钟加密基准收益相关性'},
         OPEN_GAP: {'category': 'session', 'unit': '%', 'display_name_zh': '常规时段开盘跳空'},
         OPEN_RANGE: {'category': 'session', 'unit': '%', 'display_name_zh': '常规开盘后15分钟区间突破'},
@@ -65,6 +70,75 @@ def equity_factor_catalog():
         {'name': name, **FACTOR_BY_NAME.get(name, extra.get(name, {})), 'source': table}
         for table, names in MAPPING.items() for name in names
     ]}
+
+
+def _factor_roster_key(owner_id, account_id, roster_id):
+    return f'quant.equity.factor_roster:{owner_id}:{account_id}:{roster_id}'
+
+
+def _factor_roster(connection, key):
+    from sqlalchemy import text
+
+    existing = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'), {'key': key}).scalar_one_or_none()
+    return json.loads(existing) if existing is not None else None
+
+
+def freeze_equity_factor_roster(owner_id, account_id, member_ids, request_id):
+    from sqlalchemy import text
+    from database.connection import strategy_write_engine
+    from services.account_scope import require_owned_account
+    from services.canonical_market.source import instrument_catalog
+    from services.evidence_hash import canonical_json
+
+    member_ids = sorted(member_ids)
+    if not 3 <= len(member_ids) <= 24 or len(set(member_ids)) != len(member_ids):
+        raise ValueError('EQUITY_FACTOR_ROSTER_SIZE_INVALID')
+    roster_id = str(uuid5(NAMESPACE_URL, f'openmausbot:equity-factor-roster:{owner_id}:{account_id}:{request_id}'))
+    key = _factor_roster_key(owner_id, account_id, roster_id)
+
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
+        saved = _factor_roster(connection, key)
+        if saved is None:
+            catalog = instrument_catalog(MARKET, connection=connection)['instruments']
+            candidates = {row['instrument_id']: row for row in catalog
+                          if row['instrument_type'] == 'EQUITY_REFERENCE' and row['quote_currency'] == 'USD'
+                          and row['underlying_id']}
+            if any(identity not in candidates for identity in member_ids):
+                raise ValueError('EQUITY_FACTOR_ROSTER_REFERENCE_REQUIRED')
+            members = [{field: candidates[identity][field]
+                        for field in ('instrument_id', 'underlying_id', 'venue', 'observed_at', 'received_at')}
+                       for identity in member_ids]
+            if (len({row['venue'] for row in members}) != 1
+                    or len({row['underlying_id'] for row in members}) != len(members)):
+                raise ValueError('EQUITY_FACTOR_ROSTER_MIXED_FEED_OR_DUPLICATE_UNDERLYING')
+            created_at = connection.execute(text("""
+                SELECT CEIL(EXTRACT(EPOCH FROM clock_timestamp()))::bigint
+            """)).scalar_one()
+            if any(max(row['observed_at'], row['received_at']) > created_at for row in members):
+                raise ValueError('EQUITY_FACTOR_ROSTER_MEMBER_NOT_YET_OBSERVED')
+            selection = {'market_type': MARKET, 'account_id': account_id, 'roster_id': roster_id,
+                         'created_at': created_at, 'members': members}
+            written = connection.execute(text("""
+                INSERT INTO system_configs(key,value)
+                VALUES (:key,:value) ON CONFLICT (key) DO NOTHING RETURNING key
+            """), {'key': key, 'value': canonical_json(selection)}).scalar_one_or_none()
+            saved = selection if written is not None else _factor_roster(connection, key)
+        if [item['instrument_id'] for item in saved['members']] != member_ids:
+            raise ValueError('EQUITY_FACTOR_ROSTER_REQUEST_CONFLICT')
+    return saved
+
+
+def read_equity_factor_roster(owner_id, account_id, roster_id):
+    from database.connection import read_engine
+    from services.account_scope import require_owned_account
+
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
+        saved = _factor_roster(connection, _factor_roster_key(owner_id, account_id, roster_id))
+    if saved is None:
+        raise ValueError('EQUITY_FACTOR_ROSTER_NOT_FOUND')
+    return saved
 
 
 def _market_rows(client, table, columns, instrument, start, end, reference=None, minutes=None):
@@ -149,7 +223,7 @@ def _technical_points(names, bars, add):
 
 def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, start, end, *,
                                 reference_instrument_id=None, benchmark_instrument_id=None,
-                                crypto_reference_source=None, crypto_reference_symbol=None):
+                                crypto_reference_source=None, crypto_reference_symbol=None, roster_id=None):
     from clickhouse_connect.driver.exceptions import ClickHouseError
     from sqlalchemy.exc import ProgrammingError
     from database.clickhouse_connection import get_clickhouse_client
@@ -168,6 +242,8 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         validate_source(crypto_reference_source)
         if not crypto_reference_symbol.isascii() or not crypto_reference_symbol.isalnum() or not crypto_reference_symbol.isupper():
             raise ValueError('Invalid public Crypto reference symbol')
+    selected_cross_section = set(names).intersection(CROSS_SECTION)
+    roster = None
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=MARKET)
         instrument = require_market_instrument(MARKET, instrument_id, connection=connection)
@@ -180,6 +256,10 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
             benchmark = require_market_instrument(MARKET, benchmark_instrument_id, connection=connection)
             if benchmark['instrument_type'] != 'EQUITY_REFERENCE' or benchmark_instrument_id == instrument_id:
                 raise ValueError('Benchmark must be a distinct equity reference instrument')
+        if selected_cross_section and roster_id is not None:
+            roster = _factor_roster(connection, _factor_roster_key(owner_id, account_id, roster_id))
+            if roster is None:
+                raise ValueError('EQUITY_FACTOR_ROSTER_NOT_FOUND')
 
     series = {name: {'name': name, 'source': sources[name], 'status': 'unavailable',
                      'reason': 'no_eligible_observations', 'items': []} for name in names}
@@ -206,6 +286,17 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         for name in (SEC_FILING, SEC_MARGIN):
             if name in series:
                 series[name]['reason'] = 'underlying_instrument_required'
+    target_reference = None
+    if roster is not None:
+        target_reference = next((row['instrument_id'] for row in roster['members']
+                                 if row['underlying_id'] == underlying), None)
+        result['roster_id'] = roster['roster_id']
+    for name in selected_cross_section:
+        if roster is None:
+            series[name]['reason'] = 'cross_section_roster_required'
+        else:
+            series[name]['reason'] = ('cross_section_target_not_in_roster' if target_reference is None
+                                      else 'cross_section_aligned_history_unavailable')
 
     def add(name, bar, value, available, **provenance):
         if start <= bar['timestamp'] < end and available <= end and _finite(value):
@@ -222,7 +313,7 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         bar_by_time = {bar['timestamp']: bar for bar in bars if bar['timestamp'] >= start}
     except ClickHouseError:
         for factor in series.values():
-            if factor['reason'] == 'no_eligible_observations':
+            if factor['reason'] in {'no_eligible_observations', 'cross_section_aligned_history_unavailable'}:
                 factor['reason'] = 'storage_unavailable'
         return result
 
@@ -249,6 +340,13 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
                                           'reference_symbol': crypto_reference_symbol})
         except ClickHouseError:
             series[CRYPTO_CORRELATION]['reason'] = 'benchmark_storage_unavailable'
+
+    if target_reference is not None and bar_by_time:
+        try:
+            _cross_section_points(client, roster, target_reference, bar_by_time, selected_cross_section, start, end, add)
+        except ClickHouseError:
+            for name in selected_cross_section:
+                series[name]['reason'] = 'cross_section_storage_unavailable'
 
     session_factors = series.keys() & {OPEN_GAP, OPEN_RANGE}
     if session_factors and bar_by_time:
@@ -307,6 +405,55 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
                     add(name, bar, value, first_known)
             previous = row
     return result
+
+
+def _cross_section_points(client, roster, target, bars, names, start, end, add):
+    identities = [member['instrument_id'] for member in roster['members']]
+    history_start = max(start - 20 * PERIOD_SECONDS, roster['created_at'])
+    if history_start + 21 * PERIOD_SECONDS > end:
+        return
+    source = client.query("""
+        SELECT instrument_id, toUnixTimestamp(ts) AS timestamp,
+               open, high, low, close, is_closed, session_status, observed_at, received_at
+        FROM equity_market.market_klines_1m
+        WHERE instrument_id IN {instruments:Array(String)}
+          AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+          AND observed_at<=fromUnixTimestamp({end:Int64}) AND received_at<=fromUnixTimestamp({end:Int64})
+        ORDER BY instrument_id, ts, version DESC LIMIT 1 BY instrument_id, ts
+    """, parameters={'instruments': identities, 'start': history_start, 'end': end}).named_results()
+    by_minute = {}
+    for quote in _closed_bars(source, end):
+        if quote['session_status'] == 'REGULAR':
+            by_minute.setdefault(quote['timestamp'], {})[quote['instrument_id']] = quote
+    window = deque(maxlen=21)
+    for timestamp, members in sorted(by_minute.items()):
+        if window and timestamp != window[-1][0] + PERIOD_SECONDS:
+            window.clear()
+        if any(identity not in members for identity in identities):
+            window.clear()
+            continue
+        window.append((timestamp, members))
+        product_bar = bars.get(timestamp)
+        if product_bar is None or len(window) != window.maxlen:
+            continue
+        available = max(_known_at(product_bar, 'observed_at', 'received_at'),
+                        *(_known_at(quote, 'observed_at', 'received_at')
+                          for _, quotes in window for quote in quotes.values()))
+        trajectories = {identity: [quotes[identity]['close'] for _, quotes in window] for identity in identities}
+        for name in CROSS_SECTION:
+            if name not in names:
+                continue
+            if name == CROSS_SECTION[0]:
+                values = {key: closes[-1] / closes[0] - 1 for key, closes in trajectories.items()}
+            else:
+                values = {key: -pvariance(after / before - 1 for before, after in zip(closes, closes[1:]))
+                          for key, closes in trajectories.items()}
+            value = values[target]
+            rank = (sum(other < value for other in values.values())
+                    + (sum(other == value for other in values.values()) - 1) / 2) / (len(values) - 1)
+            add(name, product_bar, rank, available, roster_id=roster['roster_id'],
+                roster_created_at=roster['created_at'], reference_instrument_id=target,
+                member_count=len(identities), first_reference_minute=window[0][0])
 
 
 def _market_value(name, row, previous, available):

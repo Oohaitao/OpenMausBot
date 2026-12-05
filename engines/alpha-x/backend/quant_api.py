@@ -55,7 +55,9 @@ from database.connection import read_engine, source_compatibility
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
-from services.equity_factors import equity_factor_catalog, read_equity_factor_evidence
+from services.equity_factors import (
+    equity_factor_catalog, freeze_equity_factor_roster, read_equity_factor_evidence, read_equity_factor_roster,
+)
 from services.research_topics import equity_topic_catalog, topic_catalog
 from services.validation_exposure import read_equity_holdout, reserve_equity_holdout
 from services.research_request import EquityResearchRequest
@@ -1071,12 +1073,37 @@ class EquityFactorEvidenceRequest(BaseModel):
     account_id: int = Field(gt=0, le=2147483647)
     instrument_id: str = Field(min_length=1, max_length=512)
     names: list[str] = Field(min_length=1, max_length=50)
+    roster_id: UUID | None = None
     start: int = Field(gt=0)
     end: int = Field(gt=0)
     reference_instrument_id: str | None = Field(default=None, max_length=512)
     benchmark_instrument_id: str | None = Field(default=None, max_length=512)
     crypto_reference_source: MarketSource | None = None
     crypto_reference_symbol: str | None = Field(default=None, pattern=r'^[A-Z0-9]{1,20}$')
+
+
+class EquityFactorRosterRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: int = Field(gt=0, le=2147483647)
+    request_id: UUID
+    member_ids: list[Annotated[str, Field(min_length=1, max_length=512)]] = Field(min_length=3, max_length=24)
+
+
+@app.post('/factors/equity/roster')
+def freeze_equity_roster(payload: EquityFactorRosterRequest, x_quant_user_id: QuantUserId):
+    try:
+        return freeze_equity_factor_roster(x_quant_user_id, payload.account_id, payload.member_ids, str(payload.request_id))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@app.get('/factors/equity/roster')
+def get_equity_roster(account_id: AccountId, roster_id: UUID, x_quant_user_id: QuantUserId):
+    try:
+        return read_equity_factor_roster(x_quant_user_id, account_id, str(roster_id))
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
 
 
 @app.get('/factors/equity/catalog')
@@ -1092,6 +1119,7 @@ def equity_factor_evidence(payload: EquityFactorEvidenceRequest, x_quant_user_id
             reference_instrument_id=payload.reference_instrument_id,
             benchmark_instrument_id=payload.benchmark_instrument_id, crypto_reference_source=payload.crypto_reference_source,
             crypto_reference_symbol=payload.crypto_reference_symbol,
+            roster_id=str(payload.roster_id) if payload.roster_id else None,
         )
     except ValueError as error:
         raise HTTPException(400, str(error)) from None

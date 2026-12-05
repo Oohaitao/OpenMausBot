@@ -37,7 +37,7 @@ EQUITY_TOPICS = (
     ('ES07', '加密资产关联股', '#F8A74C', ('CRYPTO_REFERENCE_CORRELATION20', 'ROC10'), EQUITY_PRODUCTS,
      ('aligned_crypto_reference_returns', 'session_history', 'product_costs'),
      '检验公开加密资产基准与关联股的滚动相关性、领先滞后及会话依赖。'),
-    ('ES08', '横截面多因子', '#648EFF', ('EMA20', 'ROC20', 'ATR14'), EQUITY_PRODUCTS,
+    ('ES08', '横截面多因子', '#648EFF', ('CROSS_SECTION_MOMENTUM_RANK20', 'CROSS_SECTION_LOW_VOLATILITY_RANK20'), EQUITY_PRODUCTS,
      ('point_in_time_universe', 'aligned_factor_values', 'product_costs'),
      '在当时可见的品种池中比较因子排序的稳定性、换手和成本。'),
     ('ES09', '资金费率', '#39CB88', ('FUNDING_RATE', 'OI_CHANGE_PCT'), ('PERPETUAL',),

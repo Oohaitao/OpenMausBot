@@ -16,6 +16,7 @@ export const QUANT_FACTOR_TOOL_DEFINITION = {
       instrument_id: { type: "string", maxLength: 512 },
       reference_instrument_id: { type: "string", maxLength: 512 },
       benchmark_instrument_id: { type: "string", maxLength: 512 },
+      roster_id: { type: "string", format: "uuid" },
       crypto_reference_source: { type: "string", enum: [...QUANT_SOURCES] },
       crypto_reference_symbol: { type: "string", maxLength: 20 },
       start: { type: "integer", minimum: 1 },

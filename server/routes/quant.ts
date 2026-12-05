@@ -102,7 +102,7 @@ const evidenceDate = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
 const corporateActionWindow = equityWindow.omit({ start: true, end: true }).extend({
   start_date: evidenceDate, end_date: evidenceDate,
 });
-const equityResearch = equityWindow.extend({ topic_key: z.enum(["ES01", "ES02", "ES03", "ES04", "ES05", "ES06", "ES07", "ES08", "ES09", "ES10"]),
+const equityResearch = equityWindow.extend({ roster_id: z.uuid().optional(), topic_key: z.enum(["ES01", "ES02", "ES03", "ES04", "ES05", "ES06", "ES07", "ES08", "ES09", "ES10"]),
   names: z.array(factorName).min(1).max(12), reference_instrument_id: equityInstrument.optional(),
   benchmark_instrument_id: equityInstrument.optional(), crypto_reference_source: source.optional(),
   crypto_reference_symbol: optionalSymbol, fee_rate: z.number().min(0).max(.01),
@@ -290,8 +290,10 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true,
     body: z.object({ request_id: z.uuid(), request: equityResearch }).strict() },
   "/api/quant/news/equity-sec/collect": { upstream: "/news/equity-sec/collect", body: equityWindow, account: true },
+  "/api/quant/factors/equity/roster": { upstream: "/factors/equity/roster", account: true,
+    body: z.strictObject({ account_id: signalId, request_id: z.uuid(), member_ids: z.array(equityInstrument).min(3).max(24) }) },
   "/api/quant/factors/equity/evidence": { upstream: "/factors/equity/evidence", account: true,
-    body: equityWindow.extend({ names: z.array(factorName).min(1).max(50),
+    body: equityWindow.extend({ names: z.array(factorName).min(1).max(50), roster_id: z.uuid().optional(),
       reference_instrument_id: equityInstrument.optional(), benchmark_instrument_id: equityInstrument.optional(),
       crypto_reference_source: source.optional(), crypto_reference_symbol: optionalSymbol }) },
   "/api/quant/news/macro": { upstream: "/news/macro", body: z.object({ account_id: signalId,
@@ -446,6 +448,8 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     query: strategyAccount.extend({ instrument_id: equityInstrument, start: epochQuery, end: epochQuery,
       as_of: epochQuery.optional(), kind: z.enum(["filing", "fundamental"]).optional(),
       offset: z.string().regex(/^[0-9]{1,6}$/).optional(), limit: numericQuery.optional() }) },
+  "/api/quant/factors/equity/roster": { upstream: "/factors/equity/roster", account: true,
+    query: strategyAccount.extend({ roster_id: z.uuid() }) },
   "/api/quant/factors/equity/catalog": { upstream: "/factors/equity/catalog", query: emptyQuery },
   "/api/quant/strategy/research-topics": { upstream: "/strategy/research-topics", account: true,
     query: strategyAccount.extend({ market_type: marketType.optional(), instrument_id: z.string().min(1).max(512).optional() }) },
@@ -847,7 +851,7 @@ export function createQuantMarketToolRoute(deps: QuantToolScope): RouteHandler {
 const factorToolQuery = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("equity_catalog") }),
   equityWindow.extend({ action: z.literal("equity_evidence"), account_id: strategyAccount.shape.account_id,
-    names: z.array(factorName).min(1).max(50), reference_instrument_id: equityInstrument.optional(),
+    names: z.array(factorName).min(1).max(50), roster_id: z.uuid().optional(), reference_instrument_id: equityInstrument.optional(),
     benchmark_instrument_id: equityInstrument.optional(), crypto_reference_source: source.optional(),
     crypto_reference_symbol: optionalSymbol }),
   z.object({ action: z.literal("catalog"), name: factorName.optional() }).strict(),

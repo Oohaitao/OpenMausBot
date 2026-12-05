@@ -133,6 +133,7 @@ EQUITY_REQUIRED_FACTORS = {
     'ES04': {'SEC_FILING_EVENT'},
     'ES06': {'BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT'},
     'ES07': {'CRYPTO_REFERENCE_CORRELATION20'},
+    'ES08': {'CROSS_SECTION_MOMENTUM_RANK20', 'CROSS_SECTION_LOW_VOLATILITY_RANK20'},
     'ES09': {'FUNDING_RATE'},
     'ES10': {'ATR14', 'BOLL_WIDTH'},
 }
@@ -158,6 +159,7 @@ def run_equity_research(connection, request, snapshot, job):
         job['owner_id'], job['account_id'], request.instrument_id, request.names, request.start, request.end,
         reference_instrument_id=request.reference_instrument_id, benchmark_instrument_id=request.benchmark_instrument_id,
         crypto_reference_source=request.crypto_reference_source, crypto_reference_symbol=request.crypto_reference_symbol,
+        roster_id=request.roster_id,
     )
     missing = [series['name'] for series in evidence['series'] if not series['items']]
     if missing:
