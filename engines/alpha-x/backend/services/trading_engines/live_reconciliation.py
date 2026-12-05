@@ -382,6 +382,73 @@ def binance_equity_settlement(wallet,item,observations,projection,now):
     return {**result,'evidence_hash':digest(result)}
 
 
+def hyperliquid_equity_settlement(wallet,item,observations,projection,now):
+    """Read native XYZ cashflow receipts, without interpreting closedPnl as gross or net."""
+    base={'status':'UNAVAILABLE','funding_coverage':'NOT_RECONCILED',
+          'net_pnl_usd':None,'orders_authorized':False}
+    if (item.get('dex')!='xyz' or item.get('venue_metadata',{}).get('collateral_token_index')!=0
+            or item.get('contract_multiplier')!=1 or item.get('instrument_type')!='PERPETUAL'):
+        return {**base,'reason':'NATIVE_SETTLEMENT_CURRENCY_UNCONFIRMED'}
+    if projection.get('status')!='NATIVE_RECEIPTS_COMPLETE' or projection.get('quantity') is None or decimal(projection['quantity']):
+        return {**base,'reason':'POSITION_NOT_RECONCILED_FLAT'}
+    receipts=[r for proof in observations.values() for r in proof.get('fill_receipts',[])]
+    symbol=item['venue_symbol'];prefix=f'hyperliquid:{symbol}:'
+    if not receipts or any(not r['fill_id'].startswith(prefix) or r.get('venue_closed_pnl') is None for r in receipts):
+        return {**base,'reason':'NATIVE_SETTLEMENT_RECEIPTS_UNAVAILABLE'}
+    expected={r['fill_id'][len(prefix):]:r for r in receipts}
+    begin=min(round(r['at']*1000) for r in receipts)
+    end=max(round(r['at']*1000) for r in receipts)
+    if len(expected)!=len(receipts) or not 0<=begin<end<=now*1000:
+        return {**base,'reason':'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE'}
+    address=_hyperliquid_address(wallet)
+    def read(kind,left,right,**extra):
+        return _payload(requests.post(HYPERLIQUID_INFO,json={'type':kind,'user':address,
+            'startTime':left,'endTime':right,**extra},timeout=REQUEST_TIMEOUT,allow_redirects=False))
+    trades=read_windows(lambda l,r:read('userFillsByTime',l,r,aggregateByTime=False),begin,end,limit=500)
+    funding=read_windows(lambda l,r:read('userFunding',l,r),begin,end,limit=500)
+    if trades is None or funding is None:
+        return {**base,'reason':'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE'}
+    seen=set();native_fills=[]
+    for row in trades:
+        if row['coin']!=symbol:
+            continue
+        tid=str(row['tid']);r=expected.get(tid)
+        if (not r or tid in seen or str(row['oid'])!=r['order_id']
+                or int(row['time'])!=round(r['at']*1000)
+                or decimal(row['sz'])!=decimal(r['quantity']) or decimal(row['px'])!=decimal(r['price'])
+                or row['feeToken']!=r['fee_currency'] or decimal(row['fee'])!=decimal(r['fee'])
+                or decimal(row['closedPnl'])!=decimal(r['venue_closed_pnl'])):
+            return {**base,'reason':'NATIVE_SETTLEMENT_LINEAGE_UNCONFIRMED'}
+        seen.add(tid)
+        native_fills.append({'fill_id':r['fill_id'],'at_ms':int(row['time']),
+                             'closed_pnl_reported':str(decimal(row['closedPnl'])),'settlement_currency':'USDC',
+                             'fee':r['fee'],'fee_currency':r['fee_currency']})
+    if seen!=set(expected):
+        return {**base,'reason':'NATIVE_SETTLEMENT_LINEAGE_UNCONFIRMED'}
+    events=[];ids=set()
+    for row in funding:
+        delta=row['delta']
+        if delta.get('coin')!=symbol:
+            continue
+        at=int(row['time']);identifier=(at,row['hash'])
+        if delta.get('type')!='funding' or identifier in ids or not begin<at<end:
+            return {**base,'reason':'FUNDING_BOUNDARY_OR_SCOPE_UNCONFIRMED'}
+        ids.add(identifier)
+        events.append({'transaction_id':row['hash'],'at_ms':at,'currency':'USDC',
+                       'amount':str(decimal(delta['usdc'])),'quantity':str(decimal(delta['szi'])),
+                       'funding_rate':str(decimal(delta['fundingRate']))})
+    return {**base,'status':'OBSERVED','reason':'NATIVE_FUNDING_COVERAGE_AND_PNL_SEMANTICS_UNCONFIRMED',
+            'instrument_id':item['instrument_id'],'begin_ms':begin,'end_ms':end,'observed_at':now,
+            'native_fills':native_fills,'funding_receipts':events,
+            'observed_funding_usdc':str(sum((decimal(r['amount']) for r in events),decimal(0)))}
+
+
+def native_equity_settlement(wallet,item,observations,projection,now):
+    if item['venue']=='hyperliquid':
+        return hyperliquid_equity_settlement(wallet,item,observations,projection,now)
+    return binance_equity_settlement(wallet,item,observations,projection,now)
+
+
 def value_binance_equity_settlement(connection,item,outcome,fees,known_at):
     """Close actual native accounting only when the official funding window
     and authenticated income match; no inferred fees or stablecoin peg."""
@@ -475,7 +542,7 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
     observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
     projection=project_equity_family(root,rows,observations,item=item)
     if projection.get('quantity') is not None and decimal(projection['quantity'])==0:
-        projection['native_settlement']=binance_equity_settlement(wallet,item,observations,projection,int(time.time()))
+        projection['native_settlement']=native_equity_settlement(wallet,item,observations,projection,int(time.time()))
     observed_at=datetime.now(timezone.utc).isoformat()
     with trading_write_engine().begin() as connection:
         current_binding,current_wallet=scope(connection,owner,account,lock=True,market_type='US_EQUITY')

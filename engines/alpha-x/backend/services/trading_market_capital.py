@@ -80,7 +80,7 @@ def hyperliquid_collateral_buckets(abstraction,dex_balances,spot):
     additional balances. The standard mode retains separate DEX scopes.
     """
     mode={'unifiedAccount':'UNIFIED','portfolioMargin':'PORTFOLIO',
-          'disabled':'STANDARD','dexAbstraction':'DEX_ABSTRACTION'}.get(abstraction) if isinstance(abstraction,str) else None
+          'disabled':'STANDARD','standard':'STANDARD','dexAbstraction':'DEX_ABSTRACTION'}.get(abstraction) if isinstance(abstraction,str) else None
     result={'mode':mode or 'UNKNOWN','shared':True if mode in ('UNIFIED','PORTFOLIO') else False if mode=='STANDARD' else None,
             'buckets':[],'coverage_complete':False,'available_usd':None}
     if mode in ('UNIFIED','PORTFOLIO'):
@@ -104,6 +104,31 @@ def hyperliquid_collateral_buckets(abstraction,dex_balances,spot):
             result['buckets'].append({'scope':'SEPARATE_SPOT_TOKEN','token':row['token'],'coin':row['coin'],
                 'total':row['total'],'hold':row['hold'],'dex':None})
     return result
+
+
+def unified_collateral_risk(dex_balances,spot):
+    """Official unified-account maintenance ratio, grouped by collateral token."""
+    if spot is None or any(d.get('collateral_token') is None or
+            d.get('cross_maintenance_margin') is None or d.get('isolated_margin') is None
+            for d in dex_balances):
+        return None
+    balances={r['token']:decimal(r['total']) for r in spot}
+    groups={}
+    for dex in dex_balances:
+        token=dex['collateral_token']
+        cross,isolated=groups.get(token,(decimal(0),decimal(0)))
+        groups[token]=(cross+decimal(dex['cross_maintenance_margin']),
+                       isolated+decimal(dex['isolated_margin']))
+    rows=[]
+    for token,(cross,isolated) in groups.items():
+        balance=balances.get(token)
+        available=balance-isolated if balance is not None else None
+        ratio=cross/available if available is not None and available>0 else None
+        rows.append({'token':token,'cross_maintenance_margin':str(cross),
+                     'isolated_margin':str(isolated),'balance':str(balance) if balance is not None else None,
+                     'maintenance_ratio':str(ratio) if ratio is not None else None})
+    return {'by_token':rows,'maximum_ratio':str(max((decimal(r['maintenance_ratio']) for r in rows),default=decimal(0)))
+            if rows and all(r['maintenance_ratio'] is not None for r in rows) else None}
 
 
 def observed_physical_capital(identities,now):
@@ -142,7 +167,27 @@ def observed_physical_capital(identities,now):
                 'margin_usd':str(decimal(dex['used_margin'])*rate),
                 'available_usd':str(decimal(dex['withdrawable'])*rate) if dex.get('withdrawable') is not None else None,
                 'fx_observed_at':fx_at,'observed_at':at})
-    return {'status':'partial' if observed or dex_values else 'unavailable',
+    shared_values=[]
+    for identity in identities:
+        if identity.get('status')!='partial' or identity.get('venue')!='hyperliquid':
+            continue
+        collateral=identity.get('collateral',{})
+        at=identity.get('observed_at')
+        if collateral.get('mode') not in ('UNIFIED','PORTFOLIO') or at is None or not 0<=now-at<=120:
+            continue
+        for bucket in collateral.get('buckets',[]):
+            coin=bucket['coin']
+            if coin not in ('USDC','USDT'):
+                continue
+            _,_,fx,fx_at=conversion_at({'quote_currency':coin,'instrument_type':'PERPETUAL'},at,now)
+            if fx is None or fx_at is None or not 0<=at-fx_at<=120 or decimal(fx)<=0:
+                continue
+            rate=decimal(fx)
+            shared_values.append({'account_ids':identity.get('account_ids',[]),'token':bucket['token'],
+                'coin':coin,'mode':collateral['mode'],'total_usd':str(decimal(bucket['total'])*rate),
+                'held_usd':str(decimal(bucket['hold'])*rate),'fx_observed_at':fx_at,'observed_at':at})
+    return {'status':'partial' if observed or dex_values or shared_values else 'unavailable',
+            'observed_shared_token_balances':shared_values,
             'observed_standard_dex_balances':dex_values,
             'observed_standard_dex_equity_usd':str(sum((decimal(d['equity_usd']) for d in dex_values),decimal(0))) if dex_values else None,
             'observed_collateral_adjusted_equity_usd':str(sum((decimal(r['venue_reported_equity']) for r in observed),decimal(0))) if observed else None,
@@ -198,6 +243,9 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
                              'observed_at':int(time()),
                              'account_value':str(decimal(summary['accountValue'])),
                              'used_margin':str(decimal(summary['totalMarginUsed'])),
+                             'cross_maintenance_margin':optional_decimal(state.get('crossMaintenanceMarginUsed')),
+                             'isolated_margin':str(sum((decimal(a['position']['marginUsed'])
+                                for a in state['assetPositions'] if a['position'].get('leverage',{}).get('type')=='isolated'),decimal(0))),
                              'withdrawable':optional_decimal(state.get('withdrawable'))})
             for asset in state['assetPositions']:
                 row=asset['position'];q=decimal(row['szi'])
@@ -222,9 +270,12 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
         blockers.append('HYPERLIQUID_SPOT_BALANCE_UNAVAILABLE')
     # Do not add DEX margin summaries and spot USDC: unified/portfolio modes
     # can share collateral, and separate modes may have other quote currencies.
+    collateral=hyperliquid_collateral_buckets(abstraction,balances,spot)
+    if collateral['mode']=='UNIFIED' and len(balances)==len(dexes) and not blockers:
+        collateral['unified_risk']=unified_collateral_risk(balances,spot)
     return {'balance_scope':'HYPERLIQUID_NATIVE_COLLATERAL','abstraction':abstraction,
             'dex_balances':balances,'spot_balances':spot,'positions':positions,'orders':orders,
-            'collateral':hyperliquid_collateral_buckets(abstraction,balances,spot),
+            'collateral':collateral,
             'position_scope':'HYPERLIQUID_REQUESTED_DEXES','coverage_complete':False,
             'blockers':['SHARED_COLLATERAL_AND_SPOT_VALUATION_UNCONFIRMED',*blockers]}
 

@@ -242,6 +242,23 @@ class EquityCycleTest(TestCase):
         with self.assertRaises(ValueError):
             hyperliquid_collateral_buckets('unifiedAccount',dex,spot+spot)
 
+    def test_unified_collateral_risk_counts_shared_usdc_once(self):
+        from services.trading_market_capital import unified_collateral_risk,observed_physical_capital
+        dex=[{'dex':'','collateral_token':0,'cross_maintenance_margin':'20','isolated_margin':'100'},
+             {'dex':'xyz','collateral_token':0,'cross_maintenance_margin':'60','isolated_margin':'100'}]
+        spot=[{'token':0,'coin':'USDC','total':'1000','hold':'200'}]
+        ratio=unified_collateral_risk(dex,spot)
+        self.assertEqual(Decimal(ratio['maximum_ratio']),Decimal('0.1'))
+        self.assertEqual(len(ratio['by_token']),1)
+        self.assertIsNone(unified_collateral_risk(dex,None))
+        identity={'status':'partial','venue':'hyperliquid','account_ids':[1,2],'observed_at':120,
+                  'collateral':{'mode':'UNIFIED','buckets':spot}}
+        with patch('services.trading_market_capital.conversion_at',return_value=(None,None,.99,120)):
+            report=observed_physical_capital([identity],120)
+            self.assertEqual(len(report['observed_shared_token_balances']),1)
+            self.assertEqual(Decimal(report['observed_shared_token_balances'][0]['total_usd']),990)
+            self.assertIsNone(report['available_usd'])
+
     def test_standard_dex_collateral_uses_actual_fx_without_shared_duplication(self):
         from services.trading_market_capital import observed_physical_capital
         identity={'venue':'hyperliquid','status':'partial','account_ids':[1,2],

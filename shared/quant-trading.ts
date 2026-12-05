@@ -360,6 +360,7 @@ export interface QuantMarketCapitalObservation {
   physical_equity_usd:null;
   global_gross_exposure_usd:null;
   observed_physical_capital?:{status:"partial"|"unavailable";observed_collateral_adjusted_equity_usd:Money;
+    observed_shared_token_balances?:{account_ids:number[];token:number;coin:string;mode:"UNIFIED"|"PORTFOLIO";total_usd:Money;held_usd:Money;fx_observed_at:number;observed_at:number}[];
     observed_standard_dex_equity_usd?:Money;
     observed_standard_dex_balances?:{account_ids:number[];dex:string;equity_usd:Money;margin_usd:Money;available_usd:Money;fx_observed_at:number;observed_at:number}[];
     valued_identity_scopes:number;unvalued_identity_scopes:number;observed_available_usd?:Money;observed_initial_margin_usd?:Money;available_identity_scopes?:number;coverage_complete:false;available_usd:null;orders_authorized:false};
@@ -385,9 +386,9 @@ export interface QuantMarketCapitalObservation {
     balance_observed_at?:number|null;balance_received_at?:number;account_status?:string|null;
     venue_reported_actual_equity?:Money;venue_reported_maintenance_margin?:Money;
     collateral?:{mode:"UNIFIED"|"PORTFOLIO"|"STANDARD"|"DEX_ABSTRACTION"|"UNKNOWN";shared:boolean|null;
-      coverage_complete:false;available_usd:null;buckets:{scope:"SHARED_SPOT_TOKEN"|"SEPARATE_SPOT_TOKEN"|"DEX_ACCOUNT_VALUE";
+      coverage_complete:false;available_usd:null;unified_risk?:{maximum_ratio:Money;by_token:{token:number;cross_maintenance_margin:Money;isolated_margin:Money;balance:Money;maintenance_ratio:Money}[]}|null;buckets:{scope:"SHARED_SPOT_TOKEN"|"SEPARATE_SPOT_TOKEN"|"DEX_ACCOUNT_VALUE";
         token:number|null;coin:string|null;total:Money;hold:Money;dex:string|null;available?:Money}[]};
-    dex_balances?:{dex:string;collateral_token?:number|null;account_value:Money;used_margin:Money;withdrawable?:Money}[];
+    dex_balances?:{dex:string;collateral_token?:number|null;account_value:Money;used_margin:Money;cross_maintenance_margin?:Money;isolated_margin?:Money;withdrawable?:Money}[];
     spot_balances?:{coin:string;token:number|null;total:Money;hold:Money}[]|null;
     positions?:{venue:string;venue_symbol:string;dex:string|null;quantity:Money;mark_price:Money;observed_at:number;
       instrument_id:string|null;market_type:QuantMarketType|null;underlying_id?:string|null;position_side?:string|null;gross_notional_usd:Money;

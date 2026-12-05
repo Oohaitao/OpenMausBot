@@ -14,7 +14,7 @@ from services.trading_engines.live_exchange_adapters import exchange_adapter,loa
 from services.trading_engines.live_executor import owned_protections
 from services.trading_engines.live_mandate import scope,verify
 from services.trading_engines.live_reconciliation import (family,observe_receipt,project_ledger,closed_result,confirmed_flat_exit,venue_closed_result,
-    observe_equity_receipt,project_equity_family,binance_equity_settlement,equity_fee_valuation,value_binance_equity_settlement)
+    observe_equity_receipt,project_equity_family,native_equity_settlement,equity_fee_valuation,value_binance_equity_settlement)
 from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_plans.position_kernel import decimal
 from services.trading_engines.live_journal import same_quantity
@@ -215,7 +215,7 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
             reason=type(error).__name__
     outcome=venue_exit or (root['payload'].get('native_closed_result') if root['payload'].get('capital_outcome_hash') else None)
     if native and reason is None and quantity==0 and any(decimal(r['filled_quantity']) for r in observations.values()):
-        outcome=binance_equity_settlement(wallet,item,observations,projection,int(time.time()))
+        outcome=native_equity_settlement(wallet,item,observations,projection,int(time.time()))
     elif not native and reason is None and quantity==0 and not outcome and (ledger or known_flat):
         try:
             outcome=closed_result(binding['exchange'],wallet,symbol,ledger) if ledger else {'status':'FILL_COST_RECONCILIATION_REQUIRED'}

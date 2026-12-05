@@ -467,6 +467,31 @@ class NativeExecutionTest(TestCase):
                              'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE')
             reader.assert_not_called()
 
+    def test_xyz_native_cashflows_use_actual_fills_and_funding(self):
+        from services.trading_engines.live_reconciliation import hyperliquid_equity_settlement
+        item={**HL,'venue_metadata':{'collateral_token_index':0}}
+        trades=[{'coin':'xyz:NVDA','tid':1,'oid':11,'time':1000,'sz':'1','px':'100',
+                 'feeToken':'USDC','fee':'0.1','closedPnl':'0'},
+                {'coin':'xyz:NVDA','tid':2,'oid':12,'time':3000,'sz':'1','px':'110',
+                 'feeToken':'USDC','fee':'0.1','closedPnl':'10'}]
+        receipts=[{'fill_id':f"hyperliquid:xyz:NVDA:{r['tid']}",'order_id':str(r['oid']),
+                   'at':r['time']/1000,'quantity':r['sz'],'price':r['px'],'fee':r['fee'],
+                   'fee_currency':r['feeToken'],'venue_closed_pnl':r['closedPnl']} for r in trades]
+        funding=[{'time':2000,'hash':'receipt','delta':{'type':'funding','coin':'xyz:NVDA',
+                   'usdc':'-0.2','szi':'1','fundingRate':'0.002'}}]
+        obs={'root':{'fill_receipts':receipts}}
+        projection={'status':'NATIVE_RECEIPTS_COMPLETE','quantity':'0'}
+        with patch('services.trading_engines.live_reconciliation._hyperliquid_address',return_value='offline'),patch(
+                'services.trading_engines.live_reconciliation.read_windows',side_effect=[trades,funding]):
+            result=hyperliquid_equity_settlement({},item,obs,projection,4)
+        self.assertEqual(result['status'],'OBSERVED')
+        self.assertEqual(result['observed_funding_usdc'],'-0.2')
+        self.assertIsNone(result['net_pnl_usd'])
+        with patch('services.trading_engines.live_reconciliation._hyperliquid_address',return_value='offline'),patch(
+                'services.trading_engines.live_reconciliation.read_windows',side_effect=[trades[:1],funding]):
+            self.assertEqual(hyperliquid_equity_settlement({},item,obs,projection,4)['reason'],
+                             'NATIVE_SETTLEMENT_LINEAGE_UNCONFIRMED')
+
     def test_binance_equity_cashflow_completion_requires_funding_and_fx(self):
         from unittest.mock import MagicMock
         from services.trading_engines.live_reconciliation import value_binance_equity_settlement
@@ -709,7 +734,7 @@ class NativeExecutionTest(TestCase):
                 'frozen_context':{'rules':SimpleNamespace(exchange_request_timeout_seconds=3),
                                   'settings':{'limits':{'max_slippage':.002}},'journals':[root,child]},
                 'observe_positions':{'status':'available','items':[]},'load_equity_contract':contract,
-                'exchange_adapter':adapter,'binance_equity_settlement':{'status':'UNAVAILABLE'},
+                'exchange_adapter':adapter,'native_equity_settlement':{'status':'UNAVAILABLE'},
                 'equity_fee_valuation':{'status':'COMPLETE'},'disable_mandate':None}.items():
                 stack.enter_context(patch.object(recovery,name,return_value=value))
             stack.enter_context(patch('services.canonical_market.source.require_market_instrument',return_value=HL))
