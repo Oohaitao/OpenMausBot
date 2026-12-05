@@ -240,7 +240,7 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
     if item['instrument_type']!='PERPETUAL':
         return ledger, 'NOT_APPLICABLE', []
     start=ledger['opened_at']
-    rows=repo.client.query("""
+    rows=list(repo.client.query("""
         SELECT toUnixTimestamp(ts) AS settlement_at,
             toUnixTimestamp64Milli(ts) AS settlement_at_ms,
             settlement_mark_price,funding_rate,rate_type
@@ -249,7 +249,7 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
           AND ts>fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
           AND received_at<=fromUnixTimestamp({known:Int64})
         ORDER BY ts,rate_type,received_at DESC,version DESC LIMIT 1 BY ts,rate_type
-    """,parameters={'instrument':item['instrument_id'],'start':start,'end':through,'known':known_at}).named_results()
+    """,parameters={'instrument':item['instrument_id'],'start':start,'end':through,'known':known_at}).named_results())
     missing=[]
     for row in rows:
         at=row['settlement_at'];mark=row['settlement_mark_price']
@@ -273,8 +273,52 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
                 evidence_source=f"{item['venue']}:official_funding_mark")
         except ValueError:
             missing.append(at)
-    # No authoritative full-range proof yet, including the case of zero observed rates.
+    # Keep open-position equity unavailable until a separate freshness
+    # contract exists. Closed plans can prove the entire held interval.
     return ledger,'UNAVAILABLE',missing
+
+
+def closed_funding_status(item,ledger,repo,through,known_at,missing):
+    """Prove a closed Binance position using one complete official query window.
+
+    The collector records only non-truncated, valid responses. A receipt must
+    cover the entire exposure interval, including the closing timestamp, and
+    every settlement in that interval must have an exact ledger receipt.
+    Multi-window stitching and other venues remain unavailable.
+    """
+    if item['instrument_type']!='PERPETUAL':
+        return 'NOT_APPLICABLE'
+    if item['venue']!='binance' or missing or decimal(ledger['quantity'])!=0:
+        return 'UNAVAILABLE'
+    start=ledger['opened_at']
+    if not start<through<=known_at:
+        return 'UNAVAILABLE'
+    windows=list(repo.client.query("""
+        SELECT event_keys,response_hash
+        FROM equity_market.market_funding_windows
+        WHERE instrument_id={instrument:String}
+          AND starts_at<=fromUnixTimestamp({start:Int64})
+          AND ends_at>fromUnixTimestamp({end:Int64})
+          AND received_at>=fromUnixTimestamp({end:Int64})
+          AND received_at<=fromUnixTimestamp({known:Int64})
+        ORDER BY received_at DESC,response_hash DESC LIMIT 1
+    """,parameters={'instrument':item['instrument_id'],'start':start,
+        'end':through,'known':known_at}).named_results())
+    if not windows or not windows[0]['response_hash']:
+        return 'UNAVAILABLE'
+    expected=set()
+    for key in windows[0]['event_keys']:
+        stamp,kind=key.split(':',1)
+        ms=int(stamp)
+        if start*1000<ms<=through*1000:
+            if ms%1000 or kind not in ('Regular','Special'):
+                return 'UNAVAILABLE'
+            expected.add(f"{item['instrument_id']}:{ms//1000}:{kind}")
+    receipts=ledger.get('funding_receipts',[])
+    actual={r['receipt_id'] for r in receipts}
+    if len(actual)!=len(receipts) or actual!=expected:
+        return 'UNAVAILABLE'
+    return 'COMPLETE'
 
 
 def wait_for(connection,plan,reason):
@@ -360,6 +404,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
         price,filled_at,reason=result
         ledger=equity_accounting_fill(funded,action='CLOSE',reference_price=price,
             at=filled_at,fill_id=plan['id']+':close',**common)
+        funding['funding_status']=closed_funding_status(item,ledger,repo,filled_at,now,missing)
         if plan['state']!='EXIT_PENDING':
             plan=transition(connection,owner,aid,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
                             {'exit_reason':reason},expected_revision=plan['revision'])
@@ -390,7 +435,9 @@ def reconcile(owner,account_id):
             payload=saved['payload']
             item=require_market_instrument(MARKET,payload['instrument_id'],connection=connection)
             funded,status,missing=settle_observed_funding(item,payload['fill_ledger'],repo,payload['closed_at'],now)
-            if funded!=payload['fill_ledger'] or missing!=payload.get('funding_missing_observations'):
+            status=closed_funding_status(item,funded,repo,payload['closed_at'],now,missing)
+            if (funded!=payload['fill_ledger'] or missing!=payload.get('funding_missing_observations')
+                    or status!=payload.get('funding_status')):
                 _update_payload(connection,dict(saved),{'fill_ledger':funded,'funding_status':status,
                     'funding_missing_observations':missing})
         results=[]
