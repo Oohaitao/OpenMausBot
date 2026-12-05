@@ -74,6 +74,10 @@ class BinancePublic:
         return {row['symbol'][:-4]: row['symbol'] for row in rows if row['status'] == 'TRADING'
                 and row['contractType'] == 'PERPETUAL' and row['quoteAsset'] == 'USDT' and row['symbol'].endswith('USDT')}
 
+    # The listed contracts' official specifications express trade quantity in units of the stock.
+    # Other instruments retain unknown multipliers until their specifications are verified.
+    EQUITY_UNIT_CONTRACTS = frozenset(('METAUSDT','NVDAUSDT','GOOGLUSDT','MSTRUSDT','AMZNUSDT','COINUSDT','PLTRUSDT'))
+
     def equity_perpetual_catalog(self, verified_underlyings=None):
         from .source import US_EQUITY_CANDIDATES, equity_instrument, equity_underlying_id
         underlyings = verified_underlyings
@@ -89,6 +93,7 @@ class BinancePublic:
             items.append(equity_instrument('binance','PERPETUAL',row['symbol'], observed_at=observed,
                 venue_asset_id=row['symbol'],quote_currency=row['quoteAsset'],
                 underlying_id=equity_underlying_id(ticker) if ticker in US_EQUITY_CANDIDATES else None,
+                contract_multiplier=1 if row['symbol'] in self.EQUITY_UNIT_CONTRACTS and ticker==row['baseAsset'] else None,
                 venue_metadata={k:row[k] for k in ('baseAsset','marginAsset','contractType','underlyingType',
                     'underlyingSubType','status','filters','pricePrecision','quantityPrecision','onboardDate') if k in row}))
         return items

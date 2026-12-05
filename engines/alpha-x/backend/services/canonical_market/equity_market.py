@@ -24,8 +24,8 @@ from .realtime_cache import instrument_cache_key, read_cache, write_cache
 from .repository import MarketDataRepository
 
 MARKET = 'US_EQUITY'
-OPEN_SESSIONS = ('REGULAR','PRE_MARKET','POST_MARKET','OVERNIGHT')
-COLLECTION_ERRORS = (RequestException, ClickHouseError, SQLAlchemyError, ValueError, KeyError, StopIteration, TypeError)
+OPEN_SESSIONS = ('REGULAR','PRE_MARKET','POST_MARKET','OVERNIGHT','CONTINUOUS')
+COLLECTION_ERRORS = (RequestException, ClickHouseError, SQLAlchemyError, ValueError, KeyError, StopIteration, TypeError, InvalidOperation)
 TABLES = {'market_klines_1m','market_asset_metrics','market_orderbook_1m',
           'market_flow_1m','market_basis_1m','market_funding_history','market_funding_windows'}
 
@@ -122,7 +122,7 @@ def session_labels(item,start,end,known_at):
             or (r['session_status']=='HALTED' and r['starts_at']<ts+60
                 and (r['ends_at'] is None or r['ends_at']>ts))]
         if matched:
-            winner=max(matched,key=lambda r:(r['session_status']=='HALTED',r['received_at'],r['starts_at']))
+            winner=max(matched,key=lambda r:(r['session_status'] in ('HALTED','MAINTENANCE'),r['received_at'],r['starts_at']))
             result[ts]=winner['session_status']
     return result
 
@@ -167,9 +167,18 @@ def collect_bars(item, start, end, repo, client):
         raw_rows=client.equity_candles(item,start,until)
         native_flows={}
         if item['venue']=='hyperliquid' and until>=int(time.time())//60*60-300:
+            trades=[]
+            for candle in raw_rows:
+                minute=candle['timestamp']
+                if minute>=int(time.time())//60*60-300:
+                    trades.extend(read_cache(instrument_cache_key(MARKET,native,'trades:'+str(minute))).get('trades',[]))
             try:
-                native_flows=complete_hyperliquid_flows(item['venue_symbol'],raw_rows,client.equity_recent_trades(item))
-            except (*COLLECTION_ERRORS, InvalidOperation):
+                trades.extend(client.equity_recent_trades(item))
+            except COLLECTION_ERRORS:
+                pass
+            try:
+                native_flows=complete_hyperliquid_flows(item['venue_symbol'],raw_rows,trades)
+            except COLLECTION_ERRORS:
                 native_flows={}
         received=int(time.time())
         labels=session_labels(item,start,until,received)
@@ -353,9 +362,39 @@ def collect_observation(item, repo, client):
                 bid_depth_avg=b['bid_depth'],ask_depth_avg=b['ask_depth'],imbalance_avg=b['imbalance_l5'],
                 imbalance_max=b['imbalance_l5'],imbalance_min=b['imbalance_l5'],sample_count=1)])
     sample.update(status='available',market_type=MARKET,instrument_id=native,
-                  stale=not (0<=received-at<=120) or book_at is None or not (0<=received-book_at<=120))
+                  stale=not (0<=received-int(at)<=120) or book_at is None or not (0<=received-int(book_at)<=120))
     write_cache(instrument_cache_key(MARKET,native,'ticker'),sample,180)
     return sample
+
+
+def import_xyz_schedule(items):
+    import re
+    specs_url='https://docs.trade.xyz/perpetuals/specifications-and-schedules/specification-index.md'
+    faq_url='https://docs.trade.xyz/support-and-faqs/faqs/trade-xyz-and-equities-xyz-markets.md'
+    specs=get(specs_url,timeout=10)
+    specs.raise_for_status()
+    faq=get(faq_url,timeout=10)
+    faq.raise_for_status()
+    if 'You will still be able to trade' not in faq.text:
+        raise ValueError('XYZ_CONTINUOUS_SCHEDULE_UNCONFIRMED')
+    observed=int(time.time())
+    start=(observed+59)//60*60
+    end=start+3*3600
+    # This is the published default trading schedule, not live halt evidence.
+    with collection_write_engine().begin() as conn:
+        for item in items:
+            if item['dex']!='xyz' or item['instrument_type']!='PERPETUAL':
+                continue
+            row=re.search(r'<tr[^>]*data-market-coin="'+re.escape(item['venue_symbol'])+r'"[^>]*>(.*?)</tr>',specs.text,re.S)
+            if not row or 'maintenance' in row[1].lower():
+                continue
+            if '24/5' not in row[1] or 'Friday 8:00 PM to Sunday 8:05 PM ET' not in row[1]:
+                continue
+            store_market_sessions(conn,MARKET,item['instrument_id'],[dict(
+                starts_at=utc(start).isoformat(),ends_at=utc(end).isoformat(),
+                trade_date=utc(start).astimezone(NEW_YORK).date().isoformat(),
+                session_status='CONTINUOUS',source='trade.xyz:published-continuous-schedule',
+                observed_at=observed,received_at=observed)])
 
 
 def refresh_catalog():
@@ -373,6 +412,11 @@ def refresh_catalog():
                 store_equity_instruments(conn,items)
             discovered.extend(items)
             outcomes[name]={'count':len(items),'status':'available'}
+            if name=='hyperliquid':
+                try:
+                    import_xyz_schedule(items)
+                except COLLECTION_ERRORS as error:
+                    outcomes[name]['schedule_error']=type(error).__name__
         except COLLECTION_ERRORS as e:
             outcomes[name]={'status':'unavailable','error':type(e).__name__}
     # Only select new bindings after Binance discovery succeeded. A Hyperliquid
@@ -407,7 +451,7 @@ def import_binance_schedule(item,client,raw=None):
     if observed>received:
         raise ValueError('BINANCE_SCHEDULE_NOT_KNOWN')
     mapping={'OVERNIGHT':'OVERNIGHT','PRE_MARKET':'PRE_MARKET','REGULAR':'REGULAR',
-             'AFTER_MARKET':'POST_MARKET','NO_TRADING':'NO_TRADING'}
+             'AFTER_MARKET':'POST_MARKET','NO_TRADING':'CONTINUOUS'}
     rows=[]
     for r in raw['marketSchedules']['EQUITY']['sessions']:
         if r['type'] not in mapping:
@@ -418,7 +462,7 @@ def import_binance_schedule(item,client,raw=None):
         day=(end if r['type']=='OVERNIGHT' else start).astimezone(NEW_YORK).date()
         rows.append(dict(starts_at=start.isoformat(),ends_at=end.isoformat(),
             trade_date=day.isoformat(),session_status=mapping[r['type']],
-            source='binance-futures-tradingSchedule',observed_at=observed,received_at=received))
+            source='binance-futures-underlying-pricing-schedule',observed_at=observed,received_at=received))
     with collection_write_engine().begin() as conn:
         return store_market_sessions(conn,MARKET,item['instrument_id'],rows)
 
@@ -503,7 +547,19 @@ def collect_recent_equities():
         except COLLECTION_ERRORS as error:
             write_cache('market:collector:US_EQUITY:fx',{'status':'unavailable','error':type(error).__name__},180)
     observations={};schedule=None
+    items.sort(key=lambda i:(i['underlying_id'] or i['instrument_id'],i['venue']))
+    group=None
+    members=[]
     for item in items:
+        underlying=item['underlying_id'] or item['instrument_id']
+        if group is not None and underlying!=group:
+            try:
+                collect_native_basis(members,observations,repo)
+            except COLLECTION_ERRORS as error:
+                write_cache('market:collector:US_EQUITY:basis',{'status':'unavailable','error':type(error).__name__},180)
+            members=[]
+        group=underlying
+        members.append(item)
         native=item['instrument_id']
         key=instrument_cache_key(MARKET,native,'collection')
         try:
@@ -539,7 +595,7 @@ def collect_recent_equities():
         except COLLECTION_ERRORS as e:
             write_cache(key,{'status':'unavailable','error':type(e).__name__,'received_at':int(time.time())},180)
     try:
-        collect_native_basis(items,observations,repo)
+        collect_native_basis(members,observations,repo)
     except COLLECTION_ERRORS as error:
         write_cache('market:collector:US_EQUITY:basis',{'status':'unavailable','error':type(error).__name__},180)
     write_cache('market:collector:US_EQUITY:worker',{'observed_at':int(time.time()),'instrument_count':len(items)},180)

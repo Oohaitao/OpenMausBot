@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS quant_market_sessions (
     CHECK ((ends_at IS NULL AND session_status = 'HALTED') OR
            (ends_at IS NOT NULL AND ends_at > starts_at))
 );
+ALTER TABLE quant_market_sessions DROP CONSTRAINT IF EXISTS quant_market_sessions_session_status_check;
+ALTER TABLE quant_market_sessions ADD CONSTRAINT quant_market_sessions_session_status_check CHECK
+    (session_status IN ('OVERNIGHT','PRE_MARKET','REGULAR','POST_MARKET','MAINTENANCE','WEEKEND','HOLIDAY','HALTED','NO_TRADING','CONTINUOUS'));
 CREATE INDEX IF NOT EXISTS quant_market_sessions_lookup
     ON quant_market_sessions(instrument_id, starts_at DESC, ends_at);
 

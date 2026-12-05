@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from websocket import WebSocketException, WebSocketTimeoutException, create_connection
 
 from .book_features import book_sample
-from .realtime_cache import write_cache
+from .realtime_cache import write_cache, instrument_cache_key
 from .trade_flow import TradeFlowWriter
 
 
@@ -131,18 +131,21 @@ class CanonicalFlowWriter:
                             'symbol': symbol, 'samples': samples}, 180)
 
 
-def watch_hyperliquid(repository, coin_symbols, stop):
+def watch_hyperliquid(repository, coin_symbols, stop, *, equity=False):
     retry = 1
-    writer = CanonicalFlowWriter(repository)
-    trades = TradeFlowWriter('hyperliquid', coin_symbols.values())
+    writer = None if equity else CanonicalFlowWriter(repository)
+    trades = None if equity else TradeFlowWriter('hyperliquid', coin_symbols.values())
+    equity_minutes = {}
+    channels = ('trades',) if equity else ('trades', 'l2Book', 'activeAssetCtx')
     while not stop.is_set():
-        writer.trade_since.clear()
-        writer.book_since.clear()
-        writer.book_history.clear()
+        if writer is not None:
+            writer.trade_since.clear()
+            writer.book_since.clear()
+            writer.book_history.clear()
         try:
             with closing(create_connection(WEBSOCKET, timeout=4, redirect_limit=0)) as socket:
                 for coin in coin_symbols:
-                    for channel in ('trades', 'l2Book', 'activeAssetCtx'):
+                    for channel in channels:
                         subscription = {'type': channel, 'coin': coin}
                         socket.send(json.dumps({'method': 'subscribe', 'subscription': subscription}))
                 maintenance = time.monotonic()
@@ -160,7 +163,16 @@ def watch_hyperliquid(repository, coin_symbols, stop):
                         last_received = monotonic
                         retry = 1
                         try:
-                            _handle(writer, trades, coin_symbols, json.loads(raw), now)
+                            message=json.loads(raw)
+                            if equity:
+                                if message.get('channel')=='trades':
+                                    for trade in message['data']:
+                                        native=coin_symbols.get(trade['coin'])
+                                        minute=int(trade['time'])//60000*60
+                                        if native and int(now)//60*60-300<=minute<=int(now)//60*60:
+                                            equity_minutes.setdefault((native,minute),{})[(trade['time'],trade['tid'])]={k:trade[k] for k in ('coin','time','tid','side','px','sz')}
+                            else:
+                                _handle(writer, trades, coin_symbols, message, now)
                         except ClickHouseError as error:
                             log.warning('Hyperliquid asset persistence unavailable: %s', type(error).__name__)
                     if monotonic - last_received >= 55:
@@ -169,23 +181,32 @@ def watch_hyperliquid(repository, coin_symbols, stop):
                         socket.send('{"method":"ping"}')
                         last_ping = monotonic
                     if monotonic - maintenance >= 5:
-                        try:
-                            writer.flush(now)
-                        except ClickHouseError as error:
-                            log.warning('Hyperliquid minute persistence unavailable: %s', type(error).__name__)
-                        _flush_trade_buckets(trades, now)
-                        write_cache('market:stream:mainnet:hyperliquid', {
-                            'observed_at': int(now),
-                            'subscribed_symbols': sorted(writer.trade_since.keys() & writer.book_since.keys()),
-                        }, 90)
+                        if equity:
+                            cutoff=int(now)//60*60
+                            equity_minutes={key:rows for key,rows in equity_minutes.items() if key[1]>=cutoff-300}
+                            for (native,minute),rows in equity_minutes.items():
+                                if minute<cutoff:
+                                    write_cache(instrument_cache_key('US_EQUITY',native,'trades:'+str(minute)),
+                                                {'trades':list(rows.values())},360)
+                        else:
+                            try:
+                                writer.flush(now)
+                            except ClickHouseError as error:
+                                log.warning('Hyperliquid minute persistence unavailable: %s', type(error).__name__)
+                            _flush_trade_buckets(trades, now)
+                            write_cache('market:stream:mainnet:hyperliquid', {
+                                'observed_at': int(now),
+                                'subscribed_symbols': sorted(writer.trade_since.keys() & writer.book_since.keys()),
+                            }, 90)
                         maintenance = monotonic
         except STREAM_ERRORS as error:
             now = time.time()
-            trades.disconnected(now)
-            cutoff = int(now - 2) // 60 * 60
-            writer.minutes = {key: state for key, state in writer.minutes.items() if key[1] < cutoff}
-            write_cache('market:stream:mainnet:hyperliquid',
-                        {'observed_at': int(now), 'subscribed_symbols': []}, 90)
+            if not equity:
+                trades.disconnected(now)
+                cutoff = int(now - 2) // 60 * 60
+                writer.minutes = {key: state for key, state in writer.minutes.items() if key[1] < cutoff}
+                write_cache('market:stream:mainnet:hyperliquid',
+                            {'observed_at': int(now), 'subscribed_symbols': []}, 90)
             log.warning('Hyperliquid market stream reconnecting: %s', type(error).__name__)
             if stop.wait(retry):
                 return

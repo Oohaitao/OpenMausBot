@@ -1,5 +1,6 @@
 """Read the Alpha-X market source from its existing PostgreSQL configuration."""
 import json
+import os
 from datetime import date, datetime
 from time import time
 from typing import Literal
@@ -139,7 +140,23 @@ def catalog_with_equity_baselines(market_type,venue=None,instrument=None):
         if market_type=='US_EQUITY':
             bindings=equity_baseline_bindings(connection=connection)
             catalog=instrument_catalog(market_type,connection=connection)['instruments']
-            result['instruments']=[{**item,'baseline':equity_baseline(item,bindings=bindings,catalog=catalog)}
+            from .realtime_cache import instrument_cache_key, read_cache
+            limits=dict(min_quote_volume=float(os.getenv('QUANT_EQUITY_MIN_QUOTE_VOLUME','1000000')),
+                        max_spread_bps=float(os.getenv('QUANT_EQUITY_MAX_SPREAD_BPS','30')),
+                        min_depth=float(os.getenv('QUANT_EQUITY_MIN_DEPTH','5000')))
+            observations={i['instrument_id']:read_cache(instrument_cache_key('US_EQUITY',i['instrument_id'],'ticker'))
+                          for i in catalog}
+            selected=equity_research_pool(catalog,observations,**limits)
+            eligible_ids={i['instrument_id'] for i in selected}
+            pool={}
+            for i in selected:
+                baseline=equity_baseline(i,bindings=bindings,catalog=catalog)
+                if baseline and baseline['instrument_id'] in eligible_ids:
+                    pool[baseline['underlying_id']]=baseline
+            result['research_pool']={'thresholds':limits,'notional_unit':'native_quote_currency',
+                                     'baselines':list(pool.values())}
+            result['instruments']=[{**item,'baseline':equity_baseline(item,bindings=bindings,catalog=catalog),
+                                    'research_eligible':item['instrument_id'] in eligible_ids}
                                    for item in result['instruments']]
         return result
 
@@ -195,7 +212,7 @@ def equity_research_pool(instruments, observations, *, min_quote_volume, max_spr
         if item['market_type'] != 'US_EQUITY' or item['instrument_type'] == 'EQUITY_REFERENCE':
             continue
         sample = observations.get(item['instrument_id'])
-        if not item['underlying_id'] or not sample or sample.get('status') != 'available' or sample.get('stale') is not False:
+        if not item['underlying_id'] or not sample or sample.get('status') != 'available' or sample.get('stale') is not False or not 0<=time()-sample.get('observed_at',0)<=120:
             continue
         volume, spread, depth = (sample.get(k) for k in ('quote_volume_24h','spread_bps','depth_notional'))
         if volume is None or spread is None or depth is None:
@@ -206,7 +223,7 @@ def equity_research_pool(instruments, observations, *, min_quote_volume, max_spr
 
 
 SESSION_STATUSES = ('OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET',
-                    'MAINTENANCE', 'WEEKEND', 'HOLIDAY', 'HALTED', 'NO_TRADING')
+                    'MAINTENANCE', 'WEEKEND', 'HOLIDAY', 'HALTED', 'NO_TRADING', 'CONTINUOUS')
 NEW_YORK = ZoneInfo('America/New_York')
 
 
@@ -275,7 +292,7 @@ def market_session(market_type: MarketType, instrument: str, at=None, known_at=N
             )
             SELECT * FROM known_intervals
             WHERE ends_at IS NULL OR ends_at>:at
-            ORDER BY (session_status='HALTED') DESC,received_at DESC,starts_at DESC
+            ORDER BY (session_status IN ('HALTED','MAINTENANCE')) DESC,received_at DESC,starts_at DESC
             LIMIT 1
         """), {'market': market_type, 'instrument': instrument, 'at': at,
                'known_at': known_at}).mappings().one_or_none()

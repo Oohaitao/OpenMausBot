@@ -20,7 +20,7 @@ from services.research_request import TIMEFRAMES
 from services.strategy_backtester import verify_minutes
 
 
-EXECUTABLE_SESSIONS = {'OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET'}
+EXECUTABLE_SESSIONS = {'OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET', 'CONTINUOUS'}
 EQUITY_LOCAL_TIME = ZoneInfo('America/New_York')
 
 
@@ -139,7 +139,7 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected
     """), params).mappings().all()
     minute_status = {}
     # HALTED wins over overlapping venue sessions; otherwise take the latest received record.
-    for session in sorted(sessions, key=lambda row: (row['session_status'] == 'HALTED', row['received_at'], row['starts_at'])):
+    for session in sorted(sessions, key=lambda row: (row['session_status'] in ('HALTED','MAINTENANCE'), row['received_at'], row['starts_at'])):
         check_budget()
         first = max(start, session['starts_at'] // 60 * 60)
         last = min(end, (session['ends_at'] + 59) // 60 * 60 if session['ends_at'] is not None else end)

@@ -41,12 +41,14 @@ export interface QuantInstrument {
   execution_status: "unavailable" | "not_configured" | "available";
   venue_metadata?: Record<string, unknown>;
   baseline?: QuantEquityBaseline | null;
+  research_eligible?: boolean;
 }
 
 export interface QuantInstrumentCatalog {
   market_type: QuantMarketType;
   status: "available" | "unavailable";
   instruments: QuantInstrument[];
+  research_pool?: {thresholds: {min_quote_volume: number; max_spread_bps: number; min_depth: number}; notional_unit: "native_quote_currency"; baselines: QuantEquityBaseline[]};
 }
 
 /** Full native symbol, including the HIP-3 dex prefix, is case-sensitive. */
@@ -55,7 +57,7 @@ export function quantInstrumentId(market: QuantMarketType, venue: string, kind: 
   return [market, venue, kind, nativeSymbol].map(encode).join("/");
 }
 
-export const QUANT_SESSION_STATUSES = ["OVERNIGHT", "PRE_MARKET", "REGULAR", "POST_MARKET", "MAINTENANCE", "WEEKEND", "HOLIDAY", "HALTED", "NO_TRADING"] as const;
+export const QUANT_SESSION_STATUSES = ["OVERNIGHT", "PRE_MARKET", "REGULAR", "POST_MARKET", "MAINTENANCE", "WEEKEND", "HOLIDAY", "HALTED", "NO_TRADING", "CONTINUOUS"] as const;
 export type QuantSessionStatus = typeof QUANT_SESSION_STATUSES[number];
 
 export interface QuantMarketSession {

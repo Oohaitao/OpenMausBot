@@ -61,10 +61,13 @@ def main():
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The collection writer database is not configured')
     equity_enabled=os.getenv('QUANT_EQUITY_COLLECTION_ENABLED','false').lower()=='true'
-    with ThreadPoolExecutor(max_workers=3 if equity_enabled else 2, thread_name_prefix='market-worker') as executor:
+    with ThreadPoolExecutor(max_workers=4 if equity_enabled else 2, thread_name_prefix='market-worker') as executor:
         active_backfill = None
         equity_job = None
         equity_minute = None
+        equity_stream = None
+        equity_stream_stop = Event()
+        equity_symbols = {}
         stream = None
         stream_stop = Event()
         configuration = (None, ())
@@ -82,6 +85,20 @@ def main():
                         equity_job=None
                     if equity_job is None and minute!=equity_minute:
                         from services.canonical_market.equity_market import collect_equity_cycle
+                        from services.canonical_market.source import instrument_catalog, equity_baseline_bindings
+                        try:
+                            items=instrument_catalog('US_EQUITY')['instruments']
+                            bindings=equity_baseline_bindings()
+                            baseline_ids={b['instrument_id'] for b in bindings.values()}
+                            selected={i['venue_symbol']:i['instrument_id'] for i in items
+                                      if i['venue']=='hyperliquid' and i['instrument_id'] in baseline_ids}
+                            if selected!=equity_symbols or (equity_stream is not None and equity_stream.done()):
+                                equity_stream_stop.set()
+                                equity_stream_stop=Event()
+                                equity_stream=executor.submit(watch_hyperliquid,None,selected,equity_stream_stop,equity=True) if selected else None
+                                equity_symbols=selected
+                        except MARKET_WORKER_ERRORS as error:
+                            log.warning('Equity stream catalog unavailable: %s',type(error).__name__)
                         equity_job=executor.submit(collect_equity_cycle)
                         equity_minute=minute
                 if active_backfill is not None and active_backfill.done():
@@ -132,6 +149,7 @@ def main():
                 stopped.wait(5)
         finally:
             stream_stop.set()
+            equity_stream_stop.set()
 
 
 if __name__ == '__main__':
