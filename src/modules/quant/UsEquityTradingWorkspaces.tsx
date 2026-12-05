@@ -452,9 +452,9 @@ export function UsEquityManualTradingWorkspace() {
     <form onSubmit={(event) => void submitShadow(event)} className={SECTION}>
       <h3 className="font-semibold text-ink">{tr("Submit Approved Shadow Plan (Simulation Only)", "提交已审批影子计划（仅模拟）", "提交已審批影子計畫（僅模擬）")}</h3>
       <p className="text-xs text-ink-secondary">
-        {tr("Requires a US_EQUITY USD SHADOW account and an APPROVED + PASS_SHADOW strategy version. Spot tokens allow long 1x only; live exchange order routing is disabled.",
-          "需要美股 USD 影子账户及已通过 APPROVED + PASS_SHADOW 的策略版本；股票代币现货仅允许多头 1x，实盘下单默认关闭。",
-          "需要美股 USD 影子帳戶及已通過 APPROVED + PASS_SHADOW 的策略版本；股票代幣現貨僅允許多頭 1x，實盤下單預設關閉。")}
+        {tr("Requires a US_EQUITY USD SHADOW account and an APPROVED + PASS_SHADOW strategy version. Signals follow the underlying's canonical benchmark, while quantity, SL/TP, funding, and fills verify against the selected execution venue instrument (spot tokens allow long 1x only; live routing disabled).",
+          "需要美股 USD 影子账户及已通过 APPROVED + PASS_SHADOW 的策略版本。策略信号源自底层标的统一基准，而下单数量、止盈止损、资金费与成交按所选执行场所原生品种核验（现货仅允许多头 1x，实盘下单默认关闭）。",
+          "需要美股 USD 影子帳戶及已通過 APPROVED + PASS_SHADOW 的策略版本。策略訊號源自底層標的統一基準，而下單數量、止盈止損、資金費與成交按所選執行場所原生品種核驗（現貨僅允許多頭 1x，實盤下單預設關閉）。")}
       </p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
@@ -811,13 +811,21 @@ export function UsEquityExchangesWorkspace() {
     <ShadowGuardBanner tr={tr} />
     {catalogQuery?.error && <p role="alert" className="text-sm text-danger">{catalogQuery.error}</p>}
     <section className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("Verified Venue & Product Capabilities (Read-Only)", "已核实场所与产品能力目录（只读）", "已核實場所與產品能力目錄（唯讀）")}</h3>
+      <div className="space-y-1">
+        <h3 className="font-semibold text-ink">{tr("Verified Venue & Product Capabilities (Read-Only)", "已核实场所与产品能力目录（只读）", "已核實場所與產品能力目錄（唯讀）")}</h3>
+        <p className="text-xs text-ink-secondary">
+          {tr("V1.3: each underlying shares one canonical 1m K-line & money-flow source, while each execution venue below retains independent native quote, funding, precision, and execution status.",
+            "V1.3：每个底层标的共用唯一基准 1m K 线与资金流源，下表各执行场所保持独立的原生报价、资金费、精度与执行状态。",
+            "V1.3：每個底層標的共用唯一基準 1m K 線與資金流源，下表各執行場所保持獨立的原生報價、資金費、精度與執行狀態。")}
+        </p>
+      </div>
       {instruments.length ? <div className="overflow-x-auto"><table className="w-full text-sm">
         <thead className="border-y border-hairline text-ink-secondary"><tr>
           <th className="p-2 text-start">{t("quant.venue")}</th>
           <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
           <th className="p-2 text-start">{t("quant.symbol")}</th>
           <th className="p-2 text-start">{t("quant.usEquity.underlying")}</th>
+          <th className="p-2 text-start">{tr("Canonical Baseline", "单基准映射", "單基準映射")}</th>
           <th className="p-2 text-start">{t("quant.usEquity.dataStatus")}</th>
           <th className="p-2 text-start">{t("quant.usEquity.executionStatus")}</th>
         </tr></thead>
@@ -826,6 +834,9 @@ export function UsEquityExchangesWorkspace() {
           <td className="p-2 text-xs" translate="no">{item.instrument_type}</td>
           <td className="p-2 font-medium" translate="no">{item.venue_symbol}</td>
           <td className="p-2 text-xs" translate="no">{item.underlying_id ?? "—"}</td>
+          <td className="p-2 text-xs" translate="no">
+            {item.baseline ? `${item.baseline.venue}:${item.baseline.venue_symbol} (v${item.baseline.version})` : t("quant.usEquity.statusUnavailable")}
+          </td>
           <td className="p-2 text-xs" translate="no">{item.data_status}</td>
           <td className="p-2 text-xs" translate="no">{item.execution_status}</td>
         </tr>)}</tbody>

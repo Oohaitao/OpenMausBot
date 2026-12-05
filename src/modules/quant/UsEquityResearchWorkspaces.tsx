@@ -230,9 +230,9 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
       {(rostersQuery?.error || error) && <p role="alert" className="text-danger">{error || rostersQuery?.error}</p>}
       <div className="space-y-2 border-t border-hairline pt-2">
         <p className="text-ink-secondary">
-          {tr("Select 3–24 same-venue USD reference stocks to freeze a point-in-time roster:",
-            "选择 3–24 个同源 USD 底层参考股以冻结研究名单：",
-            "選擇 3–24 個同源 USD 底層參考股以凍結研究名單：")} ({selectedMembers.length}/24)
+          {tr("Select 3–24 same-venue USD reference stocks to freeze a point-in-time roster (optional under V1.3; underlying-deduplicated canonical roster support follows H03 V1.3):",
+            "选择 3–24 个同源 USD 参考标的冻结名单（V1.3 下外部参考股为可选，按底层标的去重的统一基准名单随 H03 V1.3 接入）：",
+            "選擇 3–24 個同源 USD 參考標的凍結名單（V1.3 下外部參考股為可選，按底層標的去重的統一基準名單隨 H03 V1.3 接入）：")} ({selectedMembers.length}/24)
         </p>
         {references.length ? <div className="flex flex-wrap gap-2">
           {references.map((item) => <label key={item.instrument_id} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-hairline px-2 py-1 hover:bg-raised">
@@ -344,7 +344,14 @@ export function UsEquityFactorWorkspace() {
       </div>
     </section>
     <form onSubmit={(event) => void loadEvidence(event)} className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("Point-in-time Factor Evidence", "点时因子证据计算", "點時因子證據計算")}</h3>
+      <div className="space-y-1">
+        <h3 className="font-semibold text-ink">{tr("Point-in-time Factor Evidence", "点时因子证据计算", "點時因子證據計算")}</h3>
+        <p className="text-xs text-ink-secondary">
+          {tr("V1.3: primary price/volume/money-flow factors consume the underlying's canonical 1m source; external Reference Stock / Benchmark / Crypto Reference are optional per-factor inputs.",
+            "V1.3：主行情与资金流因子基于底层标的统一基准 1m 源计算；外部参考股、基准指数与加密参考均为按需可选项。",
+            "V1.3：主行情與資金流因子基於底層標的統一基準 1m 源計算；外部參考股、基準指數與加密參考均為按需可選項。")}
+        </p>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Start (UTC)", "起始日期 (UTC)", "起始日期 (UTC)")}
           <input type="date" className={CONTROL} value={startDate} onChange={(event) => setStartDate(event.target.value)} required />
@@ -608,7 +615,14 @@ export function UsEquityStrategyWorkspace() {
     {notice && <p role="status" className="rounded-lg border border-hairline bg-card px-3 py-2 text-sm text-ink">{notice}</p>}
 
     <section className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
+      <div className="space-y-1">
+        <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
+        <p className="text-xs text-ink-secondary">
+          {tr("V1.3: signals evaluate on the canonical underlying benchmark; fee, slippage, funding, and holdout settlement bind to the execution venue instrument.",
+            "V1.3：策略信号基于底层标的统一基准源评估；手续费、滑点、资金费与留出回放按实际执行场所品种结算。",
+            "V1.3：策略訊號基於底層標的統一基準源評估；手續費、滑點、資金費與留出回放按實際執行場所品種結算。")}
+        </p>
+      </div>
       {!scope.account ? <p className="text-sm text-ink-secondary">{tr("Select or create a US_EQUITY account first.", "请先选择或创建美股影子账户。", "請先選擇或建立美股影子帳戶。")}</p>
         : topics.length ? <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           {topics.map((topic) => <button key={topic.key} type="button" onClick={() => {
@@ -782,6 +796,11 @@ export function UsEquityMacroWorkspace() {
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold text-ink">{t("quant.macro")}</h2>
       <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
+      <span className="text-xs text-ink-secondary">
+        {tr("V1.3: SEC filings & corporate actions are optional issuer-level evidence (required only by event-dependent strategies).",
+          "V1.3：SEC 公告与公司行为为按需可选的发行人证据（仅事件依赖型策略要求）。",
+          "V1.3：SEC 公告與公司行為為按需可選的發行人證據（僅事件依賴型策略要求）。")}
+      </span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
     <div className="flex flex-wrap items-end gap-3">

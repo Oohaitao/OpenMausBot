@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCw, ChevronDown, Check } from "lucide-react";
 import {
   QUANT_MARKET_TYPES, QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle,
-  type QuantEquityBar, type QuantEquityInstrumentData, type QuantInstrument, type QuantInstrumentCatalog,
-  type QuantInstrumentType, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart,
-  type QuantMarketEvidence, type QuantMarketSession, type QuantMarketSnapshot, type QuantMarketTicker,
-  type QuantMarketType, type QuantPeriod, type QuantSource,
+  type QuantEquityBar, type QuantEquityBaseline, type QuantEquityInstrumentData, type QuantInstrument,
+  type QuantInstrumentCatalog, type QuantInstrumentType, type QuantLiveMarket, type QuantMarketCatalog,
+  type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSession, type QuantMarketSnapshot,
+  type QuantMarketTicker, type QuantMarketType, type QuantPeriod, type QuantSource,
 } from "../../../shared/quant-market";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "@/components/ToolPageShell";
 import { MessageBoundary } from "@/components/MessageBoundary";
@@ -48,7 +48,6 @@ const MARKET_LABELS: Record<QuantMarketType, "quant.marketType.CRYPTO" | "quant.
   CRYPTO: "quant.marketType.CRYPTO",
   US_EQUITY: "quant.marketType.US_EQUITY",
 };
-const US_EQUITY_PRODUCTS: readonly QuantInstrumentType[] = ["EQUITY_REFERENCE", "TOKENIZED_EQUITY", "PERPETUAL", "SPOT"];
 const US_EQUITY_PRODUCT_LABELS: Record<QuantInstrumentType, "quant.usEquity.product.EQUITY_REFERENCE" | "quant.usEquity.product.TOKENIZED_EQUITY" | "quant.usEquity.product.PERPETUAL" | "quant.usEquity.product.SPOT"> = {
   EQUITY_REFERENCE: "quant.usEquity.product.EQUITY_REFERENCE",
   TOKENIZED_EQUITY: "quant.usEquity.product.TOKENIZED_EQUITY",
@@ -196,9 +195,10 @@ export function QuantPage() {
   </ToolPage>;
 }
 
-const EQUITY_DATA_LISTS = ["klines"] as const;
+const EQUITY_DATA_LISTS = ["klines", "flows"] as const;
 const EQUITY_COLLECTION_LISTS = ["instruments", "backfill_tasks"] as const;
 const EQUITY_MINUTES = ["60", "240", "720", "1440"] as const;
+const EQUITY_BACKFILL_DAYS = [0, 1, 3, 7, 30, 90, 180, 365] as const;
 
 type EquityCollectionStatus = {
   market_type: "US_EQUITY";
@@ -208,6 +208,7 @@ type EquityCollectionStatus = {
   catalog: Record<string, unknown> | null;
   instruments: Array<{
     instrument: QuantInstrument;
+    baseline?: QuantEquityBaseline | null;
     coverage: { instrument_id: string; records: number; latest: number | null } | null;
     collection: Record<string, unknown> | null;
   }>;
@@ -236,9 +237,22 @@ function numericField(record: Record<string, unknown> | null | undefined, ...key
   return null;
 }
 
+function underlyingLabel(underlyingId: string | null, fallback: string): string {
+  if (!underlyingId) return fallback;
+  const parts = underlyingId.split("/");
+  return parts.at(-1) || underlyingId;
+}
+
+function resolveBaseline(members: QuantInstrument[]): QuantEquityBaseline | null {
+  for (const item of members) {
+    if (item.baseline) return item.baseline;
+  }
+  return null;
+}
+
 function UsEquityMarketWorkspace() {
-  const [product, setProduct] = useState<QuantInstrumentType>("PERPETUAL");
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedUnderlying, setSelectedUnderlying] = useState("");
+  const [selectedExecutionId, setSelectedExecutionId] = useState("");
   const [minutes, setMinutes] = useState<typeof EQUITY_MINUTES[number]>("240");
   const [hover, setHover] = useState<QuantEquityBar | null>(null);
   const [revision, refresh] = useState(0);
@@ -246,24 +260,44 @@ function UsEquityMarketWorkspace() {
     `${MARKET_API}/instruments?market_type=US_EQUITY`, revision, INSTRUMENT_LISTS,
   );
   const catalog = catalogQuery?.data;
-  const visibleProducts = US_EQUITY_PRODUCTS.filter((item) =>
-    item !== "SPOT" || Boolean(catalog?.instruments.some((entry) => entry.instrument_type === "SPOT")),
-  );
-  const activeProduct = visibleProducts.includes(product) ? product : "PERPETUAL";
-  const instruments = (catalog?.instruments ?? []).filter((entry) => entry.instrument_type === activeProduct);
-  const selected: QuantInstrument | undefined = instruments.find((entry) => entry.instrument_id === selectedId) ?? instruments[0];
-  const dataPath = selected
-    ? `${MARKET_API}/instrument-data?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: selected.instrument_id, minutes })}`
+  const tradable = (catalog?.instruments ?? []).filter((entry) => entry.instrument_type !== "EQUITY_REFERENCE");
+  const groups = new Map<string, QuantInstrument[]>();
+  for (const entry of tradable) {
+    const key = entry.underlying_id ?? entry.venue_symbol;
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(entry);
+    else groups.set(key, [entry]);
+  }
+  const underlyingKeys = Array.from(groups.keys()).sort();
+  const activeUnderlying = underlyingKeys.includes(selectedUnderlying) ? selectedUnderlying : (underlyingKeys[0] ?? "");
+  const underlyingInstruments = activeUnderlying ? (groups.get(activeUnderlying) ?? []) : [];
+  const catalogBaseline = resolveBaseline(underlyingInstruments);
+  const execution = underlyingInstruments.find((entry) => entry.instrument_id === selectedExecutionId)
+    ?? underlyingInstruments.find((entry) => entry.instrument_id === catalogBaseline?.instrument_id)
+    ?? underlyingInstruments[0];
+  const sameVenueAsCanonical = Boolean(catalogBaseline && execution && catalogBaseline.instrument_id === execution.instrument_id);
+
+  const canonicalDataPath = catalogBaseline
+    ? `${MARKET_API}/instrument-data?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: catalogBaseline.instrument_id, minutes })}`
     : null;
-  const sessionPath = selected
-    ? `${MARKET_API}/session?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: selected.instrument_id })}`
+  const execDataPath = execution && !sameVenueAsCanonical
+    ? `${MARKET_API}/instrument-data?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: execution.instrument_id, minutes: "60" })}`
     : null;
-  const dataQuery = useQuantQuery<QuantEquityInstrumentData>(dataPath, revision, EQUITY_DATA_LISTS, 30_000);
-  const sessionQuery = useQuantQuery<QuantMarketSession>(sessionPath, revision, NO_LISTS, 60_000);
-  const data = dataQuery?.data;
-  const session = sessionQuery?.data ?? data?.session;
+  const execSessionPath = execution
+    ? `${MARKET_API}/session?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: execution.instrument_id })}`
+    : null;
+  const canonicalQuery = useQuantQuery<QuantEquityInstrumentData>(canonicalDataPath, revision, EQUITY_DATA_LISTS, 30_000);
+  const execQuery = useQuantQuery<QuantEquityInstrumentData>(execDataPath, revision, EQUITY_DATA_LISTS, 30_000);
+  const sessionQuery = useQuantQuery<QuantMarketSession>(execSessionPath, revision, NO_LISTS, 60_000);
+
+  const canonicalData = canonicalQuery?.data;
+  const baseline = canonicalData?.baseline ?? catalogBaseline;
+  const execData = sameVenueAsCanonical ? canonicalData : execQuery?.data;
+  const session = sessionQuery?.data ?? execData?.session;
   const unavailable = t("quant.usEquity.statusUnavailable");
   const locale = intlLocale();
+  const zh = locale.toLowerCase().startsWith("zh");
+  const tr = (en: string, cn: string) => (zh ? cn : en);
   const numeric = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 });
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 });
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
@@ -272,42 +306,42 @@ function UsEquityMarketWorkspace() {
   const time = (value: number | null | undefined) => value == null ? unavailable : dates.format(value * 1_000);
   const catalogStatus = catalog ? t(INSTRUMENT_STATUS_LABELS[catalog.status]) : unavailable;
 
-  const markPrice = numericField(data?.metrics, "mark_price", "markPrice") ?? numericField(data?.ticker, "mark_price", "markPrice");
-  const oraclePrice = numericField(data?.metrics, "oracle_price", "oraclePrice", "index_price") ?? numericField(data?.ticker, "oracle_price", "index_price");
-  const fundingRate = numericField(data?.metrics, "funding_rate", "funding") ?? numericField(data?.ticker, "funding_rate");
-  const refPrice = numericField(data?.basis, "reference_price", "stock_price_usd");
-  const basisText = data?.basis && data.basis.basis != null
-    ? `${percent.format(data.basis.basis)} (${data.basis.status})`
-    : data?.basis?.status ? `${unavailable} (${data.basis.status})` : unavailable;
+  const markPrice = numericField(execData?.metrics, "mark_price", "markPrice") ?? numericField(execData?.ticker, "mark_price", "markPrice");
+  const oraclePrice = numericField(execData?.metrics, "oracle_price", "oraclePrice", "index_price") ?? numericField(execData?.ticker, "oracle_price", "index_price");
+  const fundingRate = numericField(execData?.metrics, "funding_rate", "funding") ?? numericField(execData?.ticker, "funding_rate");
+  const flows = canonicalData?.flows ?? [];
+  const latestFlow = flows.at(-1);
+  const takerBuy = latestFlow?.taker_buy_notional ?? null;
+  const takerSell = latestFlow?.taker_sell_notional ?? null;
+  const cvdSamples = flows.map((item) => item.cvd_delta).filter((value): value is number => value != null && Number.isFinite(value));
+  const cvdVal = cvdSamples.length ? cvdSamples.reduce((acc, value) => acc + value, 0) : null;
+  const basisText = execData?.basis && execData.basis.basis != null
+    ? `${percent.format(execData.basis.basis)} (${execData.basis.status})`
+    : execData?.basis?.status ? `${unavailable} (${execData.basis.status})` : unavailable;
   const sessionText = session?.session_status
     ? `${session.session_status}${session.trade_date ? ` · ${session.trade_date}` : ""}`
     : unavailable;
-  const freshnessText = data?.observed_at != null
-    ? `${time(data.observed_at)}${data.stale ? ` · ${t("quant.stale")}` : ""}`
-    : selected ? time(selected.observed_at) : unavailable;
-  const priceText = data?.price != null ? `${numeric.format(data.price)}${data.price_kind ? ` (${data.price_kind})` : ""}` : unavailable;
+  const freshnessText = execData?.observed_at != null
+    ? `${time(execData.observed_at)}${execData.stale ? ` · ${t("quant.stale")}` : ""}`
+    : execution ? time(execution.observed_at) : unavailable;
+  const priceText = execData?.price != null ? `${numeric.format(execData.price)}${execData.price_kind ? ` (${execData.price_kind})` : ""}` : unavailable;
 
-  const quoteMetrics: Array<[string, string]> = activeProduct === "EQUITY_REFERENCE" ? [
-    [t("quant.usEquity.referencePrice"), priceText],
-    [t("quant.usEquity.underlyingSession"), sessionText],
-    [t("quant.usEquity.freshness"), freshnessText],
-  ] : activeProduct === "PERPETUAL" ? [
+  const quoteMetrics: Array<[string, string]> = execution?.instrument_type === "PERPETUAL" ? [
     [t("quant.usEquity.tokenPrice"), priceText],
     [t("quant.markPrice"), num(markPrice)],
     [t("quant.oraclePrice"), num(oraclePrice)],
-    [t("quant.usEquity.basis"), basisText],
     [t("quant.funding"), pct(fundingRate)],
+    [t("quant.usEquity.basis"), basisText],
     [t("quant.usEquity.venueSession"), sessionText],
     [t("quant.usEquity.freshness"), freshnessText],
   ] : [
     [t("quant.usEquity.tokenPrice"), priceText],
-    [t("quant.usEquity.referencePrice"), num(refPrice)],
     [t("quant.usEquity.basis"), basisText],
     [t("quant.usEquity.venueSession"), sessionText],
     [t("quant.usEquity.freshness"), freshnessText],
   ];
 
-  const klines = data?.klines ?? [];
+  const klines = canonicalData?.klines ?? [];
   const activeBar = hover && klines.includes(hover) ? hover : klines.at(-1);
 
   return <section className="mx-auto max-w-7xl space-y-4">
@@ -316,16 +350,16 @@ function UsEquityMarketWorkspace() {
         <h2 className="text-lg font-semibold text-ink">{t("quant.market")}</h2>
         <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
         <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary">{catalogStatus}</span>
-        {data?.stale && <span className="rounded-md border border-warning/40 bg-card px-2 py-0.5 text-xs text-warning">{t("quant.stale")}</span>}
+        {(canonicalData?.baseline_stale || canonicalData?.stale || execData?.stale) && <span className="rounded-md border border-warning/40 bg-card px-2 py-0.5 text-xs text-warning">{t("quant.stale")}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label={t("quant.usEquity.productType")} className="inline-flex flex-wrap gap-1 rounded-lg border border-hairline bg-card p-0.5">
-          {visibleProducts.map((item) => <button key={item} type="button" aria-pressed={activeProduct === item}
-            onClick={() => { setProduct(item); setSelectedId(""); setHover(null); }}
-            className="min-h-9 rounded-md px-3 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus">
-            {t(US_EQUITY_PRODUCT_LABELS[item])}
-          </button>)}
-        </div>
+        <select aria-label={t("quant.usEquity.underlying")} className={CONTROL} value={activeUnderlying} disabled={!underlyingKeys.length}
+          onChange={(event) => { setSelectedUnderlying(event.target.value); setSelectedExecutionId(""); setHover(null); }}>
+          {!underlyingKeys.length && <option value="">—</option>}
+          {underlyingKeys.map((key) => <option key={key} value={key} translate="no">
+            {underlyingLabel(key, key)} ({groups.get(key)?.length ?? 0})
+          </option>)}
+        </select>
         <select aria-label={t("quant.period")} className={CONTROL} value={minutes}
           onChange={(event) => setMinutes(event.target.value as typeof minutes)}>
           {EQUITY_MINUTES.map((item) => <option key={item} value={item}>{item}m</option>)}
@@ -335,86 +369,133 @@ function UsEquityMarketWorkspace() {
         </button>
       </div>
     </div>
-    {(catalogQuery?.error || dataQuery?.error || sessionQuery?.error) && (
+    {(catalogQuery?.error || canonicalQuery?.error || execQuery?.error || sessionQuery?.error) && (
       <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
-        {catalogQuery?.error || dataQuery?.error || sessionQuery?.error}
+        {catalogQuery?.error || canonicalQuery?.error || execQuery?.error || sessionQuery?.error}
       </p>
     )}
     {!catalogQuery && <p role="status" className="text-sm text-ink-secondary">{t("quant.loading")}</p>}
-    {instruments.length > 0 ? <div className="space-y-4">
-      <label className="flex w-fit max-w-full flex-col gap-1 text-xs text-ink-secondary">
-        {t("quant.symbol")}
-        <select className={CONTROL} value={selected?.instrument_id ?? ""} onChange={(event) => { setSelectedId(event.target.value); setHover(null); }}>
-          {instruments.map((entry) => <option key={entry.instrument_id} value={entry.instrument_id} translate="no">
-            {entry.venue_symbol} · {entry.venue}{entry.dex ? ` (${entry.dex})` : ""}
-          </option>)}
-        </select>
-      </label>
-      {selected && <dl className="grid grid-cols-2 gap-4 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-3 lg:grid-cols-6">
-        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.venue")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{selected.venue}{selected.dex ? ` · ${selected.dex}` : ""}</dd></div>
-        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.underlying")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{selected.underlying_id ?? "—"}</dd></div>
-        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.quoteCurrency")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{selected.quote_currency ?? "—"}</dd></div>
-        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.tokenRatio")}</dt><dd className="mt-1 font-medium text-ink tabular-nums">{selected.token_ratio == null ? "—" : numeric.format(selected.token_ratio)}</dd></div>
-        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.dataStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[selected.data_status])}</dd></div>
-        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.executionStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[selected.execution_status])}</dd></div>
-      </dl>}
-    </div> : catalogQuery?.data && <p role="status" className="rounded-xl border border-hairline bg-card px-4 py-3 text-sm text-ink-secondary">
-      {catalog?.status === "unavailable" ? t("quant.usEquity.awaitingMarketData") : t("quant.usEquity.noInstruments")} · {t("quant.usEquity.shadowDefaultNotice")}
-    </p>}
+    {!underlyingKeys.length && catalogQuery?.data && (
+      <p role="status" className="rounded-xl border border-hairline bg-card px-4 py-3 text-sm text-ink-secondary">
+        {catalog?.status === "unavailable" ? t("quant.usEquity.awaitingMarketData") : t("quant.usEquity.noInstruments")} · {t("quant.usEquity.shadowDefaultNotice")}
+      </p>
+    )}
 
-    <dl className="grid grid-cols-2 gap-4 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-3 lg:grid-cols-4">
-      {quoteMetrics.map(([label, value]) => <div key={label} className="min-w-0">
-        <dt className="text-xs text-ink-secondary">{label}</dt>
-        <dd className="mt-1 font-medium text-ink tabular-nums">{value}</dd>
-      </div>)}
-    </dl>
-
-    {klines.length > 0 ? <div className="space-y-3 rounded-xl border border-hairline bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary tabular-nums">
-        <span className="font-semibold text-ink" translate="no">{selected?.venue_symbol} · 1m ({klines.length})</span>
-        {activeBar && <span className="flex flex-wrap gap-3">
-          <span>{time(activeBar.timestamp)}</span>
-          <span>O {numeric.format(activeBar.open)}</span>
-          <span>H {numeric.format(activeBar.high)}</span>
-          <span>L {numeric.format(activeBar.low)}</span>
-          <span>C {numeric.format(activeBar.close)}</span>
-          {activeBar.session_status && <span translate="no">{activeBar.session_status}</span>}
-        </span>}
+    {/* 1. Single Canonical K-line & Money Flow Chart per Underlying (H02 V1.3: unaffected by execution venue switch) */}
+    <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-0.5">
+          <h3 className="text-sm font-semibold text-ink">
+            {tr("Canonical 1m K-line & Money Flow Benchmark", "单基准 1m K 线与同源资金流")}
+          </h3>
+          <p className="text-xs text-ink-secondary">
+            {baseline ? <>
+              <span translate="no">{baseline.venue} · {baseline.venue_symbol} · {baseline.instrument_type} ({baseline.quote_currency}) · v{baseline.version}</span>
+              {" · "}
+              {tr("Locked single canonical source", "已锁定唯一基准源")}
+              {canonicalData?.baseline_session?.session_status ? ` · ${canonicalData.baseline_session.session_status}` : ""}
+            </> : `${unavailable} · ${tr("No persisted canonical baseline mapping for this underlying", "该底层标的尚未配置持久化单基准映射")}`}
+          </p>
+        </div>
+        <span className="text-xs text-ink-secondary">
+          {tr("Switching execution venue below does not change this chart.", "切换下方执行场所不会改变本基准图表。")}
+        </span>
       </div>
-      <EquityCandlesChart klines={klines} locale={locale} onInspect={setHover}
-        label={`${selected?.venue_symbol ?? "US_EQUITY"} 1m`} />
-      <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-        <thead className="border-y border-hairline text-ink-secondary"><tr>
-          <th className="p-2 text-start">{t("quant.time")}</th>
-          <th className="p-2 text-end">{t("quant.open")}</th>
-          <th className="p-2 text-end">{t("quant.high")}</th>
-          <th className="p-2 text-end">{t("quant.low")}</th>
-          <th className="p-2 text-end">{t("quant.close")}</th>
-          <th className="p-2 text-end">{t("quant.volume")}</th>
-          <th className="p-2 text-start">{t("quant.usEquity.venueSession")}</th>
-        </tr></thead>
-        <tbody className="divide-y divide-hairline">{klines.slice(-10).reverse().map((bar) => <tr key={bar.timestamp}>
-          <td className="p-2">{time(bar.timestamp)}</td>
-          <td className="p-2 text-end">{numeric.format(bar.open)}</td>
-          <td className="p-2 text-end">{numeric.format(bar.high)}</td>
-          <td className="p-2 text-end">{numeric.format(bar.low)}</td>
-          <td className="p-2 text-end">{numeric.format(bar.close)}</td>
-          <td className="p-2 text-end">{bar.volume == null ? "—" : numeric.format(bar.volume)}</td>
-          <td className="p-2 text-xs" translate="no">{bar.session_status ?? "—"}</td>
-        </tr>)}</tbody>
-      </table></div>
-    </div> : <div className="flex min-h-44 items-center justify-center rounded-xl border border-hairline bg-card p-6 text-center text-sm text-ink-secondary">
-      {t("quant.usEquity.noChartData")}
-    </div>}
 
-    {data?.orderbook && <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
-      <h3 className="font-semibold text-ink">{t("collection.orderbook")}</h3>
-      <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-4">
-        <div><dt className="text-xs text-ink-secondary">{t("quant.bestBid")}</dt><dd>{num(numericField(data.orderbook, "best_bid", "best_bid_avg"))}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("quant.bestAsk")}</dt><dd>{num(numericField(data.orderbook, "best_ask", "best_ask_avg"))}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("quant.spread")}</dt><dd>{num(numericField(data.orderbook, "spread_bps", "spread_avg"))}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("quant.usEquity.freshness")}</dt><dd>{time(numericField(data.orderbook, "observed_at"))}</dd></div>
+      <dl className="grid grid-cols-2 gap-3 border-y border-hairline/60 py-2.5 text-xs tabular-nums sm:grid-cols-5">
+        <div><dt className="text-ink-secondary">{tr("Baseline Price", "基准价")}</dt><dd className="mt-0.5 font-medium text-ink">{num(canonicalData?.baseline_price ?? canonicalData?.price)}</dd></div>
+        <div><dt className="text-ink-secondary">{t("quant.takerBuys")}</dt><dd className="mt-0.5 font-medium text-ink">{num(takerBuy)}</dd></div>
+        <div><dt className="text-ink-secondary">{t("quant.takerSells")}</dt><dd className="mt-0.5 font-medium text-ink">{num(takerSell)}</dd></div>
+        <div><dt className="text-ink-secondary">{t("quant.cvd")}</dt><dd className="mt-0.5 font-medium text-ink">{num(cvdVal)}</dd></div>
+        <div><dt className="text-ink-secondary">{t("quant.usEquity.freshness")}</dt><dd className="mt-0.5 font-medium text-ink">{time(latestFlow?.observed_at ?? canonicalData?.observed_at ?? baseline?.selected_at)}</dd></div>
       </dl>
+
+      {klines.length > 0 ? <>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary tabular-nums">
+          <span className="font-semibold text-ink" translate="no">{baseline?.venue_symbol} · 1m ({klines.length})</span>
+          {activeBar && <span className="flex flex-wrap gap-3">
+            <span>{time(activeBar.timestamp)}</span>
+            <span>O {numeric.format(activeBar.open)}</span>
+            <span>H {numeric.format(activeBar.high)}</span>
+            <span>L {numeric.format(activeBar.low)}</span>
+            <span>C {numeric.format(activeBar.close)}</span>
+            {activeBar.session_status && <span translate="no">{activeBar.session_status}</span>}
+          </span>}
+        </div>
+        <EquityCandlesChart klines={klines} locale={locale} onInspect={setHover}
+          label={`${baseline?.venue_symbol ?? "US_EQUITY"} canonical 1m`} />
+        <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+          <thead className="border-y border-hairline text-ink-secondary"><tr>
+            <th className="p-2 text-start">{t("quant.time")}</th>
+            <th className="p-2 text-end">{t("quant.open")}</th>
+            <th className="p-2 text-end">{t("quant.high")}</th>
+            <th className="p-2 text-end">{t("quant.low")}</th>
+            <th className="p-2 text-end">{t("quant.close")}</th>
+            <th className="p-2 text-end">{t("quant.volume")}</th>
+            <th className="p-2 text-start">{t("quant.usEquity.venueSession")}</th>
+          </tr></thead>
+          <tbody className="divide-y divide-hairline">{klines.slice(-10).reverse().map((bar) => <tr key={bar.timestamp}>
+            <td className="p-2">{time(bar.timestamp)}</td>
+            <td className="p-2 text-end">{numeric.format(bar.open)}</td>
+            <td className="p-2 text-end">{numeric.format(bar.high)}</td>
+            <td className="p-2 text-end">{numeric.format(bar.low)}</td>
+            <td className="p-2 text-end">{numeric.format(bar.close)}</td>
+            <td className="p-2 text-end">{bar.volume == null ? "—" : numeric.format(bar.volume)}</td>
+            <td className="p-2 text-xs" translate="no">{bar.session_status ?? "—"}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </> : <div className="flex min-h-40 items-center justify-center rounded-lg border border-hairline p-6 text-center text-sm text-ink-secondary">
+        {t("quant.usEquity.noChartData")}
+      </div>}
+    </section>
+
+    {/* 2. Independent Execution Venue Quote, Session, Precision & Orderbook Panel */}
+    {underlyingInstruments.length > 0 && execution && <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-ink">
+            {tr("Independent Execution Venue Quote, Session & Risk", "独立执行场所原生报价、会话与风控属性")}
+          </h3>
+          <p className="text-xs text-ink-secondary">
+            {tr("Execution pricing, funding, session, and orderbook are verified per venue instrument independently of the canonical chart.",
+              "实际执行报价、资金费、交易时段与盘口按各执行场所原生品种独立核验，不以基准 K 线代替实际成交证据。")}
+          </p>
+        </div>
+        <div role="group" aria-label={t("quant.venue")} className="inline-flex flex-wrap gap-1 rounded-lg border border-hairline p-0.5">
+          {underlyingInstruments.map((entry) => <button key={entry.instrument_id} type="button"
+            aria-pressed={execution.instrument_id === entry.instrument_id}
+            onClick={() => setSelectedExecutionId(entry.instrument_id)}
+            className="min-h-9 rounded-md px-3 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus" translate="no">
+            {entry.venue}{entry.dex ? `:${entry.dex}` : ""} · {entry.venue_symbol} · {entry.instrument_type}
+          </button>)}
+        </div>
+      </div>
+
+      <dl className="grid grid-cols-2 gap-4 border-y border-hairline/60 py-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.venue")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{execution.venue}{execution.dex ? ` · ${execution.dex}` : ""}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.productType")}</dt><dd className="mt-1 font-medium text-ink">{t(US_EQUITY_PRODUCT_LABELS[execution.instrument_type])}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.quoteCurrency")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{execution.quote_currency ?? "—"}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.tokenRatio")}</dt><dd className="mt-1 font-medium text-ink tabular-nums">{execution.token_ratio == null ? "—" : numeric.format(execution.token_ratio)}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.dataStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[execution.data_status])}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.executionStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[execution.execution_status])}</dd></div>
+      </dl>
+
+      <dl className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3 lg:grid-cols-4">
+        {quoteMetrics.map(([label, value]) => <div key={label} className="min-w-0">
+          <dt className="text-xs text-ink-secondary">{label}</dt>
+          <dd className="mt-1 font-medium text-ink tabular-nums">{value}</dd>
+        </div>)}
+      </dl>
+
+      {execData?.orderbook && <div className="space-y-2 border-t border-hairline/60 pt-3">
+        <h4 className="text-xs font-semibold text-ink">{t("collection.orderbook")}</h4>
+        <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-4">
+          <div><dt className="text-xs text-ink-secondary">{t("quant.bestBid")}</dt><dd>{num(numericField(execData.orderbook, "best_bid", "best_bid_avg"))}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.bestAsk")}</dt><dd>{num(numericField(execData.orderbook, "best_ask", "best_ask_avg"))}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.spread")}</dt><dd>{num(numericField(execData.orderbook, "spread_bps", "spread_avg"))}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("quant.usEquity.freshness")}</dt><dd>{time(numericField(execData.orderbook, "observed_at"))}</dd></div>
+        </dl>
+      </div>}
     </section>}
   </section>;
 }
@@ -422,7 +503,7 @@ function UsEquityMarketWorkspace() {
 function UsEquityCollectionWorkspace() {
   const [days, setDays] = useState<"1" | "7" | "30">("7");
   const [backfillInstrument, setBackfillInstrument] = useState("");
-  const [backfillDays, setBackfillDays] = useState<1 | 3 | 7 | 30>(7);
+  const [backfillDays, setBackfillDays] = useState<typeof EQUITY_BACKFILL_DAYS[number]>(7);
   const [revision, refresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -433,19 +514,30 @@ function UsEquityCollectionWorkspace() {
   );
   const data = statusQuery?.data;
   const locale = intlLocale();
+  const zh = locale.toLowerCase().startsWith("zh");
+  const tr = (en: string, cn: string) => (zh ? cn : en);
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" });
   const time = (value: number | null | undefined) => value == null ? "—" : dates.format(value * 1_000);
-  const selectedId = backfillInstrument || data?.instruments[0]?.instrument.instrument_id || "";
+
+  const firstBaselineRow = data?.instruments.find((row) => {
+    const b = row.baseline ?? row.instrument.baseline;
+    return Boolean(b && b.instrument_id === row.instrument.instrument_id);
+  });
+  const selectedId = backfillInstrument || firstBaselineRow?.instrument.instrument_id || data?.instruments[0]?.instrument.instrument_id || "";
 
   async function enqueueBackfill() {
     if (!selectedId) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const reply = await api<{ status?: string; id?: number; start_at?: number; end_at?: number }>("/api/quant/collection/equity-backfill", {
+      const reply = await api<{
+        status?: string; id?: number; instrument_id?: string; start_at?: number; end_at?: number;
+        baseline?: QuantEquityBaseline | null;
+      }>("/api/quant/collection/equity-backfill", {
         method: "POST",
         body: JSON.stringify({ market_type: "US_EQUITY", instrument_id: selectedId, days: backfillDays }),
       });
-      setNotice(`${reply.status ?? "QUEUED"} #${reply.id ?? "—"} (${time(reply.start_at)} – ${time(reply.end_at)})`);
+      const target = reply.baseline ? `${reply.baseline.venue}:${reply.baseline.venue_symbol}` : (reply.instrument_id ?? selectedId);
+      setNotice(`${reply.status ?? "QUEUED"} #${reply.id ?? "—"} · ${target} (${time(reply.start_at)} – ${time(reply.end_at)})`);
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -473,19 +565,34 @@ function UsEquityCollectionWorkspace() {
     {notice && <p role="status" className="rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-ink">{notice}</p>}
     {data && <>
       <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
-        <h3 className="font-semibold text-ink">{t("collection.backfill")}</h3>
+        <div className="space-y-1">
+          <h3 className="font-semibold text-ink">{t("collection.backfill")}</h3>
+          <p className="text-xs text-ink-secondary">
+            {tr("H02 V1.3 single-canonical policy: backfill normalizes to each underlying's locked baseline instrument (days=0 backfills from Binance onboardDate or HL max 5000m); non-baseline venues keep native quotes, funding, and orderbooks.",
+              "H02 V1.3 单基准采集：回填自动归并至底层标的唯一锁定基准源（全量=Binance 上线至今 / HL 最近最多 5000 分钟）；非基准场所保持独立原生报价、资金费与盘口采集。")}
+          </p>
+        </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.symbol")}
             <select className={CONTROL} value={selectedId} onChange={(event) => setBackfillInstrument(event.target.value)}>
               {!selectedId && <option value="">—</option>}
-              {data.instruments.map(({ instrument }) => <option key={instrument.instrument_id} value={instrument.instrument_id} translate="no">
-                {instrument.venue_symbol} · {instrument.venue} ({instrument.instrument_type})
-              </option>)}
+              {data.instruments.map(({ instrument, baseline }) => {
+                const resolved = baseline ?? instrument.baseline;
+                const isBaseline = Boolean(resolved && resolved.instrument_id === instrument.instrument_id);
+                const tag = isBaseline
+                  ? ` ★ baseline v${resolved!.version}`
+                  : resolved ? ` → ${resolved.venue}:${resolved.venue_symbol}` : " · no baseline";
+                return <option key={instrument.instrument_id} value={instrument.instrument_id} translate="no">
+                  {underlyingLabel(instrument.underlying_id, instrument.venue_symbol)} · {instrument.venue_symbol} · {instrument.venue} ({instrument.instrument_type}){tag}
+                </option>;
+              })}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("collection.range")}
             <select className={CONTROL} value={backfillDays} onChange={(event) => setBackfillDays(Number(event.target.value) as typeof backfillDays)}>
-              {([1, 3, 7, 30] as const).map((item) => <option key={item} value={item}>{t("collection.days", { count: String(item) })}</option>)}
+              {EQUITY_BACKFILL_DAYS.map((item) => <option key={item} value={item}>
+                {item === 0 ? tr("Full available (onboardDate / HL 5000m)", "全量可用历史 (onboardDate / HL 5000m)") : t("collection.days", { count: String(item) })}
+              </option>)}
             </select>
           </label>
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !selectedId} onClick={() => void enqueueBackfill()}>
@@ -501,19 +608,35 @@ function UsEquityCollectionWorkspace() {
         <h3 className="font-semibold text-ink">{t("collection.coverage")} ({data.instruments.length})</h3>
         {data.instruments.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
           <thead className="border-y border-hairline text-ink-secondary"><tr>
+            <th className="p-2 text-start">{tr("Underlying", "底层标的")}</th>
             <th className="p-2 text-start">{t("quant.symbol")}</th>
             <th className="p-2 text-start">{t("quant.venue")}</th>
             <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
+            <th className="p-2 text-start">{tr("Canonical Baseline", "单基准映射")}</th>
             <th className="p-2 text-end">{t("collection.records")}</th>
             <th className="p-2 text-start">{t("collection.observed")}</th>
           </tr></thead>
-          <tbody className="divide-y divide-hairline">{data.instruments.map(({ instrument, coverage }) => <tr key={instrument.instrument_id}>
-            <td className="p-2 font-medium" translate="no">{instrument.venue_symbol}</td>
-            <td className="p-2 text-xs" translate="no">{instrument.venue}{instrument.dex ? ` (${instrument.dex})` : ""}</td>
-            <td className="p-2 text-xs" translate="no">{instrument.instrument_type}</td>
-            <td className="p-2 text-end">{coverage?.records ?? 0}</td>
-            <td className="p-2">{time(coverage?.latest)}</td>
-          </tr>)}</tbody>
+          <tbody className="divide-y divide-hairline">{data.instruments.map(({ instrument, baseline, coverage }) => {
+            const resolved = baseline ?? instrument.baseline;
+            const isBaseline = Boolean(resolved && resolved.instrument_id === instrument.instrument_id);
+            return <tr key={instrument.instrument_id}>
+              <td className="p-2 text-xs font-medium" translate="no">{underlyingLabel(instrument.underlying_id, instrument.venue_symbol)}</td>
+              <td className="p-2 font-medium" translate="no">{instrument.venue_symbol}</td>
+              <td className="p-2 text-xs" translate="no">{instrument.venue}{instrument.dex ? ` (${instrument.dex})` : ""}</td>
+              <td className="p-2 text-xs" translate="no">{instrument.instrument_type}</td>
+              <td className="p-2 text-xs">
+                {isBaseline ? <span className="rounded bg-raised px-1.5 py-0.5 text-ink" translate="no">
+                  {tr("Canonical", "基准源")} v{resolved!.version}
+                </span> : resolved ? <span className="text-ink-secondary" translate="no">
+                  → {resolved.venue}:{resolved.venue_symbol}
+                </span> : <span className="text-ink-secondary">
+                  {instrument.instrument_type === "EQUITY_REFERENCE" ? tr("Optional ref", "可选参考") : t("quant.usEquity.statusUnavailable")}
+                </span>}
+              </td>
+              <td className="p-2 text-end">{coverage?.records ?? 0}</td>
+              <td className="p-2">{time(coverage?.latest)}</td>
+            </tr>;
+          })}</tbody>
         </table></div> : <p className="text-sm text-ink-secondary">{t("quant.usEquity.noInstruments")}</p>}
       </section>
 
