@@ -88,5 +88,31 @@ class EquityShadowTest(unittest.TestCase):
         self.assertEqual(status,'UNAVAILABLE')
         self.assertEqual(missing,[])
 
+
+    def test_closed_funding_coverage_requires_exact_receipt_set(self):
+        perp={**ITEM,'instrument_type':'PERPETUAL'}
+        ledger={'quantity':'0','opened_at':60,'funding_receipts':[
+            {'receipt_id':ITEM['instrument_id']+':120:Regular'},
+            {'receipt_id':ITEM['instrument_id']+':120:Special'}]}
+        self.repo.client.query.return_value.named_results.return_value=[
+            {'event_keys':['60000:Regular','120000:Regular','120000:Special','181000:Regular'],
+             'response_hash':'observed-response'}]
+        self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[]),'COMPLETE')
+        incomplete={**ledger,'funding_receipts':ledger['funding_receipts'][:1]}
+        self.assertEqual(s.closed_funding_status(perp,incomplete,self.repo,180,240,[]),'UNAVAILABLE')
+        self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[120]),'UNAVAILABLE')
+        self.assertEqual(s.closed_funding_status(perp,{**ledger,'quantity':'2'},self.repo,180,240,[]),'UNAVAILABLE')
+        self.assertEqual(s.closed_funding_status({**perp,'venue':'hyperliquid'},ledger,self.repo,180,240,[]),'UNAVAILABLE')
+
+    def test_closed_funding_zero_requires_official_window(self):
+        perp={**ITEM,'instrument_type':'PERPETUAL'}
+        ledger={'quantity':'0','opened_at':60,'funding_receipts':[]}
+        self.repo.client.query.return_value.named_results.return_value=[]
+        self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[]),'UNAVAILABLE')
+        self.repo.client.query.return_value.named_results.return_value=[
+            {'event_keys':[],'response_hash':'empty-official-response'}]
+        self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[]),'COMPLETE')
+        self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,179,[]),'UNAVAILABLE')
+
 if __name__=='__main__':
     unittest.main()
