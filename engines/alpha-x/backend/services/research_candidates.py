@@ -192,7 +192,8 @@ def run_equity_research(connection, request, snapshot, job):
                 prepared = prepare_equity_replay(connection, product, request.start, request.end,
                                                  as_of=evidence['known_at'], expected_baseline=baseline)
                 if prepared['status'] != 'available':
-                    return {**unavailable, 'reason': prepared['reason']}, None
+                    return {**unavailable, 'reason': prepared['reason'],
+                            **({'timestamp': prepared['timestamp']} if 'timestamp' in prepared else {})}, None
                 response = create_model('EquityPythonCandidate', __base__=Strict, strategy=(StrategyDSL, ...),
                                         code=(Annotated[str, Field(min_length=1, max_length=30000)], ...))
             else:

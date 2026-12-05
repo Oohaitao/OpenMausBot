@@ -182,7 +182,7 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
              'account_id': request.account_id, 'owner_id': job['owner_id']}
     bar_rows = [dict(bar, available_at=max(
         int(bar['timestamp']) + 60, (max(bar['observed_at_ms'], bar['received_at_ms']) + 999) // 1000))
-        for bar in prepared['bars']]
+        for bar in prepared.get('baseline_bars', prepared['bars'])]
     bars = [bar for bar in bar_rows if bar['available_at'] <= request.end]
     if not bars:
         raise ValueError('EQUITY_PYTHON_TRAINING_BARS_UNAVAILABLE')
@@ -206,6 +206,7 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
     payload = {**metadata, 'schema_version': 'equity_python_dataset_v1',
                'research_start': request.start, 'bars': bars, 'factor_snapshot': factor_snapshot,
                'instrument': product, 'configured_costs': costs,
+               **({'quote_conversion': prepared['quote_conversion']} if 'quote_conversion' in prepared else {}),
                'corporate_action_evidence': prepared['corporate_action_evidence'],
                'coverage': {'expected_minutes': prepared['expected_minutes'], 'bars_known_at_cutoff': len(bars),
                             'nontrading_minutes': prepared['nontrading_minutes']}}

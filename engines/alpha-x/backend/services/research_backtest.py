@@ -270,8 +270,8 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
             raise ValueError('EQUITY_REPLAY_DATASET_SCOPE_MISMATCH')
         evidence = prepared
     if evidence['status'] != 'available':
-        return {**unavailable(evidence['reason']),
-                'corporate_action_evidence': evidence.get('corporate_action_evidence')}
+        return {**unavailable(evidence['reason']), **{key: evidence[key]
+                for key in ('corporate_action_evidence', 'timestamp') if key in evidence}}
     bars = evidence['bars']
     if product == 'PERPETUAL':
         try:
@@ -295,16 +295,28 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
     if funding_status == 'OBSERVED_RATES_COVERAGE_UNVERIFIED':
         cost_evidence['funding_valuation'] = 'OBSERVED_MARK_OR_MINUTE_OPEN_PROXY_TIMES_SIGNED_BASE_EXPOSURE'
         segment['funding_valuation'] = cost_evidence['funding_valuation']
-    dataset_hash = digest({'instrument_id': instrument_id, 'baseline': evidence['baseline'],
-                           'as_of': as_of, 'bars': bars, 'factors': provenance,
-                           'sessions': evidence['session_evidence_hash'],
-                           'corporate_actions': evidence['corporate_action_evidence']})
+    quote_conversion = evidence.get('quote_conversion')
+    dataset = {'instrument_id': instrument_id, 'baseline': evidence['baseline'],
+               'as_of': as_of, 'bars': bars, 'factors': provenance,
+               'sessions': evidence['session_evidence_hash'],
+               'corporate_actions': evidence['corporate_action_evidence']}
+    report_conversion = {}
+    if quote_conversion is not None:
+        dataset.update(baseline_bars=evidence['baseline_bars'], quote_conversion=quote_conversion)
+        observations = quote_conversion['observations']
+        report_conversion = {'quote_conversion': {
+            'baseline_currency': quote_conversion['baseline_currency'], 'execution_currency': currency,
+            'method': quote_conversion['method'], 'observation_count': len(observations),
+            'observation_hash': digest(observations),
+        }}
+    dataset_hash = digest(dataset)
     cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': cost_evidence,
                               'spread_observations': evidence['spread_observations'], 'settlements': settlements})
     return {**scope, 'state': 'REPLAYED', 'evidence_kind': 'CONFIGURED_WINDOW_ROLLING_REPLAY',
             'dataset_hash': dataset_hash, 'strategy_hash': strategy['definition_hash'],
-            'cost_model_hash': cost_model_hash, 'evaluator_version': 'equity_session_replay_v2',
-            'baseline': evidence['baseline'],
+            'cost_model_hash': cost_model_hash, 'evaluator_version': (
+                'equity_session_replay_v3' if quote_conversion is not None else 'equity_session_replay_v2'),
+            'baseline': evidence['baseline'], **report_conversion,
             'factor_provenance': provenance, 'cost_evidence': cost_evidence,
             'session_evidence_hash': evidence['session_evidence_hash'],
             'funding_coverage_verified': funding_status == 'OFFICIAL_SETTLEMENT_HISTORY' if product == 'PERPETUAL' else None,
@@ -367,7 +379,7 @@ def replay_equity_holdout(connection, instrument, strategy, features, *, reserva
                                      expected_baseline=expected_baseline)
     if prepared['status'] != 'available':
         return {**scope, 'state': 'UNAVAILABLE', 'reason': prepared['reason'],
-                'corporate_action_evidence': prepared.get('corporate_action_evidence')}
+                **{key: prepared[key] for key in ('corporate_action_evidence', 'timestamp') if key in prepared}}
     report = equity_backtest(connection, instrument, strategy, features, start=start, end=end, as_of=as_of,
                              initial=initial, fee_rate=fee_rate, slippage=slippage, risk_policy=risk_policy,
                              prepared=prepared)

@@ -58,6 +58,50 @@ def equity_corporate_action_evidence(connection, instrument, start, end, as_of):
                                   'closed_through': row['closed_through'].isoformat()} for row in coverage]}
 
 
+def _replay_quote_conversion(connection, bars, baseline_currency, execution_currency):
+    currencies = (baseline_currency, execution_currency)
+    rows = connection.execute(text("""
+        SELECT times.at, currencies.currency, fx.quote_to_usd, fx.observed_at, fx.received_at, fx.source
+        FROM unnest(CAST(:minutes AS bigint[])) AS times(at)
+        CROSS JOIN unnest(CAST(:currencies AS text[])) AS currencies(currency)
+        CROSS JOIN LATERAL (
+            SELECT quote_to_usd, observed_at, received_at, source
+            FROM quant_equity_quote_fx
+            WHERE currency = currencies.currency AND observed_at BETWEEN times.at - 120 AND times.at
+              AND received_at <= times.at
+            ORDER BY observed_at DESC, received_at DESC, source
+            LIMIT 1
+        ) fx
+    """), {'minutes': [bar['timestamp'] for bar in bars],
+           'currencies': [currency for currency in currencies if currency != 'USD']}).mappings()
+    quotes = {}
+    for row in rows:
+        rate = Decimal(str(row['quote_to_usd']))
+        if rate.is_finite() and rate > 0:
+            quotes[row['at'], row['currency']] = {
+                'quote_to_usd': str(rate), 'observed_at': row['observed_at'],
+                'received_at': row['received_at'], 'source': row['source'],
+            }
+
+    converted, observations = [], []
+    for bar in bars:
+        at = bar['timestamp']
+        usd = {'quote_to_usd': '1', 'observed_at': at, 'received_at': at, 'source': 'USD'}
+        baseline_fx, execution_fx = (
+            usd if currency == 'USD' else quotes.get((at, currency)) for currency in currencies
+        )
+        if baseline_fx is None or execution_fx is None:
+            return None, at
+        rate = Decimal(baseline_fx['quote_to_usd']) / Decimal(execution_fx['quote_to_usd'])
+        prices = {field: float(Decimal(str(bar[field])) * rate) for field in ('open', 'high', 'low', 'close')}
+        if not all(math.isfinite(price) and price > 0 for price in prices.values()):
+            return None, at
+        converted.append({**bar, **prices})
+        observations.append({'timestamp': at, 'baseline_fx': baseline_fx, 'execution_fx': execution_fx})
+    return converted, {'baseline_currency': baseline_currency, 'execution_currency': execution_currency,
+                       'method': 'BAR_OPEN_POINT_IN_TIME', 'observations': observations}
+
+
 def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected_baseline=None):
     """Read a bounded replay window from the equity candle, order-book and session records."""
     result = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
@@ -75,7 +119,7 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected
     result['baseline'] = baseline
     if baseline['instrument_id'] != instrument['instrument_id']:
         source = require_market_instrument('US_EQUITY', baseline['instrument_id'], connection=connection)
-        if (baseline['quote_currency'] != instrument['quote_currency']
+        if (not baseline['quote_currency'] or not instrument['quote_currency']
                 or source['instrument_type'] != 'PERPETUAL' or instrument['instrument_type'] != 'PERPETUAL'
                 or source['contract_multiplier'] != 1 or instrument['contract_multiplier'] != 1):
             return {**result, 'status': 'unavailable', 'reason': 'EQUITY_REPLAY_CROSS_VENUE_UNITS_UNVERIFIED'}
@@ -129,6 +173,14 @@ def prepare_equity_replay(connection, instrument, start, end, *, as_of, expected
         return {**result, 'status': 'unavailable', 'reason': 'CLOSED_MINUTE_HISTORY_INCOMPLETE',
                 'expected_minutes': len(expected), 'missing_minutes': len(missing)}
     verify_minutes(bars, allow_session_gaps=True)
+    if baseline['quote_currency'] != instrument['quote_currency']:
+        converted, quote_conversion = _replay_quote_conversion(
+            connection, bars, baseline['quote_currency'], instrument['quote_currency'])
+        if converted is None:
+            return {**result, 'status': 'unavailable', 'reason': 'EQUITY_REPLAY_QUOTE_FX_UNAVAILABLE',
+                    'timestamp': quote_conversion}
+        result.update(baseline_bars=bars, quote_conversion=quote_conversion)
+        bars = converted
     quotes = client.query("""
         SELECT best_bid_avg AS bid, best_ask_avg AS ask, sample_count,
                toUnixTimestamp64Milli(observed_at) AS observed_at_ms,

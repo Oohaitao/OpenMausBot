@@ -266,7 +266,7 @@ def equity_readiness(owner, account, version_id):
             'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
             'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
                        'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence',
-                       'baseline', 'benchmark_baseline')} if report else None}
+                       'baseline', 'benchmark_baseline', 'quote_conversion')} if report else None}
 
 
 def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None, market_type='CRYPTO'):
