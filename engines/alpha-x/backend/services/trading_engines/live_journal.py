@@ -148,7 +148,7 @@ def prepare_equity(account,version_id,intent_id,intent,binding,contract,*,quanti
         holding_policy=holding_policy,account_risk=account_risk,parent=parent)
     payload={**record['payload'],'market_type':'US_EQUITY','instrument_id':instrument,
              'venue_symbol':contract['symbol'],'venue_asset_id':str(contract['asset']),
-             'native_request':native,'native_side':side}
+             'native_request':native,'native_side':side,'native_slippage':str(decimal(slippage))}
     return {**record,'payload':payload,'request_hash':digest(payload),'dispatch_permitted':False}
 
 

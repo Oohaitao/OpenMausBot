@@ -189,7 +189,7 @@ OpenMausBot
 | EQ-17B | P1 | Antigravity | 因子/研究/策略/审批/Python 实验页面接入真实美股接口 | EQ-17A,09,13,14 | CODE_DONE | 2026-12-05 15:27 UTC；`UsEquityResearchWorkspaces.tsx` 已完整对齐 H03 V1.3 基准研究与回放：冻结名单与对比基准切换为具备 H02 `baseline` 的交易品种并按 `underlying_id` 去重（展示成员 `version` 并提示旧名单须重建，基准比较排除同底层），`BASIS_PCT` 参考切换为同底层跨场所永续（默认 `NATIVE_MARK_ORACLE`），修正并展示因子证据数组 `series`（含 `baseline`/`benchmark_baseline`/`reference_kind`/`reason`）、研究课题 `baseline` 及审批就绪 `frozen_baseline` 与跨币种 `quote_conversion` 摘要。静态核对全绿；运行验收留待 EQ-20C。 |
 | EQ-17C | P1 | Antigravity | 交易、账户、风控页面及市场状态，影子/实盘区分 | EQ-17A,15,16 | CODE_DONE | 2026-12-05 15:27 UTC；`UsEquityTradingWorkspaces.tsx` 已完整对齐 H04 V1.3 第四批：`equity-portfolio` 新增 `verified_funding_snapshot`（明确标注为资金费截止时点历史估值≠实时可用资金）与 `funding_pending` 待补缺口明细；`market-capital` 新增 `observed_physical_capital`（PAPI 抵押调整权益小计、`available_usd=null`）、`observed_equity_exposure.by_underlying` 跨物理账户按底层归集表（持仓与普通限价委托严格分列）及物理身份 `verified_account_ids`/`balance_equity_semantics`/`actual_equity`/`maint_margin` 与去重 `collateral.buckets`（不跨桶加总、不将 `total-hold` 冒充可用余额）；`exchanges` 展示 `item.baseline`。实盘默认关闭；静态核对全绿；运行验收留待 EQ-20C。 |
 | EQ-18 | P2 | Antigravity | 智能体团队与 3D 大厅市场切换；遵循现有机器人与透明屏规范 | EQ-17A,11 | CODE_DONE | 2026-12-05 11:29 UTC；`QuantAgentHall.tsx` 接入 H07 `professional-roles`、`market-risk`、`instruments` 及 H03 第四批 `POST /api/quant/trading/role-settings`（`market_type=US_EQUITY` 角色与 GBrain 记忆读写开关），挂载双市场 `trader` 页面（保留原 Crypto Trader）。复用共享 `AgentRobotAvatar`，遵循 V3 球体/短手短腿/细状态环/中央固定职责 Logo、单块悬浮透明曲面屏与环绕透明巨幕规范；未绑定显示待接入，无假任务。静态核对通过；运行验收留待 EQ-20C。 |
-| EQ-19 | P1 | ChatGPT | 原生实盘执行适配、订单授权、执行/对账/保护源码；不实际启用实盘 | 源码：EQ-01、已核实产品；运行：EQ-15/16、有效行情、真实权限及用户另行授权 | DOING | 2026-12-05 15:27 UTC；新增美股原生品种/账户/策略/基准授权证据核验，原日志 INTENT_READY 未派发持久化事务及幂等校验，原生订单家族两阶段对账持久化、确认单位后的报价币种毛价差盈亏。45 项专项隔离测试通过。现有审批仅 PASS_SHADOW，未建立 LIVE_ELIGIBLE 正式准入；完整实时风险、签名派发与保护替换写入仍待。不启用实盘。 |
+| EQ-19 | P1 | ChatGPT | 原生实盘执行适配、订单授权、执行/对账/保护源码；不实际启用实盘 | 源码：EQ-01、已核实产品；运行：EQ-15/16、有效行情、真实权限及用户另行授权 | DOING | 2026-12-05 16:51 UTC；V1.3 未派发原生请求二次精确重建、冻结滑点与哈希核验、Binance HMAC/HL SDK 离线签名验证、原生保护对确认后的旧单撤销参数及逐笔实际费币 USD 折算证据已交付。50 项专项隔离测试通过。未接实际签名派发事务或真实保护写入；正式 LIVE_ELIGIBLE 准入、完整实时风险、实际结算及净盈亏仍待。 |
 | EQ-20A | P2 | ChatGPT | 后端采集/影子/风控最小端到端验收，Crypto 核心回归 | EQ-05/06/08（按品种与策略适用）,15,16,19；运行授权 | TODO | — |
 | EQ-20B | P2 | Codex | 研究/回测/审批/Agent/GBrain 最小业务闭环验收 | EQ-09/11/12/13/14；EQ-10 仅事件策略；运行授权 | BLOCKED | 2026-12-05 13:57 UTC，已按 V1.3 接入唯一交易所基准。真实闭环待目标版本部署、数据库迁移、行情回填和研究 Worker 运行授权。外部股票行情已从前置移除，发行人证据按策略选用。 |
 | EQ-20C | P2 | Antigravity | 前端一次必要构建、双市场主要页面冒烟、最终交接 | EQ-17A/B/C,18,20A/B；运行授权 | TODO | — |
@@ -227,13 +227,8 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 | H01 | ChatGPT | Codex, Antigravity | EQ-01 市场/品种/账户公共契约，实际 API 路由、兼容默认值及示例响应 | 已发布：见下方 H01 契约（EQ-01 同次提交） |
 | H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 已发布单基准、原生执行报价/历史指标、原生会话分钟标签、NATIVE_MARK_ORACLE/CROSS_VENUE_MARK 契约；历史价差、HL 会话与真实落库待补 |
 | H03 | Codex | ChatGPT, Antigravity | EQ-09–14 研究任务、因子证据、策略版本、审批及回测接口 | 分批发布，见下方 H03 |
-<<<<<<< HEAD
-| H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | V1.3 统一信号/影子执行、资金及敞口观察、EQ-19 本地授权证据/未派发日志/真实回执事务交付；正式实盘准入、完整风险、签名派发仍待 |
-| H05 | Antigravity | ChatGPT, Codex | 前端接口与字段需求：EQ-17A（V1.3）消费 H02 V1.3 `QuantEquityBaseline`（`instrument.baseline`/`data.baseline`/`baseline_price`/`baseline_stale`/`baseline_session`/`flows`）及 `equity-backfill` `days=0|1|3|7|30|90|180|365`，缺映射或无资金流显示 `unavailable` 不猜测；EQ-17B（V1.3）待 H03 单基准改造后同步公布按底层标的去重的冻结名单资格与研究响应基准溯源字段；EQ-17C 消费 `market_type`/`instrument_type`/`execution_mode`/`orders_authorized`（与观察态分离）及共享抵押品提示；EQ-18 消费 6 类角色运行态与 GBrain 配置。 | 已完整对齐 H01、H02 V1.3（单基准图表/资金流/多周期基准回填与独立执行场所报价）、H03 第五批、H04 第八批及 H07；待 H03 V1.3 单基准名单/研究字段及 H04 后续批次发布后增量对接；`signals`/`diagnostics` 尚无 US_EQUITY 后端端点，保持市场隔离 unavailable |
-=======
-| H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | V1.3 统一信号/影子执行、资金费截止时点权益、按物理身份/共享抵押品及底层敞口观察已交付；完整实时风险预算、实盘执行授权和真实联调仍待 |
+| H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | V1.3 统一信号/影子执行、资金敞口、未派发日志及回执事务、原生 wire 重验/离线签名、保护撤销请求与费用 FX 证据已交付；真实派发、正式准入、完整风险仍待 |
 | H05 | Antigravity | ChatGPT, Codex | 前端接口与字段需求：EQ-17A（V1.3）消费 H02 V1.3 `QuantEquityBaseline`、`baseline_*`/`flows`、`equity-backfill` `days=0..365` 与 `basis.reference_kind`/`reference_price`/`reference_quote_currency`；EQ-17B（V1.3）消费 H03 V1.3 单基准去重冻结名单（含 `version`）、跨场所永续 `BASIS_PCT` 参考、不同底层 `benchmark_baseline`、因子 `series` 列表、课题 `baseline` 与回放 `quote_conversion`；EQ-17C（V1.3）消费 H04 `verified_funding_snapshot`/`funding_pending`、`observed_physical_capital`、`observed_equity_exposure.by_underlying` 及去重 `collateral.buckets`；EQ-18 消费 6 类角色运行态与 GBrain 配置。 | 已全量对齐 H01、H02 V1.3 第三批、H03 V1.3 基准研究/跨币种回放/原生价差、H04 V1.3 第四批及 H07；`signals`/`diagnostics` 尚无 US_EQUITY 后端端点，保持市场隔离 unavailable；待 EQ-20A/20B 与运行授权后执行 EQ-20C |
->>>>>>> 760002513 (feat(quant): align EQ-17A/B/C with H02/H03/H04 V1.3 basis, baseline rosters, and capital observation [skip ci])
 | H06 | Codex | ChatGPT | EQ-11/12 需要从已授权账户读取市场，并通过品种目录校验所属市场及原生标识。EQ-09/13/14 需要闭合行情的品种标识、会话状态、事件时间和有效基差，以及产品适用的成本数据，供因子与冻结回放复用。EQ-10 需要底层标识与交易品种映射，SEC CIK 属于发行人维度。 | 待 H01/H02 公布实际接口 |
 | H07 | Codex | ChatGPT, Antigravity | EQ-11：GET /api/quant/professional-roles?market_type=US_EQUITY 返回六类 role 与实际已绑定 instances（bot_id、name、latest_task_at 毫秒、latest_task_state）。空实例列表表示未绑定；未产生任务时返回 null。专业任务 scope 包含 market_type、account_id 和适用的 instrument_id；原 Crypto 请求兼容。配置见 docs/integration/PROFESSIONAL_TASK_API.md。 | EQ-11 同次交付 |
 
@@ -447,6 +442,14 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 - 保留原复盘事件以及资金费收据。模型返回后先核对当前已结算的影子账本和原 evidence_hash。结算证据已变更时，以 REFLECTION_UNAVAILABLE 和 EQUITY_REFLECTION_EVIDENCE_CHANGED 结束本次复盘。
 - 记忆恢复会继续检查下一条有效记录。待投递记忆若已失去当前账本支持则取消，已投递记忆在 OpenMausBot 召回时按相同规则过滤。只更新时间的原生资金费复核沿用原事件。GBrain 中原有历史记录依既有保留期和账户清理机制管理。
 
+### H04 V1.3 第六批：原生请求二次校验、保护撤销参数及实际费用折算
+
+- EQ-19 复用原 IOC 构造、已有 Binance HMAC 与 Hyperliquid SDK：prepare_equity 冻结 native_slippage；prepared_equity_transport 校验 INTENT_READY、PREPARED_NOT_DISPATCHED、原生场所/品种/资产、已核实合约单位、原始请求 hash 与本地授权冻结证据，再按已冻结数量/参考价/滑点/客户端 ID 重建并比较 exact wire。旧日志缺 native_slippage 不得直接重放。只返回 unsigned request，orders_authorized=false；不新增真实派发入口。离线签名测试使用临时生成的测试密钥及合成参数，不读取账户私钥。
+- equity_protection_recovery 使用实际原生持仓数量精确匹配，新 SL/TP 两条 reduce-only 保护均完整且无外部保护冲突，才生成旧归属保护的 cancel_requests（Binance DELETE /papi/v1/um/algo/order + algoId；HL HIP-3 cancel action 保留 a/o）；重复 ID 或与新保护对 ID 重合拒绝。cancel_request_hash 冻结新保护、实际数量、原生品种及撤销参数；未执行撤销，未来实际写入前仍须重新观测、持久化授权和复核风险。
+- live_reconciliation.equity_fee_valuation 复用原 quant_equity_quote_fx，逐笔依据真实 fee_currency 与成交时点（UTC 秒），仅使用观测早于成交且相差不超过120秒、接收不晚于核验截止的真实汇率；USD 直接折算，零费用不需外部 FX，稳定币不假定美元等值。重复成交拒绝，收据不完整/订单未终态不输出完整折算；缺 FX 保留 missing_fx_fill_ids 与 observed_fees_usd 小计，fees_usd=null。原日志 native_fill_ledger.fee_valuation 持久化实际核验结果。毛价格盈亏、手续费和真实资金费保持不同口径，net_pnl_usd 仍 null。HL closedPnl 不作为统一毛盈亏并重复扣费。
+- collect_quote_fx 复用 Kraken 公共 Trades 接口与现有 FX 表，USDT/USD、USDC/USD 独立采集，失败互不阻塞，缓存各币种实际状态；家庭服务器公共请求两者 HTTP 200、error=[]、各1条真实成交记录。未回填历史 FX、未运行实际采集写入；其他费用币种缺 FX 继续 unavailable。
+- 同步 Codex 153d66ba8（复盘结算证据重验）与 Antigravity 92bb460f3（V1.3 行情/研究/资金页面适配）。本批共享目录并发出现同范围原生请求/费用/撤销改动，已统一为单一 helper/字段并保留离线签名与所有回归；清除台账中既有 H04/H05 冲突标记，保留最新前端契约。累计50/50 equity 专项隔离测试通过；未执行真实账户读取、生产 SQL、Worker、部署、下单或撤单。EQ-19 保持 DOING。下一批优先正式准入契约及完整资金预算、受控真实执行源码接线，而非增加独立适配层。
+
 ## 14. 最小验收标准与证据
 
 - 数据：对实际可用的样例标的，至少核对一种真实美股基准和一种代币/合约数据来源，品种映射、UTC、交易时段、缺失状态和基差正确；缺产品或权限如实阻塞，不要求所有候选上市。
@@ -518,5 +521,6 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 | 2026-12-05 15:27 UTC | ChatGPT | V1.3 EQ-19 / H04 | 本地原生授权核验、INTENT_READY 未派发持久化、实际回执两阶段事务与原生毛价差盈亏；45 项隔离回归通过，保留正式实盘准入及风险/签名派发缺口。 |
 | 2026-12-05 15:27 UTC | Antigravity | V1.3 / EQ-17A/B/C & H05 全量对齐 | 同步 H02 V1.3 第三批、H03 V1.3（基准名单/跨币种回放/原生价差）与 H04 V1.3 第四批：`QuantPage.tsx` 按 `reference_kind`/`reference_price`/`reference_quote_currency` 展示原生或跨场所价差并过滤 `LEGACY_STOCK`；`UsEquityResearchWorkspaces.tsx` 将冻结名单与对比基准切为 H02 `baseline` 按 `underlying_id` 去重（标明 `version`/旧名单重建提示）、`BASIS_PCT` 参考切为同底层跨场所永续、按真实数组结构展示因子 `series`/`baseline`/`reference_kind` 及课题 `baseline`/审批 `quote_conversion`；`UsEquityTradingWorkspaces.tsx` 接入 `verified_funding_snapshot`、`funding_pending`、`observed_physical_capital`、`by_underlying` 底层敞口表及物理身份 `collateral.buckets`（不跨桶加总、`available_usd=null`、`orders_authorized=false`）。静态核对全绿（280 文案键、27 相对导入、52 路由、`generate-locale.mjs --check` 与 `git diff --check`）；EQ-17A/B/C 与 EQ-18 均 `CODE_DONE`，运行验收留待 EQ-20C。 |
 | 2026-12-05 15:30 UTC | Codex | EQ-12 / H03–H04 | 资金费复核后校验复盘与记忆证据。用真实账本实现生成的闭仓记录验证复盘完成、入队、取消投递及召回过滤。既有影子交易 17 项、GBrain 客户端 3 项通过。服务器读查仍缺美股 PostgreSQL 表和 ClickHouse 逻辑库表，当前部署美股路由返回 HTTP 404。 |
+| 2026-12-05 16:51 UTC | ChatGPT | V1.3 EQ-19 / H04 | 原生 wire 二次重验及离线签名、旧归属保护撤销参数、实际费币按成交时点 FX 折算；共享目录并发实现合并为单一路径，50 项隔离测试通过，实际派发仍关闭。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

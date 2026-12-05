@@ -365,9 +365,9 @@ def equity_protection_recovery(contract,prepared,actual_quantity,expected_quanti
     """
     instrument=contract['instrument_id']
     result={'market_type':'US_EQUITY','instrument_id':instrument,
-            'orders_authorized':False,'protected':False,'cancel_candidates':[]}
+            'orders_authorized':False,'protected':False,'cancel_candidates':[],'cancel_requests':[],'cancel_request_hash':None}
     if (prepared['instrument_id']!=instrument or prepared['market_type']!='US_EQUITY'
-            or not same_quantity(actual_quantity,expected_quantity)):
+            or decimal(actual_quantity)!=decimal(expected_quantity)):
         return {**result,'status':'POSITION_OR_SCOPE_MISMATCH'}
     quantity=decimal(actual_quantity)
     if not quantity:
@@ -411,7 +411,16 @@ def equity_protection_recovery(contract,prepared,actual_quantity,expected_quanti
     if len(set(confirmed.values()))!=2:
         return {**result,'status':'PROTECTION_IDENTITY_CONFLICT'}
     older=[str(o['order_id']) for o in candidates if o['client_order_id'] not in expected]
-    return {**result,'status':'REPLACEMENT_PAIR_OBSERVED' if older else 'PAIR_CONFIRMED',
+    # Only old, owned orders, never an ambiguous duplicate ID or a member
+    # of the newly observed protection pair.
+    if len(set(older))!=len(older) or set(older)&set(confirmed.values()):
+        return {**result,'status':'PROTECTION_IDENTITY_CONFLICT'}
+    from services.trading_engines.live_exchange_adapters import prepare_equity_cancel
+    cancel_requests=[prepare_equity_cancel(contract,oid) for oid in sorted(older)]
+    frozen={'instrument_id':instrument,'asset':contract['asset'],'position_quantity':str(quantity),
+            'replacement':prepared,'sl_order_id':confirmed['STOP_MARKET'],
+            'tp_order_id':confirmed['TAKE_PROFIT_MARKET'],'requests':cancel_requests}
+    return {**result,'cancel_requests':cancel_requests,'cancel_request_hash':digest(frozen) if older else None,'status':'REPLACEMENT_PAIR_OBSERVED' if older else 'PAIR_CONFIRMED',
             'protected':not older,'sl_order_id':confirmed['STOP_MARKET'],
             'tp_order_id':confirmed['TAKE_PROFIT_MARKET'],'cancel_candidates':older}
 

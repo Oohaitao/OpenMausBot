@@ -451,3 +451,47 @@ def prepare_equity_protection(contract,position_quantity,reference,stop,take,cli
             'order_type':{'trigger':{'triggerPx':float(trigger),'isMarket':True,'tpsl':kind}},
             'cloid':HyperliquidAdaptiveAdapter.cloid(client_id+':'+kind)},contract['asset']))
     return {**result,'transport':'HYPERLIQUID_HIP3','action':order_wires_to_order_action(wires)}
+
+def prepared_equity_transport(row,contract):
+    """Revalidate the frozen native wire before a future authorized transport.
+
+    Returns the exact unsigned request, not a signing key or execution ticket.
+    Existing prepared intents without the frozen slippage must be revalidated.
+    """
+    p=row['payload']
+    extra={'native_submission_request_hash','native_submission_phase','local_authorization'}
+    frozen={k:v for k,v in p.items() if k not in extra}
+    if (row['state']!='INTENT_READY' or p.get('native_submission_phase')!='PREPARED_NOT_DISPATCHED'
+            or p.get('market_type')!='US_EQUITY' or p.get('instrument_id')!=contract['instrument_id']
+            or p.get('venue_asset_id')!=str(contract['asset']) or p.get('exchange')!=contract['venue']
+            or p.get('native_submission_request_hash')!=digest(frozen)
+            or p.get('native_slippage') is None or contract.get('contract_multiplier')!=1):
+        raise ValueError('EQUITY_NATIVE_PREPARED_TRANSPORT_MISMATCH')
+    proof=p.get('local_authorization') or {}
+    if (proof.get('local_blockers')!=[] or proof.get('baseline')!=p['intent'].get('baseline')
+            or proof.get('policy_hash')!=p['mandate_policy_hash']
+            or proof.get('mandate_revision')!=p['mandate_revision']
+            or proof.get('capital_identity_digest')!=p['capital_identity_digest']
+            or proof.get('identity_binding_id')!=p['identity_binding_id']):
+        raise ValueError('EQUITY_LIVE_LOCAL_AUTHORIZATION_UNAVAILABLE')
+    current=prepare_equity_ioc(contract,p['native_side'],p['quantity'],p['reference_price'],
+                               p['native_slippage'],row['client_order_id'],closing=p['closing'])
+    if row['client_order_id']!='ax'+digest([row['account_id'],row['intent_id']])[:28] or current!=p['native_request']:
+        raise ValueError('EQUITY_NATIVE_REQUEST_CHANGED')
+    return current
+
+
+def prepare_equity_cancel(contract,order_id):
+    """Exact native cancellation wire, used only by owned-protection recovery."""
+    oid=int(order_id)
+    if oid<=0 or str(oid)!=str(order_id):
+        raise ValueError('LIVE_PROTECTION_ORDER_ID_INVALID')
+    result={'market_type':'US_EQUITY','instrument_id':contract['instrument_id'],
+            'orders_authorized':False,'order_id':str(oid)}
+    if contract['venue']=='binance':
+        return {**result,'transport':'BINANCE_PAPI_UM','method':'DELETE',
+                'endpoint':'/papi/v1/um/algo/order','parameters':{'algoId':oid}}
+    if contract['venue']=='hyperliquid':
+        return {**result,'transport':'HYPERLIQUID_HIP3',
+                'action':{'type':'cancel','cancels':[{'a':contract['asset'],'o':oid}]}}
+    raise ValueError('LIVE_EXECUTION_VENUE_UNSUPPORTED')

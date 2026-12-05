@@ -249,10 +249,11 @@ class NativeExecutionTest(TestCase):
         binding={'exchange':'hyperliquid','identity_binding_id':'binding','canonical_identity_digest':'wallet-proof'}
         proof={'instrument_id':HL['instrument_id'],'assessment':{'terminal':True,'blockers':[]},
                'filled_quantity':'1','fill_cost_status':'COMPLETE','fill_receipts':[
-                   {'fill_id':'fill','quantity':'1','price':'100','fee':'0.1','fee_currency':'USDC','at':1}]}
+                   {'fill_id':'fill','quantity':'1','price':'100','fee':'0.1','fee_currency':'USD','at':1}]}
         from unittest.mock import MagicMock
         reader,writer,lease=MagicMock(),MagicMock(),Mock()
         connection=writer.begin.return_value.__enter__.return_value
+        connection.execute.return_value.mappings.return_value.one_or_none.return_value=None
         lease.owned.return_value=True
         with patch.object(lr,'owns_dispatch',return_value=True),patch.object(lr,'read_engine',return_value=reader),patch.object(
                 lr,'trading_write_engine',return_value=writer),patch.object(lr,'scope',return_value=(binding,{})),patch.object(
@@ -270,3 +271,135 @@ class NativeExecutionTest(TestCase):
             with self.assertRaisesRegex(ValueError,'EQUITY_LIVE_ORDER_NOT_DISPATCHED'):
                 lr.reconcile_equity_family(1,1,'root',lease=lease)
             self.assertEqual(observe.call_count,1)
+
+    def test_fee_conversion_uses_fee_currency_and_receipt_time(self):
+        from services.trading_engines.live_reconciliation import equity_fee_valuation
+        receipts=[{'fill_id':'a','fee_currency':'USDC','fee':'1','at':120.25},
+                  {'fill_id':'b','fee_currency':'BNB','fee':'.01','at':121},
+                  {'fill_id':'c','fee_currency':'USD','fee':'-.2','at':121}]
+        observations={'root':{'assessment':{'terminal':True,'blockers':[]},'fill_cost_status':'COMPLETE',
+                              'fill_receipts':receipts}}
+        conn=Mock()
+        conn.execute.return_value.mappings.return_value.one_or_none.side_effect=[
+            {'quote_to_usd':'0.99','observed_at':119,'received_at':122,'source':'test'},None]
+        result=equity_fee_valuation(conn,observations,130)
+        self.assertEqual(result['status'],'INCOMPLETE')
+        self.assertIsNone(result['fees_usd'])
+        self.assertEqual(Decimal(result['observed_fees_usd']),Decimal('.79'))
+        self.assertEqual(result['missing_fx_fill_ids'],['b'])
+        self.assertEqual(conn.execute.call_args_list[0].args[1],{'currency':'USDC','at':120,'known':130})
+        conn.execute.return_value.mappings.return_value.one_or_none.side_effect=[
+            {'quote_to_usd':'0.99','observed_at':119,'received_at':122,'source':'test'},
+            {'quote_to_usd':'600','observed_at':120,'received_at':121,'source':'test'}]
+        result=equity_fee_valuation(conn,observations,130)
+        self.assertEqual(Decimal(result['fees_usd']),Decimal('6.79'))
+        self.assertEqual(result['status'],'COMPLETE')
+
+    def test_protection_cancel_requests_preserve_native_asset_and_ownership(self):
+        from services.trading_engines.live_recovery import equity_protection_recovery
+        for contract in (equity_native_contract(BINANCE,BINANCE_ROW),equity_native_contract(HL,META)):
+            prepared=prepare_equity_protection(contract,2,100,90,120,'id-1',.001)
+            if contract['venue']=='binance':
+                orders=[{'symbol':contract['symbol'],'order_id':str(i),'client_order_id':o['clientAlgoId'],
+                         'side':o['side'].lower(),'order_type':o['type'],'quantity':o['quantity'],
+                         'trigger_price':o['triggerPrice'],'reduce_only':True}
+                        for i,o in enumerate(prepared['parameters'],1)]
+                request={'method':'DELETE','endpoint':'/papi/v1/um/algo/order','parameters':{'algoId':3}}
+            else:
+                orders=[{'symbol':contract['symbol'],'order_id':str(i),'client_order_id':o['c'],
+                         'side':'buy' if o['b'] else 'sell','order_type':'STOP_MARKET' if o['t']['trigger']['tpsl']=='sl' else 'TAKE_PROFIT_MARKET',
+                         'quantity':o['s'],'trigger_price':o['t']['trigger']['triggerPx'],'reduce_only':True}
+                        for i,o in enumerate(prepared['action']['orders'],1)]
+                request={'action':{'type':'cancel','cancels':[{'a':110002,'o':3}]}}
+            old={**orders[0],'order_id':'3','client_order_id':'old'}
+            result=equity_protection_recovery(contract,prepared,2,2,orders+[old],{'3'})
+            self.assertEqual(len(result['cancel_requests']),1)
+            self.assertEqual({k:result['cancel_requests'][0][k] for k in request},request)
+            self.assertFalse(result['orders_authorized'])
+            self.assertTrue(result['cancel_request_hash'])
+            self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders[:1]+[old],{'3'})['cancel_requests'],[])
+            self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders+[old],[])['cancel_requests'],[])
+
+    def test_frozen_native_transport_revalidation_and_offline_signing(self):
+        from services.trading_engines.live_journal import prepare_equity
+        from services.trading_engines.live_exchange_adapters import prepared_equity_transport
+        from hyperliquid.utils.signing import sign_l1_action
+        from eth_account import Account
+        import hashlib,hmac
+        from urllib.parse import urlencode
+        binding={'exchange':'hyperliquid','canonical_identity_digest':'wallet-proof',
+                 'identity_binding_id':'binding','policy_hash':'policy','revision':1}
+        baseline={'instrument_id':HL['instrument_id'],'version':1}
+        def prepared(contract,binding):
+            intent={'market_type':'US_EQUITY','instrument_id':contract['instrument_id'],
+                    'baseline':baseline,'symbol':contract['symbol'],'position_action':'OPEN','operation':'buy'}
+            r=prepare_equity(1,'v','intent',intent,binding,contract,quantity=1,reference_price=100,
+                slippage=.001,equity=1000,risk_policy_version='risk',
+                holding_policy={'max_additions':1},account_risk={'checks_passed':True})
+            return {**r,'state':'INTENT_READY','payload':{**r['payload'],
+                'native_submission_request_hash':r['request_hash'],
+                'native_submission_phase':'PREPARED_NOT_DISPATCHED',
+                'local_authorization':{'local_blockers':[],'baseline':baseline,'policy_hash':'policy',
+                    'mandate_revision':1,'identity_binding_id':'binding','capital_identity_digest':'wallet-proof'}}}
+        hl=equity_native_contract(HL,META)
+        record=prepared(hl,binding)
+        wire=prepared_equity_transport(record,hl)
+        self.assertFalse(wire['orders_authorized'])
+        # Test-only ephemeral signer, never read configured credentials or transmit.
+        signer=Account.create()
+        signature=sign_l1_action(signer,wire['action'],None,1800000000000,None,False)
+        self.assertEqual(set(signature),{'r','s','v'})
+        with self.assertRaises(ValueError):
+            prepared_equity_transport(record,{**hl,'asset':2})
+        with self.assertRaises(ValueError):
+            prepared_equity_transport({**record,'state':'SUBMITTED'},hl)
+        with self.assertRaises(ValueError):
+            prepared_equity_transport({**record,'payload':{**record['payload'],'quantity':'2'}},hl)
+        bn=equity_native_contract({**BINANCE,'contract_multiplier':1},BINANCE_ROW)
+        wire=prepared_equity_transport(prepared(bn,{**binding,'exchange':'binance'}),bn)
+        client=object.__new__(BinanceTradingClient)
+        client.secret_key='offline-fixture-not-a-real-key'
+        client._get_timestamp=Mock(return_value=1800000000000)
+        signed=client._prepare_signed_params(wire['parameters'])
+        sig=signed.pop('signature')
+        self.assertEqual(sig,hmac.new(client.secret_key.encode(),urlencode(signed).encode(),hashlib.sha256).hexdigest())
+        self.assertNotIn('signature',wire['parameters'])
+
+    def test_equity_fee_valuation_requires_actual_per_receipt_fx(self):
+        from services.trading_engines.live_reconciliation import equity_fee_valuation
+        from unittest.mock import MagicMock
+        conn=MagicMock()
+        receipts=[{'fill_id':'a','fee_currency':'USDT','fee':'2','at':120},
+                  {'fill_id':'b','fee_currency':'BNB','fee':'0.01','at':180},
+                  {'fill_id':'c','fee_currency':'USD','fee':'-0.1','at':200}]
+        evidence={'root':{'assessment':{'terminal':True,'blockers':[]},'fill_cost_status':'COMPLETE','fill_receipts':receipts}}
+        conn.execute.return_value.mappings.return_value.one_or_none.side_effect=[{'quote_to_usd':'0.99','observed_at':119,'received_at':120,'source':'venue-fx'},None]
+        r=equity_fee_valuation(conn,evidence,240)
+        self.assertEqual(r['status'],'INCOMPLETE')
+        self.assertIsNone(r['fees_usd'])
+        self.assertEqual(Decimal(r['observed_fees_usd']),Decimal('1.88'))
+        self.assertEqual(r['missing_fx_fill_ids'],['b'])
+        conn.execute.return_value.mappings.return_value.one_or_none.side_effect=[{'quote_to_usd':'0.99','observed_at':119,'received_at':120,'source':'venue-fx'},{'quote_to_usd':'600','observed_at':179,'received_at':180,'source':'venue-fx'}]
+        r=equity_fee_valuation(conn,evidence,240)
+        self.assertEqual(r['status'],'COMPLETE')
+        self.assertEqual(Decimal(r['fees_usd']),Decimal('7.88'))
+        self.assertEqual(r['receipts'][1]['fx_observed_at'],179)
+        self.assertEqual(conn.execute.call_args.args[1]['at'],180)
+
+    def test_protection_cancel_wires_are_exact_owned_and_pair_first(self):
+        from services.trading_engines.live_recovery import equity_protection_recovery
+        contract=equity_native_contract(HL,META)
+        prepared=prepare_equity_protection(contract,2,100,90,120,'id-1',.001)
+        orders=[]
+        for i,w in enumerate(prepared['action']['orders'],1):
+            t=w['t']['trigger']
+            orders.append({'symbol':contract['symbol'],'order_id':str(i),'client_order_id':w['c'],
+                'side':'sell','order_type':'STOP_MARKET' if t['tpsl']=='sl' else 'TAKE_PROFIT_MARKET',
+                'quantity':w['s'],'trigger_price':t['triggerPx'],'reduce_only':True})
+        old={**orders[0],'order_id':'3','client_order_id':'old'}
+        proof=equity_protection_recovery(contract,prepared,2,2,orders+[old],{'3'})
+        self.assertEqual(proof['cancel_requests'][0]['action'],{'type':'cancel','cancels':[{'a':110002,'o':3}]})
+        self.assertFalse(proof['cancel_requests'][0]['orders_authorized'])
+        self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders[:1]+[old],{'3'})['cancel_requests'],[])
+        self.assertEqual(equity_protection_recovery(contract,prepared,'2.000001',2,orders+[old],{'3'})['cancel_requests'],[])
+        self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders+[old],set())['cancel_requests'],[])

@@ -368,18 +368,27 @@ def import_binance_schedule(item,client,raw=None):
 
 
 def collect_quote_fx():
-    # Kraken public USD spot executions, not an assumed stablecoin peg.
-    response=get('https://api.kraken.com/0/public/Trades',params={'pair':'USDTUSD','count':1},
-                 timeout=8,allow_redirects=False)
-    response.raise_for_status()
-    data=response.json()
-    if data['error']:
-        raise ValueError('Kraken USD quote unavailable')
-    trades=[r for k,v in data['result'].items() if k!='last' for r in v]
-    if trades:
-        row=max(trades,key=lambda r:float(r[2]))
-        with collection_write_engine().begin() as conn:
-            record_quote_fx(conn,'USDT',float(row[0]),int(row[2]),int(time.time()),'kraken:USDT/USD')
+    # Actual USD spot trades for the two commonly used settlement assets.
+    # Failure of one currency does not suppress the other currency's observation.
+    outcomes={}
+    for currency in ('USDT','USDC'):
+        try:
+            response=get('https://api.kraken.com/0/public/Trades',params={'pair':currency+'USD','count':1},
+                         timeout=8,allow_redirects=False)
+            response.raise_for_status()
+            data=response.json()
+            if data['error']:
+                raise ValueError('Kraken USD quote unavailable')
+            trades=[r for k,v in data['result'].items() if k!='last' for r in v]
+            if not trades:
+                raise ValueError('Kraken USD quote empty')
+            row=max(trades,key=lambda r:float(r[2]))
+            with collection_write_engine().begin() as conn:
+                record_quote_fx(conn,currency,float(row[0]),int(row[2]),int(time.time()),'kraken:'+currency+'/USD')
+            outcomes[currency]='available'
+        except COLLECTION_ERRORS:
+            outcomes[currency]='unavailable'
+    return outcomes
 
 
 def store_binance_funding_window(repo,item,rows,start,end,received,limit=100):
@@ -431,9 +440,10 @@ def collect_recent_equities():
            and i['instrument_type']!='EQUITY_REFERENCE']
     bindings=equity_baseline_bindings()
     end=int(time.time())//60*60
-    if any(i['quote_currency']=='USDT' for i in items):
+    if items:
         try:
-            collect_quote_fx()
+            fx_outcomes=collect_quote_fx()
+            write_cache('market:collector:US_EQUITY:fx',{'currencies':fx_outcomes,'observed_at':int(time.time())},180)
         except COLLECTION_ERRORS as error:
             write_cache('market:collector:US_EQUITY:fx',{'status':'unavailable','error':type(error).__name__},180)
     observations={};schedule=None

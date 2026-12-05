@@ -186,6 +186,61 @@ def project_equity_family(root,rows,observations,*,item=None):
     return result
 
 
+def equity_fee_valuation(connection,observations,known_at):
+    """Convert each actual fee at its own fill time using observed FX.
+
+    This is fee evidence, not settled net PnL. Never infer a stablecoin peg,
+    use the product quote currency for a different fee token, or extrapolate
+    the current exchange rate back to older receipts.
+    """
+    from math import floor
+    result={'status':'INCOMPLETE','fees_usd':None,'observed_fees_usd':None,
+            'valued_fills':0,'missing_fx_fill_ids':[],'receipts':[],'known_at':known_at}
+    if any(p.get('fill_cost_status')!='COMPLETE' or not p['assessment']['terminal']
+           or p['assessment']['blockers'] for p in observations.values()):
+        return result
+    total=decimal(0);cache={};seen=set()
+    for proof in observations.values():
+        for receipt in proof.get('fill_receipts',[]):
+            identifier=receipt['fill_id']
+            if identifier in seen:
+                raise ValueError('EXCHANGE_FILL_RECEIPT_OWNERSHIP_CONFLICT')
+            seen.add(identifier)
+            fee=decimal(receipt['fee']);currency=receipt['fee_currency'];at=floor(receipt['at'])
+            if at>known_at:
+                result['missing_fx_fill_ids'].append(identifier)
+                continue
+            if fee==0:
+                rate,fx_at,source=decimal(1),None,'ZERO_FEE'
+            elif currency=='USD':
+                rate,fx_at,source=decimal(1),at,'USD_IDENTITY'
+            else:
+                key=(currency,at)
+                if key not in cache:
+                    cache[key]=connection.execute(text("""
+                        SELECT quote_to_usd,observed_at,received_at,source FROM quant_equity_quote_fx
+                        WHERE currency=:currency AND observed_at<=:at AND received_at<=:known
+                          AND observed_at>=:at-120
+                        ORDER BY observed_at DESC,received_at DESC,source LIMIT 1
+                    """),{'currency':currency,'at':at,'known':known_at}).mappings().one_or_none()
+                row=cache[key]
+                if (not row or not 0<=at-row['observed_at']<=120
+                        or row['received_at']>known_at or decimal(row['quote_to_usd'])<=0):
+                    result['missing_fx_fill_ids'].append(identifier)
+                    continue
+                rate,fx_at,source=decimal(row['quote_to_usd']),row['observed_at'],row['source']
+            amount=fee*rate
+            total+=amount
+            result['valued_fills']+=1
+            result['receipts'].append({'fill_id':identifier,'fee_currency':currency,'fee':str(fee),
+                'fee_usd':str(amount),'fx':str(rate) if fee else None,'fx_observed_at':fx_at,'fx_source':source})
+    complete=not result['missing_fx_fill_ids']
+    return {**result,'status':'COMPLETE' if complete else 'INCOMPLETE',
+            'fees_usd':str(total) if complete else None,
+            'observed_fees_usd':str(total) if complete or result['valued_fills'] else None,
+            'known_at':known_at}
+
+
 def project_ledger(root,rows,observations):
     if any(proof.get('fill_cost_status')!='COMPLETE' or not proof['assessment']['terminal']
            for proof in observations.values()):
@@ -281,6 +336,7 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
         if (not owns_dispatch() or not lease.owned() or current_binding!=binding
                 or current_wallet!=wallet or digest(current_rows)!=frozen):
             raise ValueError('LIVE_RECONCILIATION_SCOPE_CHANGED')
+        projection['fee_valuation']=equity_fee_valuation(connection,observations,int(time.time()))
         for row in current_rows:
             payload={**row['payload'],'native_reconciliation':observations[row['id']]}
             if row['id']==root_id:
