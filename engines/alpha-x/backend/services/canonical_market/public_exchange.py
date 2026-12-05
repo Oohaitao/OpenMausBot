@@ -134,6 +134,51 @@ class BinancePublic:
             {'interval':'1m','startTime':start*1000,'endTime':end*1000-1,'limit':1000 if spot else 1500})
         return parse_binance_klines(rows, instrument['venue_symbol'])
 
+    def equity_historical_metrics(self,instrument,start,end):
+        """Native close observations, not additional trade candle series."""
+        if instrument['instrument_type']!='PERPETUAL':
+            return []
+        native=instrument['venue_symbol']
+        params={'interval':'1m','startTime':start*1000,'endTime':end*1000-1,'limit':1000}
+        data={}
+        for endpoint,key,identity in (('markPriceKlines','mark_price','symbol'),
+                                      ('indexPriceKlines','oracle_price','pair')):
+            rows=self._get('/fapi/v1/'+endpoint,{identity:native,**params})
+            if not isinstance(rows,list):
+                raise ValueError('BINANCE_HISTORICAL_METRICS_INVALID')
+            seen=set()
+            for r in rows:
+                ts=int(r[0])
+                if ts%60000 or int(r[6])!=ts+59999 or ts in seen or not start*1000<=ts<end*1000:
+                    raise ValueError('BINANCE_HISTORICAL_METRICS_GRID_INVALID')
+                seen.add(ts)
+                px=Decimal(str(r[4]))
+                if not px.is_finite() or px<=0:
+                    raise ValueError('BINANCE_HISTORICAL_PRICE_INVALID')
+                data.setdefault(ts//1000,{'timestamp':ts//1000,'observed_at':ts//1000+60})[key]=float(px)
+        # Public OI statistics only retain recent 5m-or-longer observations.
+        # Do not request older history or fill missing minutes with a stale value.
+        earliest=max(start,(int(time())-29*86400+299)//300*300)
+        if earliest<end:
+            rows=self._get('/futures/data/openInterestHist',{'symbol':native,'period':'5m',
+                'startTime':earliest*1000,'endTime':end*1000-1,'limit':500})
+            if not isinstance(rows,list):
+                raise ValueError('BINANCE_HISTORICAL_OI_INVALID')
+            seen=set()
+            for r in rows:
+                ms=int(r['timestamp'])
+                if r['symbol']!=native or ms%300000 or ms in seen or not earliest*1000<=ms<end*1000:
+                    raise ValueError('BINANCE_HISTORICAL_OI_IDENTITY_INVALID')
+                seen.add(ms)
+                oi=Decimal(str(r['sumOpenInterest']))
+                if not oi.is_finite() or oi<0:
+                    raise ValueError('BINANCE_HISTORICAL_OI_INVALID')
+                # OI timestamp is actual observation time. When sharing a key
+                # with closed-minute prices, use the later availability.
+                data.setdefault(ms//1000,{'timestamp':ms//1000,'observed_at':ms//1000})['open_interest']=float(oi)
+        return [data[k] for k in sorted(data)]
+
+
     def equity_observations(self, instrument):
         ticker = self.equity_get(instrument, 'ticker/24hr')
         book = self.equity_get(instrument, 'depth', {'limit':10})
@@ -148,6 +193,8 @@ class BinancePublic:
         return {'price':float(ticker['lastPrice']), 'price_kind':'LAST_TRADE',
                 'observed_at':int(ticker['closeTime'])/1000, 'received_at':at,
                 'quote_volume_24h':float(ticker['quoteVolume']), 'metrics':metrics,
+                'metrics_observed_at':max(int(premium['time']),int(oi.get('time',premium['time'])))/1000 if perp else None,
+                'oracle_observed_at':int(premium['time'])/1000 if perp else None,
                 'book':{'levels':[[{'px':x[0],'sz':x[1]} for x in book[k]] for k in ('bids','asks')]},
                 'book_observed_at':int(book.get('T',book.get('E',at*1000)))/1000}
 

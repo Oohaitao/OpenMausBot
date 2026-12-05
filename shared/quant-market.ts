@@ -103,7 +103,9 @@ export interface QuantEquityInstrumentData {
     observed_at:number; received_at:number}>;
   metrics: Record<string, unknown> | null;
   orderbook: Record<string, unknown> | null;
-  basis: ({ basis: number | null; status: string; reference_instrument_id: string; ts: number } & Record<string, unknown>) | null;
+  basis: ({ basis: number | null; status: string; reference_instrument_id: string; ts: number;
+    reference_kind?: "NATIVE_MARK_ORACLE" | "CROSS_VENUE_MARK" | "LEGACY_STOCK";
+    reference_price?: number | null; reference_quote_currency?: string | null; reference_quote_to_usd?: number | null } & Record<string, unknown>) | null;
   collection: Record<string, unknown> | null;
 }
 

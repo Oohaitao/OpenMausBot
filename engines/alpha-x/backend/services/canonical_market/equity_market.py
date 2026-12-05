@@ -75,15 +75,18 @@ class EquityRepository(MarketDataRepository):
         """,parameters={'instrument':instrument,'start':int(start),'end':int(end),
                          'known':int(time.time()) if known_at is None else int(known_at),'limit':limit}).named_results())[::-1]
 
-    def latest(self, table, instrument, end):
+    def latest(self, table, instrument, end, *, reference=None):
         if table not in ('market_asset_metrics','market_orderbook_1m','market_basis_1m'):
             raise ValueError('Unknown market projection')
+        if table=='market_basis_1m':
+            reference=reference or instrument
+        condition='AND reference_instrument_id={reference:String}' if reference is not None else ''
         rows=list(self.client.query(f"""
             SELECT * EXCEPT(version) FROM equity_market.{table} FINAL
             WHERE instrument_id={{instrument:String}} AND ts<=fromUnixTimestamp({{end:Int64}})
-              AND received_at<=fromUnixTimestamp({{end:Int64}})
+              AND received_at<=fromUnixTimestamp({{end:Int64}}) {condition}
             ORDER BY ts DESC,received_at DESC LIMIT 1
-        """,parameters={'instrument':instrument,'end':int(end)}).named_results())
+        """,parameters={'instrument':instrument,'end':int(end),**({'reference':reference} if reference is not None else {})}).named_results())
         return {k:int(v.timestamp()) if isinstance(v,datetime) else v for k,v in rows[0].items()} if rows else None
 
 
@@ -98,6 +101,30 @@ def provider(item):
     raise ValueError('Unsupported equity data venue')
 
 
+def session_labels(item,start,end,known_at):
+    """Load explicit venue intervals once per window, never invent past sessions."""
+    with read_engine().connect() as conn:
+        intervals=list(conn.execute(text("""
+            SELECT DISTINCT ON (starts_at,session_status)
+                starts_at,ends_at,session_status,received_at
+            FROM quant_market_sessions
+            WHERE instrument_id=:id AND starts_at<:end
+                AND observed_at<=:known AND received_at<=:known
+            ORDER BY starts_at,session_status,received_at DESC
+        """),{'id':item['instrument_id'],'end':end,'known':known_at}).mappings())
+    intervals=[r for r in intervals if r['ends_at'] is None or r['ends_at']>start]
+    result={}
+    for ts in range(start,end,60):
+        matched=[r for r in intervals if (
+            r['starts_at']<=ts and (r['ends_at'] is None or r['ends_at']>=ts+60))
+            or (r['session_status']=='HALTED' and r['starts_at']<ts+60
+                and (r['ends_at'] is None or r['ends_at']>ts))]
+        if matched:
+            winner=max(matched,key=lambda r:(r['session_status']=='HALTED',r['received_at'],r['starts_at']))
+            result[ts]=winner['session_status']
+    return result
+
+
 def collect_bars(item, start, end, repo, client):
     native=item['instrument_id']
     end=min(int(end),int(time.time())//60*60)
@@ -110,6 +137,7 @@ def collect_bars(item, start, end, repo, client):
         bars,flows=[],[]
         raw_rows=client.equity_candles(item,start,until)
         received=int(time.time())
+        labels=session_labels(item,start,until,received)
         existing={r['timestamp']:r for r in repo.bars(native,start,until,limit=window,known_at=received)}
         existing_flows={r['timestamp']:r for r in repo.flows(native,start,until,limit=window,known_at=received)} if item['venue']=='binance' else {}
         for raw in raw_rows:
@@ -124,9 +152,11 @@ def collect_bars(item, start, end, repo, client):
                         received_at=utc(received),version=time.time_ns())
             candle=dict(**common,open=o,high=h,low=l,close=c,
                 volume=finite(r.get('volume')),quote_volume=finite(r.get('quote_volume')),
-                trade_count=r.get('trade_count'),is_closed=1,session_status=None)
+                trade_count=r.get('trade_count'),is_closed=1,session_status=labels.get(ts))
             previous=existing.get(ts)
-            if not previous or any(previous[k]!=candle[k] for k in ('open','high','low','close','volume','quote_volume','trade_count')):
+            if previous and candle['session_status'] is None:
+                candle['session_status']=previous.get('session_status')
+            if not previous or any(previous.get(k)!=candle[k] for k in ('open','high','low','close','volume','quote_volume','trade_count','session_status')):
                 bars.append(candle)
             if 'taker_buy_volume' in r:
                 buy,sell,bq,sq=(finite(r[k]) for k in ('taker_buy_volume','taker_sell_volume',
@@ -145,6 +175,98 @@ def collect_bars(item, start, end, repo, client):
     return count
 
 
+def collect_historical_metrics(item,start,end,repo,client):
+    """Keep actual close/OI values and receipt time in the existing metrics table."""
+    if item['venue']!='binance' or item['instrument_type']!='PERPETUAL':
+        return 0
+    rows=client.equity_historical_metrics(item,start,end)
+    received=int(time.time())
+    # Do not replace a previously captured live observation, or identical
+    # historical data, at the same key. Existing native evidence has priority.
+    existing={r['timestamp'] for r in repo.client.query("""
+        SELECT toUnixTimestamp(ts) timestamp FROM equity_market.market_asset_metrics
+        WHERE instrument_id={instrument:String} AND ts>=fromUnixTimestamp({start:Int64})
+          AND ts<fromUnixTimestamp({end:Int64}) AND ts=toStartOfMinute(ts)
+    """,parameters={'instrument':item['instrument_id'],'start':start,'end':end}).named_results()}
+    fields=('open_interest','funding_rate','mark_price','oracle_price')
+    return repo.records('market_asset_metrics',[
+        dict(instrument_id=item['instrument_id'],ts=utc(r['timestamp']),observed_at=utc(r['observed_at']),
+             received_at=utc(received),version=time.time_ns(),**{k:r.get(k) for k in fields})
+        for r in rows if r['timestamp'] not in existing and start<=r['timestamp']<end
+        and r['observed_at']<=received])
+
+
+def native_basis_row(item,reference,sample,ref_sample,*,at,known_at,session,reference_session,fx=None,reference_fx=None):
+    """Same-native mark/oracle or verified cross-perpetual mark spread.
+
+    An oracle is identified by its product id, never by a real-stock id.
+    FX is unnecessary for same-quote mark/oracle division; cross-venue
+    comparisons require confirmed unit sizes and real quote conversion.
+    """
+    same=item['instrument_id']==reference['instrument_id']
+    if item['market_type']!=MARKET or reference['market_type']!=MARKET or item['instrument_type']!='PERPETUAL' or reference['instrument_type']!='PERPETUAL' or not item.get('underlying_id') or item['underlying_id']!=reference['underlying_id']:
+        raise ValueError('EQUITY_REFERENCE_SCOPE_MISMATCH')
+    p=finite(sample.get('mark_price'))
+    r=finite(ref_sample.get('oracle_price' if same else 'mark_price'))
+    pt=sample.get('oracle_observed_at',sample.get('metrics_observed_at',sample.get('observed_at')))
+    rt=ref_sample.get('oracle_observed_at',ref_sample.get('metrics_observed_at',ref_sample.get('observed_at')))
+    status='available';basis=None;rate=None;ref_rate=None;fx_at=None
+    if p is None or r is None or min(p,r)<=0 or pt is None or rt is None:
+        status='missing_price'
+    elif sample['received_at']>known_at or ref_sample['received_at']>known_at:
+        status='not_known_at_cutoff'
+    elif not (0<=at-pt<=120 and 0<=at-rt<=120 and abs(pt-rt)<=60):
+        status='stale'
+    elif session not in OPEN_SESSIONS or reference_session not in OPEN_SESSIONS:
+        status='session_unavailable'
+    elif same:
+        basis=p/r-1
+        if fx and fx[0] is not None and fx[1] is not None and finite(fx[0]) is not None and fx[0]>0 and 0<=at-fx[1]<=120:
+            rate,fx_at=fx
+            ref_rate=rate
+    elif item.get('contract_multiplier')!=1 or reference.get('contract_multiplier')!=1:
+        status='missing_conversion'
+    elif not fx or not reference_fx or any(v is None for v in (*fx,*reference_fx)) or any(finite(v) is None for v in (fx[0],reference_fx[0])) or min(fx[0],reference_fx[0])<=0 or not (0<=at-fx[1]<=120 and 0<=at-reference_fx[1]<=120):
+        status='missing_conversion'
+    else:
+        rate,ref_rate,fx_at=fx[0],reference_fx[0],max(fx[1],reference_fx[1])
+        basis=p*rate/(r*ref_rate)-1
+    return dict(instrument_id=item['instrument_id'],reference_instrument_id=reference['instrument_id'],
+        reference_kind='NATIVE_MARK_ORACLE' if same else 'CROSS_VENUE_MARK',
+        reference_price=r,reference_quote_currency=reference['quote_currency'],reference_quote_to_usd=ref_rate,
+        ts=utc(at//60*60),product_price=p,stock_price_usd=None,quote_to_usd=rate,
+        token_ratio=None,contract_multiplier=item.get('contract_multiplier'),basis=basis,
+        product_observed_at=utc(pt) if pt is not None else None,
+        reference_observed_at=utc(rt) if rt is not None else None,ratio_effective_at=None,
+        fx_observed_at=utc(fx_at) if fx_at is not None else None,reference_session=reference_session,
+        status=status,received_at=utc(known_at),version=time.time_ns())
+
+
+def collect_native_basis(items,observations,repo):
+    """Only compare synchronized observed marks; never fetch another candle series."""
+    groups={}
+    for item in items:
+        if item['instrument_type']=='PERPETUAL' and item.get('underlying_id') and item['instrument_id'] in observations:
+            groups.setdefault(item['underlying_id'],[]).append(item)
+    for members in groups.values():
+        rows=[]
+        for item in members:
+            native=item['instrument_id'];sample=observations[native]
+            for ref in members:
+                rid=ref['instrument_id'];ref_sample=observations[rid]
+                known=int(time.time())
+                at=min(known,math.ceil(max(sample['received_at'],ref_sample['received_at'],
+                    sample.get('oracle_observed_at') or sample['observed_at'],
+                    ref_sample.get('oracle_observed_at') or ref_sample['observed_at'])))
+                _,_,fx,fx_at=conversion_at(item,at,known)
+                _,_,rfx,rfx_at=conversion_at(ref,at,known)
+                session=market_session(MARKET,native,at,known)['session_status']
+                ref_session=session if rid==native else market_session(MARKET,rid,at,known)['session_status']
+                rows.append(native_basis_row(item,ref,sample,ref_sample,at=at,known_at=known,
+                    session=session,reference_session=ref_session,fx=(fx,fx_at),reference_fx=(rfx,rfx_at)))
+        repo.records('market_basis_1m',rows)
+
+
 def collect_observation(item, repo, client):
     sample=client.equity_observations(item)
     if sample is None:
@@ -157,8 +279,9 @@ def collect_observation(item, repo, client):
     book=sample.pop('book',None)
     book_at=sample.pop('book_observed_at',None)
     if metrics:
-        repo.records('market_asset_metrics',[dict(instrument_id=native,ts=utc(at),
-            observed_at=utc(at),received_at=utc(received),version=time.time_ns(),
+        metric_at=sample.get('metrics_observed_at') or at
+        repo.records('market_asset_metrics',[dict(instrument_id=native,ts=utc(metric_at),
+            observed_at=utc(metric_at),received_at=utc(received),version=time.time_ns(),
             **{k:finite(metrics.get(k)) for k in ('open_interest','funding_rate','mark_price','oracle_price')})])
     sample.update(metrics)
     sample.update(spread_bps=None,depth_notional=None)
@@ -221,10 +344,12 @@ def import_calendar(item,client):
         return store_market_sessions(conn,MARKET,item['instrument_id'],rows)
 
 
-def import_binance_schedule(item,client):
-    raw=client._get('/fapi/v1/tradingSchedule')
+def import_binance_schedule(item,client,raw=None):
+    raw=client._get('/fapi/v1/tradingSchedule') if raw is None else raw
     observed=raw['updateTime']//1000
     received=int(time.time())
+    if observed>received:
+        raise ValueError('BINANCE_SCHEDULE_NOT_KNOWN')
     mapping={'OVERNIGHT':'OVERNIGHT','PRE_MARKET':'PRE_MARKET','REGULAR':'REGULAR',
              'AFTER_MARKET':'POST_MARKET','NO_TRADING':'NO_TRADING'}
     rows=[]
@@ -311,6 +436,7 @@ def collect_recent_equities():
             collect_quote_fx()
         except COLLECTION_ERRORS as error:
             write_cache('market:collector:US_EQUITY:fx',{'status':'unavailable','error':type(error).__name__},180)
+    observations={};schedule=None
     for item in items:
         native=item['instrument_id']
         key=instrument_cache_key(MARKET,native,'collection')
@@ -318,17 +444,24 @@ def collect_recent_equities():
             client=provider(item)
             baseline=equity_baseline(item,bindings=bindings,catalog=items)
             is_baseline=bool(baseline and baseline['instrument_id']==native)
+            if isinstance(client,BinancePublic) and item['instrument_type']=='PERPETUAL' and not read_cache(instrument_cache_key(MARKET,native,'calendar')):
+                try:
+                    if schedule is None:
+                        schedule=client._get('/fapi/v1/tradingSchedule')
+                    import_binance_schedule(item,client,schedule)
+                    write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
+                except COLLECTION_ERRORS as error:
+                    write_cache(instrument_cache_key(MARKET,native,'calendar_error'),{'error':type(error).__name__},180)
             if is_baseline:
                 collect_bars(item,end-300,end,repo,client)
             count=len(repo.bars(native,end-300,end,limit=5)) if is_baseline else 0
             sample=collect_observation(item,repo,client)
+            if sample is not None:
+                observations[native]=sample
             if isinstance(client,AlpacaEquityPublic) and not read_cache(instrument_cache_key(MARKET,native,'calendar')):
                 import_calendar(item,client)
                 write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
             if isinstance(client,BinancePublic) and item['instrument_type']=='PERPETUAL':
-                if not read_cache(instrument_cache_key(MARKET,native,'calendar')):
-                    import_binance_schedule(item,client)
-                    write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
                 collect_equity_funding(item,end-86400,end,repo,client)
             if isinstance(client,HyperliquidPublic) and item['instrument_type']=='PERPETUAL':
                 collect_equity_funding(item,end-7200,end,repo,client)
@@ -339,6 +472,10 @@ def collect_recent_equities():
                             'bars_observed':count,'received_at':int(time.time())},180)
         except COLLECTION_ERRORS as e:
             write_cache(key,{'status':'unavailable','error':type(e).__name__,'received_at':int(time.time())},180)
+    try:
+        collect_native_basis(items,observations,repo)
+    except COLLECTION_ERRORS as error:
+        write_cache('market:collector:US_EQUITY:basis',{'status':'unavailable','error':type(error).__name__},180)
     write_cache('market:collector:US_EQUITY:worker',{'observed_at':int(time.time()),'instrument_count':len(items)},180)
 
 
@@ -360,7 +497,7 @@ def equity_market_read(instrument, *, end=None, minutes=240):
     observed=ticker.get('observed_at') if ticker else latest['observed_at'] if latest else None
     stale=observed is None or end-observed>120
     basis=repo.latest('market_basis_1m',instrument,end)
-    if basis and (basis['reference_instrument_id'].startswith('US_EQUITY/alpaca-') or end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS or
+    if basis and (basis.get('reference_kind') not in ('NATIVE_MARK_ORACLE','CROSS_VENUE_MARK') or end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS or
                   market_session(MARKET,basis['reference_instrument_id'],end)['session_status'] not in OPEN_SESSIONS):
         basis={**basis,'basis':None,'status':'stale'}
 
@@ -550,6 +687,11 @@ def process_equity_backfill():
             # execution venues. Fetch settlement evidence without extra candles.
             products=instrument_catalog(MARKET,connection=conn)['instruments']
             funding_error=job.get('error_message')
+            if item['venue']=='binance' and item['instrument_type']=='PERPETUAL':
+                try:
+                    collect_historical_metrics(item,start,end,repo,client)
+                except COLLECTION_ERRORS as error:
+                    funding_error='HISTORICAL_METRICS_INCOMPLETE:'+type(error).__name__
             for product in products:
                 if (product['underlying_id']==item['underlying_id'] and product['instrument_type']=='PERPETUAL'
                         and product['venue'] in ('binance','hyperliquid')):

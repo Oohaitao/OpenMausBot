@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS equity_market.market_basis_1m
 (
     instrument_id String,
     reference_instrument_id String,
+    reference_kind LowCardinality(String) DEFAULT 'LEGACY_STOCK',
+    reference_price Nullable(Float64),
+    reference_quote_currency Nullable(String),
+    reference_quote_to_usd Nullable(Float64),
     ts DateTime64(3, 'UTC'),
     product_price Nullable(Float64),
     stock_price_usd Nullable(Float64),
@@ -96,6 +100,11 @@ CREATE TABLE IF NOT EXISTS equity_market.market_basis_1m
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
 ORDER BY (instrument_id, reference_instrument_id, ts);
+
+ALTER TABLE equity_market.market_basis_1m ADD COLUMN IF NOT EXISTS reference_kind LowCardinality(String) DEFAULT 'LEGACY_STOCK';
+ALTER TABLE equity_market.market_basis_1m ADD COLUMN IF NOT EXISTS reference_price Nullable(Float64);
+ALTER TABLE equity_market.market_basis_1m ADD COLUMN IF NOT EXISTS reference_quote_currency Nullable(String);
+ALTER TABLE equity_market.market_basis_1m ADD COLUMN IF NOT EXISTS reference_quote_to_usd Nullable(Float64);
 
 CREATE TABLE IF NOT EXISTS equity_market.market_funding_history
 (

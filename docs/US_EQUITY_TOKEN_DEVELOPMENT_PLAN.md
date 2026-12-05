@@ -171,12 +171,12 @@ OpenMausBot
 | --- | --- | --- | --- | --- | --- | --- |
 | EQ-01 | P0 | ChatGPT | 多市场模型、公共类型/API 兼容、账户市场标识；冻结契约并记录共享文件变更 | 无 | CODE_DONE | 2026-12-05 06:41 UTC；公共市场/品种类型、账户市场列及过滤、品种目录 API、PG 增量 DDL 已提交；未运行迁移/测试/部署。 |
 | EQ-02 | P0 | ChatGPT | 真实品种目录、平台能力/权限只读核对、HIP-3 DEX 标识及研究池筛选 | EQ-01 | BLOCKED | 2026-12-05 06:57 UTC；目录与筛选源码已实现（5c2b3cb）；Binance 23 个股票永续、Hyperliquid xyz 19 个已核实底层产品；现货权限、其他 DEX 发行规格与实际流动性样本待补。EQ-05/06 可使用已核实的永续子集继续源码开发。 |
-| EQ-03 | P0 | ChatGPT | 交易日历与底层/代币/合约会话状态，DST/假期/停牌 | EQ-01 | CODE_DONE | 2026-12-05 06:49 UTC；纽约时区/明确偏移、品种独立会话、节假日/提前收盘/停牌区间及历史可见性、查询 API。日历真实采集依赖 EQ-07，未运行。 |
+| EQ-03 | P0 | ChatGPT | 原生交易产品会话、DST/休市/停牌及历史可见性 | EQ-01 | DOING | 2026-12-05 14:39 UTC；V1.3 重新收口原生会话，Binance 官方 tradingSchedule 公共 HTTP 200，每轮共享请求、分钟标签仅按已知明确完整区间；HL 真实历史会话/停牌证据仍待，不依赖 EQ-07。 |
 | EQ-04 | P0 | ChatGPT | ClickHouse 新市场数据表、现有 PG 增量迁移、Redis 键隔离；保留旧行情 | EQ-01 | CODE_DONE | 2026-12-05 06:49 UTC；独立 ClickHouse 五表、PG 品种/会话/兑换比例历史及市场配置键、Redis 市场和品种键。未执行任何 SQL。 |
-| EQ-05 | P0 | ChatGPT | Binance 单基准历史 K 线及资金流、必要执行行情/结算 | EQ-02,04；按标的唯一基准映射 | DOING | 2026-12-05 14:05 UTC；V1.3 单基准回填及分钟去重已实现；本批基准回填窗口同时读取各原生执行永续资金费、Binance Regular/Special 与完整窗口证据，场所资金费失败不阻断 K 线游标并记录 partial。真实落库、历史指标与覆盖验收待补。 |
+| EQ-05 | P0 | ChatGPT | Binance 单基准历史 K 线及资金流、必要执行行情/结算 | EQ-02,04；按标的唯一基准映射 | DOING | 2026-12-05 14:39 UTC；新增基准品种历史标记价/指数价闭合分钟、最近可得 5m OI 原生点回填，复用 market_asset_metrics，三类公共接口 HTTP 200；历史指标异常记录 partial 不阻断 K 线。真实落库、全部覆盖仍待。 |
 | EQ-06 | P0 | ChatGPT | Hyperliquid HIP-3/现货候选基准及实际执行风险数据 | EQ-02,04；仅被选为基准的标的回填 K 线/资金流 | DOING | 2026-12-05 14:05 UTC；仅基准品种常规 K 线/资金流采集；非基准影子活跃计划按需读取原生单分钟执行证据不落第二份行情。原生资金费随基准回填窗口读取；HL 历史主动买卖量、真实结算标记价格与执行会话完整性待补。 |
 | EQ-07 | P0 | ChatGPT | 外部真实股票行情（已有适配保留，本期不需要） | 无；不再作为其他任务前置 | DEFERRED | 2026-12-05 13:28 UTC；用户明确仅采用 Binance/Hyperliquid 原生交易产品价格，不要求 Nasdaq/Alpaca 参考行情。历史适配保留，不继续开发或启用。 |
-| EQ-08 | P0 | ChatGPT | 单基准映射、可选原生/跨场所价差、真实单位与报价币种 | EQ-01,02,05/06；价差按策略需要 | DOING | 2026-12-05 14:05 UTC；H02 单基准已发布，Codex/Antigravity 已合入 V1.3 消费；移除非价差策略通用基差硬门槛，明确依赖 BASIS_PCT 必选因子才验证实际基准价差。原生指数价差/跨场所价差生产与验证仍待。 |
+| EQ-08 | P0 | ChatGPT | 单基准映射、可选原生/跨场所价差、真实单位与报价币种 | EQ-01,02,05/06；价差按策略需要 | DOING | 2026-12-05 14:39 UTC；新增 NATIVE_MARK_ORACLE / CROSS_VENUE_MARK 原生可选价差生产，统一基准不增加交易 K 线副本；本品种 mark/oracle 无需证券价，跨场所必须核实单位/FX/会话。历史价差、Codex 因子消费更新、真实落库仍待。 |
 | EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,05/06；价差因子另依赖 EQ-08 | CODE_DONE | 2026-12-05 13:57 UTC，因子、资金流、研究课题及截面名单使用 H02 唯一版本化基准。名单按 underlying_id 去重，每位成员保留实际源，历史同源覆盖待运行验收。 |
 | EQ-10 | P1 | Codex | 基本面、SEC 公告、财报、公司行为、宏观/新闻事件点时采集 | EQ-01,02 | BLOCKED | 2026-12-05 13:10 UTC，从 local-server 复测 NVDA、AMD、AVGO 的 SEC submissions 及 NVDA companyfacts 均为 HTTP 403，Alpaca 分钟线及公司行为匿名请求均为 HTTP 401。运行环境缺 SEC 请求标识与 CIK 映射、Alpaca 只读凭据和 SEC/公司行为四张表。此前 NVDA 成功样本的写入核对已登记。 |
 | EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | CODE_DONE | 2026-12-05 06:57 UTC；六类角色按市场独立绑定，Chief 按市场发现 Bot，专业请求/回执携带账户与品种。4 项专业任务契约测试通过，真实角色实例配置与模型回执待验收。 |
@@ -225,7 +225,7 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 | 记录号 | 提供者 | 消费者 | 接口/字段/约束 | 状态 |
 | --- | --- | --- | --- | --- |
 | H01 | ChatGPT | Codex, Antigravity | EQ-01 市场/品种/账户公共契约，实际 API 路由、兼容默认值及示例响应 | 已发布：见下方 H01 契约（EQ-01 同次提交） |
-| H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 已发布单基准、执行报价/统一图表、回填契约及原生资金费窗口回填；原生价差/历史指标与真实落库待补 |
+| H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 已发布单基准、原生执行报价/历史指标、原生会话分钟标签、NATIVE_MARK_ORACLE/CROSS_VENUE_MARK 契约；历史价差、HL 会话与真实落库待补 |
 | H03 | Codex | ChatGPT, Antigravity | EQ-09–14 研究任务、因子证据、策略版本、审批及回测接口 | 分批发布，见下方 H03 |
 | H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | V1.3 统一基准信号及原生影子成交证据已交付；实盘执行授权、完整资金和实际联调仍待 |
 | H05 | Antigravity | ChatGPT, Codex | 前端接口与字段需求：EQ-17A（V1.3）消费 H02 V1.3 `QuantEquityBaseline`（`instrument.baseline`/`data.baseline`/`baseline_price`/`baseline_stale`/`baseline_session`/`flows`）及 `equity-backfill` `days=0|1|3|7|30|90|180|365`，缺映射或无资金流显示 `unavailable` 不猜测；EQ-17B（V1.3）待 H03 单基准改造后同步公布按底层标的去重的冻结名单资格与研究响应基准溯源字段；EQ-17C 消费 `market_type`/`instrument_type`/`execution_mode`/`orders_authorized`（与观察态分离）及共享抵押品提示；EQ-18 消费 6 类角色运行态与 GBrain 配置。 | 已完整对齐 H01、H02 V1.3（单基准图表/资金流/多周期基准回填与独立执行场所报价）、H03 第五批、H04 第八批及 H07；待 H03 V1.3 单基准名单/研究字段及 H04 后续批次发布后增量对接；`signals`/`diagnostics` 尚无 US_EQUITY 后端端点，保持市场隔离 unavailable |
@@ -411,6 +411,14 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 - collect_equity_funding 复用既有 Binance 完整窗口/Regular/Special 与 HL 原生 fundingHistory；基准回填每个 bounded window 同时读取同底层原生永续结算记录，不额外下载整套 K 线。资金费接口失败标记 FUNDING_BACKFILL_INCOMPLETE、保留基准 K 线进度、最终 partial；重发回填才能补缺，窗口完整性仍以真实回执为准。HL 未取得正式结算标记价仍不可宣称完整资金费。修复回填响应实际 instrument_id 字段。历史指数/标记价/OI、原生价差、实时完整权益尚未交付。
 - 同步最新 Codex 399aa6c0d 与 Antigravity 16417c892。新增相对 ATR、可选基差及非基准原生单分钟、原生资金费窗口三项隔离回归，累计 34/34 通过；未运行真实账户、Worker、数据库迁移、模型、生产部署或真实订单。EQ-05/06/08/15/16/19 保持 DOING，不将阶段性源码标为完整验收。
 
+### H02 V1.3 第三批：原生会话、历史指标与可选价差
+
+- Binance tradingSchedule 公共响应按原生 EQUITY 分类使用，同一采集轮共享请求，缓存每个实际产品的明确区间；采集前导入会话，异常不阻断 K 线。session_labels 每回填窗口读取已保存且在实际接收截止前可见的明确会话，完整分钟匹配，停牌覆盖优先；未知历史会话仍为 null，不把真实证券日历或无成交分钟当作休市证明。已有标签不因缺新证据擦除。Hyperliquid 原生会话/停牌历史仍未取得，24/7 产品规则不代表每个历史分钟都可执行；EQ-03 按 V1.3 范围重新 DOING。
+- BinancePublic.equity_historical_metrics 使用 /fapi/v1/markPriceKlines(symbol)、indexPriceKlines(pair)、/futures/data/openInterestHist(symbol,period=5m)。只保存原生 mark/oracle 闭合分钟收盘与实际 OI 观测点，OI 仅在最近保守 29 天请求，不做 1m 插值或前向填充。复用 market_asset_metrics，采集接收时间真实记录、价格闭合才可见、已有相同时间键不覆盖；缺字段保持 null。同一键合并价格和 OI 时保守使用较晚可见时间，OI 的原生采样点为 ts；历史 OI 不能冒充 1m OI_CHANGE_PCT。仅随唯一 Binance 基准回填，异常保留行情游标及 partial 标志。实时指标使用 premiumIndex/oi 的实际响应时间而非旧成交时间。无第二套交易 K 线/资金流。
+- market_basis_1m 新增 reference_kind、reference_price、reference_quote_currency、reference_quote_to_usd（既有表增列迁移源码，尚未执行）。NATIVE_MARK_ORACLE：reference_instrument_id 等于本原生产品 instrument_id，计算 mark/oracle-1，同报价无需外部 FX 才能计算，真实 FX 可用时附上；CROSS_VENUE_MARK：同底层已核实单位=1 的两原生永续，实际同步 mark 及会话，真实双报价 FX 后计算 markUSD/referenceMarkUSD-1。缺单位/汇率/同步时间/会话明确 unavailable，不假设 Binance 单位已确认；历史 LEGACY_STOCK 行不再作为有效价差。stock_price_usd 保持 null，不把交易所指数称为证券价格。只采集原生观察产生价差，不补造历史价差。
+- H02/H04 消费约定：EquityRepository.latest(market_basis_1m,id,end,reference=...) 缺 reference 默认本品种原生 mark/oracle，明确跨场所须指定实际参考品种；equity_market_read.basis 默认执行品种原生价差。strategy_basis_status 对必选 BASIS_PCT 核对基准/参考身份及新 reference_kind。Codex EQ-09/13/14 需在 _market_rows/BASIS_PCT 过滤 reference_kind、默认 reference=baseline.instrument_id，按 NATIVE_MARK_ORACLE 允许 fx_observed_at=null（时间可见性仍检查 mark/oracle 与 received_at），CROSS_VENUE_MARK 仍须真实 FX；不得混用多个参考价差时间序列。Antigravity 使用 reference_kind/reference_price/reference_quote_currency，避免继续显示真实股票基准或将 null 当零。共享 TS 契约已更新。此次不修改其他 Agent 正在开发的 research_* 源码。
+- 家庭服务器实际公共查询 NVDAUSDT mark/index/OI 及 tradingSchedule 全部 HTTP 200；累计 37/37 专项隔离回归通过，新增稀疏 OI 与价格闭合、原生价差/单位/FX 及会话区间/停牌测试。未执行迁移、真实落库、Worker、生产部署或订单。历史覆盖与实际运行、HL 会话、完整权益、EQ-19 写入接线仍待；后续优先整体验收所需的最小闭环，不增加外部股票行情依赖。
+
 ## 14. 最小验收标准与证据
 
 - 数据：对实际可用的样例标的，至少核对一种真实美股基准和一种代币/合约数据来源，品种映射、UTC、交易时段、缺失状态和基差正确；缺产品或权限如实阻塞，不要求所有候选上市。
@@ -474,5 +482,6 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 | 2026-12-05 13:57 UTC | Codex | V1.3 / EQ-09/13/14 / H03 | 消费已交付 H02。针对性验证通过，包括基准选择及缺失、截面名单去重、跨场所留出窗口、冻结版本不匹配、盘口与 K 线身份分离、报价单位门槛及原生结算。FastAPI 接口核对和现有 equity_cycle 10 项回归通过。登记 EQ-17B 和 H04 消费交接。 |
 | 2026-12-05 14:05 UTC | ChatGPT | V1.3 EQ-05/06/08/15 / H02/H04 | 冻结基准信号、按策略判断基差、原生影子执行分钟与结算回填，34 项专项隔离回归通过；同步另外两方最新源码，仍未部署。 |
 | 2026-12-05 14:35 UTC | Codex | EQ-14 领取 | 接续 H02 结算回填，补跨报价币种回放的点时汇率及报告证据。 |
+| 2026-12-05 14:39 UTC | ChatGPT | V1.3 EQ-03/05/08 / H02 | 原生会话共享导入及分钟标签、Binance 历史指标回填、原生可选价差源码；公共接口 HTTP 200、37 项隔离回归通过，明确 Codex/Antigravity 消费契约。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

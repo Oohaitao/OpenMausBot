@@ -103,9 +103,9 @@ def strategy_basis_status(definition,baseline,repo,at,reference=None):
         return 'not_required'
     if not baseline:
         raise ValueError('EQUITY_BASELINE_NOT_CONFIGURED')
-    basis=repo.latest('market_basis_1m',baseline['instrument_id'],at)
+    basis=repo.latest('market_basis_1m',baseline['instrument_id'],at,reference=reference or baseline['instrument_id'])
     if (not basis or not 0<=at-basis['ts']<=120 or basis['status']!='available'
-            or basis['reference_instrument_id'].startswith('US_EQUITY/alpaca-')
+            or basis.get('reference_kind') not in ('NATIVE_MARK_ORACLE','CROSS_VENUE_MARK')
             or (reference and reference!=basis['reference_instrument_id'])
             or market_session(MARKET,basis['reference_instrument_id'],at,at)['session_status'] not in OPEN_SESSIONS):
         raise ValueError('EQUITY_BASIS_UNAVAILABLE')

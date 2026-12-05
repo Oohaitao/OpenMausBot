@@ -159,3 +159,47 @@ class EquityCycleTest(TestCase):
         self.assertEqual(collect_equity_funding(ITEM,60,180,repo,client),1)
         client.equity_get.assert_called_once_with(ITEM,'fundingRate',{'startTime':60000,'endTime':179999,'limit':100})
         self.assertEqual(repo.records.call_args_list[-1].args[0],'market_funding_windows')
+
+    def test_native_reference_does_not_require_external_stock_or_fx(self):
+        from services.canonical_market.equity_market import native_basis_row
+        item={**ITEM,'underlying_id':'NVDA','quote_currency':'USDT','contract_multiplier':None}
+        sample={'mark_price':102,'oracle_price':100,'observed_at':119,'received_at':120}
+        args=dict(at=120,known_at=120,session='REGULAR',reference_session='REGULAR')
+        row=native_basis_row(item,item,sample,sample,**args)
+        self.assertEqual(row['reference_kind'],'NATIVE_MARK_ORACLE')
+        self.assertAlmostEqual(row['basis'],.02)
+        self.assertIsNone(row['stock_price_usd'])
+        other={**item,'instrument_id':'HL','quote_currency':'USD','contract_multiplier':1}
+        ref={**sample,'mark_price':100}
+        self.assertEqual(native_basis_row(item,other,sample,ref,**args)['status'],'missing_conversion')
+        normalized=native_basis_row({**item,'contract_multiplier':1},other,sample,ref,
+                                     **args,fx=(.99,120),reference_fx=(1,120))
+        self.assertAlmostEqual(normalized['basis'],.0098)
+        self.assertEqual(native_basis_row(item,item,sample,sample,**{**args,'session':None})['status'],'session_unavailable')
+        self.assertEqual(native_basis_row(item,item,sample,sample,**{**args,'known_at':119})['status'],'not_known_at_cutoff')
+
+    def test_historical_native_metrics_keep_sparse_oi_and_real_close_time(self):
+        from services.canonical_market.public_exchange import BinancePublic
+        start=1800000000
+        def row(ts,px):
+            return [ts*1000,'100','101','99',str(px),'0',ts*1000+59999,'0',60,'0','0','0']
+        api=BinancePublic()
+        with patch('services.canonical_market.public_exchange.time',return_value=start+600):
+            with patch.object(api,'_get',side_effect=[[row(start,101),row(start+60,102)],
+                                                     [row(start,100)],
+                                                     [{'symbol':'NVDAUSDT','timestamp':start*1000,'sumOpenInterest':'200'}]]) as get:
+                result=api.equity_historical_metrics(ITEM,start,start+120)
+        self.assertEqual(result,[{'timestamp':start,'observed_at':start+60,'mark_price':101.,'oracle_price':100.,'open_interest':200.},
+                                 {'timestamp':start+60,'observed_at':start+120,'mark_price':102.}])
+        self.assertEqual(get.call_args_list[1].args[1]['pair'],'NVDAUSDT')
+        self.assertEqual(get.call_args_list[2].args[1]['period'],'5m')
+
+    def test_schedule_labels_only_explicit_full_minute_intervals(self):
+        from services.canonical_market.equity_market import session_labels
+        engine=MagicMock()
+        conn=engine.connect.return_value.__enter__.return_value
+        conn.execute.return_value.mappings.return_value=[
+            {'starts_at':60,'ends_at':180,'session_status':'REGULAR','received_at':1},
+            {'starts_at':120,'ends_at':180,'session_status':'HALTED','received_at':100}]
+        with patch('services.canonical_market.equity_market.read_engine',return_value=engine):
+            self.assertEqual(session_labels(ITEM,0,240,240),{60:'REGULAR',120:'HALTED'})
