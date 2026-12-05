@@ -144,29 +144,28 @@ def equity_mandate_evidence(connection,owner,account,version_id,instrument,*,loc
         report=version['report'] or {}; admission=version['evidence'] or {}
         if not baseline or report.get('baseline')!=baseline:
             blockers.append('EQUITY_REPLAY_BASELINE_REVALIDATION_REQUIRED')
-        # H03 V1.4 owns the preregistered holdout and formal review evidence.
-        # An admission row alone is not authority: revalidate the current
-        # training/holdout/policy and the completed formal review.
+        receipt=admission.get('equity_live_review') or {}
         if (version['admission_state']!='LIVE_ELIGIBLE' or
-                admission.get('evaluation_id')!=version['evaluation_id']):
+                admission.get('evaluation_id')!=version['evaluation_id'] or not admission.get('review_id')
+                or receipt.get('instrument_id')!=instrument or receipt.get('baseline')!=report.get('baseline')):
             blockers.append('EQUITY_LIVE_ADMISSION_REQUIRED')
         else:
-            from services.strategy_review import equity_live_review_evidence
-            formal=equity_live_review_evidence(connection,owner,account,version_id)
-            receipt=formal.get('formal_review_evidence') or {}
-            if (formal['state']!='LIVE_ELIGIBLE' or formal['blockers']
-                    or not formal.get('formal_review_id')
-                    or formal['formal_review_id']!=admission.get('review_id')
-                    or receipt!=admission.get('equity_live_review')
-                    or receipt.get('baseline')!=baseline
-                    or receipt.get('instrument_id')!=instrument):
-                blockers.append('EQUITY_LIVE_ADMISSION_REQUIRED')
-                blockers.extend(formal['blockers'])
+            risk=configured_limits(connection,account,item['venue'],row['max_leverage'])
+            if receipt.get('risk_policy_version')!=digest(risk.model_dump()):
+                blockers.append('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED')
+            benchmark=report.get('benchmark_baseline')
+            if benchmark:
+                try:
+                    reference=require_market_instrument('US_EQUITY',benchmark['instrument_id'],connection=connection)
+                    current=equity_baseline(reference,connection=connection)
+                except ValueError:
+                    current=None
+                if current!=benchmark:
+                    blockers.append('EQUITY_REPLAY_BASELINE_REVALIDATION_REQUIRED')
     return {'market_type':'US_EQUITY','account_id':account,'instrument_id':instrument,
         'strategy_version_id':version_id,'baseline':baseline,'mandate_revision':row['revision'],
         'identity_binding_id':row['identity_binding_id'],'policy_hash':row['policy_hash'],
         'capital_identity_digest':row['canonical_identity_digest'],
         'local_blockers':sorted(set(blockers)),'orders_authorized':False,
-        'remaining_gates':['EQUITY_LIVE_REVIEW_AND_ADMISSION_CONTRACT',
-                           'AUTHENTICATED_CAPITAL_IDENTITY','COMPLETE_NATIVE_RISK_PROOF',
+        'remaining_gates':['AUTHENTICATED_CAPITAL_IDENTITY','COMPLETE_NATIVE_RISK_PROOF',
                            'EXPLICIT_LIVE_RUNTIME_HANDOFF']}

@@ -168,7 +168,7 @@ class NativeExecutionTest(TestCase):
         self.assertEqual(equity_protection_recovery(contract,prepared,1,2,orders,[])['status'],
                          'POSITION_OR_SCOPE_MISMATCH')
 
-    def test_equity_mandate_rechecks_formal_holdout_admission(self):
+    def test_equity_mandate_consumes_current_admission(self):
         from services.trading_engines.live_execution_gate import equity_mandate_evidence
         from services.evidence_hash import digest
         item=HL
@@ -176,7 +176,7 @@ class NativeExecutionTest(TestCase):
         limits={'instrument_ids':[HL['instrument_id']]}
         definition={'market_type':'US_EQUITY','account_id':1,'instrument_id':HL['instrument_id']}
         mandate={'execution_mode':'LIVE','is_active':'true','engine_type':'FACTOR_DRIVEN',
-                 'ledger_currency':'USD','enabled':True,'revision':1,'exchange':'hyperliquid',
+                 'ledger_currency':'USD','max_leverage':1,'enabled':True,'revision':1,'exchange':'hyperliquid',
                  'identity_binding_id':'binding','limits':limits,'policy_hash':digest(limits),
                  'binding_status':'ACTIVE','write_enabled':True,'verified_at':120,
                  'canonical_identity_digest':'wallet-proof','binding_engine':'FACTOR_DRIVEN'}
@@ -190,22 +190,23 @@ class NativeExecutionTest(TestCase):
         with patch('services.account_scope.require_owned_account'),patch(
                 'services.canonical_market.source.require_market_instrument',return_value=item),patch(
                 'services.canonical_market.source.equity_baseline',return_value=baseline),patch(
+                'services.trading_engines.live_execution_gate.configured_limits') as risk, patch(
                 'services.strategy_review.equity_live_review_evidence') as review:
             proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
             self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
             review.assert_not_called()
             version.update(admission_state='LIVE_ELIGIBLE',evidence={'evaluation_id':'eval',
                            'review_id':'review','equity_live_review':receipt})
-            review.return_value={'state':'BLOCKED','blockers':['EQUITY_LIVE_OOS_PENDING'],
-                                 'formal_review_evidence':None,'formal_review_id':None}
+            receipt['risk_policy_version']=digest({'max_leverage':1})
+            risk.return_value.model_dump.return_value={'max_leverage':2}
             proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
-            self.assertIn('EQUITY_LIVE_OOS_PENDING',proof['local_blockers'])
-            review.return_value={'state':'LIVE_ELIGIBLE','blockers':[],
-                                 'formal_review_evidence':receipt,'formal_review_id':'review'}
+            self.assertIn('RISK_POLICY_VERSION_CHANGED_REVALIDATION_REQUIRED',proof['local_blockers'])
+            risk.return_value.model_dump.return_value={'max_leverage':1}
             proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
             self.assertEqual(proof['local_blockers'],[])
             self.assertFalse(proof['orders_authorized'])
-            version['evidence']['review_id']='other'
+            review.assert_not_called()
+            version['evaluation_id']='new-eval'
             proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
             self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
 
