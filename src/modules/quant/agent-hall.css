@@ -1,0 +1,56 @@
+@keyframes quantHallFlow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes quantHallCollab {
+  from { stroke-dashoffset: 48; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes quantHallFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.5px); }
+}
+
+@keyframes quantHallPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.92; }
+}
+
+@keyframes quantHallOrbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.quant-hall-link-active {
+  animation: quantHallFlow 2.6s linear infinite;
+}
+
+.quant-hall-collab-active {
+  animation: quantHallCollab 2.2s linear infinite;
+}
+
+.quant-hall-screen-float {
+  animation: quantHallFloat 4.2s ease-in-out infinite;
+}
+
+.quant-hall-core-pulse {
+  animation: quantHallPulse 3.6s ease-in-out infinite;
+}
+
+.quant-hall-orbit-active {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: quantHallOrbit 4.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quant-hall-link-active,
+  .quant-hall-collab-active,
+  .quant-hall-screen-float,
+  .quant-hall-core-pulse,
+  .quant-hall-orbit-active {
+    animation: none;
+  }
+}

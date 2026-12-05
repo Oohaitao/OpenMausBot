@@ -245,13 +245,15 @@ function useEquityScope(revision: number) {
   );
   const accounts = accountsQuery?.data?.accounts ?? [];
   const instruments = catalogQuery?.data?.instruments ?? [];
+  const researchPool = catalogQuery?.data?.research_pool;
   const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
-  const defaultInstrument = instruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && Boolean(item.baseline))
+  const defaultInstrument = instruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && item.research_eligible === true && Boolean(item.baseline))
+    ?? instruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && Boolean(item.baseline))
     ?? instruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE")
     ?? instruments[0];
   const instrument = instruments.find((item) => item.instrument_id === instrumentId) ?? defaultInstrument;
   return {
-    accountsQuery, catalogQuery, accounts, instruments, account, instrument,
+    accountsQuery, catalogQuery, accounts, instruments, researchPool, account, instrument,
     setAccountId, setInstrumentId,
   };
 }
@@ -260,6 +262,7 @@ function EquityScopeBar({ scope, onRefresh }: {
   scope: ReturnType<typeof useEquityScope>;
   onRefresh: () => void;
 }) {
+  const { tr } = useTr();
   return <div className="flex flex-wrap items-end gap-3">
     <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
       {t("quant.account")}
@@ -275,19 +278,23 @@ function EquityScopeBar({ scope, onRefresh }: {
         onChange={(event) => scope.setInstrumentId(event.target.value)}>
         {!scope.instrument && <option value="">—</option>}
         {scope.instruments.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">
-          {item.venue_symbol} · {item.venue} · {item.instrument_type}
+          {item.venue_symbol} · {item.venue} · {item.instrument_type}{item.research_eligible ? " ★" : ""}
         </option>)}
       </select>
     </label>
     <button type="button" onClick={onRefresh} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
       <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
     </button>
+    {scope.researchPool && <span className="rounded-md border border-hairline bg-card px-2.5 py-2 text-xs text-ink-secondary tabular-nums">
+      {tr("Research Pool", "动态研究池", "動態研究池")}: <strong className="text-ink">{scope.researchPool.baselines.length}</strong>
+    </span>}
   </div>;
 }
 
-function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelect }: {
+function FrozenRosterPanel({ accountId, instruments, researchPool, revision, rosterId, onSelect }: {
   accountId?: number;
   instruments: QuantInstrumentCatalog["instruments"];
+  researchPool?: QuantInstrumentCatalog["research_pool"];
   revision: number;
   rosterId: string;
   onSelect: (id: string) => void;
@@ -365,14 +372,20 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
             const baselineId = item.baseline!.instrument_id;
             return <label key={baselineId} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-hairline px-2 py-1 hover:bg-raised">
               <input type="checkbox" checked={selectedMembers.includes(baselineId)} onChange={() => toggleMember(baselineId)} />
-              <span translate="no">{underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})</span>
+              <span translate="no">{underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version}){item.research_eligible ? " ★" : ""}</span>
             </label>;
           })}
         </div> : <p className="text-ink-secondary">{t("quant.usEquity.noInstruments")}</p>}
-        <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !accountId || selectedMembers.length < 3}
-          onClick={() => void freezeRoster()}>
-          {tr("Freeze Baseline Roster", "冻结单基准名单", "凍結單基準名單")}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {researchPool && researchPool.baselines.length >= 3 && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy}
+            onClick={() => setSelectedMembers(researchPool.baselines.map((b) => b.instrument_id).slice(0, 24))}>
+            {tr("Select Research Pool Baselines", "一键勾选研究池基准", "一鍵勾選研究池基準")} ({Math.min(researchPool.baselines.length, 24)})
+          </button>}
+          <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !accountId || selectedMembers.length < 3}
+            onClick={() => void freezeRoster()}>
+            {tr("Freeze Baseline Roster", "冻结单基准名单", "凍結單基準名單")}
+          </button>
+        </div>
       </div>
     </div>
   </details>;
@@ -450,7 +463,7 @@ export function UsEquityFactorWorkspace() {
       <span className="text-xs text-ink-secondary">{factors.length} {tr("registered equity factors", "项已注册美股因子", "項已註冊美股因子")}</span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
-    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
+    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
     {(scope.accountsQuery?.error || scope.catalogQuery?.error || catalogQuery?.error || error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || catalogQuery?.error || scope.accountsQuery?.error || scope.catalogQuery?.error}
@@ -741,7 +754,7 @@ export function UsEquityStrategyWorkspace() {
       <span className="text-xs text-ink-secondary">{t("quant.usEquity.shadowDefaultNotice")}</span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
-    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
+    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
     {(error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error}
@@ -833,7 +846,14 @@ export function UsEquityStrategyWorkspace() {
     </form>
 
     <section className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("Strategy Versions, Shadow Approval & OOS Holdout", "策略版本、影子审批与未来留出 OOS", "策略版本、影子審批與未來留出 OOS")}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-ink">{tr("Strategy Pool, Approval & OOS Holdout", "策略池、策略审批与未来留出 OOS", "策略池、策略審批與未來留出 OOS")}</h3>
+        <div className="flex flex-wrap gap-2 text-xs text-ink-secondary tabular-nums">
+          <span>{tr("Total", "版本总数", "版本總數")}: <strong className="text-ink">{versionsQuery?.data ? versions.length : "—"}</strong></span>
+          <span>{tr("Approved", "已通过", "已通過")}: <strong className="text-ink">{versionsQuery?.data ? versions.filter((v) => v.state === "APPROVED").length : "—"}</strong></span>
+          <span>{tr("Draft", "草稿", "草稿")}: <strong className="text-ink">{versionsQuery?.data ? versions.filter((v) => v.state === "DRAFT").length : "—"}</strong></span>
+        </div>
+      </div>
       {versions.length ? <ul className="divide-y divide-hairline text-sm">
         {versions.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <button type="button" className={CONTROL} aria-pressed={activeVersion?.id === item.id}
@@ -845,12 +865,27 @@ export function UsEquityStrategyWorkspace() {
       </ul> : <p className="text-sm text-ink-secondary">{tr("No US_EQUITY strategy versions for this account yet.", "当前账户暂无美股策略版本。", "目前帳戶暫無美股策略版本。")}</p>}
 
       {readiness && <div className="space-y-3 rounded-lg border border-hairline p-3 text-sm">
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{readiness.version_state}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample ? "true" : "false"}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified ? "verified" : "unverified"}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Pool Admission", "策略池准入", "策略池准入")}</dt><dd translate="no">{readiness.live_admission?.state ?? (readiness.version_state === "APPROVED" ? "SHADOW_PROBATION" : "—")}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample == null ? "—" : readiness.replay.out_of_sample ? "true" : "false"}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified == null ? "—" : readiness.replay.funding_coverage_verified ? "verified" : "unverified"}</dd></div>
         </dl>
+        {readiness.metrics && Object.keys(readiness.metrics).length > 0 && <dl className="grid grid-cols-2 gap-2 border-t border-hairline/60 pt-2 text-xs tabular-nums sm:grid-cols-4">
+          {Object.entries(readiness.metrics)
+            .filter(([key, val]) => !key.toLowerCase().includes("hash") && (typeof val === "number" || typeof val === "string" || typeof val === "boolean"))
+            .slice(0, 8)
+            .map(([key, val]) => <div key={key}>
+              <dt className="text-ink-secondary" translate="no">{key}</dt>
+              <dd className="font-medium text-ink" translate="no">{typeof val === "number" ? (Number.isFinite(val) ? Number(val.toFixed(6)) : "—") : String(val)}</dd>
+            </div>)}
+        </dl>}
+        {readiness.holdout && <p className="text-xs text-ink-secondary" translate="no">
+          {tr("Future OOS Holdout", "未来留出 OOS 状态", "未來留出 OOS 狀態")}: {readiness.holdout.state ?? "—"}
+          {readiness.holdout.qualified != null ? ` · qualified=${String(readiness.holdout.qualified)}` : ""}
+          {readiness.holdout.out_of_sample != null ? ` · oos=${String(readiness.holdout.out_of_sample)}` : ""}
+        </p>}
         {(readiness.replay?.baseline || readiness.baseline || readiness.replay?.quote_conversion) && <p className="text-xs text-ink-secondary" translate="no">
           {(readiness.replay?.baseline ?? readiness.baseline) && <>
             baseline={(readiness.replay?.baseline ?? readiness.baseline)!.venue}:{(readiness.replay?.baseline ?? readiness.baseline)!.venue_symbol} (v{(readiness.replay?.baseline ?? readiness.baseline)!.version})
@@ -863,24 +898,19 @@ export function UsEquityStrategyWorkspace() {
         {readiness.gate_blockers.length > 0 && <p className="text-xs text-warning" translate="no">
           {tr("Shadow blockers", "影子阻断项", "影子阻斷項")}: {readiness.gate_blockers.join(", ")}
         </p>}
-        {readiness.live_admission && <p className="text-xs text-ink-secondary" translate="no">
-          {tr("Live admission", "实盘准入", "實盤准入")}: <strong className="text-ink">{readiness.live_admission.state}</strong>
-          {readiness.live_admission.blockers.length > 0 ? ` · ${readiness.live_admission.blockers.join(", ")}` : ""}
+        {readiness.live_admission && readiness.live_admission.blockers.length > 0 && <p className="text-xs text-ink-secondary" translate="no">
+          {tr("Live admission blockers", "实盘准入阻断项", "實盤准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
         </p>}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
             {tr("Submit Shadow Approval", "提交影子审批 (PASS_SHADOW)", "提交影子審批 (PASS_SHADOW)")}
           </button>
-          {readiness.live_admission && (() => {
+          {readiness.live_admission?.state === "READY_FOR_LIVE_REVIEW" && (() => {
             const hash = readiness.live_admission.formal_review_evidence?.evidence_hash ?? "";
-            const canSubmitFormal = Boolean(
-              readiness.dispatcher_configured
-              && readiness.live_admission.state === "READY_FOR_LIVE_REVIEW"
-              && /^[0-9a-f]{64}$/.test(hash),
-            );
+            const canSubmitFormal = Boolean(readiness.dispatcher_configured && /^[0-9a-f]{64}$/.test(hash));
             return <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !canSubmitFormal}
               onClick={() => void submitReview(hash)}>
-              {tr("Submit Formal Live Review (No Live Orders)", "提交正式准入评审 (PASS_LIVE_ELIGIBLE)", "提交正式准入評審 (PASS_LIVE_ELIGIBLE)")}
+              {tr("Submit Formal Live Admission", "提交实盘准入评审 (PASS_LIVE_ELIGIBLE)", "提交實盤准入評審 (PASS_LIVE_ELIGIBLE)")}
             </button>;
           })()}
           <label className="flex items-center gap-2 text-xs text-ink-secondary">{tr("Review Discussion ID", "审批讨论 ID", "審批討論 ID")}

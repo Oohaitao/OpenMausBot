@@ -1244,7 +1244,7 @@ export function ExchangeWorkspace() {
               setCreating(false); setManagedId((current) => current === item.id ? undefined : item.id);
             }}>{item.name}</button>, venue(item.exchange), item.environment, status(item.is_active),
           formatNumber(item.max_leverage), formatNumber(item.default_leverage),
-          item.bound_traders.map((account) => account.name).join(", ") || "—",
+          item.bound_traders.map((account) => account.name + (account.market_type ? ` (${account.market_type})` : "")).join(", ") || "—",
           <span className="break-all">{item.public_address}</span>,
         ] }))} />
     </Panel>}
@@ -1283,8 +1283,11 @@ function ConnectionProbe({ id }: { id: number }) {
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     {result && <div role="status">
       <Fields fields={[
-        ["trading.venueCapability", status(result.venue_capable)], ["trading.equity", formatNumber(result.equity)],
-        ["trading.availableBalance", formatNumber(result.available_balance)], ["trading.usedMargin", formatNumber(result.used_margin)],
+        ["trading.venueCapability", status(result.venue_capable)],
+        ["trading.equity", result.equity != null ? formatNumber(result.equity) + (result.balance_currency ? ` ${result.balance_currency}` : "") : "—"],
+        ["trading.availableBalance", formatNumber(result.available_balance)],
+        ["trading.usedMargin", formatNumber(result.used_margin)],
+        ["trading.state", [result.balance_scope, result.budget_complete === false ? "partial" : result.budget_complete === true ? "complete" : null].filter(Boolean).join(" · ") || null],
         ["trading.observedAt", formatTime(result.observed_at)],
       ]} />
     </div>}
@@ -1400,7 +1403,7 @@ function ConnectionLinks({ connection, revision, onChanged, onRemoved }: {
     {connection.bound_traders.length > 0 && <ul className="space-y-2 text-sm">
       {connection.bound_traders.map((account) => <li key={account.id + "/" + account.role}
         className="flex flex-wrap items-center gap-2">
-        <span>{account.name}</span>
+        <span>{account.name}{account.market_type ? ` (${account.market_type})` : ""}</span>
         {account.role === "execution" && <button type="button" className={CONTROL + " hover:bg-raised"} disabled={pending}
           onClick={() => void change("link", { account_id: account.id, bind: false })}>{t("trading.unlink")}</button>}
       </li>)}

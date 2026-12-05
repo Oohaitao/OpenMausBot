@@ -158,7 +158,7 @@ export function QuantPage() {
             {page === "risk" && <UsEquityRiskWorkspace />}
             {page === "attribution" && <UsEquityAttributionWorkspace />}
             {page === "exchanges" && <UsEquityExchangesWorkspace />}
-            {page === "trader" && <QuantAgentHall market="US_EQUITY" />}
+            {page === "trader" && <QuantAgentHall market="US_EQUITY" onSelectMarket={selectMarket} />}
             {(page === "signals" || page === "diagnostics") && <UsEquityPendingWorkspace page={page} />}
           </> : <>
             {page === "market" && <MarketWorkspace />}
@@ -169,7 +169,7 @@ export function QuantPage() {
             {page === "manual" && <ManualTradingWorkspace />}
             {page === "macro" && <MacroWorkspace />}
             {page === "signals" && <SignalWorkspace />}
-            {page === "trader" && <div className="space-y-6"><QuantAgentHall market="CRYPTO" /><TraderWorkspace /></div>}
+            {page === "trader" && <div className="space-y-6"><QuantAgentHall market="CRYPTO" onSelectMarket={selectMarket} /><TraderWorkspace /></div>}
             {page === "attribution" && <AttributionWorkspace />}
             {page === "exchanges" && <ExchangeWorkspace />}
             {page === "risk" && <RiskWorkspace />}
@@ -237,9 +237,25 @@ function resolveBaseline(members: QuantInstrument[]): QuantEquityBaseline | null
   return null;
 }
 
+function formatEquitySession(
+  session: QuantMarketSession | null | undefined,
+  unavailable: string,
+  tr: (en: string, cn: string) => string,
+): string {
+  const status = session?.session_status;
+  if (!status) return unavailable;
+  const label = status === "CONTINUOUS"
+    ? tr("CONTINUOUS (24/7 Perp)", "CONTINUOUS · 连续交易")
+    : status === "REGULAR"
+      ? tr("REGULAR (US Session)", "REGULAR · 常规美股时段")
+      : status;
+  return session.trade_date ? `${label} · ${session.trade_date}` : label;
+}
+
 function UsEquityMarketWorkspace() {
   const [selectedUnderlying, setSelectedUnderlying] = useState("");
   const [selectedExecutionId, setSelectedExecutionId] = useState("");
+  const [researchPoolOnly, setResearchPoolOnly] = useState(false);
   const [minutes, setMinutes] = useState<typeof EQUITY_MINUTES[number]>("240");
   const [hover, setHover] = useState<QuantEquityBar | null>(null);
   const [revision, refresh] = useState(0);
@@ -247,7 +263,11 @@ function UsEquityMarketWorkspace() {
     `${MARKET_API}/instruments?market_type=US_EQUITY`, revision, INSTRUMENT_LISTS,
   );
   const catalog = catalogQuery?.data;
-  const tradable = (catalog?.instruments ?? []).filter((entry) => entry.instrument_type !== "EQUITY_REFERENCE");
+  const researchPool = catalog?.research_pool;
+  const allTradable = (catalog?.instruments ?? []).filter((entry) => entry.instrument_type !== "EQUITY_REFERENCE");
+  const tradable = researchPoolOnly
+    ? allTradable.filter((entry) => entry.research_eligible === true)
+    : allTradable;
   const groups = new Map<string, QuantInstrument[]>();
   for (const entry of tradable) {
     const key = entry.underlying_id ?? entry.venue_symbol;
@@ -307,14 +327,19 @@ function UsEquityMarketWorkspace() {
   const basisRefDetail = basis?.reference_price != null && Number.isFinite(basis.reference_price)
     ? ` · ref ${numeric.format(basis.reference_price)}${basis.reference_quote_currency ? ` ${basis.reference_quote_currency}` : ""}`
     : "";
+  const basisObserved = typeof basis?.observed_at === "number" ? ` · ${time(basis.observed_at)}` : "";
   const basisText = basis && basis.basis != null && Number.isFinite(basis.basis) && !basisLegacy
-    ? `${percent.format(basis.basis)} (${basis.reference_kind ?? basis.status}${basisRefDetail})`
+    ? `${percent.format(basis.basis)} (${basis.reference_kind ?? basis.status}${basisRefDetail}${basisObserved})`
     : basis
       ? `${unavailable} (${basis.reference_kind ?? basis.status}${basis.status && basis.reference_kind && basis.status !== basis.reference_kind ? ` · ${basis.status}` : ""})`
       : unavailable;
-  const sessionText = session?.session_status
-    ? `${session.session_status}${session.trade_date ? ` · ${session.trade_date}` : ""}`
-    : unavailable;
+  const sessionText = formatEquitySession(session, unavailable, tr);
+  const baselineSessionText = canonicalData?.baseline_session
+    ? formatEquitySession(canonicalData.baseline_session, unavailable, tr)
+    : null;
+  const eligibleCount = allTradable.filter((entry) => entry.research_eligible === true).length;
+  const researchEligibleLabel = (value: boolean | undefined) =>
+    value === true ? tr("Eligible", "已入选研究池") : value === false ? tr("Not eligible", "未入选") : unavailable;
   const freshnessText = execData?.observed_at != null
     ? `${time(execData.observed_at)}${execData.stale ? ` · ${t("quant.stale")}` : ""}`
     : execution ? time(execution.observed_at) : unavailable;
@@ -347,12 +372,21 @@ function UsEquityMarketWorkspace() {
         {(canonicalData?.baseline_stale || canonicalData?.stale || execData?.stale) && <span className="rounded-md border border-warning/40 bg-card px-2 py-0.5 text-xs text-warning">{t("quant.stale")}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        <label className="flex min-h-10 items-center gap-1.5 rounded-lg border border-hairline bg-card px-2.5 text-xs text-ink-secondary">
+          <input type="checkbox" checked={researchPoolOnly}
+            onChange={(event) => { setResearchPoolOnly(event.target.checked); setSelectedUnderlying(""); setSelectedExecutionId(""); setHover(null); }} />
+          {tr("Research Pool", "仅看研究池")} ({catalog ? (researchPool?.baselines.length ?? eligibleCount) : "—"})
+        </label>
         <select aria-label={t("quant.usEquity.underlying")} className={CONTROL} value={activeUnderlying} disabled={!underlyingKeys.length}
           onChange={(event) => { setSelectedUnderlying(event.target.value); setSelectedExecutionId(""); setHover(null); }}>
           {!underlyingKeys.length && <option value="">—</option>}
-          {underlyingKeys.map((key) => <option key={key} value={key} translate="no">
-            {underlyingLabel(key, key)} ({groups.get(key)?.length ?? 0})
-          </option>)}
+          {underlyingKeys.map((key) => {
+            const members = groups.get(key) ?? [];
+            const hasEligible = members.some((entry) => entry.research_eligible === true);
+            return <option key={key} value={key} translate="no">
+              {underlyingLabel(key, key)} ({members.length}){hasEligible ? " ★" : ""}
+            </option>;
+          })}
         </select>
         <select aria-label={t("quant.period")} className={CONTROL} value={minutes}
           onChange={(event) => setMinutes(event.target.value as typeof minutes)}>
@@ -363,6 +397,18 @@ function UsEquityMarketWorkspace() {
         </button>
       </div>
     </div>
+    {researchPool && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-card px-4 py-2 text-xs text-ink-secondary tabular-nums">
+      <span>
+        <strong className="text-ink">{tr("Dynamic Research Pool", "动态研究池")}</strong>
+        {" · "}
+        {tr("Baselines", "基准标的")}: <strong className="text-ink">{researchPool.baselines.length}</strong>
+        {" · "}
+        {tr("Eligible instruments", "入选品种")}: <strong className="text-ink">{eligibleCount}</strong> / {allTradable.length}
+      </span>
+      <span translate="no">
+        vol ≥ {numeric.format(researchPool.thresholds.min_quote_volume)} ({researchPool.notional_unit}) · spread ≤ {numeric.format(researchPool.thresholds.max_spread_bps)} bps · depth ≥ {numeric.format(researchPool.thresholds.min_depth)}
+      </span>
+    </div>}
     {(catalogQuery?.error || canonicalQuery?.error || execQuery?.error || sessionQuery?.error) && (
       <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {catalogQuery?.error || canonicalQuery?.error || execQuery?.error || sessionQuery?.error}
@@ -386,7 +432,7 @@ function UsEquityMarketWorkspace() {
               <span translate="no">{baseline.venue} · {baseline.venue_symbol} · {baseline.instrument_type} ({baseline.quote_currency}) · v{baseline.version}</span>
               {" · "}
               {tr("Locked single canonical source", "已锁定唯一基准源")}
-              {canonicalData?.baseline_session?.session_status ? ` · ${canonicalData.baseline_session.session_status}` : ""}
+              {baselineSessionText ? ` · ${baselineSessionText}` : ""}
             </> : `${unavailable} · ${tr("No persisted canonical baseline mapping for this underlying", "该底层标的尚未配置持久化单基准映射")}`}
           </p>
         </div>
@@ -395,11 +441,12 @@ function UsEquityMarketWorkspace() {
         </span>
       </div>
 
-      <dl className="grid grid-cols-2 gap-3 border-y border-hairline/60 py-2.5 text-xs tabular-nums sm:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-3 border-y border-hairline/60 py-2.5 text-xs tabular-nums sm:grid-cols-6">
         <div><dt className="text-ink-secondary">{tr("Baseline Price", "基准价")}</dt><dd className="mt-0.5 font-medium text-ink">{num(canonicalData?.baseline_price ?? canonicalData?.price)}</dd></div>
         <div><dt className="text-ink-secondary">{t("quant.takerBuys")}</dt><dd className="mt-0.5 font-medium text-ink">{num(takerBuy)}</dd></div>
         <div><dt className="text-ink-secondary">{t("quant.takerSells")}</dt><dd className="mt-0.5 font-medium text-ink">{num(takerSell)}</dd></div>
         <div><dt className="text-ink-secondary">{t("quant.cvd")}</dt><dd className="mt-0.5 font-medium text-ink">{num(cvdVal)}</dd></div>
+        <div><dt className="text-ink-secondary">{tr("Native Flow Bars", "原生资金流样本")}</dt><dd className="mt-0.5 font-medium text-ink">{flows.length > 0 ? numeric.format(flows.length) : unavailable}</dd></div>
         <div><dt className="text-ink-secondary">{t("quant.usEquity.freshness")}</dt><dd className="mt-0.5 font-medium text-ink">{time(latestFlow?.observed_at ?? canonicalData?.observed_at ?? baseline?.selected_at)}</dd></div>
       </dl>
 
@@ -458,16 +505,17 @@ function UsEquityMarketWorkspace() {
             aria-pressed={execution.instrument_id === entry.instrument_id}
             onClick={() => setSelectedExecutionId(entry.instrument_id)}
             className="min-h-9 rounded-md px-3 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus" translate="no">
-            {entry.venue}{entry.dex ? `:${entry.dex}` : ""} · {entry.venue_symbol} · {entry.instrument_type}
+            {entry.venue}{entry.dex ? `:${entry.dex}` : ""} · {entry.venue_symbol} · {entry.instrument_type}{entry.research_eligible ? " ★" : ""}
           </button>)}
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-4 border-y border-hairline/60 py-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+      <dl className="grid grid-cols-2 gap-4 border-y border-hairline/60 py-3 text-sm sm:grid-cols-4 lg:grid-cols-7">
         <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.venue")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{execution.venue}{execution.dex ? ` · ${execution.dex}` : ""}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.productType")}</dt><dd className="mt-1 font-medium text-ink">{t(US_EQUITY_PRODUCT_LABELS[execution.instrument_type])}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.quoteCurrency")}</dt><dd className="mt-1 font-medium text-ink" translate="no">{execution.quote_currency ?? "—"}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.tokenRatio")}</dt><dd className="mt-1 font-medium text-ink tabular-nums">{execution.token_ratio == null ? "—" : numeric.format(execution.token_ratio)}</dd></div>
+        <div className="min-w-0"><dt className="text-xs text-ink-secondary">{tr("Research Pool", "研究池资格")}</dt><dd className="mt-1 font-medium text-ink">{researchEligibleLabel(execution.research_eligible)}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.dataStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[execution.data_status])}</dd></div>
         <div className="min-w-0"><dt className="text-xs text-ink-secondary">{t("quant.usEquity.executionStatus")}</dt><dd className="mt-1 font-medium text-ink">{t(INSTRUMENT_STATUS_LABELS[execution.execution_status])}</dd></div>
       </dl>
@@ -605,6 +653,7 @@ function UsEquityCollectionWorkspace() {
             <th className="p-2 text-start">{t("quant.venue")}</th>
             <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
             <th className="p-2 text-start">{tr("Canonical Baseline", "单基准映射")}</th>
+            <th className="p-2 text-start">{tr("Research Pool", "研究池")}</th>
             <th className="p-2 text-end">{t("collection.records")}</th>
             <th className="p-2 text-start">{t("collection.observed")}</th>
           </tr></thead>
@@ -625,7 +674,10 @@ function UsEquityCollectionWorkspace() {
                   {instrument.instrument_type === "EQUITY_REFERENCE" ? tr("Optional ref", "可选参考") : t("quant.usEquity.statusUnavailable")}
                 </span>}
               </td>
-              <td className="p-2 text-end">{coverage?.records ?? 0}</td>
+              <td className="p-2 text-xs text-ink-secondary">
+                {instrument.research_eligible === true ? tr("Eligible", "入选") : instrument.research_eligible === false ? "—" : t("quant.usEquity.statusUnavailable")}
+              </td>
+              <td className="p-2 text-end">{coverage?.records != null ? coverage.records : "—"}</td>
               <td className="p-2">{time(coverage?.latest)}</td>
             </tr>;
           })}</tbody>
@@ -647,8 +699,8 @@ function UsEquityCollectionWorkspace() {
             <td className="p-2">{task.id}</td>
             <td className="p-2 text-xs" translate="no">{task.instrument_id}</td>
             <td className="p-2 text-xs" translate="no">{task.status}{task.error_message ? ` · ${task.error_message}` : ""}</td>
-            <td className="p-2 text-end">{task.progress}%</td>
-            <td className="p-2 text-end">{task.bars_observed ?? 0}</td>
+            <td className="p-2 text-end">{task.progress != null ? `${task.progress}%` : "—"}</td>
+            <td className="p-2 text-end">{task.bars_observed != null ? task.bars_observed : "—"}</td>
             <td className="p-2">{time(task.updated_at)}</td>
           </tr>)}</tbody>
         </table></div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>}
