@@ -419,7 +419,8 @@ def system_diagnostics(level:Literal['INFO','WARNING','ERROR']|None=None,
 def market_instruments(market_type: MarketType,
                        venue: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
                        instrument_id: Annotated[str | None, Query(min_length=1, max_length=512)] = None):
-    return instrument_catalog(market_type, venue, instrument_id)
+    from services.canonical_market.source import catalog_with_equity_baselines
+    return catalog_with_equity_baselines(market_type, venue, instrument_id)
 
 
 @app.get('/market/instrument-data')
@@ -454,7 +455,7 @@ def market_catalog(source: MarketSource | None = None):
 class EquityBackfillRequest(BaseModel):
     market_type: Literal['US_EQUITY']
     instrument_id: str = Field(min_length=1,max_length=512)
-    days: Literal[1,3,7,30]
+    days: Literal[0,1,3,7,30,90,180,365]
 
 
 @app.post('/collection/equity-backfill')

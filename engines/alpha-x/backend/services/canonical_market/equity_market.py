@@ -14,7 +14,8 @@ from clickhouse_connect.driver.exceptions import ClickHouseError
 from database.connection import read_engine, collection_write_engine
 from database.clickhouse_connection import get_clickhouse_client
 from .source import (instrument_catalog, require_market_instrument, store_equity_instruments,
-                     market_session, store_market_sessions, NEW_YORK)
+                     market_session, store_market_sessions, NEW_YORK, equity_baseline,
+                     equity_baseline_bindings, initialize_equity_baselines)
 from .public_exchange import BinancePublic, HyperliquidPublic, AlpacaEquityPublic
 from .book_features import book_sample
 from .realtime_cache import instrument_cache_key, read_cache, write_cache
@@ -62,6 +63,18 @@ class EquityRepository(MarketDataRepository):
             LIMIT {limit:UInt32}
         """,parameters={'instrument':instrument,'start':int(start),'end':int(end),'known':int(time.time()) if known_at is None else int(known_at),'limit':limit}).named_results())[::-1]
 
+    def flows(self,instrument,start,end,limit=1000,known_at=None):
+        return list(self.client.query("""
+            SELECT toUnixTimestamp(ts) timestamp,taker_buy_volume,taker_sell_volume,
+                taker_buy_notional,taker_sell_notional,cvd_delta,
+                toUnixTimestamp(observed_at) observed_at,toUnixTimestamp(received_at) received_at
+            FROM equity_market.market_flow_1m FINAL
+            WHERE instrument_id={instrument:String} AND ts>=fromUnixTimestamp({start:Int64})
+              AND toUnixTimestamp(ts)+60<={end:Int64} AND received_at<=fromUnixTimestamp({known:Int64})
+            ORDER BY ts DESC LIMIT 1 BY ts LIMIT {limit:UInt32}
+        """,parameters={'instrument':instrument,'start':int(start),'end':int(end),
+                         'known':int(time.time()) if known_at is None else int(known_at),'limit':limit}).named_results())[::-1]
+
     def latest(self, table, instrument, end):
         if table not in ('market_asset_metrics','market_orderbook_1m','market_basis_1m'):
             raise ValueError('Unknown market projection')
@@ -98,6 +111,7 @@ def collect_bars(item, start, end, repo, client):
         raw_rows=client.equity_candles(item,start,until)
         received=int(time.time())
         existing={r['timestamp']:r for r in repo.bars(native,start,until,limit=window,known_at=received)}
+        existing_flows={r['timestamp']:r for r in repo.flows(native,start,until,limit=window,known_at=received)} if item['venue']=='binance' else {}
         for raw in raw_rows:
             r=asdict(raw) if not isinstance(raw,dict) else raw
             ts=int(r['timestamp'])
@@ -118,9 +132,13 @@ def collect_bars(item, start, end, repo, client):
                 buy,sell,bq,sq=(finite(r[k]) for k in ('taker_buy_volume','taker_sell_volume',
                                                     'taker_buy_notional','taker_sell_notional'))
                 if None not in (buy,sell,bq,sq) and min(buy,sell,bq,sq)>=0:
-                    flows.append(dict(**common,taker_buy_volume=buy,taker_sell_volume=sell,
+                    flow=dict(**common,taker_buy_volume=buy,taker_sell_volume=sell,
                         taker_buy_notional=bq,taker_sell_notional=sq,cvd_delta=buy-sell,
-                        buy_trade_count=None,sell_trade_count=None))
+                        buy_trade_count=None,sell_trade_count=None)
+                    prior=existing_flows.get(ts)
+                    if not prior or any(prior[k]!=flow[k] for k in ('taker_buy_volume','taker_sell_volume',
+                            'taker_buy_notional','taker_sell_notional','cvd_delta')):
+                        flows.append(flow)
         count+=repo.records('market_klines_1m',bars)
         repo.records('market_flow_1m',flows)
         start=until
@@ -168,17 +186,21 @@ def refresh_catalog():
     if os.getenv('BINANCE_EQUITY_MARKET_DATA_KEY'):
         sources.append(('binance-spot',lambda:BinancePublic().equity_token_catalog(
             os.environ['BINANCE_EQUITY_MARKET_DATA_KEY'])['instruments']))
-    for feed in filter(None,os.getenv('ALPACA_EQUITY_FEEDS','').split(',')):
-        sources.append(('alpaca-'+feed,lambda feed=feed:AlpacaEquityPublic(feed).equity_catalog()))
-    outcomes={}
+    outcomes={}; discovered=[]
     for name,fetch in sources:
         try:
             items=fetch()
             with collection_write_engine().begin() as conn:
                 store_equity_instruments(conn,items)
+            discovered.extend(items)
             outcomes[name]={'count':len(items),'status':'available'}
         except COLLECTION_ERRORS as e:
             outcomes[name]={'status':'unavailable','error':type(e).__name__}
+    # Only select new bindings after Binance discovery succeeded. A Hyperliquid
+    # failure does not prevent known Binance products from being initialized.
+    if outcomes.get('binance',{}).get('status')=='available':
+        with collection_write_engine().begin() as conn:
+            initialize_equity_baselines(conn,discovered)
     write_cache('market:collector:US_EQUITY:catalog',outcomes,7200)
     return outcomes
 
@@ -264,7 +286,9 @@ def store_binance_funding_window(repo,item,rows,start,end,received,limit=100):
 
 def collect_recent_equities():
     repo=EquityRepository()
-    items=instrument_catalog(MARKET)['instruments']
+    items=[i for i in instrument_catalog(MARKET)['instruments'] if i['venue'] in ('binance','hyperliquid')
+           and i['instrument_type']!='EQUITY_REFERENCE']
+    bindings=equity_baseline_bindings()
     end=int(time.time())//60*60
     if any(i['quote_currency']=='USDT' for i in items):
         try:
@@ -276,8 +300,11 @@ def collect_recent_equities():
         key=instrument_cache_key(MARKET,native,'collection')
         try:
             client=provider(item)
-            collect_bars(item,end-300,end,repo,client)
-            count=len(repo.bars(native,end-300,end,limit=5))
+            baseline=equity_baseline(item,bindings=bindings,catalog=items)
+            is_baseline=bool(baseline and baseline['instrument_id']==native)
+            if is_baseline:
+                collect_bars(item,end-300,end,repo,client)
+            count=len(repo.bars(native,end-300,end,limit=5)) if is_baseline else 0
             sample=collect_observation(item,repo,client)
             if isinstance(client,AlpacaEquityPublic) and not read_cache(instrument_cache_key(MARKET,native,'calendar')):
                 import_calendar(item,client)
@@ -301,18 +328,6 @@ def collect_recent_equities():
                             'bars_observed':count,'received_at':int(time.time())},180)
         except COLLECTION_ERRORS as e:
             write_cache(key,{'status':'unavailable','error':type(e).__name__,'received_at':int(time.time())},180)
-    # Compute only from synchronized persisted observations; use the explicitly configured reference feed.
-    feed=os.getenv('ALPACA_EQUITY_BASIS_FEED','')
-    if feed:
-        refs={i['underlying_id']:i for i in items if i['venue']=='alpaca-'+feed and i['instrument_type']=='EQUITY_REFERENCE'}
-        for item in items:
-            ref=refs.get(item['underlying_id'])
-            if ref and item['instrument_type']!='EQUITY_REFERENCE':
-                try:
-                    store_latest_basis(item,ref,repo,end)
-                except COLLECTION_ERRORS as error:
-                    write_cache(instrument_cache_key(MARKET,item['instrument_id'],'basis_error'),
-                                {'status':'unavailable','error':type(error).__name__},180)
     write_cache('market:collector:US_EQUITY:worker',{'observed_at':int(time.time()),'instrument_count':len(items)},180)
 
 
@@ -320,16 +335,21 @@ def equity_market_read(instrument, *, end=None, minutes=240):
     item=require_market_instrument(MARKET,instrument)
     now=int(time.time());end=min(end or now,now)
     repo=EquityRepository()
-    bars=repo.bars(instrument,end-minutes*60,end,limit=minutes,known_at=end)
+    baseline=equity_baseline(item)
+    canonical=baseline['instrument_id'] if baseline else None
+    bars=repo.bars(canonical,end-minutes*60,end,limit=minutes,known_at=end) if canonical else []
+    flows=repo.flows(canonical,end-minutes*60,end,limit=minutes,known_at=end) if canonical else []
+    # Native execution price is never borrowed from another venue's candle.
+    native_bar=bars[-1] if bars and canonical==instrument else None
     session=market_session(MARKET,instrument,end)
     ticker=read_cache(instrument_cache_key(MARKET,instrument,'ticker')) if end==now else {}
-    if ticker and ticker.get('observed_at',now)>end:
+    if ticker and (ticker.get('observed_at',now)>end or ticker.get('received_at',now)>end):
         ticker={}
-    latest=bars[-1] if bars else None
+    latest=native_bar
     observed=ticker.get('observed_at') if ticker else latest['observed_at'] if latest else None
     stale=observed is None or end-observed>120
     basis=repo.latest('market_basis_1m',instrument,end)
-    if basis and (end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS or
+    if basis and (basis['reference_instrument_id'].startswith('US_EQUITY/alpaca-') or end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS or
                   market_session(MARKET,basis['reference_instrument_id'],end)['session_status'] not in OPEN_SESSIONS):
         basis={**basis,'basis':None,'status':'stale'}
 
@@ -337,7 +357,10 @@ def equity_market_read(instrument, *, end=None, minutes=240):
         'as_of':end,'observed_at':observed,'received_at':ticker.get('received_at') if ticker else latest['received_at'] if latest else None,
         'stale':stale,'price':ticker.get('price') if ticker else latest['close'] if latest else None,
         'price_kind':ticker.get('price_kind') if ticker else 'CLOSED_BAR' if latest else None,
-        'session':session,'ticker':ticker or None,'klines':bars,
+        'session':session,'ticker':ticker or None,'klines':bars,'flows':flows,
+        'baseline':baseline,'baseline_price':bars[-1]['close'] if bars else None,
+        'baseline_stale':not bars or end-bars[-1]['observed_at']>120,
+        'baseline_session':market_session(MARKET,canonical,end) if canonical else None,
         'metrics':repo.latest('market_asset_metrics',instrument,end),
         'orderbook':repo.latest('market_orderbook_1m',instrument,end),
         'basis':basis,
@@ -457,12 +480,25 @@ def enqueue_equity_backfill(instrument, days):
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
         return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
     end=int(time.time())//60*60
-    start=end-days*86400
+    start=end-days*86400 if days else None
     with collection_write_engine().begin() as conn:
+        requested=instrument
         item=require_market_instrument(MARKET,instrument,connection=conn)
+        baseline=equity_baseline(item,connection=conn)
+        if not baseline:
+            return {'state':'UNAVAILABLE','reason':'EQUITY_BASELINE_NOT_CONFIGURED'}
+        instrument=baseline['instrument_id']
+        item=require_market_instrument(MARKET,instrument,connection=conn)
+        if item['venue']=='binance' and item['venue_metadata'].get('onboardDate'):
+            listing=int(item['venue_metadata']['onboardDate'])//60000*60
+            start=listing if start is None else max(start,listing)
+        elif start is None and item['venue']=='binance':
+            return {'state':'UNAVAILABLE','reason':'EQUITY_LISTING_START_UNCONFIRMED'}
         if item['venue']=='hyperliquid':
             # Venue retains at most 5000 recent candles. Do not promise unavailable history.
-            start=max(start,end-5000*60)
+            start=end-5000*60 if start is None else max(start,end-5000*60)
+        if start>=end:
+            return {'state':'UNAVAILABLE','reason':'EQUITY_HISTORY_WINDOW_EMPTY'}
         row=conn.execute(text("""
             INSERT INTO quant_equity_backfill_tasks(instrument_id,start_at,end_at,next_at)
             VALUES (:id,:start,:end,:start)
@@ -476,7 +512,7 @@ def enqueue_equity_backfill(instrument, days):
                 WHERE instrument_id=:id AND status IN ('pending','running')
             """),{'id':instrument}).mappings().one()
             state='EXISTING'
-    return {'state':state,'market_type':MARKET,'instrument_id':instrument,**dict(row)}
+    return {'state':state,'market_type':MARKET,'requested_instrument_id':requested,'baseline':baseline,**dict(row)}
 
 
 def process_equity_backfill():
@@ -493,6 +529,9 @@ def process_equity_backfill():
         start=job['next_at'];end=min(start+1000*60,job['end_at'])
         try:
             item=require_market_instrument(MARKET,job['instrument_id'],connection=conn)
+            baseline=equity_baseline(item,connection=conn)
+            if not baseline or baseline['instrument_id']!=item['instrument_id']:
+                raise ValueError('EQUITY_BACKFILL_NOT_BASELINE')
             repo=EquityRepository()
             collect_bars(item,start,end,repo,provider(item))
             count=len(repo.bars(item['instrument_id'],start,end,limit=1000))
@@ -514,6 +553,10 @@ def process_equity_backfill():
 
 def equity_collection_status(instrument=None,days=7):
     items=instrument_catalog(MARKET,instrument=instrument)['instruments']
+    bindings=equity_baseline_bindings()
+    catalog=instrument_catalog(MARKET)['instruments'] if instrument else items
+    baselines={i['instrument_id']:equity_baseline(i,bindings=bindings,catalog=catalog) for i in items}
+    job_instrument=(baselines.get(instrument) or {}).get('instrument_id') if instrument else None
     now=int(time.time())
     repo=EquityRepository()
     counts=list(repo.client.query("""
@@ -530,11 +573,12 @@ def equity_collection_status(instrument=None,days=7):
             FROM quant_equity_backfill_tasks
             WHERE (CAST(:id AS text) IS NULL OR instrument_id=:id)
             ORDER BY id DESC LIMIT 30
-        """),{'id':instrument}).mappings()]
+        """),{'id':job_instrument or instrument}).mappings()]
     return {'market_type':MARKET,'as_of':now,'days':days,
             'worker':read_cache('market:collector:US_EQUITY:worker') or None,
             'catalog':read_cache('market:collector:US_EQUITY:catalog') or None,
-            'instruments':[{'instrument':i,'coverage':by_id.get(i['instrument_id']),
+            'instruments':[{'instrument':i,'baseline':baselines[i['instrument_id']],
+                'coverage':by_id.get((baselines[i['instrument_id']] or {}).get('instrument_id')),
                 'collection':read_cache(instrument_cache_key(MARKET,i['instrument_id'],'collection')) or None}
                 for i in items],'backfill_tasks':[{**j,'progress':round(100*(j['next_at']-j['start_at'])/(j['end_at']-j['start_at']),2),
                 'coverage_confirmed':False} for j in jobs]}

@@ -74,6 +74,76 @@ def require_market_instrument(market_type: MarketType, instrument: str, *, conne
     return items[0]
 
 
+EQUITY_BASELINE_PREFIX = 'equity.baseline.'
+
+
+def equity_baseline_candidates(items):
+    """Choose initial sources only, never silently replace an existing binding."""
+    eligible=[i for i in items if i['market_type']=='US_EQUITY' and i.get('underlying_id')
+              and i['venue'] in SOURCES and i['instrument_type'] in ('PERPETUAL','TOKENIZED_EQUITY')
+              and i.get('quote_currency')]
+    ranked=sorted(eligible,key=lambda i:(i['venue']!='binance',i['instrument_type']!='PERPETUAL',
+                                         i['instrument_id']))
+    result={}
+    for item in ranked:
+        result.setdefault(item['underlying_id'],item)
+    return result
+
+
+def equity_baseline_bindings(*,connection=None):
+    if connection is None:
+        with read_engine().connect() as conn:
+            return equity_baseline_bindings(connection=conn)
+    rows=connection.execute(text("SELECT key,value FROM system_configs WHERE key LIKE :prefix"),
+                            {'prefix':EQUITY_BASELINE_PREFIX+'%'}).all()
+    return {r[0][len(EQUITY_BASELINE_PREFIX):]:json.loads(r[1]) for r in rows}
+
+
+def initialize_equity_baselines(connection,items):
+    """Persist an initial source once; do not replace it on subsequent catalog refreshes."""
+    for underlying,item in equity_baseline_candidates(items).items():
+        value={'instrument_id':item['instrument_id'],'version':1,'selected_at':int(time())}
+        connection.execute(text("""
+            INSERT INTO system_configs(key,value) VALUES (:key,:value)
+            ON CONFLICT (key) DO NOTHING
+        """),{'key':EQUITY_BASELINE_PREFIX+underlying,'value':json.dumps(value)})
+
+
+def equity_baseline(item,*,connection=None,bindings=None,catalog=None):
+    """Resolve the same canonical price/flow identity for any execution instrument."""
+    underlying=item.get('underlying_id')
+    if item['market_type']!='US_EQUITY' or not underlying or item['instrument_type']=='EQUITY_REFERENCE':
+        return None
+    if bindings is None:
+        bindings=equity_baseline_bindings(connection=connection)
+    binding=bindings.get(underlying)
+    if not binding:
+        return None
+    if catalog is None:
+        catalog=instrument_catalog('US_EQUITY',instrument=binding['instrument_id'],
+                                   connection=connection)['instruments']
+    baseline=next((i for i in catalog if i['instrument_id']==binding['instrument_id']),None)
+    if (not baseline or baseline['underlying_id']!=underlying or baseline['market_type']!='US_EQUITY'
+            or baseline['venue'] not in SOURCES or baseline['instrument_type']=='EQUITY_REFERENCE'):
+        return None
+    return {'instrument_id':baseline['instrument_id'],'underlying_id':underlying,
+            'venue':baseline['venue'],'venue_symbol':baseline['venue_symbol'],
+            'instrument_type':baseline['instrument_type'],'quote_currency':baseline['quote_currency'],
+            'version':binding['version'],'selected_at':binding['selected_at']}
+
+
+
+def catalog_with_equity_baselines(market_type,venue=None,instrument=None):
+    with read_engine().connect() as connection:
+        result=instrument_catalog(market_type,venue,instrument,connection=connection)
+        if market_type=='US_EQUITY':
+            bindings=equity_baseline_bindings(connection=connection)
+            catalog=instrument_catalog(market_type,connection=connection)['instruments']
+            result['instruments']=[{**item,'baseline':equity_baseline(item,bindings=bindings,catalog=catalog)}
+                                   for item in result['instruments']]
+        return result
+
+
 def equity_underlying_id(ticker):
     if ticker not in US_EQUITY_CANDIDATES:
         raise ValueError('Not an approved research candidate')

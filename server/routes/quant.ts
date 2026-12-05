@@ -325,7 +325,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/signals/replay": { upstream: "/signals/replay", body: signalReplay },
   "/api/quant/factors/snapshot-freeze": { upstream: "/factors/snapshot-freeze", body: freezeFactorSnapshot, account: true },
   "/api/quant/factors/effectiveness-recompute": { upstream: "/factors/effectiveness-recompute", body: recomputeFactorEffectiveness },
-  "/api/quant/collection/equity-backfill": {upstream:"/collection/equity-backfill",body:z.object({market_type:z.literal("US_EQUITY"),instrument_id:z.string().min(1).max(512),days:z.union([z.literal(1),z.literal(3),z.literal(7),z.literal(30)])}).strict()},
+  "/api/quant/collection/equity-backfill": {upstream:"/collection/equity-backfill",body:z.object({market_type:z.literal("US_EQUITY"),instrument_id:z.string().min(1).max(512),days:z.union([z.literal(0),z.literal(1),z.literal(3),z.literal(7),z.literal(30),z.literal(90),z.literal(180),z.literal(365)])}).strict()},
   "/api/quant/collection/backfill": { upstream: "/collection/backfill", body: backfillRequest },
   "/api/quant/collection/recent": { upstream: "/collection/recent", body: collectionSource },
   "/api/quant/collection/retention-cleanup": { upstream: "/collection/retention-cleanup", body: collectionRetention },

@@ -102,3 +102,45 @@ class EquityCycleTest(TestCase):
         self.assertEqual(summary['unvalued_equity_orders'],1)
         self.assertFalse(summary['coverage_complete'])
         self.assertIsNone(observed_equity_exposure([{'status':'partial',**result}],241)['observed_limit_order_notional_usd'])
+
+    def test_baseline_is_shared_and_persisted_source_does_not_switch(self):
+        from services.canonical_market.source import equity_baseline_candidates,equity_baseline,initialize_equity_baselines
+        native={**ITEM,'underlying_id':'US_EQUITY/US/NVDA','quote_currency':'USDT'}
+        hl={**native,'instrument_id':'US_EQUITY/hyperliquid/PERPETUAL/xyz%3ANVDA',
+            'venue':'hyperliquid','venue_symbol':'xyz:NVDA','quote_currency':'USD'}
+        external={**native,'instrument_id':'external','instrument_type':'EQUITY_REFERENCE','venue':'alpaca-iex'}
+        items=[hl,external,native]
+        self.assertEqual(equity_baseline_candidates(items),{native['underlying_id']:native})
+        conn=MagicMock()
+        initialize_equity_baselines(conn,items)
+        self.assertEqual(conn.execute.call_count,1)
+        self.assertIn('ON CONFLICT (key) DO NOTHING',str(conn.execute.call_args.args[0]))
+        bindings={native['underlying_id']:{'instrument_id':native['instrument_id'],'version':1,'selected_at':1}}
+        a=equity_baseline(native,bindings=bindings,catalog=items)
+        b=equity_baseline(hl,bindings=bindings,catalog=items)
+        self.assertEqual(a,b)
+        self.assertIsNone(equity_baseline(hl,bindings=bindings,catalog=[hl]))
+        self.assertIsNone(equity_baseline(external,bindings=bindings,catalog=items))
+
+    def test_market_read_shares_chart_but_never_borrows_execution_price(self):
+        from services.canonical_market import equity_market as market
+        item={**ITEM,'underlying_id':'US_EQUITY/US/NVDA','quote_currency':'USDT'}
+        hl={**item,'instrument_id':'US_EQUITY/hyperliquid/PERPETUAL/xyz%3ANVDA',
+            'venue':'hyperliquid','venue_symbol':'xyz:NVDA','quote_currency':'USD'}
+        baseline={'instrument_id':item['instrument_id'],'venue':'binance','version':1}
+        repo=MagicMock()
+        repo.bars.return_value=[{'close':100,'observed_at':120,'received_at':120}]
+        repo.flows.return_value=[{'timestamp':60,'cvd_delta':10}]
+        repo.latest.return_value=None
+        with patch.object(market.time,'time',return_value=120),patch.object(market,'require_market_instrument',return_value=hl),patch.object(
+                market,'equity_baseline',return_value=baseline),patch.object(market,'EquityRepository',return_value=repo),patch.object(
+                market,'market_session',return_value={'session_status':'REGULAR'}),patch.object(market,'read_cache',return_value={}):
+            result=market.equity_market_read(hl['instrument_id'],minutes=1)
+        self.assertEqual(result['baseline_price'],100)
+        self.assertEqual(result['klines'],repo.bars.return_value)
+        self.assertEqual(result['flows'],repo.flows.return_value)
+        self.assertIsNone(result['price'])
+        self.assertTrue(result['stale'])
+        self.assertFalse(result['baseline_stale'])
+        self.assertEqual(repo.bars.call_args.args[0],item['instrument_id'])
+        self.assertEqual(repo.flows.call_args.args[0],item['instrument_id'])

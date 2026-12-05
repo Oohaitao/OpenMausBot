@@ -9,6 +9,18 @@ export const QUANT_INSTRUMENT_TYPES = ["SPOT", "TOKENIZED_EQUITY", "PERPETUAL", 
 export type QuantMarketType = typeof QUANT_MARKET_TYPES[number];
 export type QuantInstrumentType = typeof QUANT_INSTRUMENT_TYPES[number];
 
+/** Stable single-source research identity; not an execution authorization. */
+export interface QuantEquityBaseline {
+  instrument_id: string;
+  underlying_id: string;
+  venue: string;
+  venue_symbol: string;
+  instrument_type: QuantInstrumentType;
+  quote_currency: string;
+  version: number;
+  selected_at: number;
+}
+
 /** Venue identifies an actual trading or data venue; QuantSource remains the legacy market source. */
 export interface QuantInstrument {
   instrument_id: string;
@@ -28,6 +40,7 @@ export interface QuantInstrument {
   data_status: "available" | "unavailable";
   execution_status: "unavailable" | "not_configured" | "available";
   venue_metadata?: Record<string, unknown>;
+  baseline?: QuantEquityBaseline | null;
 }
 
 export interface QuantInstrumentCatalog {
@@ -81,6 +94,13 @@ export interface QuantEquityInstrumentData {
   session: QuantMarketSession;
   ticker: Record<string, unknown> | null;
   klines: QuantEquityBar[];
+  baseline: QuantEquityBaseline | null;
+  baseline_price: number | null;
+  baseline_stale: boolean;
+  baseline_session: QuantMarketSession | null;
+  flows: Array<{timestamp:number; taker_buy_volume:number|null; taker_sell_volume:number|null;
+    taker_buy_notional:number|null; taker_sell_notional:number|null; cvd_delta:number|null;
+    observed_at:number; received_at:number}>;
   metrics: Record<string, unknown> | null;
   orderbook: Record<string, unknown> | null;
   basis: ({ basis: number | null; status: string; reference_instrument_id: string; ts: number } & Record<string, unknown>) | null;
