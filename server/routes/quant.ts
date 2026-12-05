@@ -214,7 +214,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     quantity:z.number().refine(v=>v!==0),leverage:z.number().int().min(1).max(100),
     stop_loss:z.number().positive(),take_profit:z.number().positive()}).strict()},
   "/api/quant/trading/equity-shadow-action": {upstream:"/trading/equity-shadow-action",account:true,body:z.object({
-    account_id:signalId,id:z.uuid(),expected_revision:z.number().int().positive(),action:z.enum(["CANCEL","EXIT"])}).strict()},
+    account_id:signalId,id:z.uuid(),expected_revision:z.number().int().positive(),action:z.enum(["CANCEL","EXIT","REDUCE"]),fraction:z.number().positive().max(1).optional()}).strict()},
   "/api/quant/trading/equity-shadow-reconcile": {upstream:"/trading/equity-shadow-reconcile",account:true,body:z.object({
     account_id:signalId}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
@@ -336,6 +336,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/account-deletion-receipts": {upstream:"/trading/account-deletion-receipts",query:z.object({}).strict(),account:true},
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
+  "/api/quant/trading/equity-review": {upstream:"/trading/equity-review",query:strategyAccount.extend({plan_id:z.uuid()}),account:true},
   "/api/quant/trading/equity-portfolio": {upstream:"/trading/equity-portfolio",query:strategyAccount.extend({market_type:z.literal("US_EQUITY")}),account:true},
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/portfolio-stream": { upstream: "/trading/portfolio-stream", query: strategyAccount, account: true },

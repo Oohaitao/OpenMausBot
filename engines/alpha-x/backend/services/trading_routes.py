@@ -148,6 +148,15 @@ def write_equity_shadow_reconcile(x_quant_user_id:OwnerId,draft:EquityShadowReco
         raise HTTPException(409,str(error)) from None
 
 
+@router.get('/equity-review')
+def read_equity_review(x_quant_user_id:OwnerId,account_id:AccountId,plan_id:UUID):
+    from services.trading_plans.shadow_portfolio import read_equity_review as read_review
+    try:
+        return read_review(x_quant_user_id,account_id,plan_id)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
+
+
 @router.get('/equity-portfolio')
 def read_equity_portfolio(x_quant_user_id:OwnerId,account_id:AccountId,market_type:Literal['US_EQUITY']):
     from services.trading_plans.shadow_portfolio import read_equity_shadow_portfolio

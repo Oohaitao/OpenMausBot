@@ -69,7 +69,7 @@ def tick(token_budget):
                 JOIN users u ON u.id=a.user_id JOIN adaptive_trading_plans p ON p.account_id=a.id
                 WHERE a.market_type='US_EQUITY' AND a.execution_mode='SHADOW'
                   AND NOT a.is_deleted AND u.is_active='true' AND p.market_type='US_EQUITY'
-                  AND (p.state IN ('ENTRY_PENDING','POSITION_OPEN','EXIT_PENDING')
+                  AND (p.state IN ('ENTRY_PENDING','POSITION_OPEN','POSITION_MANAGING','EXIT_PENDING')
                     OR (p.state='CLOSED' AND p.payload->>'instrument_type'='PERPETUAL'
                         AND p.payload->>'funding_status' IS DISTINCT FROM 'COMPLETE'))
             """)).mappings().all()

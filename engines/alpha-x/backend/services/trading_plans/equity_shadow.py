@@ -21,13 +21,13 @@ from services.evidence_hash import canonical_json, digest
 from services.trading_risk_policy import equity_entry_limits, configured_limits
 from services.trading_settings import trading_write_engine
 from .plan_state import transition
-from .position_kernel import decimal, apply_funding
+from .position_kernel import decimal, apply_funding, authorize_action
 from .shadow_fills import equity_accounting_fill, protection_exit
 from .shadow_portfolio import plans_for_account, equity_shadow_assets, equity_marks
 from .shadow_reconciliation import _update_payload
 
 MARKET='US_EQUITY'
-ACTIVE=('ENTRY_PENDING','POSITION_OPEN','EXIT_PENDING')
+ACTIVE=('ENTRY_PENDING','POSITION_OPEN','POSITION_MANAGING','EXIT_PENDING')
 
 
 class EquityShadowIntent(BaseModel):
@@ -136,6 +136,76 @@ def quantity_valid(item,quantity):
             raise ValueError('EQUITY_QUANTITY_PRECISION')
     else:
         raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
+
+
+def reduction_quantity(item,ledger,fraction):
+    from decimal import ROUND_DOWN
+    held=abs(decimal(ledger['quantity']))
+    part=decimal(fraction)
+    if not 0<part<=1 or not held:
+        raise ValueError('EQUITY_REDUCTION_FRACTION_INVALID')
+    if part==1:
+        return held
+    meta=item['venue_metadata']
+    if item['venue']=='hyperliquid' and meta.get('szDecimals') is not None:
+        step=decimal(10)**(-int(meta['szDecimals']))
+    elif item['venue']=='binance':
+        filters=meta.get('filters',[])
+        lot=next((f for f in filters if f['filterType']=='MARKET_LOT_SIZE' and decimal(f['stepSize'])>0),None)
+        lot=lot or next((f for f in filters if f['filterType']=='LOT_SIZE'),None)
+        if not lot:
+            raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
+        step=decimal(lot['stepSize'])
+    else:
+        raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
+    q=(held*part/step).to_integral_value(rounding=ROUND_DOWN)*step
+    quantity_valid(item,q)
+    if q>=held:
+        raise ValueError('EQUITY_PARTIAL_REDUCTION_REQUIRED')
+    quantity_valid(item,held-q)
+    return q
+
+
+def queue_reduction(connection,owner,account,plan,item,fraction,now,*,decision=None):
+    payload=plan['payload']
+    ledger=payload['fill_ledger']
+    if plan['state'] not in ('POSITION_OPEN','POSITION_MANAGING') or payload.get('pending_position_action'):
+        raise ValueError('EQUITY_POSITION_ACTION_PENDING')
+    authorize_action(ledger,'REDUCE',plan['origin_strategy_version_id'],payload['holding_policy'],now)
+    if now-ledger['last_action_at']<payload['holding_policy']['min_action_interval_seconds']:
+        raise ValueError('EQUITY_POSITION_ACTION_COOLDOWN')
+    q=reduction_quantity(item,ledger,fraction)
+    if q==abs(decimal(ledger['quantity'])):
+        return transition(connection,owner,account,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
+            {'exit_requested_at':now,'exit_reason':'SIGNAL_LOSS' if decision else 'OWNER_EXIT',
+             'management_decision':decision},expected_revision=plan['revision'])
+    pending={'action':'REDUCE','quantity':str(q),'at':now,'id':f"{plan['id']}:reduce:{plan['revision']+1}",
+             'decision':decision}
+    return transition(connection,owner,account,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_QUEUED',
+        {'pending_position_action':pending},expected_revision=plan['revision'])
+
+
+def queue_auto_reduction(owner,account,plan_id,revision,version,instrument,fraction,decision):
+    with trading_write_engine().begin() as connection:
+        row=account_lock(connection,owner,account)
+        if row['is_active']!='true' or not auto_enabled(connection,account) or time.time()>=decision['deadline']:
+            raise ValueError('EQUITY_AUTO_CYCLE_EXPIRED_OR_DISABLED')
+        evidence,review,_=approved(connection,owner,account,version,instrument)
+        if (evidence['definition_hash']!=decision['definition_hash'] or review!=decision['review_id']
+                or evidence['evaluation_id']!=decision['evaluation_id']):
+            raise ValueError('EQUITY_AUTO_APPROVAL_CHANGED')
+        rules=evidence['definition']['management_rules']
+        if not rules['reduce_on_signal_loss'] or decimal(fraction)!=decimal(rules['reduction_fraction']):
+            raise ValueError('EQUITY_REDUCTION_POLICY_CHANGED')
+        plan=connection.execute(text("""
+            SELECT * FROM adaptive_trading_plans WHERE id=:id AND account_id=:account
+              AND market_type='US_EQUITY' AND execution_mode='SHADOW' FOR UPDATE
+        """),dict(id=plan_id,account=account)).mappings().one_or_none()
+        if (plan is None or plan['revision']!=revision or plan['origin_strategy_version_id']!=version
+                or plan['payload']['instrument_id']!=instrument):
+            raise ValueError('EQUITY_PLAN_REVISION_CONFLICT')
+        item=require_market_instrument(MARKET,instrument,connection=connection)
+        return response(queue_reduction(connection,owner,account,dict(plan),item,fraction,int(time.time()),decision=decision))
 
 
 def response(plan):
@@ -278,14 +348,49 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
     return ledger,'UNAVAILABLE',missing
 
 
-def closed_funding_status(item,ledger,repo,through,known_at,missing):
-    """Prove a closed Binance position using one complete official query window.
+def funding_window_keys(windows,start,through):
+    """Union complete half-open windows; reject holes and conflicting overlaps.
 
-    The collector records only non-truncated, valid responses. A receipt must
-    cover the entire exposure interval, including the closing timestamp, and
-    every settlement in that interval must have an exact ledger receipt.
-    Multi-window stitching and other venues remain unavailable.
+    Times are milliseconds. A window is authoritative only for its own
+    interval; an event at the closing timestamp must also be covered.
     """
+    lo,hi=start*1000,through*1000+1
+    intervals=[]
+    for row in windows:
+        if not row['response_hash']:
+            continue
+        left,right=row['start_ms'],row['end_ms']
+        if left>=right or right<=lo or left>=hi:
+            continue
+        events=set()
+        for key in row['event_keys']:
+            stamp,kind=key.split(':',1)
+            ms=int(stamp)
+            if not left<=ms<right:
+                return None
+            if lo<ms<hi:
+                if ms%1000 or kind not in ('Regular','Special'):
+                    return None
+                events.add((ms,kind))
+        intervals.append((max(lo,left),min(hi,right),events))
+    cursor=lo
+    for left,right,_ in sorted(intervals,key=lambda r:(r[0],r[1])):
+        if left>cursor:
+            return None
+        cursor=max(cursor,right)
+    if cursor<hi:
+        return None
+    expected=set().union(*(events for _,_,events in intervals))
+    # An event missing from another authoritative window covering that
+    # instant is a correction/conflict, not evidence of complete accounting.
+    for left,right,events in intervals:
+        if any(left<=ms<right and (ms,kind) not in events for ms,kind in expected):
+            return None
+    return expected
+
+
+def closed_funding_status(item,ledger,repo,through,known_at,missing):
+    """Prove closed Binance exposure with consistent, complete official windows."""
     if item['instrument_type']!='PERPETUAL':
         return 'NOT_APPLICABLE'
     if item['venue']!='binance' or missing or decimal(ledger['quantity'])!=0:
@@ -294,26 +399,22 @@ def closed_funding_status(item,ledger,repo,through,known_at,missing):
     if not start<through<=known_at:
         return 'UNAVAILABLE'
     windows=list(repo.client.query("""
-        SELECT event_keys,response_hash
+        SELECT toUnixTimestamp64Milli(starts_at) AS start_ms,
+            toUnixTimestamp64Milli(ends_at) AS end_ms,event_keys,response_hash
         FROM equity_market.market_funding_windows
         WHERE instrument_id={instrument:String}
-          AND starts_at<=fromUnixTimestamp({start:Int64})
-          AND ends_at>fromUnixTimestamp({end:Int64})
-          AND received_at>=fromUnixTimestamp({end:Int64})
+          AND starts_at<=fromUnixTimestamp({end:Int64})
+          AND ends_at>fromUnixTimestamp({start:Int64})
+          AND received_at>=ends_at
           AND received_at<=fromUnixTimestamp({known:Int64})
-        ORDER BY received_at DESC,response_hash DESC LIMIT 1
+        ORDER BY starts_at,ends_at,received_at DESC,response_hash DESC
+        LIMIT 1 BY starts_at,ends_at
     """,parameters={'instrument':item['instrument_id'],'start':start,
         'end':through,'known':known_at}).named_results())
-    if not windows or not windows[0]['response_hash']:
+    events=funding_window_keys(windows,start,through)
+    if events is None:
         return 'UNAVAILABLE'
-    expected=set()
-    for key in windows[0]['event_keys']:
-        stamp,kind=key.split(':',1)
-        ms=int(stamp)
-        if start*1000<ms<=through*1000:
-            if ms%1000 or kind not in ('Regular','Special'):
-                return 'UNAVAILABLE'
-            expected.add(f"{item['instrument_id']}:{ms//1000}:{kind}")
+    expected={f"{item['instrument_id']}:{ms//1000}:{kind}" for ms,kind in events}
     receipts=ledger.get('funding_receipts',[])
     actual={r['receipt_id'] for r in receipts}
     if len(actual)!=len(receipts) or actual!=expected:
@@ -353,7 +454,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
         fx,spread,book=market_cost(item,repo,at)
     except ValueError:
         return wait_for(connection,plan,'EQUITY_EXECUTION_COST_UNAVAILABLE')
-    q=decimal(payload['reserved_quantity']);sign=1 if q>0 else -1
+    q=decimal(payload['reserved_quantity'] if state=='ENTRY_PENDING' else payload['fill_ledger']['quantity']);sign=1 if q>0 else -1
     leverage=payload['leverage'];version=plan['origin_strategy_version_id']
     common=dict(instrument=item,quantity=abs(q),half_spread=spread,slippage=payload['slippage'],
                 fee_rate=payload['fee_rate'],quote_to_usd=fx,direction=sign,leverage=leverage,strategy_version_id=version)
@@ -410,7 +511,39 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                             {'exit_reason':reason},expected_revision=plan['revision'])
         return transition(connection,owner,aid,plan,'CLOSED','SHADOW_ORDER_SIMULATED',{
             'position':None,'fill_ledger':ledger,'closed_at':filled_at,'exit_reason':reason,
-            'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,**funding},expected_revision=plan['revision'])
+            'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,'pending_position_action':None,**funding},expected_revision=plan['revision'])
+    pending=plan['payload'].get('pending_position_action')
+    if pending and at>pending['at']:
+        if pending.get('decision') and not auto_enabled(connection,aid):
+            return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
+                {'pending_position_action':None,'next_bar_at':at+60,'fill_ledger':funded,
+                 'reconciliation_blocker':'EQUITY_AUTO_DISABLED',**funding},expected_revision=plan['revision'])
+        qty=decimal(pending['quantity'])
+        # Adverse-first protective exits above supersede a pending reduction.
+        # Only actual native liquidity may support a simulated partial fill.
+        if qty>decimal(book['bid_depth_avg'] if sign>0 else book['ask_depth_avg']):
+            return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
+                {'pending_position_action':None,'next_bar_at':at+60,'fill_ledger':funded,
+                 'reconciliation_blocker':'EQUITY_REDUCTION_DEPTH_UNAVAILABLE',**funding},expected_revision=plan['revision'])
+        authorize_action(funded,'REDUCE',version,payload['holding_policy'],at)
+        if not 0<qty<abs(decimal(funded['quantity'])):
+            raise ValueError('EQUITY_REDUCTION_QUANTITY_CHANGED')
+        try:
+            close_fx,close_spread,close_book=market_cost(item,repo,at+60)
+        except ValueError:
+            return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
+                {'pending_position_action':None,'next_bar_at':at+60,'fill_ledger':funded,
+                 'reconciliation_blocker':'EQUITY_REDUCTION_COST_UNAVAILABLE',**funding},expected_revision=plan['revision'])
+        if qty>decimal(close_book['bid_depth_avg'] if sign>0 else close_book['ask_depth_avg']):
+            return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
+                {'pending_position_action':None,'next_bar_at':at+60,'fill_ledger':funded,
+                 'reconciliation_blocker':'EQUITY_REDUCTION_DEPTH_UNAVAILABLE',**funding},expected_revision=plan['revision'])
+        reduced=equity_accounting_fill(funded,action='REDUCE',reference_price=bar['close'],
+            at=at+60,fill_id=pending['id'],**{**common,'quantity':qty,'quote_to_usd':close_fx,'half_spread':close_spread})
+        position={**plan['payload']['position'],'quantity':float(decimal(reduced['quantity']))}
+        return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_ORDER_SIMULATED',
+            {'position':position,'fill_ledger':reduced,'pending_position_action':None,
+             'next_bar_at':at+60,'reconciliation_blocker':None,**funding},expected_revision=plan['revision'])
     return _update_payload(connection,plan,{'next_bar_at':at+60,'fill_ledger':funded,'reconciliation_blocker':None,**funding})
 
 
@@ -453,11 +586,12 @@ def reconcile(owner,account_id):
 
 
 class EquityShadowAction(BaseModel):
-    model_config=ConfigDict(extra='forbid')
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
     account_id:int=Field(gt=0,le=2147483647)
     id:UUID
     expected_revision:int=Field(ge=1)
-    action:Literal['CANCEL','EXIT']
+    action:Literal['CANCEL','EXIT','REDUCE']
+    fraction:float|None=Field(default=None,gt=0,le=1)
 
 
 def action(owner,request):
@@ -469,10 +603,17 @@ def action(owner,request):
         """),dict(id=str(request.id),account=request.account_id)).mappings().one_or_none()
         if plan is None or plan['revision']!=request.expected_revision:
             raise ValueError('EQUITY_PLAN_REVISION_CONFLICT')
+        if request.action=='REDUCE':
+            if request.fraction is None:
+                raise ValueError('EQUITY_REDUCTION_FRACTION_REQUIRED')
+            item=require_market_instrument(MARKET,plan['payload']['instrument_id'],connection=connection)
+            return response(queue_reduction(connection,owner,request.account_id,dict(plan),item,request.fraction,int(time.time())))
+        if request.fraction is not None:
+            raise ValueError('EQUITY_UNEXPECTED_REDUCTION_FRACTION')
         if request.action=='CANCEL' and plan['state']=='ENTRY_PENDING':
             state,event,changes='CANCELLED','PENDING_ENTRY_CANCELLED',{'margin_budget':0,'fee_reserve_usd':0}
-        elif request.action=='EXIT' and plan['state']=='POSITION_OPEN':
-            state,event,changes='EXIT_PENDING','PLAN_EXIT_REQUESTED',{'exit_requested_at':int(time.time()),'exit_reason':'OWNER_EXIT'}
+        elif request.action=='EXIT' and plan['state'] in ('POSITION_OPEN','POSITION_MANAGING'):
+            state,event,changes='EXIT_PENDING','PLAN_EXIT_REQUESTED',{'exit_requested_at':int(time.time()),'exit_reason':'OWNER_EXIT','pending_position_action':None}
         else:
             raise ValueError('EQUITY_PLAN_ACTION_UNAVAILABLE')
         return response(transition(connection,owner,request.account_id,dict(plan),state,event,changes,

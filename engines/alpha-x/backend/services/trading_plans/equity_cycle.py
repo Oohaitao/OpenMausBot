@@ -33,7 +33,7 @@ class EquityAnalysis(Strict):
 
 class EquityDecision(Strict):
     snapshot_id:str
-    action:Literal['PROPOSE_ENTRY','WAIT']
+    action:Literal['PROPOSE_ENTRY','PROPOSE_REDUCE','WAIT']
     reason:str=Field(min_length=1,max_length=1200)
 
 
@@ -57,13 +57,19 @@ def signal_facts(dsl,series,bars,cutoff):
         proof=max(matching,key=lambda r:r['available_at']) if matching else None
         value=proof['value'] if proof else None
         facts.append({'name':rule.name,'period':'1m','value':value,
-                      'satisfied':not rule.required or satisfied(rule,value),'snapshot':proof})
+                      'required':rule.required,'satisfied':not rule.required or satisfied(rule,value),'snapshot':proof})
     regime=classify_regime(facts)
     ranges=[max(b['high']-b['low'],abs(b['high']-a['close']),abs(b['low']-a['close']))
             for a,b in zip(bars,bars[1:])]
     atr=sum(ranges)/14
     ready=all(f['satisfied'] for f in facts) and regime in dsl.regime_allow and dsl.direction!='observe' and atr>0
     return {'ready':ready,'regime':regime,'factors':facts,'atr':atr,'bar_at':last,'close':bars[-1]['close']}
+
+
+def observed_signal_loss(signal):
+    required=[f for f in signal['factors'] if f['required']]
+    return bool(required and all(f['snapshot'] is not None and f['value'] is not None for f in required)
+                and any(not f['satisfied'] for f in required))
 
 
 def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,request_id,version):
@@ -123,7 +129,11 @@ def run(owner,account,version,instrument,*,token_budget):
         evidence,review,cost=shadow.approved(connection,owner,account,version,instrument)
         dsl=StrategyDSL.model_validate(evidence['definition'])
         plans=plans_for_account(connection,account)
-        if any(p['payload'].get('instrument_id')==instrument and p['state'] in shadow.ACTIVE+('RECONCILIATION_REQUIRED',) for p in plans):
+        active=[p for p in plans if p['payload'].get('instrument_id')==instrument
+                and p['state'] in shadow.ACTIVE+('RECONCILIATION_REQUIRED',)]
+        held=active[0] if len(active)==1 and active[0]['state'] in ('POSITION_OPEN','POSITION_MANAGING') else None
+        if active and (held is None or held['origin_strategy_version_id']!=version
+                or held['payload'].get('pending_position_action') or held['payload'].get('origin')!='AUTONOMOUS_SHADOW'):
             return {'status':'POSITION_EXISTS'}
         if dsl.signal_timeframe!='1m' or dsl.execution_timeframe!='1m' or any(r.period!='1m' for r in dsl.factor_requirements):
             return {'status':'UNAVAILABLE','reason':'EQUITY_AUTO_TIMEFRAME_UNSUPPORTED'}
@@ -139,36 +149,54 @@ def run(owner,account,version,instrument,*,token_budget):
         repo=EquityRepository()
         bars=repo.bars(instrument,cutoff-1800,cutoff,limit=30,known_at=cutoff)
         signal=signal_facts(dsl,data['series'],bars,cutoff)
-        if not signal['ready']:
+        if held:
+            # Missing factor evidence is not a negative signal. Reduction is
+            # allowed only for an observed failed required condition.
+            loss=observed_signal_loss(signal)
+            if not (loss and dsl.management_rules.reduce_on_signal_loss and dsl.holding_policy.allow_reduce):
+                outcome={'status':'WAIT','reason':'EQUITY_REDUCTION_SIGNAL_NOT_READY','signal':signal}
+                return outcome
+        elif not signal['ready']:
             outcome={'status':'WAIT','reason':'EQUITY_SIGNAL_NOT_READY','signal':signal}
             return outcome
         market=equity_market_read(instrument,minutes=15)
         now=market['as_of']
         if (market['stale'] or not market['ticker'] or market['session']['session_status'] not in OPEN_SESSIONS
-                or (market['basis'] or {}).get('status')!='available'
+                or (not held and (market['basis'] or {}).get('status')!='available')
                 or market_session('US_EQUITY',instrument,signal['bar_at'],cutoff)['session_status'] not in OPEN_SESSIONS):
             raise ValueError('EQUITY_AUTO_MARKET_EVIDENCE_UNAVAILABLE')
         fx,spread,_=shadow.market_cost(item,repo,now)
-        intent=entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,identity,version)
+        if held:
+            fraction=dsl.management_rules.reduction_fraction
+            qty=shadow.reduction_quantity(item,held['payload']['fill_ledger'],fraction)
+            candidate={'action':'REDUCE','plan_id':held['id'],'revision':held['revision'],
+                       'quantity':str(qty),'fraction':fraction}
+        else:
+            intent=entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,identity,version)
+            candidate=intent.model_dump(mode='json')
         envelope={'cycle_id':str(identity),'snapshot_id':str(identity),'execution_mode':'SHADOW',
                   'market_type':'US_EQUITY','instrument_id':instrument,'deadline':cutoff+60}
         facts={'snapshot_id':str(identity),'market_type':'US_EQUITY','instrument_id':instrument,
                'execution_mode':'SHADOW','strategy_version_id':version,'signal':signal,
                'market':{k:market[k] for k in ('as_of','price','session','basis','klines','metrics','orderbook')},
-               'candidate':intent.model_dump(mode='json'),'authority':'SHADOW_ONLY_CONFIRM_OR_WAIT'}
+               'candidate':candidate,'authority':'SHADOW_ONLY_CONFIRM_OR_WAIT'}
         analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,facts,EquityAnalysis,token_budget=token_budget//2)
         if analysis.snapshot_id!=envelope['snapshot_id'] or analysis.assessment!='SUPPORT':
             outcome={'status':'WAIT','reason':'ANALYSIS_WAIT','analysis_run_id':analysis_id}
             return outcome
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,'analysis':analysis.model_dump()},
                                            EquityDecision,token_budget=token_budget//2)
-        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!='PROPOSE_ENTRY':
+        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!=('PROPOSE_REDUCE' if held else 'PROPOSE_ENTRY'):
             outcome={'status':'WAIT','reason':'DECISION_WAIT','decision_run_id':decision_id}
             return outcome
         cycle={'cycle_id':str(identity),'deadline':envelope['deadline'],'evaluation_id':evidence['evaluation_id'],
                'definition_hash':evidence['definition_hash'],'review_id':review,'reference_price':market['price'],
                'analysis_run_id':analysis_id,'decision_run_id':decision_id,'signal':signal,'facts_hash':digest(facts)}
-        outcome={'status':'PLAN_CREATED','plan':shadow.submit(owner,intent,cycle=cycle)}
+        if held:
+            outcome={'status':'REDUCTION_QUEUED','plan':shadow.queue_auto_reduction(owner,account,held['id'],
+                held['revision'],version,instrument,fraction,cycle)}
+        else:
+            outcome={'status':'PLAN_CREATED','plan':shadow.submit(owner,intent,cycle=cycle)}
         return outcome
     except (ValueError,HTTPException,SQLAlchemyError,ClickHouseError,RedisError,KeyError,OSError) as error:
         outcome={'status':'UNAVAILABLE','reason':str(error) if isinstance(error,ValueError) else type(error).__name__}

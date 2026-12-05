@@ -95,7 +95,7 @@ class EquityShadowTest(unittest.TestCase):
             {'receipt_id':ITEM['instrument_id']+':120:Regular'},
             {'receipt_id':ITEM['instrument_id']+':120:Special'}]}
         self.repo.client.query.return_value.named_results.return_value=[
-            {'event_keys':['60000:Regular','120000:Regular','120000:Special','181000:Regular'],
+            {'start_ms':60000,'end_ms':240000,'event_keys':['60000:Regular','120000:Regular','120000:Special','181000:Regular'],
              'response_hash':'observed-response'}]
         self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[]),'COMPLETE')
         incomplete={**ledger,'funding_receipts':ledger['funding_receipts'][:1]}
@@ -110,9 +110,50 @@ class EquityShadowTest(unittest.TestCase):
         self.repo.client.query.return_value.named_results.return_value=[]
         self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[]),'UNAVAILABLE')
         self.repo.client.query.return_value.named_results.return_value=[
-            {'event_keys':[],'response_hash':'empty-official-response'}]
+            {'start_ms':60000,'end_ms':240000,'event_keys':[],'response_hash':'empty-official-response'}]
         self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,240,[]),'COMPLETE')
         self.assertEqual(s.closed_funding_status(perp,ledger,self.repo,180,179,[]),'UNAVAILABLE')
+
+    def test_funding_windows_adjacent_overlap_and_gap(self):
+        def window(start,end,events=()):
+            return {'start_ms':start*1000,'end_ms':end*1000,'event_keys':list(events),'response_hash':'proof'}
+        first=window(60,120,['90000:Regular'])
+        second=window(120,181,['120000:Special','180000:Regular'])
+        self.assertEqual(s.funding_window_keys([first,second],60,180),
+                         {(90000,'Regular'),(120000,'Special'),(180000,'Regular')})
+        self.assertIsNone(s.funding_window_keys([first,window(121,181)],60,180))
+        self.assertIsNone(s.funding_window_keys([first,window(120,180)],60,180))
+        consistent=window(80,181,['90000:Regular','120000:Special'])
+        self.assertEqual(s.funding_window_keys([first,consistent],60,180),
+                         {(90000,'Regular'),(120000,'Special')})
+        self.assertIsNone(s.funding_window_keys([first,window(80,181)],60,180))
+        self.assertIsNone(s.funding_window_keys([first,window(120,181,['119000:Regular'])],60,180))
+
+    def test_partial_reduction_then_protection_closes_remaining(self):
+        from services.trading_plans.shadow_portfolio import equity_review_evidence
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        opened['payload']['holding_policy'].update(max_additions=0,min_action_interval_seconds=0,
+                                                   leverage_cap=1,allow_reduce=True)
+        managing=s.queue_reduction(None,1,1,opened,ITEM,.5,120)
+        self.assertEqual(managing['state'],'POSITION_MANAGING')
+        self.assertEqual(Decimal(managing['payload']['pending_position_action']['quantity']),1)
+        self.repo.bars.return_value=[{'timestamp':180,'open':100,'high':105,'low':95,'close':102}]
+        managing['payload']['next_bar_at']=180
+        reduced=s.reconcile_plan(None,1,ACCOUNT,managing,self.repo,240)
+        self.assertEqual(Decimal(reduced['payload']['fill_ledger']['quantity']),1)
+        self.assertIsNone(reduced['payload']['pending_position_action'])
+        self.repo.bars.return_value=[{'timestamp':240,'open':100,'high':125,'low':85,'close':102}]
+        closed=s.reconcile_plan(None,1,ACCOUNT,reduced,self.repo,300)
+        self.assertEqual(closed['state'],'CLOSED')
+        self.assertEqual(Decimal(closed['payload']['fill_ledger']['quantity']),0)
+        report=equity_review_evidence(closed)
+        self.assertEqual(report['status'],'available')
+        self.assertFalse(report['memory_write_authorized'])
+        self.assertEqual(report['net_pnl_usd'],closed['payload']['fill_ledger']['realized_net_pnl'])
+        self.assertEqual(report['attribution']['status'],'RECONCILED')
+        self.assertEqual([f['action'] for f in report['fills']],['OPEN','REDUCE','CLOSE'])
+        closed['payload']['funding_status']='UNAVAILABLE'
+        self.assertIsNone(equity_review_evidence(closed)['net_pnl_usd'])
 
 if __name__=='__main__':
     unittest.main()

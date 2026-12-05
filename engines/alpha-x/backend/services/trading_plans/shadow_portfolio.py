@@ -126,7 +126,8 @@ def equity_shadow_assets(plans, initial_capital, marks):
             'strategy_version_id':plan['origin_strategy_version_id'],'revision':plan['revision'],
             'created_at':payload.get('created_at_epoch'),'orders_authorized':False,
             'next_bar_at':payload.get('next_bar_at'),'reconciliation_blocker':payload.get('reconciliation_blocker'),
-            'funding_status':payload.get('funding_status'),'funding_missing_observations':payload.get('funding_missing_observations',[])})
+            'funding_status':payload.get('funding_status'),'funding_missing_observations':payload.get('funding_missing_observations',[]),
+            'pending_position_action':payload.get('pending_position_action')})
     cash=decimal(initial_capital)+realized-used-reserved
     equity=decimal(initial_capital)+realized+unrealized
     return {'currency':'USD','initial_capital':str(decimal(initial_capital)),
@@ -185,3 +186,52 @@ def equity_marks(connection,plans,now):
         if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(quote['price'])>0:
             marks[identifier]=str(decimal(quote['price'])*decimal(fx))
     return marks
+
+def equity_review_evidence(plan):
+    """Reproduce account-private simulated cash-flow attribution, not strategy alpha."""
+    from services.evidence_hash import digest
+    from .position_kernel import attribute, decimal
+    p=plan['payload']
+    if p.get('market_type')!='US_EQUITY' or plan['execution_mode']!='SHADOW':
+        raise ValueError('EQUITY_REVIEW_SCOPE_MISMATCH')
+    ledger=p.get('fill_ledger')
+    complete=bool(plan['state']=='CLOSED' and ledger and not decimal(ledger['quantity'])
+                  and p.get('funding_status') in ('COMPLETE','NOT_APPLICABLE'))
+    attribution=attribute(ledger) if ledger else None
+    reconciled=bool(complete and attribution and attribution['status']=='RECONCILED'
+                    and decimal(attribution['unallocated_funding_paid'])==0)
+    facts={'plan_id':plan['id'],'strategy_version_id':plan['origin_strategy_version_id'],
+           'revision':plan['revision'],'instrument_id':p['instrument_id'],'origin':p.get('origin'),
+           'state':plan['state'],'opened_at':ledger.get('opened_at') if ledger else None,
+           'closed_at':p.get('closed_at'),'exit_reason':p.get('exit_reason'),
+           'review_id':p.get('review_id'),'evaluation_id':p.get('evaluation_id'),
+           'definition_hash':p.get('definition_hash'),'funding_status':p.get('funding_status'),
+           'fills':ledger.get('fills',[]) if ledger else [],
+           'funding_receipts':ledger.get('funding_receipts',[]) if ledger else [],
+           'decision_evidence':p.get('decision_evidence'),
+           'attribution':attribution,'net_pnl_usd':ledger['realized_net_pnl'] if reconciled else None}
+    return {'market_type':'US_EQUITY','execution_mode':'SHADOW','status':'available' if reconciled else 'partial',
+            'interpretation':'SIMULATED_CASH_FLOW_NOT_CAUSAL_ALPHA','evidence_hash':digest(facts),
+            'performance_eligible':False,'memory_write_authorized':False,'orders_authorized':False,**facts}
+
+
+def read_equity_review(owner,account_id,plan_id):
+    from database.connection import read_engine
+    from services.account_scope import require_owned_account
+    with read_engine().connect() as connection:
+        require_owned_account(account_id,owner,connection=connection,market_type='US_EQUITY')
+        plan=connection.execute(text("""
+            SELECT * FROM adaptive_trading_plans WHERE id=:id AND account_id=:account
+              AND market_type='US_EQUITY' AND execution_mode='SHADOW'
+        """),{'id':str(plan_id),'account':account_id}).mappings().one_or_none()
+        if plan is None:
+            raise ValueError('EQUITY_REVIEW_PLAN_UNAVAILABLE')
+        report=equity_review_evidence(plan)
+        events=[dict(r) for r in connection.execute(text("""
+            SELECT event_type,occurred_at,available_at,payload
+            FROM adaptive_engine_events WHERE owner_id=:owner AND account_id=:account
+              AND target_type='plan' AND target_id=:id
+              AND payload->>'market_type'='US_EQUITY'
+            ORDER BY occurred_at,id
+        """),{'owner':owner,'account':account_id,'id':str(plan_id)}).mappings()]
+    return {**report,'account_id':account_id,'events':events}

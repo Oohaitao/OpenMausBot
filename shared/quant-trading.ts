@@ -336,7 +336,8 @@ export interface QuantEquityShadowPortfolio {
     reference_price:Money;stop_loss:Money;margin:Money;fee_reserve_usd:Money}[];
   orders: {id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
     state:string;execution_mode:"SHADOW";strategy_version_id:string;revision:number;created_at:number|null;orders_authorized:false;
-    next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[]}[];
+    next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[];
+    pending_position_action?:{action:"REDUCE";quantity:Money;at:number;id:string;decision?:Record<string,unknown>|null}|null}[];
   fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
     fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
 }
@@ -370,4 +371,18 @@ export interface QuantMarketCapitalObservation {
     orders?:{venue:string;venue_symbol:string;dex:string|null;order_id:string;quantity:Money;price:Money;
       reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null}[];
   }[];
+}
+
+export interface QuantEquityReview {
+  market_type:"US_EQUITY"; execution_mode:"SHADOW"; account_id:number;
+  plan_id:string; strategy_version_id:string; revision:number; instrument_id:string;
+  origin:string|null; state:string; status:"available"|"partial";
+  opened_at:number|null; closed_at:number|null; exit_reason:string|null;
+  review_id:string|null; evaluation_id:string|null; definition_hash:string|null;
+  funding_status:string|null; net_pnl_usd:Money;
+  interpretation:"SIMULATED_CASH_FLOW_NOT_CAUSAL_ALPHA"; evidence_hash:string;
+  performance_eligible:false; memory_write_authorized:false; orders_authorized:false;
+  fills:Record<string,unknown>[]; funding_receipts:Record<string,unknown>[];
+  attribution:Record<string,unknown>|null; decision_evidence:Record<string,unknown>|null;
+  events:{event_type:string;occurred_at:number;available_at:number;payload:Record<string,unknown>}[];
 }

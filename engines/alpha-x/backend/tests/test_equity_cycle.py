@@ -4,7 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 from unittest import TestCase
 from unittest.mock import patch, MagicMock
-from services.trading_plans.equity_cycle import signal_facts, entry_intent
+from services.trading_plans.equity_cycle import signal_facts, entry_intent, observed_signal_loss
 from services.trading_market_capital import equity_position_marks, observed_equity_exposure
 from services.canonical_market.equity_market import store_binance_funding_window
 from services.strategy_schema import FactorRule
@@ -79,3 +79,9 @@ class EquityCycleTest(TestCase):
         self.assertFalse(summary['coverage_complete'])
         self.assertIsNone(observed_equity_exposure(identities,221)['observed_gross_usd'])
         self.assertIsNone(observed_equity_exposure([],200)['observed_gross_usd'])
+
+    def test_missing_factor_is_not_a_reduction_signal(self):
+        missing=signal_facts(strategy(),[],bars(),1020)
+        self.assertFalse(observed_signal_loss(missing))
+        failed=signal_facts(strategy(),[{'name':'TEST','items':[{'timestamp':900,'available_at':961,'value':0}]}],bars(),1020)
+        self.assertTrue(observed_signal_loss(failed))
