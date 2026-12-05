@@ -93,6 +93,20 @@ const optionalSymbol = symbol.refine((value) => value.length <= 20).optional();
 const signalId = z.number().int().positive().max(2_147_483_647);
 const memoryRecall = z.object({ account_id: signalId, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/), source,
   as_of: signalId, training_cutoff: signalId, limit: z.number().int().min(1).max(8).optional(), question: z.string().optional() }).strict();
+const epochSeconds = z.number().int().min(1).max(253_402_300_799);
+const epochQuery = z.string().regex(/^[1-9][0-9]{0,11}$/);
+const equityInstrument = z.string().startsWith("US_EQUITY/").max(512);
+const equityWindow = z.object({ account_id: signalId, instrument_id: equityInstrument, start: epochSeconds, end: epochSeconds }).strict();
+const evidenceDate = z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
+const corporateActionWindow = equityWindow.omit({ start: true, end: true }).extend({
+  start_date: evidenceDate, end_date: evidenceDate,
+});
+const equityResearch = equityWindow.extend({ topic_key: z.enum(["ES01", "ES02", "ES03", "ES04", "ES05", "ES06", "ES07", "ES08", "ES09", "ES10"]),
+  names: z.array(factorName).min(1).max(12), reference_instrument_id: equityInstrument.optional(),
+  benchmark_instrument_id: equityInstrument.optional(), fee_rate: z.number().min(0).max(.01),
+  slippage: z.number().min(0).max(.01), cost_source: z.string().min(1).max(500),
+  research_goal: z.string().min(1).max(4500), strategy: z.record(z.string(), z.unknown()).optional(),
+});
 const signalCondition = z.record(z.string(), z.unknown());
 const signalDefinition = z.object({
   id: signalId.optional(), signal_name: z.string().trim().min(1).max(100),
@@ -254,6 +268,14 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/memory/revoke": {upstream:"/memory/revoke",body:z.object({account_id:signalId,memory_id:z.uuid()}).strict(),account:true},
   "/api/quant/memory/retire-index": { upstream: "/memory/retire-index", body: z.object({ account_id: signalId, request_id: z.uuid().optional() }).strict(), account: true },
   "/api/quant/memory/research-candidate": { upstream: "/memory/research-candidate", body: researchCancel, account: true },
+  "/api/quant/news/equity-corporate-actions/collect": { upstream: "/news/equity-corporate-actions/collect",
+    account: true, body: corporateActionWindow },
+  "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true,
+    body: z.object({ request_id: z.uuid(), request: equityResearch }).strict() },
+  "/api/quant/news/equity-sec/collect": { upstream: "/news/equity-sec/collect", body: equityWindow, account: true },
+  "/api/quant/factors/equity/evidence": { upstream: "/factors/equity/evidence", account: true,
+    body: equityWindow.extend({ names: z.array(factorName).min(1).max(50),
+      reference_instrument_id: equityInstrument.optional(), benchmark_instrument_id: equityInstrument.optional() }) },
   "/api/quant/news/macro": { upstream: "/news/macro", body: z.object({ account_id: signalId,
     hours: z.number().int().min(1).max(168).optional(), retry_job_id: z.uuid().optional() }).strict(), account: true },
   "/api/quant/news/macro-schedule": { upstream: "/news/macro-schedule", body: z.object({ account_id: signalId, enabled: z.boolean(),
@@ -381,6 +403,25 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/market/snapshots": { upstream: "/market/snapshots", query: snapshotsQuery, account: true },
   "/api/quant/market/evidence": { upstream: "/market/evidence", query: evidenceQuery, account: true },
   "/api/quant/factors/catalog": { upstream: "/factors/catalog", query: z.object({ include_inactive: z.literal("1").optional() }).strict(), account: "ifLinked" },
+  "/api/quant/news/equity-corporate-actions": { upstream: "/news/equity-corporate-actions", account: true,
+    query: strategyAccount.extend({ instrument_id: equityInstrument, start_date: evidenceDate, end_date: evidenceDate,
+      as_of: epochQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }) },
+  "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true, query: strategyResearchJob },
+  "/api/quant/strategy/equity-review-readiness": { upstream: "/strategy/equity-review-readiness", account: true,
+    query: strategyAccount.extend({ strategy_version_id: z.uuid() }) },
+  "/api/quant/strategy/equity-versions": { upstream: "/strategy/equity-versions", account: true,
+    query: strategyAccount.extend({ instrument_id: equityInstrument.optional(), offset: numericQuery.optional(),
+      limit: numericQuery.optional() }) },
+  "/api/quant/news/equity-events": { upstream: "/news/equity-events", account: true,
+    query: strategyAccount.extend({ instrument_id: equityInstrument, start: epochQuery, end: epochQuery,
+      as_of: epochQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }) },
+  "/api/quant/news/equity-sec": { upstream: "/news/equity-sec", account: true,
+    query: strategyAccount.extend({ instrument_id: equityInstrument, start: epochQuery, end: epochQuery,
+      as_of: epochQuery.optional(), kind: z.enum(["filing", "fundamental"]).optional(),
+      offset: z.string().regex(/^[0-9]{1,6}$/).optional(), limit: numericQuery.optional() }) },
+  "/api/quant/factors/equity/catalog": { upstream: "/factors/equity/catalog", query: emptyQuery },
+  "/api/quant/strategy/research-topics": { upstream: "/strategy/research-topics", account: true,
+    query: strategyAccount.extend({ market_type: marketType.optional(), instrument_id: z.string().min(1).max(512).optional() }) },
   "/api/quant/news/articles": { upstream: "/news/articles", query: z.object({ symbol: optionalSymbol, source: z.string().max(255).optional(),
     sentiment: z.enum(["bullish", "bearish", "neutral"]).optional(), hours: numericQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }).strict() },
   "/api/quant/news/macro": { upstream: "/news/macro", query: strategyAccount.extend({ symbol: optionalSymbol, limit: numericQuery.optional() }), account: true },
@@ -451,7 +492,7 @@ export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, q
   const headers = new Headers({ Authorization: `Bearer ${connection.token}` });
   if (owner !== undefined) headers.set("X-Quant-User-Id", String(owner));
   if (body) headers.set("Content-Type", "application/json");
-  const timeout = AbortSignal.timeout(path==='/memory/recall'?180_000:35_000);
+  const timeout = AbortSignal.timeout(path.startsWith("/memory/") && path.endsWith("recall") ? 180_000 : 35_000);
   let status = 502;
   try {
     const response = await fetch(endpoint, {
@@ -635,6 +676,20 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
         if (!result.success) return json(res, 502, { error: "Invalid account response." });
         return json(res, 200, { ...result.data, accounts: result.data.accounts.filter(row => row.id === deps.accountId) });
       }
+      return json(res, reply.status, reply.body);
+    }
+    if (action === "research_topics") {
+      const route = quantPaths["/api/quant/strategy/research-topics"]!;
+      if ((deps.market && input.market_type && deps.market !== input.market_type) ||
+          (deps.accountId !== undefined && deps.accountId !== input.account_id) ||
+          (deps.instrumentId !== undefined && input.instrument_id && deps.instrumentId !== input.instrument_id)) {
+        return json(res, 403, { error: "Research request differs from the specialist scope." });
+      }
+      const query = route.query.safeParse({ ...input, account_id: String(input.account_id),
+        market_type: deps.market ?? input.market_type, instrument_id: deps.instrumentId ?? input.instrument_id });
+      if (!query.success) return json(res, 400, invalidQuery().body);
+      const reply = await readQuantEngine(process.env, route.upstream, query.data, owner, deps.signal);
+      deps.active();
       return json(res, reply.status, reply.body);
     }
     if (deps.market === "US_EQUITY") {

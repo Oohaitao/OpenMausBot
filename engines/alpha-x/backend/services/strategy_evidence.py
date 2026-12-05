@@ -25,6 +25,11 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             LEFT JOIN adaptive_execution_admissions AS admission ON admission.account_id=seat.account_id
               AND admission.strategy_version_id=version.id
             WHERE seat.account_id=:account AND seat.owner_id=:owner
+              AND NOT EXISTS (
+                  SELECT 1 FROM adaptive_strategy_versions AS scoped
+                  WHERE scoped.id=seat.strategy_version_id
+                    AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
+              )
         '''), params).mappings()
         seats = {row['topic_key']: dict(row) for row in seat_records}
         scope = '''
@@ -35,11 +40,21 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             SELECT id, symbol, market_source, matching_timeframe, bar_closed_at, settings_revision,
                 policy_version, pool_digest, factor_snapshot_id, selected_version_id, state, candidates, available_at
             FROM adaptive_strategy_match_runs WHERE {scope}
+              AND NOT EXISTS (
+                  SELECT 1 FROM adaptive_strategy_versions AS scoped
+                  WHERE scoped.id=adaptive_strategy_match_runs.selected_version_id
+                    AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
+              )
             ORDER BY bar_closed_at DESC, available_at DESC, id LIMIT 20
         '''), params).mappings()
         active = connection.execute(text(f'''
             SELECT id, symbol, market_source, strategy_version_id, match_run_id, revision, activated_at
             FROM adaptive_account_active_strategies WHERE {scope}
+              AND NOT EXISTS (
+                  SELECT 1 FROM adaptive_strategy_versions AS scoped
+                  WHERE scoped.id=adaptive_account_active_strategies.strategy_version_id
+                    AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
+              )
             ORDER BY activated_at DESC, id LIMIT 50
         '''), params).mappings()
         reviews = connection.execute(text('''
@@ -53,6 +68,11 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             LEFT JOIN adaptive_execution_admissions AS admission ON admission.account_id=review.account_id
               AND admission.strategy_version_id=version.id
             WHERE review.account_id=:account AND review.owner_id=:owner
+              AND NOT EXISTS (
+                  SELECT 1 FROM adaptive_strategy_versions AS scoped
+                  WHERE scoped.id=review.strategy_version_id
+                    AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
+              )
             ORDER BY review.created_at DESC, review.id LIMIT 30
         '''), params).mappings()
         return {
@@ -81,6 +101,7 @@ def research_rankings(owner, account, source, symbol, period, forward_period, so
             FROM adaptive_strategy_versions v JOIN adaptive_strategy_validation_runs e
               ON e.id=v.evaluation_id AND e.owner_id=v.owner_id AND e.strategy_version_id=v.id
             WHERE v.owner_id=:owner AND v.deleted_at IS NULL AND e.strategy_hash=v.definition_hash
+              AND COALESCE(v.definition ->> 'market_type', 'CRYPTO') = 'CRYPTO'
             ORDER BY e.created_at DESC,e.id LIMIT 200
         """),args).mappings().all()
         registered={item['name'] for item in factor_catalog(owner,connection=connection)['factors']}

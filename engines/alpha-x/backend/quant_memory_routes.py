@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from services.quant_memory import (
     inspect_account_memory_cleanup, publish_outcome_memory, publish_reflection_memory, publish_research_memory,
-    read_quant_memory_history, recall_research_memory, retire_legacy_index_memories, revoke_memory, MemoryUnavailable,
+    read_quant_memory_history, recall_equity_memory, recall_research_memory, retire_legacy_index_memories, revoke_memory, MemoryUnavailable,
 )
 
 
@@ -26,6 +26,18 @@ class RecallRequest(BaseModel):
     training_cutoff: Annotated[int, Field(gt=0)]
     limit: Annotated[int, Field(ge=1, le=8)] = 5
     question: str | None = None
+
+
+class EquityRecallRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    role: Literal['analysis', 'decision', 'reflection', 'news', 'research', 'approval']
+    instrument_id: Annotated[str, Field(min_length=1, max_length=512)]
+    as_of: Annotated[int, Field(gt=0)]
+    training_cutoff: Annotated[int, Field(gt=0)]
+    limit: Annotated[int, Field(ge=1, le=8)] = 5
+    question: Annotated[str | None, Field(max_length=4500)] = None
 
 
 class CandidateRequest(BaseModel):
@@ -58,6 +70,16 @@ def memory_history(account_id: AccountId, x_quant_user_id: Owner, memory_id: UUI
 def recall_memory(request: RecallRequest, x_quant_user_id: Owner):
     return recall_research_memory(x_quant_user_id, request.account_id, request.symbol, request.source,
                                   as_of=request.as_of, training_cutoff=request.training_cutoff, limit=request.limit, question=request.question)
+
+
+@router.post('/memory/equity-recall')
+def recall_equity(request: EquityRecallRequest, x_quant_user_id: Owner):
+    try:
+        return recall_equity_memory(x_quant_user_id, request.account_id, request.role, request.instrument_id,
+                                    as_of=request.as_of, training_cutoff=request.training_cutoff,
+                                    limit=request.limit, question=request.question)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
 @router.post('/memory/research-candidate')

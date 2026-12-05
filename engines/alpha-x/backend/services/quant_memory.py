@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, text
 
 from database.connection import read_engine, source_pool_options
 from services.account_scope import require_owned_account
+from services.canonical_market.source import require_market_instrument
 from services.evidence_hash import canonical_json, digest
 from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool, native_account_inventory, committed_fact_receipt
 from services.reflection_evidence import candidate_payload
@@ -220,6 +221,74 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         if len(items) >= min(8, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote}
+
+
+def _equity_memory_entity(owner_id, account_id, role, instrument_id):
+    return f'quant/equity/owner-{owner_id}/account-{account_id}/{role}/{digest(instrument_id)[:24]}'
+
+
+def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, training_cutoff, limit=5, question=None):
+    as_of = min(as_of, int(time.time()))
+    training_cutoff = min(training_cutoff, as_of)
+    entity = _equity_memory_entity(owner_id, account_id, role, instrument_id)
+    args = {'owner': owner_id, 'account': account_id, 'entity': entity, 'asof': as_of, 'instrument': instrument_id}
+    empty = {'market_type': 'US_EQUITY', 'account_id': account_id, 'role': role, 'instrument_id': instrument_id,
+             'knowledge_asof': as_of, 'training_cutoff': training_cutoff, 'items': [], 'shared_macro': []}
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account_id, owner_id, connection=connection, market_type='US_EQUITY')
+        require_market_instrument('US_EQUITY', instrument_id, connection=connection)
+        if not _permission(connection, account_id, role, 'read'):
+            return {**empty, 'status': 'DISABLED'}
+        rows = connection.execute(text("""
+            SELECT m.*, j.state AS research_state, j.finished_at AS research_finished,
+                   j.request AS research_request, j.result AS research_result, NULL AS evaluation_state
+            FROM adaptive_memory_records m
+            JOIN adaptive_strategy_research_jobs j ON m.evidence_ref = 'research:' || j.id
+                AND j.account_id = :account AND j.owner_id = :owner
+            WHERE m.account_id = :account AND m.entity = :entity AND m.scope = 'ACCOUNT_PRIVATE'
+                AND m.payload->>'instrument_id' = :instrument AND m.payload->>'market_type' = 'US_EQUITY'
+                AND m.created_at <= :asof AND m.revoked_at IS NULL
+                AND (m.expires_at IS NULL OR m.expires_at > :asof)
+            ORDER BY m.created_at DESC, m.id
+        """), args).mappings().all()
+        macro = connection.execute(text("""
+            SELECT id, available_at, facts FROM macro_digest_versions
+            WHERE owner_id = :owner AND available_at <= :asof
+            ORDER BY available_at DESC, id DESC LIMIT 1
+        """), args).mappings().one_or_none()
+    if macro:
+        empty['shared_macro'] = [{'digest_id': macro.id, **fact} for fact in macro.facts
+                                 if fact.get('symbols') == ['_MACRO']
+                                 and fact.get('available_at') is not None and fact['available_at'] <= as_of]
+    proof = [row for row in rows if row.research_request.get('instrument_id') == instrument_id
+             and _proof(row, as_of, training_cutoff)]
+    visible = {str(row.gbrain_id) for row in proof if row.gbrain_id}
+    ranks = {}
+    remote = 'LOCAL_PROOF_ONLY'
+    if visible:
+        try:
+            query = question or 'Prior evidence for this equity instrument'
+            response = call_memory_tool('recall', {'entity': entity, 'query': query, 'limit': 16,
+                                                    'budget_policy': 'facts_first'})
+            facts = response.get('facts')
+            if not isinstance(facts, list):
+                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+            for fact in facts:
+                if isinstance(fact, dict) and (fact.get('source_id') or fact.get('sourceId')) == SOURCE and not (
+                        fact.get('expired_at') or fact.get('superseded_by')):
+                    key = str(fact.get('id'))
+                    if key in visible:
+                        ranks.setdefault(key, len(ranks))
+            remote = 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
+        except MemoryUnavailable:
+            remote = 'UNAVAILABLE'
+    ordered = sorted(proof, key=lambda row: (ranks.get(str(row.gbrain_id), len(ranks)), -row.created_at, row.id))
+    items = [{'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
+              'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
+              'verification_status': row.verification_status, 'knowledge_available_at': row.created_at}
+             for row in ordered[:limit]]
+    return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
+            'remote': remote, 'items': items}
 
 
 def _legacy_mappings_in_connection(connection, owner_id, account_id, *, limit=200):
@@ -585,7 +654,7 @@ def publish_research_memory(owner_id, account_id, job_id):
         return {'status': 'UNAVAILABLE', 'reason': str(error)}
     params = {'owner': owner_id, 'account': account_id, 'job': str(job_id)}
     with writer.begin() as connection:
-        require_owned_account(account_id, owner_id, connection=connection)
+        market = require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         if not _permission(connection, account_id, 'research', 'write'):
             return {'status': 'DISABLED'}
         connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:operation, 0))'),
@@ -604,9 +673,19 @@ def publish_research_memory(owner_id, account_id, job_id):
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
                    'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE'}
+        entity = None
+        if market == 'US_EQUITY':
+            instrument = request.get('instrument_id')
+            if request.get('market_type') != market or not instrument or dataset.get('instrument_id') != instrument:
+                return {'status': 'UNAVAILABLE', 'reason': 'EQUITY_RESEARCH_SCOPE_MISSING'}
+            product = require_market_instrument(market, instrument, connection=connection)
+            if request.get('market_source') != product['venue'] or request.get('symbol') != product['venue_symbol']:
+                return {'status': 'UNAVAILABLE', 'reason': 'EQUITY_RESEARCH_SCOPE_MISMATCH'}
+            entity = _equity_memory_entity(owner_id, account_id, 'research', instrument)
+            payload.update(market_type=market, role='research', instrument_id=instrument)
         return _stage_memory(connection, owner_id, account_id, 'research:' + str(job_id),
                              'strategy_research_finding', 'RESEARCH_EXPERIMENT', request.get('symbol'),
-                             request.get('market_source'), payload, ttl=2592000)
+                             request.get('market_source'), payload, ttl=2592000, entity=entity)
 
 
 def publish_outcome_memory(owner_id, account_id, outcome_id):
@@ -694,14 +773,14 @@ def publish_reflection_memory(owner_id, account_id, episode_id):
 
 
 def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, origin, symbol, source,
-                  payload, *, ttl=None, strategy_version_id=None,engine_type='FACTOR_DRIVEN'):
-    if not symbol or source not in ('binance', 'hyperliquid'):
+                  payload, *, ttl=None, strategy_version_id=None,engine_type='FACTOR_DRIVEN', entity=None):
+    if not symbol or not source or (entity is None and source not in ('binance', 'hyperliquid')):
         return {'status': 'UNAVAILABLE', 'reason': 'MEMORY_SOURCE_MISSING'}
     content_hash = digest(payload)
     identity = f'adaptive:{account_id}:{evidence_ref}:{content_hash}'
     now = int(time.time())
     record = {'id': str(uuid5(NAMESPACE_URL, identity)), 'account': account_id,
-              'entity': f'alpha-arena-account-{account_id}' if engine_type=='CONFIG_DRIVEN' else os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive').replace(':', '-') + f'-account-{account_id}',
+              'entity': entity or (_classic_entity(account_id) if engine_type == 'CONFIG_DRIVEN' else _adaptive_entity(account_id)),
               'engine_type':engine_type,
               'type': memory_type, 'symbol': symbol, 'source': source, 'origin': origin, 'version': strategy_version_id,
               'evidence_ref': evidence_ref, 'hash': content_hash, 'payload': canonical_json(payload), 'now': now,

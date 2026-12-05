@@ -9,7 +9,7 @@ KINDS = {'DETERMINISTIC_REPLAY', 'AI_HISTORICAL_SIMULATION', 'FORWARD_SHADOW'}
 
 def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, funding, evidence_kind,
            signal_provider=None, close_at_end=False, risk_policy=None, portion_tolerance=0, on_fill=None,
-           trader_risk_constraints=None):
+           trader_risk_constraints=None, equity_costs=None, window_seconds=None):
     """Fill frozen closed-bar decisions on the next minute, protect before AI.
 
     strategies maps immutable version IDs to definition/policy/hash. decisions
@@ -19,11 +19,16 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
     from services.strategy_backtester import verify_minutes, metrics
     if evidence_kind not in KINDS:
         raise ValueError('REPLAY_EVIDENCE_KIND_REQUIRED')
-    verify_minutes(bars)
+    verify_minutes(bars, allow_session_gaps=equity_costs is not None)
     if not bars:
         raise ValueError('REPLAY_MARKET_EVIDENCE_REQUIRED')
     fee_available, slippage_available, funding_available = fee_rate is not None, slippage is not None, bool(funding)
     funding = funding or {}
+    cost_basis = COST_BASIS
+    if equity_costs is not None:
+        cost_basis = 'QUOTE_NOTIONAL'
+        funding = {at: row['rate'] for at, row in equity_costs.settlements.items()}
+        funding_available = bool(funding) or equity_costs.funding_status == 'OFFICIAL_SETTLEMENT_HISTORY'
     fee_rate, slippage = (0 if fee_rate is None else fee_rate), (0 if slippage is None else slippage)
     initial, fees, slip = decimal(initial_equity), decimal(fee_rate), decimal(slippage)
     if initial <= 0 or fees < 0 or slip < 0 or slip >= 1:
@@ -44,19 +49,29 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
     ambiguous=0
     realized = decimal(0)
 
+    def price_for(at, reference, direction, leverage, *, opening):
+        if equity_costs is not None:
+            return equity_costs.fill(at, reference, direction, slip, opening=opening)
+        return fill_price(reference, direction, slip, leverage, opening=opening)
+
     def execute(action, at, raw_price, quantity, *, source, event_id, leverage=None,
                 exit_reason=None, signal_evidence=None):
         nonlocal position, realized
         direction = decimal(position['direction']) if position else decimal(1 if strategies[source]['definition']['direction']=='long' else -1)
         actual_leverage = checked_leverage(position['leverage'] if position else leverage)
-        price = fill_price(raw_price, direction, slip, actual_leverage, opening=action in {'OPEN','ADD'})
+        price = price_for(at, raw_price, direction, actual_leverage, opening=action in {'OPEN','ADD'})
+        if price <= 0:
+            raise ValueError('REPLAY_FILL_PRICE_INVALID')
+        fee_leverage = 1 if equity_costs is not None else actual_leverage
         state = position or {'direction': int(direction), 'leverage': str(actual_leverage)}
         slip_cost = abs(price - decimal(raw_price)) * decimal(quantity)
         position = apply_fill(state, action=action, quantity=quantity, price=price,
-            fee=fee_amount(quantity, price, fees, actual_leverage), at=at, fill_id=event_id, source_id=source,
+            fee=fee_amount(quantity, price, fees, fee_leverage), at=at, fill_id=event_id, source_id=source,
             reference_price=raw_price)
-        position['fills'][-1].update(leverage=str(actual_leverage), cost_basis=COST_BASIS,
+        position['fills'][-1].update(leverage=str(actual_leverage), cost_basis=cost_basis,
             margin_basis=str(abs(decimal(quantity))*price/actual_leverage))
+        if equity_costs is not None:
+            position['fills'][-1]['contract_quantity'] = str(decimal(quantity) / decimal(equity_costs.contract_multiplier))
         if not decimal(position['quantity']):
             position['fills'][-1]['exit_reason'] = exit_reason or 'STRATEGY_REDUCTION'
         if signal_evidence is not None:
@@ -78,13 +93,20 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
         # bar's new orders. Empty supplied history is not treated as proof of coverage.
         if at in funding:
             checked_settlements.add(at)
-            amount = funding_amount(position['quantity'], bar['open'], funding[at], position['leverage']) if position else decimal(0)
+            amount = decimal(0)
+            evidence_source = 'FROZEN_RATE_WITH_MINUTE_OPEN_MARGIN_PROXY'
+            if position:
+                if equity_costs is None:
+                    amount = funding_amount(position['quantity'], bar['open'], funding[at], position['leverage'])
+                else:
+                    amount = equity_costs.funding(at, position['quantity'])
+                    evidence_source = equity_costs.settlements[at]['source']
             funding_checks.append({'settlement_at': at, 'rate': funding[at], 'amount': str(amount),
                 'position_opened_at': position['opened_at'] if position else None,
                 'status': 'SETTLED' if position else 'NO_POSITION'})
             if position:
                 position = apply_funding(position, amount=amount, at=at, receipt_id=f'funding:{at}',
-                    evidence_source='FROZEN_RATE_WITH_MINUTE_OPEN_MARGIN_PROXY')
+                    evidence_source=evidence_source)
         if position:
             sign = position['direction']
             opening = decimal(bar['open'])
@@ -129,7 +151,9 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
                     leverage = checked_leverage(decision['leverage'])
                     if position and leverage != checked_leverage(position['leverage']):
                         raise ValueError('REPLAY_POSITION_LEVERAGE_CHANGED')
-                    price = fill_price(bar['open'], sign, slip, leverage, opening=True)
+                    price = price_for(at, bar['open'], sign, leverage, opening=True)
+                    if price <= 0:
+                        raise ValueError('REPLAY_FILL_PRICE_INVALID')
                     if (price-stop)*sign <= 0 or (take-price)*sign <= 0:
                         raise ValueError('REPLAY_PROTECTION_INVALID')
                     if trader_risk_constraints is not None:
@@ -213,11 +237,11 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
     fee_total = sum(row['fees'] for row in trades)
     funding_total = sum(row['funding'] for row in trades)
     net_pnl = sum(row['net_pnl'] for row in trades)
-    return {'evidence_kind':evidence_kind,'cost_basis':COST_BASIS,'position_portion_tolerance':portion_tolerance,
-        'metrics':metrics(curve,trades,float(initial),len(bars)*60),
+    return {'evidence_kind':evidence_kind,'cost_basis':cost_basis,'position_portion_tolerance':portion_tolerance,
+        'metrics':metrics(curve,trades,float(initial),window_seconds if window_seconds is not None else len(bars)*60),
         'curve':curve,'trades':trades,'actions':events,'rejected_actions':rejected,'pending_decisions':ordered[cursor:],
         'ambiguous_bars':ambiguous,
-        'capital_ledger': {'cost_basis':COST_BASIS, 'initial_equity':float(initial), 'ending_equity':float(initial)+net_pnl,
+        'capital_ledger': {'cost_basis':cost_basis, 'initial_equity':float(initial), 'ending_equity':float(initial)+net_pnl,
             'gross_pnl':gross_pnl, 'fees':fee_total, 'slippage_cost':sum(row['slippage_cost'] for row in trades),
             'funding':funding_total, 'net_pnl':net_pnl,
             'cost_availability': {'fee_available':fee_available, 'slippage_available':slippage_available,
@@ -227,11 +251,14 @@ def replay(*, bars, strategies, decisions, initial_equity, fee_rate, slippage, f
             {'settlement_at': at, 'rate': funding[at], 'amount': None, 'position_opened_at': None,
              'status': 'NO_EXACT_MINUTE_MARK'} for at in sorted(set(funding) - checked_settlements)
             if int(bars[0]['timestamp']) <= at < int(bars[-1]['timestamp']) + 60],
-        'funding_valuation':'FROZEN_SETTLEMENT_RATE_TIMES_POSITION_MARGIN_PROXY; NOT_EXCHANGE_INCOME_RECEIPT',
+        'funding_valuation': (equity_costs.evidence()['funding_valuation'] if equity_costs is not None
+                              else 'FROZEN_SETTLEMENT_RATE_TIMES_POSITION_MARGIN_PROXY; NOT_EXCHANGE_INCOME_RECEIPT'),
         'positions':completed+([position] if position else []),
         'attribution':[attribute(p) for p in completed+([position] if position else [])],
         'freeze_hash':digest({'strategies':strategies,'decisions':ordered,'fee_rate':fee_rate,'slippage':slippage,
-            'funding':funding,'initial_equity':initial_equity,'cost_basis':COST_BASIS,
+            'funding':funding,'initial_equity':initial_equity,'cost_basis':cost_basis,
+            **({'equity_costs': equity_costs.evidence(), 'half_spreads': equity_costs.half_spreads,
+                'settlements': equity_costs.settlements, 'window_seconds': window_seconds} if equity_costs is not None else {}),
             'trader_risk_constraints':trader_risk_constraints,
             'position_portion_tolerance':portion_tolerance}),
         'limitations':['Minute OHLC cannot establish real liquidity or partial fills.',

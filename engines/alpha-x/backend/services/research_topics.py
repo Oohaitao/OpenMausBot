@@ -1,4 +1,4 @@
-"""固定八课题契约；默认白名单仅用于尚未保存课题配置的账户。"""
+"""Crypto and US-equity research topic catalogs."""
 
 TOPICS = (
     ('TREND_FOLLOWING', '趋势跟随', '#1BB8F4', ('EMA20', 'EMA50', 'SMA20', 'MACD_HIST', 'MACD_SIGNAL', 'OBV'), '识别持续上涨或下跌趋势，寻找顺势交易机会'),
@@ -14,11 +14,66 @@ TOPIC_KEYS = tuple(row[0] for row in TOPICS)
 TOPIC_DEFAULT_FACTORS = {row[0]: row[3] for row in TOPICS}
 TOPIC_OBJECTIVES = {row[0]: row[4] for row in TOPICS}
 
+EQUITY_PRODUCTS = ('TOKENIZED_EQUITY', 'PERPETUAL')
+EQUITY_TOPICS = (
+    ('ES01', '基差回归', '#9B7AFF', ('BASIS_PCT', 'ATR14'), EQUITY_PRODUCTS,
+     ('aligned_basis', 'underlying_session', 'product_costs'),
+     '检验同步基差的回归速度与扣除成本后的收益，并区分现货兑换和永续指数定价。'),
+    ('ES02', '夜盘趋势', '#1BB8F4', ('SESSION_OVERNIGHT', 'ROC10', 'EMA20'), EQUITY_PRODUCTS,
+     ('closed_bars', 'overnight_session_history', 'product_costs'),
+     '比较实际夜盘会话中的趋势延续及回撤，按历史交易制度区分样本。'),
+    ('ES03', '开盘区间突破', '#16D4AF', ('SESSION_REGULAR', 'ATR14', 'VOLUME_SMA_RATIO'), EQUITY_PRODUCTS,
+     ('closed_bars', 'regular_open_history', 'product_costs'),
+     '用纽约常规交易开盘后的已收盘区间检验突破，分析假突破及成交成本。'),
+    ('ES04', '财报事件', '#E276E7', ('ATR14', 'VOLUME_SMA_RATIO'), EQUITY_PRODUCTS,
+     ('closed_bars', 'earnings_available_at', 'session_history', 'product_costs'),
+     '按财报首次可见时间区分盘前、盘中和盘后事件，检验价格、波动与流动性反应。'),
+    ('ES05', '行业轮动', '#39CB88', ('ROC20',), EQUITY_PRODUCTS,
+     ('point_in_time_sector_membership', 'aligned_sector_returns', 'product_costs'),
+     '检验同一时间可见的行业相对强弱是否具有跨样本解释力。'),
+    ('ES06', '指数配对', '#648EFF', ('ROC20',), EQUITY_PRODUCTS,
+     ('aligned_benchmark_returns', 'historical_beta', 'product_costs'),
+     '利用同步指数数据估计历史 beta，研究残差表现及产品约束下的可执行性。'),
+    ('ES07', '加密资产关联股', '#F8A74C', ('ROC10',), EQUITY_PRODUCTS,
+     ('aligned_crypto_reference_returns', 'session_history', 'product_costs'),
+     '检验公开加密资产基准与关联股的滚动相关性、领先滞后及会话依赖。'),
+    ('ES08', '横截面多因子', '#648EFF', ('EMA20', 'ROC20', 'ATR14'), EQUITY_PRODUCTS,
+     ('point_in_time_universe', 'aligned_factor_values', 'product_costs'),
+     '在当时可见的品种池中比较因子排序的稳定性、换手和成本。'),
+    ('ES09', '资金费率', '#39CB88', ('FUNDING_RATE', 'OI_CHANGE_PCT'), ('PERPETUAL',),
+     ('settled_funding', 'closed_bars', 'product_costs'),
+     '利用实际资金费结算及当时可用的观测数据，检验持仓成本和后续收益。'),
+    ('ES10', '波动率状态切换', '#F4C65C', ('ATR14', 'BOLL_WIDTH'), EQUITY_PRODUCTS,
+     ('closed_bars', 'session_history', 'product_costs'),
+     '以已收盘数据识别波动状态，检验状态转换后的收益分布及流动性条件。'),
+)
+
 
 def topic_catalog():
     return [{'key': key, 'name': name, 'color': color, 'slot': index,
              'default_factors': list(factors), 'objective': objective}
             for index, (key, name, color, factors, objective) in enumerate(TOPICS, 1)]
+
+
+def equity_topic_catalog(instrument=None):
+    topics = []
+    for slot, (key, name, color, factors, products, evidence, objective) in enumerate(EQUITY_TOPICS, 1):
+        if instrument is None:
+            reason = 'INSTRUMENT_REQUIRED'
+        elif instrument['instrument_type'] not in products:
+            reason = 'INSTRUMENT_TYPE_UNSUPPORTED'
+        elif instrument['data_status'] != 'available':
+            reason = 'MARKET_DATA_UNAVAILABLE'
+        else:
+            reason = 'RESEARCH_WINDOW_EVIDENCE_REQUIRED'
+        topics.append({
+            'key': key, 'name': name, 'color': color, 'slot': slot,
+            'default_factors': list(factors), 'objective': objective,
+            'instrument_types': list(products), 'required_evidence': list(evidence),
+            'status': 'unverified' if reason == 'RESEARCH_WINDOW_EVIDENCE_REQUIRED' else 'unavailable',
+            'reason': reason,
+        })
+    return topics
 
 
 def factor_ui_category(name, definition):

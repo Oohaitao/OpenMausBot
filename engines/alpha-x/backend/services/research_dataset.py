@@ -1,17 +1,165 @@
 """Freeze the selected account's causal historical research inputs."""
 import math
-from datetime import timezone
+import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from database.clickhouse_connection import get_clickhouse_client
 from services.canonical_market.repository import MarketDataRepository
 from services.evidence_hash import digest
+from services.news.equity_corporate_actions import read_corporate_actions
 from services.research_artifacts import ArtifactStore, freeze_dataset
 from services.research_backtest import _funding
 from services.research_budget import check_budget
 from services.research_period_data import freeze_periods
 from services.research_request import TIMEFRAMES
 from services.strategy_backtester import verify_minutes
+
+
+EXECUTABLE_SESSIONS = {'OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET'}
+EQUITY_LOCAL_TIME = ZoneInfo('America/New_York')
+
+
+def equity_corporate_action_evidence(connection, instrument, start, end, as_of):
+    underlying_id = instrument['underlying_id']
+    if underlying_id is None:
+        return {'status': 'UNAVAILABLE', 'reason': 'UNDERLYING_INSTRUMENT_REQUIRED'}
+    start_date = datetime.fromtimestamp(start, EQUITY_LOCAL_TIME).date()
+    end_date = datetime.fromtimestamp(end - 1, EQUITY_LOCAL_TIME).date()
+    actions, _ = read_corporate_actions(connection, underlying_id, start_date, end_date, as_of, limit=1)
+    transitions = connection.execute(text("""
+        SELECT effective_at, source, received_at
+        FROM quant_equity_token_ratios
+        WHERE instrument_id = :instrument AND effective_at >= :start AND effective_at < :end
+          AND received_at <= :as_of AND observed_at <= :as_of
+        ORDER BY effective_at LIMIT 1
+    """), {'instrument': instrument['instrument_id'], 'start': start, 'end': end, 'as_of': as_of}).mappings().one_or_none()
+    if actions or transitions is not None:
+        return {'status': 'ADJUSTMENT_REQUIRED', 'action': actions[0] if actions else None,
+                'token_ratio_observation': dict(transitions) if transitions is not None else None}
+    return {'status': 'UNVERIFIED', 'reason': 'NO_OBSERVED_ACTION_AND_NO_COVERAGE_RECEIPT'}
+
+
+def prepare_equity_replay(connection, instrument, start, end, *, as_of):
+    """Read a bounded replay window from the equity candle, order-book and session records."""
+    result = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
+              'start': start, 'end': end, 'as_of': as_of, 'out_of_sample': False}
+    if instrument['market_type'] != 'US_EQUITY' or instrument['instrument_type'] not in {'TOKENIZED_EQUITY', 'PERPETUAL'}:
+        raise ValueError('EQUITY_REPLAY_PRODUCT_REQUIRED')
+    if start <= 0 or end <= start or start % 60 or end % 60 or end > as_of or as_of > int(time.time()):
+        raise ValueError('EQUITY_REPLAY_WINDOW_INVALID')
+    if end - start > 180 * 86400:
+        raise ValueError('RESEARCH_WINDOW_BUDGET_EXCEEDED_180_DAYS')
+    if instrument['data_status'] != 'available':
+        return {**result, 'status': 'unavailable', 'reason': 'MARKET_DATA_UNAVAILABLE'}
+    corporate_actions = equity_corporate_action_evidence(connection, instrument, start, end, as_of)
+    result['corporate_action_evidence'] = corporate_actions
+    if corporate_actions['status'] == 'ADJUSTMENT_REQUIRED':
+        return {**result, 'status': 'unavailable', 'reason': 'CORPORATE_ACTION_ADJUSTMENT_REQUIRED'}
+
+    params = {'instrument': instrument['instrument_id'], 'start': start, 'end': end, 'as_of': as_of}
+    sessions = connection.execute(text("""
+        SELECT DISTINCT ON (starts_at, session_status)
+               starts_at, ends_at, session_status, source, observed_at, received_at
+        FROM quant_market_sessions
+        WHERE instrument_id = :instrument AND starts_at < :end
+          AND received_at <= :as_of AND observed_at <= :as_of
+        ORDER BY starts_at, session_status, received_at DESC
+    """), params).mappings().all()
+    minute_status = {}
+    # HALTED wins over overlapping venue sessions; otherwise take the latest received record.
+    for session in sorted(sessions, key=lambda row: (row['session_status'] == 'HALTED', row['received_at'], row['starts_at'])):
+        check_budget()
+        first = max(start, session['starts_at'] // 60 * 60)
+        last = min(end, (session['ends_at'] + 59) // 60 * 60 if session['ends_at'] is not None else end)
+        state = session['session_status']
+        for minute in range(first, last, 60):
+            if state in EXECUTABLE_SESSIONS and (minute < session['starts_at'] or minute + 60 > session['ends_at']):
+                continue
+            minute_status[minute] = state
+    unknown = (end - start) // 60 - len(minute_status)
+    if unknown:
+        return {**result, 'status': 'unavailable', 'reason': 'SESSION_HISTORY_INCOMPLETE',
+                'unknown_minutes': unknown}
+    expected = {at for at, session in minute_status.items() if session in EXECUTABLE_SESSIONS}
+    if not expected:
+        return {**result, 'status': 'unavailable', 'reason': 'NO_EXECUTABLE_SESSION'}
+    client = get_clickhouse_client()
+    bars = list(client.query("""
+        SELECT toUnixTimestamp(ts) AS timestamp, open, high, low, close, volume, trade_count,
+               toUnixTimestamp64Milli(observed_at) AS observed_at_ms,
+               toUnixTimestamp64Milli(received_at) AS received_at_ms, version
+        FROM equity_market.market_klines_1m
+        WHERE instrument_id = {instrument:String} AND is_closed = 1
+          AND toUnixTimestamp(ts) >= {start:Int64} AND toUnixTimestamp(ts)+60 <= {end:Int64}
+          AND toUnixTimestamp64Milli(received_at) <= {as_of:Int64}*1000
+          AND toUnixTimestamp64Milli(observed_at) <= {as_of:Int64}*1000
+        ORDER BY ts, version DESC LIMIT 1 BY ts
+    """, parameters=params).named_results())
+    bars = [dict(row, session_status=minute_status[row['timestamp']]) for row in bars if row['timestamp'] in expected]
+    missing = expected - {row['timestamp'] for row in bars}
+    if missing:
+        return {**result, 'status': 'unavailable', 'reason': 'CLOSED_MINUTE_HISTORY_INCOMPLETE',
+                'expected_minutes': len(expected), 'missing_minutes': len(missing)}
+    verify_minutes(bars, allow_session_gaps=True)
+    quotes = client.query("""
+        SELECT best_bid_avg AS bid, best_ask_avg AS ask, sample_count,
+               toUnixTimestamp64Milli(observed_at) AS observed_at_ms,
+               greatest(toUnixTimestamp64Milli(ts), toUnixTimestamp64Milli(observed_at),
+                        toUnixTimestamp64Milli(received_at)) AS available_ms
+        FROM equity_market.market_orderbook_1m
+        WHERE instrument_id = {instrument:String}
+          AND toUnixTimestamp(ts) >= {start:Int64}-60 AND toUnixTimestamp(ts) <= {end:Int64}
+          AND sample_count > 0 AND isFinite(best_bid_avg) AND isFinite(best_ask_avg)
+          AND best_bid_avg > 0 AND best_ask_avg >= best_bid_avg
+        ORDER BY available_ms, version
+    """, parameters=params).named_results()
+    boundaries = sorted({bar['timestamp'] + offset for bar in bars for offset in (0, 60)})
+    quote_rows = iter(quotes)
+    next_quote = next(quote_rows, None)
+    last_quote = None
+    half_spreads = {}
+    spread_observations = {}
+    for at in boundaries:
+        while next_quote is not None and next_quote['available_ms'] <= at * 1000:
+            if last_quote is None or next_quote['observed_at_ms'] >= last_quote['observed_at_ms']:
+                last_quote = next_quote
+            next_quote = next(quote_rows, None)
+        if last_quote is not None and (at - 60) * 1000 < last_quote['observed_at_ms']:
+            spread = (last_quote['ask'] - last_quote['bid']) / 2
+            if math.isfinite(spread):
+                half_spreads[at] = spread
+                spread_observations[at] = dict(last_quote)
+    return {**result, 'status': 'available', 'bars': bars, 'expected_minutes': len(expected),
+            'nontrading_minutes': len(minute_status) - len(expected), 'half_spreads': half_spreads,
+            'spread_missing_boundaries': len(boundaries) - len(half_spreads),
+            'spread_observations': spread_observations,
+            'session_evidence_hash': digest([dict(row) for row in sessions])}
+
+
+def observed_equity_settlements(instrument, start, end, as_of, bars):
+    prices = {row['timestamp']: row['open'] for row in bars}
+    settlements = {}
+    rows = get_clickhouse_client().query("""
+        SELECT toUnixTimestamp(ts) AS settlement_at, toUnixTimestamp64Milli(ts) AS settlement_at_ms,
+               funding_rate AS rate,
+               toUnixTimestamp64Milli(received_at) AS received_at_ms, version
+        FROM equity_market.market_funding_history
+        WHERE instrument_id = {instrument:String}
+          AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
+          AND toUnixTimestamp64Milli(received_at) <= {as_of:Int64}*1000
+        ORDER BY ts, version DESC LIMIT 1 BY ts
+    """, parameters={'instrument': instrument['instrument_id'], 'start': start, 'end': end, 'as_of': as_of}).named_results()
+    for row in rows:
+        at = row['settlement_at']
+        rate = row['rate']
+        if at not in prices or row['settlement_at_ms'] != at * 1000 or not math.isfinite(rate):
+            raise ValueError('SETTLEMENT_EXECUTABLE_MARK_UNAVAILABLE')
+        settlements[at] = {**row, 'reference_price': prices[at],
+                           'source': f"{instrument['venue']}:settlement_history_with_minute_open_proxy"}
+    return settlements
 
 
 def _factor_rows(connection, request):

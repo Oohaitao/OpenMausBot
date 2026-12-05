@@ -194,6 +194,118 @@ def _funding(connection, request):
     return {at: request.funding_rate for at in timestamps}, 'CONFIGURED_RATE_APPLIED'
 
 
+def equity_backtest(connection, instrument, strategy, features, *, start, end, as_of, initial,
+                    fee_rate, slippage, risk_policy, funding_evidence=None, trade_cooldown_minutes=0):
+    from services.policy_replay import replay as policy_replay
+    from services.research_dataset import observed_equity_settlements, prepare_equity_replay
+    from services.trading_plans.simulation_costs import EquityReplayCosts, EquitySpreadUnavailable
+
+    instrument_id = instrument['instrument_id']
+    scope = {'market_type': 'US_EQUITY', 'instrument_id': instrument_id,
+             'out_of_sample': False, 'validation_independence': {'independent': False}}
+
+    def unavailable(reason):
+        return {**scope, 'state': 'UNAVAILABLE', 'reason': reason}
+
+    if strategy.get('market_type') != 'US_EQUITY' or strategy.get('instrument_id') != instrument_id:
+        raise ValueError('STRATEGY_MARKET_MISMATCH')
+    if digest(strategy['definition']) != strategy['definition_hash']:
+        raise ValueError('IMMUTABLE_STRATEGY_HASH_MISMATCH')
+    definition = strategy['definition']
+    if (definition.get('market_type') != 'US_EQUITY' or definition.get('instrument_id') != instrument_id
+            or definition['symbols'] != [instrument['venue_symbol']]
+            or definition['market_sources'] != [instrument['venue']]):
+        raise ValueError('STRATEGY_MARKET_MISMATCH')
+    token = registered_names.set(frozenset(name for name, _ in features))
+    try:
+        dsl = StrategyDSL.model_validate(definition)
+    finally:
+        registered_names.reset(token)
+    product = instrument['instrument_type']
+    if product == 'TOKENIZED_EQUITY' and (dsl.direction == 'short' or dsl.holding_policy.leverage_cap > 1):
+        return unavailable('TOKENIZED_EQUITY_LONG_ONLY_UNLEVERAGED')
+    multiplier = 1 if product == 'TOKENIZED_EQUITY' else instrument['contract_multiplier']
+    currency = instrument['quote_currency']
+    if not multiplier or not currency:
+        return unavailable('INSTRUMENT_COST_SPECIFICATION_UNAVAILABLE')
+    if fee_rate is None or slippage is None:
+        return unavailable('CONFIGURED_FEE_AND_SLIPPAGE_REQUIRED')
+    if not (math.isfinite(fee_rate) and 0 <= fee_rate <= .01 and math.isfinite(slippage) and 0 <= slippage <= .01):
+        raise ValueError('REPLAY_COSTS_INVALID')
+
+    # The catalog identifies the venue rate snapshot but has no settlement schedule proof.
+    settlements = {}
+    funding_status = 'NOT_APPLICABLE'
+    if product == 'PERPETUAL' and funding_evidence is not None:
+        required = {'instrument_id': instrument_id, 'start': start, 'end': end,
+                    'status': 'OFFICIAL_SETTLEMENT_HISTORY'}
+        if any(funding_evidence.get(key) != value for key, value in required.items()):
+            return unavailable('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE')
+        for row in funding_evidence['rows']:
+            at = row['settlement_at']
+            if (not start <= at < end or at in settlements or not at <= row['received_at'] <= as_of
+                    or not math.isfinite(row['rate']) or not math.isfinite(row['reference_price'])
+                    or row['reference_price'] <= 0 or not row['source']):
+                raise ValueError('EQUITY_SETTLEMENT_EVIDENCE_INVALID')
+            settlements[at] = row
+        funding_status = required['status']
+
+    known_features = {}
+    provenance = []
+    for rule in dsl.factor_requirements:
+        key = (rule.name, rule.period)
+        samples = features.get(key, FactorSeries([]))
+        records = []
+        for (available_at, value), proof in zip(samples, samples.provenance, strict=True):
+            if proof.get('instrument_id') != instrument_id:
+                raise ValueError('EQUITY_FACTOR_INSTRUMENT_MISMATCH')
+            if available_at <= end and value is not None and math.isfinite(value):
+                records.append((available_at, value, proof))
+        if rule.required and not records:
+            return unavailable('REQUIRED_FACTOR_EVIDENCE_UNAVAILABLE')
+        series = FactorSeries(sorted(records, key=lambda item: item[0]))
+        known_features[key] = series
+        provenance.append({'name': rule.name, 'period': rule.period, 'samples': len(series),
+                           'snapshot_hash': digest(series.provenance)})
+    evidence = prepare_equity_replay(connection, instrument, start, end, as_of=as_of)
+    if evidence['status'] != 'available':
+        return {**unavailable(evidence['reason']),
+                'corporate_action_evidence': evidence.get('corporate_action_evidence')}
+    bars = evidence['bars']
+    if product == 'PERPETUAL' and funding_evidence is None:
+        try:
+            settlements = observed_equity_settlements(instrument, start, end, as_of, bars)
+        except ValueError as error:
+            return unavailable(str(error))
+        if not settlements:
+            return unavailable('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE')
+        funding_status = 'OBSERVED_RATES_COVERAGE_UNVERIFIED'
+    if settlements.keys() - {row['timestamp'] for row in bars}:
+        return unavailable('SETTLEMENT_EXECUTABLE_MARK_UNAVAILABLE')
+    equity_costs = EquityReplayCosts(instrument_id, currency, float(multiplier), evidence['half_spreads'],
+                                    settlements, funding_status)
+    try:
+        segment = policy_replay(dsl, bars, known_features, fee_rate=fee_rate, slippage=slippage,
+                                initial=initial, start=start, end=end, funding=None, risk_policy=risk_policy,
+                                trade_cooldown_minutes=trade_cooldown_minutes, equity_costs=equity_costs)
+    except EquitySpreadUnavailable as error:
+        return {**unavailable('OBSERVED_SPREAD_UNAVAILABLE_AT_FILL'), 'timestamp': error.args[0]}
+    dataset_hash = digest({'instrument_id': instrument_id, 'as_of': as_of, 'bars': bars, 'factors': provenance,
+                           'sessions': evidence['session_evidence_hash'],
+                           'corporate_actions': evidence['corporate_action_evidence']})
+    cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': equity_costs.evidence(),
+                              'spread_observations': evidence['spread_observations'], 'settlements': settlements})
+    return {**scope, 'state': 'REPLAYED', 'evidence_kind': 'CONFIGURED_WINDOW_ROLLING_REPLAY',
+            'dataset_hash': dataset_hash, 'strategy_hash': strategy['definition_hash'],
+            'cost_model_hash': cost_model_hash, 'evaluator_version': 'equity_session_replay_v1',
+            'factor_provenance': provenance, 'cost_evidence': equity_costs.evidence(),
+            'session_evidence_hash': evidence['session_evidence_hash'],
+            'funding_coverage_verified': funding_status == 'OFFICIAL_SETTLEMENT_HISTORY' if product == 'PERPETUAL' else None,
+            'spread_missing_boundaries': evidence['spread_missing_boundaries'],
+            'windows': {'rolling_replay': [start, end]}, 'segments': {'rolling_replay': segment},
+            'corporate_action_evidence': evidence['corporate_action_evidence'], 'orders_submitted': 0}
+
+
 def backtest(connection, request, snapshot, version, *, owner_id):
     definitions = snapshot['factor_definitions']
     token = registered_names.set(frozenset(definitions))

@@ -2,8 +2,9 @@
 from contextvars import ContextVar
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from services.canonical_market.source import INSTRUMENT_TYPES, MarketType, instrument_id as canonical_instrument_id
 from services.holding_schema import HoldingPolicy, ManagementRules
 from services.evidence_hash import digest
 from services.research_request_timeframes import TIMEFRAMES
@@ -86,6 +87,9 @@ class RiskRules(Strict):
 
 class StrategyDSL(Strict):
     schema_version: Literal['alpha_strategy_v1'] = 'alpha_strategy_v1'
+    market_type: MarketType = 'CRYPTO'
+    account_id: int | None = Field(default=None, ge=1, le=2147483647)
+    instrument_id: str | None = Field(default=None, min_length=1, max_length=512)
     name: str = Field(min_length=1, max_length=160)
     family: Literal['TREND_FOLLOWING', 'MEAN_REVERSION', 'BREAKOUT', 'MOMENTUM', 'VOLATILITY', 'FLOW_CONFIRMATION', 'DEFENSIVE', 'MULTI_FACTOR']
     symbols: list[str] = Field(min_length=1, max_length=10)
@@ -104,6 +108,16 @@ class StrategyDSL(Strict):
     management_rules: ManagementRules
     signal_timeframe: Literal['1m','3m','5m','15m','1h','4h','1d']
 
+    @model_serializer(mode='wrap')
+    def serialize_definition(self, handler):
+        definition = handler(self)
+        if self.market_type == 'CRYPTO':
+            # Legacy immutable definitions hash the full serialized document.
+            definition.pop('market_type', None)
+            definition.pop('account_id', None)
+            definition.pop('instrument_id', None)
+        return definition
+
     @model_validator(mode='after')
     def factors(self):
         if max(self.management_rules.initial_position_portion,self.management_rules.addition_portion)>self.holding_policy.max_position_portion:
@@ -116,15 +130,39 @@ class StrategyDSL(Strict):
                 rule.role in {'direction', 'timing'} and rule.op == 'exists'
                 for rule in self.factor_requirements):
             raise ValueError('UNINFORMATIVE_TRADE_SIGNAL')
-        from services.factor_registry import FACTOR_REGISTRY
-        known = {f['name'] for f in FACTOR_REGISTRY} | set(registered_names.get()) | {'NEWS_MACRO_RISK_SCORE','NEWS_HAWKISHNESS_SCORE','NEWS_EVENT_SEVERITY','NEWS_NASDAQ_LINK_SCORE','NEWS_EVENT_COUNT_24H','NEWS_DATA_QUALITY','NEWS_MACRO_EVENT_AGE_H'}
+        known = set(registered_names.get())
+        if self.market_type == 'US_EQUITY':
+            from services.equity_factors import equity_factor_catalog
+
+            known.update(item['name'] for item in equity_factor_catalog()['items'])
+            if self.account_id is None:
+                raise ValueError('EQUITY_STRATEGY_ACCOUNT_REQUIRED')
+            if self.instrument_id is None or len(self.symbols) != 1 or len(self.market_sources) != 1:
+                raise ValueError('EQUITY_STRATEGY_INSTRUMENT_SCOPE_REQUIRED')
+            parts = self.instrument_id.split('/')
+            if (len(parts) != 4 or parts[2] not in INSTRUMENT_TYPES
+                    or self.instrument_id != canonical_instrument_id(
+                        self.market_type, self.market_sources[0], parts[2], self.symbols[0])):
+                raise ValueError('EQUITY_STRATEGY_INSTRUMENT_SCOPE_MISMATCH')
+            if parts[2] == 'EQUITY_REFERENCE' and self.direction != 'observe':
+                raise ValueError('EQUITY_REFERENCE_STRATEGY_MUST_OBSERVE')
+        else:
+            from services.factor_registry import FACTOR_REGISTRY
+
+            known.update(f['name'] for f in FACTOR_REGISTRY)
+            known.update({'NEWS_MACRO_RISK_SCORE','NEWS_HAWKISHNESS_SCORE','NEWS_EVENT_SEVERITY',
+                          'NEWS_NASDAQ_LINK_SCORE','NEWS_EVENT_COUNT_24H','NEWS_DATA_QUALITY','NEWS_MACRO_EVENT_AGE_H'})
+            if self.account_id is not None:
+                raise ValueError('CRYPTO_STRATEGY_ACCOUNT_UNSUPPORTED')
+            if self.instrument_id is not None:
+                raise ValueError('CRYPTO_STRATEGY_INSTRUMENT_UNSUPPORTED')
+            if any(not symbol.isalnum() or len(symbol) > 20 for symbol in self.symbols):
+                raise ValueError('invalid_symbol')
         for rule in self.factor_requirements:
             if rule.name not in known:
                 raise ValueError('unknown_factor:' + rule.name)
             if rule.period not in self.factor_timeframes:
                 raise ValueError('undeclared_factor_timeframe')
-        if any(not s.isalnum() or len(s) > 20 for s in self.symbols):
-            raise ValueError('invalid_symbol')
         keys = [(r.name, r.period) for r in self.factor_requirements]
         if len(keys) != len(set(keys)):
             raise ValueError('duplicate_factor_requirement')

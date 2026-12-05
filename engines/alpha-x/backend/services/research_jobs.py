@@ -13,12 +13,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
+from services.canonical_market.source import require_market_instrument
 from services.evidence_hash import canonical_json, digest
 from services.factor_reads import factor_catalog, lock_factor_catalog
 from services.research_backtest import backtest, configuration, prepare_factor_history
-from services.research_candidates import build_candidates
+from services.research_candidates import build_candidates, run_equity_research
 from services.research_budget import cancel_check, deadline
-from services.research_request import ResearchRequest
+from services.research_request import EquityResearchRequest, ResearchRequest
+from services.research_topics import equity_topic_catalog
+from services.trading_risk_policy import configured_limits
 from services.research_configuration import topic_factors
 from services.research_configuration_contract import ResearchConfig
 from services.research_python_contract import deployment_enabled
@@ -88,7 +91,8 @@ def submit_revalidation(owner, account_id, version_id, request_key, *, submissio
             raise ValueError('STRATEGY_INITIALIZATION_IN_PROGRESS')
         version = connection.execute(text('''
             SELECT id, definition, definition_hash, state, evaluation_id FROM adaptive_strategy_versions
-            WHERE id = :version AND owner_id = :owner AND deleted_at IS NULL FOR SHARE
+            WHERE id = :version AND owner_id = :owner AND deleted_at IS NULL
+              AND COALESCE(definition->>'market_type', 'CRYPTO') = 'CRYPTO' FOR SHARE
         '''), {'version': version_id, 'owner': owner}).mappings().one_or_none()
         if version is None:
             raise ValueError('STRATEGY_VERSION_NOT_FOUND')
@@ -142,6 +146,7 @@ def revalidation_status(owner, account_id, version_id):
         version = connection.execute(text('''
             SELECT id, state, definition_hash, evaluation_id FROM adaptive_strategy_versions
             WHERE id=:version AND owner_id=:owner AND deleted_at IS NULL
+          AND COALESCE(definition->>'market_type', 'CRYPTO') = 'CRYPTO'
         '''), params).mappings().one_or_none()
         if version is None:
             raise HTTPException(404, 'Strategy version not found')
@@ -215,6 +220,7 @@ def submit_job(owner, submission, request_key, *, version_id=None, origin=None, 
         version = connection.execute(text('''
             SELECT id, definition, definition_hash, state, evaluation_id FROM adaptive_strategy_versions
             WHERE id = :version AND owner_id = :owner AND deleted_at IS NULL
+              AND COALESCE(definition->>'market_type', 'CRYPTO') = 'CRYPTO'
         '''), {'version': version_id, 'owner': owner}).mappings().one_or_none() if version_id else None
         if version_id and version is None:
             raise ValueError('STRATEGY_VERSION_NOT_FOUND')
@@ -233,6 +239,61 @@ def submit_job(owner, submission, request_key, *, version_id=None, origin=None, 
         job_id = insert_job(connection, owner, account.id, 'VALIDATION' if version else 'RESEARCH',
                             request.model_dump(), result, key)
     return {'state': 'REQUESTED', 'job_id': job_id}
+
+
+def submit_equity_job(owner, submission, request_key):
+    require_research_dispatch_owner()
+    request = submission.model_dump()
+    intent = digest(request)
+    key = 'omb:equity-research:' + request_key
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(submission.account_id, owner, connection=connection, market_type='US_EQUITY')
+        product = require_market_instrument('US_EQUITY', submission.instrument_id, connection=connection)
+        topic = next(item for item in equity_topic_catalog(product) if item['key'] == submission.topic_key)
+        if topic['status'] == 'unavailable':
+            raise ValueError(topic['reason'])
+        account = connection.execute(text("""
+            SELECT id, engine_type, max_leverage
+            FROM accounts WHERE id=:account AND user_id=:owner AND NOT is_deleted FOR UPDATE
+        """), {'owner': owner, 'account': submission.account_id}).mappings().one()
+        if account.engine_type != 'FACTOR_DRIVEN' or account_research_fenced(connection, account.id):
+            raise ValueError('EQUITY_RESEARCH_ACCOUNT_UNAVAILABLE')
+        existing = connection.execute(text("""
+            SELECT id, state, result FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND idempotency_key=:key
+        """), {'owner': owner, 'key': key}).mappings().one_or_none()
+        if existing is not None:
+            if existing.result.get('intent_hash') != intent:
+                raise ValueError('RESEARCH_REQUEST_CONFLICT')
+            return {'state': existing.state, 'job_id': existing.id, 'market_type': 'US_EQUITY'}
+        limits = configured_limits(connection, account.id, product['venue'], account.max_leverage).model_dump()
+        raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+            {'key': f'adaptive.research.v25.{account.id}'}).scalar_one_or_none()
+        settings = json.loads(raw) if raw else {}
+        config = ResearchConfig.model_validate({key: settings[key] for key in ResearchConfig.model_fields if key in settings})
+        if not config.enabled or config.training_initial_equity is None:
+            raise ValueError('LAB_CONFIGURATION_REQUIRED')
+        result = {'dispatcher': DISPATCHER, 'operation': 'EQUITY_RESEARCH', 'phase': 'QUEUED', 'intent_hash': intent,
+                  'configuration_snapshot': {'risk': limits, 'initial_equity': config.training_initial_equity,
+                                             'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
+                                                                  'token_budget': config.token_budget},
+                                             'product': product, 'topic': topic}}
+        request.update(market_type='US_EQUITY', market_source=product['venue'], symbol=product['venue_symbol'])
+        job_id = insert_job(connection, owner, account.id, 'RESEARCH', request, result, key)
+    return {'state': 'REQUESTED', 'job_id': job_id, 'market_type': 'US_EQUITY'}
+
+
+def equity_job(owner, account, job_id):
+    with read_engine().connect() as connection:
+        require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+        job = connection.execute(text("""
+            SELECT id, state, request, result, error_code, created_at, finished_at
+            FROM adaptive_strategy_research_jobs
+            WHERE id=:id AND owner_id=:owner AND account_id=:account AND request->>'market_type'='US_EQUITY'
+        """), {'id': job_id, 'owner': owner, 'account': account}).mappings().one_or_none()
+    if job is None:
+        raise HTTPException(404, 'Equity research job not found')
+    return dict(job)
 
 
 def prepare_job(connection, owner, account, submission, version=None):
@@ -394,7 +455,7 @@ def _recover_and_claim(connection):
     step_id, lease = str(uuid4()), str(uuid4())
     started = time.time()
     phase = ('CLASSIC_BACKTEST' if result.get('operation') == 'CLASSIC_PROGRAM_REPLAY' else
-             'REPLAY' if result.get('operation') == 'CONFIGURED_REPLAY' else
+             'REPLAY' if result.get('operation') in {'CONFIGURED_REPLAY', 'EQUITY_RESEARCH'} else
              'PYTHON_RESEARCH' if row['request'].get('research_mode') == 'AI_PYTHON' else 'GENERATE_CANDIDATES')
     result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': result.get('started_at', started),
               'lease_token': lease, 'lease_expires_at': started + seconds + 30}
@@ -458,12 +519,19 @@ def run_once():
     report, candidates, receipt, classic, error = None, None, None, None, None
     try:
         saved = job['result']
-        require_owned_account(job['account_id'], job['owner_id'])
-        if saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
+        if saved.get('operation') == 'EQUITY_RESEARCH':
+            require_owned_account(job['account_id'], job['owner_id'], market_type='US_EQUITY')
+            fields = EquityResearchRequest.model_fields
+            request = EquityResearchRequest.model_validate({key: value for key, value in job['request'].items() if key in fields})
+            with read_engine().connect() as connection:
+                report, receipt = run_equity_research(connection, request, saved['configuration_snapshot'], job)
+        elif saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
+            require_owned_account(job['account_id'], job['owner_id'])
             from services.research_classic_backtest import execute_classic
 
             classic = execute_classic(job)
         else:
+            require_owned_account(job['account_id'], job['owner_id'])
             request = ResearchRequest.model_validate(job['request'])
             exposure = register_validation_exposure(job, request, saved['strategy']) if saved.get('formal_validation') else None
             frozen = saved.get('frozen_dataset')
@@ -518,9 +586,32 @@ def run_once():
                 report = _persist_validation(connection, job, report)
             except ValueError as exc:
                 state, error, report = 'FAILED', str(exc), None
+        if report is not None and report.get('market_type') == 'US_EQUITY' and report['state'] == 'REPLAYED':
+            identifier = str(uuid5(NAMESPACE_URL, 'openmausbot:equity-research:' + job['id']))
+            template = str(uuid5(NAMESPACE_URL, 'openmausbot:research-template:' + identifier))
+            definition = report['strategy']['definition']
+            args = {'id': identifier, 'template': template, 'owner': job['owner_id'], 'code': f'omb_{identifier}',
+                    'name': definition['name'], 'family': definition['family'], 'created': _utc(),
+                    'definition': canonical_json(definition), 'hash': report['strategy']['definition_hash']}
+            connection.execute(text("""
+                INSERT INTO adaptive_strategy_templates (id, owner_id, code, name, family, source_type, created_at)
+                VALUES (:template, :owner, :code, :name, :family, 'research', :created)
+            """), args)
+            connection.execute(text("""
+                INSERT INTO adaptive_strategy_versions (id, template_id, owner_id, version, definition,
+                    definition_hash, state, created_at)
+                VALUES (:id, :template, :owner, 1, CAST(:definition AS json), :hash, 'DRAFT', :created)
+            """), args)
+            report['strategy_version_id'] = identifier
+            report['replay_hash'] = digest(report['segments'])
         if report is not None:
-            result.update(report=report, conclusion=report['state'],
-                          dataset={'data_hash': report['dataset_hash'], 'training_cutoff': job['request']['end']})
+            result.update(report=report, conclusion=report['state'])
+            if report.get('dataset_hash'):
+                result['dataset'] = {'data_hash': report['dataset_hash'], 'training_cutoff': job['request']['end']}
+                if report.get('instrument_id'):
+                    result['dataset']['instrument_id'] = report['instrument_id']
+            if receipt is not None:
+                result['professional_receipt'] = receipt
         if candidates is not None:
             candidates = _persist_candidates(connection, job, candidates)
             supported = [row for row in candidates if row['state'] == 'SUPPORTED']
@@ -535,7 +626,7 @@ def run_once():
         if state == 'FAILED':
             _record_continuation(connection, job, result, error)
         _update(connection, job['id'], state, {**result, 'phase': state}, error)
-        step_output = ({'replay_hash': report['replay_hash']} if report else
+        step_output = ({'replay_hash': report.get('replay_hash')} if report else
                        {'run_id': classic_summary['run_id']} if classic_summary else None)
         _finish_step(connection, result['step_id'], state, error, step_output)
     if 'dataset' in result and state == 'COMPLETED':
@@ -555,7 +646,8 @@ def _persist_validation(connection, job, report):
         raise ValueError('RESEARCH_ACCOUNT_FENCED')
     version = connection.execute(text('''
         SELECT state,definition_hash,evaluation_id FROM adaptive_strategy_versions
-        WHERE id=:version AND owner_id=:owner AND deleted_at IS NULL FOR UPDATE
+        WHERE id=:version AND owner_id=:owner AND deleted_at IS NULL
+          AND COALESCE(definition->>'market_type', 'CRYPTO') = 'CRYPTO' FOR UPDATE
     '''), values).mappings().one_or_none()
     if not version or any(version[field] != frozen[field] for field in ('state', 'definition_hash', 'evaluation_id')):
         raise ValueError('CURRENT_EVALUATION_CHANGED')

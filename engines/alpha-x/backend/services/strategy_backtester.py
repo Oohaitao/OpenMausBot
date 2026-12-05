@@ -41,7 +41,7 @@ def metrics(curve, trades, initial, seconds):
             'fees': sum(t['fees'] for t in trades), 'funding': sum(t.get('funding', 0) for t in trades)}
 
 
-def verify_minutes(bars):
+def verify_minutes(bars, *, allow_session_gaps=False):
     check_budget()
     # Replay slices can be shorter than the research window. Validate actual
     # continuity/OHLC here; indicator warm-up and trade evidence are checked by
@@ -50,7 +50,8 @@ def verify_minutes(bars):
         raise ValueError('INSUFFICIENT_HISTORY')
     for i, b in enumerate(bars):
         t = int(b['timestamp'])
-        if t % 60 or (i and t != int(bars[i-1]['timestamp']) + 60):
+        minimum = int(bars[i - 1]['timestamp']) + 60 if i else t
+        if t % 60 or t < minimum or (not allow_session_gaps and t != minimum):
             raise ValueError('INCOMPLETE_MINUTE_HISTORY')
         if not all(math.isfinite(float(b[k])) and float(b[k]) > 0 for k in ['open', 'high', 'low', 'close']):
             raise ValueError('INVALID_OHLC')
@@ -58,7 +59,7 @@ def verify_minutes(bars):
             raise ValueError('INVALID_OHLC')
 
 
-def aggregate(bars, period):
+def aggregate(bars, period, *, allow_missing_volume=False):
     from .research_period_data import period_rows
     frozen = period_rows(bars, period)
     if frozen is not None:
@@ -68,10 +69,16 @@ def aggregate(bars, period):
     for bar in bars:
         key = int(bar['timestamp']) // width * width
         groups.setdefault(key, []).append(bar)
-    return [dict(timestamp=t, open=rows[0]['open'], high=max(b['high'] for b in rows),
-                 low=min(b['low'] for b in rows), close=rows[-1]['close'],
-                 volume=sum(float(b.get('volume', 0)) for b in rows), complete=True, closed=True)
-            for t, rows in sorted(groups.items()) if len(rows) == width // 60]
+    candles = []
+    for at, rows in sorted(groups.items()):
+        if len(rows) != width // 60:
+            continue
+        volumes = [bar.get('volume', 0) for bar in rows]
+        volume = None if allow_missing_volume and any(value is None for value in volumes) else sum(map(float, volumes))
+        candles.append(dict(timestamp=at, open=rows[0]['open'], high=max(bar['high'] for bar in rows),
+                            low=min(bar['low'] for bar in rows), close=rows[-1]['close'],
+                            volume=volume, complete=True, closed=True))
+    return candles
 
 
 class FactorSeries(list):

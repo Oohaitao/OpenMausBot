@@ -6,13 +6,14 @@ export const QUANT_MEMORY_TOOL = "quant_memory";
 
 export const QUANT_MEMORY_TOOL_DEFINITION = {
   name: QUANT_MEMORY_TOOL,
-  description: "Use the bound trader account's memory. History reads saved records, GBrain IDs, provenance, reflection episodes and mature shadow outcomes. Recall accepts the complete optional question and reads proof-bearing research evidence by Unix-second cutoffs. GBrain handles query chunking; do not shorten to embedding length. Candidate stages a completed research job finding. Outcome_candidate stages a mature shadow outcome lesson. Reflection_candidate stages a lesson from a completed reflection episode. Each uses the corresponding account memory permissions.",
+  description: "Use the bound trader account's memory. History reads saved records, GBrain IDs, provenance, reflection episodes and mature shadow outcomes. Recall accepts the complete optional question and reads proof-bearing research evidence by Unix-second cutoffs. Use equity_recall with account_id and instrument_id when assigned to US_EQUITY. GBrain handles query chunking; do not shorten to embedding length. Candidate stages a completed research job finding. Outcome_candidate stages a mature shadow outcome lesson. Reflection_candidate stages a lesson from a completed reflection episode. Each uses the corresponding account memory permissions.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      action: { type: "string", enum: ["history", "recall", "candidate", "outcome_candidate", "reflection_candidate"] },
+      action: { type: "string", enum: ["history", "recall", "equity_recall", "candidate", "outcome_candidate", "reflection_candidate"] },
       account_id: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
+      instrument_id: { type: "string", maxLength: 512 },
       memory_id: { type: "string", format: "uuid" },
       symbol: { type: "string", pattern: "^[A-Z0-9]{1,20}$" },
       source: { type: "string", enum: [...QUANT_SOURCES] },

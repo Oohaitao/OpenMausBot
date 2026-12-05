@@ -1,16 +1,22 @@
 import { z } from "zod";
-import { QUANT_SOURCES } from "../../shared/quant-market.ts";
+import { PROFESSIONAL_ROLES } from "../professional-task.ts";
+import { QUANT_SOURCES, type QuantMarketType } from "../../shared/quant-market.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 import { quantAccountForIdentity, requestQuantEngine } from "./quant.ts";
 
 const scoped = z.object({ account_id: z.number().int().min(1).max(2_147_483_647) }).strict();
 const epoch = z.number().int().min(1).max(253_402_300_799);
+export const equityMemoryRecall = scoped.extend({
+  instrument_id: z.string().startsWith("US_EQUITY/").max(512), role: z.enum(PROFESSIONAL_ROLES),
+  as_of: epoch, training_cutoff: epoch, limit: z.number().int().min(1).max(8).optional(), question: z.string().max(4500).optional(),
+});
 const request = z.discriminatedUnion("action", [
   scoped.extend({ action: z.literal("history"), memory_id: z.uuid().optional() }),
   scoped.extend({
     action: z.literal("recall"), symbol: z.string().regex(/^[A-Z0-9]{1,20}$/), source: z.enum(QUANT_SOURCES),
     as_of: epoch, training_cutoff: epoch, limit: z.number().int().min(1).max(8).optional(), question: z.string().optional(),
   }),
+  equityMemoryRecall.omit({ role: true }).extend({ action: z.literal("equity_recall") }),
   scoped.extend({ action: z.literal("candidate"), job_id: z.uuid() }),
   scoped.extend({ action: z.literal("outcome_candidate"), outcome_id: z.uuid() }),
   scoped.extend({ action: z.literal("reflection_candidate"), episode_id: z.uuid() }),
@@ -29,6 +35,10 @@ export function createQuantMemoryToolRoute(deps: {
   read: () => Promise<unknown>;
   signal: AbortSignal;
   identity: () => string | null | undefined;
+  market?: QuantMarketType;
+  role?: typeof PROFESSIONAL_ROLES[number];
+  accountId?: number;
+  instrumentId?: string;
 }): RouteHandler {
   return async ({ path, method, res, json }) => {
     if (path !== "/api/internal/quant/memory" || method !== "POST") return PASS;
@@ -38,6 +48,21 @@ export function createQuantMemoryToolRoute(deps: {
     if (owner === undefined) return json(res, 403, { error: "No quant account is linked to the person who requested this turn." });
     const parsed = request.safeParse(await deps.read());
     if (!parsed.success) return json(res, 400, { error: "Invalid quant memory arguments." });
+    if (parsed.data.action === "equity_recall") {
+      const { action: _, ...input } = parsed.data;
+      if (deps.market !== "US_EQUITY" || !deps.role ||
+          (deps.accountId !== undefined && deps.accountId !== input.account_id) ||
+          (deps.instrumentId !== undefined && deps.instrumentId !== input.instrument_id)) {
+        return json(res, 403, { error: "Memory request differs from the specialist scope." });
+      }
+      const reply = await requestQuantEngine(process.env, "/memory/equity-recall", {}, owner, deps.signal, { ...input, role: deps.role });
+      deps.active();
+      return json(res, reply.status, reply.body);
+    }
+    if (deps.market === "US_EQUITY" && (parsed.data.action !== "candidate" || deps.role !== "research" ||
+        (deps.accountId !== undefined && deps.accountId !== parsed.data.account_id))) {
+      return json(res, 403, { error: "This memory action is unavailable for the US_EQUITY specialist." });
+    }
     if (parsed.data.action === "history") {
       const checked = parsed.data;
       const query = { account_id: String(checked.account_id), ...(checked.memory_id ? { memory_id: checked.memory_id } : {}) };

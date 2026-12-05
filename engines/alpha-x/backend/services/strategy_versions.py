@@ -6,6 +6,9 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from database.connection import read_engine, strategy_write_engine
+from services.account_scope import require_owned_account
+from services.canonical_market.source import MARKET_TYPES, require_market_instrument
+from services.equity_factors import equity_factor_catalog
 from services.evidence_hash import canonical_json, digest
 from services.factor_reads import factor_catalog, lock_factor_catalog
 from services.strategy_schema import FAMILIES, StrategyDSL, registered_names
@@ -20,15 +23,31 @@ def list_templates():
              'status': 'RESEARCH_ONLY'} for code, name in FAMILIES.items()]
 
 
-def list_versions(owner_id, offset, limit, template_id=None):
+def list_versions(owner_id, offset, limit, template_id=None, *, market_type='CRYPTO', account_id=None,
+                  instrument_id=None):
+    if market_type not in MARKET_TYPES or (market_type == 'CRYPTO' and instrument_id is not None):
+        raise ValueError('INVALID_STRATEGY_MARKET_SCOPE')
+    if market_type == 'US_EQUITY' and account_id is None:
+        raise ValueError('EQUITY_STRATEGY_ACCOUNT_REQUIRED')
     condition = '''owner_id = :owner AND deleted_at IS NULL
+        AND COALESCE(definition ->> 'market_type', 'CRYPTO') = :market
         AND EXISTS (SELECT 1 FROM users WHERE users.id = :owner AND users.is_active = 'true')'''
-    parameters = {'owner': owner_id, 'offset': offset, 'limit': limit}
+    parameters = {'owner': owner_id, 'market': market_type, 'offset': offset, 'limit': limit}
+    if market_type == 'US_EQUITY':
+        condition += " AND definition ->> 'account_id' = :account"
+        parameters['account'] = str(account_id)
     if template_id is not None:
         condition += ' AND template_id = :template'
         parameters['template'] = template_id
+    if instrument_id is not None:
+        condition += " AND definition ->> 'instrument_id' = :instrument"
+        parameters['instrument'] = instrument_id
     order = 'version DESC, id DESC' if template_id else 'created_at DESC, id DESC'
     with read_engine().connect() as connection:
+        if account_id is not None:
+            require_owned_account(account_id, owner_id, connection=connection, market_type=market_type)
+        if instrument_id is not None:
+            require_market_instrument(market_type, instrument_id, connection=connection)
         total = connection.execute(text(f'SELECT COUNT(*) FROM adaptive_strategy_versions WHERE {condition}'), parameters).scalar_one()
         rows = connection.execute(text(f'''
             SELECT {VERSION_FIELDS} FROM adaptive_strategy_versions WHERE {condition}
@@ -37,7 +56,16 @@ def list_versions(owner_id, offset, limit, template_id=None):
     return {'items': [dict(row) for row in rows], 'offset': offset, 'total': total}
 
 
-def save_draft(owner_id, definition, request_id, template_id=None):
+def save_draft(owner_id, definition, request_id, template_id=None, *, market_type='CRYPTO', account_id=None):
+    if market_type not in MARKET_TYPES:
+        return {'state': 'UNAVAILABLE', 'reason': 'INVALID_STRATEGY_MARKET_SCOPE'}
+    if market_type == 'US_EQUITY' and account_id is None:
+        return {'state': 'UNAVAILABLE', 'reason': 'EQUITY_STRATEGY_ACCOUNT_REQUIRED'}
+    if market_type == 'US_EQUITY':
+        definition_account = definition.get('account_id', account_id)
+        if type(definition_account) is not int or definition_account != account_id:
+            return {'state': 'UNAVAILABLE', 'reason': 'EQUITY_STRATEGY_ACCOUNT_MISMATCH'}
+        definition = {**definition, 'account_id': account_id}
     now = datetime.now(timezone.utc).isoformat()
     target_template = template_id or str(uuid5(NAMESPACE_URL, 'openmausbot:strategy-template:' + request_id))
     with strategy_write_engine().begin() as connection:
@@ -46,8 +74,13 @@ def save_draft(owner_id, definition, request_id, template_id=None):
         ), {'owner': owner_id}).scalar_one_or_none()
         if active is None:
             return {'state': 'UNAVAILABLE', 'reason': 'STRATEGY_OWNER_UNAVAILABLE'}
-        lock_factor_catalog(connection)
-        registered = frozenset(factor['name'] for factor in factor_catalog(owner_id, connection=connection)['factors'])
+        if account_id is not None:
+            require_owned_account(account_id, owner_id, connection=connection, market_type=market_type)
+        if market_type == 'US_EQUITY':
+            registered = frozenset(factor['name'] for factor in equity_factor_catalog()['items'])
+        else:
+            lock_factor_catalog(connection)
+            registered = frozenset(factor['name'] for factor in factor_catalog(owner_id, connection=connection)['factors'])
         token = registered_names.set(registered)
         try:
             dsl = StrategyDSL.model_validate(definition)
@@ -57,6 +90,15 @@ def save_draft(owner_id, definition, request_id, template_id=None):
                                for item in error.errors(include_input=False, include_context=False, include_url=False)]}
         finally:
             registered_names.reset(token)
+        if dsl.market_type != market_type:
+            return {'state': 'UNAVAILABLE', 'reason': 'STRATEGY_MARKET_SCOPE_MISMATCH'}
+        if dsl.instrument_id is not None:
+            try:
+                instrument = require_market_instrument(market_type, dsl.instrument_id, connection=connection)
+            except ValueError:
+                return {'state': 'UNAVAILABLE', 'reason': 'EQUITY_STRATEGY_INSTRUMENT_UNREGISTERED'}
+            if dsl.symbols != [instrument['venue_symbol']] or dsl.market_sources != [instrument['venue']]:
+                return {'state': 'UNAVAILABLE', 'reason': 'EQUITY_STRATEGY_INSTRUMENT_SCOPE_MISMATCH'}
         if any(rule.name not in registered for rule in dsl.factor_requirements):
             return {'state': 'UNAVAILABLE', 'reason': 'FACTOR_NOT_REGISTERED'}
         document = dsl.model_dump()
@@ -89,6 +131,17 @@ def save_draft(owner_id, definition, request_id, template_id=None):
             '''), {'template': template_id, 'owner': owner_id}).scalar_one_or_none()
             if owned is None:
                 return {'state': 'UNAVAILABLE', 'reason': 'TEMPLATE_NOT_OWNED'}
+            conflicting_scope = connection.execute(text("""
+                SELECT EXISTS (
+                    SELECT 1 FROM adaptive_strategy_versions WHERE template_id = :template
+                    AND (COALESCE(definition ->> 'market_type', 'CRYPTO') <> :market OR
+                         (definition ->> 'account_id') IS DISTINCT FROM CAST(:account AS text) OR
+                         (definition ->> 'instrument_id') IS DISTINCT FROM CAST(:instrument AS text))
+                )
+            """), {'template': template_id, 'market': market_type, 'account': dsl.account_id,
+                   'instrument': dsl.instrument_id}).scalar_one()
+            if conflicting_scope:
+                return {'state': 'UNAVAILABLE', 'reason': 'TEMPLATE_STRATEGY_SCOPE_MISMATCH'}
         number = connection.execute(text('''
             SELECT GREATEST(
                 COALESCE((SELECT MAX(version) FROM adaptive_strategy_versions WHERE template_id = :template), 0),

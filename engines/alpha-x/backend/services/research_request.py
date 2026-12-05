@@ -14,6 +14,29 @@ class FactorCombination(Strict):
     factors: list[str] = Field(min_length=1, max_length=100)
 
 
+class EquityResearchRequest(Strict):
+    account_id: int = Field(gt=0, le=2147483647)
+    instrument_id: str = Field(min_length=1, max_length=512)
+    topic_key: Literal['ES01', 'ES02', 'ES03', 'ES04', 'ES05', 'ES06', 'ES07', 'ES08', 'ES09', 'ES10']
+    start: int = Field(gt=0)
+    end: int = Field(gt=0)
+    names: list[str] = Field(min_length=1, max_length=12)
+    reference_instrument_id: str | None = Field(default=None, max_length=512)
+    benchmark_instrument_id: str | None = Field(default=None, max_length=512)
+    fee_rate: float = Field(ge=0, le=.01)
+    slippage: float = Field(ge=0, le=.01)
+    cost_source: str = Field(min_length=1, max_length=500)
+    research_goal: str = Field(min_length=1, max_length=4500)
+    strategy: dict | None = None
+
+    @model_validator(mode='after')
+    def window(self):
+        import time
+        if not self.start < self.end <= int(time.time()) or self.start % 60 or self.end % 60 or self.end - self.start > 10000 * 60:
+            raise ValueError('INVALID_EQUITY_RESEARCH_WINDOW')
+        return self
+
+
 class ResearchRequest(Strict):
     @model_validator(mode='before')
     @classmethod

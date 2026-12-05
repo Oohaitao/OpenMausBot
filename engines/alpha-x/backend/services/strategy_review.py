@@ -87,6 +87,7 @@ def _evidence(connection, owner, account, version_id, *, lock=False, approved=Fa
         LEFT JOIN adaptive_strategy_validation_runs AS evaluation ON evaluation.id=version.evaluation_id
           AND evaluation.owner_id=version.owner_id AND evaluation.strategy_version_id=version.id
         WHERE version.id=:version AND version.owner_id=:owner AND version.deleted_at IS NULL
+          AND COALESCE(version.definition->>'market_type', 'CRYPTO') = 'CRYPTO'
     ''' + suffix), params).mappings().one_or_none()
     if evidence is None:
         raise ValueError('STRATEGY_VERSION_NOT_FOUND')
@@ -173,6 +174,38 @@ def readiness(owner, account, version_id):
         'metrics': evidence['metrics'], 'can_submit': not evidence['blockers'] and owns_ecosystem_dispatch(),
         'dispatcher_configured': owns_ecosystem_dispatch(),
     }
+
+
+def equity_readiness(owner, account, version_id):
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+        params = {'owner': owner, 'account': account, 'version': version_id}
+        version = connection.execute(text("""
+            SELECT id, state, definition, definition_hash FROM adaptive_strategy_versions
+            WHERE id=:version AND owner_id=:owner AND deleted_at IS NULL
+                AND definition->>'market_type'='US_EQUITY' AND definition->>'account_id'=CAST(:account AS text)
+        """), params).mappings().one_or_none()
+        if version is None:
+            raise HTTPException(404, 'Equity strategy version not found')
+        report = connection.execute(text("""
+            SELECT result->'report' FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND state='COMPLETED' AND request->>'market_type'='US_EQUITY'
+                AND result->'report'->>'strategy_version_id'=:version
+            ORDER BY finished_at DESC, id DESC LIMIT 1
+        """), params).scalar_one_or_none()
+    blockers = ['INDEPENDENT_OOS_UNVERIFIED']
+    if not report or report.get('strategy_hash') != version.definition_hash:
+        blockers.append('EQUITY_REPLAY_EVIDENCE_UNAVAILABLE')
+    else:
+        if (report.get('corporate_action_evidence') or {}).get('status') != 'VERIFIED':
+            blockers.append('CORPORATE_ACTION_COVERAGE_UNVERIFIED')
+        if report.get('funding_coverage_verified') is False:
+            blockers.append('FUNDING_SETTLEMENT_COVERAGE_UNVERIFIED')
+    return {'market_type': 'US_EQUITY', 'account_id': account, 'strategy_version_id': version_id,
+            'instrument_id': version.definition['instrument_id'], 'version_state': version.state,
+            'gate_blockers': blockers, 'can_submit': False,
+            'replay': {'state': report['state'], 'dataset_hash': report['dataset_hash'],
+                       'cost_model_hash': report['cost_model_hash'], 'windows': report['windows']} if report else None}
 
 
 def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None):

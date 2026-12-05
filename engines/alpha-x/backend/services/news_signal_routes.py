@@ -1,14 +1,23 @@
 """Private native quant routes for stored news and market signals."""
 import json
+import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
+from services.canonical_market.source import equity_underlying_id, require_market_instrument
+from services.news.equity_corporate_actions import (
+    CorporateActionsUnavailable, fetch_corporate_actions, read_corporate_actions, save_corporate_actions,
+)
+from services.news.sec_edgar_adapter import SecEvidenceUnavailable, fetch_evidence, read_evidence, save_evidence
+from services.news_collection import write_engine
 from services.news_factor_evidence import news_factor_asof
 from services.news_market_context import load_market_context
 from services.news_publication import CLASSIFIER_NAMESPACE, DigestRequest, NAMESPACE, queue_digest
@@ -24,6 +33,80 @@ Venue = Literal['hyperliquid', 'binance']
 Symbol = Annotated[str, Query(min_length=1, max_length=20, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')]
 Identity = Annotated[int, Header(gt=0, le=2147483647)]
 Account = Annotated[int, Query(gt=0, le=2147483647)]
+Instrument = Annotated[str, Query(min_length=1, max_length=512)]
+Timestamp = Annotated[int, Query(ge=0, le=253402300799)]
+
+
+class EquityEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: Annotated[int, Field(gt=0, le=2147483647)]
+    instrument_id: Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class SecCollectRequest(EquityEvidenceRequest):
+    start: Annotated[int, Field(ge=0, le=253402300799)]
+    end: Annotated[int, Field(ge=0, le=253402300799)]
+
+
+class CorporateActionsCollectRequest(EquityEvidenceRequest):
+    start_date: date
+    end_date: date
+
+
+def equity_evidence_scope(connection, owner, account, instrument_id, source):
+    require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+    try:
+        instrument = require_market_instrument('US_EQUITY', instrument_id, connection=connection)
+    except ValueError as error:
+        raise HTTPException(404, 'US_EQUITY instrument not found') from error
+    return {'market_type': 'US_EQUITY', 'instrument_id': instrument_id,
+            'underlying_id': instrument['underlying_id'], 'source': source}
+
+
+def _storage_reason(error):
+    sqlstate = getattr(error.orig, 'pgcode', None) or getattr(error.orig, 'sqlstate', None)
+    if sqlstate == '42P01':
+        return 'EQUITY_EVIDENCE_MIGRATION_REQUIRED'
+    if sqlstate == '42501':
+        return 'EQUITY_EVIDENCE_DATABASE_PERMISSION_REQUIRED'
+    raise error
+
+
+def _equity_evidence_page(scope, *, cutoff, items=(), offset=0, has_more=False, reason=None):
+    return {**scope, 'status': 'available' if items else 'unavailable', 'reason': reason,
+            'as_of': cutoff, 'items': list(items), 'offset': offset, 'has_more': has_more}
+
+
+def read_shared_macro_facts(connection, owner, start, end, cutoff, *, limit, offset):
+    rows = connection.execute(text("""
+        WITH latest_facts AS (
+            SELECT DISTINCT ON (fact ->> 'id')
+                   fact, publication.id AS digest_id, publication.evidence_hash,
+                   publication.available_at AS digest_available_at
+            FROM macro_digest_versions publication
+            CROSS JOIN LATERAL jsonb_array_elements(CAST(publication.facts AS jsonb)) AS f(fact)
+            WHERE publication.owner_id = :owner AND publication.available_at BETWEEN :start AND :cutoff
+              AND fact ->> 'id' IS NOT NULL
+            ORDER BY fact ->> 'id', publication.available_at DESC, publication.window_end DESC, publication.id DESC
+        )
+        SELECT fact ->> 'id' AS id, fact ->> 'title' AS title, fact ->> 'summary' AS summary,
+               fact ->> 'source' AS source, fact ->> 'url' AS source_url,
+               CAST(fact ->> 'published_at' AS bigint) AS published_at,
+               CAST(fact ->> 'available_at' AS bigint) AS received_at, digest_id, evidence_hash, digest_available_at,
+               GREATEST(digest_available_at, CAST(fact ->> 'available_at' AS bigint),
+                        CAST(fact ->> 'published_at' AS bigint)) AS available_at
+        FROM latest_facts
+        WHERE fact -> 'symbols' = '["_MACRO"]'::jsonb AND fact ->> 'upcoming' = 'false'
+          AND CAST(fact ->> 'published_at' AS bigint) >= :start
+          AND CAST(fact ->> 'published_at' AS bigint) < :end
+          AND CAST(fact ->> 'published_at' AS bigint) <= :cutoff
+          AND CAST(fact ->> 'available_at' AS bigint) <= :cutoff
+        ORDER BY published_at DESC, id
+        LIMIT :limit OFFSET :offset
+    """), {'owner': owner, 'start': start, 'end': end, 'cutoff': cutoff,
+           'limit': limit + 1, 'offset': offset}).mappings().all()
+    return [dict(row) for row in rows[:limit]], len(rows) > limit
 
 
 def utc_iso(value):
@@ -82,6 +165,154 @@ def articles(symbol: Symbol | None = None, source: Annotated[str | None, Query(m
 @router.get('/news/market-context')
 def market_context(symbol: Symbol, source: Venue, hours: Annotated[int, Query(ge=1, le=168)] = 24):
     return load_market_context(symbol, source, hours)
+
+
+@router.get('/news/equity-sec')
+def equity_sec_evidence(account_id: Account, instrument_id: Instrument, start: Timestamp, end: Timestamp,
+                        x_quant_user_id: Identity, as_of: Timestamp | None = None,
+                        kind: Literal['filing', 'fundamental'] | None = None,
+                        offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+                        limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    if start >= end:
+        raise HTTPException(422, 'start must be less than end')
+    now = int(time.time())
+    cutoff = min(as_of, now) if as_of is not None else now
+    with read_engine().connect() as connection:
+        scope = equity_evidence_scope(connection, x_quant_user_id, account_id, instrument_id, 'SEC_EDGAR')
+        underlying = scope['underlying_id']
+        if underlying is None:
+            return _equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason='UNDERLYING_UNMAPPED')
+        try:
+            items, has_more = read_evidence(connection, underlying, start, end, cutoff, kind=kind, limit=limit, offset=offset)
+        except ProgrammingError as error:
+            return _equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason=_storage_reason(error))
+    return _equity_evidence_page(scope, cutoff=cutoff, items=items, offset=offset,
+                                 has_more=has_more, reason=None if items else 'SEC_EVIDENCE_MISSING')
+
+
+@router.get('/news/equity-events')
+def equity_event_evidence(account_id: Account, instrument_id: Instrument, start: Timestamp, end: Timestamp,
+                          x_quant_user_id: Identity, as_of: Timestamp | None = None,
+                          offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+                          limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    if start >= end:
+        raise HTTPException(422, 'start must be less than end')
+    now = int(time.time())
+    cutoff = min(as_of, now) if as_of is not None else now
+    with read_engine().connect() as connection:
+        scope = equity_evidence_scope(connection, x_quant_user_id, account_id, instrument_id, 'EQUITY_EVENTS')
+        underlying = scope['underlying_id']
+        try:
+            macro, has_more = read_shared_macro_facts(connection, x_quant_user_id, start, end, cutoff,
+                                                       limit=limit, offset=offset)
+            macro_page = _equity_evidence_page({}, cutoff=cutoff, items=macro, offset=offset,
+                                              has_more=has_more, reason=None if macro else 'SHARED_MACRO_EVIDENCE_MISSING')
+        except ProgrammingError as error:
+            macro_page = _equity_evidence_page({}, cutoff=cutoff, offset=offset, reason=_storage_reason(error))
+            connection.rollback()
+        if underlying is None:
+            sec_page = _equity_evidence_page({}, cutoff=cutoff, offset=offset, reason='UNDERLYING_UNMAPPED')
+        else:
+            try:
+                filings, has_more = read_evidence(connection, underlying, start, end, cutoff,
+                                                   kind='filing', limit=limit, offset=offset)
+                sec_page = _equity_evidence_page({}, cutoff=cutoff, items=filings, offset=offset,
+                                                has_more=has_more, reason=None if filings else 'SEC_EVIDENCE_MISSING')
+            except ProgrammingError as error:
+                sec_page = _equity_evidence_page({}, cutoff=cutoff, offset=offset, reason=_storage_reason(error))
+    return {**scope, 'as_of': cutoff, 'sources': {'macro': macro_page, 'sec': sec_page}}
+
+
+@router.post('/news/equity-sec/collect')
+def collect_equity_sec(request: SecCollectRequest, x_quant_user_id: Identity):
+    now = int(time.time())
+    if not request.start < request.end <= now or request.end - request.start > 366 * 86400:
+        raise HTTPException(422, 'SEC collection needs a completed window of up to 366 days')
+    with read_engine().connect() as connection:
+        scope = equity_evidence_scope(connection, x_quant_user_id, request.account_id, request.instrument_id, 'SEC_EDGAR')
+    underlying = scope['underlying_id']
+    if underlying is None:
+        return {**scope, 'status': 'unavailable', 'reason': 'UNDERLYING_UNMAPPED'}
+    try:
+        mapping = json.loads(os.environ.get('QUANT_SEC_CIK_BY_UNDERLYING_ID', '{}'))
+        if not isinstance(mapping, dict):
+            raise ValueError('Expected an object')
+    except ValueError:
+        return {**scope, 'status': 'unavailable', 'reason': 'SEC_CIK_CONFIG_INVALID'}
+    cik = mapping.get(underlying)
+    if cik is None:
+        return {**scope, 'status': 'unavailable', 'reason': 'SEC_CIK_UNMAPPED'}
+    writer = write_engine()
+    try:
+        evidence = fetch_evidence(str(cik), request.start, request.end, user_agent=os.getenv('QUANT_SEC_USER_AGENT'))
+    except SecEvidenceUnavailable as error:
+        return {**scope, 'status': 'unavailable', 'reason': str(error)}
+    except (ValueError, KeyError, TypeError):
+        return {**scope, 'status': 'unavailable', 'reason': 'SEC_RESPONSE_INVALID'}
+    try:
+        with writer.begin() as connection:
+            save_evidence(connection, underlying, evidence)
+    except ProgrammingError as error:
+        return {**scope, 'status': 'unavailable', 'reason': _storage_reason(error)}
+    return {**scope, 'status': 'available' if evidence['filings'] else 'unavailable',
+            'reason': None if evidence['filings'] else 'SEC_FILINGS_MISSING',
+            'filing_count': len(evidence['filings']), 'fundamental_count': len(evidence['fundamentals'])}
+
+
+@router.get('/news/equity-corporate-actions')
+def equity_corporate_actions(account_id: Account, instrument_id: Instrument, start_date: date, end_date: date,
+                             x_quant_user_id: Identity, as_of: Timestamp | None = None,
+                             offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+                             limit: Annotated[int, Query(ge=1, le=500)] = 100):
+    if start_date > end_date:
+        raise HTTPException(422, 'start_date must be on or before end_date')
+    now = int(time.time())
+    cutoff = min(as_of, now) if as_of is not None else now
+    with read_engine().connect() as connection:
+        scope = equity_evidence_scope(connection, x_quant_user_id, account_id, instrument_id, 'ALPACA_CORPORATE_ACTIONS')
+        underlying = scope['underlying_id']
+        if underlying is None:
+            return _equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason='UNDERLYING_UNMAPPED')
+        try:
+            items, has_more = read_corporate_actions(connection, underlying, start_date, end_date, cutoff,
+                                                     limit=limit, offset=offset)
+        except ProgrammingError as error:
+            return _equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason=_storage_reason(error))
+    return _equity_evidence_page(scope, cutoff=cutoff, items=items, offset=offset, has_more=has_more,
+                                 reason=None if items else 'CORPORATE_ACTIONS_EVIDENCE_MISSING')
+
+
+@router.post('/news/equity-corporate-actions/collect')
+def collect_equity_corporate_actions(request: CorporateActionsCollectRequest, x_quant_user_id: Identity):
+    if not 0 <= (request.end_date - request.start_date).days <= 365:
+        raise HTTPException(422, 'Corporate actions collection needs an inclusive window of up to 366 days')
+    with read_engine().connect() as connection:
+        scope = equity_evidence_scope(connection, x_quant_user_id, request.account_id,
+                                      request.instrument_id, 'ALPACA_CORPORATE_ACTIONS')
+    underlying = scope['underlying_id'] or ''
+    symbol = underlying.rsplit('/', 1)[-1]
+    try:
+        if equity_underlying_id(symbol) != underlying:
+            raise ValueError('Unrecognized underlying')
+    except ValueError:
+        return {**scope, 'status': 'unavailable', 'reason': 'UNDERLYING_UNMAPPED'}
+    writer = write_engine()
+    try:
+        observations = fetch_corporate_actions(
+            symbol, request.start_date, request.end_date,
+            key=os.getenv('ALPACA_DATA_KEY_ID'), secret=os.getenv('ALPACA_DATA_SECRET_KEY'),
+        )
+    except CorporateActionsUnavailable as error:
+        return {**scope, 'status': 'unavailable', 'reason': str(error)}
+    except (ValueError, KeyError, TypeError):
+        return {**scope, 'status': 'unavailable', 'reason': 'ALPACA_RESPONSE_INVALID'}
+    try:
+        with writer.begin() as connection:
+            save_corporate_actions(connection, underlying, observations)
+    except ProgrammingError as error:
+        return {**scope, 'status': 'unavailable', 'reason': _storage_reason(error)}
+    return {**scope, 'status': 'available' if observations else 'unavailable',
+            'reason': None if observations else 'CORPORATE_ACTIONS_MISSING', 'count': len(observations)}
 
 
 @router.post('/signals/definition')

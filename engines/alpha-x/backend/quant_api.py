@@ -12,12 +12,12 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from quant_memory_routes import router as quant_memory_router
 from services.account_scope import list_accounts, require_owned_account
 from services.canonical_market.repository import MarketDataRepository
-from services.canonical_market.source import SOURCES, MarketType, get_primary_source, instrument_catalog, market_session
+from services.canonical_market.source import SOURCES, MarketType, get_primary_source, instrument_catalog, market_session, require_market_instrument
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
     enqueue_backfill,
@@ -51,12 +51,15 @@ from services.news_factor_evidence import news_factor_history
 from services.news_signal_routes import router as news_signal_router
 from services.trading_routes import router as trading_router
 from services.trading_portfolio import portfolio, portfolio_overview, account_positions, portfolio_notifications
-from database.connection import source_compatibility
+from database.connection import read_engine, source_compatibility
 from services.research_window import ResearchSubmission, resolve as resolve_research_window
 from services.research_configuration import read_configuration, save_configuration
 from services.research_configuration_contract import ResearchConfigurationWrite
+from services.equity_factors import equity_factor_catalog, read_equity_factor_evidence
+from services.research_topics import equity_topic_catalog, topic_catalog
+from services.research_request import EquityResearchRequest
 from services.research_jobs import (
-    cancel_job, resume_job, revalidation_status, submit_job, submit_replay, submit_revalidation,
+    cancel_job, equity_job, resume_job, revalidation_status, submit_equity_job, submit_job, submit_replay, submit_revalidation,
 )
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
@@ -65,7 +68,7 @@ from services.service_settings import read_service_settings, save_service_settin
 from services.strategy_evidence import strategy_evidence, research_rankings
 from services.strategy_match_preview import match_preview, publish_match
 from services.entry_candidate_service import preview as entry_pool_preview
-from services.strategy_review import readiness as review_readiness, submit_review
+from services.strategy_review import equity_readiness, readiness as review_readiness, submit_review
 from services.review_research import request_revision
 from services.review_discussion import discussion_thread
 from services.strategy_initializations import initialization_detail, list_initializations
@@ -168,6 +171,13 @@ class StrategyResearch(BaseModel):
     request: ResearchSubmission
     request_id: UUID
     origin: ResearchOrigin | None = None
+
+
+class EquityResearchSubmit(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    request_id: UUID
+    request: EquityResearchRequest
 
 
 class StrategyReplay(StrategyResearch):
@@ -767,6 +777,51 @@ def research_configuration(account_id: AccountId, x_quant_user_id: QuantUserId):
     return read_configuration(x_quant_user_id, account_id)
 
 
+@app.post('/strategy/equity-research')
+def submit_equity_research(payload: EquityResearchSubmit, x_quant_user_id: QuantUserId):
+    try:
+        return submit_equity_job(x_quant_user_id, payload.request, str(payload.request_id))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@app.get('/strategy/equity-research')
+def read_equity_research(account_id: AccountId, job_id: UUID, x_quant_user_id: QuantUserId):
+    return equity_job(x_quant_user_id, account_id, str(job_id))
+
+
+@app.get('/strategy/equity-review-readiness')
+def equity_review_readiness(account_id: AccountId, strategy_version_id: UUID, x_quant_user_id: QuantUserId):
+    return equity_readiness(x_quant_user_id, account_id, str(strategy_version_id))
+
+
+@app.get('/strategy/equity-versions')
+def equity_versions(account_id: AccountId, x_quant_user_id: QuantUserId,
+                    instrument_id: Annotated[str | None, Query(max_length=512)] = None,
+                    offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50):
+    try:
+        return list_versions(x_quant_user_id, offset, limit, market_type='US_EQUITY',
+                             account_id=account_id, instrument_id=instrument_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get('/strategy/research-topics')
+def research_topics(account_id: AccountId, x_quant_user_id: QuantUserId,
+                    market_type: MarketType = 'CRYPTO',
+                    instrument_id: Annotated[str | None, Query(min_length=1, max_length=512)] = None):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, x_quant_user_id, connection=connection, market_type=market_type)
+        instrument = None
+        if instrument_id is not None:
+            try:
+                instrument = require_market_instrument(market_type, instrument_id, connection=connection)
+            except ValueError as error:
+                raise HTTPException(404, str(error)) from None
+    topics = equity_topic_catalog(instrument) if market_type == 'US_EQUITY' else topic_catalog()
+    return {'account_id': account_id, 'market_type': market_type, 'instrument_id': instrument_id, 'topics': topics}
+
+
 @app.post('/strategy/research-configuration')
 def write_research_configuration(payload: ResearchConfigurationWrite, x_quant_user_id: QuantUserId):
     try:
@@ -928,6 +983,35 @@ def strategy_research_submit(payload: StrategyResearch, x_quant_user_id: QuantUs
                           origin=payload.origin.model_dump() if payload.origin else None)
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+class EquityFactorEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: int = Field(gt=0, le=2147483647)
+    instrument_id: str = Field(min_length=1, max_length=512)
+    names: list[str] = Field(min_length=1, max_length=50)
+    start: int = Field(gt=0)
+    end: int = Field(gt=0)
+    reference_instrument_id: str | None = Field(default=None, max_length=512)
+    benchmark_instrument_id: str | None = Field(default=None, max_length=512)
+
+
+@app.get('/factors/equity/catalog')
+def equity_factors():
+    return equity_factor_catalog()
+
+
+@app.post('/factors/equity/evidence')
+def equity_factor_evidence(payload: EquityFactorEvidenceRequest, x_quant_user_id: QuantUserId):
+    try:
+        return read_equity_factor_evidence(
+            x_quant_user_id, payload.account_id, payload.instrument_id, payload.names, payload.start, payload.end,
+            reference_instrument_id=payload.reference_instrument_id,
+            benchmark_instrument_id=payload.benchmark_instrument_id,
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
 
 
 @app.get('/factors/catalog')
