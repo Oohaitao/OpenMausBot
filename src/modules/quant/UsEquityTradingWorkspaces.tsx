@@ -3,7 +3,7 @@ import { RotateCw } from "lucide-react";
 import {
   QUANT_SOURCES, type QuantAccount, type QuantInstrumentCatalog, type QuantSource,
 } from "../../../shared/quant-market";
-import type { QuantEquityShadowPortfolio, QuantMarketRisk } from "../../../shared/quant-trading";
+import type { QuantEquityShadowPortfolio, QuantMarketCapitalObservation, QuantMarketRisk } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
@@ -15,6 +15,7 @@ const ACCOUNTS = ["accounts"] as const;
 const INSTRUMENTS = ["instruments"] as const;
 const PORTFOLIO_LISTS = ["positions", "reservations", "orders", "fills", "blockers"] as const;
 const RISK_LISTS = ["accounts", "shared_collateral"] as const;
+const CAPITAL_LISTS = ["identities"] as const;
 const VERSIONS = ["items"] as const;
 const MATCH_PERIODS = ["3m", "5m", "15m", "1h", "4h", "1d"] as const;
 
@@ -151,6 +152,22 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
     }
   }
 
+  async function toggleAutoDecision(enabled: boolean) {
+    if (!account) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const reply = await api<Record<string, unknown>>("/api/quant/trading/equity-shadow-auto", {
+        method: "POST", body: JSON.stringify({ account_id: account.id, enabled }),
+      });
+      setNotice(`${tr("Autonomous shadow decision", "自主影子决策开关", "自主影子決策開關")}: ${JSON.stringify(reply)}`);
+      refresh((n) => n + 1);
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function planAction(id: string, expectedRevision: number, action: "CANCEL" | "EXIT") {
     if (!account) return;
     setBusy(true); setError(""); setNotice("");
@@ -185,6 +202,12 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
         </select>
         {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void reconcile()}>
           {tr("Reconcile Shadow Plans", "执行影子对账", "執行影子對帳")}
+        </button>}
+        {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void toggleAutoDecision(false)}>
+          {tr("Disable Auto Shadow", "关闭自主影子入场", "關閉自主影子入場")}
+        </button>}
+        {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void toggleAutoDecision(true)}>
+          {tr("Enable Auto Shadow (1m)", "启用自主影子入场 (1m)", "啟用自主影子入場 (1m)")}
         </button>}
         <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
           <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
@@ -436,6 +459,12 @@ export function UsEquityRiskWorkspace() {
   const riskPath = "/api/quant/trading/market-risk" + (riskParams.size ? "?" + riskParams.toString() : "");
   const riskQuery = useQuantQuery<QuantMarketRisk>(riskPath, revision, RISK_LISTS, 30_000);
   const risk = riskQuery?.data;
+  const [showCapital, setShowCapital] = useState(false);
+  const capitalPath = showCapital
+    ? "/api/quant/trading/market-capital" + (!globalScope && account ? `?account_id=${account.id}` : "")
+    : null;
+  const capitalQuery = useQuantQuery<QuantMarketCapitalObservation>(capitalPath, revision, CAPITAL_LISTS);
+  const capital = capitalQuery?.data;
 
   async function saveLimits(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -532,6 +561,36 @@ export function UsEquityRiskWorkspace() {
             </td>
           </tr>)}</tbody>
         </table></div>
+      </section>
+
+      <section className={SECTION}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-ink">{tr("Verified Physical Identity Observation (Read-Only)", "已验证物理资金身份只读观察 (market-capital)", "已驗證物理資金身分唯讀觀察 (market-capital)")}</h3>
+          <button type="button" className={`${CONTROL} hover:bg-raised`} onClick={() => setShowCapital((v) => !v)}>
+            {showCapital ? tr("Hide Physical Observation", "收起物理资金观察", "收起物理資金觀察") : tr("Query Physical Identities", "读取已验证资金身份", "讀取已驗證資金身分")}
+          </button>
+        </div>
+        <p className="text-xs text-ink-secondary">
+          {tr("Separate from shadow-account equity; native venue balances are never summed across shared collateral groups. Read-only, orders_authorized=false.",
+            "独立于影子账本权益，共享抵押品分组与原生币种余额不重复求和；仅只读观察，不具备下单授权。",
+            "獨立於影子帳本權益，共享抵押品分組與原生幣種餘額不重複求和；僅唯讀觀察，不具備下單授權。")}
+        </p>
+        {capitalQuery?.error && <p role="alert" className="text-sm text-danger">{capitalQuery.error}</p>}
+        {showCapital && !capitalQuery && <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p>}
+        {capital && (capital.identities.length ? <div className="space-y-2 text-xs">
+          {capital.identities.map((id, idx) => <div key={`${id.venue}-${idx}`} className="rounded-lg border border-hairline p-3 space-y-1">
+            <p className="font-medium text-ink" translate="no">
+              {id.venue} · {id.status} · accounts [{id.account_ids.join(", ")}] · markets [{id.markets.join(", ")}]
+            </p>
+            <p className="text-ink-secondary" translate="no">
+              venue_reported_equity={id.venue_reported_equity ?? "—"} · available={id.venue_reported_available ?? "—"} · margin={id.venue_reported_margin ?? "—"}
+              {id.reason ? ` · ${id.reason}` : ""}
+            </p>
+            <p className="text-ink-secondary" translate="no">
+              positions={id.positions?.length ?? 0} · open_orders={id.orders?.length ?? 0} · dex_balances={id.dex_balances?.length ?? 0} · observed={time(id.observed_at)}
+            </p>
+          </div>)}
+        </div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>)}
       </section>
 
       {account && <form onSubmit={(event) => void saveLimits(event)} className={SECTION}>
