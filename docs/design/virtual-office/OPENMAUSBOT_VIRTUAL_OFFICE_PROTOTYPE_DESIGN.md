@@ -1,9 +1,11 @@
 # OpenMausBot 量化交易虚拟办公室 · Three.js 动态原型开发设计规范
 
+> **最新定稿提示（交易中心开发设计原型与规范）**：独立可运行的 V3 3D 虚拟交易大厅原型及最新确认定稿规范已落地于同目录 [TRADING_HALL_DESIGN_PROTOTYPE_SPEC.md](./TRADING_HALL_DESIGN_PROTOTYPE_SPEC.md) 与 [prototype/](./prototype/)，后续交易中心开发请以 V3 定稿原型和规范为准（本文件保留作为 V1.0 初始需求基线）。
+
 版本：V1.0 · 2026-12-04  
 执行对象：Antigravity / OpenMausBot 开发智能体  
 交付目标：浏览器中可运行、可操作、可观测的动态 Three.js 原型，而不是静态效果图。  
-状态：开发任务书；尚未实现、未经性能验收。
+状态：已完成独立原型实现与 V3 视觉验收定稿（详见 [TRADING_HALL_DESIGN_PROTOTYPE_SPEC.md](./TRADING_HALL_DESIGN_PROTOTYPE_SPEC.md)）。
 
 ## 1. 开发指令及范围
 
