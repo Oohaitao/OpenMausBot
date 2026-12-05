@@ -27,6 +27,7 @@ from services.research_configuration_contract import ResearchConfig
 from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
+from services.validation_exposure import EQUITY_RESERVATION, read_equity_holdout
 from services.quant_memory import publish_research_memory
 
 
@@ -248,6 +249,7 @@ def submit_equity_job(owner, submission, request_key):
     key = 'omb:equity-research:' + request_key
     with strategy_write_engine().begin() as connection:
         require_owned_account(submission.account_id, owner, connection=connection, market_type='US_EQUITY')
+        connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), {'owner': owner})
         product = require_market_instrument('US_EQUITY', submission.instrument_id, connection=connection)
         topic = next(item for item in equity_topic_catalog(product) if item['key'] == submission.topic_key)
         if topic['status'] == 'unavailable':
@@ -266,6 +268,14 @@ def submit_equity_job(owner, submission, request_key):
             if existing.result.get('intent_hash') != intent:
                 raise ValueError('RESEARCH_REQUEST_CONFLICT')
             return {'state': existing.state, 'job_id': existing.id, 'market_type': 'US_EQUITY'}
+        if connection.execute(text('''
+            SELECT EXISTS (SELECT 1 FROM adaptive_validation_exposures
+                WHERE owner_id=:owner AND payload->>'exposure_reason'=:reason
+                  AND payload->>'instrument_id'=:instrument
+                  AND window_start<:end AND window_end>:start)
+        '''), {'owner': owner, 'reason': EQUITY_RESERVATION, 'instrument': submission.instrument_id,
+               'start': submission.start, 'end': submission.end}).scalar_one():
+            raise ValueError('EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT')
         limits = configured_limits(connection, account.id, product['venue'], account.max_leverage).model_dump()
         raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
             {'key': f'adaptive.research.v25.{account.id}'}).scalar_one_or_none()
@@ -273,10 +283,14 @@ def submit_equity_job(owner, submission, request_key):
         config = ResearchConfig.model_validate({key: settings[key] for key in ResearchConfig.model_fields if key in settings})
         if not config.enabled or config.training_initial_equity is None:
             raise ValueError('LAB_CONFIGURATION_REQUIRED')
+        if submission.research_mode == 'AI_PYTHON' and (not config.python_enabled or not python_dispatch_configured()):
+            raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
         result = {'dispatcher': DISPATCHER, 'operation': 'EQUITY_RESEARCH', 'phase': 'QUEUED', 'intent_hash': intent,
                   'configuration_snapshot': {'risk': limits, 'initial_equity': config.training_initial_equity,
                                              'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
-                                                                  'token_budget': config.token_budget},
+                                                                  'token_budget': config.token_budget,
+                                                                  'python_enabled': config.python_enabled,
+                                                                  'python_timeout_seconds': config.python_timeout_seconds},
                                              'product': product, 'topic': topic}}
         request.update(market_type='US_EQUITY', market_source=product['venue'], symbol=product['venue_symbol'])
         job_id = insert_job(connection, owner, account.id, 'RESEARCH', request, result, key)
@@ -294,6 +308,44 @@ def equity_job(owner, account, job_id):
     if job is None:
         raise HTTPException(404, 'Equity research job not found')
     return dict(job)
+
+
+def submit_equity_holdout_run(owner, account, holdout_id):
+    require_research_dispatch_owner()
+    holdout = read_equity_holdout(owner, account, holdout_id)
+    if holdout['state'] != 'DUE':
+        raise ValueError('EQUITY_HOLDOUT_WINDOW_NOT_ENDED')
+    key = 'omb:equity-holdout-run:' + holdout_id
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+        connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), {'owner': owner})
+        existing = connection.execute(text("""
+            SELECT id, state FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND idempotency_key=:key
+        """), {'owner': owner, 'account': account, 'key': key}).mappings().one_or_none()
+        if existing is not None:
+            return {'state': existing.state, 'job_id': existing.id, 'holdout_id': holdout_id}
+        training = connection.execute(text("""
+            SELECT job.request, job.result->'configuration_snapshot' AS config, version.definition, version.definition_hash
+            FROM adaptive_strategy_research_jobs job
+            JOIN adaptive_strategy_versions version ON version.owner_id=job.owner_id
+                AND version.id=job.result->'report'->>'strategy_version_id' AND version.deleted_at IS NULL
+            WHERE job.id=:training AND job.owner_id=:owner AND job.account_id=:account AND job.state='COMPLETED'
+                AND version.id=:version AND version.definition->>'account_id'=CAST(:account AS text)
+        """), {'training': holdout['training_job_id'], 'owner': owner, 'account': account,
+               'version': holdout['strategy_version_id']}).mappings().one_or_none()
+        if training is None or digest(training.definition) != holdout['definition_hash']:
+            raise ValueError('EQUITY_HOLDOUT_TRAINING_VERSION_MISMATCH')
+        plan = {'definition_hash': training.definition_hash, 'request': training.request,
+                'training_configuration': training.config, 'window': [holdout['start'], holdout['end']]}
+        if digest(plan) != holdout['validation_plan_hash']:
+            raise ValueError('EQUITY_HOLDOUT_PLAN_CHANGED')
+        request = {**training.request, 'start': holdout['start'], 'end': holdout['end'],
+                   'strategy': training.definition, 'research_mode': 'AI_DSL'}
+        result = {'dispatcher': DISPATCHER, 'operation': 'EQUITY_HOLDOUT', 'phase': 'QUEUED',
+                  'configuration_snapshot': training.config, 'holdout': holdout}
+        job_id = insert_job(connection, owner, account, 'VALIDATION', request, result, key)
+    return {'state': 'REQUESTED', 'job_id': job_id, 'holdout_id': holdout_id}
 
 
 def prepare_job(connection, owner, account, submission, version=None):
@@ -455,7 +507,7 @@ def _recover_and_claim(connection):
     step_id, lease = str(uuid4()), str(uuid4())
     started = time.time()
     phase = ('CLASSIC_BACKTEST' if result.get('operation') == 'CLASSIC_PROGRAM_REPLAY' else
-             'REPLAY' if result.get('operation') in {'CONFIGURED_REPLAY', 'EQUITY_RESEARCH'} else
+             'REPLAY' if result.get('operation') in {'CONFIGURED_REPLAY', 'EQUITY_RESEARCH', 'EQUITY_HOLDOUT'} else
              'PYTHON_RESEARCH' if row['request'].get('research_mode') == 'AI_PYTHON' else 'GENERATE_CANDIDATES')
     result = {**result, 'phase': phase, 'step_id': step_id, 'started_at': result.get('started_at', started),
               'lease_token': lease, 'lease_expires_at': started + seconds + 30}
@@ -519,7 +571,7 @@ def run_once():
     report, candidates, receipt, classic, error = None, None, None, None, None
     try:
         saved = job['result']
-        if saved.get('operation') == 'EQUITY_RESEARCH':
+        if saved.get('operation') in {'EQUITY_RESEARCH', 'EQUITY_HOLDOUT'}:
             require_owned_account(job['account_id'], job['owner_id'], market_type='US_EQUITY')
             fields = EquityResearchRequest.model_fields
             request = EquityResearchRequest.model_validate({key: value for key, value in job['request'].items() if key in fields})
@@ -586,7 +638,7 @@ def run_once():
                 report = _persist_validation(connection, job, report)
             except ValueError as exc:
                 state, error, report = 'FAILED', str(exc), None
-        if report is not None and report.get('market_type') == 'US_EQUITY' and report['state'] == 'REPLAYED':
+        if report is not None and result.get('operation') == 'EQUITY_RESEARCH' and report['state'] == 'REPLAYED':
             identifier = str(uuid5(NAMESPACE_URL, 'openmausbot:equity-research:' + job['id']))
             template = str(uuid5(NAMESPACE_URL, 'openmausbot:research-template:' + identifier))
             definition = report['strategy']['definition']
@@ -629,9 +681,9 @@ def run_once():
         step_output = ({'replay_hash': report.get('replay_hash')} if report else
                        {'run_id': classic_summary['run_id']} if classic_summary else None)
         _finish_step(connection, result['step_id'], state, error, step_output)
-    if 'dataset' in result and state == 'COMPLETED':
+    if 'dataset' in result and state == 'COMPLETED' and result.get('operation') != 'EQUITY_HOLDOUT':
         try:
-            publish_research_memory(job['owner_id'], job['account_id'], job['id'])
+            publish_research_memory(job['owner_id'], job['account_id'], job['id'], market_type=job['request'].get('market_type', 'CRYPTO'))
         except (SQLAlchemyError, HTTPException) as exc:
             log.warning('Research memory staging failed for %s (%s)', job['id'], type(exc).__name__)
     return True

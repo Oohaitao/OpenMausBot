@@ -8,9 +8,10 @@ from sqlalchemy import text
 from database.connection import read_engine, strategy_write_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
+from services.equity_factors import equity_factor_catalog
 from services.factor_reads import factor_catalog
 from services.research_configuration_contract import ResearchConfig, ResearchPreset
-from services.research_topics import TOPIC_KEYS, TOPIC_DEFAULT_FACTORS, topic_catalog
+from services.research_topics import TOPIC_KEYS, TOPIC_DEFAULT_FACTORS, equity_topic_catalog, topic_catalog
 
 
 KEYS = {
@@ -64,11 +65,19 @@ def topic_factors(topic, options, factor_pool):
     return [name for name in dict.fromkeys(policy.get('allowed_factor_names',TOPIC_DEFAULT_FACTORS[topic]))
             if name not in disabled and (policy.get('news_enabled',True) or not name.startswith('NEWS_'))]
 
-def projection(connection, owner, account):
+def projection(connection, owner, account, market_type='CRYPTO'):
     from services.research_jobs import python_dispatch_configured
 
-    require_owned_account(account,owner,connection=connection)
+    require_owned_account(account, owner, connection=connection, market_type=market_type)
     raw = _read(connection,account)
+    if market_type == 'US_EQUITY':
+        resources = ResearchConfig.model_validate(raw['resources'] or {}).model_dump()
+        return {'account_id': account, 'market_type': market_type, 'revision': digest(raw),
+                'groups': {'resources': resources}, 'saved_groups': ['resources'] if raw['resources'] else [],
+                'resource_schema': ResearchConfig.model_json_schema(), 'topics': equity_topic_catalog(),
+                'factors': equity_factor_catalog()['items'],
+                'python_dispatch_available': python_dispatch_configured(),
+                'research_dispatch_configured': os.getenv('QUANT_RESEARCH_DISPATCH_OWNER') == 'openmausbot'}
     groups = _groups(raw)
     return {'account_id':account,'revision':digest(raw),'groups':groups,
             'saved_groups':[key for key,value in raw.items() if value is not None],
@@ -80,9 +89,9 @@ def projection(connection, owner, account):
             'research_dispatch_configured':os.getenv('QUANT_RESEARCH_DISPATCH_OWNER')=='openmausbot'}
 
 
-def read_configuration(owner, account):
+def read_configuration(owner, account, market_type='CRYPTO'):
     with read_engine().connect() as connection:
-        return projection(connection,owner,account)
+        return projection(connection,owner,account,market_type)
 
 
 def save_configuration(owner, request):
@@ -91,7 +100,7 @@ def save_configuration(owner, request):
     require_research_dispatch_owner()
     account = request.account_id
     with strategy_write_engine().begin() as connection:
-        require_owned_account(account,owner,connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=request.market_type)
         engine = connection.execute(text("""
             SELECT engine_type FROM accounts WHERE id=:account AND user_id=:owner FOR UPDATE
         """),{'account':account,'owner':owner}).scalar_one()
@@ -100,7 +109,7 @@ def save_configuration(owner, request):
         raw = _read(connection,account)
         if digest(raw)!=request.expected_revision:
             raise HTTPException(409,'LAB_CONFIGURATION_REVISION_CONFLICT')
-        changes = request.model_dump(exclude={'account_id','expected_revision'},exclude_none=True)
+        changes = request.model_dump(exclude={'account_id','market_type','expected_revision'},exclude_none=True)
         # Explicit null costs are part of the account contract, not omitted values.
         if request.resources is not None:
             changes['resources']=request.resources.model_dump()
@@ -108,6 +117,14 @@ def save_configuration(owner, request):
             changes['research']=request.research.model_dump()
         if not changes:
             raise HTTPException(422,'LAB_CONFIGURATION_GROUP_INVALID')
+        if request.market_type == 'US_EQUITY':
+            if set(changes) != {'resources'}:
+                raise HTTPException(422, 'EQUITY_RESOURCE_CONFIGURATION_REQUIRED')
+            connection.execute(text('''
+                INSERT INTO system_configs(key,value) VALUES (:key,:value)
+                ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP
+            '''), {'key': KEYS['resources'] + str(account), 'value': canonical_json(changes['resources'])})
+            return projection(connection, owner, account, request.market_type)
         if 'approval' in changes:
             changes['approval']=ApprovalPolicy.model_validate(changes['approval']).model_dump()
         groups = _groups({**raw,**changes})

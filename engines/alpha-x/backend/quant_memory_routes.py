@@ -43,6 +43,8 @@ class EquityRecallRequest(BaseModel):
 class CandidateRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
+    market_type: Literal["CRYPTO", "US_EQUITY"] = "CRYPTO"
+
     account_id: Annotated[int, Field(gt=0, le=2147483647)]
     job_id: UUID
 
@@ -84,7 +86,7 @@ def recall_equity(request: EquityRecallRequest, x_quant_user_id: Owner):
 
 @router.post('/memory/research-candidate')
 def publish_candidate(request: CandidateRequest, x_quant_user_id: Owner):
-    return publish_research_memory(x_quant_user_id, request.account_id, str(request.job_id))
+    return publish_research_memory(x_quant_user_id, request.account_id, str(request.job_id), market_type=request.market_type)
 
 
 @router.post('/memory/outcome-candidate')

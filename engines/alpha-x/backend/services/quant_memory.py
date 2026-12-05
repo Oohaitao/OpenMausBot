@@ -647,14 +647,14 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
     }
 
 
-def publish_research_memory(owner_id, account_id, job_id):
+def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO"):
     try:
         writer = _memory_write_engine()
     except MemoryUnavailable as error:
         return {'status': 'UNAVAILABLE', 'reason': str(error)}
     params = {'owner': owner_id, 'account': account_id, 'job': str(job_id)}
     with writer.begin() as connection:
-        market = require_owned_account(account_id, owner_id, connection=connection, market_type=None)
+        market = require_owned_account(account_id, owner_id, connection=connection, market_type=market_type)
         if not _permission(connection, account_id, 'research', 'write'):
             return {'status': 'DISABLED'}
         connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:operation, 0))'),
@@ -669,6 +669,8 @@ def publish_research_memory(owner_id, account_id, job_id):
         dataset, conclusion = result.get('dataset') or {}, result.get('conclusion')
         dataset_hash, cutoff = dataset.get('data_hash'), dataset.get('training_cutoff')
         summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
+        if market == 'US_EQUITY' and (result.get('report') or {}).get('state') == 'REPLAYED':
+            summary = f"{request.get('topic_key')}: {request.get('research_goal')}. Historical replay {request.get('start')}–{cutoff}; independent OOS pending."
         if not isinstance(dataset_hash, str) or not dataset_hash or type(cutoff) is not int or not isinstance(summary, str) or not summary:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,

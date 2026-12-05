@@ -27,4 +27,21 @@ CREATE TABLE IF NOT EXISTS quant_equity_corporate_actions (
 CREATE INDEX IF NOT EXISTS quant_equity_corporate_actions_time
     ON quant_equity_corporate_actions (underlying_id, action_id, received_at DESC, observation_id DESC);
 
+CREATE TABLE IF NOT EXISTS quant_equity_corporate_action_collections (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    underlying_id text NOT NULL,
+    source text NOT NULL,
+    source_url text NOT NULL,
+    start_date date NOT NULL,
+    end_date date NOT NULL,
+    closed_through date,
+    received_at bigint NOT NULL,
+    action_count integer NOT NULL CHECK (action_count >= 0),
+    CHECK (start_date <= end_date),
+    CHECK (closed_through BETWEEN start_date AND end_date)
+);
+
+CREATE INDEX IF NOT EXISTS quant_equity_corporate_action_coverage
+    ON quant_equity_corporate_action_collections (underlying_id, source, start_date, closed_through);
+
 COMMIT;

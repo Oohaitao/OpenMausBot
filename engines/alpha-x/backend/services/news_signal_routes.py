@@ -14,7 +14,8 @@ from database.connection import read_engine
 from services.account_scope import require_owned_account
 from services.canonical_market.source import equity_underlying_id, require_market_instrument
 from services.news.equity_corporate_actions import (
-    CorporateActionsUnavailable, fetch_corporate_actions, read_corporate_actions, save_corporate_actions,
+    CorporateActionsUnavailable, fetch_corporate_actions, read_corporate_actions, read_corporate_action_coverage,
+    save_corporate_action_collection,
 )
 from services.news.sec_edgar_adapter import SecEvidenceUnavailable, fetch_evidence, read_evidence, save_evidence
 from services.news_collection import write_engine
@@ -272,14 +273,20 @@ def equity_corporate_actions(account_id: Account, instrument_id: Instrument, sta
         scope = equity_evidence_scope(connection, x_quant_user_id, account_id, instrument_id, 'ALPACA_CORPORATE_ACTIONS')
         underlying = scope['underlying_id']
         if underlying is None:
-            return _equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason='UNDERLYING_UNMAPPED')
+            return {**_equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason='UNDERLYING_UNMAPPED'),
+                    'coverage': None}
         try:
             items, has_more = read_corporate_actions(connection, underlying, start_date, end_date, cutoff,
                                                      limit=limit, offset=offset)
+            coverage = read_corporate_action_coverage(connection, underlying, start_date, end_date, cutoff)
         except ProgrammingError as error:
-            return _equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason=_storage_reason(error))
-    return _equity_evidence_page(scope, cutoff=cutoff, items=items, offset=offset, has_more=has_more,
-                                 reason=None if items else 'CORPORATE_ACTIONS_EVIDENCE_MISSING')
+            return {**_equity_evidence_page(scope, cutoff=cutoff, offset=offset, reason=_storage_reason(error)),
+                    'coverage': None}
+    page = _equity_evidence_page(scope, cutoff=cutoff, items=items, offset=offset, has_more=has_more,
+                                 reason=None if items or coverage else 'CORPORATE_ACTIONS_EVIDENCE_MISSING')
+    if coverage is not None:
+        page['status'] = 'available'
+    return {**page, 'coverage': coverage}
 
 
 @router.post('/news/equity-corporate-actions/collect')
@@ -297,6 +304,7 @@ def collect_equity_corporate_actions(request: CorporateActionsCollectRequest, x_
     except ValueError:
         return {**scope, 'status': 'unavailable', 'reason': 'UNDERLYING_UNMAPPED'}
     writer = write_engine()
+    started_at = time.time()
     try:
         observations = fetch_corporate_actions(
             symbol, request.start_date, request.end_date,
@@ -308,11 +316,12 @@ def collect_equity_corporate_actions(request: CorporateActionsCollectRequest, x_
         return {**scope, 'status': 'unavailable', 'reason': 'ALPACA_RESPONSE_INVALID'}
     try:
         with writer.begin() as connection:
-            save_corporate_actions(connection, underlying, observations)
+            coverage = save_corporate_action_collection(
+                connection, underlying, request.start_date, request.end_date, observations, started_at=started_at,
+            )
     except ProgrammingError as error:
         return {**scope, 'status': 'unavailable', 'reason': _storage_reason(error)}
-    return {**scope, 'status': 'available' if observations else 'unavailable',
-            'reason': None if observations else 'CORPORATE_ACTIONS_MISSING', 'count': len(observations)}
+    return {**scope, 'status': 'available', 'reason': None, 'count': len(observations), 'coverage': coverage}
 
 
 @router.post('/signals/definition')

@@ -193,7 +193,20 @@ def equity_readiness(owner, account, version_id):
                 AND result->'report'->>'strategy_version_id'=:version
             ORDER BY finished_at DESC, id DESC LIMIT 1
         """), params).scalar_one_or_none()
-    blockers = ['INDEPENDENT_OOS_UNVERIFIED']
+        holdout = connection.execute(text("""
+            SELECT result->'report' FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND state='COMPLETED'
+                AND result->>'operation'='EQUITY_HOLDOUT'
+                AND result->'holdout'->>'strategy_version_id'=:version
+            ORDER BY finished_at DESC, id DESC LIMIT 1
+        """), params).scalar_one_or_none()
+    blockers = []
+    if not holdout or holdout.get('strategy_hash') != version.definition_hash or not holdout.get('qualified'):
+        blockers.append('INDEPENDENT_OOS_UNVERIFIED')
+    else:
+        blockers.append('EQUITY_APPROVAL_EXECUTION_GATE_UNAVAILABLE')
+    if holdout and holdout.get('qualification_blockers'):
+        blockers.extend(holdout['qualification_blockers'])
     if not report or report.get('strategy_hash') != version.definition_hash:
         blockers.append('EQUITY_REPLAY_EVIDENCE_UNAVAILABLE')
     else:
@@ -203,7 +216,9 @@ def equity_readiness(owner, account, version_id):
             blockers.append('FUNDING_SETTLEMENT_COVERAGE_UNVERIFIED')
     return {'market_type': 'US_EQUITY', 'account_id': account, 'strategy_version_id': version_id,
             'instrument_id': version.definition['instrument_id'], 'version_state': version.state,
-            'gate_blockers': blockers, 'can_submit': False,
+            'gate_blockers': list(dict.fromkeys(blockers)), 'can_submit': False,
+            'holdout': {'state': holdout['state'], 'out_of_sample': holdout.get('out_of_sample', False),
+                        'qualified': holdout.get('qualified', False), 'windows': holdout.get('windows')} if holdout else None,
             'replay': {'state': report['state'], 'dataset_hash': report['dataset_hash'],
                        'cost_model_hash': report['cost_model_hash'], 'windows': report['windows']} if report else None}
 

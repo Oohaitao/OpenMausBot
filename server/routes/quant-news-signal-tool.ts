@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { QUANT_SOURCES } from "../../shared/quant-market.ts";
+import { QUANT_SOURCES, type QuantMarketType } from "../../shared/quant-market.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 import { quantAccountForIdentity, readQuantEngine } from "./quant.ts";
 
@@ -7,7 +7,10 @@ const marketSymbol = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,19}$/);
 const symbol = marketSymbol.optional();
 const source = z.enum(QUANT_SOURCES);
 const limit = z.number().int().min(1).max(20).optional();
+const epoch = z.number().int().min(1).max(253_402_300_799);
 const request = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("equity_events"), account_id: z.number().int().positive().max(2_147_483_647),
+    instrument_id: z.string().startsWith("US_EQUITY/").max(512), start: epoch, end: epoch, as_of: epoch.optional(), limit }),
   z.object({ action: z.literal("articles"), symbol, limit, hours: z.number().int().min(1).max(168).optional() }).strict(),
   z.object({ action: z.literal("macro"), symbol, limit, account_id: z.number().int().positive().max(2_147_483_647) }).strict(),
   z.object({ action: z.literal("market_context"), symbol: marketSymbol, source, hours: z.number().int().min(1).max(24).optional() }).strict(),
@@ -15,12 +18,15 @@ const request = z.discriminatedUnion("action", [
   z.object({ action: z.literal("states"), source }).strict(),
   z.object({ action: z.literal("history"), symbol, limit, source: source.optional() }).strict(),
 ]);
-const paths = { articles: "/news/articles", macro: "/news/macro", market_context: "/news/market-context", catalog: "/signals/catalog",
+const paths = { equity_events: "/news/equity-events", articles: "/news/articles", macro: "/news/macro", market_context: "/news/market-context", catalog: "/signals/catalog",
   states: "/signals/states", history: "/signals/history" } as const;
 
 export function createQuantNewsSignalToolRoute(deps: {
   allowed: () => boolean; read: () => Promise<unknown>; active: () => void; signal: AbortSignal;
   identity: () => string | null | undefined;
+  market?: QuantMarketType;
+  accountId?: number;
+  instrumentId?: string;
 }): RouteHandler {
   return async ({ path, method, res, json }) => {
     if (path !== "/api/internal/quant/news-signals" || method !== "POST") return PASS;
@@ -29,11 +35,20 @@ export function createQuantNewsSignalToolRoute(deps: {
     const parsed = request.safeParse(await deps.read());
     if (!parsed.success) return json(res, 400, { error: "Invalid quant news or signal query." });
     const { action, ...options } = parsed.data;
-    const owner = action === "macro" ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
-    if (action === "macro" && owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
+    if (parsed.data.action === "equity_events") {
+      if (deps.market === "CRYPTO" || (deps.accountId !== undefined && deps.accountId !== parsed.data.account_id) ||
+          (deps.instrumentId !== undefined && deps.instrumentId !== parsed.data.instrument_id)) {
+        return json(res, 403, { error: "Event request differs from the specialist scope." });
+      }
+    } else if (deps.market === "US_EQUITY") {
+      return json(res, 409, { error: "This news action is unavailable for the US_EQUITY market." });
+    }
+    const accountScoped = action === "macro" || action === "equity_events";
+    const owner = accountScoped ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
+    if (accountScoped && owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
     const query = Object.fromEntries(Object.entries(options)
       .filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));
-    if (action === "macro" || action === "history" || action === "articles") query.limit ??= "5";
+    if (accountScoped || action === "history" || action === "articles") query.limit ??= "5";
     if (action === "market_context") query.hours ??= "6";
     const result = await readQuantEngine(process.env, paths[action], query, owner, deps.signal);
     deps.active();

@@ -27,6 +27,7 @@ class EquityResearchRequest(Strict):
     slippage: float = Field(ge=0, le=.01)
     cost_source: str = Field(min_length=1, max_length=500)
     research_goal: str = Field(min_length=1, max_length=4500)
+    research_mode: Literal['AI_DSL', 'AI_PYTHON'] = 'AI_DSL'
     strategy: dict | None = None
 
     @model_validator(mode='after')
@@ -34,6 +35,8 @@ class EquityResearchRequest(Strict):
         import time
         if not self.start < self.end <= int(time.time()) or self.start % 60 or self.end % 60 or self.end - self.start > 10000 * 60:
             raise ValueError('INVALID_EQUITY_RESEARCH_WINDOW')
+        if self.research_mode == 'AI_PYTHON' and self.strategy is not None:
+            raise ValueError('EQUITY_PYTHON_REQUIRES_MODEL_GENERATION')
         return self
 
 

@@ -195,7 +195,8 @@ def _funding(connection, request):
 
 
 def equity_backtest(connection, instrument, strategy, features, *, start, end, as_of, initial,
-                    fee_rate, slippage, risk_policy, funding_evidence=None, trade_cooldown_minutes=0):
+                    fee_rate, slippage, risk_policy, funding_evidence=None, trade_cooldown_minutes=0,
+                    prepared=None):
     from services.policy_replay import replay as policy_replay
     from services.research_dataset import observed_equity_settlements, prepare_equity_replay
     from services.trading_plans.simulation_costs import EquityReplayCosts, EquitySpreadUnavailable
@@ -259,6 +260,10 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
         for (available_at, value), proof in zip(samples, samples.provenance, strict=True):
             if proof.get('instrument_id') != instrument_id:
                 raise ValueError('EQUITY_FACTOR_INSTRUMENT_MISMATCH')
+            observed_bar = proof.get('timestamp')
+            if (type(observed_bar) is not int or observed_bar + TIMEFRAMES[rule.period] > available_at
+                    or proof.get('available_at') != available_at):
+                raise ValueError('EQUITY_FACTOR_AVAILABILITY_INVALID')
             if available_at <= end and value is not None and math.isfinite(value):
                 records.append((available_at, value, proof))
         if rule.required and not records:
@@ -267,7 +272,14 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
         known_features[key] = series
         provenance.append({'name': rule.name, 'period': rule.period, 'samples': len(series),
                            'snapshot_hash': digest(series.provenance)})
-    evidence = prepare_equity_replay(connection, instrument, start, end, as_of=as_of)
+    if prepared is None:
+        evidence = prepare_equity_replay(connection, instrument, start, end, as_of=as_of)
+    else:
+        expected = {'market_type': 'US_EQUITY', 'instrument_id': instrument_id,
+                    'start': start, 'end': end, 'as_of': as_of}
+        if any(prepared.get(key) != value for key, value in expected.items()):
+            raise ValueError('EQUITY_REPLAY_DATASET_SCOPE_MISMATCH')
+        evidence = prepared
     if evidence['status'] != 'available':
         return {**unavailable(evidence['reason']),
                 'corporate_action_evidence': evidence.get('corporate_action_evidence')}
@@ -304,6 +316,85 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
             'spread_missing_boundaries': evidence['spread_missing_boundaries'],
             'windows': {'rolling_replay': [start, end]}, 'segments': {'rolling_replay': segment},
             'corporate_action_evidence': evidence['corporate_action_evidence'], 'orders_submitted': 0}
+
+
+def _equity_holdout_causal_coverage(definition, bars, features):
+    signal_width = TIMEFRAMES[definition['signal_timeframe']]
+    openings = {int(row['timestamp']) for row in bars}
+    decisions = {opened + 60 for opened in openings if (opened + 60) % signal_width == 0
+                 and opened + 60 in openings}
+    late_closes = sum(1 for row in bars if row['timestamp'] + 60 in decisions
+                      and max(row['observed_at_ms'], row['received_at_ms']) > (row['timestamp'] + 60) * 1000)
+    missing = []
+    for rule in definition['factor_requirements']:
+        if not rule.get('required', True):
+            continue
+        period = rule['period']
+        width = TIMEFRAMES[period]
+        series = features.get((rule['name'], period), FactorSeries([]))
+        coverage = set()
+        for (available_at, value), proof in zip(series, series.provenance, strict=True):
+            opened = proof.get('timestamp')
+            if type(opened) is not int or opened % width or value is None or not math.isfinite(value):
+                continue
+            closed_at = opened + width
+            if available_at >= closed_at:
+                coverage.update(at for at in range(
+                    (available_at + signal_width - 1) // signal_width * signal_width,
+                    closed_at + width, signal_width) if at in decisions)
+        missing.append({'name': rule['name'], 'period': period, 'missing_decisions': len(decisions - coverage)})
+    return {'decision_count': len(decisions), 'late_closes': late_closes, 'required_factors': missing}
+
+
+def replay_equity_holdout(connection, instrument, strategy, features, *, reservation, start, end, as_of,
+                          initial, fee_rate, slippage, risk_policy, funding_evidence=None):
+    from services.research_dataset import prepare_equity_replay
+
+    frozen = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
+              'account_id': strategy['definition']['account_id'], 'definition_hash': strategy['definition_hash'],
+              'start': start, 'end': end, 'initial_equity': initial, 'fee_rate': fee_rate, 'slippage': slippage,
+              'risk_policy_hash': digest(risk_policy)}
+    if any(reservation.get(name) != value for name, value in frozen.items()):
+        raise ValueError('EQUITY_HOLDOUT_RESERVATION_MISMATCH')
+    if not 0 < reservation['training_cutoff'] <= reservation['reserved_at'] < start < end:
+        raise ValueError('EQUITY_HOLDOUT_WINDOW_NOT_INDEPENDENT')
+    proof = {'holdout_id': reservation['holdout_id'], 'reserved_at': reservation['reserved_at'],
+             'training_cutoff': reservation['training_cutoff'], 'training_dataset_hash': reservation['training_dataset_hash'],
+             'validation_plan_hash': reservation['validation_plan_hash']}
+    scope = {'market_type': 'US_EQUITY', 'instrument_id': instrument['instrument_id'],
+             'evidence_kind': 'FUTURE_HOLDOUT_REPLAY', 'out_of_sample': False, 'independent': False,
+             'qualified': False, 'holdout': proof}
+    if as_of < end:
+        return {**scope, 'state': 'UNAVAILABLE', 'reason': 'EQUITY_HOLDOUT_WINDOW_PENDING'}
+
+    prepared = prepare_equity_replay(connection, instrument, start, end, as_of=as_of)
+    report = equity_backtest(connection, instrument, strategy, features, start=start, end=end, as_of=as_of,
+                             initial=initial, fee_rate=fee_rate, slippage=slippage, risk_policy=risk_policy,
+                             funding_evidence=funding_evidence, prepared=prepared)
+    if report['state'] != 'REPLAYED':
+        return {**report, **scope}
+    if report['evaluator_version'] != reservation['evaluator_version']:
+        raise ValueError('EQUITY_HOLDOUT_EVALUATOR_CHANGED')
+    coverage = _equity_holdout_causal_coverage(strategy['definition'], prepared['bars'], features)
+    blockers = []
+    if coverage['decision_count'] == 0 or coverage['late_closes'] or any(
+        factor['missing_decisions'] for factor in coverage['required_factors']
+    ):
+        blockers.append('EQUITY_HOLDOUT_CAUSAL_COVERAGE_INCOMPLETE')
+    if prepared['spread_missing_boundaries']:
+        blockers.append('EQUITY_HOLDOUT_SPREAD_COVERAGE_INCOMPLETE')
+    segment = report['segments']['rolling_replay']
+    if segment.get('signal_diagnostics', {}).get('risk_atr_unavailable', 0):
+        blockers.append('EQUITY_HOLDOUT_RISK_INPUT_COVERAGE_INCOMPLETE')
+    actions = report['corporate_action_evidence']
+    if actions['status'] != 'VERIFIED':
+        blockers.append(actions['reason'])
+    if instrument['instrument_type'] == 'PERPETUAL' and report['funding_coverage_verified'] is not True:
+        blockers.append('OFFICIAL_SETTLEMENT_COVERAGE_UNAVAILABLE')
+    return {**report, **scope, 'out_of_sample': True, 'independent': True, 'qualified': not blockers,
+            'qualification_blockers': blockers, 'causal_coverage': coverage,
+            'validation_independence': {'independent': True, 'selection_consumed': False, **proof},
+            'windows': {'oos': [start, end]}, 'segments': {'oos': segment}}
 
 
 def backtest(connection, request, snapshot, version, *, owner_id):

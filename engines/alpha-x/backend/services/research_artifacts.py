@@ -177,6 +177,48 @@ def freeze_dataset(store, request, bars, funding, *, factor_catalog=None, fundin
     return manifest
 
 
+def freeze_equity_experiment_dataset(store, job, request, product, features, prepared):
+    scope = {'market_type': 'US_EQUITY', 'instrument_id': request.instrument_id,
+             'account_id': request.account_id, 'owner_id': job['owner_id']}
+    bar_rows = [dict(bar, available_at=max(
+        int(bar['timestamp']) + 60, (max(bar['observed_at_ms'], bar['received_at_ms']) + 999) // 1000))
+        for bar in prepared['bars']]
+    bars = [bar for bar in bar_rows if bar['available_at'] <= request.end]
+    if not bars:
+        raise ValueError('EQUITY_PYTHON_TRAINING_BARS_UNAVAILABLE')
+    factor_rows = []
+    for (name, period), samples in sorted(features.items()):
+        for (available_at, value), proof in zip(samples, samples.provenance, strict=True):
+            if proof.get('instrument_id') != request.instrument_id:
+                raise ValueError('EQUITY_FACTOR_INSTRUMENT_MISMATCH')
+            if available_at <= request.end:
+                factor_rows.append({**proof, 'name': name, 'period': period, 'value': value,
+                                    'available_at': available_at})
+    if not factor_rows:
+        raise ValueError('EQUITY_PYTHON_TRAINING_FACTORS_UNAVAILABLE')
+    scope.update(start=request.start, end=request.end, as_of=prepared['as_of'])
+    factor_snapshot = {'snapshot_hash': sha(encoded(factor_rows)), 'rows': factor_rows}
+    metadata = {**scope, 'training_cutoff': request.end, 'topic_key': request.topic_key,
+                'evidence_kind': 'CONFIGURED_WINDOW_PYTHON_RESEARCH', 'oos_included': False,
+                'session_evidence_hash': prepared['session_evidence_hash']}
+    costs = {'fee_rate': request.fee_rate, 'slippage': request.slippage, 'source': request.cost_source}
+    payload = {**metadata, 'schema_version': 'equity_python_dataset_v1',
+               'research_start': request.start, 'bars': bars, 'factor_snapshot': factor_snapshot,
+               'instrument': product, 'configured_costs': costs,
+               'corporate_action_evidence': prepared['corporate_action_evidence'],
+               'coverage': {'expected_minutes': prepared['expected_minutes'], 'bars_known_at_cutoff': len(bars),
+                            'nontrading_minutes': prepared['nontrading_minutes']}}
+    identifier = str(uuid4())
+    store.directory(identifier, create=True)
+    entry = store.write(identifier, 'dataset.json', encoded(payload))
+    manifest = {**metadata, 'schema_version': payload['schema_version'], 'dataset_id': identifier,
+                'data_hash': entry['sha256'], 'rows': len(bars), 'files': [entry],
+                'market_source': product['venue'], 'symbol': product['venue_symbol'],
+                'factor_snapshot_hash': factor_snapshot['snapshot_hash']}
+    store.write(identifier, 'manifest.json', manifest)
+    return manifest
+
+
 def read_frozen_replay(store, manifest):
     """Reopen the exact frozen input, without requesting newer market data."""
     raw=store.read(manifest['dataset_id'],'dataset.json')

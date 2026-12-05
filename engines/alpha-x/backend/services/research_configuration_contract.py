@@ -140,6 +140,7 @@ class TopicPreference(Strict):
 
 
 class ResearchConfigurationWrite(Strict):
+    market_type: Literal['CRYPTO', 'US_EQUITY'] = 'CRYPTO'
     account_id: int = Field(gt=0, le=2147483647)
     expected_revision: str = Field(pattern=r'^[0-9a-f]{64}$')
     resources: ResearchConfig | None = None

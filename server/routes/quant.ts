@@ -106,7 +106,8 @@ const equityResearch = equityWindow.extend({ topic_key: z.enum(["ES01", "ES02", 
   names: z.array(factorName).min(1).max(12), reference_instrument_id: equityInstrument.optional(),
   benchmark_instrument_id: equityInstrument.optional(), fee_rate: z.number().min(0).max(.01),
   slippage: z.number().min(0).max(.01), cost_source: z.string().min(1).max(500),
-  research_goal: z.string().min(1).max(4500), strategy: z.record(z.string(), z.unknown()).optional(),
+  research_goal: z.string().min(1).max(4500), research_mode: z.enum(["AI_DSL", "AI_PYTHON"]).optional(),
+  strategy: z.record(z.string(), z.unknown()).optional(),
 });
 const signalCondition = z.record(z.string(), z.unknown());
 const signalDefinition = z.object({
@@ -249,7 +250,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
       enabled: z.boolean(), interval_hours: z.number().int().min(1).max(168),
       research_topic_count: z.number().int().min(1).max(8) }).strict(), account: true },
   "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration",
-    body: z.object({ account_id: signalId, expected_revision: z.string().regex(/^[0-9a-f]{64}$/),
+    body: z.object({ account_id: signalId, market_type: marketType.optional(), expected_revision: z.string().regex(/^[0-9a-f]{64}$/),
       resources: z.record(z.string(),z.unknown()).optional(), research: z.record(z.string(),z.unknown()).optional(),
       topics: z.record(z.string(),z.unknown()).optional(), factor_pool: z.record(z.string(),z.unknown()).optional(),
       initialization: z.record(z.string(),z.unknown()).optional(), approval: z.record(z.string(),z.unknown()).optional() }).strict(), account: true },
@@ -271,6 +272,10 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/memory/research-candidate": { upstream: "/memory/research-candidate", body: researchCancel, account: true },
   "/api/quant/news/equity-corporate-actions/collect": { upstream: "/news/equity-corporate-actions/collect",
     account: true, body: corporateActionWindow },
+  "/api/quant/strategy/equity-holdout": { upstream: "/strategy/equity-holdout", account: true,
+    body: equityWindow.omit({ instrument_id: true }).extend({ strategy_version_id: z.uuid(), request_id: z.uuid() }) },
+  "/api/quant/strategy/equity-holdout/run": { upstream: "/strategy/equity-holdout/run", account: true,
+    body: z.strictObject({ account_id: signalId, holdout_id: z.uuid() }) },
   "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true,
     body: z.object({ request_id: z.uuid(), request: equityResearch }).strict() },
   "/api/quant/news/equity-sec/collect": { upstream: "/news/equity-sec/collect", body: equityWindow, account: true },
@@ -364,7 +369,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     query: strategyAccount.extend({ run_id: z.string().regex(/^[1-9][0-9]{0,9}$/),
       limit: z.string().regex(/^(?:[1-9]|[1-9]\d|1\d\d|200)$/).optional(), offset: numericQuery.optional() }), account: true },
   "/api/quant/strategy/research-schedule": { upstream: "/strategy/research-schedule", query: strategyAccount, account: true },
-  "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-configuration": { upstream: "/strategy/research-configuration", query: strategyAccount.extend({ market_type: marketType.optional() }), account: true },
   "/api/quant/strategy/python-lab": { upstream: "/strategy/python-lab", query: strategyAccount.extend({
     offset: numericQuery.optional(), limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(),
     query: z.string().max(200).optional(), state: z.enum(["ALL", "RUNNING", "COMPLETED", "FAILED"]).optional(),
@@ -412,6 +417,8 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     query: strategyAccount.extend({ instrument_id: equityInstrument, start_date: evidenceDate, end_date: evidenceDate,
       as_of: epochQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }) },
   "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true, query: strategyResearchJob },
+  "/api/quant/strategy/equity-holdout": { upstream: "/strategy/equity-holdout", account: true,
+    query: strategyAccount.extend({ holdout_id: z.uuid() }) },
   "/api/quant/strategy/equity-review-readiness": { upstream: "/strategy/equity-review-readiness", account: true,
     query: strategyAccount.extend({ strategy_version_id: z.uuid() }) },
   "/api/quant/strategy/equity-versions": { upstream: "/strategy/equity-versions", account: true,
@@ -823,6 +830,10 @@ export function createQuantMarketToolRoute(deps: QuantToolScope): RouteHandler {
 }
 
 const factorToolQuery = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("equity_catalog") }),
+  equityWindow.extend({ action: z.literal("equity_evidence"), account_id: strategyAccount.shape.account_id,
+    names: z.array(factorName).min(1).max(50), reference_instrument_id: equityInstrument.optional(),
+    benchmark_instrument_id: equityInstrument.optional() }),
   z.object({ action: z.literal("catalog"), name: factorName.optional() }).strict(),
   factorHistoryQuery.extend({ action: z.literal("history") }),
   factorEffectivenessQuery.extend({ action: z.literal("effectiveness") }),
@@ -848,6 +859,29 @@ export function createQuantFactorToolRoute(deps: QuantToolScope & { identity: ()
     if (!parsed.success) return json(res, 400, invalidQuery().body);
 
     const { action, ...input } = parsed.data;
+    if (action === "equity_catalog" || action === "equity_evidence") {
+      if (deps.market === "CRYPTO") return json(res, 403, { error: "Factor request differs from the specialist market." });
+      const owner = quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
+      if (owner === undefined) return json(res, 403, noAccount().body);
+      let result;
+      if (parsed.data.action === "equity_evidence") {
+        const { action: _, account_id, ...evidence } = parsed.data;
+        const accountId = Number(account_id);
+        if ((deps.accountId !== undefined && deps.accountId !== accountId) ||
+            (deps.instrumentId !== undefined && deps.instrumentId !== evidence.instrument_id)) {
+          return json(res, 403, { error: "Factor request differs from the specialist scope." });
+        }
+        result = await requestQuantEngine(process.env, "/factors/equity/evidence", {}, owner, deps.signal,
+          { ...evidence, account_id: accountId });
+      } else {
+        result = await readQuantEngine(process.env, "/factors/equity/catalog", {}, owner, deps.signal);
+      }
+      deps.active();
+      return json(res, result.status, result.body);
+    }
+    if (deps.market === "US_EQUITY") {
+      return json(res, 409, { error: "This factor action is unavailable for the US_EQUITY market." });
+    }
     const owner = action === "catalog" || action === "news" || action === "snapshots" || action === "overview" || action === "status"
       ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if ((action === "news" || action === "snapshots" || action === "overview" || action === "status") && owner === undefined) return json(res, 403, noAccount().body);

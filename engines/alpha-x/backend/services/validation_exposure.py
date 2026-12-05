@@ -1,14 +1,125 @@
-"""Durable owner-wide exposure ledger for the original configured-window replay."""
+"""Durable owner-wide exposure ledger for configured replay and future holdouts."""
 import time
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import text
 
-from database.connection import strategy_write_engine
+from database.connection import read_engine, strategy_write_engine
+from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.strategy_backtester import EVALUATOR_VERSION, VALIDATION_COST_POLICY
 from services.validation_batches import require_member
+
+
+EQUITY_RESERVATION = 'EQUITY_FUTURE_HOLDOUT_RESERVATION'
+
+
+def _equity_holdout(connection, owner, holdout_id):
+    return connection.execute(text("""
+        SELECT payload, window_end <= EXTRACT(EPOCH FROM clock_timestamp()) AS due
+        FROM adaptive_validation_exposures
+        WHERE id=:id AND owner_id=:owner AND payload->>'exposure_reason'=:reason
+    """), {'id': holdout_id, 'owner': owner, 'reason': EQUITY_RESERVATION}).mappings().one_or_none()
+
+
+def _holdout_receipt(payload, due):
+    return {**payload, 'state': 'DUE' if due else 'PENDING', 'out_of_sample': False, 'independent': False}
+
+
+def read_equity_holdout(owner, account_id, holdout_id):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner, connection=connection, market_type='US_EQUITY')
+        saved = _equity_holdout(connection, owner, str(holdout_id))
+    if saved is None or saved['payload']['account_id'] != account_id:
+        raise ValueError('EQUITY_HOLDOUT_NOT_FOUND')
+    return _holdout_receipt(saved['payload'], saved['due'])
+
+
+def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id):
+    if not 0 < start < end <= 2_147_483_647 or start % 60 or end % 60 or end - start > 10_000 * 60:
+        raise ValueError('EQUITY_HOLDOUT_WINDOW_INVALID')
+    version_id = str(version_id)
+    holdout_id = str(uuid5(NAMESPACE_URL, f'openmausbot:equity-holdout:{owner}:{request_id}'))
+    intent = {'account_id': account_id, 'strategy_version_id': version_id, 'start': start, 'end': end}
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account_id, owner, connection=connection, market_type='US_EQUITY')
+        connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), {'owner': owner})
+        saved = _equity_holdout(connection, owner, holdout_id)
+        if saved is not None:
+            if any(saved['payload'][key] != value for key, value in intent.items()):
+                raise ValueError('EQUITY_HOLDOUT_REQUEST_CONFLICT')
+            return _holdout_receipt(saved['payload'], saved['due'])
+
+        evidence = connection.execute(text("""
+            SELECT version.definition, version.definition_hash, job.id AS training_job_id,
+                   job.request, job.result->'report' AS report, job.result->'dataset' AS dataset,
+                   job.result->'configuration_snapshot' AS training_configuration
+            FROM adaptive_strategy_versions AS version
+            JOIN adaptive_strategy_research_jobs AS job ON job.owner_id=version.owner_id
+              AND job.result->'report'->>'strategy_version_id'=version.id
+            WHERE version.id=:version AND version.owner_id=:owner AND version.deleted_at IS NULL
+              AND version.state='DRAFT' AND version.definition->>'market_type'='US_EQUITY'
+              AND version.definition->>'account_id'=:account_key AND job.account_id=:account
+              AND job.state='COMPLETED' AND job.request->>'market_type'='US_EQUITY'
+            FOR SHARE OF version,job
+        """), {'version': version_id, 'owner': owner, 'account': account_id,
+               'account_key': str(account_id)}).mappings().one_or_none()
+        if evidence is None:
+            raise ValueError('EQUITY_HOLDOUT_TRAINING_VERSION_REQUIRED')
+
+        definition = evidence['definition']
+        strategy_hash = evidence['definition_hash']
+        instrument = definition.get('instrument_id')
+        request, report, dataset = evidence['request'], evidence['report'], evidence['dataset']
+        if (digest(definition) != strategy_hash or not instrument or not report or not dataset
+                or request.get('instrument_id') != instrument or report.get('instrument_id') != instrument
+                or report.get('market_type') != 'US_EQUITY' or report.get('strategy_hash') != strategy_hash
+                or report.get('state') != 'REPLAYED' or report.get('out_of_sample') is not False
+                or not report.get('dataset_hash') or dataset.get('data_hash') != report['dataset_hash']
+                or not report.get('cost_model_hash') or not report.get('evaluator_version')
+                or dataset.get('instrument_id') != instrument
+                or report.get('windows', {}).get('rolling_replay') != [request['start'], request['end']]
+                or dataset.get('training_cutoff') != request['end'] or request['end'] > start):
+            raise ValueError('EQUITY_HOLDOUT_TRAINING_EVIDENCE_MISMATCH')
+
+        scope = {'owner': owner, 'instrument': instrument, 'start': start, 'end': end,
+                 'reason': EQUITY_RESERVATION}
+        if connection.execute(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM adaptive_validation_exposures
+                WHERE owner_id=:owner AND payload->>'exposure_reason'=:reason
+                  AND payload->>'instrument_id'=:instrument AND window_start<:end AND window_end>:start
+            )
+        """), scope).scalar_one():
+            raise ValueError('EQUITY_HOLDOUT_WINDOW_ALREADY_RESERVED')
+
+        reserved_at = connection.execute(text("""
+            SELECT FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint
+        """)).scalar_one()
+        if start <= reserved_at:
+            raise ValueError('EQUITY_HOLDOUT_WINDOW_MUST_BE_FUTURE')
+        payload = {**intent, 'holdout_id': holdout_id, 'instrument_id': instrument, 'market_type': 'US_EQUITY',
+                   'exposure_reason': EQUITY_RESERVATION, 'reserved_at': reserved_at,
+                   'training_job_id': evidence['training_job_id'], 'definition_hash': strategy_hash,
+                   'training_dataset_hash': report['dataset_hash'], 'training_cutoff': dataset['training_cutoff'],
+                   'training_cost_model_hash': report['cost_model_hash'], 'evaluator_version': report['evaluator_version'],
+                   'validation_plan_hash': digest({'definition_hash': strategy_hash, 'request': request,
+                       'training_configuration': evidence['training_configuration'], 'window': [start, end]}),
+                   'out_of_sample': False, 'independent': False}
+        saved_id = connection.execute(text("""
+            INSERT INTO adaptive_validation_exposures
+                (id,owner_id,strategy_version_id,symbol,market_source,window_start,window_end,family_hash,payload,created_at)
+            SELECT :id,:owner,:version,:symbol,:source,:start,:end,:family,CAST(:payload AS json),:created
+            WHERE :start > EXTRACT(EPOCH FROM clock_timestamp())
+            RETURNING id
+        """), {**scope, 'id': holdout_id, 'version': version_id, 'symbol': request['symbol'],
+               'source': request['market_source'], 'family': digest(definition['family']),
+               'payload': canonical_json(payload),
+               'created': datetime.fromtimestamp(reserved_at, timezone.utc).isoformat()}).scalar_one_or_none()
+        if saved_id is None:
+            raise ValueError('EQUITY_HOLDOUT_WINDOW_MUST_BE_FUTURE')
+    return _holdout_receipt(payload, False)
 
 
 def register(job, request, version):
@@ -30,11 +141,12 @@ def register(job, request, version):
             SELECT id FROM adaptive_validation_exposures WHERE owner_id=:owner
               AND symbol=:symbol AND market_source=:source
               AND window_start<:end AND window_end>:start
+              AND COALESCE(payload->>'market_type','CRYPTO')='CRYPTO'
         """),args).scalars())
         prior = connection.execute(text("""
             SELECT e.id,e.report,v.definition FROM adaptive_strategy_validation_runs AS e
             JOIN adaptive_strategy_versions AS v ON v.id=e.strategy_version_id AND v.owner_id=e.owner_id
-            WHERE e.owner_id=:owner
+            WHERE e.owner_id=:owner AND COALESCE(v.definition->>'market_type','CRYPTO')='CRYPTO'
         """),args).mappings()
         for row in prior:
             definition, report = row['definition'], row['report'] or {}

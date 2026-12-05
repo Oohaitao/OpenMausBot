@@ -72,7 +72,7 @@ export function createQuantMemoryToolRoute(deps: {
     }
     const { action, ...input } = parsed.data;
     const reply = await requestQuantEngine(process.env, writePaths[action],
-      {}, owner, deps.signal, input);
+      {}, owner, deps.signal, action === "candidate" ? { ...input, market_type: deps.market ?? "CRYPTO" } : input);
     deps.active();
     return json(res, reply.status, reply.body);
   };

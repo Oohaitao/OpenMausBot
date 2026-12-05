@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from collections import deque
+from datetime import date
 from itertools import accumulate
 from math import ceil, isfinite
 from statistics import covariance, variance
@@ -24,6 +25,10 @@ BASIS = ('BASIS_PCT',)
 BENCHMARK = ('BENCHMARK_BETA20', 'BENCHMARK_RELATIVE_RETURN_PCT')
 OPEN_GAP = 'REGULAR_OPEN_GAP_PCT'
 SEC_FILING = 'SEC_FILING_EVENT'
+SEC_MARGIN = 'SEC_FY_NET_MARGIN_PCT'
+MACRO_ACTUAL = 'MACRO_ACTUAL_RELEASE_COUNT'
+SEC_REVENUE = 'RevenueFromContractWithCustomerExcludingAssessedTax'
+SEC_INCOME = 'NetIncomeLoss'
 BAR_COLUMNS = 'open, high, low, close, volume, is_closed, session_status, observed_at, received_at'
 MAPPING = {
     'equity_market.market_klines_1m': TECHNICAL + SESSION + BENCHMARK,
@@ -32,7 +37,8 @@ MAPPING = {
     'equity_market.market_asset_metrics': ASSET,
     'equity_market.market_basis_1m': BASIS,
     'quant_market_sessions + equity_market.market_klines_1m': (OPEN_GAP,),
-    'quant_equity_sec_evidence': (SEC_FILING,),
+    'quant_equity_sec_evidence': (SEC_FILING, SEC_MARGIN),
+    'macro_digest_versions': (MACRO_ACTUAL,),
 }
 
 
@@ -45,6 +51,10 @@ def equity_factor_catalog():
         'BENCHMARK_RELATIVE_RETURN_PCT': {'category': 'benchmark', 'unit': 'pp', 'display_name_zh': '相对基准收益'},
         OPEN_GAP: {'category': 'session', 'unit': '%', 'display_name_zh': '常规时段开盘跳空'},
         SEC_FILING: {'category': 'event', 'unit': 'count', 'display_name_zh': 'SEC 披露事件数'},
+        SEC_MARGIN: {'category': 'fundamental', 'unit': '%', 'display_name_zh': 'SEC 年度净利率',
+                     'description': 'Same-filing annual US GAAP NetIncomeLoss divided by USD contract revenue'},
+        MACRO_ACTUAL: {'category': 'event', 'unit': 'count', 'display_name_zh': '已公布宏观实际值事件数',
+                       'description': 'First shared publication of Finnhub calendar events with an actual value'},
     }
     return {'market_type': MARKET, 'periods': ['1m'], 'items': [
         {'name': name, **FACTOR_BY_NAME.get(name, extra.get(name, {})), 'source': table}
@@ -179,8 +189,11 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
             series[name]['reason'] = 'benchmark_instrument_required'
         else:
             series[name]['benchmark_instrument_id'] = benchmark_instrument_id
-    if SEC_FILING in series and not instrument['underlying_id']:
-        series[SEC_FILING]['reason'] = 'underlying_instrument_required'
+    underlying = instrument['underlying_id']
+    if not underlying:
+        for name in (SEC_FILING, SEC_MARGIN):
+            if name in series:
+                series[name]['reason'] = 'underlying_instrument_required'
 
     def add(name, bar, value, available, **provenance):
         if start <= bar['timestamp'] < end and available <= end and _finite(value):
@@ -225,12 +238,19 @@ def read_equity_factor_evidence(owner_id, account_id, instrument_id, names, star
         except (ClickHouseError, ProgrammingError):
             series[OPEN_GAP]['reason'] = 'session_storage_unavailable'
 
-    if SEC_FILING in series and instrument['underlying_id'] and bar_by_time:
-        try:
-            with read_engine().connect() as connection:
-                _filing_points(connection, instrument['underlying_id'], bar_by_time, start, end, add)
-        except ProgrammingError:
-            series[SEC_FILING]['reason'] = 'sec_evidence_storage_unavailable'
+    if bar_by_time:
+        for name, key, read_points in (
+            (SEC_FILING, underlying, _filing_points),
+            (SEC_MARGIN, underlying, _fundamental_points),
+            (MACRO_ACTUAL, owner_id, _macro_actual_points),
+        ):
+            if name not in series or key is None:
+                continue
+            try:
+                with read_engine().connect() as connection:
+                    read_points(connection, key, bar_by_time, start, end, add)
+            except ProgrammingError:
+                series[name]['reason'] = 'published_evidence_storage_unavailable'
 
     for table, selected, columns in (
         ('market_flow_1m', FLOW, 'taker_buy_volume, taker_sell_volume'),
@@ -372,15 +392,95 @@ def _filing_points(connection, underlying, bar_by_time, start, end, add):
           AND greatest(published_at, received_at)>=:start AND greatest(published_at, received_at)<:end
         ORDER BY available_at, accession
     """), {'underlying': underlying, 'start': start, 'end': end}).mappings()
-    starts = sorted(bar_by_time)
-    by_bar = {}
-    for filing in filings:
-        index = bisect_left(starts, filing['available_at'] // PERIOD_SECONDS * PERIOD_SECONDS)
-        if index < len(starts):
-            bar_start = starts[index]
-            by_bar.setdefault(bar_start, []).append(filing)
-    for bar_start, events in by_bar.items():
-        bar = bar_by_time[bar_start]
+    for bar, events in _event_groups(bar_by_time, filings):
         accessions = sorted({event['accession'] for event in events})
         available = max(_known_at(bar, 'observed_at', 'received_at'), *(event['available_at'] for event in events))
         add(SEC_FILING, bar, len(accessions), available, accessions=accessions)
+
+
+def _event_groups(bar_by_time, events):
+    starts = sorted(bar_by_time)
+    by_bar = {}
+    for event in events:
+        index = bisect_left(starts, event['available_at'] // PERIOD_SECONDS * PERIOD_SECONDS)
+        if index < len(starts):
+            bar_start = starts[index]
+            by_bar.setdefault(bar_start, []).append(event)
+    return ((bar_by_time[timestamp], by_bar[timestamp]) for timestamp in sorted(by_bar))
+
+
+def _fundamental_points(connection, underlying, bar_by_time, start, end, add):
+    from sqlalchemy import text
+
+    inputs = connection.execute(text("""
+        SELECT filing.accession, filing.payload->>'period_end' AS period_end,
+               filing.payload->>'source_url' AS source_url, filing.published_at,
+               fact.payload->>'period_start' AS period_start, fact.payload->>'concept' AS concept,
+               fact.payload->'value' AS value, fact.evidence_key,
+               greatest(filing.published_at, filing.received_at, fact.published_at, fact.received_at) AS available_at
+        FROM quant_equity_sec_evidence AS filing
+        JOIN quant_equity_sec_evidence AS fact
+          ON fact.underlying_id=filing.underlying_id AND fact.accession=filing.accession
+         AND fact.payload->>'period_end'=filing.payload->>'period_end'
+        WHERE filing.underlying_id=:underlying AND filing.kind='filing' AND fact.kind='fundamental'
+          AND filing.payload->>'form' IN ('10-K','10-K/A') AND filing.payload->>'source_url' IS NOT NULL
+          AND fact.payload->>'taxonomy'='us-gaap' AND fact.payload->>'unit'='USD'
+          AND fact.payload->>'concept' IN (:income, :revenue) AND fact.payload->>'period_start' IS NOT NULL
+          AND jsonb_typeof(fact.payload->'value')='number'
+          AND greatest(filing.published_at, filing.received_at, fact.published_at, fact.received_at)<:end
+        ORDER BY available_at, fact.evidence_key
+    """), {'underlying': underlying, 'income': SEC_INCOME, 'revenue': SEC_REVENUE, 'end': end}).mappings()
+    pairs = {}
+    for row in inputs:
+        length = (date.fromisoformat(row['period_end']) - date.fromisoformat(row['period_start'])).days
+        if 350 <= length <= 380 and _finite(row['value']):
+            key = row['accession'], row['period_start'], row['period_end']
+            pairs.setdefault(key, {}).setdefault(row['concept'], {}).setdefault(row['value'], row)
+    events = []
+    for concepts in pairs.values():
+        income, revenue = concepts.get(SEC_INCOME, {}), concepts.get(SEC_REVENUE, {})
+        if not income or not revenue:
+            continue
+        income_value, income_row = min(income.items(), key=lambda item: item[1]['available_at'])
+        revenue_value, revenue_row = min(revenue.items(), key=lambda item: item[1]['available_at'])
+        available = max(income_row['available_at'], revenue_row['available_at'])
+        ambiguous = any(row['available_at'] <= available
+                        for values, selected in ((income, income_value), (revenue, revenue_value))
+                        for value, row in values.items() if value != selected)
+        if not ambiguous and revenue_value > 0 and start <= available < end:
+            events.append({**income_row, 'value': income_value / revenue_value * 100, 'available_at': available,
+                           'evidence_keys': [income_row['evidence_key'], revenue_row['evidence_key']]})
+    for bar, observations in _event_groups(bar_by_time, events):
+        latest = max(observations, key=lambda row: (row['period_end'], row['published_at'], row['available_at']))
+        available = max(_known_at(bar, 'observed_at', 'received_at'), latest['available_at'])
+        add(SEC_MARGIN, bar, latest['value'], available, accession=latest['accession'],
+            period_start=latest['period_start'], period_end=latest['period_end'], unit='USD',
+            source_url=latest['source_url'], evidence_keys=latest['evidence_keys'])
+
+
+def _macro_actual_points(connection, owner, bar_by_time, start, end, add):
+    from sqlalchemy import text
+
+    facts = connection.execute(text("""
+        WITH first_actual AS (
+            SELECT DISTINCT ON (fact->>'id')
+                   fact->>'id' AS fact_id, fact->>'url' AS source_url, publication.id AS digest_id,
+                   CAST(fact->>'published_at' AS bigint) AS published_at,
+                   GREATEST(publication.available_at, CAST(fact->>'available_at' AS bigint),
+                            CAST(fact->>'published_at' AS bigint)) AS available_at
+            FROM macro_digest_versions AS publication
+            CROSS JOIN LATERAL jsonb_array_elements(CAST(publication.facts AS jsonb)) AS source(fact)
+            WHERE publication.owner_id=:owner AND publication.available_at<:end
+              AND fact->'symbols'='["_MACRO"]'::jsonb AND fact->>'upcoming'='false'
+              AND fact->>'source'='finnhub.io' AND fact->>'id' IS NOT NULL
+              AND fact->>'published_at' IS NOT NULL AND fact->>'available_at' IS NOT NULL
+              AND fact->>'url' ~ '^https://finnhub[.]io/calendar/economic#event-[a-f0-9]{24}$'
+              AND fact->>'summary' ~ '^Actual: [+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?[KMBT%]?( [|] |$)'
+            ORDER BY fact->>'id', available_at, publication.id
+        )
+        SELECT * FROM first_actual WHERE available_at>=:start AND available_at<:end
+        ORDER BY available_at, fact_id
+    """), {'owner': owner, 'start': start, 'end': end}).mappings()
+    for bar, observations in _event_groups(bar_by_time, facts):
+        available = max(_known_at(bar, 'observed_at', 'received_at'), *(row['available_at'] for row in observations))
+        add(MACRO_ACTUAL, bar, len(observations), available, releases=[dict(row) for row in observations])

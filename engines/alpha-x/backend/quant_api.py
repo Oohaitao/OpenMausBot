@@ -57,9 +57,10 @@ from services.research_configuration import read_configuration, save_configurati
 from services.research_configuration_contract import ResearchConfigurationWrite
 from services.equity_factors import equity_factor_catalog, read_equity_factor_evidence
 from services.research_topics import equity_topic_catalog, topic_catalog
+from services.validation_exposure import read_equity_holdout, reserve_equity_holdout
 from services.research_request import EquityResearchRequest
 from services.research_jobs import (
-    cancel_job, equity_job, resume_job, revalidation_status, submit_equity_job, submit_job, submit_replay, submit_revalidation,
+    cancel_job, equity_job, resume_job, revalidation_status, submit_equity_holdout_run, submit_equity_job, submit_job, submit_replay, submit_revalidation,
 )
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
@@ -178,6 +179,16 @@ class EquityResearchSubmit(BaseModel):
 
     request_id: UUID
     request: EquityResearchRequest
+
+
+class EquityHoldoutRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: int = Field(gt=0, le=2147483647)
+    strategy_version_id: UUID
+    request_id: UUID
+    start: int = Field(gt=0)
+    end: int = Field(gt=0)
 
 
 class StrategyReplay(StrategyResearch):
@@ -808,8 +819,8 @@ def strategy_research_schedule_save(payload: ResearchScheduleWrite, x_quant_user
 
 
 @app.get('/strategy/research-configuration')
-def research_configuration(account_id: AccountId, x_quant_user_id: QuantUserId):
-    return read_configuration(x_quant_user_id, account_id)
+def research_configuration(account_id: AccountId, x_quant_user_id: QuantUserId, market_type: MarketType = 'CRYPTO'):
+    return read_configuration(x_quant_user_id, account_id, market_type)
 
 
 @app.post('/strategy/equity-research')
@@ -823,6 +834,38 @@ def submit_equity_research(payload: EquityResearchSubmit, x_quant_user_id: Quant
 @app.get('/strategy/equity-research')
 def read_equity_research(account_id: AccountId, job_id: UUID, x_quant_user_id: QuantUserId):
     return equity_job(x_quant_user_id, account_id, str(job_id))
+
+
+@app.post('/strategy/equity-holdout')
+def reserve_holdout(payload: EquityHoldoutRequest, x_quant_user_id: QuantUserId):
+    try:
+        return reserve_equity_holdout(x_quant_user_id, payload.account_id, str(payload.strategy_version_id),
+                                      payload.start, payload.end, str(payload.request_id))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+class EquityHoldoutRun(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    account_id: int = Field(gt=0, le=2147483647)
+    holdout_id: UUID
+
+
+@app.post('/strategy/equity-holdout/run')
+def run_equity_holdout(payload: EquityHoldoutRun, x_quant_user_id: QuantUserId):
+    try:
+        return submit_equity_holdout_run(x_quant_user_id, payload.account_id, str(payload.holdout_id))
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@app.get('/strategy/equity-holdout')
+def get_equity_holdout(account_id: AccountId, holdout_id: UUID, x_quant_user_id: QuantUserId):
+    try:
+        return read_equity_holdout(x_quant_user_id, account_id, str(holdout_id))
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
 
 
 @app.get('/strategy/equity-review-readiness')

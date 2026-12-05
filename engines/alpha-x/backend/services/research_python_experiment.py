@@ -1,4 +1,5 @@
 """Persist one original Python experiment within the native research job lease."""
+import os
 import time
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -7,10 +8,10 @@ from sqlalchemy import text
 
 from database.connection import strategy_write_engine
 from services.evidence_hash import canonical_json
-from services.research_artifacts import ArtifactStore, sha
+from services.research_artifacts import ArtifactStore, freeze_equity_experiment_dataset, sha
 from services.research_budget import check_budget, deadline
 from services.research_process_runner import ResearchProcessRunner, runtime_status
-from services.research_python_contract import PythonInput, PythonRuntimeConfig
+from services.research_python_contract import PythonInput, PythonRuntimeConfig, deployment_enabled
 
 
 def _utc():
@@ -32,6 +33,14 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
     config = PythonRuntimeConfig.model_validate(config)
     action = PythonInput.model_validate(values)
     if job['request']['research_mode'] != 'AI_PYTHON' or action.dataset_id != dataset['dataset_id']:
+        raise ValueError('RESEARCH_SCOPE_INVALID')
+    market = job['request'].get('market_type', 'CRYPTO')
+    if dataset.get('market_type', 'CRYPTO') != market:
+        raise ValueError('RESEARCH_SCOPE_INVALID')
+    if market == 'US_EQUITY' and (
+        dataset['instrument_id'] != job['request'].get('instrument_id')
+        or dataset['owner_id'] != job['owner_id'] or dataset['account_id'] != job['account_id']
+    ):
         raise ValueError('RESEARCH_SCOPE_INVALID')
     if len(action.code.encode()) > 30000:
         raise ValueError('PYTHON_CODE_TOO_LARGE')
@@ -95,6 +104,9 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
         result = execution['result']
         result['platform_evidence'] = {'code_hash':params['code'],'dataset_hash':params['dataset'],
             'training_cutoff':dataset['training_cutoff'],'oos_included':False,'status_is_self_reported':True}
+        if market == 'US_EQUITY':
+            result['platform_evidence'].update({key: dataset[key]
+                                               for key in ('market_type', 'instrument_id', 'account_id', 'as_of')})
         manifest = {'manifest':execution['manifest'],'artifacts':execution['artifacts'],
                     'execution_identity':execution['execution_identity'],
                     'source_archive':{'schema_version':1,'code':action.code,'sha256':params['code'],
@@ -113,3 +125,31 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
               'result':canonical_json(result),'manifest':canonical_json(manifest),
               'wall':time.monotonic()-started,'finished':_utc()})
     return {'experiment_id':params['id'],'state':state,'result':result,'error_code':error}
+
+
+def run_equity_experiment(job, request, snapshot, features, prepared, code):
+    product = snapshot['product']
+    if (job['account_id'] != request.account_id or job['request'].get('market_type') != 'US_EQUITY'
+            or job['request'].get('instrument_id') != request.instrument_id
+            or product['instrument_id'] != request.instrument_id or product['market_type'] != 'US_EQUITY'
+            or prepared['instrument_id'] != request.instrument_id or prepared['market_type'] != 'US_EQUITY'
+            or (prepared['start'], prepared['end']) != (request.start, request.end)
+            or job['request'].get('research_mode') != 'AI_PYTHON'):
+        raise ValueError('RESEARCH_SCOPE_INVALID')
+    if prepared['status'] != 'available':
+        raise ValueError(prepared['reason'])
+    budget = snapshot['effective_budget']
+    config = PythonRuntimeConfig.model_validate({key: budget[key] for key in PythonRuntimeConfig.model_fields})
+    if not deployment_enabled('RESEARCH_PYTHON_ENABLED') or not config.python_enabled:
+        raise ValueError('PYTHON_RUNNER_DISABLED')
+    if not os.getenv('RESEARCH_PYTHON_UID') or not os.getenv('RESEARCH_PYTHON_GID'):
+        raise ValueError('PYTHON_UID_CONFIGURATION_INVALID')
+    status = runtime_status(config)
+    if not status['python_sandbox_enabled']:
+        raise ValueError(status['error_code'])
+    check_budget()
+    store = ArtifactStore()
+    dataset = freeze_equity_experiment_dataset(store, job, request, product, features, prepared)
+    receipt = execute_experiment(job, dataset, {'code': code, 'dataset_id': dataset['dataset_id']},
+                                 config, store=store)
+    return {**receipt, 'dataset': dataset}

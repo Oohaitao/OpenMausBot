@@ -9,7 +9,7 @@ from sqlalchemy import text
 from database.clickhouse_connection import get_clickhouse_client
 from services.canonical_market.repository import MarketDataRepository
 from services.evidence_hash import digest
-from services.news.equity_corporate_actions import read_corporate_actions
+from services.news.equity_corporate_actions import read_corporate_action_coverage, read_corporate_actions
 from services.research_artifacts import ArtifactStore, freeze_dataset
 from services.research_backtest import _funding
 from services.research_budget import check_budget
@@ -39,7 +39,13 @@ def equity_corporate_action_evidence(connection, instrument, start, end, as_of):
     if actions or transitions is not None:
         return {'status': 'ADJUSTMENT_REQUIRED', 'action': actions[0] if actions else None,
                 'token_ratio_observation': dict(transitions) if transitions is not None else None}
-    return {'status': 'UNVERIFIED', 'reason': 'NO_OBSERVED_ACTION_AND_NO_COVERAGE_RECEIPT'}
+    coverage = read_corporate_action_coverage(connection, underlying_id, start_date, end_date, as_of)
+    if coverage is None:
+        return {'status': 'UNVERIFIED', 'reason': 'NO_OBSERVED_ACTION_AND_NO_COVERAGE_RECEIPT'}
+    return {'status': 'UNVERIFIED', 'reason': 'CORPORATE_ACTION_EFFECTIVE_DATE_COVERAGE_UNVERIFIED',
+            'request_coverage': [{**row, 'start_date': row['start_date'].isoformat(),
+                                  'end_date': row['end_date'].isoformat(),
+                                  'closed_through': row['closed_through'].isoformat()} for row in coverage]}
 
 
 def prepare_equity_replay(connection, instrument, start, end, *, as_of):
