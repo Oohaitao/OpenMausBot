@@ -27,7 +27,7 @@ import { QuantDiagnostics } from "./QuantDiagnostics";
 import { QuantResearchSettings } from "./QuantResearchSettings";
 import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, ManualTradingWorkspace, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
 import { UsEquityFactorWorkspace, UsEquityMacroWorkspace, UsEquitySettingsWorkspace, UsEquityStrategyWorkspace } from "./UsEquityResearchWorkspaces";
-import { UsEquityExchangesWorkspace, UsEquityManualTradingWorkspace, UsEquityPortfolioWorkspace, UsEquityRiskWorkspace } from "./UsEquityTradingWorkspaces";
+import { UsEquityAttributionWorkspace, UsEquityExchangesWorkspace, UsEquityManualTradingWorkspace, UsEquityPortfolioWorkspace, UsEquityRiskWorkspace } from "./UsEquityTradingWorkspaces";
 import { QuantAgentHall } from "./QuantAgentHall";
 import { useQuantQuery,useQuantStream } from "./query";
 
@@ -170,9 +170,10 @@ export function QuantPage() {
             {page === "portfolio" && <UsEquityPortfolioWorkspace tab={portfolioTab} />}
             {page === "manual" && <UsEquityManualTradingWorkspace />}
             {page === "risk" && <UsEquityRiskWorkspace />}
+            {page === "attribution" && <UsEquityAttributionWorkspace />}
             {page === "exchanges" && <UsEquityExchangesWorkspace />}
             {page === "trader" && <QuantAgentHall market="US_EQUITY" />}
-            {(page === "signals" || page === "attribution" || page === "diagnostics") && <UsEquityPendingWorkspace page={page} />}
+            {(page === "signals" || page === "diagnostics") && <UsEquityPendingWorkspace page={page} />}
           </> : <>
             {page === "market" && <MarketWorkspace />}
             {page === "factors" && <FactorWorkspace />}

@@ -75,6 +75,19 @@ type ResearchConfig = {
   python_dispatch_available?: boolean;
   research_dispatch_configured?: boolean;
 };
+type EquityRosterItem = {
+  market_type: "US_EQUITY";
+  account_id: number;
+  roster_id: string;
+  created_at: number;
+  members: Array<{ instrument_id: string; underlying_id: string; venue: string }>;
+};
+type EquityRosterPage = {
+  market_type: "US_EQUITY";
+  account_id: number;
+  items: EquityRosterItem[];
+  has_more: boolean;
+};
 
 function useTr() {
   const locale = intlLocale();
@@ -149,6 +162,93 @@ function EquityScopeBar({ scope, onRefresh }: {
   </div>;
 }
 
+function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelect }: {
+  accountId?: number;
+  instruments: QuantInstrumentCatalog["instruments"];
+  revision: number;
+  rosterId: string;
+  onSelect: (id: string) => void;
+}) {
+  const { tr, fmtTime } = useTr();
+  const [offset, setOffset] = useState(0);
+  const [localRev, refresh] = useState(0);
+  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pageSize = 20;
+
+  const rostersQuery = useQuantQuery<EquityRosterPage>(
+    accountId ? `/api/quant/factors/equity/rosters?account_id=${accountId}&offset=${offset}&limit=${pageSize}` : null,
+    revision + localRev, ITEMS,
+  );
+  const items = rostersQuery?.data?.items ?? [];
+  const references = instruments.filter((item) => item.instrument_type === "EQUITY_REFERENCE" && item.quote_currency === "USD" && item.underlying_id);
+
+  function toggleMember(id: string) {
+    setSelectedMembers((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id].slice(0, 24));
+  }
+
+  async function freezeRoster() {
+    if (!accountId || selectedMembers.length < 3) return;
+    setBusy(true); setError("");
+    try {
+      const created = await api<EquityRosterItem>("/api/quant/factors/equity/roster", {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountId, request_id: crypto.randomUUID(), member_ids: selectedMembers }),
+      });
+      onSelect(created.roster_id);
+      setOffset(0);
+      refresh((n) => n + 1);
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className={SECTION}>
+    <summary className="cursor-pointer font-semibold text-ink">
+      {tr("Frozen Reference Rosters (ES05 / ES08)", "冻结参考品种名单 (ES05 / ES08)", "凍結參考品種名單 (ES05 / ES08)")}
+      {rosterId && <span className="ms-2 text-xs font-normal text-ink-secondary" translate="no">· {rosterId.slice(0, 8)}</span>}
+    </summary>
+    <div className="space-y-3 pt-2 text-xs">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex min-w-0 flex-col gap-1 text-ink-secondary">
+          {tr("Selected Roster (optional)", "已选冻结名单（可选）", "已選凍結名單（可選）")}
+          <select className={CONTROL} value={rosterId} onChange={(event) => onSelect(event.target.value)} disabled={!accountId}>
+            <option value="">—</option>
+            {items.map((item) => <option key={item.roster_id} value={item.roster_id} translate="no">
+              {item.roster_id.slice(0, 8)} · {item.members.length} ({item.members[0]?.venue ?? "?"}) · {fmtTime(item.created_at)}
+            </option>)}
+          </select>
+        </label>
+        <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={offset === 0}
+          onClick={() => setOffset(Math.max(0, offset - pageSize))}>{t("strategy.previous")}</button>
+        <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={!rostersQuery?.data?.has_more}
+          onClick={() => setOffset(offset + pageSize)}>{t("strategy.next")}</button>
+      </div>
+      {(rostersQuery?.error || error) && <p role="alert" className="text-danger">{error || rostersQuery?.error}</p>}
+      <div className="space-y-2 border-t border-hairline pt-2">
+        <p className="text-ink-secondary">
+          {tr("Select 3–24 same-venue USD reference stocks to freeze a point-in-time roster:",
+            "选择 3–24 个同源 USD 底层参考股以冻结研究名单：",
+            "選擇 3–24 個同源 USD 底層參考股以凍結研究名單：")} ({selectedMembers.length}/24)
+        </p>
+        {references.length ? <div className="flex flex-wrap gap-2">
+          {references.map((item) => <label key={item.instrument_id} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-hairline px-2 py-1 hover:bg-raised">
+            <input type="checkbox" checked={selectedMembers.includes(item.instrument_id)} onChange={() => toggleMember(item.instrument_id)} />
+            <span translate="no">{item.venue_symbol} ({item.venue})</span>
+          </label>)}
+        </div> : <p className="text-ink-secondary">{t("quant.usEquity.noInstruments")}</p>}
+        <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !accountId || selectedMembers.length < 3}
+          onClick={() => void freezeRoster()}>
+          {tr("Freeze Roster", "冻结新名单", "凍結新名單")}
+        </button>
+      </div>
+    </div>
+  </details>;
+}
+
 export function UsEquityFactorWorkspace() {
   const { tr, fmtTime, chinese } = useTr();
   const [revision, refresh] = useState(0);
@@ -159,6 +259,7 @@ export function UsEquityFactorWorkspace() {
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [startDate, setStartDate] = useState(() => isoDateDaysAgo(3));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
+  const [rosterId, setRosterId] = useState("");
   const [referenceId, setReferenceId] = useState("");
   const [benchmarkId, setBenchmarkId] = useState("");
   const [cryptoSource, setCryptoSource] = useState<"" | QuantSource>("");
@@ -191,6 +292,7 @@ export function UsEquityFactorWorkspace() {
         end: toEpochSeconds(endDate, true),
         names: activeNames,
       };
+      if (rosterId) body.roster_id = rosterId;
       if (referenceId) body.reference_instrument_id = referenceId;
       if (benchmarkId) body.benchmark_instrument_id = benchmarkId;
       if (cryptoSource && cryptoSymbol.trim()) {
@@ -218,6 +320,7 @@ export function UsEquityFactorWorkspace() {
       <span className="text-xs text-ink-secondary">{factors.length} {tr("registered equity factors", "项已注册美股因子", "項已註冊美股因子")}</span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
+    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
     {(scope.accountsQuery?.error || scope.catalogQuery?.error || catalogQuery?.error || error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || catalogQuery?.error || scope.accountsQuery?.error || scope.catalogQuery?.error}
@@ -318,6 +421,7 @@ export function UsEquityStrategyWorkspace() {
   const scope = useEquityScope(revision);
   const [topicKey, setTopicKey] = useState<TopicKey>("ES01");
   const [researchMode, setResearchMode] = useState<"AI_DSL" | "AI_PYTHON">("AI_DSL");
+  const [rosterId, setRosterId] = useState("");
   const [startDate, setStartDate] = useState(() => isoDateDaysAgo(7));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
   const [factorNames, setFactorNames] = useState("BASIS_PCT,SESSION_REGULAR");
@@ -331,6 +435,7 @@ export function UsEquityStrategyWorkspace() {
   const [holdoutStart, setHoldoutStart] = useState(() => isoDateDaysAgo(-1));
   const [holdoutEnd, setHoldoutEnd] = useState(() => isoDateDaysAgo(-7));
   const [holdoutId, setHoldoutId] = useState("");
+  const [retryJobId, setRetryJobId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -402,6 +507,7 @@ export function UsEquityStrategyWorkspace() {
             cost_source: costSource.trim() || "venue_schedule",
             research_goal: goal.trim() || `${topicKey} ${researchMode} evaluation`,
             research_mode: researchMode,
+            ...(rosterId ? { roster_id: rosterId } : {}),
           },
         }),
         timeoutMs: 40_000,
@@ -466,11 +572,15 @@ export function UsEquityStrategyWorkspace() {
     if (!scope.account || !holdoutId) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const reply = await api<{ state?: string }>("/api/quant/strategy/equity-holdout/run", {
+      const reply = await api<{ state?: string; job_id?: string }>("/api/quant/strategy/equity-holdout/run", {
         method: "POST",
-        body: JSON.stringify({ account_id: scope.account.id, holdout_id: holdoutId }),
+        body: JSON.stringify({
+          account_id: scope.account.id,
+          holdout_id: holdoutId,
+          ...(retryJobId ? { retry_job_id: retryJobId } : {}),
+        }),
       });
-      setNotice(`${tr("Holdout replay triggered", "留出回放已触发", "留出回放已觸發")}: ${reply.state ?? "OK"}`);
+      setNotice(`${tr("Holdout replay triggered", "留出回放已触发", "留出回放已觸發")}: ${reply.state ?? "OK"}${reply.job_id ? ` (${reply.job_id})` : ""}`);
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -489,6 +599,7 @@ export function UsEquityStrategyWorkspace() {
       <span className="text-xs text-ink-secondary">{t("quant.usEquity.shadowDefaultNotice")}</span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
+    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
     {(error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error}
@@ -603,8 +714,9 @@ export function UsEquityStrategyWorkspace() {
           </label>
           <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{tr("Reserve Future OOS", "预约未来 OOS 留出", "預約未來 OOS 留出")}</button>
           <input className={CONTROL} value={holdoutId} onChange={(event) => setHoldoutId(event.target.value.trim())} placeholder={tr("Holdout ID", "留出 ID", "留出 ID")} />
+          <input className={CONTROL} value={retryJobId} onChange={(event) => setRetryJobId(event.target.value.trim())} placeholder={tr("Retry Job ID (optional)", "重试失败/不可用任务 ID（可选）", "重試失敗/不可用任務 ID（可選）")} />
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !holdoutId} onClick={() => void runHoldout()}>
-            {tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
+            {retryJobId ? tr("Retry Unavailable Holdout", "重试不可用留出回放", "重試不可用留出回放") : tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
           </button>
         </form>
         {holdoutQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(holdoutQuery.data, null, 2)}</pre>}

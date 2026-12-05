@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { RotateCw } from "lucide-react";
-import type { QuantInstrumentCatalog, QuantMarketType } from "../../../shared/quant-market";
+import type { QuantAccount, QuantInstrumentCatalog, QuantMarketType } from "../../../shared/quant-market";
 import type { QuantMarketRisk } from "../../../shared/quant-trading";
 import type { RobotVisualRole } from "../../../packages/phone-protocol/src/robot-visual";
 import { AgentRobotAvatar } from "@/components/AgentRobotAvatar";
 import type { MausState } from "@/lib/mascot";
 import { intlLocale, t } from "@/lib/i18n";
+import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 
 type ProfessionalRoleKey = "analysis" | "decision" | "reflection" | "news" | "research" | "approval";
@@ -28,6 +29,7 @@ interface ProfessionalRolesResponse {
 const ROLE_LISTS = ["roles"] as const;
 const RISK_LISTS = ["accounts", "shared_collateral"] as const;
 const INSTRUMENT_LISTS = ["instruments"] as const;
+const ACCOUNT_LISTS = ["accounts"] as const;
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
 const ROLE_SPEC: Record<ProfessionalRoleKey, {
@@ -105,6 +107,42 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
   const catalogQuery = useQuantQuery<QuantInstrumentCatalog>(
     `/api/quant/market/instruments?market_type=${market}`, revision, INSTRUMENT_LISTS, 60_000,
   );
+  const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(
+    market === "US_EQUITY" ? "/api/quant/accounts?market_type=US_EQUITY" : null, revision, ACCOUNT_LISTS,
+  );
+  const equityAccounts = accountsQuery?.data?.accounts ?? [];
+  const [roleAccountId, setRoleAccountId] = useState("");
+  const roleAccount = equityAccounts.find((item) => String(item.id) === roleAccountId) ?? equityAccounts[0];
+  const [savingRole, setSavingRole] = useState(false);
+  const [roleFeedback, setRoleFeedback] = useState("");
+  const [roleError, setRoleError] = useState("");
+
+  async function saveEquityRoleSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!roleAccount) return;
+    const fields = new FormData(event.currentTarget);
+    setSavingRole(true); setRoleError(""); setRoleFeedback("");
+    try {
+      await api("/api/quant/trading/role-settings", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: roleAccount.id,
+          market_type: "US_EQUITY",
+          role: selectedRole,
+          enabled: fields.get("enabled") === "on",
+          timeout_seconds: Number(fields.get("timeout")),
+          memory_read_enabled: fields.get("read") === "on",
+          memory_write_enabled: fields.get("write") === "on",
+        }),
+      });
+      setRoleFeedback(`${selectedRole}: ${t("quant.settingsSaved")}`);
+      refresh((n) => n + 1);
+    } catch (failure) {
+      setRoleError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setSavingRole(false);
+    }
+  }
 
   const fmtTime = (ms: number | null | undefined) => {
     if (ms == null) return "—";
@@ -330,6 +368,22 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
             {tr("No bot instance is bound to this market role yet. Configure market_type bindings in professional-task-bindings.json.",
               "当前市场下尚未绑定该角色实例。请在 professional-task-bindings.json 中为该市场配置独立 Bot 绑定，未接入前不展示假任务。")}
           </p>}
+          {market === "US_EQUITY" && roleAccount && <form key={`${roleAccount.id}:${selectedRole}`} onSubmit={(event) => void saveEquityRoleSettings(event)}
+            className="space-y-2 rounded-xl border border-hairline p-3 text-xs">
+            <p className="font-medium text-ink">{tr("US_EQUITY Role & Memory Settings", "美股角色与 GBrain 记忆开关")}</p>
+            <select aria-label={t("quant.account")} className={`${CONTROL} w-full`} value={roleAccount.id} onChange={(event) => setRoleAccountId(event.target.value)}>
+              {equityAccounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+            <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked />{t("trading.enabled")}</label>
+            <label className="flex items-center justify-between gap-2">{t("trading.timeout")}
+              <input name="timeout" type="number" min={1} max={3600} defaultValue={60} required className={`${CONTROL} w-24`} />
+            </label>
+            <label className="flex items-center gap-2"><input type="checkbox" name="read" defaultChecked={selectedRole !== "analysis"} />{t("trading.memoryRead")}</label>
+            <label className="flex items-center gap-2"><input type="checkbox" name="write" defaultChecked={selectedRole === "reflection"} />{t("trading.memoryWrite")}</label>
+            <button type="submit" className={`${CONTROL} w-full hover:bg-raised`} disabled={savingRole}>{t("trading.saveRole")}</button>
+            {roleFeedback && <p role="status" className="text-ink">{roleFeedback}</p>}
+            {roleError && <p role="alert" className="text-danger">{roleError}</p>}
+          </form>}
         </div>
 
         <div className="flex items-center gap-2.5 border-t border-hairline pt-3 text-xs text-ink-secondary">
