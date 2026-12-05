@@ -271,7 +271,27 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
           <div><dt className="text-xs text-ink-secondary">{tr("Pending Reserved", "挂单预留资金", "掛單預留資金")}</dt><dd>{usd(data.pending_reserved_usd)}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Realized PnL", "已实现盈亏", "已實現盈虧")}</dt><dd>{usd(data.realized_pnl_usd)}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Unrealized PnL", "浮动盈亏", "浮動盈虧")}</dt><dd>{usd(data.unrealized_pnl_usd)}</dd></div>
+          {data.verified_funding_snapshot && <div>
+            <dt className="text-xs text-ink-secondary">{tr("Verified Funding-Cutoff Snapshot (Not Live Cash)", "资金费截止时点模拟权益（非实时可用资金）", "資金費截止時點模擬權益（非即時可用資金）")}</dt>
+            <dd className="font-medium">
+              {usd(data.verified_funding_snapshot.equity_usd)}
+              <span className="ms-1 text-xs text-ink-secondary" translate="no">
+                ({data.verified_funding_snapshot.status}{data.verified_funding_snapshot.as_of != null ? ` @ ${time(data.verified_funding_snapshot.as_of)}` : ""}{data.verified_funding_snapshot.reason ? ` · ${data.verified_funding_snapshot.reason}` : ""})
+              </span>
+            </dd>
+          </div>}
         </dl>
+        {data.funding_pending && data.funding_pending.length > 0 && <div className="rounded-lg border border-hairline bg-raised p-2.5 text-xs">
+          <strong className="text-ink">{tr("Funding Audit Pending / Missing Windows", "待补资金费核验缺口", "待補資金費核驗缺口")} ({data.funding_pending.length})</strong>
+          <ul className="mt-1 space-y-0.5 text-ink-secondary" translate="no">
+            {data.funding_pending.map((item) => <li key={item.plan_id}>
+              {item.instrument_id} · {item.funding_status ?? "UNAVAILABLE"}
+              {item.verified_through != null ? ` · verified<=${time(item.verified_through)}` : ""}
+              {item.evidence_as_of != null ? ` · as_of=${time(item.evidence_as_of)}` : ""}
+              {item.missing_observations.length ? ` · missing=${item.missing_observations.length}` : ""}
+            </li>)}
+          </ul>
+        </div>}
         {data.blockers.length > 0 && <p className="text-xs text-warning" translate="no">
           {tr("Valuation / settlement blockers", "估值或结算缺口", "估值或結算缺口")}: {data.blockers.join(", ")}
         </p>}
@@ -642,6 +662,22 @@ export function UsEquityRiskWorkspace() {
         {capitalQuery?.error && <p role="alert" className="text-sm text-danger">{capitalQuery.error}</p>}
         {showCapital && !capitalQuery && <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p>}
         {capital && <>
+          {capital.observed_physical_capital && <div className="space-y-1.5 rounded-lg border border-hairline p-3 text-xs">
+            <p className="font-medium text-ink">
+              {tr("Observed PAPI Collateral-Adjusted Equity Subtotal (Not Total Net Worth / Available Cash)",
+                "已观察 PAPI 抵押调整权益小计（非总净资产/可用余额）",
+                "已觀察 PAPI 抵押調整權益小計（非總淨資產/可用餘額）")}
+              {" · "}<span translate="no">{capital.observed_physical_capital.status} · coverage_complete=false · available_usd=null</span>
+            </p>
+            <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3">
+              <div><dt className="text-ink-secondary">{tr("Collateral-Adjusted Equity (USD)", "抵押调整权益小计 (USD)", "抵押調整權益小計 (USD)")}</dt>
+                <dd className="font-medium text-ink">{usd(capital.observed_physical_capital.observed_collateral_adjusted_equity_usd)}</dd></div>
+              <div><dt className="text-ink-secondary">{tr("Valued / Unvalued Scopes", "已估值 / 未估值身份", "已估值 / 未估值身分")}</dt>
+                <dd>{capital.observed_physical_capital.valued_identity_scopes} / {capital.observed_physical_capital.unvalued_identity_scopes}</dd></div>
+              <div><dt className="text-ink-secondary">{tr("Order Authorization", "实盘授权", "實盤授權")}</dt>
+                <dd translate="no">orders_authorized=false</dd></div>
+            </dl>
+          </div>}
           {capital.observed_equity_exposure && <div className="space-y-2 rounded-lg border border-hairline p-3 text-xs">
             <p className="font-medium text-ink">
               {tr("Observed Equity Exposure Subtotals (Not Global Equity / Coverage Incomplete)",
@@ -659,19 +695,56 @@ export function UsEquityRiskWorkspace() {
               <div><dt className="text-ink-secondary">{tr("Orders (Valued/Identified/Unclassified)", "非只减仓委托（估值/识别/未分类）", "非只減倉委託（估值/識別/未分類）")}</dt>
                 <dd>{capital.observed_equity_exposure.valued_equity_orders} / {capital.observed_equity_exposure.identified_equity_orders} / {capital.observed_equity_exposure.unclassified_non_reduce_only_orders}</dd></div>
             </dl>
+            {capital.observed_equity_exposure.by_underlying && capital.observed_equity_exposure.by_underlying.length > 0 && <div className="overflow-x-auto pt-1">
+              <table className="w-full text-xs tabular-nums">
+                <thead className="border-y border-hairline text-ink-secondary"><tr>
+                  <th className="p-1.5 text-start">{t("quant.usEquity.underlying")}</th>
+                  <th className="p-1.5 text-end">{tr("Positions (Valued/Total)", "持仓（估值/总数）", "持倉（估值/總數）")}</th>
+                  <th className="p-1.5 text-end">{tr("Position Gross (USD)", "持仓毛名义 (USD)", "持倉毛名義 (USD)")}</th>
+                  <th className="p-1.5 text-end">{tr("Limit Orders (Valued/Total)", "普通限价单（估值/总数）", "普通限價單（估值/總數）")}</th>
+                  <th className="p-1.5 text-end">{tr("Limit Order Notional (USD)", "限价委托参考名义（独立）", "限價委託參考名義（獨立）")}</th>
+                </tr></thead>
+                <tbody className="divide-y divide-hairline">
+                  {capital.observed_equity_exposure.by_underlying.map((row) => <tr key={row.underlying_id}>
+                    <td className="p-1.5 font-medium" translate="no">{row.underlying_id}</td>
+                    <td className="p-1.5 text-end">{row.valued_positions} / {row.position_count}</td>
+                    <td className="p-1.5 text-end">{usd(row.observed_gross_usd)}</td>
+                    <td className="p-1.5 text-end">{row.valued_orders} / {row.order_count}</td>
+                    <td className="p-1.5 text-end">{usd(row.observed_limit_order_notional_usd)}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>}
           </div>}
           {capital.identities.length ? <div className="space-y-2 text-xs">
             {capital.identities.map((id, idx) => <div key={`${id.venue}-${idx}`} className="rounded-lg border border-hairline p-3 space-y-1">
               <p className="font-medium text-ink" translate="no">
-                {id.venue} · {id.status} · accounts [{id.account_ids.join(", ")}] · markets [{id.markets.join(", ")}]
+                {id.venue} · {id.status} · accounts [{id.account_ids.join(", ")}]
+                {id.verified_account_ids ? ` (verified [${id.verified_account_ids.join(", ")}])` : ""}
+                {" · "}markets [{id.markets.join(", ")}]
+                {id.account_status ? ` · ${id.account_status}` : ""}
               </p>
               <p className="text-ink-secondary" translate="no">
-                venue_reported_equity={id.venue_reported_equity ?? "—"} · available={id.venue_reported_available ?? "—"} · margin={id.venue_reported_margin ?? "—"}
+                venue_reported_equity={id.venue_reported_equity ?? "—"}
+                {id.balance_equity_semantics ? ` (${id.balance_equity_semantics})` : ""}
+                {id.venue_reported_actual_equity != null ? ` · actual_equity=${id.venue_reported_actual_equity}` : ""}
+                {" · "}available={id.venue_reported_available ?? "—"} · margin={id.venue_reported_margin ?? "—"}
+                {id.venue_reported_maintenance_margin != null ? ` · maint_margin=${id.venue_reported_maintenance_margin}` : ""}
                 {id.reason ? ` · ${id.reason}` : ""}
               </p>
               <p className="text-ink-secondary" translate="no">
                 positions={id.positions?.length ?? 0} · open_orders={id.orders?.length ?? 0} · dex_balances={id.dex_balances?.length ?? 0} · observed={time(id.observed_at)}
               </p>
+              {id.collateral && <div className="space-y-0.5 text-[11px] text-ink-secondary" translate="no">
+                <p>
+                  collateral: mode={id.collateral.mode} · shared={String(id.collateral.shared)} · available_usd=null · buckets={id.collateral.buckets.length}
+                </p>
+                {id.collateral.buckets.length > 0 && <ul className="space-y-0.5">
+                  {id.collateral.buckets.slice(0, 8).map((bucket, bIdx) => <li key={`${bucket.scope}-${bucket.coin ?? bucket.dex ?? bIdx}`}>
+                    {bucket.scope} · {bucket.coin ?? bucket.dex ?? "—"}{bucket.token != null ? ` (#${bucket.token})` : ""} · total={bucket.total ?? "—"} · hold={bucket.hold ?? "—"}
+                  </li>)}
+                </ul>}
+              </div>}
               {id.orders && id.orders.length > 0 && <ul className="mt-1 space-y-0.5 text-[11px] text-ink-secondary" translate="no">
                 {id.orders.slice(0, 6).map((ord) => <li key={ord.order_id}>
                   {ord.venue_symbol} · {ord.price_kind}/{ord.order_scope} · qty={ord.quantity ?? "—"} @ {ord.price ?? "—"} · notional={usd(ord.indicative_notional_usd)}{ord.reduce_only ? " · reduce_only" : ""}

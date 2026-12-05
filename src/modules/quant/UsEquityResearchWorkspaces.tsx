@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { RotateCw } from "lucide-react";
 import {
-  QUANT_SOURCES, type QuantAccount, type QuantInstrumentCatalog, type QuantSource,
+  QUANT_SOURCES, type QuantAccount, type QuantEquityBaseline, type QuantInstrumentCatalog, type QuantSource,
 } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -58,6 +58,7 @@ type EquityReadiness = {
   orders_authorized: false;
   metrics: Record<string, unknown> | null;
   holdout: { state?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
+  baseline?: QuantEquityBaseline | null;
   replay: {
     state?: string;
     dataset_hash?: string;
@@ -66,6 +67,14 @@ type EquityReadiness = {
     out_of_sample?: boolean;
     funding_coverage_verified?: boolean;
     corporate_action_evidence?: unknown;
+    baseline?: QuantEquityBaseline | null;
+    quote_conversion?: {
+      baseline_quote_currency?: string;
+      execution_quote_currency?: string;
+      method?: string;
+      observations?: number;
+      hash?: string;
+    } | null;
   } | null;
 };
 type ResearchConfig = {
@@ -80,7 +89,14 @@ type EquityRosterItem = {
   account_id: number;
   roster_id: string;
   created_at: number;
-  members: Array<{ instrument_id: string; underlying_id: string; venue: string }>;
+  members: Array<{
+    instrument_id: string;
+    underlying_id: string;
+    venue: string;
+    venue_symbol?: string;
+    version?: number;
+    selected_at?: number;
+  }>;
 };
 type EquityRosterPage = {
   market_type: "US_EQUITY";
@@ -88,6 +104,44 @@ type EquityRosterPage = {
   items: EquityRosterItem[];
   has_more: boolean;
 };
+type FactorEvidencePoint = {
+  ts?: number;
+  timestamp?: number;
+  available_at?: number;
+  value?: number | null;
+  status?: string;
+  baseline_instrument_id?: string;
+  baseline_version?: number;
+  reference_instrument_id?: string;
+  reference_kind?: string;
+};
+type FactorEvidenceSeries = {
+  name: string;
+  source?: string;
+  status?: string;
+  reason?: string;
+  reference_instrument_id?: string;
+  reference_kind?: string;
+  benchmark_instrument_id?: string;
+  items?: FactorEvidencePoint[];
+};
+
+function dedupeBaselineInstruments(instruments: QuantInstrumentCatalog["instruments"]) {
+  const byUnderlying = new Map<string, QuantInstrumentCatalog["instruments"][number]>();
+  for (const item of instruments) {
+    if (item.instrument_type === "EQUITY_REFERENCE" || !item.baseline || !item.underlying_id) continue;
+    const current = byUnderlying.get(item.underlying_id);
+    if (!current || item.instrument_id === item.baseline.instrument_id) {
+      byUnderlying.set(item.underlying_id, item);
+    }
+  }
+  return Array.from(byUnderlying.values()).sort((a, b) => (a.underlying_id ?? "").localeCompare(b.underlying_id ?? ""));
+}
+
+function underlyingShort(underlyingId: string | null | undefined, fallback: string): string {
+  if (!underlyingId) return fallback;
+  return underlyingId.split("/").at(-1) || underlyingId;
+}
 
 function useTr() {
   const locale = intlLocale();
@@ -182,7 +236,7 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
     revision + localRev, ITEMS,
   );
   const items = rostersQuery?.data?.items ?? [];
-  const references = instruments.filter((item) => item.instrument_type === "EQUITY_REFERENCE" && item.quote_currency === "USD" && item.underlying_id);
+  const candidates = dedupeBaselineInstruments(instruments);
 
   function toggleMember(id: string) {
     setSelectedMembers((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id].slice(0, 24));
@@ -208,7 +262,7 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
 
   return <details className={SECTION}>
     <summary className="cursor-pointer font-semibold text-ink">
-      {tr("Frozen Reference Rosters (ES05 / ES08)", "冻结参考品种名单 (ES05 / ES08)", "凍結參考品種名單 (ES05 / ES08)")}
+      {tr("Frozen Baseline Rosters (ES05 / ES08)", "冻结单基准品种名单 (ES05 / ES08)", "凍結單基準品種名單 (ES05 / ES08)")}
       {rosterId && <span className="ms-2 text-xs font-normal text-ink-secondary" translate="no">· {rosterId.slice(0, 8)}</span>}
     </summary>
     <div className="space-y-3 pt-2 text-xs">
@@ -217,9 +271,12 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
           {tr("Selected Roster (optional)", "已选冻结名单（可选）", "已選凍結名單（可選）")}
           <select className={CONTROL} value={rosterId} onChange={(event) => onSelect(event.target.value)} disabled={!accountId}>
             <option value="">—</option>
-            {items.map((item) => <option key={item.roster_id} value={item.roster_id} translate="no">
-              {item.roster_id.slice(0, 8)} · {item.members.length} ({item.members[0]?.venue ?? "?"}) · {fmtTime(item.created_at)}
-            </option>)}
+            {items.map((item) => {
+              const versioned = item.members.length > 0 && item.members.every((m) => m.version != null);
+              return <option key={item.roster_id} value={item.roster_id} translate="no">
+                {item.roster_id.slice(0, 8)} · {item.members.length} {versioned ? `· v${item.members[0]?.version}` : "· legacy (rebuild)"} · {fmtTime(item.created_at)}
+              </option>;
+            })}
           </select>
         </label>
         <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={offset === 0}
@@ -230,19 +287,22 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
       {(rostersQuery?.error || error) && <p role="alert" className="text-danger">{error || rostersQuery?.error}</p>}
       <div className="space-y-2 border-t border-hairline pt-2">
         <p className="text-ink-secondary">
-          {tr("Select 3–24 same-venue USD reference stocks to freeze a point-in-time roster (optional under V1.3; underlying-deduplicated canonical roster support follows H03 V1.3):",
-            "选择 3–24 个同源 USD 参考标的冻结名单（V1.3 下外部参考股为可选，按底层标的去重的统一基准名单随 H03 V1.3 接入）：",
-            "選擇 3–24 個同源 USD 參考標的凍結名單（V1.3 下外部參考股為可選，按底層標的去重的統一基準名單隨 H03 V1.3 接入）：")} ({selectedMembers.length}/24)
+          {tr("Select 3–24 distinct-underlying tradable products with H02 canonical baselines to freeze a V1.3 roster (legacy rosters remain readable but must be rebuilt for new factor runs):",
+            "选择 3–24 个已绑定 H02 单基准且底层标的互异的可交易品种冻结 V1.3 名单（旧名单可读，但参与新因子计算前须重建）：",
+            "選擇 3–24 個已綁定 H02 單基準且底層標的互異的可交易品種凍結 V1.3 名單（舊名單可讀，但參與新因子計算前須重建）：")} ({selectedMembers.length}/24)
         </p>
-        {references.length ? <div className="flex flex-wrap gap-2">
-          {references.map((item) => <label key={item.instrument_id} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-hairline px-2 py-1 hover:bg-raised">
-            <input type="checkbox" checked={selectedMembers.includes(item.instrument_id)} onChange={() => toggleMember(item.instrument_id)} />
-            <span translate="no">{item.venue_symbol} ({item.venue})</span>
-          </label>)}
+        {candidates.length ? <div className="flex flex-wrap gap-2">
+          {candidates.map((item) => {
+            const baselineId = item.baseline!.instrument_id;
+            return <label key={baselineId} className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-hairline px-2 py-1 hover:bg-raised">
+              <input type="checkbox" checked={selectedMembers.includes(baselineId)} onChange={() => toggleMember(baselineId)} />
+              <span translate="no">{underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})</span>
+            </label>;
+          })}
         </div> : <p className="text-ink-secondary">{t("quant.usEquity.noInstruments")}</p>}
         <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !accountId || selectedMembers.length < 3}
           onClick={() => void freezeRoster()}>
-          {tr("Freeze Roster", "冻结新名单", "凍結新名單")}
+          {tr("Freeze Baseline Roster", "冻结单基准名单", "凍結單基準名單")}
         </button>
       </div>
     </div>
@@ -270,7 +330,15 @@ export function UsEquityFactorWorkspace() {
 
   const factors = catalogQuery?.data?.items ?? [];
   const activeNames = selectedNames.length ? selectedNames : factors.slice(0, 4).map((item) => item.name);
-  const references = scope.instruments.filter((item) => item.instrument_type === "EQUITY_REFERENCE");
+  const selectedBaselineId = scope.instrument?.baseline?.instrument_id ?? scope.instrument?.instrument_id;
+  const crossVenueRefs = scope.instruments.filter((item) =>
+    item.instrument_type === "PERPETUAL"
+    && Boolean(scope.instrument?.underlying_id && item.underlying_id === scope.instrument.underlying_id)
+    && item.instrument_id !== selectedBaselineId,
+  );
+  const benchmarkCandidates = dedupeBaselineInstruments(scope.instruments).filter(
+    (item) => item.underlying_id !== scope.instrument?.underlying_id,
+  );
 
   function toggleFactor(name: string) {
     setSelectedNames((prev) => {
@@ -309,9 +377,11 @@ export function UsEquityFactorWorkspace() {
     }
   }
 
-  const series = evidence && typeof evidence.series === "object" && evidence.series !== null
-    ? evidence.series as Record<string, Array<{ ts?: number; available_at?: number; value?: number | null; status?: string }>>
-    : null;
+  const seriesList: FactorEvidenceSeries[] = evidence && Array.isArray(evidence.series)
+    ? evidence.series as FactorEvidenceSeries[]
+    : [];
+  const evidenceBaseline = (evidence?.baseline ?? null) as QuantEquityBaseline | null;
+  const evidenceBenchmark = (evidence?.benchmark_baseline ?? null) as QuantEquityBaseline | null;
 
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="flex flex-wrap items-center gap-2">
@@ -359,16 +429,18 @@ export function UsEquityFactorWorkspace() {
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("End (UTC)", "结束日期 (UTC)", "結束日期 (UTC)")}
           <input type="date" className={CONTROL} value={endDate} onChange={(event) => setEndDate(event.target.value)} required />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Reference Stock (optional)", "底层参考股（可选）", "底層參考股（可選）")}
+        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Cross-Venue Perp Ref (BASIS_PCT, optional)", "跨场所永续价差参考（可选，默认本源 mark/oracle）", "跨場所永續價差參考（可選，預設本源 mark/oracle）")}
           <select className={CONTROL} value={referenceId} onChange={(event) => setReferenceId(event.target.value)}>
-            <option value="">—</option>
-            {references.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}</option>)}
+            <option value="">{tr("Default: NATIVE_MARK_ORACLE", "默认：NATIVE_MARK_ORACLE", "預設：NATIVE_MARK_ORACLE")}</option>
+            {crossVenueRefs.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}{item.dex ? `:${item.dex}` : ""}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Benchmark ETF (optional)", "基准指数（可选）", "基準指數（可選）")}
+        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Benchmark Underlying (optional)", "对比基准标的（不同底层，可选）", "對比基準標的（不同底層，可選）")}
           <select className={CONTROL} value={benchmarkId} onChange={(event) => setBenchmarkId(event.target.value)}>
             <option value="">—</option>
-            {scope.instruments.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}</option>)}
+            {benchmarkCandidates.map((item) => <option key={item.baseline!.instrument_id} value={item.baseline!.instrument_id} translate="no">
+              {underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})
+            </option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Source (ES07)", "加密参考源 (ES07)", "加密參考源 (ES07)")}
@@ -387,7 +459,11 @@ export function UsEquityFactorWorkspace() {
         </button>
         {!scope.account && <span className="text-xs text-ink-secondary">{tr("Create a US_EQUITY account in Portfolio first.", "请先在投资组合页创建 US_EQUITY 影子账户。", "請先在投資組合頁建立 US_EQUITY 影子帳戶。")}</span>}
       </div>
-      {series && <div className="overflow-x-auto">
+      {evidence && <p className="text-xs text-ink-secondary" translate="no">
+        baseline: {evidenceBaseline ? `${evidenceBaseline.venue}:${evidenceBaseline.venue_symbol} (v${evidenceBaseline.version})` : "unavailable"}
+        {evidenceBenchmark ? ` · benchmark_baseline: ${evidenceBenchmark.venue}:${evidenceBenchmark.venue_symbol} (v${evidenceBenchmark.version})` : ""}
+      </p>}
+      {seriesList.length > 0 && <div className="overflow-x-auto">
         <table className="w-full text-sm tabular-nums">
           <thead className="border-y border-hairline text-ink-secondary"><tr>
             <th className="p-2 text-start">{tr("Factor", "因子", "因子")}</th>
@@ -395,20 +471,25 @@ export function UsEquityFactorWorkspace() {
             <th className="p-2 text-start">{tr("Valid", "有效点", "有效點")}</th>
             <th className="p-2 text-start">{tr("Latest Value", "最新值", "最新值")}</th>
             <th className="p-2 text-start">{tr("Available At", "首次可见时间", "首次可見時間")}</th>
-            <th className="p-2 text-start">{t("trading.state")}</th>
+            <th className="p-2 text-start">{tr("State / Reference", "状态 / 来源", "狀態 / 來源")}</th>
           </tr></thead>
           <tbody className="divide-y divide-hairline">
-            {Object.entries(series).map(([name, points]) => {
-              const list = Array.isArray(points) ? points : [];
+            {seriesList.map((entry) => {
+              const list = Array.isArray(entry.items) ? entry.items : [];
               const valid = list.filter((p) => typeof p.value === "number" && Number.isFinite(p.value));
               const latest = valid.at(-1) ?? list.at(-1);
-              return <tr key={name}>
-                <td className="p-2 font-medium" translate="no">{name}</td>
+              return <tr key={entry.name}>
+                <td className="p-2 font-medium" translate="no">{entry.name}</td>
                 <td className="p-2">{list.length}</td>
                 <td className="p-2">{valid.length}</td>
                 <td className="p-2">{latest?.value != null ? latest.value.toFixed(6) : "—"}</td>
-                <td className="p-2">{fmtTime(latest?.available_at ?? latest?.ts)}</td>
-                <td className="p-2 text-xs text-ink-secondary" translate="no">{latest?.status ?? (valid.length ? "available" : "unavailable")}</td>
+                <td className="p-2">{fmtTime(latest?.available_at ?? latest?.timestamp ?? latest?.ts)}</td>
+                <td className="p-2 text-xs text-ink-secondary" translate="no">
+                  {entry.status ?? (valid.length ? "available" : "unavailable")}
+                  {entry.reason && entry.status !== "available" ? ` · ${entry.reason}` : ""}
+                  {entry.reference_kind ? ` · ${entry.reference_kind}` : ""}
+                  {latest?.baseline_version != null ? ` · v${latest.baseline_version}` : ""}
+                </td>
               </tr>;
             })}
           </tbody>
@@ -453,7 +534,7 @@ export function UsEquityStrategyWorkspace() {
       ...(scope.instrument ? { instrument_id: scope.instrument.instrument_id } : {}),
     })
     : null;
-  const topicsQuery = useQuantQuery<{ topics: EquityTopic[] }>(topicsPath, revision, TOPICS);
+  const topicsQuery = useQuantQuery<{ topics: EquityTopic[]; baseline?: QuantEquityBaseline | null }>(topicsPath, revision, TOPICS);
   const versionsPath = scope.account
     ? "/api/quant/strategy/equity-versions?" + new URLSearchParams({
       account_id: String(scope.account.id),
@@ -616,7 +697,14 @@ export function UsEquityStrategyWorkspace() {
 
     <section className={SECTION}>
       <div className="space-y-1">
-        <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
+          {topicsQuery?.data && <span className="text-xs text-ink-secondary" translate="no">
+            baseline: {topicsQuery.data.baseline
+              ? `${topicsQuery.data.baseline.venue}:${topicsQuery.data.baseline.venue_symbol} (v${topicsQuery.data.baseline.version})`
+              : t("quant.usEquity.statusUnavailable")}
+          </span>}
+        </div>
         <p className="text-xs text-ink-secondary">
           {tr("V1.3: signals evaluate on the canonical underlying benchmark; fee, slippage, funding, and holdout settlement bind to the execution venue instrument.",
             "V1.3：策略信号基于底层标的统一基准源评估；手续费、滑点、资金费与留出回放按实际执行场所品种结算。",
@@ -706,6 +794,16 @@ export function UsEquityStrategyWorkspace() {
           <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample ? "true" : "false"}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified ? "verified" : "unverified"}</dd></div>
         </dl>
+        {(readiness.replay?.baseline || readiness.baseline || readiness.replay?.quote_conversion) && <p className="text-xs text-ink-secondary" translate="no">
+          {(readiness.replay?.baseline ?? readiness.baseline) && <>
+            frozen_baseline={(readiness.replay?.baseline ?? readiness.baseline)!.venue}:{(readiness.replay?.baseline ?? readiness.baseline)!.venue_symbol} (v{(readiness.replay?.baseline ?? readiness.baseline)!.version})
+          </>}
+          {readiness.replay?.quote_conversion && <>
+            {" · "}quote_fx={readiness.replay.quote_conversion.baseline_quote_currency}→{readiness.replay.quote_conversion.execution_quote_currency}
+            {readiness.replay.quote_conversion.method ? ` (${readiness.replay.quote_conversion.method})` : ""}
+            {readiness.replay.quote_conversion.observations != null ? ` · n=${readiness.replay.quote_conversion.observations}` : ""}
+          </>}
+        </p>}
         {readiness.gate_blockers.length > 0 && <p className="text-xs text-warning" translate="no">
           {tr("Approval blockers", "审批阻断项", "審批阻斷項")}: {readiness.gate_blockers.join(", ")}
         </p>}

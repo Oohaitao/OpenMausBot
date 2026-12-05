@@ -315,9 +315,16 @@ function UsEquityMarketWorkspace() {
   const takerSell = latestFlow?.taker_sell_notional ?? null;
   const cvdSamples = flows.map((item) => item.cvd_delta).filter((value): value is number => value != null && Number.isFinite(value));
   const cvdVal = cvdSamples.length ? cvdSamples.reduce((acc, value) => acc + value, 0) : null;
-  const basisText = execData?.basis && execData.basis.basis != null
-    ? `${percent.format(execData.basis.basis)} (${execData.basis.status})`
-    : execData?.basis?.status ? `${unavailable} (${execData.basis.status})` : unavailable;
+  const basis = execData?.basis;
+  const basisLegacy = basis?.reference_kind === "LEGACY_STOCK";
+  const basisRefDetail = basis?.reference_price != null && Number.isFinite(basis.reference_price)
+    ? ` · ref ${numeric.format(basis.reference_price)}${basis.reference_quote_currency ? ` ${basis.reference_quote_currency}` : ""}`
+    : "";
+  const basisText = basis && basis.basis != null && Number.isFinite(basis.basis) && !basisLegacy
+    ? `${percent.format(basis.basis)} (${basis.reference_kind ?? basis.status}${basisRefDetail})`
+    : basis
+      ? `${unavailable} (${basis.reference_kind ?? basis.status}${basis.status && basis.reference_kind && basis.status !== basis.reference_kind ? ` · ${basis.status}` : ""})`
+      : unavailable;
   const sessionText = session?.session_status
     ? `${session.session_status}${session.trade_date ? ` · ${session.trade_date}` : ""}`
     : unavailable;
