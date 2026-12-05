@@ -645,18 +645,25 @@ export function UsEquityStrategyWorkspace() {
     }
   }
 
-  async function submitReview() {
+  async function submitReview(liveEvidenceHash?: string) {
     if (!scope.account || !activeVersion) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const reply = await api<{ review_id?: string; id?: string; state?: string; gate_blockers?: string[] }>("/api/quant/strategy/review", {
         method: "POST",
-        body: JSON.stringify({ account_id: scope.account.id, strategy_version_id: activeVersion.id, market_type: "US_EQUITY" }),
+        body: JSON.stringify({
+          account_id: scope.account.id,
+          strategy_version_id: activeVersion.id,
+          market_type: "US_EQUITY",
+          ...(liveEvidenceHash ? { live_evidence_hash: liveEvidenceHash } : {}),
+        }),
       });
       if (reply.review_id || reply.id) setReviewId(reply.review_id ?? reply.id ?? "");
       setNotice(reply.gate_blockers?.length
         ? `${tr("Approval blocked", "审批阻断", "審批阻斷")}: ${reply.gate_blockers.join(", ")}`
-        : `${tr("Shadow approval submitted", "影子审批已提交", "影子審批已提交")}: ${reply.state ?? "OK"}`);
+        : `${liveEvidenceHash
+          ? tr("Formal live-eligible review submitted (orders still disabled)", "正式准入评审已提交（不启用实盘）", "正式准入評審已提交（不啟用實盤）")
+          : tr("Shadow approval submitted", "影子审批已提交", "影子審批已提交")}: ${reply.state ?? "OK"}`);
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -899,6 +906,18 @@ export function UsEquityStrategyWorkspace() {
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
             {tr("Submit Shadow Approval", "提交影子审批 (PASS_SHADOW)", "提交影子審批 (PASS_SHADOW)")}
           </button>
+          {readiness.live_admission && (() => {
+            const hash = readiness.live_admission.formal_review_evidence?.evidence_hash ?? "";
+            const canSubmitFormal = Boolean(
+              readiness.dispatcher_configured
+              && readiness.live_admission.state === "READY_FOR_LIVE_REVIEW"
+              && /^[0-9a-f]{64}$/.test(hash),
+            );
+            return <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !canSubmitFormal}
+              onClick={() => void submitReview(hash)}>
+              {tr("Submit Formal Live Review (No Live Orders)", "提交正式准入评审 (PASS_LIVE_ELIGIBLE)", "提交正式准入評審 (PASS_LIVE_ELIGIBLE)")}
+            </button>;
+          })()}
           <label className="flex items-center gap-2 text-xs text-ink-secondary">{tr("Review Discussion ID", "审批讨论 ID", "審批討論 ID")}
             <input className={CONTROL} value={reviewId} onChange={(event) => setReviewId(event.target.value.trim())} placeholder="UUID" />
           </label>

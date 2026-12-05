@@ -16,7 +16,7 @@ import { CHART_TYPES, EquityCandlesChart, MarketChart, OVERLAYS, type ChartType,
 import {
   QUANT_PAGES, QuantMarketContext, quantHref, readMarketFilters, saveMarketFilters,
   useQuantMarketState, useQuantPage, PORTFOLIO_TABS, readPortfolioTab, portfolioHref,
-  type PortfolioTab, type QuantPageId,
+  type PortfolioTab,
 } from "./location";
 import { FactorWorkspace } from "./FactorWorkspace";
 import { CollectionWorkspace } from "./CollectionWorkspace";
