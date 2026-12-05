@@ -14,7 +14,7 @@ from services.account_scope import require_owned_account
 from services.canonical_market.source import require_market_instrument
 from services.evidence_hash import canonical_json, digest
 from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool, native_account_inventory, committed_fact_receipt
-from services.reflection_evidence import candidate_payload
+from services.reflection_evidence import candidate_payload, current_equity_reflection_report
 
 
 MEMORY_TYPES = ('factor_regime_insight', 'strategy_research_finding', 'strategy_failure_pattern',
@@ -248,13 +248,17 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
         rows = connection.execute(text("""
             SELECT m.*, j.state AS research_state, j.finished_at AS research_finished,
                    j.request AS research_request, j.result AS research_result, NULL AS evaluation_state,
-                   e.payload AS reflection_evidence, e.available_at AS reflection_available_at
+                   e.payload AS reflection_evidence, e.available_at AS reflection_available_at,
+                   row_to_json(p) AS reflection_plan
             FROM adaptive_memory_records m
             LEFT JOIN adaptive_strategy_research_jobs j ON m.evidence_ref = 'research:' || j.id
                 AND j.account_id = :account AND j.owner_id = :owner
             LEFT JOIN adaptive_engine_events e ON m.evidence_ref = 'equity-reflection:' || e.id
                 AND e.account_id = :account AND e.owner_id = :owner
                 AND e.event_type = 'REFLECTION_COMPLETED' AND e.event_key LIKE 'equity-shadow-reflection:%'
+                AND e.target_type = 'plan'
+            LEFT JOIN adaptive_trading_plans p ON p.id = e.target_id AND p.account_id = e.account_id
+                AND p.market_type = 'US_EQUITY' AND p.execution_mode = 'SHADOW' AND p.state = 'CLOSED'
             WHERE m.account_id = :account AND m.entity = :entity AND m.scope = 'ACCOUNT_PRIVATE'
                 AND m.payload->>'instrument_id' = :instrument AND m.payload->>'market_type' = 'US_EQUITY'
                 AND m.payload->>'role' = :role AND (j.id IS NOT NULL OR e.id IS NOT NULL)
@@ -276,7 +280,7 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
               and _proof(row, as_of, training_cutoff))
              or (role == 'reflection' and row.reflection_available_at is not None
                  and row.reflection_available_at <= training_cutoff
-                 and _equity_reflection_proof(row.payload, row.reflection_evidence, instrument_id)
+                 and _equity_reflection_proof(row.payload, row.reflection_evidence, instrument_id, row.reflection_plan)
                  and digest(row.payload) == row.content_hash)]
     visible = {str(row.gbrain_id) for row in proof if row.gbrain_id}
     ranks = {}
@@ -830,21 +834,36 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
     return {'status': 'QUEUED', 'memory_id': record['id'], 'receipt_id': receipt_id}
 
 
-def _equity_reflection_proof(candidate, event, instrument_id):
-    return bool(event and event.get('market_type') == 'US_EQUITY' and event.get('instrument_id') == instrument_id
+def _equity_reflection_proof(candidate, event, instrument_id, plan):
+    return bool(plan and candidate.get('plan_id') == plan['id']
+                and event and event.get('instrument_id') == instrument_id
                 and event.get('verification_status') == 'PROVISIONAL'
                 and candidate.get('evidence_hash') == event.get('evidence_hash')
                 and (event.get('reflection') or {}).get('evidence_origin') == 'SHADOW'
-                and candidate.get('finding') == event['reflection'].get('lesson'))
+                and candidate.get('finding') == event['reflection'].get('lesson')
+                and current_equity_reflection_report(plan, event) is not None)
+
+
+def _queued_equity_reflection_is_current(connection, item):
+    evidence = connection.execute(text("""
+        SELECT e.payload AS event, row_to_json(p) AS plan
+        FROM adaptive_engine_events e
+        JOIN adaptive_trading_plans p ON p.id=e.target_id AND p.account_id=e.account_id
+            AND p.market_type='US_EQUITY' AND p.execution_mode='SHADOW' AND p.state='CLOSED'
+        WHERE e.id=:event AND e.owner_id=:owner AND e.account_id=:account
+          AND e.target_type='plan' AND e.event_type='REFLECTION_COMPLETED'
+          AND e.event_key LIKE 'equity-shadow-reflection:%'
+    """), {'event': item.evidence_ref.split(':', 1)[1], 'owner': item.current_owner_id,
+           'account': item.account_id}).mappings().one_or_none()
+    return evidence is not None and _equity_reflection_proof(
+        item.payload, evidence['event'], item.payload['instrument_id'], evidence['plan'])
 
 
 def recover_equity_reflection_memory():
-    from services.trading_plans.shadow_portfolio import equity_review_evidence
-
     if os.getenv('ADAPTIVE_MEMORY_ENABLED', '').strip().lower() not in {'1', 'true', 'yes', 'on'}:
         return False
     with _memory_write_engine().begin() as connection:
-        row = connection.execute(text("""
+        rows = connection.execute(text("""
             SELECT p.*, e.id AS reflection_id, e.payload AS reflection_event, a.user_id AS owner
             FROM adaptive_engine_events e
             JOIN adaptive_trading_plans p ON p.id=e.target_id AND p.account_id=e.account_id
@@ -855,28 +874,32 @@ def recover_equity_reflection_memory():
             JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key='reflection'
                 AND c.enabled AND c.memory_write_enabled
             WHERE e.event_type='REFLECTION_COMPLETED' AND e.event_key LIKE 'equity-shadow-reflection:%'
-                AND e.payload->>'plan_revision'=CAST(p.revision AS text)
+                AND e.target_type='plan' AND e.payload->>'plan_revision'=CAST(p.revision AS text)
+                AND p.payload->>'funding_status' IN ('COMPLETE','NOT_APPLICABLE')
                 AND NOT EXISTS (SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=e.account_id
                                AND m.evidence_ref='equity-reflection:' || e.id)
-            ORDER BY e.available_at,e.id LIMIT 1
-        """)).mappings().one_or_none()
-        if row is None:
-            return False
-        report = equity_review_evidence(row)
-        event = row['reflection_event']
-        reflection = event.get('reflection') or {}
-        candidate = {'market_type': 'US_EQUITY', 'role': 'reflection', 'instrument_id': report['instrument_id'],
-                     'plan_id': report['plan_id'], 'closed_at': report['closed_at'],
-                     'evidence_hash': report['evidence_hash'], 'evidence_origin': 'SHADOW',
-                     'finding': reflection.get('lesson'), 'counter_evidence': reflection.get('counter_evidence'),
-                     'proposed_research': reflection.get('proposed_research')}
-        if report['status'] != 'available' or not _equity_reflection_proof(candidate, event, report['instrument_id']):
-            return False
-        result = _stage_memory(connection, row['owner'], row['account_id'], 'equity-reflection:' + row['reflection_id'],
-            'strategy_lifecycle_lesson', 'SHADOW', row['symbol'], row['payload']['market_source'], candidate,
-            ttl=2592000, strategy_version_id=row['origin_strategy_version_id'],
-            entity=_equity_memory_entity(row['owner'], row['account_id'], 'reflection', report['instrument_id']))
-        return result['status'] == 'QUEUED'
+            ORDER BY e.available_at,e.id
+        """)).mappings()
+        for row in rows:
+            event = row['reflection_event']
+            report = current_equity_reflection_report(row, event)
+            if report is None:
+                continue
+            reflection = event.get('reflection') or {}
+            candidate = {'market_type': 'US_EQUITY', 'role': 'reflection', 'instrument_id': report['instrument_id'],
+                         'plan_id': report['plan_id'], 'closed_at': report['closed_at'],
+                         'evidence_hash': report['evidence_hash'], 'evidence_origin': 'SHADOW',
+                         'finding': reflection.get('lesson'), 'counter_evidence': reflection.get('counter_evidence'),
+                         'proposed_research': reflection.get('proposed_research')}
+            if not _equity_reflection_proof(candidate, event, report['instrument_id'], row):
+                continue
+            result = _stage_memory(connection, row['owner'], row['account_id'], 'equity-reflection:' + row['reflection_id'],
+                'strategy_lifecycle_lesson', 'SHADOW', row['symbol'], row['payload']['market_source'], candidate,
+                ttl=2592000, strategy_version_id=row['origin_strategy_version_id'],
+                entity=_equity_memory_entity(row['owner'], row['account_id'], 'reflection', report['instrument_id']))
+            if result['status'] == 'QUEUED':
+                return True
+        return False
 
 
 def _remember_fact(entity,key,fact,provenance):
@@ -1866,6 +1889,8 @@ def deliver_pending_memory():
             status, error = 'cancelled', 'MEMORY_WRITE_DISABLED'
         elif digest(item.payload) != item.content_hash:
             status, error = 'exhausted', 'MEMORY_HASH_MISMATCH'
+        elif item.evidence_ref.startswith('equity-reflection:') and not _queued_equity_reflection_is_current(connection, item):
+            status, error = 'cancelled', 'EQUITY_REFLECTION_EVIDENCE_CHANGED'
         elif not remote_id:
             try:
                 if item.engine_type=='CONFIG_DRIVEN':

@@ -25,6 +25,7 @@ from services.evidence_hash import canonical_json, digest
 from services.news_publication import owns_ecosystem_dispatch
 from services.professional_quant import run_professional
 from services.quant_memory import publish_outcome_memory,publish_reflection_memory
+from services.reflection_evidence import current_equity_reflection_report
 from services.research_budget import deadline
 from services.strategy_schema import Strict
 
@@ -112,6 +113,16 @@ def run_equity_reflection_once():
     finally:
         deadline.reset(clock)
     with strategy_write_engine().begin() as connection:
+        if state == 'REFLECTION_COMPLETED':
+            current_plan = connection.execute(text("""
+                SELECT * FROM adaptive_trading_plans
+                WHERE id=:plan AND account_id=:account AND market_type='US_EQUITY'
+                  AND execution_mode='SHADOW' AND state='CLOSED'
+                FOR SHARE
+            """), record).mappings().one_or_none()
+            if current_equity_reflection_report(current_plan, payload) is None:
+                state = 'REFLECTION_UNAVAILABLE'
+                result = {**payload, 'reason': 'EQUITY_REFLECTION_EVIDENCE_CHANGED'}
         connection.execute(text("""
             UPDATE adaptive_engine_events SET event_type=:state, available_at=:available, payload=CAST(:payload AS json)
             WHERE id=:id AND event_type='REFLECTION_REQUESTED'

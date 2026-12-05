@@ -26,3 +26,15 @@ def candidate_payload(row, episode_id):
             'reflection_run_id': row.run_id, 'closed_at': row.closed_at.replace(tzinfo=timezone.utc).isoformat(),
             'confidence': confidence, 'reflection_hash': digest(result), 'scope': 'ACCOUNT_PRIVATE',
             **{key: result[key] for key in fields}, **evidence}
+
+
+def current_equity_reflection_report(plan, event):
+    from services.trading_plans.shadow_portfolio import equity_review_evidence
+
+    if plan is None or not event or event.get('market_type') != 'US_EQUITY':
+        return None
+    report = equity_review_evidence(plan)
+    if (report['status'] == 'available' and report['instrument_id'] == event.get('instrument_id')
+            and report['evidence_hash'] == event.get('evidence_hash')):
+        return report
+    return None

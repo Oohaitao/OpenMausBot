@@ -180,7 +180,7 @@ OpenMausBot
 | EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,05/06；价差因子另依赖 EQ-08 | CODE_DONE | 2026-12-05 14:42 UTC，因子、资金流、课题及截面名单使用版本化单基准。BASIS_PCT 接通 H02 第三批的原生标记价/预言机及显式跨场所标记价，按参考品种和类型逐条核对。真实历史因子覆盖待运行验收。 |
 | EQ-10 | P1 | Codex | 基本面、SEC 公告、财报、公司行为、宏观/新闻事件点时采集 | EQ-01,02 | BLOCKED | 2026-12-05 13:10 UTC，从 local-server 复测 NVDA、AMD、AVGO 的 SEC submissions 及 NVDA companyfacts 均为 HTTP 403，Alpaca 分钟线及公司行为匿名请求均为 HTTP 401。运行环境缺 SEC 请求标识与 CIK 映射、Alpaca 只读凭据和 SEC/公司行为四张表。此前 NVDA 成功样本的写入核对已登记。 |
 | EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | CODE_DONE | 2026-12-05 06:57 UTC；六类角色按市场独立绑定，Chief 按市场发现 Bot，专业请求/回执携带账户与品种。4 项专业任务契约测试通过，真实角色实例配置与模型回执待验收。 |
-| EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | DOING | 2026-12-05 15:26 UTC，领取 H04 第四批资金费证据重验，复盘完成、记忆投递及召回复用当前已核对账本。 |
+| EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | CODE_DONE | 2026-12-05 15:30 UTC，对齐 H04 第四批资金费复核。复盘写入、记忆入队、投递和召回校验当前账本及证据哈希，资金费证据失效后取消待投递并过滤过时复盘。稳定证据可继续使用，真实联调留待 EQ-20B。 |
 | EQ-13 | P1 | Codex | 因子/AI Python 研究、候选策略、审批版本及 ES01–ES10 研究任务配置 | EQ-09,11,12；事件/行业课题按需 EQ-10 | CODE_DONE | 2026-12-05 13:57 UTC，研究快照、AI Python 数据集、验证报告与审批冻结 H02 基准身份及版本。相同账户、相同基准与课题输入在不同执行品种间防止重复启动模型。已提交策略仍按执行品种单独回放及审批。 |
 | EQ-14 | P1 | Codex | 多市场回测、交易会话、产品成本、公司行为及真实 OOS 证据 | EQ-03,05/06,09；价差/事件策略按需 EQ-08/10 | BLOCKED | 2026-12-05 14:39 UTC，已支持经核实单位的跨报价币种永续回放。使用开盘时已知且 120 秒内的双币种兑 USD 证据，盘口及资金费继续采用执行场所原生数据。目标运行环境的两币种 FX、官方结算覆盖、真实行情及到期 OOS 待验收。 |
 | EQ-15 | P1 | ChatGPT | 美股影子交易，订单/成交/持仓/资金费及权益记账 | EQ-01,05/06,14,16；仅价差依赖策略要求 EQ-08 | DOING | 2026-12-05 14:48 UTC；已交付未平仓已处理区间资金费独立刷新、已平仓 COMPLETE 定期轮转重验、永续标记价估值与统一截止时点 verified_funding_snapshot。资金费修订不覆盖原收据，完整性退回 unavailable；时点权益不作为当前可用资金。41 项专项隔离回归通过。完整实时权益、实际落库/模型/影子闭环仍待。 |
@@ -442,6 +442,11 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 - project_equity_family 在真实收据数量完全匹配且目录确认合同单位=1 时复用 position_kernel 计算 native_price_accounting（quote_currency、average_entry_price、realized_gross_price_pnl）；严格毛价格盈亏，不包含费用/资金费。手续费保留真实 fee_currency 分桶，缺 FX/结算币种/资金费证据时 net_pnl_usd=null。错误时明确 NATIVE_PRICE_ACCOUNTING_RECONCILIATION_REQUIRED。此契约内部消费，不新增页面或外部 API。
 - 本批新增四项隔离测试：SHADOW 准入拒绝、未派发日志幂等及哈希冲突、原生成交毛价差盈亏不伪造净 USD、两阶段对账持久化且拒绝未派发订单；累计45/45 通过。已同步 Codex 0605b49ed 复盘证据验证领取记录，不修改其研究源码。后续需要与 Codex 明确正式实盘准入证据边界，收口 EQ-16 实际风险预算、EQ-19 受控签名派发/保护替换与最小集成验证。未运行真实账户、订单、生产迁移或部署。保持 EQ-19 DOING。
 
+### H03 影子复盘与资金费重验
+
+- 保留原复盘事件以及资金费收据。模型返回后先核对当前已结算的影子账本和原 evidence_hash。结算证据已变更时，以 REFLECTION_UNAVAILABLE 和 EQUITY_REFLECTION_EVIDENCE_CHANGED 结束本次复盘。
+- 记忆恢复会继续检查下一条有效记录。待投递记忆若已失去当前账本支持则取消，已投递记忆在 OpenMausBot 召回时按相同规则过滤。只更新时间的原生资金费复核沿用原事件。GBrain 中原有历史记录依既有保留期和账户清理机制管理。
+
 ## 14. 最小验收标准与证据
 
 - 数据：对实际可用的样例标的，至少核对一种真实美股基准和一种代币/合约数据来源，品种映射、UTC、交易时段、缺失状态和基差正确；缺产品或权限如实阻塞，不要求所有候选上市。
@@ -512,5 +517,6 @@ EQ-19 的源码完成不以真实订单成交或全部行情/资金依赖就绪�
 | 2026-12-05 15:26 UTC | Codex | EQ-12 / H04 第四批领取 | 对齐资金费证据重验后的影子复盘与 GBrain 消费。 |
 | 2026-12-05 15:27 UTC | ChatGPT | V1.3 EQ-19 / H04 | 本地原生授权核验、INTENT_READY 未派发持久化、实际回执两阶段事务与原生毛价差盈亏；45 项隔离回归通过，保留正式实盘准入及风险/签名派发缺口。 |
 | 2026-12-05 15:27 UTC | Antigravity | V1.3 / EQ-17A/B/C & H05 全量对齐 | 同步 H02 V1.3 第三批、H03 V1.3（基准名单/跨币种回放/原生价差）与 H04 V1.3 第四批：`QuantPage.tsx` 按 `reference_kind`/`reference_price`/`reference_quote_currency` 展示原生或跨场所价差并过滤 `LEGACY_STOCK`；`UsEquityResearchWorkspaces.tsx` 将冻结名单与对比基准切为 H02 `baseline` 按 `underlying_id` 去重（标明 `version`/旧名单重建提示）、`BASIS_PCT` 参考切为同底层跨场所永续、按真实数组结构展示因子 `series`/`baseline`/`reference_kind` 及课题 `baseline`/审批 `quote_conversion`；`UsEquityTradingWorkspaces.tsx` 接入 `verified_funding_snapshot`、`funding_pending`、`observed_physical_capital`、`by_underlying` 底层敞口表及物理身份 `collateral.buckets`（不跨桶加总、`available_usd=null`、`orders_authorized=false`）。静态核对全绿（280 文案键、27 相对导入、52 路由、`generate-locale.mjs --check` 与 `git diff --check`）；EQ-17A/B/C 与 EQ-18 均 `CODE_DONE`，运行验收留待 EQ-20C。 |
+| 2026-12-05 15:30 UTC | Codex | EQ-12 / H03–H04 | 资金费复核后校验复盘与记忆证据。用真实账本实现生成的闭仓记录验证复盘完成、入队、取消投递及召回过滤。既有影子交易 17 项、GBrain 客户端 3 项通过。服务器读查仍缺美股 PostgreSQL 表和 ClickHouse 逻辑库表，当前部署美股路由返回 HTTP 404。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。
