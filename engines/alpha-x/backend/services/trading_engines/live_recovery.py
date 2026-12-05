@@ -365,7 +365,7 @@ def equity_protection_recovery(contract,prepared,actual_quantity,expected_quanti
     """
     instrument=contract['instrument_id']
     result={'market_type':'US_EQUITY','instrument_id':instrument,
-            'orders_authorized':False,'protected':False,'cancel_candidates':[],'cancel_requests':[],'cancel_request_hash':None}
+            'orders_authorized':False,'protected':False,'cancel_candidates':[],'cancel_requests':[]}
     if (prepared['instrument_id']!=instrument or prepared['market_type']!='US_EQUITY'
             or decimal(actual_quantity)!=decimal(expected_quantity)):
         return {**result,'status':'POSITION_OR_SCOPE_MISMATCH'}
@@ -417,10 +417,7 @@ def equity_protection_recovery(contract,prepared,actual_quantity,expected_quanti
         return {**result,'status':'PROTECTION_IDENTITY_CONFLICT'}
     from services.trading_engines.live_exchange_adapters import prepare_equity_cancel
     cancel_requests=[prepare_equity_cancel(contract,oid) for oid in sorted(older)]
-    frozen={'instrument_id':instrument,'asset':contract['asset'],'position_quantity':str(quantity),
-            'replacement':prepared,'sl_order_id':confirmed['STOP_MARKET'],
-            'tp_order_id':confirmed['TAKE_PROFIT_MARKET'],'requests':cancel_requests}
-    return {**result,'cancel_requests':cancel_requests,'cancel_request_hash':digest(frozen) if older else None,'status':'REPLACEMENT_PAIR_OBSERVED' if older else 'PAIR_CONFIRMED',
+    return {**result,'cancel_requests':cancel_requests,'status':'REPLACEMENT_PAIR_OBSERVED' if older else 'PAIR_CONFIRMED',
             'protected':not older,'sl_order_id':confirmed['STOP_MARKET'],
             'tp_order_id':confirmed['TAKE_PROFIT_MARKET'],'cancel_candidates':older}
 

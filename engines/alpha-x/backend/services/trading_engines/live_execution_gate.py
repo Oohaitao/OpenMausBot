@@ -90,36 +90,29 @@ def require_selection(pool,selection,version_id,account,symbol,settings,revision
     return next(c for c in pool['candidates'] if c['strategy_version_id']==version_id)
 
 def equity_mandate_evidence(connection,owner,account,version_id,instrument,*,lock=False):
-    """Inspect native equity authorization, never promote SHADOW to LIVE.
-
-    A market-scoped mandate uses exact canonical instrument IDs, not the
-    legacy Crypto symbol list. No writer or authorization mutation here.
-    """
+    """Read the existing account switch and approved strategy, without dispatch."""
     from services.account_scope import require_owned_account
     from services.canonical_market.source import require_market_instrument,equity_baseline
     require_owned_account(account,owner,connection=connection,market_type='US_EQUITY')
     item=require_market_instrument('US_EQUITY',instrument,connection=connection)
     row=connection.execute(text("""
         SELECT a.execution_mode,a.is_active,a.engine_type,a.ledger_currency,a.max_leverage,
-            m.enabled,m.revision,m.exchange,m.identity_binding_id,m.limits,m.policy_hash,
+            m.enabled,m.revision,m.exchange,m.identity_binding_id,m.policy_hash,
+            cfg.value::jsonb->>'venue' AS configured_venue,
             b.status AS binding_status,b.write_enabled,b.verified_at,b.canonical_identity_digest,
             b.engine_type AS binding_engine
         FROM accounts a LEFT JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
         LEFT JOIN exchange_account_bindings b ON b.id=m.identity_binding_id AND b.account_id=a.id
             AND b.exchange=m.exchange AND b.environment='mainnet'
+        LEFT JOIN system_configs cfg ON cfg.key='equity.shadow.' || a.id::text
         WHERE a.id=:account AND a.user_id=:owner AND NOT a.is_deleted
     """+(' FOR UPDATE OF a' if lock else '')),{'account':account,'owner':owner}).mappings().one()
     blockers=[]
     if (row['execution_mode']!='LIVE' or row['is_active']!='true'
             or row['engine_type']!='FACTOR_DRIVEN' or row['ledger_currency']!='USD'):
         blockers.append('EQUITY_LIVE_ACCOUNT_REQUIRED')
-    limits=row['limits'] or {}
-    if (not row['enabled'] or row['revision'] is None or row['exchange']!=item['venue']
-            or digest(limits)!=row['policy_hash']):
-        blockers.append('EQUITY_LIVE_MANDATE_REQUIRED')
-    allowed=limits.get('instrument_ids',[])
-    if not isinstance(allowed,list) or instrument not in allowed:
-        blockers.append('EQUITY_LIVE_INSTRUMENT_NOT_AUTHORIZED')
+    if not row['enabled'] or row['exchange']!=item['venue'] or row['configured_venue']!=item['venue']:
+        blockers.append('EQUITY_LIVE_ACCOUNT_CONFIGURATION_REQUIRED')
     if (row['binding_status']!='ACTIVE' or not row['write_enabled'] or not row['verified_at']
             or row['binding_engine']!='FACTOR_DRIVEN' or not row['canonical_identity_digest']):
         blockers.append('LIVE_IDENTITY_NOT_OWNED')

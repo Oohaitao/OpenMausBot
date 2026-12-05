@@ -173,11 +173,10 @@ class NativeExecutionTest(TestCase):
         from services.evidence_hash import digest
         item=HL
         baseline={'instrument_id':HL['instrument_id'],'version':1}
-        limits={'instrument_ids':[HL['instrument_id']]}
         definition={'market_type':'US_EQUITY','account_id':1,'instrument_id':HL['instrument_id']}
         mandate={'execution_mode':'LIVE','is_active':'true','engine_type':'FACTOR_DRIVEN',
                  'ledger_currency':'USD','max_leverage':1,'enabled':True,'revision':1,'exchange':'hyperliquid',
-                 'identity_binding_id':'binding','limits':limits,'policy_hash':digest(limits),
+                 'identity_binding_id':'binding','configured_venue':'hyperliquid','policy_hash':'existing-policy',
                  'binding_status':'ACTIVE','write_enabled':True,'verified_at':120,
                  'canonical_identity_digest':'wallet-proof','binding_engine':'FACTOR_DRIVEN'}
         version={'definition':definition,'definition_hash':digest(definition),'state':'APPROVED',
@@ -206,6 +205,10 @@ class NativeExecutionTest(TestCase):
             self.assertEqual(proof['local_blockers'],[])
             self.assertFalse(proof['orders_authorized'])
             review.assert_not_called()
+            mandate['configured_venue']='binance'
+            proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
+            self.assertIn('EQUITY_LIVE_ACCOUNT_CONFIGURATION_REQUIRED',proof['local_blockers'])
+            mandate['configured_venue']='hyperliquid'
             version['evaluation_id']='new-eval'
             proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
             self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
@@ -337,7 +340,6 @@ class NativeExecutionTest(TestCase):
             self.assertEqual(len(result['cancel_requests']),1)
             self.assertEqual({k:result['cancel_requests'][0][k] for k in request},request)
             self.assertFalse(result['orders_authorized'])
-            self.assertTrue(result['cancel_request_hash'])
             self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders[:1]+[old],{'3'})['cancel_requests'],[])
             self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders+[old],[])['cancel_requests'],[])
 
