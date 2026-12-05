@@ -382,6 +382,70 @@ def binance_equity_settlement(wallet,item,observations,projection,now):
     return {**result,'evidence_hash':digest(result)}
 
 
+def value_binance_equity_settlement(connection,item,outcome,fees,known_at):
+    """Close actual native accounting only when the official funding window
+    and authenticated income match; no inferred fees or stablecoin peg."""
+    from collections import Counter
+    from services.canonical_market.equity_market import EquityRepository
+    from services.trading_plans.equity_shadow import funding_window_keys
+    if outcome.get('status')!='OBSERVED' or item['venue']!='binance':
+        return outcome
+    if fees.get('status')!='COMPLETE' or fees.get('fees_usd') is None:
+        return {**outcome,'reason':'NATIVE_FEE_FX_UNAVAILABLE'}
+    begin,end=outcome['begin_ms'],outcome['end_ms']
+    if begin>=end or end>=known_at*1000:
+        return {**outcome,'reason':'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE'}
+    windows=list(EquityRepository().client.query("""
+        SELECT toUnixTimestamp64Milli(starts_at) AS start_ms,
+          toUnixTimestamp64Milli(ends_at) AS end_ms,event_keys,response_hash
+        FROM equity_market.market_funding_windows
+        WHERE instrument_id={instrument:String}
+          AND starts_at<=fromUnixTimestamp({end:Int64})
+          AND ends_at>fromUnixTimestamp({start:Int64})
+          AND received_at>=ends_at AND received_at<=fromUnixTimestamp({known:Int64})
+        ORDER BY starts_at,ends_at,received_at DESC,response_hash DESC
+        LIMIT 1 BY starts_at,ends_at
+    """,parameters={'instrument':item['instrument_id'],'start':max(0,(begin-1)//1000),
+        'end':end//1000,'known':known_at}).named_results())
+    expected=funding_window_keys(windows,max(0,(begin-1)//1000),end//1000)
+    actual=Counter(r['at_ms'] for r in outcome['records'] if r['income_type']=='FUNDING_FEE')
+    if (expected is None or any(ms in (begin,end) for ms,_ in expected)
+            or actual!=Counter(ms for ms,_ in expected if begin<ms<end)):
+        return {**outcome,'reason':'NATIVE_FUNDING_COVERAGE_UNCONFIRMED'}
+    total=decimal(0)
+    valued=[]
+    for r in outcome['records']:
+        at=r['at_ms']//1000
+        amount=decimal(r['amount'])
+        currency=r['currency']
+        if not amount:
+            fx=fx_at=None
+        elif currency=='USD':
+            fx=decimal(1)
+            fx_at=at
+        else:
+            quote=connection.execute(text("""
+                SELECT quote_to_usd,observed_at FROM quant_equity_quote_fx
+                WHERE currency=:currency AND observed_at BETWEEN :at-120 AND :at
+                  AND received_at<=:known
+                ORDER BY observed_at DESC,received_at DESC,source LIMIT 1
+            """),{'currency':currency,'at':at,'known':known_at}).mappings().one_or_none()
+            if not quote or decimal(quote['quote_to_usd'])<=0:
+                return {**outcome,'reason':'NATIVE_SETTLEMENT_FX_UNAVAILABLE'}
+            fx=decimal(quote['quote_to_usd'])
+            fx_at=quote['observed_at']
+        usd=amount*fx if fx is not None else decimal(0)
+        total+=usd
+        valued.append({**r,'amount_usd':str(usd),'fx':str(fx) if fx is not None else None,'fx_observed_at':fx_at})
+    net=total-decimal(fees['fees_usd'])
+    accounting={'instrument_id':item['instrument_id'],'begin_ms':begin,'end_ms':end,
+                'records':valued,'fee_receipts':sorted(fees.get('receipts',[]),key=lambda r:r['fill_id']),
+                'fees_usd':fees['fees_usd'],'realized_net_pnl':str(net)}
+    return {**outcome,**accounting,'status':'COMPLETE','reason':None,
+            'funding_coverage':'COMPLETE','net_pnl_usd':str(net),'outcome_hash':digest(accounting)}
+
+
+
 def reconcile_equity_family(owner,account,root_id,*,lease):
     """Reuse the existing two-phase observation transaction for equity.
 
@@ -419,7 +483,11 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
         if (not owns_dispatch() or not lease.owned() or current_binding!=binding
                 or current_wallet!=wallet or digest(current_rows)!=frozen):
             raise ValueError('LIVE_RECONCILIATION_SCOPE_CHANGED')
-        projection['fee_valuation']=equity_fee_valuation(connection,observations,int(time.time()))
+        known_at=int(time.time())
+        projection['fee_valuation']=equity_fee_valuation(connection,observations,known_at)
+        if projection.get('native_settlement'):
+            projection['native_settlement']=value_binance_equity_settlement(
+                connection,item,projection['native_settlement'],projection['fee_valuation'],known_at)
         for row in current_rows:
             payload={**row['payload'],'native_reconciliation':observations[row['id']]}
             if row['id']==root_id:

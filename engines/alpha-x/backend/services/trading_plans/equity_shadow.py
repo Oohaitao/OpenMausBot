@@ -140,7 +140,7 @@ def execution_minute(item,baseline,repo,at,now):
 def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis):
     mark_fx={}
     marks=equity_marks(connection,plans,now,fx_evidence=mark_fx)
-    assets=equity_shadow_assets(plans,account['initial_capital'],marks)
+    assets=equity_shadow_assets(plans,account['initial_capital'],marks,as_of=now)
     if assets['equity'] is None or assets['cash'] is None:
         raise ValueError('EQUITY_LEDGER_INCOMPLETE')
     facts=[]
@@ -156,7 +156,8 @@ def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,se
         reservations=assets['reservations'],quantity=q,price=price,stop=stop,leverage=leverage,
         quote_to_usd=fx,session_status=session,stale=False,basis_status=basis)
     return {**risk,'budget_equity_usd':assets['equity'],'budget_cash_usd':assets['cash'],
-            'budget_as_of':now,'pending_reserved_usd':assets['pending_reserved_usd']}
+            'budget_as_of':now,'funding_accounting_as_of':assets['funding_accounting_as_of'],
+            'pending_reserved_usd':assets['pending_reserved_usd']}
 
 
 def quantity_valid(item,quantity):
@@ -500,14 +501,14 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
     missing=[]
     for row in rows:
         at=row['settlement_at'];mark=row['settlement_mark_price']
+        quantity=sum((decimal(f['quantity'])*(1 if f['action'] in ('OPEN','ADD') else -1)
+                      for f in ledger['fills'] if f['at']<at),decimal(0))*decimal(ledger['direction'])
+        if not quantity:
+            continue
         _,_,fx,fx_at=conversion_at(item,at,known_at)
         if (row['settlement_at_ms']!=at*1000 or row.get('rate_type') not in ('Regular','Special') or mark is None or decimal(mark)<=0
                 or fx is None or fx_at is None or not 0<=at-fx_at<=120 or decimal(fx)<=0):
             missing.append(at)
-            continue
-        quantity=sum((decimal(f['quantity'])*(1 if f['action'] in ('OPEN','ADD') else -1)
-                      for f in ledger['fills'] if f['at']<at),decimal(0))*decimal(ledger['direction'])
-        if not quantity:
             continue
         legacy_id=f"{item['instrument_id']}:{at}"
         if any(r['receipt_id']==legacy_id for r in ledger.get('funding_receipts',[])):
@@ -591,6 +592,11 @@ def funding_coverage_status(item,ledger,repo,through,known_at,missing):
     events=funding_window_keys(windows,start,through)
     if events is None:
         return 'UNAVAILABLE'
+    fills=ledger.get('fills')
+    if fills is not None:
+        events={(ms,kind) for ms,kind in events if sum(
+            (decimal(f['quantity'])*(1 if f['action'] in ('OPEN','ADD') else -1)
+             for f in fills if f['at']<ms//1000),decimal(0))}
     expected={f"{item['instrument_id']}:{ms//1000}:{kind}" for ms,kind in events}
     receipts=ledger.get('funding_receipts',[])
     relevant=[r for r in receipts if r.get('at',through)<=through]
@@ -758,7 +764,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             limits=configured_limits(connection,aid,item['venue'],account['max_leverage'])
             if abs(decimal(fill['price'])/decimal(pending['reservation']['reference_price'])-1)>decimal(limits.entry_deviation):
                 raise ValueError('EQUITY_ENTRY_DEVIATION')
-            current={**plan,'payload':{**plan['payload'],**funding,'fill_ledger':funded,'pending_position_action':None}}
+            current={**plan,'payload':{**plan['payload'],**funding,'fill_ledger':funded,'pending_position_action':None,'next_bar_at':close_at}}
             plans=[current if x['id']==plan['id'] else x for x in plans_for_account(connection,aid)]
             if not any(x['id']==plan['id'] for x in plans):
                 plans.append(current)

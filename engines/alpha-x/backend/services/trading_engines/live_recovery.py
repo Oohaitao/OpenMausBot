@@ -14,7 +14,7 @@ from services.trading_engines.live_exchange_adapters import exchange_adapter,loa
 from services.trading_engines.live_executor import owned_protections
 from services.trading_engines.live_mandate import scope,verify
 from services.trading_engines.live_reconciliation import (family,observe_receipt,project_ledger,closed_result,confirmed_flat_exit,venue_closed_result,
-    observe_equity_receipt,project_equity_family,binance_equity_settlement,equity_fee_valuation)
+    observe_equity_receipt,project_equity_family,binance_equity_settlement,equity_fee_valuation,value_binance_equity_settlement)
 from services.trading_engines.live_risk_observation import frozen_context
 from services.trading_plans.position_kernel import decimal
 from services.trading_engines.live_journal import same_quantity
@@ -233,7 +233,10 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
                 or current_wallet!=wallet or digest(current_rows)!=frozen):
             raise ValueError('LIVE_RECOVERY_CONTEXT_CHANGED')
         if native:
-            projection['fee_valuation']=equity_fee_valuation(connection,observations,int(time.time()))
+            known_at=int(time.time())
+            projection['fee_valuation']=equity_fee_valuation(connection,observations,known_at)
+            if outcome:
+                outcome=value_binance_equity_settlement(connection,item,outcome,projection['fee_valuation'],known_at)
         for row in current_rows:
             if row['payload'].get('management_action'):
                 if change and row['id']==change['id']:
@@ -324,6 +327,10 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
                     payload['position_closed_observed_at']=payload.get('position_closed_observed_at') or int(time.time())
                     if outcome and native:
                         payload['native_fill_ledger']['native_settlement']=outcome
+                        if outcome['status']=='COMPLETE':
+                            payload['realized_pnl']=outcome['realized_net_pnl']
+                            payload=apply_closed_result(connection,owner,account,payload,
+                                LiveLimits.model_validate(context['settings']['limits']),outcome)
                     elif outcome:
                         payload['native_closed_result']=outcome
                         if outcome['status']=='COMPLETE':

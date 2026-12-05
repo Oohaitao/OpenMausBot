@@ -56,7 +56,7 @@ def check_new_risk(plans,initial_capital,rules,*,symbol,quantity,price,stop,leve
         proposed={'symbol':symbol,'quantity':quantity,'reference_price':price,'stop_loss':stop,'margin':abs(quantity)*price/leverage})
 
 
-def equity_shadow_assets(plans, initial_capital, marks):
+def equity_shadow_assets(plans, initial_capital, marks, *, as_of=None):
     """Project the existing plan/fill ledger in USD, without a second cash ledger.
 
     marks is keyed by registered instrument ID and contains a current USD unit
@@ -73,6 +73,7 @@ def equity_shadow_assets(plans, initial_capital, marks):
     reservations=[]
     blockers=[]
     funding_pending=[]
+    funding_cutoffs=[]
     for plan in plans:
         payload=plan['payload']
         instrument=payload.get('instrument_id')
@@ -89,7 +90,23 @@ def equity_shadow_assets(plans, initial_capital, marks):
             fills.extend({**f,'plan_id':plan['id'],'instrument_id':instrument,
                           'market_type':'US_EQUITY','execution_mode':'SHADOW','currency':'USD'}
                          for f in ledger['fills'])
-            if payload.get('instrument_type')=='PERPETUAL' and payload.get('funding_status')!='COMPLETE':
+            funding_complete=payload.get('funding_status')=='COMPLETE'
+            if position and as_of is not None:
+                # A paper ledger is valued at the current reconciled minute,
+                # not a historical funding snapshot. A known missing event
+                # or an unreconciled closed bar invalidates the budget.
+                cutoff=as_of//60*60-1
+                verified=payload.get('funding_verified_through')
+                evidence=payload.get('funding_evidence_as_of')
+                funding_complete=(payload.get('funding_status')=='COVERED_THROUGH'
+                    and verified is not None and cutoff<=verified<=as_of
+                    and evidence is not None and verified<=evidence<=as_of
+                    and 0<=as_of-evidence<=120
+                    and (payload.get('next_bar_at') or 0)>=cutoff+1
+                    and not payload.get('funding_missing_observations'))
+            if position and payload.get('instrument_type')=='PERPETUAL':
+                funding_cutoffs.append(payload.get('funding_verified_through') if funding_complete else None)
+            if payload.get('instrument_type')=='PERPETUAL' and not funding_complete:
                 blockers.append('FUNDING_SETTLEMENT_UNCONFIRMED')
                 funding_pending.append({'plan_id':plan['id'],'instrument_id':instrument,
                     'funding_status':payload.get('funding_status'),'verified_through':payload.get('funding_verified_through'),
@@ -144,8 +161,10 @@ def equity_shadow_assets(plans, initial_capital, marks):
             'pending_protection':payload.get('pending_protection'),
             'funding_verified_through':payload.get('funding_verified_through'),
             'funding_evidence_as_of':payload.get('funding_evidence_as_of')})
-    cash=decimal(initial_capital)+realized-used-reserved
     equity=decimal(initial_capital)+realized+unrealized
+    # Unrealized gains are not spendable cash; unrealized losses reduce
+    # available margin immediately, even before the position closes.
+    cash=max(decimal(0),min(decimal(initial_capital)+realized,equity)-used-reserved)
     return {'currency':'USD','initial_capital':str(decimal(initial_capital)),
             'cash':str(cash) if not blockers else None,'frozen_cash':str(used+reserved),
             'position_margin_usd':str(used),'pending_reserved_usd':str(reserved),
@@ -153,9 +172,11 @@ def equity_shadow_assets(plans, initial_capital, marks):
             'unrealized_pnl_usd':str(unrealized) if 'EQUITY_MARK_UNAVAILABLE' not in blockers else None,
             'equity':str(equity) if not blockers else None,
             'observed_ledger_equity_usd':str(equity) if 'EQUITY_MARK_UNAVAILABLE' not in blockers else None,
-            'observed_ledger_equity_complete':not blockers,
+            'observed_ledger_equity_complete':not blockers and (not funding_cutoffs or
+                as_of is not None and all(c is not None and c>=as_of for c in funding_cutoffs)),
             'status':'partial' if blockers else 'available','blockers':sorted(set(blockers)),
             'funding_pending':funding_pending,
+            'funding_accounting_as_of':min(funding_cutoffs) if funding_cutoffs and all(c is not None for c in funding_cutoffs) else None,
             'positions':positions,'reservations':reservations,'orders':orders,'fills':fills}
 
 
@@ -232,7 +253,7 @@ def read_equity_shadow_portfolio(owner, account_id):
         settings=json.loads(raw) if raw else None
         limits=configured_limits(connection,account_id,settings['venue'],account['max_leverage']).model_dump() if settings else None
         marks=equity_marks(connection,plans,now)
-        assets=equity_shadow_assets(plans,account['initial_capital'],marks)
+        assets=equity_shadow_assets(plans,account['initial_capital'],marks,as_of=now)
         snapshot=verified_funding_snapshot(connection,plans,account['initial_capital'],now)
     return {'market_type':'US_EQUITY','account':{**account,'initial_capital':str(account['initial_capital'])},
             'as_of':now,'execution_mode':'SHADOW','orders_authorized':False,

@@ -467,6 +467,26 @@ class NativeExecutionTest(TestCase):
                              'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE')
             reader.assert_not_called()
 
+    def test_binance_equity_cashflow_completion_requires_funding_and_fx(self):
+        from unittest.mock import MagicMock
+        from services.trading_engines.live_reconciliation import value_binance_equity_settlement
+        item={'venue':'binance','instrument_id':'US_EQUITY/binance/PERPETUAL/NVDAUSDT'}
+        outcome={'status':'OBSERVED','begin_ms':1000,'end_ms':3000,'records':[
+            {'income_type':'REALIZED_PNL','at_ms':3000,'amount':'10','currency':'USDT'},
+            {'income_type':'FUNDING_FEE','at_ms':2000,'amount':'-0.2','currency':'USDC'}]}
+        fees={'status':'COMPLETE','fees_usd':'0.1','receipts':[]}
+        repo=MagicMock()
+        repo.client.query.return_value.named_results.return_value=[
+            {'start_ms':0,'end_ms':4000,'event_keys':['2000:Regular'],'response_hash':'official'}]
+        conn=MagicMock()
+        conn.execute.return_value.mappings.return_value.one_or_none.return_value={'quote_to_usd':'0.99','observed_at':1}
+        with patch('services.canonical_market.equity_market.EquityRepository',return_value=repo):
+            result=value_binance_equity_settlement(conn,item,outcome,fees,4)
+            self.assertEqual(result['status'],'COMPLETE')
+            self.assertEqual(result['net_pnl_usd'],'9.602')
+            self.assertEqual(value_binance_equity_settlement(conn,item,{**outcome,'records':outcome['records'][:1]},fees,4)['reason'],
+                             'NATIVE_FUNDING_COVERAGE_UNCONFIRMED')
+
     def test_existing_adapters_submit_original_native_request(self):
         from services.trading_engines.live_exchange_adapters import (
             Adapter,BinanceAdaptiveAdapter,HyperliquidAdaptiveAdapter)

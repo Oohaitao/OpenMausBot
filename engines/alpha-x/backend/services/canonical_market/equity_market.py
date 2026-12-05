@@ -584,7 +584,8 @@ def collect_recent_equities():
                 import_calendar(item,client)
                 write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
             if isinstance(client,BinancePublic) and item['instrument_type']=='PERPETUAL':
-                collect_equity_funding(item,end-86400,end,repo,client)
+                funding_end=int(time.time())
+                collect_equity_funding(item,funding_end-86400,funding_end,repo,client)
             if isinstance(client,HyperliquidPublic) and item['instrument_type']=='PERPETUAL':
                 collect_equity_funding(item,end-7200,end,repo,client)
             with collection_write_engine().begin() as conn:

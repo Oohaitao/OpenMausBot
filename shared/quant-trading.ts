@@ -331,6 +331,7 @@ export interface QuantEquityShadowPortfolio {
   initial_capital: Money;
   cash: Money; frozen_cash: Money; equity: Money;
   observed_ledger_equity_usd:Money; observed_ledger_equity_complete:boolean;
+  funding_accounting_as_of?:number|null;
   funding_pending?:{plan_id:string;instrument_id:string;funding_status:string|null;verified_through:number|null;
     evidence_as_of:number|null;missing_observations:number[]}[];
   verified_funding_snapshot?:{status:"available"|"unavailable";as_of:number|null;equity_usd:Money;orders_authorized:false;reason:string|null};
@@ -359,6 +360,8 @@ export interface QuantMarketCapitalObservation {
   physical_equity_usd:null;
   global_gross_exposure_usd:null;
   observed_physical_capital?:{status:"partial"|"unavailable";observed_collateral_adjusted_equity_usd:Money;
+    observed_standard_dex_equity_usd?:Money;
+    observed_standard_dex_balances?:{account_ids:number[];dex:string;equity_usd:Money;margin_usd:Money;available_usd:Money;fx_observed_at:number;observed_at:number}[];
     valued_identity_scopes:number;unvalued_identity_scopes:number;observed_available_usd?:Money;observed_initial_margin_usd?:Money;available_identity_scopes?:number;coverage_complete:false;available_usd:null;orders_authorized:false};
   observed_equity_exposure:{
     status:"partial"|"unavailable";observed_gross_usd:Money;

@@ -202,6 +202,18 @@ class EquityShadowTest(unittest.TestCase):
         self.assertIsNotNone(assets['observed_ledger_equity_usd'])
         self.assertFalse(assets['observed_ledger_equity_complete'])
 
+    def test_current_shadow_budget_uses_reconciled_minute_and_mark_loss(self):
+        from services.trading_plans.shadow_portfolio import equity_shadow_assets
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        opened['payload'].update(instrument_type='PERPETUAL',funding_status='COVERED_THROUGH',
+            funding_verified_through=119,funding_evidence_as_of=120)
+        marks={ITEM['instrument_id']:'90'}
+        assets=equity_shadow_assets([opened],1000,marks,as_of=130)
+        self.assertEqual(assets['funding_accounting_as_of'],119)
+        self.assertFalse(assets['observed_ledger_equity_complete'])
+        self.assertEqual(Decimal(assets['cash']),Decimal(assets['equity'])-Decimal(assets['position_margin_usd']))
+        self.assertIsNone(equity_shadow_assets([opened],1000,marks,as_of=180)['cash'])
+
     def test_addition_reservation_fill_and_expiry(self):
         from services.trading_plans.shadow_portfolio import equity_shadow_assets
         opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)

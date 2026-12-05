@@ -118,7 +118,33 @@ def observed_physical_capital(identities,now):
               and all(r.get(k) is not None and 0<=now-r[k]<=120 for k in ('balance_observed_at','balance_received_at'))]
     available=[r for r in observed if r.get('account_status')=='NORMAL' and r.get('venue_reported_available') is not None]
     margins=[r for r in observed if r.get('venue_reported_margin') is not None]
-    return {'status':'partial' if observed else 'unavailable',
+    dex_values=[]
+    for identity in identities:
+        if identity.get('status')!='partial' or identity.get('venue')!='hyperliquid':
+            continue
+        if identity.get('collateral',{}).get('mode')!='STANDARD':
+            continue
+        seen=set()
+        for dex in identity.get('dex_balances',[]):
+            if dex['dex'] in seen or dex.get('collateral_token')!=0 or dex.get('observed_at') is None:
+                continue
+            seen.add(dex['dex'])
+            at=dex['observed_at']
+            if not 0<=now-at<=120:
+                continue
+            _,_,fx,fx_at=conversion_at({'quote_currency':'USDC','instrument_type':'PERPETUAL',
+                'contract_multiplier':None},at,now)
+            if fx is None or fx_at is None or not 0<=at-fx_at<=120 or decimal(fx)<=0:
+                continue
+            rate=decimal(fx)
+            dex_values.append({'account_ids':identity.get('account_ids',[]),'dex':dex['dex'],
+                'equity_usd':str(decimal(dex['account_value'])*rate),
+                'margin_usd':str(decimal(dex['used_margin'])*rate),
+                'available_usd':str(decimal(dex['withdrawable'])*rate) if dex.get('withdrawable') is not None else None,
+                'fx_observed_at':fx_at,'observed_at':at})
+    return {'status':'partial' if observed or dex_values else 'unavailable',
+            'observed_standard_dex_balances':dex_values,
+            'observed_standard_dex_equity_usd':str(sum((decimal(d['equity_usd']) for d in dex_values),decimal(0))) if dex_values else None,
             'observed_collateral_adjusted_equity_usd':str(sum((decimal(r['venue_reported_equity']) for r in observed),decimal(0))) if observed else None,
             'observed_available_usd':str(sum((decimal(r['venue_reported_available']) for r in available),decimal(0))) if available else None,
             'observed_initial_margin_usd':str(sum((decimal(r['venue_reported_margin']) for r in margins),decimal(0))) if margins else None,
@@ -169,6 +195,7 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
             state=_hyperliquid_info('clearinghouseState',address,dex)
             summary=state['marginSummary']
             balances.append({'dex':dex,'collateral_token':(collateral_tokens or {}).get(dex),
+                             'observed_at':int(time()),
                              'account_value':str(decimal(summary['accountValue'])),
                              'used_margin':str(decimal(summary['totalMarginUsed'])),
                              'withdrawable':optional_decimal(state.get('withdrawable'))})

@@ -160,7 +160,8 @@ def run(owner,account,version,instrument,*,token_budget):
             return {'status':'UNAVAILABLE','reason':'EQUITY_AUTO_TIMEFRAME_UNSUPPORTED'}
         if not record(connection,owner,account,item,identity,'SHADOW_CYCLE_STARTED',{'cutoff':cutoff,'strategy_version_id':version}):
             return {'status':'ALREADY_RECORDED'}
-        assets=equity_shadow_assets(plans,account_row['initial_capital'],equity_marks(connection,plans,int(time.time())))
+        now=int(time.time())
+        assets=equity_shadow_assets(plans,account_row['initial_capital'],equity_marks(connection,plans,now),as_of=now)
         limits=configured_limits(connection,account,item['venue'],account_row['max_leverage'])
     outcome={'status':'WAIT'}
     try:

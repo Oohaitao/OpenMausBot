@@ -242,6 +242,15 @@ class EquityCycleTest(TestCase):
         with self.assertRaises(ValueError):
             hyperliquid_collateral_buckets('unifiedAccount',dex,spot+spot)
 
+    def test_standard_dex_collateral_uses_actual_fx_without_shared_duplication(self):
+        from services.trading_market_capital import observed_physical_capital
+        identity={'venue':'hyperliquid','status':'partial','account_ids':[1,2],
+            'collateral':{'mode':'STANDARD'},'dex_balances':[{'dex':'xyz','collateral_token':0,
+                'observed_at':120,'account_value':'1000','used_margin':'100','withdrawable':'900'}]}
+        with patch('services.trading_market_capital.conversion_at',return_value=(None,None,.99,120)):
+            self.assertEqual(Decimal(observed_physical_capital([identity],120)['observed_standard_dex_equity_usd']),990)
+            self.assertIsNone(observed_physical_capital([{**identity,'collateral':{'mode':'UNIFIED'}}],120)['observed_standard_dex_equity_usd'])
+
     def test_underlying_exposure_across_physical_scopes(self):
         pos={'market_type':'US_EQUITY','underlying_id':'NVDA','gross_notional_usd':'100',
              'observed_at':120,'valuation_at':120,'fx_observed_at':120}
