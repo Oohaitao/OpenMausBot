@@ -160,6 +160,55 @@ function underlyingShort(underlyingId: string | null | undefined, fallback: stri
   return underlyingId.split("/").at(-1) || underlyingId;
 }
 
+function TopicReferenceFields({ instruments, current, referenceId, benchmarkId, cryptoSource, cryptoSymbol, onReference, onBenchmark, onCryptoSource, onCryptoSymbol }: {
+  instruments: QuantInstrumentCatalog["instruments"];
+  current?: QuantInstrumentCatalog["instruments"][number];
+  referenceId: string;
+  benchmarkId: string;
+  cryptoSource: "" | QuantSource;
+  cryptoSymbol: string;
+  onReference: (v: string) => void;
+  onBenchmark: (v: string) => void;
+  onCryptoSource: (v: "" | QuantSource) => void;
+  onCryptoSymbol: (v: string) => void;
+}) {
+  const { tr } = useTr();
+  const baselineId = current?.baseline?.instrument_id ?? current?.instrument_id;
+  const crossVenueRefs = instruments.filter((item) =>
+    item.instrument_type === "PERPETUAL"
+    && Boolean(current?.underlying_id && item.underlying_id === current.underlying_id)
+    && item.instrument_id !== baselineId,
+  );
+  const benchmarkCandidates = dedupeBaselineInstruments(instruments).filter(
+    (item) => item.underlying_id !== current?.underlying_id,
+  );
+  return <>
+    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Cross-Venue Perp Ref (optional)", "跨场所永续价差参考（可选）", "跨場所永續價差參考（可選）")}
+      <select className={CONTROL} value={referenceId} onChange={(event) => onReference(event.target.value)}>
+        <option value="">{tr("Default: NATIVE_MARK_ORACLE", "默认：NATIVE_MARK_ORACLE", "預設：NATIVE_MARK_ORACLE")}</option>
+        {crossVenueRefs.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}{item.dex ? `:${item.dex}` : ""}</option>)}
+      </select>
+    </label>
+    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Benchmark Underlying (optional)", "对比基准标的（可选）", "對比基準標的（可選）")}
+      <select className={CONTROL} value={benchmarkId} onChange={(event) => onBenchmark(event.target.value)}>
+        <option value="">—</option>
+        {benchmarkCandidates.map((item) => <option key={item.baseline!.instrument_id} value={item.baseline!.instrument_id} translate="no">
+          {underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})
+        </option>)}
+      </select>
+    </label>
+    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Source (ES07)", "加密参考源 (ES07)", "加密參考源 (ES07)")}
+      <select className={CONTROL} value={cryptoSource} onChange={(event) => onCryptoSource(event.target.value as "" | QuantSource)}>
+        <option value="">—</option>
+        {QUANT_SOURCES.map((src) => <option key={src} value={src}>{src}</option>)}
+      </select>
+    </label>
+    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Symbol (ES07)", "加密参考标的 (ES07)", "加密參考標的 (ES07)")}
+      <input className={CONTROL} placeholder="BTC" value={cryptoSymbol} onChange={(event) => onCryptoSymbol(event.target.value)} maxLength={20} />
+    </label>
+  </>;
+}
+
 function useTr() {
   const locale = intlLocale();
   const lang = locale.toLowerCase();
@@ -307,9 +356,9 @@ function FrozenRosterPanel({ accountId, instruments, revision, rosterId, onSelec
       {(rostersQuery?.error || error) && <p role="alert" className="text-danger">{error || rostersQuery?.error}</p>}
       <div className="space-y-2 border-t border-hairline pt-2">
         <p className="text-ink-secondary">
-          {tr("Select 3–24 distinct-underlying tradable products with H02 canonical baselines to freeze a V1.3 roster (legacy rosters remain readable but must be rebuilt for new factor runs):",
-            "选择 3–24 个已绑定 H02 单基准且底层标的互异的可交易品种冻结 V1.3 名单（旧名单可读，但参与新因子计算前须重建）：",
-            "選擇 3–24 個已綁定 H02 單基準且底層標的互異的可交易品種凍結 V1.3 名單（舊名單可讀，但參與新因子計算前須重建）：")} ({selectedMembers.length}/24)
+          {tr("Select 3–24 distinct-underlying products with canonical baselines to freeze a roster (legacy rosters must be rebuilt for new runs):",
+            "选择 3–24 个已绑定基准且底层互异的品种冻结名单（旧名单须重建）：",
+            "選擇 3–24 個已綁定基準且底層互異的品種凍結名單（舊名單須重建）：")} ({selectedMembers.length}/24)
         </p>
         {candidates.length ? <div className="flex flex-wrap gap-2">
           {candidates.map((item) => {
@@ -350,15 +399,6 @@ export function UsEquityFactorWorkspace() {
 
   const factors = catalogQuery?.data?.items ?? [];
   const activeNames = selectedNames.length ? selectedNames : factors.slice(0, 4).map((item) => item.name);
-  const selectedBaselineId = scope.instrument?.baseline?.instrument_id ?? scope.instrument?.instrument_id;
-  const crossVenueRefs = scope.instruments.filter((item) =>
-    item.instrument_type === "PERPETUAL"
-    && Boolean(scope.instrument?.underlying_id && item.underlying_id === scope.instrument.underlying_id)
-    && item.instrument_id !== selectedBaselineId,
-  );
-  const benchmarkCandidates = dedupeBaselineInstruments(scope.instruments).filter(
-    (item) => item.underlying_id !== scope.instrument?.underlying_id,
-  );
 
   function toggleFactor(name: string) {
     setSelectedNames((prev) => {
@@ -434,14 +474,7 @@ export function UsEquityFactorWorkspace() {
       </div>
     </section>
     <form onSubmit={(event) => void loadEvidence(event)} className={SECTION}>
-      <div className="space-y-1">
-        <h3 className="font-semibold text-ink">{tr("Point-in-time Factor Evidence", "点时因子证据计算", "點時因子證據計算")}</h3>
-        <p className="text-xs text-ink-secondary">
-          {tr("V1.3: primary price/volume/money-flow factors consume the underlying's canonical 1m source; external Reference Stock / Benchmark / Crypto Reference are optional per-factor inputs.",
-            "V1.3：主行情与资金流因子基于底层标的统一基准 1m 源计算；外部参考股、基准指数与加密参考均为按需可选项。",
-            "V1.3：主行情與資金流因子基於底層標的統一基準 1m 源計算；外部參考股、基準指數與加密參考均為按需可選項。")}
-        </p>
-      </div>
+      <h3 className="font-semibold text-ink">{tr("Point-in-time Factor Evidence", "点时因子证据计算", "點時因子證據計算")}</h3>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Start (UTC)", "起始日期 (UTC)", "起始日期 (UTC)")}
           <input type="date" className={CONTROL} value={startDate} onChange={(event) => setStartDate(event.target.value)} required />
@@ -449,29 +482,9 @@ export function UsEquityFactorWorkspace() {
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("End (UTC)", "结束日期 (UTC)", "結束日期 (UTC)")}
           <input type="date" className={CONTROL} value={endDate} onChange={(event) => setEndDate(event.target.value)} required />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Cross-Venue Perp Ref (BASIS_PCT, optional)", "跨场所永续价差参考（可选，默认本源 mark/oracle）", "跨場所永續價差參考（可選，預設本源 mark/oracle）")}
-          <select className={CONTROL} value={referenceId} onChange={(event) => setReferenceId(event.target.value)}>
-            <option value="">{tr("Default: NATIVE_MARK_ORACLE", "默认：NATIVE_MARK_ORACLE", "預設：NATIVE_MARK_ORACLE")}</option>
-            {crossVenueRefs.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}{item.dex ? `:${item.dex}` : ""}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Benchmark Underlying (optional)", "对比基准标的（不同底层，可选）", "對比基準標的（不同底層，可選）")}
-          <select className={CONTROL} value={benchmarkId} onChange={(event) => setBenchmarkId(event.target.value)}>
-            <option value="">—</option>
-            {benchmarkCandidates.map((item) => <option key={item.baseline!.instrument_id} value={item.baseline!.instrument_id} translate="no">
-              {underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})
-            </option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Source (ES07)", "加密参考源 (ES07)", "加密參考源 (ES07)")}
-          <select className={CONTROL} value={cryptoSource} onChange={(event) => setCryptoSource(event.target.value as "" | QuantSource)}>
-            <option value="">—</option>
-            {QUANT_SOURCES.map((src) => <option key={src} value={src}>{src}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Symbol (ES07)", "加密参考标的 (ES07)", "加密參考標的 (ES07)")}
-          <input className={CONTROL} placeholder="BTC" value={cryptoSymbol} onChange={(event) => setCryptoSymbol(event.target.value)} maxLength={20} />
-        </label>
+        <TopicReferenceFields instruments={scope.instruments} current={scope.instrument}
+          referenceId={referenceId} benchmarkId={benchmarkId} cryptoSource={cryptoSource} cryptoSymbol={cryptoSymbol}
+          onReference={setReferenceId} onBenchmark={setBenchmarkId} onCryptoSource={setCryptoSource} onCryptoSymbol={setCryptoSymbol} />
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !scope.account || !scope.instrument || !activeNames.length}>
@@ -720,15 +733,6 @@ export function UsEquityStrategyWorkspace() {
 
   const readiness = readinessQuery?.data;
   const topics = topicsQuery?.data?.topics ?? [];
-  const selectedBaselineId = scope.instrument?.baseline?.instrument_id ?? scope.instrument?.instrument_id;
-  const crossVenueRefs = scope.instruments.filter((item) =>
-    item.instrument_type === "PERPETUAL"
-    && Boolean(scope.instrument?.underlying_id && item.underlying_id === scope.instrument.underlying_id)
-    && item.instrument_id !== selectedBaselineId,
-  );
-  const benchmarkCandidates = dedupeBaselineInstruments(scope.instruments).filter(
-    (item) => item.underlying_id !== scope.instrument?.underlying_id,
-  );
 
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="flex flex-wrap items-center gap-2">
@@ -746,7 +750,6 @@ export function UsEquityStrategyWorkspace() {
     {notice && <p role="status" className="rounded-lg border border-hairline bg-card px-3 py-2 text-sm text-ink">{notice}</p>}
 
     <section className={SECTION}>
-      <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
           {topicsQuery?.data && <span className="text-xs text-ink-secondary" translate="no">
@@ -755,12 +758,6 @@ export function UsEquityStrategyWorkspace() {
               : t("quant.usEquity.statusUnavailable")}
           </span>}
         </div>
-        <p className="text-xs text-ink-secondary">
-          {tr("V1.3: signals evaluate on the canonical underlying benchmark; fee, slippage, funding, and holdout settlement bind to the execution venue instrument.",
-            "V1.3：策略信号基于底层标的统一基准源评估；手续费、滑点、资金费与留出回放按实际执行场所品种结算。",
-            "V1.3：策略訊號基於底層標的統一基準源評估；手續費、滑點、資金費與留出回放按實際執行場所品種結算。")}
-        </p>
-      </div>
       {!scope.account ? <p className="text-sm text-ink-secondary">{tr("Select or create a US_EQUITY account first.", "请先选择或创建美股影子账户。", "請先選擇或建立美股影子帳戶。")}</p>
         : topics.length ? <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           {topics.map((topic) => <button key={topic.key} type="button" onClick={() => {
@@ -816,32 +813,12 @@ export function UsEquityStrategyWorkspace() {
       </div>
       <details className="rounded-lg border border-hairline/70 px-3 py-2 text-xs">
         <summary className="cursor-pointer text-ink-secondary">
-          {tr("Optional Topic References (ES06 Cross-Venue Basis / ES07 Crypto / ES09 Benchmark)", "按课题可选参考源（ES06 跨场所价差 / ES07 加密 / ES09 对比基准）", "按課題可選參考源（ES06 跨場所價差 / ES07 加密 / ES09 對比基準）")}
+          {tr("Optional Topic References (ES06 / ES07 / ES09)", "按课题可选参考源 (ES06 / ES07 / ES09)", "按課題可選參考源 (ES06 / ES07 / ES09)")}
         </summary>
         <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Cross-Venue Perp Ref (ES06)", "跨场所永续价差参考 (ES06)", "跨場所永續價差參考 (ES06)")}
-            <select className={CONTROL} value={referenceId} onChange={(event) => setReferenceId(event.target.value)}>
-              <option value="">{tr("Default: NATIVE_MARK_ORACLE", "默认：NATIVE_MARK_ORACLE", "預設：NATIVE_MARK_ORACLE")}</option>
-              {crossVenueRefs.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}{item.dex ? `:${item.dex}` : ""}</option>)}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Benchmark Underlying (ES09)", "对比基准标的 (ES09)", "對比基準標的 (ES09)")}
-            <select className={CONTROL} value={benchmarkId} onChange={(event) => setBenchmarkId(event.target.value)}>
-              <option value="">—</option>
-              {benchmarkCandidates.map((item) => <option key={item.baseline!.instrument_id} value={item.baseline!.instrument_id} translate="no">
-                {underlyingShort(item.underlying_id, item.venue_symbol)} · {item.baseline!.venue}:{item.baseline!.venue_symbol} (v{item.baseline!.version})
-              </option>)}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Crypto Ref Source (ES07)", "加密参考源 (ES07)", "加密參考源 (ES07)")}
-            <select className={CONTROL} value={cryptoSource} onChange={(event) => setCryptoSource(event.target.value as "" | QuantSource)}>
-              <option value="">—</option>
-              {QUANT_SOURCES.map((src) => <option key={src} value={src}>{src}</option>)}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-ink-secondary">{tr("Crypto Ref Symbol (ES07)", "加密参考标的 (ES07)", "加密參考標的 (ES07)")}
-            <input className={CONTROL} placeholder="BTC" value={cryptoSymbol} onChange={(event) => setCryptoSymbol(event.target.value)} maxLength={20} />
-          </label>
+          <TopicReferenceFields instruments={scope.instruments} current={scope.instrument}
+            referenceId={referenceId} benchmarkId={benchmarkId} cryptoSource={cryptoSource} cryptoSymbol={cryptoSymbol}
+            onReference={setReferenceId} onBenchmark={setBenchmarkId} onCryptoSource={setCryptoSource} onCryptoSymbol={setCryptoSymbol} />
         </div>
       </details>
       <div className="flex flex-wrap items-center gap-3">
@@ -870,38 +847,26 @@ export function UsEquityStrategyWorkspace() {
       {readiness && <div className="space-y-3 rounded-lg border border-hairline p-3 text-sm">
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{readiness.version_state}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope} · orders_authorized=false</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample ? "true" : "false"}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified ? "verified" : "unverified"}</dd></div>
         </dl>
         {(readiness.replay?.baseline || readiness.baseline || readiness.replay?.quote_conversion) && <p className="text-xs text-ink-secondary" translate="no">
           {(readiness.replay?.baseline ?? readiness.baseline) && <>
-            frozen_baseline={(readiness.replay?.baseline ?? readiness.baseline)!.venue}:{(readiness.replay?.baseline ?? readiness.baseline)!.venue_symbol} (v{(readiness.replay?.baseline ?? readiness.baseline)!.version})
+            baseline={(readiness.replay?.baseline ?? readiness.baseline)!.venue}:{(readiness.replay?.baseline ?? readiness.baseline)!.venue_symbol} (v{(readiness.replay?.baseline ?? readiness.baseline)!.version})
           </>}
           {readiness.replay?.quote_conversion && <>
-            {" · "}quote_fx={readiness.replay.quote_conversion.baseline_quote_currency}→{readiness.replay.quote_conversion.execution_quote_currency}
-            {readiness.replay.quote_conversion.method ? ` (${readiness.replay.quote_conversion.method})` : ""}
-            {readiness.replay.quote_conversion.observations != null ? ` · n=${readiness.replay.quote_conversion.observations}` : ""}
+            {" · "}fx={readiness.replay.quote_conversion.baseline_quote_currency}→{readiness.replay.quote_conversion.execution_quote_currency}
+            {readiness.replay.quote_conversion.observations != null ? ` (n=${readiness.replay.quote_conversion.observations})` : ""}
           </>}
         </p>}
         {readiness.gate_blockers.length > 0 && <p className="text-xs text-warning" translate="no">
-          {tr("Shadow approval blockers", "影子审批阻断项", "影子審批阻斷項")}: {readiness.gate_blockers.join(", ")}
+          {tr("Shadow blockers", "影子阻断项", "影子阻斷項")}: {readiness.gate_blockers.join(", ")}
         </p>}
-        {readiness.live_admission && <div className="space-y-1 rounded-lg border border-hairline bg-raised p-2.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong className="text-ink">{tr("Formal Live Admission Readiness (H03 V1.4 — Separate from PASS_SHADOW & Live Authorization)", "正式实盘准入就绪度（独立于影子审批与用户实盘授权）", "正式實盤准入就緒度（獨立於影子審批與用戶實盤授權）")}</strong>
-            <span className="font-medium text-ink" translate="no">{readiness.live_admission.state} · orders_authorized=false</span>
-          </div>
-          {readiness.live_admission.formal_review_id && <p className="text-ink-secondary" translate="no">
-            formal_review_id={readiness.live_admission.formal_review_id}
-          </p>}
-          {readiness.live_admission.formal_review_evidence && <p className="text-ink-secondary" translate="no">
-            holdout={readiness.live_admission.formal_review_evidence.holdout_id?.slice(0, 8) ?? "—"} · evidence_hash={readiness.live_admission.formal_review_evidence.evidence_hash?.slice(0, 16) ?? "—"}…
-          </p>}
-          {readiness.live_admission.blockers.length > 0 && <p className="text-warning" translate="no">
-            {tr("Formal live blockers", "正式准入阻断项", "正式准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
-          </p>}
-        </div>}
+        {readiness.live_admission && <p className="text-xs text-ink-secondary" translate="no">
+          {tr("Live admission", "实盘准入", "實盤准入")}: <strong className="text-ink">{readiness.live_admission.state}</strong>
+          {readiness.live_admission.blockers.length > 0 ? ` · ${readiness.live_admission.blockers.join(", ")}` : ""}
+        </p>}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
             {tr("Submit Shadow Approval", "提交影子审批 (PASS_SHADOW)", "提交影子審批 (PASS_SHADOW)")}
@@ -1002,9 +967,9 @@ export function UsEquityMacroWorkspace() {
       <h2 className="text-lg font-semibold text-ink">{t("quant.macro")}</h2>
       <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
       <span className="text-xs text-ink-secondary">
-        {tr("V1.4 (EQ-10 DEFERRED): SEC filings & corporate actions are deferred optional issuer evidence (not required for pure technical strategies or core acceptance).",
-          "V1.4（EQ-10 延期可选专项）：SEC 公告与公司行为保留既有接口，不作为纯技术策略与核心链路验收前置。",
-          "V1.4（EQ-10 延期可選專項）：SEC 公告與公司行為保留既有介面，不作為純技術策略與核心鏈路驗收前置。")}
+        {tr("Optional issuer filings & corporate actions (deferred for pure technical strategies).",
+          "可选发行人公告与公司行为（纯技术策略无需前置）。",
+          "可選發行人公告與公司行為（純技術策略無需前置）。")}
       </span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />

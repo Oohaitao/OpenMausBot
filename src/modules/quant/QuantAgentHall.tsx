@@ -310,20 +310,15 @@ export function QuantAgentHall({ market }: { market: QuantMarketType }) {
               <g transform={`translate(${spec.x} ${spec.y})`} opacity={bound ? 1 : 0.62}>
                 <ellipse cx="0" cy="35" rx="22" ry="7" fill="#000" fillOpacity="0.48" />
                 {selected && <circle cx="0" cy="4" r="38" fill="none" stroke={spec.color} strokeOpacity="0.55" strokeWidth="1.6" strokeDasharray="4 4" />}
-                {/* Short legs */}
                 <ellipse cx="-9" cy="29" rx="6" ry="4" fill={spec.color} fillOpacity="0.72" />
                 <ellipse cx="9" cy="29" rx="6" ry="4" fill={spec.color} fillOpacity="0.72" />
-                {/* Short arms */}
                 <ellipse cx="-24" cy="11" rx="4.5" ry="7.5" transform="rotate(20 -24 11)" fill={spec.color} fillOpacity="0.82" />
                 <ellipse cx="24" cy="11" rx="4.5" ry="7.5" transform="rotate(-20 24 11)" fill={spec.color} fillOpacity="0.82" />
-                {/* Matte spherical body */}
                 <circle cx="0" cy="9" r="22" fill={spec.color} />
                 <circle cx="-6" cy="2" r="14" fill="#ffffff" fillOpacity="0.14" />
-                {/* Minimal face */}
                 <circle cx="-7" cy="9" r="2.7" fill="#fff" /><circle cx="7" cy="9" r="2.7" fill="#fff" />
                 <circle cx="-6.6" cy="9.2" r="1.2" fill="#0f172a" /><circle cx="7.4" cy="9.2" r="1.2" fill="#0f172a" />
                 <path d="M -5 16 Q 0 20 5 16" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" fill="none" />
-                {/* Thin status ring + centered fixed non-rotating role logo */}
                 <circle cx="0" cy="-24" r="15" fill="#050506" fillOpacity="0.82" stroke={ringColor} strokeOpacity="0.28" strokeWidth="1.8" />
                 <circle cx="0" cy="-24" r="15" fill="none" stroke={ringColor} strokeWidth="2.2"
                   strokeDasharray={bound ? "36 60" : "12 84"} strokeLinecap="round" />

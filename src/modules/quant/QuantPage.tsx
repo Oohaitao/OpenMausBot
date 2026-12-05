@@ -60,8 +60,8 @@ const INSTRUMENT_STATUS_LABELS = {
   not_configured: "quant.usEquity.statusNotConfigured",
 } as const;
 const US_EQUITY_PENDING_DEPENDENCY: Record<"signals" | "diagnostics", string> = {
-  signals: "H03 (US_EQUITY signals endpoint pending)",
-  diagnostics: "H02 (US_EQUITY diagnostics endpoint pending)",
+  signals: "US_EQUITY signals API",
+  diagnostics: "US_EQUITY diagnostics API",
 };
 
 function marketReplay() {
@@ -375,7 +375,6 @@ function UsEquityMarketWorkspace() {
       </p>
     )}
 
-    {/* 1. Single Canonical K-line & Money Flow Chart per Underlying (H02 V1.3: unaffected by execution venue switch) */}
     <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
@@ -443,7 +442,6 @@ function UsEquityMarketWorkspace() {
       </div>}
     </section>
 
-    {/* 2. Independent Execution Venue Quote, Session, Precision & Orderbook Panel */}
     {underlyingInstruments.length > 0 && execution && <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -562,8 +560,8 @@ function UsEquityCollectionWorkspace() {
         <div className="space-y-1">
           <h3 className="font-semibold text-ink">{t("collection.backfill")}</h3>
           <p className="text-xs text-ink-secondary">
-            {tr("H02 V1.3 single-canonical policy: backfill normalizes to each underlying's locked baseline instrument (days=0 backfills from Binance onboardDate or HL max 5000m); non-baseline venues keep native quotes, funding, and orderbooks.",
-              "H02 V1.3 单基准采集：回填自动归并至底层标的唯一锁定基准源（全量=Binance 上线至今 / HL 最近最多 5000 分钟）；非基准场所保持独立原生报价、资金费与盘口采集。")}
+            {tr("Backfill normalizes to each underlying's locked baseline (days=0 uses Binance onboardDate or HL max 5000m); non-baseline venues keep native quotes, funding, and orderbooks.",
+              "回填自动归并至底层标的唯一锁定基准源（全量=Binance 上线至今 / HL 最近最多 5000 分钟）；非基准场所保持原生报价、资金费与盘口采集。")}
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">

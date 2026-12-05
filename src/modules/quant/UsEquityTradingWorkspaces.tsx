@@ -46,13 +46,9 @@ function useFormatters() {
 }
 
 function ShadowGuardBanner({ tr }: { tr: (en: string, zh: string, tw?: string) => string }) {
-  return <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-card px-4 py-3 text-xs text-ink-secondary">
-    <span>
-      <strong className="text-ink" translate="no">SHADOW ONLY</strong> · {t("quant.usEquity.shadowDefaultNotice")}
-    </span>
-    <span translate="no">
-      orders_authorized=false · physical_equity_usd=null · {tr("Observation ≠ live authorization", "观察态不等同实盘授权", "觀察態不等同實盤授權")}
-    </span>
+  return <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-card px-4 py-2.5 text-xs text-ink-secondary">
+    <span><strong className="text-ink" translate="no">SHADOW ONLY</strong> · {t("quant.usEquity.shadowDefaultNotice")}</span>
+    <span>{tr("Live trading disabled by default", "实盘默认关闭", "實盤預設關閉")}</span>
   </div>;
 }
 
@@ -620,7 +616,7 @@ export function UsEquityRiskWorkspace() {
           <strong className="text-warning">{tr("Shared Collateral Risk Detected", "检测到共享抵押品风险", "偵測到共享抵押品風險")}</strong>
           <ul className="mt-1 space-y-1">
             {risk.shared_collateral.map((group) => <li key={group.venue} translate="no">
-              {group.venue}: accounts [{group.account_ids.join(", ")}] · markets [{group.markets.join(", ")}] · physical_equity_usd=null
+              {group.venue}: accounts [{group.account_ids.join(", ")}] · markets [{group.markets.join(", ")}]
             </li>)}
           </ul>
         </div>}
@@ -656,35 +652,33 @@ export function UsEquityRiskWorkspace() {
           </button>
         </div>
         <p className="text-xs text-ink-secondary">
-          {tr("Separate from shadow-account equity; native venue balances are never summed across shared collateral groups. Read-only, orders_authorized=false.",
-            "独立于影子账本权益，共享抵押品分组与原生币种余额不重复求和；仅只读观察，不具备下单授权。",
-            "獨立於影子帳本權益，共享抵押品分組與原生幣種餘額不重複求和；僅唯讀觀察，不具備下單授權。")}
+          {tr("Separate from shadow equity; shared collateral and native balances are not summed across venues.",
+            "独立于影子权益，共享抵押品与原生余额不跨场所求和。",
+            "獨立於影子權益，共享抵押品與原生餘額不跨場所求和。")}
         </p>
         {capitalQuery?.error && <p role="alert" className="text-sm text-danger">{capitalQuery.error}</p>}
         {showCapital && !capitalQuery && <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p>}
         {capital && <>
           {capital.observed_physical_capital && <div className="space-y-1.5 rounded-lg border border-hairline p-3 text-xs">
             <p className="font-medium text-ink">
-              {tr("Observed PAPI Collateral-Adjusted Equity Subtotal (Not Total Net Worth / Available Cash)",
-                "已观察 PAPI 抵押调整权益小计（非总净资产/可用余额）",
-                "已觀察 PAPI 抵押調整權益小計（非總淨資產/可用餘額）")}
-              {" · "}<span translate="no">{capital.observed_physical_capital.status} · coverage_complete=false · available_usd=null</span>
+              {tr("Observed PAPI Collateral-Adjusted Equity (Subtotal)",
+                "已观察 PAPI 抵押调整权益（小计）",
+                "已觀察 PAPI 抵押調整權益（小計）")}
+              {" · "}<span translate="no">{capital.observed_physical_capital.status}</span>
             </p>
-            <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3">
+            <dl className="grid grid-cols-2 gap-3 tabular-nums">
               <div><dt className="text-ink-secondary">{tr("Collateral-Adjusted Equity (USD)", "抵押调整权益小计 (USD)", "抵押調整權益小計 (USD)")}</dt>
                 <dd className="font-medium text-ink">{usd(capital.observed_physical_capital.observed_collateral_adjusted_equity_usd)}</dd></div>
               <div><dt className="text-ink-secondary">{tr("Valued / Unvalued Scopes", "已估值 / 未估值身份", "已估值 / 未估值身分")}</dt>
                 <dd>{capital.observed_physical_capital.valued_identity_scopes} / {capital.observed_physical_capital.unvalued_identity_scopes}</dd></div>
-              <div><dt className="text-ink-secondary">{tr("Order Authorization", "实盘授权", "實盤授權")}</dt>
-                <dd translate="no">orders_authorized=false</dd></div>
             </dl>
           </div>}
           {capital.observed_equity_exposure && <div className="space-y-2 rounded-lg border border-hairline p-3 text-xs">
             <p className="font-medium text-ink">
-              {tr("Observed Equity Exposure Subtotals (Not Global Equity / Coverage Incomplete)",
-                "已观察美股名义敞口小计（非全局资金，持仓与委托独立统计）",
-                "已觀察美股名義敞口小計（非全域資金，持倉與委託獨立統計）")}
-              {" · "}<span translate="no">{capital.observed_equity_exposure.status} · coverage_complete=false</span>
+              {tr("Observed Equity Exposure (Positions & Limit Orders Separate)",
+                "已观察美股名义敞口（持仓与普通限价委托分列）",
+                "已觀察美股名義敞口（持倉與普通限價委託分列）")}
+              {" · "}<span translate="no">{capital.observed_equity_exposure.status}</span>
             </p>
             <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-4">
               <div><dt className="text-ink-secondary">{tr("Observed Position Gross (USD)", "已观察持仓名义小计", "已觀察持倉名義小計")}</dt>
@@ -795,7 +789,7 @@ function EquityReviewCard({ review, error, loading, onClose }: {
         <div><dt className="text-ink-secondary">{tr("Closed / Exit", "平仓与原因", "平倉與原因")}</dt><dd>{time(review.closed_at)} · {review.exit_reason ?? "—"}</dd></div>
       </dl>
       <p className="text-ink-secondary" translate="no">
-        {review.interpretation} · performance_eligible=false · memory_write_authorized=false · hash={review.evidence_hash.slice(0, 16)}…
+        {review.interpretation} · hash={review.evidence_hash.slice(0, 16)}…
       </p>
       <details>
         <summary className="cursor-pointer text-ink-secondary">{tr("Fills, Funding Receipts & Reflection Events", "成交、资金费单据与反思事件明细", "成交、資金費單據與反思事件明細")} ({review.events.length})</summary>
@@ -888,9 +882,9 @@ export function UsEquityExchangesWorkspace() {
       <div className="space-y-1">
         <h3 className="font-semibold text-ink">{tr("Verified Venue & Product Capabilities (Read-Only)", "已核实场所与产品能力目录（只读）", "已核實場所與產品能力目錄（唯讀）")}</h3>
         <p className="text-xs text-ink-secondary">
-          {tr("V1.3: each underlying shares one canonical 1m K-line & money-flow source, while each execution venue below retains independent native quote, funding, precision, and execution status.",
-            "V1.3：每个底层标的共用唯一基准 1m K 线与资金流源，下表各执行场所保持独立的原生报价、资金费、精度与执行状态。",
-            "V1.3：每個底層標的共用唯一基準 1m K 線與資金流源，下表各執行場所保持獨立的原生報價、資金費、精度與執行狀態。")}
+          {tr("Each underlying shares one canonical 1m K-line & flow source; each execution venue keeps independent native quotes, funding, precision, and execution status.",
+            "每个底层标的共用唯一基准 1m K 线与资金流源，各执行场所保持独立的原生报价、资金费、精度与执行状态。",
+            "每個底層標的共用唯一基準 1m K 線與資金流源，各執行場所保持獨立的原生報價、資金費、精度與執行狀態。")}
         </p>
       </div>
       {instruments.length ? <div className="overflow-x-auto"><table className="w-full text-sm">
