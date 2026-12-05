@@ -129,7 +129,6 @@ export function StrategyWorkspace() {
         </div>
       </> : <p className="text-sm text-ink-secondary">{t("strategy.versionsEmpty")}</p>)}
       {selected && <div className="space-y-2 rounded-lg border border-hairline p-3">
-        <p className="break-all text-xs text-ink-secondary" translate="no">{selected.definition_hash}</p>
         <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">{JSON.stringify(selected.definition, null, 2)}</pre>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, true)}>{t("strategy.derive")}</button>

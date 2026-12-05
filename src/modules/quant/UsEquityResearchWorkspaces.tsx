@@ -55,8 +55,8 @@ type EquityReadiness = {
   gate_blockers: string[];
   can_submit: boolean;
   dispatcher_configured: boolean;
-  approval_scope: "SHADOW";
-  orders_authorized: false;
+  approval_scope: "SHADOW" | "LIVE";
+  orders_authorized?: boolean;
   metrics: Record<string, unknown> | null;
   holdout: { state?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
   live_admission?: {
@@ -66,20 +66,17 @@ type EquityReadiness = {
       instrument_id?: string;
       holdout_id?: string;
       holdout_job_id?: string;
-      holdout_report_hash?: string;
       evidence_hash?: string;
       baseline?: QuantEquityBaseline;
       holdout_window?: unknown;
     } | null;
     formal_review_id: string | null;
     blockers: string[];
-    orders_authorized: false;
+    orders_authorized?: boolean;
   };
   baseline?: QuantEquityBaseline | null;
   replay: {
     state?: string;
-    dataset_hash?: string;
-    cost_model_hash?: string;
     windows?: unknown;
     out_of_sample?: boolean;
     funding_coverage_verified?: boolean;
@@ -90,7 +87,6 @@ type EquityReadiness = {
       execution_quote_currency?: string;
       method?: string;
       observations?: number;
-      hash?: string;
     } | null;
   } | null;
 };
@@ -906,10 +902,10 @@ export function UsEquityStrategyWorkspace() {
             {tr("Submit Shadow Approval", "提交影子审批 (PASS_SHADOW)", "提交影子審批 (PASS_SHADOW)")}
           </button>
           {readiness.live_admission?.state === "READY_FOR_LIVE_REVIEW" && (() => {
-            const hash = readiness.live_admission.formal_review_evidence?.evidence_hash ?? "";
-            const canSubmitFormal = Boolean(readiness.dispatcher_configured && /^[0-9a-f]{64}$/.test(hash));
-            return <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !canSubmitFormal}
-              onClick={() => void submitReview(hash)}>
+            const hash = readiness.live_admission.formal_review_evidence?.evidence_hash;
+            const validHash = hash && /^[0-9a-f]{64}$/.test(hash) ? hash : undefined;
+            return <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.dispatcher_configured}
+              onClick={() => void submitReview(validHash)}>
               {tr("Submit Formal Live Admission", "提交实盘准入评审 (PASS_LIVE_ELIGIBLE)", "提交實盤准入評審 (PASS_LIVE_ELIGIBLE)")}
             </button>;
           })()}

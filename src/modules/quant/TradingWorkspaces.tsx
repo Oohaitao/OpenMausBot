@@ -1642,6 +1642,31 @@ export function RiskWorkspace() {
                   ["trading.reason", item.native_order_assessment?.blockers.join(", ")],
                   ["trading.observedAt", formatTime(Number(item.native_receipt_observed_at))],
                 ]} />
+                {(() => {
+                  const cf = (item as Record<string, unknown>).venue_cashflows as {
+                    reported_realized_pnl?: string | number | null;
+                    reported_pnl_currency?: string | null;
+                    fees_by_currency?: Record<string, string>;
+                    funding_receipts?: Array<{ currency: string | null; amount: string }> | null;
+                  } | undefined;
+                  if (!cf) return null;
+                  const fees = cf.fees_by_currency
+                    ? Object.entries(cf.fees_by_currency).map(([ccy, amt]) => `${formatNumber(amt)} ${ccy}`).join(", ")
+                    : null;
+                  const fundingByCcy = cf.funding_receipts
+                    ? Object.entries(cf.funding_receipts.reduce<Record<string, number>>((acc, rec) => {
+                      const key = rec.currency ?? "NATIVE";
+                      const val = Number(rec.amount);
+                      if (Number.isFinite(val)) acc[key] = (acc[key] ?? 0) + val;
+                      return acc;
+                    }, {})).map(([ccy, sum]) => `${formatNumber(sum)} ${ccy}`).join(", ")
+                    : null;
+                  return <Fields fields={[
+                    ["trading.realizedPnl", cf.reported_realized_pnl != null ? `${formatNumber(cf.reported_realized_pnl)}${cf.reported_pnl_currency ? ` ${cf.reported_pnl_currency}` : ""}` : "—"],
+                    ["trading.observedFees", fees || "—"],
+                    ["trading.fundingPaid", fundingByCcy || "—"],
+                  ]} />;
+                })()}
               </details>}
               {item.observed_protection && <Fields fields={[
                 ["trading.venueObservation", t(POSITION_STATES[item.observed_protection.coverage])],
@@ -1991,7 +2016,6 @@ function ExperienceValidationPanel({account}:{account:number}){
     <QueryStatus error={error||query?.error} loading={open&&!query}/>
     {query?.data?.items.map(task=><details key={task.task_id} className="space-y-2 border-t border-hairline py-2 text-sm">
       <summary className="cursor-pointer">{task.status} · {formatTime(task.frozen_at)} · {task.train_observation_count} / {task.oos_observation_count}</summary>
-      <p className="text-xs break-all text-ink-secondary">{task.frozen_rule_hash}</p>
       {task.bot_origin&&<p className="break-all text-xs text-ink-secondary">{t("quant.taskOrigin")} · {task.bot_origin.bot_id} / {task.bot_origin.thread_id}</p>}
       <p>{t("trading.experienceOosEnd")} · {formatTime(task.oos_end)} · {task.train_data_status} {task.train_data_reason??""}</p>
       {task.result&&<><p>{task.result.reason}</p><Records columns={["trading.group","trading.observationCount","trading.return","trading.winRate","trading.drawdown"]} records={[

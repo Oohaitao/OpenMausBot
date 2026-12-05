@@ -323,9 +323,12 @@ export function QuantAgentHall({
     if (val == null || !Number.isFinite(Number(val))) return "—";
     return new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(Number(val));
   };
-  const fmtUsd = (val: string | number | null | undefined) => {
+  const fmtUsd = (val: string | number | null | undefined, currency?: string | null) => {
     if (val == null || !Number.isFinite(Number(val))) return "—";
-    return new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(Number(val));
+    if (!currency || currency === "USD") {
+      return new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(Number(val));
+    }
+    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(Number(val))} ${currency}`;
   };
 
   const roleMap = useMemo(
@@ -343,12 +346,13 @@ export function QuantAgentHall({
 
   const equityPortfolio = equityPortfolioQuery?.data;
   const riskAccount = risk?.accounts.find((a) => activeAccount && a.account_id === activeAccount.id) ?? risk?.accounts[0];
+  const headerCurrency = market === "US_EQUITY" ? (equityPortfolio?.currency ?? riskAccount?.ledger_currency ?? "USD") : riskAccount?.ledger_currency;
   const headerEquity = market === "US_EQUITY"
-    ? fmtUsd(equityPortfolio?.equity ?? riskAccount?.ledger_equity)
-    : fmtUsd(riskAccount?.ledger_equity);
+    ? fmtUsd(equityPortfolio?.equity ?? riskAccount?.ledger_equity, headerCurrency)
+    : fmtUsd(riskAccount?.ledger_equity, headerCurrency);
   const headerCash = market === "US_EQUITY"
-    ? fmtUsd(equityPortfolio?.cash ?? riskAccount?.ledger_cash)
-    : fmtUsd(riskAccount?.ledger_cash);
+    ? fmtUsd(equityPortfolio?.cash ?? riskAccount?.ledger_cash, headerCurrency)
+    : fmtUsd(riskAccount?.ledger_cash, headerCurrency);
   const headerMode = market === "US_EQUITY"
     ? (equityPortfolio?.execution_mode ?? riskAccount?.execution_mode ?? "SHADOW")
     : (riskAccount?.execution_mode ?? "—");
@@ -612,7 +616,7 @@ export function QuantAgentHall({
                 : `${tr("Scope", "市场域")}: CRYPTO`}
             </text>
             <text x="810" y="114" fill="#fbbf24" fontSize="8.5" fontFamily="ui-monospace, monospace">
-              {market === "US_EQUITY" ? "orders_authorized: false" : "read_only_hall: true"}
+              {`MODE: ${headerMode} · POS: ${wallPositions.length}`}
             </text>
             <text x="810" y="132" fill="#64748b" fontSize="8">
               {tr("GBrain: shared macro only", "GBrain 仅共享宏观记忆")}
@@ -623,7 +627,7 @@ export function QuantAgentHall({
           <path d="M 10 154 Q 480 135 950 154" fill="none" stroke="#60C9FF" strokeOpacity="0.38" strokeWidth="1" />
           <circle cx="26" cy="164" r="3.4" fill={boundCount > 0 ? "#A3E635" : "#71717A"} />
           <text x="38" y="168" fill="#cbd5e1" fontSize="9.8" fontFamily="ui-monospace, monospace">
-            {`LIVE STREAM · ${market} · ROLES ${boundCount}/6 · EQUITY ${headerEquity} · MODE ${headerMode} · SHARED_COLLATERAL ${risk ? risk.shared_collateral.length : "—"} · NO MOCK TRADES`}
+            {`LIVE STREAM · ${market} · ROLES ${boundCount}/6 · EQUITY ${headerEquity} · MODE ${headerMode} · SHARED_COLLATERAL ${risk ? risk.shared_collateral.length : "—"}`}
           </text>
 
           {/* Coaxial Two-Ring Floor Geometry */}

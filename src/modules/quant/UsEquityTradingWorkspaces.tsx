@@ -35,6 +35,11 @@ function useFormatters() {
     if (value == null || !Number.isFinite(Number(value))) return t("quant.usEquity.statusUnavailable");
     return new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(Number(value));
   };
+  const native = (value: string | number | null | undefined, currency?: string | null) => {
+    if (value == null || !Number.isFinite(Number(value))) return "—";
+    const formatted = new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(Number(value));
+    return currency ? `${formatted} ${currency}` : formatted;
+  };
   const time = (value: number | string | null | undefined) => {
     if (value == null) return "—";
     const date = new Date(typeof value === "number" ? (value > 1e12 ? value : value * 1_000) : value);
@@ -42,13 +47,15 @@ function useFormatters() {
       ? new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(date)
       : "—";
   };
-  return { tr, num, usd, time };
+  return { tr, num, usd, native, time };
 }
 
-function ShadowGuardBanner({ tr }: { tr: (en: string, zh: string, tw?: string) => string }) {
+function ShadowGuardBanner({ tr, mode }: { tr: (en: string, zh: string, tw?: string) => string; mode?: string }) {
+  const effectiveMode = mode || "SHADOW";
+  const isLive = effectiveMode === "LIVE" || effectiveMode === "AUTO_LIVE";
   return <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-card px-4 py-2.5 text-xs text-ink-secondary">
-    <span><strong className="text-ink" translate="no">SHADOW ONLY</strong> · {t("quant.usEquity.shadowDefaultNotice")}</span>
-    <span>{tr("Live trading disabled by default", "实盘默认关闭", "實盤預設關閉")}</span>
+    <span><strong className="text-ink" translate="no">{effectiveMode}</strong> · {t("quant.usEquity.shadowDefaultNotice")}</span>
+    <span>{isLive ? tr("Live mode active", "实盘模式已启用", "實盤模式已啟用") : tr("Live trading disabled by default", "实盘默认关闭", "實盤預設關閉")}</span>
   </div>;
 }
 
@@ -213,7 +220,7 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-ink">{t("trading.portfolio")}</h2>
         <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
-        <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary" translate="no">USD · SHADOW</span>
+        <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary" translate="no">{data?.currency ?? "USD"} · {data?.execution_mode ?? "SHADOW"}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}
@@ -235,7 +242,7 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} />
+    <ShadowGuardBanner tr={tr} mode={data?.execution_mode} />
     {(accountsQuery?.error || portfolioQuery?.error || error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || accountsQuery?.error || portfolioQuery?.error}
@@ -334,7 +341,7 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
           </tr></thead>
           <tbody className="divide-y divide-hairline">{data.orders.map((order) => <tr key={order.id}>
             <td className="p-2 font-medium" translate="no">{order.instrument_id}</td>
-            <td className="p-2 text-xs" translate="no">{order.instrument_type} · SHADOW</td>
+            <td className="p-2 text-xs" translate="no">{order.instrument_type} · {data.execution_mode}</td>
             <td className="p-2 text-xs" translate="no">{order.state} (r{order.revision})</td>
             <td className="p-2 text-xs text-ink-secondary" translate="no">
               <div>
@@ -492,7 +499,7 @@ export function UsEquityManualTradingWorkspace() {
       <h2 className="text-lg font-semibold text-ink">{t("trading.manualTrading")}</h2>
       <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY · SHADOW</span>
     </div>
-    <ShadowGuardBanner tr={tr} />
+    <ShadowGuardBanner tr={tr} mode="SHADOW" />
     <form onSubmit={(event) => void submitShadow(event)} className={SECTION}>
       <h3 className="font-semibold text-ink">{tr("Submit Approved Shadow Plan (Simulation Only)", "提交已审批影子计划（仅模拟）", "提交已審批影子計畫（僅模擬）")}</h3>
       <p className="text-xs text-ink-secondary">
@@ -550,7 +557,7 @@ export function UsEquityManualTradingWorkspace() {
 }
 
 export function UsEquityRiskWorkspace() {
-  const { tr, usd, time } = useFormatters();
+  const { tr, num, usd, native, time } = useFormatters();
   const [globalScope, setGlobalScope] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [revision, refresh] = useState(0);
@@ -628,7 +635,7 @@ export function UsEquityRiskWorkspace() {
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} />
+    <ShadowGuardBanner tr={tr} mode={risk?.accounts.find((a) => account && a.account_id === account.id)?.execution_mode} />
     {(riskQuery?.error || error) && <p role="alert" className="text-sm text-danger">{error || riskQuery?.error}</p>}
     {saved && <p role="status" className="text-sm text-ink">{saved}</p>}
     {risk && <>
@@ -659,7 +666,7 @@ export function UsEquityRiskWorkspace() {
           <tbody className="divide-y divide-hairline">{risk.accounts.map((row) => <tr key={row.account_id}>
             <td className="p-2 font-medium">{row.name} (#{row.account_id})</td>
             <td className="p-2 text-xs" translate="no">{row.market_type} · {row.ledger_currency ?? "—"}</td>
-            <td className="p-2 text-xs" translate="no">{row.execution_mode} · auth=false</td>
+            <td className="p-2 text-xs" translate="no">{row.execution_mode}</td>
             <td className="p-2">{usd(row.ledger_equity)}{row.ledger_stale ? " · stale" : ""}</td>
             <td className="p-2">{usd(row.ledger_position_notional_usd)}</td>
             <td className="p-2 text-xs text-ink-secondary" translate="no">
@@ -693,7 +700,7 @@ export function UsEquityRiskWorkspace() {
                 "已觀察真實資金小計（不跨場所求和，未確認不填零）")}
               {" · "}<span translate="no">{capital.observed_physical_capital.status}</span>
             </p>
-            <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 lg:grid-cols-5">
+            <dl className="grid grid-cols-2 gap-3 tabular-nums sm:grid-cols-3 lg:grid-cols-6">
               <div><dt className="text-ink-secondary">{tr("PAPI Collateral-Adjusted Equity (USD)", "PAPI 抵押调整权益小计 (USD)", "PAPI 抵押調整權益小計 (USD)")}</dt>
                 <dd className="font-medium text-ink">{usd(capital.observed_physical_capital.observed_collateral_adjusted_equity_usd)}</dd></div>
               <div><dt className="text-ink-secondary">{tr("Independent Standard DEX Equity (USD)", "独立标准 DEX 权益小计 (USD)", "獨立標準 DEX 權益小計 (USD)")}</dt>
@@ -702,14 +709,13 @@ export function UsEquityRiskWorkspace() {
                 <dd className="font-medium text-ink">{usd(capital.observed_physical_capital.observed_available_usd)}</dd></div>
               <div><dt className="text-ink-secondary">{tr("Observed Initial Margin (USD)", "已观察初始保证金 (USD)", "已觀察初始保證金 (USD)")}</dt>
                 <dd className="font-medium text-ink">{usd(capital.observed_physical_capital.observed_initial_margin_usd)}</dd></div>
+              <div><dt className="text-ink-secondary">{tr("Executable Budget (USD)", "可执行总预算 (USD)", "可執行總預算 (USD)")}</dt>
+                <dd className="font-medium text-ink">{usd(capital.observed_physical_capital.available_usd)}</dd></div>
               <div><dt className="text-ink-secondary">{tr("Scopes (Valued / Unvalued / Avail)", "身份统计（估值 / 未估值 / 可用）", "身分統計（估值 / 未估值 / 可用）")}</dt>
                 <dd>
                   {capital.observed_physical_capital.valued_identity_scopes} / {capital.observed_physical_capital.unvalued_identity_scopes} / {capital.observed_physical_capital.available_identity_scopes != null ? capital.observed_physical_capital.available_identity_scopes : "—"}
                 </dd></div>
             </dl>
-            <p className="text-[11px] text-ink-secondary" translate="no">
-              executable_budget available_usd={t("quant.usEquity.statusUnavailable")} · coverage_complete={String(capital.observed_physical_capital.coverage_complete)} · orders_authorized=false
-            </p>
             {capital.observed_physical_capital.observed_standard_dex_balances && capital.observed_physical_capital.observed_standard_dex_balances.length > 0 && (
               <div className="overflow-x-auto pt-1">
                 <table className="w-full text-xs tabular-nums">
@@ -795,28 +801,35 @@ export function UsEquityRiskWorkspace() {
               </table>
             </div>}
           </div>}
-          {capital.identities.length ? <div className="space-y-2 text-xs">
-            {capital.identities.map((id, idx) => <div key={`${id.venue}-${idx}`} className="rounded-lg border border-hairline p-3 space-y-1">
-              <p className="font-medium text-ink" translate="no">
-                {id.venue} · {id.status} · accounts [{id.account_ids.join(", ")}]
-                {id.verified_account_ids ? ` (verified [${id.verified_account_ids.join(", ")}])` : ""}
-                {" · "}markets [{id.markets.join(", ")}]
-                {id.account_status ? ` · ${id.account_status}` : ""}
-              </p>
-              <p className="text-ink-secondary" translate="no">
-                venue_reported_equity={id.venue_reported_equity ?? "—"}
-                {id.balance_equity_semantics ? ` (${id.balance_equity_semantics})` : ""}
-                {id.venue_reported_actual_equity != null ? ` · actual_equity=${id.venue_reported_actual_equity}` : ""}
-                {" · "}available={id.venue_reported_available ?? "—"} · margin={id.venue_reported_margin ?? "—"}
-                {id.venue_reported_maintenance_margin != null ? ` · maint_margin=${id.venue_reported_maintenance_margin}` : ""}
-                {id.reason ? ` · ${id.reason}` : ""}
-              </p>
-              <p className="text-ink-secondary" translate="no">
-                positions={id.positions != null ? id.positions.length : "—"} · open_orders={id.orders != null ? id.orders.length : "—"} · dex_balances={id.dex_balances != null ? id.dex_balances.length : "—"} · observed={time(id.observed_at)}
-              </p>
+          {capital.identities.length ? <div className="space-y-3 text-xs">
+            {capital.identities.map((id, idx) => <div key={`${id.venue}-${idx}`} className="rounded-lg border border-hairline p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium text-ink" translate="no">
+                  {id.venue} · {id.status} · accounts [{id.account_ids.join(", ")}]
+                  {id.verified_account_ids ? ` (verified [${id.verified_account_ids.join(", ")}])` : ""}
+                  {" · "}markets [{id.markets.join(", ")}]
+                  {id.account_status ? ` · ${id.account_status}` : ""}
+                </p>
+                <span className="text-[11px] text-ink-secondary">{time(id.observed_at)}</span>
+              </div>
+              <dl className="grid grid-cols-2 gap-2 rounded-md border border-hairline/60 bg-raised/40 p-2 text-[11px] tabular-nums sm:grid-cols-3 lg:grid-cols-5">
+                <div><dt className="text-ink-secondary">{tr("Venue Equity", "交易所权益", "交易所權益")}</dt>
+                  <dd className="font-medium text-ink" translate="no">{native(id.venue_reported_equity)}{id.balance_equity_semantics ? ` (${id.balance_equity_semantics})` : ""}</dd></div>
+                {id.venue_reported_actual_equity != null && <div><dt className="text-ink-secondary">{tr("Actual Equity", "实际净权益", "實際淨權益")}</dt>
+                  <dd className="font-medium text-ink" translate="no">{native(id.venue_reported_actual_equity)}</dd></div>}
+                <div><dt className="text-ink-secondary">{tr("Venue Available", "交易所可用", "交易所可用")}</dt>
+                  <dd className="font-medium text-ink" translate="no">{native(id.venue_reported_available)}</dd></div>
+                <div><dt className="text-ink-secondary">{tr("Venue Margin", "占用保证金", "佔用保證金")}</dt>
+                  <dd className="font-medium text-ink" translate="no">{native(id.venue_reported_margin)}</dd></div>
+                {id.venue_reported_maintenance_margin != null && <div><dt className="text-ink-secondary">{tr("Maint. Margin", "维持保证金", "維持保證金")}</dt>
+                  <dd className="font-medium text-ink" translate="no">{native(id.venue_reported_maintenance_margin)}</dd></div>}
+              </dl>
+              {id.reason && <p className="text-[11px] text-warning" translate="no">{id.reason}</p>}
               {id.collateral && <div className="space-y-0.5 text-[11px] text-ink-secondary" translate="no">
                 <p>
-                  collateral: mode={id.collateral.mode} · shared={String(id.collateral.shared)}{id.collateral.shared ? " (deduplicated)" : ""} · available_usd={t("quant.usEquity.statusUnavailable")} · buckets={id.collateral.buckets.length}
+                  collateral: mode={id.collateral.mode} · shared={String(id.collateral.shared)}{id.collateral.shared ? " (deduplicated)" : ""}
+                  {id.collateral.available_usd != null ? ` · available_usd=${usd(id.collateral.available_usd)}` : ""}
+                  {" · "}buckets={id.collateral.buckets.length}
                   {id.collateral.unified_risk ? ` · max_maint_ratio=${id.collateral.unified_risk.maximum_ratio ?? "—"}` : ""}
                 </p>
                 {id.collateral.unified_risk && id.collateral.unified_risk.by_token.length > 0 && <ul className="space-y-0.5">
@@ -840,6 +853,43 @@ export function UsEquityRiskWorkspace() {
                     {" · "}withdrawable={bal.withdrawable ?? "—"}
                   </li>)}
                 </ul>
+              </div>}
+              {id.spot_balances && id.spot_balances.length > 0 && <div className="space-y-0.5 text-[11px] text-ink-secondary" translate="no">
+                <p>spot_balances ({id.spot_balances.length}):</p>
+                <ul className="space-y-0.5">
+                  {id.spot_balances.slice(0, 8).map((sp, sIdx) => <li key={`${sp.coin}-${sIdx}`}>
+                    {sp.coin}{sp.token != null ? ` (#${sp.token})` : ""} · total={sp.total ?? "—"} · hold={sp.hold ?? "—"}
+                  </li>)}
+                </ul>
+              </div>}
+              {id.positions && id.positions.length > 0 && <div className="space-y-1 pt-1">
+                <p className="text-[11px] font-medium text-ink">
+                  {tr("Exchange-Reported Positions (Native Currency)", "交易所实盘持仓（原币种直出）", "交易所實盤持倉（原幣種直出）")} ({id.positions.length})
+                </p>
+                <div className="overflow-x-auto"><table className="w-full text-[11px] tabular-nums">
+                  <thead className="border-y border-hairline text-ink-secondary"><tr>
+                    <th className="p-1 text-start">{t("quant.symbol")}</th>
+                    <th className="p-1 text-start">{t("quant.marketScope")}</th>
+                    <th className="p-1 text-end">{t("trading.quantity")}</th>
+                    <th className="p-1 text-end">{t("quant.entryPrice")}</th>
+                    <th className="p-1 text-end">{t("quant.markPrice")}</th>
+                    <th className="p-1 text-end">{tr("Venue Unrealized PnL", "交易所未实现盈亏", "交易所未實現盈虧")}</th>
+                    <th className="p-1 text-end">{tr("Venue Margin", "交易所保证金", "交易所保證金")}</th>
+                    <th className="p-1 text-end">{tr("Gross (USD)", "名义敞口 (USD)", "名義敞口 (USD)")}</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-hairline">
+                    {id.positions.map((pos, pIdx) => <tr key={`${pos.venue_symbol}-${pos.dex ?? ""}-${pIdx}`}>
+                      <td className="p-1 font-medium" translate="no">{pos.venue_symbol}{pos.position_side ? ` (${pos.position_side})` : ""}</td>
+                      <td className="p-1 text-ink-secondary" translate="no">{pos.market_type ?? "—"}</td>
+                      <td className="p-1 text-end">{num(pos.quantity)}</td>
+                      <td className="p-1 text-end">{num(pos.entry_price)}</td>
+                      <td className="p-1 text-end">{num(pos.mark_price)}</td>
+                      <td className="p-1 text-end font-medium" translate="no">{native(pos.venue_reported_unrealized_pnl, pos.pnl_currency)}</td>
+                      <td className="p-1 text-end" translate="no">{native(pos.venue_reported_margin, pos.pnl_currency)}</td>
+                      <td className="p-1 text-end">{usd(pos.gross_notional_usd)}</td>
+                    </tr>)}
+                  </tbody>
+                </table></div>
               </div>}
               {id.orders && id.orders.length > 0 && <ul className="mt-1 space-y-0.5 text-[11px] text-ink-secondary" translate="no">
                 {id.orders.slice(0, 6).map((ord) => <li key={ord.order_id}>
@@ -934,9 +984,9 @@ function UsEquityLiveMandatePanel({ accountId, onSaved }: { accountId: number; o
     <div className="space-y-1">
       <h3 className="font-semibold text-ink">{tr("Account Execution Config & Real Account Switch", "账户执行配置与真实账户启用开关", "帳戶執行設定與真實帳戶啟用開關")}</h3>
       <p className="text-xs text-ink-secondary">
-        {tr("Reuses account-level risk limits without a separate symbol grant list (each approved strategy selects its native instrument). Live dispatch remains gated until EQ-19 enables US_EQUITY execution.",
-          "复用账户级风控配置，不设独立品种授权清单（由已审批策略直接绑定原生品种）。EQ-19 实盘执行未放行前默认保存为 SHADOW 模式。",
-          "複用帳戶級風控設定，不設獨立品種授權清單（由已審批策略直接綁定原生品種）。EQ-19 實盤執行未放行前預設儲存為 SHADOW 模式。")}
+        {tr("Reuses account-level risk limits without a separate symbol grant list (each approved strategy selects its native instrument). Live enablement remains subject to backend account checks.",
+          "复用账户级风控配置，不设独立品种授权清单（由已审批策略直接绑定原生品种）。真实账户启用受后端实盘风控门禁控制。",
+          "複用帳戶級風控設定，不設獨立品種授權清單（由已審批策略直接綁定原生品種）。真實帳戶啟用受後端實盤風控門禁控制。")}
       </p>
     </div>
     <fieldset disabled={pending} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -976,7 +1026,7 @@ function UsEquityLiveMandatePanel({ accountId, onSaved }: { accountId: number; o
     </fieldset>
     <label className="flex items-center gap-2 text-sm text-ink">
       <input type="checkbox" checked={enableLive} disabled={pending} onChange={(event) => setEnableLive(event.target.checked)} />
-      {tr("Enable real account live execution (blocked until EQ-19 dispatch is live)", "启用真实账户实盘执行开关（EQ-19 实盘放行前受后端门禁保护）", "啟用真實帳戶實盤執行開關（EQ-19 實盤放行前受後端門禁保護）")}
+      {tr("Enable real account live execution (subject to backend live gate)", "启用真实账户实盘执行开关（受后端实盘门禁控制）", "啟用真實帳戶實盤執行開關（受後端實盤門禁控制）")}
     </label>
     <div className="flex flex-wrap gap-2">
       <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={pending}>{t("trading.saveMandate")}</button>
@@ -1060,7 +1110,7 @@ export function UsEquityAttributionWorkspace() {
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} />
+    <ShadowGuardBanner tr={tr} mode={portfolioQuery?.data?.execution_mode} />
     {(accountsQuery?.error || portfolioQuery?.error) && (
       <p role="alert" className="text-sm text-danger">{accountsQuery?.error || portfolioQuery?.error}</p>
     )}
