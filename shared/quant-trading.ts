@@ -328,6 +328,9 @@ export interface QuantEquityShadowPortfolio {
   initial_capital: Money;
   cash: Money; frozen_cash: Money; equity: Money;
   observed_ledger_equity_usd:Money; observed_ledger_equity_complete:boolean;
+  funding_pending?:{plan_id:string;instrument_id:string;funding_status:string|null;verified_through:number|null;
+    evidence_as_of:number|null;missing_observations:number[]}[];
+  verified_funding_snapshot?:{status:"available"|"unavailable";as_of:number|null;equity_usd:Money;orders_authorized:false;reason:string|null};
   position_margin_usd: Money; pending_reserved_usd: Money;
   realized_pnl_usd: Money; unrealized_pnl_usd: Money;
   positions: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";instrument_type:QuantInstrumentType;
@@ -352,8 +355,12 @@ export interface QuantMarketCapitalObservation {
   status:"partial"|"unavailable";
   physical_equity_usd:null;
   global_gross_exposure_usd:null;
+  observed_physical_capital?:{status:"partial"|"unavailable";observed_collateral_adjusted_equity_usd:Money;
+    valued_identity_scopes:number;unvalued_identity_scopes:number;coverage_complete:false;available_usd:null;orders_authorized:false};
   observed_equity_exposure:{
     status:"partial"|"unavailable";observed_gross_usd:Money;
+    by_underlying?:{underlying_id:string;position_count:number;order_count:number;valued_positions:number;valued_orders:number;
+      observed_gross_usd:Money;observed_limit_order_notional_usd:Money;coverage_complete:false}[];
     observed_positions:number;identified_equity_positions:number;valued_equity_positions:number;
     unvalued_equity_positions:number;unclassified_positions:number;unavailable_identity_scopes:number;
     observed_non_reduce_only_orders:number;coverage_complete:false;
@@ -363,18 +370,24 @@ export interface QuantMarketCapitalObservation {
   orders_authorized:false;
   manual_orders:"observe_only";
   identities:{
-    venue:string;account_ids:number[];markets:QuantMarketType[];
+    venue:string;account_ids:number[];verified_account_ids?:number[];markets:QuantMarketType[];
     status:"partial"|"unavailable";orders_authorized:false;observed_at?:number;
     reason?:string;blockers?:string[];balance_scope?:string;position_scope?:string;
     coverage_complete?:false;venue_reported_equity?:Money;venue_reported_available?:Money;venue_reported_margin?:Money;
     abstraction?:unknown;
-    dex_balances?:{dex:string;account_value:Money;used_margin:Money}[];
+    balance_currency?:"USD";balance_equity_semantics?:"COLLATERAL_ADJUSTED_PORTFOLIO_EQUITY";
+    balance_observed_at?:number|null;balance_received_at?:number;account_status?:string|null;
+    venue_reported_actual_equity?:Money;venue_reported_maintenance_margin?:Money;
+    collateral?:{mode:"UNIFIED"|"PORTFOLIO"|"STANDARD"|"DEX_ABSTRACTION"|"UNKNOWN";shared:boolean|null;
+      coverage_complete:false;available_usd:null;buckets:{scope:"SHARED_SPOT_TOKEN"|"SEPARATE_SPOT_TOKEN"|"DEX_ACCOUNT_VALUE";
+        token:number|null;coin:string|null;total:Money;hold:Money;dex:string|null}[]};
+    dex_balances?:{dex:string;collateral_token?:number|null;account_value:Money;used_margin:Money}[];
     spot_balances?:{coin:string;token:number|null;total:Money;hold:Money}[]|null;
     positions?:{venue:string;venue_symbol:string;dex:string|null;quantity:Money;mark_price:Money;observed_at:number;
-      instrument_id:string|null;market_type:QuantMarketType|null;gross_notional_usd:Money;
+      instrument_id:string|null;market_type:QuantMarketType|null;underlying_id?:string|null;position_side?:string|null;gross_notional_usd:Money;
       valuation_at?:number;fx_observed_at?:number}[];
     orders?:{venue:string;venue_symbol:string;dex:string|null;order_id:string;quantity:Money;price:Money;
-      reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null;
+      reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null;underlying_id?:string|null;
       price_kind:"LIMIT"|"CONDITIONAL"|"OTHER";order_scope:"REGULAR"|"ALGO";observed_at:number;
       indicative_notional_usd:Money;valuation_at?:number;fx_observed_at?:number}[];
   }[];

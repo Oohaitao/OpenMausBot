@@ -203,3 +203,45 @@ class EquityCycleTest(TestCase):
             {'starts_at':120,'ends_at':180,'session_status':'HALTED','received_at':100}]
         with patch('services.canonical_market.equity_market.read_engine',return_value=engine):
             self.assertEqual(session_labels(ITEM,0,240,240),{60:'REGULAR',120:'HALTED'})
+
+    def test_physical_capital_and_shared_collateral_not_double_counted(self):
+        from services.trading_market_capital import (binance_account_summary,
+            observed_physical_capital,hyperliquid_collateral_buckets)
+        account=binance_account_summary({'accountEquity':'100','actualEquity':'120',
+            'totalAvailableBalance':'','updateTime':120000},120)
+        self.assertIsNone(account['venue_reported_available'])
+        self.assertEqual(account['venue_reported_actual_equity'],'120')
+        b={'status':'partial','venue':'binance','account_ids':[1,2],**account}
+        hl={'status':'partial','venue':'hyperliquid'}
+        total=observed_physical_capital([b,hl],120)
+        self.assertEqual(total['observed_collateral_adjusted_equity_usd'],'100')
+        self.assertEqual(total['unvalued_identity_scopes'],1)
+        self.assertIsNone(total['available_usd'])
+        self.assertIsNone(observed_physical_capital([b],241)['observed_collateral_adjusted_equity_usd'])
+        dex=[{'dex':'','account_value':'100','collateral_token':0},
+             {'dex':'xyz','account_value':'100','collateral_token':0}]
+        spot=[{'token':0,'coin':'USDC','total':'100','hold':'5'}]
+        for mode in ('unifiedAccount','portfolioMargin'):
+            buckets=hyperliquid_collateral_buckets(mode,dex,spot)
+            self.assertEqual(len(buckets['buckets']),1)
+            self.assertTrue(buckets['shared'])
+            self.assertIsNone(buckets['available_usd'])
+        self.assertEqual(len(hyperliquid_collateral_buckets('disabled',dex,spot)['buckets']),3)
+        self.assertEqual(hyperliquid_collateral_buckets('default',dex,spot)['buckets'],[])
+        with self.assertRaises(ValueError):
+            hyperliquid_collateral_buckets('unifiedAccount',dex,spot+spot)
+
+    def test_underlying_exposure_across_physical_scopes(self):
+        pos={'market_type':'US_EQUITY','underlying_id':'NVDA','gross_notional_usd':'100',
+             'observed_at':120,'valuation_at':120,'fx_observed_at':120}
+        order={'market_type':'US_EQUITY','underlying_id':'NVDA','indicative_notional_usd':'30',
+               'reduce_only':False,'observed_at':120,'valuation_at':120,'fx_observed_at':120}
+        groups=[{'status':'partial','positions':[pos],'orders':[order]},
+                {'status':'partial','positions':[{**pos,'gross_notional_usd':'80'},
+                {**pos,'gross_notional_usd':None}], 'orders':[]}]
+        g=observed_equity_exposure(groups,120)['by_underlying'][0]
+        self.assertEqual(g['observed_gross_usd'],'180')
+        self.assertEqual(g['observed_limit_order_notional_usd'],'30')
+        self.assertEqual(g['valued_positions'],2)
+        self.assertEqual(g['position_count'],3)
+        self.assertFalse(g['coverage_complete'])

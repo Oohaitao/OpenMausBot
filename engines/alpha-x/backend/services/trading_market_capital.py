@@ -56,15 +56,81 @@ def native_order(venue,symbol,order_id,quantity,price,reduce_only,*,dex=None,pri
             'reduce_only':reduce_only is True,'price_kind':price_kind,'order_scope':order_scope,'observed_at':int(time())}
 
 
+def optional_decimal(value):
+    return None if value is None or value=='' else str(decimal(value))
+
+
+def binance_account_summary(account,received):
+    """Official PAPI USD equity is already collateral-adjusted; do not add assets again."""
+    at=int(account['updateTime'])//1000 if account.get('updateTime') else None
+    return {'venue_reported_equity':optional_decimal(account.get('accountEquity')),
+            'venue_reported_actual_equity':optional_decimal(account.get('actualEquity')),
+            'venue_reported_available':optional_decimal(account.get('totalAvailableBalance')),
+            'venue_reported_margin':optional_decimal(account.get('accountInitialMargin')),
+            'venue_reported_maintenance_margin':optional_decimal(account.get('accountMaintMargin')),
+            'account_status':account.get('accountStatus'),'balance_currency':'USD',
+            'balance_observed_at':at,'balance_received_at':received,
+            'balance_equity_semantics':'COLLATERAL_ADJUSTED_PORTFOLIO_EQUITY'}
+
+
+def hyperliquid_collateral_buckets(abstraction,dex_balances,spot):
+    """Expose shared collateral once per token, without assuming a USD peg.
+
+    Per-DEX margin summaries are diagnostic in unified/portfolio mode, not
+    additional balances. The standard mode retains separate DEX scopes.
+    """
+    mode={'unifiedAccount':'UNIFIED','portfolioMargin':'PORTFOLIO',
+          'disabled':'STANDARD','dexAbstraction':'DEX_ABSTRACTION'}.get(abstraction) if isinstance(abstraction,str) else None
+    result={'mode':mode or 'UNKNOWN','shared':True if mode in ('UNIFIED','PORTFOLIO') else False if mode=='STANDARD' else None,
+            'buckets':[],'coverage_complete':False,'available_usd':None}
+    if mode in ('UNIFIED','PORTFOLIO'):
+        if spot is None:
+            return result
+        seen=set()
+        for row in spot:
+            token=row.get('token')
+            if token is None or token in seen:
+                raise ValueError('HYPERLIQUID_COLLATERAL_IDENTITY_AMBIGUOUS')
+            seen.add(token)
+            result['buckets'].append({'scope':'SHARED_SPOT_TOKEN','token':token,'coin':row['coin'],
+                'total':row['total'],'hold':row['hold'],'dex':None})
+    elif mode=='STANDARD':
+        for row in dex_balances:
+            result['buckets'].append({'scope':'DEX_ACCOUNT_VALUE','token':row.get('collateral_token'),
+                'coin':None,'total':row['account_value'],'hold':None,'dex':row['dex']})
+        for row in spot or []:
+            result['buckets'].append({'scope':'SEPARATE_SPOT_TOKEN','token':row['token'],'coin':row['coin'],
+                'total':row['total'],'hold':row['hold'],'dex':None})
+    return result
+
+
+def observed_physical_capital(identities,now):
+    """Aggregate comparable official USD account equity once per verified physical scope.
+
+    This is a subtotal of PAPI accounts, not a wallet net worth or trade budget.
+    The caller has already deduplicated (venue, canonical identity).
+    """
+    observed=[r for r in identities if r['status']=='partial' and r.get('venue')=='binance'
+              and r.get('balance_currency')=='USD' and r.get('balance_equity_semantics')=='COLLATERAL_ADJUSTED_PORTFOLIO_EQUITY'
+              and r.get('venue_reported_equity') is not None
+              and all(r.get(k) is not None and 0<=now-r[k]<=120 for k in ('balance_observed_at','balance_received_at'))]
+    return {'status':'partial' if observed else 'unavailable',
+            'observed_collateral_adjusted_equity_usd':str(sum((decimal(r['venue_reported_equity']) for r in observed),decimal(0))) if observed else None,
+            'valued_identity_scopes':len(observed),'unvalued_identity_scopes':len(identities)-len(observed),
+            'coverage_complete':False,'available_usd':None,'orders_authorized':False}
+
+
 def observe_binance(wallet):
     get=_binance_reader(wallet,synchronize=True)
     account=get(BINANCE_PORTFOLIO_URL+'/papi/v1/account')
     observed=int(time())
+    balance=binance_account_summary(account,observed)
     positions=[]
     for row in get(BINANCE_POSITION_RISK):
         q=decimal(row['positionAmt'])
         if q:
-            positions.append(native_position('binance',row['symbol'],q,row.get('markPrice'),observed))
+            positions.append({**native_position('binance',row['symbol'],q,row.get('markPrice'),int(time())),
+                              'position_side':row.get('positionSide')})
     orders=[]
     for row in get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/openOrders'):
         remaining=max(decimal(0),decimal(row['origQty'])-decimal(row.get('executedQty','0')))
@@ -82,14 +148,12 @@ def observe_binance(wallet):
     # UM is not the complete portfolio: do not count omitted spot holdings,
     # COIN-M positions, or cash/margin commitments as zero.
     return {'balance_scope':'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
-            'venue_reported_equity':str(decimal(account['accountEquity'])),
-            'venue_reported_available':str(decimal(account['totalAvailableBalance'])),
-            'venue_reported_margin':str(decimal(account['accountInitialMargin'])),
+            **balance,
             'positions':positions,'orders':orders,'position_scope':'BINANCE_UM',
             'coverage_complete':False,'blockers':['SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED',*errors]}
 
 
-def observe_hyperliquid(wallet,dexes):
+def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
     address=_hyperliquid_address(wallet)
     abstraction=_hyperliquid_info('userAbstraction',address)
     positions=[];orders=[];balances=[];blockers=[]
@@ -97,7 +161,8 @@ def observe_hyperliquid(wallet,dexes):
         try:
             state=_hyperliquid_info('clearinghouseState',address,dex)
             summary=state.get('crossMarginSummary') or state['marginSummary']
-            balances.append({'dex':dex,'account_value':str(decimal(summary['accountValue'])),
+            balances.append({'dex':dex,'collateral_token':(collateral_tokens or {}).get(dex),
+                             'account_value':str(decimal(summary['accountValue'])),
                              'used_margin':str(decimal(summary['totalMarginUsed']))})
             for asset in state['assetPositions']:
                 row=asset['position'];q=decimal(row['szi'])
@@ -124,6 +189,7 @@ def observe_hyperliquid(wallet,dexes):
     # can share collateral, and separate modes may have other quote currencies.
     return {'balance_scope':'HYPERLIQUID_NATIVE_COLLATERAL','abstraction':abstraction,
             'dex_balances':balances,'spot_balances':spot,'positions':positions,'orders':orders,
+            'collateral':hyperliquid_collateral_buckets(abstraction,balances,spot),
             'position_scope':'HYPERLIQUID_REQUESTED_DEXES','coverage_complete':False,
             'blockers':['SHARED_COLLATERAL_AND_SPOT_VALUATION_UNCONFIRMED',*blockers]}
 
@@ -132,10 +198,10 @@ def equity_position_marks(report,catalog,now):
     """Value only catalog-confirmed units, never classify by stripped ticker."""
     for position in report['positions']:
         item=catalog.get((position['venue'],position['venue_symbol']))
-        position.update(instrument_id=None,market_type=None,gross_notional_usd=None)
+        position.update(instrument_id=None,market_type=None,underlying_id=None,gross_notional_usd=None)
         if not item:
             continue
-        position.update(instrument_id=item['instrument_id'],market_type='US_EQUITY')
+        position.update(instrument_id=item['instrument_id'],market_type='US_EQUITY',underlying_id=item.get('underlying_id'))
         if item['instrument_type']!='PERPETUAL' or item['contract_multiplier']!=1 or position['mark_price'] is None or decimal(position['mark_price'])<=0:
             continue
         _,_,fx,fx_at=conversion_at(item,now,now)
@@ -145,7 +211,7 @@ def equity_position_marks(report,catalog,now):
     for order in report['orders']:
         item=catalog.get((order['venue'],order['venue_symbol']))
         order.update(instrument_id=item['instrument_id'] if item else None,
-                     market_type='US_EQUITY' if item else None,indicative_notional_usd=None)
+                     market_type='US_EQUITY' if item else None,underlying_id=item.get('underlying_id') if item else None,indicative_notional_usd=None)
         # Only actual remaining limit-order quantity and limit price, not a
         # trigger price, market price approximation or an execution guarantee.
         if (not item or item['contract_multiplier']!=1 or order['reduce_only']
@@ -183,7 +249,25 @@ def observed_equity_exposure(identities,now):
                    if o.get('indicative_notional_usd') is not None
                    and all(o.get(k) is not None and 0<=now-o[k]<=120
                            for k in ('observed_at','valuation_at','fx_observed_at'))]
+    groups={}
+    for records,field,kind in ((equity,'gross_notional_usd','position'),(equity_orders,'indicative_notional_usd','order')):
+        for row in records:
+            underlying=row.get('underlying_id')
+            if not underlying:
+                continue
+            g=groups.setdefault(underlying,{'underlying_id':underlying,'position_count':0,'order_count':0,
+                'valued_positions':0,'valued_orders':0,'gross':decimal(0),'orders':decimal(0)})
+            g[kind+'_count']+=1
+            if row.get(field) is not None and all(row.get(k) is not None and 0<=now-row[k]<=120 for k in ('observed_at','valuation_at','fx_observed_at')):
+                g['valued_'+kind+'s']+=1
+                g['gross' if kind=='position' else 'orders']+=decimal(row[field])
+    underlying_exposure=[{'underlying_id':g['underlying_id'],'position_count':g['position_count'],
+        'order_count':g['order_count'],'valued_positions':g['valued_positions'],'valued_orders':g['valued_orders'],
+        'observed_gross_usd':str(g['gross']) if g['valued_positions'] else None,
+        'observed_limit_order_notional_usd':str(g['orders']) if g['valued_orders'] else None,
+        'coverage_complete':False} for g in sorted(groups.values(),key=lambda x:x['underlying_id'])]
     return {'status':'partial' if valued or valued_orders else 'unavailable',
+            'by_underlying':underlying_exposure,
             'observed_limit_order_notional_usd':str(sum(valued_orders,decimal(0))) if valued_orders else None,
             'identified_equity_orders':len(equity_orders),'valued_equity_orders':len(valued_orders),
             'unvalued_equity_orders':len(equity_orders)-len(valued_orders),
@@ -205,7 +289,7 @@ def observe_market_capital(owner,account_id=None):
         groups=_scope(connection,owner)
         catalog={(r['venue'],r['venue_symbol']):r for r in instrument_catalog(
             'US_EQUITY',connection=connection)['instruments'] if r['instrument_type']=='PERPETUAL'}
-    results=[];dexes=None
+    results=[];dexes=None;collateral_tokens=None
     for (venue,identity),group in groups.items():
         if account_id is not None and account_id not in group['accounts']:
             continue
@@ -217,21 +301,35 @@ def observe_market_capital(owner,account_id=None):
         # Verify the current read identity before using its response. A stale
         # binding is not permission to merge unrelated accounts.
         wallet=None
-        for candidate in group['wallets'].values():
+        verified_accounts=[]
+        for aid,candidate in group['wallets'].items():
             try:
                 canonical=canonical_identity(venue,candidate)
                 if sha256(f'{venue}:mainnet:{canonical}'.encode()).hexdigest()==identity:
-                    wallet=candidate;break
+                    verified_accounts.append(aid)
+                    if wallet is None:
+                        wallet=candidate
             except (RequestException,InvalidToken,ValueError,KeyError,TypeError,OSError):
                 continue
-        if wallet is None:
+        result['verified_account_ids']=sorted(verified_accounts)
+        if wallet is None or (account_id is not None and account_id not in verified_accounts):
             results.append({**result,'reason':'CURRENT_IDENTITY_UNVERIFIED'});continue
         try:
             if venue=='hyperliquid' and dexes is None:
                 data=_payload(requests.post(HYPERLIQUID_INFO,json={'type':'perpDexs'},
                                             timeout=REQUEST_TIMEOUT,allow_redirects=False))
                 dexes=['',*sorted({d['name'] for d in data if d and d.get('name')})]
-            observed=observe_binance(wallet) if venue=='binance' else observe_hyperliquid(wallet,dexes)
+                try:
+                    metas=_payload(requests.post(HYPERLIQUID_INFO,json={'type':'allPerpMetas'},
+                                                timeout=REQUEST_TIMEOUT,allow_redirects=False))
+                    if len(metas)==len(data):
+                        collateral_tokens={'':metas[0].get('collateralToken')}
+                        for index,dex in enumerate(data):
+                            if index and dex and dex.get('name'):
+                                collateral_tokens[dex['name']]=metas[index].get('collateralToken')
+                except (RequestException,ValueError,KeyError,TypeError,OSError):
+                    collateral_tokens=None
+            observed=observe_binance(wallet) if venue=='binance' else observe_hyperliquid(wallet,dexes,collateral_tokens)
             observed=equity_position_marks(observed,catalog,int(time()))
             result.update(status='partial',observed_at=int(time()),**observed)
         except (RequestException,InvalidToken,ValueError,KeyError,TypeError,OSError) as error:
@@ -240,6 +338,7 @@ def observe_market_capital(owner,account_id=None):
     now=int(time())
     return {'as_of':now,'scope':'VERIFIED_PHYSICAL_IDENTITIES',
             'observed_equity_exposure':observed_equity_exposure(results,now),
+            'observed_physical_capital':observed_physical_capital(results,now),
             'status':'partial' if any(r['status']=='partial' for r in results) else 'unavailable',
             'identities':results,'physical_equity_usd':None,'global_gross_exposure_usd':None,
             'orders_authorized':False,'manual_orders':'observe_only'}

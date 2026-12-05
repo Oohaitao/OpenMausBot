@@ -72,6 +72,7 @@ def equity_shadow_assets(plans, initial_capital, marks):
     fills=[]
     reservations=[]
     blockers=[]
+    funding_pending=[]
     for plan in plans:
         payload=plan['payload']
         instrument=payload.get('instrument_id')
@@ -90,6 +91,9 @@ def equity_shadow_assets(plans, initial_capital, marks):
                          for f in ledger['fills'])
             if payload.get('instrument_type')=='PERPETUAL' and payload.get('funding_status')!='COMPLETE':
                 blockers.append('FUNDING_SETTLEMENT_UNCONFIRMED')
+                funding_pending.append({'plan_id':plan['id'],'instrument_id':instrument,
+                    'funding_status':payload.get('funding_status'),'verified_through':payload.get('funding_verified_through'),
+                    'evidence_as_of':payload.get('funding_evidence_as_of'),'missing_observations':payload.get('funding_missing_observations',[])})
         elif position or state=='CLOSED':
             raise ValueError('EQUITY_FILL_LEDGER_UNAVAILABLE')
         if state=='ENTRY_PENDING':
@@ -151,7 +155,60 @@ def equity_shadow_assets(plans, initial_capital, marks):
             'observed_ledger_equity_usd':str(equity) if 'EQUITY_MARK_UNAVAILABLE' not in blockers else None,
             'observed_ledger_equity_complete':not blockers,
             'status':'partial' if blockers else 'available','blockers':sorted(set(blockers)),
+            'funding_pending':funding_pending,
             'positions':positions,'reservations':reservations,'orders':orders,'fills':fills}
+
+
+def verified_funding_snapshot(connection,plans,initial_capital,now):
+    """A settled historical valuation, never the current order budget.
+
+    Align all remaining holdings to a common covered second using the
+    native mark observed by that second; use only actual receipt/FX evidence.
+    If a subsequent fill or settlement already changed the ledger, do not
+    rewind it by assumption.
+    """
+    from services.canonical_market.equity_market import EquityRepository,conversion_at
+    from services.canonical_market.source import require_market_instrument
+    from .position_kernel import decimal
+    unavailable={'status':'unavailable','as_of':None,'equity_usd':None,'orders_authorized':False}
+    open_perps=[p for p in plans if p['payload'].get('instrument_type')=='PERPETUAL'
+                and p['payload'].get('position')]
+    if not open_perps:
+        return {**unavailable,'reason':'NO_OPEN_PERPETUAL'}
+    cutoffs=[p['payload'].get('funding_verified_through') for p in open_perps]
+    if any(c is None for c in cutoffs):
+        return {**unavailable,'reason':'FUNDING_COVERAGE_UNAVAILABLE'}
+    cutoff=min(cutoffs)
+    if not 0<=now-cutoff<=120 or any(p['payload'].get('funding_status')!='COVERED_THROUGH' or
+            not cutoff<=(p['payload'].get('funding_evidence_as_of') or 0)<=now for p in open_perps):
+        return {**unavailable,'reason':'FUNDING_COVERAGE_STALE_OR_INCOMPLETE'}
+    realized=decimal(0);unrealized=decimal(0);repo=EquityRepository()
+    for plan in plans:
+        p=plan['payload'];ledger=p.get('fill_ledger')
+        if not ledger:
+            continue
+        if (ledger.get('currency')!='USD' or any(f['at']>cutoff for f in ledger['fills'])
+                or any(r['at']>cutoff for r in ledger.get('funding_receipts',[]))
+                or (p.get('instrument_type')=='PERPETUAL' and not p.get('position') and p.get('funding_status')!='COMPLETE')):
+            return {**unavailable,'reason':'LEDGER_NOT_ALIGNED_WITH_CUTOFF'}
+        realized+=decimal(ledger['realized_net_pnl'])
+        if not p.get('position'):
+            continue
+        item=require_market_instrument('US_EQUITY',p['instrument_id'],connection=connection)
+        if item['instrument_type']!='PERPETUAL':
+            # No historical native spot ticker is stored in the common metrics
+            # table; do not substitute a baseline from another venue.
+            return {**unavailable,'reason':'NATIVE_MARK_AT_CUTOFF_UNAVAILABLE'}
+        metric=repo.latest('market_asset_metrics',item['instrument_id'],cutoff)
+        if (not metric or metric.get('mark_price') is None or metric.get('observed_at') is None
+                or not 0<=cutoff-metric['observed_at']<=120 or decimal(metric['mark_price'])<=0):
+            return {**unavailable,'reason':'NATIVE_MARK_AT_CUTOFF_UNAVAILABLE'}
+        _,_,fx,fx_at=conversion_at(item,metric['observed_at'],cutoff)
+        if fx is None or fx_at is None or not 0<=metric['observed_at']-fx_at<=120 or decimal(fx)<=0:
+            return {**unavailable,'reason':'FX_AT_CUTOFF_UNAVAILABLE'}
+        unrealized+=decimal(ledger['quantity'])*(decimal(metric['mark_price'])*decimal(fx)-decimal(ledger['avg_cost']))
+    return {'status':'available','as_of':cutoff,'equity_usd':str(decimal(initial_capital)+realized+unrealized),
+            'orders_authorized':False,'reason':None}
 
 
 def read_equity_shadow_portfolio(owner, account_id):
@@ -176,9 +233,10 @@ def read_equity_shadow_portfolio(owner, account_id):
         limits=configured_limits(connection,account_id,settings['venue'],account['max_leverage']).model_dump() if settings else None
         marks=equity_marks(connection,plans,now)
         assets=equity_shadow_assets(plans,account['initial_capital'],marks)
+        snapshot=verified_funding_snapshot(connection,plans,account['initial_capital'],now)
     return {'market_type':'US_EQUITY','account':{**account,'initial_capital':str(account['initial_capital'])},
             'as_of':now,'execution_mode':'SHADOW','orders_authorized':False,
-            'physical_equity_usd':None,'settings':settings,'limits':limits,**assets}
+            'physical_equity_usd':None,'settings':settings,'limits':limits,'verified_funding_snapshot':snapshot,**assets}
 
 
 def equity_marks(connection,plans,now):
@@ -193,12 +251,15 @@ def equity_marks(connection,plans,now):
         identifier=plan['payload']['instrument_id']
         item=require_market_instrument('US_EQUITY',identifier,connection=connection)
         quote=read_cache(instrument_cache_key('US_EQUITY',identifier,'ticker'))
-        at=quote.get('observed_at')
-        if at is None or not 0<=now-at<=120 or quote.get('price') is None:
+        perpetual=item['instrument_type']=='PERPETUAL'
+        price=quote.get('mark_price') if perpetual else quote.get('price')
+        at=(quote.get('metrics_observed_at') or quote.get('observed_at')) if perpetual else quote.get('observed_at')
+        received=quote.get('received_at')
+        if at is None or received is None or not 0<=now-at<=120 or not 0<=now-received<=120 or price is None:
             continue
         _,_,fx,fx_at=conversion_at(item,now,now)
-        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(quote['price'])>0:
-            marks[identifier]=str(decimal(quote['price'])*decimal(fx))
+        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(price)>0:
+            marks[identifier]=str(decimal(price)*decimal(fx))
     return marks
 
 def equity_review_evidence(plan):

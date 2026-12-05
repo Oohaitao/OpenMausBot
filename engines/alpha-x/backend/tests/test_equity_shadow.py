@@ -261,5 +261,48 @@ class EquityShadowTest(unittest.TestCase):
         self.repo.bars.assert_not_called()
         self.repo.records.assert_not_called()
 
+    def test_settled_snapshot_is_aligned_and_not_current_budget(self):
+        from services.trading_plans.shadow_portfolio import verified_funding_snapshot,equity_shadow_assets
+        opened=s.reconcile_plan(None,1,ACCOUNT,plan(),self.repo,120)
+        opened['payload'].update(instrument_type='PERPETUAL',funding_status='COVERED_THROUGH',
+                                 funding_verified_through=179,funding_evidence_as_of=190)
+        from services.canonical_market import equity_market as market
+        from services.canonical_market import source
+        repo=MagicMock()
+        repo.latest.return_value={'mark_price':102,'observed_at':178,'received_at':179}
+        item={**ITEM,'instrument_type':'PERPETUAL'}
+        with patch.object(market,'EquityRepository',return_value=repo),patch.object(
+                market,'conversion_at',return_value=(1,None,1,178)),patch.object(
+                source,'require_market_instrument',return_value=item):
+            snapshot=verified_funding_snapshot(None,[opened],1000,190)
+            self.assertEqual(snapshot['status'],'available')
+            self.assertEqual(snapshot['as_of'],179)
+            self.assertFalse(snapshot['orders_authorized'])
+            self.assertIsNotNone(snapshot['equity_usd'])
+            self.assertIsNone(equity_shadow_assets([opened],1000,{ITEM['instrument_id']:'102'})['cash'])
+            opened['payload']['funding_verified_through']=1
+            self.assertEqual(verified_funding_snapshot(None,[opened],1000,190)['status'],'unavailable')
+            opened['payload']['funding_verified_through']=179
+            repo.latest.return_value={'mark_price':102,'observed_at':180}
+            self.assertEqual(verified_funding_snapshot(None,[opened],1000,190)['reason'],
+                             'NATIVE_MARK_AT_CUTOFF_UNAVAILABLE')
+
+    def test_funding_correction_keeps_original_receipt_and_blocks_complete(self):
+        from services.trading_plans.shadow_fills import equity_accounting_fill
+        perp={**ITEM,'instrument_type':'PERPETUAL','contract_multiplier':1}
+        ledger=equity_accounting_fill(None,instrument=perp,action='OPEN',quantity=2,reference_price=100,
+            half_spread=0,slippage=0,fee_rate=0,quote_to_usd=1,direction=1,leverage=1,at=60,
+            fill_id='open',strategy_version_id='v')
+        row={'settlement_at':120,'settlement_at_ms':120000,'settlement_mark_price':100,
+             'funding_rate':.001,'rate_type':'Regular'}
+        self.repo.client.query.return_value.named_results.return_value=[row]
+        with patch.object(s,'conversion_at',return_value=(1,None,1,120)):
+            funded,_,_=s.settle_observed_funding(perp,ledger,self.repo,120,180)
+            self.repo.client.query.return_value.named_results.return_value=[{**row,'funding_rate':.002}]
+            again,_,missing=s.settle_observed_funding(perp,funded,self.repo,120,240)
+        self.assertEqual(again,funded)
+        self.assertEqual(missing,[120])
+        self.assertEqual(s.funding_coverage_status(perp,again,self.repo,120,240,missing),'UNAVAILABLE')
+
 if __name__=='__main__':
     unittest.main()

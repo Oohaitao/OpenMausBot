@@ -812,6 +812,23 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
     return _update_payload(connection,plan,{'next_bar_at':at+60,'fill_ledger':funded,'reconciliation_blocker':None,**funding})
 
 
+def refresh_open_funding(connection,plan,repo,now):
+    p=plan['payload'];ledger=p.get('fill_ledger')
+    if p.get('instrument_type')!='PERPETUAL' or not p.get('position') or not ledger:
+        return plan
+    through=min(p['next_bar_at'],now)
+    if through<=ledger['opened_at'] or (p.get('funding_checked_through')==through and p.get('funding_evidence_as_of')==now):
+        return plan
+    item=require_market_instrument(MARKET,p['instrument_id'],connection=connection)
+    funded,_,missing=settle_observed_funding(item,ledger,repo,through,now)
+    proof=open_funding_evidence(item,funded,repo,through,now,missing)
+    changes={'fill_ledger':funded,'funding_missing_observations':missing,
+             'funding_checked_through':through,**proof}
+    if any(p.get(k)!=v for k,v in changes.items()):
+        return _update_payload(connection,plan,changes)
+    return plan
+
+
 def reconcile(owner,account_id):
     with trading_write_engine().begin() as connection:
         account=account_lock(connection,owner,account_id)
@@ -821,25 +838,30 @@ def reconcile(owner,account_id):
             ORDER BY created_at,id FOR UPDATE
         """),dict(account=account_id,states=list(ACTIVE))).mappings().all()
         now=int(time.time());repo=EquityRepository()
-        # Closed perpetuals may receive delayed official settlements.
+        # Revisit previously complete settlements too: the exchange can
+        # correct history. Rotate by last audit, without a new service/table.
         closed=connection.execute(text("""
             SELECT * FROM adaptive_trading_plans WHERE account_id=:account
               AND market_type='US_EQUITY' AND execution_mode='SHADOW' AND state='CLOSED'
               AND payload->>'instrument_type'='PERPETUAL'
-              AND payload->>'funding_status' IS DISTINCT FROM 'COMPLETE'
-            ORDER BY created_at DESC,id LIMIT 100 FOR UPDATE
-        """),dict(account=account_id)).mappings().all()
+              AND COALESCE((payload->>'funding_audit_at')::bigint,0)<=:now -
+                  CASE WHEN payload->>'funding_status'='COMPLETE' THEN 3600 ELSE 60 END
+            ORDER BY COALESCE((payload->>'funding_audit_at')::bigint,0),created_at,id
+            LIMIT 100 FOR UPDATE
+        """),dict(account=account_id,now=now)).mappings().all()
         for saved in closed:
             payload=saved['payload']
             item=require_market_instrument(MARKET,payload['instrument_id'],connection=connection)
             funded,status,missing=settle_observed_funding(item,payload['fill_ledger'],repo,payload['closed_at'],now)
             status=closed_funding_status(item,funded,repo,payload['closed_at'],now,missing)
-            if (funded!=payload['fill_ledger'] or missing!=payload.get('funding_missing_observations')
-                    or status!=payload.get('funding_status')):
-                _update_payload(connection,dict(saved),{'fill_ledger':funded,'funding_status':status,
-                    'funding_missing_observations':missing,
-                    'funding_verified_through':payload['closed_at'] if status=='COMPLETE' else None,
-                    'funding_evidence_as_of':now})
+            changed=(funded!=payload['fill_ledger'] or missing!=payload.get('funding_missing_observations')
+                    or status!=payload.get('funding_status'))
+            changes={'funding_audit_at':now}
+            if changed:
+                changes.update(fill_ledger=funded,funding_status=status,funding_missing_observations=missing,
+                    funding_verified_through=payload['closed_at'] if status=='COMPLETE' else None,
+                    funding_evidence_as_of=now)
+            _update_payload(connection,dict(saved),changes)
         results=[]
         for saved in plans:
             result=dict(saved)
@@ -848,6 +870,8 @@ def reconcile(owner,account_id):
                 result=reconcile_plan(connection,owner,account,result,repo,now)
                 if result['state'] not in ACTIVE or result['payload']['next_bar_at']<=previous:
                     break
+            if result['state'] in ACTIVE:
+                result=refresh_open_funding(connection,result,repo,now)
             results.append(response(result))
         return {'market_type':MARKET,'account_id':account_id,'plans':results,'orders_submitted':0}
 
