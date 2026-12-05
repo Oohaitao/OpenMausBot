@@ -427,6 +427,29 @@ def market_catalog(source: MarketSource | None = None):
     return {'source': market, 'sources': SOURCES, 'symbols': repository.list_symbols()}
 
 
+class EquityBackfillRequest(BaseModel):
+    market_type: Literal['US_EQUITY']
+    instrument_id: str = Field(min_length=1,max_length=512)
+    days: Literal[1,3,7,30]
+
+
+@app.post('/collection/equity-backfill')
+def request_equity_backfill(request: EquityBackfillRequest):
+    from services.canonical_market.equity_market import enqueue_equity_backfill
+    try:
+        return enqueue_equity_backfill(request.instrument_id,request.days)
+    except ValueError as error:
+        raise HTTPException(400,str(error)) from None
+
+
+@app.get('/collection/equity-status')
+def read_equity_collection_status(market_type: Literal['US_EQUITY'],
+                                  instrument_id: Annotated[str | None, Query(min_length=1,max_length=512)] = None,
+                                  days: Annotated[int, Query(ge=1,le=30)] = 7):
+    from services.canonical_market.equity_market import equity_collection_status
+    return equity_collection_status(instrument_id,days)
+
+
 @app.get('/collection/status')
 def data_collection_status(source: MarketSource | None = None, days: Annotated[int, Query(ge=1, le=30)] = 7):
     return collection_status(source, days)

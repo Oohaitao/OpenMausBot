@@ -287,3 +287,26 @@ export interface TradingAttribution {
     ledger_status: string | null; attribution: FillAttribution | null;
   }[];
 }
+
+/** Logical ledgers and known shared collateral, never a physical-wallet total. */
+export interface QuantMarketRisk {
+  market_type: QuantMarketType | null;
+  as_of: number;
+  status: "partial" | "unavailable";
+  orders_authorized: false;
+  physical_equity_usd: number | null;
+  global_gross_exposure_usd: number | null;
+  accounts: {
+    account_id: number; name: string; market_type: QuantMarketType;
+    execution_mode: string; ledger_currency: string | null;
+    ledger_cash: Money; ledger_frozen_cash: Money; ledger_equity: Money;
+    ledger_observed_at: number | null; ledger_stale: boolean;
+    ledger_position_notional_usd: Money;
+    ledger_positions: {instrument_id: string | null; symbol: string; quantity: Money; gross_notional_usd: Money}[];
+    shared_collateral: boolean; unverified_collateral: boolean; orders_authorized: false;
+  }[];
+  shared_collateral: {venue: string; account_ids: number[]; markets: QuantMarketType[]; shared_collateral: true; physical_equity_usd: null}[];
+  unverified_collateral?: {account_id: number; venue: string}[];
+  manual_orders?: "observe_only";
+  reason?: string;
+}

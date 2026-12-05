@@ -97,6 +97,7 @@ def collect_bars(item, start, end, repo, client):
         bars,flows=[],[]
         raw_rows=client.equity_candles(item,start,until)
         received=int(time.time())
+        existing={r['timestamp']:r for r in repo.bars(native,start,until,limit=window,known_at=received)}
         for raw in raw_rows:
             r=asdict(raw) if not isinstance(raw,dict) else raw
             ts=int(r['timestamp'])
@@ -107,9 +108,12 @@ def collect_bars(item, start, end, repo, client):
                 raise ValueError('Invalid equity candle')
             common=dict(instrument_id=native,ts=utc(ts),observed_at=utc(ts+60),
                         received_at=utc(received),version=time.time_ns())
-            bars.append(dict(**common,open=o,high=h,low=l,close=c,
+            candle=dict(**common,open=o,high=h,low=l,close=c,
                 volume=finite(r.get('volume')),quote_volume=finite(r.get('quote_volume')),
-                trade_count=r.get('trade_count'),is_closed=1,session_status=None))
+                trade_count=r.get('trade_count'),is_closed=1,session_status=None)
+            previous=existing.get(ts)
+            if not previous or any(previous[k]!=candle[k] for k in ('open','high','low','close','volume','quote_volume','trade_count')):
+                bars.append(candle)
             if 'taker_buy_volume' in r:
                 buy,sell,bq,sq=(finite(r[k]) for k in ('taker_buy_volume','taker_sell_volume',
                                                     'taker_buy_notional','taker_sell_notional'))
@@ -245,7 +249,8 @@ def collect_recent_equities():
         key=instrument_cache_key(MARKET,native,'collection')
         try:
             client=provider(item)
-            count=collect_bars(item,end-300,end,repo,client)
+            collect_bars(item,end-300,end,repo,client)
+            count=len(repo.bars(native,end-300,end,limit=5))
             sample=collect_observation(item,repo,client)
             if isinstance(client,AlpacaEquityPublic) and not read_cache(instrument_cache_key(MARKET,native,'calendar')):
                 import_calendar(item,client)
@@ -299,7 +304,8 @@ def equity_market_read(instrument, *, end=None, minutes=240):
     observed=ticker.get('observed_at') if ticker else latest['observed_at'] if latest else None
     stale=observed is None or end-observed>120
     basis=repo.latest('market_basis_1m',instrument,end)
-    if basis and (end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS):
+    if basis and (end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS or
+                  market_session(MARKET,basis['reference_instrument_id'],end)['session_status'] not in OPEN_SESSIONS):
         basis={**basis,'basis':None,'status':'stale'}
 
     return {'market_type':MARKET,'instrument':item,'status':'available' if observed is not None else 'unavailable',
@@ -349,7 +355,7 @@ def conversion_at(item,at,known_at):
                 ratio,effective=float(row[0]),row[1]
         elif item['instrument_type']=='PERPETUAL':
             # Price per underlying unit, not order size or token redemption.
-            if item.get('contract_multiplier') is not None and item['received_at']<=known_at:
+            if item.get('contract_multiplier') is not None and item['received_at']<=known_at and (item.get('effective_at') is None or item['effective_at']<=at):
                 ratio=float(item['contract_multiplier'])
                 effective=item.get('effective_at')
         if currency=='USD':
@@ -420,3 +426,90 @@ def collect_equity_cycle():
     if not read_cache('market:collector:US_EQUITY:catalog'):
         refresh_catalog()
     collect_recent_equities()
+    process_equity_backfill()
+
+def enqueue_equity_backfill(instrument, days):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
+        return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
+    end=int(time.time())//60*60
+    start=end-days*86400
+    with collection_write_engine().begin() as conn:
+        item=require_market_instrument(MARKET,instrument,connection=conn)
+        if item['venue']=='hyperliquid':
+            # Venue retains at most 5000 recent candles. Do not promise unavailable history.
+            start=max(start,end-5000*60)
+        row=conn.execute(text("""
+            INSERT INTO quant_equity_backfill_tasks(instrument_id,start_at,end_at,next_at)
+            VALUES (:id,:start,:end,:start)
+            ON CONFLICT (instrument_id) WHERE status IN ('pending','running') DO NOTHING
+            RETURNING id,status,start_at,end_at
+        """),dict(id=instrument,start=start,end=end)).mappings().one_or_none()
+        state='QUEUED'
+        if row is None:
+            row=conn.execute(text("""
+                SELECT id,status,start_at,end_at FROM quant_equity_backfill_tasks
+                WHERE instrument_id=:id AND status IN ('pending','running')
+            """),{'id':instrument}).mappings().one()
+            state='EXISTING'
+    return {'state':state,'market_type':MARKET,'instrument_id':instrument,**dict(row)}
+
+
+def process_equity_backfill():
+    # Run one bounded window per existing equity worker cycle. A single
+    # transaction owns the cursor; a failed fetch does not advance it.
+    with collection_write_engine().begin() as conn:
+        job=conn.execute(text("""
+            SELECT * FROM quant_equity_backfill_tasks
+            WHERE status IN ('pending','running')
+            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+        """)).mappings().one_or_none()
+        if job is None:
+            return
+        start=job['next_at'];end=min(start+1000*60,job['end_at'])
+        try:
+            item=require_market_instrument(MARKET,job['instrument_id'],connection=conn)
+            repo=EquityRepository()
+            collect_bars(item,start,end,repo,provider(item))
+            count=len(repo.bars(item['instrument_id'],start,end,limit=1000))
+        except COLLECTION_ERRORS as error:
+            conn.execute(text("""
+                UPDATE quant_equity_backfill_tasks SET status=CASE WHEN bars_observed>0 THEN 'partial' ELSE 'failed' END,
+                    error_message=:error,updated_at=CURRENT_TIMESTAMP WHERE id=:id
+            """),dict(id=job['id'],error=type(error).__name__))
+            return
+        # The number of returned bars is evidence, not an expected 24h schedule.
+        # The provider may omit inactive minutes; report partial when no bars at all.
+        total=job['bars_observed']+count
+        status='running' if end<job['end_at'] else 'completed' if total else 'partial'
+        conn.execute(text("""
+            UPDATE quant_equity_backfill_tasks SET next_at=:next,bars_observed=:total,
+                status=:status,updated_at=CURRENT_TIMESTAMP WHERE id=:id
+        """),dict(id=job['id'],next=end,total=total,status=status))
+
+
+def equity_collection_status(instrument=None,days=7):
+    items=instrument_catalog(MARKET,instrument=instrument)['instruments']
+    now=int(time.time())
+    repo=EquityRepository()
+    counts=list(repo.client.query("""
+        SELECT instrument_id,uniqExact(ts) AS records,max(toUnixTimestamp(ts)) AS latest
+        FROM equity_market.market_klines_1m
+        WHERE is_closed=1 AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+        GROUP BY instrument_id
+    """,parameters={'start':now-days*86400,'end':now}).named_results())
+    by_id={r['instrument_id']:r for r in counts}
+    with read_engine().connect() as conn:
+        jobs=[dict(r) for r in conn.execute(text("""
+            SELECT id,instrument_id,start_at,end_at,next_at,status,bars_observed,error_message,
+                extract(epoch FROM updated_at)::bigint updated_at
+            FROM quant_equity_backfill_tasks
+            WHERE (CAST(:id AS text) IS NULL OR instrument_id=:id)
+            ORDER BY id DESC LIMIT 30
+        """),{'id':instrument}).mappings()]
+    return {'market_type':MARKET,'as_of':now,'days':days,
+            'worker':read_cache('market:collector:US_EQUITY:worker') or None,
+            'catalog':read_cache('market:collector:US_EQUITY:catalog') or None,
+            'instruments':[{'instrument':i,'coverage':by_id.get(i['instrument_id']),
+                'collection':read_cache(instrument_cache_key(MARKET,i['instrument_id'],'collection')) or None}
+                for i in items],'backfill_tasks':[{**j,'progress':round(100*(j['next_at']-j['start_at'])/(j['end_at']-j['start_at']),2),
+                'coverage_confirmed':False} for j in jobs]}

@@ -18,7 +18,7 @@ from services.trading_plans.delegated_cognition import CognitionRequest,submit a
 from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
-from services.trading_risk_policy import RiskLimits
+from services.trading_risk_policy import RiskLimits, market_risk_overview
 from services.trading_risk_review import review_risk
 from services.trading_settings import save_risk_limits
 from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings,account_deletion_dependencies,save_dashboard_visibility
@@ -158,6 +158,12 @@ def read_connection_probe(x_quant_user_id: OwnerId, draft: ConnectionRemove):
 @router.post('/verify-identity')
 def write_verified_identity(x_quant_user_id: OwnerId, draft: IdentityVerification):
     return verify_identity(x_quant_user_id, draft.account_id, draft.exchange)
+
+
+@router.get('/market-risk')
+def read_market_risk(x_quant_user_id:OwnerId,market_type:Literal['CRYPTO','US_EQUITY']|None=None,
+                     account_id:Annotated[int|None,Query(gt=0,le=2147483647)]=None):
+    return market_risk_overview(x_quant_user_id,market_type,account_id)
 
 
 @router.get('/risk')

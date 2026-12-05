@@ -61,4 +61,26 @@ CREATE TABLE IF NOT EXISTS quant_equity_quote_fx (
     source text NOT NULL,
     PRIMARY KEY (currency, observed_at, received_at, source)
 );
+-- New market rows share the existing account ledger; legacy Crypto rows stay untouched.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS ledger_currency text;
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS instrument_id text REFERENCES quant_market_instruments(instrument_id);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS instrument_id text REFERENCES quant_market_instruments(instrument_id);
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS instrument_id text REFERENCES quant_market_instruments(instrument_id);
+
+-- Market-specific jobs use the same collection writer and worker, without
+-- reusing legacy Crypto symbol-only queues or adding another process.
+CREATE TABLE IF NOT EXISTS quant_equity_backfill_tasks (
+    id bigserial PRIMARY KEY,
+    instrument_id text NOT NULL REFERENCES quant_market_instruments(instrument_id),
+    start_at bigint NOT NULL,
+    end_at bigint NOT NULL CHECK (end_at > start_at),
+    next_at bigint NOT NULL,
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','completed','partial','failed')),
+    bars_observed integer NOT NULL DEFAULT 0,
+    error_message text,
+    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS quant_equity_backfill_active
+    ON quant_equity_backfill_tasks(instrument_id) WHERE status IN ('pending','running');
 COMMIT;
