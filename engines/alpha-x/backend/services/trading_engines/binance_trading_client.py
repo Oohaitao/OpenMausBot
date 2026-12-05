@@ -48,7 +48,7 @@ class BinanceTradingClient:
         secret_key: str,
         environment: str = "mainnet",
         account_id: int = None,
-        *, guard, wallet, capital_identity, timeout=10,
+        *, guard, wallet, capital_identity, timeout=10, native_symbol=None,
     ):
         """
         Initialize Binance trading client.
@@ -71,6 +71,7 @@ class BinanceTradingClient:
         self.wallet = wallet
         self.capital_identity = capital_identity
         self.timeout = timeout
+        self.native_symbol = native_symbol
 
         # Session for connection pooling
         self.session = requests.Session()
@@ -96,7 +97,7 @@ class BinanceTradingClient:
 
 
     def get_positions(self, db=None):
-        response=observe_positions('binance',self.wallet)
+        response=observe_positions('binance',self.wallet,native=bool(getattr(self,'native_symbol',None)))
         if response['status']!='available':
             raise ValueError('LIVE_POSITION_OBSERVATION_UNAVAILABLE')
         if len({p['symbol'] for p in response['items']})!=len(response['items']):
@@ -371,6 +372,10 @@ class BinanceTradingClient:
         Returns:
             Binance symbol (e.g., 'BTCUSDT')
         """
+        if getattr(self,'native_symbol',None):
+            if symbol!=self.native_symbol:
+                raise ValueError('LIVE_NATIVE_SYMBOL_MISMATCH')
+            return symbol
         symbol = symbol.upper()
         if not symbol.endswith("USDT"):
             symbol = f"{symbol}USDT"
@@ -632,8 +637,16 @@ class BinanceTradingClient:
 
         params = self.ioc_parameters(binance_symbol,side,quantity,price,
             self._get_precision(binance_symbol),reduce_only,client_order_id)
-        rounded_qty=decimal(params["quantity"])
+        return self.submit_ioc(symbol,params,leverage=leverage)
 
+    def submit_ioc(self,symbol,params,*,leverage=None):
+        """Send the existing normalized IOC request exactly once."""
+        binance_symbol=self._to_binance_symbol(symbol)
+        if params['symbol']!=binance_symbol:
+            raise ValueError('LIVE_NATIVE_SYMBOL_MISMATCH')
+        rounded_qty=decimal(params['quantity'])
+        side=params['side'];order_type=params['type'];time_in_force=params['timeInForce']
+        reduce_only=str(params.get('reduceOnly','false')).lower()=='true'
         if leverage and not reduce_only:
             if int(self.set_leverage(symbol,leverage)['leverage'])!=leverage:
                 raise ValueError('LIVE_LEVERAGE_NOT_CONFIRMED')
@@ -881,7 +894,7 @@ class BinanceTradingClient:
             position_size=None, is_long=None, protection_link_id=None, remove_take_profit=False,
             _redis=None, _lease=None, _wallet=None,
             minimum_take_profit_distance=None, audit_take_profit_distance=None, allowed_protection_ids=None):
-        """Cancel/confirm old protection, then protect the full observed position.
+        """Confirm replacement protection before cancelling old orders.
 
         Stable client IDs and observation before submission make recovery safe.
         An unknown POST is never blindly submitted a second time.
@@ -971,26 +984,8 @@ class BinanceTradingClient:
             result.update(status='protected', sl_order_id=sl[0]['algoId'], tp_order_id=tp[0]['algoId'],
                 stop_loss_trigger=str(stop_loss_price),take_profit_trigger=str(take_profit_price))
             return result
-        # A partially accepted pair from this exact intent is retained on recovery.
-        keep = {str(item['algoId']) for item in old_orders
-            if item.get('clientAlgoId') in {f'SL_{link}', f'TP_{link}'}
-            and (matches(item, stop_loss_price, 'STOP_MARKET') or matches(item, take_profit_price, 'TAKE_PROFIT_MARKET'))}
-        for item in old_orders:
-            algo_id = item.get('algoId')
-            if algo_id is None:
-                raise RuntimeError('Old protection has no cancellable identity')
-            if str(algo_id) not in keep:
-                try:
-                    if not _lease.owned():
-                        raise RuntimeError('Protection lease lost')
-                    self.cancel_algo_order(symbol=symbol, algo_id=int(algo_id))
-                except Exception:
-                    # Cancellation may have reached the exchange; observation below decides.
-                    pass
-                result['cancelled_algo_order_ids'].append(int(algo_id))
-        confirmed = [item for item in self.get_open_algo_orders(symbol=symbol) if protective(item)]
-        if any(str(item.get('algoId')) not in keep for item in confirmed):
-            raise RuntimeError('Old protection cancellation is unconfirmed; no replacement submitted')
+        # Preserve old protection until both replacements are confirmed.
+        confirmed=old_orders
         for prefix, trigger, kind, key in (
             ('SL', stop_loss_price, 'STOP_MARKET', 'sl_order_id'),
             ('TP', take_profit_price, 'TAKE_PROFIT_MARKET', 'tp_order_id')):
@@ -1030,9 +1025,26 @@ class BinanceTradingClient:
             final = [item for item in self.get_open_algo_orders(symbol=symbol) if protective(item)]
         except Exception as query_error:
             raise BinanceOrderStateUnknown('Protection pair observation is unavailable') from query_error
-        if not (len(final) == 2 and sum(matches(item, stop_loss_price, 'STOP_MARKET') for item in final) == 1
-                and sum(matches(item, take_profit_price, 'TAKE_PROFIT_MARKET') for item in final) == 1):
+        expected={str(result['sl_order_id']),str(result['tp_order_id'])}
+        if not (any(str(item['algoId'])==str(result['sl_order_id']) and matches(item,stop_loss_price,'STOP_MARKET') for item in final)
+                and any(str(item['algoId'])==str(result['tp_order_id']) and matches(item,take_profit_price,'TAKE_PROFIT_MARKET') for item in final)):
             raise BinanceOrderStateUnknown('Full-position protection pair could not be confirmed')
+        current=next((item for item in self.get_positions() if item['symbol']==symbol),None)
+        if not current or decimal(current['szi'])!=decimal(position['szi']):
+            raise BinanceOrderStateUnknown('Position changed before protection replacement')
+        for item in final:
+            oid=str(item['algoId'])
+            if oid in expected:
+                continue
+            if oid not in allowed_protection_ids and item.get('clientAlgoId') not in {f'SL_{link}',f'TP_{link}'}:
+                raise ValueError('LIVE_EXTERNAL_PROTECTION_CONFLICT')
+            if not _lease.owned():
+                raise ValueError('LIVE_PROTECTION_LEASE_LOST')
+            self.cancel_algo_order(symbol,int(oid))
+            result['cancelled_algo_order_ids'].append(int(oid))
+        final=[item for item in self.get_open_algo_orders(symbol=symbol) if protective(item)]
+        if len(final)!=2 or {str(item['algoId']) for item in final}!=expected:
+            raise BinanceOrderStateUnknown('Old protection cancellation is unconfirmed')
         if not _lease.owned():
             raise ValueError('LIVE_PROTECTION_LEASE_LOST')
         current=next((item for item in self.get_positions() if item['symbol']==symbol),None)

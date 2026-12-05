@@ -466,3 +466,71 @@ class NativeExecutionTest(TestCase):
             self.assertEqual(binance_equity_settlement({},BINANCE,obs,projection,100*86400)['reason'],
                              'NATIVE_SETTLEMENT_WINDOW_UNAVAILABLE')
             reader.assert_not_called()
+
+    def test_existing_adapters_submit_original_native_request(self):
+        from services.trading_engines.live_exchange_adapters import (
+            Adapter,BinanceAdaptiveAdapter,HyperliquidAdaptiveAdapter)
+        bn=equity_native_contract({**BINANCE,'contract_multiplier':1},BINANCE_ROW)
+        hl=equity_native_contract(HL,META)
+        for adapter_type,contract in ((BinanceAdaptiveAdapter,bn),(HyperliquidAdaptiveAdapter,hl)):
+            adapter=object.__new__(adapter_type)
+            Adapter.__init__(adapter,{'exchange':contract['venue'],'canonical_identity_digest':'fixture'},
+                             {},Mock(),owned_protection_ids=set(),contract=contract)
+            adapter.client=Mock()
+            adapter.exchange=Mock()
+            adapter.protect=Mock(return_value={'status':'protected'})
+            adapter.client.submit_ioc.return_value={'order_id':1,'executed_qty':'1','status':'FILLED'}
+            adapter.exchange.update_leverage.return_value={'status':'ok'}
+            symbol=contract['symbol']
+            request=prepare_equity_ioc(contract,'buy',1,100,.001,'id-1',closing=False)
+            intent={'leverage':1,'prior_position_quantity':'0','stop_loss':90,'take_profit':120}
+            with patch('services.trading_engines.live_exchange_adapters.observe_order',
+                       return_value={'order_id':'1','filled_quantity':'1','status':'filled'}) as observe:
+                result=adapter.submit(symbol,'buy',1,100,intent,'id-1',.001,False,native_request=request)
+                self.assertTrue(result['protected'])
+                if contract['venue']=='binance':
+                    adapter.client.submit_ioc.assert_called_once_with(symbol,request['parameters'],leverage=1)
+                else:
+                    adapter.exchange.order.assert_called_once()
+                    self.assertEqual(adapter.exchange.order.call_args.args[:4],(symbol,True,1.,float(request['limit_price'])))
+                    observe.assert_called_once_with('hyperliquid',{},symbol,'id-1',native=True)
+            adapter.protect.reset_mock()
+            adapter.client.submit_ioc.reset_mock()
+            adapter.exchange.order.reset_mock()
+            reduction=prepare_equity_ioc(contract,'sell',1,100,.001,'id-2',closing=True)
+            with patch('services.trading_engines.live_exchange_adapters.observe_order',
+                       return_value={'order_id':'2','filled_quantity':'1','status':'filled'}):
+                result=adapter.submit(symbol,'sell',1,100,{**intent,'prior_position_quantity':'2'},'id-2',.001,True,native_request=reduction)
+            self.assertTrue(result['protected'])
+            self.assertEqual(adapter.protect.call_args.args[:3],(symbol,Decimal(1),True))
+
+    def test_binance_replacement_keeps_old_pair_until_new_pair_observed(self):
+        client=object.__new__(BinanceTradingClient)
+        client.native_symbol='NVDAUSDT'
+        client.get_positions=Mock(return_value=[{'symbol':'NVDAUSDT','szi':'2','entry_px':'100'}])
+        client._get_precision=Mock(return_value=BinanceTradingClient.precision_from_symbol(BINANCE_ROW))
+        old=[{'algoId':1,'clientAlgoId':'old-sl','side':'SELL','reduceOnly':True,'type':'STOP_MARKET','quantity':'1','triggerPrice':'90'},
+             {'algoId':2,'clientAlgoId':'old-tp','side':'SELL','reduceOnly':True,'type':'TAKE_PROFIT_MARKET','quantity':'1','triggerPrice':'120'}]
+        orders=list(old);events=[]
+        client.get_open_algo_orders=Mock(side_effect=lambda **kw:list(orders))
+        def place(**kw):
+            oid=len(orders)+1
+            orders.append({'algoId':oid,'clientAlgoId':kw['client_algo_id'],'side':kw['side'],
+                'reduceOnly':True,'type':kw['order_type'],'quantity':str(kw['quantity']),'triggerPrice':str(kw['stop_price'])})
+            events.append(('place',oid))
+            return {'algo_id':oid,'status':'NEW'}
+        def cancel(symbol,oid):
+            events.append(('cancel',oid));orders[:]=[o for o in orders if o['algoId']!=oid]
+        client.place_stop_order=Mock(side_effect=place)
+        client.cancel_algo_order=Mock(side_effect=cancel)
+        result=client._replace_position_protection('NVDAUSDT',90,120,position_size=2,is_long=True,
+                protection_link_id='id-1',_redis=Mock(),_lease=Mock(),_wallet='fixture',allowed_protection_ids={'1','2'})
+        self.assertEqual(result['status'],'protected')
+        self.assertEqual(events,[('place',3),('place',4),('cancel',1),('cancel',2)])
+        orders[:]=old
+        events.clear()
+        client.place_stop_order.side_effect=[{'algo_id':3,'status':'NEW'},RuntimeError('test failure')]
+        with self.assertRaises(RuntimeError):
+            client._replace_position_protection('NVDAUSDT',90,120,position_size=2,is_long=True,
+                protection_link_id='id-2',_redis=Mock(),_lease=Mock(),_wallet='fixture',allowed_protection_ids={'1','2'})
+        self.assertEqual(events,[])

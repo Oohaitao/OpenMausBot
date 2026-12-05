@@ -85,7 +85,7 @@ def _hyperliquid_address(wallet):
     return address
 
 
-def _binance_positions(wallet):
+def _binance_positions(wallet,*,native=False):
     data = _binance_reader(wallet, synchronize=True)(BINANCE_POSITION_RISK)
     if not isinstance(data, list):
         raise ValueError('BINANCE_POSITION_RESPONSE_INVALID')
@@ -94,7 +94,7 @@ def _binance_positions(wallet):
     for value in data:
         quantity = _number(value['positionAmt'])
         if quantity:
-            symbol = value['symbol'].removesuffix('USDT')
+            symbol = value['symbol'] if native else value['symbol'].removesuffix('USDT')
             result.append(_position(
                 'binance', value['symbol'] + ':' + value.get('positionSide', 'BOTH'), symbol, quantity,
                 _number(value.get('entryPrice')), _number(value.get('markPrice')),
@@ -104,11 +104,11 @@ def _binance_positions(wallet):
     return {'status': 'available', 'items': result}
 
 
-def _hyperliquid_positions(wallet):
+def _hyperliquid_positions(wallet,*,native=False,dexes=('','xyz')):
     address = _hyperliquid_address(wallet)
     result = []
     status = 'available'
-    for dex in ('', 'xyz'):
+    for dex in dexes:
         try:
             data = _hyperliquid_info('clearinghouseState', address, dex)
             observed_at = datetime.now(timezone.utc).isoformat()
@@ -119,7 +119,7 @@ def _hyperliquid_positions(wallet):
                     notional = _number(value.get('positionValue'))
                     mark = abs(notional / quantity) if notional is not None else None
                     coin = value['coin']
-                    symbol = coin.split(':', 1)[-1].upper() if coin.lower().startswith('xyz:') else coin
+                    symbol = coin if native else (coin.split(':', 1)[-1].upper() if coin.lower().startswith('xyz:') else coin)
                     result.append(_position(
                         'hyperliquid', dex + ':' + coin, symbol, quantity, _number(value.get('entryPx')),
                         mark, _number(value.get('unrealizedPnl')), _number(value.get('liquidationPx')),
@@ -132,11 +132,12 @@ def _hyperliquid_positions(wallet):
     return {'status': status, 'items': result}
 
 
-def observe_positions(source, wallet):
+def observe_positions(source, wallet, *, native=False, dexes=('','xyz')):
     if wallet is None:
         return {'status': 'not_configured', 'items': []}
     try:
-        return _hyperliquid_positions(wallet) if source == 'hyperliquid' else _binance_positions(wallet)
+        return (_hyperliquid_positions(wallet,native=native,dexes=dexes) if source == 'hyperliquid'
+                else _binance_positions(wallet,native=native))
     except (requests.RequestException, OSError, KeyError, TypeError, ValueError, InvalidToken, InvalidOperation) as error:
         log.warning('Position observation unavailable for %s: %s', source, type(error).__name__)
         return {'status': 'unavailable', 'items': []}
