@@ -4,7 +4,7 @@ import {
   AreaSeries, CandlestickSeries, ColorType, HistogramSeries, LineSeries, PriceScaleMode,
   createChart, createSeriesMarkers, type SeriesMarker, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { QuantCandle, QuantMarketChart, QuantMarketEvidence } from "../../../shared/quant-market";
+import type { QuantCandle, QuantEquityBar, QuantMarketChart, QuantMarketEvidence } from "../../../shared/quant-market";
 import { useColorScheme } from "@/lib/color-scheme";
 
 export const CHART_TYPES = ["candles", "line", "area"] as const;
@@ -169,4 +169,53 @@ export function MarketChart({ data, comparison, type, overlays, evidence, marker
   }, [comparison, data, evidence, levels, locale, log, markers, onInspect, overlays, theme, type, signalTimes]);
 
   return <div ref={host} role="img" aria-label={label} className="h-[300px] w-full sm:h-[380px]" />;
+}
+
+export function EquityCandlesChart({ klines, label, locale, onInspect }: {
+  klines: QuantEquityBar[];
+  label: string;
+  locale: string;
+  onInspect: (bar: QuantEquityBar | null) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const theme = useColorScheme();
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element || klines.length === 0) return;
+    const style = getComputedStyle(element);
+    const color = (name: string) => style.getPropertyValue("--color-" + name).trim();
+    const background = color("card");
+    const grid = color("hairline");
+    const ink = color("ink-secondary");
+    const up = color("success");
+    const down = color("danger");
+    const chart = createChart(element, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: background }, textColor: ink },
+      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+      rightPriceScale: { borderColor: grid },
+      timeScale: { borderColor: grid, timeVisible: true },
+      localization: { locale },
+    });
+    const byTime = new Map(klines.map((bar) => [bar.timestamp, bar]));
+    const candles = chart.addSeries(CandlestickSeries, {
+      upColor: up, downColor: down, borderUpColor: up, borderDownColor: down, wickUpColor: up, wickDownColor: down,
+    });
+    candles.setData(klines.map((bar) => ({
+      time: bar.timestamp as UTCTimestamp, open: bar.open, high: bar.high, low: bar.low, close: bar.close,
+    })));
+    if (klines.some((bar) => bar.volume != null)) {
+      const volume = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, 1);
+      volume.setData(klines.flatMap((bar) => bar.volume == null ? [] : [{
+        time: bar.timestamp as UTCTimestamp, value: bar.volume, color: bar.close >= bar.open ? up : down,
+      }]));
+      chart.panes().forEach((pane, index) => pane.setStretchFactor(index === 0 ? 4 : 1));
+    }
+    chart.timeScale().fitContent();
+    chart.subscribeCrosshairMove(({ time }) => onInspect(typeof time === "number" ? byTime.get(time) ?? null : null));
+    return () => { chart.remove(); };
+  }, [klines, locale, onInspect, theme]);
+
+  return <div ref={host} role="img" aria-label={label} className="h-[300px] w-full sm:h-[360px]" />;
 }

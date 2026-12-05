@@ -2,15 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCw, ChevronDown, Check } from "lucide-react";
 import {
   QUANT_MARKET_TYPES, QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantCandle,
-  type QuantInstrument, type QuantInstrumentCatalog, type QuantInstrumentType, type QuantLiveMarket,
-  type QuantMarketCatalog, type QuantMarketChart, type QuantMarketEvidence, type QuantMarketSnapshot,
-  type QuantMarketTicker, type QuantMarketType, type QuantPeriod, type QuantSource,
+  type QuantEquityBar, type QuantEquityInstrumentData, type QuantInstrument, type QuantInstrumentCatalog,
+  type QuantInstrumentType, type QuantLiveMarket, type QuantMarketCatalog, type QuantMarketChart,
+  type QuantMarketEvidence, type QuantMarketSession, type QuantMarketSnapshot, type QuantMarketTicker,
+  type QuantMarketType, type QuantPeriod, type QuantSource,
 } from "../../../shared/quant-market";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageActions, ToolPageHeader } from "@/components/ToolPageShell";
 import { MessageBoundary } from "@/components/MessageBoundary";
 import { intlLocale, t } from "@/lib/i18n";
+import { api, ApiError } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
-import { CHART_TYPES, MarketChart, OVERLAYS, type ChartType, type Overlay } from "./MarketChart";
+import { CHART_TYPES, EquityCandlesChart, MarketChart, OVERLAYS, type ChartType, type Overlay } from "./MarketChart";
 import {
   QUANT_PAGES, QuantMarketContext, quantHref, readMarketFilters, saveMarketFilters,
   useQuantMarketState, useQuantPage, PORTFOLIO_TABS, readPortfolioTab, portfolioHref,
@@ -24,6 +26,9 @@ import { SignalWorkspace } from "./SignalWorkspace";
 import { QuantDiagnostics } from "./QuantDiagnostics";
 import { QuantResearchSettings } from "./QuantResearchSettings";
 import { AttributionWorkspace, ExchangeWorkspace, MarketAccountPositions, ManualTradingWorkspace, PortfolioWorkspace, RiskWorkspace, TraderWorkspace } from "./TradingWorkspaces";
+import { UsEquityFactorWorkspace, UsEquityMacroWorkspace, UsEquitySettingsWorkspace, UsEquityStrategyWorkspace } from "./UsEquityResearchWorkspaces";
+import { UsEquityExchangesWorkspace, UsEquityManualTradingWorkspace, UsEquityPortfolioWorkspace, UsEquityRiskWorkspace } from "./UsEquityTradingWorkspaces";
+import { QuantAgentHall } from "./QuantAgentHall";
 import { useQuantQuery,useQuantStream } from "./query";
 
 const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
@@ -155,9 +160,20 @@ export function QuantPage() {
       </nav>
       <div className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6">
         <MessageBoundary key={`${market}:${page}`} fallbackText={t("quant.unavailable")}>
-          {market === "US_EQUITY" ? (
-            page === "market" ? <UsEquityMarketWorkspace /> : <UsEquityPendingWorkspace page={page} />
-          ) : <>
+          {market === "US_EQUITY" ? <>
+            {page === "market" && <UsEquityMarketWorkspace />}
+            {page === "collection" && <UsEquityCollectionWorkspace />}
+            {page === "factors" && <UsEquityFactorWorkspace />}
+            {page === "strategy" && <UsEquityStrategyWorkspace />}
+            {page === "macro" && <UsEquityMacroWorkspace />}
+            {page === "settings" && <UsEquitySettingsWorkspace />}
+            {page === "portfolio" && <UsEquityPortfolioWorkspace tab={portfolioTab} />}
+            {page === "manual" && <UsEquityManualTradingWorkspace />}
+            {page === "risk" && <UsEquityRiskWorkspace />}
+            {page === "exchanges" && <UsEquityExchangesWorkspace />}
+            {page === "trader" && <QuantAgentHall market="US_EQUITY" />}
+            {(page === "signals" || page === "attribution" || page === "diagnostics") && <UsEquityPendingWorkspace page={page} />}
+          </> : <>
             {page === "market" && <MarketWorkspace />}
             {page === "factors" && <FactorWorkspace />}
             {page === "collection" && <CollectionWorkspace />}
@@ -166,7 +182,7 @@ export function QuantPage() {
             {page === "manual" && <ManualTradingWorkspace />}
             {page === "macro" && <MacroWorkspace />}
             {page === "signals" && <SignalWorkspace />}
-            {page === "trader" && <TraderWorkspace />}
+            {page === "trader" && <div className="space-y-6"><QuantAgentHall market="CRYPTO" /><TraderWorkspace /></div>}
             {page === "attribution" && <AttributionWorkspace />}
             {page === "exchanges" && <ExchangeWorkspace />}
             {page === "risk" && <RiskWorkspace />}
@@ -179,9 +195,51 @@ export function QuantPage() {
   </ToolPage>;
 }
 
+const EQUITY_DATA_LISTS = ["klines"] as const;
+const EQUITY_COLLECTION_LISTS = ["instruments", "backfill_tasks"] as const;
+const EQUITY_MINUTES = ["60", "240", "720", "1440"] as const;
+
+type EquityCollectionStatus = {
+  market_type: "US_EQUITY";
+  as_of: number;
+  days: number;
+  worker: Record<string, unknown> | null;
+  catalog: Record<string, unknown> | null;
+  instruments: Array<{
+    instrument: QuantInstrument;
+    coverage: { instrument_id: string; records: number; latest: number | null } | null;
+    collection: Record<string, unknown> | null;
+  }>;
+  backfill_tasks: Array<{
+    id: number;
+    instrument_id: string;
+    start_at: number;
+    end_at: number;
+    next_at: number;
+    status: string;
+    bars_observed: number | null;
+    error_message: string | null;
+    updated_at: number | null;
+    progress: number;
+    coverage_confirmed: false;
+  }>;
+};
+
+function numericField(record: Record<string, unknown> | null | undefined, ...keys: string[]): number | null {
+  if (!record) return null;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
+  }
+  return null;
+}
+
 function UsEquityMarketWorkspace() {
-  const [product, setProduct] = useState<QuantInstrumentType>("TOKENIZED_EQUITY");
+  const [product, setProduct] = useState<QuantInstrumentType>("PERPETUAL");
   const [selectedId, setSelectedId] = useState("");
+  const [minutes, setMinutes] = useState<typeof EQUITY_MINUTES[number]>("240");
+  const [hover, setHover] = useState<QuantEquityBar | null>(null);
   const [revision, refresh] = useState(0);
   const catalogQuery = useQuantQuery<QuantInstrumentCatalog>(
     `${MARKET_API}/instruments?market_type=US_EQUITY`, revision, INSTRUMENT_LISTS,
@@ -190,36 +248,66 @@ function UsEquityMarketWorkspace() {
   const visibleProducts = US_EQUITY_PRODUCTS.filter((item) =>
     item !== "SPOT" || Boolean(catalog?.instruments.some((entry) => entry.instrument_type === "SPOT")),
   );
-  const activeProduct = visibleProducts.includes(product) ? product : "TOKENIZED_EQUITY";
+  const activeProduct = visibleProducts.includes(product) ? product : "PERPETUAL";
   const instruments = (catalog?.instruments ?? []).filter((entry) => entry.instrument_type === activeProduct);
   const selected: QuantInstrument | undefined = instruments.find((entry) => entry.instrument_id === selectedId) ?? instruments[0];
+  const dataPath = selected
+    ? `${MARKET_API}/instrument-data?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: selected.instrument_id, minutes })}`
+    : null;
+  const sessionPath = selected
+    ? `${MARKET_API}/session?${new URLSearchParams({ market_type: "US_EQUITY", instrument_id: selected.instrument_id })}`
+    : null;
+  const dataQuery = useQuantQuery<QuantEquityInstrumentData>(dataPath, revision, EQUITY_DATA_LISTS, 30_000);
+  const sessionQuery = useQuantQuery<QuantMarketSession>(sessionPath, revision, NO_LISTS, 60_000);
+  const data = dataQuery?.data;
+  const session = sessionQuery?.data ?? data?.session;
   const unavailable = t("quant.usEquity.statusUnavailable");
   const locale = intlLocale();
   const numeric = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 });
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 });
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
-  const time = (value: number | null | undefined) => value == null ? "—" : dates.format(value * 1_000);
+  const num = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? unavailable : numeric.format(value);
+  const pct = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? unavailable : percent.format(value);
+  const time = (value: number | null | undefined) => value == null ? unavailable : dates.format(value * 1_000);
   const catalogStatus = catalog ? t(INSTRUMENT_STATUS_LABELS[catalog.status]) : unavailable;
+
+  const markPrice = numericField(data?.metrics, "mark_price", "markPrice") ?? numericField(data?.ticker, "mark_price", "markPrice");
+  const oraclePrice = numericField(data?.metrics, "oracle_price", "oraclePrice", "index_price") ?? numericField(data?.ticker, "oracle_price", "index_price");
+  const fundingRate = numericField(data?.metrics, "funding_rate", "funding") ?? numericField(data?.ticker, "funding_rate");
+  const refPrice = numericField(data?.basis, "reference_price", "stock_price_usd");
+  const basisText = data?.basis && data.basis.basis != null
+    ? `${percent.format(data.basis.basis)} (${data.basis.status})`
+    : data?.basis?.status ? `${unavailable} (${data.basis.status})` : unavailable;
+  const sessionText = session?.session_status
+    ? `${session.session_status}${session.trade_date ? ` · ${session.trade_date}` : ""}`
+    : unavailable;
+  const freshnessText = data?.observed_at != null
+    ? `${time(data.observed_at)}${data.stale ? ` · ${t("quant.stale")}` : ""}`
+    : selected ? time(selected.observed_at) : unavailable;
+  const priceText = data?.price != null ? `${numeric.format(data.price)}${data.price_kind ? ` (${data.price_kind})` : ""}` : unavailable;
+
   const quoteMetrics: Array<[string, string]> = activeProduct === "EQUITY_REFERENCE" ? [
-    [t("quant.usEquity.referencePrice"), unavailable],
-    [t("quant.usEquity.underlyingSession"), unavailable],
-    [t("quant.usEquity.freshness"), selected ? time(selected.observed_at) : unavailable],
+    [t("quant.usEquity.referencePrice"), priceText],
+    [t("quant.usEquity.underlyingSession"), sessionText],
+    [t("quant.usEquity.freshness"), freshnessText],
   ] : activeProduct === "PERPETUAL" ? [
-    [t("quant.usEquity.tokenPrice"), unavailable],
-    [t("quant.markPrice"), unavailable],
-    [t("quant.oraclePrice"), unavailable],
-    [t("quant.usEquity.basis"), unavailable],
-    [t("quant.funding"), unavailable],
-    [t("quant.usEquity.underlyingSession"), unavailable],
-    [t("quant.usEquity.venueSession"), unavailable],
-    [t("quant.usEquity.freshness"), selected ? time(selected.observed_at) : unavailable],
+    [t("quant.usEquity.tokenPrice"), priceText],
+    [t("quant.markPrice"), num(markPrice)],
+    [t("quant.oraclePrice"), num(oraclePrice)],
+    [t("quant.usEquity.basis"), basisText],
+    [t("quant.funding"), pct(fundingRate)],
+    [t("quant.usEquity.venueSession"), sessionText],
+    [t("quant.usEquity.freshness"), freshnessText],
   ] : [
-    [t("quant.usEquity.tokenPrice"), unavailable],
-    [t("quant.usEquity.referencePrice"), unavailable],
-    [t("quant.usEquity.basis"), unavailable],
-    [t("quant.usEquity.underlyingSession"), unavailable],
-    [t("quant.usEquity.venueSession"), unavailable],
-    [t("quant.usEquity.freshness"), selected ? time(selected.observed_at) : unavailable],
+    [t("quant.usEquity.tokenPrice"), priceText],
+    [t("quant.usEquity.referencePrice"), num(refPrice)],
+    [t("quant.usEquity.basis"), basisText],
+    [t("quant.usEquity.venueSession"), sessionText],
+    [t("quant.usEquity.freshness"), freshnessText],
   ];
+
+  const klines = data?.klines ?? [];
+  const activeBar = hover && klines.includes(hover) ? hover : klines.at(-1);
 
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -227,26 +315,35 @@ function UsEquityMarketWorkspace() {
         <h2 className="text-lg font-semibold text-ink">{t("quant.market")}</h2>
         <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
         <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary">{catalogStatus}</span>
+        {data?.stale && <span className="rounded-md border border-warning/40 bg-card px-2 py-0.5 text-xs text-warning">{t("quant.stale")}</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label={t("quant.usEquity.productType")} className="inline-flex flex-wrap gap-1 rounded-lg border border-hairline bg-card p-0.5">
           {visibleProducts.map((item) => <button key={item} type="button" aria-pressed={activeProduct === item}
-            onClick={() => { setProduct(item); setSelectedId(""); }}
+            onClick={() => { setProduct(item); setSelectedId(""); setHover(null); }}
             className="min-h-9 rounded-md px-3 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus">
             {t(US_EQUITY_PRODUCT_LABELS[item])}
           </button>)}
         </div>
+        <select aria-label={t("quant.period")} className={CONTROL} value={minutes}
+          onChange={(event) => setMinutes(event.target.value as typeof minutes)}>
+          {EQUITY_MINUTES.map((item) => <option key={item} value={item}>{item}m</option>)}
+        </select>
         <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
           <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
         </button>
       </div>
     </div>
-    {catalogQuery?.error && <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{catalogQuery.error}</p>}
+    {(catalogQuery?.error || dataQuery?.error || sessionQuery?.error) && (
+      <p role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
+        {catalogQuery?.error || dataQuery?.error || sessionQuery?.error}
+      </p>
+    )}
     {!catalogQuery && <p role="status" className="text-sm text-ink-secondary">{t("quant.loading")}</p>}
     {instruments.length > 0 ? <div className="space-y-4">
       <label className="flex w-fit max-w-full flex-col gap-1 text-xs text-ink-secondary">
         {t("quant.symbol")}
-        <select className={CONTROL} value={selected?.instrument_id ?? ""} onChange={(event) => setSelectedId(event.target.value)}>
+        <select className={CONTROL} value={selected?.instrument_id ?? ""} onChange={(event) => { setSelectedId(event.target.value); setHover(null); }}>
           {instruments.map((entry) => <option key={entry.instrument_id} value={entry.instrument_id} translate="no">
             {entry.venue_symbol} · {entry.venue}{entry.dex ? ` (${entry.dex})` : ""}
           </option>)}
@@ -263,15 +360,184 @@ function UsEquityMarketWorkspace() {
     </div> : catalogQuery?.data && <p role="status" className="rounded-xl border border-hairline bg-card px-4 py-3 text-sm text-ink-secondary">
       {catalog?.status === "unavailable" ? t("quant.usEquity.awaitingMarketData") : t("quant.usEquity.noInstruments")} · {t("quant.usEquity.shadowDefaultNotice")}
     </p>}
+
     <dl className="grid grid-cols-2 gap-4 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-3 lg:grid-cols-4">
       {quoteMetrics.map(([label, value]) => <div key={label} className="min-w-0">
         <dt className="text-xs text-ink-secondary">{label}</dt>
-        <dd className="mt-1 font-medium text-ink-secondary tabular-nums">{value}</dd>
+        <dd className="mt-1 font-medium text-ink tabular-nums">{value}</dd>
       </div>)}
     </dl>
-    <div className="flex min-h-48 items-center justify-center rounded-xl border border-hairline bg-card p-6 text-center text-sm text-ink-secondary">
+
+    {klines.length > 0 ? <div className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-secondary tabular-nums">
+        <span className="font-semibold text-ink" translate="no">{selected?.venue_symbol} · 1m ({klines.length})</span>
+        {activeBar && <span className="flex flex-wrap gap-3">
+          <span>{time(activeBar.timestamp)}</span>
+          <span>O {numeric.format(activeBar.open)}</span>
+          <span>H {numeric.format(activeBar.high)}</span>
+          <span>L {numeric.format(activeBar.low)}</span>
+          <span>C {numeric.format(activeBar.close)}</span>
+          {activeBar.session_status && <span translate="no">{activeBar.session_status}</span>}
+        </span>}
+      </div>
+      <EquityCandlesChart klines={klines} locale={locale} onInspect={setHover}
+        label={`${selected?.venue_symbol ?? "US_EQUITY"} 1m`} />
+      <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+        <thead className="border-y border-hairline text-ink-secondary"><tr>
+          <th className="p-2 text-start">{t("quant.time")}</th>
+          <th className="p-2 text-end">{t("quant.open")}</th>
+          <th className="p-2 text-end">{t("quant.high")}</th>
+          <th className="p-2 text-end">{t("quant.low")}</th>
+          <th className="p-2 text-end">{t("quant.close")}</th>
+          <th className="p-2 text-end">{t("quant.volume")}</th>
+          <th className="p-2 text-start">{t("quant.usEquity.venueSession")}</th>
+        </tr></thead>
+        <tbody className="divide-y divide-hairline">{klines.slice(-10).reverse().map((bar) => <tr key={bar.timestamp}>
+          <td className="p-2">{time(bar.timestamp)}</td>
+          <td className="p-2 text-end">{numeric.format(bar.open)}</td>
+          <td className="p-2 text-end">{numeric.format(bar.high)}</td>
+          <td className="p-2 text-end">{numeric.format(bar.low)}</td>
+          <td className="p-2 text-end">{numeric.format(bar.close)}</td>
+          <td className="p-2 text-end">{bar.volume == null ? "—" : numeric.format(bar.volume)}</td>
+          <td className="p-2 text-xs" translate="no">{bar.session_status ?? "—"}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </div> : <div className="flex min-h-44 items-center justify-center rounded-xl border border-hairline bg-card p-6 text-center text-sm text-ink-secondary">
       {t("quant.usEquity.noChartData")}
+    </div>}
+
+    {data?.orderbook && <section className="space-y-2 rounded-xl border border-hairline bg-card p-4">
+      <h3 className="font-semibold text-ink">{t("collection.orderbook")}</h3>
+      <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-4">
+        <div><dt className="text-xs text-ink-secondary">{t("quant.bestBid")}</dt><dd>{num(numericField(data.orderbook, "best_bid", "best_bid_avg"))}</dd></div>
+        <div><dt className="text-xs text-ink-secondary">{t("quant.bestAsk")}</dt><dd>{num(numericField(data.orderbook, "best_ask", "best_ask_avg"))}</dd></div>
+        <div><dt className="text-xs text-ink-secondary">{t("quant.spread")}</dt><dd>{num(numericField(data.orderbook, "spread_bps", "spread_avg"))}</dd></div>
+        <div><dt className="text-xs text-ink-secondary">{t("quant.usEquity.freshness")}</dt><dd>{time(numericField(data.orderbook, "observed_at"))}</dd></div>
+      </dl>
+    </section>}
+  </section>;
+}
+
+function UsEquityCollectionWorkspace() {
+  const [days, setDays] = useState<"1" | "7" | "30">("7");
+  const [backfillInstrument, setBackfillInstrument] = useState("");
+  const [backfillDays, setBackfillDays] = useState<1 | 3 | 7 | 30>(7);
+  const [revision, refresh] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const statusQuery = useQuantQuery<EquityCollectionStatus>(
+    `/api/quant/collection/equity-status?market_type=US_EQUITY&days=${days}`, revision, EQUITY_COLLECTION_LISTS, 15_000,
+  );
+  const data = statusQuery?.data;
+  const locale = intlLocale();
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" });
+  const time = (value: number | null | undefined) => value == null ? "—" : dates.format(value * 1_000);
+  const selectedId = backfillInstrument || data?.instruments[0]?.instrument.instrument_id || "";
+
+  async function enqueueBackfill() {
+    if (!selectedId) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const reply = await api<{ status?: string; id?: number; start_at?: number; end_at?: number }>("/api/quant/collection/equity-backfill", {
+        method: "POST",
+        body: JSON.stringify({ market_type: "US_EQUITY", instrument_id: selectedId, days: backfillDays }),
+      });
+      setNotice(`${reply.status ?? "QUEUED"} #${reply.id ?? "—"} (${time(reply.start_at)} – ${time(reply.end_at)})`);
+      refresh((n) => n + 1);
+    } catch (failure) {
+      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="mx-auto max-w-7xl space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold text-ink">{t("collection.title")}</h2>
+        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label={t("collection.range")} className={CONTROL} value={days} onChange={(event) => setDays(event.target.value as typeof days)}>
+          {(["1", "7", "30"] as const).map((item) => <option key={item} value={item}>{t("collection.days", { count: item })}</option>)}
+        </select>
+        <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
+          <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+        </button>
+      </div>
     </div>
+    {(statusQuery?.error || error) && <p role="alert" className="text-sm text-danger">{error || statusQuery?.error}</p>}
+    {notice && <p role="status" className="rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-ink">{notice}</p>}
+    {data && <>
+      <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="font-semibold text-ink">{t("collection.backfill")}</h3>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.symbol")}
+            <select className={CONTROL} value={selectedId} onChange={(event) => setBackfillInstrument(event.target.value)}>
+              {!selectedId && <option value="">—</option>}
+              {data.instruments.map(({ instrument }) => <option key={instrument.instrument_id} value={instrument.instrument_id} translate="no">
+                {instrument.venue_symbol} · {instrument.venue} ({instrument.instrument_type})
+              </option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("collection.range")}
+            <select className={CONTROL} value={backfillDays} onChange={(event) => setBackfillDays(Number(event.target.value) as typeof backfillDays)}>
+              {([1, 3, 7, 30] as const).map((item) => <option key={item} value={item}>{t("collection.days", { count: String(item) })}</option>)}
+            </select>
+          </label>
+          <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !selectedId} onClick={() => void enqueueBackfill()}>
+            {t("collection.backfill")}
+          </button>
+        </div>
+        <p className="text-xs text-ink-secondary">
+          {t("collection.cutoff")}: {time(data.as_of)} · worker: {data.worker ? "present" : "unavailable"} · catalog: {data.catalog ? "present" : "unavailable"}
+        </p>
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="font-semibold text-ink">{t("collection.coverage")} ({data.instruments.length})</h3>
+        {data.instruments.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+          <thead className="border-y border-hairline text-ink-secondary"><tr>
+            <th className="p-2 text-start">{t("quant.symbol")}</th>
+            <th className="p-2 text-start">{t("quant.venue")}</th>
+            <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
+            <th className="p-2 text-end">{t("collection.records")}</th>
+            <th className="p-2 text-start">{t("collection.observed")}</th>
+          </tr></thead>
+          <tbody className="divide-y divide-hairline">{data.instruments.map(({ instrument, coverage }) => <tr key={instrument.instrument_id}>
+            <td className="p-2 font-medium" translate="no">{instrument.venue_symbol}</td>
+            <td className="p-2 text-xs" translate="no">{instrument.venue}{instrument.dex ? ` (${instrument.dex})` : ""}</td>
+            <td className="p-2 text-xs" translate="no">{instrument.instrument_type}</td>
+            <td className="p-2 text-end">{coverage?.records ?? 0}</td>
+            <td className="p-2">{time(coverage?.latest)}</td>
+          </tr>)}</tbody>
+        </table></div> : <p className="text-sm text-ink-secondary">{t("quant.usEquity.noInstruments")}</p>}
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
+        <h3 className="font-semibold text-ink">{t("collection.tasks")} ({data.backfill_tasks.length})</h3>
+        {data.backfill_tasks.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+          <thead className="border-y border-hairline text-ink-secondary"><tr>
+            <th className="p-2 text-start">#</th>
+            <th className="p-2 text-start">{t("quant.symbol")}</th>
+            <th className="p-2 text-start">{t("trading.state")}</th>
+            <th className="p-2 text-end">%</th>
+            <th className="p-2 text-end">{t("collection.records")}</th>
+            <th className="p-2 text-start">{t("collection.observed")}</th>
+          </tr></thead>
+          <tbody className="divide-y divide-hairline">{data.backfill_tasks.map((task) => <tr key={task.id}>
+            <td className="p-2">{task.id}</td>
+            <td className="p-2 text-xs" translate="no">{task.instrument_id}</td>
+            <td className="p-2 text-xs" translate="no">{task.status}{task.error_message ? ` · ${task.error_message}` : ""}</td>
+            <td className="p-2 text-end">{task.progress}%</td>
+            <td className="p-2 text-end">{task.bars_observed ?? 0}</td>
+            <td className="p-2">{time(task.updated_at)}</td>
+          </tr>)}</tbody>
+        </table></div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>}
+      </section>
+    </>}
   </section>;
 }
 
