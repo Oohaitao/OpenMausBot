@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from quant_memory_routes import router as quant_memory_router
 from services.account_scope import list_accounts, require_owned_account
 from services.canonical_market.repository import MarketDataRepository
-from services.canonical_market.source import SOURCES, MarketType, get_primary_source, instrument_catalog
+from services.canonical_market.source import SOURCES, MarketType, get_primary_source, instrument_catalog, market_session
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
     enqueue_backfill,
@@ -396,6 +396,16 @@ def market_instruments(market_type: MarketType,
                        venue: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
                        instrument_id: Annotated[str | None, Query(min_length=1, max_length=512)] = None):
     return instrument_catalog(market_type, venue, instrument_id)
+
+
+@app.get('/market/session')
+def instrument_session(market_type: MarketType,
+                       instrument_id: Annotated[str, Query(min_length=1, max_length=512)],
+                       at: Annotated[int | None, Query(gt=0)] = None,
+                       known_at: Annotated[int | None, Query(gt=0)] = None):
+    if not instrument_id.startswith(market_type + '/'):
+        raise HTTPException(400, 'Instrument belongs to a different market')
+    return market_session(market_type, instrument_id, at, known_at)
 
 
 @app.get('/market/catalog')

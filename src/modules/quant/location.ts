@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { QUANT_PERIODS, QUANT_SOURCES, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { QUANT_MARKET_TYPES, QUANT_PERIODS, QUANT_SOURCES, type QuantMarketType, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import type { Action, AppState } from "@/state/store";
 
+export const DEFAULT_QUANT_MARKET: QuantMarketType = "CRYPTO";
+const MARKET_STORAGE_KEY = "quant.market";
+
 export const QUANT_PAGES = ["portfolio", "manual", "market", "macro", "trader", "factors", "strategy", "signals", "attribution", "exchanges", "risk", "collection", "diagnostics", "settings"] as const;
-type QuantPageId = typeof QUANT_PAGES[number];
+export type QuantPageId = typeof QUANT_PAGES[number];
 
 export const PORTFOLIO_TABS = [
   ["overview","trading.assetsOverview"],["accounts","trading.accountOverview"],["history","trading.equityDetails"],
@@ -12,24 +15,67 @@ export const PORTFOLIO_TABS = [
 ] as const;
 export type PortfolioTab = typeof PORTFOLIO_TABS[number][0];
 
+function hashQuery(): URLSearchParams {
+  return new URLSearchParams(location.hash.split("?")[1]);
+}
+
+function parseQuantMarket(value: string | null | undefined): QuantMarketType | undefined {
+  if (!value) return undefined;
+  const normalized = value.trim().toUpperCase();
+  return QUANT_MARKET_TYPES.find((item) => item === normalized);
+}
+
+function readStoredQuantMarket(): QuantMarketType {
+  try {
+    return parseQuantMarket(localStorage.getItem(MARKET_STORAGE_KEY)) ?? DEFAULT_QUANT_MARKET;
+  } catch {
+    return DEFAULT_QUANT_MARKET;
+  }
+}
+
+function persistQuantMarket(market: QuantMarketType): void {
+  try {
+    localStorage.setItem(MARKET_STORAGE_KEY, market);
+  } catch {}
+}
+
+export function readQuantMarket(): QuantMarketType {
+  const query = hashQuery();
+  const explicit = parseQuantMarket(query.get("market"));
+  if (explicit) return explicit;
+  if (query.has("account_id") || query.has("source") || query.has("symbol") || query.has("snapshot")) {
+    return DEFAULT_QUANT_MARKET;
+  }
+  return readStoredQuantMarket();
+}
+
+export const QuantMarketContext = createContext<QuantMarketType>(DEFAULT_QUANT_MARKET);
+export const useQuantMarket = (): QuantMarketType => useContext(QuantMarketContext);
+
 export function readPortfolioTab(): PortfolioTab {
-  const tab=new URLSearchParams(location.hash.split("?")[1]).get("section");
+  const tab = hashQuery().get("section");
   return PORTFOLIO_TABS.find(([id])=>id===tab)?.[0]??"overview";
 }
 
-export function portfolioHref(tab:PortfolioTab): string {
-  const query=location.hash.startsWith("#quant/portfolio")
-    ? new URLSearchParams(location.hash.split("?")[1]) : new URLSearchParams();
-  if(tab==="overview")query.delete("section");else query.set("section",tab);
-  return "#quant/portfolio"+(query.size?"?"+query.toString():"");
+export function portfolioHref(tab: PortfolioTab, market: QuantMarketType = readQuantMarket()): string {
+  const query = location.hash.startsWith("#quant/portfolio")
+    ? hashQuery() : new URLSearchParams();
+  if (market === DEFAULT_QUANT_MARKET) query.delete("market"); else query.set("market", market);
+  if (tab === "overview") query.delete("section"); else query.set("section", tab);
+  return "#quant/portfolio" + (query.size ? "?" + query.toString() : "");
 }
 
-export const quantHref = (page: QuantPageId, accountId?:number) => `#quant/${page}`+(accountId ? "?account_id="+accountId : "");
-export const quantAccountId = () => new URLSearchParams(location.hash.split("?")[1]).get("account_id") ?? "";
+export function quantHref(page: QuantPageId, accountId?: number, market: QuantMarketType = readQuantMarket()): string {
+  const query = new URLSearchParams();
+  if (market !== DEFAULT_QUANT_MARKET) query.set("market", market);
+  if (accountId) query.set("account_id", String(accountId));
+  return `#quant/${page}` + (query.size ? "?" + query.toString() : "");
+}
+export const quantAccountId = () => hashQuery().get("account_id") ?? "";
 
 function locationPage(): QuantPageId | undefined {
   const hash = location.hash.split("?", 1)[0];
-  return QUANT_PAGES.find((page) => quantHref(page) === hash);
+  return QUANT_PAGES.find((page) => `#quant/${page}` === hash);
 }
 
 export function useQuantPage(): QuantPageId {
@@ -42,8 +88,49 @@ export function useQuantPage(): QuantPageId {
   return page;
 }
 
+export function useQuantMarketState(): [QuantMarketType, (next: QuantMarketType) => void] {
+  const [market, setMarket] = useState<QuantMarketType>(readQuantMarket);
+
+  useEffect(() => {
+    const sync = () => {
+      const resolved = readQuantMarket();
+      persistQuantMarket(resolved);
+      setMarket(resolved);
+    };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  useEffect(() => {
+    const page = locationPage();
+    if (!page) return;
+    const query = hashQuery();
+    if (market !== DEFAULT_QUANT_MARKET && parseQuantMarket(query.get("market")) !== market) {
+      query.set("market", market);
+      const nextHash = `#quant/${page}?${query}`;
+      if (location.hash !== nextHash) history.replaceState(history.state, "", nextHash);
+    }
+  }, [market]);
+
+  function selectMarket(next: QuantMarketType): void {
+    persistQuantMarket(next);
+    const page = locationPage() ?? "market";
+    const query = new URLSearchParams();
+    if (next !== DEFAULT_QUANT_MARKET) query.set("market", next);
+    if (page === "portfolio") {
+      const tab = readPortfolioTab();
+      if (tab !== "overview") query.set("section", tab);
+    }
+    const nextHash = `#quant/${page}` + (query.size ? "?" + query.toString() : "");
+    if (location.hash !== nextHash) history.replaceState(history.state, "", nextHash);
+    setMarket(next);
+  }
+
+  return [market, selectMarket];
+}
+
 export function readMarketFilters(): { source?: QuantSource; symbol: string; period: QuantPeriod } {
-  const query = new URLSearchParams(location.hash.split("?")[1]);
+  const query = hashQuery();
   return {
     source: QUANT_SOURCES.find((source) => source === query.get("source")),
     symbol: query.get("symbol") ?? "",
@@ -51,12 +138,13 @@ export function readMarketFilters(): { source?: QuantSource; symbol: string; per
   };
 }
 
-export function saveMarketFilters(filters: ReturnType<typeof readMarketFilters>): void {
+export function saveMarketFilters(filters: ReturnType<typeof readMarketFilters>, market: QuantMarketType = readQuantMarket()): void {
   if (locationPage() !== "market") return;
   const query = new URLSearchParams({ period: filters.period });
+  if (market !== DEFAULT_QUANT_MARKET) query.set("market", market);
   if (filters.source) query.set("source", filters.source);
   if (filters.symbol) query.set("symbol", filters.symbol);
-  const hash = `${quantHref("market")}?${query}`;
+  const hash = `#quant/market?${query}`;
   if (location.hash !== hash) history.replaceState(history.state, "", hash);
 }
 

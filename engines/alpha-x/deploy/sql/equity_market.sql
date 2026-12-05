@@ -20,7 +20,37 @@ CREATE TABLE IF NOT EXISTS quant_market_instruments (
     received_at bigint NOT NULL,
     data_status text NOT NULL DEFAULT 'unavailable' CHECK (data_status IN ('available', 'unavailable')),
     execution_status text NOT NULL DEFAULT 'not_configured' CHECK (execution_status IN ('unavailable', 'not_configured', 'available')),
+    venue_metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
     UNIQUE (market_type, venue, instrument_type, venue_symbol),
     CHECK (instrument_type <> 'EQUITY_REFERENCE' OR execution_status = 'unavailable')
+);
+
+-- UTC intervals are imported from a verified venue calendar or status feed.
+-- Each underlying reference, token and perpetual has its own instrument timeline.
+CREATE TABLE IF NOT EXISTS quant_market_sessions (
+    instrument_id text NOT NULL REFERENCES quant_market_instruments(instrument_id),
+    starts_at bigint NOT NULL,
+    ends_at bigint,
+    trade_date date NOT NULL,
+    session_status text NOT NULL CHECK (session_status IN
+        ('OVERNIGHT','PRE_MARKET','REGULAR','POST_MARKET','MAINTENANCE','WEEKEND','HOLIDAY','HALTED')),
+    source text NOT NULL,
+    observed_at bigint NOT NULL,
+    received_at bigint NOT NULL,
+    PRIMARY KEY (instrument_id, starts_at, session_status, received_at),
+    CHECK ((ends_at IS NULL AND session_status = 'HALTED') OR
+           (ends_at IS NOT NULL AND ends_at > starts_at))
+);
+CREATE INDEX IF NOT EXISTS quant_market_sessions_lookup
+    ON quant_market_sessions(instrument_id, starts_at DESC, ends_at);
+
+CREATE TABLE IF NOT EXISTS quant_equity_token_ratios (
+    instrument_id text NOT NULL REFERENCES quant_market_instruments(instrument_id),
+    effective_at bigint NOT NULL,
+    token_ratio numeric NOT NULL CHECK (token_ratio > 0),
+    observed_at bigint NOT NULL,
+    received_at bigint NOT NULL,
+    source text NOT NULL,
+    PRIMARY KEY (instrument_id, effective_at)
 );
 COMMIT;
