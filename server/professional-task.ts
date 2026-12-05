@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv } from "ajv";
 import { z } from "zod";
+import { QUANT_MARKET_TYPES } from "../shared/quant-market.ts";
 import type { ModelSelection } from "./contracts.ts";
 import type { JsonValue } from "./schema.ts";
 
 export const PROFESSIONAL_TASK_PROTOCOL = "omb.professional-task.v1";
 export const PROFESSIONAL_TASK_MAX_BODY_BYTES = 2 * 1024 * 1024;
-const roleSchema = z.enum(["analysis", "decision", "reflection", "news", "research", "approval"]);
+export const PROFESSIONAL_ROLES = ["analysis", "decision", "reflection", "news", "research", "approval"] as const;
+const roleSchema = z.enum(PROFESSIONAL_ROLES);
 const tierSchema = z.enum(["normal", "complex"]);
 const modelBindingSchema = z.strictObject({
   instance_id: z.string().min(1),
@@ -20,8 +22,15 @@ const modelBindingSchema = z.strictObject({
   output_token_parameter: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
   reasoning_effort: z.enum(["low", "medium", "high"]).optional(),
 });
+const scopeSchema = z.strictObject({
+  market_type: z.literal("US_EQUITY"),
+  account_id: z.number().int().min(1).max(2_147_483_647),
+  instrument_id: z.string().startsWith("US_EQUITY/").max(512).optional(),
+});
+
 const bindingsSchema = z.record(z.string(), z.strictObject({
   role: roleSchema,
+  market_type: z.enum(QUANT_MARKET_TYPES).optional(),
   normal: modelBindingSchema,
   complex: modelBindingSchema,
 }));
@@ -33,6 +42,7 @@ export const professionalTaskSchema = z.strictObject({
   task_id: z.string().regex(/^[\w-]{1,128}$/),
   role: roleSchema,
   complexity: tierSchema,
+  scope: scopeSchema.optional(),
   expected_model: z.string().min(1),
   messages: z.array(z.strictObject({
     role: z.enum(["system", "user", "assistant"]),
@@ -87,6 +97,7 @@ export interface ProfessionalTaskRecord {
   actualModel?: string;
   executionMode?: "bot_turn" | "direct" | "native";
   businessRef?: ProfessionalRequest["business_ref"];
+  scope?: ProfessionalRequest["scope"];
   finishReason?: string;
   terminalUsage?: { input: number; output: number; cachedInput?: number };
   usageScope?: ProfessionalInferenceResult["usageScope"];
@@ -125,6 +136,9 @@ function promptJson(request: ProfessionalRequest): string {
 
 export function prepareProfessionalTask(request: ProfessionalRequest, binding: ProfessionalBindings[string] | undefined) {
   if (!binding || binding.role !== request.role) refusal("professional_role_not_bound", 403);
+  if ((binding.market_type ?? "CRYPTO") !== (request.scope?.market_type ?? "CRYPTO")) {
+    refusal("professional_market_mismatch", 403);
+  }
   const model = binding[request.complexity];
   if (request.expected_model !== model.model) refusal("professional_model_mismatch", 409);
   if (request.output_reserve_tokens > model.max_output_tokens) refusal("professional_output_reserve_exceeded");
@@ -150,6 +164,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     taskId: request.task_id, digest: professionalDigest(request), role: request.role,
     complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",
     ...(request.business_ref ? { businessRef: request.business_ref } : {}),
+    ...(request.scope ? { scope: request.scope } : {}),
     budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
       contextOverheadTokens: model.context_overhead_tokens, outputReserveTokens: request.output_reserve_tokens },
   };
@@ -166,6 +181,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     protocol: PROFESSIONAL_TASK_PROTOCOL, task_id: record.taskId, thread: threadId,
     role: record.role, complexity: record.complexity, state,
     ...(record.businessRef ? { business_ref: record.businessRef } : {}),
+    ...(record.scope ? { scope: record.scope } : {}),
     selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
     routed_model: record.routedModel ?? null,
     actual_model: record.actualModel ?? null,

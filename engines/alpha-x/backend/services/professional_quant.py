@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 from requests import Session
 from requests.exceptions import RequestException
 
+from services.account_scope import require_owned_account
+from services.canonical_market.source import require_market_instrument
 from services.evidence_hash import canonical_json
 from services.research_budget import check_budget, deadline
 
@@ -17,10 +19,11 @@ PATH = re.compile(r'/hooks/api/bots/[\w-]{1,128}/professional-tasks', re.ASCII)
 ROLES = frozenset({'analysis', 'decision', 'research', 'news', 'reflection', 'approval'})
 
 
-def binding(role):
+def binding(role, market_type='CRYPTO'):
     if role not in ROLES:
         raise ValueError('QUANT_PROFESSIONAL_ROLE_UNKNOWN')
-    configured = json.loads(os.getenv('QUANT_PROFESSIONAL_BINDINGS') or '{}').get(role)
+    bindings = json.loads(os.getenv('QUANT_PROFESSIONAL_BINDINGS') or '{}')
+    configured = (bindings if market_type == 'CRYPTO' else bindings.get(market_type, {})).get(role)
     if not configured:
         raise ValueError('QUANT_PROFESSIONAL_ROLE_UNCONFIGURED')
     endpoint = urlsplit(configured['url'].strip())
@@ -36,8 +39,22 @@ def binding(role):
 
 
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
-                     on_dispatch=None, business_ref=None):
-    url, token = binding(role)
+                     on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None):
+    market_type = 'CRYPTO'
+    scope = None
+    if account_id is not None:
+        if owner_id is None:
+            raise ValueError('QUANT_PROFESSIONAL_ACCOUNT_OWNER_REQUIRED')
+        market_type = require_owned_account(account_id, owner_id, market_type=None)
+        if market_type != 'CRYPTO':
+            if instrument_id is not None:
+                require_market_instrument(market_type, instrument_id)
+            scope = {'market_type': market_type, 'account_id': account_id}
+            if instrument_id is not None:
+                scope['instrument_id'] = instrument_id
+    elif instrument_id is not None:
+        raise ValueError('QUANT_PROFESSIONAL_ACCOUNT_REQUIRED')
+    url, token = binding(role, market_type)
     messages = [{'role': 'system', 'content': instructions},
                 {'role': 'user', 'content': canonical_json(facts)}]
     with Session() as session:
@@ -63,7 +80,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
 
         capabilities = exchange('GET', params={'capabilities': '1'})
         model = capabilities.get(tier, {})
-        if capabilities.get('role') != role or model.get('available') is not True:
+        if (capabilities.get('role') != role or model.get('available') is not True
+                or capabilities.get('market_type', 'CRYPTO') != market_type):
             raise ValueError('QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
         limit = model['context_limit_tokens'] - model['context_overhead_tokens']
         estimate = len(canonical_json({'messages': messages, 'schema': schema}).encode())
@@ -73,6 +91,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
         request = {'protocol': PROTOCOL, 'task_id': task_id, 'role': role, 'complexity': tier,
                    'expected_model': model['model'], 'messages': messages,
                    'response_schema': schema, 'output_reserve_tokens': reserve}
+        if scope:
+            request['scope'] = scope
         if business_ref:
             request['business_ref'] = business_ref
         data = canonical_json(request).encode()
@@ -89,6 +109,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     or receipt.get('complexity') != tier or receipt.get('selected_model') != model['model']
                     or receipt.get('selected_instance_id') != model['instance_id']):
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+            if receipt.get('scope') != scope:
+                raise ValueError('QUANT_PROFESSIONAL_SCOPE_MISMATCH')
             if business_ref and receipt.get('business_ref') != business_ref:
                 raise ValueError('QUANT_PROFESSIONAL_BUSINESS_REFERENCE_MISMATCH')
             state = receipt.get('state')
@@ -99,7 +121,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
                 return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
-                    'usage_scope': receipt.get('usage_scope')}
+                    'usage_scope': receipt.get('usage_scope'), **({'scope': scope} if scope else {})}
             if state != 'running':
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
             time.sleep(.5)

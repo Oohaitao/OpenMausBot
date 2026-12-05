@@ -1,3 +1,4 @@
+import type { QuantMarketType } from "../shared/quant-market.ts";
 import type { ProfessionalBindings } from "./professional-task.ts";
 
 type QuantRole = ProfessionalBindings[string]["role"] | "chief";
@@ -12,6 +13,13 @@ const roleInstructions: Record<QuantRole, string> = {
   approval: "Verify the current immutable strategy version, evaluation, input window, execution costs, risk policy and evidence references. Identify missing evidence or objections explicitly. An approval opinion cannot authorize an order.",
 };
 
-export function quantRoleContext(role: QuantRole | undefined): string {
-  return role ? roleInstructions[role] : "";
+export function quantRoleContext(role: QuantRole | undefined, marketType: QuantMarketType = "CRYPTO"): string {
+  if (!role) return "";
+  if (role === "chief") {
+    return roleInstructions.chief + " Confirm the account market with quant_workbench accounts and use professional_roles to find the Bot IDs for that market, then delegate to those specialists.";
+  }
+  if (marketType === "CRYPTO") return roleInstructions[role];
+  return roleInstructions[role] + " This specialist is assigned to US_EQUITY. Use the authorized account and native instrument ID. "
+    + "Use the instruments action to resolve products. Preserve session and filing availability times in evidence. "
+    + "Report missing data and strategy evidence for this market explicitly.";
 }

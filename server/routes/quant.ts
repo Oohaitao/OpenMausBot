@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorEffectiveness, type FactorHistory } from "../../shared/quant-factors.ts";
-import { QUANT_PERIODS, QUANT_SOURCES, QUANT_MARKET_TYPES, type QuantMarketChart } from "../../shared/quant-market.ts";
+import { QUANT_PERIODS, QUANT_SOURCES, QUANT_MARKET_TYPES, type QuantMarketChart, type QuantMarketType } from "../../shared/quant-market.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { QUANT_WORKBENCH_ACTIONS } from "../drivers/agents-quant-workbench.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
@@ -10,6 +10,7 @@ import { PASS, type RouteHandler } from "./pass.ts";
 const source = z.enum(QUANT_SOURCES);
 const marketType = z.enum(QUANT_MARKET_TYPES);
 const instrumentCatalogQuery = z.object({market_type:marketType,venue:z.string().min(1).max(64).optional(),instrument_id:z.string().min(1).max(512).optional()}).strict();
+const accountsQuery = z.object({ market_type: marketType.optional() }).strict();
 const symbol = z.string().max(48).regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]*$/);
 const catalogQuery = z.object({ source: source.optional() }).strict();
 const collectionQuery = catalogQuery.extend({ days: z.enum(["1", "7", "30"]).optional() });
@@ -371,7 +372,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/settings/services": {upstream:"/settings/services",query:emptyQuery},
   "/api/quant/settings/compatibility": {upstream:"/settings/compatibility",query:emptyQuery},
   "/api/quant/settings/connections": {upstream:"/settings/connections",query:emptyQuery},
-  "/api/quant/accounts": { upstream: "/accounts", query: z.object({market_type:marketType.optional()}).strict(), account: true },
+  "/api/quant/accounts": { upstream: "/accounts", query: accountsQuery, account: true },
   "/api/quant/diagnostics/system": {upstream:"/diagnostics/system",query:z.object({level:z.enum(["INFO","WARNING","ERROR"]).optional(),category:z.enum(["price_update","system_error","system_event"]).optional(),keyword:z.string().max(160).optional(),limit:numericQuery.optional()}).strict()},
   "/api/quant/diagnostics": {upstream:"/diagnostics",query:diagnosticQuery,account:true},
   "/api/quant/diagnostics/stream": {upstream:"/diagnostics/stream",query:diagnosticQuery,account:true},
@@ -520,6 +521,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
 
 const marketToolQuery = z.discriminatedUnion("action", [
   catalogQuery.extend({ action: z.literal("symbols") }),
+  instrumentCatalogQuery.partial({ market_type: true }).extend({ action: z.literal("instruments") }),
   chartQuery.extend({ action: z.literal("candles"), limit: z.number().int().min(1).max(100).optional() }),
   regimeQuery.extend({ action: z.literal("regime") }),
   regimeQuery.extend({ action: z.literal("context") }),
@@ -530,12 +532,19 @@ const marketToolQuery = z.discriminatedUnion("action", [
 const marketToolPaths = { symbols: "/market/catalog", candles: "/market/chart", regime: "/market/regime",
   context: "/market/context", ticker: "/market/ticker",intelligence:"/market/intelligence" } as const;
 
-type QuantToolScope = { allowed: () => boolean; read: () => Promise<unknown>; active: () => void; signal: AbortSignal };
+type QuantToolScope = {
+  allowed: () => boolean;
+  read: () => Promise<unknown>;
+  active: () => void;
+  signal: AbortSignal;
+  market?: QuantMarketType;
+  accountId?: number;
+  instrumentId?: string;
+};
 
 const workbenchAction = z.object({ action: z.enum(QUANT_WORKBENCH_ACTIONS) }).loose();
 const submittedJob = z.object({ job_id: z.uuid() });
 const workbenchReads = {
-  accounts: "/api/quant/accounts",
   trader: "/api/quant/trading/trader",
   cognition_previews: "/api/quant/trading/cognition-previews",
   portfolio: "/api/quant/trading/portfolio",
@@ -584,6 +593,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
   canManageResearch: () => boolean;
   canManageReflection?: () => boolean;
   canSubmitCognition?: () => boolean;
+  professionalRoles?: (market: QuantMarketType) => unknown;
   origin: { bot_id: string; thread_id: string };
   linkedResearch: (owner: number) => ReadonlyArray<{ account_id: number; job_id: string }>;
   linkResearch: (owner: number, accountId: number, jobId: string) => void;
@@ -606,6 +616,29 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     }
     const owner = quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
     if (owner === undefined) return json(res, 403, noAccount().body);
+    if (action === "accounts" || action === "professional_roles") {
+      const parsed = accountsQuery.safeParse(input);
+      if (!parsed.success) return json(res, 400, invalidQuery().body);
+      const requestedMarket = parsed.data.market_type;
+      if (deps.market && requestedMarket && deps.market !== requestedMarket) {
+        return json(res, 403, { error: "Account market differs from the specialist market." });
+      }
+      const market = deps.market ?? requestedMarket ?? "CRYPTO";
+      if (action === "professional_roles") {
+        return json(res, 200, { market_type: market, roles: deps.professionalRoles?.(market) ?? [] });
+      }
+      const reply = await readQuantEngine(process.env, "/accounts", { market_type: market }, owner, deps.signal);
+      deps.active();
+      if (deps.accountId !== undefined && reply.status === 200) {
+        const result = z.object({ accounts: z.array(z.object({ id: z.number() }).loose()) }).loose().safeParse(reply.body);
+        if (!result.success) return json(res, 502, { error: "Invalid account response." });
+        return json(res, 200, { ...result.data, accounts: result.data.accounts.filter(row => row.id === deps.accountId) });
+      }
+      return json(res, reply.status, reply.body);
+    }
+    if (deps.market === "US_EQUITY") {
+      return json(res, 409, { error: "This action is unavailable for the US_EQUITY market." });
+    }
     if (action === "cognition_submit") {
       if(!deps.canSubmitCognition?.())return json(res,403,{error:"Only the Chief can delegate independent cognition previews."});
       const route=quantWrites["/api/quant/trading/cognition-preview"]!;
@@ -685,7 +718,23 @@ export function createQuantMarketToolRoute(deps: QuantToolScope): RouteHandler {
     const parsed = marketToolQuery.safeParse(await deps.read());
     if (!parsed.success) return json(res, 400, invalidQuery().body);
 
-    const { action, ...input } = parsed.data;
+    const data = parsed.data;
+    if (data.action === "instruments") {
+      if ((deps.market && data.market_type && data.market_type !== deps.market)
+          || (deps.instrumentId && data.instrument_id && data.instrument_id !== deps.instrumentId)) {
+        return json(res, 403, { error: "Instrument request differs from the specialist scope." });
+      }
+      const result = await readQuantEngine(process.env, "/market/instruments", {
+        market_type: deps.market ?? data.market_type ?? "CRYPTO",
+        instrument_id: deps.instrumentId ?? data.instrument_id, venue: data.venue,
+      }, undefined, deps.signal);
+      deps.active();
+      return json(res, result.status, result.body);
+    }
+    if (deps.market === "US_EQUITY") {
+      return json(res, 409, { error: "This market action is unavailable for the US_EQUITY market." });
+    }
+    const { action, ...input } = data;
     const result = await readQuantEngine(process.env, marketToolPaths[action], input, undefined, deps.signal);
     deps.active();
     if (result.status !== 200 || parsed.data.action !== "candles") return json(res, result.status, result.body);

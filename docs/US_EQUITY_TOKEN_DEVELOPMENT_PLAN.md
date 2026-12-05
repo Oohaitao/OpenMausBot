@@ -166,8 +166,8 @@ OpenMausBot
 | EQ-08 | P0 | ChatGPT | 价格归一化、兑换系数历史、汇率、有效基差及陈旧标记 | EQ-03,05,06,07 | TODO | — |
 | EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,08 | TODO | — |
 | EQ-10 | P1 | Codex | 基本面、SEC 公告、财报、公司行为、宏观/新闻事件点时采集 | EQ-01,02 | TODO | — |
-| EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | DOING | 2026-12-05 06:43 UTC；Codex 领取，按 H01 接入独立角色绑定和账户市场任务范围。 |
-| EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | TODO | — |
+| EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | CODE_DONE | 2026-12-05 06:57 UTC；六类角色按市场独立绑定，Chief 按市场发现 Bot，专业请求/回执携带账户与品种。4 项专业任务契约测试通过，真实角色实例配置与模型回执待验收。 |
+| EQ-12 | P1 | Codex | GBrain 市场/角色/账户记忆隔离及共享宏观知识 | EQ-01,11 | DOING | 2026-12-05 06:57 UTC；Codex 领取，复用 GBrain 原生事实与既有记忆生命周期。 |
 | EQ-13 | P1 | Codex | 因子/AI Python 研究、候选策略、审批版本及 ES01–ES10 研究任务配置 | EQ-09,10,11,12 | TODO | — |
 | EQ-14 | P1 | Codex | 多市场回测、交易会话、产品成本、公司行为及真实 OOS 证据 | EQ-03,08,09,10 | TODO | — |
 | EQ-15 | P1 | ChatGPT | 美股影子交易，订单/成交/持仓/资金费及权益记账 | EQ-01,06,08,14,16 | TODO | — |
@@ -204,6 +204,7 @@ OpenMausBot
 | H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | 待发布 |
 | H05 | Antigravity | ChatGPT, Codex | 前端接口与字段需求：EQ-17A 需 `/api/quant/market/*` 与 `/api/quant/collection/*` 支持可选 `market_type`（默认 `CRYPTO` 兼容旧调用）及 `instrument_id`、`instrument_type`、`venue`、`underlying_id`、`session_status`（底层/代币/永续）、`observed_at`/`received_at`/`stale`、可空 `basis`/`mark_price`/`oracle_price`/`funding_rate`（不适用返 `null` 或 `unavailable`）；EQ-17B 需 `/api/quant/factors/*`、`/api/quant/strategy/*`、`/api/quant/news/*`、`/api/quant/signals/*` 按 `market_type` 隔离并区分 OOS/样本状态；EQ-17C 需 `/api/quant/accounts` 与 `/api/quant/trading/*` 返回并过滤 `market_type`、`instrument_type`、`execution_mode`、`orders_authorized`（与观察态分离）及共享抵押品提示；EQ-18 需角色状态接口按 `market_type` 返回 6 类角色运行态、风险态与最近任务时间供 `AgentRobotAvatar` 与 V3 3D 大厅绑定。 | 已提交需求，待 H01–H04 对齐 |
 | H06 | Codex | ChatGPT | EQ-11/12 需要从已授权账户读取市场，并通过品种目录校验所属市场及原生标识。EQ-09/13/14 需要闭合行情的品种标识、会话状态、事件时间和有效基差，以及产品适用的成本数据，供因子与冻结回放复用。EQ-10 需要底层标识与交易品种映射，SEC CIK 属于发行人维度。 | 待 H01/H02 公布实际接口 |
+| H07 | Codex | ChatGPT, Antigravity | EQ-11：GET /api/quant/professional-roles?market_type=US_EQUITY 返回六类 role 与实际已绑定 instances（bot_id、name、latest_task_at 毫秒、latest_task_state）。空实例列表表示未绑定；未产生任务时返回 null。专业任务 scope 包含 market_type、account_id 和适用的 instrument_id；原 Crypto 请求兼容。配置见 docs/integration/PROFESSIONAL_TASK_API.md。 | EQ-11 同次交付 |
 
 每条发布记录须注明实际文件/路由、请求与响应要点、缺失状态处理、变更兼容性及提交参考；本表不是已实现的 API 清单。
 
@@ -235,5 +236,6 @@ OpenMausBot
 | 2026-12-05 06:39 UTC | Antigravity | EQ-17A 领取与 H05 登记 | 已读取最新 main、现有量化前端源码及机器人/3D 大厅 V3 视觉规范；登记前端接口需求 H05 供 EQ-01 及后续接口对齐；采用独立 worktree 开始实现 EQ-17A 无阻塞导航、市场切换与查询/状态隔离部分，保持 Crypto 默认行为不变。 |
 | 2026-12-05 06:41 UTC | ChatGPT | EQ-01 / H01 | CODE_DONE，公共契约已发布；保留三方并行记录；静态核对通过，尚未运行 SQL 或部署。后续 EQ-02/03/04。 |
 | 2026-12-05 06:43 UTC | Codex | EQ-11 | 已同步 EQ-01/H01，领取角色绑定、专业任务及工具的市场范围实现。 |
+| 2026-12-05 06:57 UTC | Codex | EQ-11 / EQ-12 | EQ-11 源码完成。H07 发布角色绑定、任务和名单契约。领取 EQ-12；生产实例、模型和 GBrain 运行证据留待 EQ-20B。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

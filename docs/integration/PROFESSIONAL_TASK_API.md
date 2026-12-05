@@ -12,7 +12,9 @@ Use the existing bot-specific bearer key, over HTTPS (or loopback in a fixture).
 
 An operator writes professional-task-bindings.json in the existing OMB_DATA_DIR. It is a map from exact Bot IDs to role, normal and complex bindings. Each tier contains instance_id, model, context_limit_tokens, max_output_tokens, context_overhead_tokens. Limits must be verified for the selected provider; no implicit capacities are invented. Absent binding means disabled. A selected engine must pass the existing registry, model catalog, managed policy and guest-confinement checks. Request-level selection creates a new pinned task without changing the default Bot model.
 
-The request schema is:
+US_EQUITY uses a separate Bot ID for each of analysis, decision, reflection, news, research and approval. Add "market_type": "US_EQUITY" to each of those six Bot bindings. The existing Chief coordinates both markets. The Python QUANT_PROFESSIONAL_BINDINGS environment value keeps the legacy role keys for Crypto and carries the equity endpoints and tokens under its US_EQUITY object. Use the same role keys within that object.
+
+An equity request carries a scope object with market_type, account_id and instrument_id when the task addresses a registered product. The engine resolves the market from the authorized account and validates the instrument against the market catalog before dispatch. The equity capability and task receipt echo the market and scope respectively. The request below shows the original Crypto form.
 
 ```json
 {

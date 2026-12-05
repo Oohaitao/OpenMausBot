@@ -291,6 +291,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           provider_usage_required: model.execution_mode === "direct" || model.execution_mode === "native",
         });
         return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role,
+          ...(binding.market_type === "US_EQUITY" ? { market_type: binding.market_type } : {}),
           normal: tier(binding.normal), complex: tier(binding.complex),
           max_body_bytes: PROFESSIONAL_TASK_MAX_BODY_BYTES, provider_native_schema: false,
           provider_output_limit_enforced: false, actual_model_reported: false });
@@ -356,7 +357,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         deps.store.appendMessage(thread, { role: "user", kind: "text", text: withoutAttachmentTags(prepared.prompt), via: "api" });
         const tier = binding[request.complexity];
         void deps.professional!.runDirect!(botId, thread, prepared.record.selection, {
-          model: request.expected_model, messages: request.messages, responseSchema: request.response_schema,
+          model: request.expected_model,
+          messages: request.scope
+            ? [{ role: "system", content: "Authorized quant scope: " + JSON.stringify(request.scope) }, ...request.messages]
+            : request.messages,
+          responseSchema: request.response_schema,
           outputReserveTokens: request.output_reserve_tokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
           reasoningEffort: tier.reasoning_effort ?? (request.complexity === "complex" ? "high" : "low"),
         }).then(result => {

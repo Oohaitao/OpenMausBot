@@ -31,6 +31,15 @@ describe("professional task contract", () => {
     expect(() => prepareProfessionalTask({ ...request, messages: [{ role: "user", content: "x".repeat(100000) }] }, binding)).toThrow("professional_context_budget_exceeded");
     expect(() => prepareProfessionalTask({ ...request, response_schema: { $ref: "https://example.invalid/schema" } }, binding)).toThrow("professional_invalid_response_schema");
   });
+  it("binds equity tasks to a separate market-specific bot", () => {
+    const equity = { ...binding, market_type: "US_EQUITY" as const };
+    const scope = { market_type: "US_EQUITY" as const, account_id: 23, instrument_id: "US_EQUITY/hyperliquid/PERPETUAL/xyz%3ANVDA" };
+    const scoped = professionalTaskSchema.parse({ ...request, scope });
+    expect(() => prepareProfessionalTask(scoped, binding)).toThrow("professional_market_mismatch");
+    expect(() => prepareProfessionalTask(request, equity)).toThrow("professional_market_mismatch");
+    expect(() => professionalTaskSchema.parse({ ...request, scope: { ...scope, instrument_id: "CRYPTO/binance/PERPETUAL/BTC" } })).toThrow();
+    expect(professionalReceipt(prepareProfessionalTask(scoped, equity).record, "thread")).toMatchObject({ scope });
+  });
   it("has no provider capacity defaults and distinguishes receipts from model guesses", () => {
     expect(loadProfessionalBindings(undefined)).toEqual({});
     expect(() => loadProfessionalBindings(JSON.stringify({ bot: { role: "research", normal: { model: "x" }, complex: model } }))).toThrow();
