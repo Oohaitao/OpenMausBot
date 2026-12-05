@@ -1,0 +1,178 @@
+"""Evidence-gated autonomous SHADOW entry using the original professional roles."""
+import time
+from uuid import NAMESPACE_URL,uuid4,uuid5
+from decimal import ROUND_DOWN
+
+from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+from clickhouse_connect.driver.exceptions import ClickHouseError
+from redis.exceptions import RedisError
+from pydantic import Field
+from sqlalchemy import text
+
+from services.canonical_market.equity_market import EquityRepository,OPEN_SESSIONS,equity_market_read
+from services.canonical_market.source import require_market_instrument,market_session
+from services.equity_factors import read_equity_factor_evidence
+from services.evidence_hash import canonical_json,digest
+from services.research_regime import classify_regime
+from services.strategy_schema import StrategyDSL,Strict,satisfied
+from services.trading_risk_policy import configured_limits
+from services.trading_settings import trading_write_engine
+from . import equity_shadow as shadow
+from .position_kernel import decimal
+from .recorded_agent import recorded_agent
+from .shadow_portfolio import plans_for_account,equity_shadow_assets,equity_marks
+from typing import Literal
+
+
+class EquityAnalysis(Strict):
+    snapshot_id:str
+    assessment:Literal['SUPPORT','WAIT']
+    reason:str=Field(min_length=1,max_length=1200)
+
+
+class EquityDecision(Strict):
+    snapshot_id:str
+    action:Literal['PROPOSE_ENTRY','WAIT']
+    reason:str=Field(min_length=1,max_length=1200)
+
+
+def signal_facts(dsl,series,bars,cutoff):
+    """Only the currently supported 1m factor lane. Require matching closed evidence."""
+    if dsl.signal_timeframe!='1m' or dsl.execution_timeframe!='1m' or any(r.period!='1m' for r in dsl.factor_requirements):
+        raise ValueError('EQUITY_AUTO_TIMEFRAME_UNSUPPORTED')
+    if len(bars)<15:
+        raise ValueError('EQUITY_ATR_COVERAGE_UNAVAILABLE')
+    bars=bars[-15:]
+    last=bars[-1]['timestamp']
+    if not 0<=cutoff-(last+60)<=120 or any(
+            b['timestamp']!=last-60*(14-i) or not b['timestamp']+60<=b['observed_at']<=cutoff
+            or b['received_at']>cutoff for i,b in enumerate(bars)):
+        raise ValueError('EQUITY_ATR_COVERAGE_UNAVAILABLE')
+    facts=[]
+    by_name={r['name']:r for r in series}
+    for rule in dsl.factor_requirements:
+        matching=[r for r in by_name.get(rule.name,{}).get('items',[])
+                  if r['timestamp']==last and last+60<=r['available_at']<=cutoff]
+        proof=max(matching,key=lambda r:r['available_at']) if matching else None
+        value=proof['value'] if proof else None
+        facts.append({'name':rule.name,'period':'1m','value':value,
+                      'satisfied':not rule.required or satisfied(rule,value),'snapshot':proof})
+    regime=classify_regime(facts)
+    ranges=[max(b['high']-b['low'],abs(b['high']-a['close']),abs(b['low']-a['close']))
+            for a,b in zip(bars,bars[1:])]
+    atr=sum(ranges)/14
+    ready=all(f['satisfied'] for f in facts) and regime in dsl.regime_allow and dsl.direction!='observe' and atr>0
+    return {'ready':ready,'regime':regime,'factors':facts,'atr':atr,'bar_at':last,'close':bars[-1]['close']}
+
+
+def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,request_id,version):
+    sign=1 if dsl.direction=='long' else -1
+    leverage=min(dsl.holding_policy.leverage_cap,limits.max_leverage)
+    if item['instrument_type']=='TOKENIZED_EQUITY':
+        leverage=1
+    price=decimal(market['price'])
+    fill=price+sign*(spread+price*decimal(cost['slippage']))
+    fee=decimal(cost['fee_rate'])
+    if fill<=0 or assets['equity'] is None or assets['cash'] is None:
+        raise ValueError('EQUITY_AUTO_CAPITAL_UNAVAILABLE')
+    portion=min(decimal(dsl.management_rules.initial_position_portion),decimal(dsl.holding_policy.max_position_portion),
+                decimal(limits.margin_per_entry))
+    usd=min(decimal(assets['equity'])*portion,decimal(assets['cash']))
+    q=usd/(fill*fx*(decimal(1)/leverage+fee))
+    meta=item['venue_metadata']
+    if item['venue']=='hyperliquid' and meta.get('szDecimals') is not None:
+        step=decimal(10)**(-int(meta['szDecimals']))
+    elif item['venue']=='binance':
+        filters=meta.get('filters',[])
+        lot=next((f for f in filters if f['filterType']=='MARKET_LOT_SIZE' and decimal(f['stepSize'])>0),None)
+        lot=lot or next((f for f in filters if f['filterType']=='LOT_SIZE'),None)
+        if not lot:raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
+        step=decimal(lot['stepSize'])
+        q=min(q,decimal(lot['maxQty']))
+    else:raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
+    quantity=(q/step).to_integral_value(rounding=ROUND_DOWN)*step*sign
+    shadow.quantity_valid(item,quantity)
+    stop=price-sign*decimal(signal['atr'])*decimal(dsl.risk.stop_loss_atr)
+    take=price+sign*decimal(signal['atr'])*decimal(dsl.risk.take_profit_atr)
+    return shadow.EquityShadowIntent(account_id=account,request_id=request_id,strategy_version_id=version,
+           instrument_id=item['instrument_id'],quantity=float(quantity),leverage=leverage,
+           stop_loss=float(stop),take_profit=float(take))
+
+
+def record(connection,owner,account,item,identity,event,payload):
+    now=int(time.time())
+    return connection.execute(text("""
+        INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,
+          event_key,occurred_at,available_at,payload)
+        VALUES (:id,:owner,:account,:symbol,:event,'cycle',:target,:key,:now,:now,CAST(:payload AS json))
+        ON CONFLICT(event_key) DO NOTHING
+    """),{'id':str(uuid4()),'owner':owner,'account':account,'symbol':item['venue_symbol'],
+          'event':event,'target':str(identity),'key':f'equity-cycle:{identity}:{event}','now':now,
+          'payload':canonical_json({'market_type':'US_EQUITY','instrument_id':item['instrument_id'],**payload})}).rowcount==1
+
+
+def run(owner,account,version,instrument,*,token_budget):
+    cutoff=int(time.time())//60*60
+    identity=uuid5(NAMESPACE_URL,f'omb:equity-cycle:{owner}:{account}:{version}:{instrument}:{cutoff}')
+    with trading_write_engine().begin() as connection:
+        account_row=shadow.account_lock(connection,owner,account)
+        if account_row['is_active']!='true' or not shadow.auto_enabled(connection,account):
+            return {'status':'DISABLED'}
+        item=require_market_instrument('US_EQUITY',instrument,connection=connection)
+        evidence,review,cost=shadow.approved(connection,owner,account,version,instrument)
+        dsl=StrategyDSL.model_validate(evidence['definition'])
+        plans=plans_for_account(connection,account)
+        if any(p['payload'].get('instrument_id')==instrument and p['state'] in shadow.ACTIVE+('RECONCILIATION_REQUIRED',) for p in plans):
+            return {'status':'POSITION_EXISTS'}
+        if dsl.signal_timeframe!='1m' or dsl.execution_timeframe!='1m' or any(r.period!='1m' for r in dsl.factor_requirements):
+            return {'status':'UNAVAILABLE','reason':'EQUITY_AUTO_TIMEFRAME_UNSUPPORTED'}
+        if not record(connection,owner,account,item,identity,'SHADOW_CYCLE_STARTED',{'cutoff':cutoff,'strategy_version_id':version}):
+            return {'status':'ALREADY_RECORDED'}
+        assets=equity_shadow_assets(plans,account_row['initial_capital'],equity_marks(connection,plans,int(time.time())))
+        limits=configured_limits(connection,account,item['venue'],account_row['max_leverage'])
+    outcome={'status':'WAIT'}
+    try:
+        refs={k:cost[k] for k in ('reference_instrument_id','benchmark_instrument_id','crypto_reference_source','crypto_reference_symbol') if cost.get(k)}
+        data=read_equity_factor_evidence(owner,account,instrument,[r.name for r in dsl.factor_requirements],
+                                         cutoff-3600,cutoff,**refs)
+        repo=EquityRepository()
+        bars=repo.bars(instrument,cutoff-1800,cutoff,limit=30,known_at=cutoff)
+        signal=signal_facts(dsl,data['series'],bars,cutoff)
+        if not signal['ready']:
+            outcome={'status':'WAIT','reason':'EQUITY_SIGNAL_NOT_READY','signal':signal}
+            return outcome
+        market=equity_market_read(instrument,minutes=15)
+        now=market['as_of']
+        if (market['stale'] or not market['ticker'] or market['session']['session_status'] not in OPEN_SESSIONS
+                or (market['basis'] or {}).get('status')!='available'
+                or market_session('US_EQUITY',instrument,signal['bar_at'],cutoff)['session_status'] not in OPEN_SESSIONS):
+            raise ValueError('EQUITY_AUTO_MARKET_EVIDENCE_UNAVAILABLE')
+        fx,spread,_=shadow.market_cost(item,repo,now)
+        intent=entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,identity,version)
+        envelope={'cycle_id':str(identity),'snapshot_id':str(identity),'execution_mode':'SHADOW',
+                  'market_type':'US_EQUITY','instrument_id':instrument,'deadline':cutoff+60}
+        facts={'snapshot_id':str(identity),'market_type':'US_EQUITY','instrument_id':instrument,
+               'execution_mode':'SHADOW','strategy_version_id':version,'signal':signal,
+               'market':{k:market[k] for k in ('as_of','price','session','basis','klines','metrics','orderbook')},
+               'candidate':intent.model_dump(mode='json'),'authority':'SHADOW_ONLY_CONFIRM_OR_WAIT'}
+        analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,facts,EquityAnalysis,token_budget=token_budget//2)
+        if analysis.snapshot_id!=envelope['snapshot_id'] or analysis.assessment!='SUPPORT':
+            outcome={'status':'WAIT','reason':'ANALYSIS_WAIT','analysis_run_id':analysis_id}
+            return outcome
+        decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,'analysis':analysis.model_dump()},
+                                           EquityDecision,token_budget=token_budget//2)
+        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!='PROPOSE_ENTRY':
+            outcome={'status':'WAIT','reason':'DECISION_WAIT','decision_run_id':decision_id}
+            return outcome
+        cycle={'cycle_id':str(identity),'deadline':envelope['deadline'],'evaluation_id':evidence['evaluation_id'],
+               'definition_hash':evidence['definition_hash'],'review_id':review,'reference_price':market['price'],
+               'analysis_run_id':analysis_id,'decision_run_id':decision_id,'signal':signal,'facts_hash':digest(facts)}
+        outcome={'status':'PLAN_CREATED','plan':shadow.submit(owner,intent,cycle=cycle)}
+        return outcome
+    except (ValueError,HTTPException,SQLAlchemyError,ClickHouseError,RedisError,KeyError,OSError) as error:
+        outcome={'status':'UNAVAILABLE','reason':str(error) if isinstance(error,ValueError) else type(error).__name__}
+        return outcome
+    finally:
+        with trading_write_engine().begin() as connection:
+            record(connection,owner,account,item,identity,'SHADOW_CYCLE_FINISHED',outcome)

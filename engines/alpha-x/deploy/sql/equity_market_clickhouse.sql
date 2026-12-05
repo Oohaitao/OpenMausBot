@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS equity_market.market_funding_history
     instrument_id String,
     ts DateTime64(3, 'UTC'),
     funding_rate Float64,
+    rate_type LowCardinality(String),
     premium Nullable(Float64),
     settlement_mark_price Nullable(Float64),
     received_at DateTime64(3, 'UTC'),
@@ -109,6 +110,22 @@ CREATE TABLE IF NOT EXISTS equity_market.market_funding_history
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (instrument_id, ts, received_at);
+ORDER BY (instrument_id, ts, rate_type, received_at);
 
 ALTER TABLE equity_market.market_funding_history ADD COLUMN IF NOT EXISTS settlement_mark_price Nullable(Float64) AFTER premium;
+
+
+-- A successful, non-truncated official history response is evidence of the
+-- queried range, not proof that later corrections or other venues are covered.
+CREATE TABLE IF NOT EXISTS equity_market.market_funding_windows
+(
+    instrument_id String,
+    starts_at DateTime64(3, 'UTC'),
+    ends_at DateTime64(3, 'UTC'),
+    received_at DateTime64(3, 'UTC'),
+    event_keys Array(String),
+    response_hash String
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(received_at)
+ORDER BY (instrument_id, starts_at, ends_at, received_at);

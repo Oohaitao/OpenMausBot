@@ -1,0 +1,60 @@
+"""Deterministic signal, sizing, and native capital evidence, no external I/O."""
+from types import SimpleNamespace as NS
+from decimal import Decimal
+from uuid import uuid4
+from unittest import TestCase
+from unittest.mock import patch, MagicMock
+from services.trading_plans.equity_cycle import signal_facts, entry_intent
+from services.trading_market_capital import equity_position_marks
+from services.canonical_market.equity_market import store_binance_funding_window
+from services.strategy_schema import FactorRule
+
+def strategy():
+    return NS(signal_timeframe='1m',execution_timeframe='1m',direction='long',
+        regime_allow=['UNCERTAIN'],factor_requirements=[FactorRule(name='TEST',period='1m',role='direction',op='gt',value=1)],
+        holding_policy=NS(leverage_cap=1,max_position_portion=.1),
+        management_rules=NS(initial_position_portion=.1),risk=NS(stop_loss_atr=2,take_profit_atr=3))
+
+def bars():
+    return [dict(timestamp=t,observed_at=t+60,received_at=t+61,open=100,high=102,low=98,close=100)
+            for t in range(60,960,60)]
+ITEM={'instrument_id':'US_EQUITY/binance/PERPETUAL/NVDAUSDT','venue':'binance','venue_symbol':'NVDAUSDT',
+      'market_type':'US_EQUITY','instrument_type':'PERPETUAL','contract_multiplier':1,
+      'venue_metadata':{'filters':[{'filterType':'LOT_SIZE','stepSize':'0.01','minQty':'0.01','maxQty':'100'}]}}
+
+class EquityCycleTest(TestCase):
+    def test_signal_requires_known_last_closed_bar(self):
+        signal=signal_facts(strategy(),[{'name':'TEST','items':[{'timestamp':900,'available_at':961,'value':2}]}],bars(),1020)
+        self.assertTrue(signal['ready'])
+        self.assertEqual(signal['atr'],4)
+        future=signal_facts(strategy(),[{'name':'TEST','items':[{'timestamp':900,'available_at':1021,'value':2}]}],bars(),1020)
+        self.assertFalse(future['ready'])
+    def test_no_multiperiod_alias_or_missing_minute(self):
+        s=strategy();s.signal_timeframe='5m'
+        with self.assertRaisesRegex(ValueError,'TIMEFRAME'): signal_facts(s,[],bars(),1020)
+        with self.assertRaisesRegex(ValueError,'ATR_COVERAGE'): signal_facts(strategy(),[],bars()[1:],1020)
+    def test_sizing_reserves_fees_and_rounds_down(self):
+        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000'},NS(max_leverage=1,margin_per_entry=.1),
+                 {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':4},1,uuid4(),uuid4())
+        self.assertEqual(result.quantity,.99)
+        self.assertEqual(result.stop_loss,92)
+        self.assertEqual(result.take_profit,112)
+    def test_same_ticker_does_not_classify_unknown_native(self):
+        report={'positions':[{'venue':'binance','venue_symbol':'NVDAUSDT','mark_price':'100','quantity':'2'},
+                             {'venue':'hyperliquid','venue_symbol':'other:NVDA','mark_price':'100','quantity':'2'}],
+                'orders':[]}
+        with patch('services.trading_market_capital.conversion_at',return_value=(1,None,1,120)):
+            value=equity_position_marks(report,{('binance','NVDAUSDT'):ITEM},120)
+        self.assertEqual(Decimal(value['positions'][0]['gross_notional_usd']),200)
+        self.assertIsNone(value['positions'][1]['market_type'])
+    def test_funding_window_retains_special_and_regular(self):
+        repo=MagicMock()
+        rows=[{'symbol':'NVDAUSDT','fundingTime':120000,'rateType':t,'markPrice':'100','fundingRate':'0.001'}
+              for t in ('Regular','Special')]
+        self.assertEqual(store_binance_funding_window(repo,ITEM,rows,60,180,200),2)
+        calls=repo.records.call_args_list
+        self.assertEqual(len(calls),2)
+        self.assertEqual(calls[1].args[1][0]['event_keys'],['120000:Regular','120000:Special'])
+        repo.reset_mock()
+        store_binance_funding_window(repo,ITEM,rows,60,180,200,limit=2)
+        self.assertEqual(repo.records.call_count,1)

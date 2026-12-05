@@ -4,6 +4,8 @@ No venue order client. Entry and reconciliation share the account row lock
 with risk settings, and every simulated fill has a deterministic identity.
 """
 import time
+import json
+import os
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid5
 from typing import Literal
@@ -144,10 +146,10 @@ def response(plan):
             'reconciliation_blocker':plan['payload'].get('reconciliation_blocker')}
 
 
-def submit(owner,request):
+def submit(owner,request,*,cycle=None):
     account_id=request.account_id
     data=request.model_dump(mode='json')
-    identity=digest(data)
+    identity=digest({**data,**({'cycle':cycle} if cycle else {})})
     plan_id=str(uuid5(NAMESPACE_URL,f'omb:equity-shadow:{owner}:{account_id}:{request.request_id}'))
     with trading_write_engine().begin() as connection:
         account=account_lock(connection,owner,account_id)
@@ -161,6 +163,12 @@ def submit(owner,request):
             raise ValueError('EQUITY_SHADOW_ACCOUNT_INACTIVE')
         version=str(request.strategy_version_id)
         evidence,review,cost=approved(connection,owner,account_id,version,request.instrument_id)
+        if cycle:
+            if not auto_enabled(connection,account_id) or time.time()>=cycle['deadline']:
+                raise ValueError('EQUITY_AUTO_CYCLE_EXPIRED_OR_DISABLED')
+            if (cycle['evaluation_id']!=evidence['evaluation_id'] or cycle['review_id']!=review
+                    or cycle['definition_hash']!=evidence['definition_hash']):
+                raise ValueError('EQUITY_AUTO_APPROVAL_CHANGED')
         item=require_market_instrument(MARKET,request.instrument_id,connection=connection)
         plans=plans_for_account(connection,account_id)
         if any(p['payload'].get('instrument_id')==request.instrument_id and p['state'] in ACTIVE+('RECONCILIATION_REQUIRED',) for p in plans):
@@ -182,6 +190,9 @@ def submit(owner,request):
             raise ValueError('EQUITY_STRATEGY_LEVERAGE_LIMIT')
         fx,spread,book=market_cost(item,EquityRepository(),now)
         ref=decimal(ticker['price'])
+        if cycle and abs(ref/decimal(cycle['reference_price'])-1)>decimal(configured_limits(
+                connection,account_id,item['venue'],account['max_leverage']).entry_deviation):
+            raise ValueError('EQUITY_AUTO_PRICE_CHANGED')
         fee_rate,slip=decimal(cost['fee_rate']),decimal(cost['slippage'])
         if not (0<=fee_rate<=decimal('.01') and 0<=slip<=decimal('.01')):
             raise ValueError('EQUITY_COST_POLICY_INVALID')
@@ -203,13 +214,14 @@ def submit(owner,request):
             raise ValueError('EQUITY_STRATEGY_POSITION_LIMIT')
         payload={'market_type':MARKET,'instrument_id':item['instrument_id'],'instrument_type':item['instrument_type'],
             'underlying_id':item['underlying_id'],'market_source':item['venue'],'request_hash':identity,
-            'origin':'OWNER_REQUESTED_SHADOW','review_id':review,'evaluation_id':evidence['evaluation_id'],
+            'origin':'AUTONOMOUS_SHADOW' if cycle else 'OWNER_REQUESTED_SHADOW','review_id':review,'evaluation_id':evidence['evaluation_id'],
             'definition_hash':evidence['definition_hash'],'approval_policy_hash':evidence['bundle_hash'],
             'created_at_epoch':now,'next_bar_at':(now//60+1)*60,'expires_at':now+600,
             'reserved_quantity':str(q),'reservation_price_usd':str(price*fx),'stop_loss_usd':str(stop*fx),
             'margin_budget':str(margin),'fee_reserve_usd':str(fee),'fee_rate':str(fee_rate),'slippage':str(slip),
             'leverage':request.leverage,'stop_loss':float(stop),'take_profit':float(take),
-            'holding_policy':holding,'account_risk':risk,'performance_eligible':False}
+            'holding_policy':holding,'account_risk':risk,'performance_eligible':False,
+            **({'decision_evidence':cycle} if cycle else {})}
         plan={'id':plan_id,'account_id':account_id,'symbol':item['venue_symbol'],'origin_strategy_version_id':version,
               'state':'DRAFT','revision':1,'execution_mode':'SHADOW','payload':payload}
         connection.execute(text("""
@@ -231,18 +243,18 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
     rows=repo.client.query("""
         SELECT toUnixTimestamp(ts) AS settlement_at,
             toUnixTimestamp64Milli(ts) AS settlement_at_ms,
-            settlement_mark_price,funding_rate
+            settlement_mark_price,funding_rate,rate_type
         FROM equity_market.market_funding_history
         WHERE instrument_id={instrument:String}
           AND ts>fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
           AND received_at<=fromUnixTimestamp({known:Int64})
-        ORDER BY ts,received_at DESC,version DESC LIMIT 1 BY ts
+        ORDER BY ts,rate_type,received_at DESC,version DESC LIMIT 1 BY ts,rate_type
     """,parameters={'instrument':item['instrument_id'],'start':start,'end':through,'known':known_at}).named_results()
     missing=[]
     for row in rows:
         at=row['settlement_at'];mark=row['settlement_mark_price']
         _,_,fx,fx_at=conversion_at(item,at,known_at)
-        if (row['settlement_at_ms']!=at*1000 or mark is None or decimal(mark)<=0
+        if (row['settlement_at_ms']!=at*1000 or row.get('rate_type') not in ('Regular','Special') or mark is None or decimal(mark)<=0
                 or fx is None or fx_at is None or not 0<=at-fx_at<=120 or decimal(fx)<=0):
             missing.append(at)
             continue
@@ -250,10 +262,14 @@ def settle_observed_funding(item,ledger,repo,through,known_at):
                       for f in ledger['fills'] if f['at']<at),decimal(0))*decimal(ledger['direction'])
         if not quantity:
             continue
+        legacy_id=f"{item['instrument_id']}:{at}"
+        if any(r['receipt_id']==legacy_id for r in ledger.get('funding_receipts',[])):
+            missing.append(at)
+            continue
         amount=quantity*decimal(mark)*decimal(fx)*decimal(row['funding_rate'])
         try:
             ledger=apply_funding(ledger,amount=amount,at=at,
-                receipt_id=f"{item['instrument_id']}:{at}",
+                receipt_id=f"{item['instrument_id']}:{at}:{row.get('rate_type','UNKNOWN')}",
                 evidence_source=f"{item['venue']}:official_funding_mark")
         except ValueError:
             missing.append(at)
@@ -299,7 +315,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                 fee_rate=payload['fee_rate'],quote_to_usd=fx,direction=sign,leverage=leverage,strategy_version_id=version)
     if state=='ENTRY_PENDING':
         try:
-            if account['is_active']!='true' or at>=payload['expires_at']:
+            if account['is_active']!='true' or at>=payload['expires_at'] or (payload.get('origin')=='AUTONOMOUS_SHADOW' and not auto_enabled(connection,aid)):
                 raise ValueError('EQUITY_ENTRY_EXPIRED_OR_INACTIVE')
             evidence,review,_=approved(connection,owner,aid,version,item['instrument_id'])
             if review!=payload['review_id'] or evidence['evaluation_id']!=payload['evaluation_id']:
@@ -414,3 +430,28 @@ def action(owner,request):
             raise ValueError('EQUITY_PLAN_ACTION_UNAVAILABLE')
         return response(transition(connection,owner,request.account_id,dict(plan),state,event,changes,
                                    expected_revision=request.expected_revision))
+
+
+def auto_enabled(connection,account):
+    if any(os.getenv(key,'false').lower()!='true' for key in ('QUANT_EQUITY_SHADOW_AUTO_ENABLED','QUANT_EQUITY_SHADOW_RECONCILIATION_ENABLED')):
+        return False
+    raw=connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                           {'key':f'equity.shadow.{account}'}).scalar_one_or_none()
+    return bool(raw and json.loads(raw).get('auto_decision') is True)
+
+
+def set_auto(owner,account,enabled):
+    with trading_write_engine().begin() as connection:
+        account_lock(connection,owner,account)
+        key=f'equity.shadow.{account}'
+        raw=connection.execute(text('SELECT value FROM system_configs WHERE key=:key FOR UPDATE'),
+                               {'key':key}).scalar_one_or_none()
+        if raw is None:
+            raise ValueError('EQUITY_ACCOUNT_CONFIGURATION_REQUIRED')
+        values=json.loads(raw)
+        values['auto_decision']=enabled
+        connection.execute(text('UPDATE system_configs SET value=:value,updated_at=CURRENT_TIMESTAMP WHERE key=:key'),
+                           {'key':key,'value':canonical_json(values)})
+    return {'market_type':MARKET,'account_id':account,'auto_decision':enabled,
+            'worker_enabled':all(os.getenv(key,'false').lower()=='true' for key in ('QUANT_EQUITY_SHADOW_AUTO_ENABLED','QUANT_EQUITY_SHADOW_RECONCILIATION_ENABLED')),
+            'orders_authorized':False}

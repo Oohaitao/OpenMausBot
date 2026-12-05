@@ -24,7 +24,7 @@ MARKET = 'US_EQUITY'
 OPEN_SESSIONS = ('REGULAR','PRE_MARKET','POST_MARKET','OVERNIGHT')
 COLLECTION_ERRORS = (RequestException, ClickHouseError, SQLAlchemyError, ValueError, KeyError, StopIteration, TypeError)
 TABLES = {'market_klines_1m','market_asset_metrics','market_orderbook_1m',
-          'market_flow_1m','market_basis_1m','market_funding_history'}
+          'market_flow_1m','market_basis_1m','market_funding_history','market_funding_windows'}
 
 
 def utc(ts):
@@ -235,6 +235,33 @@ def collect_quote_fx():
             record_quote_fx(conn,'USDT',float(row[0]),int(row[2]),int(time.time()),'kraken:USDT/USD')
 
 
+def store_binance_funding_window(repo,item,rows,start,end,received,limit=100):
+    from services.evidence_hash import digest
+    if not isinstance(rows,list) or len(rows)>limit:
+        raise ValueError('EQUITY_FUNDING_RESPONSE_INVALID')
+    observations=[];keys=set()
+    for row in rows:
+        at=int(row['fundingTime'])
+        kind=row.get('rateType') or 'UNKNOWN'
+        mark=finite(row.get('markPrice'));rate=finite(row.get('fundingRate'))
+        key=f'{at}:{kind}'
+        if (row['symbol']!=item['venue_symbol'] or not start*1000<=at<end*1000
+                or key in keys or rate is None):
+            raise ValueError('EQUITY_FUNDING_RESPONSE_INVALID')
+        keys.add(key)
+        observations.append(dict(instrument_id=item['instrument_id'],ts=utc(at/1000),
+            rate_type=kind,funding_rate=rate,premium=None,settlement_mark_price=mark,
+            received_at=utc(received),version=time.time_ns()))
+    repo.records('market_funding_history',observations)
+    if len(rows)<limit and all(r['rate_type'] in ('Regular','Special') and
+                               r['settlement_mark_price'] is not None and r['settlement_mark_price']>0
+                               for r in observations):
+        repo.records('market_funding_windows',[dict(instrument_id=item['instrument_id'],
+            starts_at=utc(start),ends_at=utc(end),received_at=utc(received),
+            event_keys=sorted(keys),response_hash=digest(rows))])
+    return len(observations)
+
+
 def collect_recent_equities():
     repo=EquityRepository()
     items=instrument_catalog(MARKET)['instruments']
@@ -260,14 +287,11 @@ def collect_recent_equities():
                     import_binance_schedule(item,client)
                     write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
                 rows=client.equity_get(item,'fundingRate',{'startTime':(end-86400)*1000,'endTime':end*1000-1,'limit':100})
-                repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['fundingTime']/1000),
-                    funding_rate=float(r['fundingRate']),premium=None,settlement_mark_price=finite(r.get('markPrice')),
-                    received_at=utc(time.time()),version=time.time_ns())
-                    for r in rows if r['symbol']==item['venue_symbol']])
+                store_binance_funding_window(repo,item,rows,end-86400,end,int(time.time()))
             if isinstance(client,HyperliquidPublic) and item['instrument_type']=='PERPETUAL':
                 rows=client.equity_funding_history(item,end-7200,end)
                 repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['time']/1000),
-                    funding_rate=float(r['fundingRate']),premium=finite(r.get('premium')),settlement_mark_price=None,
+                    funding_rate=float(r['fundingRate']),rate_type='UNKNOWN',premium=finite(r.get('premium')),settlement_mark_price=None,
                     received_at=utc(time.time()),version=time.time_ns()) for r in rows
                     if r.get('coin')==item['venue_symbol']])
             with collection_write_engine().begin() as conn:

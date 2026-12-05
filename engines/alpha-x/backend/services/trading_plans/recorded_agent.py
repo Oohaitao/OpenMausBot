@@ -21,6 +21,7 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
         raise ValueError('CYCLE_EXECUTION_MODE_INVALID')
     args={'run':run_id,'account':account,'owner':owner,'role':role,'snapshot':envelope['snapshot_id'],'mode':mode}
     metadata={'engine_type':'FACTOR_DRIVEN','execution_mode':mode,'cycle_id':envelope['cycle_id'],
+              **({'market_type':'US_EQUITY','instrument_id':envelope['instrument_id']} if envelope.get('market_type')=='US_EQUITY' else {}),
               'snapshot_hash':digest(facts),'request_facts':facts}
     started=time.monotonic()
     with trading_write_engine().begin() as connection:
@@ -53,7 +54,9 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
             f'This is a {mode} account. The platform alone evaluates intents and controls execution. '
             'Return WAIT or no selection when evidence is insufficient.',
             facts,schema.model_json_schema(),token_budget,
-            business_ref={'module':'quant','kind':'trading_cycle','id':run_id})
+            business_ref={'module':'quant','kind':'trading_cycle','id':run_id},
+            **({'owner_id':owner,'account_id':account,'instrument_id':envelope['instrument_id']}
+               if envelope.get('market_type')=='US_EQUITY' else {}))
         parsed=schema.model_validate(result)
         status,error='completed',None
         metadata.update(result=parsed.model_dump(),professional_receipt=receipt)

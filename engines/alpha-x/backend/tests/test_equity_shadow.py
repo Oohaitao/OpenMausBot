@@ -79,7 +79,7 @@ class EquityShadowTest(unittest.TestCase):
         ledger=equity_accounting_fill(None,instrument=perp,action='OPEN',quantity=2,reference_price=100,
               half_spread=0,slippage=0,fee_rate=0,quote_to_usd=1,direction=1,leverage=1,at=60,fill_id='open',strategy_version_id='v')
         self.repo.client.query.return_value.named_results.return_value=[
-            {'settlement_at':120,'settlement_at_ms':120000,'settlement_mark_price':100,'funding_rate':.001}]
+            {'settlement_at':120,'settlement_at_ms':120000,'settlement_mark_price':100,'funding_rate':.001,'rate_type':'Regular'}]
         with patch.object(s,'conversion_at',return_value=(1,None,1,120)):
             funded,status,missing=s.settle_observed_funding(perp,ledger,self.repo,120,180)
             again,_,_=s.settle_observed_funding(perp,funded,self.repo,120,180)

@@ -323,7 +323,7 @@ export interface QuantEquityShadowPortfolio {
   currency: "USD";
   status: "available" | "partial";
   blockers: string[];
-  settings: {venue:QuantSource;matching_timeframe:string}|null;
+  settings: {venue:QuantSource;matching_timeframe:string;auto_decision?:boolean}|null;
   limits: Record<string,number>|null;
   initial_capital: Money;
   cash: Money; frozen_cash: Money; equity: Money;
@@ -339,4 +339,28 @@ export interface QuantEquityShadowPortfolio {
     next_bar_at:number|null;reconciliation_blocker:string|null;funding_status:string|null;funding_missing_observations:number[]}[];
   fills: {plan_id:string;instrument_id:string;market_type:"US_EQUITY";execution_mode:"SHADOW";currency:"USD";
     fill_id:string;action:string;quantity:Money;price:Money;fee:Money;at:number}[];
+}
+
+/** Actual read-only venue observations, separate from shadow-account equity. */
+export interface QuantMarketCapitalObservation {
+  as_of:number;
+  scope:"VERIFIED_PHYSICAL_IDENTITIES";
+  status:"partial"|"unavailable";
+  physical_equity_usd:null;
+  global_gross_exposure_usd:null;
+  orders_authorized:false;
+  manual_orders:"observe_only";
+  identities:{
+    venue:string;account_ids:number[];markets:QuantMarketType[];
+    status:"partial"|"unavailable";orders_authorized:false;observed_at?:number;
+    reason?:string;blockers?:string[];balance_scope?:string;position_scope?:string;
+    coverage_complete?:false;venue_reported_equity?:Money;venue_reported_available?:Money;venue_reported_margin?:Money;
+    abstraction?:unknown;
+    dex_balances?:{dex:string;account_value:Money;used_margin:Money}[];
+    spot_balances?:{coin:string;token:number|null;total:Money;hold:Money}[]|null;
+    positions?:{venue:string;venue_symbol:string;dex:string|null;quantity:Money;mark_price:Money;observed_at:number;
+      instrument_id:string|null;market_type:QuantMarketType|null;gross_notional_usd:Money}[];
+    orders?:{venue:string;venue_symbol:string;dex:string|null;order_id:string;quantity:Money;price:Money;
+      reduce_only:boolean;instrument_id:string|null;market_type:QuantMarketType|null}[];
+  }[];
 }

@@ -207,6 +207,8 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/account-deletion-prepare": {upstream:"/trading/account-deletion-prepare",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/),request_id:z.uuid()}).strict()},
   "/api/quant/trading/account-deletion-confirm": {upstream:"/trading/account-deletion-confirm",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict()},
   "/api/quant/trading/account-deletion-retry": {upstream:"/trading/account-deletion-retry",account:true,body:z.object({cleanup_id:z.string().regex(/^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$/)}).strict()},
+  "/api/quant/trading/equity-shadow-auto": {upstream:"/trading/equity-shadow-auto",account:true,body:z.object({
+    account_id:signalId,enabled:z.boolean()}).strict()},
   "/api/quant/trading/equity-shadow-submit": {upstream:"/trading/equity-shadow-submit",account:true,body:z.object({
     account_id:signalId,request_id:z.uuid(),strategy_version_id:z.uuid(),instrument_id:z.string().min(1).max(512),
     quantity:z.number().refine(v=>v!==0),leverage:z.number().int().min(1).max(100),
@@ -341,6 +343,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/legacy-bridge-history": {upstream:"/trading/legacy-bridge-history",query:strategyAccount.extend({offset:numericQuery.optional(),limit:z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional()}),account:true},
   "/api/quant/trading/cognition-previews": {upstream:"/trading/cognition-previews",account:true,query:strategyAccount.extend({job_id:z.uuid().optional()})},
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
+  "/api/quant/trading/market-capital": {upstream:"/trading/market-capital",query:strategyAccount.partial(),account:true},
   "/api/quant/trading/market-risk": {upstream:"/trading/market-risk",query:strategyAccount.partial().extend({market_type:marketType.optional()}),account:true},
   "/api/quant/trading/risk": { upstream: "/trading/risk", query: strategyAccount, account: true },
   "/api/quant/trading/experience-validation": {upstream:"/trading/experience-validation",account:true,query:strategyAccount},

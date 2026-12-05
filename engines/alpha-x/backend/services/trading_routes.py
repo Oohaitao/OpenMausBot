@@ -104,6 +104,21 @@ def cognition_previews(x_quant_user_id:OwnerId,account_id:AccountId,job_id:UUID|
     return cognition_history(x_quant_user_id,account_id,str(job_id) if job_id else None)
 
 
+class EquityShadowAuto(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    account_id:int=Field(gt=0,le=2147483647)
+    enabled:bool
+
+
+@router.post('/equity-shadow-auto')
+def write_equity_shadow_auto(x_quant_user_id:OwnerId,draft:EquityShadowAuto):
+    from services.trading_plans.equity_shadow import set_auto
+    try:
+        return set_auto(x_quant_user_id,draft.account_id,draft.enabled)
+    except ValueError as error:
+        raise HTTPException(409,str(error)) from None
+
+
 @router.post('/equity-shadow-submit')
 def write_equity_shadow(x_quant_user_id:OwnerId,draft:EquityShadowIntent):
     try:
@@ -200,6 +215,12 @@ def read_connection_probe(x_quant_user_id: OwnerId, draft: ConnectionRemove):
 @router.post('/verify-identity')
 def write_verified_identity(x_quant_user_id: OwnerId, draft: IdentityVerification):
     return verify_identity(x_quant_user_id, draft.account_id, draft.exchange)
+
+
+@router.get('/market-capital')
+def read_market_capital(x_quant_user_id:OwnerId,account_id:Annotated[int|None,Query(gt=0,le=2147483647)]=None):
+    from services.trading_market_capital import observe_market_capital
+    return observe_market_capital(x_quant_user_id,account_id)
 
 
 @router.get('/market-risk')

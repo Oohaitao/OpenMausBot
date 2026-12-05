@@ -82,8 +82,45 @@ def tick(token_budget):
                 equity['failures']+=1
                 log.warning('Equity shadow reconciliation unavailable account %s (%s)',row['id'],type(error).__name__)
         failures+=equity['failures']
+    equity_auto=None
+    if (os.getenv('QUANT_EQUITY_SHADOW_AUTO_ENABLED','false').lower()=='true'
+            and os.getenv('QUANT_EQUITY_SHADOW_RECONCILIATION_ENABLED','false').lower()=='true'):
+        from fastapi import HTTPException
+        from services.trading_plans.equity_cycle import run as run_equity
+        with read_engine().connect() as connection:
+            seats=connection.execute(text("""
+                SELECT DISTINCT a.id,a.user_id,v.id AS version_id,v.definition->>'instrument_id' AS instrument_id
+                FROM accounts a JOIN users u ON u.id=a.user_id
+                JOIN system_configs c ON c.key='equity.shadow.'||a.id
+                JOIN adaptive_strategy_pool_seats s ON s.account_id=a.id AND s.owner_id=a.user_id
+                JOIN adaptive_strategy_versions v ON v.id=s.strategy_version_id AND v.owner_id=a.user_id
+                JOIN adaptive_execution_admissions e ON e.account_id=a.id AND e.strategy_version_id=v.id
+                WHERE a.market_type='US_EQUITY' AND a.execution_mode='SHADOW'
+                  AND a.is_active='true' AND NOT a.is_deleted AND u.is_active='true'
+                  AND CAST(c.value AS json)->>'auto_decision'='true'
+                  AND v.state='APPROVED' AND v.deleted_at IS NULL
+                  AND v.definition->>'market_type'='US_EQUITY' AND e.state='SHADOW_PROBATION'
+                ORDER BY a.id,v.id
+            """)).mappings().all()
+        equity_auto={'candidates':len(seats),'processed':0,'failures':0,'plans_created':0}
+        for row in seats:
+            lease=client.lock(f"{namespace}:cycle:{row['id']}",timeout=90,blocking_timeout=0)
+            if not lease.acquire(blocking=False):
+                continue
+            try:
+                result=run_equity(row['user_id'],row['id'],row['version_id'],row['instrument_id'],token_budget=token_budget)
+                equity_auto['processed']+=int(result['status']!='ALREADY_RECORDED')
+                equity_auto['plans_created']+=int(result['status']=='PLAN_CREATED')
+            except (ValueError,HTTPException,KeyError,SQLAlchemyError,ClickHouseError,RedisError,OSError) as error:
+                equity_auto['failures']+=1
+                log.warning('Equity auto cycle unavailable account %s (%s)',row['id'],type(error).__name__)
+            finally:
+                if lease.owned():
+                    lease.release()
+        failures+=equity_auto['failures']
     return {'accounts':len(accounts),'processed':processed,'failures':failures,
-            **({'equity_reconciliation':equity} if equity is not None else {})}
+            **({'equity_reconciliation':equity} if equity is not None else {}),
+            **({'equity_auto':equity_auto} if equity_auto is not None else {})}
 
 
 
