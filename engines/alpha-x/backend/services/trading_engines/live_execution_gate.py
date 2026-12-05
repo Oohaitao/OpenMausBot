@@ -88,3 +88,72 @@ def require_selection(pool,selection,version_id,account,symbol,settings,revision
     if coverage['status']!='COMPLETE' or coverage['selected_strategy_version_id']!=version_id:
         raise ValueError('LIVE_POOL_SELECTION_INCOMPLETE')
     return next(c for c in pool['candidates'] if c['strategy_version_id']==version_id)
+
+def equity_mandate_evidence(connection,owner,account,version_id,instrument,*,lock=False):
+    """Inspect native equity authorization, never promote SHADOW to LIVE.
+
+    A market-scoped mandate uses exact canonical instrument IDs, not the
+    legacy Crypto symbol list. No writer or authorization mutation here.
+    """
+    from services.account_scope import require_owned_account
+    from services.canonical_market.source import require_market_instrument,equity_baseline
+    require_owned_account(account,owner,connection=connection,market_type='US_EQUITY')
+    item=require_market_instrument('US_EQUITY',instrument,connection=connection)
+    row=connection.execute(text("""
+        SELECT a.execution_mode,a.is_active,a.engine_type,a.ledger_currency,a.max_leverage,
+            m.enabled,m.revision,m.exchange,m.identity_binding_id,m.limits,m.policy_hash,
+            b.status AS binding_status,b.write_enabled,b.verified_at,b.canonical_identity_digest,
+            b.engine_type AS binding_engine
+        FROM accounts a LEFT JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
+        LEFT JOIN exchange_account_bindings b ON b.id=m.identity_binding_id AND b.account_id=a.id
+            AND b.exchange=m.exchange AND b.environment='mainnet'
+        WHERE a.id=:account AND a.user_id=:owner AND NOT a.is_deleted
+    """+(' FOR UPDATE OF a' if lock else '')),{'account':account,'owner':owner}).mappings().one()
+    blockers=[]
+    if (row['execution_mode']!='LIVE' or row['is_active']!='true'
+            or row['engine_type']!='FACTOR_DRIVEN' or row['ledger_currency']!='USD'):
+        blockers.append('EQUITY_LIVE_ACCOUNT_REQUIRED')
+    limits=row['limits'] or {}
+    if (not row['enabled'] or row['revision'] is None or row['exchange']!=item['venue']
+            or digest(limits)!=row['policy_hash']):
+        blockers.append('EQUITY_LIVE_MANDATE_REQUIRED')
+    allowed=limits.get('instrument_ids',[])
+    if not isinstance(allowed,list) or instrument not in allowed:
+        blockers.append('EQUITY_LIVE_INSTRUMENT_NOT_AUTHORIZED')
+    if (row['binding_status']!='ACTIVE' or not row['write_enabled'] or not row['verified_at']
+            or row['binding_engine']!='FACTOR_DRIVEN' or not row['canonical_identity_digest']):
+        blockers.append('LIVE_IDENTITY_NOT_OWNED')
+    if item['instrument_type']!='PERPETUAL' or item.get('contract_multiplier')!=1:
+        blockers.append('EQUITY_CONTRACT_UNIT_UNCONFIRMED')
+    version=connection.execute(text("""
+        SELECT v.definition,v.definition_hash,v.state,v.evaluation_id,e.report,
+               d.state AS admission_state,d.evidence
+        FROM adaptive_strategy_versions v
+        LEFT JOIN adaptive_strategy_validation_runs e ON e.id=v.evaluation_id
+            AND e.strategy_version_id=v.id AND e.owner_id=v.owner_id
+        LEFT JOIN adaptive_execution_admissions d ON d.account_id=:account AND d.strategy_version_id=v.id
+        WHERE v.id=:version AND v.owner_id=:owner AND v.deleted_at IS NULL
+          AND v.definition->>'market_type'='US_EQUITY'
+          AND v.definition->>'account_id'=CAST(:account AS text)
+    """+(' FOR SHARE OF v' if lock else '')),{'account':account,'owner':owner,'version':version_id}).mappings().one_or_none()
+    baseline=equity_baseline(item,connection=connection)
+    if (not version or version['state']!='APPROVED' or digest(version['definition'])!=version['definition_hash']
+            or version['definition'].get('instrument_id')!=instrument):
+        blockers.append('EQUITY_APPROVED_STRATEGY_REQUIRED')
+    else:
+        report=version['report'] or {}; admission=version['evidence'] or {}
+        if not baseline or report.get('baseline')!=baseline:
+            blockers.append('EQUITY_REPLAY_BASELINE_REVALIDATION_REQUIRED')
+        # Equity review currently admits PASS_SHADOW only. Do not manufacture
+        # LIVE_ELIGIBLE from a replay result or an existing shadow admission.
+        if (version['admission_state']!='LIVE_ELIGIBLE' or
+                admission.get('evaluation_id')!=version['evaluation_id']):
+            blockers.append('EQUITY_LIVE_ADMISSION_REQUIRED')
+    return {'market_type':'US_EQUITY','account_id':account,'instrument_id':instrument,
+        'strategy_version_id':version_id,'baseline':baseline,'mandate_revision':row['revision'],
+        'identity_binding_id':row['identity_binding_id'],'policy_hash':row['policy_hash'],
+        'capital_identity_digest':row['canonical_identity_digest'],
+        'local_blockers':sorted(set(blockers)),'orders_authorized':False,
+        'remaining_gates':['EQUITY_LIVE_REVIEW_AND_ADMISSION_CONTRACT',
+                           'AUTHENTICATED_CAPITAL_IDENTITY','COMPLETE_NATIVE_RISK_PROOF',
+                           'EXPLICIT_LIVE_RUNTIME_HANDOFF']}

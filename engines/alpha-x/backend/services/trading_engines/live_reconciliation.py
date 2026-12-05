@@ -118,14 +118,14 @@ def observe_equity_receipt(binding,wallet,journal,item):
             'funding_coverage':'NOT_RECONCILED','orders_authorized':False}
 
 
-def project_equity_family(root,rows,observations):
+def project_equity_family(root,rows,observations,*,item=None):
     """Project native signed quantity and fee currencies; no unverified USD PnL."""
     base=root['payload'];instrument=base['instrument_id']
     if root['payload'].get('parent_id') or base.get('position_action')!='OPEN':
         raise ValueError('LIVE_ORIGINAL_POSITION_JOURNAL_REQUIRED')
     if len({row['id'] for row in rows})!=len(rows) or root['id'] not in {row['id'] for row in rows}:
         raise ValueError('EQUITY_LIVE_FAMILY_INVALID')
-    total=decimal(0);fees={};fill_ids=set();complete=True
+    total=decimal(0);fees={};fill_ids=set();complete=True;ordered_fills=[]
     direction=1 if base['intent']['operation']=='buy' else -1
     for row in rows:
         p=row['payload'];proof=observations.get(row['id'])
@@ -153,12 +153,37 @@ def project_equity_family(root,rows,observations):
             fill_ids.add(receipt['fill_id'])
             currency=receipt['fee_currency']
             fees[currency]=fees.get(currency,decimal(0))+decimal(receipt['fee'])
+            ordered_fills.append((row,receipt))
     if total<0:
         raise ValueError('LIVE_POSITION_REDUCTION_EXCEEDS_OWNERSHIP')
-    return {'status':'NATIVE_RECEIPTS_COMPLETE' if complete else 'FILL_COST_RECONCILIATION_REQUIRED',
+    result={'status':'NATIVE_RECEIPTS_COMPLETE' if complete else 'FILL_COST_RECONCILIATION_REQUIRED',
             'instrument_id':instrument,'quantity':str(total*direction),
             'fees_by_currency':{k:str(v) for k,v in fees.items()},'fill_count':len(fill_ids),
-            'funding_coverage':'NOT_RECONCILED','net_pnl_usd':None,'orders_authorized':False}
+            'funding_coverage':'NOT_RECONCILED','net_pnl_usd':None,'orders_authorized':False,
+            'native_price_accounting':None}
+    if complete and item and item['instrument_id']==instrument and item.get('contract_multiplier')==1:
+        # Use the shared position kernel for average-cost gross price PnL.
+        # Keep fees in actual fee currencies, not in the product quote currency.
+        # Do not return the kernel's synthetic zero-fee net PnL.
+        ledger={'direction':direction}
+        try:
+            ordered_fills.sort(key=lambda pair:(pair[1]['at'],pair[1]['fill_id']))
+            for row,receipt in ordered_fills:
+                action=row['payload']['position_action']
+                if action=='OPEN' and decimal(ledger.get('quantity',0)):
+                    action='ADD'
+                if action=='CLOSE' and decimal(receipt['quantity'])<abs(decimal(ledger.get('quantity',0))):
+                    action='REDUCE'
+                ledger=apply_fill(ledger,action=action,quantity=receipt['quantity'],price=receipt['price'],
+                    fee=0,at=receipt['at'],fill_id=receipt['fill_id'],source_id=root['strategy_version_id'],action_id=row['id'])
+            if decimal(ledger.get('quantity',0))!=total*direction:
+                raise ValueError('EQUITY_LIVE_LEDGER_QUANTITY_MISMATCH')
+            result['native_price_accounting']={'quote_currency':item['quote_currency'],
+                'average_entry_price':ledger.get('avg_cost'),'realized_gross_price_pnl':ledger.get('realized_gross_pnl','0'),
+                'fees_included':False,'funding_included':False}
+        except ValueError as error:
+            result.update(status='NATIVE_PRICE_ACCOUNTING_RECONCILIATION_REQUIRED',reason=str(error))
+    return result
 
 
 def project_ledger(root,rows,observations):
@@ -220,6 +245,55 @@ def reconcile_family(owner,account,root_id,*,lease):
             raise ValueError('LIVE_RECONCILIATION_LEASE_LOST')
     return {'root_id':root_id,'observed_orders':len(rows),
             'receipt_status':projection['status'],'orders_submitted':0}
+
+def reconcile_equity_family(owner,account,root_id,*,lease):
+    """Reuse the existing two-phase observation transaction for equity.
+
+    The original journal state remains authoritative. Never interpret a
+    prepared-but-unsent intent as a venue order, and never promote protection.
+    """
+    from services.canonical_market.source import require_market_instrument
+    if not owns_dispatch() or not lease.owned():
+        raise ValueError('NATIVE_LIVE_RECONCILIATION_DISABLED')
+    with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+        binding,wallet=scope(connection,owner,account,market_type='US_EQUITY')
+        root,rows=family(connection,account,root_id)
+        instrument=root['payload'].get('instrument_id')
+        item=require_market_instrument('US_EQUITY',instrument,connection=connection)
+        for row in rows:
+            p=row['payload']
+            if (p.get('market_type')!='US_EQUITY' or p.get('instrument_id')!=instrument
+                    or p.get('identity_binding_id')!=binding['identity_binding_id']
+                    or p.get('capital_identity_digest')!=binding['canonical_identity_digest']
+                    or p.get('exchange')!=binding['exchange']
+                    or row['strategy_version_id']!=root['strategy_version_id']):
+                raise ValueError('EQUITY_LIVE_POSITION_LINEAGE_CHANGED')
+            if row['state']=='INTENT_READY' or p.get('native_submission_phase')=='PREPARED_NOT_DISPATCHED':
+                raise ValueError('EQUITY_LIVE_ORDER_NOT_DISPATCHED')
+        frozen=digest(rows)
+    verify(binding,wallet)
+    observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
+    projection=project_equity_family(root,rows,observations,item=item)
+    observed_at=datetime.now(timezone.utc).isoformat()
+    with trading_write_engine().begin() as connection:
+        current_binding,current_wallet=scope(connection,owner,account,lock=True,market_type='US_EQUITY')
+        _,current_rows=family(connection,account,root_id,lock=True)
+        if (not owns_dispatch() or not lease.owned() or current_binding!=binding
+                or current_wallet!=wallet or digest(current_rows)!=frozen):
+            raise ValueError('LIVE_RECONCILIATION_SCOPE_CHANGED')
+        for row in current_rows:
+            payload={**row['payload'],'native_reconciliation':observations[row['id']]}
+            if row['id']==root_id:
+                payload['native_fill_ledger']=projection
+            connection.execute(text("""
+                UPDATE adaptive_execution_journal SET payload=CAST(:payload AS json),updated_at=:at
+                WHERE id=:id AND account_id=:account
+            """),{'payload':canonical_json(payload),'at':observed_at,'id':row['id'],'account':account})
+        if not lease.owned():
+            raise ValueError('LIVE_RECONCILIATION_LEASE_LOST')
+    return {'market_type':'US_EQUITY','root_id':root_id,'observed_orders':len(rows),
+            'receipt_status':projection['status'],'orders_submitted':0,'orders_authorized':False}
+
 
 def read_windows(fetch,begin,end,*,limit,window_ms=6*86400*1000):
     """Inclusive millisecond windows, bisect saturated pages.

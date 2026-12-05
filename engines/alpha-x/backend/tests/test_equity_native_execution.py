@@ -164,3 +164,109 @@ class NativeExecutionTest(TestCase):
         self.assertEqual(equity_protection_recovery(contract,prepared,2,2,orders[:1]+[old],{'3'})['cancel_candidates'],[])
         self.assertEqual(equity_protection_recovery(contract,prepared,1,2,orders,[])['status'],
                          'POSITION_OR_SCOPE_MISMATCH')
+
+    def test_equity_mandate_rejects_shadow_only_admission(self):
+        from services.trading_engines.live_execution_gate import equity_mandate_evidence
+        from services.evidence_hash import digest
+        item=HL
+        baseline={'instrument_id':HL['instrument_id'],'version':1}
+        limits={'instrument_ids':[HL['instrument_id']]}
+        definition={'market_type':'US_EQUITY','account_id':1,'instrument_id':HL['instrument_id']}
+        mandate={'execution_mode':'LIVE','is_active':'true','engine_type':'FACTOR_DRIVEN',
+                 'ledger_currency':'USD','enabled':True,'revision':1,'exchange':'hyperliquid',
+                 'identity_binding_id':'binding','limits':limits,'policy_hash':digest(limits),
+                 'binding_status':'ACTIVE','write_enabled':True,'verified_at':120,
+                 'canonical_identity_digest':'wallet-proof','binding_engine':'FACTOR_DRIVEN'}
+        version={'definition':definition,'definition_hash':digest(definition),'state':'APPROVED',
+                 'evaluation_id':'eval','report':{'baseline':baseline},
+                 'admission_state':'SHADOW_PROBATION','evidence':{'evaluation_id':'eval'}}
+        conn=Mock()
+        conn.execute.return_value.mappings.return_value.one.return_value=mandate
+        conn.execute.return_value.mappings.return_value.one_or_none.return_value=version
+        with patch('services.account_scope.require_owned_account'),patch(
+                'services.canonical_market.source.require_market_instrument',return_value=item),patch(
+                'services.canonical_market.source.equity_baseline',return_value=baseline):
+            proof=equity_mandate_evidence(conn,1,1,'v',HL['instrument_id'])
+        self.assertIn('EQUITY_LIVE_ADMISSION_REQUIRED',proof['local_blockers'])
+        self.assertFalse(proof['orders_authorized'])
+
+    def test_prepared_journal_never_becomes_submitted_and_conflicts_are_rejected(self):
+        from services.trading_engines.live_journal import prepare_equity,persist_equity_prepared
+        baseline={'instrument_id':HL['instrument_id'],'version':1}
+        contract=equity_native_contract(HL,META)
+        binding={'exchange':'hyperliquid','canonical_identity_digest':'wallet-proof',
+                 'identity_binding_id':'binding-1','policy_hash':'policy','revision':1}
+        intent={'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'baseline':baseline,
+                'symbol':'xyz:NVDA','position_action':'OPEN','operation':'buy'}
+        record=prepare_equity(1,'v','intent-1',intent,binding,contract,quantity=1,
+                reference_price=100,slippage=.001,equity=1000,risk_policy_version='risk',
+                holding_policy={'max_additions':1},account_risk={'checks_passed':True})
+        proof={'local_blockers':[],'mandate_revision':1,'identity_binding_id':'binding-1',
+               'policy_hash':'policy','capital_identity_digest':'wallet-proof','baseline':baseline}
+        conn=Mock();conn.execute.return_value.rowcount=1
+        with patch('services.trading_engines.live_execution_gate.equity_mandate_evidence',return_value=proof),patch(
+                'services.trading_engines.live_journal.existing',return_value=None):
+            saved=persist_equity_prepared(conn,1,record)
+        self.assertEqual(saved['state'],'INTENT_READY')
+        self.assertFalse(saved['dispatch_permitted'])
+        self.assertEqual(saved['payload']['native_submission_phase'],'PREPARED_NOT_DISPATCHED')
+        self.assertNotIn('submitted_at',saved['payload'])
+        self.assertIn("'INTENT_READY'",str(conn.execute.call_args.args[0]))
+        with patch('services.trading_engines.live_execution_gate.equity_mandate_evidence',return_value=proof),patch(
+                'services.trading_engines.live_journal.existing',return_value=saved):
+            self.assertFalse(persist_equity_prepared(conn,1,record)['new_record'])
+            with self.assertRaises(ValueError):
+                persist_equity_prepared(conn,1,{**record,'request_hash':'tampered'})
+        with patch('services.trading_engines.live_execution_gate.equity_mandate_evidence',
+                   return_value={**proof,'local_blockers':['EQUITY_LIVE_ADMISSION_REQUIRED']}):
+            with self.assertRaisesRegex(ValueError,'EQUITY_LIVE_LOCAL_AUTHORIZATION_UNAVAILABLE'):
+                persist_equity_prepared(conn,1,record)
+
+    def test_native_gross_price_accounting_does_not_fake_net_usd(self):
+        from services.trading_engines.live_reconciliation import project_equity_family
+        payload={'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'exchange':'hyperliquid',
+                 'capital_identity_digest':'wallet-proof','position_action':'OPEN','intent':{'operation':'buy'}}
+        root={'id':'root','account_id':1,'strategy_version_id':'v','payload':payload}
+        child={**root,'id':'child','payload':{**payload,'parent_id':'root','position_action':'REDUCE'}}
+        def proof(q,px,at,id):
+            return {'instrument_id':HL['instrument_id'],'assessment':{'terminal':True,'blockers':[]},
+                    'filled_quantity':str(q),'fill_cost_status':'COMPLETE','fill_receipts':[
+                    {'fill_id':id,'quantity':str(q),'price':str(px),'fee':'0.1','fee_currency':'USDC','at':at}]}
+        observations={'root':proof(2,100,1,'a'),'child':proof(1,110,2,'b')}
+        result=project_equity_family(root,[root,child],observations,item=HL)
+        self.assertEqual(result['native_price_accounting']['realized_gross_price_pnl'],'10')
+        self.assertEqual(result['native_price_accounting']['average_entry_price'],'100')
+        self.assertEqual(result['fees_by_currency'],{'USDC':'0.2'})
+        self.assertIsNone(result['net_pnl_usd'])
+        self.assertIsNone(project_equity_family(root,[root,child],observations,item={**HL,'contract_multiplier':None})['native_price_accounting'])
+
+    def test_equity_reconciliation_persists_only_observed_receipts(self):
+        from services.trading_engines import live_reconciliation as lr
+        root={'id':'root','account_id':1,'strategy_version_id':'v','client_order_id':'id-1',
+              'state':'SUBMITTED','payload':{'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],
+                  'exchange':'hyperliquid','identity_binding_id':'binding',
+                  'capital_identity_digest':'wallet-proof','position_action':'OPEN','intent':{'operation':'buy'}}}
+        binding={'exchange':'hyperliquid','identity_binding_id':'binding','canonical_identity_digest':'wallet-proof'}
+        proof={'instrument_id':HL['instrument_id'],'assessment':{'terminal':True,'blockers':[]},
+               'filled_quantity':'1','fill_cost_status':'COMPLETE','fill_receipts':[
+                   {'fill_id':'fill','quantity':'1','price':'100','fee':'0.1','fee_currency':'USDC','at':1}]}
+        from unittest.mock import MagicMock
+        reader,writer,lease=MagicMock(),MagicMock(),Mock()
+        connection=writer.begin.return_value.__enter__.return_value
+        lease.owned.return_value=True
+        with patch.object(lr,'owns_dispatch',return_value=True),patch.object(lr,'read_engine',return_value=reader),patch.object(
+                lr,'trading_write_engine',return_value=writer),patch.object(lr,'scope',return_value=(binding,{})),patch.object(
+                lr,'family',return_value=(root,[root])),patch.object(lr,'verify'),patch.object(
+                lr,'observe_equity_receipt',return_value=proof) as observe,patch(
+                'services.canonical_market.source.require_market_instrument',return_value=HL):
+            result=lr.reconcile_equity_family(1,1,'root',lease=lease)
+            self.assertEqual(result['orders_submitted'],0)
+            self.assertEqual(result['receipt_status'],'NATIVE_RECEIPTS_COMPLETE')
+            self.assertEqual(connection.execute.call_count,1)
+            sql,params=connection.execute.call_args.args
+            self.assertNotIn('SET state',str(sql))
+            self.assertIn('native_fill_ledger',params['payload'])
+            root['state']='INTENT_READY'
+            with self.assertRaisesRegex(ValueError,'EQUITY_LIVE_ORDER_NOT_DISPATCHED'):
+                lr.reconcile_equity_family(1,1,'root',lease=lease)
+            self.assertEqual(observe.call_count,1)

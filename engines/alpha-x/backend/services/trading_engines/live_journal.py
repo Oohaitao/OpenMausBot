@@ -205,6 +205,58 @@ def persist_before_dispatch(connection,owner,record):
             'new_record':True,'dispatch_permitted':False}
 
 
+def persist_equity_prepared(connection,owner,record):
+    """Persist an unsigned native intent only; no submission state or writer.
+
+    Reuse the existing intent uniqueness and account/parent locking. This
+    internal source contract is not callable from a route or worker.
+    """
+    from services.trading_engines.live_execution_gate import equity_mandate_evidence
+    account=record['account_id'];payload=record['payload']
+    if (payload.get('market_type')!='US_EQUITY' or record.get('dispatch_permitted') is not False
+            or digest(payload)!=record['request_hash'] or payload['native_request'].get('orders_authorized') is not False):
+        raise ValueError('EQUITY_LIVE_PREPARED_RECORD_INVALID')
+    proof=equity_mandate_evidence(connection,owner,account,record['strategy_version_id'],
+                                  payload['instrument_id'],lock=True)
+    if (proof['local_blockers'] or proof['mandate_revision']!=payload['mandate_revision']
+            or proof['identity_binding_id']!=payload['identity_binding_id']
+            or proof['policy_hash']!=payload['mandate_policy_hash']
+            or proof['capital_identity_digest']!=payload['capital_identity_digest']
+            or proof['baseline']!=payload['intent'].get('baseline')):
+        raise ValueError('EQUITY_LIVE_LOCAL_AUTHORIZATION_UNAVAILABLE')
+    previous=existing(connection,account,record['intent_id'],lock=True)
+    if previous:
+        if (previous['payload'].get('market_type')!='US_EQUITY'
+                or previous['payload'].get('native_submission_request_hash')!=record['request_hash']):
+            raise ValueError('LIVE_INTENT_ID_CONFLICT')
+        return _same_request(previous,record)
+    if payload['parent_id']:
+        parent=connection.execute(text("""
+            SELECT strategy_version_id,state,payload FROM adaptive_execution_journal
+            WHERE id=:id AND account_id=:account FOR UPDATE
+        """),{'id':payload['parent_id'],'account':account}).mappings().one_or_none()
+        if (not parent or parent['state']!='PROTECTED' or parent['strategy_version_id']!=record['strategy_version_id']
+                or parent['payload'].get('instrument_id')!=payload['instrument_id']
+                or parent['payload'].get('capital_identity_digest')!=payload['capital_identity_digest']
+                or parent['payload'].get('position_revision',0)!=payload['expected_parent_revision']):
+            raise ValueError('LIVE_POSITION_REVISION_CHANGED')
+    now=datetime.now(timezone.utc).isoformat()
+    body={**payload,'native_submission_request_hash':record['request_hash'],
+          'native_submission_phase':'PREPARED_NOT_DISPATCHED','local_authorization':proof}
+    identifier=str(uuid4())
+    inserted=connection.execute(text("""
+        INSERT INTO adaptive_execution_journal
+          (id,account_id,strategy_version_id,intent_id,client_order_id,state,payload,updated_at)
+        VALUES (:id,:account_id,:strategy_version_id,:intent_id,:client_order_id,
+                'INTENT_READY',CAST(:payload AS json),:updated_at)
+        ON CONFLICT (account_id,intent_id) DO NOTHING
+    """),{**record,'id':identifier,'payload':canonical_json(body),'updated_at':now}).rowcount
+    if inserted!=1:
+        return _same_request(existing(connection,account,record['intent_id'],lock=True),record)
+    return {**record,'id':identifier,'state':'INTENT_READY','payload':body,
+            'new_record':True,'dispatch_permitted':False}
+
+
 def unresolved_outcome(row,error_code):
     """A timeout or failed transport acknowledgement is never a retry ticket."""
     if row['state'] not in PENDING:

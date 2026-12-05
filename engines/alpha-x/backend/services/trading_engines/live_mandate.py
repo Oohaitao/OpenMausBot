@@ -129,8 +129,8 @@ def authorization_evidence(connection, owner, account):
 
 
 
-def scope(connection,owner,account,*,lock=False):
-    require_owned_account(account,owner,connection=connection)
+def scope(connection,owner,account,*,lock=False,market_type='CRYPTO'):
+    require_owned_account(account,owner,connection=connection,market_type=market_type)
     args={'owner':owner,'account':account}
     row=connection.execute(text("""
         SELECT a.id AS account_id,m.exchange,m.identity_binding_id,m.revision,m.policy_hash,
