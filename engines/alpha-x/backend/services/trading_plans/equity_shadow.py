@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from services.account_scope import require_owned_account
-from services.canonical_market.equity_market import EquityRepository, OPEN_SESSIONS, conversion_at, equity_market_read
+from services.canonical_market.equity_market import EquityRepository, OPEN_SESSIONS, conversion_at, equity_market_read, provider, COLLECTION_ERRORS
 from services.canonical_market.source import require_market_instrument, market_session
 from services.evidence_hash import canonical_json, digest
 from services.trading_risk_policy import equity_entry_limits, configured_limits
@@ -94,6 +94,47 @@ def market_cost(item,repo,at):
     if not 0<bid<=ask:
         raise ValueError('EQUITY_BOOK_UNAVAILABLE')
     return decimal(fx),(ask-bid)/2,book
+
+
+def strategy_basis_status(definition,baseline,repo,at,reference=None):
+    """A price-spread prerequisite belongs to the approved required factors."""
+    if not any(r['name']=='BASIS_PCT' and r.get('required',True)
+               for r in definition.get('factor_requirements',[])):
+        return 'not_required'
+    if not baseline:
+        raise ValueError('EQUITY_BASELINE_NOT_CONFIGURED')
+    basis=repo.latest('market_basis_1m',baseline['instrument_id'],at)
+    if (not basis or not 0<=at-basis['ts']<=120 or basis['status']!='available'
+            or basis['reference_instrument_id'].startswith('US_EQUITY/alpaca-')
+            or (reference and reference!=basis['reference_instrument_id'])
+            or market_session(MARKET,basis['reference_instrument_id'],at,at)['session_status'] not in OPEN_SESSIONS):
+        raise ValueError('EQUITY_BASIS_UNAVAILABLE')
+    return 'available'
+
+
+def execution_minute(item,baseline,repo,at,now):
+    """Use native closed execution evidence; do not persist a second K-line series."""
+    if not baseline or baseline['instrument_id']==item['instrument_id']:
+        bars=repo.bars(item['instrument_id'],at,at+60,limit=1,known_at=now)
+        return bars[0] if bars else None
+    # Only the active plan's one execution minute, not a second collector/backfill.
+    from dataclasses import asdict
+    try:
+        rows=provider(item).equity_candles(item,at,at+60)
+        for raw in rows:
+            row=raw if isinstance(raw,dict) else asdict(raw)
+            if int(row['timestamp'])!=at:
+                continue
+            values={k:float(row.get(k,row.get(k+'_price'))) for k in ('open','high','low','close')}
+            from math import isfinite
+            if not all(isfinite(v) and v>0 for v in values.values()):
+                return None
+            if values['high']<max(values['open'],values['close']) or values['low']>min(values['open'],values['close']):
+                return None
+            return {'timestamp':at,**values}
+    except COLLECTION_ERRORS:
+        return None
+    return None
 
 
 def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis):
@@ -249,6 +290,9 @@ def queue_auto_reduction(owner,account,plan_id,revision,version,instrument,fract
                 or plan['payload']['instrument_id']!=instrument):
             raise ValueError('EQUITY_PLAN_REVISION_CONFLICT')
         item=require_market_instrument(MARKET,instrument,connection=connection)
+        baseline=evidence['report']['baseline']
+        if decision['signal'].get('baseline')!=baseline or plan['payload'].get('baseline')!=baseline:
+            raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
         return response(queue_reduction(connection,owner,account,dict(plan),item,fraction,int(time.time()),decision=decision))
 
 
@@ -313,6 +357,9 @@ def queue_auto_addition(owner,plan_id,revision,intent,decision):
         market=equity_market_read(instrument,minutes=1)
         if market['stale'] or market['price'] is None:
             raise ValueError('EQUITY_CURRENT_PRICE_UNAVAILABLE')
+        baseline=evidence['report']['baseline']
+        if market.get('baseline')!=baseline or decision['signal'].get('baseline')!=baseline or p.get('baseline')!=baseline:
+            raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
         at=market['as_of']
         if time.time()>=decision['deadline']:
             raise ValueError('EQUITY_AUTO_CYCLE_EXPIRED_OR_DISABLED')
@@ -330,7 +377,7 @@ def queue_auto_addition(owner,plan_id,revision,intent,decision):
         fee=abs(q)*px*fx*decimal(p['fee_rate'])
         protection={'stop_loss':intent.stop_loss,'take_profit':intent.take_profit}
         reservation,risk=addition_budget(connection,account,item,plan,plans_for_account(connection,aid),
-            q,px,fx,fee,at,market['session']['session_status'],(market.get('basis') or {}).get('status'),evidence['definition'],protection)
+            q,px,fx,fee,at,market['session']['session_status'],strategy_basis_status(evidence['definition'],baseline,EquityRepository(),at,cost.get('reference_instrument_id')),evidence['definition'],protection)
         pending={'action':'ADD','quantity':str(abs(q)),'at':now,'expires_at':now+600,
                  'id':f"{plan_id}:add:{revision+1}",'decision':decision,'reservation':reservation,'protection':protection}
         return response(transition(connection,owner,aid,dict(plan),'POSITION_MANAGING','SHADOW_POSITION_ACTION_QUEUED',
@@ -375,6 +422,9 @@ def submit(owner,request,*,cycle=None):
         now=int(time.time())
         market=equity_market_read(request.instrument_id,minutes=1)
         now=market['as_of']
+        baseline=evidence['report']['baseline']
+        if not baseline or market.get('baseline')!=baseline or (cycle and cycle['signal'].get('baseline')!=baseline):
+            raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
         ticker=market.get('ticker')
         if market['stale'] or not ticker or ticker.get('price') is None:
             raise ValueError('EQUITY_CURRENT_PRICE_UNAVAILABLE')
@@ -406,13 +456,13 @@ def submit(owner,request,*,cycle=None):
         margin=abs(q)*price*fx/decimal(request.leverage)
         fee=abs(q)*price*fx*fee_rate
         risk=risk_check(connection,account,item,plans,q,price,stop,request.leverage,fx,fee,now,
-            market['session']['session_status'],(market.get('basis') or {}).get('status'))
+            market['session']['session_status'],strategy_basis_status(definition,baseline,EquityRepository(),now,cost.get('reference_instrument_id')))
         assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
         portion=margin/decimal(assets['equity'])
         if portion>decimal(holding['max_position_portion']) or portion>decimal(definition['management_rules']['initial_position_portion']):
             raise ValueError('EQUITY_STRATEGY_POSITION_LIMIT')
         payload={'market_type':MARKET,'instrument_id':item['instrument_id'],'instrument_type':item['instrument_type'],
-            'underlying_id':item['underlying_id'],'market_source':item['venue'],'request_hash':identity,
+            'underlying_id':item['underlying_id'],'market_source':item['venue'],'request_hash':identity,'baseline':baseline,
             'origin':'AUTONOMOUS_SHADOW' if cycle else 'OWNER_REQUESTED_SHADOW','review_id':review,'evaluation_id':evidence['evaluation_id'],
             'definition_hash':evidence['definition_hash'],'approval_policy_hash':evidence['bundle_hash'],
             'created_at_epoch':now,'next_bar_at':(now//60+1)*60,'expires_at':now+600,
@@ -597,10 +647,12 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             return wait_for(connection,plan,'EQUITY_SESSION_RESUME_UNCONFIRMED')
         resume=max(at+60,(interval['ends_at']+59)//60*60)
         return _update_payload(connection,plan,{'next_bar_at':min(resume,now//60*60),'reconciliation_blocker':None})
-    bars=repo.bars(item['instrument_id'],at,at+60,limit=1,known_at=now)
-    if not bars:
+    bar=execution_minute(item,payload.get('baseline'),repo,at,now)
+    if not bar:
         return wait_for(connection,plan,'EQUITY_CLOSED_BAR_UNAVAILABLE')
-    bar=bars[0]
+    execution_evidence={'instrument_id':item['instrument_id'],'minute':at,'known_at':now,
+        'source':'NATIVE_ON_DEMAND' if payload.get('baseline') and payload['baseline']['instrument_id']!=item['instrument_id'] else 'NATIVE_STORED',
+        'ohlc_hash':digest({k:bar[k] for k in ('timestamp','open','high','low','close')})}
     try:
         fx,spread,book=market_cost(item,repo,at)
     except ValueError:
@@ -613,13 +665,13 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
         try:
             if account['is_active']!='true' or at>=payload['expires_at'] or (payload.get('origin')=='AUTONOMOUS_SHADOW' and not auto_enabled(connection,aid)):
                 raise ValueError('EQUITY_ENTRY_EXPIRED_OR_INACTIVE')
-            evidence,review,_=approved(connection,owner,aid,version,item['instrument_id'])
+            evidence,review,cost=approved(connection,owner,aid,version,item['instrument_id'])
             if review!=payload['review_id'] or evidence['evaluation_id']!=payload['evaluation_id']:
                 raise ValueError('EQUITY_APPROVAL_CHANGED')
-            basis=repo.latest('market_basis_1m',item['instrument_id'],at)
-            if not basis or at-basis['ts']>120 or basis['status']!='available' or market_session(
-                    MARKET,basis['reference_instrument_id'],at,at)['session_status'] not in OPEN_SESSIONS:
-                raise ValueError('EQUITY_BASIS_UNAVAILABLE')
+            baseline=payload.get('baseline')
+            if baseline and evidence['report']['baseline']!=baseline:
+                raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
+            basis_status=strategy_basis_status(evidence['definition'],baseline,repo,at,cost.get('reference_instrument_id'))
             if abs(q)>decimal(book['ask_depth_avg'] if q>0 else book['bid_depth_avg']):
                 raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
             ledger=equity_accounting_fill(None,action='OPEN',reference_price=bar['open'],at=at,fill_id=plan['id']+':open',**common)
@@ -632,7 +684,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                 raise ValueError('EQUITY_ENTRY_DEVIATION')
             plans=[p for p in plans_for_account(connection,aid) if p['id']!=plan['id']]
             risk=risk_check(connection,account,item,plans,q,px,decimal(payload['stop_loss']),leverage,fx,
-                            decimal(ledger['fees']),now,session,basis['status'])
+                            decimal(ledger['fees']),now,session,basis_status)
             assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
             portion=abs(q)*px*fx/decimal(leverage)/decimal(assets['equity'])
             if portion>decimal(payload['holding_policy']['max_position_portion']) or portion>decimal(evidence['definition']['management_rules']['initial_position_portion']):
@@ -642,8 +694,8 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                 {'reason':str(error) if isinstance(error,ValueError) else 'EQUITY_APPROVAL_UNAVAILABLE','margin_budget':0,'fee_reserve_usd':0},expected_revision=plan['revision'])
         plan=transition(connection,owner,aid,plan,'POSITION_OPEN','SHADOW_ORDER_SIMULATED',{
             'position':{'quantity':float(q),'leverage':leverage,'stop_loss':payload['stop_loss'],
-                        'take_profit':payload['take_profit']},'fill_ledger':ledger,'filled_at':at,
-            'margin_budget':0,'fee_reserve_usd':0,'fill_account_risk':risk,'fill_model':'NEXT_CLOSED_MINUTE_OPEN',
+                        'take_profit':payload['take_profit']},'fill_ledger':ledger,'filled_at':at,'last_execution_evidence':execution_evidence,
+            'margin_budget':0,'fee_reserve_usd':0,'fill_account_risk':risk,'fill_model':'NATIVE_ON_DEMAND_CLOSED_MINUTE_OPEN' if payload.get('baseline') and payload['baseline']['instrument_id']!=item['instrument_id'] else 'NEXT_CLOSED_MINUTE_OPEN',
             'funding_status':'NOT_APPLICABLE' if item['instrument_type']=='TOKENIZED_EQUITY' else 'UNAVAILABLE',
             'expires_at':at+payload['holding_policy']['max_holding_seconds']},expected_revision=plan['revision'])
     # Preserve the old stop/target through the activation open. A gap cannot
@@ -680,7 +732,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             plan=transition(connection,owner,aid,plan,'EXIT_PENDING','PLAN_EXIT_REQUESTED',
                             {'exit_reason':reason},expected_revision=plan['revision'])
         return transition(connection,owner,aid,plan,'CLOSED','SHADOW_ORDER_SIMULATED',{
-            'position':None,'fill_ledger':ledger,'closed_at':filled_at,'exit_reason':reason,
+            'position':None,'fill_ledger':ledger,'closed_at':filled_at,'last_execution_evidence':execution_evidence,'exit_reason':reason,
             'next_bar_at':at+60,'performance_eligible':False,'reconciliation_blocker':None,'pending_position_action':None,'pending_protection':None,**funding},expected_revision=plan['revision'])
     pending=plan['payload'].get('pending_position_action')
     if pending and at>pending['at'] and pending['action']=='ADD':
@@ -688,7 +740,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             if (not auto_enabled(connection,aid) or account['is_active']!='true'
                     or now>=pending['expires_at'] or now-(at+60)>120):
                 raise ValueError('EQUITY_ADD_EXPIRED_OR_DISABLED')
-            evidence,review,_=approved(connection,owner,aid,version,item['instrument_id'])
+            evidence,review,cost=approved(connection,owner,aid,version,item['instrument_id'])
             decision=pending['decision']
             if (review!=decision['review_id'] or evidence['evaluation_id']!=decision['evaluation_id']
                     or evidence['definition_hash']!=decision['definition_hash']):
@@ -699,10 +751,10 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             qty=decimal(pending['quantity'])
             if qty>decimal(close_book['ask_depth_avg'] if sign>0 else close_book['bid_depth_avg']):
                 raise ValueError('EQUITY_BOOK_SIZE_UNAVAILABLE')
-            basis=repo.latest('market_basis_1m',item['instrument_id'],close_at)
-            if (not basis or not 0<=close_at-basis['ts']<=120 or basis['status']!='available'
-                    or market_session(MARKET,basis['reference_instrument_id'],close_at,close_at)['session_status'] not in OPEN_SESSIONS):
-                raise ValueError('EQUITY_BASIS_UNAVAILABLE')
+            baseline=payload.get('baseline')
+            if baseline and evidence['report']['baseline']!=baseline:
+                raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
+            basis_status=strategy_basis_status(evidence['definition'],baseline,repo,close_at,cost.get('reference_instrument_id'))
             filled=equity_accounting_fill(funded,action='ADD',reference_price=bar['close'],at=close_at,
                 fill_id=pending['id'],**{**common,'quantity':qty,'quote_to_usd':close_fx,'half_spread':close_spread})
             fill=filled['fills'][-1];px=decimal(fill['price'])/close_fx
@@ -715,7 +767,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                 plans.append(current)
             reservation,risk=addition_budget(connection,account,item,current,plans,qty*sign,px,close_fx,
                 decimal(fill['fee']),now,market_session(MARKET,item['instrument_id'],close_at,close_at)['session_status'],
-                basis['status'],evidence['definition'],pending['protection'])
+                basis_status,evidence['definition'],pending['protection'])
             position={**plan['payload']['position'],**pending['protection'],'quantity':float(decimal(filled['quantity']))}
         except (ValueError,HTTPException) as error:
             return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_POSITION_ACTION_BLOCKED',
@@ -724,7 +776,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
                 expected_revision=plan['revision'])
         return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_ORDER_SIMULATED',
             {'position':position,**pending['protection'],'protection_effective_at':close_at,
-             'fill_ledger':filled,'pending_position_action':None,'addition_risk':risk,
+             'fill_ledger':filled,'pending_position_action':None,'addition_risk':risk,'last_execution_evidence':execution_evidence,
              'next_bar_at':at+60,'reconciliation_blocker':None,**funding},expected_revision=plan['revision'])
     if pending and at>pending['at']:
         if pending.get('decision') and not auto_enabled(connection,aid):
@@ -755,7 +807,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             at=at+60,fill_id=pending['id'],**{**common,'quantity':qty,'quote_to_usd':close_fx,'half_spread':close_spread})
         position={**plan['payload']['position'],'quantity':float(decimal(reduced['quantity']))}
         return transition(connection,owner,aid,plan,'POSITION_MANAGING','SHADOW_ORDER_SIMULATED',
-            {'position':position,'fill_ledger':reduced,'pending_position_action':None,
+            {'position':position,'fill_ledger':reduced,'pending_position_action':None,'last_execution_evidence':execution_evidence,
              'next_bar_at':at+60,'reconciliation_blocker':None,**funding},expected_revision=plan['revision'])
     return _update_payload(connection,plan,{'next_bar_at':at+60,'fill_ledger':funded,'reconciliation_blocker':None,**funding})
 

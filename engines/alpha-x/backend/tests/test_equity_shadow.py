@@ -245,5 +245,21 @@ class EquityShadowTest(unittest.TestCase):
         self.assertIsNone(cancelled['payload']['pending_position_action'])
         self.assertEqual(Decimal(cancelled['payload']['fill_ledger']['quantity']),2)
 
+    def test_optional_basis_and_native_execution_minute(self):
+        baseline={'instrument_id':'US_EQUITY/hyperliquid/PERPETUAL/xyz%3ATEST'}
+        required={'factor_requirements':[{'name':'BASIS_PCT','required':True}]}
+        self.repo.latest.return_value=None
+        self.assertEqual(s.strategy_basis_status({'factor_requirements':[{'name':'BASIS_PCT','required':False}]},baseline,self.repo,120),'not_required')
+        with self.assertRaisesRegex(ValueError,'EQUITY_BASIS_UNAVAILABLE'):
+            s.strategy_basis_status(required,baseline,self.repo,120)
+        native=MagicMock()
+        native.equity_candles.return_value=[{'timestamp':60,'open':130,'high':135,'low':125,'close':132}]
+        with patch.object(s,'provider',return_value=native):
+            bar=s.execution_minute(ITEM,baseline,self.repo,60,120)
+        self.assertEqual(bar['open'],130)
+        native.equity_candles.assert_called_once_with(ITEM,60,120)
+        self.repo.bars.assert_not_called()
+        self.repo.records.assert_not_called()
+
 if __name__=='__main__':
     unittest.main()

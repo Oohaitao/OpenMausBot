@@ -105,7 +105,7 @@ def equity_entry_limits(connection, account_id, instrument, *, equity, cash, mar
         raise ValueError('EQUITY_SHADOW_ACCOUNT_REQUIRED')
     if instrument['market_type']!='US_EQUITY' or instrument['instrument_type'] not in ('TOKENIZED_EQUITY','PERPETUAL'):
         raise ValueError('EQUITY_INSTRUMENT_NOT_TRADABLE')
-    if not instrument['underlying_id'] or stale or session_status not in OPEN_SESSIONS or basis_status!='available':
+    if not instrument['underlying_id'] or stale or session_status not in OPEN_SESSIONS or basis_status not in ('available','not_required'):
         raise ValueError('EQUITY_MARKET_EVIDENCE_UNAVAILABLE')
     kind=instrument['instrument_type']
     limits=configured_limits(connection,account_id,instrument['venue'],account['max_leverage'])

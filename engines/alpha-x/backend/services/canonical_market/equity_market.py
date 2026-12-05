@@ -284,6 +284,22 @@ def store_binance_funding_window(repo,item,rows,start,end,received,limit=100):
     return len(observations)
 
 
+def collect_equity_funding(item,start,end,repo,client):
+    """Collect native settlements, independent of signal candles."""
+    if item['instrument_type']!='PERPETUAL':
+        return 0
+    if item['venue']=='binance':
+        rows=client.equity_get(item,'fundingRate',{'startTime':start*1000,'endTime':end*1000-1,'limit':100})
+        return store_binance_funding_window(repo,item,rows,start,end,int(time.time()))
+    if item['venue']=='hyperliquid':
+        rows=client.equity_funding_history(item,start,end)
+        return repo.records('market_funding_history',[dict(instrument_id=item['instrument_id'],ts=utc(r['time']/1000),
+            funding_rate=float(r['fundingRate']),rate_type='UNKNOWN',premium=finite(r.get('premium')),
+            settlement_mark_price=None,received_at=utc(time.time()),version=time.time_ns()) for r in rows
+            if r.get('coin')==item['venue_symbol'] and start*1000<=r['time']<end*1000])
+    return 0
+
+
 def collect_recent_equities():
     repo=EquityRepository()
     items=[i for i in instrument_catalog(MARKET)['instruments'] if i['venue'] in ('binance','hyperliquid')
@@ -313,14 +329,9 @@ def collect_recent_equities():
                 if not read_cache(instrument_cache_key(MARKET,native,'calendar')):
                     import_binance_schedule(item,client)
                     write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
-                rows=client.equity_get(item,'fundingRate',{'startTime':(end-86400)*1000,'endTime':end*1000-1,'limit':100})
-                store_binance_funding_window(repo,item,rows,end-86400,end,int(time.time()))
+                collect_equity_funding(item,end-86400,end,repo,client)
             if isinstance(client,HyperliquidPublic) and item['instrument_type']=='PERPETUAL':
-                rows=client.equity_funding_history(item,end-7200,end)
-                repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['time']/1000),
-                    funding_rate=float(r['fundingRate']),rate_type='UNKNOWN',premium=finite(r.get('premium')),settlement_mark_price=None,
-                    received_at=utc(time.time()),version=time.time_ns()) for r in rows
-                    if r.get('coin')==item['venue_symbol']])
+                collect_equity_funding(item,end-7200,end,repo,client)
             with collection_write_engine().begin() as conn:
                 conn.execute(text('UPDATE quant_market_instruments SET data_status=:status WHERE instrument_id=:id'),
                              {'status':'available' if count or sample else 'unavailable','id':native})
@@ -512,7 +523,7 @@ def enqueue_equity_backfill(instrument, days):
                 WHERE instrument_id=:id AND status IN ('pending','running')
             """),{'id':instrument}).mappings().one()
             state='EXISTING'
-    return {'state':state,'market_type':MARKET,'requested_instrument_id':requested,'baseline':baseline,**dict(row)}
+    return {'state':state,'market_type':MARKET,'requested_instrument_id':requested,'instrument_id':instrument,'baseline':baseline,**dict(row)}
 
 
 def process_equity_backfill():
@@ -533,7 +544,23 @@ def process_equity_backfill():
             if not baseline or baseline['instrument_id']!=item['instrument_id']:
                 raise ValueError('EQUITY_BACKFILL_NOT_BASELINE')
             repo=EquityRepository()
-            collect_bars(item,start,end,repo,provider(item))
+            client=provider(item)
+            collect_bars(item,start,end,repo,client)
+            # Funding windows are native to each perpetual, not shared across
+            # execution venues. Fetch settlement evidence without extra candles.
+            products=instrument_catalog(MARKET,connection=conn)['instruments']
+            funding_error=job.get('error_message')
+            for product in products:
+                if (product['underlying_id']==item['underlying_id'] and product['instrument_type']=='PERPETUAL'
+                        and product['venue'] in ('binance','hyperliquid')):
+                    try:
+                        collect_equity_funding(product,start,end,repo,client if product['venue']==item['venue'] else provider(product))
+                    except COLLECTION_ERRORS as error:
+                        # The candle cursor can advance; incomplete settlements
+                        # remain separately visible and must not pass coverage.
+                        funding_error='FUNDING_BACKFILL_INCOMPLETE:'+type(error).__name__
+                        write_cache(instrument_cache_key(MARKET,product['instrument_id'],'funding_backfill'),
+                                    {'status':'unavailable','start_at':start,'end_at':end,'error':type(error).__name__},7200)
             count=len(repo.bars(item['instrument_id'],start,end,limit=1000))
         except COLLECTION_ERRORS as error:
             conn.execute(text("""
@@ -544,11 +571,11 @@ def process_equity_backfill():
         # The number of returned bars is evidence, not an expected 24h schedule.
         # The provider may omit inactive minutes; report partial when no bars at all.
         total=job['bars_observed']+count
-        status='running' if end<job['end_at'] else 'completed' if total else 'partial'
+        status='running' if end<job['end_at'] else 'completed' if total and not funding_error else 'partial'
         conn.execute(text("""
             UPDATE quant_equity_backfill_tasks SET next_at=:next,bars_observed=:total,
-                status=:status,updated_at=CURRENT_TIMESTAMP WHERE id=:id
-        """),dict(id=job['id'],next=end,total=total,status=status))
+                status=:status,error_message=:error,updated_at=CURRENT_TIMESTAMP WHERE id=:id
+        """),dict(id=job['id'],next=end,total=total,status=status,error=funding_error))
 
 
 def equity_collection_status(instrument=None,days=7):

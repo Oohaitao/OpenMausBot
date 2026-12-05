@@ -144,3 +144,18 @@ class EquityCycleTest(TestCase):
         self.assertFalse(result['baseline_stale'])
         self.assertEqual(repo.bars.call_args.args[0],item['instrument_id'])
         self.assertEqual(repo.flows.call_args.args[0],item['instrument_id'])
+
+    def test_atr_is_relative_to_baseline_not_raw_quote_units(self):
+        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000'},NS(max_leverage=1,margin_per_entry=.1),
+                 {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':8,'close':200},1,uuid4(),uuid4())
+        self.assertEqual(result.stop_loss,92)
+        self.assertEqual(result.take_profit,112)
+
+    def test_native_funding_backfill_reuses_exact_window(self):
+        from services.canonical_market.equity_market import collect_equity_funding
+        repo,client=MagicMock(),MagicMock()
+        client.equity_get.return_value=[{'symbol':'NVDAUSDT','fundingTime':120000,'rateType':'Regular',
+                                        'markPrice':'100','fundingRate':'0.001'}]
+        self.assertEqual(collect_equity_funding(ITEM,60,180,repo,client),1)
+        client.equity_get.assert_called_once_with(ITEM,'fundingRate',{'startTime':60000,'endTime':179999,'limit':100})
+        self.assertEqual(repo.records.call_args_list[-1].args[0],'market_funding_windows')

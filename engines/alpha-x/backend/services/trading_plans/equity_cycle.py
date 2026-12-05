@@ -108,8 +108,11 @@ def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,req
     else:raise ValueError('EQUITY_QUANTITY_RULES_UNAVAILABLE')
     quantity=(q/step).to_integral_value(rounding=ROUND_DOWN)*step*sign
     shadow.quantity_valid(item,quantity)
-    stop=price-sign*decimal(signal['atr'])*decimal(dsl.risk.stop_loss_atr)
-    take=price+sign*decimal(signal['atr'])*decimal(dsl.risk.take_profit_atr)
+    # Transfer volatility as a relative distance, not raw price units from
+    # a differently quoted or denominated baseline.
+    atr=decimal(signal['atr'])*price/decimal(signal['close']) if signal.get('close') else decimal(signal['atr'])
+    stop=price-sign*atr*decimal(dsl.risk.stop_loss_atr)
+    take=price+sign*atr*decimal(dsl.risk.take_profit_atr)
     if held:
         # The evaluated ADD policy recalculates ATR protection but never widens
         # the owned stop. The old protection stays in force until the fill.
@@ -157,12 +160,18 @@ def run(owner,account,version,instrument,*,token_budget):
         limits=configured_limits(connection,account,item['venue'],account_row['max_leverage'])
     outcome={'status':'WAIT'}
     try:
-        refs={k:cost[k] for k in ('reference_instrument_id','benchmark_instrument_id','crypto_reference_source','crypto_reference_symbol') if cost.get(k)}
+        refs={k:cost[k] for k in ('reference_instrument_id','benchmark_instrument_id','crypto_reference_source','crypto_reference_symbol','roster_id') if cost.get(k)}
+        baselines={k:evidence['report'].get(k) for k in ('baseline','benchmark_baseline')}
+        baseline=baselines['baseline']
+        if not baseline:
+            raise ValueError('EQUITY_REPLAY_BASELINE_REVALIDATION_REQUIRED')
         data=read_equity_factor_evidence(owner,account,instrument,[r.name for r in dsl.factor_requirements],
-                                         cutoff-3600,cutoff,**refs)
+                                         cutoff-3600,cutoff,expected_baselines=baselines,**refs)
+        if any(data.get(k)!=v for k,v in baselines.items()):
+            raise ValueError('EQUITY_BASELINE_MAPPING_CHANGED')
         repo=EquityRepository()
-        bars=repo.bars(instrument,cutoff-1800,cutoff,limit=30,known_at=cutoff)
-        signal=signal_facts(dsl,data['series'],bars,cutoff)
+        bars=repo.bars(baseline['instrument_id'],cutoff-1800,cutoff,limit=30,known_at=cutoff)
+        signal={**signal_facts(dsl,data['series'],bars,cutoff),'baseline':baseline}
         operation='OPEN'
         if held:
             if observed_signal_loss(signal) and dsl.management_rules.reduce_on_signal_loss and dsl.holding_policy.allow_reduce:
@@ -183,9 +192,11 @@ def run(owner,account,version,instrument,*,token_budget):
         market=equity_market_read(instrument,minutes=15)
         now=market['as_of']
         if (market['stale'] or not market['ticker'] or market['session']['session_status'] not in OPEN_SESSIONS
-                or (operation!='REDUCE' and (market['basis'] or {}).get('status')!='available')
-                or market_session('US_EQUITY',instrument,signal['bar_at'],cutoff)['session_status'] not in OPEN_SESSIONS):
+                or market.get('baseline')!=baseline or market.get('baseline_stale')
+                or market_session('US_EQUITY',baseline['instrument_id'],signal['bar_at'],cutoff)['session_status'] not in OPEN_SESSIONS):
             raise ValueError('EQUITY_AUTO_MARKET_EVIDENCE_UNAVAILABLE')
+        if operation!='REDUCE':
+            shadow.strategy_basis_status(evidence['definition'],baseline,repo,now,cost.get('reference_instrument_id'))
         fx,spread,_=shadow.market_cost(item,repo,now)
         if operation=='REDUCE':
             fraction=dsl.management_rules.reduction_fraction
@@ -199,7 +210,7 @@ def run(owner,account,version,instrument,*,token_budget):
                   'market_type':'US_EQUITY','instrument_id':instrument,'deadline':cutoff+60}
         facts={'snapshot_id':str(identity),'market_type':'US_EQUITY','instrument_id':instrument,
                'execution_mode':'SHADOW','strategy_version_id':version,'signal':signal,
-               'market':{k:market[k] for k in ('as_of','price','session','basis','klines','metrics','orderbook')},
+               'market':{k:market[k] for k in ('as_of','price','session','basis','klines','metrics','orderbook','baseline','baseline_price','baseline_session')},
                'candidate':candidate,'authority':'SHADOW_ONLY_CONFIRM_OR_WAIT'}
         analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,facts,EquityAnalysis,token_budget=token_budget//2)
         if analysis.snapshot_id!=envelope['snapshot_id'] or analysis.assessment!='SUPPORT':
