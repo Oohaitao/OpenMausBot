@@ -148,7 +148,7 @@ def prepare_equity(account,version_id,intent_id,intent,binding,contract,*,quanti
         holding_policy=holding_policy,account_risk=account_risk,parent=parent)
     payload={**record['payload'],'market_type':'US_EQUITY','instrument_id':instrument,
              'venue_symbol':contract['symbol'],'venue_asset_id':str(contract['asset']),
-             'native_request':native,'native_side':side,'native_slippage':str(decimal(slippage))}
+             'native_request':native,'native_side':side}
     return {**record,'payload':payload,'request_hash':digest(payload),'dispatch_permitted':False}
 
 
@@ -165,20 +165,25 @@ def _same_request(row,record):
     # Old journals also own their intent IDs. Never send them again; do not
     # invent a historical request hash when the old writer did not store one.
     previous=row['payload'].get('native_submission_request_hash')
-    if previous is not None and previous!=record['request_hash']:
+    if (previous is not None and previous!=record['request_hash']) or (
+            record['payload'].get('market_type')=='US_EQUITY' and
+            (row['payload'].get('market_type')!='US_EQUITY' or previous is None)):
         raise ValueError('LIVE_INTENT_ID_CONFLICT')
     return {**row,'new_record':False,'dispatch_permitted':False}
 
 
 def persist_before_dispatch(connection,owner,record):
-    """Persist once inside the already authorized, account-locked transaction."""
+    """Persist once inside the authorized account transaction."""
     if record['payload'].get('market_type')=='US_EQUITY':
         raise ValueError('EQUITY_LIVE_DISPATCH_NOT_ENABLED')
-    account=record['account_id']
+    return _persist_intent(connection,record)
+
+
+def _persist_intent(connection,record,*,prepared=False):
+    account=record['account_id'];payload=record['payload']
     previous=existing(connection,account,record['intent_id'],lock=True)
     if previous:
         return _same_request(previous,record)
-    payload=record['payload']
     if payload['parent_id']:
         parent=connection.execute(text("""
             SELECT account_id,strategy_version_id,state,payload FROM adaptive_execution_journal
@@ -186,75 +191,44 @@ def persist_before_dispatch(connection,owner,record):
         """),{'id':payload['parent_id'],'account':account}).mappings().one_or_none()
         if (not parent or parent['state']!='PROTECTED'
                 or parent['strategy_version_id']!=record['strategy_version_id']
-                or parent['payload'].get('position_revision',0)!=payload['expected_parent_revision']):
+                or parent['payload'].get('position_revision',0)!=payload['expected_parent_revision']
+                or (prepared and (parent['payload'].get('instrument_id')!=payload['instrument_id']
+                    or parent['payload'].get('capital_identity_digest')!=payload['capital_identity_digest']))):
             raise ValueError('LIVE_POSITION_REVISION_CHANGED')
     now=datetime.now(timezone.utc)
+    state='INTENT_READY' if prepared else 'SUBMITTED'
     body={**payload,'native_submission_request_hash':record['request_hash'],
-          'submitted_at':int(now.timestamp()),'native_submission_phase':'DURABLE_BEFORE_VENUE'}
+          'native_submission_phase':'PREPARED_NOT_DISPATCHED' if prepared else 'DURABLE_BEFORE_VENUE'}
+    if not prepared:
+        body['submitted_at']=int(now.timestamp())
     identifier=str(uuid4())
-    inserted=connection.execute(text("""
+    inserted=connection.execute(text(f"""
         INSERT INTO adaptive_execution_journal
           (id,account_id,strategy_version_id,intent_id,client_order_id,state,payload,updated_at)
         VALUES (:id,:account_id,:strategy_version_id,:intent_id,:client_order_id,
-                'SUBMITTED',CAST(:payload AS json),:updated_at)
+                '{state}',CAST(:payload AS json),:updated_at)
         ON CONFLICT (account_id,intent_id) DO NOTHING
     """),{**record,'id':identifier,'payload':canonical_json(body),'updated_at':now.isoformat()}).rowcount
     if inserted!=1:
         return _same_request(existing(connection,account,record['intent_id'],lock=True),record)
-    return {'id':identifier,**record,'state':'SUBMITTED','payload':body,
+    return {**record,'id':identifier,'state':state,'payload':body,
             'new_record':True,'dispatch_permitted':False}
 
 
 def persist_equity_prepared(connection,owner,record):
-    """Persist an unsigned native intent only; no submission state or writer.
-
-    Reuse the existing intent uniqueness and account/parent locking. This
-    internal source contract is not callable from a route or worker.
-    """
+    """Unsent intent; use the same journal as the existing executor."""
     from services.trading_engines.live_execution_gate import equity_mandate_evidence
-    account=record['account_id'];payload=record['payload']
+    payload=record['payload']
     if (payload.get('market_type')!='US_EQUITY' or record.get('dispatch_permitted') is not False
-            or digest(payload)!=record['request_hash'] or payload['native_request'].get('orders_authorized') is not False):
+            or digest(payload)!=record['request_hash']):
         raise ValueError('EQUITY_LIVE_PREPARED_RECORD_INVALID')
-    proof=equity_mandate_evidence(connection,owner,account,record['strategy_version_id'],
+    proof=equity_mandate_evidence(connection,owner,record['account_id'],record['strategy_version_id'],
                                   payload['instrument_id'],lock=True)
-    if (proof['local_blockers'] or proof['mandate_revision']!=payload['mandate_revision']
-            or proof['identity_binding_id']!=payload['identity_binding_id']
-            or proof['policy_hash']!=payload['mandate_policy_hash']
+    if (proof['local_blockers'] or proof['identity_binding_id']!=payload['identity_binding_id']
             or proof['capital_identity_digest']!=payload['capital_identity_digest']
             or proof['baseline']!=payload['intent'].get('baseline')):
         raise ValueError('EQUITY_LIVE_LOCAL_AUTHORIZATION_UNAVAILABLE')
-    previous=existing(connection,account,record['intent_id'],lock=True)
-    if previous:
-        if (previous['payload'].get('market_type')!='US_EQUITY'
-                or previous['payload'].get('native_submission_request_hash')!=record['request_hash']):
-            raise ValueError('LIVE_INTENT_ID_CONFLICT')
-        return _same_request(previous,record)
-    if payload['parent_id']:
-        parent=connection.execute(text("""
-            SELECT strategy_version_id,state,payload FROM adaptive_execution_journal
-            WHERE id=:id AND account_id=:account FOR UPDATE
-        """),{'id':payload['parent_id'],'account':account}).mappings().one_or_none()
-        if (not parent or parent['state']!='PROTECTED' or parent['strategy_version_id']!=record['strategy_version_id']
-                or parent['payload'].get('instrument_id')!=payload['instrument_id']
-                or parent['payload'].get('capital_identity_digest')!=payload['capital_identity_digest']
-                or parent['payload'].get('position_revision',0)!=payload['expected_parent_revision']):
-            raise ValueError('LIVE_POSITION_REVISION_CHANGED')
-    now=datetime.now(timezone.utc).isoformat()
-    body={**payload,'native_submission_request_hash':record['request_hash'],
-          'native_submission_phase':'PREPARED_NOT_DISPATCHED','local_authorization':proof}
-    identifier=str(uuid4())
-    inserted=connection.execute(text("""
-        INSERT INTO adaptive_execution_journal
-          (id,account_id,strategy_version_id,intent_id,client_order_id,state,payload,updated_at)
-        VALUES (:id,:account_id,:strategy_version_id,:intent_id,:client_order_id,
-                'INTENT_READY',CAST(:payload AS json),:updated_at)
-        ON CONFLICT (account_id,intent_id) DO NOTHING
-    """),{**record,'id':identifier,'payload':canonical_json(body),'updated_at':now}).rowcount
-    if inserted!=1:
-        return _same_request(existing(connection,account,record['intent_id'],lock=True),record)
-    return {**record,'id':identifier,'state':'INTENT_READY','payload':body,
-            'new_record':True,'dispatch_permitted':False}
+    return _persist_intent(connection,record,prepared=True)
 
 
 def unresolved_outcome(row,error_code):
