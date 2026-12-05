@@ -91,9 +91,16 @@ def assess(context,balance,positions,orders,now):
     binding,settings,rules,journals=(context[k] for k in ('binding','settings','rules','journals'))
     reasons=[]
     protections=[]
+    if any(balance.get(k) is None for k in ('equity','used_margin','available_balance')):
+        return {'scope':'NATIVE_LIVE_OBSERVATION','account_risk':None,
+                'equity':balance['equity'],'available_balance':balance['available_balance'],
+                'used_margin':balance['used_margin'],'protections':[],
+                'blockers':['LIVE_CAPITAL_BUDGET_UNAVAILABLE'],'checks_passed':False,'orders_authorized':False}
     equity=decimal(balance['equity'])
     margin=decimal(balance['used_margin'])
     cash=decimal(balance['available_balance'])
+    if balance.get('budget_complete') is False:
+        reasons.append('LIVE_CAPITAL_BUDGET_UNAVAILABLE')
     if not balance['venue_capable'] or equity<=0 or cash<=0:
         reasons.append('LIVE_BALANCE_OR_CAPABILITY_UNAVAILABLE')
     raw=settings['limits']

@@ -592,3 +592,17 @@ class NativeExecutionTest(TestCase):
         own.assert_called_once_with(3,1,connection=connection,market_type=None)
         sync.assert_called_once_with(connection,record,3)
         self.assertTrue(any('INSERT INTO trader_exchange_bindings' in str(call.args[0]) for call in connection.execute.call_args_list))
+
+    def test_actual_binance_balance_preserves_missing_available_funds(self):
+        from services import trading_venue_positions as venue
+        getter=Mock(side_effect=[
+            {'enableReading':True,'enablePortfolioMarginTrading':True},
+            {'accountEquity':'1000','accountInitialMargin':'280','totalAvailableBalance':'',
+             'accountStatus':'NORMAL'}, {'canTrade':True}])
+        with patch.object(venue,'_binance_reader',return_value=getter):
+            balance=venue.observe_connection('binance',{'api_key':'fixture','secret_key':'fixture'})
+        self.assertEqual(balance['equity'],'1000')
+        self.assertEqual(balance['used_margin'],'280')
+        self.assertIsNone(balance['available_balance'])
+        self.assertFalse(balance['budget_complete'])
+        self.assertTrue(balance['venue_capable'])

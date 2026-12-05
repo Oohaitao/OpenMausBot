@@ -34,11 +34,15 @@ class EquityCycleTest(TestCase):
         with self.assertRaisesRegex(ValueError,'TIMEFRAME'): signal_facts(s,[],bars(),1020)
         with self.assertRaisesRegex(ValueError,'ATR_COVERAGE'): signal_facts(strategy(),[],bars()[1:],1020)
     def test_sizing_reserves_fees_and_rounds_down(self):
-        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000'},NS(max_leverage=1,margin_per_entry=.1),
+        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000','position_margin_usd':'0','reservations':[]},NS(max_leverage=1,margin_per_entry=.1,margin_total=.3),
                  {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':4},1,uuid4(),uuid4())
         self.assertEqual(result.quantity,.99)
         self.assertEqual(result.stop_loss,92)
         self.assertEqual(result.take_profit,112)
+        capped=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'500','position_margin_usd':'260',
+            'reservations':[{'margin':'20'}]},NS(max_leverage=1,margin_per_entry=.1,margin_total=.3),
+            {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':4},1,uuid4(),uuid4())
+        self.assertEqual(capped.quantity,.19)
     def test_same_ticker_does_not_classify_unknown_native(self):
         report={'positions':[{'venue':'binance','venue_symbol':'NVDAUSDT','mark_price':'100','quantity':'2'},
                              {'venue':'hyperliquid','venue_symbol':'other:NVDA','mark_price':'100','quantity':'2'}],
@@ -146,7 +150,7 @@ class EquityCycleTest(TestCase):
         self.assertEqual(repo.flows.call_args.args[0],item['instrument_id'])
 
     def test_atr_is_relative_to_baseline_not_raw_quote_units(self):
-        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000'},NS(max_leverage=1,margin_per_entry=.1),
+        result=entry_intent(ITEM,strategy(),{'equity':'1000','cash':'1000','position_margin_usd':'0','reservations':[]},NS(max_leverage=1,margin_per_entry=.1,margin_total=.3),
                  {'price':100},Decimal(1),Decimal('.1'),{'fee_rate':.001,'slippage':0},{'atr':8,'close':200},1,uuid4(),uuid4())
         self.assertEqual(result.stop_loss,92)
         self.assertEqual(result.take_profit,112)
@@ -215,6 +219,12 @@ class EquityCycleTest(TestCase):
         hl={'status':'partial','venue':'hyperliquid'}
         total=observed_physical_capital([b,hl],120)
         self.assertEqual(total['observed_collateral_adjusted_equity_usd'],'100')
+        self.assertIsNone(total['observed_available_usd'])
+        valid={**b,'account_status':'NORMAL','venue_reported_available':'70','venue_reported_margin':'20'}
+        totals=observed_physical_capital([valid,hl],120)
+        self.assertEqual(totals['observed_available_usd'],'70')
+        self.assertEqual(totals['observed_initial_margin_usd'],'20')
+        self.assertIsNone(totals['available_usd'])
         self.assertEqual(total['unvalued_identity_scopes'],1)
         self.assertIsNone(total['available_usd'])
         self.assertIsNone(observed_physical_capital([b],241)['observed_collateral_adjusted_equity_usd'])
@@ -226,6 +236,7 @@ class EquityCycleTest(TestCase):
             self.assertEqual(len(buckets['buckets']),1)
             self.assertTrue(buckets['shared'])
             self.assertIsNone(buckets['available_usd'])
+            self.assertEqual(buckets['buckets'][0]['available'],'95' if mode=='unifiedAccount' else None)
         self.assertEqual(len(hyperliquid_collateral_buckets('disabled',dex,spot)['buckets']),3)
         self.assertEqual(hyperliquid_collateral_buckets('default',dex,spot)['buckets'],[])
         with self.assertRaises(ValueError):

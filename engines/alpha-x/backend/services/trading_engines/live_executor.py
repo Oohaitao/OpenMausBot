@@ -19,7 +19,7 @@ from services.trading_engines.live_exchange_adapters import exchange_adapter
 from services.trading_engines.live_journal import same_quantity,position_fingerprint,capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,assess,_balance
 from services.trading_engines.live_journal import prepare,existing,persist_before_dispatch,persist_unknown_outcome
-from services.trading_plans.portfolio_risk import check_limits
+from services.trading_plans.portfolio_risk import check_limits,available_entry_margin
 from services.trading_plans.position_kernel import (decimal,authorize_action,validate_management_intent,
     evaluated_policy,exceeds_portion_limit)
 from services.trading_risk_engine import require_take_profit_distance
@@ -65,7 +65,6 @@ def _normalise(intent,version,root,position,price,balance,positions,journals,tra
     action=intent['position_action']
     closing=action in ('REDUCE','CLOSE')
     q=decimal(position['quantity']) if position else decimal(0)
-    equity,cash=decimal(balance['equity']),decimal(balance['available_balance'])
     definition=version['definition']
     holding=root['payload'].get('holding_policy') if root else evaluated_policy(definition)
     if not holding:
@@ -87,6 +86,9 @@ def _normalise(intent,version,root,position,price,balance,positions,journals,tra
             raise ValueError('LIVE_REDUCTION_FRACTION_INVALID')
         validate_management_intent(definition,action,portion,entry_ready=False)
         return abs(q)*portion,'sell' if q>0 else 'buy',holding,None
+    if balance.get('budget_complete') is False:
+        raise ValueError('LIVE_CAPITAL_BUDGET_UNAVAILABLE')
+    equity,cash=decimal(balance['equity']),decimal(balance['available_balance'])
     side=intent['operation']
     if side not in ('buy','sell') or definition['direction']!=('long' if side=='buy' else 'short'):
         raise ValueError('LIVE_STRATEGY_DIRECTION_MISMATCH')
@@ -105,7 +107,8 @@ def _normalise(intent,version,root,position,price,balance,positions,journals,tra
     if abs(price-stop)/price*leverage>decimal(trader.stop_risk):
         raise ValueError('LIVE_STOP_RISK_EXCEEDED')
     basis=equity if intent['execution_exchange']=='binance' else cash
-    margin=min(cash,basis*portion,equity*decimal(trader.margin_total)-decimal(balance['used_margin']))
+    margin=available_entry_margin(equity=equity,cash=cash,margin_used=balance['used_margin'],
+        entry_limit=basis*portion,total_ratio=trader.margin_total)
     if margin<=0:
         raise ValueError('LIVE_MARGIN_LIMIT')
     quantity=margin*leverage/price

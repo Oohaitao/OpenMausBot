@@ -20,6 +20,7 @@ from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import equity_shadow as shadow
 from .position_kernel import decimal, authorize_action
+from .portfolio_risk import available_entry_margin
 from .recorded_agent import recorded_agent
 from .shadow_portfolio import plans_for_account,equity_shadow_assets,equity_marks
 from typing import Literal
@@ -91,7 +92,10 @@ def entry_intent(item,dsl,assets,limits,market,fx,spread,cost,signal,account,req
         used=abs(decimal(ledger['quantity']))*decimal(ledger['avg_cost'])/leverage
         portion=min(decimal(dsl.management_rules.addition_portion),decimal(limits.margin_per_entry),
                     decimal(dsl.holding_policy.max_position_portion)-used/decimal(assets['equity']))
-    usd=min(decimal(assets['equity'])*portion,decimal(assets['cash']))
+    usd=available_entry_margin(equity=assets['equity'],cash=assets['cash'],
+        margin_used=assets['position_margin_usd'],entry_limit=decimal(assets['equity'])*portion,
+        total_ratio=limits.margin_total,
+        reserved_margin=sum((decimal(r['margin']) for r in assets['reservations']),decimal(0)))
     if usd<=0:
         raise ValueError('EQUITY_AUTO_CAPITAL_UNAVAILABLE')
     q=usd/(fill*fx*(decimal(1)/leverage+fee))

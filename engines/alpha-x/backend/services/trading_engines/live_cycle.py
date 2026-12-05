@@ -119,8 +119,10 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         positions=[{key:str(value) if isinstance(value,Decimal) else value for key,value in item.items()}
                    for item in observed['items']]
         position=next((item for item in positions if item['symbol']==symbol),None)
-        assets={'total_assets':float(balance['equity']),'cash':float(balance['available_balance']),
-                'frozen_cash':float(balance['used_margin']),
+        assets={'total_assets':float(balance['equity']) if balance['equity'] is not None else None,
+                'cash':float(balance['available_balance']) if balance['available_balance'] is not None else None,
+                'frozen_cash':float(balance['used_margin']) if balance['used_margin'] is not None else None,
+                'budget_complete':balance.get('budget_complete',True),
                 'positions':{p['symbol']:p for p in positions}}
         facts={'factor_snapshot_ids':frozen_factors,'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market,'analysis'),
                'snapshot_id':market['snapshot_id'],'portfolio':assets,'entry_candidate_pool':pool,

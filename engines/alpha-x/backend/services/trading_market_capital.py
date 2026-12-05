@@ -93,11 +93,13 @@ def hyperliquid_collateral_buckets(abstraction,dex_balances,spot):
                 raise ValueError('HYPERLIQUID_COLLATERAL_IDENTITY_AMBIGUOUS')
             seen.add(token)
             result['buckets'].append({'scope':'SHARED_SPOT_TOKEN','token':token,'coin':row['coin'],
-                'total':row['total'],'hold':row['hold'],'dex':None})
+                'total':row['total'],'hold':row['hold'],'dex':None,
+                'available':str(max(decimal(0),decimal(row['total'])-decimal(row['hold']))) if mode=='UNIFIED' else None})
     elif mode=='STANDARD':
         for row in dex_balances:
             result['buckets'].append({'scope':'DEX_ACCOUNT_VALUE','token':row.get('collateral_token'),
-                'coin':None,'total':row['account_value'],'hold':None,'dex':row['dex']})
+                'coin':None,'total':row['account_value'],'hold':None,'dex':row['dex'],
+                'available':row.get('withdrawable')})
         for row in spot or []:
             result['buckets'].append({'scope':'SEPARATE_SPOT_TOKEN','token':row['token'],'coin':row['coin'],
                 'total':row['total'],'hold':row['hold'],'dex':None})
@@ -114,8 +116,13 @@ def observed_physical_capital(identities,now):
               and r.get('balance_currency')=='USD' and r.get('balance_equity_semantics')=='COLLATERAL_ADJUSTED_PORTFOLIO_EQUITY'
               and r.get('venue_reported_equity') is not None
               and all(r.get(k) is not None and 0<=now-r[k]<=120 for k in ('balance_observed_at','balance_received_at'))]
+    available=[r for r in observed if r.get('account_status')=='NORMAL' and r.get('venue_reported_available') is not None]
+    margins=[r for r in observed if r.get('venue_reported_margin') is not None]
     return {'status':'partial' if observed else 'unavailable',
             'observed_collateral_adjusted_equity_usd':str(sum((decimal(r['venue_reported_equity']) for r in observed),decimal(0))) if observed else None,
+            'observed_available_usd':str(sum((decimal(r['venue_reported_available']) for r in available),decimal(0))) if available else None,
+            'observed_initial_margin_usd':str(sum((decimal(r['venue_reported_margin']) for r in margins),decimal(0))) if margins else None,
+            'available_identity_scopes':len(available),
             'valued_identity_scopes':len(observed),'unvalued_identity_scopes':len(identities)-len(observed),
             'coverage_complete':False,'available_usd':None,'orders_authorized':False}
 
@@ -160,10 +167,11 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
     for dex in dexes:
         try:
             state=_hyperliquid_info('clearinghouseState',address,dex)
-            summary=state.get('crossMarginSummary') or state['marginSummary']
+            summary=state['marginSummary']
             balances.append({'dex':dex,'collateral_token':(collateral_tokens or {}).get(dex),
                              'account_value':str(decimal(summary['accountValue'])),
-                             'used_margin':str(decimal(summary['totalMarginUsed']))})
+                             'used_margin':str(decimal(summary['totalMarginUsed'])),
+                             'withdrawable':optional_decimal(state.get('withdrawable'))})
             for asset in state['assetPositions']:
                 row=asset['position'];q=decimal(row['szi'])
                 if q:

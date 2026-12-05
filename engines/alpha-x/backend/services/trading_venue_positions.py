@@ -266,9 +266,12 @@ def observe_connection(source, credentials):
         permissions = get(BINANCE_SPOT_URL + '/sapi/v1/account/apiRestrictions')
         account = get(BINANCE_PORTFOLIO_URL + '/papi/v1/account')
         futures = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/accountConfig')
-        margin = _number(account['accountInitialMargin'])
-        equity = _number(account['accountEquity'])
-        available = _number(account['totalAvailableBalance'])
+        from services.trading_market_capital import binance_account_summary
+        summary=binance_account_summary(account,int(time.time()))
+        equity,available,margin=(_number(summary[key]) for key in
+            ('venue_reported_equity','venue_reported_available','venue_reported_margin'))
+        budget_complete=all(v is not None for v in (equity,available,margin))
+        currency,scope='USD','BINANCE_PORTFOLIO_MARGIN_ACCOUNT'
         capable = (permissions.get('enableReading') is True
                    and permissions.get('enablePortfolioMarginTrading') is True
                    and account.get('accountStatus') in (None, 'NORMAL')
@@ -279,19 +282,33 @@ def observe_connection(source, credentials):
         address = (credentials.get('master_wallet_address') or signer).lower()
         if not re.fullmatch(r'0x[0-9a-f]{40}', address):
             raise ValueError('HYPERLIQUID_ADDRESS_INVALID')
-        state = _hyperliquid_info('clearinghouseState', address)
-        summary = state.get('crossMarginSummary') or state['marginSummary']
-        equity = _number(summary['accountValue'])
-        margin = _number(summary['totalMarginUsed'])
-        available = _number(state['withdrawable'])
-        if _hyperliquid_info('userAbstraction', address) in ('unifiedAccount', 'portfolioMargin'):
+        mode=_hyperliquid_info('userAbstraction', address)
+        currency='USDC'
+        scope='HYPERLIQUID_DEFAULT_DEX'
+        if mode in ('unifiedAccount','portfolioMargin'):
+            # The spot clearinghouse is the actual balance source; do not
+            # add the per-DEX summary on top of a shared token balance.
             spot = _hyperliquid_info('spotClearinghouseState', address)
             usdc = next((asset for asset in spot['balances'] if asset['coin'] == 'USDC'), None)
             equity = _number(usdc['total']) if usdc else Decimal(0)
             margin = _number(usdc['hold']) if usdc else Decimal(0)
-            available = equity - margin
+            available = max(Decimal(0),equity-margin)
+            scope='HYPERLIQUID_USDC_COLLATERAL'
+            # Portfolio margin permits borrowing against other tokens. A USDC
+            # subtotal is not a complete portfolio risk budget.
+            budget_complete=mode=='unifiedAccount'
+        else:
+            state = _hyperliquid_info('clearinghouseState', address)
+            summary = state['marginSummary']
+            equity = _number(summary['accountValue'])
+            margin = _number(summary['totalMarginUsed'])
+            available = _number(state['withdrawable'])
+            budget_complete=mode in ('disabled','standard') and all(v is not None for v in (equity,available,margin))
         role = _hyperliquid_info('userRole', signer)
         capable = (role.get('data', {}).get('user', '').lower() == address if role.get('role') == 'agent'
                    else role.get('role') in {'user', 'vault', 'subAccount'} and signer == address)
-    return {'equity': str(equity), 'available_balance': str(available), 'used_margin': str(margin),
+    return {'equity': str(equity) if equity is not None else None,
+            'available_balance': str(available) if available is not None else None,
+            'used_margin': str(margin) if margin is not None else None,
+            'balance_currency':currency,'balance_scope':scope,'budget_complete':budget_complete,
             'venue_capable': capable, 'observed_at': datetime.now(timezone.utc).isoformat()}

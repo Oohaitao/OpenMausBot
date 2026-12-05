@@ -50,8 +50,10 @@ def refresh_capital(owner,account,*,lease):
         raise ValueError('LIVE_ACCOUNT_MODE_REQUIRED')
     verify(binding,wallet)
     balance=_balance(binding['exchange'],wallet)
+    if not balance['venue_capable'] or balance.get('budget_complete') is False or balance.get('equity') is None:
+        raise ValueError('LIVE_CAPITAL_EQUITY_UNAVAILABLE')
     equity=decimal(balance['equity'])
-    if not balance['venue_capable'] or equity<=0:
+    if equity<=0:
         raise ValueError('LIVE_CAPITAL_EQUITY_UNAVAILABLE')
     raw=context['settings']['limits']
     if digest(raw)!=binding['policy_hash']:

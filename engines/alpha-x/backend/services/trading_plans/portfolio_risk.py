@@ -2,6 +2,17 @@
 from services.trading_plans.position_kernel import decimal
 
 
+def available_entry_margin(*, equity, cash, margin_used, entry_limit, total_ratio, reserved_margin=0):
+    """The same margin budget for real and simulated account sizing.
+
+    cash is already net of venue holds or local pending reservations.
+    Reserved margin affects the total margin cap, not cash a second time.
+    """
+    equity,cash,used,entry,total,reserved=map(decimal,
+        (equity,cash,margin_used,entry_limit,total_ratio,reserved_margin))
+    return max(decimal(0),min(cash,entry,equity*total-used-reserved))
+
+
 def check_limits(policy, *, equity, margin_used, positions, reservations, proposed):
     equity = decimal(equity)
     if equity <= 0:
