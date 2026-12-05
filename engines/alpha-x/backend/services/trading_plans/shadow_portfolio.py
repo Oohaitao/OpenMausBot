@@ -239,7 +239,7 @@ def read_equity_shadow_portfolio(owner, account_id):
             'physical_equity_usd':None,'settings':settings,'limits':limits,'verified_funding_snapshot':snapshot,**assets}
 
 
-def equity_marks(connection,plans,now):
+def equity_marks(connection,plans,now,*,fx_evidence=None):
     from services.canonical_market.equity_market import conversion_at
     from services.canonical_market.source import require_market_instrument
     from services.canonical_market.realtime_cache import instrument_cache_key,read_cache
@@ -249,17 +249,23 @@ def equity_marks(connection,plans,now):
         if not plan['payload'].get('position'):
             continue
         identifier=plan['payload']['instrument_id']
+        if identifier in marks:
+            continue
         item=require_market_instrument('US_EQUITY',identifier,connection=connection)
         quote=read_cache(instrument_cache_key('US_EQUITY',identifier,'ticker'))
         perpetual=item['instrument_type']=='PERPETUAL'
+        if perpetual and item.get('contract_multiplier')!=1:
+            continue
         price=quote.get('mark_price') if perpetual else quote.get('price')
         at=(quote.get('metrics_observed_at') or quote.get('observed_at')) if perpetual else quote.get('observed_at')
         received=quote.get('received_at')
         if at is None or received is None or not 0<=now-at<=120 or not 0<=now-received<=120 or price is None:
             continue
         _,_,fx,fx_at=conversion_at(item,now,now)
-        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(price)>0:
+        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(price)>0 and decimal(fx)>0:
             marks[identifier]=str(decimal(price)*decimal(fx))
+            if fx_evidence is not None:
+                fx_evidence[identifier]={'quote_to_usd':str(decimal(fx)),'fx_observed_at':fx_at}
     return marks
 
 def equity_review_evidence(plan):

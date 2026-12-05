@@ -213,11 +213,15 @@ def market_risk_overview(owner, market_type=None, account_id=None):
             usd=None
             if a['market_type']=='US_EQUITY' and item and item['market_type']==a['market_type']:
                 sample=read_cache(instrument_cache_key('US_EQUITY',item['instrument_id'],'ticker'))
-                at=sample.get('observed_at')
-                if at is not None and 0<=now-at<=120 and sample.get('price') is not None and decimal(sample['price'])>0:
+                perpetual=item['instrument_type']=='PERPETUAL'
+                at=(sample.get('metrics_observed_at') or sample.get('observed_at')) if perpetual else sample.get('observed_at')
+                received=sample.get('received_at')
+                price=sample.get('mark_price') if perpetual else sample.get('price')
+                if (at is not None and received is not None and 0<=now-at<=120 and 0<=now-received<=120
+                        and price is not None and decimal(price)>0):
                     _,_,fx,fx_at=conversion_at(item,now,now)
-                    if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and (item['instrument_type']!='PERPETUAL' or item['contract_multiplier']==1):
-                        usd=str(abs(decimal(p['quantity']))*decimal(sample['price'])*decimal(fx))
+                    if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(fx)>0 and (not perpetual or item['contract_multiplier']==1):
+                        usd=str(abs(decimal(p['quantity']))*decimal(price)*decimal(fx))
             facts.append({'instrument_id':p['instrument_id'],'symbol':p['symbol'],
                           'quantity':str(p['quantity']),'gross_notional_usd':usd})
         result={'account_id':a['id'],'name':a['name'],'market_type':a['market_type'],

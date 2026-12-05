@@ -29,7 +29,7 @@ class EquityShadowTest(unittest.TestCase):
         patches={
             'require_market_instrument':ITEM,'market_session':{'session_status':'REGULAR','ends_at':1000},
             'market_cost':(Decimal(1),Decimal('.1'),BOOK),'plans_for_account':[],
-            'equity_marks':{},'risk_check':{'checks_passed':True},
+            'equity_marks':{},'risk_check':{'checks_passed':True,'budget_equity_usd':'1000'},
             'approved':({'evaluation_id':'e','definition':{'management_rules':{'initial_position_portion':.3}}},'r',{}),
             'configured_limits':MagicMock(entry_deviation=.01),
         }
@@ -303,6 +303,26 @@ class EquityShadowTest(unittest.TestCase):
         self.assertEqual(again,funded)
         self.assertEqual(missing,[120])
         self.assertEqual(s.funding_coverage_status(perp,again,self.repo,120,240,missing),'UNAVAILABLE')
+
+    def test_marks_reuse_one_native_fx_and_reject_unverified_units(self):
+        from services.trading_plans.shadow_portfolio import equity_marks
+        from services.canonical_market import equity_market,source,realtime_cache
+        opened={'payload':{'position':{'quantity':2},'instrument_id':ITEM['instrument_id']}}
+        perp={**ITEM,'instrument_type':'PERPETUAL','contract_multiplier':1}
+        quote={'mark_price':100,'price':999,'metrics_observed_at':119,'received_at':120}
+        with patch.object(source,'require_market_instrument',return_value=perp) as catalog,patch.object(
+                realtime_cache,'read_cache',return_value=quote),patch.object(
+                equity_market,'conversion_at',return_value=(1,None,.99,120)) as convert:
+            proof={}
+            self.assertEqual(equity_marks(None,[opened,opened],120,fx_evidence=proof),
+                             {ITEM['instrument_id']:'99.00'})
+            convert.assert_called_once()
+            self.assertEqual(proof[ITEM['instrument_id']]['quote_to_usd'],'0.99')
+            catalog.return_value={**perp,'contract_multiplier':None}
+            self.assertEqual(equity_marks(None,[opened],120),{})
+            catalog.return_value=perp
+            convert.return_value=(1,None,-1,120)
+            self.assertEqual(equity_marks(None,[opened],120),{})
 
 if __name__=='__main__':
     unittest.main()

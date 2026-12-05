@@ -138,25 +138,25 @@ def execution_minute(item,baseline,repo,at,now):
 
 
 def risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis):
-    marks=equity_marks(connection,plans,now)
+    mark_fx={}
+    marks=equity_marks(connection,plans,now,fx_evidence=mark_fx)
     assets=equity_shadow_assets(plans,account['initial_capital'],marks)
     if assets['equity'] is None or assets['cash'] is None:
         raise ValueError('EQUITY_LEDGER_INCOMPLETE')
     facts=[]
     for position in assets['positions']:
-        position_item=require_market_instrument(MARKET,position['instrument_id'],connection=connection)
-        _,_,position_fx,fx_at=conversion_at(position_item,now,now)
-        if position_fx is None or fx_at is None or not 0<=now-fx_at<=120:
-            raise ValueError('EQUITY_POSITION_FX_UNAVAILABLE')
+        position_fx=mark_fx[position['instrument_id']]['quote_to_usd']
         facts.append({**position,'reference_price':position['mark_price_usd'],
                       'stop_loss':str(decimal(position['stop_loss'])*decimal(position_fx))})
     margin=abs(q)*price*fx/decimal(leverage)
     if margin+fee>decimal(assets['cash']):
         raise ValueError('EQUITY_FEE_AND_MARGIN_UNAVAILABLE')
-    return equity_entry_limits(connection,account['id'],item,equity=assets['equity'],
+    risk=equity_entry_limits(connection,account['id'],item,equity=assets['equity'],
         cash=assets['cash'],margin_used=assets['position_margin_usd'],positions=facts,
         reservations=assets['reservations'],quantity=q,price=price,stop=stop,leverage=leverage,
         quote_to_usd=fx,session_status=session,stale=False,basis_status=basis)
+    return {**risk,'budget_equity_usd':assets['equity'],'budget_cash_usd':assets['cash'],
+            'budget_as_of':now,'pending_reserved_usd':assets['pending_reserved_usd']}
 
 
 def quantity_valid(item,quantity):
@@ -314,10 +314,9 @@ def addition_budget(connection,account,item,plan,plans,q,price,fx,fee,now,sessio
     if not definition['management_rules']['add_on_new_signal']:
         raise ValueError('EQUITY_ADD_POLICY_DISABLED')
     risk=risk_check(connection,account,item,plans,q,price,stop,leverage,fx,fee,now,session,basis)
-    assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
     margin=abs(q)*price*fx/leverage
     used=abs(held)*decimal(ledger['avg_cost'])/leverage
-    equity=decimal(assets['equity'])
+    equity=decimal(risk['budget_equity_usd'])
     if margin>equity*decimal(definition['management_rules']['addition_portion']) or used+margin>equity*decimal(p['holding_policy']['max_position_portion']):
         raise ValueError('EQUITY_ADD_POSITION_LIMIT')
     from services.trading_risk_engine import take_profit_check
@@ -457,8 +456,7 @@ def submit(owner,request,*,cycle=None):
         fee=abs(q)*price*fx*fee_rate
         risk=risk_check(connection,account,item,plans,q,price,stop,request.leverage,fx,fee,now,
             market['session']['session_status'],strategy_basis_status(definition,baseline,EquityRepository(),now,cost.get('reference_instrument_id')))
-        assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
-        portion=margin/decimal(assets['equity'])
+        portion=margin/decimal(risk['budget_equity_usd'])
         if portion>decimal(holding['max_position_portion']) or portion>decimal(definition['management_rules']['initial_position_portion']):
             raise ValueError('EQUITY_STRATEGY_POSITION_LIMIT')
         payload={'market_type':MARKET,'instrument_id':item['instrument_id'],'instrument_type':item['instrument_type'],
@@ -685,8 +683,7 @@ def reconcile_plan(connection,owner,account,plan,repo,now):
             plans=[p for p in plans_for_account(connection,aid) if p['id']!=plan['id']]
             risk=risk_check(connection,account,item,plans,q,px,decimal(payload['stop_loss']),leverage,fx,
                             decimal(ledger['fees']),now,session,basis_status)
-            assets=equity_shadow_assets(plans,account['initial_capital'],equity_marks(connection,plans,now))
-            portion=abs(q)*px*fx/decimal(leverage)/decimal(assets['equity'])
+            portion=abs(q)*px*fx/decimal(leverage)/decimal(risk['budget_equity_usd'])
             if portion>decimal(payload['holding_policy']['max_position_portion']) or portion>decimal(evidence['definition']['management_rules']['initial_position_portion']):
                 raise ValueError('EQUITY_STRATEGY_POSITION_LIMIT')
         except (ValueError,HTTPException) as error:
