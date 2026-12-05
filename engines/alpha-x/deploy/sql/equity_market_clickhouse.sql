@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS equity_market.market_klines_1m
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (instrument_id, ts);
+ORDER BY (instrument_id, ts, received_at);
 
 CREATE TABLE IF NOT EXISTS equity_market.market_flow_1m
 (
@@ -96,3 +96,16 @@ CREATE TABLE IF NOT EXISTS equity_market.market_basis_1m
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
 ORDER BY (instrument_id, reference_instrument_id, ts);
+
+CREATE TABLE IF NOT EXISTS equity_market.market_funding_history
+(
+    instrument_id String,
+    ts DateTime64(3, 'UTC'),
+    funding_rate Float64,
+    premium Nullable(Float64),
+    received_at DateTime64(3, 'UTC'),
+    version UInt64
+)
+ENGINE = ReplacingMergeTree(version)
+PARTITION BY toYYYYMM(ts)
+ORDER BY (instrument_id, ts);

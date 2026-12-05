@@ -9,6 +9,7 @@ import { PASS, type RouteHandler } from "./pass.ts";
 
 const source = z.enum(QUANT_SOURCES);
 const marketType = z.enum(QUANT_MARKET_TYPES);
+const equityInstrumentDataQuery = z.object({market_type:z.literal("US_EQUITY"),instrument_id:z.string().min(1).max(512),end_time:z.string().regex(/^[1-9][0-9]{0,11}$/).optional(),minutes:z.string().regex(/^[1-9][0-9]{0,3}$/).refine(v=>Number(v)<=1440).optional()}).strict();
 const instrumentCatalogQuery = z.object({market_type:marketType,venue:z.string().min(1).max(64).optional(),instrument_id:z.string().min(1).max(512).optional()}).strict();
 const accountsQuery = z.object({ market_type: marketType.optional() }).strict();
 const symbol = z.string().max(48).regex(/^[A-Za-z0-9][A-Za-z0-9:._/-]*$/);
@@ -353,6 +354,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
       name: z.enum(["research.py", "manifest.json", "result.json", "stdout.log", "stderr.log", "done.json", "diagnostics.json"]),
     }), account: true },
   "/api/quant/strategy/research-job": { upstream: "/strategy/research-job", query: strategyResearchJob, account: true },
+  "/api/quant/market/instrument-data": {upstream:"/market/instrument-data",query:equityInstrumentDataQuery},
   "/api/quant/market/session": {upstream:"/market/session",query:z.object({market_type:marketType,instrument_id:z.string().min(1).max(512),at:z.string().regex(/^[1-9][0-9]{0,11}$/).optional(),known_at:z.string().regex(/^[1-9][0-9]{0,11}$/).optional()}).strict()},
   "/api/quant/market/instruments": { upstream: "/market/instruments", query: instrumentCatalogQuery },
   "/api/quant/market/catalog": { upstream: "/market/catalog", query: catalogQuery },
@@ -521,6 +523,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
 }
 
 const marketToolQuery = z.discriminatedUnion("action", [
+  equityInstrumentDataQuery.partial({market_type:true,instrument_id:true}).extend({action:z.literal("instrument_data")}),
   catalogQuery.extend({ action: z.literal("symbols") }),
   instrumentCatalogQuery.partial({ market_type: true }).extend({ action: z.literal("instruments") }),
   chartQuery.extend({ action: z.literal("candles"), limit: z.number().int().min(1).max(100).optional() }),
@@ -720,6 +723,17 @@ export function createQuantMarketToolRoute(deps: QuantToolScope): RouteHandler {
     if (!parsed.success) return json(res, 400, invalidQuery().body);
 
     const data = parsed.data;
+    if(data.action==="instrument_data"){
+      const market=deps.market??data.market_type??"US_EQUITY";
+      const instrument=deps.instrumentId??data.instrument_id;
+      if(market!=="US_EQUITY"||(deps.instrumentId&&data.instrument_id&&data.instrument_id!==deps.instrumentId))
+        return json(res,403,{error:"Instrument request differs from the specialist scope."});
+      const query=equityInstrumentDataQuery.safeParse({market_type:market,instrument_id:instrument,end_time:data.end_time,minutes:data.minutes});
+      if(!query.success)return json(res,400,invalidQuery().body);
+      const result=await readQuantEngine(process.env,"/market/instrument-data",query.data,undefined,deps.signal);
+      deps.active();
+      return json(res,result.status,result.body);
+    }
     if (data.action === "instruments") {
       if ((deps.market && data.market_type && data.market_type !== deps.market)
           || (deps.instrumentId && data.instrument_id && data.instrument_id !== deps.instrumentId)) {

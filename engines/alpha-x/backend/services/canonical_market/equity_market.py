@@ -1,0 +1,422 @@
+"""Native equity collection, point-in-time reference prices and market reads."""
+import math
+import os
+import time
+from datetime import datetime, timezone
+from dataclasses import asdict
+
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from requests import get
+from requests.exceptions import RequestException
+from clickhouse_connect.driver.exceptions import ClickHouseError
+
+from database.connection import read_engine, collection_write_engine
+from database.clickhouse_connection import get_clickhouse_client
+from .source import (instrument_catalog, require_market_instrument, store_equity_instruments,
+                     market_session, store_market_sessions, NEW_YORK)
+from .public_exchange import BinancePublic, HyperliquidPublic, AlpacaEquityPublic
+from .book_features import book_sample
+from .realtime_cache import instrument_cache_key, read_cache, write_cache
+from .repository import MarketDataRepository
+
+MARKET = 'US_EQUITY'
+OPEN_SESSIONS = ('REGULAR','PRE_MARKET','POST_MARKET','OVERNIGHT')
+COLLECTION_ERRORS = (RequestException, ClickHouseError, SQLAlchemyError, ValueError, KeyError, StopIteration, TypeError)
+TABLES = {'market_klines_1m','market_asset_metrics','market_orderbook_1m',
+          'market_flow_1m','market_basis_1m','market_funding_history'}
+
+
+def utc(ts):
+    return datetime.fromtimestamp(ts, timezone.utc)
+
+
+def finite(value):
+    return float(value) if value is not None and math.isfinite(float(value)) else None
+
+
+class EquityRepository(MarketDataRepository):
+    def __init__(self):
+        self.client = get_clickhouse_client()
+        self.batch_size = 1000
+
+    def records(self, table, rows):
+        if table not in TABLES:
+            raise ValueError('Unknown equity table')
+        if rows:
+            columns = list(rows[0])
+            self._insert('equity_market.'+table, [[r[k] for k in columns] for r in rows], columns)
+        return len(rows)
+
+    def bars(self, instrument, start, end, limit=1000, known_at=None):
+        return list(self.client.query("""
+            SELECT toUnixTimestamp(ts) timestamp, open, high, low, close, volume, quote_volume,
+                trade_count, session_status,toUnixTimestamp(observed_at) observed_at,
+                toUnixTimestamp(received_at) received_at
+            FROM equity_market.market_klines_1m FINAL
+            WHERE instrument_id={instrument:String} AND is_closed=1
+              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+              AND toUnixTimestamp(ts)+60<={end:Int64}
+              AND received_at<=fromUnixTimestamp({known:Int64})
+            ORDER BY ts DESC,received_at DESC LIMIT 1 BY ts
+            LIMIT {limit:UInt32}
+        """,parameters={'instrument':instrument,'start':int(start),'end':int(end),'known':int(time.time()) if known_at is None else int(known_at),'limit':limit}).named_results())[::-1]
+
+    def latest(self, table, instrument, end):
+        if table not in ('market_asset_metrics','market_orderbook_1m','market_basis_1m'):
+            raise ValueError('Unknown market projection')
+        rows=list(self.client.query(f"""
+            SELECT * EXCEPT(version) FROM equity_market.{table} FINAL
+            WHERE instrument_id={{instrument:String}} AND ts<=fromUnixTimestamp({{end:Int64}})
+              AND received_at<=fromUnixTimestamp({{end:Int64}})
+            ORDER BY ts DESC,received_at DESC LIMIT 1
+        """,parameters={'instrument':instrument,'end':int(end)}).named_results())
+        return {k:int(v.timestamp()) if isinstance(v,datetime) else v for k,v in rows[0].items()} if rows else None
+
+
+def provider(item):
+    venue=item['venue']
+    if venue=='binance':
+        return BinancePublic()
+    if venue=='hyperliquid':
+        return HyperliquidPublic()
+    if venue.startswith('alpaca-'):
+        return AlpacaEquityPublic(venue.removeprefix('alpaca-'))
+    raise ValueError('Unsupported equity data venue')
+
+
+def collect_bars(item, start, end, repo, client):
+    native=item['instrument_id']
+    end=min(int(end),int(time.time())//60*60)
+    start=(int(start)+59)//60*60
+    count=0
+    # Each provider retains its own real history; no fill-forward or empty minute fabrication.
+    window=1000 if item['venue']=='binance' else 4000
+    while start<end:
+        until=min(end,start+window*60)
+        bars,flows=[],[]
+        raw_rows=client.equity_candles(item,start,until)
+        received=int(time.time())
+        for raw in raw_rows:
+            r=asdict(raw) if not isinstance(raw,dict) else raw
+            ts=int(r['timestamp'])
+            if ts%60 or ts<start or ts+60>until:
+                continue
+            o,h,l,c=(finite(r.get(k,r.get(k+'_price'))) for k in ('open','high','low','close'))
+            if None in (o,h,l,c) or min(o,h,l,c)<=0 or h<max(o,c) or l>min(o,c):
+                raise ValueError('Invalid equity candle')
+            common=dict(instrument_id=native,ts=utc(ts),observed_at=utc(ts+60),
+                        received_at=utc(received),version=time.time_ns())
+            bars.append(dict(**common,open=o,high=h,low=l,close=c,
+                volume=finite(r.get('volume')),quote_volume=finite(r.get('quote_volume')),
+                trade_count=r.get('trade_count'),is_closed=1,session_status=None))
+            if 'taker_buy_volume' in r:
+                buy,sell,bq,sq=(finite(r[k]) for k in ('taker_buy_volume','taker_sell_volume',
+                                                    'taker_buy_notional','taker_sell_notional'))
+                if None not in (buy,sell,bq,sq) and min(buy,sell,bq,sq)>=0:
+                    flows.append(dict(**common,taker_buy_volume=buy,taker_sell_volume=sell,
+                        taker_buy_notional=bq,taker_sell_notional=sq,cvd_delta=buy-sell,
+                        buy_trade_count=None,sell_trade_count=None))
+        count+=repo.records('market_klines_1m',bars)
+        repo.records('market_flow_1m',flows)
+        start=until
+    return count
+
+
+def collect_observation(item, repo, client):
+    sample=client.equity_observations(item)
+    if sample is None:
+        return None
+    native=item['instrument_id']
+    at=sample['observed_at'];received=sample['received_at']
+    if not finite(sample['price']) or sample['price']<=0:
+        raise ValueError('Invalid observed price')
+    metrics=sample.pop('metrics')
+    book=sample.pop('book',None)
+    book_at=sample.pop('book_observed_at',None)
+    if metrics:
+        repo.records('market_asset_metrics',[dict(instrument_id=native,ts=utc(at),
+            observed_at=utc(at),received_at=utc(received),version=time.time_ns(),
+            **{k:finite(metrics.get(k)) for k in ('open_interest','funding_rate','mark_price','oracle_price')})])
+    sample.update(metrics)
+    sample.update(spread_bps=None,depth_notional=None)
+    if book is not None:
+        b=book_sample(book,book_at)
+        if b is not None:
+            bids,asks=book['levels']
+            bid,ask=float(bids[0]['px']),float(asks[0]['px'])
+            depth=min(sum(float(r['px'])*float(r['sz']) for r in side[:5]) for side in (bids,asks))
+            sample.update(spread_bps=b['spread_bps'],depth_notional=depth,book_observed_at=book_at)
+            repo.records('market_orderbook_1m',[dict(instrument_id=native,ts=utc(int(book_at)//60*60),
+                observed_at=utc(book_at),received_at=utc(received),version=time.time_ns(),
+                best_bid_avg=bid,best_ask_avg=ask,spread_avg=ask-bid,spread_max=ask-bid,
+                bid_depth_avg=b['bid_depth'],ask_depth_avg=b['ask_depth'],imbalance_avg=b['imbalance_l5'],
+                imbalance_max=b['imbalance_l5'],imbalance_min=b['imbalance_l5'],sample_count=1)])
+    sample.update(status='available',market_type=MARKET,instrument_id=native)
+    write_cache(instrument_cache_key(MARKET,native,'ticker'),sample,180)
+    return sample
+
+
+def refresh_catalog():
+    """Only opt-in, official read-only sources. No account or order permissions."""
+    sources=[('binance',lambda:BinancePublic().equity_perpetual_catalog()),
+             ('hyperliquid',lambda:HyperliquidPublic().equity_perpetual_catalog())]
+    if os.getenv('BINANCE_EQUITY_MARKET_DATA_KEY'):
+        sources.append(('binance-spot',lambda:BinancePublic().equity_token_catalog(
+            os.environ['BINANCE_EQUITY_MARKET_DATA_KEY'])['instruments']))
+    for feed in filter(None,os.getenv('ALPACA_EQUITY_FEEDS','').split(',')):
+        sources.append(('alpaca-'+feed,lambda feed=feed:AlpacaEquityPublic(feed).equity_catalog()))
+    outcomes={}
+    for name,fetch in sources:
+        try:
+            items=fetch()
+            with collection_write_engine().begin() as conn:
+                store_equity_instruments(conn,items)
+            outcomes[name]={'count':len(items),'status':'available'}
+        except COLLECTION_ERRORS as e:
+            outcomes[name]={'status':'unavailable','error':type(e).__name__}
+    write_cache('market:collector:US_EQUITY:catalog',outcomes,7200)
+    return outcomes
+
+
+def import_calendar(item,client):
+    # Official calendar only confirms regular intervals, including early closes.
+    # Do not infer overnight or live halt status from the regular calendar.
+    if client.feed in ('boats','overnight'):
+        return 0
+    today=datetime.now(NEW_YORK).date()
+    from datetime import timedelta
+    days=client.regular_calendar(str(today-timedelta(days=1)),str(today+timedelta(days=7)))
+    observed=int(time.time())
+    rows=[dict(starts_at=d['date']+'T'+d['open'],ends_at=d['date']+'T'+d['close'],
+               trade_date=d['date'],session_status='REGULAR',source='alpaca-calendar',
+               observed_at=observed,received_at=observed) for d in days]
+    with collection_write_engine().begin() as conn:
+        return store_market_sessions(conn,MARKET,item['instrument_id'],rows)
+
+
+def import_binance_schedule(item,client):
+    raw=client._get('/fapi/v1/tradingSchedule')
+    observed=raw['updateTime']//1000
+    received=int(time.time())
+    mapping={'OVERNIGHT':'OVERNIGHT','PRE_MARKET':'PRE_MARKET','REGULAR':'REGULAR',
+             'AFTER_MARKET':'POST_MARKET','NO_TRADING':'NO_TRADING'}
+    rows=[]
+    for r in raw['marketSchedules']['EQUITY']['sessions']:
+        if r['type'] not in mapping:
+            continue
+        start=utc(r['startTime']/1000)
+        end=utc(r['endTime']/1000)
+        # The overnight interval belongs to the following trading date.
+        day=(end if r['type']=='OVERNIGHT' else start).astimezone(NEW_YORK).date()
+        rows.append(dict(starts_at=start.isoformat(),ends_at=end.isoformat(),
+            trade_date=day.isoformat(),session_status=mapping[r['type']],
+            source='binance-futures-tradingSchedule',observed_at=observed,received_at=received))
+    with collection_write_engine().begin() as conn:
+        return store_market_sessions(conn,MARKET,item['instrument_id'],rows)
+
+
+def collect_quote_fx():
+    # Kraken public USD spot executions, not an assumed stablecoin peg.
+    response=get('https://api.kraken.com/0/public/Trades',params={'pair':'USDTUSD','count':1},
+                 timeout=8,allow_redirects=False)
+    response.raise_for_status()
+    data=response.json()
+    if data['error']:
+        raise ValueError('Kraken USD quote unavailable')
+    trades=[r for k,v in data['result'].items() if k!='last' for r in v]
+    if trades:
+        row=max(trades,key=lambda r:float(r[2]))
+        with collection_write_engine().begin() as conn:
+            record_quote_fx(conn,'USDT',float(row[0]),int(row[2]),int(time.time()),'kraken:USDT/USD')
+
+
+def collect_recent_equities():
+    repo=EquityRepository()
+    items=instrument_catalog(MARKET)['instruments']
+    end=int(time.time())//60*60
+    if any(i['quote_currency']=='USDT' for i in items):
+        try:
+            collect_quote_fx()
+        except COLLECTION_ERRORS as error:
+            write_cache('market:collector:US_EQUITY:fx',{'status':'unavailable','error':type(error).__name__},180)
+    for item in items:
+        native=item['instrument_id']
+        key=instrument_cache_key(MARKET,native,'collection')
+        try:
+            client=provider(item)
+            count=collect_bars(item,end-300,end,repo,client)
+            sample=collect_observation(item,repo,client)
+            if isinstance(client,AlpacaEquityPublic) and not read_cache(instrument_cache_key(MARKET,native,'calendar')):
+                import_calendar(item,client)
+                write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
+            if isinstance(client,BinancePublic) and item['instrument_type']=='PERPETUAL':
+                if not read_cache(instrument_cache_key(MARKET,native,'calendar')):
+                    import_binance_schedule(item,client)
+                    write_cache(instrument_cache_key(MARKET,native,'calendar'),{'observed_at':end},3600)
+                rows=client.equity_get(item,'fundingRate',{'startTime':(end-86400)*1000,'endTime':end*1000-1,'limit':100})
+                repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['fundingTime']/1000),
+                    funding_rate=float(r['fundingRate']),premium=None,received_at=utc(time.time()),version=time.time_ns())
+                    for r in rows if r['symbol']==item['venue_symbol']])
+            if isinstance(client,HyperliquidPublic) and item['instrument_type']=='PERPETUAL':
+                rows=client.equity_funding_history(item,end-7200,end)
+                repo.records('market_funding_history',[dict(instrument_id=native,ts=utc(r['time']/1000),
+                    funding_rate=float(r['fundingRate']),premium=finite(r.get('premium')),
+                    received_at=utc(time.time()),version=time.time_ns()) for r in rows
+                    if r.get('coin')==item['venue_symbol']])
+            with collection_write_engine().begin() as conn:
+                conn.execute(text('UPDATE quant_market_instruments SET data_status=:status WHERE instrument_id=:id'),
+                             {'status':'available' if count or sample else 'unavailable','id':native})
+            write_cache(key,{'status':'available' if count or sample else 'unavailable',
+                            'bars_observed':count,'received_at':int(time.time())},180)
+        except COLLECTION_ERRORS as e:
+            write_cache(key,{'status':'unavailable','error':type(e).__name__,'received_at':int(time.time())},180)
+    # Compute only from synchronized persisted observations; use the explicitly configured reference feed.
+    feed=os.getenv('ALPACA_EQUITY_BASIS_FEED','')
+    if feed:
+        refs={i['underlying_id']:i for i in items if i['venue']=='alpaca-'+feed and i['instrument_type']=='EQUITY_REFERENCE'}
+        for item in items:
+            ref=refs.get(item['underlying_id'])
+            if ref and item['instrument_type']!='EQUITY_REFERENCE':
+                try:
+                    store_latest_basis(item,ref,repo,end)
+                except COLLECTION_ERRORS as error:
+                    write_cache(instrument_cache_key(MARKET,item['instrument_id'],'basis_error'),
+                                {'status':'unavailable','error':type(error).__name__},180)
+    write_cache('market:collector:US_EQUITY:worker',{'observed_at':int(time.time()),'instrument_count':len(items)},180)
+
+
+def equity_market_read(instrument, *, end=None, minutes=240):
+    item=require_market_instrument(MARKET,instrument)
+    now=int(time.time());end=min(end or now,now)
+    repo=EquityRepository()
+    bars=repo.bars(instrument,end-minutes*60,end,limit=minutes,known_at=end)
+    session=market_session(MARKET,instrument,end)
+    ticker=read_cache(instrument_cache_key(MARKET,instrument,'ticker')) if end==now else {}
+    if ticker and ticker.get('observed_at',now)>end:
+        ticker={}
+    latest=bars[-1] if bars else None
+    observed=ticker.get('observed_at') if ticker else latest['observed_at'] if latest else None
+    stale=observed is None or end-observed>120
+    basis=repo.latest('market_basis_1m',instrument,end)
+    if basis and (end-basis['ts']>120 or session['session_status'] not in OPEN_SESSIONS):
+        basis={**basis,'basis':None,'status':'stale'}
+
+    return {'market_type':MARKET,'instrument':item,'status':'available' if observed is not None else 'unavailable',
+        'as_of':end,'observed_at':observed,'received_at':ticker.get('received_at') if ticker else latest['received_at'] if latest else None,
+        'stale':stale,'price':ticker.get('price') if ticker else latest['close'] if latest else None,
+        'price_kind':ticker.get('price_kind') if ticker else 'CLOSED_BAR' if latest else None,
+        'session':session,'ticker':ticker or None,'klines':bars,
+        'metrics':repo.latest('market_asset_metrics',instrument,end),
+        'orderbook':repo.latest('market_orderbook_1m',instrument,end),
+        'basis':basis,
+        'collection':read_cache(instrument_cache_key(MARKET,instrument,'collection')) if end==now else None}
+
+def record_quote_fx(connection, currency, rate, observed_at, received_at, source):
+    """USD conversion from actual observed FX prices; no implicit stablecoin peg."""
+    if currency=='USD' or not finite(rate) or rate<=0 or received_at<observed_at or not source:
+        raise ValueError('Invalid quote currency observation')
+    connection.execute(text("""
+        INSERT INTO quant_equity_quote_fx(currency,observed_at,received_at,quote_to_usd,source)
+        VALUES (:currency,:observed_at,:received_at,:rate,:source)
+        ON CONFLICT (currency,observed_at,received_at,source) DO NOTHING
+    """),dict(currency=currency,observed_at=observed_at,received_at=received_at,rate=rate,source=source))
+
+
+def record_token_ratio(connection,instrument,ratio,effective_at,observed_at,received_at,source):
+    item=require_market_instrument(MARKET,instrument,connection=connection)
+    if item['instrument_type']!='TOKENIZED_EQUITY' or not finite(ratio) or ratio<=0 or received_at<observed_at:
+        raise ValueError('Invalid token conversion observation')
+    connection.execute(text("""
+        INSERT INTO quant_equity_token_ratios(instrument_id,effective_at,token_ratio,observed_at,received_at,source)
+        VALUES (:instrument,:effective_at,:ratio,:observed_at,:received_at,:source)
+        ON CONFLICT (instrument_id,effective_at,received_at) DO NOTHING
+    """),dict(instrument=instrument,ratio=ratio,effective_at=effective_at,
+              observed_at=observed_at,received_at=received_at,source=source))
+
+
+def conversion_at(item,at,known_at):
+    currency=item['quote_currency']
+    ratio=None;effective=None;fx=None;fx_at=None
+    with read_engine().connect() as conn:
+        if item['instrument_type']=='TOKENIZED_EQUITY':
+            row=conn.execute(text("""
+                SELECT token_ratio,effective_at FROM quant_equity_token_ratios
+                WHERE instrument_id=:id AND effective_at<=:at AND observed_at<=:known AND received_at<=:known
+                ORDER BY effective_at DESC,received_at DESC LIMIT 1
+            """),dict(id=item['instrument_id'],at=at,known=known_at)).first()
+            if row:
+                ratio,effective=float(row[0]),row[1]
+        elif item['instrument_type']=='PERPETUAL':
+            # Price per underlying unit, not order size or token redemption.
+            if item.get('contract_multiplier') is not None and item['received_at']<=known_at:
+                ratio=float(item['contract_multiplier'])
+                effective=item.get('effective_at')
+        if currency=='USD':
+            fx,fx_at=1.0,at
+        elif currency:
+            row=conn.execute(text("""
+                SELECT quote_to_usd,observed_at FROM quant_equity_quote_fx
+                WHERE currency=:currency AND observed_at<=:at AND received_at<=:known
+                ORDER BY observed_at DESC,received_at DESC LIMIT 1
+            """),dict(currency=currency,at=at,known=known_at)).first()
+            if row:
+                fx,fx_at=float(row[0]),row[1]
+    return ratio,effective,fx,fx_at
+
+
+def calculate_basis(item,ref,product,stock,*,at,known_at,product_session,reference_session,
+                    ratio,ratio_effective_at,fx,fx_at,max_age=120):
+    if item['market_type']!=MARKET or ref['market_type']!=MARKET or ref['instrument_type']!='EQUITY_REFERENCE' or not item['underlying_id'] or item['underlying_id']!=ref['underlying_id']:
+        raise ValueError('Reference instrument is not the verified underlying')
+    p=product.get('close') if product else None
+    r=stock.get('close') if stock else None
+    pt=product.get('observed_at') if product else None
+    rt=stock.get('observed_at') if stock else None
+    status='available';basis=None
+    if None in (p,r,pt,rt):
+        status='missing_price'
+    elif product['received_at']>known_at or stock['received_at']>known_at:
+        status='not_known_at_cutoff'
+    elif not (0<=at-pt<=max_age and 0<=at-rt<=max_age and abs(pt-rt)<=60):
+        status='stale'
+    elif product_session not in OPEN_SESSIONS or reference_session not in OPEN_SESSIONS:
+        status='session_unavailable'
+    elif ratio is None or fx is None or fx_at is None:
+        status='missing_conversion'
+    elif not 0<=at-fx_at<=max_age:
+        status='stale_conversion'
+    elif any(not finite(x) or x<=0 for x in (p,r,ratio,fx)):
+        status='invalid_price'
+    else:
+        basis=p*fx/(r*ratio)-1
+    return dict(instrument_id=item['instrument_id'],reference_instrument_id=ref['instrument_id'],
+        ts=utc(at//60*60),product_price=p,stock_price_usd=r,quote_to_usd=fx,
+        token_ratio=ratio if item['instrument_type']=='TOKENIZED_EQUITY' else None,
+        contract_multiplier=ratio if item['instrument_type']=='PERPETUAL' else None,basis=basis,
+        product_observed_at=utc(pt) if pt is not None else None,
+        reference_observed_at=utc(rt) if rt is not None else None,
+        ratio_effective_at=utc(ratio_effective_at) if ratio_effective_at is not None else None,
+        fx_observed_at=utc(fx_at) if fx_at is not None else None,reference_session=reference_session,
+        status=status,received_at=utc(known_at),version=time.time_ns())
+
+
+def store_latest_basis(item,ref,repo,end):
+    known=int(time.time())
+    p=repo.bars(item['instrument_id'],end-180,end,limit=1,known_at=known)
+    r=repo.bars(ref['instrument_id'],end-180,end,limit=1,known_at=known)
+    # Evaluate session at the bar's open, not at the next session boundary.
+    ps=market_session(MARKET,item['instrument_id'],end-1,known)['session_status']
+    rs=market_session(MARKET,ref['instrument_id'],end-1,known)['session_status']
+    ratio,effective,fx,fx_at=conversion_at(item,end,known)
+    result=calculate_basis(item,ref,p[-1] if p else None,r[-1] if r else None,at=end,
+        known_at=known,product_session=ps,reference_session=rs,
+        ratio=ratio,ratio_effective_at=effective,fx=fx,fx_at=fx_at)
+    repo.records('market_basis_1m',[result])
+    return result
+
+
+def collect_equity_cycle():
+    if not read_cache('market:collector:US_EQUITY:catalog'):
+        refresh_catalog()
+    collect_recent_equities()

@@ -398,6 +398,18 @@ def market_instruments(market_type: MarketType,
     return instrument_catalog(market_type, venue, instrument_id)
 
 
+@app.get('/market/instrument-data')
+def instrument_data(market_type: Literal['US_EQUITY'],
+                    instrument_id: Annotated[str, Query(min_length=1,max_length=512)],
+                    end_time: Annotated[int | None, Query(gt=0)] = None,
+                    minutes: Annotated[int, Query(ge=1,le=1440)] = 240):
+    from services.canonical_market.equity_market import equity_market_read
+    try:
+        return equity_market_read(instrument_id,end=end_time,minutes=minutes)
+    except ValueError as error:
+        raise HTTPException(400,str(error)) from None
+
+
 @app.get('/market/session')
 def instrument_session(market_type: MarketType,
                        instrument_id: Annotated[str, Query(min_length=1, max_length=512)],
