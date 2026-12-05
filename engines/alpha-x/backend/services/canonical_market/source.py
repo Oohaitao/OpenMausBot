@@ -108,7 +108,7 @@ def store_equity_instruments(connection, instruments):
         rows.append(row)
     if rows:
         update = ('venue_asset_id','dex','underlying_id','quote_currency','contract_multiplier',
-                  'token_ratio','effective_at','observed_at','received_at','data_status','venue_metadata')
+                  'token_ratio','effective_at','observed_at','received_at','venue_metadata')
         assignments = ','.join(f'{c}=EXCLUDED.{c}' for c in update)
         values = ','.join('CAST(:venue_metadata AS jsonb)' if c == 'venue_metadata' else ':'+c for c in columns)
         connection.execute(text(f"""
@@ -136,7 +136,7 @@ def equity_research_pool(instruments, observations, *, min_quote_volume, max_spr
 
 
 SESSION_STATUSES = ('OVERNIGHT', 'PRE_MARKET', 'REGULAR', 'POST_MARKET',
-                    'MAINTENANCE', 'WEEKEND', 'HOLIDAY', 'HALTED')
+                    'MAINTENANCE', 'WEEKEND', 'HOLIDAY', 'HALTED', 'NO_TRADING')
 NEW_YORK = ZoneInfo('America/New_York')
 
 

@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS quant_market_sessions (
     ends_at bigint,
     trade_date date NOT NULL,
     session_status text NOT NULL CHECK (session_status IN
-        ('OVERNIGHT','PRE_MARKET','REGULAR','POST_MARKET','MAINTENANCE','WEEKEND','HOLIDAY','HALTED')),
+        ('OVERNIGHT','PRE_MARKET','REGULAR','POST_MARKET','MAINTENANCE','WEEKEND','HOLIDAY','HALTED','NO_TRADING')),
     source text NOT NULL,
     observed_at bigint NOT NULL,
     received_at bigint NOT NULL,
@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS quant_equity_token_ratios (
     observed_at bigint NOT NULL,
     received_at bigint NOT NULL,
     source text NOT NULL,
-    PRIMARY KEY (instrument_id, effective_at)
+    PRIMARY KEY (instrument_id, effective_at, received_at)
+);
+CREATE TABLE IF NOT EXISTS quant_equity_quote_fx (
+    currency text NOT NULL,
+    observed_at bigint NOT NULL,
+    received_at bigint NOT NULL,
+    quote_to_usd numeric NOT NULL CHECK (quote_to_usd > 0),
+    source text NOT NULL,
+    PRIMARY KEY (currency, observed_at, received_at, source)
 );
 COMMIT;

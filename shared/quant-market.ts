@@ -42,7 +42,7 @@ export function quantInstrumentId(market: QuantMarketType, venue: string, kind: 
   return [market, venue, kind, nativeSymbol].map(encode).join("/");
 }
 
-export const QUANT_SESSION_STATUSES = ["OVERNIGHT", "PRE_MARKET", "REGULAR", "POST_MARKET", "MAINTENANCE", "WEEKEND", "HOLIDAY", "HALTED"] as const;
+export const QUANT_SESSION_STATUSES = ["OVERNIGHT", "PRE_MARKET", "REGULAR", "POST_MARKET", "MAINTENANCE", "WEEKEND", "HOLIDAY", "HALTED", "NO_TRADING"] as const;
 export type QuantSessionStatus = typeof QUANT_SESSION_STATUSES[number];
 
 export interface QuantMarketSession {
@@ -58,6 +58,33 @@ export interface QuantMarketSession {
   received_at: number | null;
   as_of: number;
   known_at: number;
+}
+
+export interface QuantEquityBar {
+  timestamp: number;
+  open: number; high: number; low: number; close: number;
+  volume: number | null; quote_volume: number | null; trade_count: number | null;
+  session_status: QuantSessionStatus | null;
+  observed_at: number; received_at: number;
+}
+
+export interface QuantEquityInstrumentData {
+  market_type: "US_EQUITY";
+  instrument: QuantInstrument;
+  status: "available" | "unavailable";
+  as_of: number;
+  observed_at: number | null;
+  received_at: number | null;
+  stale: boolean;
+  price: number | null;
+  price_kind: "LAST_TRADE" | "MARK_PRICE" | "CLOSED_BAR" | null;
+  session: QuantMarketSession;
+  ticker: Record<string, unknown> | null;
+  klines: QuantEquityBar[];
+  metrics: Record<string, unknown> | null;
+  orderbook: Record<string, unknown> | null;
+  basis: ({ basis: number | null; status: string; reference_instrument_id: string; ts: number } & Record<string, unknown>) | null;
+  collection: Record<string, unknown> | null;
 }
 
 export interface QuantLiveMarket {

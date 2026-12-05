@@ -160,10 +160,10 @@ OpenMausBot
 | EQ-02 | P0 | ChatGPT | 真实品种目录、平台能力/权限只读核对、HIP-3 DEX 标识及研究池筛选 | EQ-01 | BLOCKED | 2026-12-05 06:57 UTC；目录与筛选源码已实现（5c2b3cb）；Binance 23 个股票永续、Hyperliquid xyz 19 个已核实底层产品；现货权限、其他 DEX 发行规格与实际流动性样本待补。EQ-05/06 可使用已核实的永续子集继续源码开发。 |
 | EQ-03 | P0 | ChatGPT | 交易日历与底层/代币/合约会话状态，DST/假期/停牌 | EQ-01 | CODE_DONE | 2026-12-05 06:49 UTC；纽约时区/明确偏移、品种独立会话、节假日/提前收盘/停牌区间及历史可见性、查询 API。日历真实采集依赖 EQ-07，未运行。 |
 | EQ-04 | P0 | ChatGPT | ClickHouse 新市场数据表、现有 PG 增量迁移、Redis 键隔离；保留旧行情 | EQ-01 | CODE_DONE | 2026-12-05 06:49 UTC；独立 ClickHouse 五表、PG 品种/会话/兑换比例历史及市场配置键、Redis 市场和品种键。未执行任何 SQL。 |
-| EQ-05 | P0 | ChatGPT | Binance 实际股票代币行情采集、分钟聚合、覆盖及新鲜度 | EQ-02,04 | DOING | 2026-12-05 06:59 UTC；ChatGPT 领取采集/基准/基差批次；EQ-02 未验证现货仅接已知可用子集。 |
-| EQ-06 | P0 | ChatGPT | Hyperliquid HIP-3 及可用股票代币现货行情、DEX/OI/资金费采集 | EQ-02,04 | DOING | 2026-12-05 06:59 UTC；ChatGPT 领取采集/基准/基差批次；EQ-02 未验证现货仅接已知可用子集。 |
-| EQ-07 | P0 | ChatGPT | 真实美股行情源、历史/实时数据与实际夜盘覆盖，采集状态记录 | EQ-03,04 | DOING | 2026-12-05 06:59 UTC；ChatGPT 领取采集/基准/基差批次；EQ-02 未验证现货仅接已知可用子集。 |
-| EQ-08 | P0 | ChatGPT | 价格归一化、兑换系数历史、汇率、有效基差及陈旧标记 | EQ-03,05,06,07 | DOING | 2026-12-05 06:59 UTC；ChatGPT 领取采集/基准/基差批次；EQ-02 未验证现货仅接已知可用子集。 |
+| EQ-05 | P0 | ChatGPT | Binance 实际股票代币行情采集、分钟聚合、覆盖及新鲜度 | EQ-02,04 | BLOCKED | 2026-12-05 07:08 UTC；Binance 永续/已登记代币现货原生 K 线、精确 taker flow、盘口、资金费/OI、EQUITY 时段及采集状态源码完成；NVDAUSDT 五类公开接口 HTTP 200；股票代币现货真实授权/接口仍待 EQ-02。 |
+| EQ-06 | P0 | ChatGPT | Hyperliquid HIP-3 及可用股票代币现货行情、DEX/OI/资金费采集 | EQ-02,04 | BLOCKED | 2026-12-05 07:08 UTC；HIP-3 完整 DEX 标识、现货 @index、闭合分钟线、L2、OI/资金费历史采集源码已交付；xyz:NVDA L2/fundingHistory HTTP 200，candleSnapshot 本次超时；已验证现货映射及实际会话源仍待补。 |
+| EQ-07 | P0 | ChatGPT | 真实美股行情源、历史/实时数据与实际夜盘覆盖，采集状态记录 | EQ-03,04 | BLOCKED | 2026-12-05 07:08 UTC；Alpaca 独立 feed 原始分钟线、历史分页、snapshot 轮询、正规交易日历及采集状态源码已交付；无凭据请求 HTTP 401。SIP/IEX/BOATS 实际权限、夜盘覆盖、停牌及实时推送尚未验收。 |
+| EQ-08 | P0 | ChatGPT | 价格归一化、兑换系数历史、汇率、有效基差及陈旧标记 | EQ-03,05,06,07 | BLOCKED | 2026-12-05 07:08 UTC；同步分钟线、底层身份、点时兑换/FX、会话与陈旧过滤、基差持久化及读取源码已交付；Kraken USDT/USD 成交 HTTP 200；依赖真实股票 feed、代币兑换比例和有效场所会话，未形成真实基差闭环。 |
 | EQ-09 | P1 | Codex | 美股因子依赖、技术/微观/基差/时段因子及有效证据 | EQ-01,03,08 | DOING | 2026-12-05 07:20 UTC，24 个分钟因子、基准 Beta/相对收益、会话跳空、SEC 事件及相关因子证据接口已交付。点时行业成员、横截面、宏观和真实行情覆盖待补。 |
 | EQ-10 | P1 | Codex | 基本面、SEC 公告、财报、公司行为、宏观/新闻事件点时采集 | EQ-01,02 | BLOCKED | 2026-12-05 07:20 UTC，SEC 公告/XBRL、Alpaca 公司行为、已发布宏观事实点时查询源码就绪。实际 SEC 请求 HTTP 403，Alpaca 与数据库写入待凭据、迁移及运行授权。 |
 | EQ-11 | P1 | Codex | 六类美股专业角色实例、chief 协调、工具及任务上下文 | EQ-01 | CODE_DONE | 2026-12-05 06:57 UTC；六类角色按市场独立绑定，Chief 按市场发现 Bot，专业请求/回执携带账户与品种。4 项专业任务契约测试通过，真实角色实例配置与模型回执待验收。 |
@@ -171,7 +171,7 @@ OpenMausBot
 | EQ-13 | P1 | Codex | 因子/AI Python 研究、候选策略、审批版本及 ES01–ES10 研究任务配置 | EQ-09,10,11,12 | DOING | 2026-12-05 07:20 UTC，ES01–ES10 目录、账户研究任务、专业推理、会话回放后建草稿、审批准备接口源码交付。多品种课题、AI Python 和正式审批待收口。 |
 | EQ-14 | P1 | Codex | 多市场回测、交易会话、产品成本、公司行为及真实 OOS 证据 | EQ-03,08,09,10 | DOING | 2026-12-05 07:20 UTC，已复用组合回放，按真实交易会话、已知盘口、产品乘数和已观察资金费结算。公司行为覆盖、正式资金费基准及独立 OOS 尚待验证。 |
 | EQ-15 | P1 | ChatGPT | 美股影子交易，订单/成交/持仓/资金费及权益记账 | EQ-01,06,08,14,16 | TODO | — |
-| EQ-16 | P1 | ChatGPT | 独立账户资金与市场风控、全局敞口、人工监控边界 | EQ-01,02,03 | TODO | — |
+| EQ-16 | P1 | ChatGPT | 独立账户资金与市场风控、全局敞口、人工监控边界 | EQ-01,02,03 | DOING | 2026-12-05 07:13 UTC；ChatGPT 领取市场风险/账户隔离；先完成只读风险与共享抵押品契约，不启用交易。 |
 | EQ-17A | P1 | Antigravity | 统一市场切换、路由/查询键隔离、市场总览与行情页面 | EQ-01 契约；EQ-05/06/07/08 API 对接 | DOING | 2026-12-05 06:46 UTC；已完成批次 A 导航与 H01 接入：`src/modules/quant/location.ts`、`QuantPage.tsx` 及 `en/zh/zh-tw` 国际化新增持久化 `CRYPTO / US_EQUITY` 市场切换、URL/状态/查询隔离、按产品分类接入 `GET /api/quant/market/instruments?market_type=US_EQUITY` 与交易页 `GET /api/quant/accounts?market_type=US_EQUITY`（不回落 Crypto 接口、不造假行情）；实盘行情/时段/基差/K 线对接阻塞于 ChatGPT H02（EQ-02–08）。 |
 | EQ-17B | P1 | Antigravity | 因子/研究/策略/审批/Python 实验页面接入真实美股接口 | EQ-17A,09,13,14 | TODO | — |
 | EQ-17C | P1 | Antigravity | 交易、账户、风控页面及市场状态，影子/实盘区分 | EQ-17A,15,16 | TODO | — |
@@ -199,7 +199,7 @@ OpenMausBot
 | 记录号 | 提供者 | 消费者 | 接口/字段/约束 | 状态 |
 | --- | --- | --- | --- | --- |
 | H01 | ChatGPT | Codex, Antigravity | EQ-01 市场/品种/账户公共契约，实际 API 路由、兼容默认值及示例响应 | 已发布：见下方 H01 契约（EQ-01 同次提交） |
-| H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 分批发布：EQ-02 目录子集、EQ-03/04 已交接；现货/权限与 EQ-05–08 继续 |
+| H02 | ChatGPT | Codex, Antigravity | EQ-02–08 品种目录、行情、时段、基差与实际可用性 | 已发布采集、行情/基差查询契约；真实源权限和验收待补 |
 | H03 | Codex | ChatGPT, Antigravity | EQ-09–14 研究任务、因子证据、策略版本、审批及回测接口 | 分批发布，见下方 H03 |
 | H04 | ChatGPT | Codex, Antigravity | EQ-15/16/19 账户、影子订单、风险、执行授权及观察接口 | 待发布 |
 | H05 | Antigravity | ChatGPT, Codex | 前端接口与字段需求：EQ-17A 需 `/api/quant/market/*` 与 `/api/quant/collection/*` 支持可选 `market_type`（默认 `CRYPTO` 兼容旧调用）及 `instrument_id`、`instrument_type`、`venue`、`underlying_id`、`session_status`（底层/代币/永续）、`observed_at`/`received_at`/`stale`、可空 `basis`/`mark_price`/`oracle_price`/`funding_rate`（不适用返 `null` 或 `unavailable`）；EQ-17B 需 `/api/quant/factors/*`、`/api/quant/strategy/*`、`/api/quant/news/*`、`/api/quant/signals/*` 按 `market_type` 隔离并区分 OOS/样本状态；EQ-17C 需 `/api/quant/accounts` 与 `/api/quant/trading/*` 返回并过滤 `market_type`、`instrument_type`、`execution_mode`、`orders_authorized`（与观察态分离）及共享抵押品提示；EQ-18 需角色状态接口按 `market_type` 返回 6 类角色运行态、风险态与最近任务时间供 `AgentRobotAvatar` 与 V3 3D 大厅绑定。 | 已提交需求，待 H01–H04 对齐 |
@@ -231,6 +231,15 @@ OpenMausBot
 - Binance Stocks `GET /sapi/v1/equity/market/tokenized-assets` 未提供 API key 的实际请求返回 HTTP 400/-2014，不能验证账户权限或现货可交易数量；适配器要求调用方提供合法 market-data key，并以官方 assetCode 与实际 Spot exchangeInfo 的交易对交集登记。未匹配资产单独返回，不视作已上市现货。官方 https://developers.binance.com/en/docs/catalog/advanced-trading-stocks-trading/api/rest-api/market-data 。Hyperliquid Spot 仅接受经过核实的 tokenId→底层/兑换比例映射，使用真实 @index 原生标识，不根据名称认定发行方。
 - 实现位置 `canonical_market/public_exchange.py`：BinancePublic.equity_perpetual_catalog(verified_underlyings=None)、equity_token_catalog(api_key)，HyperliquidPublic.equity_perpetual_catalog(verified_specs=None)、equity_spot_catalog(verified_tokens)。`canonical_market/source.py`：equity_instrument、store_equity_instruments、equity_research_pool。底层标识为 US_EQUITY/US/<核实的美国上市 ticker>，研究候选 24 个不是已开通产品清单。研究池使用真实可用、非陈旧样本与显式成交额/价差/深度阈值；未核实底层或缺样本不入池。所有新产品默认 execution_status=not_configured，行情默认 unavailable，只有实际采集才更新；目录 upsert 不覆盖既有执行授权。venue_metadata 保留原生产品字段，供后续采集消费。
 - 本批未持久化真实产品记录、未验证个人账户现货/合约权限、未完成全部发行规格或基于行情的研究池验收。EQ-02 标记 BLOCKED；EQ-05/06 不必等待全部现货权限，可消费上述已核实永续子集继续开发。旧 Crypto 目录、采集默认及数据不改。
+
+### H02 第三批：行情采集与基差（EQ-05–08）
+
+- `GET /api/quant/market/instrument-data?market_type=US_EQUITY&instrument_id=...&minutes=240&end_time=...` → Python 同名路由，`shared/quant-market.ts:QuantEquityInstrumentData`。minutes 为 1–1440，默认 240，end_time 为可选 UTC 秒截止。返回 instrument、status、as_of、observed_at、received_at、stale、price/price_kind、session、ticker、klines、metrics、orderbook、basis、collection；缺失值 null/空数组，非 Crypto fallback。未登记品种返回请求错误。Agent `quant_market_read(action=instrument_data,instrument_id=...,minutes="240")` 受 EQ-11 专业市场与品种 scope 约束。
+- `canonical_market/public_exchange.py` 扩展 Binance/Hyperliquid 原类并新增 AlpacaEquityPublic（仅股票行情）。`canonical_market/equity_market.py` 复用 MarketDataRepository._insert、已有连接与缓存、book_sample；支持按真实品种采集、闭合 1m、Binance taker flow、盘口/衍生品指标、历史 funding，基准 feed 标识为 alpaca-iex/sip/boats 等独立 venue。Hyperliquid 无准确分钟 quote_volume 时返回 null，不再用收盘价乘成交量假装精确成交额；没有流向证据不合成。盘口为单次分钟样本而非连续平均，sample_count=1。
+- `market_worker.py` 复用原 worker，`QUANT_EQUITY_COLLECTION_ENABLED=false` 默认关闭；启用后单独任务执行目录更新及近期闭合数据采集。没有新增服务。ALPACA_DATA_KEY_ID / ALPACA_DATA_SECRET_KEY / ALPACA_EQUITY_FEEDS / ALPACA_EQUITY_BASIS_FEED 以及 BINANCE_EQUITY_MARKET_DATA_KEY 显式配置；凭据不向 Agent 环境传递。本轮未配置任何生产凭据。历史采集函数 collect_bars 可按时间范围调用，尚未接入通用历史回填任务队列；snapshot 是轮询，不是已经验证的实时订阅。
+- 真实只读检查（家庭服务器）：Binance NVDAUSDT klines/premiumIndex/openInterest/depth/fundingRate/tradingSchedule HTTP 200；时段返回 marketSchedules.EQUITY，其 AFTER_MARKET→POST_MARKET，NO_TRADING 保留原义。不得把 NO_TRADING 猜成假期/停牌。Hyperliquid xyz:NVDA l2Book/fundingHistory HTTP 200，candleSnapshot 此次请求超时；真实股票 Alpaca bars 未提供授权返回 401；Kraken public Trades USDTUSD HTTP 200。文档依据： https://hyperliquid.gitbook.io/Hyperliquid-docs/for-developers/api/info-endpoint ，https://docs.alpaca.markets/us/reference/stockbarsingle-1 ，https://docs.alpaca.markets/us/reference/legacycalendar 。
+- 基差按 verified underlying_id 匹配，使用明确参考 feed、同步闭合价格、实际 quote_to_usd 和历史 token ratio/已核实合约规格，缺失、陈旧、非交易会话、不可见时点均不给数值；默认 120 秒最大价格/FX 年龄，价格事件差<=60 秒。USD 恒等，USDT 使用实际 Kraken USD 成交，其他币种需要真实 FX 记录。PG ratio/FX 记录含 received_at，读取遵守 known_at。ClickHouse 分钟线保存接收时间修订，历史读取只返回截止时可见版本。暂不宣称完整 OOS 数据或公司行为复权已解决。即使 basis available 也不是下单授权。
+- 当前四个任务保留 BLOCKED：现货权限/发行方映射、真实美股授权及夜盘/实时订阅、Hyperliquid 原生会话来源、兑换比例历史及真实基差样本。目录中其他未核实产品仍不登记。EQ-03/04 既有迁移文件随本批增量扩充，部署前执行，不修改线上数据。下一步先收口已核实可用产品的数据链、会话来源与回填队列；Codex/Antigravity 可先对接已发布接口与真实 unavailable 语义。
 
 ### H03 第一批研究、新闻、因子和策略回放
 
@@ -265,6 +274,8 @@ OpenMausBot
 | 2026-12-05 06:57 UTC | ChatGPT | EQ-02 / H02 | 只读核对 Binance 与 Hyperliquid 实际公开目录和 trade.xyz 规格；5c2b3cb 交付目录发现、原生身份、可用性/流动性筛选源码。本次补充 NVDA 官方映射与交接台账。因现货授权和发行方映射、样本待补，BLOCKED；未执行 SQL 或采集 Worker。 |
 | 2026-12-05 06:57 UTC | Codex | EQ-11 / EQ-12 | EQ-11 源码完成。H07 发布角色绑定、任务和名单契约。领取 EQ-12；生产实例、模型和 GBrain 运行证据留待 EQ-20B。 |
 | 2026-12-05 06:59 UTC | ChatGPT | EQ-05–08 | 领取；复用已有采集与存储，提交 H02 行情契约；不启动生产采集。 |
+| 2026-12-05 07:08 UTC | ChatGPT | EQ-05–08 / H02 | 交付实际采集/基准/基差源码与前端/Agent 共同查询契约；公开接口只读核对、Python AST 与 git diff --check 通过；权限与真实闭环缺口逐项登记，未部署。 |
+| 2026-12-05 07:13 UTC | ChatGPT | EQ-16 / EQ-05–08 | 领取 EQ-16；同步收口历史回填、采集覆盖及会话缺口，保留实际权限阻塞。 |
 | 2026-12-05 07:20 UTC | Codex | EQ-09/10/12/13/14 / H03 | 第一批研究接口、点时证据、角色记忆及会话回放源码交付。服务端 TypeScript 与本地针对性验证通过。真实行情、GBrain、正式审批和 OOS 待验证。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

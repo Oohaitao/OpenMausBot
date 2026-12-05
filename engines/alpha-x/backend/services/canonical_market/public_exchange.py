@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from decimal import Decimal
 from time import time
+from datetime import datetime, timezone
+import os
 
 from requests import Session
 
@@ -115,6 +117,39 @@ class BinancePublic:
                 venue_metadata={'tokenized_asset':asset,'filters':row.get('filters',[]),'status':row['status']}))
         return {'instruments':items,'unpaired_assets':sorted(set(assets)-matched)}
 
+    def equity_get(self, instrument, endpoint, params=None):
+        spot = instrument['instrument_type'] == 'TOKENIZED_EQUITY'
+        root = BINANCE_SPOT if spot else BINANCE_FUTURES
+        prefix = '/api/v3/' if spot else '/fapi/v1/'
+        response = self.session.get(root + prefix + endpoint,
+            params={'symbol': instrument['venue_symbol'], **(params or {})},
+            timeout=10, allow_redirects=False)
+        response.raise_for_status()
+        return response.json()
+
+    def equity_candles(self, instrument, start, end):
+        spot = instrument['instrument_type'] == 'TOKENIZED_EQUITY'
+        rows = self.equity_get(instrument, 'klines',
+            {'interval':'1m','startTime':start*1000,'endTime':end*1000-1,'limit':1000 if spot else 1500})
+        return parse_binance_klines(rows, instrument['venue_symbol'])
+
+    def equity_observations(self, instrument):
+        ticker = self.equity_get(instrument, 'ticker/24hr')
+        book = self.equity_get(instrument, 'depth', {'limit':10})
+        perp = instrument['instrument_type'] == 'PERPETUAL'
+        metrics = {}
+        if perp:
+            premium = self.equity_get(instrument,'premiumIndex')
+            oi = self.equity_get(instrument,'openInterest')
+            metrics = {'mark_price':float(premium['markPrice']),'oracle_price':float(premium['indexPrice']),
+                       'funding_rate':float(premium['lastFundingRate']),'open_interest':float(oi['openInterest'])}
+        at = int(time())
+        return {'price':float(ticker['lastPrice']), 'price_kind':'LAST_TRADE',
+                'observed_at':int(ticker['closeTime'])/1000, 'received_at':at,
+                'quote_volume_24h':float(ticker['quoteVolume']), 'metrics':metrics,
+                'book':{'levels':[[{'px':x[0],'sz':x[1]} for x in book[k]] for k in ('bids','asks')]},
+                'book_observed_at':int(book.get('T',book.get('E',at*1000)))/1000}
+
     def fetch_ticker(self, symbol):
         raw = self._get('/fapi/v1/ticker/24hr', {'symbol': symbol + 'USDT'})
         premium = self.fetch_premium_index(symbol)
@@ -214,6 +249,41 @@ class HyperliquidPublic:
                                 'quote_token_id':quote['tokenId'],'szDecimals':base.get('szDecimals')}))
         return items
 
+    def equity_candles(self, instrument, start, end):
+        # The native symbol already includes the DEX or spot @index.
+        rows = self._info({'type':'candleSnapshot','req':{'coin':instrument['venue_symbol'],
+            'interval':'1m','startTime':start*1000,'endTime':end*1000-1}})
+        return [{'timestamp':int(r['t'])//1000,'open':float(r['o']),'high':float(r['h']),
+                 'low':float(r['l']),'close':float(r['c']),'volume':float(r['v']),
+                 'quote_volume':None,'trade_count':int(r['n']) if 'n' in r else None}
+                for r in rows if r['s']==instrument['venue_symbol'] and r['i']=='1m']
+
+    def equity_observations(self, instrument):
+        native = instrument['venue_symbol']
+        perp = instrument['instrument_type']=='PERPETUAL'
+        if perp:
+            meta, contexts = self._info({'type':'metaAndAssetCtxs','dex':instrument['dex']})
+            index = next(i for i,r in enumerate(meta['universe']) if r['name']==native and not r.get('isDelisted'))
+            raw = contexts[index]
+        else:
+            meta, contexts = self._info({'type':'spotMetaAndAssetCtxs'})
+            raw = next(r for r in contexts if r['coin']==native)
+        book = self._info({'type':'l2Book','coin':native})
+        at = int(time())
+        return {'price':float(raw['markPx']), 'price_kind':'MARK_PRICE',
+                'observed_at':at,'received_at':at,
+                'quote_volume_24h':float(raw['dayNtlVlm']),
+                'metrics':{k:float(raw[v]) for k,v in
+                    [('mark_price','markPx'),('oracle_price','oraclePx'),('open_interest','openInterest'),('funding_rate','funding')]
+                    if perp and raw.get(v) is not None},
+                'book':book,'book_observed_at':int(book['time'])/1000}
+
+    def equity_funding_history(self, instrument, start, end):
+        if instrument['instrument_type'] != 'PERPETUAL':
+            return []
+        return self._info({'type':'fundingHistory','coin':instrument['venue_symbol'],
+                           'startTime':start*1000,'endTime':end*1000-1})
+
     def fetch_ticker(self, symbol):
         # The canonical symbol registry uses the primary perpetual before a
         # matching xyz symbol, exactly as the original collector.
@@ -255,3 +325,56 @@ class HyperliquidPublic:
                             'low': float(row['l']), 'close': close, 'volume': volume, 'quote_volume': volume * close,
                             'trade_count': int(row.get('n', 0))})
         return candles
+
+class AlpacaEquityPublic:
+    """US stock data only. Feed selection remains explicit, never fallback to another feed."""
+    def __init__(self, feed):
+        if feed not in ('iex','sip','boats','overnight','delayed_sip'):
+            raise ValueError('Unsupported Alpaca stock feed')
+        self.feed = feed
+        self.session = Session()
+        key, secret = os.getenv('ALPACA_DATA_KEY_ID'), os.getenv('ALPACA_DATA_SECRET_KEY')
+        if not key or not secret:
+            raise ValueError('ALPACA_DATA_NOT_CONFIGURED')
+        self.session.headers.update({'APCA-API-KEY-ID':key,'APCA-API-SECRET-KEY':secret})
+
+    def _get(self, path, params=None, *, calendar=False):
+        base = 'https://paper-api.alpaca.markets' if calendar else 'https://data.alpaca.markets'
+        r = self.session.get(base+path,params=params,timeout=15,allow_redirects=False)
+        r.raise_for_status()
+        return r.json()
+
+    def equity_catalog(self):
+        from .source import US_EQUITY_CANDIDATES, equity_instrument, equity_underlying_id
+        rows = self._get('/v2/assets',{'status':'active','asset_class':'us_equity'},calendar=True)
+        at=int(time())
+        return [equity_instrument('alpaca-'+self.feed,'EQUITY_REFERENCE',r['symbol'],
+                    observed_at=at,venue_asset_id=r['id'],underlying_id=equity_underlying_id(r['symbol']),
+                    quote_currency='USD',venue_metadata={'feed':self.feed,'exchange':r['exchange'],
+                    'overnight_tradable':'overnight_tradable' in r.get('attributes',[])})
+                for r in rows if r['symbol'] in US_EQUITY_CANDIDATES]
+
+    def equity_candles(self, instrument, start, end):
+        def iso(t):return datetime.fromtimestamp(t,timezone.utc).isoformat()
+        params={'timeframe':'1Min','start':iso(start),'end':iso(end),'feed':self.feed,
+                'adjustment':'raw','limit':10000}
+        rows=[]
+        while True:
+            page=self._get('/v2/stocks/'+instrument['venue_symbol']+'/bars',params)
+            rows.extend({'timestamp':int(datetime.fromisoformat(r['t'].replace('Z','+00:00')).timestamp()),
+                'open':r['o'],'high':r['h'],'low':r['l'],'close':r['c'],'volume':r.get('v'),
+                'quote_volume':None,'trade_count':r.get('n')} for r in page.get('bars') or [])
+            if not page.get('next_page_token'):return rows
+            params['page_token']=page['next_page_token']
+
+    def regular_calendar(self,start,end):
+        return self._get('/v2/calendar',{'start':start,'end':end},calendar=True)
+
+    def equity_observations(self,instrument):
+        raw=self._get('/v2/stocks/'+instrument['venue_symbol']+'/snapshot',{'feed':self.feed})
+        trade=raw.get('latestTrade')
+        if not trade:
+            return None
+        at=int(datetime.fromisoformat(trade['t'].replace('Z','+00:00')).timestamp())
+        return {'price':float(trade['p']),'price_kind':'LAST_TRADE','observed_at':at,
+                'received_at':int(time()),'quote_volume_24h':None,'metrics':{}}

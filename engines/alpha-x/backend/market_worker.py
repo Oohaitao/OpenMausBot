@@ -60,8 +60,11 @@ def main():
     stopped = worker_stop_event()
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The collection writer database is not configured')
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix='market-worker') as executor:
+    equity_enabled=os.getenv('QUANT_EQUITY_COLLECTION_ENABLED','false').lower()=='true'
+    with ThreadPoolExecutor(max_workers=3 if equity_enabled else 2, thread_name_prefix='market-worker') as executor:
         active_backfill = None
+        equity_job = None
+        equity_minute = None
         stream = None
         stream_stop = Event()
         configuration = (None, ())
@@ -69,6 +72,18 @@ def main():
         last_minute = None
         try:
             while not stopped.is_set():
+                if equity_enabled:
+                    minute=int(time.time())//60
+                    if equity_job is not None and equity_job.done():
+                        try:
+                            equity_job.result()
+                        except MARKET_WORKER_ERRORS as error:
+                            log.warning('Equity collection unavailable: %s',type(error).__name__)
+                        equity_job=None
+                    if equity_job is None and minute!=equity_minute:
+                        from services.canonical_market.equity_market import collect_equity_cycle
+                        equity_job=executor.submit(collect_equity_cycle)
+                        equity_minute=minute
                 if active_backfill is not None and active_backfill.done():
                     try:
                         active_backfill.result()
