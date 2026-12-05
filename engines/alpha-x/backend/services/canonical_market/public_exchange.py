@@ -304,7 +304,11 @@ class HyperliquidPublic:
         return [{'timestamp':int(r['t'])//1000,'open':float(r['o']),'high':float(r['h']),
                  'low':float(r['l']),'close':float(r['c']),'volume':float(r['v']),
                  'quote_volume':None,'trade_count':int(r['n']) if 'n' in r else None}
-                for r in rows if r['s']==instrument['venue_symbol'] and r['i']=='1m']
+                for r in rows if r['s']==instrument['venue_symbol'] and r['i']=='1m'
+                and int(r['t'])%60000==0 and int(r['T'])==int(r['t'])+59999]
+
+    def equity_recent_trades(self, instrument):
+        return self._info({'type':'recentTrades','coin':instrument['venue_symbol']})
 
     def equity_observations(self, instrument):
         native = instrument['venue_symbol']

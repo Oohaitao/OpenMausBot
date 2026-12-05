@@ -4,6 +4,8 @@ import os
 import time
 from datetime import datetime, timezone
 from dataclasses import asdict
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -125,6 +127,33 @@ def session_labels(item,start,end,known_at):
     return result
 
 
+def complete_hyperliquid_flows(native, candles, trades):
+    # Recent trades may be truncated. Only publish a minute if the unique
+    # native fills reproduce the closed candle count and volume.
+    grouped=defaultdict(dict)
+    for trade in trades:
+        if trade['coin']==native and trade['side'] in ('B','A'):
+            grouped[int(trade['time'])//60000*60][(trade['time'],trade['tid'])]=trade
+    result={}
+    for candle in candles:
+        ts=candle['timestamp']
+        rows=list(grouped[ts].values())
+        if not rows or len(rows)!=candle['trade_count']:
+            continue
+        volume=sum(Decimal(r['sz']) for r in rows)
+        if volume!=Decimal(str(candle['volume'])):
+            continue
+        buy=[r for r in rows if r['side']=='B']
+        sell=[r for r in rows if r['side']=='A']
+        result[ts]=dict(
+            taker_buy_volume=float(sum(Decimal(r['sz']) for r in buy)),
+            taker_sell_volume=float(sum(Decimal(r['sz']) for r in sell)),
+            taker_buy_notional=float(sum(Decimal(r['sz'])*Decimal(r['px']) for r in buy)),
+            taker_sell_notional=float(sum(Decimal(r['sz'])*Decimal(r['px']) for r in sell)),
+            buy_trade_count=len(buy),sell_trade_count=len(sell))
+    return result
+
+
 def collect_bars(item, start, end, repo, client):
     native=item['instrument_id']
     end=min(int(end),int(time.time())//60*60)
@@ -136,10 +165,16 @@ def collect_bars(item, start, end, repo, client):
         until=min(end,start+window*60)
         bars,flows=[],[]
         raw_rows=client.equity_candles(item,start,until)
+        native_flows={}
+        if item['venue']=='hyperliquid' and until>=int(time.time())//60*60-300:
+            try:
+                native_flows=complete_hyperliquid_flows(item['venue_symbol'],raw_rows,client.equity_recent_trades(item))
+            except (*COLLECTION_ERRORS, InvalidOperation):
+                native_flows={}
         received=int(time.time())
         labels=session_labels(item,start,until,received)
         existing={r['timestamp']:r for r in repo.bars(native,start,until,limit=window,known_at=received)}
-        existing_flows={r['timestamp']:r for r in repo.flows(native,start,until,limit=window,known_at=received)} if item['venue']=='binance' else {}
+        existing_flows={r['timestamp']:r for r in repo.flows(native,start,until,limit=window,known_at=received)} if item['venue']=='binance' or native_flows else {}
         for raw in raw_rows:
             r=asdict(raw) if not isinstance(raw,dict) else raw
             ts=int(r['timestamp'])
@@ -158,13 +193,14 @@ def collect_bars(item, start, end, repo, client):
                 candle['session_status']=previous.get('session_status')
             if not previous or any(previous.get(k)!=candle[k] for k in ('open','high','low','close','volume','quote_volume','trade_count','session_status')):
                 bars.append(candle)
+            r={**r,**native_flows.get(ts,{})}
             if 'taker_buy_volume' in r:
                 buy,sell,bq,sq=(finite(r[k]) for k in ('taker_buy_volume','taker_sell_volume',
                                                     'taker_buy_notional','taker_sell_notional'))
                 if None not in (buy,sell,bq,sq) and min(buy,sell,bq,sq)>=0:
                     flow=dict(**common,taker_buy_volume=buy,taker_sell_volume=sell,
                         taker_buy_notional=bq,taker_sell_notional=sq,cvd_delta=buy-sell,
-                        buy_trade_count=None,sell_trade_count=None)
+                        buy_trade_count=r.get('buy_trade_count'),sell_trade_count=r.get('sell_trade_count'))
                     prior=existing_flows.get(ts)
                     if not prior or any(prior[k]!=flow[k] for k in ('taker_buy_volume','taker_sell_volume',
                             'taker_buy_notional','taker_sell_notional','cvd_delta')):
@@ -189,11 +225,30 @@ def collect_historical_metrics(item,start,end,repo,client):
           AND ts<fromUnixTimestamp({end:Int64}) AND ts=toStartOfMinute(ts)
     """,parameters={'instrument':item['instrument_id'],'start':start,'end':end}).named_results()}
     fields=('open_interest','funding_rate','mark_price','oracle_price')
-    return repo.records('market_asset_metrics',[
+    rows=[r for r in rows if start<=r['timestamp']<end and r['observed_at']<=received]
+    count=repo.records('market_asset_metrics',[
         dict(instrument_id=item['instrument_id'],ts=utc(r['timestamp']),observed_at=utc(r['observed_at']),
              received_at=utc(received),version=time.time_ns(),**{k:r.get(k) for k in fields})
-        for r in rows if r['timestamp'] not in existing and start<=r['timestamp']<end
-        and r['observed_at']<=received])
+        for r in rows if r['timestamp'] not in existing])
+    labels=session_labels(item,start,end,received)
+    bases=[]
+    for r in rows:
+        ts=r['timestamp']
+        if r.get('mark_price') is None or r.get('oracle_price') is None or labels.get(ts) not in OPEN_SESSIONS:
+            continue
+        sample={**r,'received_at':received}
+        row=native_basis_row(item,item,sample,sample,at=r['observed_at'],known_at=received,
+                            session=labels[ts],reference_session=labels[ts])
+        row['ts']=utc(ts)
+        bases.append(row)
+    if bases:
+        known={r['timestamp'] for r in repo.client.query("""
+            SELECT toUnixTimestamp(ts) timestamp FROM equity_market.market_basis_1m
+            WHERE instrument_id={instrument:String} AND reference_instrument_id={instrument:String}
+              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+        """,parameters={'instrument':item['instrument_id'],'start':start,'end':end}).named_results()}
+        repo.records('market_basis_1m',[r for r in bases if int(r['ts'].timestamp()) not in known])
+    return count
 
 
 def native_basis_row(item,reference,sample,ref_sample,*,at,known_at,session,reference_session,fx=None,reference_fx=None):
@@ -297,7 +352,8 @@ def collect_observation(item, repo, client):
                 best_bid_avg=bid,best_ask_avg=ask,spread_avg=ask-bid,spread_max=ask-bid,
                 bid_depth_avg=b['bid_depth'],ask_depth_avg=b['ask_depth'],imbalance_avg=b['imbalance_l5'],
                 imbalance_max=b['imbalance_l5'],imbalance_min=b['imbalance_l5'],sample_count=1)])
-    sample.update(status='available',market_type=MARKET,instrument_id=native)
+    sample.update(status='available',market_type=MARKET,instrument_id=native,
+                  stale=not (0<=received-at<=120) or book_at is None or not (0<=received-book_at<=120))
     write_cache(instrument_cache_key(MARKET,native,'ticker'),sample,180)
     return sample
 
@@ -745,6 +801,17 @@ def equity_collection_status(instrument=None,days=7):
         GROUP BY instrument_id
     """,parameters={'start':now-days*86400,'end':now}).named_results())
     by_id={r['instrument_id']:r for r in counts}
+    flow_counts=list(repo.client.query("""
+        SELECT instrument_id,uniqExact(ts) AS flow_records
+        FROM equity_market.market_flow_1m
+        WHERE ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
+        GROUP BY instrument_id
+    """,parameters={'start':now-days*86400,'end':now}).named_results())
+    for row in flow_counts:
+        if row['instrument_id'] in by_id:
+            by_id[row['instrument_id']]['flow_records']=row['flow_records']
+    for row in by_id.values():
+        row.setdefault('flow_records',0)
     with read_engine().connect() as conn:
         jobs=[dict(r) for r in conn.execute(text("""
             SELECT id,instrument_id,start_at,end_at,next_at,status,bars_observed,error_message,
