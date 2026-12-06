@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { Globe2, RefreshCw, Play, CheckCircle2, Clock } from "lucide-react";
 import type { QuantMacroRead, QuantMacroSchedule, QuantNewsArticle, QuantNewsMarketContext, QuantPageResult } from "../../../shared/quant-news-signals";
-import type { QuantAccount } from "../../../shared/quant-market";
+import type { QuantAccount, QuantInstrumentCatalog } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { useQuantMarket } from "./location";
 import { QuantPageBanner } from "./quant-ui";
 
 const ARTICLES = ["items"] as const;
 const MACRO = ["items", "factors"] as const;
 const ACCOUNTS = ["accounts"] as const;
+const INSTRUMENTS = ["instruments"] as const;
 const NO_LISTS = [] as const;
 const LIMIT = 20;
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
@@ -86,7 +88,10 @@ function ScheduleForm({ account, schedule, tr, date, refresh }: {
 }
 
 export function MacroWorkspace() {
+  const marketScope = useQuantMarket();
+  const equity = marketScope === "US_EQUITY";
   const [accountId, setAccountId] = useState("");
+  const [instrumentId, setInstrumentId] = useState("");
   const [symbol, setSymbol] = useState("");
   const [sentiment, setSentiment] = useState("");
   const [hours, setHours] = useState("24");
@@ -96,7 +101,10 @@ export function MacroWorkspace() {
   const [revision, refresh] = useState(0);
   const [queueing, setQueueing] = useState(false);
   const [queueError, setQueueError] = useState("");
+  const [queueNotice, setQueueNotice] = useState("");
   const [queueReceipt, setQueueReceipt] = useState<{ account: number; job: MacroJob }>();
+  const [eqStartDate, setEqStartDate] = useState(() => new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
+  const [eqEndDate, setEqEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const locale = intlLocale();
   const language = locale.toLowerCase();
   const tr: Translate = (en, zh, tw) => language.startsWith("zh")
@@ -108,18 +116,49 @@ export function MacroWorkspace() {
   const query = new URLSearchParams({ hours, limit: String(LIMIT), offset: String(page * LIMIT) });
   if (normalizedSymbol) query.set("symbol", normalizedSymbol);
   if (sentiment) query.set("sentiment", sentiment);
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(`/api/quant/accounts?market_type=${marketScope}`, revision, ACCOUNTS);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
-  const feed = useQuantQuery<QuantPageResult<QuantNewsArticle>>(validSymbol ? "/api/quant/news?" + query : null, revision, ARTICLES);
+  const eqCatalog = useQuantQuery<QuantInstrumentCatalog>(
+    equity ? "/api/quant/market/instruments?market_type=US_EQUITY" : null, revision, INSTRUMENTS,
+  );
+  const eqInstruments = eqCatalog?.data?.instruments ?? [];
+  const defaultEqInstrument = eqInstruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && item.research_eligible === true && Boolean(item.baseline))
+    ?? eqInstruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && Boolean(item.baseline))
+    ?? eqInstruments[0];
+  const eqInstrument = eqInstruments.find((item) => item.instrument_id === instrumentId) ?? defaultEqInstrument;
+  const eqReady = Boolean(equity && account && eqInstrument);
+  const eqStartSec = String(Math.floor(Date.parse(eqStartDate + "T00:00:00Z") / 1_000) || Math.floor(Date.now() / 1_000) - 30 * 86400);
+  const eqEndSec = String(Math.floor(Date.parse(eqEndDate + "T23:59:59Z") / 1_000) || Math.floor(Date.now() / 1_000));
+
+  const eqSecQuery = useQuantQuery<{ items: Record<string, unknown>[]; reason?: string | null }>(
+    eqReady ? "/api/quant/news/equity-sec?" + new URLSearchParams({
+      account_id: String(account!.id), instrument_id: eqInstrument!.instrument_id,
+      start: eqStartSec, end: eqEndSec, limit: "50", offset: "0",
+    }) : null, revision, ARTICLES,
+  );
+  const eqEventsQuery = useQuantQuery<Record<string, unknown>>(
+    eqReady ? "/api/quant/news/equity-events?" + new URLSearchParams({
+      account_id: String(account!.id), instrument_id: eqInstrument!.instrument_id,
+      start: eqStartSec, end: eqEndSec, limit: "50", offset: "0",
+    }) : null, revision, NO_LISTS,
+  );
+  const eqCorpQuery = useQuantQuery<{ items: Record<string, unknown>[]; coverage?: Record<string, unknown> | null; reason?: string | null }>(
+    eqReady ? "/api/quant/news/equity-corporate-actions?" + new URLSearchParams({
+      account_id: String(account!.id), instrument_id: eqInstrument!.instrument_id,
+      start_date: eqStartDate, end_date: eqEndDate, limit: "50", offset: "0",
+    }) : null, revision, ARTICLES,
+  );
+
+  const feed = useQuantQuery<QuantPageResult<QuantNewsArticle>>(!equity && validSymbol ? "/api/quant/news?" + query : null, revision, ARTICLES);
   const macroQuery = new URLSearchParams({ limit: "10" });
   if (account) macroQuery.set("account_id", String(account.id));
   if (normalizedSymbol) macroQuery.set("symbol", normalizedSymbol);
-  const macro = useQuantQuery<QuantMacroRead>(account && validSymbol ? "/api/quant/news/macro?" + macroQuery : null, revision, MACRO);
-  const jobs = useQuantQuery<{ items: MacroJob[] }>(account
+  const macro = useQuantQuery<QuantMacroRead>(!equity && account && validSymbol ? "/api/quant/news/macro?" + macroQuery : null, revision, MACRO);
+  const jobs = useQuantQuery<{ items: MacroJob[] }>(!equity && account
     ? "/api/quant/news/macro-jobs?" + new URLSearchParams({ account_id: String(account.id) }) : null, revision, ARTICLES, 10_000);
-  const schedule = useQuantQuery<{ schedule: QuantMacroSchedule | null }>(account
+  const schedule = useQuantQuery<{ schedule: QuantMacroSchedule | null }>(!equity && account
     ? "/api/quant/news/macro-schedule?" + new URLSearchParams({ account_id: String(account.id) }) : null, revision, NO_LISTS, 60_000);
-  const market = useQuantQuery<QuantNewsMarketContext>(normalizedSymbol && validSymbol
+  const market = useQuantQuery<QuantNewsMarketContext>(!equity && normalizedSymbol && validSymbol
     ? "/api/quant/news/market-context?" + new URLSearchParams({ symbol: normalizedSymbol, source: venue, hours }) : null,
     revision, ARTICLES);
   const receipt = queueReceipt?.account === account?.id ? queueReceipt?.job : undefined;
@@ -140,6 +179,7 @@ export function MacroWorkspace() {
     if (!account) return;
     setQueueing(true);
     setQueueError("");
+    setQueueNotice("");
     try {
       const job = await api<MacroJob>("/api/quant/news/macro", {
         method: "POST", body: JSON.stringify({ account_id: account.id, hours: Number(hours), retry_job_id: retryJobId }),
@@ -154,17 +194,74 @@ export function MacroWorkspace() {
     } finally { setQueueing(false); }
   }
 
+  async function collectEquity(kind: "sec" | "corporate-actions") {
+    if (!account || !eqInstrument) return;
+    setQueueing(true);
+    setQueueError("");
+    setQueueNotice("");
+    try {
+      const path = kind === "sec" ? "/api/quant/news/equity-sec/collect" : "/api/quant/news/equity-corporate-actions/collect";
+      const body = kind === "sec"
+        ? { account_id: account.id, instrument_id: eqInstrument.instrument_id, start: Number(eqStartSec), end: Number(eqEndSec) }
+        : { account_id: account.id, instrument_id: eqInstrument.instrument_id, start_date: eqStartDate, end_date: eqEndDate };
+      const reply = await api<Record<string, unknown>>(path, { method: "POST", body: JSON.stringify(body), timeoutMs: 40_000 });
+      setQueueNotice(`${kind}: ${JSON.stringify(reply)}`);
+      refresh((value) => value + 1);
+    } catch (failure) {
+      setQueueError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally { setQueueing(false); }
+  }
+
+  const eqSecItems = eqSecQuery?.data?.items ?? [];
+  const eqCorpItems = eqCorpQuery?.data?.items ?? [];
+  const eqSharedEvents = (() => {
+    const raw = eqEventsQuery?.data;
+    if (!raw) return [] as Record<string, unknown>[];
+    if (Array.isArray(raw.items)) return raw.items.map(objectFields);
+    if (Array.isArray(raw.events)) return raw.events.map(objectFields);
+    return [] as Record<string, unknown>[];
+  })();
+  const eqTimelineEvents: Record<string, unknown>[] = [
+    ...eqSharedEvents.map((item) => ({
+      category: displayText(item.category) || "MACRO",
+      severity: displayText(item.severity) || "",
+      title: displayText(item.title) || displayText(item.event_type) || displayText(item.headline) || JSON.stringify(item).slice(0, 80),
+      summary: displayText(item.summary) || displayText(item.description) || "",
+    })),
+    ...eqSecItems.slice(0, 6).map((item) => ({
+      category: displayText(item.form) || "SEC",
+      severity: "",
+      title: `${displayText(item.form) || "Filing"} · ${displayText(item.title) || displayText(item.accession_number) || eqInstrument?.venue_symbol || "SEC"}`,
+      summary: displayText(item.description) || displayText(item.filing_date) || "",
+    })),
+    ...eqCorpItems.slice(0, 4).map((item) => ({
+      category: displayText(item.action_type) || "CORP",
+      severity: "",
+      title: `${displayText(item.action_type) || tr("Corporate Action", "公司行为", "公司行為")} · ${displayText(item.ex_date) || displayText(item.effective_date) || ""}`,
+      summary: displayText(item.description) || JSON.stringify(item).slice(0, 120),
+    })),
+  ];
+
   const digests = macro?.data?.items ?? [];
   const activeDigest = digests.find((d) => String(d.id) === selectedDigestId) ?? digests[0];
   const summaryObj = activeDigest ? objectFields(activeDigest.summary) : {};
-  const narrative = activeDigest ? (displayText(summaryObj.summary) || displayText(activeDigest.summary)) : "";
-  const outlook = displayText(summaryObj.risk_outlook);
-  const uncertainty = Array.isArray(summaryObj.uncertainty) ? summaryObj.uncertainty.filter((e): e is string => typeof e === "string") : [];
-  const events = Array.isArray(summaryObj.events) ? summaryObj.events.map(objectFields) : [];
+  const narrative = equity
+    ? (eqSecItems.length || eqCorpItems.length || eqSharedEvents.length
+      ? `${eqInstrument?.venue_symbol ?? "US_EQUITY"} (${eqStartDate} – ${eqEndDate}): ${eqSecItems.length} ${tr("SEC filings", "份 SEC 公告", "份 SEC 公告")}, ${eqCorpItems.length} ${tr("corporate actions", "条公司行为", "條公司行為")}, ${eqSharedEvents.length} ${tr("shared macro events", "条共享宏观事件", "條共享宏觀事件")}.`
+      : "")
+    : (activeDigest ? (displayText(summaryObj.summary) || displayText(activeDigest.summary)) : "");
+  const outlook = equity
+    ? (eqCorpQuery?.data?.reason || eqSecQuery?.data?.reason || (eqCorpQuery?.data?.coverage ? JSON.stringify(eqCorpQuery.data.coverage) : ""))
+    : displayText(summaryObj.risk_outlook);
+  const uncertainty = equity
+    ? (eqSecQuery?.data?.reason ? [eqSecQuery.data.reason] : [])
+    : (Array.isArray(summaryObj.uncertainty) ? summaryObj.uncertainty.filter((e): e is string => typeof e === "string") : []);
+  const events = equity ? eqTimelineEvents : (Array.isArray(summaryObj.events) ? summaryObj.events.map(objectFields) : []);
   const factsMap = new Map((activeDigest?.facts ?? []).map((f) => [String(f.id), f]));
-  const domainsCount = new Set((feed?.data?.items ?? []).map((a) => a.source_domain).filter(Boolean)).size;
-  const newsCount = feed?.data?.items.length ?? 0;
-  const factorCount = macro?.data?.factors.length ?? 0;
+  const domainsCount = equity ? (eqSecItems.length > 0 ? 1 : 0) + (eqCorpItems.length > 0 ? 1 : 0) + (eqSharedEvents.length > 0 ? 1 : 0)
+    : new Set((feed?.data?.items ?? []).map((a) => a.source_domain).filter(Boolean)).size;
+  const newsCount = equity ? eqSecItems.length + eqSharedEvents.length : (feed?.data?.items.length ?? 0);
+  const factorCount = equity ? eqCorpItems.length : (macro?.data?.factors.length ?? 0);
   const jobItems = jobs?.data?.items ?? [];
 
   return (
@@ -172,12 +269,20 @@ export function MacroWorkspace() {
       <QuantPageBanner
         icon={<Globe2 size={20} aria-hidden="true" />}
         title={tr("Macro Intelligence · Macro News Agent", "宏观情报中心 · Macro News Agent", "宏觀情報中心 · Macro News Agent")}
-        badge={schedule?.data?.schedule?.enabled ? tr("Schedule Active", "调度运行中", "排程執行中") : tr("Standby", "按需扫描", "按需掃描")}
-        subtitle={tr(
-          "Three-column macro command desk: schedule & stance, structured event timeline, 4-quadrant summary, and GBrain write receipts.",
-          "宏观扫描调度、事件时间线、四象限结构化摘要、五步情报流水线与 GBrain 记忆写入回执。",
-          "宏觀掃描排程、事件時間線、四象限結構化摘要與 GBrain 記憶寫入回執。",
-        )}
+        badge={equity
+          ? tr("US Equity · SEC & Macro", "美股代币 · 公告与宏观", "美股代幣 · 公告與宏觀")
+          : schedule?.data?.schedule?.enabled ? tr("Schedule Active", "调度运行中", "排程執行中") : tr("Standby", "按需扫描", "按需掃描")}
+        subtitle={equity
+          ? tr(
+            "Unified three-column macro & issuer intelligence desk: SEC EDGAR filings, corporate actions, shared macro events, and GBrain sync.",
+            "统一三栏宏观与发行人情报中心：SEC 财报公告、公司行为、共享宏观事件、五步情报流水线与 GBrain 同步。",
+            "統一三欄宏觀與發行人情報中心：SEC 財報公告、公司行為、共享宏觀事件與 GBrain 同步。",
+          )
+          : tr(
+            "Three-column macro command desk: schedule & stance, structured event timeline, 4-quadrant summary, and GBrain write receipts.",
+            "宏观扫描调度、事件时间线、四象限结构化摘要、五步情报流水线与 GBrain 记忆写入回执。",
+            "宏觀掃描排程、事件時間線、四象限結構化摘要與 GBrain 記憶寫入回執。",
+          )}
         actions={
           <>
             <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""}
@@ -185,6 +290,17 @@ export function MacroWorkspace() {
               {!account && <option value="">—</option>}
               {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
+            {equity && (
+              <select aria-label={t("quant.symbol")} className={CONTROL} value={eqInstrument?.instrument_id ?? ""} disabled={!eqInstrument}
+                onChange={(event) => setInstrumentId(event.target.value)}>
+                {!eqInstrument && <option value="">—</option>}
+                {eqInstruments.map((item) => (
+                  <option key={item.instrument_id} value={item.instrument_id} translate="no">
+                    {item.venue_symbol} · {item.venue}{item.research_eligible ? " ★" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
             <button type="button" className={`${CONTROL} inline-flex items-center gap-1.5 hover:bg-raised`} onClick={() => refresh(revision + 1)}>
               <RefreshCw size={14} aria-hidden="true" />{tr("Refresh", "刷新", "重新整理")}
             </button>
@@ -192,11 +308,12 @@ export function MacroWorkspace() {
         }
       />
 
-      {(queueError || jobs?.error || macro?.error || accounts?.error || schedule?.error) && (
+      {(queueError || jobs?.error || macro?.error || accounts?.error || schedule?.error || eqSecQuery?.error || eqEventsQuery?.error || eqCorpQuery?.error) && (
         <p role="alert" className="rounded-lg border border-danger/40 bg-card px-3 py-2 text-sm text-danger">
-          {queueError || jobs?.error || macro?.error || accounts?.error || schedule?.error}
+          {queueError || jobs?.error || macro?.error || accounts?.error || schedule?.error || eqSecQuery?.error || eqEventsQuery?.error || eqCorpQuery?.error}
         </p>
       )}
+      {queueNotice && <p role="status" className="break-words rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-ink">{queueNotice}</p>}
 
       {/* V1.7 Prototype Exact 3-Column Macro Command Grid */}
       <div className="grid gap-4 lg:grid-cols-[270px_minmax(0,1fr)_270px]">
@@ -204,31 +321,57 @@ export function MacroWorkspace() {
         <aside className="space-y-4">
           <section className={CARD}>
             <h3 className="text-sm font-semibold text-ink">{tr("Schedule & Sources", "调度与来源配置", "排程與來源設定")}</h3>
-            {account && schedule?.data ? (
-              <ScheduleForm
-                key={account.id + ":" + (schedule.data.schedule?.revision ?? 0)}
-                account={account.id}
-                schedule={schedule.data.schedule}
-                tr={tr}
-                date={date}
-                refresh={() => refresh((v) => v + 1)}
-              />
-            ) : (
-              <p className="text-xs text-ink-secondary">{accounts?.data?.accounts.length === 0 ? t("quant.noAccounts") : t("factor.loading")}</p>
-            )}
-            {account && (
-              <div className="flex flex-col gap-2 border-t border-hairline pt-2.5">
-                <button type="button" className={`${CONTROL} inline-flex w-full items-center justify-center gap-1.5 hover:bg-raised`}
-                  onClick={() => void queue()} disabled={queueing || latestJob?.state === "REQUESTED" || latestJob?.state === "RUNNING"}>
-                  <Play size={13} aria-hidden="true" />
-                  {queueing ? tr("Submitting…", "正在提交…", "正在提交…") : tr("Run Macro Scan Now", "立即扫描", "立即掃描")}
+            {equity ? (
+              <div className="space-y-3">
+                <label className={LABEL}>{tr("Start Date", "起始日期", "起始日期")}
+                  <input type="date" className={CONTROL} value={eqStartDate} onChange={(event) => setEqStartDate(event.target.value)} />
+                </label>
+                <label className={LABEL}>{tr("End Date", "结束日期", "結束日期")}
+                  <input type="date" className={CONTROL} value={eqEndDate} onChange={(event) => setEqEndDate(event.target.value)} />
+                </label>
+                <button type="button" className="qx-pill-active min-h-10 w-full rounded-lg border px-3 text-sm font-medium disabled:opacity-60"
+                  disabled={queueing || !eqReady} onClick={() => void collectEquity("sec")}>
+                  {tr("Collect SEC EDGAR", "采集 SEC 公告/财报", "採集 SEC 公告/財報")}
                 </button>
-                {latestJob?.state === "FAILED" && latestJob.id && (
-                  <button type="button" className={`${CONTROL} w-full hover:bg-raised`} disabled={queueing} onClick={() => void queue(latestJob.id)}>
-                    {tr("Retry Failed Task", "重试失败任务", "重試失敗任務")}
-                  </button>
-                )}
+                <button type="button" className={`${CONTROL} w-full hover:bg-raised`}
+                  disabled={queueing || !eqReady} onClick={() => void collectEquity("corporate-actions")}>
+                  {tr("Collect Corporate Actions", "采集公司行为", "採集公司行為")}
+                </button>
+                <p className="text-xs text-ink-tertiary">
+                  {tr("Optional issuer filings & corporate actions (pure technical strategies do not require them).",
+                    "可选发行人公告与公司行为（纯技术策略无需前置）。",
+                    "可選發行人公告與公司行為（純技術策略無需前置）。")}
+                </p>
               </div>
+            ) : (
+              <>
+                {account && schedule?.data ? (
+                  <ScheduleForm
+                    key={account.id + ":" + (schedule.data.schedule?.revision ?? 0)}
+                    account={account.id}
+                    schedule={schedule.data.schedule}
+                    tr={tr}
+                    date={date}
+                    refresh={() => refresh((v) => v + 1)}
+                  />
+                ) : (
+                  <p className="text-xs text-ink-secondary">{accounts?.data?.accounts.length === 0 ? t("quant.noAccounts") : t("factor.loading")}</p>
+                )}
+                {account && (
+                  <div className="flex flex-col gap-2 border-t border-hairline pt-2.5">
+                    <button type="button" className={`${CONTROL} inline-flex w-full items-center justify-center gap-1.5 hover:bg-raised`}
+                      onClick={() => void queue()} disabled={queueing || latestJob?.state === "REQUESTED" || latestJob?.state === "RUNNING"}>
+                      <Play size={13} aria-hidden="true" />
+                      {queueing ? tr("Submitting…", "正在提交…", "正在提交…") : tr("Run Macro Scan Now", "立即扫描", "立即掃描")}
+                    </button>
+                    {latestJob?.state === "FAILED" && latestJob.id && (
+                      <button type="button" className={`${CONTROL} w-full hover:bg-raised`} disabled={queueing} onClick={() => void queue(latestJob.id)}>
+                        {tr("Retry Failed Task", "重试失败任务", "重試失敗任務")}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </section>
 
@@ -409,8 +552,18 @@ export function MacroWorkspace() {
       {/* Bottom 2-Column Row: Digest History Versions + Source Tracking & News Feed */}
       <div className="grid gap-4 lg:grid-cols-2">
         <section className={CARD}>
-          <h3 className="text-sm font-semibold text-ink">{tr("Digest History Versions", "摘要历史版本", "摘要歷史版本")}</h3>
-          {digests.length > 0 ? (
+          <h3 className="text-sm font-semibold text-ink">
+            {equity ? tr("Corporate Actions (NY Date)", "公司行为历史记录（纽约交易日）", "公司行為歷史記錄") : tr("Digest History Versions", "摘要历史版本", "摘要歷史版本")}
+          </h3>
+          {equity ? (
+            eqCorpItems.length > 0 ? (
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-control p-2.5 text-xs text-ink-secondary">
+                {JSON.stringify(eqCorpItems.slice(0, 10), null, 2)}
+              </pre>
+            ) : (
+              <p className="text-xs text-ink-tertiary">{eqReady && !eqCorpQuery ? t("factor.loading") : tr("No corporate action records in this range.", "所选窗口暂无公司行为记录。", "所選視窗暫無公司行為記錄。")}</p>
+            )
+          ) : digests.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-start text-xs">
                 <thead className="border-b border-hairline text-ink-secondary">
@@ -444,68 +597,84 @@ export function MacroWorkspace() {
 
         <section className={CARD}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-ink">{tr("Source Tracking & News Feed", "来源追踪与新闻流", "來源追蹤與新聞流")}</h3>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input className="min-h-8 w-24 rounded-md border border-hairline bg-control px-2 text-xs text-ink" name="newsSymbol" placeholder={tr("Symbol", "标的", "標的")} value={symbol}
-                onChange={(e) => { setSymbol(e.target.value); setPage(0); }} />
-              <select className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={sentiment} onChange={(e) => { setSentiment(e.target.value); setPage(0); }}>
-                <option value="">{tr("All", "全部情绪", "全部情緒")}</option>
-                {Object.entries(sentimentLabels).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-              <select className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={hours} onChange={(e) => { setHours(e.target.value); setPage(0); }}>
-                {[6, 24, 72, 168].map((v) => <option key={v} value={v}>{v}h</option>)}
-              </select>
-              {normalizedSymbol && validSymbol && (
-                <select className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={venue} onChange={(e) => setVenue(e.target.value === "binance" ? "binance" : "hyperliquid")}>
-                  <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
+            <h3 className="text-sm font-semibold text-ink">
+              {equity ? tr("SEC Filings & Shared Macro Events", "SEC 公告与共享宏观流", "SEC 公告與共享宏觀流") : tr("Source Tracking & News Feed", "来源追踪与新闻流", "來源追蹤與新聞流")}
+            </h3>
+            {!equity && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input className="min-h-8 w-24 rounded-md border border-hairline bg-control px-2 text-xs text-ink" name="newsSymbol" placeholder={tr("Symbol", "标的", "標的")} value={symbol}
+                  onChange={(e) => { setSymbol(e.target.value); setPage(0); }} />
+                <select className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={sentiment} onChange={(e) => { setSentiment(e.target.value); setPage(0); }}>
+                  <option value="">{tr("All", "全部情绪", "全部情緒")}</option>
+                  {Object.entries(sentimentLabels).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
-              )}
-            </div>
+                <select className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={hours} onChange={(e) => { setHours(e.target.value); setPage(0); }}>
+                  {[6, 24, 72, 168].map((v) => <option key={v} value={v}>{v}h</option>)}
+                </select>
+                {normalizedSymbol && validSymbol && (
+                  <select className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={venue} onChange={(e) => setVenue(e.target.value === "binance" ? "binance" : "hyperliquid")}>
+                    <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
+                  </select>
+                )}
+              </div>
+            )}
           </div>
-          {!validSymbol && <p role="alert" className="text-xs text-danger">{tr("Enter a valid symbol.", "请输入有效标的。", "請輸入有效標的。")}</p>}
-          {feed?.error && <p role="alert" className="text-xs text-danger">{feed.error}</p>}
-          {feed?.data?.items.length ? (
-            <>
-              <ul className="max-h-64 divide-y divide-hairline overflow-auto text-xs">
-                {feed.data.items.map((item) => {
-                  const href = urlForArticle(item.source_url);
-                  return (
-                    <li key={item.id} className="space-y-1 py-2">
-                      <p className="font-medium text-ink">
-                        {href ? <a href={href} target="_blank" rel="noreferrer" className="hover:text-accent-text hover:underline">{item.title}</a> : item.title}
-                      </p>
-                      <p className="flex flex-wrap gap-x-2 text-[11px] text-ink-tertiary">
-                        <time dateTime={item.published_at}>{date.format(new Date(item.published_at))}</time>
-                        <span translate="no">{item.source_domain}</span>
-                        {item.sentiment && <span className="text-accent-text">{sentimentLabels[item.sentiment] ?? item.sentiment}</span>}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ul>
-              {(page > 0 || feed.data.has_more) && (
-                <div className="flex gap-2">
-                  <button type="button" className={CONTROL} disabled={!page} onClick={() => setPage(page - 1)}>{tr("Previous", "上一页", "上一頁")}</button>
-                  <button type="button" className={CONTROL} disabled={!feed.data.has_more} onClick={() => setPage(page + 1)}>{tr("Next", "下一页", "下一頁")}</button>
-                </div>
-              )}
-            </>
+          {equity ? (
+            eqSecItems.length > 0 || eqSharedEvents.length > 0 ? (
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-control p-2.5 text-xs text-ink-secondary">
+                {JSON.stringify({ sec_filings: eqSecItems.slice(0, 10), shared_events: eqSharedEvents.slice(0, 10) }, null, 2)}
+              </pre>
+            ) : (
+              <p className="text-xs text-ink-tertiary">{eqReady && !eqSecQuery ? t("factor.loading") : tr("No SEC filings or shared events in this window.", "所选窗口暂无 SEC 公告或共享宏观事件。", "所選視窗暫無 SEC 公告或共享宏觀事件。")}</p>
+            )
           ) : (
-            <p className="text-xs text-ink-tertiary">{validSymbol && !feed ? t("factor.loading") : tr("No matching news articles.", "暂无匹配来源新闻。", "暫無匹配來源新聞。")}</p>
+            <>
+              {!validSymbol && <p role="alert" className="text-xs text-danger">{tr("Enter a valid symbol.", "请输入有效标的。", "請輸入有效標的。")}</p>}
+              {feed?.error && <p role="alert" className="text-xs text-danger">{feed.error}</p>}
+              {feed?.data?.items.length ? (
+                <>
+                  <ul className="max-h-64 divide-y divide-hairline overflow-auto text-xs">
+                    {feed.data.items.map((item) => {
+                      const href = urlForArticle(item.source_url);
+                      return (
+                        <li key={item.id} className="space-y-1 py-2">
+                          <p className="font-medium text-ink">
+                            {href ? <a href={href} target="_blank" rel="noreferrer" className="hover:text-accent-text hover:underline">{item.title}</a> : item.title}
+                          </p>
+                          <p className="flex flex-wrap gap-x-2 text-[11px] text-ink-tertiary">
+                            <time dateTime={item.published_at}>{date.format(new Date(item.published_at))}</time>
+                            <span translate="no">{item.source_domain}</span>
+                            {item.sentiment && <span className="text-accent-text">{sentimentLabels[item.sentiment] ?? item.sentiment}</span>}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {(page > 0 || feed.data.has_more) && (
+                    <div className="flex gap-2">
+                      <button type="button" className={CONTROL} disabled={!page} onClick={() => setPage(page - 1)}>{tr("Previous", "上一页", "上一頁")}</button>
+                      <button type="button" className={CONTROL} disabled={!feed.data.has_more} onClick={() => setPage(page + 1)}>{tr("Next", "下一页", "下一頁")}</button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs text-ink-tertiary">{validSymbol && !feed ? t("factor.loading") : tr("No matching news articles.", "暂无匹配来源新闻。", "暫無匹配來源新聞。")}</p>
+              )}
+              {market?.data?.items.length ? (
+                <details className="border-t border-hairline pt-2 text-xs">
+                  <summary className="cursor-pointer font-medium text-ink-secondary">{tr("Hourly market flow context", "查看每小时行情资金流上下文", "檢視每小時行情資金流上下文")}</summary>
+                  <ul className="mt-2 max-h-40 divide-y divide-hairline overflow-auto">
+                    {market.data.items.map((b) => (
+                      <li key={b.hour} className="py-1.5 text-ink-secondary">
+                        <span className="font-medium text-ink">{date.format(b.hour * 1000)}</span>
+                        {b.flow && ` · ${tr("Net flow", "净额", "淨額")} ${number.format(b.flow.taker_buy_notional - b.flow.taker_sell_notional)}`}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </>
           )}
-          {market?.data?.items.length ? (
-            <details className="border-t border-hairline pt-2 text-xs">
-              <summary className="cursor-pointer font-medium text-ink-secondary">{tr("Hourly market flow context", "查看每小时行情资金流上下文", "檢視每小時行情資金流上下文")}</summary>
-              <ul className="mt-2 max-h-40 divide-y divide-hairline overflow-auto">
-                {market.data.items.map((b) => (
-                  <li key={b.hour} className="py-1.5 text-ink-secondary">
-                    <span className="font-medium text-ink">{date.format(b.hour * 1000)}</span>
-                    {b.flow && ` · ${tr("Net flow", "净额", "淨額")} ${number.format(b.flow.taker_buy_notional - b.flow.taker_sell_notional)}`}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
         </section>
       </div>
     </section>

@@ -11,8 +11,8 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { ConnectionEditor } from "./TradingWorkspaces";
 
-const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
-const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
+const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+const SECTION = "space-y-3 rounded-xl border border-hairline bg-control/60 p-4";
 const ACCOUNTS = ["accounts"] as const;
 const NO_LISTS = [] as const;
 type EquityRiskSettings = {
@@ -787,11 +787,11 @@ export function UsEquityExchangesWorkspace() {
     }
   }
 
-  return <section className="mx-auto max-w-7xl space-y-4">
+  return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">{t("trading.exchanges")}</h2>
-        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
+        <h2 className="text-base font-semibold text-ink">{t("trading.exchanges")}</h2>
+        <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text" translate="no">US_EQUITY</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}

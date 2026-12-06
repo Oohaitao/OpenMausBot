@@ -1,14 +1,15 @@
 
 import { useState } from "react";
 import { RotateCw, Layers, Plus, Search, FlaskConical } from "lucide-react";
-import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantMarketCatalog, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
+import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantEquityBaseline, type QuantInstrumentCatalog, type QuantMarketCatalog, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorDefinition, type FactorEffectiveness, type FactorForwardPeriod,
   type FactorHistory, type FactorMaterializationReceipt, type NewsFactorHistory, type SavedFactorSnapshots } from "../../../shared/quant-factors";
 import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { FactorExpressionEditor } from "./FactorExpressionEditor";
-import { quantHref } from "./location";
+import { FrozenRosterPanel, TopicReferenceFields } from "./UsEquityResearchWorkspaces";
+import { quantHref, useQuantMarket } from "./location";
 import { QuantKpiTile, qtr } from "./quant-ui";
 
 const FACTORS = "/api/quant/factors";
@@ -17,8 +18,26 @@ const FACTOR_LISTS = ["factors"] as const;
 const MARKET_LISTS = ["symbols"] as const;
 const HISTORY_LISTS = ["items"] as const;
 const ACCOUNT_LISTS = ["accounts"] as const;
+const INSTRUMENTS_LIST = ["instruments"] as const;
 const NO_LISTS = [] as const;
-const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+const CONTROL = "min-h-11 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+
+type EquityFactorItem = {
+  name: string;
+  category?: string;
+  unit?: string;
+  display_name?: string;
+  display_name_zh?: string;
+  source?: string;
+};
+type EquityEvidenceSeries = {
+  name: string;
+  source?: string;
+  status?: string;
+  reason?: string;
+  reference_kind?: string;
+  items?: Array<{ ts?: number; timestamp?: number; available_at?: number; value?: number | null; baseline_version?: number }>;
+};
 
 type ComputeStatus = {
   items:Array<{exchange:string;period:string;records:number;online_records:number;reconstructed_records:number;symbols:number;latest_bar:number|null;latest_write:string|null}>;
@@ -82,6 +101,8 @@ function FactorBatchPanel({source,period,onSaved}:{source:QuantSource;period:Qua
 }
 
 export function FactorWorkspace() {
+  const marketScope = useQuantMarket();
+  const equity = marketScope === "US_EQUITY";
   const [search, setSearch] = useState("");
   const [enabledFilter,setEnabledFilter]=useState("");
   const [sortBy,setSortBy]=useState<"name"|"ic_mean"|"icir"|"win_rate"|"sample_count"|"ic_trend"|"value"|"decay_half_life">("icir");
@@ -105,21 +126,98 @@ export function FactorWorkspace() {
   const [editor, setEditor] = useState<"create" | FactorDefinition>();
   const [historyPage, setHistoryPage] = useState<{ path: string | null; offset: number }>({ path: null, offset: 0 });
 
-  const factorQuery = useQuantQuery<FactorCatalog>(FACTORS + "/catalog?include_inactive=1", revision, FACTOR_LISTS);
+  // US Equity market-specific state (same layout, adapted data source)
+  const [eqAccountId, setEqAccountId] = useState("");
+  const [eqInstrumentId, setEqInstrumentId] = useState("");
+  const [eqSelectedNames, setEqSelectedNames] = useState<string[]>([]);
+  const [eqStartDate, setEqStartDate] = useState(() => new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10));
+  const [eqEndDate, setEqEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [eqRosterId, setEqRosterId] = useState("");
+  const [eqReferenceId, setEqReferenceId] = useState("");
+  const [eqBenchmarkId, setEqBenchmarkId] = useState("");
+  const [eqCryptoSource, setEqCryptoSource] = useState<"" | QuantSource>("");
+  const [eqCryptoSymbol, setEqCryptoSymbol] = useState("");
+  const [eqBusy, setEqBusy] = useState(false);
+  const [eqError, setEqError] = useState("");
+  const [eqEvidence, setEqEvidence] = useState<Record<string, unknown> | null>(null);
+
+  const factorQuery = useQuantQuery<FactorCatalog>(!equity ? FACTORS + "/catalog?include_inactive=1" : null, revision, FACTOR_LISTS);
   const factorCatalog = factorQuery?.data;
-  const marketQuery = useQuantQuery<QuantMarketCatalog>("/api/quant/market/catalog" + (source ? "?source=" + source : ""), revision, MARKET_LISTS);
+  const marketQuery = useQuantQuery<QuantMarketCatalog>(!equity ? "/api/quant/market/catalog" + (source ? "?source=" + source : "") : null, revision, MARKET_LISTS);
   const market = marketQuery?.data;
   const pickedSymbol = market?.symbols.includes(symbol) ? symbol : market?.symbols[0];
+
+  const eqAccountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(equity ? "/api/quant/accounts?market_type=US_EQUITY" : null, revision, ACCOUNT_LISTS);
+  const eqCatalogQuery = useQuantQuery<QuantInstrumentCatalog>(equity ? "/api/quant/market/instruments?market_type=US_EQUITY" : null, revision, INSTRUMENTS_LIST);
+  const eqFactorCatalog = useQuantQuery<{ market_type: string; periods: string[]; items: EquityFactorItem[] }>(
+    equity ? "/api/quant/factors/equity/catalog" : null, revision, HISTORY_LISTS,
+  );
+  const eqAccounts = eqAccountsQuery?.data?.accounts ?? [];
+  const eqInstruments = eqCatalogQuery?.data?.instruments ?? [];
+  const eqResearchPool = eqCatalogQuery?.data?.research_pool;
+  const eqAccount = eqAccounts.find((item) => String(item.id) === eqAccountId) ?? eqAccounts[0];
+  const eqDefaultInst = eqInstruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && item.research_eligible === true && Boolean(item.baseline))
+    ?? eqInstruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && Boolean(item.baseline))
+    ?? eqInstruments[0];
+  const eqInstrument = eqInstruments.find((item) => item.instrument_id === eqInstrumentId) ?? eqDefaultInst;
+  const eqFactors = eqFactorCatalog?.data?.items ?? [];
+  const eqActiveNames = eqSelectedNames.length ? eqSelectedNames : eqFactors.slice(0, 4).map((item) => item.name);
+  const eqSeriesList: EquityEvidenceSeries[] = eqEvidence && Array.isArray(eqEvidence.series) ? eqEvidence.series as EquityEvidenceSeries[] : [];
+  const eqBaseline = (eqEvidence?.baseline ?? null) as QuantEquityBaseline | null;
+
+  function toggleEqFactor(name: string) {
+    setEqSelectedNames((prev) => {
+      const base = prev.length ? prev : eqActiveNames;
+      return base.includes(name) ? base.filter((item) => item !== name) : [...base, name].slice(0, 20);
+    });
+  }
+
+  async function queryEqEvidence() {
+    if (!eqAccount || !eqInstrument || !eqActiveNames.length) return;
+    setEqBusy(true); setEqError("");
+    try {
+      const startSec = Math.floor(Date.parse(eqStartDate + "T00:00:00Z") / 1_000) || Math.floor(Date.now() / 1_000) - 3 * 86400;
+      const endSec = Math.floor(Date.parse(eqEndDate + "T23:59:59Z") / 1_000) || Math.floor(Date.now() / 1_000);
+      const body: Record<string, unknown> = {
+        account_id: eqAccount.id,
+        instrument_id: eqInstrument.instrument_id,
+        start: startSec,
+        end: endSec,
+        names: eqActiveNames,
+      };
+      if (eqRosterId) body.roster_id = eqRosterId;
+      if (eqReferenceId) body.reference_instrument_id = eqReferenceId;
+      if (eqBenchmarkId) body.benchmark_instrument_id = eqBenchmarkId;
+      if (eqCryptoSource && eqCryptoSymbol.trim()) {
+        body.crypto_reference_source = eqCryptoSource;
+        body.crypto_reference_symbol = eqCryptoSymbol.trim().toUpperCase();
+      }
+      setEqEvidence(await api<Record<string, unknown>>("/api/quant/factors/equity/evidence", {
+        method: "POST", body: JSON.stringify(body), timeoutMs: 40_000,
+      }));
+    } catch (failure) {
+      setEqError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally { setEqBusy(false); }
+  }
+
   const locale = intlLocale();
   const chinese = activeLocale().startsWith("zh");
   const labels = (value: string) => factorCatalog?.category_labels[value]?.[chinese ? "zh" : "en"] ?? value;
-  const categories = [...new Set(factorCatalog?.factors.map((factor) => factor.category))].sort((a, b) => labels(a).localeCompare(labels(b), locale));
+  const categories = equity
+    ? [...new Set(eqFactors.map((f) => f.category || "equity"))].sort((a, b) => a.localeCompare(b, locale))
+    : [...new Set(factorCatalog?.factors.map((factor) => factor.category))].sort((a, b) => labels(a).localeCompare(labels(b), locale));
   const needle = search.trim().toLocaleLowerCase(locale);
   const factors = factorCatalog?.factors.filter((factor) => (!category || category === factor.category) &&
     [factor.name, factor.display_name, factor.display_name_zh, factor.description].some((value) => value.toLocaleLowerCase(locale).includes(needle)));
-  const factorKey = (source: string, name: string) => source + ":" + name;
+  const eqFilteredFactors = eqFactors.filter((f) => (!category || (f.category || "equity") === category) &&
+    (!needle || [f.name, f.display_name ?? "", f.display_name_zh ?? "", f.category ?? "", f.source ?? ""].some((v) => v.toLocaleLowerCase(locale).includes(needle))) &&
+    (!onlyFavorites || favorites.includes(f.name)));
+  const factorKey = (src: string, name: string) => src + ":" + name;
   const chosen = factors?.find((factor) => factorKey(factor.source, factor.name) === selection) ?? factors?.[0];
-  const params = chosen && chosen.compute_type !== "news_snapshot" && market && pickedSymbol ? {
+  const eqChosen = eqFilteredFactors.find((f) => f.name === selection) ?? eqFilteredFactors[0];
+  const eqChosenSeries = eqChosen ? eqSeriesList.find((s) => s.name === eqChosen.name) : undefined;
+  const eqChosenPoints = (eqChosenSeries?.items ?? []).filter((pt) => typeof pt.value === "number" && Number.isFinite(pt.value));
+  const params = !equity && chosen && chosen.compute_type !== "news_snapshot" && market && pickedSymbol ? {
     name: chosen.name, source: market.source, symbol: pickedSymbol, period,
   } : null;
   const cutoff = asOf ? Math.floor(Date.parse(asOf) / 1_000) : 0;
@@ -133,27 +231,31 @@ export function FactorWorkspace() {
   const effectiveness = useQuantQuery<FactorEffectiveness>(params ? FACTORS + "/effectiveness?" +
     new URLSearchParams({ ...params, forward_period: forward }) : null, revision, HISTORY_LISTS);
   const effectivenessData = effectiveness?.data;
-  const overview=useQuantQuery<{items:OverviewRow[]}>(market&&pickedSymbol?FACTORS+"/overview?"+new URLSearchParams({source:market.source,symbol:pickedSymbol,period,forward_period:forward}):null,revision,HISTORY_LISTS);
+  const overview=useQuantQuery<{items:OverviewRow[]}>(!equity && market&&pickedSymbol?FACTORS+"/overview?"+new URLSearchParams({source:market.source,symbol:pickedSymbol,period,forward_period:forward}):null,revision,HISTORY_LISTS);
   const overviewRows=(overview?.data?.items??[]).filter(item=>(!category||item.category===category)&&
     (!needle||[item.name,item.display_name_zh,item.expression??"",item.description].some(value=>value.toLocaleLowerCase(locale).includes(needle)))&&
     (!enabledFilter||(enabledFilter==="enabled")===(item.is_active!==false))&&(!onlyFavorites||favorites.includes(item.name))&&(!onlyMine||["manual","custom"].includes(item.source)))
     .sort((a,b)=>sortBy==="name"?a.name.localeCompare(b.name):Math.abs(b[sortBy]??-0)-Math.abs(a[sortBy]??-0));
-  const page=Math.min(listPage,Math.max(0,Math.ceil(overviewRows.length/15)-1));
+  const activeRowCount = equity ? eqFilteredFactors.length : overviewRows.length;
+  const page=Math.min(listPage,Math.max(0,Math.ceil(activeRowCount/12)-1));
 
   const windows=useQuantQuery<EffectivenessWindows>(params?FACTORS+"/effectiveness-windows?"+new URLSearchParams(params):null,revision,HISTORY_LISTS);
 
-  const errors = [factorQuery?.error, marketQuery?.error, history?.error, effectiveness?.error].filter(Boolean);
+  const errors = equity
+    ? [eqAccountsQuery?.error, eqCatalogQuery?.error, eqFactorCatalog?.error, eqError].filter(Boolean)
+    : [factorQuery?.error, marketQuery?.error, history?.error, effectiveness?.error].filter(Boolean);
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const number = new Intl.NumberFormat(locale, { maximumSignificantDigits: 7 });
   const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
   const formatValue = (value: number | null) => value === null ? "—" : number.format(value);
   const time = (value: number) => dates.format(value * 1_000);
 
-  const totalCatalog = factorCatalog?.factors.length ?? 0;
-  const activeCatalog = factorCatalog?.factors.filter((f) => f.is_active !== false).length ?? 0;
-  const customCatalog = factorCatalog?.factors.filter((f) => f.custom_id !== undefined).length ?? 0;
-  const highIcCount = overviewRows.filter((r) => r.ic_mean != null && Math.abs(r.ic_mean) > 0.05).length;
+  const totalCatalog = equity ? eqFactors.length : (factorCatalog?.factors.length ?? 0);
+  const activeCatalog = equity ? eqActiveNames.length : (factorCatalog?.factors.filter((f) => f.is_active !== false).length ?? 0);
+  const customCatalog = equity ? (eqResearchPool?.baselines.length ?? 0) : (factorCatalog?.factors.filter((f) => f.custom_id !== undefined).length ?? 0);
+  const highIcCount = equity ? eqSeriesList.filter((s) => (s.items ?? []).some((p) => typeof p.value === "number")).length : overviewRows.filter((r) => r.ic_mean != null && Math.abs(r.ic_mean) > 0.05).length;
   const avgIcir = (() => {
+    if (equity) return eqSeriesList.length ? `${eqSeriesList.length}` : "—";
     const vals = overviewRows.map((r) => r.icir).filter((v): v is number => v != null && Number.isFinite(v));
     if (!vals.length) return "—";
     return (vals.reduce((s, v) => s + Math.abs(v), 0) / vals.length).toFixed(2);
@@ -173,7 +275,7 @@ export function FactorWorkspace() {
       ...categories.slice(0, 5).map((cat, idx) => ({
         key: cat,
         label: labels(cat),
-        count: factorCatalog?.factors.filter((f) => f.category === cat).length ?? 0,
+        count: equity ? eqFactors.filter((f) => (f.category || "equity") === cat).length : (factorCatalog?.factors.filter((f) => f.category === cat).length ?? 0),
         desc: defaultCatSlots[(idx + 1) % defaultCatSlots.length]![chinese ? "descZh" : "descEn"],
         tone: defaultCatSlots[(idx + 1) % defaultCatSlots.length]!.tone,
       })),
@@ -199,7 +301,9 @@ export function FactorWorkspace() {
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-semibold text-ink">{qtr("Factor Library", "因子库", "因子庫")}</h2>
-            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text">{qtr("Mainnet", "主网基准")}</span>
+            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text">
+              {equity ? qtr("US Equity Baseline", "美股代币单基准") : qtr("Mainnet", "主网基准")}
+            </span>
           </div>
           <p className="text-xs text-ink-secondary">{qtr("Explore, score, materialize & author quantitative factors.", "探索、评估与管理量化因子，构建多因子策略")}</p>
         </div>
@@ -213,7 +317,7 @@ export function FactorWorkspace() {
         </label>
         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-tertiary">
           <span>{qtr("Quick:", "热门:")}</span>
-          {["RSI", "MACD", "CVD", "VOL", "BODY"].map((chip) => (
+          {(equity ? ["BASIS", "SESSION", "FLOW", "VOL", "MOM"] : ["RSI", "MACD", "CVD", "VOL", "BODY"]).map((chip) => (
             <button key={chip} type="button" onClick={() => { setSearch(search === chip ? "" : chip); setListPage(0); }}
               className="rounded px-1.5 py-0.5 text-ink-secondary hover:bg-raised hover:text-accent-text">{chip}</button>
           ))}
@@ -221,9 +325,16 @@ export function FactorWorkspace() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => setEditor("create")} className="qx-pill-active inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium">
-          <Plus size={15} aria-hidden="true" />{t("factor.newExpression")}
-        </button>
+        {equity ? (
+          <button type="button" onClick={() => void queryEqEvidence()} disabled={eqBusy || !eqAccount || !eqInstrument || !eqActiveNames.length}
+            className="qx-pill-active inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium disabled:opacity-60">
+            {eqBusy ? t("factor.loading") : qtr("Query Point-in-Time Evidence", "查询点时因子证据")}
+          </button>
+        ) : (
+          <button type="button" onClick={() => setEditor("create")} className="qx-pill-active inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium">
+            <Plus size={15} aria-hidden="true" />{t("factor.newExpression")}
+          </button>
+        )}
         <button type="button" onClick={() => refresh((n) => n + 1)} className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"}>
           <RotateCw size={14} aria-hidden="true" />{t("quant.refresh")}
         </button>
@@ -256,14 +367,14 @@ export function FactorWorkspace() {
 
     {/* 5 Compact Metric Strip Cards */}
     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-      <QuantKpiTile label={qtr("Total Factors", "因子总数")} value={factorCatalog ? totalCatalog : "—"} tone="cyan" />
-      <QuantKpiTile label={qtr("Active Cache", "有效启用")} value={factorCatalog ? activeCatalog : "—"} tone="mint" />
-      <QuantKpiTile label={qtr("High IC (|IC|>0.05)", "高 IC 因子")} value={overviewRows.length ? highIcCount : "—"} tone="violet" />
-      <QuantKpiTile label={qtr("Mean |ICIR|", "平均 |ICIR|")} value={avgIcir} tone="mint" />
-      <QuantKpiTile label={qtr("Custom / Scope", "自定义 / 周期")} value={`${customCatalog} · ${period}`} tone="amber" />
+      <QuantKpiTile label={qtr("Total Factors", "因子总数")} value={(equity ? eqFactorCatalog : factorCatalog) ? totalCatalog : "—"} tone="cyan" />
+      <QuantKpiTile label={equity ? qtr("Selected Evidence", "勾选计算因子") : qtr("Active Cache", "有效启用")} value={(equity ? eqFactorCatalog : factorCatalog) ? activeCatalog : "—"} tone="mint" />
+      <QuantKpiTile label={equity ? qtr("Available Series", "有效点时序列") : qtr("High IC (|IC|>0.05)", "高 IC 因子")} value={equity ? (eqSeriesList.length ? highIcCount : "—") : (overviewRows.length ? highIcCount : "—")} tone="violet" />
+      <QuantKpiTile label={equity ? qtr("Queried Series", "已查询序列") : qtr("Mean |ICIR|", "平均 |ICIR|")} value={avgIcir} tone="mint" />
+      <QuantKpiTile label={equity ? qtr("Research Pool", "动态研究池基准") : qtr("Custom / Scope", "自定义 / 周期")} value={equity ? `${customCatalog} · ${eqInstrument?.venue_symbol ?? "—"}` : `${customCatalog} · ${period}`} tone="amber" />
     </div>
 
-    {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id ?? "copy"} definition={editor === "create" ? undefined : editor}
+    {!equity && editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id ?? "copy"} definition={editor === "create" ? undefined : editor}
       scope={market && pickedSymbol ? { source: market.source, symbol: pickedSymbol, period } : undefined}
       close={() => setEditor(undefined)} saved={() => { setEditor(undefined); refresh((n) => n + 1); }} />}
     {[...new Set(errors)].map((error) => <p key={error} role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{error}</p>)}
@@ -274,84 +385,146 @@ export function FactorWorkspace() {
       <section className="qx-card flex min-w-0 flex-col overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
           <h3 className="text-sm font-semibold text-ink">{qtr("Factor Catalog & Effectiveness Scoring", "因子列表与有效性评分")}</h3>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select aria-label={t("quant.venue")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={source ?? market?.source ?? ""} onChange={(e) => setSource(e.target.value as QuantSource)}>
-              {!market && !source && <option value="">—</option>}
-              {QUANT_SOURCES.map((item) => <option key={item} value={item} translate="no">{VENUE[item]}</option>)}
-            </select>
-            <select aria-label={t("quant.symbol")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={pickedSymbol ?? ""} onChange={(e) => setSymbol(e.target.value)} disabled={!pickedSymbol}>
-              {!pickedSymbol && <option value="">—</option>}
-              {market?.symbols.map((item) => <option key={item}>{item}</option>)}
-            </select>
-            <select aria-label={t("quant.period")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={period} onChange={(e) => setPeriod(e.target.value as QuantPeriod)}>
-              {QUANT_PERIODS.map((item) => <option key={item}>{item}</option>)}
-            </select>
-            <select aria-label={t("factor.forward")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={forward} onChange={(e) => setForward(e.target.value as FactorForwardPeriod)}>
-              {forwardChoices.map((item) => <option key={item}>{item}</option>)}
-            </select>
-            <select aria-label={t("factor.expressionDisabled")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={enabledFilter} onChange={(e) => { setEnabledFilter(e.target.value); setListPage(0); }}>
-              <option value="">{t("factor.all")}</option><option value="enabled">{t("factor.enabledOnly")}</option><option value="disabled">{t("factor.expressionDisabled")}</option>
-            </select>
-            <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyMine} onChange={(e) => { setOnlyMine(e.target.checked); setListPage(0); }} />{t("factor.mineOnly")}</label>
-            <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyFavorites} onChange={(e) => { setOnlyFavorites(e.target.checked); setListPage(0); }} />{t("factor.favoritesOnly")}</label>
-          </div>
+          {equity ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select aria-label={t("quant.account")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={eqAccount?.id ?? ""} disabled={!eqAccount} onChange={(e) => setEqAccountId(e.target.value)}>
+                {!eqAccount && <option value="">—</option>}
+                {eqAccounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <select aria-label={t("quant.symbol")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={eqInstrument?.instrument_id ?? ""} disabled={!eqInstrument} onChange={(e) => setEqInstrumentId(e.target.value)}>
+                {!eqInstrument && <option value="">—</option>}
+                {eqInstruments.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">{item.venue_symbol} · {item.venue}{item.research_eligible ? " ★" : ""}</option>)}
+              </select>
+              <input type="date" aria-label="Start" className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={eqStartDate} onChange={(e) => setEqStartDate(e.target.value)} />
+              <input type="date" aria-label="End" className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={eqEndDate} onChange={(e) => setEqEndDate(e.target.value)} />
+              <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyFavorites} onChange={(e) => { setOnlyFavorites(e.target.checked); setListPage(0); }} />{t("factor.favoritesOnly")}</label>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select aria-label={t("quant.venue")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={source ?? market?.source ?? ""} onChange={(e) => setSource(e.target.value as QuantSource)}>
+                {!market && !source && <option value="">—</option>}
+                {QUANT_SOURCES.map((item) => <option key={item} value={item} translate="no">{VENUE[item]}</option>)}
+              </select>
+              <select aria-label={t("quant.symbol")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={pickedSymbol ?? ""} onChange={(e) => setSymbol(e.target.value)} disabled={!pickedSymbol}>
+                {!pickedSymbol && <option value="">—</option>}
+                {market?.symbols.map((item) => <option key={item}>{item}</option>)}
+              </select>
+              <select aria-label={t("quant.period")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={period} onChange={(e) => setPeriod(e.target.value as QuantPeriod)}>
+                {QUANT_PERIODS.map((item) => <option key={item}>{item}</option>)}
+              </select>
+              <select aria-label={t("factor.forward")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={forward} onChange={(e) => setForward(e.target.value as FactorForwardPeriod)}>
+                {forwardChoices.map((item) => <option key={item}>{item}</option>)}
+              </select>
+              <select aria-label={t("factor.expressionDisabled")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={enabledFilter} onChange={(e) => { setEnabledFilter(e.target.value); setListPage(0); }}>
+                <option value="">{t("factor.all")}</option><option value="enabled">{t("factor.enabledOnly")}</option><option value="disabled">{t("factor.expressionDisabled")}</option>
+              </select>
+              <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyMine} onChange={(e) => { setOnlyMine(e.target.checked); setListPage(0); }} />{t("factor.mineOnly")}</label>
+              <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyFavorites} onChange={(e) => { setOnlyFavorites(e.target.checked); setListPage(0); }} />{t("factor.favoritesOnly")}</label>
+            </div>
+          )}
         </div>
-        {overview?.error && <p className="px-4 py-2 text-xs text-danger">{overview.error}</p>}
+        {!equity && overview?.error && <p className="px-4 py-2 text-xs text-danger">{overview.error}</p>}
         <div className="flex-1 overflow-x-auto">
-          <table className="w-full text-start text-xs tabular-nums">
-            <thead className="bg-panel text-ink-secondary">
-              <tr>
-                <th className="p-2.5 text-center">★</th>
-                {([["name", "factor.definition"], ["ic_mean", "factor.ic"], ["icir", "factor.icir"], ["win_rate", "factor.winRate"], ["value", "factor.recorded"], ["sample_count", "factor.samples"]] as const).map(([key, label]) => (
-                  <th className="p-2.5 text-start font-medium" key={key}>
-                    <button onClick={() => { setSortBy(key); setListPage(0); }} type="button" className="hover:text-ink">{t(label)}{sortBy === key ? " ↓" : ""}</button>
-                  </th>
-                ))}
-                <th className="p-2.5 text-start font-medium">{qtr("Status", "状态")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-hairline">
-              {overviewRows.length > 0 ? overviewRows.slice(page * 12, (page + 1) * 12).map((item) => {
-                const key = factorKey(item.source, item.name);
-                const isSelected = chosen ? factorKey(chosen.source, chosen.name) === key : false;
-                return (
-                  <tr key={key} onClick={() => setSelection(key)}
-                    className={`cursor-pointer transition hover:bg-raised/70 ${isSelected ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}>
-                    <td className="p-2.5 text-center">
-                      <button type="button" aria-label={t("factor.favorite")} aria-pressed={favorites.includes(item.name)} onClick={(e) => {
-                        e.stopPropagation();
-                        const next = favorites.includes(item.name) ? favorites.filter((n) => n !== item.name) : [...favorites, item.name];
-                        setFavorites(next); localStorage.setItem("quant.factor.favorites", JSON.stringify(next));
-                      }}>{favorites.includes(item.name) ? "★" : "☆"}</button>
-                    </td>
-                    <td className="p-2.5">
-                      <span className="block font-medium text-ink">{chinese ? item.display_name_zh : item.display_name}</span>
-                      <span className="block text-[11px] text-ink-tertiary">{labels(item.category)} · <span translate="no">{item.name}</span></span>
-                    </td>
-                    <td className={`p-2.5 font-mono ${item.ic_mean != null ? (item.ic_mean >= 0 ? "text-success" : "text-danger") : "text-ink-tertiary"}`}>{formatValue(item.ic_mean ?? null)}</td>
-                    <td className={`p-2.5 font-mono font-semibold ${item.icir != null ? (item.icir >= 0 ? "text-success" : "text-accent-text") : "text-ink-tertiary"}`}>{formatValue(item.icir ?? null)}</td>
-                    <td className="p-2.5 font-mono text-ink">{item.win_rate == null ? "—" : percent.format(item.win_rate)}</td>
-                    <td className="p-2.5 font-mono text-ink-secondary">{formatValue(item.value ?? null)}</td>
-                    <td className="p-2.5 font-mono text-ink-secondary">{formatValue(item.sample_count ?? null)}</td>
-                    <td className="p-2.5">
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${item.is_active === false ? "bg-raised text-ink-tertiary" : "bg-success/15 text-success"}`}>
-                        {item.is_active === false ? t("factor.expressionDisabled") : qtr("Active", "有效")}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              }) : (
-                <tr><td colSpan={8} className="p-6 text-center text-ink-tertiary">{!factorQuery ? t("factor.loading") : t("factor.empty")}</td></tr>
-              )}
-            </tbody>
-          </table>
+          {equity ? (
+            <table className="w-full text-start text-xs tabular-nums">
+              <thead className="bg-panel text-ink-secondary">
+                <tr>
+                  <th className="p-2.5 text-center">✓</th>
+                  <th className="p-2.5 text-start font-medium">{t("factor.definition")}</th>
+                  <th className="p-2.5 text-start font-medium">{qtr("Category / Source", "分类 / 来源")}</th>
+                  <th className="p-2.5 text-start font-medium">{qtr("Latest Value", "最新点时值")}</th>
+                  <th className="p-2.5 text-start font-medium">{t("factor.samples")}</th>
+                  <th className="p-2.5 text-start font-medium">{qtr("Status", "状态")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-hairline">
+                {eqFilteredFactors.length > 0 ? eqFilteredFactors.slice(page * 12, (page + 1) * 12).map((item) => {
+                  const isSel = eqChosen?.name === item.name;
+                  const checked = eqActiveNames.includes(item.name);
+                  const ser = eqSeriesList.find((s) => s.name === item.name);
+                  const pts = (ser?.items ?? []).filter((p) => typeof p.value === "number" && Number.isFinite(p.value));
+                  const latest = pts.at(-1);
+                  return (
+                    <tr key={item.name} onClick={() => setSelection(item.name)}
+                      className={`cursor-pointer transition hover:bg-raised/70 ${isSel ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}>
+                      <td className="p-2.5 text-center">
+                        <input type="checkbox" checked={checked} onClick={(e) => e.stopPropagation()} onChange={() => toggleEqFactor(item.name)} aria-label={item.name} />
+                      </td>
+                      <td className="p-2.5">
+                        <span className="block font-medium text-ink">{(chinese ? item.display_name_zh : item.display_name) || item.display_name || item.name}</span>
+                        <span className="block font-mono text-[11px] text-ink-tertiary" translate="no">{item.name}</span>
+                      </td>
+                      <td className="p-2.5 text-ink-secondary" translate="no">{item.category ?? "equity"}{item.source ? ` · ${item.source}` : ""}</td>
+                      <td className="p-2.5 font-mono text-ink">{latest?.value != null ? latest.value.toFixed(6) : "—"}</td>
+                      <td className="p-2.5 font-mono text-ink-secondary">{ser ? `${pts.length}/${ser.items?.length ?? 0}` : "—"}</td>
+                      <td className="p-2.5">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${ser?.status === "unavailable" ? "bg-raised text-ink-tertiary" : "bg-success/15 text-success"}`}>
+                          {ser?.status ?? qtr("Registered", "已注册")}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                }) : (
+                  <tr><td colSpan={6} className="p-6 text-center text-ink-tertiary">{!eqFactorCatalog ? t("factor.loading") : t("factor.empty")}</td></tr>
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-start text-xs tabular-nums">
+              <thead className="bg-panel text-ink-secondary">
+                <tr>
+                  <th className="p-2.5 text-center">★</th>
+                  {([["name", "factor.definition"], ["ic_mean", "factor.ic"], ["icir", "factor.icir"], ["win_rate", "factor.winRate"], ["value", "factor.recorded"], ["sample_count", "factor.samples"]] as const).map(([key, label]) => (
+                    <th className="p-2.5 text-start font-medium" key={key}>
+                      <button onClick={() => { setSortBy(key); setListPage(0); }} type="button" className="hover:text-ink">{t(label)}{sortBy === key ? " ↓" : ""}</button>
+                    </th>
+                  ))}
+                  <th className="p-2.5 text-start font-medium">{qtr("Status", "状态")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-hairline">
+                {overviewRows.length > 0 ? overviewRows.slice(page * 12, (page + 1) * 12).map((item) => {
+                  const key = factorKey(item.source, item.name);
+                  const isSelected = chosen ? factorKey(chosen.source, chosen.name) === key : false;
+                  return (
+                    <tr key={key} onClick={() => setSelection(key)}
+                      className={`cursor-pointer transition hover:bg-raised/70 ${isSelected ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}>
+                      <td className="p-2.5 text-center">
+                        <button type="button" aria-label={t("factor.favorite")} aria-pressed={favorites.includes(item.name)} onClick={(e) => {
+                          e.stopPropagation();
+                          const next = favorites.includes(item.name) ? favorites.filter((n) => n !== item.name) : [...favorites, item.name];
+                          setFavorites(next); localStorage.setItem("quant.factor.favorites", JSON.stringify(next));
+                        }}>{favorites.includes(item.name) ? "★" : "☆"}</button>
+                      </td>
+                      <td className="p-2.5">
+                        <span className="block font-medium text-ink">{chinese ? item.display_name_zh : item.display_name}</span>
+                        <span className="block text-[11px] text-ink-tertiary">{labels(item.category)} · <span translate="no">{item.name}</span></span>
+                      </td>
+                      <td className={`p-2.5 font-mono ${item.ic_mean != null ? (item.ic_mean >= 0 ? "text-success" : "text-danger") : "text-ink-tertiary"}`}>{formatValue(item.ic_mean ?? null)}</td>
+                      <td className={`p-2.5 font-mono font-semibold ${item.icir != null ? (item.icir >= 0 ? "text-success" : "text-accent-text") : "text-ink-tertiary"}`}>{formatValue(item.icir ?? null)}</td>
+                      <td className="p-2.5 font-mono text-ink">{item.win_rate == null ? "—" : percent.format(item.win_rate)}</td>
+                      <td className="p-2.5 font-mono text-ink-secondary">{formatValue(item.value ?? null)}</td>
+                      <td className="p-2.5 font-mono text-ink-secondary">{formatValue(item.sample_count ?? null)}</td>
+                      <td className="p-2.5">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${item.is_active === false ? "bg-raised text-ink-tertiary" : "bg-success/15 text-success"}`}>
+                          {item.is_active === false ? t("factor.expressionDisabled") : qtr("Active", "有效")}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                }) : (
+                  <tr><td colSpan={8} className="p-6 text-center text-ink-tertiary">{!factorQuery ? t("factor.loading") : t("factor.empty")}</td></tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
         <div className="flex items-center justify-between border-t border-hairline px-4 py-2.5 text-xs text-ink-secondary">
-          <span>{qtr("Showing", "共")} {overviewRows.length} {qtr("factors", "个因子")}</span>
+          <span>{qtr("Showing", "共")} {activeRowCount} {qtr("factors", "个因子")}</span>
           <div className="flex items-center gap-2">
             <button type="button" className={CONTROL} disabled={page === 0} onClick={() => setListPage(page - 1)}>{t("factor.newer")}</button>
-            <span className="tabular-nums">{page + 1} / {Math.max(1, Math.ceil(overviewRows.length / 12))}</span>
-            <button type="button" className={CONTROL} disabled={(page + 1) * 12 >= overviewRows.length} onClick={() => setListPage(page + 1)}>{t("factor.older")}</button>
+            <span className="tabular-nums">{page + 1} / {Math.max(1, Math.ceil(activeRowCount / 12))}</span>
+            <button type="button" className={CONTROL} disabled={(page + 1) * 12 >= activeRowCount} onClick={() => setListPage(page + 1)}>{t("factor.older")}</button>
           </div>
         </div>
       </section>
@@ -361,18 +534,88 @@ export function FactorWorkspace() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
           <div className="min-w-0">
             <h3 className="truncate text-sm font-semibold text-ink">
-              {qtr("Factor Detail", "因子详情")} · {chosen ? (chinese ? chosen.display_name_zh : chosen.display_name) : "—"}
+              {qtr("Factor Detail", "因子详情")} · {equity
+                ? (eqChosen ? ((chinese ? eqChosen.display_name_zh : eqChosen.display_name) || eqChosen.name) : "—")
+                : (chosen ? (chinese ? chosen.display_name_zh : chosen.display_name) : "—")}
             </h3>
-            {chosen && <p className="mt-0.5 text-xs text-ink-secondary">{labels(chosen.category)} · {period} · <span translate="no">{chosen.source}</span></p>}
+            {equity
+              ? (eqChosen && <p className="mt-0.5 text-xs text-ink-secondary">{eqChosen.category ?? "equity"} · {eqInstrument?.venue_symbol ?? "US_EQUITY"} · <span translate="no">{eqChosen.source ?? "canonical"}</span></p>)
+              : (chosen && <p className="mt-0.5 text-xs text-ink-secondary">{labels(chosen.category)} · {period} · <span translate="no">{chosen.source}</span></p>)}
           </div>
-          {chosen && (
+          {(equity ? eqChosen : chosen) && (
             <span className="rounded border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
-              {chosen.is_active === false ? t("factor.expressionDisabled") : qtr("Verified", "已验证")}
+              {equity ? (eqChosenSeries?.status ?? qtr("Registered", "已注册")) : (chosen!.is_active === false ? t("factor.expressionDisabled") : qtr("Verified", "已验证"))}
             </span>
           )}
         </div>
 
-        {chosen ? (
+        {equity ? (
+          eqChosen ? (
+            <>
+              <div className="rounded-lg border border-hairline bg-inset px-3 py-2 font-mono text-xs text-accent-text break-all" translate="no">
+                {eqChosen.name}{eqChosen.unit ? ` (${eqChosen.unit})` : ""}{eqBaseline ? ` · ${eqBaseline.venue}:${eqBaseline.venue_symbol} v${eqBaseline.version}` : ""}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-hairline bg-control p-3">
+                  <p className="mb-2 text-[11px] font-medium text-ink-secondary">{qtr("Point-in-Time Coverage", "样本有效覆盖分布")}</p>
+                  {eqSeriesList.length > 0 ? (
+                    <div className="flex h-24 items-end justify-around gap-2 pt-2">
+                      {eqSeriesList.slice(0, 5).map((s) => {
+                        const total = s.items?.length ?? 0;
+                        const valid = (s.items ?? []).filter((p) => typeof p.value === "number" && Number.isFinite(p.value)).length;
+                        const pct = total > 0 ? Math.max(14, Math.round((valid / total) * 100)) : 14;
+                        return (
+                          <div key={s.name} className="flex flex-1 flex-col items-center gap-1">
+                            <span className="font-mono text-[10px] text-ink-secondary">{valid}</span>
+                            <div className="flex h-14 w-full items-end justify-center">
+                              <div className="w-5 rounded-t" style={{ height: `${pct}%`, background: valid > 0 ? "var(--qx-mint)" : "var(--qx-coral)" }} />
+                            </div>
+                            <span className="truncate max-w-12 font-mono text-[9px] text-ink-tertiary">{s.name.slice(0, 6)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="flex h-24 items-center justify-center text-center text-[11px] text-ink-tertiary">{qtr("Click Query Point-in-Time Evidence to compute", "点击「查询点时因子证据」后生成分布")}</p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-hairline bg-control p-3">
+                  <p className="mb-2 text-[11px] font-medium text-ink-secondary">{qtr("Factor Value Series", "因子历史值趋势曲线")}</p>
+                  {eqChosenPoints.length > 1 ? (() => {
+                    const vals = eqChosenPoints.slice(-32).map((pt) => pt.value ?? 0);
+                    const minV = Math.min(...vals);
+                    const maxV = Math.max(...vals);
+                    const span = maxV - minV || 1;
+                    const pts = vals.map((v, idx) => `${(idx / (vals.length - 1)) * 180},${76 - ((v - minV) / span) * 66}`).join(" ");
+                    return (
+                      <svg viewBox="0 0 180 84" className="h-24 w-full">
+                        <polyline fill="none" stroke="var(--qx-cyan)" strokeWidth="2" points={pts} />
+                      </svg>
+                    );
+                  })() : (
+                    <p className="flex h-24 items-center justify-center text-center text-[11px] text-ink-tertiary">{qtr("No point-in-time series yet", "暂无点时因子序列")}</p>
+                  )}
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-4 gap-2 rounded-xl border border-hairline bg-control p-2.5 text-center text-xs tabular-nums">
+                <div><dt className="text-[10px] text-ink-tertiary">{qtr("Points", "样本数")}</dt><dd className="font-semibold text-ink">{eqChosenSeries?.items?.length ?? "—"}</dd></div>
+                <div><dt className="text-[10px] text-ink-tertiary">{qtr("Valid", "有效点")}</dt><dd className="font-semibold text-success">{eqChosenSeries ? eqChosenPoints.length : "—"}</dd></div>
+                <div><dt className="text-[10px] text-ink-tertiary">{qtr("Latest", "最新值")}</dt><dd className="font-semibold text-ink">{eqChosenPoints.at(-1)?.value != null ? eqChosenPoints.at(-1)!.value!.toFixed(4) : "—"}</dd></div>
+                <div><dt className="text-[10px] text-ink-tertiary">{qtr("Ref", "来源")}</dt><dd className="truncate font-semibold text-ink">{eqChosenSeries?.reference_kind ?? eqChosen.source ?? "—"}</dd></div>
+              </dl>
+
+              <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                <a href={quantHref("strategy", undefined, marketScope)} className="qx-pill-active inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium">
+                  <FlaskConical size={14} aria-hidden="true" />{qtr("Send to Strategy Lab", "送入策略实验室")}
+                </a>
+              </div>
+            </>
+          ) : (
+            <p className="py-10 text-center text-xs text-ink-tertiary">{qtr("Select a factor from the catalog table to inspect its point-in-time series.", "从左侧因子列表选择任意因子查看点时证据与历史序列。")}</p>
+          )
+        ) : chosen ? (
           <>
             <p className="text-xs leading-relaxed text-ink-secondary">{chinese ? chosen.description_zh || chosen.description : chosen.description}</p>
             {(chosen.expression || chosen.indicator_key) && (
@@ -440,7 +683,7 @@ export function FactorWorkspace() {
               {chosen.custom_id !== undefined && chosen.source !== "builtin_expression" && (
                 <button type="button" className={CONTROL} onClick={() => setEditor(chosen)}>{t("factor.editExpression")}</button>
               )}
-              <a href={quantHref("strategy")} className="qx-pill-active inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium">
+              <a href={quantHref("strategy", undefined, marketScope)} className="qx-pill-active inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium">
                 <FlaskConical size={14} aria-hidden="true" />{qtr("Send to Strategy Lab", "送入策略实验室")}
               </a>
             </div>
@@ -451,17 +694,32 @@ export function FactorWorkspace() {
       </aside>
     </div>
 
-    {/* Collapsible Operational Panels (Batch Compute, Engine Status, Materialize & Snapshots) */}
-    <div className="grid gap-3 lg:grid-cols-2">
-      <details className="qx-card p-4" onToggle={(event) => setShowStatus(event.currentTarget.open)}>
-        <summary className="cursor-pointer text-sm font-medium text-ink">{t("factor.engineStatus")}</summary>
-        {showStatus && <div className="pt-2"><FactorEngineStatus revision={revision} /></div>}
-      </details>
-      {market && <FactorBatchPanel source={market.source} period={period} onSaved={() => refresh((n) => n + 1)} />}
-    </div>
+    {/* Collapsible Operational Panels */}
+    {equity ? (
+      <div className="grid gap-3 lg:grid-cols-2">
+        <FrozenRosterPanel accountId={eqAccount?.id} instruments={eqInstruments} researchPool={eqResearchPool} revision={revision} rosterId={eqRosterId} onSelect={setEqRosterId} />
+        <details className="qx-card p-4 text-xs">
+          <summary className="cursor-pointer font-medium text-ink">{qtr("Optional Topic References & Raw Evidence", "课题参考源与原始证据负载")}</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <TopicReferenceFields instruments={eqInstruments} current={eqInstrument}
+              referenceId={eqReferenceId} benchmarkId={eqBenchmarkId} cryptoSource={eqCryptoSource} cryptoSymbol={eqCryptoSymbol}
+              onReference={setEqReferenceId} onBenchmark={setEqBenchmarkId} onCryptoSource={setEqCryptoSource} onCryptoSymbol={setEqCryptoSymbol} />
+          </div>
+          {eqEvidence && <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-inset p-2">{JSON.stringify(eqEvidence, null, 2)}</pre>}
+        </details>
+      </div>
+    ) : (
+      <div className="grid gap-3 lg:grid-cols-2">
+        <details className="qx-card p-4" onToggle={(event) => setShowStatus(event.currentTarget.open)}>
+          <summary className="cursor-pointer text-sm font-medium text-ink">{t("factor.engineStatus")}</summary>
+          {showStatus && <div className="pt-2"><FactorEngineStatus revision={revision} /></div>}
+        </details>
+        {market && <FactorBatchPanel source={market.source} period={period} onSaved={() => refresh((n) => n + 1)} />}
+      </div>
+    )}
 
-    {chosen?.compute_type === "news_snapshot" && <NewsFactorPublications key={chosen.name} name={chosen.name} revision={revision} time={time} value={formatValue} />}
-    {chosen && chosen.compute_type !== "news_snapshot" && (
+    {!equity && chosen?.compute_type === "news_snapshot" && <NewsFactorPublications key={chosen.name} name={chosen.name} revision={revision} time={time} value={formatValue} />}
+    {!equity && chosen && chosen.compute_type !== "news_snapshot" && (
       <details className="qx-card p-4 space-y-3">
         <summary className="cursor-pointer text-sm font-medium text-ink">{qtr("Advanced Materialization, Effectiveness Recompute & Raw History", "高级物化、重算有效性与历史明细")}</summary>
         <div className="space-y-3 pt-2">

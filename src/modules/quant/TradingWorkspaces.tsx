@@ -5,7 +5,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
-  FillAttribution, PortfolioSource, PositionCoverage, TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
+  FillAttribution, PortfolioSource, PositionCoverage, QuantEquityReview, QuantMarketCapitalObservation,
+  TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
   TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun, TradingOverview,
 } from "../../../shared/quant-trading";
@@ -14,11 +15,14 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
-import { quantHref, quantAccountId, useQuantTheme, type PortfolioTab } from "./location";
+import { quantHref, quantAccountId, useQuantMarket, useQuantTheme, type PortfolioTab } from "./location";
 import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
 import "./portfolio.css";
 
 const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
+const EQUITY_CAPITAL_LISTS = ["identities"] as const;
+const EQUITY_ORDERS_LISTS = ["orders"] as const;
+const EQUITY_REVIEW_LISTS = ["fills", "funding_receipts", "events"] as const;
 const TRADER_LISTS = ["agents", "bindings", "active_strategies", "cycles"] as const;
 const RISK_LISTS = ["admissions", "events", "journals", "bindings", "review_snapshots"] as const;
 const ATTRIBUTION_LISTS = ["decisions", "reflections", "plans", "live_ledgers", "strategy_performance", "plan_events"] as const;
@@ -142,21 +146,21 @@ function QueryStatus({ error, loading }: { error?: string; loading: boolean }) {
   return loading ? <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p> : null;
 }
 
-function useAccountWorkspace<T>(name: string, lists: readonly (keyof T)[], staleAfter: number) {
+function useAccountWorkspace<T>(name: string, lists: readonly (keyof T)[], staleAfter: number, enabled = true) {
   const [accountId, selectAccount] = useState(quantAccountId);
   const [revision, setRevision] = useState(0);
-  const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNT_LISTS);
+  const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(enabled ? "/api/quant/accounts" : null, revision, ACCOUNT_LISTS);
   const accounts = accountsQuery?.data?.accounts;
   const account = accounts?.find((item) => String(item.id) === accountId) ?? accounts?.[0];
-  const path = account ? "/api/quant/trading/" + name + "?account_id=" + account.id : null;
-  const streamPath = account && name === "portfolio" ? "/api/quant/trading/portfolio-stream?account_id=" + account.id : null;
+  const path = enabled && account ? "/api/quant/trading/" + name + "?account_id=" + account.id : null;
+  const streamPath = enabled && account && name === "portfolio" ? "/api/quant/trading/portfolio-stream?account_id=" + account.id : null;
   const stream = useQuantStream<T>(streamPath, revision);
   const snapshot = useQuantQuery<T>(!streamPath || stream?.error ? path : null, revision, lists, staleAfter);
   const query = streamPath && !stream?.error ? stream : snapshot;
   return {
     accounts, account, selectAccount, query, revision,
     error: accountsQuery?.error ?? query?.error,
-    loading: !accountsQuery || (Boolean(account) && !query),
+    loading: enabled && (!accountsQuery || (Boolean(account) && !query)),
     refresh: () => setRevision((value) => value + 1),
   };
 }
@@ -490,6 +494,8 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
 }
 
 export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab; setTab: (tab: PortfolioTab) => void }) {
+  const market = useQuantMarket();
+  const equity = market === "US_EQUITY";
   const scheme = useColorScheme();
   const { theme } = useQuantTheme();
   const [sourceSelection, setSource] = useState<PortfolioSource>();
@@ -497,7 +503,27 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
   const [recordTab, setRecordTab] = useState<"positions" | "openorders" | "orders" | "fills" | "exchangefills" | "history" | "timeline" | "accounts">(
     tab === "overview" || tab === "decisions" ? "positions" : tab,
   );
-  const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000);
+  const [eqAccountId, setEqAccountId] = useState("");
+  const [eqRevision, setEqRevision] = useState(0);
+  const [eqRecordTab, setEqRecordTab] = useState<"positions" | "fills" | "funding" | "identities">("positions");
+
+  const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000, !equity);
+  const eqAccountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(equity ? "/api/quant/accounts?market_type=US_EQUITY" : null, eqRevision, ACCOUNT_LISTS);
+  const eqAccounts = eqAccountsQuery?.data?.accounts ?? [];
+  const eqAccount = eqAccounts.find((item) => String(item.id) === eqAccountId) ?? eqAccounts[0];
+  const eqCapitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
+    equity && eqAccount ? "/api/quant/trading/market-capital?account_id=" + eqAccount.id : null,
+    eqRevision, EQUITY_CAPITAL_LISTS, 60_000,
+  );
+  const eqCapital = eqCapitalQuery?.data;
+  const eqTotals = eqCapital?.observed_physical_capital;
+  const eqPositions = eqAccount && eqCapital
+    ? eqCapital.identities.flatMap((identity) => identity.verified_account_ids?.includes(eqAccount.id)
+      ? (identity.positions ?? []).filter((position) => position.market_type === "US_EQUITY") : [])
+    : [];
+  const eqFills = eqCapital?.recent_fills ?? [];
+  const eqFunding = eqCapital?.recent_funding ?? [];
+
   const data = workspace.query?.data;
   const source = sourceSelection ?? (["binance", "hyperliquid", "ledger"] as const).find((item) =>
     (item !== "ledger" && data?.venue_balances?.[item]?.observation) || data?.equity_history[item]?.length) ?? "binance";
@@ -508,30 +534,51 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   };
+  const fmtUsd = (v: string | number | null | undefined) => {
+    const n = toNum(v);
+    return n == null ? "—" : new Intl.NumberFormat(intlLocale(), { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(n);
+  };
+  const fmtNative = (v: string | number | null | undefined, cur?: string | null) => {
+    const n = toNum(v);
+    if (n == null) return "—";
+    const s = formatNumber(n);
+    return cur ? `${s} ${cur}` : s;
+  };
+
   const activeBalance = source === "ledger" ? null : data?.venue_balances?.[source]?.observation;
   const latestHistory = data?.equity_history[source] ?? [];
-  const totalEquity = activeBalance?.equity ?? latestHistory.at(-1)?.equity ?? data?.account.current_cash ?? null;
-  const availableFunds = activeBalance?.available_balance ?? data?.account.current_cash ?? null;
-  const marginOrFrozen = activeBalance?.used_margin ?? data?.account.frozen_cash ?? null;
-  const unrealizedTotal = data?.positions.reduce((sum, p) => sum + (toNum(p.unrealized_pnl) ?? 0), 0) ?? null;
+  const totalEquity = equity ? toNum(eqTotals?.observed_collateral_adjusted_equity_usd ?? eqCapital?.physical_equity_usd) : (activeBalance?.equity ?? latestHistory.at(-1)?.equity ?? data?.account.current_cash ?? null);
+  const availableFunds = equity ? toNum(eqTotals?.observed_available_usd) : (activeBalance?.available_balance ?? data?.account.current_cash ?? null);
+  const marginOrFrozen = equity ? toNum(eqTotals?.observed_initial_margin_usd) : (activeBalance?.used_margin ?? data?.account.frozen_cash ?? null);
+  const unrealizedTotal = equity
+    ? (eqPositions.length ? eqPositions.reduce((sum, p) => sum + (toNum(p.venue_reported_unrealized_pnl) ?? 0), 0) : toNum(eqTotals?.observed_standard_dex_equity_usd))
+    : (data?.positions.reduce((sum, p) => sum + (toNum(p.unrealized_pnl) ?? 0), 0) ?? null);
   const openOrderCount = data ? Object.values(data.open_orders).reduce((s, o) => s + o.items.length, 0) : 0;
 
-  // Daily equity deltas for mini bar chart (real history only)
+  // Daily equity deltas for mini bar chart (real history / fills only)
   const histEquities = latestHistory.slice(-14).map((pt) => toNum(pt.equity)).filter((v): v is number => v !== null);
-  const dailyDeltas = histEquities.map((val, idx, arr) => idx === 0 ? 0 : val - arr[idx - 1]!).slice(1);
+  const dailyDeltas = equity
+    ? eqFills.slice(-12).map((f) => toNum(f.venue_realized_pnl ?? f.venue_closed_pnl)).filter((v): v is number => v !== null)
+    : histEquities.map((val, idx, arr) => idx === 0 ? 0 : val - arr[idx - 1]!).slice(1);
   const maxAbsDelta = Math.max(1e-6, ...dailyDeltas.map((d) => Math.abs(d)));
 
   // Position exposure shares for donut chart (real positions only)
-  const exposureSlices = (data?.positions ?? []).map((p) => ({
-    label: p.symbol,
-    value: Math.abs((toNum(p.mark_price) ?? toNum(p.entry_price) ?? 0) * (toNum(p.quantity) ?? 0)),
-  })).filter((s) => s.value > 0).slice(0, 4);
+  const exposureSlices = equity
+    ? eqPositions.map((p) => ({ label: p.venue_symbol, value: Math.abs(toNum(p.gross_notional_usd) ?? toNum(p.venue_reported_notional) ?? 0) })).filter((s) => s.value > 0).slice(0, 4)
+    : (data?.positions ?? []).map((p) => ({
+      label: p.symbol,
+      value: Math.abs((toNum(p.mark_price) ?? toNum(p.entry_price) ?? 0) * (toNum(p.quantity) ?? 0)),
+    })).filter((s) => s.value > 0).slice(0, 4);
   const totalExposure = exposureSlices.reduce((s, x) => s + x.value, 0);
   const sliceColors = ["var(--qx-cyan)", "var(--qx-mint)", "var(--qx-violet)", "var(--qx-amber)"];
 
   // Positive vs negative positions count for win/loss donut
-  const posProfit = (data?.positions ?? []).filter((p) => (toNum(p.unrealized_pnl) ?? 0) >= 0).length;
-  const posLoss = (data?.positions ?? []).filter((p) => (toNum(p.unrealized_pnl) ?? 0) < 0).length;
+  const posProfit = equity
+    ? eqPositions.filter((p) => (toNum(p.venue_reported_unrealized_pnl) ?? 0) >= 0).length
+    : (data?.positions ?? []).filter((p) => (toNum(p.unrealized_pnl) ?? 0) >= 0).length;
+  const posLoss = equity
+    ? eqPositions.filter((p) => (toNum(p.venue_reported_unrealized_pnl) ?? 0) < 0).length
+    : (data?.positions ?? []).filter((p) => (toNum(p.unrealized_pnl) ?? 0) < 0).length;
   const posTotal = posProfit + posLoss;
   const winPct = posTotal > 0 ? Math.round((posProfit / posTotal) * 100) : null;
 
@@ -545,6 +592,17 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
     { id: "timeline", label: t("trading.dataTimeline") },
     { id: "accounts", label: t("trading.accountOverview") },
   ];
+  const eqRecordTabs: Array<{ id: typeof eqRecordTab; label: string }> = [
+    { id: "positions", label: `${t("trading.positions")}${eqCapital ? ` (${eqPositions.length})` : ""}` },
+    { id: "fills", label: `${t("trading.fills")}${eqCapital ? ` (${eqFills.length})` : ""}` },
+    { id: "funding", label: `${qtr("Funding Receipts", "资金费记录")}${eqCapital ? ` (${eqFunding.length})` : ""}` },
+    { id: "identities", label: `${qtr("Exchange Identities", "交易所身份")}${eqCapital ? ` (${eqCapital.identities.length})` : ""}` },
+  ];
+
+  const activeAccount = equity ? eqAccount : workspace.account;
+  const activeAccounts = equity ? eqAccounts : (workspace.accounts ?? []);
+  const activeError = equity ? (eqAccountsQuery?.error || eqCapitalQuery?.error) : workspace.error;
+  const activeLoading = equity ? (!eqAccountsQuery || (Boolean(eqAccount) && !eqCapitalQuery)) : workspace.loading;
 
   return (
     <section className="mx-auto w-full max-w-[1600px] space-y-4">
@@ -555,40 +613,53 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
             <span className="inline-block size-2 rounded-full bg-success" />
             {qtr("Live Sync", "运行正常 · 实时同步")}
           </span>
-          <span className="text-ink-secondary">{qtr("Account:", "账户:")} <strong className="text-ink">{workspace.account?.name ?? "—"}</strong></span>
-          <span className="text-ink-secondary">{qtr("Source:", "数据源:")} <strong className="text-accent-text">{venue(source)}</strong></span>
-          {activeBalance?.observed_at != null && <span className="font-mono text-ink-tertiary">{formatTime(activeBalance.observed_at)}</span>}
+          <span className="text-ink-secondary">{qtr("Account:", "账户:")} <strong className="text-ink">{activeAccount?.name ?? "—"}</strong></span>
+          <span className="text-ink-secondary">{qtr("Source:", "数据源:")} <strong className="text-accent-text">{equity ? (eqCapital?.status ?? "US_EQUITY") : venue(source)}</strong></span>
+          {equity
+            ? (eqCapital?.as_of != null && <span className="font-mono text-ink-tertiary">{formatTime(eqCapital.as_of)}</span>)
+            : (activeBalance?.observed_at != null && <span className="font-mono text-ink-tertiary">{formatTime(activeBalance.observed_at)}</span>)}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-hairline bg-control p-0.5 text-xs">
-            {(["binance", "hyperliquid", "ledger"] as const).map((src) => (
-              <button key={src} type="button" onClick={() => setSource(src)}
-                className={`rounded-md px-2.5 py-1 font-medium transition ${source === src ? "qx-pill-active" : "text-ink-secondary hover:text-ink"}`}>
-                {venue(src)}
-              </button>
-            ))}
-          </div>
-          <select aria-label={t("quant.account")} className="min-h-9 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink" value={workspace.account?.id ?? ""} disabled={!workspace.account}
-            onChange={(event) => workspace.selectAccount(event.target.value)}>
-            {!workspace.account && <option value="">—</option>}
-            {workspace.accounts?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {!equity && (
+            <div className="inline-flex rounded-lg border border-hairline bg-control p-0.5 text-xs">
+              {(["binance", "hyperliquid", "ledger"] as const).map((src) => (
+                <button key={src} type="button" onClick={() => setSource(src)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${source === src ? "qx-pill-active" : "text-ink-secondary hover:text-ink"}`}>
+                  {venue(src)}
+                </button>
+              ))}
+            </div>
+          )}
+          <select aria-label={t("quant.account")} className="min-h-9 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink" value={activeAccount?.id ?? ""} disabled={!activeAccount}
+            onChange={(event) => equity ? setEqAccountId(event.target.value) : workspace.selectAccount(event.target.value)}>
+            {!activeAccount && <option value="">—</option>}
+            {activeAccounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
-          <button type="button" className="min-h-9 rounded-lg border border-hairline bg-control px-3 text-xs text-ink hover:bg-raised inline-flex items-center gap-1.5" onClick={workspace.refresh}>
+          <button type="button" className="min-h-9 rounded-lg border border-hairline bg-control px-3 text-xs text-ink hover:bg-raised inline-flex items-center gap-1.5"
+            onClick={() => equity ? setEqRevision((n) => n + 1) : workspace.refresh()}>
             <RotateCw size={13} aria-hidden="true" />{t("quant.refresh")}
           </button>
         </div>
       </header>
 
-      <PortfolioAccountStatus {...workspace} />
+      {equity ? (
+        <>
+          {activeError && <p role="alert" className="text-sm text-danger">{activeError}</p>}
+          {activeLoading && <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p>}
+          {eqAccountsQuery?.data && !eqAccount && <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
+        </>
+      ) : (
+        <PortfolioAccountStatus {...workspace} />
+      )}
 
       {/* 6 Glowing KPI Metric Cards Row (ALWAYS visible — prototype skeleton never collapses) */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <QuantKpiTile label={qtr("Total Account Equity", "账户总权益")} value={totalEquity != null ? formatNumber(totalEquity) : "—"} sub={venue(source)} tone="cyan" />
-        <QuantKpiTile label={qtr("Unrealized PnL", "持仓未实现盈亏")} value={unrealizedTotal != null && data?.positions.length ? formatNumber(unrealizedTotal) : "—"} sub={qtr("Open positions", "当前持仓浮盈亏")} tone={unrealizedTotal != null && unrealizedTotal < 0 ? "coral" : "mint"} />
-        <QuantKpiTile label={qtr("Available Balance", "可用资金")} value={availableFunds != null ? formatNumber(availableFunds) : "—"} sub={t("trading.ledgerCash")} tone="cyan" />
-        <QuantKpiTile label={qtr("Margin / Frozen", "占用保证金 / 冻结")} value={marginOrFrozen != null ? formatNumber(marginOrFrozen) : "—"} sub={t("trading.frozenCash")} tone="amber" />
-        <QuantKpiTile label={qtr("Positions / Fills", "持仓 / 成交数")} value={data ? `${data.positions.length} / ${data.fills.length}` : "—"} sub={`${openOrderCount} ${qtr("open orders", "挂单")}`} tone="violet" />
-        <QuantKpiTile label={qtr("Engine / Mode", "引擎 / 运行态")} value={data ? engineType(data.account.engine_type) : "—"} sub={data ? executionMode(data.account.execution_mode) : "—"} tone="mint" />
+        <QuantKpiTile label={equity ? qtr("Collateral-Adj Equity", "账户总权益 (抵押调整)") : qtr("Total Account Equity", "账户总权益")} value={totalEquity != null ? (equity ? fmtUsd(totalEquity) : formatNumber(totalEquity)) : "—"} sub={equity ? qtr("Shared collateral deduped", "共享抵押品仅计一次") : venue(source)} tone="cyan" />
+        <QuantKpiTile label={equity ? qtr("Unrealized / Std DEX", "持仓浮盈 / 独立 DEX") : qtr("Unrealized PnL", "持仓未实现盈亏")} value={unrealizedTotal != null && (equity ? true : Boolean(data?.positions.length)) ? (equity ? fmtUsd(unrealizedTotal) : formatNumber(unrealizedTotal)) : "—"} sub={qtr("Open positions", "当前持仓浮盈亏")} tone={unrealizedTotal != null && unrealizedTotal < 0 ? "coral" : "mint"} />
+        <QuantKpiTile label={qtr("Available Balance", "可用资金")} value={availableFunds != null ? (equity ? fmtUsd(availableFunds) : formatNumber(availableFunds)) : "—"} sub={equity ? qtr("Observed available", "交易所已观察可用") : t("trading.ledgerCash")} tone="cyan" />
+        <QuantKpiTile label={qtr("Margin / Frozen", "占用保证金 / 冻结")} value={marginOrFrozen != null ? (equity ? fmtUsd(marginOrFrozen) : formatNumber(marginOrFrozen)) : "—"} sub={equity ? qtr("Observed initial margin", "已观察初始保证金") : t("trading.frozenCash")} tone="amber" />
+        <QuantKpiTile label={qtr("Positions / Fills", "持仓 / 成交数")} value={equity ? (eqCapital ? `${eqPositions.length} / ${eqFills.length}` : "—") : (data ? `${data.positions.length} / ${data.fills.length}` : "—")} sub={equity ? `${eqFunding.length} ${qtr("funding", "笔资金费")}` : `${openOrderCount} ${qtr("open orders", "挂单")}`} tone="violet" />
+        <QuantKpiTile label={qtr("Engine / Mode", "引擎 / 运行态")} value={equity ? (eqCapital?.status ?? "—") : (data ? engineType(data.account.engine_type) : "—")} sub={equity ? qtr("US Equity Observed", "交易所实时观测") : (data ? executionMode(data.account.execution_mode) : "—")} tone="mint" />
       </div>
 
       {/* Main 2-Column Asymmetric X-Arena Dashboard Grid matching v17_10_data_dashboard.png */}
@@ -597,7 +668,30 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
         <div className="min-w-0 space-y-4">
           <section className="quant-portfolio" data-look={look}>
             <div role="region" aria-label={qtr("Equity Curve & Venues", "账户权益曲线")} id="portfolio-panel-overview" className="q-body">
-              {data ? (
+              {equity ? (
+                eqCapital ? (
+                  <div className="space-y-3 py-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+                      <div>
+                        <strong className="text-sm font-semibold text-ink">{qtr("Observed Exchange Capital & Balances", "账户权益与交易所已观察资金")}</strong>
+                        <p className="text-xs text-ink-secondary">{qtr("Shared collateral is counted once. Exchange coverage", "共享抵押品仅计一次。交易所覆盖状态")} · {eqCapital.status} · {formatTime(eqCapital.as_of)}</p>
+                      </div>
+                      <span className="rounded border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text" translate="no">US_EQUITY</span>
+                    </div>
+                    <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums sm:grid-cols-4">
+                      <div className="rounded-lg border border-hairline bg-control p-2.5"><dt className="text-ink-tertiary">{qtr("Collateral-Adj Equity", "抵押调整后权益")}</dt><dd className="mt-1 text-base font-bold text-ink">{fmtUsd(eqTotals?.observed_collateral_adjusted_equity_usd)}</dd></div>
+                      <div className="rounded-lg border border-hairline bg-control p-2.5"><dt className="text-ink-tertiary">{qtr("Standard DEX Equity", "独立账户权益")}</dt><dd className="mt-1 text-base font-bold text-ink">{fmtUsd(eqTotals?.observed_standard_dex_equity_usd)}</dd></div>
+                      <div className="rounded-lg border border-hairline bg-control p-2.5"><dt className="text-ink-tertiary">{qtr("Observed Available", "已观察可用余额")}</dt><dd className="mt-1 text-base font-bold text-success">{fmtUsd(eqTotals?.observed_available_usd)}</dd></div>
+                      <div className="rounded-lg border border-hairline bg-control p-2.5"><dt className="text-ink-tertiary">{qtr("Initial Margin", "已观察初始保证金")}</dt><dd className="mt-1 text-base font-bold text-warning">{fmtUsd(eqTotals?.observed_initial_margin_usd)}</dd></div>
+                    </dl>
+                  </div>
+                ) : (
+                  <div className="flex h-52 flex-col items-center justify-center gap-2 text-xs text-ink-tertiary">
+                    <strong className="text-sm text-ink">{qtr("Account Equity Curve", "账户权益曲线")}</strong>
+                    <span>{activeLoading ? t("factor.loading") : qtr("Connect a US_EQUITY account to observe live exchange balances.", "绑定美股账户并同步交易所后将展示实时权益与余额。")}</span>
+                  </div>
+                )
+              ) : data ? (
                 <PortfolioAssets data={data} source={source} select={setSource} />
               ) : (
                 <div className="flex h-52 flex-col items-center justify-center gap-2 text-xs text-ink-tertiary">
@@ -679,78 +773,136 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
 
           {/* Unified Bottom Tabbed Positions / Orders / Fills / Events Panel */}
           <section className="qx-card p-4 space-y-3">
-            <div role="tablist" aria-label={qtr("Dashboard record views", "看板明细页签")} className="flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
-              {recordTabs.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={recordTab === item.id}
-                  onClick={() => setRecordTab(item.id)}
-                  className={`min-h-8 rounded-lg border px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
-                    recordTab === item.id ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
-            {!data ? (
-              <p className="py-6 text-center text-xs text-ink-tertiary">{workspace.loading ? t("factor.loading") : t("trading.empty")}</p>
+            {equity ? (
+              <>
+                <div role="tablist" aria-label={qtr("Dashboard record views", "看板明细页签")} className="flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
+                  {eqRecordTabs.map((item) => (
+                    <button key={item.id} type="button" role="tab" aria-selected={eqRecordTab === item.id} onClick={() => setEqRecordTab(item.id)}
+                      className={`min-h-8 rounded-lg border px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
+                        eqRecordTab === item.id ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
+                      }`}>
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                {!eqCapital ? (
+                  <p className="py-6 text-center text-xs text-ink-tertiary">{activeLoading ? t("factor.loading") : t("trading.empty")}</p>
+                ) : eqRecordTab === "positions" ? (
+                  eqPositions.length ? <div className="overflow-x-auto"><table className="w-full text-xs tabular-nums">
+                    <thead className="border-y border-hairline text-start text-ink-secondary"><tr>
+                      <th className="p-2 text-start">{t("quant.symbol")}</th><th className="p-2 text-start">{t("trading.quantity")}</th>
+                      <th className="p-2 text-start">{t("quant.markPrice")}</th><th className="p-2 text-start">{qtr("Unrealized PnL", "未实现盈亏")}</th><th className="p-2 text-start">{qtr("Margin", "保证金")}</th>
+                    </tr></thead>
+                    <tbody className="divide-y divide-hairline">{eqPositions.map((p, i) => <tr key={i}>
+                      <td className="p-2 font-medium">{p.venue} · {p.venue_symbol}</td><td className="p-2">{formatNumber(p.quantity)}</td>
+                      <td className="p-2">{formatNumber(p.mark_price)}</td><td className="p-2">{fmtNative(p.venue_reported_unrealized_pnl, p.pnl_currency)}</td>
+                      <td className="p-2">{fmtNative(p.venue_reported_margin, p.pnl_currency)}</td>
+                    </tr>)}</tbody>
+                  </table></div> : <p className="py-6 text-center text-xs text-ink-tertiary">{qtr("No exchange positions observed", "暂无交易所持仓观测")}</p>
+                ) : eqRecordTab === "fills" ? (
+                  eqFills.length ? <div className="overflow-x-auto"><table className="w-full text-xs tabular-nums">
+                    <thead className="border-y border-hairline text-start text-ink-secondary"><tr>
+                      <th className="p-2 text-start">{t("quant.symbol")}</th><th className="p-2 text-start">{t("quant.time")}</th>
+                      <th className="p-2 text-start">{t("trading.quantity")}</th><th className="p-2 text-start">{qtr("Price", "价格")}</th>
+                      <th className="p-2 text-start">{qtr("Fee", "手续费")}</th><th className="p-2 text-start">{qtr("Venue PnL", "交易所盈亏")}</th>
+                    </tr></thead>
+                    <tbody className="divide-y divide-hairline">{eqFills.map((f) => <tr key={f.fill_id}>
+                      <td className="p-2 font-medium">{f.symbol}</td><td className="p-2">{formatTime(f.at)}</td><td className="p-2">{formatNumber(f.quantity)}</td>
+                      <td className="p-2">{formatNumber(f.price)}</td><td className="p-2">{fmtNative(f.fee, f.fee_currency)}</td>
+                      <td className="p-2">{fmtNative(f.venue_realized_pnl ?? f.venue_closed_pnl, f.pnl_currency)}</td>
+                    </tr>)}</tbody>
+                  </table></div> : <p className="py-6 text-center text-xs text-ink-tertiary">{qtr("No reconciled venue fills", "暂无已对账的交易所成交")}</p>
+                ) : eqRecordTab === "funding" ? (
+                  eqFunding.length ? <ul className="divide-y divide-hairline text-xs tabular-nums">
+                    {eqFunding.map((r, i) => <li key={i} className="flex flex-wrap justify-between gap-2 py-2">
+                      <span>{r.venue} · {r.symbol}</span><span>{formatTime(r.at_ms / 1000)} · {fmtNative(r.amount, r.currency)}</span>
+                    </li>)}
+                  </ul> : <p className="py-6 text-center text-xs text-ink-tertiary">{qtr("No funding receipts observed", "暂无资金费回执")}</p>
+                ) : (
+                  <ul className="divide-y divide-hairline text-xs">
+                    {eqCapital.identities.map((id, i) => <li key={i} className="flex flex-wrap justify-between gap-2 py-2" translate="no">
+                      <span className="font-medium text-ink">{id.venue} · {id.status} · [{id.markets.join(", ")}]</span>
+                      <span className="font-mono text-ink-secondary">{fmtNative(id.venue_reported_equity)} · {formatTime(id.observed_at)}</span>
+                    </li>)}
+                  </ul>
+                )}
+              </>
             ) : (
               <>
-                {recordTab === "positions" && (
-                  <div className="space-y-2">
-                    <PositionObservations coverage={data.position_coverage} />
-                    <PositionRecords positions={data.positions} />
-                  </div>
-                )}
-                {recordTab === "openorders" && (
-                  <div className="space-y-2">
-                    <PositionObservations coverage={{ hyperliquid: data.open_orders.hyperliquid.status, binance: data.open_orders.binance.status }} />
-                    <Records columns={["trading.order", "trading.source", "quant.symbol", "trading.side", "trading.orderType",
-                      "trading.quantity", "trading.price", "trading.triggerPrice", "trading.reduceOnly", "trading.observedAt"]}
-                      records={Object.values(data.open_orders).flatMap((observation) => observation.items.map((order) => ({
-                        key: order.id, cells: [
-                          order.order_id, venue(order.source), order.symbol, order.side, order.order_type,
-                          formatNumber(order.quantity), formatNumber(order.price), formatNumber(order.trigger_price),
-                          status(order.reduce_only), formatTime(order.observed_at),
-                        ],
-                      })))} />
-                  </div>
-                )}
-                {recordTab === "orders" && (
-                  <Records columns={["trading.order", "quant.symbol", "trading.side", "trading.quantity",
-                    "trading.executedQuantity", "trading.price", "trading.state", "trading.observedAt"]}
-                    records={data.orders.map((order) => ({ key: order.id, cells: [
-                      order.order_no, order.symbol, order.side, formatNumber(order.quantity), formatNumber(order.filled_quantity),
-                      formatNumber(order.price), order.state, formatTime(order.observed_at),
-                    ] }))} />
-                )}
-                {recordTab === "fills" && <FillRecords fills={data.fills} />}
-                {recordTab === "exchangefills" && (
-                  data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
-                    <p className="text-xs text-ink-secondary">
-                      {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
-                    </p>
-                )}
-                {recordTab === "history" && <EquityHistory history={data.equity_history} snapshot={data.hyperliquid_equity} source={source} select={setSource} />}
-                {recordTab === "timeline" && (
-                  <div className="space-y-2">
-                    <label className="flex items-center gap-2 text-xs text-ink-secondary">{t("trading.source")}
-                      <select className={CONTROL} value={timelineSource} onChange={(event) => setTimelineSource(event.target.value as QuantSource)}>
-                        <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
-                      </select>
-                    </label>
-                    <CollectionTimeline key={data.account.id + ":" + timelineSource} source={timelineSource} revision={workspace.revision} fixedAccount={data.account.id} />
-                  </div>
-                )}
-                {recordTab === "accounts" && (
-                  <div className="space-y-3">
-                    <AllAccountOverview revision={workspace.revision} select={(id) => { workspace.selectAccount(id); setRecordTab("positions"); }} />
-                    <AccountLinks accountId={data.account.id} />
-                  </div>
+                <div role="tablist" aria-label={qtr("Dashboard record views", "看板明细页签")} className="flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
+                  {recordTabs.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={recordTab === item.id}
+                      onClick={() => setRecordTab(item.id)}
+                      className={`min-h-8 rounded-lg border px-2.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
+                        recordTab === item.id ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {!data ? (
+                  <p className="py-6 text-center text-xs text-ink-tertiary">{workspace.loading ? t("factor.loading") : t("trading.empty")}</p>
+                ) : (
+                  <>
+                    {recordTab === "positions" && (
+                      <div className="space-y-2">
+                        <PositionObservations coverage={data.position_coverage} />
+                        <PositionRecords positions={data.positions} />
+                      </div>
+                    )}
+                    {recordTab === "openorders" && (
+                      <div className="space-y-2">
+                        <PositionObservations coverage={{ hyperliquid: data.open_orders.hyperliquid.status, binance: data.open_orders.binance.status }} />
+                        <Records columns={["trading.order", "trading.source", "quant.symbol", "trading.side", "trading.orderType",
+                          "trading.quantity", "trading.price", "trading.triggerPrice", "trading.reduceOnly", "trading.observedAt"]}
+                          records={Object.values(data.open_orders).flatMap((observation) => observation.items.map((order) => ({
+                            key: order.id, cells: [
+                              order.order_id, venue(order.source), order.symbol, order.side, order.order_type,
+                              formatNumber(order.quantity), formatNumber(order.price), formatNumber(order.trigger_price),
+                              status(order.reduce_only), formatTime(order.observed_at),
+                            ],
+                          })))} />
+                      </div>
+                    )}
+                    {recordTab === "orders" && (
+                      <Records columns={["trading.order", "quant.symbol", "trading.side", "trading.quantity",
+                        "trading.executedQuantity", "trading.price", "trading.state", "trading.observedAt"]}
+                        records={data.orders.map((order) => ({ key: order.id, cells: [
+                          order.order_no, order.symbol, order.side, formatNumber(order.quantity), formatNumber(order.filled_quantity),
+                          formatNumber(order.price), order.state, formatTime(order.observed_at),
+                        ] }))} />
+                    )}
+                    {recordTab === "fills" && <FillRecords fills={data.fills} />}
+                    {recordTab === "exchangefills" && (
+                      data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
+                        <p className="text-xs text-ink-secondary">
+                          {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
+                        </p>
+                    )}
+                    {recordTab === "history" && <EquityHistory history={data.equity_history} snapshot={data.hyperliquid_equity} source={source} select={setSource} />}
+                    {recordTab === "timeline" && (
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 text-xs text-ink-secondary">{t("trading.source")}
+                          <select className={CONTROL} value={timelineSource} onChange={(event) => setTimelineSource(event.target.value as QuantSource)}>
+                            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+                          </select>
+                        </label>
+                        <CollectionTimeline key={data.account.id + ":" + timelineSource} source={timelineSource} revision={workspace.revision} fixedAccount={data.account.id} />
+                      </div>
+                    )}
+                    {recordTab === "accounts" && (
+                      <div className="space-y-3">
+                        <AllAccountOverview revision={workspace.revision} select={(id) => { workspace.selectAccount(id); setRecordTab("positions"); }} />
+                        <AccountLinks accountId={data.account.id} />
+                      </div>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -761,7 +913,18 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
         <aside className="min-w-0 space-y-4">
           <section className="qx-card space-y-3 p-4">
             <h3 className="text-sm font-semibold text-ink">{qtr("Latest Agent Decisions", "最新智能体决策")}</h3>
-            {data?.decisions?.length ? <RunRecords runs={data.decisions.slice(0, 6)} /> : (
+            {equity ? (
+              eqFills.length ? (
+                <ul className="divide-y divide-hairline text-xs">
+                  {eqFills.slice(0, 5).map((f) => (
+                    <li key={f.fill_id} className="flex items-center justify-between gap-2 py-2">
+                      <span className="font-medium text-ink">{f.symbol} · {formatNumber(f.quantity)}</span>
+                      <span className="font-mono text-ink-secondary">{fmtNative(f.venue_realized_pnl ?? f.venue_closed_pnl, f.pnl_currency)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="py-4 text-center text-xs text-ink-tertiary">{qtr("No recent agent decisions recorded.", "暂无最新智能体决策记录。")}</p>
+            ) : data?.decisions?.length ? <RunRecords runs={data.decisions.slice(0, 6)} /> : (
               <p className="py-4 text-center text-xs text-ink-tertiary">{qtr("No recent agent decisions recorded.", "暂无最新智能体决策记录。")}</p>
             )}
           </section>
@@ -769,7 +932,7 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
           <section className="qx-card space-y-3 p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ink">{qtr("Agent Team Status", "智能体运行状态")}</h3>
-              <a href={quantHref("trader")} className="text-xs text-accent-text hover:underline">{qtr("Trading Hall →", "进入大厅 →")}</a>
+              <a href={quantHref("trader", undefined, market)} className="text-xs text-accent-text hover:underline">{qtr("Trading Hall →", "进入大厅 →")}</a>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
               {[
@@ -780,7 +943,7 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
                 [qtr("Trade Decision", "交易决策"), "bg-success"],
                 [qtr("Memory Review", "复盘记忆"), "bg-accent"],
               ].map(([roleName, dot]) => (
-                <a key={roleName} href={quantHref("trader")} className="flex items-center gap-2 rounded-lg border border-hairline bg-control px-2.5 py-2 text-ink hover:bg-raised">
+                <a key={roleName} href={quantHref("trader", undefined, market)} className="flex items-center gap-2 rounded-lg border border-hairline bg-control px-2.5 py-2 text-ink hover:bg-raised">
                   <span className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />
                   <span className="truncate">{roleName}</span>
                 </a>
@@ -790,13 +953,24 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
 
           <section className="qx-card space-y-3 p-4">
             <h3 className="text-sm font-semibold text-ink">{qtr("Venue & Account Snapshot", "核心账户与交易所快照")}</h3>
-            <dl className="divide-y divide-hairline text-xs tabular-nums">
-              <div className="flex justify-between py-2"><dt className="text-ink-secondary">Binance</dt><dd className="font-mono text-ink">{data?.venue_balances?.binance?.observation ? formatNumber(data.venue_balances.binance.observation.equity) : "—"}</dd></div>
-              <div className="flex justify-between py-2"><dt className="text-ink-secondary">Hyperliquid</dt><dd className="font-mono text-ink">{data?.venue_balances?.hyperliquid?.observation ? formatNumber(data.venue_balances.hyperliquid.observation.equity) : "—"}</dd></div>
-              <div className="flex justify-between py-2"><dt className="text-ink-secondary">{t("trading.initialCapital")}</dt><dd className="font-mono text-ink">{data ? formatNumber(data.account.initial_capital) : "—"}</dd></div>
-              <div className="flex justify-between py-2"><dt className="text-ink-secondary">{t("trading.autoTrading")}</dt><dd className="font-medium text-ink">{data ? status(data.account.auto_trading_enabled) : "—"}</dd></div>
-            </dl>
-            {data && <div className="pt-1"><AccountLinks accountId={data.account.id} /></div>}
+            {equity ? (
+              <dl className="divide-y divide-hairline text-xs tabular-nums">
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">Binance</dt><dd className="font-mono text-ink">{fmtNative(eqCapital?.identities.find((i) => i.venue === "binance")?.venue_reported_equity)}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">Hyperliquid</dt><dd className="font-mono text-ink">{fmtNative(eqCapital?.identities.find((i) => i.venue === "hyperliquid")?.venue_reported_equity)}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Standard DEX Equity", "独立 DEX 权益")}</dt><dd className="font-mono text-ink">{fmtUsd(eqTotals?.observed_standard_dex_equity_usd)}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Coverage Status", "覆盖状态")}</dt><dd className="font-medium text-ink" translate="no">{eqCapital?.status ?? "—"}</dd></div>
+              </dl>
+            ) : (
+              <>
+                <dl className="divide-y divide-hairline text-xs tabular-nums">
+                  <div className="flex justify-between py-2"><dt className="text-ink-secondary">Binance</dt><dd className="font-mono text-ink">{data?.venue_balances?.binance?.observation ? formatNumber(data.venue_balances.binance.observation.equity) : "—"}</dd></div>
+                  <div className="flex justify-between py-2"><dt className="text-ink-secondary">Hyperliquid</dt><dd className="font-mono text-ink">{data?.venue_balances?.hyperliquid?.observation ? formatNumber(data.venue_balances.hyperliquid.observation.equity) : "—"}</dd></div>
+                  <div className="flex justify-between py-2"><dt className="text-ink-secondary">{t("trading.initialCapital")}</dt><dd className="font-mono text-ink">{data ? formatNumber(data.account.initial_capital) : "—"}</dd></div>
+                  <div className="flex justify-between py-2"><dt className="text-ink-secondary">{t("trading.autoTrading")}</dt><dd className="font-medium text-ink">{data ? status(data.account.auto_trading_enabled) : "—"}</dd></div>
+                </dl>
+                {data && <div className="pt-1"><AccountLinks accountId={data.account.id} /></div>}
+              </>
+            )}
           </section>
         </aside>
       </div>
@@ -2281,8 +2455,37 @@ function ExperienceValidationPanel({account}:{account:number}){
 }
 
 export function AttributionWorkspace() {
-  const workspace = useAccountWorkspace<TradingAttribution>("attribution", ATTRIBUTION_LISTS, 60_000);
+  const market = useQuantMarket();
+  const equity = market === "US_EQUITY";
+  const workspace = useAccountWorkspace<TradingAttribution>("attribution", ATTRIBUTION_LISTS, 60_000, !equity);
   const [attrTab, setAttrTab] = useState<"overview" | "dimensions" | "plans" | "ai">("overview");
+  const [eqAccountId, setEqAccountId] = useState("");
+  const [eqSelectedPlanId, setEqSelectedPlanId] = useState("");
+  const [eqRevision, setEqRevision] = useState(0);
+
+  const eqAccountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(equity ? "/api/quant/accounts?market_type=US_EQUITY" : null, eqRevision, ACCOUNT_LISTS);
+  const eqAccounts = eqAccountsQuery?.data?.accounts ?? [];
+  const eqAccount = eqAccounts.find((item) => String(item.id) === eqAccountId) ?? eqAccounts[0];
+  const eqPortfolioQuery = useQuantQuery<{ orders: Array<{ id: string; state: string; instrument_id: string; created_at: number | null }> }>(
+    equity && eqAccount ? `/api/quant/trading/equity-portfolio?market_type=US_EQUITY&account_id=${eqAccount.id}` : null,
+    eqRevision, EQUITY_ORDERS_LISTS,
+  );
+  const eqCapitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
+    equity && eqAccount ? `/api/quant/trading/market-capital?account_id=${eqAccount.id}` : null,
+    eqRevision, EQUITY_CAPITAL_LISTS, 60_000,
+  );
+  const eqPlans = eqPortfolioQuery?.data?.orders ?? [];
+  const eqActivePlanId = eqPlans.find((plan) => plan.id === eqSelectedPlanId)?.id ?? eqPlans[0]?.id ?? "";
+  const eqReviewQuery = useQuantQuery<QuantEquityReview>(
+    equity && eqAccount && eqActivePlanId
+      ? `/api/quant/trading/equity-review?account_id=${eqAccount.id}&plan_id=${eqActivePlanId}`
+      : null,
+    eqRevision, EQUITY_REVIEW_LISTS,
+  );
+  const eqFills = eqCapitalQuery?.data?.recent_fills ?? [];
+  const eqFunding = eqCapitalQuery?.data?.recent_funding ?? [];
+  const eqReview = eqReviewQuery?.data;
+
   const data = workspace.query?.data;
   const eventsByPlan = new Map<string, TradingAttribution["plan_events"]>();
   for (const event of data?.plan_events ?? []) {
@@ -2297,8 +2500,10 @@ export function AttributionWorkspace() {
     return Number.isFinite(n) ? n : null;
   };
   const decisions = data?.decisions ?? [];
-  const realizedList = decisions.map((d) => toNum(d.realized_pnl)).filter((v): v is number => v !== null);
-  const netRealized = realizedList.length ? realizedList.reduce((s, v) => s + v, 0) : null;
+  const realizedList = equity
+    ? eqFills.map((f) => toNum(f.venue_realized_pnl ?? f.venue_closed_pnl)).filter((v): v is number => v !== null)
+    : decisions.map((d) => toNum(d.realized_pnl)).filter((v): v is number => v !== null);
+  const netRealized = realizedList.length ? realizedList.reduce((s, v) => s + v, 0) : (equity ? toNum(eqReview?.net_pnl_usd) : null);
   const wins = realizedList.filter((v) => v > 0);
   const losses = realizedList.filter((v) => v < 0);
   const winRate = realizedList.length ? (wins.length / realizedList.length) * 100 : null;
@@ -2308,68 +2513,93 @@ export function AttributionWorkspace() {
   const maxDd = PORTFOLIO_SOURCES.map((src) => toNum(data?.performance[src]?.max_drawdown_ratio)).filter((v): v is number => v !== null);
   const worstDd = maxDd.length ? Math.min(...maxDd) : null;
 
-  // Symbol PnL breakdown (real decisions only)
+  // Symbol PnL breakdown (real decisions / venue fills only)
   const symbolTotals = new Map<string, number>();
-  for (const d of decisions) {
-    const val = toNum(d.realized_pnl);
-    const sym = d.symbol ?? "—";
-    if (val !== null) symbolTotals.set(sym, (symbolTotals.get(sym) ?? 0) + val);
+  if (equity) {
+    for (const f of eqFills) {
+      const val = toNum(f.venue_realized_pnl ?? f.venue_closed_pnl);
+      if (val !== null) symbolTotals.set(f.symbol, (symbolTotals.get(f.symbol) ?? 0) + val);
+    }
+  } else {
+    for (const d of decisions) {
+      const val = toNum(d.realized_pnl);
+      const sym = d.symbol ?? "—";
+      if (val !== null) symbolTotals.set(sym, (symbolTotals.get(sym) ?? 0) + val);
+    }
   }
   const symbolRows = [...symbolTotals.entries()].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 4);
   const maxSymAbs = Math.max(1e-6, ...symbolRows.map(([, v]) => Math.abs(v)));
 
-  // Cumulative PnL curve points (real decisions only)
+  // Cumulative PnL curve points (real decisions / fills only)
   const cumPoints: number[] = [];
   let running = 0;
-  for (const d of [...decisions].reverse()) {
-    const val = toNum(d.realized_pnl);
+  const pnlSeq = equity
+    ? [...eqFills].reverse().map((f) => toNum(f.venue_realized_pnl ?? f.venue_closed_pnl))
+    : [...decisions].reverse().map((d) => toNum(d.realized_pnl));
+  for (const val of pnlSeq) {
     if (val !== null) {
       running += val;
       cumPoints.push(running);
     }
   }
 
-  // Strategy share for donut
-  const stratRows = (data?.strategy_performance ?? []).slice(0, 4);
+  // Strategy / Instrument share for donut
+  const stratRows = equity
+    ? symbolRows.map(([sym, val]) => ({ strategy_version_id: sym, execution_mode: "US_EQUITY", net_pnl: val }))
+    : (data?.strategy_performance ?? []).slice(0, 4);
   const stratTotalAbs = stratRows.reduce((s, item) => s + Math.abs(toNum(item.net_pnl) ?? 0), 0);
   const donutColors = ["var(--qx-mint)", "var(--qx-cyan)", "var(--qx-violet)", "var(--qx-amber)"];
+
+  const activeAccount = equity ? eqAccount : workspace.account;
+  const activeAccounts = equity ? eqAccounts : (workspace.accounts ?? []);
+  const eqNetFunding = eqFunding.length ? eqFunding.reduce((s, r) => s + (toNum(r.amount) ?? 0), 0) : null;
 
   return (
     <section className="mx-auto w-full max-w-[1600px] space-y-4">
       <QuantPageBanner
         icon={<ChartNoAxesCombined size={20} aria-hidden="true" />}
         title={qtr("Attribution Analysis", "归因分析", "歸因分析")}
-        badge={qtr("Multi-Dimension PnL & Cost", "多维收益与成本拆解")}
+        badge={equity ? qtr("US Equity · Multi-Dimension PnL", "美股代币 · 多维收益与复盘") : qtr("Multi-Dimension PnL & Cost", "多维收益与成本拆解")}
         subtitle={qtr("Decompose net PnL by symbol, strategy, venue, fees, funding, and AI diagnostic reflections.", "多维度拆解收益来源、滑点、手续费、资金费与策略贡献。")}
         actions={
           <>
-            <select aria-label={t("quant.account")} className="min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink" value={workspace.account?.id ?? ""} disabled={!workspace.account}
-              onChange={(event) => workspace.selectAccount(event.target.value)}>
-              {!workspace.account && <option value="">—</option>}
-              {workspace.accounts?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            <select aria-label={t("quant.account")} className="min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink" value={activeAccount?.id ?? ""} disabled={!activeAccount}
+              onChange={(event) => {
+                if (equity) { setEqAccountId(event.target.value); setEqSelectedPlanId(""); }
+                else workspace.selectAccount(event.target.value);
+              }}>
+              {!activeAccount && <option value="">—</option>}
+              {activeAccounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
             <button type="button" className="min-h-10 rounded-lg border border-violet-400/60 bg-violet-600/80 px-3.5 text-sm font-medium text-white hover:bg-violet-600"
               onClick={() => setAttrTab("ai")}>
               ✦ {qtr("AI Diagnosis", "AI 归因诊断")}
             </button>
-            <button type="button" className="min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink hover:bg-raised inline-flex items-center gap-1.5" onClick={workspace.refresh}>
+            <button type="button" className="min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink hover:bg-raised inline-flex items-center gap-1.5"
+              onClick={() => equity ? setEqRevision((n) => n + 1) : workspace.refresh()}>
               <RotateCw size={14} aria-hidden="true" />{t("quant.refresh")}
             </button>
           </>
         }
       />
 
-      <PortfolioAccountStatus {...workspace} />
+      {equity ? (
+        (eqAccountsQuery?.error || eqPortfolioQuery?.error || eqCapitalQuery?.error) && (
+          <p role="alert" className="text-sm text-danger">{eqAccountsQuery?.error || eqPortfolioQuery?.error || eqCapitalQuery?.error}</p>
+        )
+      ) : (
+        <PortfolioAccountStatus {...workspace} />
+      )}
 
       {/* 7 Glowing KPI Cards Row matching v17_06_attribution_analysis.png */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
         <QuantKpiTile label={qtr("Net Realized PnL", "总实现盈亏")} value={netRealized != null ? formatNumber(netRealized) : "—"} tone={netRealized != null && netRealized < 0 ? "coral" : "mint"} bars={[30, 48, 42, 66, 78, 90]} />
         <QuantKpiTile label={qtr("Win Rate", "交易胜率")} value={winRate != null ? `${winRate.toFixed(1)}%` : "—"} sub={`${realizedList.length} ${qtr("trades", "笔")}`} tone="cyan" bars={[45, 52, 60, 58, 65, 70]} />
         <QuantKpiTile label={qtr("Payoff Ratio", "盈亏比")} value={profitFactor != null ? profitFactor.toFixed(2) : "—"} tone="mint" bars={[40, 55, 62, 70, 68, 76]} />
-        <QuantKpiTile label={qtr("Strategies", "归因策略数")} value={data ? data.strategy_performance.length : "—"} tone="violet" />
-        <QuantKpiTile label={qtr("Max Drawdown", "最大回撤")} value={worstDd != null ? formatNumber(worstDd, true) : "—"} tone="amber" bars={[65, 50, 42, 55, 38, 30]} />
-        <QuantKpiTile label={qtr("Plans", "执行计划数")} value={data ? data.plans.length : "—"} tone="cyan" />
-        <QuantKpiTile label={qtr("Reflections", "复盘记录")} value={data ? data.reflections.length : "—"} tone="violet" />
+        <QuantKpiTile label={equity ? qtr("Venue Fills", "交易所成交数") : qtr("Strategies", "归因策略数")} value={equity ? (eqCapitalQuery?.data ? eqFills.length : "—") : (data ? data.strategy_performance.length : "—")} tone="violet" />
+        <QuantKpiTile label={equity ? qtr("Net Funding", "资金费净额") : qtr("Max Drawdown", "最大回撤")} value={equity ? (eqNetFunding != null ? formatNumber(eqNetFunding) : "—") : (worstDd != null ? formatNumber(worstDd, true) : "—")} tone="amber" bars={[65, 50, 42, 55, 38, 30]} />
+        <QuantKpiTile label={qtr("Plans", "执行计划数")} value={equity ? (eqPortfolioQuery?.data ? eqPlans.length : "—") : (data ? data.plans.length : "—")} tone="cyan" />
+        <QuantKpiTile label={qtr("Reflections", "复盘记录")} value={equity ? (eqReview ? eqReview.events.length : "—") : (data ? data.reflections.length : "—")} tone="violet" />
       </div>
 
       {/* In-Page Dimension Sub-Tabs */}
@@ -2431,17 +2661,25 @@ export function AttributionWorkspace() {
 
             <section className="qx-card p-4 space-y-2">
               <h3 className="text-xs font-semibold text-ink">{qtr("Venue Performance", "交易所绩效拆解")}</h3>
-              <dl className="divide-y divide-hairline text-xs tabular-nums">
-                {PORTFOLIO_SOURCES.map((src) => {
-                  const rec = data?.performance[src];
-                  return (
-                    <div key={src} className="flex justify-between py-1.5">
-                      <dt className="text-ink-secondary">{venue(src)}</dt>
-                      <dd className="font-mono text-ink">{rec ? `${formatNumber(rec.change)} (${formatNumber(rec.return_ratio, true)})` : "—"}</dd>
-                    </div>
-                  );
-                })}
-              </dl>
+              {equity ? (
+                <dl className="divide-y divide-hairline text-xs tabular-nums">
+                  <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">Hyperliquid</dt><dd className="font-mono text-ink">{formatNumber(eqCapitalQuery?.data?.identities.find((i) => i.venue === "hyperliquid")?.venue_reported_equity)}</dd></div>
+                  <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">Binance</dt><dd className="font-mono text-ink">{formatNumber(eqCapitalQuery?.data?.identities.find((i) => i.venue === "binance")?.venue_reported_equity)}</dd></div>
+                  <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">{qtr("Funding Receipts", "资金费笔数")}</dt><dd className="font-mono text-ink">{eqFunding.length}</dd></div>
+                </dl>
+              ) : (
+                <dl className="divide-y divide-hairline text-xs tabular-nums">
+                  {PORTFOLIO_SOURCES.map((src) => {
+                    const rec = data?.performance[src];
+                    return (
+                      <div key={src} className="flex justify-between py-1.5">
+                        <dt className="text-ink-secondary">{venue(src)}</dt>
+                        <dd className="font-mono text-ink">{rec ? `${formatNumber(rec.change)} (${formatNumber(rec.return_ratio, true)})` : "—"}</dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              )}
             </section>
           </div>
 
@@ -2499,10 +2737,14 @@ export function AttributionWorkspace() {
                   {symbolRows[0] ? `${qtr("Top symbol", "首要贡献品种")}: ${symbolRows[0][0]} (${formatNumber(symbolRows[0][1])})` : qtr("Symbol alpha breakdown will summarize once closed trades arrive.", "产生闭环成交后将自动提炼核心收益品种。")}
                 </div>
                 <div className="rounded-lg border-s-2 border-warning bg-control px-3 py-2 text-ink-secondary">
-                  {worstDd != null ? `${qtr("Observed max drawdown", "期间最大回撤")}: ${formatNumber(worstDd, true)}` : qtr("Drawdown & slippage guard monitors live venue snapshots.", "持续跟踪场所回撤、手续费与资金费拖累。")}
+                  {equity
+                    ? (eqReview?.funding_status ? `${qtr("Funding check", "资金费核验")}: ${eqReview.funding_status}` : qtr("Drawdown & funding guard monitors live venue snapshots.", "持续跟踪场所回撤、手续费与资金费拖累。"))
+                    : (worstDd != null ? `${qtr("Observed max drawdown", "期间最大回撤")}: ${formatNumber(worstDd, true)}` : qtr("Drawdown & slippage guard monitors live venue snapshots.", "持续跟踪场所回撤、手续费与资金费拖累。"))}
                 </div>
                 <div className="rounded-lg border-s-2 border-accent bg-control px-3 py-2 text-ink-secondary">
-                  {data?.reflections[0]?.summary ?? qtr("Run AI Attribution Diagnosis to generate structured reflection notes.", "点击右上角「AI 归因诊断」发起深度复盘与经验验证。")}
+                  {equity
+                    ? (eqReview?.interpretation ?? qtr("Select a historical plan or open AI Insights to inspect settlement reviews.", "点击「计划与账本拆解」或「AI 归因与复盘」查看历史复盘明细。"))
+                    : (data?.reflections[0]?.summary ?? qtr("Run AI Attribution Diagnosis to generate structured reflection notes.", "点击右上角「AI 归因诊断」发起深度复盘与经验验证。"))}
                 </div>
               </div>
             </section>
@@ -2510,86 +2752,144 @@ export function AttributionWorkspace() {
 
           {/* Bottom Trade Attribution Detail Table */}
           <section className="qx-card p-4 space-y-2">
-            <h3 className="text-sm font-semibold text-ink">{qtr("Trade Attribution Details", "交易归因明细")} ({decisions.length})</h3>
-            <Records columns={["quant.symbol", "trading.source", "trading.action", "trading.order", "trading.realizedPnl", "trading.observedAt"]}
-              records={decisions.map((item) => ({ key: item.id, cells: [
-                item.symbol, venue(item.source ?? "ledger"), item.operation, item.exchange_order_id ?? item.order_id,
-                formatNumber(item.realized_pnl), formatTime(item.observed_at),
-              ] }))} />
+            <h3 className="text-sm font-semibold text-ink">{qtr("Trade Attribution Details", "交易归因明细")} ({equity ? eqFills.length : decisions.length})</h3>
+            {equity ? (
+              <Records columns={["quant.symbol", "quant.time", "trading.quantity", "trading.price", "trading.realizedPnl"]}
+                records={eqFills.map((item) => ({ key: item.fill_id, cells: [
+                  item.symbol, formatTime(item.at), formatNumber(item.quantity), formatNumber(item.price),
+                  formatNumber(item.venue_realized_pnl ?? item.venue_closed_pnl),
+                ] }))} />
+            ) : (
+              <Records columns={["quant.symbol", "trading.source", "trading.action", "trading.order", "trading.realizedPnl", "trading.observedAt"]}
+                records={decisions.map((item) => ({ key: item.id, cells: [
+                  item.symbol, venue(item.source ?? "ledger"), item.operation, item.exchange_order_id ?? item.order_id,
+                  formatNumber(item.realized_pnl), formatTime(item.observed_at),
+                ] }))} />
+            )}
           </section>
         </>
       )}
 
       {attrTab === "dimensions" && (
-        <div className="space-y-4">
-          {workspace.account && <ClassicAttributionPanel key={workspace.account.id} account={workspace.account.id} />}
-          {data && (
-            <>
-              <Panel title="trading.performance">
-                <SnapshotStatus status={data.hyperliquid_equity} />
-                <Records columns={["trading.source", "trading.equityChange", "trading.return", "trading.drawdown",
-                  "trading.start", "trading.end", "trading.observationCount"]}
-                  records={PORTFOLIO_SOURCES.flatMap((source) => {
-                    const record = data.performance[source];
-                    return record ? [{ key: source, cells: [venue(source), formatNumber(record.change),
-                      formatNumber(record.return_ratio, true), formatNumber(record.max_drawdown_ratio, true),
-                      formatTime(record.from), formatTime(record.to), record.observations] }] : [];
-                  })} />
-              </Panel>
-              <Panel title="trading.strategyPerformance">
-                <Records columns={["trading.strategy", "trading.executionMode", "trading.reconciledLedgers", "trading.ledgerNetPnl"]}
-                  records={data.strategy_performance.map((item) => ({
-                    key: item.strategy_version_id + "/" + item.execution_mode,
-                    cells: [item.strategy_version_id, executionMode(item.execution_mode), item.ledger_count, formatNumber(item.net_pnl)],
-                  }))} />
-              </Panel>
-            </>
-          )}
-        </div>
+        equity ? (
+          <section className="qx-card p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-ink">{qtr("US Equity Funding & Symbol Breakdown", "美股品种与资金费维度拆解")}</h3>
+            {eqFunding.length ? (
+              <ul className="divide-y divide-hairline text-xs tabular-nums">
+                {eqFunding.map((r, i) => <li key={i} className="flex justify-between py-2">
+                  <span>{r.venue} · {r.symbol}</span><span>{formatTime(r.at_ms / 1000)} · {formatNumber(r.amount)} {r.currency ?? ""}</span>
+                </li>)}
+              </ul>
+            ) : <p className="text-xs text-ink-tertiary">{t("trading.empty")}</p>}
+          </section>
+        ) : (
+          <div className="space-y-4">
+            {workspace.account && <ClassicAttributionPanel key={workspace.account.id} account={workspace.account.id} />}
+            {data && (
+              <>
+                <Panel title="trading.performance">
+                  <SnapshotStatus status={data.hyperliquid_equity} />
+                  <Records columns={["trading.source", "trading.equityChange", "trading.return", "trading.drawdown",
+                    "trading.start", "trading.end", "trading.observationCount"]}
+                    records={PORTFOLIO_SOURCES.flatMap((source) => {
+                      const record = data.performance[source];
+                      return record ? [{ key: source, cells: [venue(source), formatNumber(record.change),
+                        formatNumber(record.return_ratio, true), formatNumber(record.max_drawdown_ratio, true),
+                        formatTime(record.from), formatTime(record.to), record.observations] }] : [];
+                    })} />
+                </Panel>
+                <Panel title="trading.strategyPerformance">
+                  <Records columns={["trading.strategy", "trading.executionMode", "trading.reconciledLedgers", "trading.ledgerNetPnl"]}
+                    records={data.strategy_performance.map((item) => ({
+                      key: item.strategy_version_id + "/" + item.execution_mode,
+                      cells: [item.strategy_version_id, executionMode(item.execution_mode), item.ledger_count, formatNumber(item.net_pnl)],
+                    }))} />
+                </Panel>
+              </>
+            )}
+          </div>
+        )
       )}
 
-      {attrTab === "plans" && data && (
-        <div className="space-y-4">
-          <Panel title="trading.plans">
-            <Records columns={["quant.symbol", "trading.strategy", "trading.executionMode", "trading.state",
-              "trading.quantity", "trading.entryPrice", "trading.stopPrice", "trading.takeProfitPrice",
-              "trading.expiresAt", "trading.observedAt", "trading.costBreakdown", "trading.action"]}
-              records={data.plans.map((item) => ({ key: item.id, cells: [
-                item.symbol, item.origin_strategy_version_id, executionMode(item.execution_mode), item.state,
-                formatNumber(item.remaining_quantity), formatNumber(item.average_cost),
-                formatNumber(item.stop_loss), formatNumber(item.take_profit),
-                item.expires_at && formatTime(Number(item.expires_at)), formatTime(item.created_at),
-                item.attribution && <PlanAttribution attribution={item.attribution} />,
-                <div className="min-w-40 space-y-2">
-                  <PlanEvents events={eventsByPlan.get(item.id) ?? []} />
-                </div>,
-              ] }))} />
-          </Panel>
-          <Panel title="trading.liveLedger">
-            <Records columns={["quant.symbol", "trading.strategy", "trading.state", "trading.ledgerStatus",
-              "trading.observedAt", "trading.costBreakdown"]}
-              records={data.live_ledgers.map((item) => ({ key: item.id, cells: [
-                item.symbol, item.origin_strategy_version_id, item.state, item.ledger_status, formatTime(item.updated_at),
-                item.attribution && <PlanAttribution attribution={item.attribution} />,
-              ] }))} />
-          </Panel>
-        </div>
+      {attrTab === "plans" && (
+        equity ? (
+          <section className="qx-card p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-ink">{qtr("Historical Research & Settlement Plans", "历史计划与结算复盘")} ({eqPlans.length})</h3>
+            {eqPlans.length ? <div className="flex flex-wrap gap-2">
+              {eqPlans.map((plan) => (
+                <button key={plan.id} type="button" aria-pressed={eqActivePlanId === plan.id} onClick={() => setEqSelectedPlanId(plan.id)}
+                  className={`min-h-9 rounded-lg border px-3 text-xs transition ${eqActivePlanId === plan.id ? "qx-pill-active" : "border-hairline bg-control text-ink hover:bg-raised"}`} translate="no">
+                  {plan.instrument_id} · {plan.state} · {formatTime(plan.created_at)}
+                </button>
+              ))}
+            </div> : <p className="text-xs text-ink-tertiary">{t("trading.empty")}</p>}
+            {eqActivePlanId && eqReview && (
+              <div className="space-y-2 rounded-lg border border-hairline bg-control p-3 text-xs">
+                <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div><dt className="text-ink-tertiary">{t("trading.state")}</dt><dd translate="no">{eqReview.state} · {eqReview.status}</dd></div>
+                  <div><dt className="text-ink-tertiary">{qtr("Funding", "资金费核验")}</dt><dd translate="no">{eqReview.funding_status ?? "—"}</dd></div>
+                  <div><dt className="text-ink-tertiary">{qtr("Net PnL (USD)", "净收益 (USD)")}</dt><dd>{formatNumber(eqReview.net_pnl_usd)}</dd></div>
+                  <div><dt className="text-ink-tertiary">{qtr("Closed / Exit", "平仓与原因")}</dt><dd>{formatTime(eqReview.closed_at)} · {eqReview.exit_reason ?? "—"}</dd></div>
+                </dl>
+                <p className="text-ink-secondary">{eqReview.interpretation}</p>
+              </div>
+            )}
+          </section>
+        ) : data && (
+          <div className="space-y-4">
+            <Panel title="trading.plans">
+              <Records columns={["quant.symbol", "trading.strategy", "trading.executionMode", "trading.state",
+                "trading.quantity", "trading.entryPrice", "trading.stopPrice", "trading.takeProfitPrice",
+                "trading.expiresAt", "trading.observedAt", "trading.costBreakdown", "trading.action"]}
+                records={data.plans.map((item) => ({ key: item.id, cells: [
+                  item.symbol, item.origin_strategy_version_id, executionMode(item.execution_mode), item.state,
+                  formatNumber(item.remaining_quantity), formatNumber(item.average_cost),
+                  formatNumber(item.stop_loss), formatNumber(item.take_profit),
+                  item.expires_at && formatTime(Number(item.expires_at)), formatTime(item.created_at),
+                  item.attribution && <PlanAttribution attribution={item.attribution} />,
+                  <div className="min-w-40 space-y-2">
+                    <PlanEvents events={eventsByPlan.get(item.id) ?? []} />
+                  </div>,
+                ] }))} />
+            </Panel>
+            <Panel title="trading.liveLedger">
+              <Records columns={["quant.symbol", "trading.strategy", "trading.state", "trading.ledgerStatus",
+                "trading.observedAt", "trading.costBreakdown"]}
+                records={data.live_ledgers.map((item) => ({ key: item.id, cells: [
+                  item.symbol, item.origin_strategy_version_id, item.state, item.ledger_status, formatTime(item.updated_at),
+                  item.attribution && <PlanAttribution attribution={item.attribution} />,
+                ] }))} />
+            </Panel>
+          </div>
+        )
       )}
 
       {attrTab === "ai" && (
-        <div className="space-y-4">
-          {workspace.account && <AssistantReports kind="attribution" accountId={workspace.account.id} />}
-          {workspace.account && <OfflineReflectionPanel account={workspace.account.id} />}
-          {workspace.account && <ExperienceValidationPanel key={workspace.account.id} account={workspace.account.id} />}
-          {data && (
-            <Panel title="trading.reflections">
-              <Records columns={["quant.symbol", "trading.order", "trading.state", "trading.summary", "trading.observedAt"]}
-                records={data.reflections.map((item) => ({ key: item.id, cells: [
-                  item.symbol, item.trade_id, item.status, <details><summary className="cursor-pointer">{item.summary ?? item.error_code ?? item.status}</summary>{item.reflection && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.reflection, null, 2)}</pre>}</details>, formatTime(item.created_at),
-                ] }))} />
-            </Panel>
-          )}
-        </div>
+        equity ? (
+          <section className="qx-card p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-ink">{qtr("US Equity Settlement Reflection & Events", "美股复盘与反思事件明细")}</h3>
+            {eqReviewQuery?.error && <p role="alert" className="text-xs text-danger">{eqReviewQuery.error}</p>}
+            {eqReview ? (
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-inset p-3 text-xs text-ink-secondary">
+                {JSON.stringify({ interpretation: eqReview.interpretation, fills: eqReview.fills, funding_receipts: eqReview.funding_receipts, events: eqReview.events }, null, 2)}
+              </pre>
+            ) : <p className="text-xs text-ink-tertiary">{eqActivePlanId && !eqReviewQuery ? t("trading.loading") : t("trading.empty")}</p>}
+          </section>
+        ) : (
+          <div className="space-y-4">
+            {workspace.account && <AssistantReports kind="attribution" accountId={workspace.account.id} />}
+            {workspace.account && <OfflineReflectionPanel account={workspace.account.id} />}
+            {workspace.account && <ExperienceValidationPanel key={workspace.account.id} account={workspace.account.id} />}
+            {data && (
+              <Panel title="trading.reflections">
+                <Records columns={["quant.symbol", "trading.order", "trading.state", "trading.summary", "trading.observedAt"]}
+                  records={data.reflections.map((item) => ({ key: item.id, cells: [
+                    item.symbol, item.trade_id, item.status, <details><summary className="cursor-pointer">{item.summary ?? item.error_code ?? item.status}</summary>{item.reflection && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(item.reflection, null, 2)}</pre>}</details>, formatTime(item.created_at),
+                  ] }))} />
+              </Panel>
+            )}
+          </div>
+        )
       )}
     </section>
   );

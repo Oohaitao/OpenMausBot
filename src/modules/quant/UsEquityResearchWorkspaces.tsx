@@ -7,8 +7,8 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 
-const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
-const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
+const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+const SECTION = "qx-card space-y-3 p-4";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCOUNTS = ["accounts"] as const;
 const INSTRUMENTS = ["instruments"] as const;
@@ -156,7 +156,7 @@ function underlyingShort(underlyingId: string | null | undefined, fallback: stri
   return underlyingId.split("/").at(-1) || underlyingId;
 }
 
-function TopicReferenceFields({ instruments, current, referenceId, benchmarkId, cryptoSource, cryptoSymbol, onReference, onBenchmark, onCryptoSource, onCryptoSymbol }: {
+export function TopicReferenceFields({ instruments, current, referenceId, benchmarkId, cryptoSource, cryptoSymbol, onReference, onBenchmark, onCryptoSource, onCryptoSymbol }: {
   instruments: QuantInstrumentCatalog["instruments"];
   current?: QuantInstrumentCatalog["instruments"][number];
   referenceId: string;
@@ -287,7 +287,7 @@ function EquityScopeBar({ scope, onRefresh }: {
   </div>;
 }
 
-function FrozenRosterPanel({ accountId, instruments, researchPool, revision, rosterId, onSelect }: {
+export function FrozenRosterPanel({ accountId, instruments, researchPool, revision, rosterId, onSelect }: {
   accountId?: number;
   instruments: QuantInstrumentCatalog["instruments"];
   researchPool?: QuantInstrumentCatalog["research_pool"];
@@ -545,12 +545,12 @@ export function UsEquityFactorWorkspace() {
   </section>;
 }
 
-export function UsEquityStrategyWorkspace() {
+export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history" } = {}) {
   const { tr, fmtTime } = useTr();
   const [revision, refresh] = useState(0);
   const scope = useEquityScope(revision);
   const [topicKey, setTopicKey] = useState<TopicKey>("ES01");
-  const [researchMode, setResearchMode] = useState<"AI_DSL" | "AI_PYTHON">("AI_DSL");
+  const [researchMode, setResearchMode] = useState<"AI_DSL" | "AI_PYTHON">(section === "python" ? "AI_PYTHON" : "AI_DSL");
   const [rosterId, setRosterId] = useState("");
   const [referenceId, setReferenceId] = useState("");
   const [benchmarkId, setBenchmarkId] = useState("");
@@ -747,13 +747,14 @@ export function UsEquityStrategyWorkspace() {
 
   const readiness = readinessQuery?.data;
   const topics = topicsQuery?.data?.topics ?? [];
+  const showTopics = !section || section === "autonomous" || section === "pool";
+  const showResearchForm = !section || section === "autonomous" || section === "python" || section === "history";
+  const showVersionsPool = !section || section === "candidates" || section === "backtest" || section === "approval" || section === "pool";
 
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center gap-2">
-      <h2 className="text-lg font-semibold text-ink">{t("strategy.title")}</h2>
-      <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
+  return <div className="space-y-4">
+    <div className="qx-card flex flex-wrap items-center justify-between gap-3 p-3.5">
+      <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
     </div>
-    <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
     <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
     {(error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
@@ -762,7 +763,7 @@ export function UsEquityStrategyWorkspace() {
     )}
     {notice && <p role="status" className="rounded-lg border border-hairline bg-card px-3 py-2 text-sm text-ink">{notice}</p>}
 
-    <section className={SECTION}>
+    {showTopics && <section className={SECTION}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
           {topicsQuery?.data && <span className="text-xs text-ink-secondary" translate="no">
@@ -786,9 +787,9 @@ export function UsEquityStrategyWorkspace() {
             <p className="mt-1 break-words text-ink-secondary" translate="no">{topic.reason}</p>
           </button>)}
         </div> : <p className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-    </section>
+    </section>}
 
-    <form onSubmit={(event) => void submitResearch(event)} className={SECTION}>
+    {showResearchForm && <form onSubmit={(event) => void submitResearch(event)} className={SECTION}>
       <h3 className="font-semibold text-ink">{tr("AI DSL / Python Equity Research", "AI DSL / Python 美股研究任务", "AI DSL / Python 美股研究任務")}</h3>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Topic", "研究课题", "研究課題")}
@@ -848,9 +849,9 @@ export function UsEquityStrategyWorkspace() {
       </div>
       {(jobs?.error || jobQuery?.error) && <p role="alert" className="text-sm text-danger">{jobs?.error || jobQuery?.error}</p>}
       {jobQuery?.data && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(jobQuery.data, null, 2)}</pre>}
-    </form>
+    </form>}
 
-    <section className={SECTION}>
+    {showVersionsPool && <section className={SECTION}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold text-ink">{tr("Strategy Pool, Approval & OOS Holdout", "策略池、策略审批与未来留出 OOS", "策略池、策略審批與未來留出 OOS")}</h3>
         <div className="flex flex-wrap gap-2 text-xs text-ink-secondary tabular-nums">
@@ -939,8 +940,8 @@ export function UsEquityStrategyWorkspace() {
         </form>
         {holdoutQuery?.error && <p role="alert" className="text-sm text-danger">{holdoutQuery.error}</p>}
       </div>}
-    </section>
-  </section>;
+    </section>}
+  </div>;
 }
 
 export function UsEquityMacroWorkspace() {

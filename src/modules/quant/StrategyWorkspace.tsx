@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { FlaskConical, Database, Cpu, ShieldCheck, Layers, History, FileCode2, Sparkles, Terminal, LineChart, ArrowUpRight } from "lucide-react";
-import type { QuantAccount } from "../../../shared/quant-market";
+import type { QuantAccount, QuantInstrumentCatalog } from "../../../shared/quant-market";
 import type { QuantStrategyDraftResult, QuantStrategyTemplate, QuantStrategyVersion } from "../../../shared/quant-strategy";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -10,11 +10,14 @@ import { StrategyEvidence } from "./StrategyEvidence";
 import { StrategyResearchHistory } from "./StrategyResearchHistory";
 import { PythonLaboratory } from "./PythonLaboratory";
 import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
-import { quantAccountId, quantHref } from "./location";
+import { UsEquityStrategyWorkspace } from "./UsEquityResearchWorkspaces";
+import { quantAccountId, quantHref, useQuantMarket } from "./location";
 import { QuantPageBanner, qtr } from "./quant-ui";
 
 const LIST = ["items"] as const;
 const ACCOUNT_LIST = ["accounts"] as const;
+const INSTRUMENTS_LIST = ["instruments"] as const;
+const TOPICS_LIST = ["topics"] as const;
 const PAGE_SIZE = 20;
 const SECTION = "qx-card space-y-3 p-4";
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
@@ -22,6 +25,8 @@ const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text
 type LabTab = "overview" | "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history";
 
 export function StrategyWorkspace() {
+  const market = useQuantMarket();
+  const equity = market === "US_EQUITY";
   const [tab, setTab] = useState<LabTab>(() => (quantAccountId() ? "approval" : "overview"));
   const [accountId, setAccountId] = useState(quantAccountId);
   const [revision, setRevision] = useState(0);
@@ -35,18 +40,35 @@ export function StrategyWorkspace() {
   const [issues, setIssues] = useState<Array<{ field: string; message: string }>>([]);
   const draftRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
 
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNT_LIST);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(`/api/quant/accounts?market_type=${market}`, revision, ACCOUNT_LIST);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
-  const templates = useQuantQuery<{ items: QuantStrategyTemplate[] }>("/api/quant/strategy/templates", revision, LIST);
+  const templates = useQuantQuery<{ items: QuantStrategyTemplate[] }>(!equity ? "/api/quant/strategy/templates" : null, revision, LIST);
   const versions = useQuantQuery<{ items: QuantStrategyVersion[]; total: number }>(
-    "/api/quant/strategy/versions?offset=" + page * PAGE_SIZE + "&limit=" + PAGE_SIZE, revision, LIST);
+    !equity ? "/api/quant/strategy/versions?offset=" + page * PAGE_SIZE + "&limit=" + PAGE_SIZE : null, revision, LIST);
+  const eqCatalog = useQuantQuery<QuantInstrumentCatalog>(equity ? "/api/quant/market/instruments?market_type=US_EQUITY" : null, revision, INSTRUMENTS_LIST);
+  const eqTopics = useQuantQuery<{ topics: Array<{ key: string; name: string; status: string }> }>(
+    equity && account ? `/api/quant/strategy/research-topics?account_id=${account.id}&market_type=US_EQUITY` : null, revision, TOPICS_LIST,
+  );
+  const eqVersions = useQuantQuery<{ items: Array<{ id: string; version: number; state: string; created_at: string; definition?: { name?: string; topic_key?: string } }>; total?: number }>(
+    equity && account ? `/api/quant/strategy/equity-versions?account_id=${account.id}&offset=0&limit=50` : null, revision, LIST,
+  );
   const selected = versions?.data?.items.find((item) => item.id === selectedId);
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" });
   const numbers = new Intl.NumberFormat(intlLocale());
 
-  const totalVersions = versions?.data?.total ?? 0;
-  const approvedItems = versions?.data?.items.filter((v) => /APPROVED|ACTIVE|LIVE/i.test(v.state)) ?? [];
-  const templateCount = templates?.data?.items.length ?? 0;
+  const totalVersions = equity ? (eqVersions?.data?.total ?? eqVersions?.data?.items.length ?? 0) : (versions?.data?.total ?? 0);
+  const approvedItems = equity
+    ? (eqVersions?.data?.items.filter((v) => /APPROVED|ACTIVE|LIVE/i.test(v.state)) ?? [])
+    : (versions?.data?.items.filter((v) => /APPROVED|ACTIVE|LIVE/i.test(v.state)) ?? []);
+  const templateCount = equity ? (eqTopics?.data?.topics.length ?? 0) : (templates?.data?.items.length ?? 0);
+  const eqResearchPoolCount = eqCatalog?.data?.research_pool?.baselines.length ?? 0;
+  const recentActivity = equity
+    ? (eqVersions?.data?.items ?? []).slice(0, 4).map((item) => ({
+      id: item.id, state: item.state, name: item.definition?.name ?? item.id.slice(0, 8), version: item.version, created_at: item.created_at,
+    }))
+    : (versions?.data?.items ?? []).slice(0, 4).map((item) => ({
+      id: item.id, state: item.state, name: item.definition.name, version: item.version, created_at: item.created_at,
+    }));
 
   function loadDraft(item: QuantStrategyVersion, derive: boolean) {
     setTemplate(derive ? item.template_id : undefined);
@@ -141,7 +163,7 @@ export function StrategyWorkspace() {
       <QuantPageBanner
         icon={<FlaskConical size={20} aria-hidden="true" />}
         title={qtr("Factor Strategy Lab", "因子策略实验室", "因子策略實驗室")}
-        badge={qtr("Multi-Agent Closed Loop", "多智能体研究闭环", "多智能體研究閉環")}
+        badge={equity ? qtr("US Equity · Multi-Agent Loop", "美股代币 · 多智能体研究闭环", "美股代幣 · 多智能體研究閉環") : qtr("Multi-Agent Closed Loop", "多智能体研究闭环", "多智能體研究閉環")}
         subtitle={qtr(
           "Full-lifecycle quantitative research: Macro -> Factors -> Autonomous Research -> Python Lab -> Backtest -> Approval -> Strategy Pool.",
           "多智能体协同研究闭环：宏观情报 · 因子库 · AI 自主研究 · Python 实验 · 样本外回测 · 策略审批 · 策略池。",
@@ -189,7 +211,8 @@ export function StrategyWorkspace() {
               <h3 className="text-sm font-semibold text-ink">{qtr("Research Configuration", "研究配置", "研究配置")}</h3>
               <dl className="divide-y divide-hairline text-xs">
                 <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Account", "当前账户")}</dt><dd className="font-medium text-ink">{account?.name ?? "—"}</dd></div>
-                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Templates", "可用策略模板")}</dt><dd className="font-medium text-ink tabular-nums">{templateCount}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{equity ? qtr("ES01–ES10 Topics", "研究课题数") : qtr("Templates", "可用策略模板")}</dt><dd className="font-medium text-ink tabular-nums">{templateCount}</dd></div>
+                {equity && <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Research Pool", "动态研究池")}</dt><dd className="font-medium text-accent-text tabular-nums">{eqResearchPoolCount}</dd></div>}
                 <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Candidates", "策略版本数")}</dt><dd className="font-medium text-ink tabular-nums">{totalVersions}</dd></div>
                 <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Execution Gate", "执行保护")}</dt><dd className="font-medium text-success">{qtr("Approval + Gate", "审批通过且账户启用")}</dd></div>
               </dl>
@@ -237,9 +260,9 @@ export function StrategyWorkspace() {
               {/* True 3x3 Orbital Layout matching v17_03_strategy_lab.png */}
               <div className="relative grid gap-3 sm:grid-cols-3">
                 {/* Top Row */}
-                <NodeCard title="Macro News Agent" tag={qtr("Agent", "独立 Agent")} desc={qtr("Global macro news & structured summaries", "解析全球宏观新闻 · 发布结构化摘要")} tone="border-accent/45" href={quantHref("macro")} />
+                <NodeCard title="Macro News Agent" tag={qtr("Agent", "独立 Agent")} desc={qtr("Global macro news & structured summaries", "解析全球宏观新闻 · 发布结构化摘要")} tone="border-accent/45" href={quantHref("macro", undefined, market)} />
                 <NodeCard title="Autonomous Quant Researcher" tag={qtr("Core Agent", "独立 Agent")} desc={qtr("Multi-factor synthesis & strategy evolution", "多因子研究 · 策略生成 · 自主演化")} tone="border-accent bg-raised/90 shadow-[0_0_16px_rgba(19,186,255,0.22)]" onClick={() => setTab("autonomous")} />
-                <NodeCard title={qtr("Factor Library", "因子库")} tag={qtr("Module", "独立模块")} desc={qtr("Sentiment & price-volume factor scoring", "新闻情绪与量价因子 · 缓存与版本管理")} tone="border-hairline" href={quantHref("factors")} />
+                <NodeCard title={qtr("Factor Library", "因子库")} tag={qtr("Module", "独立模块")} desc={qtr("Sentiment & price-volume factor scoring", "新闻情绪与量价因子 · 缓存与版本管理")} tone="border-hairline" href={quantHref("factors", undefined, market)} />
 
                 {/* Middle Row: GBrain | CENTRAL LUMINOUS DB CORE | Python Lab */}
                 <NodeCard title={qtr("GBrain Memory", "GBrain 记忆")} tag={qtr("Module", "独立模块")} desc={qtr("Research memory & context recall", "研究记忆 · 经验沉淀 · 上下文增强")} tone="border-accent/35" onClick={() => setTab("history")} />
@@ -271,18 +294,18 @@ export function StrategyWorkspace() {
                   <button type="button" className="text-ink-secondary hover:text-ink" onClick={() => setTab("approval")}>{qtr("Approvals", "审批讨论")}</button>
                 </div>
               </div>
-              {versions?.error && <p role="alert" className="text-xs text-danger">{versions.error}</p>}
-              {!versions && <p role="status" className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
-              {versions?.data && (versions.data.items.length ? (
+              {(equity ? eqVersions?.error : versions?.error) && <p role="alert" className="text-xs text-danger">{equity ? eqVersions?.error : versions?.error}</p>}
+              {!(equity ? eqVersions : versions) && (!equity || account) && <p role="status" className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
+              {recentActivity.length ? (
                 <ul className="divide-y divide-hairline text-xs">
-                  {versions.data.items.slice(0, 4).map((item) => {
+                  {recentActivity.map((item) => {
                     const timestamp = Date.parse(item.created_at);
                     return (
                       <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                         <div className="flex items-center gap-2">
                           <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 text-[10px] text-accent-text" translate="no">{item.state}</span>
                           <button type="button" className="font-medium text-ink hover:text-accent-text" onClick={() => { setSelectedId(item.id); setTab("candidates"); }}>
-                            {item.definition.name} · {t("strategy.version", { number: item.version })}
+                            {item.name} · {t("strategy.version", { number: item.version })}
                           </button>
                         </div>
                         {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="font-mono text-ink-tertiary">{dates.format(timestamp)}</time>}
@@ -292,7 +315,7 @@ export function StrategyWorkspace() {
                 </ul>
               ) : (
                 <p className="text-xs text-ink-tertiary">{t("strategy.versionsEmpty")}</p>
-              ))}
+              )}
             </section>
           </div>
 
@@ -300,11 +323,11 @@ export function StrategyWorkspace() {
           <aside className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{qtr("Run Summary", "运行概要")}</h3>
             {[
-              { title: qtr("Macro Summary", "宏观摘要状态"), val: qtr("Linked", "已联动宏观情报"), sub: qtr("Open Macro Intelligence", "查看已发布摘要与来源"), tone: "cyan", href: quantHref("macro") },
-              { title: qtr("Factor Cache", "因子缓存状态"), val: qtr("Active", "主网因子库就绪"), sub: qtr("Inspect IC / ICIR scores", "查看因子评分与缓存"), tone: "violet", href: quantHref("factors") },
+              { title: qtr("Macro Summary", "宏观摘要状态"), val: qtr("Linked", "已联动宏观情报"), sub: qtr("Open Macro Intelligence", "查看已发布摘要与来源"), tone: "cyan", href: quantHref("macro", undefined, market) },
+              { title: qtr("Factor Cache", "因子缓存状态"), val: equity ? `${eqResearchPoolCount} ${qtr("pool baselines", "研究池基准")}` : qtr("Active", "主网因子库就绪"), sub: qtr("Inspect IC / ICIR scores", "查看因子评分与缓存"), tone: "violet", href: quantHref("factors", undefined, market) },
               { title: qtr("Candidate Strategies", "候选策略数"), val: `${totalVersions} ${qtr("versions", "个版本")}`, sub: qtr("Draft, derive & compare", "点击进入候选与草稿"), tone: "cyan", onClick: () => setTab("candidates") },
               { title: qtr("Approval Status", "审批结果"), val: `${approvedItems.length} ${qtr("approved", "项通过")}`, sub: qtr("Review OOS evidence", "进入审批质询工作台"), tone: "amber", onClick: () => setTab("approval") },
-              { title: qtr("Strategy Pool", "策略池状态"), val: `${templateCount} ${qtr("templates", "个模板")}`, sub: qtr("Risk-gated execution pool", "查看模板与策略池"), tone: "mint", onClick: () => setTab("pool") },
+              { title: qtr("Strategy Pool", "策略池状态"), val: `${templateCount} ${equity ? qtr("topics", "个课题") : qtr("templates", "个模板")}`, sub: qtr("Risk-gated execution pool", "查看模板与策略池"), tone: "mint", onClick: () => setTab("pool") },
             ].map((card) => {
               const content = (
                 <div className="qx-kpi flex items-start justify-between gap-2 transition hover:bg-raised" data-tone={card.tone}>
@@ -324,35 +347,39 @@ export function StrategyWorkspace() {
         </div>
       )}
 
-      {tab === "autonomous" && (
+      {tab !== "overview" && equity && (
+        <UsEquityStrategyWorkspace key={tab} section={tab} />
+      )}
+
+      {!equity && tab === "autonomous" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><Cpu size={16} />{t("strategy.initializations")}</h3>
           <StrategyInitializations revision={revision} />
         </section>
       )}
 
-      {tab === "python" && (
+      {!equity && tab === "python" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><Terminal size={16} />{qtr("Python Laboratory", "Python 实验室")}</h3>
           {account ? <PythonLaboratory accountId={account.id} revision={revision} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
         </section>
       )}
 
-      {tab === "backtest" && (
+      {!equity && tab === "backtest" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><LineChart size={16} />{qtr("Verification & Backtest", "验证回测")}</h3>
           {account ? <ClassicBacktestPanel accountId={account.id} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
         </section>
       )}
 
-      {tab === "approval" && (
+      {!equity && tab === "approval" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><ShieldCheck size={16} />{t("strategy.evidence")}</h3>
           <StrategyEvidence revision={revision} versionId={selected?.id} />
         </section>
       )}
 
-      {tab === "pool" && (
+      {!equity && tab === "pool" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><Layers size={16} />{t("strategy.templates")}</h3>
           {templates?.error && <p role="alert" className="text-sm text-danger">{templates.error}</p>}
@@ -365,14 +392,14 @@ export function StrategyWorkspace() {
         </section>
       )}
 
-      {tab === "history" && (
+      {!equity && tab === "history" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><History size={16} />{t("strategy.researchHistory")}</h3>
           <StrategyResearchHistory revision={revision} />
         </section>
       )}
 
-      {tab === "candidates" && (
+      {!equity && tab === "candidates" && (
         <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
           <section className={SECTION}>
             <h3 className="flex items-center gap-2 font-semibold text-ink"><Sparkles size={16} />{t("strategy.versions")}</h3>
