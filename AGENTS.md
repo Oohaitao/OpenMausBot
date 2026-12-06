@@ -15,6 +15,10 @@ OpenMausBot is a personal system, not an enterprise multi-tenant platform. KISS,
 - Before committing, inspect the actual diff: which business path works now, which existing module is reused, and what duplicate mechanism was removed (or why none existed). Record this briefly in the existing task ledger. A growing test count or more blockers is not a delivery goal. Do not build a new policy-checking service or bureaucracy to enforce this rule.
 - If an older plan contradicts this rule, stop the conflicting implementation and follow the current owner-confirmed direction in [the shared trading development plan](docs/US_EQUITY_TOKEN_DEVELOPMENT_PLAN.md). Preserve the robot/UI design standard above and existing product behavior. Source-only development is not permission to deploy or initiate real orders.
 
+## P0 mandatory trading product usability rule
+
+For all quant/trading work, the owner-confirmed [shared development plan, section 0 (V1.6)](docs/US_EQUITY_TOKEN_DEVELOPMENT_PLAN.md#0-v16-用户确认p0-一次性产品可用性整改当前唯一执行方向) is the active delivery scope and supersedes conflicting historical EQ batches and migration handoffs. Restore the approved historical trading UI from the existing reference source and screenshots at /app/Alpha-X; do not invent replacement layouts from API fields. Share Crypto/US Equity components, keep internal IDs, workflow orchestration and implementation checks out of normal user actions, and simplify actual business paths rather than merely hiding controls. Preserve the robot design standard, necessary risk and account boundaries and existing live-execution restrictions. Each developer completes their assigned usable product scope in one consolidated pass, without requiring repeated owner instructions for already confirmed requirements. Actual user workflow acceptance is mandatory; builds, HTTP 200 and task counts alone are insufficient. Record genuine external blockers and continue all other work; do not fabricate completed capabilities or enable real trading.
+
 ## Personal integration development baseline
 
 For Alpha-X / X-Brain / GBrain integration, the sole development repository is [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. Fetch the latest fork `origin/main` before implementation; use `milind-soni/OpenMausBot` only as `upstream` for synchronization and official release references. See [integration development baseline](docs/integration/DEVELOPMENT_BASELINE.md). Do not mistake the upstream-sync anchor for the deployed version or a permanent version pin.
@@ -45,4 +49,4 @@ name, a type, an extracted function, one shared helper. A rule ("never X",
 "must match Y") belongs in a type, a test or a lint rule. Never suppress a lint
 rule that guards correctness; fix the code.
 
-More specific `AGENTS.md` files override this note within their directories, except they may not waive the P0 agent and robot interaction design standard.
+More specific `AGENTS.md` files override this note within their directories, except they may not waive the P0 agent and robot interaction design, personal-project engineering or trading product usability rules.
