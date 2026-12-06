@@ -96,8 +96,10 @@ export function QuantDiagnostics() {
     setOffset(0);
   }
 
+  const activeRow = rows?.find((r) => selectedRecord && r.id === selectedRecord.id && r.source === selectedRecord.source) ?? rows?.[0] ?? null;
+
   return (
-    <section className="mx-auto max-w-7xl space-y-4">
+    <section className="mx-auto w-full max-w-[1600px] space-y-4">
       <QuantPageBanner
         icon={<ScrollText size={20} aria-hidden="true" />}
         title={qtr("System Logs", "系统日志", "系統日誌")}
@@ -163,7 +165,7 @@ export function QuantDiagnostics() {
       {activeTab === "system" ? (
         <CurrentSystemLogs revision={revision} live={live} defaultOpen />
       ) : (
-        <div className={`grid gap-4 ${selectedRecord ? "lg:grid-cols-[minmax(0,1fr)_350px]" : "grid-cols-1"}`}>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_355px]">
           <div className="space-y-3 min-w-0">
             {/* Filter Bar */}
             <div className="qx-card flex flex-wrap items-center gap-2 p-3">
@@ -195,92 +197,146 @@ export function QuantDiagnostics() {
             </div>
 
             {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
-            {(!accounts || (account && !records)) && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-            {((accounts?.data && !account) || rows?.length === 0) && <p className="qx-card p-6 text-center text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
 
-            {!!rows?.length && (
-              <div className="qx-card overflow-hidden">
-                <div className="flex items-center justify-between border-b border-hairline px-4 py-2.5 text-xs">
-                  <span className="font-semibold text-ink">{qtr("Live Log Stream", "实时日志流")} ({total})</span>
-                  <span className="inline-flex items-center gap-1.5 text-success">
-                    <span className={`inline-block size-2 rounded-full ${live ? "bg-success" : "bg-ink-tertiary"}`} />
-                    {live ? qtr("Stream active", "实时连接正常") : qtr("Snapshot mode", "快照模式")}
-                  </span>
-                </div>
-                <div className="overflow-auto">
-                  <table className="w-full text-start text-xs sm:text-sm">
-                    <thead className="bg-panel text-ink-secondary">
-                      <tr>
-                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsTime")}</th>
-                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsLevel")}</th>
-                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsSource")}</th>
-                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsTarget")}</th>
-                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsState")}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-hairline">
-                      {rows.map((record) => {
-                        const isSelected = selectedRecord?.id === record.id && selectedRecord.source === record.source;
-                        return (
-                          <tr
-                            key={record.source + ":" + record.id}
-                            className={`cursor-pointer transition hover:bg-raised/70 ${isSelected ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}
-                            onClick={() => setSelectedRecord(isSelected ? null : { id: record.id, source: record.source })}
-                          >
-                            <td className="whitespace-nowrap p-3 font-mono text-xs text-ink-secondary">{time.format(record.observed_at * 1000)}</td>
-                            <td className="p-3">
-                              <span className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${levelClass(record.level)}`} translate="no">{record.level}</span>
-                            </td>
-                            <td className="p-3 font-medium text-ink" translate="no">{record.source}</td>
-                            <td className="min-w-44 break-all p-3 text-ink-secondary" translate="no">
-                              <span className="text-ink">{record.target_type}</span> · {record.target_id}
-                              {record.latency_ms != null && <span className="ms-2 font-mono text-xs text-accent-text">{record.latency_ms} ms</span>}
-                            </td>
-                            <td className="min-w-44 break-words p-3">
-                              <span className="font-medium text-ink" translate="no">{record.state}</span>
-                              {(record.error_code || record.reason) && <p className="text-xs text-ink-secondary">{record.error_code ?? record.reason}</p>}
-                              {record.snapshot_id && account && (
-                                <a className="mt-1 inline-block text-xs text-accent-text underline" onClick={(e) => e.stopPropagation()}
-                                  href={quantHref("collection", account.id) + "&snapshot=" + encodeURIComponent(record.snapshot_id)}>
-                                  {t("collection.timelineSnapshot")}
-                                </a>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                {records?.data && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2.5 text-xs text-ink-secondary">
-                    <span>{total ? offset + 1 : 0}–{Math.min(offset + 25, total)} / {total} · {t("quant.diagnosticsPersistedOnly")}</span>
-                    <div className="flex items-center gap-2">
-                      <button type="button" className={CONTROL} disabled={offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 25))}>{t("strategy.previous")}</button>
-                      <button type="button" className={CONTROL} disabled={offset + 25 >= total} onClick={() => setOffset((n) => n + 25)}>{t("strategy.next")}</button>
-                    </div>
-                  </div>
-                )}
+            <div className="qx-card overflow-hidden">
+              <div className="flex items-center justify-between border-b border-hairline px-4 py-2.5 text-xs">
+                <span className="font-semibold text-ink">{qtr("Live Log Stream", "实时日志流")} ({total})</span>
+                <span className="inline-flex items-center gap-1.5 text-success">
+                  <span className={`inline-block size-2 rounded-full ${live ? "bg-success" : "bg-ink-tertiary"}`} />
+                  {live ? qtr("Stream active", "实时推送已连接") : qtr("Snapshot mode", "快照模式")}
+                </span>
               </div>
-            )}
+              <div className="overflow-auto">
+                <table className="w-full text-start text-xs sm:text-sm">
+                  <thead className="bg-panel text-ink-secondary">
+                    <tr>
+                      <th scope="col" className="p-3 text-start">{t("quant.diagnosticsTime")}</th>
+                      <th scope="col" className="p-3 text-start">{t("quant.diagnosticsLevel")}</th>
+                      <th scope="col" className="p-3 text-start">{t("quant.diagnosticsSource")}</th>
+                      <th scope="col" className="p-3 text-start">{t("quant.diagnosticsTarget")}</th>
+                      <th scope="col" className="p-3 text-start">{t("quant.diagnosticsState")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {rows?.length ? rows.map((record) => {
+                      const isSelected = activeRow?.id === record.id && activeRow?.source === record.source;
+                      return (
+                        <tr
+                          key={record.source + ":" + record.id}
+                          className={`cursor-pointer transition hover:bg-raised/70 ${isSelected ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}
+                          onClick={() => setSelectedRecord({ id: record.id, source: record.source })}
+                        >
+                          <td className="whitespace-nowrap p-3 font-mono text-xs text-ink-secondary">{time.format(record.observed_at * 1000)}</td>
+                          <td className="p-3">
+                            <span className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${levelClass(record.level)}`} translate="no">{record.level}</span>
+                          </td>
+                          <td className="p-3 font-medium text-ink" translate="no">{record.source}</td>
+                          <td className="min-w-44 break-all p-3 text-ink-secondary" translate="no">
+                            <span className="text-ink">{record.target_type}</span> · {record.target_id}
+                            {record.latency_ms != null && <span className="ms-2 font-mono text-xs text-accent-text">{record.latency_ms} ms</span>}
+                          </td>
+                          <td className="min-w-44 break-words p-3">
+                            <span className="font-medium text-ink" translate="no">{record.state}</span>
+                            {(record.error_code || record.reason) && <p className="text-xs text-ink-secondary">{record.error_code ?? record.reason}</p>}
+                            {record.snapshot_id && account && (
+                              <a className="mt-1 inline-block text-xs text-accent-text underline" onClick={(e) => e.stopPropagation()}
+                                href={quantHref("collection", account.id) + "&snapshot=" + encodeURIComponent(record.snapshot_id)}>
+                                {t("collection.timelineSnapshot")}
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    }) : (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-xs text-ink-tertiary">
+                          {(!accounts || (account && !records)) ? t("factor.loading") : t("strategy.evidenceEmpty")}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2.5 text-xs text-ink-secondary">
+                <span>{total ? offset + 1 : 0}–{Math.min(offset + 25, total)} / {total} · {t("quant.diagnosticsPersistedOnly")}</span>
+                <div className="flex items-center gap-2">
+                  <button type="button" className={CONTROL} disabled={offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 25))}>{t("strategy.previous")}</button>
+                  <button type="button" className={CONTROL} disabled={offset + 25 >= total} onClick={() => setOffset((n) => n + 25)}>{t("strategy.next")}</button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          {selectedRecord && (
-            <aside className="qx-card flex flex-col gap-3 p-4">
-              <div className="flex items-center justify-between border-b border-hairline pb-2">
-                <h3 className="text-sm font-semibold text-ink">{qtr("Log Detail & Trace", "日志详情与链路追踪")}</h3>
-                <button type="button" className="text-xs text-ink-secondary hover:text-ink" onClick={() => setSelectedRecord(null)}>{t("sharedMemory.quantRevokeCancel")}</button>
-              </div>
-              <p className="font-mono text-xs text-accent-text" translate="no">{selectedRecord.source} · {selectedRecord.id}</p>
-              {detail?.error && <p className="text-xs text-danger">{detail.error}</p>}
-              {!detail && <p className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
-              {detail?.data && (
-                <pre className="max-h-[460px] flex-1 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-inset p-3 font-mono text-xs text-ink-secondary">
-                  {JSON.stringify(detail.data, null, 2)}
-                </pre>
+          {/* Always-Docked Right Detail & Execution Trace Drawer matching v17_05_system_logs.png */}
+          <aside className="qx-card flex flex-col gap-3 p-4">
+            <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+              <h3 className="text-sm font-semibold text-ink">{qtr("Log Detail & Trace", "日志详情与链路追踪")}</h3>
+              {activeRow && (
+                <span className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${levelClass(activeRow.level)}`} translate="no">{activeRow.level}</span>
               )}
-            </aside>
-          )}
+            </div>
+
+            {activeRow ? (
+              <>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-ink" translate="no">{activeRow.target_type} · {activeRow.state}</p>
+                  <p className="font-mono text-xs text-ink-tertiary">{time.format(activeRow.observed_at * 1000)}</p>
+                </div>
+
+                <div className="rounded-lg border border-hairline bg-control p-3 text-xs">
+                  <h4 className="mb-1.5 font-semibold text-ink">{qtr("Event Summary", "事件详情")}</h4>
+                  <p className="leading-relaxed text-ink-secondary break-words">
+                    {activeRow.reason || activeRow.error_code || `${activeRow.source} → ${activeRow.target_type} (${activeRow.state})`}
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-hairline bg-control p-3 text-xs">
+                  <h4 className="mb-2 font-semibold text-ink">{qtr("Execution Trace", "关联执行链路")}</h4>
+                  <ol className="space-y-2 border-s border-hairline ps-3">
+                    <li><span className="font-mono text-ink-tertiary">{time.format(activeRow.observed_at * 1000)}</span> · <span className="text-ink">{activeRow.source}</span></li>
+                    <li><span className="text-accent-text font-medium">{activeRow.target_type}</span> · <span className="text-ink-secondary">{activeRow.target_id}</span></li>
+                    <li><span className="text-success font-medium">{activeRow.state}</span>{activeRow.latency_ms != null ? ` (${activeRow.latency_ms} ms)` : ""}</li>
+                  </ol>
+                </div>
+
+                <div className="rounded-lg border border-hairline bg-control p-3 text-xs">
+                  <h4 className="mb-2 font-semibold text-ink">{qtr("Structured Fields", "结构化字段")}</h4>
+                  <dl className="grid grid-cols-[84px_1fr] gap-y-1.5">
+                    <dt className="text-ink-tertiary">{t("quant.diagnosticsSource")}</dt><dd className="font-mono text-ink" translate="no">{activeRow.source}</dd>
+                    <dt className="text-ink-tertiary">{t("quant.diagnosticsState")}</dt><dd className="font-mono text-ink" translate="no">{activeRow.state}</dd>
+                    <dt className="text-ink-tertiary">{qtr("Latency", "耗时")}</dt><dd className="font-mono text-ink">{activeRow.latency_ms != null ? `${activeRow.latency_ms} ms` : "—"}</dd>
+                    <dt className="text-ink-tertiary">{t("quant.account")}</dt><dd className="text-ink">{account?.name ?? "—"}</dd>
+                  </dl>
+                </div>
+
+                {detail?.data && (
+                  <details className="rounded-lg border border-hairline bg-control p-2.5 text-xs">
+                    <summary className="cursor-pointer font-medium text-ink-secondary">{qtr("Raw Payload", "查看原始详情负载")}</summary>
+                    <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-ink-secondary">
+                      {JSON.stringify(detail.data, null, 2)}
+                    </pre>
+                  </details>
+                )}
+
+                <div className="mt-auto grid grid-cols-3 gap-2 pt-1">
+                  <button type="button" className={`${CONTROL} px-2 text-xs`} onClick={() => void navigator.clipboard?.writeText(JSON.stringify(detail?.data ?? activeRow, null, 2))}>
+                    {qtr("Copy", "复制日志")}
+                  </button>
+                  <a href={quantHref("collection")} className={`${CONTROL} inline-flex items-center justify-center px-2 text-xs`}>{qtr("Data Flow", "数据流")}</a>
+                  <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-2 text-xs font-medium" onClick={() => setActiveTab("system")}>
+                    {qtr("Diagnose", "按需诊断")}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-1 flex-col justify-between gap-4 py-6 text-center text-xs text-ink-tertiary">
+                <p>{qtr("Select any log entry from the live stream to inspect its execution trace and structured fields.", "点击左侧日志流任意记录查看执行链路与结构化字段。")}</p>
+                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-xs font-medium" onClick={() => setActiveTab("system")}>
+                  {qtr("Open On-Demand System Diagnostics", "打开按需技术诊断")}
+                </button>
+              </div>
+            )}
+          </aside>
         </div>
       )}
 

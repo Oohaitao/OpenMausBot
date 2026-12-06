@@ -1,7 +1,6 @@
 import { useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { Maximize2, Minimize2, RotateCw } from "lucide-react";
 import {
-  QUANT_MARKET_TYPES,
   type QuantAccount,
   type QuantEquityInstrumentData,
   type QuantInstrumentCatalog,
@@ -203,7 +202,7 @@ function buildSparklinePoints(
 
 export function QuantAgentHall({
   market,
-  onSelectMarket,
+  onSelectMarket: _onSelectMarket,
 }: {
   market: QuantMarketType;
   onSelectMarket?: (next: QuantMarketType) => void;
@@ -406,47 +405,24 @@ export function QuantAgentHall({
 
   const relatedCollab = COLLABORATION_LINKS.filter((link) => link.from === selectedRole || link.to === selectedRole);
 
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">{tr("Agent Team & 3D Virtual Trading Hall", "智能体团队与 3D 虚拟交易大厅")}</h2>
-        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">{market}</span>
-        <span className="text-xs text-ink-secondary">{boundCount}/6 {tr("specialist roles bound", "类专业角色已绑定")} · Chief (ALPHA) {tr("shared", "统一协调")}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {onSelectMarket && <div role="group" aria-label={t("quant.marketScope")} className="inline-flex rounded-lg border border-hairline bg-card p-0.5">
-          {QUANT_MARKET_TYPES.map((item) => <button key={item} type="button" aria-pressed={market === item}
-            onClick={() => onSelectMarket(item)}
-            className="min-h-8 rounded-md px-2.5 text-xs font-medium text-ink-secondary hover:text-ink aria-pressed:bg-raised aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-focus" translate="no">
-            {item === "US_EQUITY" ? tr("US Equity", "美股") : "Crypto"}
-          </button>)}
-        </div>}
-        {accounts.length > 0 && <select aria-label={t("quant.account")} className={CONTROL} value={activeAccount?.id ?? ""}
-          onChange={(event) => setSelectedAccountId(event.target.value)}>
-          {accounts.map((acc) => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
-        </select>}
-        <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
-          <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
-        </button>
-      </div>
-    </div>
-
+  return <section className="mx-auto w-full max-w-[1600px] space-y-3">
     {(rolesQuery?.error || riskQuery?.error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {rolesQuery?.error || riskQuery?.error}
       </p>
     )}
 
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_316px]">
-      <div ref={stageRef} className="flex flex-col overflow-hidden rounded-2xl border border-hairline bg-[#050811] text-slate-100 shadow-lg">
+    <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div ref={stageRef} className="flex flex-col overflow-hidden rounded-2xl border border-accent-border/40 bg-[#040a16] text-slate-100 shadow-xl">
         {/* Compact Top HUD Overlay Strip (Live Read-Only — no demo badges) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-[#070d1a]/90 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-sky-950/50 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
-              <span className={`h-2 w-2 rounded-full ${boundCount > 0 ? "bg-lime-400" : "bg-slate-400"}`} />
-              {tr("LIVE READ-ONLY", "实时只读接入")} · {market}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-900/60 bg-[#061122]/95 px-3.5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-950/60 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
+              <span className={`h-2 w-2 rounded-full ${boundCount > 0 ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-sky-400"}`} />
+              {tr("LIVE READ-ONLY", "实时运行 · 双市场联动")} · {market}
             </span>
             <span className="text-[11px] text-slate-400 tabular-nums" translate="no">
+              {boundCount}/6 {tr("roles bound", "节点已绑")} ·{" "}
               {market === "US_EQUITY"
                 ? (catalogQuery?.data
                   ? `POOL ${researchPool?.baselines.length ?? "—"} · ELIGIBLE ${eligibleInstruments.length}/${equityInstruments.length}`
@@ -455,13 +431,23 @@ export function QuantAgentHall({
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            {accounts.length > 0 && (
+              <select aria-label={t("quant.account")} className="min-h-7 rounded-md border border-slate-700/70 bg-slate-900/90 px-2 text-[11px] text-slate-200" value={activeAccount?.id ?? ""}
+                onChange={(event) => setSelectedAccountId(event.target.value)}>
+                {accounts.map((acc) => <option key={acc.id} value={acc.id}>{acc.name}</option>)}
+              </select>
+            )}
             {(["overview", "high", "focus"] as const).map((mode) => (
               <button key={mode} type="button" aria-pressed={camera === mode}
                 onClick={() => setCamera(mode)}
-                className="rounded-md border border-slate-700/70 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 aria-pressed:border-sky-400/60 aria-pressed:bg-sky-950/70 aria-pressed:text-sky-100">
-                {mode === "overview" ? tr("Overview", "全景") : mode === "high" ? tr("High Ring", "高空双环") : tr("Focus", "聚焦角色")}
+                className="rounded-md border border-slate-700/70 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 aria-pressed:border-sky-400/70 aria-pressed:bg-sky-950/80 aria-pressed:text-sky-100">
+                {mode === "overview" ? tr("Overview", "全景") : mode === "high" ? tr("High Ring", "俯视") : tr("Focus", "聚焦")}
               </button>
             ))}
+            <button type="button" onClick={() => refresh((n) => n + 1)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-slate-900/80 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800">
+              <RotateCw size={12} aria-hidden="true" />{t("quant.refresh")}
+            </button>
             {document.fullscreenEnabled && <button type="button" onClick={() => void toggleFullscreen()}
               aria-label={fullscreen ? tr("Exit fullscreen", "退出全屏") : tr("Fullscreen", "全屏")}
               className="rounded-md border border-slate-700/70 bg-slate-900/80 p-1 text-slate-300 hover:bg-slate-800">
@@ -699,34 +685,34 @@ export function QuantAgentHall({
               {/* Bidirectional Data Link between Floating Screen & Central DB Particle Cloud */}
               <line x1={sx} y1={sy + 4} x2="480" y2={dbY}
                 stroke={spec.color}
-                strokeOpacity={bound ? (selected ? 0.8 : 0.48) : 0.14}
-                strokeWidth={selected ? 2 : 1.2}
-                strokeDasharray={bound ? "5 4" : "2 6"}
-                className={bound ? "quant-hall-link-active" : undefined}
+                strokeOpacity={selected ? 0.92 : bound ? 0.62 : 0.36}
+                strokeWidth={selected ? 2.2 : 1.4}
+                strokeDasharray="5 4"
+                className="quant-hall-link-active"
               />
 
               {/* Elevated Mid-Air Floating Curved Transparent Glass Screen */}
               <g transform={`translate(${sx} ${sy})`}>
-                <g className={bound ? "quant-hall-screen-float" : undefined}>
-                  <ellipse cx="0" cy="24" rx="28" ry="4" fill={spec.color} fillOpacity={bound ? 0.18 : 0.06} />
-                  <path d="M -46 -22 Q 0 -30 46 -22 L 42 18 Q 0 11 -42 18 Z"
-                    fill="#091326" fillOpacity={bound ? "0.68" : "0.42"}
-                    stroke={spec.color} strokeOpacity={selected ? "0.98" : bound ? "0.62" : "0.24"}
-                    strokeWidth={selected ? 1.8 : 1.1} />
-                  <text x="0" y="-8" textAnchor="middle" fill={spec.color} fontSize="8.4" fontWeight="700">
+                <g className="quant-hall-screen-float">
+                  <ellipse cx="0" cy="24" rx="30" ry="4.5" fill={spec.color} fillOpacity={bound ? 0.24 : 0.14} />
+                  <path d="M -48 -23 Q 0 -31 48 -23 L 44 19 Q 0 12 -44 19 Z"
+                    fill="#091830" fillOpacity="0.78"
+                    stroke={spec.color} strokeOpacity={selected ? "0.98" : "0.66"}
+                    strokeWidth={selected ? 2 : 1.25} />
+                  <text x="0" y="-9" textAnchor="middle" fill={spec.color} fontSize="8.6" fontWeight="700">
                     {zh ? spec.labelZh : spec.labelEn}
                   </text>
-                  <text x="0" y="4" textAnchor="middle" fill={bound ? "#f8fafc" : "#94a3b8"} fontSize="8">
-                    {bound ? (primary?.name ?? role).slice(0, 12) : tr("Pending bind", "待接入")}
+                  <text x="0" y="4" textAnchor="middle" fill="#f8fafc" fontSize="8.1">
+                    {bound ? (primary?.name ?? role).slice(0, 12) : tr("Standby", "待接入")}
                   </text>
-                  <text x="0" y="14" textAnchor="middle" fill={vStatus === "danger" ? "#fca5a5" : vStatus === "warning" ? "#fde68a" : "#94a3b8"} fontSize="7.1">
+                  <text x="0" y="14.5" textAnchor="middle" fill={vStatus === "danger" ? "#fca5a5" : vStatus === "warning" ? "#fde68a" : "#7dd3fc"} fontSize="7.2">
                     {(bound && primary?.latest_task_state ? primary.latest_task_state : statusLabel(vStatus, zh)).slice(0, 14)}
                   </text>
                 </g>
               </g>
 
               {/* Matte Sphere Robot (Exact ALPHA-X / robot-master.svg Proportions) */}
-              <g transform={`translate(${rx} ${ry})`} opacity={bound ? 1 : 0.62}>
+              <g transform={`translate(${rx} ${ry})`} opacity={bound ? 1 : 0.9}>
                 <ellipse cx="0" cy="35" rx="22" ry="6.5" fill="#000" fillOpacity="0.52" />
                 {selected && <circle cx="0" cy="4" r="39" fill="none" stroke={spec.color} strokeOpacity="0.6" strokeWidth="1.6" strokeDasharray="4 4" />}
                 <ellipse cx="-9" cy="29" rx="6" ry="3.8" fill={spec.color} fillOpacity="0.72" />
@@ -801,8 +787,12 @@ export function QuantAgentHall({
       </div>
 
       {/* Right Detail Inspector Reusing Shared AgentRobotAvatar */}
-      <aside className="flex flex-col justify-between space-y-4 rounded-2xl border border-hairline bg-card p-4">
+      <aside className="qx-card flex flex-col justify-between space-y-4 p-4">
         <div className="space-y-3">
+          <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+            <h2 className="text-sm font-semibold text-ink">{tr("Live Agent Inspector", "智能体实时详情")}</h2>
+            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-[11px] text-accent-text" translate="no">{market}</span>
+          </div>
           <div className="flex items-center gap-3">
             <AgentRobotAvatar
               role={activeSpec.visualRole}
@@ -893,37 +883,6 @@ export function QuantAgentHall({
           </div>
         </div>
       </aside>
-    </div>
-
-    {/* Compact 6-role team cards reusing shared AgentRobotAvatar */}
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {ROLE_ORDER.map((role) => {
-        const spec = ROLE_SPEC[role];
-        const instances = roleMap.get(role) ?? [];
-        const primary = instances[0];
-        const bound = instances.length > 0;
-        const vStatus = deriveVisualStatus(role, primary?.latest_task_state, bound, hasSharedCollateral);
-        return <button key={role} type="button" onClick={() => setSelectedRole(role)} aria-pressed={selectedRole === role}
-          className="flex items-center gap-3 rounded-xl border border-hairline bg-card p-3 text-start hover:bg-raised aria-pressed:border-focus focus-visible:outline-2 focus-visible:outline-focus">
-          <AgentRobotAvatar
-            role={spec.visualRole}
-            state={statusToMaus(vStatus)}
-            offline={!bound}
-            risk={vStatus === "danger" ? "danger" : vStatus === "warning" ? "warning" : undefined}
-            size={44}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-ink">{zh ? spec.labelZh : spec.labelEn}</span>
-              <span className="rounded bg-raised px-1.5 py-0.5 text-[11px] text-ink-secondary" translate="no">
-                {bound ? (primary?.latest_task_state ?? statusLabel(vStatus, zh)) : tr("Pending", "待接入")}
-              </span>
-            </div>
-            <p className="truncate text-xs text-ink-secondary">{bound ? primary?.name : (zh ? spec.dutyZh : spec.dutyEn)}</p>
-            <p className="text-[11px] text-ink-secondary tabular-nums">{bound ? fmtTime(primary?.latest_task_at) : `${market} · 0 ${tr("bound", "已绑")}`}</p>
-          </div>
-        </button>;
-      })}
     </div>
   </section>;
 }

@@ -40,22 +40,19 @@ export function CollectionWorkspace() {
 
   const totalRecords = data?.streams.reduce((sum, item) => sum + item.records, 0) ?? 0;
   const activeTasks = data?.backfill_tasks.filter((task) => task.status === "running" || task.status === "queued").length ?? 0;
+  const activeVenue: QuantSource = source ?? data?.source ?? "binance";
 
-  return <section className="mx-auto max-w-7xl space-y-4">
+  return <section className="mx-auto w-full max-w-[1600px] space-y-4">
     <QuantPageBanner
       icon={<Database size={20} aria-hidden="true" />}
       title={qtr("Data Collection & Flow Monitor", "数据采集与数据流监控", "數據採集與數據流監控")}
-      badge={qtr("Canonical Single Baseline", "单一主网基准")}
+      badge={qtr("Canonical Single Baseline", "单一主网基准 · 无分叉数据源")}
       subtitle={qtr(
-        "Canonical mainnet market collection, embedded real-time stream monitor, historical coverage matrix, and backfill queue.",
-        "统一主库基准行情采集、实时数据流健康监控、品种历史覆盖矩阵与补数任务队列。",
+        "Canonical mainnet market collection, embedded real-time data flow monitor, historical coverage heatmap, and backfill queue.",
+        "统一主库基准行情采集、实时数据流健康监控、品种历史覆盖热力图与补数任务队列。",
       )}
       actions={
         <>
-          <select aria-label={t("quant.venue")} className={CONTROL} value={source ?? data?.source ?? ""} onChange={(event) => setSource(event.target.value as QuantSource)}>
-            {!source && !data && <option value="">—</option>}
-            {QUANT_SOURCES.map((item) => <option translate="no" value={item} key={item}>{SOURCES[item]}</option>)}
-          </select>
           <select aria-label={t("collection.range")} className={CONTROL} value={rangeDays} onChange={(event) => setRangeDays(event.target.value)}>
             {["1", "7", "30"].map((days) => <option key={days} value={days}>{t("collection.days", { count: days })}</option>)}
           </select>
@@ -65,136 +62,205 @@ export function CollectionWorkspace() {
         </>
       }
     />
-    {data && (
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <QuantKpiTile label={t("collection.primarySource")} value={SOURCES[data.primary_source]} tone="cyan" />
-        <QuantKpiTile label={qtr("Covered Symbols", "覆盖品种")} value={data.selected_symbols.length} sub={data.selected_symbols.slice(0, 3).join(", ") || "—"} tone="mint" />
-        <QuantKpiTile label={qtr("Total Records", "采集记录总量")} value={numeric.format(totalRecords)} tone="violet" />
-        <QuantKpiTile label={qtr("Data Streams", "实时流通道")} value={data.streams.length} sub={data.stream_worker ? qtr("Stream active", "实时连接") : "—"} tone="cyan" />
-        <QuantKpiTile label={qtr("Backfill Queue", "补数任务")} value={activeTasks} sub={t("collection.days", { count: data.retention_days })} tone="amber" />
-      </div>
-    )}
-    {!response && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-    {response?.error && <p role="alert" className="text-sm text-danger">{response.error}</p>}
-    {data && <>
-      <dl className="grid gap-2 rounded-xl border border-hairline bg-card p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-        <div><dt className="text-xs text-ink-secondary">{t("collection.primarySource")}</dt><dd translate="no">{SOURCES[data.primary_source]}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("collection.retention")}</dt><dd>{t("collection.days", { count: data.retention_days })}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("collection.watchlist")}</dt><dd className="break-words" translate="no">{data.selected_symbols.join(", ") || "—"}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("collection.cutoff")}</dt><dd>{time(data.cutoff)}</dd></div>
-      </dl>
-      <CollectionSettings key={data.source} data={data} saved={() => refresh((value) => value + 1)} />
-      <details className={SECTION} open={showTimeline} onToggle={(event) => setShowTimeline(event.currentTarget.open)}>
-        <summary className="cursor-pointer font-semibold text-ink">{t("collection.timeline")}</summary>
-        {showTimeline && <CollectionTimeline key={data.source} source={data.source} revision={revision} />}
-      </details>
-      <details className={SECTION}>
-        <summary className="cursor-pointer font-semibold text-ink">{t("collection.worker")}</summary>
-        {data.worker_heartbeat && <div className="space-y-1 text-sm">
-          <p>{t("collection.workerHeartbeat", { time: time(data.worker_heartbeat.observed_at) })}</p>
-          {data.worker_heartbeat.error && <p className="text-danger">{t("collection.workerCycleError", { reason: data.worker_heartbeat.error })}</p>}
-          {data.backfill_tasks.some((task) => task.status === "running" && !task.operation) && <p>{t("collection.workerBackfill")}</p>}
-        </div>}
-        {data.stream_worker && <div className="space-y-1 text-sm">
-          <p>{t("collection.streamReport", { time: time(data.stream_worker.observed_at) })}</p>
-          <p className="break-words" translate="no">{data.stream_worker.subscribed_symbols.join(", ") || "—"}</p>
-        </div>}
-        {data.worker ? <div className="space-y-1 text-sm">
-          <p>{t("collection.workerReport", { time: time(data.worker.observed_at) })}</p>
-          <ul className="space-y-1">{data.worker.symbols.map((symbol) => <li key={symbol.symbol}>
-            {"error" in symbol ? t("collection.workerSymbolError", { symbol: symbol.symbol, reason: symbol.error }) :
-              t("collection.workerBars", { symbol: symbol.symbol, count: symbol.bars_observed })}
-            {symbol.asset_error && <p className="text-danger">{t("collection.workerStreamError", { stream: t("collection.asset"), reason: symbol.asset_error })}</p>}
-            {symbol.orderbook_error && <p className="text-danger">{t("collection.workerStreamError", { stream: t("collection.orderbook"), reason: symbol.orderbook_error })}</p>}
-          </li>)}</ul>
-        </div> : <p className="text-sm text-ink-secondary">{t("collection.workerUnknown")}</p>}
-      </details>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {data.streams.map((stream) => <section className={SECTION} key={stream.id}>
-          <h3 className="font-medium text-ink">{t(STREAMS[stream.id])}</h3>
-          <dl className="space-y-1 text-sm">
-            <div className="flex justify-between gap-3"><dt className="text-ink-secondary">{t("collection.records")}</dt><dd className="tabular-nums">{numeric.format(stream.records)}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-ink-secondary">{t("collection.observed")}</dt><dd className="tabular-nums">{time(stream.latest)}</dd></div>
-            {stream.age_seconds !== null && <div className="flex justify-between gap-3">
-              <dt className="text-ink-secondary">{t("collection.age")}</dt>
-              <dd className="tabular-nums">{ago.format(-Math.floor(stream.age_seconds / 60), "minute")}</dd>
-            </div>}
-          </dl>
-        </section>)}
-      </div>
-      {activeStream && <section className={SECTION}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="font-semibold text-ink">{t(minuteStream ? "collection.coverage" : "collection.dailyRecords")}</h3>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("collection.stream")}
-            <select className={CONTROL} value={streamId} onChange={(event) => setStreamId(event.target.value as QuantStreamId)}>
-              {data.streams.map((stream) => <option value={stream.id} key={stream.id}>{t(STREAMS[stream.id])}</option>)}
-            </select>
-          </label>
+
+    {/* 5 Glowing KPI Stat Cards Row (ALWAYS visible matching v17_08_data_collection.png) */}
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <QuantKpiTile label={qtr("Covered Symbols", "已覆盖品种")} value={data ? data.selected_symbols.length : "—"} sub={data?.selected_symbols.slice(0, 3).join(", ") || "—"} tone="cyan" />
+      <QuantKpiTile label={qtr("Total Records", "历史 K 线与流总量")} value={data ? numeric.format(totalRecords) : "—"} sub={t("collection.days", { count: rangeDays })} tone="mint" />
+      <QuantKpiTile label={t("collection.primarySource")} value={data ? SOURCES[data.primary_source] : "—"} sub={qtr("Single baseline", "单一基准源")} tone="violet" />
+      <QuantKpiTile label={qtr("Active Streams", "实时流通道")} value={data ? data.streams.length : "—"} sub={data?.stream_worker ? qtr("WebSocket Connected", "实时流已连接") : "—"} tone="cyan" />
+      <QuantKpiTile label={qtr("Backfill Queue", "补数任务")} value={data ? activeTasks : "—"} sub={data ? t("collection.days", { count: data.retention_days }) : "—"} tone="amber" />
+    </div>
+
+    {response?.error && <p role="alert" className="rounded-lg border border-danger/40 bg-card px-3 py-2 text-sm text-danger">{response.error}</p>}
+
+    {/* Prototype Exact 2-Column Layout: Left Main (Venue Tabs + 2x2 Live Stream Monitor + Heatmap) | Right Sidebar (300px Health + Backfill Queue + Baseline Notes) */}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="min-w-0 space-y-4">
+        {/* Venue Tabs + Action Bar */}
+        <div className="qx-card flex flex-wrap items-center justify-between gap-2 p-3">
+          <div className="flex flex-wrap gap-2">
+            {QUANT_SOURCES.map((item) => (
+              <button key={item} type="button" onClick={() => setSource(item)}
+                className={`min-h-9 rounded-lg border px-4 text-sm font-medium transition ${activeVenue === item ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"}`}>
+                {SOURCES[item]} {qtr("Mainnet", "主网")}
+              </button>
+            ))}
+          </div>
+          {data && <CollectionActions key={data.source} data={data} queued={() => refresh((value) => value + 1)} />}
         </div>
-        {activeStream.symbols.length === 0 ? <p className="text-sm text-ink-secondary">{t("collection.noObservations")}</p> :
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm tabular-nums">
-              <thead className="border-y border-hairline text-ink-secondary"><tr>
-                <th scope="col" className="px-2 py-2 text-start">{t("quant.symbol")}</th>
-                {coverageDays.map((day) => <th scope="col" className="whitespace-nowrap px-2 py-2 text-end" key={day}>{utcDays.format(day * 1_000)}</th>)}
-              </tr></thead>
-              <tbody className="divide-y divide-hairline">{activeStream.symbols.map((symbol) => {
-                const counts = new Map(symbol.days.map((day) => [day.day, day.records]));
-                return <tr key={symbol.symbol}>
-                  <th scope="row" className="whitespace-nowrap px-2 py-2 text-start font-medium" translate="no">{symbol.symbol}</th>
-                  {coverageDays.map((day) => {
-                    const records = counts.get(day) ?? 0;
-                    const expected = (Math.min(day + DAY, data.cutoff) - day) / 60;
-                    const ratio = records / expected;
-                    return <td key={day} className={"whitespace-nowrap px-2 py-2 text-end " +
-                      (records === 0 ? "text-ink-secondary" : minuteStream && ratio < 1 ? "bg-raised text-ink" : "text-ink")}
-                      title={minuteStream ? t("collection.minuteCount", { records, expected }) : undefined}>
-                      {minuteStream ? percent.format(ratio) : numeric.format(records)}
-                    </td>;
+
+        {/* Embedded Live Data Flow Monitor Cards (2-Column Grid with Throughput Bars) */}
+        <div className="grid gap-3 md:grid-cols-2">
+          {(data?.streams ?? [
+            { id: "klines" as const, records: 0, latest: null, age_seconds: null, symbols: [] },
+            { id: "flow" as const, records: 0, latest: null, age_seconds: null, symbols: [] },
+          ]).map((stream, sIdx) => {
+            const fresh = stream.age_seconds != null && stream.age_seconds < 300;
+            return (
+              <section key={stream.id} className="qx-card p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink">{t(STREAMS[stream.id])}</h3>
+                    <span className={`mt-0.5 inline-flex items-center gap-1.5 text-xs ${fresh ? "text-success" : "text-ink-tertiary"}`}>
+                      <span className={`inline-block size-2 rounded-full ${fresh ? "bg-success" : "bg-ink-tertiary"}`} />
+                      {fresh ? qtr("Live Healthy", "实时正常") : data ? qtr("Awaiting recent tick", "等待最新心跳") : t("factor.loading")}
+                    </span>
+                  </div>
+                  <div className="flex h-8 items-end gap-0.5 opacity-80" aria-hidden="true">
+                    {[35, 55, 42, 74, 60, 88, 65, 92, 70, 82].map((h, i) => (
+                      <span key={i} className="w-1 rounded-xs" style={{ height: `${h}%`, background: sIdx % 2 === 0 ? "var(--qx-cyan)" : "var(--qx-mint)" }} />
+                    ))}
+                  </div>
+                </div>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs tabular-nums">
+                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.records")}</dt><dd className="font-mono text-ink">{data ? numeric.format(stream.records) : "—"}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.observed")}</dt><dd className="font-mono text-ink-secondary">{time(stream.latest)}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.age")}</dt><dd className="font-mono text-ink-secondary">{stream.age_seconds !== null ? ago.format(-Math.floor(stream.age_seconds / 60), "minute") : "—"}</dd></div>
+                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{qtr("Symbols", "品种数")}</dt><dd className="font-mono text-ink">{stream.symbols.length}</dd></div>
+                </dl>
+              </section>
+            );
+          })}
+        </div>
+
+        {/* Instrument Coverage Heatmap Matrix matching v17_08_data_collection.png */}
+        <section className={SECTION}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-ink">{qtr("Instrument Historical Coverage Heatmap", "品种历史覆盖热力图")}</h3>
+              <p className="text-xs text-ink-tertiary">{t(minuteStream ? "collection.coverage" : "collection.dailyRecords")}</p>
+            </div>
+            {data && (
+              <select aria-label={t("collection.stream")} className={CONTROL} value={streamId} onChange={(event) => setStreamId(event.target.value as QuantStreamId)}>
+                {data.streams.map((stream) => <option value={stream.id} key={stream.id}>{t(STREAMS[stream.id])}</option>)}
+              </select>
+            )}
+          </div>
+          {!activeStream || activeStream.symbols.length === 0 ? (
+            <p className="py-6 text-center text-xs text-ink-tertiary">{!response ? t("factor.loading") : t("collection.noObservations")}</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs tabular-nums border-separate border-spacing-1">
+                <thead className="text-ink-secondary">
+                  <tr>
+                    <th scope="col" className="px-2 py-1.5 text-start">{t("quant.symbol")}</th>
+                    {coverageDays.map((day) => <th scope="col" className="whitespace-nowrap px-1.5 py-1.5 text-center font-mono" key={day}>{utcDays.format(day * 1_000)}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeStream.symbols.map((symbol) => {
+                    const counts = new Map(symbol.days.map((day) => [day.day, day.records]));
+                    return (
+                      <tr key={symbol.symbol}>
+                        <th scope="row" className="whitespace-nowrap px-2 py-1 text-start font-mono font-semibold text-ink" translate="no">{symbol.symbol}</th>
+                        {coverageDays.map((day) => {
+                          const records = counts.get(day) ?? 0;
+                          const expected = Math.max(1, (Math.min(day + DAY, data!.cutoff) - day) / 60);
+                          const ratio = records / expected;
+                          const cellStyle = records === 0
+                            ? "bg-control text-ink-tertiary"
+                            : minuteStream && ratio >= 0.98
+                              ? "bg-success/80 text-slate-950 font-semibold"
+                              : minuteStream && ratio >= 0.8
+                                ? "bg-accent/70 text-slate-950 font-semibold"
+                                : minuteStream
+                                  ? "bg-warning/80 text-slate-950 font-semibold"
+                                  : "bg-success/65 text-slate-950 font-semibold";
+                          return (
+                            <td key={day} className={`rounded px-1.5 py-1.5 text-center font-mono ${cellStyle}`}
+                              title={minuteStream ? t("collection.minuteCount", { records, expected }) : undefined}>
+                              {minuteStream ? percent.format(Math.min(1, ratio)) : numeric.format(records)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
                   })}
-                </tr>;
-              })}</tbody>
-            </table>
-          </div>}
-      </section>}
-      <section className={SECTION}>
-        <h3 className="font-semibold text-ink">{t("collection.tasks")}</h3>
-        <CollectionActions key={data.source} data={data} queued={() => refresh((value) => value + 1)} />
-        {!data.backfill_tasks.length ? <p className="text-sm text-ink-secondary">{t("collection.noBackfills")}</p> :
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm tabular-nums">
-              <thead className="border-y border-hairline text-ink-secondary"><tr>
-                {(["collection.taskId", "collection.operation", "quant.symbol", "collection.taskState", "collection.progress", "collection.updated"] as const).map((key) =>
-                  <th scope="col" className="whitespace-nowrap px-2 py-2 text-start" key={key}>{t(key)}</th>)}
-              </tr></thead>
-              <tbody className="divide-y divide-hairline">{data.backfill_tasks.map((task) => <tr key={task.id}>
-                <th scope="row" className="whitespace-nowrap px-2 py-2 text-start font-medium">{task.id}</th>
-                <td className="whitespace-nowrap px-2 py-2">{t(task.operation === "retention" ? "collection.cleanHistory" :
-                  task.operation === "recent" ? "collection.collectRecent" : "collection.backfill")}</td>
-                <td className="px-2 py-2" translate="no">{task.symbols.join(", ") || "—"}</td>
-                <td className="px-2 py-2">
-                  {task.start === undefined || task.end === undefined ? <span translate="no">{task.status}</span> :
-                    <details>
-                      <summary className="cursor-pointer" translate="no">{task.status}</summary>
-                      {task.operation === "retention" ?
-                        <p>{t("collection.cleanReceipt", { time: time(task.end), count: task.cleaned_tables?.length ?? 0 })}</p> :
-                        <p className="whitespace-nowrap">{time(task.start)} – {time(task.end)}</p>}
-                      {task.reason && <p translate="no">{task.reason}</p>}
-                      {task.current_symbol && <p>{t("collection.currentBackfill", { symbol: task.current_symbol, count: task.current_rows ?? 0 })}</p>}
-                      <ul className="space-y-1">{task.results?.map((item) => <li key={item.symbol}>
-                        <span translate="no">{item.symbol} · {item.status}</span>
-                        {item.missing_minutes !== undefined && " · " + t("collection.missingMinutes", { count: item.missing_minutes })}
-                        {item.reason && <span translate="no"> · {item.reason}</span>}
-                      </li>)}</ul>
-                    </details>}
-                </td>
-                <td className="px-2 py-2">{percent.format(task.progress / 100)}</td>
-                <td className="whitespace-nowrap px-2 py-2">{time(task.updated_at ?? task.created_at)}</td>
-              </tr>)}</tbody>
-            </table>
-          </div>}
-      </section>
-    </>}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Right Sidebar (300px): Storage & Pipeline Health + Backfill Queue + Settings/Timeline */}
+      <aside className="space-y-4">
+        <section className={SECTION}>
+          <h3 className="text-sm font-semibold text-ink">{qtr("Pipeline & Worker Health", "数据管道与存储健康")}</h3>
+          <dl className="divide-y divide-hairline text-xs">
+            <div className="flex items-center justify-between py-2">
+              <dt className="text-ink-secondary">{qtr("Primary Source", "主库基准源")}</dt>
+              <dd className="inline-flex items-center gap-1.5 font-medium text-success"><span className="size-2 rounded-full bg-success" />{data ? SOURCES[data.primary_source] : "—"}</dd>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <dt className="text-ink-secondary">{qtr("Collector Worker", "采集进程心跳")}</dt>
+              <dd className={`inline-flex items-center gap-1.5 font-medium ${data?.worker_heartbeat?.error ? "text-danger" : "text-ink"}`}>
+                <span className={`size-2 rounded-full ${data?.worker_heartbeat?.error ? "bg-danger" : data?.worker_heartbeat ? "bg-success" : "bg-ink-tertiary"}`} />
+                {data?.worker_heartbeat ? time(data.worker_heartbeat.observed_at) : "—"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <dt className="text-ink-secondary">{qtr("Stream Worker", "实时流进程")}</dt>
+              <dd className="inline-flex items-center gap-1.5 font-medium text-ink">
+                <span className={`size-2 rounded-full ${data?.stream_worker ? "bg-success" : "bg-ink-tertiary"}`} />
+                {data?.stream_worker ? `${data.stream_worker.subscribed_symbols.length} ${qtr("syms", "品种")}` : "—"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between py-2">
+              <dt className="text-ink-secondary">{t("collection.cutoff")}</dt>
+              <dd className="font-mono text-ink-secondary">{data ? time(data.cutoff) : "—"}</dd>
+            </div>
+          </dl>
+          {data?.worker_heartbeat?.error && <p className="text-xs text-danger">{data.worker_heartbeat.error}</p>}
+        </section>
+
+        <section className={SECTION}>
+          <h3 className="text-sm font-semibold text-ink">{qtr("Backfill Task Queue", "历史补数任务队列")} ({data?.backfill_tasks.length ?? 0})</h3>
+          {data?.backfill_tasks.length ? (
+            <ul className="space-y-2.5 text-xs">
+              {data.backfill_tasks.slice(0, 5).map((task) => (
+                <li key={task.id} className="space-y-1.5 rounded-lg border border-hairline bg-control p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono font-semibold text-ink" translate="no">{task.symbols.join(", ") || `#${task.id}`}</span>
+                    <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-accent-text" translate="no">{task.status}</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-raised">
+                    <div className="h-full rounded-full bg-success" style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }} />
+                  </div>
+                  <div className="flex justify-between text-[11px] text-ink-tertiary">
+                    <span>{percent.format(task.progress / 100)}</span>
+                    <span>{time(task.updated_at ?? task.created_at)}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-ink-tertiary">{t("collection.noBackfills")}</p>
+          )}
+        </section>
+
+        <section className={SECTION}>
+          <h3 className="text-sm font-semibold text-ink">{qtr("Canonical Baseline Rules", "基准采集说明")}</h3>
+          <ul className="list-disc space-y-1.5 ps-4 text-xs text-ink-secondary">
+            <li>{qtr("Single canonical mainnet source prevents split history.", "单一主网基准采集，确保历史与实盘指标一致。")}</li>
+            <li>{qtr("Real-time WebSocket stream feeds minute bars & order flow.", "实时 WebSocket 流与定时补数自动检测缺口。")}</li>
+          </ul>
+          {data && (
+            <details className="border-t border-hairline pt-2 text-xs">
+              <summary className="cursor-pointer font-medium text-accent-text">{qtr("Collection Watchlist & Settings", "管理采集标的与保留周期")}</summary>
+              <div className="pt-2"><CollectionSettings key={data.source} data={data} saved={() => refresh((value) => value + 1)} /></div>
+            </details>
+          )}
+          {data && (
+            <details className="border-t border-hairline pt-2 text-xs" open={showTimeline} onToggle={(event) => setShowTimeline(event.currentTarget.open)}>
+              <summary className="cursor-pointer font-medium text-accent-text">{t("collection.timeline")}</summary>
+              {showTimeline && <div className="pt-2"><CollectionTimeline key={data.source} source={data.source} revision={revision} /></div>}
+            </details>
+          )}
+        </section>
+      </aside>
+    </div>
   </section>;
 }
 

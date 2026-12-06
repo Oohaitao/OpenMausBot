@@ -10,7 +10,6 @@ import { EquityCandlesChart, MarketChart } from "./MarketChart";
 import { useQuantMarket } from "./location";
 import { AssistantReports } from "./AssistantReports";
 import type { QuantEquityInstrumentData, QuantMarketChart, QuantPeriod } from "../../../shared/quant-market";
-import { QuantKpiTile, QuantPageBanner } from "./quant-ui";
 
 const CATALOG = ["signals", "pools"] as const;
 const HISTORY = ["items"] as const;
@@ -69,136 +68,305 @@ export function SignalWorkspace() {
   const definitions = catalog?.data?.signals.filter((item) => item.exchange === venue) ?? [];
   const pools = catalog?.data?.pools.filter((item) => item.exchange === venue) ?? [];
 
-  const enabledPools = pools.filter((p) => p.enabled).length;
+  const [selectedPoolId, setSelectedPoolId] = useState<number>();
+  const [rightTab, setRightTab] = useState<"rules" | "stats" | "bindings">("rules");
+  const [showConfig, setShowConfig] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<number>();
 
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <QuantPageBanner
-      icon={<Radio size={20} aria-hidden="true" />}
-      title={tr("Signal System", "信号系统", "信號系統")}
-      badge={tr("Mainnet Real-Time", "主网实时计算", "主網即時計算")}
-      subtitle={tr(
-        "Multi-condition signal pools, live trigger stream, historical K-line replay, and agent routing.",
-        "多条件信号池编排、实时触发监控与历史 K 线回放验证，直接驱动策略与智能体协作。",
-        "多條件信號池編排、即時觸發監控與歷史 K 線回放驗證。",
-      )}
-      actions={
+  const enabledPools = pools.filter((p) => p.enabled).length;
+  const activePool = pools.find((p) => p.id === selectedPoolId) ?? pools[0];
+  const activePoolSignals = activePool
+    ? definitions.filter((d) => activePool.signal_ids.includes(d.id))
+    : [];
+  const historyItems = history?.data?.items ?? [];
+  const selectedEvent = historyItems.find((e) => e.id === selectedEventId) ?? historyItems[0];
+
+  return <section className="mx-auto w-full max-w-[1600px] space-y-4">
+    {/* Prototype Top Context Strip matching v17_07_signal_system.png */}
+    <header className="qx-card flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-accent-border/45 bg-raised text-accent-text">
+          <Radio size={20} aria-hidden="true" />
+        </span>
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-ink">{tr("Signal System", "信号系统", "信號系統")}</h2>
+            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text">{tr("Mainnet Real-Time", "主网实时计算", "主網即時計算")}</span>
+          </div>
+          <p className="text-xs text-ink-secondary">{tr("Multi-condition signal pools, live trigger stream & K-line replay.", "多条件信号池编排、实时触发监控与历史 K 线回放验证。", "多條件信號池編排、即時觸發監控與歷史 K 線回放驗證。")}</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-5 text-xs tabular-nums">
+        <div className="border-s border-hairline ps-4"><span className="block text-ink-tertiary">{tr("Active Pools", "活跃信号池", "活躍信號池")}</span><strong className="text-sm text-success">{enabledPools} / {pools.length}</strong></div>
+        <div className="border-s border-hairline ps-4"><span className="block text-ink-tertiary">{tr("7d Triggers", "近7日触发", "近7日觸發")}</span><strong className="text-sm text-accent-text">{stats?.data?.total ?? "—"}</strong></div>
+        <div className="border-s border-hairline ps-4"><span className="block text-ink-tertiary">{tr("Confidence", "平均置信度", "平均信心度")}</span><strong className="text-sm text-ink">{stats?.data?.average_confidence == null ? "—" : `${stats.data.average_confidence.toFixed(1)}%`}</strong></div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setShowConfig((v) => !v)} className="qx-pill-active min-h-10 rounded-lg border px-3.5 text-sm font-medium">
+          {showConfig ? tr("Close Editor", "收起编辑器", "收起編輯器") : `+ ${tr("Manage Signals & Pools", "新建信号 / 信号池", "新建信號 / 信號池")}`}
+        </button>
         <button type="button" className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"} onClick={() => refresh((value) => value + 1)}>
           <RefreshCw size={14} aria-hidden="true" />{tr("Refresh", "刷新", "重新整理")}
         </button>
-      }
-    />
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <QuantKpiTile label={tr("Active Pools", "活跃信号池", "活躍信號池")} value={`${enabledPools} / ${pools.length}`} tone="mint" />
-      <QuantKpiTile label={tr("Signal Rules", "信号规则数", "信號規則數")} value={definitions.length} tone="cyan" />
-      <QuantKpiTile label={tr("7-Day Triggers", "近 7 日触发", "近 7 日觸發")} value={stats?.data?.total ?? "—"} tone="violet" />
-      <QuantKpiTile label={tr("Mean Confidence", "平均置信度", "平均信心度")} value={stats?.data?.average_confidence == null ? "—" : `${stats.data.average_confidence.toFixed(1)}%`} tone="amber" />
-    </div>
-    <div className="qx-card flex flex-wrap gap-3 p-3.5">
-      <label className={LABEL}>{tr("Exchange", "交易所", "交易所")}
-        <select className={CONTROL} value={venue}
-          onChange={(event) => { setStatTarget("");setVenue(event.target.value as QuantSignalVenue); if (equity) setSymbol(""); setPage(0); }}>
-          <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
-        </select>
-      </label>
-      <label className={LABEL}>{tr("Symbol", "标的", "標的")}
-        {equity ? <select className={CONTROL} value={symbol} onChange={(event) => { setSymbol(event.target.value); setPage(0); }}>
-          <option value="">{tr("All symbols", "全部标的", "全部標的")}</option>
-          {Object.entries(baselines ?? {}).map(([key, item]) => <option key={key} value={key}>{item.venue_symbol}</option>)}
-        </select> : <input className={CONTROL} name="signalSymbol" autoComplete="off" maxLength={20} spellCheck={false} value={symbol} aria-invalid={!valid}
-          onChange={(event) => { setSymbol(event.target.value); setPage(0); }} />}
-      </label>
-    </div>
+      </div>
+    </header>
+
     {!valid && <p role="alert" className="text-sm text-danger">{tr("Enter a valid symbol.", "请输入有效标的。", "請輸入有效標的。")}</p>}
     {catalog?.error && <p className="text-sm text-danger" role="alert">{catalog.error}</p>}
-    {!catalog && <p className="text-sm text-ink-secondary" role="status">{t("factor.loading")}</p>}
-    {catalog?.data && <SignalConfiguration key={venue} tr={tr} venue={venue} definitions={definitions}
-      pools={pools} changed={() => refresh((value) => value + 1)} />}
-    {!equity && venue === "hyperliquid" && <p className="text-sm text-ink-secondary" role="status">
-      {tr("Wallet tracking", "钱包追踪", "錢包追蹤")}{" · "}
-      {wallet?.error ?? walletStates[wallet?.data?.state ?? "unknown"] ?? wallet?.data?.state}
-      {!!wallet?.data?.last_event_at && <>{" · "}
-        <time dateTime={new Date(wallet.data.last_event_at * 1000).toISOString()}>{dates.format(wallet.data.last_event_at * 1000)}</time>
-      </>}
-    </p>}
-    {catalog?.data && valid && normalized && (!equity || baseline) && <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
-      instrumentId={baseline?.instrument_id}
-      definitions={definitions} pools={pools.filter((item) => item.source_type === "market_signals")} />}
-    {!equity&&valid&&normalized&&<AssistantReports kind="signal" source={venue} symbol={normalized} onSaved={()=>refresh(n=>n+1)}/>}
-    <section className={SECTION}>
-      <h3 className="font-semibold">{tr("Seven-day trigger statistics","最近七日触发统计","最近七日觸發統計")}</h3>
-      <select className={CONTROL} aria-label={tr("Filter signal","筛选信号","篩選訊號")} value={statTarget} onChange={event=>setStatTarget(event.target.value)}>
-        <option value="">{tr("All signals","所有信号","所有訊號")}</option>
-        {definitions.map(item=><option key={"signal:"+item.id} value={"signal:"+item.id}>{item.signal_name}</option>)}
-        {pools.map(item=><option key={"pool:"+item.id} value={"pool:"+item.id}>{item.pool_name}</option>)}
-      </select>
-      {stats?.error&&<p className="text-danger text-sm" role="alert">{stats.error}</p>}
-      {stats?.data&&<>
-        <p className="text-sm tabular-nums">{tr("Triggers","触发次数","觸發次數")} {stats.data.total} · {tr("Mean recorded confidence","平均已记录置信度","平均已記錄信心度")} {stats.data.average_confidence===null?"—":stats.data.average_confidence.toFixed(1)+"%"} ({stats.data.confidence_samples})</p>
-        <div className="grid grid-cols-7 gap-2 items-end">{stats.data.items.map(item=><div key={item.day} className="text-center text-xs">
-          <div className="tabular-nums">{item.count}</div><div className="h-20 flex items-end justify-center"><div className="bg-accent rounded-t w-3/4" style={{height:100*item.count/Math.max(1,...stats.data!.items.map(row=>row.count))+"%"}}/></div><span>{item.day.slice(5)}</span>
-        </div>)}</div>
-        <p className="text-xs text-ink-secondary">{tr("UTC days. No forward return is estimated.","按 UTC 日统计，不估算未来收益。","按 UTC 日統計，不估算未來收益。")}</p>
-      </>}
-    </section>
-    {!equity && <section className={SECTION}>
-      <h3 className="font-semibold">{tr("Account signal pool bindings","账户信号池关联","帳戶訊號池關聯")}</h3>
-      <p className="text-xs text-ink-secondary">{tr("Classic execution remains with Alpha-X. Edit bindings in AI Trader settings.","Classic 执行仍归 Alpha-X，关联配置在 AI Trader 中修改。","Classic 執行仍歸 Alpha-X，關聯設定在 AI Trader 中修改。")}</p>
-      {bindings?.error&&<p className="text-danger text-sm">{bindings.error}</p>}
-      {bindings?.data?.items.map(item=><div key={item.account_id} className="border-t border-hairline pt-2 text-sm">
-        <strong>{item.name}</strong> · {item.signal_pool_ids.map(id=>pools.find(pool=>pool.id===id)?.pool_name??String(id)).join(" / ")||"—"}
-        <p className="text-xs text-ink-secondary">{item.trigger_interval}s · {item.price_threshold} · {item.enabled==="true"?tr("Enabled","已启用","已啟用"):tr("Disabled","已停用","已停用")}</p>
-      </div>)}
-    </section>}
-    <details className={SECTION}>
-      <summary className="cursor-pointer font-semibold text-ink">{tr("Current conditions", "当前触发状态", "目前觸發狀態")}</summary>
-      {snapshot?.error && <p role="alert" className="text-sm text-danger">{snapshot.error}</p>}
-      {snapshot && !snapshot.error && !snapshot.data?.observed_at && <p className="text-sm text-ink-secondary">
-        {tr("No signal worker observations are available.", "暂无信号进程观测记录。", "暫無訊號程序觀測紀錄。")}
-      </p>}
-      {!!snapshot?.data?.observed_at && <p className="text-xs text-ink-secondary">
-        {dates.format(snapshot.data.observed_at * 1000)}
-      </p>}
-      <ul className="divide-y divide-hairline">
-        {Object.entries(snapshot?.data?.states ?? {}).filter(([, item]) => !normalized || item.symbol === normalized)
-          .map(([key, item]) => <li key={key} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-            <span className="break-words">
-              {item.signal_id ? definitions.find((row) => row.id === item.signal_id)?.signal_name ?? key
-                : pools.find((row) => row.id === item.pool_id)?.pool_name ?? key}
-              {" · "}<span translate="no">{item.symbol}</span>
+
+    {showConfig && catalog?.data && (
+      <SignalConfiguration key={venue} tr={tr} venue={venue} definitions={definitions} pools={pools} changed={() => refresh((value) => value + 1)} />
+    )}
+
+    {/* Prototype Exact 3-Column Dark Command Workspace: Left Pools (270px) | Center Live Feed | Right Pool Detail & Replay (360px) */}
+    <div className="grid gap-4 lg:grid-cols-[270px_minmax(0,1fr)_360px]">
+      {/* Left Column: Signal Pools List */}
+      <aside className="qx-card flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between border-b border-hairline px-3.5 py-3">
+          <h3 className="text-sm font-semibold text-ink">{tr("Signal Pools", "信号池列表", "信號池列表")} ({pools.length})</h3>
+          <span className="text-xs text-ink-tertiary" translate="no">{venue}</span>
+        </div>
+        <div className="flex-1 space-y-2.5 overflow-auto p-3">
+          {pools.length > 0 ? pools.map((pool) => {
+            const active = activePool?.id === pool.id;
+            return (
+              <button
+                key={pool.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedPoolId(pool.id)}
+                className={`block w-full rounded-xl border p-3 text-start transition hover:bg-raised ${active ? "border-accent bg-raised shadow-[0_0_14px_rgba(19,186,255,0.2)]" : "border-hairline bg-control"}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <strong className="truncate text-xs font-semibold text-ink sm:text-[13px]">{pool.pool_name}</strong>
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${pool.enabled ? "bg-success/20 text-success" : "bg-raised text-ink-tertiary"}`}>
+                    {pool.enabled ? "ON" : "OFF"}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-tertiary">
+                  <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 font-semibold text-accent-text">{pool.logic}</span>
+                  <span>{pool.signal_ids.length} {tr("rules", "条规则", "條規則")}</span>
+                  <span className="truncate" translate="no">{pool.symbols.slice(0, 3).join("/") || "ALL"}</span>
+                </div>
+              </button>
+            );
+          }) : (
+            <p className="py-8 text-center text-xs text-ink-tertiary">{!catalog ? t("factor.loading") : tr("No signal pools configured for this venue.", "当前交易所暂无信号池。", "目前交易所暫無信號池。")}</p>
+          )}
+        </div>
+        <div className="border-t border-hairline p-3">
+          <button type="button" onClick={() => setShowConfig(true)} className="w-full rounded-lg border border-dashed border-accent-border/50 bg-control py-2 text-xs font-medium text-accent-text hover:bg-raised">
+            + {tr("New Signal Rule / Pool", "新建信号规则", "新建信號規則")}
+          </button>
+        </div>
+      </aside>
+
+      {/* Center Column: Live Signal Trigger Feed */}
+      <section className="qx-card flex min-w-0 flex-col overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-sm font-semibold text-ink">{tr("Live Signal Trigger Feed", "实时信号触发流", "即時信號觸發流")}</h3>
+            <span className="inline-flex items-center gap-1.5 text-xs text-success">
+              <span className="inline-block size-2 rounded-full bg-success" />{tr("Listening", "实时监听中", "即時監聽中")}
             </span>
-            <span className="text-ink-secondary">{item.is_active
-              ? tr("Condition met", "条件满足", "條件符合") : tr("Condition not met", "条件未满足", "條件未符合")}</span>
-          </li>)}
-      </ul>
-    </details>
-    <section className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("Trigger history", "触发历史", "觸發歷史")}</h3>
-      {history?.error && <p role="alert" className="text-sm text-danger">{history.error}</p>}
-      {valid && !history && <p className="text-sm text-ink-secondary" role="status">{t("factor.loading")}</p>}
-      {history?.data?.items.length === 0 && <p className="text-sm text-ink-secondary">
-        {tr("No trigger records match these filters.", "没有符合筛选条件的触发记录。", "沒有符合篩選條件的觸發紀錄。")}
-      </p>}
-      <div className="divide-y divide-hairline">
-        {history?.data?.items.map((item) => <details className="py-2" key={item.id}>
-          <summary className="cursor-pointer break-words text-sm">
-            {item.triggered_at && <time dateTime={item.triggered_at}>{dates.format(new Date(item.triggered_at))}</time>}
-            {" · "}<span translate="no">{item.symbol}</span>
-            {item.signal_name && " · " + item.signal_name}{item.pool_name && " · " + item.pool_name}
-          </summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">
-            {JSON.stringify({ trigger_value: item.trigger_value, market_regime: item.market_regime }, null, 2)}
-          </pre>
-        </details>)}
-      </div>
-      {(page > 0 || history?.data?.has_more) && <div className="flex flex-wrap gap-2">
-        <button type="button" className={CONTROL} disabled={!page} onClick={() => setPage(page - 1)}>
-          {tr("Previous", "上一页", "上一頁")}
-        </button>
-        <button type="button" className={CONTROL} disabled={!history?.data?.has_more} onClick={() => setPage(page + 1)}>
-          {tr("Next", "下一页", "下一頁")}
-        </button>
-      </div>}
-    </section>
+          </div>
+          {!equity && venue === "hyperliquid" && (
+            <span className="text-[11px] text-ink-tertiary">
+              {tr("Wallet:", "钱包追踪:", "錢包追蹤:")} {wallet?.error ?? walletStates[wallet?.data?.state ?? "unknown"] ?? wallet?.data?.state}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-hairline bg-panel/40 px-4 py-2.5 text-xs">
+          <select aria-label={tr("Exchange", "交易所", "交易所")} className="min-h-8 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" value={venue}
+            onChange={(event) => { setStatTarget(""); setVenue(event.target.value as QuantSignalVenue); if (equity) setSymbol(""); setPage(0); }}>
+            <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
+          </select>
+          {equity ? (
+            <select aria-label={tr("Symbol", "标的", "標的")} className="min-h-8 min-w-40 flex-1 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" value={symbol}
+              onChange={(event) => { setSymbol(event.target.value); setPage(0); }}>
+              <option value="">{tr("All symbols", "全部标的", "全部標的")}</option>
+              {Object.entries(baselines ?? {}).map(([key, item]) => <option key={key} value={key}>{item.venue_symbol}</option>)}
+            </select>
+          ) : (
+            <input className="min-h-8 min-w-40 flex-1 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" name="signalSymbol" autoComplete="off" maxLength={20} spellCheck={false}
+              placeholder={tr("Filter symbol (e.g. BTC)...", "筛选品种 (如 BTC)...", "篩選品種...")} value={symbol} aria-invalid={!valid}
+              onChange={(event) => { setSymbol(event.target.value); setPage(0); }} />
+          )}
+        </div>
+
+        {history?.error && <p role="alert" className="px-4 py-2 text-xs text-danger">{history.error}</p>}
+
+        <div className="flex-1 overflow-auto">
+          <table className="w-full text-start text-xs">
+            <thead className="bg-panel text-ink-secondary">
+              <tr>
+                <th className="p-2.5 text-start">{tr("Time", "触发时间", "觸發時間")}</th>
+                <th className="p-2.5 text-start">{tr("Pool / Signal", "信号池 / 信号", "信號池 / 信號")}</th>
+                <th className="p-2.5 text-start">{tr("Symbol", "品种", "品種")}</th>
+                <th className="p-2.5 text-start">{tr("Regime", "市场状态", "市場狀態")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-hairline">
+              {historyItems.length > 0 ? historyItems.map((item) => {
+                const isSel = selectedEvent?.id === item.id;
+                return (
+                  <tr key={item.id} onClick={() => setSelectedEventId(item.id)}
+                    className={`cursor-pointer transition hover:bg-raised/70 ${isSel ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}>
+                    <td className="whitespace-nowrap p-2.5 font-mono text-ink-secondary">
+                      {item.triggered_at ? dates.format(new Date(item.triggered_at)) : "—"}
+                    </td>
+                    <td className="p-2.5 font-medium text-ink">
+                      {item.pool_name || item.signal_name || "—"}
+                      {item.pool_name && item.signal_name && <span className="block text-[11px] font-normal text-ink-tertiary">{item.signal_name}</span>}
+                    </td>
+                    <td className="p-2.5 font-mono text-accent-text" translate="no">{item.symbol}</td>
+                    <td className="p-2.5 text-ink-secondary" translate="no">{typeof item.market_regime === "string" ? item.market_regime : item.market_regime ? JSON.stringify(item.market_regime) : "—"}</td>
+                  </tr>
+                );
+              }) : (
+                <tr><td colSpan={4} className="p-8 text-center text-ink-tertiary">{valid && !history ? t("factor.loading") : tr("No trigger records match these filters.", "暂无匹配触发记录。", "暫無匹配觸發記錄。")}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {selectedEvent && (
+          <details className="border-t border-hairline bg-control/60 px-4 py-2 text-xs">
+            <summary className="cursor-pointer font-medium text-ink-secondary">{tr("Selected trigger payload", "查看选中触发明细", "檢視選中觸發明細")} · {selectedEvent.symbol}</summary>
+            <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-ink-secondary">
+              {JSON.stringify({ trigger_value: selectedEvent.trigger_value, market_regime: selectedEvent.market_regime }, null, 2)}
+            </pre>
+          </details>
+        )}
+
+        <div className="flex items-center justify-between border-t border-hairline px-4 py-2.5 text-xs text-ink-secondary">
+          <span>{historyItems.length} {tr("records on page", "条当前页记录", "條目前頁記錄")}</span>
+          {(page > 0 || history?.data?.has_more) && (
+            <div className="flex gap-2">
+              <button type="button" className={CONTROL} disabled={!page} onClick={() => setPage(page - 1)}>{tr("Previous", "上一页", "上一頁")}</button>
+              <button type="button" className={CONTROL} disabled={!history?.data?.has_more} onClick={() => setPage(page + 1)}>{tr("Next", "下一页", "下一頁")}</button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Right Column: Selected Signal Pool Rules, Replay & Stats */}
+      <aside className="qx-card flex flex-col gap-3 p-4">
+        <div className="flex items-center justify-between border-b border-hairline pb-2.5">
+          <h3 className="truncate text-sm font-semibold text-ink">{activePool?.pool_name ?? tr("Pool Detail & Replay", "信号池详情与回放", "信號池詳情與回放")}</h3>
+          {activePool && <span className={`text-xs font-medium ${activePool.enabled ? "text-success" : "text-ink-tertiary"}`}>{activePool.enabled ? tr("Running", "运行中", "執行中") : tr("Paused", "已暂停", "已暫停")}</span>}
+        </div>
+
+        <div className="grid grid-cols-3 gap-1 border-b border-hairline pb-2 text-xs">
+          {([
+            ["rules", tr("Rules & Replay", "规则与回放", "規則與回放")],
+            ["stats", tr("7d Stats", "7日统计", "7日統計")],
+            ["bindings", tr("Bindings", "账户关联", "帳戶關聯")],
+          ] as const).map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setRightTab(id)}
+              className={`rounded-md py-1.5 font-medium transition ${rightTab === id ? "qx-pill-active" : "text-ink-secondary hover:bg-raised hover:text-ink"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {rightTab === "rules" && (
+          <div className="space-y-3 text-xs">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-ink-secondary">
+                <span>{tr("Condition Rule Chain", "组合规则链路", "組合規則鏈路")}</span>
+                {activePool && <span className="font-mono text-accent-text">{tr("Logic", "逻辑", "邏輯")}: {activePool.logic}</span>}
+              </div>
+              {activePoolSignals.length > 0 ? activePoolSignals.map((sig, idx) => (
+                <div key={sig.id} className="flex items-start gap-2.5 rounded-lg border border-hairline bg-control p-2.5">
+                  <span className="grid size-5 shrink-0 place-items-center rounded-full border border-accent text-[11px] font-semibold text-accent-text">{idx + 1}</span>
+                  <div className="min-w-0">
+                    <p className="font-semibold text-ink">{sig.signal_name}</p>
+                    {sig.description && <p className="mt-0.5 text-[11px] text-ink-secondary">{sig.description}</p>}
+                  </div>
+                </div>
+              )) : (
+                <p className="rounded-lg border border-hairline bg-control p-3 text-center text-ink-tertiary">
+                  {tr("Select a pool on the left to inspect its numbered signal rule chain.", "选择左侧信号池查看规则链路与触发条件。", "選擇左側信號池檢視規則鏈路。")}
+                </p>
+              )}
+            </div>
+
+            {catalog?.data && valid && normalized && (!equity || baseline) ? (
+              <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
+                instrumentId={baseline?.instrument_id}
+                definitions={definitions} pools={pools.filter((item) => item.source_type === "market_signals")} />
+            ) : (
+              <div className="rounded-lg border border-hairline bg-control p-3 text-center text-ink-tertiary">
+                {tr("Enter a symbol (e.g. BTC) in the filter bar to run historical K-line trigger replay.", "在中间筛选栏输入标的（如 BTC）即可运行历史 K 线触发回放。", "輸入標的即可運行歷史 K 線觸發回放。")}
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-hairline bg-control p-2.5"><span className="block text-[10px] text-ink-tertiary">{tr("7d Hits", "7日触发", "7日觸發")}</span><strong className="mt-1 block text-base font-bold text-ink tabular-nums">{stats?.data?.total ?? "—"}</strong></div>
+              <div className="rounded-lg border border-hairline bg-control p-2.5"><span className="block text-[10px] text-ink-tertiary">{tr("Confidence", "平均置信度", "平均信心度")}</span><strong className="mt-1 block text-base font-bold text-success tabular-nums">{stats?.data?.average_confidence == null ? "—" : `${stats.data.average_confidence.toFixed(0)}%`}</strong></div>
+              <div className="rounded-lg border border-hairline bg-control p-2.5"><span className="block text-[10px] text-ink-tertiary">{tr("Rules", "规则数", "規則數")}</span><strong className="mt-1 block text-base font-bold text-accent-text tabular-nums">{activePoolSignals.length}</strong></div>
+            </div>
+          </div>
+        )}
+
+        {rightTab === "stats" && (
+          <div className="space-y-3 text-xs">
+            <select className={`${CONTROL} w-full`} aria-label={tr("Filter signal", "筛选信号", "篩選訊號")} value={statTarget} onChange={(event) => setStatTarget(event.target.value)}>
+              <option value="">{tr("All signals", "所有信号", "所有訊號")}</option>
+              {definitions.map((item) => <option key={"signal:" + item.id} value={"signal:" + item.id}>{item.signal_name}</option>)}
+              {pools.map((item) => <option key={"pool:" + item.id} value={"pool:" + item.id}>{item.pool_name}</option>)}
+            </select>
+            {stats?.error && <p className="text-danger" role="alert">{stats.error}</p>}
+            {stats?.data ? (
+              <>
+                <div className="grid grid-cols-7 items-end gap-1.5 pt-2">
+                  {stats.data.items.map((item) => (
+                    <div key={item.day} className="text-center">
+                      <div className="font-mono text-[10px] text-ink">{item.count}</div>
+                      <div className="flex h-20 items-end justify-center">
+                        <div className="w-4 rounded-t bg-accent" style={{ height: `${Math.max(8, (100 * item.count) / Math.max(1, ...stats.data!.items.map((r) => r.count)))}%` }} />
+                      </div>
+                      <span className="text-[10px] text-ink-tertiary">{item.day.slice(5)}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-ink-tertiary">{tr("UTC days. No forward return is estimated.", "按 UTC 日统计，不估算未来收益。", "按 UTC 日統計。")}</p>
+              </>
+            ) : <p className="py-6 text-center text-ink-tertiary">{t("factor.loading")}</p>}
+            {!equity && valid && normalized && <AssistantReports kind="signal" source={venue} symbol={normalized} onSaved={() => refresh((n) => n + 1)} />}
+          </div>
+        )}
+
+        {rightTab === "bindings" && (
+          <div className="space-y-3 text-xs">
+            {bindings?.error && <p className="text-danger">{bindings.error}</p>}
+            {bindings?.data?.items.length ? bindings.data.items.map((item) => (
+              <div key={item.account_id} className="rounded-lg border border-hairline bg-control p-2.5">
+                <strong className="text-ink">{item.name}</strong>
+                <p className="mt-1 text-ink-secondary">{item.signal_pool_ids.map((id) => pools.find((p) => p.id === id)?.pool_name ?? String(id)).join(" / ") || "—"}</p>
+                <p className="mt-1 text-[11px] text-ink-tertiary">{item.trigger_interval}s · {item.price_threshold} · {item.enabled === "true" ? tr("Enabled", "已启用", "已啟用") : tr("Disabled", "已停用", "已停用")}</p>
+              </div>
+            )) : <p className="py-4 text-center text-ink-tertiary">{tr("No account bindings yet.", "暂无账户绑定记录。", "暫無帳戶綁定記錄。")}</p>}
+
+            <details className="rounded-lg border border-hairline bg-control p-2.5">
+              <summary className="cursor-pointer font-medium text-ink">{tr("Live Worker Conditions", "实时条件状态", "即時條件狀態")}</summary>
+              {snapshot?.error && <p role="alert" className="mt-2 text-danger">{snapshot.error}</p>}
+              <ul className="mt-2 divide-y divide-hairline">
+                {Object.entries(snapshot?.data?.states ?? {}).filter(([, item]) => !normalized || item.symbol === normalized)
+                  .map(([key, item]) => <li key={key} className="flex justify-between gap-2 py-1.5">
+                    <span className="truncate text-ink">{item.signal_id ? definitions.find((r) => r.id === item.signal_id)?.signal_name ?? key : pools.find((p) => p.id === item.pool_id)?.pool_name ?? key} · {item.symbol}</span>
+                    <span className={item.is_active ? "text-success" : "text-ink-tertiary"}>{item.is_active ? tr("Met", "满足", "符合") : tr("Idle", "未触发", "未觸發")}</span>
+                  </li>)}
+              </ul>
+            </details>
+          </div>
+        )}
+      </aside>
+    </div>
   </section>;
 }
 

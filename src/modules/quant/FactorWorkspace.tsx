@@ -1,6 +1,6 @@
 
 import { useState } from "react";
-import { RotateCw, Layers, Plus } from "lucide-react";
+import { RotateCw, Layers, Plus, Search, FlaskConical } from "lucide-react";
 import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantMarketCatalog, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorDefinition, type FactorEffectiveness, type FactorForwardPeriod,
   type FactorHistory, type FactorMaterializationReceipt, type NewsFactorHistory, type SavedFactorSnapshots } from "../../../shared/quant-factors";
@@ -8,7 +8,8 @@ import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { FactorExpressionEditor } from "./FactorExpressionEditor";
-import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
+import { quantHref } from "./location";
+import { QuantKpiTile, qtr } from "./quant-ui";
 
 const FACTORS = "/api/quant/factors";
 const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
@@ -151,218 +152,330 @@ export function FactorWorkspace() {
   const totalCatalog = factorCatalog?.factors.length ?? 0;
   const activeCatalog = factorCatalog?.factors.filter((f) => f.is_active !== false).length ?? 0;
   const customCatalog = factorCatalog?.factors.filter((f) => f.custom_id !== undefined).length ?? 0;
-  const categoryTones = ["cyan", "mint", "violet", "cyan", "amber", "coral"] as const;
+  const highIcCount = overviewRows.filter((r) => r.ic_mean != null && Math.abs(r.ic_mean) > 0.05).length;
+  const avgIcir = (() => {
+    const vals = overviewRows.map((r) => r.icir).filter((v): v is number => v != null && Number.isFinite(v));
+    if (!vals.length) return "—";
+    return (vals.reduce((s, v) => s + Math.abs(v), 0) / vals.length).toFixed(2);
+  })();
 
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <QuantPageBanner
-      icon={<Layers size={20} aria-hidden="true" />}
-      title={qtr("Factor Library", "因子库", "因子庫")}
-      badge={qtr("Canonical Mainnet", "主网基准")}
-      subtitle={qtr("Explore, score, materialize, and author quantitative factors across technical, flow, derivative, and microstructure categories.", "探索、评估与管理量化因子，覆盖技术指标、资金流、衍生品、微观结构与自定义表达式。")}
-      actions={
-        <>
-          <button type="button" onClick={() => setEditor("create")} className="qx-pill-active inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium">
-            <Plus size={15} aria-hidden="true" />{t("factor.newExpression")}
-          </button>
-          <button type="button" onClick={() => refresh((n) => n + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
-            <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
-          </button>
-        </>
-      }
-    />
+  const defaultCatSlots = [
+    { key: "technical", zh: "技术指标", en: "Technical", descZh: "趋势、动量、波动率与均线类因子", descEn: "Trend, momentum & volatility", tone: "cyan" as const },
+    { key: "flow", zh: "资金流", en: "Order Flow", descZh: "主动买卖、成交额与资金流向", descEn: "Taker buy/sell & net flow", tone: "mint" as const },
+    { key: "derivatives", zh: "衍生品", en: "Derivatives", descZh: "持仓量、资金费率与基差因子", descEn: "Open interest, funding & basis", tone: "violet" as const },
+    { key: "microstructure", zh: "盘口微观结构", en: "Microstructure", descZh: "委托深度、买卖价差与订单不平衡", descEn: "Depth, spread & imbalance", tone: "cyan" as const },
+    { key: "news", zh: "新闻情绪", en: "News Sentiment", descZh: "宏观舆情、事件热度与情绪得分", descEn: "Macro sentiment & news score", tone: "coral" as const },
+    { key: "custom", zh: "自定义因子", en: "Custom", descZh: "基于表达式与 Python 构建的因子", descEn: "Expression & custom formulas", tone: "amber" as const },
+  ];
+  const categoryCards = categories.length > 0
+    ? [
+      { key: "", label: t("factor.all"), count: totalCatalog, desc: qtr("All registered factors", "全部已注册量化因子"), tone: "cyan" as const },
+      ...categories.slice(0, 5).map((cat, idx) => ({
+        key: cat,
+        label: labels(cat),
+        count: factorCatalog?.factors.filter((f) => f.category === cat).length ?? 0,
+        desc: defaultCatSlots[(idx + 1) % defaultCatSlots.length]![chinese ? "descZh" : "descEn"],
+        tone: defaultCatSlots[(idx + 1) % defaultCatSlots.length]!.tone,
+      })),
+    ]
+    : defaultCatSlots.map((slot) => ({
+      key: slot.key,
+      label: qtr(slot.en, slot.zh),
+      count: 0,
+      desc: qtr(slot.descEn, slot.descZh),
+      tone: slot.tone,
+    }));
 
-    {factorCatalog && categories.length > 0 && (
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-        <button
-          type="button"
-          aria-pressed={category === ""}
-          onClick={() => { setCategory(""); setListPage(0); }}
-          className={`qx-kpi text-start transition hover:bg-raised ${category === "" ? "qx-card-glow ring-1 ring-accent" : ""}`}
-          data-tone="cyan"
-        >
-          <span className="block text-sm font-semibold text-ink">{t("factor.all")}</span>
-          <span className="mt-1 block text-xs text-accent-text tabular-nums">{totalCatalog} {qtr("factors", "个因子")}</span>
+  const decayBars = windows?.data?.items ?? [];
+  const histPoints = history?.data?.items.slice(0, 32).reverse() ?? [];
+
+  return <section className="mx-auto w-full max-w-[1600px] space-y-4">
+    {/* Prototype Top Header with Inline Search + Quick Filter Chips + +新建因子 */}
+    <header className="qx-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-accent-border/45 bg-raised text-accent-text">
+          <Layers size={20} aria-hidden="true" />
+        </span>
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-ink">{qtr("Factor Library", "因子库", "因子庫")}</h2>
+            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text">{qtr("Mainnet", "主网基准")}</span>
+          </div>
+          <p className="text-xs text-ink-secondary">{qtr("Explore, score, materialize & author quantitative factors.", "探索、评估与管理量化因子，构建多因子策略")}</p>
+        </div>
+      </div>
+
+      <div className="min-w-64 flex-1 max-w-xl">
+        <label className="flex items-center gap-2 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink-secondary focus-within:border-accent">
+          <Search size={15} aria-hidden="true" />
+          <input type="search" name="factor-search" autoComplete="off" className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-tertiary"
+            placeholder={qtr("Search factor name, keyword or formula...", "搜索因子名称、关键词或公式...")} value={search} onChange={(event) => { setSearch(event.target.value); setListPage(0); }} />
+        </label>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-tertiary">
+          <span>{qtr("Quick:", "热门:")}</span>
+          {["RSI", "MACD", "CVD", "VOL", "BODY"].map((chip) => (
+            <button key={chip} type="button" onClick={() => { setSearch(search === chip ? "" : chip); setListPage(0); }}
+              className="rounded px-1.5 py-0.5 text-ink-secondary hover:bg-raised hover:text-accent-text">{chip}</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setEditor("create")} className="qx-pill-active inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium">
+          <Plus size={15} aria-hidden="true" />{t("factor.newExpression")}
         </button>
-        {categories.slice(0, 5).map((cat, idx) => {
-          const catCount = factorCatalog.factors.filter((f) => f.category === cat).length;
-          const selected = category === cat;
-          return (
-            <button
-              key={cat}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => { setCategory(selected ? "" : cat); setListPage(0); }}
-              className={`qx-kpi text-start transition hover:bg-raised ${selected ? "qx-card-glow ring-1 ring-accent" : ""}`}
-              data-tone={categoryTones[(idx + 1) % categoryTones.length]}
-            >
-              <span className="block truncate text-sm font-semibold text-ink">{labels(cat)}</span>
-              <span className="mt-1 block text-xs text-ink-secondary tabular-nums">{catCount} {qtr("factors", "个因子")}</span>
-            </button>
-          );
-        })}
+        <button type="button" onClick={() => refresh((n) => n + 1)} className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"}>
+          <RotateCw size={14} aria-hidden="true" />{t("quant.refresh")}
+        </button>
       </div>
-    )}
+    </header>
 
-    {factorCatalog && (
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        <QuantKpiTile label={qtr("Total Factors", "因子总数")} value={totalCatalog} tone="cyan" />
-        <QuantKpiTile label={qtr("Enabled", "有效启用")} value={activeCatalog} tone="mint" />
-        <QuantKpiTile label={qtr("Custom Expressions", "自定义因子")} value={customCatalog} tone="amber" />
-        <QuantKpiTile label={qtr("Matched", "当前筛选")} value={factors?.length ?? 0} tone="violet" />
-        <QuantKpiTile label={qtr("Period / Forward", "周期 / 预测")} value={`${period} → ${forward}`} tone="cyan" />
-      </div>
-    )}
+    {/* 6 Glowing Colored Category Cards Row */}
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+      {categoryCards.map((card) => {
+        const selected = category === card.key;
+        return (
+          <button
+            key={card.key || "all"}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => { setCategory(selected ? "" : card.key); setListPage(0); }}
+            className={`qx-kpi text-start transition hover:bg-raised ${selected ? "qx-card-glow ring-1 ring-accent" : ""}`}
+            data-tone={card.tone}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <strong className="truncate text-sm font-semibold text-ink">{card.label}</strong>
+              <span className="text-xs text-accent-text">›</span>
+            </div>
+            <span className="mt-1 block text-xs font-medium text-accent-text tabular-nums">{card.count} {qtr("factors", "个因子")}</span>
+            <span className="mt-1 block truncate text-[11px] text-ink-tertiary">{card.desc}</span>
+          </button>
+        );
+      })}
+    </div>
 
-    <details className="qx-card p-4" onToggle={event => setShowStatus(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{t("factor.engineStatus")}</summary>
-      {showStatus && <FactorEngineStatus revision={revision} />}
-    </details>
-    {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id??"copy"} definition={editor === "create" ? undefined : editor}
+    {/* 5 Compact Metric Strip Cards */}
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+      <QuantKpiTile label={qtr("Total Factors", "因子总数")} value={factorCatalog ? totalCatalog : "—"} tone="cyan" />
+      <QuantKpiTile label={qtr("Active Cache", "有效启用")} value={factorCatalog ? activeCatalog : "—"} tone="mint" />
+      <QuantKpiTile label={qtr("High IC (|IC|>0.05)", "高 IC 因子")} value={overviewRows.length ? highIcCount : "—"} tone="violet" />
+      <QuantKpiTile label={qtr("Mean |ICIR|", "平均 |ICIR|")} value={avgIcir} tone="mint" />
+      <QuantKpiTile label={qtr("Custom / Scope", "自定义 / 周期")} value={`${customCatalog} · ${period}`} tone="amber" />
+    </div>
+
+    {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id ?? "copy"} definition={editor === "create" ? undefined : editor}
       scope={market && pickedSymbol ? { source: market.source, symbol: pickedSymbol, period } : undefined}
       close={() => setEditor(undefined)} saved={() => { setEditor(undefined); refresh((n) => n + 1); }} />}
     {[...new Set(errors)].map((error) => <p key={error} role="alert" className="break-words rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">{error}</p>)}
-    {!factorQuery && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-    {factorCatalog && <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("factor.search")}
-        <input type="search" name="factor-search" autoComplete="off" className={CONTROL} value={search} onChange={(event) => setSearch(event.target.value)} />
-      </label>
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("factor.category")}
-        <select className={CONTROL} value={category} onChange={(event) => setCategory(event.target.value)}>
-          <option value="">{t("factor.all")}</option>
-          {categories.map((item) => <option key={item} value={item}>{labels(item)}</option>)}
-        </select>
-      </label>
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("factor.definition")}
-        <select className={CONTROL} value={chosen ? factorKey(chosen.source, chosen.name) : ""} disabled={!chosen} onChange={(event) => setSelection(event.target.value)}>
-          {!chosen && <option value="">—</option>}
-          {factors?.map((factor) => <option key={factorKey(factor.source, factor.name)} value={factorKey(factor.source, factor.name)}>
-            {chinese ? factor.display_name_zh : factor.display_name}{factor.is_active === false ? " · " + t("factor.expressionDisabled") : ""}
-          </option>)}
-        </select>
-      </label>
-    </div>}
-    {market&&pickedSymbol&&<section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
-      <div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">{t("factor.overviewTable")}</h3>
-        <select aria-label={t("factor.expressionDisabled")} className={CONTROL} value={enabledFilter} onChange={e=>{setEnabledFilter(e.target.value);setListPage(0);}}>
-          <option value="">{t("factor.all")}</option><option value="enabled">{t("factor.enabledOnly")}</option><option value="disabled">{t("factor.expressionDisabled")}</option>
-        </select>
-        <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={onlyMine} onChange={e=>{setOnlyMine(e.target.checked);setListPage(0);}}/>{t("factor.mineOnly")}</label>
-        <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={onlyFavorites} onChange={e=>{setOnlyFavorites(e.target.checked);setListPage(0);}}/>{t("factor.favoritesOnly")}</label>
-      </div>
-      {overview?.error&&<p className="text-sm text-danger">{overview.error}</p>}
-      <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-        <thead><tr><th className="p-2">★</th>{([["name","factor.definition"],["value","factor.recorded"],["ic_mean","factor.ic"],["icir","factor.icir"],["win_rate","factor.winRate"],["decay_half_life","factor.decayHours"],["ic_trend","factor.icTrend"],["sample_count","factor.samples"]] as const).map(([key,label])=><th className="p-2 text-start" key={key}><button onClick={()=>{setSortBy(key);setListPage(0);}} type="button">{t(label)}{sortBy===key?" ↓":""}</button></th>)}<th>{t("quant.time")}</th></tr></thead>
-        <tbody className="divide-y divide-hairline">{overviewRows.slice(page*15,(page+1)*15).map(item=><tr key={factorKey(item.source,item.name)}>
-          <td className="p-2"><button type="button" aria-label={t("factor.favorite")} aria-pressed={favorites.includes(item.name)} onClick={()=>{const next=favorites.includes(item.name)?favorites.filter(name=>name!==item.name):[...favorites,item.name];setFavorites(next);localStorage.setItem("quant.factor.favorites",JSON.stringify(next));}}>{favorites.includes(item.name)?"★":"☆"}</button></td>
-          <td className="p-2"><button className="text-start hover:underline" type="button" onClick={()=>setSelection(factorKey(item.source,item.name))}>{chinese?item.display_name_zh:item.display_name}</button><p className="text-xs text-ink-secondary">{labels(item.category)} · {item.is_active===false?t("factor.expressionDisabled"):t("factor.enabledOnly")}</p></td>
-          {[formatValue(item.value??null),formatValue(item.ic_mean??null),formatValue(item.icir??null),item.win_rate==null?"—":percent.format(item.win_rate),item.decay_half_life===-1?t("factor.noDecay"):formatValue(item.decay_half_life??null),formatValue(item.ic_trend??null),formatValue(item.sample_count??null),item.calc_date??"—"].map((value,i)=><td key={i} className="p-2 whitespace-nowrap">{value}</td>)}
-        </tr>)}</tbody>
-      </table></div>
-      <div className="flex items-center gap-2 text-sm"><button type="button" className={CONTROL} disabled={page===0} onClick={()=>setListPage(page-1)}>{t("factor.newer")}</button><span>{page+1} / {Math.max(1,Math.ceil(overviewRows.length/15))}</span><button type="button" className={CONTROL} disabled={(page+1)*15>=overviewRows.length} onClick={()=>setListPage(page+1)}>{t("factor.older")}</button></div>
-    </section>}
-    {market&&<FactorBatchPanel source={market.source} period={period} onSaved={()=>refresh(n=>n+1)}/>}
-    {factorCatalog && !chosen && <p className="text-sm text-ink-secondary">{t("factor.empty")}</p>}
-    {chosen && <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="break-words font-semibold text-ink">{chinese ? chosen.display_name_zh : chosen.display_name}</h3>
-        {chosen.expression&&chosen.compute_type==="expression"&&<button type="button" className={CONTROL} onClick={()=>setEditor({...chosen,custom_id:undefined,name:""})}>{t("factor.copyExpression")}</button>}
-        {chosen.custom_id !== undefined && chosen.source !== "builtin_expression" &&
-          <button type="button" className={CONTROL + " hover:bg-raised"} onClick={() => setEditor(chosen)}>{t("factor.editExpression")}</button>}
-      </div>
-      <p className="break-words text-sm text-ink-secondary">{chinese ? chosen.description_zh || chosen.description : chosen.description}</p>
-      <dl className="grid gap-2 text-sm sm:grid-cols-2">
-        <div><dt className="text-xs text-ink-secondary">{t("factor.category")}</dt><dd>{labels(chosen.category)}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("factor.origin")}</dt><dd translate="no">{chosen.source}</dd></div>
-        {chosen.unit && <div><dt className="text-xs text-ink-secondary">{t("factor.unit")}</dt><dd>{chosen.unit}</dd></div>}
-        {chosen.value_range && <div><dt className="text-xs text-ink-secondary">{t("factor.range")}</dt><dd>{chosen.value_range}</dd></div>}
-        {(chosen.expression || chosen.indicator_key) && <div className="sm:col-span-2">
-          <dt className="text-xs text-ink-secondary">{t("factor.expression")}</dt><dd className="break-words font-mono" translate="no">{chosen.expression ?? chosen.indicator_key}</dd>
-        </div>}
-        {chosen.algorithm_version && <div><dt className="text-xs text-ink-secondary">{t("factor.version")}</dt><dd translate="no">{chosen.algorithm_version}</dd></div>}
-      </dl>
-    </section>}
-    {chosen?.compute_type === "news_snapshot" && <NewsFactorPublications key={chosen.name} name={chosen.name} revision={revision}
-      time={time} value={formatValue} />}
-    {chosen && chosen.compute_type !== "news_snapshot" && <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.venue")}
-          <select className={CONTROL} value={source ?? market?.source ?? ""} onChange={(event) => setSource(event.target.value as QuantSource)}>
-            {!market && !source && <option value="">—</option>}
-            {QUANT_SOURCES.map((item) => <option key={item} value={item} translate="no">{VENUE[item]}</option>)}
-          </select>
-        </label>
-        <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.symbol")}
-          <select className={CONTROL} value={pickedSymbol ?? ""} onChange={(event) => setSymbol(event.target.value)} disabled={!pickedSymbol}>
-            {!pickedSymbol && <option value="">—</option>}
-            {market?.symbols.map((item) => <option key={item}>{item}</option>)}
-          </select>
-        </label>
-        <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.period")}
-          <select className={CONTROL} value={period} onChange={(event) => setPeriod(event.target.value as QuantPeriod)}>
-            {QUANT_PERIODS.map((item) => <option key={item}>{item}</option>)}
-          </select>
-        </label>
-        <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("factor.forward")}
-          <select className={CONTROL} value={forward} onChange={(event) => setForward(event.target.value as FactorForwardPeriod)}>
-            {forwardChoices.map((item) => <option key={item}>{item}</option>)}
-          </select>
-        </label>
-      </div>
-      {params && chosen.is_active !== false && (chosen.source === "builtin" || (chosen.compute_type === "expression" && chosen.name.length <= 80)) &&
-        <MaterializeFactor key={historyPath} selection={params} onSaved={() => refresh((n) => n + 1)} />}
-      {params && <FactorSnapshots scope={params} revision={revision} time={time} value={formatValue} />}
-      {(params && (!history || !effectiveness)) && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-      {effectivenessData && <section className="space-y-3 rounded-xl border border-hairline bg-card p-4">
-        <h3 className="font-semibold text-ink">{t("factor.effectiveness")}</h3>
-        {params && chosen.is_active !== false && params.period !== "30m" && params.symbol.length <= 20 && params.name.length <= 80 &&
-          <RecomputeEffectiveness key={new URLSearchParams(params).toString()} selection={params} saved={() => refresh((n) => n + 1)} />}
-        {effectivenessData.data ? (() => {
-          const measurement = effectivenessData.data;
-          if (!measurement) return null;
-          const values = [
-            [t("factor.ic"), formatValue(measurement.ic_mean)],
-            [t("factor.icir"), formatValue(measurement.icir)],
-            [t("factor.winRate"), measurement.win_rate === null ? "—" : percent.format(measurement.win_rate)],
-            [t("factor.samples"), formatValue(measurement.sample_count)],
-          ];
-          return <>
-            <p className="text-xs text-ink-secondary">{t("factor.asOf", { date: measurement.calc_date, bars: measurement.lookback_days })}</p>
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{values.map(([name, value]) =>
-              <div key={name}><dt className="text-xs text-ink-secondary">{name}</dt><dd className="font-medium tabular-nums">{value}</dd></div>)}</dl>
-            {effectivenessData.items.length > 1 && <details>
-              <summary className="cursor-pointer text-sm font-medium text-ink">{t("factor.effectivenessHistory")}</summary>
-              <div className="mt-2 overflow-x-auto">
-                <table className="w-full text-start text-sm tabular-nums">
-                  <thead><tr>{(["quant.time", "factor.ic", "factor.icir", "factor.samples"] as const).map((label) =>
-                    <th key={label} scope="col" className="px-2 py-1 text-start text-ink-secondary">{t(label)}</th>)}</tr></thead>
-                  <tbody className="divide-y divide-hairline">{effectivenessData.items.map((item) => <tr key={item.calc_date}>
-                    <th scope="row" className="whitespace-nowrap px-2 py-1 text-start font-normal">{item.calc_date}</th>
-                    {[item.ic_mean, item.icir, item.sample_count].map((amount, index) =>
-                      <td key={index} className="px-2 py-1">{formatValue(amount)}</td>)}
-                  </tr>)}</tbody>
-                </table>
+
+    {/* Prototype 2-Column Main Split: Left Factor Scoring Table | Right Factor Detail & Charts */}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(340px,1fr)]">
+      {/* Left: Factor List & Effectiveness Scoring Table */}
+      <section className="qx-card flex min-w-0 flex-col overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
+          <h3 className="text-sm font-semibold text-ink">{qtr("Factor Catalog & Effectiveness Scoring", "因子列表与有效性评分")}</h3>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select aria-label={t("quant.venue")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={source ?? market?.source ?? ""} onChange={(e) => setSource(e.target.value as QuantSource)}>
+              {!market && !source && <option value="">—</option>}
+              {QUANT_SOURCES.map((item) => <option key={item} value={item} translate="no">{VENUE[item]}</option>)}
+            </select>
+            <select aria-label={t("quant.symbol")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={pickedSymbol ?? ""} onChange={(e) => setSymbol(e.target.value)} disabled={!pickedSymbol}>
+              {!pickedSymbol && <option value="">—</option>}
+              {market?.symbols.map((item) => <option key={item}>{item}</option>)}
+            </select>
+            <select aria-label={t("quant.period")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={period} onChange={(e) => setPeriod(e.target.value as QuantPeriod)}>
+              {QUANT_PERIODS.map((item) => <option key={item}>{item}</option>)}
+            </select>
+            <select aria-label={t("factor.forward")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={forward} onChange={(e) => setForward(e.target.value as FactorForwardPeriod)}>
+              {forwardChoices.map((item) => <option key={item}>{item}</option>)}
+            </select>
+            <select aria-label={t("factor.expressionDisabled")} className="min-h-8 rounded-md border border-hairline bg-control px-2 text-xs text-ink" value={enabledFilter} onChange={(e) => { setEnabledFilter(e.target.value); setListPage(0); }}>
+              <option value="">{t("factor.all")}</option><option value="enabled">{t("factor.enabledOnly")}</option><option value="disabled">{t("factor.expressionDisabled")}</option>
+            </select>
+            <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyMine} onChange={(e) => { setOnlyMine(e.target.checked); setListPage(0); }} />{t("factor.mineOnly")}</label>
+            <label className="inline-flex items-center gap-1 text-ink-secondary"><input type="checkbox" checked={onlyFavorites} onChange={(e) => { setOnlyFavorites(e.target.checked); setListPage(0); }} />{t("factor.favoritesOnly")}</label>
+          </div>
+        </div>
+        {overview?.error && <p className="px-4 py-2 text-xs text-danger">{overview.error}</p>}
+        <div className="flex-1 overflow-x-auto">
+          <table className="w-full text-start text-xs tabular-nums">
+            <thead className="bg-panel text-ink-secondary">
+              <tr>
+                <th className="p-2.5 text-center">★</th>
+                {([["name", "factor.definition"], ["ic_mean", "factor.ic"], ["icir", "factor.icir"], ["win_rate", "factor.winRate"], ["value", "factor.recorded"], ["sample_count", "factor.samples"]] as const).map(([key, label]) => (
+                  <th className="p-2.5 text-start font-medium" key={key}>
+                    <button onClick={() => { setSortBy(key); setListPage(0); }} type="button" className="hover:text-ink">{t(label)}{sortBy === key ? " ↓" : ""}</button>
+                  </th>
+                ))}
+                <th className="p-2.5 text-start font-medium">{qtr("Status", "状态")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-hairline">
+              {overviewRows.length > 0 ? overviewRows.slice(page * 12, (page + 1) * 12).map((item) => {
+                const key = factorKey(item.source, item.name);
+                const isSelected = chosen ? factorKey(chosen.source, chosen.name) === key : false;
+                return (
+                  <tr key={key} onClick={() => setSelection(key)}
+                    className={`cursor-pointer transition hover:bg-raised/70 ${isSelected ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}>
+                    <td className="p-2.5 text-center">
+                      <button type="button" aria-label={t("factor.favorite")} aria-pressed={favorites.includes(item.name)} onClick={(e) => {
+                        e.stopPropagation();
+                        const next = favorites.includes(item.name) ? favorites.filter((n) => n !== item.name) : [...favorites, item.name];
+                        setFavorites(next); localStorage.setItem("quant.factor.favorites", JSON.stringify(next));
+                      }}>{favorites.includes(item.name) ? "★" : "☆"}</button>
+                    </td>
+                    <td className="p-2.5">
+                      <span className="block font-medium text-ink">{chinese ? item.display_name_zh : item.display_name}</span>
+                      <span className="block text-[11px] text-ink-tertiary">{labels(item.category)} · <span translate="no">{item.name}</span></span>
+                    </td>
+                    <td className={`p-2.5 font-mono ${item.ic_mean != null ? (item.ic_mean >= 0 ? "text-success" : "text-danger") : "text-ink-tertiary"}`}>{formatValue(item.ic_mean ?? null)}</td>
+                    <td className={`p-2.5 font-mono font-semibold ${item.icir != null ? (item.icir >= 0 ? "text-success" : "text-accent-text") : "text-ink-tertiary"}`}>{formatValue(item.icir ?? null)}</td>
+                    <td className="p-2.5 font-mono text-ink">{item.win_rate == null ? "—" : percent.format(item.win_rate)}</td>
+                    <td className="p-2.5 font-mono text-ink-secondary">{formatValue(item.value ?? null)}</td>
+                    <td className="p-2.5 font-mono text-ink-secondary">{formatValue(item.sample_count ?? null)}</td>
+                    <td className="p-2.5">
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${item.is_active === false ? "bg-raised text-ink-tertiary" : "bg-success/15 text-success"}`}>
+                        {item.is_active === false ? t("factor.expressionDisabled") : qtr("Active", "有效")}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              }) : (
+                <tr><td colSpan={8} className="p-6 text-center text-ink-tertiary">{!factorQuery ? t("factor.loading") : t("factor.empty")}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex items-center justify-between border-t border-hairline px-4 py-2.5 text-xs text-ink-secondary">
+          <span>{qtr("Showing", "共")} {overviewRows.length} {qtr("factors", "个因子")}</span>
+          <div className="flex items-center gap-2">
+            <button type="button" className={CONTROL} disabled={page === 0} onClick={() => setListPage(page - 1)}>{t("factor.newer")}</button>
+            <span className="tabular-nums">{page + 1} / {Math.max(1, Math.ceil(overviewRows.length / 12))}</span>
+            <button type="button" className={CONTROL} disabled={(page + 1) * 12 >= overviewRows.length} onClick={() => setListPage(page + 1)}>{t("factor.older")}</button>
+          </div>
+        </div>
+      </section>
+
+      {/* Right: Factor Detail & Visual Effectiveness Charts */}
+      <aside className="qx-card flex min-w-0 flex-col gap-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-ink">
+              {qtr("Factor Detail", "因子详情")} · {chosen ? (chinese ? chosen.display_name_zh : chosen.display_name) : "—"}
+            </h3>
+            {chosen && <p className="mt-0.5 text-xs text-ink-secondary">{labels(chosen.category)} · {period} · <span translate="no">{chosen.source}</span></p>}
+          </div>
+          {chosen && (
+            <span className="rounded border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
+              {chosen.is_active === false ? t("factor.expressionDisabled") : qtr("Verified", "已验证")}
+            </span>
+          )}
+        </div>
+
+        {chosen ? (
+          <>
+            <p className="text-xs leading-relaxed text-ink-secondary">{chinese ? chosen.description_zh || chosen.description : chosen.description}</p>
+            {(chosen.expression || chosen.indicator_key) && (
+              <div className="rounded-lg border border-hairline bg-inset px-3 py-2 font-mono text-xs text-accent-text break-all" translate="no">
+                {chosen.expression ?? chosen.indicator_key}
               </div>
-            </details>}
-          </>;
-        })() : <p className="text-sm text-ink-secondary">{t("factor.noEffectiveness")}</p>}
-      </section>}
-      {windows?.error&&<p role="alert" className="text-sm text-danger">{windows.error}</p>}
-      {windows?.data&&<section className="rounded-xl border border-hairline bg-card p-4 space-y-2">
-        <h3 className="font-semibold">{t("factor.forwardComparison")}</h3>
-        <p className="text-xs text-ink-secondary">{t("strategy.factorScoresHelp")}</p>
-        <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-          <thead><tr>{(["factor.forward","quant.time","factor.ic","factor.icir","factor.winRate","factor.samples","factor.decayHours"] as const).map(key=><th className="p-2 text-start" key={key}>{t(key)}</th>)}</tr></thead>
-          <tbody className="divide-y divide-hairline">{windows.data.items.map(item=><tr key={item.forward_period}>
-            {[item.forward_period,item.calc_date,formatValue(item.ic_mean),formatValue(item.icir),item.win_rate==null?"—":percent.format(item.win_rate),formatValue(item.sample_count),item.decay_half_life==null?"—":item.decay_half_life===-1?t("factor.noDecay"):String(item.decay_half_life)].map((value,i)=><td className="p-2" key={i}>{value}</td>)}
-          </tr>)}</tbody>
-        </table></div>
-      </section>}
-      {params && <label className="flex w-fit flex-col gap-1 text-xs text-ink-secondary">{t("factor.historyCutoff")}
-        <input type="datetime-local" className={CONTROL} value={asOf} onChange={(event) => setAsOf(event.target.value)} />
-      </label>}
-      {history?.data && <div className="overflow-x-auto rounded-xl border border-hairline bg-card">
-        <table className="w-full text-start text-sm tabular-nums">
-          <caption className="px-4 py-3 text-start font-semibold text-ink">{t("factor.history")}</caption>
+            )}
+
+            {/* Side-by-Side Analytical SVG Charts matching v17_04_factor_library.png */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-hairline bg-control p-3">
+                <p className="mb-2 text-[11px] font-medium text-ink-secondary">{qtr("IC Decay across Horizons", "IC 衰减分布 (多预测周期)")}</p>
+                {decayBars.length > 0 ? (
+                  <div className="flex h-24 items-end justify-around gap-2 pt-2">
+                    {decayBars.map((w) => {
+                      const mag = Math.min(100, Math.max(14, Math.abs(w.ic_mean ?? 0) * 420));
+                      return (
+                        <div key={w.forward_period} className="flex flex-1 flex-col items-center gap-1">
+                          <span className="font-mono text-[10px] text-ink-secondary">{w.ic_mean != null ? w.ic_mean.toFixed(3) : "—"}</span>
+                          <div className="flex h-14 w-full items-end justify-center">
+                            <div className="w-5 rounded-t" style={{ height: `${mag}%`, background: (w.ic_mean ?? 0) >= 0 ? "var(--qx-mint)" : "var(--qx-coral)" }} />
+                          </div>
+                          <span className="font-mono text-[10px] text-ink-tertiary">{w.forward_period}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="flex h-24 items-center justify-center text-center text-[11px] text-ink-tertiary">{qtr("No horizon IC data yet", "暂无多周期 IC 统计")}</p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-hairline bg-control p-3">
+                <p className="mb-2 text-[11px] font-medium text-ink-secondary">{qtr("Factor Value Series", "因子历史值趋势曲线")}</p>
+                {histPoints.length > 1 ? (() => {
+                  const vals = histPoints.map((pt) => pt.value ?? 0);
+                  const minV = Math.min(...vals);
+                  const maxV = Math.max(...vals);
+                  const span = maxV - minV || 1;
+                  const pts = vals.map((v, idx) => `${(idx / (vals.length - 1)) * 180},${76 - ((v - minV) / span) * 66}`).join(" ");
+                  return (
+                    <svg viewBox="0 0 180 84" className="h-24 w-full">
+                      <polyline fill="none" stroke="var(--qx-cyan)" strokeWidth="2" points={pts} />
+                    </svg>
+                  );
+                })() : (
+                  <p className="flex h-24 items-center justify-center text-center text-[11px] text-ink-tertiary">{qtr("No historical series yet", "暂无历史因子序列")}</p>
+                )}
+              </div>
+            </div>
+
+            {effectivenessData?.data && (
+              <dl className="grid grid-cols-4 gap-2 rounded-xl border border-hairline bg-control p-2.5 text-center text-xs tabular-nums">
+                <div><dt className="text-[10px] text-ink-tertiary">IC</dt><dd className="font-semibold text-ink">{formatValue(effectivenessData.data.ic_mean)}</dd></div>
+                <div><dt className="text-[10px] text-ink-tertiary">ICIR</dt><dd className="font-semibold text-success">{formatValue(effectivenessData.data.icir)}</dd></div>
+                <div><dt className="text-[10px] text-ink-tertiary">{t("factor.winRate")}</dt><dd className="font-semibold text-ink">{effectivenessData.data.win_rate == null ? "—" : percent.format(effectivenessData.data.win_rate)}</dd></div>
+                <div><dt className="text-[10px] text-ink-tertiary">{t("factor.samples")}</dt><dd className="font-semibold text-ink">{formatValue(effectivenessData.data.sample_count)}</dd></div>
+              </dl>
+            )}
+
+            <div className="mt-auto flex flex-wrap gap-2 pt-1">
+              {chosen.expression && chosen.compute_type === "expression" && (
+                <button type="button" className={CONTROL} onClick={() => setEditor({ ...chosen, custom_id: undefined, name: "" })}>{t("factor.copyExpression")}</button>
+              )}
+              {chosen.custom_id !== undefined && chosen.source !== "builtin_expression" && (
+                <button type="button" className={CONTROL} onClick={() => setEditor(chosen)}>{t("factor.editExpression")}</button>
+              )}
+              <a href={quantHref("strategy")} className="qx-pill-active inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium">
+                <FlaskConical size={14} aria-hidden="true" />{qtr("Send to Strategy Lab", "送入策略实验室")}
+              </a>
+            </div>
+          </>
+        ) : (
+          <p className="py-10 text-center text-xs text-ink-tertiary">{qtr("Select a factor from the catalog table to inspect its formula and IC charts.", "从左侧因子列表选择任意因子查看表达式、IC 衰减与历史序列。")}</p>
+        )}
+      </aside>
+    </div>
+
+    {/* Collapsible Operational Panels (Batch Compute, Engine Status, Materialize & Snapshots) */}
+    <div className="grid gap-3 lg:grid-cols-2">
+      <details className="qx-card p-4" onToggle={(event) => setShowStatus(event.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-medium text-ink">{t("factor.engineStatus")}</summary>
+        {showStatus && <div className="pt-2"><FactorEngineStatus revision={revision} /></div>}
+      </details>
+      {market && <FactorBatchPanel source={market.source} period={period} onSaved={() => refresh((n) => n + 1)} />}
+    </div>
+
+    {chosen?.compute_type === "news_snapshot" && <NewsFactorPublications key={chosen.name} name={chosen.name} revision={revision} time={time} value={formatValue} />}
+    {chosen && chosen.compute_type !== "news_snapshot" && (
+      <details className="qx-card p-4 space-y-3">
+        <summary className="cursor-pointer text-sm font-medium text-ink">{qtr("Advanced Materialization, Effectiveness Recompute & Raw History", "高级物化、重算有效性与历史明细")}</summary>
+        <div className="space-y-3 pt-2">
+          {params && chosen.is_active !== false && (chosen.source === "builtin" || (chosen.compute_type === "expression" && chosen.name.length <= 80)) &&
+            <MaterializeFactor key={historyPath} selection={params} onSaved={() => refresh((n) => n + 1)} />}
+          {params && chosen.is_active !== false && params.period !== "30m" && params.symbol.length <= 20 && params.name.length <= 80 &&
+            <RecomputeEffectiveness key={new URLSearchParams(params).toString()} selection={params} saved={() => refresh((n) => n + 1)} />}
+          {params && <FactorSnapshots scope={params} revision={revision} time={time} value={formatValue} />}
+          {params && <label className="flex w-fit flex-col gap-1 text-xs text-ink-secondary">{t("factor.historyCutoff")}
+            <input type="datetime-local" className={CONTROL} value={asOf} onChange={(event) => setAsOf(event.target.value)} />
+          </label>}
+          {history?.data && <div className="overflow-x-auto rounded-xl border border-hairline bg-card">
+            <table className="w-full text-start text-sm tabular-nums">
+              <caption className="px-4 py-3 text-start font-semibold text-ink">{t("factor.history")}</caption>
           <thead className="border-y border-hairline text-ink-secondary"><tr>
             {(["quant.time", "factor.recorded", "factor.availableAt", "factor.historical", "factor.availableAt", "factor.availability"] as const).map((label, index) =>
               <th scope="col" key={index} className="whitespace-nowrap px-3 py-2 text-start font-medium">{t(label)}</th>)}
@@ -384,7 +497,9 @@ export function FactorWorkspace() {
           <button type="button" className={CONTROL + " hover:bg-raised"} disabled={offset + pageSize >= history.data.items.length} onClick={() => setHistoryPage({ path: historyPath, offset: offset + pageSize })}>{t("factor.older")}</button>
         </div>}
       </div>}
-    </>}
+        </div>
+      </details>
+    )}
   </section>;
 }
 

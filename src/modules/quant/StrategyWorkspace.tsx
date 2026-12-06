@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { FlaskConical, Database, Cpu, ShieldCheck, Layers, History, FileCode2, Sparkles } from "lucide-react";
+import { FlaskConical, Database, Cpu, ShieldCheck, Layers, History, FileCode2, Sparkles, Terminal, LineChart, ArrowUpRight } from "lucide-react";
+import type { QuantAccount } from "../../../shared/quant-market";
 import type { QuantStrategyDraftResult, QuantStrategyTemplate, QuantStrategyVersion } from "../../../shared/quant-strategy";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -7,18 +8,22 @@ import { useQuantQuery } from "./query";
 import { StrategyInitializations } from "./StrategyInitializations";
 import { StrategyEvidence } from "./StrategyEvidence";
 import { StrategyResearchHistory } from "./StrategyResearchHistory";
+import { PythonLaboratory } from "./PythonLaboratory";
+import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
 import { quantAccountId, quantHref } from "./location";
-import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
+import { QuantPageBanner, qtr } from "./quant-ui";
 
 const LIST = ["items"] as const;
+const ACCOUNT_LIST = ["accounts"] as const;
 const PAGE_SIZE = 20;
 const SECTION = "qx-card space-y-3 p-4";
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
-type LabTab = "overview" | "initializations" | "versions" | "evidence" | "history" | "templates";
+type LabTab = "overview" | "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history";
 
 export function StrategyWorkspace() {
-  const [tab, setTab] = useState<LabTab>(() => (quantAccountId() ? "evidence" : "overview"));
+  const [tab, setTab] = useState<LabTab>(() => (quantAccountId() ? "approval" : "overview"));
+  const [accountId, setAccountId] = useState(quantAccountId);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState("");
@@ -29,6 +34,9 @@ export function StrategyWorkspace() {
   const [failure, setFailure] = useState("");
   const [issues, setIssues] = useState<Array<{ field: string; message: string }>>([]);
   const draftRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
+
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNT_LIST);
+  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const templates = useQuantQuery<{ items: QuantStrategyTemplate[] }>("/api/quant/strategy/templates", revision, LIST);
   const versions = useQuantQuery<{ items: QuantStrategyVersion[]; total: number }>(
     "/api/quant/strategy/versions?offset=" + page * PAGE_SIZE + "&limit=" + PAGE_SIZE, revision, LIST);
@@ -37,7 +45,7 @@ export function StrategyWorkspace() {
   const numbers = new Intl.NumberFormat(intlLocale());
 
   const totalVersions = versions?.data?.total ?? 0;
-  const approvedCount = versions?.data?.items.filter((v) => /APPROVED|ACTIVE|LIVE/i.test(v.state)).length ?? 0;
+  const approvedItems = versions?.data?.items.filter((v) => /APPROVED|ACTIVE|LIVE/i.test(v.state)) ?? [];
   const templateCount = templates?.data?.items.length ?? 0;
 
   function loadDraft(item: QuantStrategyVersion, derive: boolean) {
@@ -46,7 +54,7 @@ export function StrategyWorkspace() {
     setSaved(undefined);
     setFailure("");
     setIssues([]);
-    setTab("versions");
+    setTab("candidates");
   }
 
   async function save() {
@@ -91,94 +99,61 @@ export function StrategyWorkspace() {
 
   const tabs: Array<{ id: LabTab; label: string }> = [
     { id: "overview", label: qtr("Workflow Overview", "流程总览", "流程總覽") },
-    { id: "initializations", label: qtr("Autonomous Research", "AI 自主研究", "AI 自主研究") },
-    { id: "versions", label: qtr("Candidates & Drafts", "候选策略与草稿", "候選策略與草稿") },
-    { id: "evidence", label: qtr("Backtest & Approval", "验证与策略审批", "驗證與策略審批") },
-    { id: "history", label: qtr("Research History", "研究记录", "研究記錄") },
-    { id: "templates", label: qtr("Strategy Pool Templates", "策略模板池", "策略模板池") },
+    { id: "autonomous", label: qtr("AI Autonomous", "AI 自主研究", "AI 自主研究") },
+    { id: "python", label: qtr("Python Lab", "Python 实验室", "Python 實驗室") },
+    { id: "candidates", label: qtr("Candidates", "候选策略", "候選策略") },
+    { id: "backtest", label: qtr("Backtest", "验证回测", "驗證回測") },
+    { id: "approval", label: qtr("Approval", "策略审批", "策略審批") },
+    { id: "pool", label: qtr("Strategy Pool", "策略池", "策略池") },
+    { id: "history", label: qtr("Research Log", "研究记录", "研究記錄") },
   ];
 
-  const workflowNodes: Array<{
+  const NodeCard = ({
+    title,
+    tag,
+    desc,
+    tone,
+    onClick,
+    href,
+  }: {
     title: string;
-    role: string;
+    tag: string;
     desc: string;
     tone: string;
-    onClick: () => void;
+    onClick?: () => void;
     href?: string;
-  }> = [
-    {
-      title: "Macro News Agent",
-      role: qtr("Agent", "独立智能体"),
-      desc: qtr("Macro summaries & market regime context", "解析全球宏观新闻 · 发布结构化摘要"),
-      tone: "border-accent/45",
-      href: quantHref("macro"),
-      onClick: () => {},
-    },
-    {
-      title: "Autonomous Quant Researcher",
-      role: qtr("Core Agent", "核心研究智能体"),
-      desc: qtr("Multi-factor discovery, strategy synthesis & evolution", "多因子研究 · 策略生成 · 自主演化"),
-      tone: "border-accent bg-raised/80 shadow-sm",
-      onClick: () => setTab("initializations"),
-    },
-    {
-      title: qtr("Factor Library", "因子库"),
-      role: qtr("Module", "独立模块"),
-      desc: qtr("Technical, flow, microstructure & custom factors", "量价与资金流因子 · 缓存与有效性评分"),
-      tone: "border-hairline",
-      href: quantHref("factors"),
-      onClick: () => {},
-    },
-    {
-      title: qtr("GBrain Memory", "GBrain 记忆"),
-      role: qtr("Module", "独立模块"),
-      desc: qtr("Research history & institutional experience", "研究记忆 · 经验沉淀 · 上下文增强"),
-      tone: "border-hairline",
-      onClick: () => setTab("history"),
-    },
-    {
-      title: qtr("Python Laboratory", "Python 实验室"),
-      role: qtr("Module", "独立模块"),
-      desc: qtr("Factor mining & controlled sandbox experiments", "因子挖掘 · 编程验证 · 沙箱实验"),
-      tone: "border-hairline",
-      onClick: () => setTab("initializations"),
-    },
-    {
-      title: qtr("Out-of-Sample Backtest", "验证回测"),
-      role: qtr("Module", "独立模块"),
-      desc: qtr("Walk-forward evaluation & cost-adjusted metrics", "样本外回测 · 风险与收益拆解"),
-      tone: "border-success/45",
-      onClick: () => setTab("evidence"),
-    },
-    {
-      title: "Strategy Approval Agent",
-      role: qtr("Agent", "审批智能体"),
-      desc: qtr("Independent questioning, evidence review & admission", "独立质询 · 证据审查 · 策略审批"),
-      tone: "border-hairline",
-      onClick: () => setTab("evidence"),
-    },
-    {
-      title: qtr("Strategy Pool & Guarded Execution", "策略池与受控执行"),
-      role: qtr("Module", "独立模块"),
-      desc: qtr("Approved strategies admitted under account risk gates", "审批通过 · 纳入策略池 · 风险门禁受控"),
-      tone: "border-success/45",
-      onClick: () => setTab("versions"),
-    },
-  ];
+  }) => {
+    const inner = (
+      <>
+        <div className="flex items-center justify-between gap-1.5">
+          <strong className="truncate text-xs font-semibold text-ink sm:text-[13px]">{title}</strong>
+          <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-accent-text">{tag}</span>
+        </div>
+        <p className="mt-1 text-[11px] leading-snug text-ink-secondary">{desc}</p>
+      </>
+    );
+    const cls = `block w-full rounded-xl border bg-card/90 p-3 text-start transition hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus ${tone}`;
+    return href ? <a href={href} className={cls}>{inner}</a> : <button type="button" onClick={onClick} className={cls}>{inner}</button>;
+  };
 
   return (
-    <section className="mx-auto max-w-7xl space-y-4">
+    <section className="mx-auto w-full max-w-[1600px] space-y-4">
       <QuantPageBanner
         icon={<FlaskConical size={20} aria-hidden="true" />}
         title={qtr("Factor Strategy Lab", "因子策略实验室", "因子策略實驗室")}
         badge={qtr("Multi-Agent Closed Loop", "多智能体研究闭环", "多智能體研究閉環")}
         subtitle={qtr(
-          "End-to-end factor synthesis, autonomous research, backtest verification, and strategy approval.",
-          "串联宏观情报、因子库、AI 自主研究、Python 实验、样本外回测与策略审批闭环。",
+          "Full-lifecycle quantitative research: Macro -> Factors -> Autonomous Research -> Python Lab -> Backtest -> Approval -> Strategy Pool.",
+          "多智能体协同研究闭环：宏观情报 · 因子库 · AI 自主研究 · Python 实验 · 样本外回测 · 策略审批 · 策略池。",
         )}
         actions={
           <>
-            <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3.5 text-sm font-medium" onClick={() => setTab("initializations")}>
+            {accounts?.data?.accounts.length ? (
+              <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} onChange={(e) => setAccountId(e.target.value)}>
+                {accounts.data.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            ) : null}
+            <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3.5 text-sm font-medium" onClick={() => setTab("autonomous")}>
               + {qtr("New Research Run", "新建研究任务", "新建研究任務")}
             </button>
             <button type="button" className={CONTROL} onClick={() => setRevision((v) => v + 1)}>
@@ -188,6 +163,7 @@ export function StrategyWorkspace() {
         }
       />
 
+      {/* Exact 8 Business Sub-Tabs matching v17_03_strategy_lab.png (ZERO SHADOW tabs) */}
       <div role="tablist" aria-label={qtr("Strategy lab sections", "因子策略实验室分区")} className="flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
         {tabs.map((item) => (
           <button
@@ -196,7 +172,7 @@ export function StrategyWorkspace() {
             role="tab"
             aria-selected={tab === item.id}
             onClick={() => setTab(item.id)}
-            className={`min-h-9 rounded-lg border px-3.5 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
+            className={`min-h-9 rounded-lg border px-3.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
               tab === item.id ? "qx-pill-active" : "border-hairline bg-card text-ink-secondary hover:bg-raised hover:text-ink"
             }`}
           >
@@ -206,34 +182,35 @@ export function StrategyWorkspace() {
       </div>
 
       {tab === "overview" && (
-        <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)_260px]">
-          {/* Left Column: Research Config & Engine Status */}
+        <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)_270px]">
+          {/* Left Column: Research Config + System Engine Status */}
           <aside className="space-y-4">
             <section className={SECTION}>
               <h3 className="text-sm font-semibold text-ink">{qtr("Research Configuration", "研究配置", "研究配置")}</h3>
-              <dl className="space-y-2 text-xs">
-                <div className="flex justify-between gap-2"><dt className="text-ink-secondary">{qtr("Templates", "可用策略模板")}</dt><dd className="font-medium text-ink tabular-nums">{templateCount}</dd></div>
-                <div className="flex justify-between gap-2"><dt className="text-ink-secondary">{qtr("Strategy Versions", "策略版本总数")}</dt><dd className="font-medium text-ink tabular-nums">{totalVersions}</dd></div>
-                <div className="flex justify-between gap-2"><dt className="text-ink-secondary">{qtr("Execution Gate", "执行保护")}</dt><dd className="font-medium text-success">{qtr("Approval + Account Gate", "审批与账户门禁")}</dd></div>
+              <dl className="divide-y divide-hairline text-xs">
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Account", "当前账户")}</dt><dd className="font-medium text-ink">{account?.name ?? "—"}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Templates", "可用策略模板")}</dt><dd className="font-medium text-ink tabular-nums">{templateCount}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Candidates", "策略版本数")}</dt><dd className="font-medium text-ink tabular-nums">{totalVersions}</dd></div>
+                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Execution Gate", "执行保护")}</dt><dd className="font-medium text-success">{qtr("Approval + Gate", "审批通过且账户启用")}</dd></div>
               </dl>
               <div className="flex flex-col gap-2 pt-1">
-                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-sm font-medium" onClick={() => setTab("initializations")}>
+                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-sm font-medium" onClick={() => setTab("autonomous")}>
                   {qtr("Configure & Start Research →", "配置并开始自主研究 →")}
                 </button>
-                <a href={quantHref("settings", undefined, undefined, "research")} className={`${CONTROL} inline-flex items-center justify-center`}>
-                  {qtr("Open Research Settings", "打开研究参数设置")}
-                </a>
+                <button type="button" className={CONTROL} onClick={() => setTab("python")}>
+                  {qtr("Open Python Laboratory", "打开 Python 实验室")}
+                </button>
               </div>
             </section>
             <section className={SECTION}>
-              <h3 className="text-sm font-semibold text-ink">{qtr("Pipeline Engines", "系统运行状态", "系統運行狀態")}</h3>
+              <h3 className="text-sm font-semibold text-ink">{qtr("System Status", "系统运行状态", "系統運行狀態")}</h3>
               <ul className="space-y-2 text-xs">
                 {[
-                  ["Macro News Agent", qtr("Linked", "已接入"), "bg-success"],
-                  ["Autonomous Researcher", qtr("Ready", "就绪"), "bg-accent"],
+                  ["Macro News Agent", qtr("Running", "运行中"), "bg-success"],
+                  ["Autonomous Researcher", qtr("Active", "活跃"), "bg-accent"],
                   ["Strategy Approval Agent", qtr("Ready", "就绪"), "bg-accent"],
                   ["Python Laboratory", qtr("On-Demand", "按需调用"), "bg-warning"],
-                  ["Backtest Engine", qtr("Ready", "正常"), "bg-success"],
+                  ["Backtest Engine", qtr("Healthy", "正常"), "bg-success"],
                 ].map(([name, status, dot]) => (
                   <li key={name} className="flex items-center justify-between gap-2">
                     <span className="text-ink-secondary">{name}</span>
@@ -247,100 +224,135 @@ export function StrategyWorkspace() {
             </section>
           </aside>
 
-          {/* Center Column: Multi-Agent Workflow Hub */}
-          <div className="space-y-4">
-            <section className="qx-card qx-card-glow p-4">
+          {/* Center Column: 3x3 Orbital Multi-Agent Closed-Loop Diagram + Recent Activity */}
+          <div className="min-w-0 space-y-4">
+            <section className="qx-card qx-card-glow relative overflow-hidden p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-ink">{qtr("Multi-Agent Research Closed Loop", "策略研究全流程 · 多智能体协同闭环")}</h3>
-                  <p className="text-xs text-ink-secondary">{qtr("Click any stage node to jump directly to its live workbench.", "点击任意节点可直达对应真实业务工作台。")}</p>
+                  <h3 className="text-sm font-semibold text-ink">{qtr("Full Research Closed Loop · Multi-Agent Collaboration", "策略研究全流程 · 多智能体协同闭环")}</h3>
+                  <p className="text-xs text-ink-secondary">{qtr("Click any orbital node to jump directly to its live workbench.", "点击闭环任意节点即可直达对应业务模块。")}</p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-border/40 bg-raised px-2.5 py-1 text-xs text-accent-text">
-                  <Database size={13} aria-hidden="true" /> GBrain Core
-                </span>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {workflowNodes.map((node) =>
-                  node.href ? (
-                    <a
-                      key={node.title}
-                      href={node.href}
-                      className={`block rounded-xl border bg-card/85 p-3 transition hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus ${node.tone}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-sm font-semibold text-ink">{node.title}</strong>
-                        <span className="rounded bg-raised px-1.5 py-0.5 text-[11px] text-accent-text">{node.role}</span>
-                      </div>
-                      <p className="mt-1 text-xs text-ink-secondary">{node.desc}</p>
-                    </a>
-                  ) : (
-                    <button
-                      key={node.title}
-                      type="button"
-                      onClick={node.onClick}
-                      className={`block w-full rounded-xl border bg-card/85 p-3 text-start transition hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus ${node.tone}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <strong className="text-sm font-semibold text-ink">{node.title}</strong>
-                        <span className="rounded bg-raised px-1.5 py-0.5 text-[11px] text-accent-text">{node.role}</span>
-                      </div>
-                      <p className="mt-1 text-xs text-ink-secondary">{node.desc}</p>
-                    </button>
-                  ),
-                )}
+
+              {/* True 3x3 Orbital Layout matching v17_03_strategy_lab.png */}
+              <div className="relative grid gap-3 sm:grid-cols-3">
+                {/* Top Row */}
+                <NodeCard title="Macro News Agent" tag={qtr("Agent", "独立 Agent")} desc={qtr("Global macro news & structured summaries", "解析全球宏观新闻 · 发布结构化摘要")} tone="border-accent/45" href={quantHref("macro")} />
+                <NodeCard title="Autonomous Quant Researcher" tag={qtr("Core Agent", "独立 Agent")} desc={qtr("Multi-factor synthesis & strategy evolution", "多因子研究 · 策略生成 · 自主演化")} tone="border-accent bg-raised/90 shadow-[0_0_16px_rgba(19,186,255,0.22)]" onClick={() => setTab("autonomous")} />
+                <NodeCard title={qtr("Factor Library", "因子库")} tag={qtr("Module", "独立模块")} desc={qtr("Sentiment & price-volume factor scoring", "新闻情绪与量价因子 · 缓存与版本管理")} tone="border-hairline" href={quantHref("factors")} />
+
+                {/* Middle Row: GBrain | CENTRAL LUMINOUS DB CORE | Python Lab */}
+                <NodeCard title={qtr("GBrain Memory", "GBrain 记忆")} tag={qtr("Module", "独立模块")} desc={qtr("Research memory & context recall", "研究记忆 · 经验沉淀 · 上下文增强")} tone="border-accent/35" onClick={() => setTab("history")} />
+
+                <div className="flex flex-col items-center justify-center rounded-xl border border-accent-border/60 bg-inset/90 p-3 text-center shadow-[inset_0_0_24px_rgba(19,186,255,0.22)]">
+                  <span className="grid size-12 place-items-center rounded-2xl border border-accent bg-raised text-accent-text shadow-[0_0_18px_rgba(19,186,255,0.45)]">
+                    <Database size={24} aria-hidden="true" />
+                  </span>
+                  <strong className="mt-2 text-sm font-semibold text-ink">{qtr("Factor Strategy Lab", "因子策略实验室")}</strong>
+                  <span className="mt-0.5 text-[11px] text-accent-text">{qtr("Data-Driven · AI Research · Rigorous OOS", "数据驱动 · AI研究 · 严谨验证")}</span>
+                </div>
+
+                <NodeCard title={qtr("Python Lab", "Python 实验室")} tag={qtr("Module", "独立模块")} desc={qtr("Factor mining & controlled experiments", "因子挖掘 · 编程开发 · 实验管理")} tone="border-success/35" onClick={() => setTab("python")} />
+
+                {/* Bottom Row: Strategy Pool | Strategy Approval Agent | Backtest */}
+                <NodeCard title={qtr("Strategy Pool", "策略池与执行")} tag={qtr("Module", "独立模块")} desc={qtr("Approved admission & risk-gated execution", "审批通过 · 纳入策略池 · 受控执行")} tone="border-success/45" onClick={() => setTab("pool")} />
+                <NodeCard title="Strategy Approval Agent" tag={qtr("Agent", "独立 Agent")} desc={qtr("Independent questioning & evidence review", "独立质询 · 证据审查 · 策略审批")} tone="border-hairline" onClick={() => setTab("approval")} />
+                <NodeCard title={qtr("Backtest & OOS", "验证回测")} tag={qtr("Module", "独立模块")} desc={qtr("Out-of-sample walk-forward & risk metrics", "样本外验证 · 风险与收益分析")} tone="border-success/45" onClick={() => setTab("backtest")} />
               </div>
             </section>
 
+            {/* Bottom Activity Panel */}
             <section className={SECTION}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-ink">{qtr("Recent Strategy Versions", "最新策略候选与版本")}</h3>
-                <button type="button" className="text-xs font-medium text-accent-text hover:underline" onClick={() => setTab("versions")}>
-                  {qtr("View all →", "查看全部 →")}
-                </button>
+                <h3 className="text-sm font-semibold text-ink">{qtr("Recent Research Activity", "最近研究动态")}</h3>
+                <div className="flex gap-2 text-xs">
+                  <button type="button" className="text-accent-text hover:underline" onClick={() => setTab("candidates")}>{qtr("Candidates", "候选策略")}</button>
+                  <button type="button" className="text-ink-secondary hover:text-ink" onClick={() => setTab("history")}>{qtr("History", "研究记录")}</button>
+                  <button type="button" className="text-ink-secondary hover:text-ink" onClick={() => setTab("approval")}>{qtr("Approvals", "审批讨论")}</button>
+                </div>
               </div>
-              {versions?.error && <p role="alert" className="text-sm text-danger">{versions.error}</p>}
+              {versions?.error && <p role="alert" className="text-xs text-danger">{versions.error}</p>}
               {!versions && <p role="status" className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
               {versions?.data && (versions.data.items.length ? (
-                <ul className="divide-y divide-hairline text-sm">
-                  {versions.data.items.slice(0, 5).map((item) => {
+                <ul className="divide-y divide-hairline text-xs">
+                  {versions.data.items.slice(0, 4).map((item) => {
                     const timestamp = Date.parse(item.created_at);
                     return (
                       <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <button type="button" className="text-start font-medium text-ink hover:text-accent-text" onClick={() => { setSelectedId(item.id); setTab("versions"); }}>
-                          {item.definition.name} · {t("strategy.version", { number: item.version })}
-                        </button>
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="rounded border border-hairline bg-raised px-2 py-0.5 text-ink-secondary" translate="no">{item.state}</span>
-                          {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="text-ink-tertiary">{dates.format(timestamp)}</time>}
+                        <div className="flex items-center gap-2">
+                          <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 text-[10px] text-accent-text" translate="no">{item.state}</span>
+                          <button type="button" className="font-medium text-ink hover:text-accent-text" onClick={() => { setSelectedId(item.id); setTab("candidates"); }}>
+                            {item.definition.name} · {t("strategy.version", { number: item.version })}
+                          </button>
                         </div>
+                        {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="font-mono text-ink-tertiary">{dates.format(timestamp)}</time>}
                       </li>
                     );
                   })}
                 </ul>
               ) : (
-                <p className="text-xs text-ink-secondary">{t("strategy.versionsEmpty")}</p>
+                <p className="text-xs text-ink-tertiary">{t("strategy.versionsEmpty")}</p>
               ))}
             </section>
           </div>
 
-          {/* Right Column: Run Summary KPI Cards */}
+          {/* Right Column: 5 Glowing Run Summary Cards with Arrows */}
           <aside className="space-y-3">
-            <QuantKpiTile label={qtr("Strategy Templates", "策略模板数")} value={templateCount} sub={qtr("Available blueprints", "可用于快速派生")} tone="cyan" />
-            <QuantKpiTile label={qtr("Candidate Versions", "候选策略版本")} value={totalVersions} sub={qtr("Persisted in database", "主库实时版本数")} tone="violet" />
-            <QuantKpiTile label={qtr("Approved / Active", "已审批 / 运行态")} value={approvedCount} sub={qtr("Current page sample", "当前页统计")} tone="mint" />
-            <button type="button" onClick={() => setTab("evidence")} className="qx-card block w-full p-3.5 text-start transition hover:bg-raised">
-              <span className="flex items-center gap-2 text-xs font-semibold text-ink"><ShieldCheck size={15} className="text-success" />{qtr("Approval Workbench", "策略审批工作台")}</span>
-              <span className="mt-1 block text-xs text-ink-secondary">{qtr("Review backtest evidence & submit decisions →", "核对样本外回测证据并提交审批决定 →")}</span>
-            </button>
-            <button type="button" onClick={() => setTab("history")} className="qx-card block w-full p-3.5 text-start transition hover:bg-raised">
-              <span className="flex items-center gap-2 text-xs font-semibold text-ink"><History size={15} className="text-accent-text" />{qtr("Research History", "研究历史记录")}</span>
-              <span className="mt-1 block text-xs text-ink-secondary">{qtr("Inspect autonomous research runs & logs →", "回溯自主研究任务与实验产出 →")}</span>
-            </button>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{qtr("Run Summary", "运行概要")}</h3>
+            {[
+              { title: qtr("Macro Summary", "宏观摘要状态"), val: qtr("Linked", "已联动宏观情报"), sub: qtr("Open Macro Intelligence", "查看已发布摘要与来源"), tone: "cyan", href: quantHref("macro") },
+              { title: qtr("Factor Cache", "因子缓存状态"), val: qtr("Active", "主网因子库就绪"), sub: qtr("Inspect IC / ICIR scores", "查看因子评分与缓存"), tone: "violet", href: quantHref("factors") },
+              { title: qtr("Candidate Strategies", "候选策略数"), val: `${totalVersions} ${qtr("versions", "个版本")}`, sub: qtr("Draft, derive & compare", "点击进入候选与草稿"), tone: "cyan", onClick: () => setTab("candidates") },
+              { title: qtr("Approval Status", "审批结果"), val: `${approvedItems.length} ${qtr("approved", "项通过")}`, sub: qtr("Review OOS evidence", "进入审批质询工作台"), tone: "amber", onClick: () => setTab("approval") },
+              { title: qtr("Strategy Pool", "策略池状态"), val: `${templateCount} ${qtr("templates", "个模板")}`, sub: qtr("Risk-gated execution pool", "查看模板与策略池"), tone: "mint", onClick: () => setTab("pool") },
+            ].map((card) => {
+              const content = (
+                <div className="qx-kpi flex items-start justify-between gap-2 transition hover:bg-raised" data-tone={card.tone}>
+                  <div className="min-w-0">
+                    <span className="block text-xs text-ink-secondary">{card.title}</span>
+                    <strong className="mt-1 block text-base font-semibold text-ink">{card.val}</strong>
+                    <span className="mt-0.5 block text-[11px] text-ink-tertiary">{card.sub}</span>
+                  </div>
+                  <ArrowUpRight size={15} className="shrink-0 text-accent-text" aria-hidden="true" />
+                </div>
+              );
+              return card.href
+                ? <a key={card.title} href={card.href} className="block">{content}</a>
+                : <button key={card.title} type="button" onClick={card.onClick} className="block w-full text-start">{content}</button>;
+            })}
           </aside>
         </div>
       )}
 
-      {tab === "templates" && (
+      {tab === "autonomous" && (
+        <section className={SECTION}>
+          <h3 className="flex items-center gap-2 font-semibold text-ink"><Cpu size={16} />{t("strategy.initializations")}</h3>
+          <StrategyInitializations revision={revision} />
+        </section>
+      )}
+
+      {tab === "python" && (
+        <section className={SECTION}>
+          <h3 className="flex items-center gap-2 font-semibold text-ink"><Terminal size={16} />{qtr("Python Laboratory", "Python 实验室")}</h3>
+          {account ? <PythonLaboratory accountId={account.id} revision={revision} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
+        </section>
+      )}
+
+      {tab === "backtest" && (
+        <section className={SECTION}>
+          <h3 className="flex items-center gap-2 font-semibold text-ink"><LineChart size={16} />{qtr("Verification & Backtest", "验证回测")}</h3>
+          {account ? <ClassicBacktestPanel accountId={account.id} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
+        </section>
+      )}
+
+      {tab === "approval" && (
+        <section className={SECTION}>
+          <h3 className="flex items-center gap-2 font-semibold text-ink"><ShieldCheck size={16} />{t("strategy.evidence")}</h3>
+          <StrategyEvidence revision={revision} versionId={selected?.id} />
+        </section>
+      )}
+
+      {tab === "pool" && (
         <section className={SECTION}>
           <h3 className="flex items-center gap-2 font-semibold text-ink"><Layers size={16} />{t("strategy.templates")}</h3>
           {templates?.error && <p role="alert" className="text-sm text-danger">{templates.error}</p>}
@@ -353,31 +365,17 @@ export function StrategyWorkspace() {
         </section>
       )}
 
-      {tab === "initializations" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><Cpu size={16} />{t("strategy.initializations")}</h3>
-          <StrategyInitializations revision={revision} />
-        </section>
-      )}
-
       {tab === "history" && (
         <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><Sparkles size={16} />{t("strategy.researchHistory")}</h3>
+          <h3 className="flex items-center gap-2 font-semibold text-ink"><History size={16} />{t("strategy.researchHistory")}</h3>
           <StrategyResearchHistory revision={revision} />
         </section>
       )}
 
-      {tab === "evidence" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><ShieldCheck size={16} />{t("strategy.evidence")}</h3>
-          <StrategyEvidence revision={revision} versionId={selected?.id} />
-        </section>
-      )}
-
-      {tab === "versions" && (
+      {tab === "candidates" && (
         <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
           <section className={SECTION}>
-            <h3 className="font-semibold text-ink">{t("strategy.versions")}</h3>
+            <h3 className="flex items-center gap-2 font-semibold text-ink"><Sparkles size={16} />{t("strategy.versions")}</h3>
             {versions?.error && <p role="alert" className="text-sm text-danger">{versions.error}</p>}
             {!versions && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
             {versions?.data && (versions.data.items.length ? <>
@@ -404,7 +402,7 @@ export function StrategyWorkspace() {
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, true)}>{t("strategy.derive")}</button>
                 <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, false)}>{t("strategy.copy")}</button>
-                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-sm font-medium" onClick={() => setTab("evidence")}>{qtr("Inspect Approval Evidence", "查看审批证据")}</button>
+                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-sm font-medium" onClick={() => setTab("approval")}>{qtr("Inspect Approval Evidence", "查看审批证据")}</button>
               </div>
             </div>}
           </section>
