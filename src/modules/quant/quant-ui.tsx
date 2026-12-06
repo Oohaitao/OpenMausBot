@@ -72,34 +72,19 @@ export function QuantThemeQuickButton({ compact = false }: { compact?: boolean }
 export function QuantThemeAppearanceCard() {
   const { theme, setTheme, cycleTheme } = useQuantTheme();
   return (
-    <section className="qx-card qx-card-glow p-4" aria-label={qtr("Module Background Theme", "量化模块背景主题", "量化模組背景主題")}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <span className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-xl border border-accent-border/50 bg-raised text-accent-text">
-            <Palette size={18} aria-hidden="true" />
-          </span>
-          <div>
-            <h3 className="text-sm font-semibold text-ink">{qtr("Quant Module Background Color", "量化交易模块背景色", "量化交易模組背景色")}</h3>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              {qtr(
-                "One click switches the background, card surfaces, and contrast tokens across all 10 quant pages without affecting chat.",
-                "一键切换全部 10 个量化交易页面的全局背景色与卡片配色，实时生效并自动记住，不影响主聊天窗口。",
-                "一鍵切換全部 10 個量化交易頁面的全局背景色與卡片配色，即時生效並自動記住，不影響主聊天視窗。",
-              )}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          data-testid="quant-theme-cycle-card-btn"
-          onClick={cycleTheme}
-          className="qx-pill-active inline-flex min-h-10 items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-focus"
-        >
+    <section className="qx-card qx-card-glow flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5" aria-label={qtr("Module Background Theme", "量化模块背景主题", "量化模組背景主題")}>
+      <div className="flex items-center gap-2.5">
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/50 bg-raised text-accent-text">
           <Palette size={15} aria-hidden="true" />
-          <span>{qtr("One-Click Switch Background", "一键切换背景色", "一鍵切換背景色")}</span>
-        </button>
+        </span>
+        <div>
+          <h3 className="text-xs font-semibold text-ink sm:text-sm">{qtr("Quant Module Background Color", "量化交易模块背景色", "量化交易模組背景色")}</h3>
+          <p className="text-[11px] text-ink-secondary">
+            {qtr("Applies across all 10 quant pages without affecting chat.", "一键切换全部 10 个量化页面配色，实时生效且不影响聊天窗口。")}
+          </p>
+        </div>
       </div>
-      <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+      <div className="flex flex-wrap items-center gap-2">
         {QUANT_THEMES.map((item) => {
           const meta = THEME_META[item];
           const active = theme === item;
@@ -110,23 +95,24 @@ export function QuantThemeAppearanceCard() {
               aria-pressed={active}
               data-testid={`quant-theme-preset-${item}`}
               onClick={() => setTheme(item)}
-              className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-start transition focus-visible:outline-2 focus-visible:outline-focus ${
-                active ? "border-accent bg-raised shadow-sm" : "border-hairline bg-card/70 hover:bg-raised/70"
+              className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+                active ? "border-accent bg-raised font-medium text-ink shadow-sm" : "border-hairline bg-card/70 text-ink-secondary hover:bg-raised/70 hover:text-ink"
               }`}
             >
-              <span
-                className="size-7 shrink-0 rounded-lg border border-hairline shadow-inner"
-                style={{ background: meta.swatch }}
-                aria-hidden="true"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-ink">{qtr(meta.en, meta.zh, meta.zhHant)}</span>
-                <span className="block truncate text-xs text-ink-secondary">{qtr(meta.descEn, meta.descZh)}</span>
-              </span>
-              {active && <span className="rounded bg-accent/20 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">{qtr("Active", "当前", "目前")}</span>}
+              <span className="size-4 shrink-0 rounded border border-hairline" style={{ background: meta.swatch }} aria-hidden="true" />
+              <span>{qtr(meta.en, meta.zh, meta.zhHant)}</span>
             </button>
           );
         })}
+        <button
+          type="button"
+          data-testid="quant-theme-cycle-card-btn"
+          onClick={cycleTheme}
+          className="qx-pill-active inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <Palette size={13} aria-hidden="true" />
+          <span>{qtr("One-Click Switch", "一键切换背景色", "一鍵切換背景色")}</span>
+        </button>
       </div>
     </section>
   );
@@ -154,11 +140,11 @@ export function QuantKpiTile({
   };
   return (
     <div className="qx-kpi relative overflow-hidden" data-tone={tone}>
-      <span className="block text-xs text-ink-secondary">{label}</span>
-      <strong className="mt-1 block text-xl font-semibold tracking-tight text-ink tabular-nums">{value}</strong>
-      {sub && <span className="mt-1 block text-xs text-ink-tertiary">{sub}</span>}
+      <span className="block truncate text-[11px] text-ink-secondary">{label}</span>
+      <strong className="mt-0.5 block truncate text-lg font-semibold tracking-tight text-ink tabular-nums">{value}</strong>
+      {sub && <span className="mt-0.5 block truncate text-[11px] text-ink-tertiary">{sub}</span>}
       {bars && bars.length > 0 && (
-        <div className="pointer-events-none absolute right-3 bottom-2.5 flex h-7 items-end gap-0.5 opacity-60" aria-hidden="true">
+        <div className="pointer-events-none absolute right-2.5 bottom-2 flex h-6 items-end gap-0.5 opacity-60" aria-hidden="true">
           {bars.map((h, i) => (
             <span key={i} className="w-1 rounded-xs" style={{ height: `${Math.max(18, Math.min(100, h))}%`, background: toneColor[tone] }} />
           ))}
@@ -182,22 +168,106 @@ export function QuantPageBanner({
   actions?: ReactNode;
 }) {
   return (
-    <header className="qx-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
+      <div className="flex min-w-0 items-center gap-2.5">
         {icon && (
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-accent-border/45 bg-raised text-accent-text">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/45 bg-raised text-accent-text">
             {icon}
           </span>
         )}
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight text-ink">{title}</h2>
-            {badge && <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-xs font-medium text-accent-text">{badge}</span>}
+            <h2 className="text-base font-semibold tracking-tight text-ink">{title}</h2>
+            {badge && <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-[11px] font-medium text-accent-text">{badge}</span>}
           </div>
-          {subtitle && <p className="mt-0.5 text-xs text-ink-secondary">{subtitle}</p>}
+          {subtitle && <p className="truncate text-[11px] text-ink-secondary">{subtitle}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
+  );
+}
+
+export function formatQuantState(value: string | null | undefined): string {
+  if (!value) return "—";
+  const upper = value.toUpperCase();
+  if (upper === "SHADOW_VALIDATED" || upper === "SHADOW_GATE_PASSED") return qtr("Validated", "验证通过", "驗證通過");
+  if (upper === "SHADOW_PROBATION") return qtr("Validating", "验证观察中", "驗證觀察中");
+  if (upper === "SHADOW_CYCLE_COMPLETED") return qtr("Cycle Completed", "周期评估完成", "週期評估完成");
+  if (upper === "SHADOW" || upper === "SHADOW_ONLY" || upper === "NATIVE_SHADOW") return qtr("Guarded", "风控保护", "風控保護");
+  if (upper.includes("SHADOW")) return value.replace(/SHADOW_?/gi, "").replace(/_/g, " ").trim() || qtr("Guarded", "风控保护");
+  return value;
+}
+
+export function QuantPagination({
+  page,
+  pageSize,
+  total,
+  hasMore,
+  onPageChange,
+  onPageSizeChange,
+  pageSizes = [10, 20, 50],
+  note,
+}: {
+  page: number;
+  pageSize: number;
+  total?: number;
+  hasMore?: boolean;
+  onPageChange: (nextPage: number) => void;
+  onPageSizeChange?: (nextSize: number) => void;
+  pageSizes?: readonly number[];
+  note?: string;
+}) {
+  const knownTotal = typeof total === "number";
+  const totalPages = knownTotal ? Math.max(1, Math.ceil(total / pageSize)) : undefined;
+  const start = knownTotal ? (total === 0 ? 0 : page * pageSize + 1) : (page * pageSize + 1);
+  const end = knownTotal ? Math.min((page + 1) * pageSize, total) : ((page + 1) * pageSize);
+  const canPrev = page > 0;
+  const canNext = knownTotal ? (page + 1) * pageSize < total : Boolean(hasMore);
+
+  return (
+    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel/40 px-3 py-2 text-xs text-ink-secondary tabular-nums">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>
+          {knownTotal
+            ? qtr(`Showing ${start}–${end} of ${total}`, `第 ${start}–${end} 条 / 共 ${total} 条`)
+            : qtr(`Page ${page + 1}`, `第 ${page + 1} 页`)}
+        </span>
+        {note && <span className="hidden text-ink-tertiary sm:inline">· {note}</span>}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {onPageSizeChange && (
+          <select
+            aria-label={qtr("Rows per page", "每页条数")}
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            className="min-h-7 rounded-md border border-hairline bg-control px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            {pageSizes.map((size) => (
+              <option key={size} value={size}>{size} {qtr("/ page", "条/页")}</option>
+            ))}
+          </select>
+        )}
+        <button
+          type="button"
+          disabled={!canPrev}
+          onClick={() => onPageChange(Math.max(0, page - 1))}
+          className="min-h-7 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink hover:bg-raised disabled:opacity-45"
+        >
+          {qtr("Prev", "上一页", "上一頁")}
+        </button>
+        <span className="px-1.5 font-mono text-ink">
+          {page + 1}{totalPages != null ? ` / ${totalPages}` : ""}
+        </span>
+        <button
+          type="button"
+          disabled={!canNext}
+          onClick={() => onPageChange(page + 1)}
+          className="min-h-7 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink hover:bg-raised disabled:opacity-45"
+        >
+          {qtr("Next", "下一页", "下一頁")}
+        </button>
+      </div>
+    </div>
   );
 }

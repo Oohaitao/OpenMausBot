@@ -405,17 +405,17 @@ export function QuantAgentHall({
 
   const relatedCollab = COLLABORATION_LINKS.filter((link) => link.from === selectedRole || link.to === selectedRole);
 
-  return <section className="mx-auto w-full max-w-[1600px] space-y-3">
+  return <section className="qx-page qx-page-fit">
     {(rolesQuery?.error || riskQuery?.error) && (
-      <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
+      <p role="alert" className="shrink-0 rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {rolesQuery?.error || riskQuery?.error}
       </p>
     )}
 
-    <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
-      <div ref={stageRef} className="flex flex-col overflow-hidden rounded-2xl border border-accent-border/40 bg-[#040a16] text-slate-100 shadow-xl">
+    <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_clamp(270px,21cqw,380px)]">
+      <div ref={stageRef} className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-accent-border/40 bg-[#040a16] text-slate-100 shadow-xl">
         {/* Compact Top HUD Overlay Strip (Live Read-Only — no demo badges) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-900/60 bg-[#061122]/95 px-3.5 py-2 text-xs">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-sky-900/60 bg-[#061122]/95 px-3.5 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-950/60 px-2.5 py-0.5 text-[11px] font-medium text-sky-200">
               <span className={`h-2 w-2 rounded-full ${boundCount > 0 ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" : "bg-sky-400"}`} />
@@ -457,7 +457,7 @@ export function QuantAgentHall({
         </div>
 
         {/* Full-bleed V3 Virtual Trading Hall Stage */}
-        <svg viewBox={stageViewBox} className="aspect-[16/9.5] w-full select-none" role="img"
+        <svg viewBox={stageViewBox} preserveAspectRatio="xMidYMid meet" className="min-h-[340px] w-full flex-1 select-none" role="img"
           aria-label={tr(`3D virtual trading hall for ${market}`, `${market} 3D 虚拟交易大厅`)}>
           <defs>
             <radialGradient id={`${uid}-floor`} cx="50%" cy="66%" r="58%">
@@ -759,7 +759,7 @@ export function QuantAgentHall({
         </svg>
 
         {/* Bottom Single-Row Live Control & Telemetry Bar (No Demo Simulation Buttons) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-[#070d1a]/95 px-3 py-2 text-xs">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-[#070d1a]/95 px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-3 tabular-nums">
             <span>
               <span className="text-slate-400">{tr("Equity", "账户权益")} </span>
@@ -787,7 +787,7 @@ export function QuantAgentHall({
       </div>
 
       {/* Right Detail Inspector Reusing Shared AgentRobotAvatar */}
-      <aside className="qx-card flex flex-col justify-between space-y-4 p-4">
+      <aside className="qx-card flex min-h-0 flex-col justify-between gap-3 overflow-auto p-3.5">
         <div className="space-y-3">
           <div className="flex items-center justify-between border-b border-hairline pb-2.5">
             <h2 className="text-sm font-semibold text-ink">{tr("Live Agent Inspector", "智能体实时详情")}</h2>

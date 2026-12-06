@@ -8,13 +8,13 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { useQuantMarket } from "./location";
 import { CollectionTimeline } from "./CollectionTimeline";
-import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
+import { QuantKpiTile, QuantPageBanner, QuantPagination, qtr } from "./quant-ui";
 
 const LISTS = ["streams", "selected_symbols", "available_symbols", "backfill_tasks"] as const;
 const EQUITY_COLLECTION_LISTS = ["instruments", "backfill_tasks"] as const;
 const EQUITY_BACKFILL_DAYS = [0, 1, 3, 7, 30, 90, 180, 365] as const;
-const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
-const SECTION = "qx-card space-y-3 p-4";
+const CONTROL = "min-h-8 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink focus-visible:outline-2 focus-visible:outline-focus sm:text-sm";
+const SECTION = "qx-card space-y-2.5 p-3.5";
 const SOURCES = { binance: "Binance", hyperliquid: "Hyperliquid" } as const;
 const STREAMS = {
   klines: "collection.klines", flow: "collection.flow", asset: "collection.asset", orderbook: "collection.orderbook",
@@ -68,6 +68,8 @@ export function CollectionWorkspace() {
   const [eqBusy, setEqBusy] = useState(false);
   const [eqError, setEqError] = useState("");
   const [eqNotice, setEqNotice] = useState("");
+  const [heatmapPage, setHeatmapPage] = useState(0);
+  const [heatmapPageSize, setHeatmapPageSize] = useState(10);
 
   const query = new URLSearchParams({ days: rangeDays, ...(source ? { source } : {}) });
   const response = useQuantQuery<QuantCollectionStatus>(!equity ? "/api/quant/collection/status?" + query : null, revision, LISTS, 15_000);
@@ -137,9 +139,15 @@ export function CollectionWorkspace() {
     return { venue: v, count: rows.length, records, latest };
   });
 
-  return <section className="mx-auto w-full max-w-[1600px] space-y-4">
+  const cryptoSymbols = activeStream?.symbols ?? [];
+  const activeListTotal = equity ? eqFilteredInstruments.length : cryptoSymbols.length;
+  const safeHeatmapPage = Math.min(heatmapPage, Math.max(0, Math.ceil(activeListTotal / heatmapPageSize) - 1));
+  const pagedEqInstruments = eqFilteredInstruments.slice(safeHeatmapPage * heatmapPageSize, (safeHeatmapPage + 1) * heatmapPageSize);
+  const pagedCryptoSymbols = cryptoSymbols.slice(safeHeatmapPage * heatmapPageSize, (safeHeatmapPage + 1) * heatmapPageSize);
+
+  return <section className="qx-page qx-page-fit">
     <QuantPageBanner
-      icon={<Database size={20} aria-hidden="true" />}
+      icon={<Database size={18} aria-hidden="true" />}
       title={qtr("Data Collection & Flow Monitor", "数据采集与数据流监控", "數據採集與數據流監控")}
       badge={equity ? qtr("US Equity · Single Baseline", "美股代币 · 单一主网基准") : qtr("Canonical Single Baseline", "单一主网基准 · 无分叉数据源")}
       subtitle={qtr(
@@ -151,15 +159,15 @@ export function CollectionWorkspace() {
           <select aria-label={t("collection.range")} className={CONTROL} value={rangeDays} onChange={(event) => setRangeDays(event.target.value)}>
             {["1", "7", "30"].map((days) => <option key={days} value={days}>{t("collection.days", { count: days })}</option>)}
           </select>
-          <button type="button" onClick={() => refresh((value) => value + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
-            <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+          <button type="button" onClick={() => refresh((value) => value + 1)} className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"}>
+            <RotateCw size={13} aria-hidden="true" />{t("quant.refresh")}
           </button>
         </>
       }
     />
 
-    {/* 5 Glowing KPI Stat Cards Row (ALWAYS visible matching v17_08_data_collection.png) */}
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+    {/* 5 Glowing KPI Stat Cards Row */}
+    <div className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-5">
       <QuantKpiTile label={qtr("Covered Symbols", "已覆盖品种")} value={equity ? (eqData ? eqInstruments.length : "—") : (data ? data.selected_symbols.length : "—")} sub={equity ? `${eqEligibleCount} ${qtr("research eligible", "研究池入选")}` : (data?.selected_symbols.slice(0, 3).join(", ") || "—")} tone="cyan" />
       <QuantKpiTile label={qtr("Total Records", "历史 K 线与流总量")} value={(equity ? eqData : data) ? numeric.format(totalRecords) : "—"} sub={t("collection.days", { count: rangeDays })} tone="mint" />
       <QuantKpiTile label={equity ? qtr("Canonical Baselines", "锁定单基准源") : t("collection.primarySource")} value={equity ? (eqData ? eqBaselinesCount : "—") : (data ? SOURCES[data.primary_source] : "—")} sub={qtr("Single baseline", "单一基准源")} tone="violet" />
@@ -167,26 +175,26 @@ export function CollectionWorkspace() {
       <QuantKpiTile label={qtr("Backfill Queue", "补数任务")} value={(equity ? eqData : data) ? activeTasks : "—"} sub={equity ? `${eqData?.backfill_tasks.length ?? 0} ${qtr("total tasks", "总任务")}` : (data ? t("collection.days", { count: data.retention_days }) : "—")} tone="amber" />
     </div>
 
-    {(response?.error || eqResponse?.error || eqError) && <p role="alert" className="rounded-lg border border-danger/40 bg-card px-3 py-2 text-sm text-danger">{eqError || eqResponse?.error || response?.error}</p>}
-    {eqNotice && <p role="status" className="rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-ink">{eqNotice}</p>}
+    {(response?.error || eqResponse?.error || eqError) && <p role="alert" className="shrink-0 rounded-lg border border-danger/40 bg-card px-3 py-1.5 text-xs text-danger">{eqError || eqResponse?.error || response?.error}</p>}
+    {eqNotice && <p role="status" className="shrink-0 rounded-lg border border-hairline bg-card px-3 py-1.5 text-xs text-ink">{eqNotice}</p>}
 
-    {/* Prototype Exact 2-Column Layout: Left Main (Venue Tabs + 2x2 Live Stream Monitor + Heatmap) | Right Sidebar (300px Health + Backfill Queue + Baseline Notes) */}
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="min-w-0 space-y-4">
+    {/* Adaptive 2-Column Layout */}
+    <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_clamp(270px,22cqw,360px)]">
+      <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
         {/* Venue Tabs + Action Bar */}
-        <div className="qx-card flex flex-wrap items-center justify-between gap-2 p-3">
+        <div className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2">
           {equity ? (
             <>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {([["all", qtr("All Venues", "全部场所")], ["binance", "Binance"], ["hyperliquid", "Hyperliquid"]] as const).map(([item, label]) => (
-                  <button key={item} type="button" onClick={() => setEqVenueFilter(item)}
-                    className={`min-h-9 rounded-lg border px-3.5 text-sm font-medium transition ${eqVenueFilter === item ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"}`}>
+                  <button key={item} type="button" onClick={() => { setEqVenueFilter(item); setHeatmapPage(0); }}
+                    className={`min-h-8 rounded-lg border px-3 text-xs font-medium transition ${eqVenueFilter === item ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"}`}>
                     {label}
                   </button>
                 ))}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select aria-label={t("quant.symbol")} className="min-h-9 max-w-52 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink" value={eqSelectedId} onChange={(e) => setEqBackfillInst(e.target.value)} disabled={!eqSelectedId}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select aria-label={t("quant.symbol")} className="min-h-8 max-w-52 rounded-lg border border-hairline bg-control px-2 text-xs text-ink" value={eqSelectedId} onChange={(e) => setEqBackfillInst(e.target.value)} disabled={!eqSelectedId}>
                   {!eqSelectedId && <option value="">—</option>}
                   {eqInstruments.map(({ instrument, baseline }) => {
                     const resolved = baseline ?? instrument.baseline;
@@ -196,20 +204,20 @@ export function CollectionWorkspace() {
                     </option>;
                   })}
                 </select>
-                <select aria-label={t("collection.range")} className="min-h-9 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink" value={eqBackfillDays} onChange={(e) => setEqBackfillDays(Number(e.target.value) as typeof eqBackfillDays)}>
+                <select aria-label={t("collection.range")} className="min-h-8 rounded-lg border border-hairline bg-control px-2 text-xs text-ink" value={eqBackfillDays} onChange={(e) => setEqBackfillDays(Number(e.target.value) as typeof eqBackfillDays)}>
                   {EQUITY_BACKFILL_DAYS.map((d) => <option key={d} value={d}>{d === 0 ? qtr("Full available", "全量历史") : t("collection.days", { count: String(d) })}</option>)}
                 </select>
-                <button type="button" className="qx-pill-active min-h-9 rounded-lg border px-3 text-xs font-medium disabled:opacity-60" disabled={eqBusy || !eqSelectedId} onClick={() => void enqueueEquityBackfill()}>
+                <button type="button" className="qx-pill-active min-h-8 rounded-lg border px-3 text-xs font-medium disabled:opacity-60" disabled={eqBusy || !eqSelectedId} onClick={() => void enqueueEquityBackfill()}>
                   {t("collection.backfill")}
                 </button>
               </div>
             </>
           ) : (
             <>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {QUANT_SOURCES.map((item) => (
-                  <button key={item} type="button" onClick={() => setSource(item)}
-                    className={`min-h-9 rounded-lg border px-4 text-sm font-medium transition ${activeVenue === item ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"}`}>
+                  <button key={item} type="button" onClick={() => { setSource(item); setHeatmapPage(0); }}
+                    className={`min-h-8 rounded-lg border px-3 text-xs font-medium transition ${activeVenue === item ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"}`}>
                     {SOURCES[item]} {qtr("Mainnet", "主网")}
                   </button>
                 ))}
@@ -219,31 +227,31 @@ export function CollectionWorkspace() {
           )}
         </div>
 
-        {/* Embedded Live Data Flow Monitor Cards (2-Column Grid with Throughput Bars) */}
-        <div className="grid gap-3 md:grid-cols-2">
+        {/* Embedded Live Data Flow Monitor Cards */}
+        <div className={`shrink-0 grid gap-2.5 ${equity || (data?.streams.length ?? 2) <= 2 ? "md:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-4"}`}>
           {equity ? eqVenueCards.map((card, sIdx) => {
             const fresh = card.latest != null && (Date.now() / 1_000 - card.latest) < 600;
             return (
-              <section key={card.venue} className="qx-card p-4 space-y-2.5">
-                <div className="flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
+              <section key={card.venue} className="qx-card space-y-2 p-3">
+                <div className="flex items-start justify-between gap-2 border-b border-hairline pb-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-ink">{SOURCES[card.venue]} · {qtr("US Equity Feed", "美股代币数据流")}</h3>
-                    <span className={`mt-0.5 inline-flex items-center gap-1.5 text-xs ${fresh ? "text-success" : "text-ink-tertiary"}`}>
+                    <h3 className="text-xs font-semibold text-ink sm:text-sm">{SOURCES[card.venue]} · {qtr("US Equity Feed", "美股代币数据流")}</h3>
+                    <span className={`mt-0.5 inline-flex items-center gap-1.5 text-[11px] ${fresh ? "text-success" : "text-ink-tertiary"}`}>
                       <span className={`inline-block size-2 rounded-full ${fresh ? "bg-success" : "bg-ink-tertiary"}`} />
                       {fresh ? qtr("Live Healthy", "实时正常") : eqData ? qtr("Native feed synced", "主库同步待更新") : t("factor.loading")}
                     </span>
                   </div>
-                  <div className="flex h-8 items-end gap-0.5 opacity-80" aria-hidden="true">
+                  <div className="flex h-7 items-end gap-0.5 opacity-80" aria-hidden="true">
                     {[35, 55, 42, 74, 60, 88, 65, 92, 70, 82].map((h, i) => (
                       <span key={i} className="w-1 rounded-xs" style={{ height: `${h}%`, background: sIdx % 2 === 0 ? "var(--qx-cyan)" : "var(--qx-mint)" }} />
                     ))}
                   </div>
                 </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs tabular-nums">
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.records")}</dt><dd className="font-mono text-ink">{eqData ? numeric.format(card.records) : "—"}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.observed")}</dt><dd className="font-mono text-ink-secondary">{time(card.latest)}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{qtr("Instruments", "品种数")}</dt><dd className="font-mono text-ink">{card.count}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{qtr("Baselines", "单基准")}</dt><dd className="font-mono text-accent-text">{eqBaselinesCount}</dd></div>
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                  <div className="flex justify-between gap-1"><dt className="text-ink-tertiary">{t("collection.records")}</dt><dd className="font-mono text-ink">{eqData ? numeric.format(card.records) : "—"}</dd></div>
+                  <div className="flex justify-between gap-1"><dt className="text-ink-tertiary">{t("collection.observed")}</dt><dd className="truncate font-mono text-ink-secondary">{time(card.latest)}</dd></div>
+                  <div className="flex justify-between gap-1"><dt className="text-ink-tertiary">{qtr("Instruments", "品种数")}</dt><dd className="font-mono text-ink">{card.count}</dd></div>
+                  <div className="flex justify-between gap-1"><dt className="text-ink-tertiary">{qtr("Baselines", "单基准")}</dt><dd className="font-mono text-accent-text">{eqBaselinesCount}</dd></div>
                 </dl>
               </section>
             );
@@ -253,140 +261,144 @@ export function CollectionWorkspace() {
           ]).map((stream, sIdx) => {
             const fresh = stream.age_seconds != null && stream.age_seconds < 300;
             return (
-              <section key={stream.id} className="qx-card p-4 space-y-2.5">
-                <div className="flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
-                  <div>
-                    <h3 className="text-sm font-semibold text-ink">{t(STREAMS[stream.id])}</h3>
-                    <span className={`mt-0.5 inline-flex items-center gap-1.5 text-xs ${fresh ? "text-success" : "text-ink-tertiary"}`}>
-                      <span className={`inline-block size-2 rounded-full ${fresh ? "bg-success" : "bg-ink-tertiary"}`} />
-                      {fresh ? qtr("Live Healthy", "实时正常") : data ? qtr("Awaiting recent tick", "等待最新心跳") : t("factor.loading")}
+              <section key={stream.id} className="qx-card space-y-2 p-3">
+                <div className="flex items-start justify-between gap-2 border-b border-hairline pb-1.5">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-xs font-semibold text-ink">{t(STREAMS[stream.id])}</h3>
+                    <span className={`inline-flex items-center gap-1 text-[11px] ${fresh ? "text-success" : "text-ink-tertiary"}`}>
+                      <span className={`inline-block size-1.5 rounded-full ${fresh ? "bg-success" : "bg-ink-tertiary"}`} />
+                      {fresh ? qtr("Live Healthy", "实时正常") : data ? qtr("Awaiting tick", "等待心跳") : t("factor.loading")}
                     </span>
                   </div>
-                  <div className="flex h-8 items-end gap-0.5 opacity-80" aria-hidden="true">
-                    {[35, 55, 42, 74, 60, 88, 65, 92, 70, 82].map((h, i) => (
+                  <div className="flex h-6 items-end gap-0.5 opacity-80" aria-hidden="true">
+                    {[35, 55, 42, 74, 60, 88, 65, 92].map((h, i) => (
                       <span key={i} className="w-1 rounded-xs" style={{ height: `${h}%`, background: sIdx % 2 === 0 ? "var(--qx-cyan)" : "var(--qx-mint)" }} />
                     ))}
                   </div>
                 </div>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs tabular-nums">
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.records")}</dt><dd className="font-mono text-ink">{data ? numeric.format(stream.records) : "—"}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.observed")}</dt><dd className="font-mono text-ink-secondary">{time(stream.latest)}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{t("collection.age")}</dt><dd className="font-mono text-ink-secondary">{stream.age_seconds !== null ? ago.format(-Math.floor(stream.age_seconds / 60), "minute") : "—"}</dd></div>
-                  <div className="flex justify-between gap-2"><dt className="text-ink-tertiary">{qtr("Symbols", "品种数")}</dt><dd className="font-mono text-ink">{stream.symbols.length}</dd></div>
+                <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] tabular-nums">
+                  <div className="flex justify-between gap-1"><dt className="text-ink-tertiary">{t("collection.records")}</dt><dd className="font-mono text-ink">{data ? numeric.format(stream.records) : "—"}</dd></div>
+                  <div className="flex justify-between gap-1"><dt className="text-ink-tertiary">{qtr("Symbols", "品种")}</dt><dd className="font-mono text-ink">{stream.symbols.length}</dd></div>
+                  <div className="col-span-2 flex justify-between gap-1"><dt className="text-ink-tertiary">{t("collection.age")}</dt><dd className="truncate font-mono text-ink-secondary">{stream.age_seconds !== null ? ago.format(-Math.floor(stream.age_seconds / 60), "minute") : "—"}</dd></div>
                 </dl>
               </section>
             );
           })}
         </div>
 
-        {/* Instrument Coverage Heatmap Matrix matching v17_08_data_collection.png */}
-        <section className={SECTION}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Instrument Coverage Heatmap Matrix (Scrollable + Paginated) */}
+        <section className="qx-card flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2">
             <div>
               <h3 className="text-sm font-semibold text-ink">{qtr("Instrument Historical Coverage Heatmap", "品种历史覆盖热力图")}</h3>
-              <p className="text-xs text-ink-tertiary">{equity ? qtr("Canonical single-baseline mapping, research pool eligibility & minute coverage.", "底层标的唯一单基准映射、动态研究池入选与历史分钟覆盖。") : t(minuteStream ? "collection.coverage" : "collection.dailyRecords")}</p>
+              <p className="text-[11px] text-ink-tertiary">{equity ? qtr("Canonical single-baseline mapping, research pool eligibility & minute coverage.", "底层标的唯一单基准映射、动态研究池入选与历史分钟覆盖。") : t(minuteStream ? "collection.coverage" : "collection.dailyRecords")}</p>
             </div>
             {!equity && data && (
-              <select aria-label={t("collection.stream")} className={CONTROL} value={streamId} onChange={(event) => setStreamId(event.target.value as QuantStreamId)}>
+              <select aria-label={t("collection.stream")} className={CONTROL} value={streamId} onChange={(event) => { setStreamId(event.target.value as QuantStreamId); setHeatmapPage(0); }}>
                 {data.streams.map((stream) => <option value={stream.id} key={stream.id}>{t(STREAMS[stream.id])}</option>)}
               </select>
             )}
           </div>
+          <div className="min-h-0 flex-1 overflow-auto p-2">
           {equity ? (
             eqFilteredInstruments.length === 0 ? (
               <p className="py-6 text-center text-xs text-ink-tertiary">{!eqResponse ? t("factor.loading") : t("quant.usEquity.noInstruments")}</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs tabular-nums border-separate border-spacing-1">
-                  <thead className="text-ink-secondary">
-                    <tr>
-                      <th className="px-2 py-1.5 text-start">{qtr("Underlying", "底层标的")}</th>
-                      <th className="px-2 py-1.5 text-start">{t("quant.symbol")}</th>
-                      <th className="px-2 py-1.5 text-start">{t("quant.venue")}</th>
-                      <th className="px-2 py-1.5 text-start">{qtr("Canonical Baseline", "单基准映射")}</th>
-                      <th className="px-2 py-1.5 text-center">{qtr("Research Pool", "研究池")}</th>
-                      <th className="px-2 py-1.5 text-center">{t("collection.records")}</th>
-                      <th className="px-2 py-1.5 text-start">{t("collection.observed")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {eqFilteredInstruments.map(({ instrument, baseline, coverage }) => {
-                      const resolved = baseline ?? instrument.baseline;
-                      const isBaseline = Boolean(resolved && resolved.instrument_id === instrument.instrument_id);
-                      const rec = coverage?.records ?? 0;
-                      const heatCls = rec >= 1000 ? "bg-success/80 text-slate-950 font-semibold" : rec > 0 ? "bg-accent/70 text-slate-950 font-semibold" : "bg-control text-ink-tertiary";
-                      return (
-                        <tr key={instrument.instrument_id}>
-                          <th scope="row" className="px-2 py-1.5 text-start font-mono font-semibold text-ink" translate="no">{underlyingLabel(instrument.underlying_id, instrument.venue_symbol)}</th>
-                          <td className="px-2 py-1.5 font-mono text-ink" translate="no">{instrument.venue_symbol}</td>
-                          <td className="px-2 py-1.5 text-ink-secondary" translate="no">{instrument.venue}{instrument.dex ? ` (${instrument.dex})` : ""}</td>
-                          <td className="px-2 py-1.5" translate="no">
-                            {isBaseline ? <span className="rounded bg-success/20 px-1.5 py-0.5 text-success font-medium">{qtr("Canonical", "基准源")} v{resolved!.version}</span>
-                              : resolved ? <span className="text-ink-secondary">→ {resolved.venue}:{resolved.venue_symbol}</span> : "—"}
-                          </td>
-                          <td className="px-2 py-1.5 text-center">
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${instrument.research_eligible === true ? "bg-success/20 text-success" : "bg-control text-ink-tertiary"}`}>
-                              {instrument.research_eligible === true ? qtr("Eligible", "入选") : "—"}
-                            </span>
-                          </td>
-                          <td className={`rounded px-2 py-1.5 text-center font-mono ${heatCls}`}>{coverage?.records != null ? numeric.format(coverage.records) : "—"}</td>
-                          <td className="px-2 py-1.5 font-mono text-ink-secondary">{time(coverage?.latest)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )
-          ) : !activeStream || activeStream.symbols.length === 0 ? (
-            <p className="py-6 text-center text-xs text-ink-tertiary">{!response ? t("factor.loading") : t("collection.noObservations")}</p>
-          ) : (
-            <div className="overflow-x-auto">
               <table className="w-full text-xs tabular-nums border-separate border-spacing-1">
-                <thead className="text-ink-secondary">
+                <thead className="sticky top-0 z-10 bg-panel text-ink-secondary">
                   <tr>
-                    <th scope="col" className="px-2 py-1.5 text-start">{t("quant.symbol")}</th>
-                    {coverageDays.map((day) => <th scope="col" className="whitespace-nowrap px-1.5 py-1.5 text-center font-mono" key={day}>{utcDays.format(day * 1_000)}</th>)}
+                    <th className="px-2 py-1.5 text-start">{qtr("Underlying", "底层标的")}</th>
+                    <th className="px-2 py-1.5 text-start">{t("quant.symbol")}</th>
+                    <th className="px-2 py-1.5 text-start">{t("quant.venue")}</th>
+                    <th className="px-2 py-1.5 text-start">{qtr("Canonical Baseline", "单基准映射")}</th>
+                    <th className="px-2 py-1.5 text-center">{qtr("Research Pool", "研究池")}</th>
+                    <th className="px-2 py-1.5 text-center">{t("collection.records")}</th>
+                    <th className="px-2 py-1.5 text-start">{t("collection.observed")}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {activeStream.symbols.map((symbol) => {
-                    const counts = new Map(symbol.days.map((day) => [day.day, day.records]));
+                  {pagedEqInstruments.map(({ instrument, baseline, coverage }) => {
+                    const resolved = baseline ?? instrument.baseline;
+                    const isBaseline = Boolean(resolved && resolved.instrument_id === instrument.instrument_id);
+                    const rec = coverage?.records ?? 0;
+                    const heatCls = rec >= 1000 ? "bg-success/80 text-slate-950 font-semibold" : rec > 0 ? "bg-accent/70 text-slate-950 font-semibold" : "bg-control text-ink-tertiary";
                     return (
-                      <tr key={symbol.symbol}>
-                        <th scope="row" className="whitespace-nowrap px-2 py-1 text-start font-mono font-semibold text-ink" translate="no">{symbol.symbol}</th>
-                        {coverageDays.map((day) => {
-                          const records = counts.get(day) ?? 0;
-                          const expected = Math.max(1, (Math.min(day + DAY, data!.cutoff) - day) / 60);
-                          const ratio = records / expected;
-                          const cellStyle = records === 0
-                            ? "bg-control text-ink-tertiary"
-                            : minuteStream && ratio >= 0.98
-                              ? "bg-success/80 text-slate-950 font-semibold"
-                              : minuteStream && ratio >= 0.8
-                                ? "bg-accent/70 text-slate-950 font-semibold"
-                                : minuteStream
-                                  ? "bg-warning/80 text-slate-950 font-semibold"
-                                  : "bg-success/65 text-slate-950 font-semibold";
-                          return (
-                            <td key={day} className={`rounded px-1.5 py-1.5 text-center font-mono ${cellStyle}`}
-                              title={minuteStream ? t("collection.minuteCount", { records, expected }) : undefined}>
-                              {minuteStream ? percent.format(Math.min(1, ratio)) : numeric.format(records)}
-                            </td>
-                          );
-                        })}
+                      <tr key={instrument.instrument_id}>
+                        <th scope="row" className="px-2 py-1.5 text-start font-mono font-semibold text-ink" translate="no">{underlyingLabel(instrument.underlying_id, instrument.venue_symbol)}</th>
+                        <td className="px-2 py-1.5 font-mono text-ink" translate="no">{instrument.venue_symbol}</td>
+                        <td className="px-2 py-1.5 text-ink-secondary" translate="no">{instrument.venue}{instrument.dex ? ` (${instrument.dex})` : ""}</td>
+                        <td className="px-2 py-1.5" translate="no">
+                          {isBaseline ? <span className="rounded bg-success/20 px-1.5 py-0.5 text-success font-medium">{qtr("Canonical", "基准源")} v{resolved!.version}</span>
+                            : resolved ? <span className="text-ink-secondary">→ {resolved.venue}:{resolved.venue_symbol}</span> : "—"}
+                        </td>
+                        <td className="px-2 py-1.5 text-center">
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${instrument.research_eligible === true ? "bg-success/20 text-success" : "bg-control text-ink-tertiary"}`}>
+                            {instrument.research_eligible === true ? qtr("Eligible", "入选") : "—"}
+                          </span>
+                        </td>
+                        <td className={`rounded px-2 py-1.5 text-center font-mono ${heatCls}`}>{coverage?.records != null ? numeric.format(coverage.records) : "—"}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5 font-mono text-ink-secondary">{time(coverage?.latest)}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
+            )
+          ) : !activeStream || cryptoSymbols.length === 0 ? (
+            <p className="py-6 text-center text-xs text-ink-tertiary">{!response ? t("factor.loading") : t("collection.noObservations")}</p>
+          ) : (
+            <table className="w-full text-xs tabular-nums border-separate border-spacing-1">
+              <thead className="sticky top-0 z-10 bg-panel text-ink-secondary">
+                <tr>
+                  <th scope="col" className="px-2 py-1.5 text-start">{t("quant.symbol")}</th>
+                  {coverageDays.map((day) => <th scope="col" className="whitespace-nowrap px-1.5 py-1.5 text-center font-mono" key={day}>{utcDays.format(day * 1_000)}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {pagedCryptoSymbols.map((symbol) => {
+                  const counts = new Map(symbol.days.map((day) => [day.day, day.records]));
+                  return (
+                    <tr key={symbol.symbol}>
+                      <th scope="row" className="whitespace-nowrap px-2 py-1 text-start font-mono font-semibold text-ink" translate="no">{symbol.symbol}</th>
+                      {coverageDays.map((day) => {
+                        const records = counts.get(day) ?? 0;
+                        const expected = Math.max(1, (Math.min(day + DAY, data!.cutoff) - day) / 60);
+                        const ratio = records / expected;
+                        const cellStyle = records === 0
+                          ? "bg-control text-ink-tertiary"
+                          : minuteStream && ratio >= 0.98
+                            ? "bg-success/80 text-slate-950 font-semibold"
+                            : minuteStream && ratio >= 0.8
+                              ? "bg-accent/70 text-slate-950 font-semibold"
+                              : minuteStream
+                                ? "bg-warning/80 text-slate-950 font-semibold"
+                                : "bg-success/65 text-slate-950 font-semibold";
+                        return (
+                          <td key={day} className={`rounded px-1.5 py-1 text-center font-mono ${cellStyle}`}
+                            title={minuteStream ? t("collection.minuteCount", { records, expected }) : undefined}>
+                            {minuteStream ? percent.format(Math.min(1, ratio)) : numeric.format(records)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
+          </div>
+          <QuantPagination
+            page={safeHeatmapPage}
+            pageSize={heatmapPageSize}
+            total={activeListTotal}
+            onPageChange={setHeatmapPage}
+            onPageSizeChange={(n) => { setHeatmapPageSize(n); setHeatmapPage(0); }}
+          />
         </section>
       </div>
 
-      {/* Right Sidebar (300px): Storage & Pipeline Health + Backfill Queue + Settings/Timeline */}
-      <aside className="space-y-4">
+      {/* Right Sidebar: Storage & Pipeline Health + Backfill Queue + Settings/Timeline */}
+      <aside className="flex min-h-0 flex-col gap-2.5 overflow-auto pe-0.5">
         <section className={SECTION}>
           <h3 className="text-sm font-semibold text-ink">{qtr("Pipeline & Worker Health", "数据管道与存储健康")}</h3>
           {equity ? (

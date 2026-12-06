@@ -41,7 +41,7 @@ export function QuantResearchSettings() {
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const config = useQuantQuery<Config>(account ? "/api/quant/strategy/research-configuration?account_id=" + account.id : null,
     revision, NO_LISTS);
-  return <section className="mx-auto max-w-7xl space-y-4">
+  return <section className="w-full space-y-3">
     <h2 className="text-lg font-semibold">{t("quant.researchSettings")}</h2>
     <p className="text-sm text-ink-secondary">{t("quant.researchSettingsIntro")}</p>
     <RuntimeConfiguration revision={revision}/>

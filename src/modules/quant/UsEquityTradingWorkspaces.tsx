@@ -10,6 +10,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { ConnectionEditor } from "./TradingWorkspaces";
+import { QuantPagination } from "./quant-ui";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const SECTION = "space-y-3 rounded-xl border border-hairline bg-control/60 p-4";
@@ -69,7 +70,7 @@ export function UsEquityPortfolioWorkspace() {
   const positions = account && capital ? capital.identities.flatMap((identity) => identity.verified_account_ids?.includes(account.id)
     ? (identity.positions ?? []).filter((position) => position.market_type === "US_EQUITY") : []) : [];
 
-  return <section className="mx-auto max-w-7xl space-y-4">
+  return <section className="w-full space-y-3">
     <div className="qx-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
       <h2 className="text-lg font-semibold text-ink">{tr("Data Dashboard", "数据看板", "數據看板")}</h2>
       <div className="flex flex-wrap items-center gap-2">
@@ -201,7 +202,7 @@ export function UsEquityRiskWorkspace() {
     }
   }
 
-  return <section className="mx-auto max-w-7xl space-y-4">
+  return <section className="w-full space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-ink">{t("trading.risk")}</h2>
@@ -695,7 +696,7 @@ export function UsEquityAttributionWorkspace() {
     revision, REVIEW_LISTS,
   );
 
-  return <section className="mx-auto max-w-7xl space-y-4">
+  return <section className="w-full space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-ink">{t("trading.attribution")}</h2>
@@ -737,6 +738,8 @@ export function UsEquityExchangesWorkspace() {
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [instPage, setInstPage] = useState(0);
+  const [instPageSize, setInstPageSize] = useState(10);
 
   const catalogQuery = useQuantQuery<QuantInstrumentCatalog>(
     "/api/quant/market/instruments?market_type=US_EQUITY", revision, INSTRUMENTS,
@@ -874,32 +877,49 @@ export function UsEquityExchangesWorkspace() {
           {tr("Research Pool", "动态研究池", "動態研究池")}: <strong className="text-ink">{researchPool.baselines.length}</strong>
         </span>}
       </div>
-      {instruments.length ? <div className="overflow-x-auto"><table className="w-full text-sm">
-        <thead className="border-y border-hairline text-ink-secondary"><tr>
-          <th className="p-2 text-start">{t("quant.venue")}</th>
-          <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
-          <th className="p-2 text-start">{t("quant.symbol")}</th>
-          <th className="p-2 text-start">{t("quant.usEquity.underlying")}</th>
-          <th className="p-2 text-start">{tr("Canonical Baseline", "单基准映射", "單基準映射")}</th>
-          <th className="p-2 text-start">{tr("Research Pool", "研究池", "研究池")}</th>
-          <th className="p-2 text-start">{t("quant.usEquity.dataStatus")}</th>
-          <th className="p-2 text-start">{t("quant.usEquity.executionStatus")}</th>
-        </tr></thead>
-        <tbody className="divide-y divide-hairline">{instruments.map((item) => <tr key={item.instrument_id}>
-          <td className="p-2" translate="no">{item.venue}{item.dex ? ` (${item.dex})` : ""}</td>
-          <td className="p-2 text-xs" translate="no">{item.instrument_type}</td>
-          <td className="p-2 font-medium" translate="no">{item.venue_symbol}</td>
-          <td className="p-2 text-xs" translate="no">{item.underlying_id ?? "—"}</td>
-          <td className="p-2 text-xs" translate="no">
-            {item.baseline ? `${item.baseline.venue}:${item.baseline.venue_symbol} (v${item.baseline.version})` : t("quant.usEquity.statusUnavailable")}
-          </td>
-          <td className="p-2 text-xs text-ink-secondary">
-            {item.research_eligible === true ? tr("Eligible", "入选", "入選") : item.research_eligible === false ? "—" : t("quant.usEquity.statusUnavailable")}
-          </td>
-          <td className="p-2 text-xs" translate="no">{item.data_status}</td>
-          <td className="p-2 text-xs" translate="no">{item.execution_status}</td>
-        </tr>)}</tbody>
-      </table></div> : <p className="text-sm text-ink-secondary">{catalogQuery ? t("quant.usEquity.noInstruments") : t("quant.loading")}</p>}
+      {instruments.length ? (() => {
+        const safePage = Math.min(instPage, Math.max(0, Math.ceil(instruments.length / instPageSize) - 1));
+        const paged = instruments.slice(safePage * instPageSize, (safePage + 1) * instPageSize);
+        return (
+          <div className="overflow-hidden rounded-md border border-hairline/60">
+            <div className="max-h-[46vh] overflow-auto">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 z-10 border-b border-hairline bg-panel text-ink-secondary"><tr>
+                  <th className="p-2 text-start">{t("quant.venue")}</th>
+                  <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
+                  <th className="p-2 text-start">{t("quant.symbol")}</th>
+                  <th className="p-2 text-start">{t("quant.usEquity.underlying")}</th>
+                  <th className="p-2 text-start">{tr("Canonical Baseline", "单基准映射", "單基準映射")}</th>
+                  <th className="p-2 text-start">{tr("Research Pool", "研究池", "研究池")}</th>
+                  <th className="p-2 text-start">{t("quant.usEquity.dataStatus")}</th>
+                  <th className="p-2 text-start">{t("quant.usEquity.executionStatus")}</th>
+                </tr></thead>
+                <tbody className="divide-y divide-hairline">{paged.map((item) => <tr key={item.instrument_id} className="hover:bg-raised/50">
+                  <td className="p-2" translate="no">{item.venue}{item.dex ? ` (${item.dex})` : ""}</td>
+                  <td className="p-2" translate="no">{item.instrument_type}</td>
+                  <td className="p-2 font-medium" translate="no">{item.venue_symbol}</td>
+                  <td className="p-2" translate="no">{item.underlying_id ?? "—"}</td>
+                  <td className="p-2" translate="no">
+                    {item.baseline ? `${item.baseline.venue}:${item.baseline.venue_symbol} (v${item.baseline.version})` : t("quant.usEquity.statusUnavailable")}
+                  </td>
+                  <td className="p-2 text-ink-secondary">
+                    {item.research_eligible === true ? tr("Eligible", "入选", "入選") : item.research_eligible === false ? "—" : t("quant.usEquity.statusUnavailable")}
+                  </td>
+                  <td className="p-2" translate="no">{item.data_status}</td>
+                  <td className="p-2" translate="no">{item.execution_status}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+            <QuantPagination
+              page={safePage}
+              pageSize={instPageSize}
+              total={instruments.length}
+              onPageChange={setInstPage}
+              onPageSizeChange={(n) => { setInstPageSize(n); setInstPage(0); }}
+            />
+          </div>
+        );
+      })() : <p className="text-sm text-ink-secondary">{catalogQuery ? t("quant.usEquity.noInstruments") : t("quant.loading")}</p>}
     </section>
   </section>;
 }

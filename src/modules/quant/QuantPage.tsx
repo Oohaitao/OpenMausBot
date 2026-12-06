@@ -75,19 +75,19 @@ export function QuantPage() {
             </ToolPageActions>
           </ToolPageHeader>
           <QuantMarketContext.Provider value={market}>
-            <nav aria-label={t("quant.title")} className="qx-nav flex flex-wrap items-center gap-1.5 px-4 py-2 sm:px-6">
+            <nav aria-label={t("quant.title")} className="qx-nav shrink-0 flex flex-wrap items-center gap-1.5 px-3 py-1.5 sm:px-4">
               {QUANT_PAGES.map((item) => (
                 <a
                   key={item}
                   href={quantHref(item, undefined, market)}
                   aria-current={page === item ? "page" : undefined}
-                  className="qx-nav-link inline-flex min-h-9 items-center rounded-lg px-3 text-sm focus-visible:outline-2 focus-visible:outline-focus"
+                  className="qx-nav-link inline-flex min-h-8 items-center rounded-lg px-2.5 text-xs sm:text-sm focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   {pageLabel(item)}
                 </a>
               ))}
             </nav>
-            <div className="min-h-0 flex-1 overflow-auto px-4 py-4 sm:px-6">
+            <div className="qx-stage overflow-auto lg:overflow-hidden px-3 py-2.5 sm:px-4">
               <MessageBoundary key={`${market}:${page}`} fallbackText={t("quant.unavailable")}>
                 {page === "trader" && <QuantAgentHall market={market} onSelectMarket={selectMarket} />}
                 {page === "macro" && <MacroWorkspace />}
@@ -131,9 +131,9 @@ function QuantSettingsHub({ market }: { market: QuantMarketType }) {
   ];
 
   return (
-    <section className="mx-auto w-full max-w-[1600px] space-y-4">
+    <section className="qx-page qx-page-fit">
       <QuantPageBanner
-        icon={<Settings size={20} aria-hidden="true" />}
+        icon={<Settings size={18} aria-hidden="true" />}
         title={qtr("System Settings", "系统设置", "系統設定")}
         badge={market === "US_EQUITY" ? qtr("US Equity", "美股代币", "美股代幣") : qtr("Crypto", "加密市场", "加密市場")}
         subtitle={qtr(
@@ -144,9 +144,9 @@ function QuantSettingsHub({ market }: { market: QuantMarketType }) {
         actions={<QuantThemeQuickButton />}
       />
 
-      <QuantThemeAppearanceCard />
+      <div className="shrink-0"><QuantThemeAppearanceCard /></div>
 
-      <div role="tablist" aria-label={qtr("Settings sections", "系统设置分区", "系統設定分區")} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div role="tablist" aria-label={qtr("Settings sections", "系统设置分区", "系統設定分區")} className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {tabs.map(({ id, label, icon: Icon }) => {
           const active = section === id;
           return (
@@ -157,11 +157,11 @@ function QuantSettingsHub({ market }: { market: QuantMarketType }) {
               aria-selected={active}
               data-testid={`settings-tab-${id}`}
               onClick={() => chooseSection(id)}
-              className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
+              className={`flex min-h-9 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
                 active ? "qx-pill-active" : "border-hairline bg-card text-ink-secondary hover:bg-raised hover:text-ink"
               }`}
             >
-              <Icon size={15} aria-hidden="true" />
+              <Icon size={14} aria-hidden="true" />
               <span>{label}</span>
             </button>
           );
@@ -170,11 +170,11 @@ function QuantSettingsHub({ market }: { market: QuantMarketType }) {
 
       {/* Prototype 2-Column Split on default Exchanges tab matching v17_09_system_settings.png */}
       {section === "exchanges" && (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)]">
-          <div className="qx-card min-w-0 p-4">
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1.6fr)_clamp(290px,24cqw,400px)]">
+          <div className="qx-card min-h-0 min-w-0 overflow-auto p-3.5">
             {market === "US_EQUITY" ? <UsEquityExchangesWorkspace /> : <ExchangeWorkspace />}
           </div>
-          <aside className="min-w-0 space-y-4">
+          <aside className="min-h-0 min-w-0 space-y-3 overflow-auto">
             <section className="qx-card space-y-3 p-4">
               <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2.5">
                 <div>
@@ -209,22 +209,22 @@ function QuantSettingsHub({ market }: { market: QuantMarketType }) {
         </div>
       )}
       {section === "risk" && (
-        <div className="qx-card p-4 space-y-4">
+        <div className="qx-card min-h-0 flex-1 overflow-auto p-3.5 space-y-3">
           {market === "US_EQUITY" ? <UsEquityRiskWorkspace /> : <RiskWorkspace />}
         </div>
       )}
       {section === "research" && (
-        <div className="qx-card p-4 space-y-4">
+        <div className="qx-card min-h-0 flex-1 overflow-auto p-3.5 space-y-3">
           {market === "US_EQUITY" ? <UsEquitySettingsWorkspace /> : <QuantResearchSettings />}
         </div>
       )}
       {section === "runtime" && (
-        <div className="space-y-4">
-          <section className="qx-card p-4 space-y-2 text-sm text-ink-secondary">
-            <h3 className="text-base font-semibold text-ink">{qtr("OpenMausBot Shared Platform Reuse", "OpenMausBot 平台复用说明", "OpenMausBot 平台複用說明")}</h3>
-            <p>{qtr("LLM providers, API keys, agent personas, and user authentication are managed centrally by OpenMausBot global settings and automatically inherited by all quant agents.", "模型接入、主密钥、智能体身份与登录认证全部直接复用 OpenMausBot 全局设置，不在量化模块内重复维护第二套模型或账号页面。")}</p>
+        <div className="min-h-0 flex-1 overflow-auto space-y-3">
+          <section className="qx-card p-3.5 space-y-1.5 text-sm text-ink-secondary">
+            <h3 className="text-sm font-semibold text-ink">{qtr("OpenMausBot Shared Platform Reuse", "OpenMausBot 平台复用说明", "OpenMausBot 平台複用說明")}</h3>
+            <p className="text-xs">{qtr("LLM providers, API keys, agent personas, and user authentication are managed centrally by OpenMausBot global settings and automatically inherited by all quant agents.", "模型接入、主密钥、智能体身份与登录认证全部直接复用 OpenMausBot 全局设置，不在量化模块内重复维护第二套模型或账号页面。")}</p>
           </section>
-          <div className="qx-card p-4">
+          <div className="qx-card p-3.5">
             {market === "US_EQUITY" ? <UsEquitySettingsWorkspace /> : <QuantResearchSettings />}
           </div>
         </div>

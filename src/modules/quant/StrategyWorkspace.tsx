@@ -12,15 +12,14 @@ import { PythonLaboratory } from "./PythonLaboratory";
 import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
 import { UsEquityStrategyWorkspace } from "./UsEquityResearchWorkspaces";
 import { quantAccountId, quantHref, useQuantMarket } from "./location";
-import { QuantPageBanner, qtr } from "./quant-ui";
+import { QuantPageBanner, QuantPagination, formatQuantState, qtr } from "./quant-ui";
 
 const LIST = ["items"] as const;
 const ACCOUNT_LIST = ["accounts"] as const;
 const INSTRUMENTS_LIST = ["instruments"] as const;
 const TOPICS_LIST = ["topics"] as const;
-const PAGE_SIZE = 20;
-const SECTION = "qx-card space-y-3 p-4";
-const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
+const SECTION = "qx-card space-y-2.5 p-3.5";
+const CONTROL = "min-h-9 rounded-lg border border-hairline bg-control px-3 text-xs text-ink hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60 sm:text-sm";
 
 type LabTab = "overview" | "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history";
 
@@ -31,6 +30,7 @@ export function StrategyWorkspace() {
   const [accountId, setAccountId] = useState(quantAccountId);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
   const [selectedId, setSelectedId] = useState("");
   const [template, setTemplate] = useState<string>();
   const [definition, setDefinition] = useState("");
@@ -44,7 +44,7 @@ export function StrategyWorkspace() {
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const templates = useQuantQuery<{ items: QuantStrategyTemplate[] }>(!equity ? "/api/quant/strategy/templates" : null, revision, LIST);
   const versions = useQuantQuery<{ items: QuantStrategyVersion[]; total: number }>(
-    !equity ? "/api/quant/strategy/versions?offset=" + page * PAGE_SIZE + "&limit=" + PAGE_SIZE : null, revision, LIST);
+    !equity ? "/api/quant/strategy/versions?offset=" + page * pageSize + "&limit=" + pageSize : null, revision, LIST);
   const eqCatalog = useQuantQuery<QuantInstrumentCatalog>(equity ? "/api/quant/market/instruments?market_type=US_EQUITY" : null, revision, INSTRUMENTS_LIST);
   const eqTopics = useQuantQuery<{ topics: Array<{ key: string; name: string; status: string }> }>(
     equity && account ? `/api/quant/strategy/research-topics?account_id=${account.id}&market_type=US_EQUITY` : null, revision, TOPICS_LIST,
@@ -54,7 +54,6 @@ export function StrategyWorkspace() {
   );
   const selected = versions?.data?.items.find((item) => item.id === selectedId);
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" });
-  const numbers = new Intl.NumberFormat(intlLocale());
 
   const totalVersions = equity ? (eqVersions?.data?.total ?? eqVersions?.data?.items.length ?? 0) : (versions?.data?.total ?? 0);
   const approvedItems = equity
@@ -159,9 +158,9 @@ export function StrategyWorkspace() {
   };
 
   return (
-    <section className="mx-auto w-full max-w-[1600px] space-y-4">
+    <section className="qx-page qx-page-fit">
       <QuantPageBanner
-        icon={<FlaskConical size={20} aria-hidden="true" />}
+        icon={<FlaskConical size={18} aria-hidden="true" />}
         title={qtr("Factor Strategy Lab", "因子策略实验室", "因子策略實驗室")}
         badge={equity ? qtr("US Equity · Multi-Agent Loop", "美股代币 · 多智能体研究闭环", "美股代幣 · 多智能體研究閉環") : qtr("Multi-Agent Closed Loop", "多智能体研究闭环", "多智能體研究閉環")}
         subtitle={qtr(
@@ -175,7 +174,7 @@ export function StrategyWorkspace() {
                 {accounts.data.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             ) : null}
-            <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3.5 text-sm font-medium" onClick={() => setTab("autonomous")}>
+            <button type="button" className="qx-pill-active min-h-9 rounded-lg border px-3 text-xs font-medium sm:text-sm" onClick={() => setTab("autonomous")}>
               + {qtr("New Research Run", "新建研究任务", "新建研究任務")}
             </button>
             <button type="button" className={CONTROL} onClick={() => setRevision((v) => v + 1)}>
@@ -186,7 +185,7 @@ export function StrategyWorkspace() {
       />
 
       {/* Exact 8 Business Sub-Tabs matching v17_03_strategy_lab.png (ZERO SHADOW tabs) */}
-      <div role="tablist" aria-label={qtr("Strategy lab sections", "因子策略实验室分区")} className="flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
+      <div role="tablist" aria-label={qtr("Strategy lab sections", "因子策略实验室分区")} className="shrink-0 flex flex-wrap gap-1.5 border-b border-hairline pb-2">
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -194,7 +193,7 @@ export function StrategyWorkspace() {
             role="tab"
             aria-selected={tab === item.id}
             onClick={() => setTab(item.id)}
-            className={`min-h-9 rounded-lg border px-3.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
+            className={`min-h-8 rounded-lg border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
               tab === item.id ? "qx-pill-active" : "border-hairline bg-card text-ink-secondary hover:bg-raised hover:text-ink"
             }`}
           >
@@ -204,20 +203,20 @@ export function StrategyWorkspace() {
       </div>
 
       {tab === "overview" && (
-        <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)_270px]">
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[clamp(245px,19cqw,320px)_minmax(0,1fr)_clamp(245px,19cqw,330px)]">
           {/* Left Column: Research Config + System Engine Status */}
-          <aside className="space-y-4">
+          <aside className="flex min-h-0 flex-col gap-3 overflow-auto">
             <section className={SECTION}>
               <h3 className="text-sm font-semibold text-ink">{qtr("Research Configuration", "研究配置", "研究配置")}</h3>
               <dl className="divide-y divide-hairline text-xs">
-                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Account", "当前账户")}</dt><dd className="font-medium text-ink">{account?.name ?? "—"}</dd></div>
-                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{equity ? qtr("ES01–ES10 Topics", "研究课题数") : qtr("Templates", "可用策略模板")}</dt><dd className="font-medium text-ink tabular-nums">{templateCount}</dd></div>
-                {equity && <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Research Pool", "动态研究池")}</dt><dd className="font-medium text-accent-text tabular-nums">{eqResearchPoolCount}</dd></div>}
-                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Candidates", "策略版本数")}</dt><dd className="font-medium text-ink tabular-nums">{totalVersions}</dd></div>
-                <div className="flex justify-between py-2"><dt className="text-ink-secondary">{qtr("Execution Gate", "执行保护")}</dt><dd className="font-medium text-success">{qtr("Approval + Gate", "审批通过且账户启用")}</dd></div>
+                <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">{qtr("Account", "当前账户")}</dt><dd className="font-medium text-ink">{account?.name ?? "—"}</dd></div>
+                <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">{equity ? qtr("ES01–ES10 Topics", "研究课题数") : qtr("Templates", "可用策略模板")}</dt><dd className="font-medium text-ink tabular-nums">{templateCount}</dd></div>
+                {equity && <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">{qtr("Research Pool", "动态研究池")}</dt><dd className="font-medium text-accent-text tabular-nums">{eqResearchPoolCount}</dd></div>}
+                <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">{qtr("Candidates", "策略版本数")}</dt><dd className="font-medium text-ink tabular-nums">{totalVersions}</dd></div>
+                <div className="flex justify-between py-1.5"><dt className="text-ink-secondary">{qtr("Execution Gate", "执行保护")}</dt><dd className="font-medium text-success">{qtr("Approval + Gate", "审批通过且账户启用")}</dd></div>
               </dl>
               <div className="flex flex-col gap-2 pt-1">
-                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-sm font-medium" onClick={() => setTab("autonomous")}>
+                <button type="button" className="qx-pill-active min-h-9 rounded-lg border px-3 text-xs font-medium sm:text-sm" onClick={() => setTab("autonomous")}>
                   {qtr("Configure & Start Research →", "配置并开始自主研究 →")}
                 </button>
                 <button type="button" className={CONTROL} onClick={() => setTab("python")}>
@@ -225,7 +224,7 @@ export function StrategyWorkspace() {
                 </button>
               </div>
             </section>
-            <section className={SECTION}>
+            <section className={`${SECTION} flex-1`}>
               <h3 className="text-sm font-semibold text-ink">{qtr("System Status", "系统运行状态", "系統運行狀態")}</h3>
               <ul className="space-y-2 text-xs">
                 {[
@@ -236,8 +235,8 @@ export function StrategyWorkspace() {
                   ["Backtest Engine", qtr("Healthy", "正常"), "bg-success"],
                 ].map(([name, status, dot]) => (
                   <li key={name} className="flex items-center justify-between gap-2">
-                    <span className="text-ink-secondary">{name}</span>
-                    <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                    <span className="truncate text-ink-secondary">{name}</span>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-ink">
                       <span className={`inline-block size-2 rounded-full ${dot}`} />
                       {status}
                     </span>
@@ -248,9 +247,9 @@ export function StrategyWorkspace() {
           </aside>
 
           {/* Center Column: 3x3 Orbital Multi-Agent Closed-Loop Diagram + Recent Activity */}
-          <div className="min-w-0 space-y-4">
-            <section className="qx-card qx-card-glow relative overflow-hidden p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-h-0 min-w-0 flex-col gap-3">
+            <section className="qx-card qx-card-glow relative flex min-h-0 flex-1 flex-col justify-between overflow-auto p-3.5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-ink">{qtr("Full Research Closed Loop · Multi-Agent Collaboration", "策略研究全流程 · 多智能体协同闭环")}</h3>
                   <p className="text-xs text-ink-secondary">{qtr("Click any orbital node to jump directly to its live workbench.", "点击闭环任意节点即可直达对应业务模块。")}</p>
@@ -258,7 +257,7 @@ export function StrategyWorkspace() {
               </div>
 
               {/* True 3x3 Orbital Layout matching v17_03_strategy_lab.png */}
-              <div className="relative grid gap-3 sm:grid-cols-3">
+              <div className="relative grid flex-1 content-center gap-2.5 sm:grid-cols-3">
                 {/* Top Row */}
                 <NodeCard title="Macro News Agent" tag={qtr("Agent", "独立 Agent")} desc={qtr("Global macro news & structured summaries", "解析全球宏观新闻 · 发布结构化摘要")} tone="border-accent/45" href={quantHref("macro", undefined, market)} />
                 <NodeCard title="Autonomous Quant Researcher" tag={qtr("Core Agent", "独立 Agent")} desc={qtr("Multi-factor synthesis & strategy evolution", "多因子研究 · 策略生成 · 自主演化")} tone="border-accent bg-raised/90 shadow-[0_0_16px_rgba(19,186,255,0.22)]" onClick={() => setTab("autonomous")} />
@@ -268,10 +267,10 @@ export function StrategyWorkspace() {
                 <NodeCard title={qtr("GBrain Memory", "GBrain 记忆")} tag={qtr("Module", "独立模块")} desc={qtr("Research memory & context recall", "研究记忆 · 经验沉淀 · 上下文增强")} tone="border-accent/35" onClick={() => setTab("history")} />
 
                 <div className="flex flex-col items-center justify-center rounded-xl border border-accent-border/60 bg-inset/90 p-3 text-center shadow-[inset_0_0_24px_rgba(19,186,255,0.22)]">
-                  <span className="grid size-12 place-items-center rounded-2xl border border-accent bg-raised text-accent-text shadow-[0_0_18px_rgba(19,186,255,0.45)]">
-                    <Database size={24} aria-hidden="true" />
+                  <span className="grid size-11 place-items-center rounded-2xl border border-accent bg-raised text-accent-text shadow-[0_0_18px_rgba(19,186,255,0.45)]">
+                    <Database size={22} aria-hidden="true" />
                   </span>
-                  <strong className="mt-2 text-sm font-semibold text-ink">{qtr("Factor Strategy Lab", "因子策略实验室")}</strong>
+                  <strong className="mt-1.5 text-sm font-semibold text-ink">{qtr("Factor Strategy Lab", "因子策略实验室")}</strong>
                   <span className="mt-0.5 text-[11px] text-accent-text">{qtr("Data-Driven · AI Research · Rigorous OOS", "数据驱动 · AI研究 · 严谨验证")}</span>
                 </div>
 
@@ -285,7 +284,7 @@ export function StrategyWorkspace() {
             </section>
 
             {/* Bottom Activity Panel */}
-            <section className={SECTION}>
+            <section className={`${SECTION} shrink-0`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-ink">{qtr("Recent Research Activity", "最近研究动态")}</h3>
                 <div className="flex gap-2 text-xs">
@@ -301,14 +300,14 @@ export function StrategyWorkspace() {
                   {recentActivity.map((item) => {
                     const timestamp = Date.parse(item.created_at);
                     return (
-                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 text-[10px] text-accent-text" translate="no">{item.state}</span>
-                          <button type="button" className="font-medium text-ink hover:text-accent-text" onClick={() => { setSelectedId(item.id); setTab("candidates"); }}>
+                      <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="shrink-0 rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 text-[10px] text-accent-text">{formatQuantState(item.state)}</span>
+                          <button type="button" className="truncate font-medium text-ink hover:text-accent-text" onClick={() => { setSelectedId(item.id); setTab("candidates"); }}>
                             {item.name} · {t("strategy.version", { number: item.version })}
                           </button>
                         </div>
-                        {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="font-mono text-ink-tertiary">{dates.format(timestamp)}</time>}
+                        {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="shrink-0 font-mono text-ink-tertiary">{dates.format(timestamp)}</time>}
                       </li>
                     );
                   })}
@@ -320,8 +319,8 @@ export function StrategyWorkspace() {
           </div>
 
           {/* Right Column: 5 Glowing Run Summary Cards with Arrows */}
-          <aside className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">{qtr("Run Summary", "运行概要")}</h3>
+          <aside className="flex min-h-0 flex-col gap-2.5 overflow-auto">
+            <h3 className="shrink-0 text-xs font-semibold uppercase tracking-wider text-ink-secondary">{qtr("Run Summary", "运行概要")}</h3>
             {[
               { title: qtr("Macro Summary", "宏观摘要状态"), val: qtr("Linked", "已联动宏观情报"), sub: qtr("Open Macro Intelligence", "查看已发布摘要与来源"), tone: "cyan", href: quantHref("macro", undefined, market) },
               { title: qtr("Factor Cache", "因子缓存状态"), val: equity ? `${eqResearchPoolCount} ${qtr("pool baselines", "研究池基准")}` : qtr("Active", "主网因子库就绪"), sub: qtr("Inspect IC / ICIR scores", "查看因子评分与缓存"), tone: "violet", href: quantHref("factors", undefined, market) },
@@ -330,7 +329,7 @@ export function StrategyWorkspace() {
               { title: qtr("Strategy Pool", "策略池状态"), val: `${templateCount} ${equity ? qtr("topics", "个课题") : qtr("templates", "个模板")}`, sub: qtr("Risk-gated execution pool", "查看模板与策略池"), tone: "mint", onClick: () => setTab("pool") },
             ].map((card) => {
               const content = (
-                <div className="qx-kpi flex items-start justify-between gap-2 transition hover:bg-raised" data-tone={card.tone}>
+                <div className="qx-kpi flex flex-1 items-start justify-between gap-2 transition hover:bg-raised" data-tone={card.tone}>
                   <div className="min-w-0">
                     <span className="block text-xs text-ink-secondary">{card.title}</span>
                     <strong className="mt-1 block text-base font-semibold text-ink">{card.val}</strong>
@@ -340,120 +339,129 @@ export function StrategyWorkspace() {
                 </div>
               );
               return card.href
-                ? <a key={card.title} href={card.href} className="block">{content}</a>
-                : <button key={card.title} type="button" onClick={card.onClick} className="block w-full text-start">{content}</button>;
+                ? <a key={card.title} href={card.href} className="flex flex-1">{content}</a>
+                : <button key={card.title} type="button" onClick={card.onClick} className="flex flex-1 w-full text-start">{content}</button>;
             })}
           </aside>
         </div>
       )}
 
-      {tab !== "overview" && equity && (
-        <UsEquityStrategyWorkspace key={tab} section={tab} />
-      )}
+      {tab !== "overview" && (
+        <div className="min-h-0 flex-1 overflow-auto">
+          {equity && <UsEquityStrategyWorkspace key={tab} section={tab} />}
 
-      {!equity && tab === "autonomous" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><Cpu size={16} />{t("strategy.initializations")}</h3>
-          <StrategyInitializations revision={revision} />
-        </section>
-      )}
+          {!equity && tab === "autonomous" && (
+            <section className={SECTION}>
+              <h3 className="flex items-center gap-2 font-semibold text-ink"><Cpu size={16} />{t("strategy.initializations")}</h3>
+              <StrategyInitializations revision={revision} />
+            </section>
+          )}
 
-      {!equity && tab === "python" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><Terminal size={16} />{qtr("Python Laboratory", "Python 实验室")}</h3>
-          {account ? <PythonLaboratory accountId={account.id} revision={revision} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
-        </section>
-      )}
+          {!equity && tab === "python" && (
+            <section className={SECTION}>
+              <h3 className="flex items-center gap-2 font-semibold text-ink"><Terminal size={16} />{qtr("Python Laboratory", "Python 实验室")}</h3>
+              {account ? <PythonLaboratory accountId={account.id} revision={revision} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
+            </section>
+          )}
 
-      {!equity && tab === "backtest" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><LineChart size={16} />{qtr("Verification & Backtest", "验证回测")}</h3>
-          {account ? <ClassicBacktestPanel accountId={account.id} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
-        </section>
-      )}
+          {!equity && tab === "backtest" && (
+            <section className={SECTION}>
+              <h3 className="flex items-center gap-2 font-semibold text-ink"><LineChart size={16} />{qtr("Verification & Backtest", "验证回测")}</h3>
+              {account ? <ClassicBacktestPanel accountId={account.id} /> : <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
+            </section>
+          )}
 
-      {!equity && tab === "approval" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><ShieldCheck size={16} />{t("strategy.evidence")}</h3>
-          <StrategyEvidence revision={revision} versionId={selected?.id} />
-        </section>
-      )}
+          {!equity && tab === "approval" && (
+            <section className={SECTION}>
+              <h3 className="flex items-center gap-2 font-semibold text-ink"><ShieldCheck size={16} />{t("strategy.evidence")}</h3>
+              <StrategyEvidence revision={revision} versionId={selected?.id} />
+            </section>
+          )}
 
-      {!equity && tab === "pool" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><Layers size={16} />{t("strategy.templates")}</h3>
-          {templates?.error && <p role="alert" className="text-sm text-danger">{templates.error}</p>}
-          {templates?.data && <ul className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            {templates.data.items.map((item) => <li key={item.code} className="min-w-0 rounded-xl border border-hairline bg-control p-3">
-              <p className="font-medium text-ink">{item.name}</p>
-              <p className="mt-1 break-all text-xs text-ink-secondary" translate="no">{item.code}</p>
-            </li>)}
-          </ul>}
-        </section>
-      )}
+          {!equity && tab === "pool" && (
+            <section className={SECTION}>
+              <h3 className="flex items-center gap-2 font-semibold text-ink"><Layers size={16} />{t("strategy.templates")}</h3>
+              {templates?.error && <p role="alert" className="text-sm text-danger">{templates.error}</p>}
+              {templates?.data && <ul className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                {templates.data.items.map((item) => <li key={item.code} className="min-w-0 rounded-xl border border-hairline bg-control p-3">
+                  <p className="font-medium text-ink">{item.name}</p>
+                  <p className="mt-1 break-all text-xs text-ink-secondary" translate="no">{item.code}</p>
+                </li>)}
+              </ul>}
+            </section>
+          )}
 
-      {!equity && tab === "history" && (
-        <section className={SECTION}>
-          <h3 className="flex items-center gap-2 font-semibold text-ink"><History size={16} />{t("strategy.researchHistory")}</h3>
-          <StrategyResearchHistory revision={revision} />
-        </section>
-      )}
+          {!equity && tab === "history" && (
+            <section className={SECTION}>
+              <h3 className="flex items-center gap-2 font-semibold text-ink"><History size={16} />{t("strategy.researchHistory")}</h3>
+              <StrategyResearchHistory revision={revision} />
+            </section>
+          )}
 
-      {!equity && tab === "candidates" && (
-        <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
-          <section className={SECTION}>
-            <h3 className="flex items-center gap-2 font-semibold text-ink"><Sparkles size={16} />{t("strategy.versions")}</h3>
-            {versions?.error && <p role="alert" className="text-sm text-danger">{versions.error}</p>}
-            {!versions && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-            {versions?.data && (versions.data.items.length ? <>
-              <ul className="divide-y divide-hairline">
-                {versions.data.items.map((item) => {
-                  const timestamp = Date.parse(item.created_at);
-                  return <li key={item.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-                    <button type="button" className={CONTROL + " min-w-0 break-all"} aria-pressed={item.id === selectedId}
-                      onClick={() => setSelectedId(item.id)}>{item.definition.name} · {t("strategy.version", { number: item.version })}</button>
-                    <span className="rounded border border-hairline bg-raised px-2 py-0.5 text-xs" translate="no">{item.state}</span>
-                    {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="text-xs text-ink-secondary">{dates.format(timestamp)}</time>}
-                  </li>;
-                })}
-              </ul>
-              <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className={CONTROL} disabled={page === 0} onClick={() => setPage(page - 1)}>{t("strategy.previous")}</button>
-                <p className="text-sm tabular-nums">{numbers.format(page + 1)} / {numbers.format(Math.max(1, Math.ceil(versions.data.total / PAGE_SIZE)))}</p>
-                <button type="button" className={CONTROL} disabled={(page + 1) * PAGE_SIZE >= versions.data.total}
-                  onClick={() => setPage(page + 1)}>{t("strategy.next")}</button>
-              </div>
-            </> : <p className="text-sm text-ink-secondary">{t("strategy.versionsEmpty")}</p>)}
-            {selected && <div className="space-y-2 rounded-lg border border-hairline bg-control p-3">
-              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset p-3 text-xs">{JSON.stringify(selected.definition, null, 2)}</pre>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, true)}>{t("strategy.derive")}</button>
-                <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, false)}>{t("strategy.copy")}</button>
-                <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3 text-sm font-medium" onClick={() => setTab("approval")}>{qtr("Inspect Approval Evidence", "查看审批证据")}</button>
-              </div>
-            </div>}
-          </section>
+          {!equity && tab === "candidates" && (
+            <div className="grid gap-3 lg:grid-cols-[1.2fr_1fr]">
+              <section className="qx-card flex flex-col overflow-hidden">
+                <div className="border-b border-hairline px-3.5 py-2.5">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Sparkles size={15} />{t("strategy.versions")}</h3>
+                </div>
+                <div className="p-3.5 space-y-2.5">
+                  {versions?.error && <p role="alert" className="text-sm text-danger">{versions.error}</p>}
+                  {!versions && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
+                  {versions?.data && (versions.data.items.length ? (
+                    <ul className="divide-y divide-hairline">
+                      {versions.data.items.map((item) => {
+                        const timestamp = Date.parse(item.created_at);
+                        return <li key={item.id} className="flex flex-wrap items-center gap-2 py-2 text-xs">
+                          <button type="button" className={CONTROL + " min-w-0 break-all"} aria-pressed={item.id === selectedId}
+                            onClick={() => setSelectedId(item.id)}>{item.definition.name} · {t("strategy.version", { number: item.version })}</button>
+                          <span className="rounded border border-hairline bg-raised px-2 py-0.5 text-[11px]">{formatQuantState(item.state)}</span>
+                          {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="text-xs text-ink-secondary">{dates.format(timestamp)}</time>}
+                        </li>;
+                      })}
+                    </ul>
+                  ) : <p className="text-sm text-ink-secondary">{t("strategy.versionsEmpty")}</p>)}
+                  {selected && <div className="space-y-2 rounded-lg border border-hairline bg-control p-3">
+                    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset p-3 text-xs">{JSON.stringify(selected.definition, null, 2)}</pre>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, true)}>{t("strategy.derive")}</button>
+                      <button type="button" className={CONTROL} disabled={saving} onClick={() => loadDraft(selected, false)}>{t("strategy.copy")}</button>
+                      <button type="button" className="qx-pill-active min-h-9 rounded-lg border px-3 text-xs font-medium" onClick={() => setTab("approval")}>{qtr("Inspect Approval Evidence", "查看审批证据")}</button>
+                    </div>
+                  </div>}
+                </div>
+                {versions?.data && (
+                  <QuantPagination
+                    page={page}
+                    pageSize={pageSize}
+                    total={versions.data.total}
+                    onPageChange={setPage}
+                    onPageSizeChange={(next) => { setPageSize(next); setPage(0); }}
+                  />
+                )}
+              </section>
 
-          <form className={SECTION} onSubmit={(event) => { event.preventDefault(); void save(); }}>
-            <h3 className="flex items-center gap-2 font-semibold text-ink"><FileCode2 size={16} />{t(template ? "strategy.derive" : "strategy.newDraft")}</h3>
-            <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.definition")}
-              <textarea name="definition" rows={14} spellCheck={false} autoComplete="off" value={definition} disabled={saving}
-                onChange={(event) => setDefinition(event.target.value)}
-                className="rounded-lg border border-hairline bg-control p-3 font-mono text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus" />
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <button type="submit" className="qx-pill-active min-h-10 rounded-lg border px-4 text-sm font-medium disabled:opacity-60" disabled={saving || !definition.trim()}>
-                {t(saving ? "strategy.saving" : "strategy.save")}
-              </button>
-              {template && <button type="button" className={CONTROL} disabled={saving}
-                onClick={() => setTemplate(undefined)}>{t("strategy.newDraft")}</button>}
+              <form className={SECTION} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><FileCode2 size={15} />{t(template ? "strategy.derive" : "strategy.newDraft")}</h3>
+                <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.definition")}
+                  <textarea name="definition" rows={14} spellCheck={false} autoComplete="off" value={definition} disabled={saving}
+                    onChange={(event) => setDefinition(event.target.value)}
+                    className="rounded-lg border border-hairline bg-control p-3 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-focus" />
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button type="submit" className="qx-pill-active min-h-9 rounded-lg border px-4 text-xs font-medium disabled:opacity-60" disabled={saving || !definition.trim()}>
+                    {t(saving ? "strategy.saving" : "strategy.save")}
+                  </button>
+                  {template && <button type="button" className={CONTROL} disabled={saving}
+                    onClick={() => setTemplate(undefined)}>{t("strategy.newDraft")}</button>}
+                </div>
+                {saved !== undefined && <p role="status" className="text-sm text-success">{t("strategy.saved", { number: saved })}</p>}
+                {failure && <div role="alert" className="text-sm text-danger">
+                  <p>{failure}</p>
+                  {!!issues.length && <ul>{issues.map((issue, index) => <li key={index} className="break-words">{issue.field} · {issue.message}</li>)}</ul>}
+                </div>}
+              </form>
             </div>
-            {saved !== undefined && <p role="status" className="text-sm text-success">{t("strategy.saved", { number: saved })}</p>}
-            {failure && <div role="alert" className="text-sm text-danger">
-              <p>{failure}</p>
-              {!!issues.length && <ul>{issues.map((issue, index) => <li key={index} className="break-words">{issue.field} · {issue.message}</li>)}</ul>}
-            </div>}
-          </form>
+          )}
         </div>
       )}
     </section>
