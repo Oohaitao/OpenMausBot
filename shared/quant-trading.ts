@@ -366,7 +366,7 @@ export interface QuantMarketCapitalObservation {
     valued_identity_scopes:number;unvalued_identity_scopes:number;observed_available_usd?:Money;observed_initial_margin_usd?:Money;available_identity_scopes?:number;coverage_complete:false;available_usd:null;orders_authorized:false};
   observed_equity_exposure:{
     status:"partial"|"unavailable";observed_gross_usd:Money;
-    by_market?:{market_type:QuantMarketType;position_count:number;order_count:number;valued_positions:number;valued_orders:number;observed_gross_usd:Money;observed_limit_order_notional_usd:Money}[];
+    by_market?:{market_type:QuantMarketType;position_count:number;order_count:number;valued_positions:number;valued_orders:number;observed_gross_usd:Money;observed_limit_order_notional_usd:Money;observed_unrealized_pnl_by_currency?:Record<string,string>}[];
     by_underlying?:{underlying_id:string;position_count:number;order_count:number;valued_positions:number;valued_orders:number;
       observed_gross_usd:Money;observed_limit_order_notional_usd:Money;coverage_complete:false}[];
     observed_positions:number;identified_equity_positions:number;valued_equity_positions:number;

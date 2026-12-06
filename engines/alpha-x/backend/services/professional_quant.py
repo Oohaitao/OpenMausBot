@@ -19,6 +19,23 @@ PATH = re.compile(r'/hooks/api/bots/[\w-]{1,128}/professional-tasks', re.ASCII)
 ROLES = frozenset({'analysis', 'decision', 'research', 'news', 'reflection', 'approval'})
 
 
+def _strict_native_schema(schema):
+    """Codex structured output requires all object properties and rejects defaults."""
+    if isinstance(schema, list):
+        return [_strict_native_schema(value) for value in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {}
+    for key, value in schema.items():
+        if key != 'default':
+            result[key] = ({name: _strict_native_schema(child) for name, child in value.items()}
+                           if key in ('properties', '$defs') else _strict_native_schema(value))
+    if result.get('type') == 'object' and 'properties' in result:
+        result['required'] = list(result['properties'])
+        result['additionalProperties'] = False
+    return result
+
+
 def binding(role, market_type='CRYPTO'):
     if role not in ROLES:
         raise ValueError('QUANT_PROFESSIONAL_ROLE_UNKNOWN')
@@ -83,6 +100,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
         if (capabilities.get('role') != role or model.get('available') is not True
                 or capabilities.get('market_type', 'CRYPTO') != market_type):
             raise ValueError('QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
+        if market_type == 'US_EQUITY' and model.get('execution_mode') == 'native' and model['instance_id'] == 'codex':
+            schema = _strict_native_schema(schema)
         limit = model['context_limit_tokens'] - model['context_overhead_tokens']
         estimate = len(canonical_json({'messages': messages, 'schema': schema}).encode())
         reserve = min(model['max_output_tokens'], token_budget - estimate, limit - estimate - 1024)

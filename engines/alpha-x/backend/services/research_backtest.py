@@ -196,7 +196,7 @@ def _funding(connection, request):
 
 def equity_backtest(connection, instrument, strategy, features, *, start, end, as_of, initial,
                     fee_rate, slippage, risk_policy, trade_cooldown_minutes=0, prepared=None, expected_baseline=None,
-                    size_at_fill=True):
+                    size_at_fill=True, point_in_time_signals=True):
     from services.policy_replay import replay as policy_replay
     from services.research_dataset import prepare_equity_replay
     from services.trading_plans.simulation_costs import EquityReplayCosts, EquitySpreadUnavailable
@@ -279,7 +279,7 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
         segment = policy_replay(dsl, bars, known_features, fee_rate=fee_rate, slippage=slippage,
                                 initial=initial, start=start, end=end, funding=None, risk_policy=risk_policy,
                                 trade_cooldown_minutes=trade_cooldown_minutes, equity_costs=equity_costs,
-                                size_at_fill=size_at_fill)
+                                size_at_fill=size_at_fill, point_in_time_signals=point_in_time_signals)
     except EquitySpreadUnavailable as error:
         return {**unavailable('OBSERVED_SPREAD_UNAVAILABLE_AT_FILL'), 'timestamp': error.args[0]}
     cost_evidence = {**equity_costs.evidence(), 'funding_coverage': funding_coverage}
@@ -304,6 +304,8 @@ def equity_backtest(connection, instrument, strategy, features, *, start, end, a
     evaluator_version = 'equity_session_replay_v3' if quote_conversion is not None else 'equity_session_replay_v2'
     if size_at_fill:
         evaluator_version = 'equity_session_replay_v4'
+    if point_in_time_signals:
+        evaluator_version = 'equity_session_replay_v5'
     dataset_hash = digest(dataset)
     cost_model_hash = digest({'fee_rate': fee_rate, 'slippage': slippage, 'model': cost_evidence,
                               'spread_observations': evidence['spread_observations'], 'settlements': settlements})
@@ -374,9 +376,11 @@ def replay_equity_holdout(connection, instrument, strategy, features, *, reserva
     if prepared['status'] != 'available':
         return {**scope, 'state': 'UNAVAILABLE', 'reason': prepared['reason'],
                 **{key: prepared[key] for key in ('corporate_action_evidence', 'funding_coverage', 'timestamp') if key in prepared}}
+    evaluator = reservation['evaluator_version']
     report = equity_backtest(connection, instrument, strategy, features, start=start, end=end, as_of=as_of,
                              initial=initial, fee_rate=fee_rate, slippage=slippage, risk_policy=risk_policy,
-                             prepared=prepared, size_at_fill=reservation['evaluator_version'] == 'equity_session_replay_v4')
+                             prepared=prepared, size_at_fill=evaluator in ('equity_session_replay_v4', 'equity_session_replay_v5'),
+                             point_in_time_signals=evaluator == 'equity_session_replay_v5')
     if report['state'] != 'REPLAYED':
         return {**report, **scope}
     if report['evaluator_version'] != reservation['evaluator_version']:

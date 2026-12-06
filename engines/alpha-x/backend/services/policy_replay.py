@@ -5,7 +5,7 @@ from .strategy_schema import TIMEFRAMES,digest,satisfied
 
 
 def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_policy=None,
-           trade_cooldown_minutes=0,equity_costs=None,size_at_fill=False):
+           trade_cooldown_minutes=0,equity_costs=None,size_at_fill=False,point_in_time_signals=False):
     from .strategy_backtester import aggregate
     from .research_regime import classify_regime
     from services.trading_plans.portfolio_replay import replay as portfolio_replay
@@ -69,11 +69,18 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
             key=(rule.name,rule.period);index=bisect_right(stamps.get(key,[]),at)-1
             value=None
             proof = None
-            if index>=0 and features[key][index][0]>=at//TIMEFRAMES[rule.period]*TIMEFRAMES[rule.period]:
-                value=features[key][index][1]
+            if index>=0:
                 provenance = getattr(features[key], 'provenance', None)
                 if provenance is not None:
                     proof = provenance[index]
+                if point_in_time_signals:
+                    fresh = proof and 0 <= at - (proof['timestamp'] + TIMEFRAMES[rule.period]) <= 120
+                else:
+                    fresh = features[key][index][0]>=at//TIMEFRAMES[rule.period]*TIMEFRAMES[rule.period]
+                if fresh:
+                    value=features[key][index][1]
+                else:
+                    proof=None
             hits.append(not rule.required or satisfied(rule,value))
             facts.append({'name': rule.name, 'period': rule.period, 'value': value,
                           'satisfied': hits[-1], 'snapshot': proof})
@@ -101,10 +108,20 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
                 return None
             action='ADD';portion=rules.addition_portion
         elif not ready and rules.reduce_on_signal_loss and policy['allow_reduce']:
+            if point_in_time_signals and any(rule.required and fact['value'] is None
+                                             for rule, fact in zip(dsl.factor_requirements, facts)):
+                return None
             action='REDUCE';portion=rules.reduction_fraction
         else:return None
         price=prices[at];sign=1 if dsl.direction=='long' else -1
         index=bisect_right(atr_times,at)-1
+        if point_in_time_signals:
+            while index >= 0 and atr_points[index][2] > at and at - atr_times[index] <= 120:
+                index -= 1
+            if index >= 0 and at - atr_times[index] <= 120:
+                price = prices[atr_times[index]]
+            else:
+                index = -1
         if index<0 or atr_points[index][1]<=0 or atr_points[index][2]>at:
             signal_diagnostics['risk_atr_unavailable'] += 1
             return None

@@ -69,6 +69,7 @@ def binance_account_summary(account,received):
             'venue_reported_available':optional_decimal(account.get('totalAvailableBalance')),
             'venue_reported_margin':optional_decimal(account.get('accountInitialMargin')),
             'venue_reported_maintenance_margin':optional_decimal(account.get('accountMaintMargin')),
+            'venue_reported_unrealized_pnl':optional_decimal(account.get('totalUnrealizedProfit')),
             'account_status':account.get('accountStatus'),'balance_currency':'USD',
             'balance_observed_at':at,'balance_received_at':received,
             'balance_equity_semantics':'COLLATERAL_ADJUSTED_PORTFOLIO_EQUITY'}
@@ -213,6 +214,7 @@ def observe_binance(wallet):
                               'entry_price':optional_decimal(row.get('entryPrice')),
                               'venue_reported_notional':optional_decimal(row.get('notional')),
                               'venue_reported_unrealized_pnl':optional_decimal(row.get('unRealizedProfit')),
+                              'venue_reported_margin':optional_decimal(row.get('initialMargin')),
                               'pnl_currency':'USDT' if row['symbol'].endswith('USDT') else None})
     orders=[]
     for row in get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/openOrders'):
@@ -290,8 +292,16 @@ def observe_hyperliquid(wallet,dexes,collateral_tokens=None):
             'blockers':['SHARED_COLLATERAL_AND_SPOT_VALUATION_UNCONFIRMED',*blockers]}
 
 
-def equity_position_marks(report,catalog,now):
+def equity_position_marks(report,catalog,now,*,rates=None):
     """Value only catalog-confirmed units, never classify by stripped ticker."""
+    rates={} if rates is None else rates
+    def quote_rate(item):
+        currency=item.get('quote_currency')
+        if currency not in rates:
+            _,_,fx,at=conversion_at(item,now,now)
+            rates[currency]=(decimal(fx),at) if fx is not None and at is not None and 0<=now-at<=120 and decimal(fx)>0 else (None,None)
+        return rates[currency]
+
     for position in report['positions']:
         item=catalog.get((position['venue'],position['venue_symbol']))
         position.update(instrument_id=None,market_type=None,underlying_id=None,gross_notional_usd=None)
@@ -305,9 +315,9 @@ def equity_position_marks(report,catalog,now):
             notional=abs(decimal(position['quantity']))*decimal(position['mark_price'])
         else:
             continue
-        _,_,fx,fx_at=conversion_at(item,now,now)
-        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(fx)>0:
-            position['gross_notional_usd']=str(notional*decimal(fx))
+        fx,fx_at=quote_rate(item)
+        if fx is not None:
+            position['gross_notional_usd']=str(notional*fx)
             position.update(valuation_at=now,fx_observed_at=fx_at)
     for order in report['orders']:
         item=catalog.get((order['venue'],order['venue_symbol']))
@@ -321,9 +331,9 @@ def equity_position_marks(report,catalog,now):
         quantity,price=map(decimal,(order['quantity'],order['price']))
         if quantity<=0 or price<=0:
             continue
-        _,_,fx,fx_at=conversion_at(item,now,now)
-        if fx is not None and fx_at is not None and 0<=now-fx_at<=120 and decimal(fx)>0:
-            order.update(indicative_notional_usd=str(quantity*price*decimal(fx)),
+        fx,fx_at=quote_rate(item)
+        if fx is not None:
+            order.update(indicative_notional_usd=str(quantity*price*fx),
                          valuation_at=now,fx_observed_at=fx_at)
     return report
 
@@ -376,11 +386,20 @@ def observed_equity_exposure(identities,now):
                     all(r.get(k) is not None and 0<=now-r[k]<=120 for k in ('observed_at','valuation_at','fx_observed_at'))]
         gross=amounts(market_positions,'gross_notional_usd')
         pending=amounts(market_orders,'indicative_notional_usd')
+        pnl_by_currency={}
+        for position in market_positions:
+            currency=position.get('pnl_currency')
+            pnl=position.get('venue_reported_unrealized_pnl')
+            at=position.get('observed_at')
+            if currency and pnl is not None and at is not None and 0<=now-at<=120:
+                pnl_by_currency[currency]=pnl_by_currency.get(currency,decimal(0))+decimal(pnl)
         by_market.append({'market_type':market,'position_count':len(market_positions),'order_count':len(market_orders),
             'valued_positions':len(gross),'valued_orders':len(pending),
+            'observed_unrealized_pnl_by_currency':{currency:str(amount) for currency,amount in pnl_by_currency.items()},
             'observed_gross_usd':str(sum(gross,decimal(0))) if gross else None,
             'observed_limit_order_notional_usd':str(sum(pending,decimal(0))) if pending else None})
-    return {'status':'partial' if valued or valued_orders else 'unavailable',
+    return {'status':'partial' if any(row['valued_positions'] or row['valued_orders']
+            or row['observed_unrealized_pnl_by_currency'] for row in by_market) else 'unavailable',
             'by_market':by_market,'by_underlying':underlying_exposure,
             'observed_limit_order_notional_usd':str(sum(valued_orders,decimal(0))) if valued_orders else None,
             'identified_equity_orders':len(equity_orders),'valued_equity_orders':len(valued_orders),
@@ -422,7 +441,7 @@ def observe_market_capital(owner,account_id=None):
                     'market_type':'CRYPTO','instrument_type':'PERPETUAL','venue':venue,'venue_symbol':symbol,
                     'quote_currency':currency,'contract_multiplier':1,'received_at':now,
                     'underlying_id':None})
-    results=[];dexes=None;collateral_tokens=None
+    results=[];dexes=None;collateral_tokens=None;rates={}
     for (venue,identity),group in groups.items():
         if account_id is not None and account_id not in group['accounts']:
             continue
@@ -463,7 +482,7 @@ def observe_market_capital(owner,account_id=None):
                 except (RequestException,ValueError,KeyError,TypeError,OSError):
                     collateral_tokens=None
             observed=observe_binance(wallet) if venue=='binance' else observe_hyperliquid(wallet,dexes,collateral_tokens)
-            observed=equity_position_marks(observed,catalog,int(time()))
+            observed=equity_position_marks(observed,catalog,now,rates=rates)
             result.update(status='partial',observed_at=int(time()),**observed)
         except (RequestException,InvalidToken,ValueError,KeyError,TypeError,OSError) as error:
             result['reason']=type(error).__name__

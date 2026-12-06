@@ -246,7 +246,7 @@ class NativeExecutionTest(TestCase):
             with self.assertRaisesRegex(ValueError,'EQUITY_LIVE_LOCAL_AUTHORIZATION_UNAVAILABLE'):
                 persist_equity_prepared(conn,1,record)
 
-    def test_native_gross_price_accounting_does_not_fake_net_usd(self):
+    def test_native_cashflows_keep_reported_pnl_and_fee_currency(self):
         from services.trading_engines.live_reconciliation import project_equity_family
         payload={'market_type':'US_EQUITY','instrument_id':HL['instrument_id'],'exchange':'hyperliquid',
                  'capital_identity_digest':'wallet-proof','position_action':'OPEN','intent':{'operation':'buy'}}
@@ -262,14 +262,8 @@ class NativeExecutionTest(TestCase):
         reported=project_equity_family(root,[root,child],observations)
         self.assertEqual(reported['venue_cashflows']['reported_realized_pnl'],'9.85')
         self.assertEqual(reported['venue_cashflows']['fees_by_currency'],{'USDC':'0.2'})
-        self.assertIsNone(reported['native_price_accounting'])
+        self.assertEqual(reported['quantity'],'1')
         self.assertIsNone(reported['net_pnl_usd'])
-        result=project_equity_family(root,[root,child],observations,item=HL)
-        self.assertEqual(result['native_price_accounting']['realized_gross_price_pnl'],'10')
-        self.assertEqual(result['native_price_accounting']['average_entry_price'],'100')
-        self.assertEqual(result['fees_by_currency'],{'USDC':'0.2'})
-        self.assertIsNone(result['net_pnl_usd'])
-        self.assertIsNone(project_equity_family(root,[root,child],observations,item={**HL,'contract_multiplier':None})['native_price_accounting'])
 
     def test_equity_reconciliation_persists_only_observed_receipts(self):
         from services.trading_engines import live_reconciliation as lr

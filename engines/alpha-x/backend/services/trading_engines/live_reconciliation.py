@@ -118,14 +118,14 @@ def observe_equity_receipt(binding,wallet,journal,item):
             'funding_coverage':'NOT_RECONCILED','orders_authorized':False}
 
 
-def project_equity_family(root,rows,observations,*,item=None):
-    """Project native signed quantity and fee currencies; no unverified USD PnL."""
+def project_equity_family(root,rows,observations):
+    """Project native signed quantity and venue-reported cash flows."""
     base=root['payload'];instrument=base['instrument_id']
     if root['payload'].get('parent_id') or base.get('position_action')!='OPEN':
         raise ValueError('LIVE_ORIGINAL_POSITION_JOURNAL_REQUIRED')
     if len({row['id'] for row in rows})!=len(rows) or root['id'] not in {row['id'] for row in rows}:
         raise ValueError('EQUITY_LIVE_FAMILY_INVALID')
-    total=decimal(0);fees={};fill_ids=set();complete=True;ordered_fills=[]
+    total=decimal(0);fees={};fill_ids=set();complete=True
     reported_pnl=decimal(0);pnl_count=0
     pnl_field='venue_closed_pnl' if base.get('exchange')=='hyperliquid' else 'venue_realized_pnl'
     direction=1 if base['intent']['operation']=='buy' else -1
@@ -155,45 +155,20 @@ def project_equity_family(root,rows,observations,*,item=None):
             fill_ids.add(receipt['fill_id'])
             currency=receipt['fee_currency']
             fees[currency]=fees.get(currency,decimal(0))+decimal(receipt['fee'])
-            ordered_fills.append((row,receipt))
             if receipt.get(pnl_field) is not None:
                 reported_pnl+=decimal(receipt[pnl_field])
                 pnl_count+=1
     if total<0:
         raise ValueError('LIVE_POSITION_REDUCTION_EXCEEDS_OWNERSHIP')
-    result={'status':'NATIVE_RECEIPTS_COMPLETE' if complete else 'FILL_COST_RECONCILIATION_REQUIRED',
+    return {'status':'NATIVE_RECEIPTS_COMPLETE' if complete else 'FILL_COST_RECONCILIATION_REQUIRED',
             'instrument_id':instrument,'quantity':str(total*direction),
             'fees_by_currency':{k:str(v) for k,v in fees.items()},'fill_count':len(fill_ids),
             'funding_coverage':'NOT_RECONCILED','net_pnl_usd':None,'orders_authorized':False,
-            'native_price_accounting':None,
             'venue_cashflows':{'source':base.get('exchange'),
                 'reported_pnl_field':'closedPnl' if pnl_field=='venue_closed_pnl' else 'realizedPnl',
                 'reported_realized_pnl':str(reported_pnl) if pnl_count else None,
                 'reported_pnl_fill_count':pnl_count,'fill_count':len(fill_ids),
                 'fees_by_currency':{k:str(v) for k,v in fees.items()}}}
-    if complete and item and item['instrument_id']==instrument and item.get('contract_multiplier')==1:
-        # Use the shared position kernel for average-cost gross price PnL.
-        # Keep fees in actual fee currencies, not in the product quote currency.
-        # Do not return the kernel's synthetic zero-fee net PnL.
-        ledger={'direction':direction}
-        try:
-            ordered_fills.sort(key=lambda pair:(pair[1]['at'],pair[1]['fill_id']))
-            for row,receipt in ordered_fills:
-                action=row['payload']['position_action']
-                if action=='OPEN' and decimal(ledger.get('quantity',0)):
-                    action='ADD'
-                if action=='CLOSE' and decimal(receipt['quantity'])<abs(decimal(ledger.get('quantity',0))):
-                    action='REDUCE'
-                ledger=apply_fill(ledger,action=action,quantity=receipt['quantity'],price=receipt['price'],
-                    fee=0,at=receipt['at'],fill_id=receipt['fill_id'],source_id=root['strategy_version_id'],action_id=row['id'])
-            if decimal(ledger.get('quantity',0))!=total*direction:
-                raise ValueError('EQUITY_LIVE_LEDGER_QUANTITY_MISMATCH')
-            result['native_price_accounting']={'quote_currency':item['quote_currency'],
-                'average_entry_price':ledger.get('avg_cost'),'realized_gross_price_pnl':ledger.get('realized_gross_pnl','0'),
-                'fees_included':False,'funding_included':False}
-        except ValueError as error:
-            result.update(status='NATIVE_PRICE_ACCOUNTING_RECONCILIATION_REQUIRED',reason=str(error))
-    return result
 
 
 def equity_fee_valuation(connection,observations,known_at):

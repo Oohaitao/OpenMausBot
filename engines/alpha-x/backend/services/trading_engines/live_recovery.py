@@ -84,7 +84,7 @@ def recover_native_family(owner,account,root_id,*,lease,market_type='CRYPTO'):
         if any(row['state']=='INTENT_READY' or row['payload'].get('native_submission_phase')=='PREPARED_NOT_DISPATCHED' for row in rows):
             raise ValueError('EQUITY_LIVE_ORDER_NOT_DISPATCHED')
         observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
-        projection=project_equity_family(root,rows,observations,item=item)
+        projection=project_equity_family(root,rows,observations)
         native_scope={'native':True,'dexes':(item['dex'],)} if item['venue']=='hyperliquid' else {'native':True}
     else:
         observations={row['id']:observe_receipt(binding,wallet,row) for row in rows}
