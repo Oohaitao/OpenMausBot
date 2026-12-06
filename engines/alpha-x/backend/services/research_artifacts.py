@@ -180,11 +180,11 @@ def freeze_dataset(store, request, bars, funding, *, factor_catalog=None, fundin
 def freeze_equity_experiment_dataset(store, job, request, product, features, prepared, *, initial_equity):
     scope = {'market_type': 'US_EQUITY', 'instrument_id': request.instrument_id,
              'account_id': request.account_id, 'owner_id': job['owner_id']}
-    bar_rows = [dict(bar, available_at=max(
+    bars = [dict(bar, available_at=max(
         int(bar['timestamp']) + 60, (max(bar['observed_at_ms'], bar['received_at_ms']) + 999) // 1000))
         for bar in prepared['bars']]
-    bars = [bar for bar in bar_rows if bar['available_at'] <= request.end]
-    if not bars:
+    bars_known_at_cutoff = sum(bar['available_at'] <= request.end for bar in bars)
+    if not bars_known_at_cutoff:
         raise ValueError('EQUITY_PYTHON_TRAINING_BARS_UNAVAILABLE')
     factor_rows = []
     for (name, period), samples in sorted(features.items()):
@@ -211,7 +211,7 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
                'instrument': product, 'configured_costs': costs,
                **({'quote_conversion': prepared['quote_conversion']} if 'quote_conversion' in prepared else {}),
                'corporate_action_evidence': prepared['corporate_action_evidence'],
-               'coverage': {'expected_minutes': prepared['expected_minutes'], 'bars_known_at_cutoff': len(bars),
+               'coverage': {'expected_minutes': prepared['expected_minutes'], 'bars_known_at_cutoff': bars_known_at_cutoff,
                             'nontrading_minutes': prepared['nontrading_minutes']}}
     identifier = str(uuid4())
     store.directory(identifier, create=True)
