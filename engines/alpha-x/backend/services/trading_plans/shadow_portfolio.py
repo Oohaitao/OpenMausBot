@@ -232,32 +232,20 @@ def verified_funding_snapshot(connection,plans,initial_capital,now):
             'orders_authorized':False,'reason':None}
 
 
-def read_equity_shadow_portfolio(owner, account_id):
-    import time
+def read_equity_history(owner, account_id):
     from database.connection import read_engine
     from services.account_scope import require_owned_account
-    from services.trading_risk_policy import configured_limits
-    now=int(time.time())
+
     with read_engine().connect() as connection:
-        require_owned_account(account_id,owner,connection=connection,market_type='US_EQUITY')
-        account=dict(connection.execute(text("""
-            SELECT id,name,execution_mode,ledger_currency,initial_capital,max_leverage,is_active
-            FROM accounts WHERE id=:id
-        """),{'id':account_id}).mappings().one())
-        if account['execution_mode']!='SHADOW' or account['ledger_currency']!='USD':
-            raise ValueError('EQUITY_SHADOW_ACCOUNT_REQUIRED')
-        plans=plans_for_account(connection,account_id)
-        import json
-        raw=connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
-                               {'key':f'equity.shadow.{account_id}'}).scalar_one_or_none()
-        settings=json.loads(raw) if raw else None
-        limits=configured_limits(connection,account_id,settings['venue'],account['max_leverage']).model_dump() if settings else None
-        marks=equity_marks(connection,plans,now)
-        assets=equity_shadow_assets(plans,account['initial_capital'],marks,as_of=now)
-        snapshot=verified_funding_snapshot(connection,plans,account['initial_capital'],now)
-    return {'market_type':'US_EQUITY','account':{**account,'initial_capital':str(account['initial_capital'])},
-            'as_of':now,'execution_mode':'SHADOW','orders_authorized':False,
-            'physical_equity_usd':None,'settings':settings,'limits':limits,'verified_funding_snapshot':snapshot,**assets}
+        require_owned_account(account_id, owner, connection=connection, market_type='US_EQUITY')
+        rows = connection.execute(text("""
+            SELECT id, state, payload->>'instrument_id' AS instrument_id,
+                   CAST(payload->>'created_at_epoch' AS bigint) AS created_at
+            FROM adaptive_trading_plans
+            WHERE account_id=:account AND market_type='US_EQUITY' AND execution_mode='SHADOW'
+            ORDER BY created_at DESC NULLS LAST, id DESC LIMIT 100
+        """), {'account': account_id}).mappings()
+        return {'orders': [dict(row) for row in rows]}
 
 
 def equity_marks(connection,plans,now,*,fx_evidence=None):

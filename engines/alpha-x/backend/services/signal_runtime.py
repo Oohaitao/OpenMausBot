@@ -9,7 +9,7 @@ from sqlalchemy import text
 from database.connection import read_engine
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
 from services.market_regime import market_regime
-from services.signal_workbench import _condition, _lock_catalog, _met, metric_series, write_engine
+from services.signal_workbench import _condition, _lock_catalog, _met, equity_signal_baselines, metric_series, signal_exchange, write_engine
 
 
 logger = logging.getLogger(__name__)
@@ -20,10 +20,10 @@ def _key(venue):
     return 'openmausbot.market_signal_states.' + venue
 
 
-def read_states(venue):
+def read_states(venue, market_type='CRYPTO'):
     with read_engine().connect() as connection:
         value = connection.execute(text('SELECT value FROM system_configs WHERE key = :key'),
-                                   {'key': _key(venue)}).scalar_one_or_none()
+                                   {'key': _key(signal_exchange(venue, market_type))}).scalar_one_or_none()
     return json.loads(value) if value else {'states': {}, 'observed_at': None}
 
 
@@ -54,44 +54,54 @@ def _event(connection, record, observed, regime):
            'regime': json.dumps(regime, allow_nan=False, ensure_ascii=False) if regime else None})
 
 
-def _observation(series, condition, symbol, venue, now):
+def _observation(series, condition, symbol, venue, now, market_type, baseline=None):
     metric, period = _condition(condition)
     width = interval_minutes(period) * 60
     end = now // width * width
     key = (symbol, metric, period)
     if key not in series:
-        rows = metric_series(metric, symbol, venue, period, max(1, end - width), end)
-        series[key] = next(((at, value) for at, value in reversed(rows) if at == end), None)
+        rows = metric_series(metric, symbol, venue, period, max(1, end - width), end,
+                             market_type=market_type, baseline=baseline)
+        series[key] = next(((at, value) for at, value in reversed(rows) if at == end
+                            or market_type == 'US_EQUITY' and at == end - width), None)
     row = series[key]
     if row is None:
         return None
     at, value = row
     return {'observed_at': at, 'is_active': _met(condition, metric, value),
             'evidence': {'metric': metric, 'value': value, 'threshold': condition.get('threshold'),
-                         'operator': condition.get('operator'), 'source': venue, 'time_window': period}}
+                         'operator': condition.get('operator'), 'source': venue, 'time_window': period,
+                         **({'instrument_id': baseline['instrument_id']} if baseline else {})}}
 
 
-def detect_pass(venue):
+def detect_pass(venue, market_type='CRYPTO'):
     observations = {}
     current = {}
-    previous_snapshot = read_states(venue)['states']
+    storage_venue = signal_exchange(venue, market_type)
+    previous_snapshot = read_states(venue, market_type)['states']
     with read_engine().connect() as connection:
-        default_symbols = set(_configured_symbols(connection, venue))
         definitions = connection.execute(text('''
             SELECT id, trigger_condition FROM signal_definitions
             WHERE NOT is_deleted AND COALESCE(enabled, true) AND exchange = :venue ORDER BY id
-        '''), {'venue': venue}).all()
+        '''), {'venue': storage_venue}).all()
         pools = connection.execute(text('''
             SELECT id, signal_ids, symbols, logic FROM signal_pools
             WHERE NOT is_deleted AND COALESCE(enabled, true)
                 AND COALESCE(source_type, 'market_signals') = 'market_signals' AND exchange = :venue
             ORDER BY id
-        '''), {'venue': venue}).all()
+        '''), {'venue': storage_venue}).all()
+        default_symbols = set(_configured_symbols(connection, venue)) if market_type == 'CRYPTO' else set()
+    baselines = equity_signal_baselines()[venue] if market_type == 'US_EQUITY' and definitions else {}
+    if market_type == 'US_EQUITY':
+        default_symbols = set(baselines)
     pool_map = []
     for row in pools:
         members = {identifier for identifier in _catalog_json(row.signal_ids, list, []) if type(identifier) is int}
         symbols = {symbol.upper() for symbol in _catalog_json(row.symbols, list, []) if isinstance(symbol, str)}
-        pool_map.append((row, members, symbols or default_symbols))
+        if market_type == 'US_EQUITY' and symbols:
+            pool_map.append((row, members, symbols & default_symbols))
+        else:
+            pool_map.append((row, members, symbols or default_symbols))
     now = int(time.time())
     for definition in definitions:
         condition = _catalog_json(definition.trigger_condition, dict, {})
@@ -100,7 +110,7 @@ def detect_pass(venue):
             key = f'signal:{definition.id}:{symbol}'
             current[key] = None
             try:
-                observed = _observation(observations, condition, symbol, venue, now)
+                observed = _observation(observations, condition, symbol, venue, now, market_type, baselines.get(symbol))
             except ValueError as error:
                 logger.warning('Signal %d skipped: %s', definition.id, error)
                 continue
@@ -128,7 +138,7 @@ def detect_pass(venue):
                              'signals_triggered': [{'signal_id': item['signal_id'], **item['evidence']} for item in matches]},
             }
     regimes = {}
-    for state_key, record in current.items():
+    for state_key, record in current.items() if market_type == 'CRYPTO' else ():
         if record is None or not record['is_active'] or previous_snapshot.get(state_key, {}).get('is_active'):
             continue
         identity = (record['symbol'], record['observed_at'])
@@ -140,7 +150,7 @@ def detect_pass(venue):
                 logger.warning('Signal market regime unavailable: %s', type(error).__name__)
     with write_engine().begin() as connection:
         _lock_catalog(connection)
-        key = _key(venue)
+        key = _key(storage_venue)
         raw = connection.execute(text('SELECT value FROM system_configs WHERE key = :key'), {'key': key}).scalar_one_or_none()
         prior = json.loads(raw or '{}').get('states', {})
         state = {}

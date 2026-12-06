@@ -88,6 +88,7 @@ export interface QuantSignalPool {
 export interface QuantSignalCatalog {
   signals: QuantSignalDefinition[];
   pools: QuantSignalPool[];
+  baselines?: Record<QuantSignalVenue, Record<string, { instrument_id: string; venue_symbol: string }>>;
 }
 
 export interface QuantSignalEvent {

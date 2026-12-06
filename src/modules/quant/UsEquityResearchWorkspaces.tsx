@@ -55,7 +55,7 @@ type EquityReadiness = {
   gate_blockers: string[];
   can_submit: boolean;
   dispatcher_configured: boolean;
-  approval_scope: "SHADOW" | "LIVE";
+  approval_scope: "RESEARCH" | "LIVE";
   orders_authorized?: boolean;
   metrics: Record<string, unknown> | null;
   holdout: { state?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
@@ -556,7 +556,7 @@ export function UsEquityStrategyWorkspace() {
   const [benchmarkId, setBenchmarkId] = useState("");
   const [cryptoSource, setCryptoSource] = useState<"" | QuantSource>("");
   const [cryptoSymbol, setCryptoSymbol] = useState("");
-  const [startDate, setStartDate] = useState(() => isoDateDaysAgo(7));
+  const [startDate, setStartDate] = useState(() => isoDateDaysAgo(5));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
   const [factorNames, setFactorNames] = useState("BASIS_PCT,SESSION_REGULAR");
   const [feeRate, setFeeRate] = useState("0.0005");
@@ -567,9 +567,8 @@ export function UsEquityStrategyWorkspace() {
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [reviewId, setReviewId] = useState("");
   const [holdoutStart, setHoldoutStart] = useState(() => isoDateDaysAgo(-1));
-  const [holdoutEnd, setHoldoutEnd] = useState(() => isoDateDaysAgo(-7));
+  const [holdoutEnd, setHoldoutEnd] = useState(() => isoDateDaysAgo(-6));
   const [holdoutId, setHoldoutId] = useState("");
-  const [retryJobId, setRetryJobId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -597,22 +596,26 @@ export function UsEquityStrategyWorkspace() {
     })
     : null;
   const readinessQuery = useQuantQuery<EquityReadiness>(readinessPath, revision, NO_LISTS);
-  const validJobId = UUID_RE.test(jobId) ? jobId : "";
-  const validHoldoutId = UUID_RE.test(holdoutId) ? holdoutId : "";
-  const validRetryJobId = UUID_RE.test(retryJobId) ? retryJobId : "";
+  const accountPath = scope.account ? new URLSearchParams({ account_id: String(scope.account.id) }) : null;
+  const jobs = useQuantQuery<{ items: Array<{ id: string; state: string; symbol: string; topic_key: string; created_at: string }> }>(
+    accountPath ? "/api/quant/strategy/equity-research?" + accountPath : null, revision, ITEMS, 10_000,
+  );
+  const activeJob = jobs?.data?.items.find((job) => job.id === jobId) ?? jobs?.data?.items[0];
   const validReviewId = UUID_RE.test(reviewId) ? reviewId : "";
   const jobQuery = useQuantQuery<Record<string, unknown>>(
-    scope.account && validJobId
-      ? "/api/quant/strategy/equity-research?" + new URLSearchParams({ account_id: String(scope.account.id), job_id: validJobId })
+    accountPath && activeJob
+      ? "/api/quant/strategy/equity-research?" + accountPath + "&job_id=" + activeJob.id
       : null,
     revision, NO_LISTS, 10_000,
   );
-  const holdoutQuery = useQuantQuery<Record<string, unknown>>(
-    scope.account && validHoldoutId
-      ? "/api/quant/strategy/equity-holdout?" + new URLSearchParams({ account_id: String(scope.account.id), holdout_id: validHoldoutId })
+  const holdoutQuery = useQuantQuery<{ items: Array<{ id: string; start: number; end: number; state: string; can_run: boolean; can_retry: boolean }> }>(
+    accountPath && activeVersion
+      ? "/api/quant/strategy/equity-holdout?" + accountPath + "&strategy_version_id=" + activeVersion.id
       : null,
-    revision, NO_LISTS,
+    revision, ITEMS, 10_000,
   );
+  const windows = holdoutQuery?.data?.items ?? [];
+  const activeHoldout = windows.find((item) => item.id === holdoutId) ?? windows[0];
   const discussionQuery = useQuantQuery<Record<string, unknown>>(
     scope.account && validReviewId
       ? "/api/quant/strategy/review-discussion?" + new URLSearchParams({
@@ -637,7 +640,7 @@ export function UsEquityStrategyWorkspace() {
             account_id: scope.account.id,
             instrument_id: scope.instrument.instrument_id,
             start: toEpochSeconds(startDate, false),
-            end: toEpochSeconds(endDate, true),
+            end: Math.min(toEpochSeconds(endDate) + 86400, Math.floor(Date.now() / 60000) * 60),
             topic_key: topicKey,
             names,
             fee_rate: Number(feeRate),
@@ -658,7 +661,7 @@ export function UsEquityStrategyWorkspace() {
       });
       const id = reply.job_id ?? reply.id ?? "";
       if (id) setJobId(id);
-      setNotice(`${tr("Research submitted", "研究任务已提交", "研究任務已提交")}: ${id || reply.state || "OK"}`);
+      setNotice(tr("Research submitted", "研究任务已提交", "研究任務已提交"));
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -667,7 +670,7 @@ export function UsEquityStrategyWorkspace() {
     }
   }
 
-  async function submitReview(liveEvidenceHash?: string) {
+  async function submitReview(formal = false) {
     if (!scope.account || !activeVersion) return;
     setBusy(true); setError(""); setNotice("");
     try {
@@ -677,13 +680,13 @@ export function UsEquityStrategyWorkspace() {
           account_id: scope.account.id,
           strategy_version_id: activeVersion.id,
           market_type: "US_EQUITY",
-          ...(liveEvidenceHash ? { live_evidence_hash: liveEvidenceHash } : {}),
+          formal,
         }),
       });
       if (reply.review_id || reply.id) setReviewId(reply.review_id ?? reply.id ?? "");
       setNotice(reply.gate_blockers?.length
         ? `${tr("Approval blocked", "审批阻断", "審批阻斷")}: ${reply.gate_blockers.join(", ")}`
-        : `${liveEvidenceHash
+        : `${formal
           ? tr("Formal admission review submitted (real execution guarded)", "正式准入评审已提交（实盘受门禁保护）", "正式准入評審已提交（實盤受門禁保護）")
           : tr("Strategy approval submitted", "策略审批已提交", "策略審批已提交")}: ${reply.state ?? "OK"}`);
       refresh((n) => n + 1);
@@ -706,12 +709,13 @@ export function UsEquityStrategyWorkspace() {
           strategy_version_id: activeVersion.id,
           request_id: crypto.randomUUID(),
           start: toEpochSeconds(holdoutStart, false),
-          end: toEpochSeconds(holdoutEnd, true),
+          end: toEpochSeconds(holdoutEnd) + 86400,
         }),
       });
       const id = reply.holdout_id ?? reply.id ?? "";
       if (id) setHoldoutId(id);
-      setNotice(`${tr("Future OOS holdout reserved", "未来留出窗口已预约", "未來留出視窗已預約")}: ${id || reply.state || "OK"}`);
+      setNotice(tr("Future OOS holdout reserved", "未来留出窗口已预约", "未來留出視窗已預約"));
+      refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
     } finally {
@@ -720,18 +724,19 @@ export function UsEquityStrategyWorkspace() {
   }
 
   async function runHoldout() {
-    if (!scope.account || !validHoldoutId) return;
+    if (!scope.account || !activeHoldout || !(activeHoldout.can_run || activeHoldout.can_retry)) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const reply = await api<{ state?: string; job_id?: string }>("/api/quant/strategy/equity-holdout/run", {
         method: "POST",
         body: JSON.stringify({
           account_id: scope.account.id,
-          holdout_id: validHoldoutId,
-          ...(validRetryJobId ? { retry_job_id: validRetryJobId } : {}),
+          holdout_id: activeHoldout.id,
+          retry: activeHoldout.can_retry,
         }),
       });
-      setNotice(`${tr("Holdout replay triggered", "留出回放已触发", "留出回放已觸發")}: ${reply.state ?? "OK"}${reply.job_id ? ` (${reply.job_id})` : ""}`);
+      if (reply.job_id) setJobId(reply.job_id);
+      setNotice(tr("Holdout replay requested", "已请求留出回放", "已請求留出回放"));
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -833,10 +838,15 @@ export function UsEquityStrategyWorkspace() {
         <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !scope.account || !scope.instrument}>
           {tr("Submit Research Task", "提交研究任务", "提交研究任務")}
         </button>
-        <label className="flex items-center gap-2 text-xs text-ink-secondary">{tr("Inspect Job ID", "查询任务 ID", "查詢任務 ID")}
-          <input className={CONTROL} value={jobId} onChange={(event) => setJobId(event.target.value.trim())} placeholder="UUID" />
-        </label>
+        {activeJob && <label className="flex items-center gap-2 text-xs text-ink-secondary">{tr("Research history", "研究记录", "研究記錄")}
+          <select className={CONTROL} value={activeJob.id} onChange={(event) => setJobId(event.target.value)}>
+            {jobs?.data?.items.map((job) => <option key={job.id} value={job.id}>
+              {job.symbol} · {job.topic_key} · {fmtTime(job.created_at)} · {job.state}
+            </option>)}
+          </select>
+        </label>}
       </div>
+      {(jobs?.error || jobQuery?.error) && <p role="alert" className="text-sm text-danger">{jobs?.error || jobQuery?.error}</p>}
       {jobQuery?.data && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(jobQuery.data, null, 2)}</pre>}
     </form>
 
@@ -900,14 +910,11 @@ export function UsEquityStrategyWorkspace() {
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
             {tr("Submit Strategy Approval", "提交策略审批", "提交策略審批")}
           </button>
-          {readiness.live_admission?.state === "READY_FOR_LIVE_REVIEW" && (() => {
-            const hash = readiness.live_admission.formal_review_evidence?.evidence_hash;
-            const validHash = hash && /^[0-9a-f]{64}$/.test(hash) ? hash : undefined;
-            return <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.dispatcher_configured}
-              onClick={() => void submitReview(validHash)}>
+          {readiness.live_admission?.state === "READY_FOR_LIVE_REVIEW" &&
+            <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.dispatcher_configured}
+              onClick={() => void submitReview(true)}>
               {tr("Submit Formal Admission Review", "提交正式准入评审", "提交正式准入評審")}
-            </button>;
-          })()}
+            </button>}
         </div>
         {discussionQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(discussionQuery.data, null, 2)}</pre>}
 
@@ -919,13 +926,18 @@ export function UsEquityStrategyWorkspace() {
             <input type="date" className={CONTROL} value={holdoutEnd} onChange={(event) => setHoldoutEnd(event.target.value)} required />
           </label>
           <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{tr("Reserve Future OOS", "预约未来 OOS 留出", "預約未來 OOS 留出")}</button>
-          <input className={CONTROL} value={holdoutId} onChange={(event) => setHoldoutId(event.target.value.trim())} placeholder={tr("Holdout ID", "留出 ID", "留出 ID")} />
-          <input className={CONTROL} value={retryJobId} onChange={(event) => setRetryJobId(event.target.value.trim())} placeholder={tr("Retry Job ID (optional)", "重试失败/不可用任务 ID（可选）", "重試失敗/不可用任務 ID（可選）")} />
-          <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !validHoldoutId} onClick={() => void runHoldout()}>
-            {validRetryJobId ? tr("Retry Unavailable Holdout", "重试不可用留出回放", "重試不可用留出回放") : tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
+          {activeHoldout && <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Reserved windows", "已预约窗口", "已預約視窗")}
+            <select className={CONTROL} value={activeHoldout.id} onChange={(event) => setHoldoutId(event.target.value)}>
+              {windows.map((item) => <option key={item.id} value={item.id}>
+                {fmtTime(item.start)} – {fmtTime(item.end)} · {item.state}
+              </option>)}
+            </select>
+          </label>}
+          <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !(activeHoldout?.can_run || activeHoldout?.can_retry)} onClick={() => void runHoldout()}>
+            {activeHoldout?.can_retry ? tr("Retry Unavailable Holdout", "重试不可用留出回放", "重試不可用留出回放") : tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
           </button>
         </form>
-        {holdoutQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(holdoutQuery.data, null, 2)}</pre>}
+        {holdoutQuery?.error && <p role="alert" className="text-sm text-danger">{holdoutQuery.error}</p>}
       </div>}
     </section>
   </section>;

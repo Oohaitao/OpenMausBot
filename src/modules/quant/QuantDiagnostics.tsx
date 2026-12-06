@@ -3,7 +3,7 @@ import { ScrollText, Download, RefreshCw, Activity } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { useQuantQuery, useQuantStream } from "./query";
-import { quantHref } from "./location";
+import { quantHref, useQuantMarket } from "./location";
 import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
 
 const SOURCES = ["engine", "research", "professional", "agent", "execution", "memory", "matching", "legacy_execution"] as const;
@@ -45,6 +45,7 @@ function levelClass(lvl: string): string {
 }
 
 export function QuantDiagnostics() {
+  const market = useQuantMarket();
   const [accountId, setAccountId] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [source, setSource] = useState("");
@@ -58,7 +59,7 @@ export function QuantDiagnostics() {
   const [until, setUntil] = useState("");
   const [window, setWindow] = useState(() => ({ days: 1, since: Math.floor(Date.now() / 1000) - 86400 }));
 
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", 0, ACCOUNT_LIST);
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(`/api/quant/accounts?market_type=${market}`, 0, ACCOUNT_LIST);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const effectiveSource = activeTab === "__system__" ? "" : source;
   const query = account

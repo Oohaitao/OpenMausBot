@@ -528,7 +528,6 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
                 raise ValueError('EQUITY_LIVE_POSITION_LINEAGE_CHANGED')
             if row['state']=='INTENT_READY' or p.get('native_submission_phase')=='PREPARED_NOT_DISPATCHED':
                 raise ValueError('EQUITY_LIVE_ORDER_NOT_DISPATCHED')
-        frozen=digest(rows)
     verify(binding,wallet)
     observations={row['id']:observe_equity_receipt(binding,wallet,row,item) for row in rows}
     projection=project_equity_family(root,rows,observations)
@@ -549,7 +548,8 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
                     symbol=symbol,incomeType='FUNDING_FEE',startTime=left,endTime=right,limit=1000),
                     begin,end,limit=1000)
                 records=None if funding is None else {
-                    str(r['tranId']):{'at_ms':int(r['time']),'currency':r['asset'],'amount':r['income']}
+                    str(r['tranId']):{'transaction_id':str(r['tranId']),'at_ms':int(r['time']),
+                                      'currency':r['asset'],'amount':r['income']}
                     for r in funding if r['symbol']==symbol and r['incomeType']=='FUNDING_FEE'}
             else:
                 address=_hyperliquid_address(wallet)
@@ -557,7 +557,8 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
                     'type':'userFunding','user':address,'startTime':left,'endTime':right},
                     timeout=REQUEST_TIMEOUT,allow_redirects=False)),begin,end,limit=500)
                 records=None if funding is None else {
-                    f"{r['time']}:{r['hash']}":{'at_ms':int(r['time']),'currency':'USDC' if item.get('venue_metadata',{}).get('collateral_token_index')==0 else None,
+                    f"{r['time']}:{r['hash']}":{'transaction_id':r['hash'],'at_ms':int(r['time']),
+                        'currency':'USDC' if item.get('venue_metadata',{}).get('collateral_token_index')==0 else None,
                         'amount':r['delta']['usdc']}
                     for r in funding if r['delta'].get('coin')==symbol}
             cashflows['funding_receipts']=None if records is None else list(records.values())
@@ -571,7 +572,7 @@ def reconcile_equity_family(owner,account,root_id,*,lease):
         current_binding,current_wallet=scope(connection,owner,account,lock=True,market_type='US_EQUITY')
         _,current_rows=family(connection,account,root_id,lock=True)
         if (not owns_dispatch() or not lease.owned() or current_binding!=binding
-                or current_wallet!=wallet or digest(current_rows)!=frozen):
+                or current_wallet!=wallet or current_rows!=rows):
             raise ValueError('LIVE_RECONCILIATION_SCOPE_CHANGED')
         # The read-only report uses native fee currencies. Historical FX and
         # public funding coverage are not prerequisites for display.

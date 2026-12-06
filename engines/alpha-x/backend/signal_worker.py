@@ -21,12 +21,13 @@ def main():
     try:
         while not interval.is_set():
             failed = False
-            for venue in VENUES:
-                try:
-                    detect_pass(venue)
-                except Exception as error:
-                    failed = True
-                    logging.getLogger(__name__).error('Signal pass failed (%s): %s', venue, type(error).__name__)
+            for market in ('CRYPTO', 'US_EQUITY'):
+                for venue in VENUES:
+                    try:
+                        detect_pass(venue, market)
+                    except Exception as error:
+                        failed = True
+                        logging.getLogger(__name__).error('Signal pass failed (%s/%s): %s', market, venue, type(error).__name__)
             write_cache('quant:worker:signal', {'timestamp': int(time.time()), 'error': failed}, 120)
             interval.wait(15)
     finally:

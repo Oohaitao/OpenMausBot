@@ -34,11 +34,6 @@ const MARKET_LABELS: Record<QuantMarketType, "quant.marketType.CRYPTO" | "quant.
   US_EQUITY: "quant.marketType.US_EQUITY",
 };
 
-const US_EQUITY_PENDING_DEPENDENCY: Record<"signals" | "diagnostics", string> = {
-  signals: "US_EQUITY signals API",
-  diagnostics: "US_EQUITY diagnostics API",
-};
-
 function pageLabel(page: QuantPageId): string {
   switch (page) {
     case "trader": return qtr("Trading Center", "交易中心", "交易中心");
@@ -105,12 +100,12 @@ export function QuantPage() {
                   {page === "macro" && <UsEquityMacroWorkspace />}
                   {page === "strategy" && <UsEquityStrategyWorkspace />}
                   {page === "factors" && <UsEquityFactorWorkspace />}
-                  {page === "diagnostics" && <UsEquityPendingWorkspace page="diagnostics" />}
+                  {page === "diagnostics" && <QuantDiagnostics />}
                   {page === "attribution" && <UsEquityAttributionWorkspace />}
-                  {page === "signals" && <UsEquityPendingWorkspace page="signals" />}
+                  {page === "signals" && <SignalWorkspace />}
                   {page === "collection" && <UsEquityCollectionWorkspace />}
                   {page === "settings" && <QuantSettingsHub market="US_EQUITY" />}
-                  {page === "portfolio" && <UsEquityPortfolioWorkspace tab="overview" />}
+                  {page === "portfolio" && <UsEquityPortfolioWorkspace />}
                 </> : <>
                   {page === "trader" && <QuantAgentHall market="CRYPTO" onSelectMarket={selectMarket} />}
                   {page === "macro" && <MacroWorkspace />}
@@ -424,18 +419,5 @@ function UsEquityCollectionWorkspace() {
         </table></div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>}
       </section>
     </>}
-  </section>;
-}
-
-function UsEquityPendingWorkspace({ page }: { page: "signals" | "diagnostics" }) {
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <QuantPageBanner
-      title={pageLabel(page)}
-      badge="US_EQUITY"
-      subtitle={t("quant.usEquity.awaitingWorkspace", { dependency: US_EQUITY_PENDING_DEPENDENCY[page] })}
-    />
-    <div role="status" className="qx-card p-5 text-sm text-ink-secondary">
-      <p>{t("quant.usEquity.awaitingWorkspace", { dependency: US_EQUITY_PENDING_DEPENDENCY[page] })}</p>
-    </div>
   </section>;
 }

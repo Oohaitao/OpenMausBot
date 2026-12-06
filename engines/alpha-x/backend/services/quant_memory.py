@@ -299,7 +299,8 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
                     key = str(fact.get('id'))
                     if key in visible:
                         ranks.setdefault(key, len(ranks))
-            remote = 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
+            remote = ('AVAILABLE' if ranks else 'DEGRADED'
+                      if response.get('facts_degraded') or response.get('search_degraded') else 'NO_VISIBLE_MATCHES')
         except MemoryUnavailable:
             remote = 'UNAVAILABLE'
     ordered = sorted(proof, key=lambda row: (ranks.get(str(row.gbrain_id), len(ranks)), -row.created_at, row.id))

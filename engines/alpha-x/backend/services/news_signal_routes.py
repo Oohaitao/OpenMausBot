@@ -25,7 +25,7 @@ from services.news_publication import CLASSIFIER_NAMESPACE, DigestRequest, NAMES
 from services.news_schedules import MacroScheduleWrite, read_macro_schedule, save_macro_schedule
 from services.signal_runtime import read_states
 from services.signal_workbench import DeleteSignalRecord, Period, PoolWrite, ReplayRequest, SignalWrite
-from services.signal_workbench import analyze, delete_record, replay, save_pool, save_signal
+from services.signal_workbench import MarketType, analyze, delete_record, equity_signal_baselines, replay, save_pool, save_signal, signal_exchange
 from services.wallet_signal_runtime import wallet_status
 
 
@@ -363,9 +363,10 @@ def signal_replay(request: ReplayRequest):
 @router.get('/signals/analysis')
 def signal_analysis(metric: Annotated[str, Query(min_length=1, max_length=100)],
                     symbol: Symbol, source: Venue, period: Period,
-                    start: Annotated[int, Query(gt=0)], end: Annotated[int, Query(gt=0)]):
+                    start: Annotated[int, Query(gt=0)], end: Annotated[int, Query(gt=0)],
+                    market_type: MarketType = 'CRYPTO'):
     try:
-        return analyze(metric, symbol, source, period, start, end)
+        return analyze(metric, symbol, source, period, start, end, market_type)
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
 
@@ -431,27 +432,31 @@ def macro_jobs(account_id: Account, x_quant_user_id: Identity):
 
 
 @router.get('/signals/catalog')
-def signal_catalog():
+def signal_catalog(market_type: MarketType = 'CRYPTO'):
+    exchanges = [signal_exchange(venue, market_type) for venue in ('binance', 'hyperliquid')]
     with read_engine().connect() as connection:
         definitions = connection.execute(text('''
             SELECT id, signal_name, description, trigger_condition, COALESCE(enabled, true) AS enabled,
                    exchange, updated_at
-            FROM signal_definitions WHERE NOT is_deleted ORDER BY id DESC
-        ''')).mappings().all()
+            FROM signal_definitions WHERE NOT is_deleted AND exchange=ANY(:exchanges) ORDER BY id DESC
+        '''), {'exchanges': exchanges}).mappings().all()
         pools = connection.execute(text('''
             SELECT id, pool_name, signal_ids, symbols, COALESCE(logic, 'OR') AS logic,
                    COALESCE(enabled, true) AS enabled, exchange, source_type, source_config
-            FROM signal_pools WHERE NOT is_deleted ORDER BY id DESC
-        ''')).mappings().all()
+            FROM signal_pools WHERE NOT is_deleted AND exchange=ANY(:exchanges) ORDER BY id DESC
+        '''), {'exchanges': exchanges}).mappings().all()
     return {
-        'signals': [decode_row(row, objects=('trigger_condition',), timestamps=('updated_at',)) for row in definitions],
-        'pools': [decode_row(row, objects=('source_config',), arrays=('signal_ids', 'symbols')) for row in pools],
+        'signals': [decode_row({**row, 'exchange': row.exchange.removeprefix('equity:')},
+                               objects=('trigger_condition',), timestamps=('updated_at',)) for row in definitions],
+        'pools': [decode_row({**row, 'exchange': row.exchange.removeprefix('equity:')},
+                             objects=('source_config',), arrays=('signal_ids', 'symbols')) for row in pools],
+        **({'baselines': equity_signal_baselines()} if market_type == 'US_EQUITY' else {}),
     }
 
 
 @router.get('/signals/states')
-def signal_states(source: Venue):
-    return read_states(source)
+def signal_states(source: Venue, market_type: MarketType = 'CRYPTO'):
+    return read_states(source, market_type)
 
 
 @router.get('/signals/wallet-status')
@@ -463,15 +468,16 @@ def wallet_tracking_status():
 def signal_history(symbol: Symbol | None = None, source: Venue | None = None,
                    pool_id: Annotated[int | None, Query(gt=0)] = None,
                    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
-                   limit: Annotated[int, Query(ge=1, le=100)] = 30):
-    filters = ['true']
-    values = {'offset': offset, 'limit': limit + 1}
+                   limit: Annotated[int, Query(ge=1, le=100)] = 30,
+                   market_type: MarketType = 'CRYPTO'):
+    filters = ['(COALESCE(d.exchange, p.exchange, \'\') LIKE \'equity:%\') = :equity']
+    values = {'offset': offset, 'limit': limit + 1, 'equity': market_type == 'US_EQUITY'}
     if symbol:
         filters.append('l.symbol = :symbol')
         values['symbol'] = symbol.upper()
     if source:
         filters.append('COALESCE(d.exchange, p.exchange) = :source')
-        values['source'] = source
+        values['source'] = signal_exchange(source, market_type)
     if pool_id is not None:
         filters.append('l.pool_id = :pool_id')
         values['pool_id'] = pool_id
@@ -479,7 +485,7 @@ def signal_history(symbol: Symbol | None = None, source: Venue | None = None,
     with read_engine().connect() as connection:
         rows = connection.execute(text(f'''
             SELECT l.id, l.signal_id, l.pool_id, l.symbol, l.trigger_value, l.triggered_at, l.market_regime,
-                   d.signal_name, p.pool_name, COALESCE(d.exchange, p.exchange) AS exchange
+                   d.signal_name, p.pool_name, replace(COALESCE(d.exchange, p.exchange), 'equity:', '') AS exchange
             FROM signal_trigger_logs l LEFT JOIN signal_definitions d ON d.id = l.signal_id
             LEFT JOIN signal_pools p ON p.id = l.pool_id WHERE {condition}
             ORDER BY l.triggered_at DESC NULLS LAST, l.id DESC LIMIT :limit OFFSET :offset
@@ -491,7 +497,8 @@ def signal_history(symbol: Symbol | None = None, source: Venue | None = None,
 @router.get('/signals/statistics')
 def signal_statistics(source:Venue,symbol:Symbol|None=None,
                       pool_id:Annotated[int|None,Query(gt=0)]=None,
-                      signal_id:Annotated[int|None,Query(gt=0)]=None):
+                      signal_id:Annotated[int|None,Query(gt=0)]=None,
+                      market_type: MarketType = 'CRYPTO'):
     end=datetime.now(timezone.utc).replace(tzinfo=None)
     start=(end-timedelta(days=6)).replace(hour=0,minute=0,second=0,microsecond=0)
     with read_engine().connect() as connection:
@@ -512,7 +519,7 @@ def signal_statistics(source:Venue,symbol:Symbol|None=None,
               AND (CAST(:pool AS integer) IS NULL OR l.pool_id=:pool)
               AND (CAST(:signal AS integer) IS NULL OR l.signal_id=:signal)
             GROUP BY 1 ORDER BY 1
-        '''),{'source':source,'symbol':symbol.upper() if symbol else None,'pool':pool_id,'signal':signal_id,
+        '''),{'source':signal_exchange(source, market_type),'symbol':symbol.upper() if symbol else None,'pool':pool_id,'signal':signal_id,
               'start':start,'end':end}).mappings().all()
     by_day={r['day'].date():r for r in records}
     days=[(start+timedelta(days=i)).date() for i in range(7)]

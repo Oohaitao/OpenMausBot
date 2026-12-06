@@ -15,7 +15,8 @@ from sqlalchemy import create_engine, text
 
 from database.connection import read_engine, source_pool_options
 from services.canonical_market.repository import MarketDataRepository
-from services.canonical_market.timeframe_aggregation_service import interval_minutes
+from services.canonical_market.source import MarketType, equity_baseline, equity_baseline_bindings, instrument_catalog
+from services.canonical_market.timeframe_aggregation_service import aggregate_minutes, interval_minutes
 from services.technical_indicators import calculate_indicators
 
 
@@ -40,6 +41,23 @@ BOOK_METRICS = {'depth_ratio', 'order_imbalance'}
 PRICE_METRICS = {'price_change', 'volatility', 'macd'}
 MACD_EVENTS = {'golden_cross', 'death_cross', 'histogram_positive', 'histogram_negative',
                'macd_above_zero', 'macd_below_zero'}
+EQUITY_METRICS = PRICE_METRICS | FLOW_METRICS
+
+
+def signal_exchange(venue, market_type):
+    # Legacy consumers match the bare exchange column. Equity rules stay out of those pools.
+    return 'equity:' + venue if market_type == 'US_EQUITY' else venue
+
+
+def equity_signal_baselines():
+    with read_engine().connect() as connection:
+        catalog = instrument_catalog('US_EQUITY', connection=connection)['instruments']
+        bindings = equity_baseline_bindings(connection=connection)
+    result = {venue: {} for venue in ('binance', 'hyperliquid')}
+    for item in catalog:
+        if baseline := equity_baseline(item, catalog=catalog, bindings=bindings):
+            result[baseline['venue']][baseline['venue_symbol'].upper()] = baseline
+    return result
 
 
 class SignalWrite(BaseModel):
@@ -50,6 +68,7 @@ class SignalWrite(BaseModel):
     trigger_condition: dict
     enabled: bool
     exchange: Venue
+    market_type: MarketType = 'CRYPTO'
 
 
 class WalletSourceConfig(BaseModel):
@@ -70,12 +89,14 @@ class PoolWrite(BaseModel):
     exchange: Venue
     source_type: Literal['market_signals', 'wallet_tracking'] = 'market_signals'
     source_config: WalletSourceConfig | None = None
+    market_type: MarketType = 'CRYPTO'
 
 
 class DeleteSignalRecord(BaseModel):
     model_config = ConfigDict(extra='forbid')
     id: int = Field(gt=0)
     kind: Literal['signal', 'pool']
+    market_type: MarketType = 'CRYPTO'
 
 
 class ReplayRequest(BaseModel):
@@ -87,6 +108,7 @@ class ReplayRequest(BaseModel):
     signal_id: int | None = Field(default=None, gt=0)
     pool_id: int | None = Field(default=None, gt=0)
     trigger_condition: dict | None = None
+    market_type: MarketType = 'CRYPTO'
 
 
 def _fail(reason):
@@ -144,11 +166,13 @@ def _lock_catalog(connection):
 
 
 def save_signal(values):
-    _condition(values.trigger_condition)
+    metric, _ = _condition(values.trigger_condition)
+    if values.market_type == 'US_EQUITY' and metric not in EQUITY_METRICS:
+        _fail('EQUITY_SIGNAL_METRIC_UNAVAILABLE')
     name = values.signal_name.strip()
     if not name:
         _fail('SIGNAL_NAME_REQUIRED')
-    params = {**values.model_dump(), 'signal_name': name,
+    params = {**values.model_dump(), 'signal_name': name, 'exchange': signal_exchange(values.exchange, values.market_type),
               'trigger_condition': json.dumps(values.trigger_condition, ensure_ascii=False, allow_nan=False)}
     with write_engine().begin() as connection:
         _lock_catalog(connection)
@@ -165,7 +189,8 @@ def save_signal(values):
                 _fail('SIGNAL_POOL_VENUE_CONFLICT')
             statement = '''UPDATE signal_definitions SET signal_name = :signal_name, description = :description,
                 trigger_condition = :trigger_condition, enabled = :enabled, exchange = :exchange, updated_at = now()
-                WHERE id = :id AND NOT is_deleted RETURNING id'''
+                WHERE id = :id AND NOT is_deleted AND (exchange LIKE 'equity:%') = (:market_type = 'US_EQUITY')
+                RETURNING id'''
         result = connection.execute(text(statement), params).scalar_one_or_none()
         if result is None:
             return {'state': 'UNAVAILABLE', 'reason': 'SIGNAL_NOT_FOUND'}
@@ -179,6 +204,11 @@ def save_pool(values):
         _fail('SIGNAL_POOL_INVALID')
     ids = list(dict.fromkeys(values.signal_ids))
     source_config = {}
+    if values.market_type == 'US_EQUITY':
+        if values.source_type != 'market_signals':
+            _fail('EQUITY_SIGNAL_POOL_TYPE_UNAVAILABLE')
+        if symbols and set(symbols) - equity_signal_baselines()[values.exchange].keys():
+            _fail('EQUITY_SIGNAL_REQUIRES_BASELINE_SYMBOL')
     if values.source_type == 'wallet_tracking':
         if values.exchange != 'hyperliquid' or ids or symbols or values.source_config is None:
             _fail('WALLET_POOL_CONFIGURATION_INVALID')
@@ -187,6 +217,7 @@ def save_pool(values):
     elif not ids or values.source_config is not None:
         _fail('MARKET_SIGNAL_POOL_MEMBER_REQUIRED')
     params = {**values.model_dump(), 'pool_name': name, 'ids': ids, 'signal_ids': json.dumps(ids),
+              'exchange': signal_exchange(values.exchange, values.market_type),
               'symbols': json.dumps(symbols), 'source_config': json.dumps(source_config)}
     with write_engine().begin() as connection:
         _lock_catalog(connection)
@@ -203,7 +234,8 @@ def save_pool(values):
         else:
             statement = '''UPDATE signal_pools SET pool_name = :pool_name, signal_ids = :signal_ids, symbols = :symbols,
                 enabled = :enabled, logic = :logic, exchange = :exchange, source_config = :source_config
-                WHERE id = :id AND NOT is_deleted AND COALESCE(source_type, 'market_signals') = :source_type RETURNING id'''
+                WHERE id = :id AND NOT is_deleted AND COALESCE(source_type, 'market_signals') = :source_type
+                    AND (exchange LIKE 'equity:%') = (:market_type = 'US_EQUITY') RETURNING id'''
         result = connection.execute(text(statement), params).scalar_one_or_none()
         if result is None:
             return {'state': 'UNAVAILABLE', 'reason': 'SIGNAL_POOL_NOT_FOUND'}
@@ -211,7 +243,7 @@ def save_pool(values):
 
 
 def delete_record(values):
-    params = {'id': values.id}
+    params = {'id': values.id, 'market_type': values.market_type}
     with write_engine().begin() as connection:
         _lock_catalog(connection)
         if values.kind == 'signal':
@@ -238,7 +270,8 @@ def delete_record(values):
             _fail('SIGNAL_RECORD_IN_USE')
         result = connection.execute(text(f'''
             UPDATE {table} SET is_deleted = true, deleted_at = now()
-            WHERE id = :id AND NOT is_deleted RETURNING id
+            WHERE id = :id AND NOT is_deleted AND (exchange LIKE 'equity:%') = (:market_type = 'US_EQUITY')
+            RETURNING id
         '''), params).scalar_one_or_none()
     return {'state': 'DELETED', 'id': result} if result else {'state': 'UNAVAILABLE', 'reason': 'SIGNAL_RECORD_NOT_FOUND'}
 
@@ -261,9 +294,16 @@ def _buckets(repository, table, symbol, period, start, end, fields):
                                                      'start': start, 'end': end}).result_rows
 
 
-def metric_series(metric, symbol, source, period, start, end):
+def metric_series(metric, symbol, source, period, start, end, *, market_type='CRYPTO', baseline=None):
     _bounds(start, end)
     metric = METRIC_ALIASES.get(metric, metric)
+    if market_type == 'US_EQUITY':
+        if metric not in EQUITY_METRICS:
+            _fail('EQUITY_SIGNAL_METRIC_UNAVAILABLE')
+        baseline = baseline or equity_signal_baselines()[source].get(symbol)
+        if baseline is None:
+            _fail('EQUITY_SIGNAL_REQUIRES_BASELINE_SYMBOL')
+        return equity_metric_series(metric, baseline['instrument_id'], period, start, end)
     if metric.startswith('factor:'):
         name = metric.removeprefix('factor:')
         return _factor_series(name, symbol, source, period, start, end)
@@ -289,6 +329,34 @@ def metric_series(metric, symbol, source, period, start, end):
         points = _price_series(metric, bars, width)
     else:
         _fail('SIGNAL_METRIC_OR_PERIOD_INVALID')
+    return [(at, value) for at, value in points
+            if start <= at <= end and (isinstance(value, dict) or _finite(value))]
+
+
+def equity_metric_series(metric, instrument, period, start, end):
+    from services.canonical_market.equity_market import EquityRepository
+
+    width = interval_minutes(period) * 60
+    warmup = 50 if metric == 'macd' else 2
+    beginning = start // width * width - warmup * width
+    repository = EquityRepository()
+    flow = metric in FLOW_METRICS
+    read = repository.flows if flow else repository.bars
+    samples = []
+    for left in range(max(0, beginning), end, 10000 * 60):
+        right = min(left + 10000 * 60, end)
+        samples.extend(read(instrument, left, right, limit=10000))
+    if flow:
+        buckets = {}
+        for row in samples:
+            boundary = (row['timestamp'] // width + 1) * width
+            buckets.setdefault(boundary, []).append(row)
+        points = _paired_series(metric, [(at, sum(float(r['taker_buy_notional']) for r in rows),
+                                          sum(float(r['taker_sell_notional']) for r in rows))
+                                         for at, rows in sorted(buckets.items())
+                                         if at <= end and len(rows) == width // 60])
+    else:
+        points = _price_series(metric, aggregate_minutes(samples, period, end), width)
     return [(at, value) for at, value in points
             if start <= at <= end and (isinstance(value, dict) or _finite(value))]
 
@@ -368,9 +436,9 @@ def _factor_series(name, symbol, source, period, start, end):
     return [(at, float(value)) for at, value in rows if value is not None and math.isfinite(float(value))]
 
 
-def analyze(metric, symbol, source, period, start, end):
+def analyze(metric, symbol, source, period, start, end, market_type='CRYPTO'):
     metric=METRIC_ALIASES.get(metric,metric)
-    points=metric_series(metric,symbol.upper(),source,period,start,end)
+    points=metric_series(metric,symbol.upper(),source,period,start,end,market_type=market_type)
     values=[value['total'] if metric=='taker_volume' else value['histogram'] if metric=='macd' else value for _,value in points]
     if not values:
         return {'state':'NO_DATA','sample_count':0}
@@ -410,12 +478,13 @@ def _replay_config(values):
         _fail('SIGNAL_REPLAY_TARGET_REQUIRED')
     if values.trigger_condition is not None:
         return 'OR', [(None, values.trigger_condition)]
+    venue = signal_exchange(values.source, values.market_type)
     with read_engine().connect() as connection:
         if values.pool_id is not None:
             pool = connection.execute(text('''
                 SELECT signal_ids, logic FROM signal_pools
                 WHERE id = :id AND NOT is_deleted AND source_type = 'market_signals' AND exchange = :source
-            '''), {'id': values.pool_id, 'source': values.source}).one_or_none()
+            '''), {'id': values.pool_id, 'source': venue}).one_or_none()
             if pool is None:
                 _fail('MARKET_SIGNAL_POOL_NOT_FOUND')
             ids, logic = json.loads(pool.signal_ids), pool.logic or 'OR'
@@ -424,7 +493,7 @@ def _replay_config(values):
         records = connection.execute(text('''
             SELECT id, trigger_condition, COALESCE(enabled, true) AS enabled FROM signal_definitions
             WHERE id = ANY(:ids) AND NOT is_deleted AND exchange = :source
-        '''), {'ids': ids, 'source': values.source}).all()
+        '''), {'ids': ids, 'source': venue}).all()
     if not records or {row.id for row in records} != set(ids):
         _fail('SIGNAL_REPLAY_DEFINITION_MISSING')
     selected = [(row.id, json.loads(row.trigger_condition)) for row in records if values.pool_id is None or row.enabled]
@@ -447,7 +516,8 @@ def replay_definitions(values, logic, definitions, *, limit=None):
         width = interval_minutes(period) * 60
         widths[signal_id] = width
         start = max(1, values.start - width, values.end - 30 * 86400)
-        for boundary, value in metric_series(metric, values.symbol.upper(), values.source, period, start, values.end):
+        for boundary, value in metric_series(metric, values.symbol.upper(), values.source, period, start, values.end,
+                                             market_type=getattr(values, 'market_type', 'CRYPTO')):
             timeline.setdefault(boundary, {})[signal_id] = (metric, value, _met(condition, metric, value))
     active = False
     states = {}

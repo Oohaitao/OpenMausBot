@@ -43,9 +43,34 @@ def _holdout_receipt(payload, due):
     return {**payload, 'state': 'DUE' if due else 'PENDING', 'out_of_sample': False, 'independent': False}
 
 
-def read_equity_holdout(owner, account_id, holdout_id):
+def read_equity_holdout(owner, account_id, holdout_id=None, *, version_id=None):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection, market_type='US_EQUITY')
+        if version_id is not None:
+            rows = connection.execute(text("""
+                SELECT e.id, e.window_start AS start, e.window_end AS end,
+                    e.window_end <= EXTRACT(EPOCH FROM clock_timestamp()) AS due,
+                    j.state, j.result->'report'->>'state' AS report_state
+                FROM adaptive_validation_exposures e
+                LEFT JOIN LATERAL (
+                    SELECT state, result FROM adaptive_strategy_research_jobs
+                    WHERE owner_id=:owner AND account_id=:account
+                      AND result->>'operation'='EQUITY_HOLDOUT'
+                      AND result->'holdout'->>'holdout_id'=e.id
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                ) j ON true
+                WHERE e.owner_id=:owner AND e.strategy_version_id=:version
+                  AND e.payload->>'account_id'=:account_key AND e.payload->>'exposure_reason'=:reason
+                ORDER BY e.window_start DESC, e.id DESC
+            """), {'owner': owner, 'account': account_id, 'account_key': str(account_id),
+                   'version': version_id, 'reason': EQUITY_RESERVATION}).mappings()
+            return {'items': [{
+                'id': row.id, 'start': row.start, 'end': row.end,
+                'state': row.state or ('DUE' if row.due else 'PENDING'),
+                'can_run': row.due and row.state is None,
+                'can_retry': row.due and (row.state in ('FAILED', 'CANCELLED')
+                                          or row.state == 'COMPLETED' and row.report_state == 'UNAVAILABLE'),
+            } for row in rows]}
         saved = _equity_holdout(connection, owner, str(holdout_id))
     if saved is None or saved['payload']['account_id'] != account_id:
         raise ValueError('EQUITY_HOLDOUT_NOT_FOUND')

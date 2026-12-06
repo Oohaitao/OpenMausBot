@@ -5,10 +5,10 @@ from functools import cache
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine, text
-from database.connection import source_pool_options
+from database.connection import read_engine, source_pool_options
 
 from services.account_scope import require_owned_account
-from services.trading_risk_policy import RiskLimits
+from services.trading_risk_policy import RiskLimits, configured_limits
 
 
 @cache
@@ -17,6 +17,19 @@ def trading_write_engine():
     if not url:
         raise HTTPException(503, 'Trading configuration writer not configured')
     return create_engine(url, pool_pre_ping=True, connect_args={'connect_timeout': 5}, hide_parameters=True, **source_pool_options())
+
+
+def read_risk_settings(owner, account_id, market_type):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner, connection=connection, market_type=market_type)
+        saved = connection.execute(text("""
+            SELECT a.max_leverage, m.exchange, m.revision, m.enabled, m.limits
+            FROM accounts a LEFT JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
+            WHERE a.id=:account
+        """), {'account': account_id}).mappings().one()
+        limits = configured_limits(connection, account_id, saved.exchange, saved.max_leverage)
+    return {'limits': limits.model_dump(),
+            'mandate': {key: saved[key] for key in ('exchange', 'revision', 'enabled', 'limits')} if saved.revision is not None else None}
 
 
 def save_risk_limits(owner, account_id, limits, market_type='CRYPTO'):

@@ -232,6 +232,7 @@ class ReviewSubmission(BaseModel):
     account_id: int = Field(gt=0, le=2147483647)
     strategy_version_id: UUID
     live_evidence_hash: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+    formal: bool = False
 
 
 class MatchPublication(BaseModel):
@@ -349,16 +350,15 @@ async def diagnostics_stream(request:Request,account_id:AccountId,x_quant_user_i
                       level:Literal['INFO','WARNING','ERROR','SUCCESS']|None=None,
                       keyword:Annotated[str|None,Query(max_length=160)]=None,
                       offset:Annotated[int,Query(ge=0)]=0):
-    await run_in_threadpool(require_owned_account,account_id,x_quant_user_id)
+    await run_in_threadpool(require_owned_account,account_id,x_quant_user_id,market_type=None)
     async def events():
         previous=None
         while not await request.is_disconnected():
             snapshot=await run_in_threadpool(diagnostics,x_quant_user_id,account_id,since,limit,
                 until=until,source=source,level=level,keyword=keyword,offset=offset)
-            signature=digest(snapshot)
-            if signature!=previous:
+            if snapshot!=previous:
                 yield 'data: '+json.dumps({'kind':'snapshot' if previous is None else 'update','snapshot':snapshot},allow_nan=False)+'\n\n'
-                previous=signature
+                previous=snapshot
             else:
                 yield 'data: {"kind":"heartbeat"}\n\n'
             await asyncio.sleep(5)
@@ -708,7 +708,8 @@ def strategy_review_submission(payload: ReviewSubmission, x_quant_user_id: Quant
         raise HTTPException(503, 'Strategy writer is not configured')
     try:
         return submit_review(x_quant_user_id, payload.account_id, str(payload.strategy_version_id),
-                             market_type=payload.market_type, live_evidence_hash=payload.live_evidence_hash)
+                             market_type=payload.market_type, live_evidence_hash=payload.live_evidence_hash,
+                             formal=payload.formal)
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
 
@@ -839,8 +840,8 @@ def submit_equity_research(payload: EquityResearchSubmit, x_quant_user_id: Quant
 
 
 @app.get('/strategy/equity-research')
-def read_equity_research(account_id: AccountId, job_id: UUID, x_quant_user_id: QuantUserId):
-    return equity_job(x_quant_user_id, account_id, str(job_id))
+def read_equity_research(account_id: AccountId, x_quant_user_id: QuantUserId, job_id: UUID | None = None):
+    return equity_job(x_quant_user_id, account_id, str(job_id) if job_id else None)
 
 
 @app.post('/strategy/equity-holdout')
@@ -858,21 +859,27 @@ class EquityHoldoutRun(BaseModel):
     account_id: int = Field(gt=0, le=2147483647)
     holdout_id: UUID
     retry_job_id: UUID | None = None
+    retry: bool = False
 
 
 @app.post('/strategy/equity-holdout/run')
 def run_equity_holdout(payload: EquityHoldoutRun, x_quant_user_id: QuantUserId):
     try:
         return submit_equity_holdout_run(x_quant_user_id, payload.account_id, str(payload.holdout_id),
+                                         retry=payload.retry,
                                          retry_job_id=str(payload.retry_job_id) if payload.retry_job_id else None)
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
 
 
 @app.get('/strategy/equity-holdout')
-def get_equity_holdout(account_id: AccountId, holdout_id: UUID, x_quant_user_id: QuantUserId):
+def get_equity_holdout(account_id: AccountId, x_quant_user_id: QuantUserId,
+                       holdout_id: UUID | None = None, strategy_version_id: UUID | None = None):
+    if (holdout_id is None) == (strategy_version_id is None):
+        raise HTTPException(422, 'Select a holdout or a strategy')
     try:
-        return read_equity_holdout(x_quant_user_id, account_id, str(holdout_id))
+        return read_equity_holdout(x_quant_user_id, account_id, str(holdout_id) if holdout_id else None,
+                                   version_id=str(strategy_version_id) if strategy_version_id else None)
     except ValueError as error:
         raise HTTPException(404, str(error)) from None
 

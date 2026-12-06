@@ -9,6 +9,7 @@ import { PASS, type RouteHandler } from "./pass.ts";
 
 const source = z.enum(QUANT_SOURCES);
 const marketType = z.enum(QUANT_MARKET_TYPES);
+const signalMarket = { market_type: marketType.optional() };
 const equityInstrumentDataQuery = z.object({market_type:z.literal("US_EQUITY"),instrument_id:z.string().min(1).max(512),end_time:z.string().regex(/^[1-9][0-9]{0,11}$/).optional(),minutes:z.string().regex(/^[1-9][0-9]{0,3}$/).refine(v=>Number(v)<=1440).optional()}).strict();
 const instrumentCatalogQuery = z.object({market_type:marketType,venue:z.string().min(1).max(64).optional(),instrument_id:z.string().min(1).max(512).optional()}).strict();
 const accountsQuery = z.object({ market_type: marketType.optional() }).strict();
@@ -112,11 +113,13 @@ const equityResearch = equityWindow.extend({ roster_id: z.uuid().optional(), top
 });
 const signalCondition = z.record(z.string(), z.unknown());
 const signalDefinition = z.object({
+  ...signalMarket,
   id: signalId.optional(), signal_name: z.string().trim().min(1).max(100),
   description: z.string().max(2000).nullable().optional(), trigger_condition: signalCondition,
   enabled: z.boolean(), exchange: source,
 }).strict();
 const signalPool = z.object({
+  ...signalMarket,
   id: signalId.optional(), pool_name: z.string().trim().min(1).max(100),
   signal_ids: z.array(signalId).max(50), symbols: z.array(symbol).max(50),
   logic: z.enum(["AND", "OR"]), enabled: z.boolean(), exchange: source,
@@ -129,6 +132,7 @@ const signalPool = z.object({
   ? Boolean(value.source_config && value.exchange === "hyperliquid" && value.signal_ids.length === 0 && value.symbols.length === 0)
   : value.signal_ids.length > 0 && value.source_config === undefined);
 const signalReplay = z.object({
+  ...signalMarket,
   symbol, source, start: signalId, end: signalId, signal_id: signalId.optional(),
   pool_id: signalId.optional(), trigger_condition: signalCondition.optional(),
 }).strict().refine((value) => [value.signal_id, value.pool_id, value.trigger_condition].filter(Boolean).length === 1);
@@ -207,16 +211,6 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/trading/account-deletion-prepare": {upstream:"/trading/account-deletion-prepare",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/),request_id:z.uuid()}).strict()},
   "/api/quant/trading/account-deletion-confirm": {upstream:"/trading/account-deletion-confirm",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict()},
   "/api/quant/trading/account-deletion-retry": {upstream:"/trading/account-deletion-retry",account:true,body:z.object({cleanup_id:z.string().regex(/^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$/)}).strict()},
-  "/api/quant/trading/equity-shadow-auto": {upstream:"/trading/equity-shadow-auto",account:true,body:z.object({
-    account_id:signalId,enabled:z.boolean()}).strict()},
-  "/api/quant/trading/equity-shadow-submit": {upstream:"/trading/equity-shadow-submit",account:true,body:z.object({
-    account_id:signalId,request_id:z.uuid(),strategy_version_id:z.uuid(),instrument_id:z.string().min(1).max(512),
-    quantity:z.number().refine(v=>v!==0),leverage:z.number().int().min(1).max(100),
-    stop_loss:z.number().positive(),take_profit:z.number().positive()}).strict()},
-  "/api/quant/trading/equity-shadow-action": {upstream:"/trading/equity-shadow-action",account:true,body:z.object({
-    account_id:signalId,id:z.uuid(),expected_revision:z.number().int().positive(),action:z.enum(["CANCEL","EXIT","REDUCE","MOVE_STOP","ADJUST_TAKE_PROFIT"]),fraction:z.number().positive().max(1).optional(),price:z.number().positive().optional()}).strict()},
-  "/api/quant/trading/equity-shadow-reconcile": {upstream:"/trading/equity-shadow-reconcile",account:true,body:z.object({
-    account_id:signalId}).strict()},
   "/api/quant/trading/trader-create": { upstream: "/trading/trader-create", body: traderCreate, account: true },
   "/api/quant/trading/trader-settings": { upstream: "/trading/trader-settings", body: traderSettings, account: true },
   "/api/quant/trading/risk-settings": { upstream: "/trading/risk-settings", body: tradingRiskSettings, account: true },
@@ -270,7 +264,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
     body: z.object({ account_id: signalId, review_id: z.uuid() }).strict(), account: true },
   "/api/quant/strategy/review": { upstream: "/strategy/review",
     body: z.object({ account_id: signalId, strategy_version_id: z.uuid(), market_type: marketType.optional(),
-      live_evidence_hash: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(), account: true },
+      formal: z.boolean().optional(), live_evidence_hash: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(), account: true },
   "/api/quant/strategy/match": { upstream: "/strategy/match", body: z.object({
     account_id: signalId, source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
   }).strict(), account: true },
@@ -287,7 +281,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/strategy/equity-holdout": { upstream: "/strategy/equity-holdout", account: true,
     body: equityWindow.omit({ instrument_id: true }).extend({ strategy_version_id: z.uuid(), request_id: z.uuid() }) },
   "/api/quant/strategy/equity-holdout/run": { upstream: "/strategy/equity-holdout/run", account: true,
-    body: z.strictObject({ account_id: signalId, holdout_id: z.uuid(), retry_job_id: z.uuid().optional() }) },
+    body: z.strictObject({ account_id: signalId, holdout_id: z.uuid(), retry: z.boolean().optional(), retry_job_id: z.uuid().optional() }) },
   "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true,
     body: z.object({ request_id: z.uuid(), request: equityResearch }).strict() },
   "/api/quant/news/equity-sec/collect": { upstream: "/news/equity-sec/collect", body: equityWindow, account: true },
@@ -322,7 +316,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/assistant/draft-save": {upstream:"/assistant/draft-save",account:true,body:z.object({account_id:signalId,job_id:z.uuid(),index:z.number().int().min(0).max(2)}).strict()},
   "/api/quant/signals/definition": { upstream: "/signals/definition", body: signalDefinition },
   "/api/quant/signals/pool": { upstream: "/signals/pool", body: signalPool },
-  "/api/quant/signals/delete": { upstream: "/signals/delete", body: z.object({ id: signalId, kind: z.enum(["signal", "pool"]) }).strict() },
+  "/api/quant/signals/delete": { upstream: "/signals/delete", body: z.object({ ...signalMarket, id: signalId, kind: z.enum(["signal", "pool"]) }).strict() },
   "/api/quant/signals/replay": { upstream: "/signals/replay", body: signalReplay },
   "/api/quant/factors/snapshot-freeze": { upstream: "/factors/snapshot-freeze", body: freezeFactorSnapshot, account: true },
   "/api/quant/factors/effectiveness-recompute": { upstream: "/factors/effectiveness-recompute", body: recomputeFactorEffectiveness },
@@ -341,6 +335,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
   "/api/quant/trading/equity-review": {upstream:"/trading/equity-review",query:strategyAccount.extend({plan_id:z.uuid()}),account:true},
   "/api/quant/trading/equity-portfolio": {upstream:"/trading/equity-portfolio",query:strategyAccount.extend({market_type:z.literal("US_EQUITY")}),account:true},
+  "/api/quant/trading/risk-settings": {upstream:"/trading/risk-settings",query:strategyAccount.extend({market_type:marketType.optional()}),account:true},
   "/api/quant/trading/portfolio": { upstream: "/trading/portfolio", query: strategyAccount, account: true },
   "/api/quant/trading/portfolio-stream": { upstream: "/trading/portfolio-stream", query: strategyAccount, account: true },
   "/api/quant/trading/overview-stream": { upstream: "/trading/overview-stream", query: emptyQuery, account: true },
@@ -434,9 +429,9 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/news/equity-corporate-actions": { upstream: "/news/equity-corporate-actions", account: true,
     query: strategyAccount.extend({ instrument_id: equityInstrument, start_date: evidenceDate, end_date: evidenceDate,
       as_of: epochQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }) },
-  "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true, query: strategyResearchJob },
+  "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true, query: strategyAccount.extend({ job_id: z.uuid().optional() }) },
   "/api/quant/strategy/equity-holdout": { upstream: "/strategy/equity-holdout", account: true,
-    query: strategyAccount.extend({ holdout_id: z.uuid() }) },
+    query: strategyAccount.extend({ holdout_id: z.uuid().optional(), strategy_version_id: z.uuid().optional() }) },
   "/api/quant/strategy/equity-review-readiness": { upstream: "/strategy/equity-review-readiness", account: true,
     query: strategyAccount.extend({ strategy_version_id: z.uuid() }) },
   "/api/quant/strategy/equity-versions": { upstream: "/strategy/equity-versions", account: true,
@@ -463,18 +458,18 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/news/macro-schedule": { upstream: "/news/macro-schedule", query: strategyAccount, account: true },
   "/api/quant/news/market-context": { upstream: "/news/market-context", query: z.object({ symbol, source,
     hours: numericQuery.optional() }).strict() },
-  "/api/quant/signals/catalog": { upstream: "/signals/catalog", query: emptyQuery },
+  "/api/quant/signals/catalog": { upstream: "/signals/catalog", query: z.strictObject(signalMarket) },
   "/api/quant/assistant/reports": {upstream:"/assistant/reports",account:true,query:strategyAccount.extend({kind:z.enum(["signal","attribution"])})},
   "/api/quant/assistant/legacy": {upstream:"/assistant/legacy",account:true,query:z.object({kind:z.enum(["signal","attribution"]),conversation:numericQuery.optional()}).strict()},
-  "/api/quant/signals/statistics": {upstream:"/signals/statistics",query:z.object({source,symbol:symbol.optional(),pool_id:numericQuery.optional(),signal_id:numericQuery.optional()}).strict()},
+  "/api/quant/signals/statistics": {upstream:"/signals/statistics",query:z.object({...signalMarket,source,symbol:symbol.optional(),pool_id:numericQuery.optional(),signal_id:numericQuery.optional()}).strict()},
   "/api/quant/signals/account-bindings": {upstream:"/signals/account-bindings",account:true,query:z.object({source}).strict()},
-  "/api/quant/signals/states": { upstream: "/signals/states", query: collectionSource },
+  "/api/quant/signals/states": { upstream: "/signals/states", query: collectionSource.extend(signalMarket) },
   "/api/quant/signals/wallet-status": { upstream: "/signals/wallet-status", query: emptyQuery },
   "/api/quant/memory/history": { upstream: "/memory/history", query: strategyAccount.extend({ memory_id: z.uuid().optional() }), account: true },
   "/api/quant/memory/cleanup-status": { upstream: "/memory/cleanup-status", query: strategyAccount.extend({ check_remote: z.enum(["true", "false"]).optional() }), account: true },
-  "/api/quant/signals/history": { upstream: "/signals/history", query: z.object({ symbol: optionalSymbol, source: source.optional(),
+  "/api/quant/signals/history": { upstream: "/signals/history", query: z.object({ ...signalMarket, symbol: optionalSymbol, source: source.optional(),
     pool_id: numericQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }).strict() },
-  "/api/quant/signals/analysis": { upstream: "/signals/analysis", query: z.object({ symbol, source, metric: z.string().min(1).max(100),
+  "/api/quant/signals/analysis": { upstream: "/signals/analysis", query: z.object({ ...signalMarket, symbol, source, metric: z.string().min(1).max(100),
     period: z.string().max(12), start: numericQuery, end: numericQuery }).strict() },
   "/api/quant/factors/history": { upstream: "/factors/history", query: factorHistoryQuery },
   "/api/quant/factors/news-history": { upstream: "/factors/news-history", query: newsHistoryQuery, account: true },

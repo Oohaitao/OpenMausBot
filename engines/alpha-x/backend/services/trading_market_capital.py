@@ -416,9 +416,46 @@ def observed_equity_exposure(identities,now):
 
 
 def observe_market_capital(owner,account_id=None):
+    recent_fills = []
+    recent_funding = []
     with read_engine().connect() as connection:
         if account_id is not None:
-            require_owned_account(account_id,owner,connection=connection,market_type=None)
+            market = require_owned_account(account_id,owner,connection=connection,market_type=None)
+            if market == 'US_EQUITY':
+                recent_fills = [dict(row) for row in connection.execute(text("""
+                    SELECT DISTINCT ON (fill->>'fill_id')
+                        fill->>'fill_id' AS fill_id, payload->'intent'->>'symbol' AS symbol,
+                        CAST(fill->>'at' AS double precision) AS at,
+                        fill->>'quantity' AS quantity, fill->>'price' AS price,
+                        fill->>'fee' AS fee, fill->>'fee_currency' AS fee_currency,
+                        fill->>'venue_realized_pnl' AS venue_realized_pnl,
+                        fill->>'venue_closed_pnl' AS venue_closed_pnl,
+                        CASE WHEN fill->>'fill_id' LIKE 'hyperliquid:%' THEN 'USDC'
+                             WHEN fill->>'fill_id' LIKE 'binance:%' THEN i.quote_currency END AS pnl_currency
+                    FROM adaptive_execution_journal j
+                    JOIN quant_market_instruments i ON i.instrument_id=j.payload->>'instrument_id'
+                        AND i.market_type='US_EQUITY'
+                    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(
+                        j.payload::jsonb->'native_reconciliation'->'fill_receipts',
+                        j.payload::jsonb->'fill_receipts', '[]'::jsonb
+                    )) fill
+                    WHERE j.account_id=:account AND fill->>'fill_id' IS NOT NULL
+                    ORDER BY fill->>'fill_id', j.updated_at DESC
+                """), {'account': account_id}).mappings()]
+                recent_funding = [dict(row) for row in connection.execute(text("""
+                    SELECT DISTINCT i.venue, i.venue_symbol AS symbol, receipt->>'transaction_id' AS transaction_id,
+                        CAST(receipt->>'at_ms' AS bigint) AS at_ms,
+                        receipt->>'currency' AS currency, receipt->>'amount' AS amount
+                    FROM adaptive_execution_journal j
+                    JOIN quant_market_instruments i ON i.instrument_id=j.payload->>'instrument_id'
+                        AND i.market_type='US_EQUITY'
+                    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(
+                        j.payload::jsonb->'native_fill_ledger'->'venue_cashflows'->'funding_receipts'
+                    )='array' THEN j.payload::jsonb->'native_fill_ledger'->'venue_cashflows'->'funding_receipts'
+                        ELSE '[]'::jsonb END) receipt
+                    WHERE j.account_id=:account
+                    ORDER BY at_ms DESC LIMIT 50
+                """), {'account': account_id}).mappings()]
         groups=_scope(connection,owner)
         catalog={(r['venue'],r['venue_symbol']):r for r in instrument_catalog(
             'US_EQUITY',connection=connection)['instruments'] if r['instrument_type']=='PERPETUAL'}
@@ -489,6 +526,8 @@ def observe_market_capital(owner,account_id=None):
         results.append(result)
     now=int(time())
     return {'as_of':now,'scope':'VERIFIED_PHYSICAL_IDENTITIES',
+            'recent_fills':sorted(recent_fills, key=lambda fill: fill['at'], reverse=True)[:50],
+            'recent_funding':recent_funding,
             'observed_equity_exposure':observed_equity_exposure(results,now),
             'observed_physical_capital':observed_physical_capital(results,now),
             'status':'partial' if any(r['status']=='partial' for r in results) else 'unavailable',

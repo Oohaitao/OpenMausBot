@@ -1,26 +1,30 @@
 import { useState, type FormEvent } from "react";
 import { RotateCw } from "lucide-react";
 import {
-  QUANT_SOURCES, type QuantAccount, type QuantInstrumentCatalog, type QuantSource,
+  type QuantAccount, type QuantInstrumentCatalog, type QuantSource,
 } from "../../../shared/quant-market";
 import type {
-  QuantEquityReview, QuantEquityShadowPortfolio, QuantMarketCapitalObservation, QuantMarketRisk, TradingConnection,
+  QuantEquityReview, QuantMarketCapitalObservation, QuantMarketRisk, TradingConnection,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import type { PortfolioTab } from "./location";
+import { ConnectionEditor } from "./TradingWorkspaces";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
 const ACCOUNTS = ["accounts"] as const;
+const NO_LISTS = [] as const;
+type EquityRiskSettings = {
+  limits: Record<string, number>;
+  mandate: { exchange: QuantSource; revision: number; enabled: boolean; limits: Record<string, number> } | null;
+};
 const INSTRUMENTS = ["instruments"] as const;
-const PORTFOLIO_LISTS = ["positions", "reservations", "orders", "fills", "blockers"] as const;
+const HISTORY_LISTS = ["orders"] as const;
 const RISK_LISTS = ["accounts", "shared_collateral"] as const;
 const CAPITAL_LISTS = ["identities"] as const;
 const REVIEW_LISTS = ["fills", "funding_receipts", "events"] as const;
 const VERSIONS = ["items"] as const;
-const MATCH_PERIODS = ["3m", "5m", "15m", "1h", "4h", "1d"] as const;
 
 function useFormatters() {
   const locale = intlLocale();
@@ -50,508 +54,89 @@ function useFormatters() {
   return { tr, num, usd, native, time };
 }
 
-function ShadowGuardBanner({ tr, mode }: { tr: (en: string, zh: string, tw?: string) => string; mode?: string }) {
-  const effectiveMode = mode || "SHADOW";
-  const isLive = effectiveMode === "LIVE" || effectiveMode === "AUTO_LIVE";
-  return <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-card px-4 py-2.5 text-xs text-ink-secondary">
-    <span><strong className="text-ink" translate="no">{effectiveMode}</strong> · {t("quant.usEquity.shadowDefaultNotice")}</span>
-    <span>{isLive ? tr("Live mode active", "实盘模式已启用", "實盤模式已啟用") : tr("Live trading disabled by default", "实盘默认关闭", "實盤預設關閉")}</span>
-  </div>;
-}
-
-function CreateEquityAccountForm({ onCreated }: { onCreated: (id: number) => void }) {
-  const { tr } = useFormatters();
-  const [name, setName] = useState("US Equity Shadow");
-  const [capital, setCapital] = useState("10000");
-  const [exchange, setExchange] = useState<QuantSource>("hyperliquid");
-  const [timeframe, setTimeframe] = useState<typeof MATCH_PERIODS[number]>("15m");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true); setError("");
-    try {
-      const reply = await api<{ id: number; market_type?: string }>("/api/quant/trading/trader-create", {
-        method: "POST",
-        body: JSON.stringify({
-          name: name.trim(),
-          initial_capital: Number(capital),
-          matching_timeframe: timeframe,
-          exchange,
-          engine_type: "FACTOR_DRIVEN",
-          market_type: "US_EQUITY",
-        }),
-      });
-      onCreated(reply.id);
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <form onSubmit={(event) => void submit(event)} className={SECTION}>
-    <h3 className="font-semibold text-ink">{tr("Create Independent US_EQUITY USD Shadow Account", "创建独立美股 USD 影子账户", "建立獨立美股 USD 影子帳戶")}</h3>
-    <p className="text-xs text-ink-secondary">
-      {tr("Creates an isolated SHADOW/USD factor-driven account (initial max leverage 1x, auto-trading disabled).",
-        "创建独立 SHADOW/USD 因子驱动模拟账户（初始最大杠杆 1x、自动交易关闭，不混用 Crypto 账本）。",
-        "建立獨立 SHADOW/USD 因子驅動模擬帳戶（初始最大槓桿 1x、自動交易關閉，不混用 Crypto 帳本）。")}
-    </p>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Account Name", "账户名称", "帳戶名稱")}
-        <input className={CONTROL} value={name} onChange={(event) => setName(event.target.value)} maxLength={100} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Initial Capital (USD)", "初始模拟资金 (USD)", "初始模擬資金 (USD)")}
-        <input type="number" min="1" max="100000000" step="any" className={CONTROL} value={capital} onChange={(event) => setCapital(event.target.value)} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.venue")}
-        <select className={CONTROL} value={exchange} onChange={(event) => setExchange(event.target.value as QuantSource)}>
-          {QUANT_SOURCES.map((item) => <option key={item} value={item}>{item}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Matching Timeframe", "匹配周期", "匹配週期")}
-        <select className={CONTROL} value={timeframe} onChange={(event) => setTimeframe(event.target.value as typeof timeframe)}>
-          {MATCH_PERIODS.map((period) => <option key={period} value={period}>{period}</option>)}
-        </select>
-      </label>
-    </div>
-    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-    <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !name.trim()}>
-      {tr("Create USD Shadow Account", "创建美股影子账户", "建立美股影子帳戶")}
-    </button>
-  </form>;
-}
-
-export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
-  const { tr, num, usd, time } = useFormatters();
+export function UsEquityPortfolioWorkspace() {
+  const { tr, num, usd, native, time } = useFormatters();
   const [accountId, setAccountId] = useState("");
   const [revision, refresh] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
-  const accountsQuery = useQuantQuery<{ market_type?: string; accounts: QuantAccount[] }>(
-    "/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS,
-  );
+  const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS);
   const accounts = accountsQuery?.data?.accounts ?? [];
   const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
-  const portfolioQuery = useQuantQuery<QuantEquityShadowPortfolio>(
-    account ? `/api/quant/trading/equity-portfolio?market_type=US_EQUITY&account_id=${account.id}` : null,
-    revision, PORTFOLIO_LISTS, 30_000,
+  const capitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
+    account ? "/api/quant/trading/market-capital?account_id=" + account.id : null, revision, CAPITAL_LISTS, 60_000,
   );
-  const data = portfolioQuery?.data;
-
-  async function reconcile() {
-    if (!account) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const reply = await api<Record<string, unknown>>("/api/quant/trading/equity-shadow-reconcile", {
-        method: "POST", body: JSON.stringify({ account_id: account.id }),
-      });
-      setNotice(`${tr("Account reconciliation", "账户对账结果", "帳戶對帳結果")}: ${JSON.stringify(reply)}`);
-      refresh((n) => n + 1);
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleAutoDecision(enabled: boolean) {
-    if (!account) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const reply = await api<Record<string, unknown>>("/api/quant/trading/equity-shadow-auto", {
-        method: "POST", body: JSON.stringify({ account_id: account.id, enabled }),
-      });
-      setNotice(`${tr("Autonomous decision", "自主决策开关", "自主決策開關")}: ${JSON.stringify(reply)}`);
-      refresh((n) => n + 1);
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const [reviewPlanId, setReviewPlanId] = useState("");
-  const [managePlan, setManagePlan] = useState<{ id: string; revision: number; instrument_id: string } | null>(null);
-  const [manageAction, setManageAction] = useState<"REDUCE" | "MOVE_STOP" | "ADJUST_TAKE_PROFIT">("REDUCE");
-  const [manageFraction, setManageFraction] = useState("0.5");
-  const [managePrice, setManagePrice] = useState("");
-  const reviewQuery = useQuantQuery<QuantEquityReview>(
-    account && reviewPlanId
-      ? `/api/quant/trading/equity-review?account_id=${account.id}&plan_id=${reviewPlanId}`
-      : null,
-    revision, REVIEW_LISTS,
-  );
-
-  async function planAction(
-    id: string,
-    expectedRevision: number,
-    action: "CANCEL" | "EXIT" | "REDUCE" | "MOVE_STOP" | "ADJUST_TAKE_PROFIT",
-    extra?: { fraction?: number; price?: number },
-  ) {
-    if (!account) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const reply = await api<{ state?: string; revision?: number }>("/api/quant/trading/equity-shadow-action", {
-        method: "POST",
-        body: JSON.stringify({
-          account_id: account.id, id, expected_revision: expectedRevision, action,
-          ...(action === "REDUCE" && extra?.fraction != null ? { fraction: extra.fraction } : {}),
-          ...((action === "MOVE_STOP" || action === "ADJUST_TAKE_PROFIT") && extra?.price != null ? { price: extra.price } : {}),
-        }),
-      });
-      setNotice(`${action} → ${reply.state ?? "OK"} (rev ${reply.revision ?? expectedRevision})`);
-      setManagePlan(null);
-      refresh((n) => n + 1);
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const showAll = tab === "overview" || tab === "accounts" || tab === "history" || tab === "decisions" || tab === "timeline";
+  const capital = capitalQuery?.data;
+  const totals = capital?.observed_physical_capital;
+  const positions = account && capital ? capital.identities.flatMap((identity) => identity.verified_account_ids?.includes(account.id)
+    ? (identity.positions ?? []).filter((position) => position.market_type === "US_EQUITY") : []) : [];
 
   return <section className="mx-auto max-w-7xl space-y-4">
     <div className="qx-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">{tr("Data Dashboard", "数据看板", "數據看板")}</h2>
-        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
-        <span className="rounded-md border border-hairline bg-control px-2 py-0.5 text-xs text-ink-secondary" translate="no">{data?.currency ?? "USD"}</span>
-      </div>
+      <h2 className="text-lg font-semibold text-ink">{tr("Data Dashboard", "数据看板", "數據看板")}</h2>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}
           onChange={(event) => setAccountId(event.target.value)}>
           {!account && <option value="">—</option>}
           {accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-        {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void reconcile()}>
-          {tr("Reconcile Account", "执行对账", "執行對帳")}
-        </button>}
-        {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void toggleAutoDecision(false)}>
-          {tr("Pause Auto Entry", "关闭自主入场", "關閉自主入場")}
-        </button>}
-        {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void toggleAutoDecision(true)}>
-          {tr("Enable Auto Entry (1m)", "启用自主入场 (1m)", "啟用自主入場 (1m)")}
-        </button>}
-        <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
+        <button type="button" onClick={() => refresh((n) => n + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
           <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
         </button>
       </div>
     </div>
-    {(accountsQuery?.error || portfolioQuery?.error || error) && (
-      <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
-        {error || accountsQuery?.error || portfolioQuery?.error}
-      </p>
-    )}
-    {notice && <p role="status" className="break-words rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-ink">{notice}</p>}
-    {accounts.length === 0 && accountsQuery?.data && (
-      <CreateEquityAccountForm onCreated={(id) => { setAccountId(String(id)); refresh((n) => n + 1); }} />
-    )}
-    {accounts.length > 0 && <details className={SECTION}>
-      <summary className="cursor-pointer text-sm font-medium text-ink">{tr("Create US_EQUITY Account", "新建独立美股账户", "新建獨立美股帳戶")}</summary>
-      <div className="pt-2"><CreateEquityAccountForm onCreated={(id) => { setAccountId(String(id)); refresh((n) => n + 1); }} /></div>
-    </details>}
-
-    {data && <>
+    {(accountsQuery?.error || capitalQuery?.error) &&
+      <p role="alert" className="text-sm text-danger">{accountsQuery?.error || capitalQuery?.error}</p>}
+    {account && !capitalQuery && <p role="status" className="text-sm text-ink-secondary">{t("trading.loading")}</p>}
+    {accountsQuery?.data && !account && <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
+    {capital && <>
       <section className={SECTION}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold text-ink">{data.account.name} · <span translate="no">{data.status}</span></h3>
-          <span className="text-xs text-ink-secondary">{time(data.as_of)}</span>
-        </div>
-        <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-3 lg:grid-cols-5">
-          <div><dt className="text-xs text-ink-secondary">{t("trading.initialCapital")}</dt><dd className="font-medium">{usd(data.initial_capital)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Account Equity (USD)", "账户净权益 (USD)", "帳戶淨權益 (USD)")}</dt><dd className="font-medium">{usd(data.equity)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Observed Ledger Equity", "已观察账本权益", "已觀察帳本權益")}</dt>
-            <dd className="font-medium">{usd(data.observed_ledger_equity_usd)} <span className="text-xs text-ink-secondary" translate="no">({data.observed_ledger_equity_complete ? "complete" : "partial"})</span></dd></div>
-          <div><dt className="text-xs text-ink-secondary">{t("trading.ledgerCash")}</dt><dd className="font-medium">{usd(data.cash)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{t("trading.frozenCash")}</dt><dd className="font-medium">{usd(data.frozen_cash)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Position Margin", "持仓保证金", "持倉保證金")}</dt><dd>{usd(data.position_margin_usd)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Pending Reserved", "挂单预留资金", "掛單預留資金")}</dt><dd>{usd(data.pending_reserved_usd)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Realized PnL", "已实现盈亏", "已實現盈虧")}</dt><dd>{usd(data.realized_pnl_usd)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Unrealized PnL", "浮动盈亏", "浮動盈虧")}</dt><dd>{usd(data.unrealized_pnl_usd)}</dd></div>
-          <div>
-            <dt className="text-xs text-ink-secondary">{tr("Funding Accounting As Of", "资金费记账截止", "資金費記帳截止")}</dt>
-            <dd className="font-medium">{data.funding_accounting_as_of != null ? time(data.funding_accounting_as_of) : t("quant.usEquity.statusUnavailable")}</dd>
-          </div>
-          {data.verified_funding_snapshot && <div>
-            <dt className="text-xs text-ink-secondary">{tr("Verified Funding-Cutoff Snapshot (Not Live Cash)", "资金费截止时点模拟权益（非实时可用资金）", "資金費截止時點模擬權益（非即時可用資金）")}</dt>
-            <dd className="font-medium">
-              {usd(data.verified_funding_snapshot.equity_usd)}
-              <span className="ms-1 text-xs text-ink-secondary" translate="no">
-                ({data.verified_funding_snapshot.status}{data.verified_funding_snapshot.as_of != null ? ` @ ${time(data.verified_funding_snapshot.as_of)}` : ""}{data.verified_funding_snapshot.reason ? ` · ${data.verified_funding_snapshot.reason}` : ""})
-              </span>
-            </dd>
-          </div>}
+        <h3 className="font-semibold">{tr("Observed exchange balances", "交易所已观察资金", "交易所已觀察資金")}</h3>
+        <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-4">
+          <div><dt>{tr("Collateral-adjusted equity", "抵押品调整后权益", "抵押品調整後權益")}</dt><dd>{usd(totals?.observed_collateral_adjusted_equity_usd)}</dd></div>
+          <div><dt>{tr("Standard account equity", "独立账户权益", "獨立帳戶權益")}</dt><dd>{usd(totals?.observed_standard_dex_equity_usd)}</dd></div>
+          <div><dt>{tr("Observed available", "已观察可用余额", "已觀察可用餘額")}</dt><dd>{usd(totals?.observed_available_usd)}</dd></div>
+          <div><dt>{tr("Observed initial margin", "已观察初始保证金", "已觀察初始保證金")}</dt><dd>{usd(totals?.observed_initial_margin_usd)}</dd></div>
         </dl>
-        {data.funding_pending && data.funding_pending.length > 0 && <div className="rounded-lg border border-hairline bg-raised p-2.5 text-xs">
-          <strong className="text-ink">{tr("Funding Audit Pending / Missing Windows", "待补资金费核验缺口", "待補資金費核驗缺口")} ({data.funding_pending.length})</strong>
-          <ul className="mt-1 space-y-0.5 text-ink-secondary" translate="no">
-            {data.funding_pending.map((item) => <li key={item.plan_id}>
-              {item.instrument_id} · {item.funding_status ?? "UNAVAILABLE"}
-              {item.verified_through != null ? ` · verified<=${time(item.verified_through)}` : ""}
-              {item.evidence_as_of != null ? ` · as_of=${time(item.evidence_as_of)}` : ""}
-              {item.missing_observations.length ? ` · missing=${item.missing_observations.length}` : ""}
-            </li>)}
-          </ul>
-        </div>}
-        {data.blockers.length > 0 && <p className="text-xs text-warning" translate="no">
-          {tr("Valuation / settlement blockers", "估值或结算缺口", "估值或結算缺口")}: {data.blockers.join(", ")}
-        </p>}
+        <p className="text-xs text-ink-secondary">{tr("Shared collateral is counted once. Exchange coverage", "共享抵押品仅计一次。交易所覆盖状态", "共享抵押品僅計一次。交易所覆蓋狀態")} · {capital.status} · {time(capital.as_of)}</p>
       </section>
-
-      {(showAll || tab === "positions") && <section className={SECTION}>
-        <h3 className="font-semibold text-ink">{t("trading.positions")} ({data.positions.length})</h3>
-        {data.positions.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-          <thead className="border-y border-hairline text-ink-secondary"><tr>
-            <th className="p-2 text-start">{t("quant.symbol")}</th>
-            <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
-            <th className="p-2 text-start">{t("trading.quantity")}</th>
-            <th className="p-2 text-start">{t("quant.entryPrice")}</th>
-            <th className="p-2 text-start">{t("quant.markPrice")}</th>
-            <th className="p-2 text-start">SL / TP</th>
-            <th className="p-2 text-start">{tr("Unrealized PnL", "浮动盈亏", "浮動盈虧")}</th>
+      <section className={SECTION}>
+        <h3 className="font-semibold">{t("trading.positions")}</h3>
+        {positions.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+          <thead className="border-y border-hairline text-start"><tr>
+            {[t("quant.symbol"), t("trading.quantity"), t("quant.markPrice"), tr("Unrealized PnL", "未实现盈亏", "未實現盈虧"),
+              tr("Margin", "保证金", "保證金")].map((heading) => <th className="p-2 text-start" key={heading}>{heading}</th>)}
           </tr></thead>
-          <tbody className="divide-y divide-hairline">{data.positions.map((pos) => <tr key={pos.plan_id}>
-            <td className="p-2 font-medium" translate="no">{pos.instrument_id}</td>
-            <td className="p-2 text-xs" translate="no">{pos.instrument_type} · {pos.leverage}x</td>
-            <td className="p-2">{num(pos.quantity)}</td>
-            <td className="p-2">{usd(pos.entry_price_usd)}</td>
-            <td className="p-2">{usd(pos.mark_price_usd)}</td>
-            <td className="p-2">{num(pos.stop_loss)} / {num(pos.take_profit)}</td>
-            <td className="p-2">{usd(pos.unrealized_pnl_usd)}</td>
+          <tbody>{positions.map((position, index) => <tr key={index}>
+            <td className="p-2">{position.venue} · {position.venue_symbol}</td>
+            <td className="p-2">{num(position.quantity)}</td><td className="p-2">{num(position.mark_price)}</td>
+            <td className="p-2">{native(position.venue_reported_unrealized_pnl, position.pnl_currency)}</td>
+            <td className="p-2">{native(position.venue_reported_margin, position.pnl_currency)}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>}
-      </section>}
-
-      {(showAll || tab === "orders" || tab === "openorders") && <section className={SECTION}>
-        <h3 className="font-semibold text-ink">{tr("Shadow Plans & Reservations", "影子交易计划与资金预留", "影子交易計畫與資金預留")} ({data.orders.length})</h3>
-        {data.orders.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-          <thead className="border-y border-hairline text-ink-secondary"><tr>
-            <th className="p-2 text-start">{t("quant.symbol")}</th>
-            <th className="p-2 text-start">{t("quant.usEquity.productType")}</th>
-            <th className="p-2 text-start">{t("trading.state")}</th>
-            <th className="p-2 text-start">{tr("Funding / Blocker", "资金费 / 阻断", "資金費 / 阻斷")}</th>
-            <th className="p-2 text-start">{tr("Next Bar", "对账游标", "對帳游標")}</th>
-            <th className="p-2 text-start">{tr("Actions", "操作", "操作")}</th>
+        </table></div> : <p className="text-sm text-ink-secondary">{tr("No exchange positions observed", "暂无交易所持仓观测", "暫無交易所持倉觀測")}</p>}
+      </section>
+      <section className={SECTION}>
+        <h3 className="font-semibold">{t("trading.fills")}</h3>
+        {capital.recent_fills?.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
+          <thead className="border-y border-hairline"><tr>
+            {[t("quant.symbol"), t("quant.time"), t("trading.quantity"), tr("Price", "价格", "價格"), tr("Fee", "手续费", "手續費"),
+              tr("Venue-reported PnL", "交易所报告盈亏", "交易所報告盈虧")].map((heading) => <th className="p-2 text-start" key={heading}>{heading}</th>)}
           </tr></thead>
-          <tbody className="divide-y divide-hairline">{data.orders.map((order) => <tr key={order.id}>
-            <td className="p-2 font-medium" translate="no">{order.instrument_id}</td>
-            <td className="p-2 text-xs" translate="no">{order.instrument_type} · {data.execution_mode}</td>
-            <td className="p-2 text-xs" translate="no">{order.state} (r{order.revision})</td>
-            <td className="p-2 text-xs text-ink-secondary" translate="no">
-              <div>
-                {order.funding_status ?? "—"}
-                {order.funding_verified_through != null ? ` (<= ${time(order.funding_verified_through)})` : ""}
-                {order.funding_evidence_as_of != null ? ` · ev@${time(order.funding_evidence_as_of)}` : ""}
-              </div>
-              {order.reconciliation_blocker && <div className="text-warning">{order.reconciliation_blocker}</div>}
-              {order.pending_protection && <div>pending {order.pending_protection.action}: SL {num(order.pending_protection.stop_loss)} / TP {num(order.pending_protection.take_profit)}</div>}
-              {order.pending_position_action && <div>pending {order.pending_position_action.action}: qty {num(order.pending_position_action.quantity)}</div>}
-            </td>
-            <td className="p-2 text-xs">{time(order.next_bar_at)}</td>
-            <td className="p-2"><div className="flex flex-wrap gap-1.5">
-              <button type="button" className={`${CONTROL} !min-h-8 px-2 text-xs hover:bg-raised`} disabled={busy}
-                onClick={() => void planAction(order.id, order.revision, "CANCEL")}>{tr("Cancel", "撤单", "撤單")}</button>
-              <button type="button" className={`${CONTROL} !min-h-8 px-2 text-xs hover:bg-raised`} disabled={busy}
-                onClick={() => void planAction(order.id, order.revision, "EXIT")}>{tr("Exit", "平仓", "平倉")}</button>
-              <button type="button" className={`${CONTROL} !min-h-8 px-2 text-xs hover:bg-raised`} disabled={busy}
-                onClick={() => setManagePlan({ id: order.id, revision: order.revision, instrument_id: order.instrument_id })}>
-                {tr("Reduce / SL-TP", "减仓/调保护", "減倉/調保護")}
-              </button>
-              <button type="button" className={`${CONTROL} !min-h-8 px-2 text-xs hover:bg-raised`}
-                onClick={() => setReviewPlanId(order.id)}>{tr("Review", "复盘证据", "復盤證據")}</button>
-            </div></td>
+          <tbody>{capital.recent_fills.map((fill) => <tr key={fill.fill_id}>
+            <td className="p-2">{fill.symbol}</td><td className="p-2">{time(fill.at)}</td><td className="p-2">{num(fill.quantity)}</td>
+            <td className="p-2">{num(fill.price)}</td><td className="p-2">{native(fill.fee, fill.fee_currency)}</td>
+            <td className="p-2">{native(fill.venue_realized_pnl ?? fill.venue_closed_pnl, fill.pnl_currency)}</td>
           </tr>)}</tbody>
-        </table></div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>}
-        {managePlan && <form className="flex flex-wrap items-end gap-2 rounded-lg border border-hairline p-3 text-xs"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (manageAction === "REDUCE") {
-              void planAction(managePlan.id, managePlan.revision, "REDUCE", { fraction: Number(manageFraction) });
-            } else {
-              void planAction(managePlan.id, managePlan.revision, manageAction, { price: Number(managePrice) });
-            }
-          }}>
-          <span className="font-medium text-ink" translate="no">{managePlan.instrument_id} (r{managePlan.revision})</span>
-          <select className={CONTROL} value={manageAction} onChange={(event) => setManageAction(event.target.value as typeof manageAction)}>
-            <option value="REDUCE">REDUCE ({tr("partial reduce", "部分减仓", "部分減倉")})</option>
-            <option value="MOVE_STOP">MOVE_STOP ({tr("tighten SL", "收紧止损", "收緊止損")})</option>
-            <option value="ADJUST_TAKE_PROFIT">ADJUST_TAKE_PROFIT ({tr("adjust TP", "调整止盈", "調整止盈")})</option>
-          </select>
-          {manageAction === "REDUCE" ? (
-            <label className="flex flex-col gap-1 text-ink-secondary">{tr("Fraction (0–1)", "减仓比例 (0–1)", "減倉比例 (0–1)")}
-              <input type="number" step="any" min="0.01" max="1" className={`${CONTROL} w-28`} value={manageFraction} onChange={(event) => setManageFraction(event.target.value)} required />
-            </label>
-          ) : (
-            <label className="flex flex-col gap-1 text-ink-secondary">{tr("Native Price", "原生保护价", "原生保護價")}
-              <input type="number" step="any" min="0.000001" className={`${CONTROL} w-32`} value={managePrice} onChange={(event) => setManagePrice(event.target.value)} required />
-            </label>
-          )}
-          <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{tr("Apply", "提交", "提交")}</button>
-          <button type="button" className={`${CONTROL} hover:bg-raised`} onClick={() => setManagePlan(null)}>{tr("Close", "取消", "取消")}</button>
-        </form>}
-        {data.reservations.length > 0 && <div className="border-t border-hairline pt-3 space-y-2">
-          <h4 className="text-xs font-semibold text-ink">{tr("Active Margin Reservations", "冻结保证金预留明细", "凍結保證金預留明細")} ({data.reservations.length})</h4>
-          <div className="overflow-x-auto"><table className="w-full text-xs tabular-nums">
-            <thead className="border-y border-hairline text-ink-secondary"><tr>
-              <th className="p-1.5 text-start">{t("quant.symbol")}</th>
-              <th className="p-1.5 text-end">{t("trading.quantity")}</th>
-              <th className="p-1.5 text-end">{tr("Reference Price", "参考价", "參考價")}</th>
-              <th className="p-1.5 text-end">{tr("Reserved Margin (USD)", "预留保证金 (USD)", "預留保證金 (USD)")}</th>
-              <th className="p-1.5 text-end">{tr("Fee Reserve (USD)", "手续费预留 (USD)", "手續費預留 (USD)")}</th>
-            </tr></thead>
-            <tbody className="divide-y divide-hairline">{data.reservations.map((res) => <tr key={res.plan_id}>
-              <td className="p-1.5 font-medium" translate="no">{res.instrument_id}</td>
-              <td className="p-1.5 text-end">{num(res.quantity)}</td>
-              <td className="p-1.5 text-end">{usd(res.reference_price)}</td>
-              <td className="p-1.5 text-end">{usd(res.margin)}</td>
-              <td className="p-1.5 text-end">{usd(res.fee_reserve_usd)}</td>
-            </tr>)}</tbody>
-          </table></div>
-        </div>}
-        {reviewPlanId && <EquityReviewCard review={reviewQuery?.data} error={reviewQuery?.error} loading={!reviewQuery} onClose={() => setReviewPlanId("")} />}
-      </section>}
-
-      {(showAll || tab === "fills" || tab === "exchangefills") && <section className={SECTION}>
-        <h3 className="font-semibold text-ink">{t("trading.fills")} ({data.fills.length})</h3>
-        {data.fills.length ? <div className="overflow-x-auto"><table className="w-full text-sm tabular-nums">
-          <thead className="border-y border-hairline text-ink-secondary"><tr>
-            <th className="p-2 text-start">{t("quant.symbol")}</th>
-            <th className="p-2 text-start">{tr("Action", "动作", "動作")}</th>
-            <th className="p-2 text-start">{t("trading.quantity")}</th>
-            <th className="p-2 text-start">{t("trading.price")}</th>
-            <th className="p-2 text-start">{t("trading.fee")}</th>
-            <th className="p-2 text-start">{t("trading.observedAt")}</th>
-          </tr></thead>
-          <tbody className="divide-y divide-hairline">{data.fills.map((fill) => <tr key={fill.fill_id}>
-            <td className="p-2" translate="no">{fill.instrument_id}</td>
-            <td className="p-2" translate="no">{fill.action}</td>
-            <td className="p-2">{num(fill.quantity)}</td>
-            <td className="p-2">{num(fill.price)}</td>
-            <td className="p-2">{usd(fill.fee)}</td>
-            <td className="p-2">{time(fill.at)}</td>
-          </tr>)}</tbody>
-        </table></div> : <p className="text-sm text-ink-secondary">{t("trading.empty")}</p>}
-      </section>}
+        </table></div> : <p className="text-sm text-ink-secondary">{tr("No reconciled venue fills", "暂无已对账的交易所成交", "暫無已對帳的交易所成交")}</p>}
+      </section>
+      <section className={SECTION}>
+        <h3 className="font-semibold">{tr("Exchange funding records", "交易所资金费记录", "交易所資金費記錄")}</h3>
+        {capital.recent_funding?.length ? <ul className="divide-y divide-hairline text-sm tabular-nums">
+          {capital.recent_funding.map((receipt, index) => <li className="flex flex-wrap justify-between gap-2 py-2" key={index}>
+            <span>{receipt.venue} · {receipt.symbol}</span>
+            <span>{time(receipt.at_ms / 1000)} · {native(receipt.amount, receipt.currency)}</span>
+          </li>)}
+        </ul> : <p className="text-sm text-ink-secondary">{tr("No funding receipts observed", "暂无资金费回执", "暫無資金費回執")}</p>}
+      </section>
     </>}
-  </section>;
-}
-
-export function UsEquityManualTradingWorkspace() {
-  const { tr } = useFormatters();
-  const [accountId, setAccountId] = useState("");
-  const [instrumentId, setInstrumentId] = useState("");
-  const [versionId, setVersionId] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [leverage, setLeverage] = useState("1");
-  const [stopLoss, setStopLoss] = useState("");
-  const [takeProfit, setTakeProfit] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState<string>("");
-
-  const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts?market_type=US_EQUITY", 0, ACCOUNTS);
-  const catalogQuery = useQuantQuery<QuantInstrumentCatalog>("/api/quant/market/instruments?market_type=US_EQUITY", 0, INSTRUMENTS);
-  const accounts = accountsQuery?.data?.accounts ?? [];
-  const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
-  const tradable = (catalogQuery?.data?.instruments ?? []).filter((item) => item.instrument_type !== "EQUITY_REFERENCE");
-  const instrument = tradable.find((item) => item.instrument_id === instrumentId) ?? tradable[0];
-  const spotOnly = instrument?.instrument_type === "TOKENIZED_EQUITY" || instrument?.instrument_type === "SPOT";
-  const versionsQuery = useQuantQuery<{ items: Array<{ id: string; version: number; state: string; definition?: { name?: string } }> }>(
-    account ? `/api/quant/strategy/equity-versions?account_id=${account.id}&limit=50&offset=0` : null, 0, VERSIONS,
-  );
-  const versions = versionsQuery?.data?.items ?? [];
-  const selectedVersion = versionId || versions[0]?.id || "";
-
-  async function submitShadow(event: FormEvent) {
-    event.preventDefault();
-    if (!account || !instrument || !selectedVersion) return;
-    setBusy(true); setError(""); setResult("");
-    try {
-      const reply = await api<Record<string, unknown>>("/api/quant/trading/equity-shadow-submit", {
-        method: "POST",
-        body: JSON.stringify({
-          account_id: account.id,
-          request_id: crypto.randomUUID(),
-          strategy_version_id: selectedVersion,
-          instrument_id: instrument.instrument_id,
-          quantity: Number(quantity),
-          leverage: spotOnly ? 1 : Number(leverage),
-          stop_loss: Number(stopLoss),
-          take_profit: Number(takeProfit),
-        }),
-      });
-      setResult(JSON.stringify(reply, null, 2));
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center gap-2">
-      <h2 className="text-lg font-semibold text-ink">{t("trading.manualTrading")}</h2>
-      <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY · SHADOW</span>
-    </div>
-    <ShadowGuardBanner tr={tr} mode="SHADOW" />
-    <form onSubmit={(event) => void submitShadow(event)} className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("Submit Approved Shadow Plan (Simulation Only)", "提交已审批影子计划（仅模拟）", "提交已審批影子計畫（僅模擬）")}</h3>
-      <p className="text-xs text-ink-secondary">
-        {tr("Requires a US_EQUITY USD SHADOW account and an APPROVED + PASS_SHADOW strategy version. Signals follow the underlying's canonical benchmark, while quantity, SL/TP, funding, and fills verify against the selected execution venue instrument (spot tokens allow long 1x only; live routing disabled).",
-          "需要美股 USD 影子账户及已通过 APPROVED + PASS_SHADOW 的策略版本。策略信号源自底层标的统一基准，而下单数量、止盈止损、资金费与成交按所选执行场所原生品种核验（现货仅允许多头 1x，实盘下单默认关闭）。",
-          "需要美股 USD 影子帳戶及已通過 APPROVED + PASS_SHADOW 的策略版本。策略訊號源自底層標的統一基準，而下單數量、止盈止損、資金費與成交按所選執行場所原生品種核驗（現貨僅允許多頭 1x，實盤下單預設關閉）。")}
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
-          <select className={CONTROL} value={account?.id ?? ""} disabled={!account} onChange={(event) => setAccountId(event.target.value)}>
-            {!account && <option value="">—</option>}
-            {accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.symbol")}
-          <select className={CONTROL} value={instrument?.instrument_id ?? ""} disabled={!instrument} onChange={(event) => setInstrumentId(event.target.value)}>
-            {!instrument && <option value="">—</option>}
-            {tradable.map((item) => <option key={item.instrument_id} value={item.instrument_id} translate="no">
-              {item.venue_symbol} · {item.instrument_type} ({item.venue})
-            </option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Approved Strategy Version", "已审批策略版本", "已審批策略版本")}
-          <select className={CONTROL} value={selectedVersion} onChange={(event) => setVersionId(event.target.value)}>
-            <option value="">—</option>
-            {versions.map((item) => <option key={item.id} value={item.id} translate="no">
-              {item.definition?.name ?? item.id.slice(0, 8)} v{item.version} ({item.state})
-            </option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Signed Quantity (+ long / - short)", "原生数量（正数多 / 负数空）", "原生數量（正數多 / 負數空）")}
-          <input type="number" step="any" className={CONTROL} value={quantity} onChange={(event) => setQuantity(event.target.value)} required />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Leverage (1x for spot)", "杠杆倍数（现货仅 1x）", "槓桿倍數（現貨僅 1x）")}
-          <input type="number" min="1" max="100" step="1" className={CONTROL} value={spotOnly ? "1" : leverage}
-            disabled={spotOnly}
-            onChange={(event) => setLeverage(event.target.value)} required />
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.stopLoss")}
-            <input type="number" step="any" min="0.000001" className={CONTROL} value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} required />
-          </label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.takeProfit")}
-            <input type="number" step="any" min="0.000001" className={CONTROL} value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} required />
-          </label>
-        </div>
-      </div>
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-      <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !account || !instrument || !selectedVersion}>
-        {tr("Submit Shadow Plan (No Live Order)", "提交影子计划（不发实盘委托）", "提交影子計畫（不發實盤委託）")}
-      </button>
-      {result && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{result}</pre>}
-    </form>
   </section>;
 }
 
@@ -573,6 +158,11 @@ export function UsEquityRiskWorkspace() {
   const riskPath = "/api/quant/trading/market-risk" + (riskParams.size ? "?" + riskParams.toString() : "");
   const riskQuery = useQuantQuery<QuantMarketRisk>(riskPath, revision, RISK_LISTS, 30_000);
   const risk = riskQuery?.data;
+  const settings = useQuantQuery<EquityRiskSettings>(
+    account && !globalScope ? "/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=" + account.id : null,
+    revision, NO_LISTS,
+  );
+  const limits = settings?.data?.limits;
   const [showCapital, setShowCapital] = useState(false);
   const capitalPath = showCapital
     ? "/api/quant/trading/market-capital" + (!globalScope && account ? `?account_id=${account.id}` : "")
@@ -634,8 +224,7 @@ export function UsEquityRiskWorkspace() {
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} mode={risk?.accounts.find((a) => account && a.account_id === account.id)?.execution_mode} />
-    {(riskQuery?.error || error) && <p role="alert" className="text-sm text-danger">{error || riskQuery?.error}</p>}
+    {(riskQuery?.error || settings?.error || error) && <p role="alert" className="text-sm text-danger">{error || riskQuery?.error || settings?.error}</p>}
     {saved && <p role="status" className="text-sm text-ink">{saved}</p>}
     {risk && <>
       <section className={SECTION}>
@@ -657,7 +246,6 @@ export function UsEquityRiskWorkspace() {
           <thead className="border-y border-hairline text-ink-secondary"><tr>
             <th className="p-2 text-start">{t("quant.account")}</th>
             <th className="p-2 text-start">{t("quant.marketScope")}</th>
-            <th className="p-2 text-start">{tr("Mode", "模式", "模式")}</th>
             <th className="p-2 text-start">{tr("Logical Equity", "逻辑账本权益", "邏輯帳本權益")}</th>
             <th className="p-2 text-start">{tr("Position Notional", "持仓名义", "持倉名義")}</th>
             <th className="p-2 text-start">{tr("Collateral / Blockers", "抵押品 / 阻断", "抵押品 / 阻斷")}</th>
@@ -665,7 +253,6 @@ export function UsEquityRiskWorkspace() {
           <tbody className="divide-y divide-hairline">{risk.accounts.map((row) => <tr key={row.account_id}>
             <td className="p-2 font-medium">{row.name} (#{row.account_id})</td>
             <td className="p-2 text-xs" translate="no">{row.market_type} · {row.ledger_currency ?? "—"}</td>
-            <td className="p-2 text-xs" translate="no">{row.execution_mode}</td>
             <td className="p-2">{usd(row.ledger_equity)}{row.ledger_stale ? " · stale" : ""}</td>
             <td className="p-2">{usd(row.ledger_position_notional_usd)}</td>
             <td className="p-2 text-xs text-ink-secondary" translate="no">
@@ -920,28 +507,28 @@ export function UsEquityRiskWorkspace() {
         </>}
       </section>
 
-      {account && <form onSubmit={(event) => void saveLimits(event)} className={SECTION}>
+    </>}
+    {account && limits && <form key={account.id + ":" + revision} onSubmit={(event) => void saveLimits(event)} className={SECTION}>
         <h3 className="font-semibold text-ink">{tr("US_EQUITY Account Risk Limits", "美股账户风控参数", "美股帳戶風控參數")}</h3>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">max_leverage<input name="max_leverage" type="number" min="1" max="100" defaultValue="1" className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">margin_per_entry<input name="margin_per_entry" type="number" step="any" min="0.01" max="1" defaultValue="0.1" className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">margin_total<input name="margin_total" type="number" step="any" min="0.01" max="1" defaultValue="0.5" className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">entry_deviation<input name="entry_deviation" type="number" step="any" min="0.0001" max="0.01" defaultValue="0.005" className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">stop_min<input name="stop_min" type="number" step="any" min="0.0001" max="0.1" defaultValue="0.005" className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">take_profit_min<input name="take_profit_min" type="number" step="any" min="0.0001" max="0.5" defaultValue="0.01" className={CONTROL} required /></label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">stop_risk<input name="stop_risk" type="number" step="any" min="0.0001" max="0.1" defaultValue="0.01" className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">max_leverage<input name="max_leverage" type="number" min="1" max="100" defaultValue={limits.max_leverage} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">margin_per_entry<input name="margin_per_entry" type="number" step="any" min="0.01" max="1" defaultValue={limits.margin_per_entry} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">margin_total<input name="margin_total" type="number" step="any" min="0.01" max="1" defaultValue={limits.margin_total} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">entry_deviation<input name="entry_deviation" type="number" step="any" min="0.0001" max="0.01" defaultValue={limits.entry_deviation} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">stop_min<input name="stop_min" type="number" step="any" min="0.0001" max="0.1" defaultValue={limits.stop_min} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">take_profit_min<input name="take_profit_min" type="number" step="any" min="0.0001" max="1" defaultValue={limits.take_profit_min} className={CONTROL} required /></label>
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">stop_risk<input name="stop_risk" type="number" step="any" min="0.0001" max="0.4" defaultValue={limits.stop_risk} className={CONTROL} required /></label>
         </div>
         <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{t("quant.settingsSave")}</button>
       </form>}
-      {account && <UsEquityLiveMandatePanel key={account.id} accountId={account.id} onSaved={() => refresh((n) => n + 1)} />}
-    </>}
+    {account && settings?.data && <UsEquityLiveMandatePanel key={account.id + ":" + revision} accountId={account.id}
+      mandate={settings.data.mandate} onSaved={() => refresh((n) => n + 1)} />}
   </section>;
 }
 
-function UsEquityLiveMandatePanel({ accountId, onSaved }: { accountId: number; onSaved: () => void }) {
+function UsEquityLiveMandatePanel({ accountId, mandate, onSaved }: { accountId: number; mandate: EquityRiskSettings["mandate"]; onSaved: () => void }) {
   const { tr } = useFormatters();
-  const [exchange, setExchange] = useState<QuantSource>("hyperliquid");
-  const [expectedRevision, setExpectedRevision] = useState(0);
+  const [exchange, setExchange] = useState<QuantSource>(mandate?.exchange ?? "hyperliquid");
   const [enableLive, setEnableLive] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -952,11 +539,11 @@ function UsEquityLiveMandatePanel({ accountId, onSaved }: { accountId: number; o
     const fields = new FormData(event.currentTarget);
     setPending(true); setError(""); setNotice("");
     try {
-      const reply = await api<{ revision?: number; enabled?: boolean; execution_mode?: string }>("/api/quant/trading/live-mandate", {
+      await api("/api/quant/trading/live-mandate", {
         method: "POST",
         body: JSON.stringify({
           account_id: accountId,
-          expected_revision: expectedRevision,
+          expected_revision: mandate?.revision ?? 0,
           exchange,
           enabled: enableLive,
           authorization: enableLive ? "AUTO_LIVE" : "SHADOW_ONLY",
@@ -972,9 +559,8 @@ function UsEquityLiveMandatePanel({ accountId, onSaved }: { accountId: number; o
           },
         }),
       });
-      if (typeof reply.revision === "number") setExpectedRevision(reply.revision);
       setEnableLive(false);
-      setNotice(`${t("trading.saveMandate")}: ${reply.execution_mode ?? "SHADOW"} (rev ${reply.revision ?? expectedRevision})`);
+      setNotice(t("quant.settingsSaved"));
       onSaved();
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -1016,31 +602,28 @@ function UsEquityLiveMandatePanel({ accountId, onSaved }: { accountId: number; o
         </select>
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateTradeRisk")}
-        <input name="max_trade_risk" type="number" min="0.000001" max="0.05" step="any" defaultValue="0.005" className={CONTROL} required />
+        <input name="max_trade_risk" type="number" min="0.000001" max="0.05" step="any" defaultValue={mandate?.limits.max_trade_risk ?? 0.005} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.dailyLossLimit")}
-        <input name="max_daily_loss" type="number" min="0.000001" max="0.2" step="any" defaultValue="0.02" className={CONTROL} required />
+        <input name="max_daily_loss" type="number" min="0.000001" max="0.2" step="any" defaultValue={mandate?.limits.max_daily_loss ?? 0.02} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.drawdownLimit")}
-        <input name="max_drawdown" type="number" min="0.000001" max="0.5" step="any" defaultValue="0.1" className={CONTROL} required />
+        <input name="max_drawdown" type="number" min="0.000001" max="0.5" step="any" defaultValue={mandate?.limits.max_drawdown ?? 0.1} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateSlippage")}
-        <input name="max_slippage" type="number" min="0.000001" max="0.02" step="any" defaultValue="0.002" className={CONTROL} required />
+        <input name="max_slippage" type="number" min="0.000001" max="0.02" step="any" defaultValue={mandate?.limits.max_slippage ?? 0.002} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandatePositions")}
-        <input name="max_positions" type="number" min="1" max="20" step="1" defaultValue="2" className={CONTROL} required />
+        <input name="max_positions" type="number" min="1" max="20" step="1" defaultValue={mandate?.limits.max_positions ?? 2} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateOrderRate")}
-        <input name="max_orders_per_hour" type="number" min="1" max="100" step="1" defaultValue="4" className={CONTROL} required />
+        <input name="max_orders_per_hour" type="number" min="1" max="100" step="1" defaultValue={mandate?.limits.max_orders_per_hour ?? 4} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateLossStreak")}
-        <input name="max_consecutive_losses" type="number" min="1" max="20" step="1" defaultValue="3" className={CONTROL} required />
+        <input name="max_consecutive_losses" type="number" min="1" max="20" step="1" defaultValue={mandate?.limits.max_consecutive_losses ?? 3} className={CONTROL} required />
       </label>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateCooldown")}
-        <input name="cooldown_seconds" type="number" min="0" max="86400" step="1" defaultValue="3600" className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Revision", "配置版本", "設定版本")}
-        <input type="number" min="0" step="1" value={expectedRevision} onChange={(event) => setExpectedRevision(Number(event.target.value) || 0)} className={CONTROL} />
+        <input name="cooldown_seconds" type="number" min="0" max="86400" step="1" defaultValue={mandate?.limits.cooldown_seconds ?? 3600} className={CONTROL} required />
       </label>
     </fieldset>
     <label className="flex items-center gap-2 text-sm text-ink">
@@ -1099,12 +682,12 @@ export function UsEquityAttributionWorkspace() {
   const accountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS);
   const accounts = accountsQuery?.data?.accounts ?? [];
   const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
-  const portfolioQuery = useQuantQuery<QuantEquityShadowPortfolio>(
+  const portfolioQuery = useQuantQuery<{orders: Array<{ id: string; state: string; instrument_id: string; created_at: number | null }>}>(
     account ? `/api/quant/trading/equity-portfolio?market_type=US_EQUITY&account_id=${account.id}` : null,
-    revision, PORTFOLIO_LISTS,
+    revision, HISTORY_LISTS,
   );
   const plans = portfolioQuery?.data?.orders ?? [];
-  const activePlanId = selectedPlanId || plans[0]?.id || "";
+  const activePlanId = plans.find((plan) => plan.id === selectedPlanId)?.id ?? plans[0]?.id ?? "";
   const reviewQuery = useQuantQuery<QuantEquityReview>(
     account && activePlanId
       ? `/api/quant/trading/equity-review?account_id=${account.id}&plan_id=${activePlanId}`
@@ -1116,7 +699,7 @@ export function UsEquityAttributionWorkspace() {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-semibold text-ink">{t("trading.attribution")}</h2>
-        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY · SHADOW</span>
+        <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}
@@ -1129,12 +712,11 @@ export function UsEquityAttributionWorkspace() {
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} mode={portfolioQuery?.data?.execution_mode} />
     {(accountsQuery?.error || portfolioQuery?.error) && (
       <p role="alert" className="text-sm text-danger">{accountsQuery?.error || portfolioQuery?.error}</p>
     )}
     <section className={SECTION}>
-      <h3 className="font-semibold text-ink">{tr("Shadow Plans for Attribution & Reflection", "影子计划归因与复盘列表", "影子計畫歸因與復盤列表")} ({plans.length})</h3>
+      <h3 className="font-semibold text-ink">{tr("Historical research records", "历史复盘记录", "歷史復盤記錄")} ({plans.length})</h3>
       {plans.length ? <div className="flex flex-wrap gap-2">
         {plans.map((plan) => <button key={plan.id} type="button" aria-pressed={activePlanId === plan.id}
           onClick={() => setSelectedPlanId(plan.id)}
@@ -1151,6 +733,7 @@ export function UsEquityExchangesWorkspace() {
   const { tr } = useFormatters();
   const [revision, refresh] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [editConnection, setEditConnection] = useState<number | "new">();
   const [pending, setPending] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
@@ -1221,7 +804,6 @@ export function UsEquityExchangesWorkspace() {
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} />
     {(catalogQuery?.error || connectionsQuery?.error || actionError) && (
       <p role="alert" className="text-sm text-danger">{actionError || catalogQuery?.error || connectionsQuery?.error}</p>
     )}
@@ -1236,6 +818,12 @@ export function UsEquityExchangesWorkspace() {
             "直接複用現有 Hyperliquid / Binance 連線供美股帳戶綁定與身分核驗，跨市場共享抵押品自動在資金風控頁去重提示。")}
         </p>
       </div>
+      <button type="button" className={CONTROL} onClick={() => setEditConnection("new")}>
+        {tr("Add exchange connection", "添加交易所连接", "新增交易所連線")}
+      </button>
+      {editConnection !== undefined && <ConnectionEditor key={editConnection}
+        connection={connections.find((connection) => connection.id === editConnection)} preferredSource=""
+        onSaved={() => { setEditConnection(undefined); refresh((n) => n + 1); }} />}
       {connections.length ? <div className="overflow-x-auto"><table className="w-full text-sm">
         <thead className="border-y border-hairline text-ink-secondary"><tr>
           <th className="p-2 text-start">{t("trading.connection")}</th>
@@ -1247,7 +835,7 @@ export function UsEquityExchangesWorkspace() {
         <tbody className="divide-y divide-hairline">{connections.map((conn) => {
           const isBound = Boolean(account && conn.bound_traders.some((trader) => trader.id === account.id));
           return <tr key={conn.id}>
-            <td className="p-2 font-medium">{conn.name}</td>
+            <td className="p-2 font-medium"><button type="button" className="underline" onClick={() => setEditConnection(conn.id)}>{conn.name}</button></td>
             <td className="p-2 text-xs" translate="no">{conn.exchange} · {conn.environment}</td>
             <td className="p-2 text-xs">{conn.is_active ? t("trading.enabled") : t("trading.disabled")}</td>
             <td className="p-2 text-xs text-ink-secondary">

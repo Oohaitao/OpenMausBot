@@ -226,9 +226,9 @@ def market_risk_overview(owner, market_type=None, account_id=None):
                           'quantity':str(p['quantity']),'gross_notional_usd':usd})
         result={'account_id':a['id'],'name':a['name'],'market_type':a['market_type'],
                 'execution_mode':a['execution_mode'],'ledger_currency':a['ledger_currency'],
-                'ledger_cash':str(a['current_cash']) if a['current_cash'] is not None else None,
-                'ledger_frozen_cash':str(a['frozen_cash']) if a['frozen_cash'] is not None else None,
-                'ledger_equity':str(a['total_assets']) if a['total_assets'] is not None else None,
+                'ledger_cash':str(a['current_cash']) if a['market_type']=='CRYPTO' and a['current_cash'] is not None else None,
+                'ledger_frozen_cash':str(a['frozen_cash']) if a['market_type']=='CRYPTO' and a['frozen_cash'] is not None else None,
+                'ledger_equity':str(a['total_assets']) if a['market_type']=='CRYPTO' and a['total_assets'] is not None else None,
                 'ledger_observed_at':ts,'ledger_stale':ts is None or now-ts>120,
                 'ledger_positions':facts,
                 'ledger_position_notional_usd':str(sum((decimal(f['gross_notional_usd']) for f in facts),decimal(0))) if facts and all(f['gross_notional_usd'] is not None for f in facts) else None,
@@ -236,20 +236,6 @@ def market_risk_overview(owner, market_type=None, account_id=None):
                 'unverified_collateral':any(a['id']==w['account_id'] for w in unknown),
                 'orders_authorized':False}
         if (market_type is None or a['market_type']==market_type) and (account_id is None or a['id']==account_id):
-            if a['market_type']=='US_EQUITY' and a['execution_mode']=='SHADOW':
-                from services.trading_plans.shadow_portfolio import read_equity_shadow_portfolio
-                # Plan ledger, not exchange balances or the legacy positions table.
-                projection=read_equity_shadow_portfolio(owner,a['id'])
-                held=projection['positions']
-                result.update(ledger_cash=projection['cash'],ledger_frozen_cash=projection['frozen_cash'],
-                    ledger_equity=projection['equity'],ledger_observed_at=projection['as_of'],
-                    ledger_stale=projection['status']!='available',
-                    ledger_positions=[{'instrument_id':p['instrument_id'],'symbol':catalog[p['instrument_id']]['venue_symbol'],
-                        'quantity':p['quantity'],'gross_notional_usd':p['gross_notional_usd']} for p in held],
-                    ledger_position_notional_usd=str(sum((decimal(p['gross_notional_usd']) for p in held),decimal(0)))
-                        if all(p['gross_notional_usd'] is not None for p in held) else None,
-                    pending_reserved_usd=projection['pending_reserved_usd'],
-                    ledger_blockers=projection['blockers'])
             output.append(result)
     return {'market_type':market_type,'as_of':now,'accounts':output,'shared_collateral':groups,
             'unverified_collateral':unknown,'physical_equity_usd':None,'global_gross_exposure_usd':None,

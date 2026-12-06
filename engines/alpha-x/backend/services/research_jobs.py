@@ -315,9 +315,18 @@ def submit_equity_job(owner, submission, request_key):
     return {'state': 'REQUESTED', 'job_id': job_id, 'market_type': 'US_EQUITY'}
 
 
-def equity_job(owner, account, job_id):
+def equity_job(owner, account, job_id=None):
     with read_engine().connect() as connection:
         require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+        if job_id is None:
+            rows = connection.execute(text("""
+                SELECT id, state, request->>'symbol' AS symbol, request->>'topic_key' AS topic_key,
+                    request->>'research_mode' AS research_mode, created_at, finished_at
+                FROM adaptive_strategy_research_jobs
+                WHERE owner_id=:owner AND account_id=:account AND request->>'market_type'='US_EQUITY'
+                ORDER BY created_at DESC, id DESC LIMIT 50
+            """), {'owner': owner, 'account': account}).mappings()
+            return {'items': [dict(row) for row in rows]}
         job = connection.execute(text("""
             SELECT id, state, request, result, error_code, created_at, finished_at
             FROM adaptive_strategy_research_jobs
@@ -328,7 +337,7 @@ def equity_job(owner, account, job_id):
     return dict(job)
 
 
-def submit_equity_holdout_run(owner, account, holdout_id, *, retry_job_id=None):
+def submit_equity_holdout_run(owner, account, holdout_id, *, retry=False, retry_job_id=None):
     require_research_dispatch_owner()
     holdout = read_equity_holdout(owner, account, holdout_id)
     if holdout['state'] != 'DUE':
@@ -345,7 +354,7 @@ def submit_equity_holdout_run(owner, account, holdout_id, *, retry_job_id=None):
             ORDER BY created_at DESC, id DESC LIMIT 1
         """), {'owner': owner, 'account': account, 'holdout': holdout_id}).mappings().one_or_none()
         if existing is not None:
-            if retry_job_id != existing.id:
+            if not retry and retry_job_id != existing.id:
                 return {'state': existing.state, 'job_id': existing.id, 'holdout_id': holdout_id}
             if existing.state not in ('FAILED', 'CANCELLED') and not (
                     existing.state == 'COMPLETED' and existing.report_state == 'UNAVAILABLE'):

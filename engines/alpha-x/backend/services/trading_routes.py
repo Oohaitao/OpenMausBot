@@ -18,10 +18,9 @@ from services.trading_plans.delegated_cognition import CognitionRequest,submit a
 from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
-from services.trading_plans.equity_shadow import EquityShadowIntent, EquityShadowAction, submit as submit_equity_shadow, action as equity_shadow_action, reconcile as reconcile_equity_shadow
 from services.trading_risk_policy import RiskLimits, market_risk_overview
 from services.trading_risk_review import review_risk
-from services.trading_settings import save_risk_limits
+from services.trading_settings import read_risk_settings, save_risk_limits
 from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings,account_deletion_dependencies,save_dashboard_visibility
 
 router = APIRouter(prefix='/trading')
@@ -104,50 +103,6 @@ def cognition_previews(x_quant_user_id:OwnerId,account_id:AccountId,job_id:UUID|
     return cognition_history(x_quant_user_id,account_id,str(job_id) if job_id else None)
 
 
-class EquityShadowAuto(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    account_id:int=Field(gt=0,le=2147483647)
-    enabled:bool
-
-
-@router.post('/equity-shadow-auto')
-def write_equity_shadow_auto(x_quant_user_id:OwnerId,draft:EquityShadowAuto):
-    from services.trading_plans.equity_shadow import set_auto
-    try:
-        return set_auto(x_quant_user_id,draft.account_id,draft.enabled)
-    except ValueError as error:
-        raise HTTPException(409,str(error)) from None
-
-
-@router.post('/equity-shadow-submit')
-def write_equity_shadow(x_quant_user_id:OwnerId,draft:EquityShadowIntent):
-    try:
-        return submit_equity_shadow(x_quant_user_id,draft)
-    except ValueError as error:
-        raise HTTPException(409,str(error)) from None
-
-
-@router.post('/equity-shadow-action')
-def write_equity_shadow_action(x_quant_user_id:OwnerId,draft:EquityShadowAction):
-    try:
-        return equity_shadow_action(x_quant_user_id,draft)
-    except ValueError as error:
-        raise HTTPException(409,str(error)) from None
-
-
-class EquityShadowReconcile(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    account_id:int=Field(gt=0,le=2147483647)
-
-
-@router.post('/equity-shadow-reconcile')
-def write_equity_shadow_reconcile(x_quant_user_id:OwnerId,draft:EquityShadowReconcile):
-    try:
-        return reconcile_equity_shadow(x_quant_user_id,draft.account_id)
-    except ValueError as error:
-        raise HTTPException(409,str(error)) from None
-
-
 @router.get('/equity-review')
 def read_equity_review(x_quant_user_id:OwnerId,account_id:AccountId,plan_id:UUID):
     from services.trading_plans.shadow_portfolio import read_equity_review as read_review
@@ -159,11 +114,8 @@ def read_equity_review(x_quant_user_id:OwnerId,account_id:AccountId,plan_id:UUID
 
 @router.get('/equity-portfolio')
 def read_equity_portfolio(x_quant_user_id:OwnerId,account_id:AccountId,market_type:Literal['US_EQUITY']):
-    from services.trading_plans.shadow_portfolio import read_equity_shadow_portfolio
-    try:
-        return read_equity_shadow_portfolio(x_quant_user_id,account_id)
-    except ValueError as error:
-        raise HTTPException(409,str(error)) from None
+    from services.trading_plans.shadow_portfolio import read_equity_history
+    return read_equity_history(x_quant_user_id, account_id)
 
 
 @router.get('/portfolio')
@@ -241,6 +193,12 @@ def read_market_risk(x_quant_user_id:OwnerId,market_type:Literal['CRYPTO','US_EQ
 @router.get('/risk')
 def read_risk(x_quant_user_id: OwnerId, account_id: AccountId):
     return risk(x_quant_user_id, account_id)
+
+
+@router.get('/risk-settings')
+def get_risk_settings(x_quant_user_id: OwnerId, account_id: AccountId,
+                      market_type: Literal['CRYPTO', 'US_EQUITY'] = 'CRYPTO'):
+    return read_risk_settings(x_quant_user_id, account_id, market_type)
 
 
 @router.post('/risk-settings')

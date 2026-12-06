@@ -377,6 +377,9 @@ export interface QuantMarketCapitalObservation {
   };
   orders_authorized:false;
   manual_orders:"observe_only";
+  recent_fills?: {fill_id:string;symbol:string;at:number;quantity:Money;price:Money;fee:Money;fee_currency:string|null;
+    venue_realized_pnl:Money;venue_closed_pnl:Money;pnl_currency:string|null}[];
+  recent_funding?: {venue:string;symbol:string;transaction_id:string|null;at_ms:number;currency:string|null;amount:Money}[];
   identities:{
     venue:string;account_ids:number[];verified_account_ids?:number[];markets:QuantMarketType[];
     status:"partial"|"unavailable";orders_authorized:false;observed_at?:number;

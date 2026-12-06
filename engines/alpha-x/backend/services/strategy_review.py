@@ -45,7 +45,7 @@ class ApprovalPolicy(Strict):
 
 
 class ReviewOutput(Strict):
-    decision: Literal['PASS_SHADOW', 'PASS_LIVE_ELIGIBLE', 'REVISE', 'REJECT', 'INSUFFICIENT_EVIDENCE']
+    decision: Literal['PASS_SHADOW', 'PASS_RESEARCH', 'PASS_LIVE_ELIGIBLE', 'REVISE', 'REJECT', 'INSUFFICIENT_EVIDENCE']
     rationale: str = Field(min_length=1, max_length=6000)
     objections: list[str] = Field(max_length=20)
     requested_checks: list[str] = Field(max_length=10)
@@ -204,12 +204,10 @@ def _equity_evidence(connection, owner, account, version_id, *, lock=False):
     report = version.report or {}
     segment = report.get('segments', {}).get('rolling_replay')
     blockers = []
-    if version.execution_mode != 'SHADOW' or version.engine_type != 'FACTOR_DRIVEN':
-        blockers.append('EQUITY_SHADOW_ACCOUNT_REQUIRED')
+    if version.engine_type != 'FACTOR_DRIVEN':
+        blockers.append('EQUITY_RESEARCH_ACCOUNT_UNAVAILABLE')
     if account_research_fenced(connection, account):
         blockers.append('RESEARCH_ACCOUNT_FENCED')
-    if policy.shadow_required:
-        blockers.append('ACCOUNT_POLICY_REQUIRES_OBSERVED_SHADOW_TRADES')
     if version.version_state not in {'BACKTESTED', 'APPROVED'} or version.evaluation_state != 'SUPPORTED':
         blockers.append('REVIEW_VALIDATION_REQUIRED')
     if digest(version.definition) != version.definition_hash or version.strategy_hash != version.definition_hash:
@@ -335,7 +333,7 @@ def equity_live_review_evidence(connection, owner, account, version_id, *, evide
         ORDER BY exposure.created_at,exposure.id LIMIT 1
     """), values).mappings().one_or_none()
     oos_blockers = _equity_oos_blockers(evidence, row, int(time.time()))
-    blockers = [reason for reason in evidence['blockers'] if reason != 'EQUITY_SHADOW_ACCOUNT_REQUIRED']
+    blockers = list(evidence['blockers'])
     if (evidence['execution_mode'] != 'LIVE' or evidence['engine_type'] != 'FACTOR_DRIVEN'
             or evidence['is_active'] != 'true'):
         blockers.append('EQUITY_LIVE_ACCOUNT_REQUIRED')
@@ -386,7 +384,7 @@ def equity_readiness(owner, account, version_id):
             'instrument_id': evidence['definition']['instrument_id'], 'version_state': evidence['version_state'],
             'evaluation_id': evidence['evaluation_id'], 'gate_blockers': evidence['blockers'],
             'can_submit': configured and not evidence['blockers'], 'dispatcher_configured': configured,
-            'approval_scope': 'SHADOW', 'orders_authorized': False, 'metrics': evidence['metrics'],
+            'approval_scope': 'RESEARCH', 'orders_authorized': False, 'metrics': evidence['metrics'],
             'live_admission': live,
             'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
             'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
@@ -394,14 +392,14 @@ def equity_readiness(owner, account, version_id):
                        'baseline', 'benchmark_baseline', 'quote_conversion')} if report else None}
 
 
-def _review_evidence(connection, owner, account, version_id, *, market_type, live_evidence_hash, lock=False):
+def _review_evidence(connection, owner, account, version_id, *, market_type, formal, lock=False):
     args = {'account': account, 'owner': owner}
-    if live_evidence_hash is not None and lock:
+    if formal and lock:
         connection.execute(text("""
             SELECT id FROM accounts WHERE id=:account AND user_id=:owner FOR UPDATE
         """), args)
     evidence = _evidence(connection, owner, account, version_id, lock=lock, market_type=market_type)
-    if live_evidence_hash is None:
+    if not formal:
         return evidence
     live = equity_live_review_evidence(connection, owner, account, version_id, evidence=evidence)
     blockers = list(live['blockers']) if live['state'] == 'BLOCKED' else []
@@ -415,14 +413,15 @@ def _review_evidence(connection, owner, account, version_id, *, market_type, liv
 
 
 def submit_review(owner, account, version_id, *, automatic=False, expected_evaluation=None, market_type='CRYPTO',
-                  live_evidence_hash=None):
-    if live_evidence_hash is not None and (market_type != 'US_EQUITY' or automatic):
+                  live_evidence_hash=None, formal=False):
+    formal = formal or live_evidence_hash is not None
+    if formal and (market_type != 'US_EQUITY' or automatic):
         raise ValueError('EQUITY_FORMAL_REVIEW_REQUIRES_EXPLICIT_REQUEST')
     if not owns_ecosystem_dispatch():
         raise ValueError('ECOSYSTEM_DISPATCH_DISABLED')
     with strategy_write_engine().begin() as connection:
         evidence = _review_evidence(connection, owner, account, version_id, lock=True, market_type=market_type,
-                                    live_evidence_hash=live_evidence_hash)
+                                    formal=formal)
         if expected_evaluation is not None and evidence['evaluation_id']!=expected_evaluation:
             return {'state':'UNAVAILABLE','gate_blockers':['CURRENT_EVALUATION_CHANGED']}
         if expected_evaluation is not None and live_evidence_hash is None and not connection.execute(text("""
@@ -436,6 +435,8 @@ def submit_review(owner, account, version_id, *, automatic=False, expected_evalu
             return {'state': 'UNAVAILABLE', 'gate_blockers': evidence['blockers']}
         if live_evidence_hash is not None and evidence['formal_review_evidence']['evidence_hash'] != live_evidence_hash:
             return {'state': 'UNAVAILABLE', 'gate_blockers': ['EQUITY_FORMAL_LIVE_EVIDENCE_CHANGED']}
+        if formal:
+            live_evidence_hash = evidence['formal_review_evidence']['evidence_hash']
         args = {'id': str(uuid4()), 'owner': owner, 'account': account, 'version': version_id,
                 'definition': evidence['definition_hash'], 'evaluation': evidence['evaluation_id'],
                 'evaluation_hash': digest(evidence['report']), 'policy': live_evidence_hash or evidence['bundle_hash'], 'now': _clock()}
@@ -571,7 +572,7 @@ def _binding_blockers(job, evidence):
 def _approve(connection, evidence, args):
     equity = evidence.get('market_type') == 'US_EQUITY'
     receipt = evidence.get('formal_review_evidence')
-    admission_state = 'LIVE_ELIGIBLE' if receipt else 'SHADOW_PROBATION'
+    admission_state = 'LIVE_ELIGIBLE' if receipt else None if equity else 'SHADOW_PROBATION'
     prior_state = 'BACKTESTED' if equity else 'SHADOW_VALIDATED'
     updated = connection.execute(text("""
         UPDATE adaptive_strategy_versions SET state='APPROVED',approved_at=:stamp
@@ -585,13 +586,14 @@ def _approve(connection, evidence, args):
         proof['evaluation_id'] = evidence['evaluation_id']
     if receipt:
         proof.update(equity_live_review=receipt, orders_authorized=False)
-    connection.execute(text("""
-        INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
-        VALUES (:id,:account,:version,:admission_state,CAST(:proof AS json),:stamp)
-        ON CONFLICT (account_id,strategy_version_id) DO UPDATE
-        SET state=EXCLUDED.state,evidence=EXCLUDED.evidence,updated_at=EXCLUDED.updated_at
-        WHERE adaptive_execution_admissions.evidence ->> 'review_id' IS DISTINCT FROM :review
-    """), {**args, 'id': str(uuid4()), 'admission_state': admission_state, 'proof': canonical_json(proof)})
+    if admission_state:
+        connection.execute(text("""
+            INSERT INTO adaptive_execution_admissions (id,account_id,strategy_version_id,state,evidence,updated_at)
+            VALUES (:id,:account,:version,:admission_state,CAST(:proof AS json),:stamp)
+            ON CONFLICT (account_id,strategy_version_id) DO UPDATE
+            SET state=EXCLUDED.state,evidence=EXCLUDED.evidence,updated_at=EXCLUDED.updated_at
+            WHERE adaptive_execution_admissions.evidence ->> 'review_id' IS DISTINCT FROM :review
+        """), {**args, 'id': str(uuid4()), 'admission_state': admission_state, 'proof': canonical_json(proof)})
     for topic in ((evidence['topic'],) if equity else TOPIC_KEYS):
         connection.execute(text('''
             INSERT INTO adaptive_strategy_pool_seats (id,account_id,owner_id,topic_key,revision,created_at,updated_at)
@@ -634,6 +636,7 @@ def _evaluate(job, evidence, turns):
              'research_job_id': report['research_job_id'], 'report': report_summary, 'metrics': evidence['metrics']}
     known = {facts['strategy_version_id'], facts['evaluation_id'], facts['research_job_id']}
     formal = evidence.get('formal_review_evidence')
+    pass_decision = 'PASS_LIVE_ELIGIBLE' if formal else 'PASS_RESEARCH' if equity else 'PASS_SHADOW'
     if formal:
         holdout = evidence['holdout']
         facts['formal_live_review'] = {**formal, 'metrics': holdout['segments']['oos']['metrics'],
@@ -651,16 +654,16 @@ def _evaluate(job, evidence, turns):
                 'Record limitations and unresolved checks explicitly. A model opinion cannot grant live execution. '
                  + ('For formal US_EQUITY eligibility, only PASS_LIVE_ELIGIBLE is an allowed pass. '
                     'Cite the holdout job and assess the out-of-sample performance and costs.' if formal else
-                    'Only PASS_SHADOW is an allowed pass for this US_EQUITY review.' if equity else ''),
+                    'Only PASS_RESEARCH is an allowed pass for this US_EQUITY review.' if equity else ''),
                 {**facts, 'discussion': turns}, ReviewOutput.model_json_schema(), remaining,
                 business_ref={'module': 'quant', 'kind': 'strategy_review', 'id': review_id}, **scope)
             output = ReviewOutput.model_validate(output).model_dump()
-            if formal and (output['decision'] == 'PASS_SHADOW' or (
+            if formal and (output['decision'] in {'PASS_SHADOW', 'PASS_RESEARCH'} or (
                     output['decision'] == 'PASS_LIVE_ELIGIBLE' and formal['holdout_job_id'] not in output['evidence_refs'])):
                 output = {**output, 'decision': 'INSUFFICIENT_EVIDENCE',
                           'gate_blockers': ['EQUITY_FORMAL_HOLDOUT_REVIEW_REQUIRED']}
-            elif equity and not formal and output['decision'] == 'PASS_LIVE_ELIGIBLE':
-                output = {**output, 'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': ['EQUITY_REVIEW_SHADOW_ONLY']}
+            elif output['decision'].startswith('PASS_') and output['decision'] != pass_decision:
+                output = {**output, 'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': ['REVIEW_SCOPE_MISMATCH']}
             if not set(output['evidence_refs']) <= known:
                 raise ValueError('REVIEW_EVIDENCE_REFERENCE_INVALID')
             remaining -= receipt['charged_tokens']
@@ -669,7 +672,7 @@ def _evaluate(job, evidence, turns):
             decision = output
             if output['decision'] in {'REJECT','INSUFFICIENT_EVIDENCE'}:
                 break
-            if output['decision'] in {'PASS_SHADOW','PASS_LIVE_ELIGIBLE'} and not output['objections'] and not output['requested_checks']:
+            if output['decision'] == pass_decision and not output['objections'] and not output['requested_checks']:
                 break
             decision = {**output,'gate_blockers':['UNRESOLVED_REVIEW_OBJECTIONS']}
             if remaining < 500:
@@ -713,7 +716,7 @@ def run_review_once():
     try:
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
             evidence = _review_evidence(connection, owner, account, version, market_type=market_type,
-                                        live_evidence_hash=live_evidence_hash)
+                                        formal=live_evidence_hash is not None)
         blockers = _binding_blockers(job, evidence)
         decision = ({'decision': 'INSUFFICIENT_EVIDENCE', 'gate_blockers': blockers} if blockers
                     else _evaluate(job, evidence, turns))
@@ -737,10 +740,10 @@ def run_review_once():
             return True
         args.update(now=int(time.time()), stamp=_clock())
         state = 'FAILED' if error else 'REVISION_REQUIRED' if decision['decision'] == 'REVISE' else 'REJECTED'
-        if decision['decision'] in {'PASS_SHADOW', 'PASS_LIVE_ELIGIBLE'} and not decision.get('gate_blockers'):
+        if decision['decision'] in {'PASS_SHADOW', 'PASS_RESEARCH', 'PASS_LIVE_ELIGIBLE'} and not decision.get('gate_blockers'):
             try:
                 evidence = _review_evidence(connection, owner, account, version, lock=True, market_type=market_type,
-                                            live_evidence_hash=live_evidence_hash)
+                                            formal=live_evidence_hash is not None)
                 blockers = _binding_blockers(job, evidence)
                 if blockers:
                     decision['gate_blockers'] = blockers

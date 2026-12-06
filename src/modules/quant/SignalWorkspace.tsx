@@ -6,9 +6,10 @@ import type {
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import { MarketChart } from "./MarketChart";
+import { EquityCandlesChart, MarketChart } from "./MarketChart";
+import { useQuantMarket } from "./location";
 import { AssistantReports } from "./AssistantReports";
-import type { QuantMarketChart, QuantPeriod } from "../../../shared/quant-market";
+import type { QuantEquityInstrumentData, QuantMarketChart, QuantPeriod } from "../../../shared/quant-market";
 import { QuantKpiTile, QuantPageBanner } from "./quant-ui";
 
 const CATALOG = ["signals", "pools"] as const;
@@ -27,7 +28,9 @@ type SignalBindings={items:Array<{account_id:number;name:string;signal_pool_ids:
 type AnalysisResult = MutationResult & { sample_count?: number; statistics?: Record<string, number> };
 
 export function SignalWorkspace() {
-  const [venue, setVenue] = useState<QuantSignalVenue>("hyperliquid");
+  const market = useQuantMarket();
+  const equity = market === "US_EQUITY";
+  const [venue, setVenue] = useState<QuantSignalVenue>(equity ? "binance" : "hyperliquid");
   const [symbol, setSymbol] = useState("");
   const [revision, refresh] = useState(0);
   const [page, setPage] = useState(0);
@@ -39,14 +42,16 @@ export function SignalWorkspace() {
   const limit = 30;
   const normalized = symbol.trim().toUpperCase();
   const valid = normalized === "" || /^[A-Z0-9][A-Z0-9:._/-]{0,19}$/.test(normalized);
-  const catalog = useQuantQuery<QuantSignalCatalog>("/api/quant/signals/catalog", revision, CATALOG);
-  const historyQuery = new URLSearchParams({ source: venue, limit: String(limit), offset: String(page * limit) });
+  const catalog = useQuantQuery<QuantSignalCatalog>(`/api/quant/signals/catalog?market_type=${market}`, revision, CATALOG);
+  const baselines = catalog?.data?.baselines?.[venue];
+  const baseline = baselines?.[normalized];
+  const historyQuery = new URLSearchParams({ market_type: market, source: venue, limit: String(limit), offset: String(page * limit) });
   if (normalized) historyQuery.set("symbol", normalized);
   const history = useQuantQuery<QuantPageResult<QuantSignalEvent>>(
     valid ? "/api/quant/signals/history?" + historyQuery : null, revision, HISTORY, 15_000);
-  const snapshot = useQuantQuery<QuantSignalState>("/api/quant/signals/states?source=" + venue, revision, STATES, 15_000);
+  const snapshot = useQuantQuery<QuantSignalState>(`/api/quant/signals/states?source=${venue}&market_type=${market}`, revision, STATES, 15_000);
   const wallet = useQuantQuery<{ state: string; last_event_at?: number | null }>(
-    venue === "hyperliquid" ? "/api/quant/signals/wallet-status" : null, revision, STATES, 15_000);
+    !equity && venue === "hyperliquid" ? "/api/quant/signals/wallet-status" : null, revision, STATES, 15_000);
   const walletStates: Record<string, string> = {
     connected: tr("Connected", "已连接", "已連線"),
     connecting: tr("Connecting…", "正在连接…", "正在連線…"),
@@ -57,10 +62,10 @@ export function SignalWorkspace() {
   };
   const [statTarget,setStatTarget]=useState("");
   const selectedStat=statTarget.split(":");
-  const statsQuery=new URLSearchParams({source:venue,...(normalized?{symbol:normalized}:{}),
+  const statsQuery=new URLSearchParams({market_type:market,source:venue,...(normalized?{symbol:normalized}:{}),
     ...(selectedStat[1]?{[selectedStat[0]==="pool"?"pool_id":"signal_id"]:selectedStat[1]}:{})});
   const stats=useQuantQuery<SignalStatistics>(valid?"/api/quant/signals/statistics?"+statsQuery:null,revision,HISTORY,60_000);
-  const bindings=useQuantQuery<SignalBindings>("/api/quant/signals/account-bindings?source="+venue,revision,HISTORY);
+  const bindings=useQuantQuery<SignalBindings>(equity ? null : "/api/quant/signals/account-bindings?source="+venue,revision,HISTORY);
   const definitions = catalog?.data?.signals.filter((item) => item.exchange === venue) ?? [];
   const pools = catalog?.data?.pools.filter((item) => item.exchange === venue) ?? [];
 
@@ -91,13 +96,16 @@ export function SignalWorkspace() {
     <div className="qx-card flex flex-wrap gap-3 p-3.5">
       <label className={LABEL}>{tr("Exchange", "交易所", "交易所")}
         <select className={CONTROL} value={venue}
-          onChange={(event) => { setStatTarget("");setVenue(event.target.value as QuantSignalVenue); setPage(0); }}>
+          onChange={(event) => { setStatTarget("");setVenue(event.target.value as QuantSignalVenue); if (equity) setSymbol(""); setPage(0); }}>
           <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
         </select>
       </label>
       <label className={LABEL}>{tr("Symbol", "标的", "標的")}
-        <input className={CONTROL} name="signalSymbol" autoComplete="off" maxLength={20} spellCheck={false} value={symbol} aria-invalid={!valid}
-          onChange={(event) => { setSymbol(event.target.value); setPage(0); }} />
+        {equity ? <select className={CONTROL} value={symbol} onChange={(event) => { setSymbol(event.target.value); setPage(0); }}>
+          <option value="">{tr("All symbols", "全部标的", "全部標的")}</option>
+          {Object.entries(baselines ?? {}).map(([key, item]) => <option key={key} value={key}>{item.venue_symbol}</option>)}
+        </select> : <input className={CONTROL} name="signalSymbol" autoComplete="off" maxLength={20} spellCheck={false} value={symbol} aria-invalid={!valid}
+          onChange={(event) => { setSymbol(event.target.value); setPage(0); }} />}
       </label>
     </div>
     {!valid && <p role="alert" className="text-sm text-danger">{tr("Enter a valid symbol.", "请输入有效标的。", "請輸入有效標的。")}</p>}
@@ -105,16 +113,17 @@ export function SignalWorkspace() {
     {!catalog && <p className="text-sm text-ink-secondary" role="status">{t("factor.loading")}</p>}
     {catalog?.data && <SignalConfiguration key={venue} tr={tr} venue={venue} definitions={definitions}
       pools={pools} changed={() => refresh((value) => value + 1)} />}
-    {venue === "hyperliquid" && <p className="text-sm text-ink-secondary" role="status">
+    {!equity && venue === "hyperliquid" && <p className="text-sm text-ink-secondary" role="status">
       {tr("Wallet tracking", "钱包追踪", "錢包追蹤")}{" · "}
       {wallet?.error ?? walletStates[wallet?.data?.state ?? "unknown"] ?? wallet?.data?.state}
       {!!wallet?.data?.last_event_at && <>{" · "}
         <time dateTime={new Date(wallet.data.last_event_at * 1000).toISOString()}>{dates.format(wallet.data.last_event_at * 1000)}</time>
       </>}
     </p>}
-    {catalog?.data && valid && normalized && <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
+    {catalog?.data && valid && normalized && (!equity || baseline) && <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
+      instrumentId={baseline?.instrument_id}
       definitions={definitions} pools={pools.filter((item) => item.source_type === "market_signals")} />}
-    {valid&&normalized&&<AssistantReports kind="signal" source={venue} symbol={normalized} onSaved={()=>refresh(n=>n+1)}/>}
+    {!equity&&valid&&normalized&&<AssistantReports kind="signal" source={venue} symbol={normalized} onSaved={()=>refresh(n=>n+1)}/>}
     <section className={SECTION}>
       <h3 className="font-semibold">{tr("Seven-day trigger statistics","最近七日触发统计","最近七日觸發統計")}</h3>
       <select className={CONTROL} aria-label={tr("Filter signal","筛选信号","篩選訊號")} value={statTarget} onChange={event=>setStatTarget(event.target.value)}>
@@ -131,7 +140,7 @@ export function SignalWorkspace() {
         <p className="text-xs text-ink-secondary">{tr("UTC days. No forward return is estimated.","按 UTC 日统计，不估算未来收益。","按 UTC 日統計，不估算未來收益。")}</p>
       </>}
     </section>
-    <section className={SECTION}>
+    {!equity && <section className={SECTION}>
       <h3 className="font-semibold">{tr("Account signal pool bindings","账户信号池关联","帳戶訊號池關聯")}</h3>
       <p className="text-xs text-ink-secondary">{tr("Classic execution remains with Alpha-X. Edit bindings in AI Trader settings.","Classic 执行仍归 Alpha-X，关联配置在 AI Trader 中修改。","Classic 執行仍歸 Alpha-X，關聯設定在 AI Trader 中修改。")}</p>
       {bindings?.error&&<p className="text-danger text-sm">{bindings.error}</p>}
@@ -139,7 +148,7 @@ export function SignalWorkspace() {
         <strong>{item.name}</strong> · {item.signal_pool_ids.map(id=>pools.find(pool=>pool.id===id)?.pool_name??String(id)).join(" / ")||"—"}
         <p className="text-xs text-ink-secondary">{item.trigger_interval}s · {item.price_threshold} · {item.enabled==="true"?tr("Enabled","已启用","已啟用"):tr("Disabled","已停用","已停用")}</p>
       </div>)}
-    </section>
+    </section>}
     <details className={SECTION}>
       <summary className="cursor-pointer font-semibold text-ink">{tr("Current conditions", "当前触发状态", "目前觸發狀態")}</summary>
       {snapshot?.error && <p role="alert" className="text-sm text-danger">{snapshot.error}</p>}
@@ -197,6 +206,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
   tr: Language; venue: QuantSignalVenue; definitions: QuantSignalDefinition[]; pools: QuantSignalPool[];
   changed: () => void;
 }) {
+  const market = useQuantMarket();
   const [kind, setKind] = useState<"signal" | "pool" | "wallet">("signal");
   const [id, setId] = useState<number>();
   const [name, setName] = useState("");
@@ -235,7 +245,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
   async function mutate(path: string, body: object) {
     setBusy(true); setError(""); setStatus("");
     try {
-      const result = await api<MutationResult>("/api/quant/signals/" + path, { method: "POST", body: JSON.stringify(body) });
+      const result = await api<MutationResult>("/api/quant/signals/" + path, { method: "POST", body: JSON.stringify({ ...body, market_type: market }) });
       if (result.state === "UNAVAILABLE") setError(result.reason ?? t("quant.unavailable"));
       else {
         if (result.state === "DELETED") clear(kind);
@@ -277,7 +287,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       <div className="flex flex-wrap gap-2">
         <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("signal")}>{tr("New signal", "新建信号", "新增訊號")}</button>
         <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("pool")}>{tr("New pool", "新建信号池", "新增訊號池")}</button>
-        {venue === "hyperliquid" && <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("wallet")}>
+        {market === "CRYPTO" && venue === "hyperliquid" && <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("wallet")}>
           {tr("New wallet pool", "新建钱包信号池", "新增錢包訊號池")}
         </button>}
       </div>
@@ -364,9 +374,11 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
   </section>;
 }
 
-function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
+function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId }: {
   tr: Language; venue: QuantSignalVenue; symbol: string; definitions: QuantSignalDefinition[]; pools: QuantSignalPool[];
+  instrumentId?: string;
 }) {
+  const market = useQuantMarket();
   const [metric, setMetric] = useState("cvd");
   const [period, setPeriod] = useState("15m");
   const [days, setDays] = useState("1");
@@ -379,10 +391,15 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
   const count=replay?.items?.length??0;
   const [chartEnd,setChartEnd]=useState<number|null>(null);
   const chartPeriod:QuantPeriod=Number(days)>7?"4h":Number(days)>3?"1h":"15m";
-  const chart=useQuantQuery<QuantMarketChart>(chartEnd!==null?"/api/quant/market/chart?"+new URLSearchParams({source:venue,symbol,period:chartPeriod,end_time:String(chartEnd)}):null,0,CHART_ROWS);
+  const chart=useQuantQuery<QuantMarketChart>(chartEnd!==null&&!instrumentId?"/api/quant/market/chart?"+new URLSearchParams({source:venue,symbol,period:chartPeriod,end_time:String(chartEnd)}):null,0,CHART_ROWS);
   const shownEvents=replay?.items?.slice(0,cursor===null?undefined:cursor+1)??[];
   const width=chartPeriod==="4h"?14400:chartPeriod==="1h"?3600:900;
   const cutoff=cursor===null?chartEnd:replay?.items?.[cursor]?.time??chartEnd;
+  const equityChart = useQuantQuery<QuantEquityInstrumentData>(
+    instrumentId && chartEnd !== null ? "/api/quant/market/instrument-data?" + new URLSearchParams({
+      market_type: "US_EQUITY", instrument_id: instrumentId, end_time: String(chartEnd), minutes: "1440",
+    }) : null, 0, ["klines", "flows"] as const,
+  );
   const visibleBars=chart?.data?.klines.filter(bar=>cutoff!==null&&bar.timestamp+width<=cutoff)??[];
 
   useEffect(()=>{if(!playing||cursor===null||cursor>=count-1)return;const timer=setTimeout(()=>setCursor(cursor+1),1000/speed);return()=>clearTimeout(timer);},[playing,cursor,count,speed]);
@@ -396,11 +413,11 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
     setBusy(action); setError("");
     const end = Math.floor(Date.now() / 1000) - 5;
     const start = end - Number(days) * 86400;
-    const scope = { symbol, source: venue, start, end };
+    const scope = { symbol, source: venue, start, end, market_type: market };
     try {
       if (action === "analysis") {
         setAnalysis(undefined);
-        const query = new URLSearchParams({ symbol, source: venue, start: String(start), end: String(end), metric, period });
+        const query = new URLSearchParams({ symbol, source: venue, start: String(start), end: String(end), metric, period, market_type: market });
         setAnalysis(await api<AnalysisResult>("/api/quant/signals/analysis?" + query, { timeoutMs: 40_000 }));
       } else {
         setReplay(undefined);setChartEnd(null);setPlaying(false);setCursor(null);
@@ -463,6 +480,12 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools }: {
         <span>{cursor===null?count:cursor+1}/{count}</span>
       </div>}
       {chart?.error&&<p className="text-sm text-danger">{chart.error}</p>}
+      {equityChart?.error && <p className="text-sm text-danger">{equityChart.error}</p>}
+      {equityChart?.data && cutoff !== null && <EquityCandlesChart
+        klines={equityChart.data.klines.filter((bar) => bar.timestamp + 60 <= cutoff)}
+        flows={equityChart.data.flows.filter((row) => row.timestamp + 60 <= cutoff)}
+        locale={intlLocale()} onInspect={ignoreInspect}
+        label={tr("Benchmark candles (last 24 hours)", "基准 K 线（最近 24 小时）", "基準 K 線（最近 24 小時）")} />}
       {chart?.data&&visibleBars.length>0&&<MarketChart data={{...chart.data,klines:visibleBars,indicators:{},cvd:[]}}
         type="candles" overlays={[]} markers={false} log={false} levels={[]} onInspect={ignoreInspect}
         label={tr("Closed signal replay chart","闭合信号回放行情","閉合訊號回放行情")} locale={intlLocale()} signalTimes={shownEvents.map(item=>item.time)}/>}

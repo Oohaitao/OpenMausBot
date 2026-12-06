@@ -192,8 +192,8 @@ def run_equity_research(connection, request, snapshot, job):
                                           request.instrument_id, **memory_scope)
             if memory['status'] != 'DISABLED':
                 reflection = recall_equity_memory(job['owner_id'], job['account_id'], 'reflection',
-                                                 request.instrument_id, **memory_scope)
-                memory['prior_shadow_lessons'] = reflection['items']
+                                                  request.instrument_id, **memory_scope)
+                memory['historical_reflection'] = reflection['items']
             facts = {**scope, 'hypothesis': request.research_goal, 'topic': snapshot['topic'],
                      'instrument': product, **baselines, 'window': [request.start, request.end], 'risk': snapshot['risk'],
                      'factor_evidence': [{**series, 'items': series['items'][-24:]} for series in evidence['series']],

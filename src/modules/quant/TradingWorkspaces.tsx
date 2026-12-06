@@ -415,7 +415,6 @@ function PortfolioAssets({data,source,select}: {
   return <div>
     <div className="q-statusline">
       <span className="q-status-tag"><i/>{engineType(data.account.engine_type)}</span>
-      <span>{t("trading.executionMode")} <b>{executionMode(data.account.execution_mode)}</b></span>
       <span>{t("trading.autoTrading")} <b>{status(data.account.auto_trading_enabled)}</b></span>
       <span>{t("trading.initialCapital")} <b>{money(data.account.initial_capital)}</b></span>
       <span>{t("trading.frozenCash")} <b>{money(data.account.frozen_cash)}</b></span>
@@ -479,9 +478,9 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
     <QueryStatus error={overview?.error} loading={!overview}/>
     <label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={all} onChange={event=>setAll(event.target.checked)}/>{t("trading.showHiddenAccounts")}</label>
     <p className="text-xs text-ink-secondary">{t("trading.separateEquityHelp")}</p>
-    {data && <Records columns={["quant.account","trading.executionMode","trading.ledger","trading.binanceEquity","trading.hyperliquidEquity"]}
+    {data && <Records columns={["quant.account","trading.ledger","trading.binanceEquity","trading.hyperliquidEquity"]}
       records={data.items.filter(item=>all||item.show_on_dashboard).map(item=>({key:item.id,cells:[
-        <button className="text-start underline underline-offset-2" onClick={()=>select(String(item.id))}>{item.name}</button>,executionMode(item.execution_mode),
+        <button className="text-start underline underline-offset-2" onClick={()=>select(String(item.id))}>{item.name}</button>,
         ...(["ledger","binance","hyperliquid"] as const).map(source=><div key={source}>
           <div>{formatNumber(item.equity[source]?.equity)}</div><time className="text-xs text-ink-secondary">{formatTime(item.equity[source]?.observed_at)}</time>
         </div>)
@@ -598,7 +597,7 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
                   <>
                     <AllAccountOverview revision={workspace.revision} select={(id) => { workspace.selectAccount(id); setRecordTab("positions"); }} />
                     <Panel title="trading.accountStatus"><Fields fields={[
-                      ["trading.engineType", engineType(data.account.engine_type)], ["trading.executionMode", executionMode(data.account.execution_mode)],
+                      ["trading.engineType", engineType(data.account.engine_type)],
                       ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
                       ["trading.initialCapital", formatNumber(data.account.initial_capital)], ["trading.ledgerCash", formatNumber(data.account.current_cash)],
                       ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
@@ -614,7 +613,6 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
                 <Panel title="trading.accountStatus">
                   <Fields fields={[
                     ["trading.engineType", engineType(data.account.engine_type)],
-                    ["trading.executionMode", executionMode(data.account.execution_mode)],
                     ["trading.autoTrading", status(data.account.auto_trading_enabled)],
                     ["trading.ledgerCash", formatNumber(data.account.current_cash)],
                     ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
@@ -693,7 +691,7 @@ export function TraderWorkspace() {
       <AccountLinks accountId={data.account.id}/>
       <Panel title="trading.accountStatus">
         <Fields fields={[
-          ["trading.engineType", engineType(data.account.engine_type)], ["trading.executionMode", executionMode(data.account.execution_mode)],
+          ["trading.engineType", engineType(data.account.engine_type)],
           ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
           ["trading.maxLeverage", formatNumber(data.account.max_leverage)], ["trading.defaultLeverage", formatNumber(data.account.default_leverage)],
         ]} />
@@ -1372,7 +1370,7 @@ function ConnectionProbe({ id }: { id: number }) {
   </div>;
 }
 
-function ConnectionEditor({ connection, preferredSource, onSaved }: {
+export function ConnectionEditor({ connection, preferredSource, onSaved }: {
   connection?: TradingConnection; preferredSource: string; onSaved: (id: number) => void;
 }) {
   const [exchange, selectExchange] = useState<QuantSource>(connection?.exchange ?? (preferredSource === "binance" ? "binance" : "hyperliquid"));
@@ -1618,7 +1616,6 @@ export function RiskWorkspace() {
         <Fields fields={[
           ["trading.engineType", engineType(data.engine_type)],
           ["trading.source",venue(data.risk_source??null)],
-          ["trading.executionMode",executionMode(data.execution_mode)],
           ["trading.reportedReady", data.heartbeat && status(data.heartbeat.reported_ready)],
           ["trading.latestHeartbeat", formatTime(data.heartbeat?.completed_at)],
           ["trading.liveMandate", data.mandate && status(data.mandate.enabled)],
@@ -2169,8 +2166,6 @@ export function AttributionWorkspace() {
             item.attribution && <PlanAttribution attribution={item.attribution} />,
             <div className="min-w-40 space-y-2">
               <PlanEvents events={eventsByPlan.get(item.id) ?? []} />
-              {workspace.account && item.can_cancel && <CancelShadowPlan account={workspace.account.id}
-                plan={item} onCancelled={workspace.refresh} />}
             </div>,
           ] }))} />
       </Panel>
@@ -2204,50 +2199,6 @@ function PlanEvents({ events }: { events: TradingAttribution["plan_events"] }) {
         event.reason, event.revision, formatTime(event.occurred_at),
       ] }))} />
   </details>;
-}
-
-function CancelShadowPlan({ account, plan, onCancelled }: {
-  account: number; plan: TradingAttribution["plans"][number]; onCancelled: () => void;
-}) {
-  const button = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-
-  async function cancel() {
-    setPending(true);
-    setError("");
-    try {
-      await api("/api/quant/trading/cancel-entry", {
-        method: "POST", body: JSON.stringify({ account_id: account, id: plan.id,
-          expected_revision: plan.revision, reason: reason.trim() }),
-      });
-      setOpen(false);
-      onCancelled();
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return <>
-    <button type="button" ref={button} className={CONTROL + " whitespace-nowrap hover:bg-raised"} onClick={() => {
-      setReason(""); setError(""); setOpen(true);
-    }}>{t("trading.cancelShadowEntry")}</button>
-    <ConfirmDialog open={open} pending={pending} title={t("trading.cancelShadowEntry")} returnFocusRef={button}
-      confirmLabel={t("trading.cancelShadowEntry")} confirmDisabled={!reason.trim()} onConfirm={() => void cancel()}
-      onCancel={() => { if (!pending) setOpen(false); }}
-      body={<div className="space-y-2">
-        <p>{plan.symbol}</p>
-        <label className="grid gap-1">{t("trading.reason")}
-          <textarea className={CONTROL + " py-2"} rows={3} maxLength={1_200} disabled={pending}
-            value={reason} onChange={(event) => setReason(event.target.value)} />
-        </label>
-        {error && <p role="alert" className="text-danger">{error}</p>}
-      </div>} />
-  </>;
 }
 
 function PlanAttribution({ attribution }: { attribution: FillAttribution }) {

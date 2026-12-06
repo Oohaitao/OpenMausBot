@@ -21,7 +21,7 @@ def diagnostics(owner,account,since,limit,*,until=None,source=None,level=None,ke
     values={'owner':owner,'account':account,'since':since,'until':until,'limit':limit,'offset':offset,
         'source':source,'level':level,'keyword':keyword.casefold() if keyword else None}
     with read_engine().connect().execution_options(isolation_level="REPEATABLE READ") as connection:
-        require_owned_account(account,owner,connection=connection)
+        require_owned_account(account,owner,connection=connection,market_type=None)
         # Preserve original timestamps and references. Never export raw request, response, prompt or credentials.
         base="""
         WITH diagnostic AS (
@@ -173,7 +173,7 @@ def diagnostic_detail(owner,account,source,identifier):
     from fastapi import HTTPException
     from services.market_evidence import run_evidence,_safe_evidence
     with read_engine().connect() as connection:
-        require_owned_account(account,owner,connection=connection)
+        require_owned_account(account,owner,connection=connection,market_type=None)
         if source=='agent':
             return run_evidence(account,identifier)
         # Use only original persisted records. A diagnostic read must not probe a live venue.

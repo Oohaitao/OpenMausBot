@@ -142,6 +142,9 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
                     'usage_scope': receipt.get('usage_scope'), **({'scope': scope} if scope else {})}
             if state != 'running':
+                error = receipt.get('error')
+                if state == 'failed' and isinstance(error, str) and re.fullmatch(r'professional_[a-z0-9_]{1,80}', error):
+                    raise ValueError(error.upper())
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
             time.sleep(.5)
             receipt = exchange('GET', params={'task_id': task_id})

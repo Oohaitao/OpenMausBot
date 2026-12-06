@@ -9,7 +9,7 @@ import {
   type QuantMarketChart,
   type QuantMarketType,
 } from "../../../shared/quant-market";
-import type { QuantEquityShadowPortfolio, QuantMarketRisk } from "../../../shared/quant-trading";
+import type { QuantMarketCapitalObservation, QuantMarketRisk } from "../../../shared/quant-trading";
 import type { RobotVisualRole } from "../../../packages/phone-protocol/src/robot-visual";
 import { AgentRobotAvatar } from "@/components/AgentRobotAvatar";
 import type { MausState } from "@/lib/mascot";
@@ -42,7 +42,7 @@ const INSTRUMENT_LISTS = ["instruments"] as const;
 const CRYPTO_CATALOG_LISTS = ["sources", "symbols"] as const;
 const CHART_LISTS = ["klines"] as const;
 const EQUITY_DATA_LISTS = ["klines", "flows"] as const;
-const PORTFOLIO_LISTS = ["positions", "reservations", "orders", "fills", "blockers"] as const;
+const CAPITAL_LISTS = ["identities"] as const;
 const ACCOUNT_LISTS = ["accounts"] as const;
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-card px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
@@ -249,11 +249,11 @@ export function QuantAgentHall({
       : null,
     revision, EQUITY_DATA_LISTS, 30_000,
   );
-  const equityPortfolioQuery = useQuantQuery<QuantEquityShadowPortfolio>(
+  const equityCapitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
     market === "US_EQUITY" && activeAccount
-      ? `/api/quant/trading/equity-portfolio?market_type=US_EQUITY&account_id=${activeAccount.id}`
+      ? `/api/quant/trading/market-capital?account_id=${activeAccount.id}`
       : null,
-    revision, PORTFOLIO_LISTS, 30_000,
+    revision, CAPITAL_LISTS, 60_000,
   );
 
   const firstCryptoSource = cryptoCatalogQuery?.data?.source ?? cryptoCatalogQuery?.data?.sources[0];
@@ -344,23 +344,17 @@ export function QuantAgentHall({
   const activeBound = activeInstances.length > 0;
   const activeStatus = deriveVisualStatus(selectedRole, activePrimary?.latest_task_state, activeBound, hasSharedCollateral);
 
-  const equityPortfolio = equityPortfolioQuery?.data;
+  const equityCapital = equityCapitalQuery?.data;
   const riskAccount = risk?.accounts.find((a) => activeAccount && a.account_id === activeAccount.id) ?? risk?.accounts[0];
-  const headerCurrency = market === "US_EQUITY" ? (equityPortfolio?.currency ?? riskAccount?.ledger_currency ?? "USD") : riskAccount?.ledger_currency;
   const headerEquity = market === "US_EQUITY"
-    ? fmtUsd(equityPortfolio?.equity ?? riskAccount?.ledger_equity, headerCurrency)
-    : fmtUsd(riskAccount?.ledger_equity, headerCurrency);
+    ? fmtUsd(equityCapital?.physical_equity_usd)
+    : fmtUsd(riskAccount?.ledger_equity, riskAccount?.ledger_currency);
   const headerCash = market === "US_EQUITY"
-    ? fmtUsd(equityPortfolio?.cash ?? riskAccount?.ledger_cash, headerCurrency)
-    : fmtUsd(riskAccount?.ledger_cash, headerCurrency);
-  const rawMode = market === "US_EQUITY"
-    ? (equityPortfolio?.execution_mode ?? riskAccount?.execution_mode)
-    : riskAccount?.execution_mode;
-  const headerMode = !rawMode
-    ? "—"
-    : /SHADOW/i.test(rawMode)
-      ? tr("Guarded", "风控保护")
-      : rawMode;
+    ? fmtUsd(equityCapital?.observed_physical_capital?.observed_available_usd)
+    : fmtUsd(riskAccount?.ledger_cash, riskAccount?.ledger_currency);
+  const headerMode = riskAccount?.execution_mode === "LIVE"
+    ? tr("Live account", "交易所账户")
+    : tr("Guarded", "风控保护");
 
   const lockedBaselines = new Set(equityInstruments.flatMap((item) => item.baseline ? [item.baseline.instrument_id] : [])).size;
   const eligibleInstruments = equityInstruments.filter((item) => item.research_eligible === true);
@@ -393,11 +387,12 @@ export function QuantAgentHall({
       : "—");
 
   const wallPositions = market === "US_EQUITY"
-    ? (equityPortfolio?.positions.slice(0, 4).map((p) => ({
-      label: p.instrument_id.split("/").at(-1) ?? p.instrument_id,
-      qty: fmtNum(p.quantity, 4),
-      val: fmtUsd(p.unrealized_pnl_usd),
-    })) ?? [])
+    ? (equityCapital?.identities.flatMap((identity) => identity.positions ?? [])
+      .filter((position) => position.market_type === "US_EQUITY").slice(0, 4).map((position) => ({
+        label: position.venue_symbol,
+        qty: fmtNum(position.quantity, 4),
+        val: fmtUsd(position.gross_notional_usd),
+      })) ?? [])
     : (riskAccount?.ledger_positions.slice(0, 4).map((p) => ({
       label: p.symbol,
       qty: fmtNum(p.quantity, 4),
@@ -617,7 +612,7 @@ export function QuantAgentHall({
             </text>
             <text x="810" y="96" fill="#94a3b8" fontSize="8.5">
               {market === "US_EQUITY"
-                ? `${tr("Funding As Of", "资金费记账")}: ${fmtTime(equityPortfolio?.funding_accounting_as_of)}`
+                ? `${tr("Exchange observed at", "交易所观测时间")}: ${fmtTime(equityCapital?.as_of)}`
                 : `${tr("Scope", "市场域")}: CRYPTO`}
             </text>
             <text x="810" y="114" fill="#fbbf24" fontSize="8.5" fontFamily="ui-monospace, monospace">
