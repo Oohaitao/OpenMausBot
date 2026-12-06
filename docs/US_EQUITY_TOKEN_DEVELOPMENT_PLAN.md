@@ -6,22 +6,33 @@
 
 ## 0. V1.7 用户最终确认：P0 产品菜单与页面范围锁定（唯一执行方向）
 
-**生效：2026-12-06 09:46 UTC；基准 OpenMausBot main 57ebac445；历史原型参考 /app/Alpha-X Git 48e41c64ad941e50cf2906e3841457796eb9d96f。** 本节按照用户最新明确的十个菜单，完全覆盖 V1.6 及历史章节中“恢复全部历史页面”“最低覆盖范围”“继续盘点扩展”“行情中心”“稳如老狗”“SHADOW 模式”等冲突要求。只迁移指定业务页面，不恢复独立 Alpha-X 产品、品牌、登录、外壳或第二套引擎；历史文档保留事实，不作为新增页面需求。
+**生效：2026-12-06 09:46 UTC；基准 OpenMausBot main 57ebac445；历史原型参考 /app/Alpha-X Git 48e41c64ad941e50cf2906e3841457796eb9d96f。** 本节按照用户最新明确的十个菜单，完全覆盖 V1.6 及历史章节中“恢复全部历史页面”“最低覆盖范围”“继续盘点扩展”“行情中心”“稳如老狗”“SHADOW 模式”等冲突要求。仅在当前 OpenMausBot 源码上差异化整改指定业务页面，不恢复独立 Alpha-X 产品、品牌、登录、外壳或第二套引擎；历史文档保留事实，不作为新增页面需求。
+
+### 0.0 禁止推倒重做（本节最高优先级）
+
+用户明确：本次不是重新迁移工程，不是重写全部页面或后端。当前 main（f06f18ad1 及其后续提交）是唯一实现基线，历史原型只用于比对目标，不是新的代码基线。“完整”指最终页面布局、样式、交互和范围内已有业务功能完整，不指完整重写源码。
+
+- 已符合原型且可用的现有组件、接口、业务逻辑一律保留，不重复开发、不换架构、不为统一形式重构正常代码。
+- 对现有十项业务逐项比对实际源码：一致的保留；局部偏差直接原地修改；缺少且属于明确范围的交互或区块，优先复用历史组件/CSS 或现有组件，仅补差异；多余入口和重复组件直接合并或删除。不得另建全量替代页面、平行目录或第三套组件。
+- 交易中心直接保留当前智能体团队和 3D 大厅，仅调整菜单名称和归属，除实际缺陷外不重做。交易所复用现有组件并入系统设置，不重新开发连接管理；数据看板复用现有资产与事件接口。
+- 后端以当前已实现能力为基线，只修已知实际缺陷及前端必要契约，删除确属冗余的逻辑；不重新实现采集、因子、研究、回测、审批、资金结算、记忆及 Worker，不重建数据库、不重新配置已可用模型或服务、不删除历史数据。保持必要资金风控与现有实盘执行边界。
+- 删除独立行情页和 SHADOW 产品入口不等于删除后台行情数据或自动改变账户模式。只收敛确实废弃且无其他依赖的路径，禁止以此为由启动全量后端改造。
+- 开发过程中直接实施最小有效差异，不另做全面规划、重复迁移清单或新一轮全量验收体系。最终在本台账简要记录保留、修改、删除的实际差异及必要业务验证，集中一次交付。禁止用重写工作量作为成果。
 
 ### 0.1 最终菜单：严格限定十项，按用户给出的顺序
 
 | 序号 | 唯一菜单名称 | 当前路由/组件处理及唯一历史原型依据 |
 |---|---|---|
 | 1 | 交易中心 | 当前 trader、QuantAgentHall：保留现有智能体团队与 3D 虚拟交易大厅，遵循已确认机器人与透明曲面屏设计。名称统一为“交易中心”；不恢复 SteadyTrader/稳如老狗，不再另建 AI 交易员、智能体大厅或手动交易页面。 |
-| 2 | 宏观情报 | macro；完整迁移 strategy-lab/EcosystemWorkbench.tsx 的 MacroIntelligence 与 MacroEvidenceWorkbench.tsx、原有 CSS 和详情交互。 |
-| 3 | 因子策略实验室 | strategy；完整迁移 strategy-lab/StrategyLab.tsx 及 WorkflowOverview、AutonomousWorkbench、CandidateWorkspace、PythonLaboratory、FixedStrategyPool、验证回测、ApprovalWorkbench、ResearchHistory、PrototypeDashboard 对应的有效研究功能和 CSS。在同一个实验室工作台内保留必要的既有业务切换及详情；取消 Shadow / 实盘 模式页签，配置复用系统设置，不另设一级菜单。 |
-| 4 | 因子库 | factors；完整迁移 factor/FactorWorkspace.tsx 与原 CSS、因子列表、搜索、分析及详情操作。 |
-| 5 | 系统日志 | diagnostics 中实际日志能力；完整迁移 layout/SystemLogs.tsx、system-logs.css、搜索/分类/时间筛选与日志详情。技术诊断在这里按需展示，不另设诊断中心。 |
-| 6 | 归因分析 | attribution；完整迁移 analytics/AttributionAnalysis.tsx、attribution-workspace.css 与实际统计、明细交互。 |
-| 7 | 信号系统 | signals；完整迁移 signal/SignalManager.tsx、SignalWorkspace.tsx 与原样式，沿用已具备的信号业务和真实状态，不为未具备能力构造假数据。 |
-| 8 | 数据采集 | collection；完整迁移 collection/DataCollection.tsx 与原样式，采集配置、回填、进度、覆盖和必要数据流监控在同一页面处理。原 monitor/DataFlowMonitor.tsx 只作为必要监控区的参考，不设独立监控页。 |
-| 9 | 系统设置 | settings；参考 settings/SettingsPage.tsx 与 strategy-lab/LabConfigurationCenter.tsx 的有效量化配置；把 trader/ExchangeManagement.tsx 及当前 exchanges 功能完整并入“交易所”配置项，现有风险配置、研究配置亦归于本页。复用 OpenMausBot 已有全局模型与账户管理，不复制旧系统管理功能。 |
-| 10 | 数据看板 | portfolio；以历史 comprehensive 路由实际渲染的 portfolio/XArenaDashboard.tsx 与 x-arena-dashboard.css 为布局基准，完整迁移总资产、收益、持仓、交易记录、智能体运行、近期事件和决策等已有有效展示；在同页组织必要明细，不再另设资产总览、资金、持仓、风控等多个独立页面。 |
+| 2 | 宏观情报 | macro；对照现有实现按差异补齐 strategy-lab/EcosystemWorkbench.tsx 的 MacroIntelligence 与 MacroEvidenceWorkbench.tsx、原有 CSS 和详情交互。 |
+| 3 | 因子策略实验室 | strategy；对照现有实现按差异补齐 strategy-lab/StrategyLab.tsx 及 WorkflowOverview、AutonomousWorkbench、CandidateWorkspace、PythonLaboratory、FixedStrategyPool、验证回测、ApprovalWorkbench、ResearchHistory、PrototypeDashboard 对应的有效研究功能和 CSS。在同一个实验室工作台内保留必要的既有业务切换及详情；取消 Shadow / 实盘 模式页签，配置复用系统设置，不另设一级菜单。 |
+| 4 | 因子库 | factors；对照现有实现按差异补齐 factor/FactorWorkspace.tsx 与原 CSS、因子列表、搜索、分析及详情操作。 |
+| 5 | 系统日志 | diagnostics 中实际日志能力；对照现有实现按差异补齐 layout/SystemLogs.tsx、system-logs.css、搜索/分类/时间筛选与日志详情。技术诊断在这里按需展示，不另设诊断中心。 |
+| 6 | 归因分析 | attribution；对照现有实现按差异补齐 analytics/AttributionAnalysis.tsx、attribution-workspace.css 与实际统计、明细交互。 |
+| 7 | 信号系统 | signals；对照现有实现按差异补齐 signal/SignalManager.tsx、SignalWorkspace.tsx 与原样式，沿用已具备的信号业务和真实状态，不为未具备能力构造假数据。 |
+| 8 | 数据采集 | collection；对照现有实现按差异补齐 collection/DataCollection.tsx 与原样式，采集配置、回填、进度、覆盖和必要数据流监控在同一页面处理。原 monitor/DataFlowMonitor.tsx 只作为必要监控区的参考，不设独立监控页。 |
+| 9 | 系统设置 | settings；参考 settings/SettingsPage.tsx 与 strategy-lab/LabConfigurationCenter.tsx 的有效量化配置；把 trader/ExchangeManagement.tsx 及当前 exchanges 功能复用现有组件并入“交易所”配置项，现有风险配置、研究配置亦归于本页。复用 OpenMausBot 已有全局模型与账户管理，不复制旧系统管理功能。 |
+| 10 | 数据看板 | portfolio；以历史 comprehensive 路由实际渲染的 portfolio/XArenaDashboard.tsx 与 x-arena-dashboard.css 为布局基准，对照现有实现按差异补齐总资产、收益、持仓、交易记录、智能体运行、近期事件和决策等已有有效展示；在同页组织必要明细，不再另设资产总览、资金、持仓、风控等多个独立页面。 |
 
 历史路径均相对于 /app/Alpha-X/frontend/app/components；旧版修正文档、原型与验收截图位于 /app/Alpha-X/doc 和对应历史仓库内。以指定版本实际页面源码、CSS 与已确认截图为设计标准，不能按当前 API 参数重新想象页面。这里是封闭的十项清单，不是最低覆盖范围；开发者无权增加其他菜单或恢复未列出的旧业务。
 
@@ -33,13 +44,13 @@
 - 一个页面能完整展示的内容就在同一页面展示，不人为拆多个页面、子路由、级联菜单或独立工作台。原型中确有独立专业任务的实验室业务区，可保留在同一页面内的原有必要切换；简单详情使用同页展开或原型弹窗。不得以拆分组件、技术模块、接口数量为理由增加用户导航。不能把十个菜单再复制为 Crypto/US Equity 两套。
 - 既有行情采集、研究、回测、因子、审批、原生资金/结算读取、账户风险、记忆与智能体能力保留；不重复造引擎，不恢复原 Alpha-X 独立部署。未列出的新市场与 EQ-07/10 仍延期。
 
-### 0.3 Antigravity：一次性完整迁移指定前端页面
+### 0.3 Antigravity：一次性差异化整改指定前端页面
 
-按 0.1 十项范围及 0.2 排除项逐页执行，不再自行决定功能或布局。原型的布局、视觉比例、统计区、表格、筛选、图表、弹窗、详情、操作和有效业务功能均完整迁移，不只是恢复几张卡片或颜色。原型示例数据、失效接口和被替代的旧功能不可照搬；使用现有 OpenMausBot API、真实数据和统一组件。保留 OpenMausBot 外壳及机器人视觉规范。
+按 0.1 十项范围及 0.2 排除项逐页执行，不再自行决定功能或布局。逐项比对当前实现与原型的布局、视觉比例、统计区、表格、筛选、图表、弹窗、详情、操作及有效业务功能；已经一致的保留，仅修复实际差异，不以恢复几张卡片或颜色冒充一致性。原型示例数据、失效接口和被替代的旧功能不可照搬；使用现有 OpenMausBot API、真实数据和统一组件。保留 OpenMausBot 外壳及机器人视觉规范。
 
 - 修改 src/modules/quant/location.ts、QuantPage.tsx 及现有工作台，将 14 个入口及资产 10 个子入口收敛至上述十项；一个共享市场/账户上下文，Crypto/US Equity 同一页面、同一交互，仅数据与确有差异的字段变化。
 - 去掉手动输入 job_id、strategy_version_id、holdout_id、retry_job_id、Hash、底层状态码等接口调试式操作；用户选择真实名称/列表，系统关联实际 ID。配置一次可复用，缺失有明确业务说明和可执行入口。
-- 逐页比对历史源码、CSS 和已确认截图，重点 1440×900（16:10）；实际页面、真实接口及关键交互验收。禁止用占位、静态预览或构建通过代替完整迁移。不得新增替代页面，不以未能取得截图为理由自行重新设计；客观缺失写明具体路径，继续其他可执行工作。
+- 逐页比对历史源码、CSS 和已确认截图，重点 1440×900（16:10）；实际页面、真实接口及关键交互验收。禁止用占位、静态预览或构建通过代替实际页面验收。不得新增替代页面，不以未能取得截图为理由自行重新设计；客观缺失写明具体路径，继续其他可执行工作。
 
 ### 0.4 Codex：一次性业务收敛，配合十项页面
 
@@ -56,7 +67,7 @@
 
 ### 0.6 三方执行纪律
 
-**只做上述十项，一次性完成所有可整改内容。** 不增菜单，不恢复未列出的历史页面，不拆成新的开发阶段，不要求用户反复发送“继续”或重新确认已明确的需求。Antigravity 负责全部前端；Codex 负责后端收敛和接口联调；ChatGPT 负责审查、统一部署与实际验收。全部使用最新 origin/main、仅提交 main；共用本台账，不增其他计划或校验体系。既有 EQ 状态仅用于记录实际剩余业务及历史，不再驱动旧批次。局部客观阻塞记录具体原因并继续其他任务；不能通过伪造数据、缩小验收定义或解除必要安全边界宣布完成。用户只需获知真正需要本人处理的外部条件和最终实际交付结果。
+**只做上述十项的实际差异，一次性完成所有可整改内容；禁止全量重写。** 不增菜单，不恢复未列出的历史页面，不拆成新的开发阶段，不要求用户反复发送“继续”或重新确认已明确的需求。Antigravity 负责全部前端；Codex 负责后端收敛和接口联调；ChatGPT 负责审查、统一部署与实际验收。全部使用最新 origin/main、仅提交 main；共用本台账，不增其他计划或校验体系。既有 EQ 状态仅用于记录实际剩余业务及历史，不再驱动旧批次。局部客观阻塞记录具体原因并继续其他任务；不能通过伪造数据、缩小验收定义或解除必要安全边界宣布完成。用户只需获知真正需要本人处理的外部条件和最终实际交付结果。
 
 ## 1. 目标、范围与明确排除项
 
