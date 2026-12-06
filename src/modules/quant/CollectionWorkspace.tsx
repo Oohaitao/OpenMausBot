@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { RotateCw } from "lucide-react";
+import { RotateCw, Database } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { QuantCollectionStatus, QuantStreamId } from "../../../shared/quant-collection";
 import { QUANT_SOURCES, type QuantSource } from "../../../shared/quant-market";
@@ -7,10 +7,11 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { CollectionTimeline } from "./CollectionTimeline";
+import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
 
 const LISTS = ["streams", "selected_symbols", "available_symbols", "backfill_tasks"] as const;
-const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
-const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
+const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+const SECTION = "qx-card space-y-3 p-4";
 const SOURCES = { binance: "Binance", hyperliquid: "Hyperliquid" } as const;
 const STREAMS = {
   klines: "collection.klines", flow: "collection.flow", asset: "collection.asset", orderbook: "collection.orderbook",
@@ -37,26 +38,42 @@ export function CollectionWorkspace() {
   const coverageDays = data ? Array.from({ length: Number(rangeDays) }, (_, index) => data.start + index * DAY) : [];
   const minuteStream = streamId === "klines" || streamId === "flow";
 
+  const totalRecords = data?.streams.reduce((sum, item) => sum + item.records, 0) ?? 0;
+  const activeTasks = data?.backfill_tasks.filter((task) => task.status === "running" || task.status === "queued").length ?? 0;
+
   return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold text-ink">{t("collection.title")}</h2>
-      <button type="button" onClick={() => refresh((value) => value + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
-        <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
-      </button>
-    </div>
-    <div className="flex flex-wrap gap-3">
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.venue")}
-        <select className={CONTROL} value={source ?? data?.source ?? ""} onChange={(event) => setSource(event.target.value as QuantSource)}>
-          {!source && !data && <option value="">—</option>}
-          {QUANT_SOURCES.map((item) => <option translate="no" value={item} key={item}>{SOURCES[item]}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("collection.range")}
-        <select className={CONTROL} value={rangeDays} onChange={(event) => setRangeDays(event.target.value)}>
-          {["1", "7", "30"].map((days) => <option key={days} value={days}>{t("collection.days", { count: days })}</option>)}
-        </select>
-      </label>
-    </div>
+    <QuantPageBanner
+      icon={<Database size={20} aria-hidden="true" />}
+      title={qtr("Data Collection & Flow Monitor", "数据采集与数据流监控", "數據採集與數據流監控")}
+      badge={qtr("Canonical Single Baseline", "单一主网基准")}
+      subtitle={qtr(
+        "Canonical mainnet market collection, embedded real-time stream monitor, historical coverage matrix, and backfill queue.",
+        "统一主库基准行情采集、实时数据流健康监控、品种历史覆盖矩阵与补数任务队列。",
+      )}
+      actions={
+        <>
+          <select aria-label={t("quant.venue")} className={CONTROL} value={source ?? data?.source ?? ""} onChange={(event) => setSource(event.target.value as QuantSource)}>
+            {!source && !data && <option value="">—</option>}
+            {QUANT_SOURCES.map((item) => <option translate="no" value={item} key={item}>{SOURCES[item]}</option>)}
+          </select>
+          <select aria-label={t("collection.range")} className={CONTROL} value={rangeDays} onChange={(event) => setRangeDays(event.target.value)}>
+            {["1", "7", "30"].map((days) => <option key={days} value={days}>{t("collection.days", { count: days })}</option>)}
+          </select>
+          <button type="button" onClick={() => refresh((value) => value + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
+            <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+          </button>
+        </>
+      }
+    />
+    {data && (
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <QuantKpiTile label={t("collection.primarySource")} value={SOURCES[data.primary_source]} tone="cyan" />
+        <QuantKpiTile label={qtr("Covered Symbols", "覆盖品种")} value={data.selected_symbols.length} sub={data.selected_symbols.slice(0, 3).join(", ") || "—"} tone="mint" />
+        <QuantKpiTile label={qtr("Total Records", "采集记录总量")} value={numeric.format(totalRecords)} tone="violet" />
+        <QuantKpiTile label={qtr("Data Streams", "实时流通道")} value={data.streams.length} sub={data.stream_worker ? qtr("Stream active", "实时连接") : "—"} tone="cyan" />
+        <QuantKpiTile label={qtr("Backfill Queue", "补数任务")} value={activeTasks} sub={t("collection.days", { count: data.retention_days })} tone="amber" />
+      </div>
+    )}
     {!response && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
     {response?.error && <p role="alert" className="text-sm text-danger">{response.error}</p>}
     {data && <>

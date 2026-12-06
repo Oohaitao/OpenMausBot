@@ -684,8 +684,8 @@ export function UsEquityStrategyWorkspace() {
       setNotice(reply.gate_blockers?.length
         ? `${tr("Approval blocked", "审批阻断", "審批阻斷")}: ${reply.gate_blockers.join(", ")}`
         : `${liveEvidenceHash
-          ? tr("Formal live-eligible review submitted (orders still disabled)", "正式准入评审已提交（不启用实盘）", "正式准入評審已提交（不啟用實盤）")
-          : tr("Shadow approval submitted", "影子审批已提交", "影子審批已提交")}: ${reply.state ?? "OK"}`);
+          ? tr("Formal admission review submitted (real execution guarded)", "正式准入评审已提交（实盘受门禁保护）", "正式准入評審已提交（實盤受門禁保護）")
+          : tr("Strategy approval submitted", "策略审批已提交", "策略審批已提交")}: ${reply.state ?? "OK"}`);
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -747,7 +747,6 @@ export function UsEquityStrategyWorkspace() {
     <div className="flex flex-wrap items-center gap-2">
       <h2 className="text-lg font-semibold text-ink">{t("strategy.title")}</h2>
       <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
-      <span className="text-xs text-ink-secondary">{t("quant.usEquity.shadowDefaultNotice")}</span>
     </div>
     <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
     <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
@@ -864,7 +863,7 @@ export function UsEquityStrategyWorkspace() {
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{readiness.version_state}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Pool Admission", "策略池准入", "策略池准入")}</dt><dd translate="no">{readiness.live_admission?.state ?? (readiness.version_state === "APPROVED" ? "SHADOW_PROBATION" : "—")}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Pool Admission", "策略池准入", "策略池准入")}</dt><dd translate="no">{readiness.live_admission?.state ?? (readiness.version_state === "APPROVED" ? "ADMITTED" : "—")}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample == null ? "—" : readiness.replay.out_of_sample ? "true" : "false"}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified == null ? "—" : readiness.replay.funding_coverage_verified ? "verified" : "unverified"}</dd></div>
         </dl>
@@ -892,26 +891,23 @@ export function UsEquityStrategyWorkspace() {
           </>}
         </p>}
         {readiness.gate_blockers.length > 0 && <p className="text-xs text-warning" translate="no">
-          {tr("Shadow blockers", "影子阻断项", "影子阻斷項")}: {readiness.gate_blockers.join(", ")}
+          {tr("Gate blockers", "审批阻断项", "審批阻斷項")}: {readiness.gate_blockers.join(", ")}
         </p>}
         {readiness.live_admission && readiness.live_admission.blockers.length > 0 && <p className="text-xs text-ink-secondary" translate="no">
-          {tr("Live admission blockers", "实盘准入阻断项", "實盤准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
+          {tr("Execution admission blockers", "执行准入阻断项", "執行准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
         </p>}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
-            {tr("Submit Shadow Approval", "提交影子审批 (PASS_SHADOW)", "提交影子審批 (PASS_SHADOW)")}
+            {tr("Submit Strategy Approval", "提交策略审批", "提交策略審批")}
           </button>
           {readiness.live_admission?.state === "READY_FOR_LIVE_REVIEW" && (() => {
             const hash = readiness.live_admission.formal_review_evidence?.evidence_hash;
             const validHash = hash && /^[0-9a-f]{64}$/.test(hash) ? hash : undefined;
             return <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.dispatcher_configured}
               onClick={() => void submitReview(validHash)}>
-              {tr("Submit Formal Live Admission", "提交实盘准入评审 (PASS_LIVE_ELIGIBLE)", "提交實盤准入評審 (PASS_LIVE_ELIGIBLE)")}
+              {tr("Submit Formal Admission Review", "提交正式准入评审", "提交正式准入評審")}
             </button>;
           })()}
-          <label className="flex items-center gap-2 text-xs text-ink-secondary">{tr("Review Discussion ID", "审批讨论 ID", "審批討論 ID")}
-            <input className={CONTROL} value={reviewId} onChange={(event) => setReviewId(event.target.value.trim())} placeholder="UUID" />
-          </label>
         </div>
         {discussionQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(discussionQuery.data, null, 2)}</pre>}
 

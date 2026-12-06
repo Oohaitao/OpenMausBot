@@ -82,7 +82,7 @@ export function CollectionTimeline({ source, revision, fixedAccount }: { source:
           </option>)}
         </select>
       </label>
-      {snapshotQuery && <a href={quantHref("market") + "?" + snapshotQuery} className={CONTROL + " inline-flex items-center hover:bg-raised"}>
+      {snapshotQuery && <a href={quantHref("collection") + "?" + snapshotQuery} className={CONTROL + " inline-flex items-center hover:bg-raised"}>
         {t("collection.timelineReplay")}
       </a>}
     </div>

@@ -1,4 +1,5 @@
-import { useEffect,useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Radio, RefreshCw } from "lucide-react";
 import type {
   QuantPageResult, QuantSignalCatalog, QuantSignalDefinition, QuantSignalEvent, QuantSignalPool, QuantSignalState, QuantSignalVenue,
 } from "../../../shared/quant-news-signals";
@@ -7,16 +8,17 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { MarketChart } from "./MarketChart";
 import { AssistantReports } from "./AssistantReports";
-import type { QuantMarketChart,QuantPeriod } from "../../../shared/quant-market";
+import type { QuantMarketChart, QuantPeriod } from "../../../shared/quant-market";
+import { QuantKpiTile, QuantPageBanner } from "./quant-ui";
 
 const CATALOG = ["signals", "pools"] as const;
 const HISTORY = ["items"] as const;
 const STATES = [] as const;
-const CHART_ROWS=["klines","cvd"] as const;
-const ignoreInspect=()=>{};
-const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+const CHART_ROWS = ["klines", "cvd"] as const;
+const ignoreInspect = () => {};
+const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 const LABEL = "flex min-w-0 flex-col gap-1 text-xs text-ink-secondary";
-const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
+const SECTION = "qx-card space-y-3 p-4";
 type Language = (en: string, zh: string, tw: string) => string;
 type MutationResult = { state: string; reason?: string; id?: number };
 type ReplayResult = MutationResult & { total?: number; samples?: number; items?: Array<{time: number; matches: unknown[]}> };
@@ -62,14 +64,31 @@ export function SignalWorkspace() {
   const definitions = catalog?.data?.signals.filter((item) => item.exchange === venue) ?? [];
   const pools = catalog?.data?.pools.filter((item) => item.exchange === venue) ?? [];
 
+  const enabledPools = pools.filter((p) => p.enabled).length;
+
   return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold text-ink">{tr("Signal Center", "信号中心", "訊號中心")}</h2>
-      <button type="button" className={CONTROL + " hover:bg-raised"} onClick={() => refresh((value) => value + 1)}>
-        {tr("Refresh", "刷新", "重新整理")}
-      </button>
+    <QuantPageBanner
+      icon={<Radio size={20} aria-hidden="true" />}
+      title={tr("Signal System", "信号系统", "信號系統")}
+      badge={tr("Mainnet Real-Time", "主网实时计算", "主網即時計算")}
+      subtitle={tr(
+        "Multi-condition signal pools, live trigger stream, historical K-line replay, and agent routing.",
+        "多条件信号池编排、实时触发监控与历史 K 线回放验证，直接驱动策略与智能体协作。",
+        "多條件信號池編排、即時觸發監控與歷史 K 線回放驗證。",
+      )}
+      actions={
+        <button type="button" className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"} onClick={() => refresh((value) => value + 1)}>
+          <RefreshCw size={14} aria-hidden="true" />{tr("Refresh", "刷新", "重新整理")}
+        </button>
+      }
+    />
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <QuantKpiTile label={tr("Active Pools", "活跃信号池", "活躍信號池")} value={`${enabledPools} / ${pools.length}`} tone="mint" />
+      <QuantKpiTile label={tr("Signal Rules", "信号规则数", "信號規則數")} value={definitions.length} tone="cyan" />
+      <QuantKpiTile label={tr("7-Day Triggers", "近 7 日触发", "近 7 日觸發")} value={stats?.data?.total ?? "—"} tone="violet" />
+      <QuantKpiTile label={tr("Mean Confidence", "平均置信度", "平均信心度")} value={stats?.data?.average_confidence == null ? "—" : `${stats.data.average_confidence.toFixed(1)}%`} tone="amber" />
     </div>
-    <div className="flex flex-wrap gap-3">
+    <div className="qx-card flex flex-wrap gap-3 p-3.5">
       <label className={LABEL}>{tr("Exchange", "交易所", "交易所")}
         <select className={CONTROL} value={venue}
           onChange={(event) => { setStatTarget("");setVenue(event.target.value as QuantSignalVenue); setPage(0); }}>

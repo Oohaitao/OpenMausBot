@@ -1,18 +1,20 @@
 import { useState } from "react";
+import { Globe2, RefreshCw } from "lucide-react";
 import type { QuantMacroRead, QuantMacroSchedule, QuantNewsArticle, QuantNewsMarketContext, QuantPageResult } from "../../../shared/quant-news-signals";
 import type { QuantAccount } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { QuantKpiTile, QuantPageBanner } from "./quant-ui";
 
 const ARTICLES = ["items"] as const;
 const MACRO = ["items", "factors"] as const;
 const ACCOUNTS = ["accounts"] as const;
 const NO_LISTS = [] as const;
 const LIMIT = 20;
-const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
-const LABEL = "flex min-w-0 flex-col gap-1 text-sm text-ink-secondary";
-const SECTION = "space-y-3 rounded-xl border border-hairline bg-card p-4";
+const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+const LABEL = "flex min-w-0 flex-col gap-1 text-xs text-ink-secondary";
+const SECTION = "qx-card space-y-3 p-4";
 type MacroJob = { id?: string; digest_id?: string | null; state: string; reason?: string; error_code?: string | null; created_at?: string };
 type Translate = (en: string, zh: string, tw: string) => string;
 
@@ -214,14 +216,58 @@ export function MacroWorkspace() {
     } finally { setQueueing(false); }
   }
 
+  const digestCount = macro?.data?.items.length ?? 0;
+  const newsCount = feed?.data?.items.length ?? 0;
+  const factorCount = macro?.data?.factors.length ?? 0;
+  const jobCount = jobs?.data?.items.length ?? 0;
+
   return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold text-ink">{tr("Macro Intelligence", "宏观情报", "宏觀情報")}</h2>
-      <button type="button" className={CONTROL + " hover:bg-raised"} onClick={() => refresh(revision + 1)}>
-        {tr("Refresh", "刷新", "重新整理")}
-      </button>
+    <QuantPageBanner
+      icon={<Globe2 size={20} aria-hidden="true" />}
+      title={tr("Macro Intelligence · Macro News Agent", "宏观情报中心 · Macro News Agent", "宏觀情報中心 · Macro News Agent")}
+      badge={schedule?.data?.schedule?.enabled ? tr("Schedule Active", "调度运行中", "排程執行中") : tr("On-Demand", "按需扫描", "按需掃描")}
+      subtitle={tr(
+        "Structured macro event timelines, risk outlooks, source citations, and GBrain research evidence.",
+        "聚合全球宏观事件时间线、结构化风险展望、来源证据追踪与 GBrain 记忆写入。",
+        "聚合全球宏觀事件時間線、結構化風險展望、來源證據追蹤與 GBrain 記憶寫入。",
+      )}
+      actions={
+        <>
+          {account && <button type="button" className="qx-pill-active min-h-10 rounded-lg border px-3.5 text-sm font-medium disabled:opacity-60" onClick={() => void queue()}
+            disabled={queueing || latestJob?.state === "REQUESTED" || latestJob?.state === "RUNNING"}>
+            {queueing ? tr("Submitting…", "正在提交…", "正在提交…") : tr("Run Macro Scan", "立即扫描分析", "立即掃描分析")}
+          </button>}
+          <button type="button" className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"} onClick={() => refresh(revision + 1)}>
+            <RefreshCw size={14} aria-hidden="true" />{tr("Refresh", "刷新", "重新整理")}
+          </button>
+        </>
+      }
+    />
+
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <QuantKpiTile label={tr("Published Digests", "已发布宏观摘要", "已發佈宏觀摘要")} value={digestCount} sub={tr("Structured evidence", "结构化研究输入", "結構化研究輸入")} tone="cyan" />
+      <QuantKpiTile label={tr("Matched Articles", "新闻来源条数", "新聞來源條數")} value={newsCount} sub={`${hours}h`} tone="mint" />
+      <QuantKpiTile label={tr("News Factors", "新闻情绪因子", "新聞情緒因子")} value={factorCount} sub={tr("Synced to GBrain", "已同步记忆库", "已同步記憶庫")} tone="violet" />
+      <QuantKpiTile label={tr("Scan Jobs", "扫描任务数", "掃描任務數")} value={jobCount} sub={latestJob ? (jobLabels[latestJob.state] ?? latestJob.state) : "—"} tone="amber" />
     </div>
-    <div className="flex flex-wrap gap-3">
+
+    {/* 5-Step Intelligence Pipeline Strip */}
+    <div className="qx-card grid grid-cols-2 gap-2 p-3 text-xs sm:grid-cols-5">
+      {[
+        [tr("1. News Collection", "1. 新闻采集", "1. 新聞採集"), `${newsCount} ${tr("items", "条", "條")}`],
+        [tr("2. Model Analysis", "2. 模型分析", "2. 模型分析"), latestJob ? (jobLabels[latestJob.state] ?? latestJob.state) : tr("Standby", "待命", "待命")],
+        [tr("3. Digest Publish", "3. 摘要发布", "3. 摘要發佈"), `${digestCount} ${tr("versions", "版", "版")}`],
+        [tr("4. GBrain Write", "4. GBrain 写入", "4. GBrain 寫入"), `${factorCount} ${tr("factors", "因子", "因子")}`],
+        [tr("5. Research Input", "5. 研究输入", "5. 研究輸入"), digestCount > 0 ? tr("Ready", "策略可用", "策略可用") : tr("Awaiting", "等待摘要", "等待摘要")],
+      ].map(([step, stat]) => (
+        <div key={step} className="rounded-lg border border-hairline bg-control px-3 py-2">
+          <span className="block font-medium text-ink">{step}</span>
+          <span className="mt-0.5 block text-accent-text">{stat}</span>
+        </div>
+      ))}
+    </div>
+
+    <div className="qx-card flex flex-wrap gap-3 p-3.5">
       <label className={LABEL}>{t("quant.account")}
         <select className={CONTROL} value={account?.id ?? ""}
           disabled={!account || queueing} onChange={(event) => { setAccountId(event.target.value); setQueueError(""); }}>

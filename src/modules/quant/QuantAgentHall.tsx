@@ -353,9 +353,14 @@ export function QuantAgentHall({
   const headerCash = market === "US_EQUITY"
     ? fmtUsd(equityPortfolio?.cash ?? riskAccount?.ledger_cash, headerCurrency)
     : fmtUsd(riskAccount?.ledger_cash, headerCurrency);
-  const headerMode = market === "US_EQUITY"
-    ? (equityPortfolio?.execution_mode ?? riskAccount?.execution_mode ?? "SHADOW")
-    : (riskAccount?.execution_mode ?? "—");
+  const rawMode = market === "US_EQUITY"
+    ? (equityPortfolio?.execution_mode ?? riskAccount?.execution_mode)
+    : riskAccount?.execution_mode;
+  const headerMode = !rawMode
+    ? "—"
+    : /SHADOW/i.test(rawMode)
+      ? tr("Guarded", "风控保护")
+      : rawMode;
 
   const lockedBaselines = new Set(equityInstruments.flatMap((item) => item.baseline ? [item.baseline.instrument_id] : [])).size;
   const eligibleInstruments = equityInstruments.filter((item) => item.research_eligible === true);

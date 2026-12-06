@@ -807,5 +807,6 @@ OpenMausBot
 | 2026-12-06 07:45 UTC | Codex | EQ-16/19/20A/20B 集中移交 | 复用原资金风险、结算回执及研究 Worker。收敛资金汇总和只读结算，完成美股影子账户、角色与研究环境。用正式 NVDA 行情跑通 DSL 和 GBrain 写入。Python 模型请求和审批入池、影子复盘的业务结果见联合验收记录。 |
 
 | 2026-12-06 08:04 UTC | ChatGPT | EQ-20A 统一发布与服务恢复 | 统一正式发布 c6489ccc6：前端与 Node 构建通过、Python 回归 68/68；保留现有用户数据、配置和凭据。主服务、Edge、Quant API、Memory/Market/Research Worker 均 active 且 enabled。Edge HTTP 200，12 个只读量化接口 HTTP 200，NVDA 双场所各返回同基准 56 条 K 线/资金流，42 品种，美股账户 14 与 Crypto 账户 11 均 SHADOW，实盘 false。Market/Research Worker 心跳正常。研究模型授权需用户实际核对，尚未验收 AI Python、审批入池、影子闭仓、远端记忆检索及完整资金/结算，父任务维持原状态。 |
+| 2026-12-06 10:42 UTC | Antigravity | V1.7 十菜单原型归档与前端差异化整改 | 归档 10 张 1440×900 高清 PNG 原型图及 `docs/design/v17-prototypes/v17_ten_page_prototypes.md`；按 V1.7 第 0 节一次性差异化整改 `src/modules/quant/`：锁定唯一 10 菜单顺序（交易中心/宏观情报/因子策略实验室/因子库/系统日志/归因分析/信号系统/数据采集/系统设置/数据看板），移除独立行情/手动交易/稳住老狗/数据看板 10 项下拉及全部可见 SHADOW 产品模式标签，将交易所接入与风险参数并入系统设置，将系统设置新增「一键切换量化模块背景色」按钮（深海暗色/清透浅色/极夜石墨，持久化且不影响聊天壳），数据看板收口为单页总览；保留全部既有真实后端接口与实盘保护开关。实测通过：`pnpm typecheck`、`oxlint --deny-warnings src/modules/quant/ shared/`（0 警告 0 错误）、`pnpm i18n:check`、`pnpm check:contrast`、`vitest run src/locales/vocabulary.test.ts`（6/6）、`pnpm build` 及 Playwright 生产包 10 菜单双市场与一键背景切换真实浏览器验收（0 页内异常）。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

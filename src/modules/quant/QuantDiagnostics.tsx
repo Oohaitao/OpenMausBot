@@ -1,12 +1,14 @@
 import { useState } from "react";
+import { ScrollText, Download, RefreshCw, Activity } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
-import { useQuantQuery,useQuantStream } from "./query";
+import { useQuantQuery, useQuantStream } from "./query";
 import { quantHref } from "./location";
+import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
 
-const SOURCES = ["engine","research","professional","agent","execution","memory","matching","legacy_execution"] as const;
+const SOURCES = ["engine", "research", "professional", "agent", "execution", "memory", "matching", "legacy_execution"] as const;
 type LogSource = typeof SOURCES[number];
-const LEVELS=["INFO","WARNING","ERROR","SUCCESS"] as const;
+const LEVELS = ["INFO", "WARNING", "ERROR", "SUCCESS"] as const;
 type Diagnostic = {
   id: string;
   source: LogSource;
@@ -16,158 +18,321 @@ type Diagnostic = {
   observed_at: number;
   error_code: string | null;
   reason: string | null;
-  level:typeof LEVELS[number];
-  snapshot_id:string|null;
-  latency_ms:number|null;
+  level: typeof LEVELS[number];
+  snapshot_id: string | null;
+  latency_ms: number | null;
 };
 const ACCOUNT_LIST = ["accounts"] as const;
-type DiagnosticPage={items:Diagnostic[];total:number;groups:Array<{source:LogSource;level:typeof LEVELS[number];count:number}>};
-const ITEM_LIST = ["items","groups"] as const;
-const NO_LISTS=[] as const;
-const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+type DiagnosticPage = { items: Diagnostic[]; total: number; groups: Array<{ source: LogSource; level: typeof LEVELS[number]; count: number }> };
+const ITEM_LIST = ["items", "groups"] as const;
+const NO_LISTS = [] as const;
+const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+
+const CATEGORY_TABS: Array<{ id: string; labelEn: string; labelZh: string; source: string }> = [
+  { id: "all", labelEn: "All Logs", labelZh: "全部日志", source: "" },
+  { id: "execution", labelEn: "Execution", labelZh: "交易执行", source: "execution" },
+  { id: "agent", labelEn: "Agent Collab", labelZh: "智能体协同", source: "agent" },
+  { id: "research", labelEn: "Factor Research", labelZh: "因子研究", source: "research" },
+  { id: "engine", labelEn: "Engine & Sync", labelZh: "引擎与同步", source: "engine" },
+  { id: "system", labelEn: "System Diagnostics", labelZh: "技术诊断", source: "__system__" },
+];
+
+function levelClass(lvl: string): string {
+  if (lvl === "ERROR") return "border-danger/50 bg-danger/15 text-danger";
+  if (lvl === "WARNING") return "border-warning/50 bg-warning/15 text-warning";
+  if (lvl === "SUCCESS") return "border-success/50 bg-success/15 text-success";
+  return "border-accent-border/45 bg-raised text-accent-text";
+}
 
 export function QuantDiagnostics() {
   const [accountId, setAccountId] = useState("");
+  const [activeTab, setActiveTab] = useState("all");
   const [source, setSource] = useState("");
-  const [selectedRecord,setSelectedRecord]=useState<{id:string;source:LogSource}|null>(null);
-  const [level,setLevel]=useState("");
-  const [keyword,setKeyword]=useState("");
-  const [search,setSearch]=useState("");
-  const [offset,setOffset]=useState(0);
-  const [live,setLive]=useState(true);
-  const [revision,refresh]=useState(0);
-  const [until,setUntil]=useState("");
+  const [selectedRecord, setSelectedRecord] = useState<{ id: string; source: LogSource } | null>(null);
+  const [level, setLevel] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [live, setLive] = useState(true);
+  const [revision, refresh] = useState(0);
+  const [until, setUntil] = useState("");
   const [window, setWindow] = useState(() => ({ days: 1, since: Math.floor(Date.now() / 1000) - 86400 }));
+
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", 0, ACCOUNT_LIST);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
-  const query = account ? new URLSearchParams({account_id:String(account.id),since:String(window.since),limit:"25",offset:String(offset),
-    ...(source?{source}:{}),...(level?{level}:{}),...(search?{keyword:search}:{}),...(until?{until:String(Math.floor(Date.parse(until)/1000))}:{})}) : null;
-  const stream=useQuantStream<DiagnosticPage>(live&&query?"/api/quant/diagnostics/stream?"+query:null,revision);
-  const snapshot=useQuantQuery<DiagnosticPage>(query&&(!live||stream?.error)?"/api/quant/diagnostics?"+query:null,revision,ITEM_LIST,live?10000:false);
-  const records=live&&!stream?.error?stream:snapshot;
-  const detail=useQuantQuery<Record<string,unknown>>(selectedRecord&&account?"/api/quant/diagnostics/detail?"+new URLSearchParams({account_id:String(account.id),source:selectedRecord.source,id:selectedRecord.id}):null,revision,NO_LISTS);
+  const effectiveSource = activeTab === "__system__" ? "" : source;
+  const query = account
+    ? new URLSearchParams({
+      account_id: String(account.id),
+      since: String(window.since),
+      limit: "25",
+      offset: String(offset),
+      ...(effectiveSource ? { source: effectiveSource } : {}),
+      ...(level ? { level } : {}),
+      ...(search ? { keyword: search } : {}),
+      ...(until ? { until: String(Math.floor(Date.parse(until) / 1000)) } : {}),
+    })
+    : null;
+  const stream = useQuantStream<DiagnosticPage>(live && query ? "/api/quant/diagnostics/stream?" + query : null, revision);
+  const snapshot = useQuantQuery<DiagnosticPage>(query && (!live || stream?.error) ? "/api/quant/diagnostics?" + query : null, revision, ITEM_LIST, live ? 10000 : false);
+  const records = live && !stream?.error ? stream : snapshot;
+  const detail = useQuantQuery<Record<string, unknown>>(
+    selectedRecord && account
+      ? "/api/quant/diagnostics/detail?" + new URLSearchParams({ account_id: String(account.id), source: selectedRecord.source, id: selectedRecord.id })
+      : null,
+    revision,
+    NO_LISTS,
+  );
   const failure = accounts?.error ?? records?.error;
-  const rows=records?.data?.items;
-  const total=records?.data?.total??0;
-  const count=(level:string)=>records?.data?.groups.filter(g=>g.level===level).reduce((sum,g)=>sum+g.count,0)??0;
+  const rows = records?.data?.items;
+  const total = records?.data?.total ?? 0;
+  const count = (lvl: string) => records?.data?.groups.filter((g) => g.level === lvl).reduce((sum, g) => sum + g.count, 0) ?? 0;
   const time = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "medium" });
 
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <h2 className="text-lg font-semibold text-ink">{t("quant.diagnostics")}</h2>
-    <div className="flex flex-wrap gap-2">
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
-        <select className={CONTROL} value={account?.id ?? ""} disabled={!account}
-          onChange={(event) => {setAccountId(event.target.value);setOffset(0);setSelectedRecord(null);}}>
-          {!account && <option value="">—</option>}
-          {accounts?.data?.accounts.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.diagnosticsTime")}
-        <select className={CONTROL} value={window.days} onChange={(event) => {
-          const days = Number(event.target.value);
-          setWindow({ days, since: Math.floor(Date.now() / 1000) - days * 86400 });setOffset(0);
-        }}>
-          <option value={1}>{t("quant.diagnosticsDay")}</option>
-          <option value={7}>{t("quant.diagnosticsWeek")}</option>
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.diagnosticsSource")}
-        <select className={CONTROL} value={source} onChange={(event) => {setSource(event.target.value);setOffset(0);}}>
-          <option value="">{t("quant.diagnosticsAll")}</option>
-          {SOURCES.map((value) => <option value={value} key={value}>{value}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.diagnosticsLevel")}
-        <select className={CONTROL} value={level} onChange={e=>{setLevel(e.target.value);setOffset(0);}}>
-          <option value="">{t("quant.diagnosticsAll")}</option>{LEVELS.map(value=><option key={value}>{value}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.diagnosticsUntil")}
-        <input type="datetime-local" className={CONTROL} value={until} onChange={e=>{setUntil(e.target.value);setOffset(0);}}/>
-      </label>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();setSearch(keyword.trim());setOffset(0);}}>
-        <input className={CONTROL} placeholder={t("quant.diagnosticsKeyword")} aria-label={t("quant.diagnosticsKeyword")} maxLength={160} value={keyword} onChange={e=>setKeyword(e.target.value)}/>
-        <button className={CONTROL}>{t("quant.diagnosticsSearch")}</button>
-      </form>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{t("quant.diagnosticsLive")}</label>
-      <button className={CONTROL} onClick={()=>refresh(n=>n+1)}>{t("quant.refresh")}</button>
-    </div>
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{LEVELS.map(value=><button type="button" key={value}
-      onClick={()=>{setLevel(level===value?"":value);setOffset(0);}} className={"rounded-lg border p-3 text-start "+(level===value?"border-focus":"border-hairline")}>
-      <span className="text-xs text-ink-secondary">{value}</span><strong className="block text-xl tabular-nums">{count(value)}</strong>
-    </button>)}</div>
-    {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
-    {(!accounts || (account && !records)) && <p role="status" className="text-sm">{t("factor.loading")}</p>}
-    {((accounts?.data && !account) || rows?.length === 0) && <p className="text-sm">{t("strategy.evidenceEmpty")}</p>}
-    {!!rows?.length && <div className="overflow-auto rounded-xl border border-hairline bg-card">
-      <table className="w-full text-start text-sm">
-        <thead className="text-ink-secondary"><tr>
-          {[t("quant.diagnosticsTime"), t("quant.diagnosticsSource"), t("quant.diagnosticsTarget"),
-            t("quant.diagnosticsState")].map((label) => <th key={label} scope="col" className="p-3 text-start">{label}</th>)}
-        </tr></thead>
-        <tbody className="divide-y divide-hairline">
-          {rows.map((record) => <tr key={record.source + ":" + record.id}>
-            <td className="whitespace-nowrap p-3">{time.format(record.observed_at * 1000)}</td>
-            <td className="p-3" translate="no">{record.source}</td>
-            <td className="min-w-44 break-all p-3" translate="no">{record.target_type}<br />{record.target_id}{record.snapshot_id&&<p className="text-xs text-ink-secondary">{record.snapshot_id}</p>}{record.latency_ms!=null&&<p className="text-xs text-ink-secondary">{record.latency_ms} ms</p>}</td>
-            <td className="min-w-44 break-words p-3" translate="no"><span className="text-xs text-ink-secondary">{record.level}</span><br/>{record.state}
-              {(record.error_code || record.reason) && <p className="text-ink-secondary">{record.error_code ?? record.reason}</p>}
-              {<button className={CONTROL} type="button" onClick={()=>setSelectedRecord(selectedRecord?.id===record.id&&selectedRecord.source===record.source?null:{id:record.id,source:record.source})}>{t("strategy.evidence")}</button>}
-              {record.snapshot_id&&account&&<a className="block text-xs underline" href={quantHref("collection",account.id)+"&snapshot="+encodeURIComponent(record.snapshot_id)}>{t("collection.timelineSnapshot")}</a>}
-            </td>
-          </tr>)}
-        </tbody>
-      </table>
-    </div>}
-    {selectedRecord&&<section className="space-y-2 rounded-lg border border-hairline p-3">
-      <div className="flex flex-wrap justify-between gap-2"><h3 className="font-medium">{t("strategy.evidence")} · {selectedRecord.source} · {selectedRecord.id}</h3>
-        <button className={CONTROL} onClick={()=>setSelectedRecord(null)}>{t("sharedMemory.quantRevokeCancel")}</button></div>
-      {detail?.error&&<p className="text-danger">{detail.error}</p>}
-      {detail?.data&&<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(detail.data,null,2)}</pre>}
-    </section>}
-    {records?.data&&<div className="flex flex-wrap items-center gap-2 text-sm">
-      <button className={CONTROL} disabled={offset===0} onClick={()=>setOffset(n=>Math.max(0,n-25))}>{t("strategy.previous")}</button>
-      <span>{total?offset+1:0}–{Math.min(offset+25,total)} / {total}</span>
-      <button className={CONTROL} disabled={offset+25>=total} onClick={()=>setOffset(n=>n+25)}>{t("strategy.next")}</button>
-      <button className={CONTROL} disabled={!rows?.length} onClick={()=>{
-        const url=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:"application/json"}));
-        const link=document.createElement("a");link.href=url;link.download="quant-diagnostics-page.json";link.click();URL.revokeObjectURL(url);
-      }}>{t("quant.diagnosticsExportPage")}</button>
-    </div>}
-    <p className="text-xs text-ink-secondary">{t("quant.diagnosticsPersistedOnly")}</p>
-    <CurrentSystemLogs revision={revision} live={live}/>
-  </section>;
+  function selectTab(tabId: string, tabSource: string) {
+    setActiveTab(tabId);
+    if (tabSource !== "__system__") setSource(tabSource);
+    setOffset(0);
+  }
+
+  return (
+    <section className="mx-auto max-w-7xl space-y-4">
+      <QuantPageBanner
+        icon={<ScrollText size={20} aria-hidden="true" />}
+        title={qtr("System Logs", "系统日志", "系統日誌")}
+        badge={live ? qtr("Live Stream", "实时推送中") : qtr("Paused", "已暂停")}
+        subtitle={qtr(
+          "Real-time execution, agent collaboration, research logs, and on-demand technical diagnostics.",
+          "实时采集执行引擎、智能体协同、策略研究与基础设施运行日志，支持按需技术诊断。",
+        )}
+        actions={
+          <>
+            <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}
+              onChange={(event) => { setAccountId(event.target.value); setOffset(0); setSelectedRecord(null); }}>
+              {!account && <option value="">—</option>}
+              {accounts?.data?.accounts.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+            </select>
+            <select aria-label={t("quant.diagnosticsTime")} className={CONTROL} value={window.days} onChange={(event) => {
+              const days = Number(event.target.value);
+              setWindow({ days, since: Math.floor(Date.now() / 1000) - days * 86400 }); setOffset(0);
+            }}>
+              <option value={1}>{t("quant.diagnosticsDay")}</option>
+              <option value={7}>{t("quant.diagnosticsWeek")}</option>
+            </select>
+            <button type="button" className={`${CONTROL} inline-flex items-center gap-1.5`} disabled={!rows?.length} onClick={() => {
+              const url = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" }));
+              const link = document.createElement("a"); link.href = url; link.download = "quant-system-logs.json"; link.click(); URL.revokeObjectURL(url);
+            }}>
+              <Download size={14} aria-hidden="true" />{t("quant.diagnosticsExportPage")}
+            </button>
+            <button type="button" className={`${CONTROL} inline-flex items-center gap-1.5`} onClick={() => refresh((n) => n + 1)}>
+              <RefreshCw size={14} aria-hidden="true" />{t("quant.refresh")}
+            </button>
+          </>
+        }
+      />
+
+      {/* 5 Alpha-X KPI Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <QuantKpiTile label={qtr("Total Logs", "日志总量")} value={total} sub={qtr("Persisted events", "主库持久化事件")} tone="cyan" bars={[36, 52, 48, 72, 65, 88]} />
+        <QuantKpiTile label={qtr("Success", "成功事件")} value={count("SUCCESS")} sub="SUCCESS" tone="mint" bars={[50, 62, 70, 66, 82, 92]} />
+        <QuantKpiTile label={qtr("Warnings", "警告 (WARNING)")} value={count("WARNING")} sub="WARNING" tone="amber" bars={[44, 30, 66, 40, 32, 48]} />
+        <QuantKpiTile label={qtr("Errors", "异常 (ERROR)")} value={count("ERROR")} sub="ERROR" tone="coral" bars={[60, 42, 30, 38, 22, 26]} />
+        <QuantKpiTile label={qtr("Info", "常规信息 (INFO)")} value={count("INFO")} sub="INFO" tone="violet" bars={[40, 60, 56, 78, 74, 86]} />
+      </div>
+
+      {/* 6-Tab Category Strip */}
+      <div role="tablist" aria-label={qtr("Log categories", "日志分类")} className="grid grid-cols-2 gap-1.5 sm:grid-cols-6">
+        {CATEGORY_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            onClick={() => selectTab(item.id, item.source)}
+            className={`min-h-10 rounded-lg border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
+              activeTab === item.id ? "qx-pill-active" : "border-hairline bg-card text-ink-secondary hover:bg-raised hover:text-ink"
+            }`}
+          >
+            {qtr(item.labelEn, item.labelZh)}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === "system" ? (
+        <CurrentSystemLogs revision={revision} live={live} defaultOpen />
+      ) : (
+        <div className={`grid gap-4 ${selectedRecord ? "lg:grid-cols-[minmax(0,1fr)_350px]" : "grid-cols-1"}`}>
+          <div className="space-y-3 min-w-0">
+            {/* Filter Bar */}
+            <div className="qx-card flex flex-wrap items-center gap-2 p-3">
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" onClick={() => { setLevel(""); setOffset(0); }}
+                  className={`min-h-9 rounded-md border px-2.5 text-xs font-medium ${level === "" ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary"}`}>
+                  {t("quant.diagnosticsAll")}
+                </button>
+                {LEVELS.map((value) => (
+                  <button key={value} type="button" onClick={() => { setLevel(level === value ? "" : value); setOffset(0); }}
+                    className={`min-h-9 rounded-md border px-2.5 text-xs font-medium ${level === value ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:text-ink"}`}>
+                    {value} ({count(value)})
+                  </button>
+                ))}
+              </div>
+              <select className={CONTROL} aria-label={t("quant.diagnosticsSource")} value={source} onChange={(event) => { setSource(event.target.value); setActiveTab("all"); setOffset(0); }}>
+                <option value="">{t("quant.diagnosticsSource")}: {t("quant.diagnosticsAll")}</option>
+                {SOURCES.map((value) => <option value={value} key={value}>{value}</option>)}
+              </select>
+              <input type="datetime-local" aria-label={t("quant.diagnosticsUntil")} className={CONTROL} value={until} onChange={(e) => { setUntil(e.target.value); setOffset(0); }} />
+              <form className="flex flex-1 flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); setSearch(keyword.trim()); setOffset(0); }}>
+                <input className={`${CONTROL} min-w-44 flex-1`} placeholder={t("quant.diagnosticsKeyword")} aria-label={t("quant.diagnosticsKeyword")} maxLength={160} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+                <button type="submit" className="qx-pill-active min-h-10 rounded-lg border px-3.5 text-sm font-medium">{t("quant.diagnosticsSearch")}</button>
+              </form>
+              <label className="inline-flex items-center gap-2 text-xs text-ink-secondary">
+                <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />
+                {t("quant.diagnosticsLive")}
+              </label>
+            </div>
+
+            {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+            {(!accounts || (account && !records)) && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
+            {((accounts?.data && !account) || rows?.length === 0) && <p className="qx-card p-6 text-center text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
+
+            {!!rows?.length && (
+              <div className="qx-card overflow-hidden">
+                <div className="flex items-center justify-between border-b border-hairline px-4 py-2.5 text-xs">
+                  <span className="font-semibold text-ink">{qtr("Live Log Stream", "实时日志流")} ({total})</span>
+                  <span className="inline-flex items-center gap-1.5 text-success">
+                    <span className={`inline-block size-2 rounded-full ${live ? "bg-success" : "bg-ink-tertiary"}`} />
+                    {live ? qtr("Stream active", "实时连接正常") : qtr("Snapshot mode", "快照模式")}
+                  </span>
+                </div>
+                <div className="overflow-auto">
+                  <table className="w-full text-start text-xs sm:text-sm">
+                    <thead className="bg-panel text-ink-secondary">
+                      <tr>
+                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsTime")}</th>
+                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsLevel")}</th>
+                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsSource")}</th>
+                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsTarget")}</th>
+                        <th scope="col" className="p-3 text-start">{t("quant.diagnosticsState")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-hairline">
+                      {rows.map((record) => {
+                        const isSelected = selectedRecord?.id === record.id && selectedRecord.source === record.source;
+                        return (
+                          <tr
+                            key={record.source + ":" + record.id}
+                            className={`cursor-pointer transition hover:bg-raised/70 ${isSelected ? "bg-raised shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}
+                            onClick={() => setSelectedRecord(isSelected ? null : { id: record.id, source: record.source })}
+                          >
+                            <td className="whitespace-nowrap p-3 font-mono text-xs text-ink-secondary">{time.format(record.observed_at * 1000)}</td>
+                            <td className="p-3">
+                              <span className={`inline-block rounded border px-2 py-0.5 text-[11px] font-semibold ${levelClass(record.level)}`} translate="no">{record.level}</span>
+                            </td>
+                            <td className="p-3 font-medium text-ink" translate="no">{record.source}</td>
+                            <td className="min-w-44 break-all p-3 text-ink-secondary" translate="no">
+                              <span className="text-ink">{record.target_type}</span> · {record.target_id}
+                              {record.latency_ms != null && <span className="ms-2 font-mono text-xs text-accent-text">{record.latency_ms} ms</span>}
+                            </td>
+                            <td className="min-w-44 break-words p-3">
+                              <span className="font-medium text-ink" translate="no">{record.state}</span>
+                              {(record.error_code || record.reason) && <p className="text-xs text-ink-secondary">{record.error_code ?? record.reason}</p>}
+                              {record.snapshot_id && account && (
+                                <a className="mt-1 inline-block text-xs text-accent-text underline" onClick={(e) => e.stopPropagation()}
+                                  href={quantHref("collection", account.id) + "&snapshot=" + encodeURIComponent(record.snapshot_id)}>
+                                  {t("collection.timelineSnapshot")}
+                                </a>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {records?.data && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2.5 text-xs text-ink-secondary">
+                    <span>{total ? offset + 1 : 0}–{Math.min(offset + 25, total)} / {total} · {t("quant.diagnosticsPersistedOnly")}</span>
+                    <div className="flex items-center gap-2">
+                      <button type="button" className={CONTROL} disabled={offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 25))}>{t("strategy.previous")}</button>
+                      <button type="button" className={CONTROL} disabled={offset + 25 >= total} onClick={() => setOffset((n) => n + 25)}>{t("strategy.next")}</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {selectedRecord && (
+            <aside className="qx-card flex flex-col gap-3 p-4">
+              <div className="flex items-center justify-between border-b border-hairline pb-2">
+                <h3 className="text-sm font-semibold text-ink">{qtr("Log Detail & Trace", "日志详情与链路追踪")}</h3>
+                <button type="button" className="text-xs text-ink-secondary hover:text-ink" onClick={() => setSelectedRecord(null)}>{t("sharedMemory.quantRevokeCancel")}</button>
+              </div>
+              <p className="font-mono text-xs text-accent-text" translate="no">{selectedRecord.source} · {selectedRecord.id}</p>
+              {detail?.error && <p className="text-xs text-danger">{detail.error}</p>}
+              {!detail && <p className="text-xs text-ink-secondary">{t("factor.loading")}</p>}
+              {detail?.data && (
+                <pre className="max-h-[460px] flex-1 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-inset p-3 font-mono text-xs text-ink-secondary">
+                  {JSON.stringify(detail.data, null, 2)}
+                </pre>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
+
+      {activeTab !== "system" && <CurrentSystemLogs revision={revision} live={live} />}
+    </section>
+  );
 }
 
-type CurrentLog={id:string;observed_at:number;level:string;source:string;module:string;category:string;message:string;error_type:string|null};
-type CurrentLogs={items:CurrentLog[];groups:Array<{level:string;count:number}>;total:number;status:string};
-function CurrentSystemLogs({revision,live}:{revision:number;live:boolean}){
-  const [open,setOpen]=useState(false);
-  const [level,setLevel]=useState("");
-  const [category,setCategory]=useState("");
-  const [keyword,setKeyword]=useState("");
-  const query=new URLSearchParams({limit:"100",...(level?{level}:{}),...(category?{category}:{}),...(keyword.trim()?{keyword:keyword.trim()}:{})});
-  const result=useQuantQuery<CurrentLogs>(open?"/api/quant/diagnostics/system?"+query:null,revision,ITEM_LIST,live?5000:false);
-  const time=new Intl.DateTimeFormat(intlLocale(),{dateStyle:"short",timeStyle:"medium"});
-  return <details className="space-y-3 rounded-xl border border-hairline bg-card p-4" onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary className="cursor-pointer font-medium">{t("quant.currentSystemLogs")}</summary>
-    <p className="text-xs text-ink-secondary">{t("quant.currentSystemLogsHelp")}</p>
-    <div className="flex flex-wrap gap-2">
-      <select className={CONTROL} aria-label={t("quant.diagnosticsLevel")} value={level} onChange={e=>setLevel(e.target.value)}>
-        <option value="">{t("quant.diagnosticsAll")}</option>{["INFO","WARNING","ERROR"].map(value=><option key={value}>{value}</option>)}
-      </select>
-      <select className={CONTROL} aria-label={t("quant.diagnosticsSource")} value={category} onChange={e=>setCategory(e.target.value)}>
-        <option value="">{t("quant.diagnosticsAll")}</option>{["price_update","system_error","system_event"].map(value=><option key={value}>{value}</option>)}
-      </select>
-      <input className={CONTROL} maxLength={160} aria-label={t("quant.diagnosticsKeyword")} placeholder={t("quant.diagnosticsKeyword")} value={keyword} onChange={e=>setKeyword(e.target.value)}/>
-    </div>
-    {result?.error&&<p className="text-danger">{result.error}</p>}
-    {result?.data&&<>
-      <p className="text-xs text-ink-secondary">{result.data.status} · {result.data.groups.map(g=>g.level+": "+g.count).join(" · ")} · {result.data.items.length}/{result.data.total}</p>
-      <ol className="max-h-96 divide-y divide-hairline overflow-auto text-sm">{result.data.items.map(row=><li key={row.id} className="space-y-1 py-2">
-        <p className="text-xs text-ink-secondary">{time.format(row.observed_at*1000)} · {row.level} · {row.source}</p>
-        <p className="break-words">{row.message}{row.error_type&&" · "+row.error_type}</p><p className="text-xs text-ink-secondary">{row.module}</p>
-      </li>)}</ol>
-    </>}
-  </details>;
+type CurrentLog = { id: string; observed_at: number; level: string; source: string; module: string; category: string; message: string; error_type: string | null };
+type CurrentLogs = { items: CurrentLog[]; groups: Array<{ level: string; count: number }>; total: number; status: string };
+
+function CurrentSystemLogs({ revision, live, defaultOpen = false }: { revision: number; live: boolean; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [level, setLevel] = useState("");
+  const [category, setCategory] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const query = new URLSearchParams({ limit: "100", ...(level ? { level } : {}), ...(category ? { category } : {}), ...(keyword.trim() ? { keyword: keyword.trim() } : {}) });
+  const result = useQuantQuery<CurrentLogs>(open ? "/api/quant/diagnostics/system?" + query : null, revision, ITEM_LIST, live ? 5000 : false);
+  const time = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "medium" });
+
+  return (
+    <details className="qx-card space-y-3 p-4" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-ink">
+        <Activity size={15} className="text-accent-text" aria-hidden="true" />
+        {t("quant.currentSystemLogs")}
+      </summary>
+      <p className="text-xs text-ink-secondary">{t("quant.currentSystemLogsHelp")}</p>
+      <div className="flex flex-wrap gap-2">
+        <select className={CONTROL} aria-label={t("quant.diagnosticsLevel")} value={level} onChange={(e) => setLevel(e.target.value)}>
+          <option value="">{t("quant.diagnosticsAll")}</option>{["INFO", "WARNING", "ERROR"].map((value) => <option key={value}>{value}</option>)}
+        </select>
+        <select className={CONTROL} aria-label={t("quant.diagnosticsSource")} value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="">{t("quant.diagnosticsAll")}</option>{["price_update", "system_error", "system_event"].map((value) => <option key={value}>{value}</option>)}
+        </select>
+        <input className={CONTROL} maxLength={160} aria-label={t("quant.diagnosticsKeyword")} placeholder={t("quant.diagnosticsKeyword")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+      </div>
+      {result?.error && <p className="text-sm text-danger">{result.error}</p>}
+      {result?.data && (
+        <>
+          <p className="text-xs text-ink-secondary">
+            {result.data.status} · {result.data.groups.map((g) => g.level + ": " + g.count).join(" · ")} · {result.data.items.length}/{result.data.total}
+          </p>
+          <ol className="max-h-96 divide-y divide-hairline overflow-auto text-sm">
+            {result.data.items.map((row) => (
+              <li key={row.id} className="space-y-1 py-2">
+                <p className="font-mono text-xs text-ink-secondary">{time.format(row.observed_at * 1000)} · {row.level} · {row.source}</p>
+                <p className="break-words text-ink">{row.message}{row.error_type && " · " + row.error_type}</p>
+                <p className="text-xs text-ink-tertiary">{row.module}</p>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </details>
+  );
 }

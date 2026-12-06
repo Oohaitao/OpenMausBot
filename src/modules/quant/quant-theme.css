@@ -1,0 +1,225 @@
+/* V1.7 Alpha-X Command Center Theme & One-Click Quant Background Switcher.
+   Scoped strictly to `.quant-shell` so OpenMausBot chat/host skins remain untouched. */
+
+.quant-shell {
+  --qx-bg-gradient: radial-gradient(ellipse at 20% 0%, rgba(12, 49, 92, 0.42), transparent 62%), #040d18;
+  --qx-surface-card: linear-gradient(135deg, rgba(10, 31, 52, 0.82), rgba(6, 18, 31, 0.94));
+  --qx-surface-elevated: rgba(9, 29, 49, 0.92);
+  --qx-border-glow: rgba(24, 152, 232, 0.36);
+  --qx-cyan: #13baff;
+  --qx-mint: #00e4af;
+  --qx-violet: #9740ff;
+  --qx-amber: #ffb63d;
+  --qx-coral: #ff5c7c;
+  --qx-active-bg: linear-gradient(120deg, #0095ff, #0060df);
+  --qx-active-border: #3ac2ff;
+  --qx-active-shadow: 0 0 14px rgba(0, 152, 255, 0.42);
+  --qx-active-ink: #ffffff;
+  --qx-card-shadow: inset 0 0 18px rgba(8, 38, 74, 0.4);
+  background: var(--qx-bg-gradient);
+  color: var(--color-ink);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Default V1.7 Alpha-X Deep Obsidian-Navy Theme */
+.quant-shell[data-quant-theme="obsidian"] {
+  --color-app: #040d18;
+  --color-panel: #050e1a;
+  --color-card: #071625;
+  --color-raised: #0b2238;
+  --color-raised-hover: #102e4a;
+  --color-control: #091d31;
+  --color-inset: #061322;
+  --color-menu: #081a2c;
+  --color-menu-hover: rgba(19, 186, 255, 0.12);
+  --color-menu-active: rgba(19, 186, 255, 0.2);
+  --color-hairline: #174063;
+  --color-ink: #edf5ff;
+  --color-ink-secondary: #98b8db;
+  --color-ink-tertiary: #799ec5;
+  --color-accent: #13baff;
+  --color-accent-border: #38c9ff;
+  --color-focus: #38c9ff;
+  --color-accent-text: #5cd3ff;
+  --color-success: #00e4af;
+  --color-danger: #ff6080;
+  --color-warning: #ffbe47;
+}
+
+/* One-Click Daylight Light Workspace Theme (WCAG AA contrast) */
+.quant-shell[data-quant-theme="daylight"] {
+  --qx-bg-gradient: linear-gradient(180deg, #f3f7fc 0%, #eaf1f8 100%);
+  --qx-surface-card: #ffffff;
+  --qx-surface-elevated: #f6f9fd;
+  --qx-border-glow: rgba(0, 112, 224, 0.22);
+  --qx-cyan: #0070e0;
+  --qx-mint: #0d8a5c;
+  --qx-violet: #6d28d9;
+  --qx-amber: #b45309;
+  --qx-coral: #be123c;
+  --qx-active-bg: linear-gradient(120deg, #0076eb, #0058c4);
+  --qx-active-border: #0066d6;
+  --qx-active-shadow: 0 2px 10px rgba(0, 112, 224, 0.24);
+  --qx-active-ink: #ffffff;
+  --qx-card-shadow: 0 1px 3px rgba(15, 31, 51, 0.06);
+  --color-app: #f3f7fc;
+  --color-panel: #e9f0f8;
+  --color-card: #ffffff;
+  --color-raised: #eaf1f9;
+  --color-raised-hover: #dde8f5;
+  --color-control: #f8fafd;
+  --color-inset: #eef4fa;
+  --color-menu: #ffffff;
+  --color-menu-hover: rgba(0, 112, 224, 0.08);
+  --color-menu-active: rgba(0, 112, 224, 0.14);
+  --color-hairline: #c7d6e8;
+  --color-ink: #0f1f33;
+  --color-ink-secondary: #415975;
+  --color-ink-tertiary: #566e8a;
+  --color-accent: #0070e0;
+  --color-accent-border: #2589f5;
+  --color-focus: #0070e0;
+  --color-accent-text: #0058b3;
+  --color-success: #0d8a5c;
+  --color-danger: #c82342;
+  --color-warning: #b36b00;
+}
+
+/* One-Click Slate Neutral Dark Theme */
+.quant-shell[data-quant-theme="slate"] {
+  --qx-bg-gradient: radial-gradient(ellipse at 20% 0%, rgba(44, 58, 84, 0.35), transparent 62%), #11161f;
+  --qx-surface-card: linear-gradient(135deg, rgba(28, 35, 49, 0.9), rgba(20, 25, 36, 0.96));
+  --qx-surface-elevated: rgba(31, 39, 54, 0.94);
+  --qx-border-glow: rgba(96, 165, 250, 0.3);
+  --qx-cyan: #38bdf8;
+  --qx-mint: #34d399;
+  --qx-violet: #a78bfa;
+  --qx-amber: #fbbf24;
+  --qx-coral: #fb7185;
+  --qx-active-bg: linear-gradient(120deg, #2563eb, #4f46e5);
+  --qx-active-border: #60a5fa;
+  --qx-active-shadow: 0 0 12px rgba(59, 130, 246, 0.35);
+  --qx-active-ink: #ffffff;
+  --qx-card-shadow: inset 0 0 14px rgba(15, 23, 42, 0.35);
+  --color-app: #11161f;
+  --color-panel: #151b26;
+  --color-card: #1a2130;
+  --color-raised: #232c3f;
+  --color-raised-hover: #2c374e;
+  --color-control: #1e2636;
+  --color-inset: #161c28;
+  --color-menu: #1c2434;
+  --color-menu-hover: rgba(96, 165, 250, 0.12);
+  --color-menu-active: rgba(96, 165, 250, 0.2);
+  --color-hairline: #303d54;
+  --color-ink: #f1f5f9;
+  --color-ink-secondary: #a7b6cb;
+  --color-ink-tertiary: #8797ae;
+  --color-accent: #38bdf8;
+  --color-accent-border: #60a5fa;
+  --color-focus: #60a5fa;
+  --color-accent-text: #7dd3fc;
+  --color-success: #34d399;
+  --color-danger: #fb7185;
+  --color-warning: #fbbf24;
+}
+
+.quant-shell > main {
+  background: transparent;
+}
+
+/* Unified 10-Menu V1.7 Top Navigation Bar */
+.qx-nav {
+  background: var(--color-panel);
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.qx-nav-link {
+  color: var(--color-ink-secondary);
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.qx-nav-link:hover {
+  color: var(--color-ink);
+  background: var(--color-raised);
+}
+
+.qx-nav-link[aria-current="page"] {
+  background: var(--qx-active-bg);
+  border-color: var(--qx-active-border);
+  box-shadow: var(--qx-active-shadow);
+  color: var(--qx-active-ink);
+  font-weight: 600;
+}
+
+/* Market Scope Pill */
+.qx-market-switch {
+  border: 1px solid var(--color-hairline);
+  background: var(--color-control);
+}
+
+.qx-market-switch button[aria-pressed="true"] {
+  background: var(--qx-active-bg);
+  color: var(--qx-active-ink);
+  box-shadow: var(--qx-active-shadow);
+}
+
+/* Alpha-X Glowing Command Cards & KPI Tiles */
+.qx-card {
+  background: var(--qx-surface-card);
+  border: 1px solid var(--color-hairline);
+  box-shadow: var(--qx-card-shadow);
+  border-radius: 12px;
+}
+
+.qx-card-glow {
+  border-color: var(--qx-border-glow);
+}
+
+.qx-kpi {
+  background: var(--qx-surface-card);
+  border: 1px solid var(--color-hairline);
+  box-shadow: var(--qx-card-shadow);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.qx-kpi[data-tone="cyan"] { border-color: color-mix(in srgb, var(--qx-cyan) 45%, var(--color-hairline)); }
+.qx-kpi[data-tone="mint"] { border-color: color-mix(in srgb, var(--qx-mint) 45%, var(--color-hairline)); }
+.qx-kpi[data-tone="violet"] { border-color: color-mix(in srgb, var(--qx-violet) 45%, var(--color-hairline)); }
+.qx-kpi[data-tone="amber"] { border-color: color-mix(in srgb, var(--qx-amber) 45%, var(--color-hairline)); }
+.qx-kpi[data-tone="coral"] { border-color: color-mix(in srgb, var(--qx-coral) 45%, var(--color-hairline)); }
+
+.qx-pill-active {
+  background: var(--qx-active-bg);
+  border-color: var(--qx-active-border);
+  color: var(--qx-active-ink);
+  box-shadow: var(--qx-active-shadow);
+}
+
+/* Keep Quant Portfolio surface synced with Quant Shell Theme */
+.quant-shell .quant-portfolio {
+  --q-page: var(--color-app);
+  --q-text: var(--color-ink);
+  --q-muted: var(--color-ink-secondary);
+  --q-faint: var(--color-ink-tertiary);
+  --q-edge: var(--color-hairline);
+  --q-line: color-mix(in srgb, var(--color-hairline) 65%, transparent);
+  --q-accent: var(--qx-cyan);
+  --q-accent-text: var(--color-accent-text);
+  --q-selected: var(--color-raised);
+  --q-card: var(--color-card);
+  --q-gain: var(--qx-mint);
+  --q-loss: var(--qx-coral);
+  --q-amber: var(--qx-amber);
+  --q-blue: var(--qx-cyan);
+  --q-green: var(--qx-mint);
+  background: var(--qx-surface-card);
+  border-color: var(--color-hairline);
+  box-shadow: var(--qx-card-shadow);
+}
+
+.quant-shell[data-quant-theme="daylight"] .quant-portfolio {
+  background: #ffffff;
+}

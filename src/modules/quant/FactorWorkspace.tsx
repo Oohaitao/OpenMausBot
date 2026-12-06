@@ -1,6 +1,6 @@
 
 import { useState } from "react";
-import { RotateCw } from "lucide-react";
+import { RotateCw, Layers, Plus } from "lucide-react";
 import { QUANT_PERIODS, QUANT_SOURCES, type QuantAccount, type QuantMarketCatalog, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
 import { FACTOR_FORWARD_PERIODS, type FactorCatalog, type FactorDefinition, type FactorEffectiveness, type FactorForwardPeriod,
   type FactorHistory, type FactorMaterializationReceipt, type NewsFactorHistory, type SavedFactorSnapshots } from "../../../shared/quant-factors";
@@ -8,6 +8,7 @@ import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { FactorExpressionEditor } from "./FactorExpressionEditor";
+import { QuantKpiTile, QuantPageBanner, qtr } from "./quant-ui";
 
 const FACTORS = "/api/quant/factors";
 const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
@@ -147,19 +148,74 @@ export function FactorWorkspace() {
   const formatValue = (value: number | null) => value === null ? "—" : number.format(value);
   const time = (value: number) => dates.format(value * 1_000);
 
+  const totalCatalog = factorCatalog?.factors.length ?? 0;
+  const activeCatalog = factorCatalog?.factors.filter((f) => f.is_active !== false).length ?? 0;
+  const customCatalog = factorCatalog?.factors.filter((f) => f.custom_id !== undefined).length ?? 0;
+  const categoryTones = ["cyan", "mint", "violet", "cyan", "amber", "coral"] as const;
+
   return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-semibold text-ink">{t("factor.title")}</h2>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => setEditor("create")} className={CONTROL + " hover:bg-raised"}>{t("factor.newExpression")}</button>
-        <button type="button" onClick={() => refresh((n) => n + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
-          <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+    <QuantPageBanner
+      icon={<Layers size={20} aria-hidden="true" />}
+      title={qtr("Factor Library", "因子库", "因子庫")}
+      badge={qtr("Canonical Mainnet", "主网基准")}
+      subtitle={qtr("Explore, score, materialize, and author quantitative factors across technical, flow, derivative, and microstructure categories.", "探索、评估与管理量化因子，覆盖技术指标、资金流、衍生品、微观结构与自定义表达式。")}
+      actions={
+        <>
+          <button type="button" onClick={() => setEditor("create")} className="qx-pill-active inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium">
+            <Plus size={15} aria-hidden="true" />{t("factor.newExpression")}
+          </button>
+          <button type="button" onClick={() => refresh((n) => n + 1)} className={CONTROL + " inline-flex items-center gap-2 hover:bg-raised"}>
+            <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
+          </button>
+        </>
+      }
+    />
+
+    {factorCatalog && categories.length > 0 && (
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        <button
+          type="button"
+          aria-pressed={category === ""}
+          onClick={() => { setCategory(""); setListPage(0); }}
+          className={`qx-kpi text-start transition hover:bg-raised ${category === "" ? "qx-card-glow ring-1 ring-accent" : ""}`}
+          data-tone="cyan"
+        >
+          <span className="block text-sm font-semibold text-ink">{t("factor.all")}</span>
+          <span className="mt-1 block text-xs text-accent-text tabular-nums">{totalCatalog} {qtr("factors", "个因子")}</span>
         </button>
+        {categories.slice(0, 5).map((cat, idx) => {
+          const catCount = factorCatalog.factors.filter((f) => f.category === cat).length;
+          const selected = category === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => { setCategory(selected ? "" : cat); setListPage(0); }}
+              className={`qx-kpi text-start transition hover:bg-raised ${selected ? "qx-card-glow ring-1 ring-accent" : ""}`}
+              data-tone={categoryTones[(idx + 1) % categoryTones.length]}
+            >
+              <span className="block truncate text-sm font-semibold text-ink">{labels(cat)}</span>
+              <span className="mt-1 block text-xs text-ink-secondary tabular-nums">{catCount} {qtr("factors", "个因子")}</span>
+            </button>
+          );
+        })}
       </div>
-    </div>
-    <details className="rounded-xl border border-hairline bg-card p-4" onToggle={event=>setShowStatus(event.currentTarget.open)}>
+    )}
+
+    {factorCatalog && (
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+        <QuantKpiTile label={qtr("Total Factors", "因子总数")} value={totalCatalog} tone="cyan" />
+        <QuantKpiTile label={qtr("Enabled", "有效启用")} value={activeCatalog} tone="mint" />
+        <QuantKpiTile label={qtr("Custom Expressions", "自定义因子")} value={customCatalog} tone="amber" />
+        <QuantKpiTile label={qtr("Matched", "当前筛选")} value={factors?.length ?? 0} tone="violet" />
+        <QuantKpiTile label={qtr("Period / Forward", "周期 / 预测")} value={`${period} → ${forward}`} tone="cyan" />
+      </div>
+    )}
+
+    <details className="qx-card p-4" onToggle={event => setShowStatus(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{t("factor.engineStatus")}</summary>
-      {showStatus&&<FactorEngineStatus revision={revision}/>}
+      {showStatus && <FactorEngineStatus revision={revision} />}
     </details>
     {editor && <FactorExpressionEditor key={editor === "create" ? "new" : editor.custom_id??"copy"} definition={editor === "create" ? undefined : editor}
       scope={market && pickedSymbol ? { source: market.source, symbol: pickedSymbol, period } : undefined}
@@ -223,7 +279,6 @@ export function FactorWorkspace() {
           <dt className="text-xs text-ink-secondary">{t("factor.expression")}</dt><dd className="break-words font-mono" translate="no">{chosen.expression ?? chosen.indicator_key}</dd>
         </div>}
         {chosen.algorithm_version && <div><dt className="text-xs text-ink-secondary">{t("factor.version")}</dt><dd translate="no">{chosen.algorithm_version}</dd></div>}
-        {chosen.definition_hash && <div><dt className="text-xs text-ink-secondary">{t("factor.definitionHash")}</dt><dd className="break-all font-mono" translate="no">{chosen.definition_hash}</dd></div>}
       </dl>
     </section>}
     {chosen?.compute_type === "news_snapshot" && <NewsFactorPublications key={chosen.name} name={chosen.name} revision={revision}

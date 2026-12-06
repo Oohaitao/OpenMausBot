@@ -149,7 +149,7 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
       const reply = await api<Record<string, unknown>>("/api/quant/trading/equity-shadow-reconcile", {
         method: "POST", body: JSON.stringify({ account_id: account.id }),
       });
-      setNotice(`${tr("Shadow reconciliation", "影子对账结果", "影子對帳結果")}: ${JSON.stringify(reply)}`);
+      setNotice(`${tr("Account reconciliation", "账户对账结果", "帳戶對帳結果")}: ${JSON.stringify(reply)}`);
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -165,7 +165,7 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
       const reply = await api<Record<string, unknown>>("/api/quant/trading/equity-shadow-auto", {
         method: "POST", body: JSON.stringify({ account_id: account.id, enabled }),
       });
-      setNotice(`${tr("Autonomous shadow decision", "自主影子决策开关", "自主影子決策開關")}: ${JSON.stringify(reply)}`);
+      setNotice(`${tr("Autonomous decision", "自主决策开关", "自主決策開關")}: ${JSON.stringify(reply)}`);
       refresh((n) => n + 1);
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -216,11 +216,11 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
   const showAll = tab === "overview" || tab === "accounts" || tab === "history" || tab === "decisions" || tab === "timeline";
 
   return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="qx-card flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold text-ink">{t("trading.portfolio")}</h2>
+        <h2 className="text-lg font-semibold text-ink">{tr("Data Dashboard", "数据看板", "數據看板")}</h2>
         <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
-        <span className="rounded-md border border-hairline bg-card px-2 py-0.5 text-xs text-ink-secondary" translate="no">{data?.currency ?? "USD"} · {data?.execution_mode ?? "SHADOW"}</span>
+        <span className="rounded-md border border-hairline bg-control px-2 py-0.5 text-xs text-ink-secondary" translate="no">{data?.currency ?? "USD"}</span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}
@@ -229,20 +229,19 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
           {accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
         {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void reconcile()}>
-          {tr("Reconcile Shadow Plans", "执行影子对账", "執行影子對帳")}
+          {tr("Reconcile Account", "执行对账", "執行對帳")}
         </button>}
         {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void toggleAutoDecision(false)}>
-          {tr("Disable Auto Shadow", "关闭自主影子入场", "關閉自主影子入場")}
+          {tr("Pause Auto Entry", "关闭自主入场", "關閉自主入場")}
         </button>}
         {account && <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy} onClick={() => void toggleAutoDecision(true)}>
-          {tr("Enable Auto Shadow (1m)", "启用自主影子入场 (1m)", "啟用自主影子入場 (1m)")}
+          {tr("Enable Auto Entry (1m)", "启用自主入场 (1m)", "啟用自主入場 (1m)")}
         </button>}
         <button type="button" onClick={() => refresh((n) => n + 1)} className={`${CONTROL} inline-flex items-center gap-2 hover:bg-raised`}>
           <RotateCw size={15} aria-hidden="true" />{t("quant.refresh")}
         </button>
       </div>
     </div>
-    <ShadowGuardBanner tr={tr} mode={data?.execution_mode} />
     {(accountsQuery?.error || portfolioQuery?.error || error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || accountsQuery?.error || portfolioQuery?.error}
@@ -253,7 +252,7 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
       <CreateEquityAccountForm onCreated={(id) => { setAccountId(String(id)); refresh((n) => n + 1); }} />
     )}
     {accounts.length > 0 && <details className={SECTION}>
-      <summary className="cursor-pointer text-sm font-medium text-ink">{tr("Create Another US_EQUITY Shadow Account", "新建独立美股影子账户", "新建獨立美股影子帳戶")}</summary>
+      <summary className="cursor-pointer text-sm font-medium text-ink">{tr("Create US_EQUITY Account", "新建独立美股账户", "新建獨立美股帳戶")}</summary>
       <div className="pt-2"><CreateEquityAccountForm onCreated={(id) => { setAccountId(String(id)); refresh((n) => n + 1); }} /></div>
     </details>}
 
@@ -265,8 +264,8 @@ export function UsEquityPortfolioWorkspace({ tab }: { tab: PortfolioTab }) {
         </div>
         <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums sm:grid-cols-3 lg:grid-cols-5">
           <div><dt className="text-xs text-ink-secondary">{t("trading.initialCapital")}</dt><dd className="font-medium">{usd(data.initial_capital)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Full Shadow Equity (USD)", "完整模拟净权益 (USD)", "完整模擬淨權益 (USD)")}</dt><dd className="font-medium">{usd(data.equity)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Observed Ledger Equity", "已观察模拟权益（非完整预算）", "已觀察模擬權益（非完整預算）")}</dt>
+          <div><dt className="text-xs text-ink-secondary">{tr("Account Equity (USD)", "账户净权益 (USD)", "帳戶淨權益 (USD)")}</dt><dd className="font-medium">{usd(data.equity)}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Observed Ledger Equity", "已观察账本权益", "已觀察帳本權益")}</dt>
             <dd className="font-medium">{usd(data.observed_ledger_equity_usd)} <span className="text-xs text-ink-secondary" translate="no">({data.observed_ledger_equity_complete ? "complete" : "partial"})</span></dd></div>
           <div><dt className="text-xs text-ink-secondary">{t("trading.ledgerCash")}</dt><dd className="font-medium">{usd(data.cash)}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{t("trading.frozenCash")}</dt><dd className="font-medium">{usd(data.frozen_cash)}</dd></div>

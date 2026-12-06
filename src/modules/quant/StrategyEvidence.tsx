@@ -52,7 +52,7 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
       </select>
     </label>}
     {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
-    {account && <a className="inline-flex min-h-10 items-center rounded-lg border border-hairline px-3 text-sm hover:bg-raised" href={quantHref("risk",account.id)}>{t("trading.admissions")}</a>}
+    {account && <a className="inline-flex min-h-10 items-center rounded-lg border border-hairline px-3 text-sm hover:bg-raised" href={quantHref("settings", account.id, undefined, "risk")}>{t("trading.admissions")}</a>}
     {account && <details className="rounded-lg border border-hairline p-3" onToggle={event=>setRankings(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">{t("strategy.replayRanking")}</summary>
       {rankings && <StrategyRankings key={account.id} account={account.id} revision={revision+refresh}/>}

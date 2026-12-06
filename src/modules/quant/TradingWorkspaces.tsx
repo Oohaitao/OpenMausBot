@@ -14,7 +14,8 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
-import { quantHref,quantAccountId,PORTFOLIO_TABS,type PortfolioTab } from "./location";
+import { quantHref, quantAccountId, useQuantTheme, type PortfolioTab } from "./location";
+import { QuantPageBanner, qtr } from "./quant-ui";
 import "./portfolio.css";
 
 const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
@@ -160,12 +161,12 @@ function useAccountWorkspace<T>(name: string, lists: readonly (keyof T)[], stale
   };
 }
 
-function AccountToolbar({ title, accounts, account, selectAccount, refresh }: {
-  title: LocaleKey; accounts?: QuantAccount[]; account?: QuantAccount;
+function AccountToolbar({ title, titleText, accounts, account, selectAccount, refresh }: {
+  title: LocaleKey; titleText?: string; accounts?: QuantAccount[]; account?: QuantAccount;
   selectAccount: (account: string) => void; refresh: () => void;
 }) {
   return <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-    <h2 className="text-base font-semibold text-ink">{t(title)}</h2>
+    <h2 className="text-base font-semibold text-ink">{titleText ?? t(title)}</h2>
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-ink-secondary">
         {t("quant.account")}
@@ -250,12 +251,19 @@ function LegacyBridgeHistory({account}:{account:number}){
   </details>;
 }
 
-function AccountLinks({accountId}:{accountId:number}) {
+function AccountLinks({ accountId }: { accountId: number }) {
   return <nav className="flex flex-wrap gap-2" aria-label={t("quant.account")}>
-    {([["portfolio","trading.portfolio"],["trader","trading.trader"],["strategy","strategy.title"],
-       ["market","quant.market"],["risk","trading.risk"],["attribution","trading.attribution"],["exchanges","trading.exchanges"],["manual","trading.manualTrading"]] as const)
-      .map(([page,label])=><a key={page} className={CONTROL+" inline-flex items-center hover:bg-raised"}
-        href={quantHref(page,accountId)}>{t(label)}</a>)}
+    {([
+      ["trader", qtr("Trading Center", "交易中心"), undefined],
+      ["strategy", qtr("Factor Strategy Lab", "因子策略实验室"), undefined],
+      ["attribution", qtr("Attribution Analysis", "归因分析"), undefined],
+      ["settings", qtr("Exchanges", "交易所接入"), "exchanges"],
+      ["settings", qtr("Risk Parameters", "风险参数"), "risk"],
+      ["portfolio", qtr("Data Dashboard", "数据看板"), undefined],
+    ] as const).map(([page, label, section]) => (
+      <a key={`${page}:${section ?? ""}`} className={CONTROL + " inline-flex items-center hover:bg-raised"}
+        href={quantHref(page, accountId, undefined, section)}>{label}</a>
+    ))}
   </nav>;
 }
 
@@ -482,74 +490,144 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
   </Panel>;
 }
 
-export function PortfolioWorkspace({tab,setTab}:{tab:PortfolioTab;setTab:(tab:PortfolioTab)=>void}) {
-  const scheme=useColorScheme();
-  const [sourceSelection,setSource]=useState<PortfolioSource>();
-  const [timelineSource,setTimelineSource]=useState<QuantSource>("binance");
-  const workspace=useAccountWorkspace<TradingPortfolio>("portfolio",PORTFOLIO_LISTS,30_000);
-  const data=workspace.query?.data;
-  const source=sourceSelection??(["binance","hyperliquid","ledger"] as const).find(item=>
-    (item!=="ledger"&&data?.venue_balances?.[item]?.observation)||data?.equity_history[item]?.length)??"binance";
-  return <section className="quant-portfolio" data-look={scheme==="dark"?"midnight":"studio"}>
-    <AccountToolbar title={tab==="overview"?"trading.portfolio":PORTFOLIO_TABS.find(([id])=>id===tab)![1]} {...workspace}/>
-    <PortfolioAccountStatus {...workspace}/>
-    <div role="region" aria-label={t(PORTFOLIO_TABS.find(([id])=>id===tab)![1])} id={"portfolio-panel-"+tab} className="q-body space-y-3">
-      {tab==="accounts" && <AllAccountOverview revision={workspace.revision} select={id=>{workspace.selectAccount(id);setTab("overview")}}/>}
-      {data && <>
-      {tab==="overview" && <PortfolioAssets data={data} source={source} select={setSource}/>}
-      {tab==="accounts" && <>
-        <Panel title="trading.accountStatus"><Fields fields={[
-          ["trading.engineType",engineType(data.account.engine_type)],["trading.executionMode",executionMode(data.account.execution_mode)],
-          ["trading.accountActive",status(data.account.is_active)],["trading.autoTrading",status(data.account.auto_trading_enabled)],
-          ["trading.initialCapital",formatNumber(data.account.initial_capital)],["trading.ledgerCash",formatNumber(data.account.current_cash)],
-          ["trading.frozenCash",formatNumber(data.account.frozen_cash)]
-        ]}/></Panel>
-        <AccountLinks accountId={data.account.id}/>
-      </>}
-      {tab==="history" && <EquityHistory history={data.equity_history} snapshot={data.hyperliquid_equity} source={source} select={setSource}/>}
-      {tab==="positions" && <Panel title="trading.positions">
-        <PositionObservations coverage={data.position_coverage} />
-        <PositionRecords positions={data.positions} />
-      </Panel>}
-      {tab==="openorders" && <Panel title="trading.venueOpenOrders">
-        <PositionObservations coverage={{ hyperliquid: data.open_orders.hyperliquid.status, binance: data.open_orders.binance.status }} />
-        <Records columns={["trading.order", "trading.source", "quant.symbol", "trading.side", "trading.orderType",
-          "trading.quantity", "trading.price", "trading.triggerPrice", "trading.reduceOnly", "trading.observedAt"]}
-          records={Object.values(data.open_orders).flatMap((observation) => observation.items.map((order) => ({
-            key: order.id, cells: [
-              order.order_id, venue(order.source), order.symbol, order.side, order.order_type,
-              formatNumber(order.quantity), formatNumber(order.price), formatNumber(order.trigger_price),
-              status(order.reduce_only), formatTime(order.observed_at),
-            ],
-          })))} />
-      </Panel>}
-      {tab==="orders" && <Panel title="trading.orders">
-        <Records columns={["trading.order", "quant.symbol", "trading.side", "trading.quantity",
-          "trading.executedQuantity", "trading.price", "trading.state", "trading.observedAt"]}
-          records={data.orders.map((order) => ({ key: order.id, cells: [
-            order.order_no, order.symbol, order.side, formatNumber(order.quantity), formatNumber(order.filled_quantity),
-            formatNumber(order.price), order.state, formatTime(order.observed_at),
-          ] }))} />
-      </Panel>}
-      {tab==="fills" && <Panel title="trading.fills"><FillRecords fills={data.fills} /></Panel>}
-      {tab==="decisions" && <Panel title="trading.recentDecisions"><RunRecords runs={data.decisions??[]}/></Panel>}
-      {tab==="timeline" && <Panel title="collection.timeline">
-        <label className="flex items-center gap-2 text-sm">{t("trading.source")}
-          <select className={CONTROL} value={timelineSource} onChange={event=>setTimelineSource(event.target.value as QuantSource)}>
-            <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
-          </select>
-        </label>
-        <CollectionTimeline key={data.account.id+":"+timelineSource} source={timelineSource} revision={workspace.revision} fixedAccount={data.account.id}/>
-      </Panel>}
-      {tab==="exchangefills" && <Panel title="trading.exchangeFills">
-        {data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
-          <p className="text-sm text-ink-secondary">
-            {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
-          </p>}
-      </Panel>}
-      </>}
-    </div>
-  </section>;
+export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab; setTab: (tab: PortfolioTab) => void }) {
+  const scheme = useColorScheme();
+  const { theme } = useQuantTheme();
+  const [sourceSelection, setSource] = useState<PortfolioSource>();
+  const [timelineSource, setTimelineSource] = useState<QuantSource>("binance");
+  const [recordTab, setRecordTab] = useState<"positions" | "openorders" | "orders" | "fills" | "exchangefills" | "history" | "timeline" | "accounts">(
+    tab === "overview" || tab === "decisions" ? "positions" : tab,
+  );
+  const workspace = useAccountWorkspace<TradingPortfolio>("portfolio", PORTFOLIO_LISTS, 30_000);
+  const data = workspace.query?.data;
+  const source = sourceSelection ?? (["binance", "hyperliquid", "ledger"] as const).find((item) =>
+    (item !== "ledger" && data?.venue_balances?.[item]?.observation) || data?.equity_history[item]?.length) ?? "binance";
+  const look = theme === "daylight" ? "studio" : theme === "obsidian" || theme === "slate" ? "midnight" : scheme === "dark" ? "midnight" : "studio";
+
+  const recordTabs: Array<{ id: typeof recordTab; label: string }> = [
+    { id: "positions", label: `${t("trading.positions")}${data ? ` (${data.positions.length})` : ""}` },
+    { id: "openorders", label: t("trading.venueOpenOrders") },
+    { id: "orders", label: `${t("trading.orders")}${data ? ` (${data.orders.length})` : ""}` },
+    { id: "fills", label: `${t("trading.fills")}${data ? ` (${data.fills.length})` : ""}` },
+    { id: "exchangefills", label: t("trading.exchangeFillsTab") },
+    { id: "history", label: t("trading.equityDetails") },
+    { id: "timeline", label: t("trading.dataTimeline") },
+    { id: "accounts", label: t("trading.accountOverview") },
+  ];
+
+  return (
+    <section className="quant-portfolio" data-look={look}>
+      <AccountToolbar title="trading.portfolio" titleText={qtr("Data Dashboard", "数据看板", "數據看板")} {...workspace} />
+      <PortfolioAccountStatus {...workspace} />
+      <div role="region" aria-label={qtr("Data Dashboard", "数据看板")} id="portfolio-panel-overview" className="q-body space-y-5">
+        {data && (
+          <>
+            <PortfolioAssets data={data} source={source} select={setSource} />
+
+            <div className="grid gap-5 xl:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)]">
+              {/* Left unified tabbed positions / orders / fills / timeline workspace */}
+              <div className="min-w-0 space-y-3">
+                <div role="tablist" aria-label={qtr("Dashboard record views", "看板明细页签")} className="flex flex-wrap gap-1.5 border-b border-hairline pb-2">
+                  {recordTabs.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={recordTab === item.id}
+                      onClick={() => setRecordTab(item.id)}
+                      className={`min-h-9 rounded-lg border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
+                        recordTab === item.id ? "qx-pill-active" : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                {recordTab === "positions" && (
+                  <Panel title="trading.positions">
+                    <PositionObservations coverage={data.position_coverage} />
+                    <PositionRecords positions={data.positions} />
+                  </Panel>
+                )}
+                {recordTab === "openorders" && (
+                  <Panel title="trading.venueOpenOrders">
+                    <PositionObservations coverage={{ hyperliquid: data.open_orders.hyperliquid.status, binance: data.open_orders.binance.status }} />
+                    <Records columns={["trading.order", "trading.source", "quant.symbol", "trading.side", "trading.orderType",
+                      "trading.quantity", "trading.price", "trading.triggerPrice", "trading.reduceOnly", "trading.observedAt"]}
+                      records={Object.values(data.open_orders).flatMap((observation) => observation.items.map((order) => ({
+                        key: order.id, cells: [
+                          order.order_id, venue(order.source), order.symbol, order.side, order.order_type,
+                          formatNumber(order.quantity), formatNumber(order.price), formatNumber(order.trigger_price),
+                          status(order.reduce_only), formatTime(order.observed_at),
+                        ],
+                      })))} />
+                  </Panel>
+                )}
+                {recordTab === "orders" && (
+                  <Panel title="trading.orders">
+                    <Records columns={["trading.order", "quant.symbol", "trading.side", "trading.quantity",
+                      "trading.executedQuantity", "trading.price", "trading.state", "trading.observedAt"]}
+                      records={data.orders.map((order) => ({ key: order.id, cells: [
+                        order.order_no, order.symbol, order.side, formatNumber(order.quantity), formatNumber(order.filled_quantity),
+                        formatNumber(order.price), order.state, formatTime(order.observed_at),
+                      ] }))} />
+                  </Panel>
+                )}
+                {recordTab === "fills" && <Panel title="trading.fills"><FillRecords fills={data.fills} /></Panel>}
+                {recordTab === "exchangefills" && (
+                  <Panel title="trading.exchangeFills">
+                    {data.exchange_fills.status === "available" ? <FillRecords fills={data.exchange_fills.items} /> :
+                      <p className="text-sm text-ink-secondary">
+                        {t(data.exchange_fills.status === "not_configured" ? "trading.snapshotNotConfigured" : "trading.snapshotUnavailable")}
+                      </p>}
+                  </Panel>
+                )}
+                {recordTab === "history" && <EquityHistory history={data.equity_history} snapshot={data.hyperliquid_equity} source={source} select={setSource} />}
+                {recordTab === "timeline" && (
+                  <Panel title="collection.timeline">
+                    <label className="flex items-center gap-2 text-sm">{t("trading.source")}
+                      <select className={CONTROL} value={timelineSource} onChange={(event) => setTimelineSource(event.target.value as QuantSource)}>
+                        <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
+                      </select>
+                    </label>
+                    <CollectionTimeline key={data.account.id + ":" + timelineSource} source={timelineSource} revision={workspace.revision} fixedAccount={data.account.id} />
+                  </Panel>
+                )}
+                {recordTab === "accounts" && (
+                  <>
+                    <AllAccountOverview revision={workspace.revision} select={(id) => { workspace.selectAccount(id); setRecordTab("positions"); }} />
+                    <Panel title="trading.accountStatus"><Fields fields={[
+                      ["trading.engineType", engineType(data.account.engine_type)], ["trading.executionMode", executionMode(data.account.execution_mode)],
+                      ["trading.accountActive", status(data.account.is_active)], ["trading.autoTrading", status(data.account.auto_trading_enabled)],
+                      ["trading.initialCapital", formatNumber(data.account.initial_capital)], ["trading.ledgerCash", formatNumber(data.account.current_cash)],
+                      ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
+                    ]} /></Panel>
+                    <AccountLinks accountId={data.account.id} />
+                  </>
+                )}
+              </div>
+
+              {/* Right column: Recent Agent Decisions & Account Snapshot */}
+              <aside className="min-w-0 space-y-4">
+                <Panel title="trading.recentDecisions"><RunRecords runs={data.decisions ?? []} /></Panel>
+                <Panel title="trading.accountStatus">
+                  <Fields fields={[
+                    ["trading.engineType", engineType(data.account.engine_type)],
+                    ["trading.executionMode", executionMode(data.account.execution_mode)],
+                    ["trading.autoTrading", status(data.account.auto_trading_enabled)],
+                    ["trading.ledgerCash", formatNumber(data.account.current_cash)],
+                    ["trading.frozenCash", formatNumber(data.account.frozen_cash)],
+                  ]} />
+                  <div className="pt-2"><AccountLinks accountId={data.account.id} /></div>
+                </Panel>
+              </aside>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
+  );
 }
 
 export function ManualTradingWorkspace() {
@@ -2039,6 +2117,12 @@ export function AttributionWorkspace() {
     else eventsByPlan.set(event.plan_id, [event]);
   }
   return <section className={PAGE}>
+    <QuantPageBanner
+      icon={<ChartNoAxesCombined size={20} aria-hidden="true" />}
+      title={qtr("Attribution Analysis", "归因分析", "歸因分析")}
+      badge={qtr("Multi-Dimension PnL & Cost", "多维收益与成本拆解")}
+      subtitle={qtr("Decompose net PnL by symbol, strategy, venue, fees, funding, and AI diagnostic reflections.", "多维度拆解收益来源、手续费、资金费、策略贡献与 AI 归因洞察。")}
+    />
     <AccountToolbar title="trading.attribution" {...workspace} />
     <PortfolioAccountStatus {...workspace} />
     {workspace.account&&<ClassicAttributionPanel key={workspace.account.id} account={workspace.account.id}/>}
