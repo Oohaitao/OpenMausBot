@@ -2636,7 +2636,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (action.threadId) {
             persistTaskPatch(action.botId, action.threadId, {
               modelSelection: action.selection,
-              ...(action.updateBotDefault ? { updateBotDefault: true } : {}),
+              ...(action.updateBotDefault !== undefined ? { updateBotDefault: action.updateBotDefault } : {}),
               ...(action.resetApprovalToAsk ? { resetApprovalToAsk: true } : {}),
             });
             break;

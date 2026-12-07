@@ -33,7 +33,7 @@ export function ComposerAdvancedTools({ profile, bot, task, locked, remoteClient
         <PhonePlus quiet onAttach={onAttach} goal={goal} teach={teach} callBotId={callBotId}
           approval={approval && bot && { name: bot.name, choice: approval }} place={place} />
       )}
-      {bot && (isPlaceId(bot.id) ? <PlacedModelPill bot={bot} quiet /> : <ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} quiet />)}
+      {bot && (isPlaceId(bot.id) ? <PlacedModelPill bot={bot} quiet /> : <ModelPicker persistDefault key={bot.threadId} bot={bot} threadId={bot.threadId} quiet />)}
       {!locked && goal?.on && <GoalToggle {...goal} />}
       {!locked && ownLevel && <ApprovalChip choice={approval} quiet />}
       {!locked && place && personPin(task) && <PlaceChip bot={place.bot} task={task} live={place.disabled} disabled={place.disabled} onPin={onPin} />}

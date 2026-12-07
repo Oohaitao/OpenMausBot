@@ -1,3 +1,4 @@
+import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { createServer } from "node:http";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,11 +29,20 @@ it("executes exactly one direct request per professional task and persists actua
       expect(response.ok, method + " " + path).toBe(true);
       return response.json() as Promise<any>;
     };
+    const cliExecution = emptyCliExecutionConfig();
+    cliExecution.grokTasks.frontend = "codex";
+    cliExecution.escalation = false;
+    expect((await api("PUT", "/api/config", { cliExecution })).cliExecution).toEqual(cliExecution);
+    expect((await api("GET", "/api/config")).cliExecution).toEqual(cliExecution);
+    expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).cliExecution).toEqual(cliExecution);
     const port = (upstream.address() as { port: number }).port;
     const created = await api("POST", "/api/instances/openai-compat", { displayName: "Structured fixture", url: `http://127.0.0.1:${port}/v1`, key: "fixture-only", models: ["fixture-normal", "fixture-complex"] });
     const bot = (await runControlOmb(["new-bot", "--name", "Direct professional fixture", "--url", url]) as any).bot;
     const choose = (model: string) => api("PATCH", "/api/bots/" + bot.id, { modelSelection: { instanceId: created.instanceId, model } });
     await choose("fixture-normal");
+    const current = (await api("GET", "/api/bots")).bots.find((item: any) => item.id === bot.id);
+    expect(current.threadId).toBeTruthy();
+    const threadPath = "/api/bots/" + bot.id + "/tasks/" + current.threadId;
     const tier = (model: string) => ({ instance_id: created.instanceId, model, context_limit_tokens: 8192, max_output_tokens: 128,
       context_overhead_tokens: 1024, execution_mode: "direct" });
     writeFileSync(join(dataDir, "professional-task-bindings.json"), JSON.stringify({ [bot.id]: { role: "news",
@@ -52,10 +62,21 @@ it("executes exactly one direct request per professional task and persists actua
     await expect.poll(async () => (await poll("normal")).state, { timeout: hostTimeout(10000) }).toBe("completed");
     expect(await poll("normal")).toMatchObject({ actual_model: "fixture-normal", result: { ok: true }, usage: { input_tokens: 100, output_tokens: 24 } });
     expect(await submit("normal")).toEqual(await poll("normal"));
-    await choose("fixture-complex");
+    // Change the actual conversation's model through its existing task API.
+    await api("PATCH", threadPath, {
+      modelSelection: { instanceId: created.instanceId, model: "fixture-complex" }, updateBotDefault: true,
+    });
     const changed = await (await fetch(endpoint + "?capabilities=1", { headers })).json() as any;
     expect(changed.normal.model).toBe("fixture-complex");
     expect(changed.complex.model).toBe("fixture-complex");
+    await api("PATCH", threadPath, {
+      modelSelection: { instanceId: created.instanceId, model: "fixture-normal" }, updateBotDefault: false,
+    });
+    const temporary = await (await fetch(endpoint + "?capabilities=1", { headers })).json() as any;
+    expect(temporary.normal.model).toBe("fixture-complex");
+    const saved = JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")).find((item: any) => item.id === bot.id);
+    expect(saved.modelSelection.model).toBe("fixture-complex");
+    expect(saved.newThreadModel).toBeUndefined();
     expect(await poll("normal")).toMatchObject({ selected_model: "fixture-normal" });
     await submit("complex");
     await expect.poll(async () => (await poll("complex")).state, { timeout: hostTimeout(10000) }).toBe("completed");

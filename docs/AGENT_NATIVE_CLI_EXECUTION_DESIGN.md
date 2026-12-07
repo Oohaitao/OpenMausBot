@@ -469,16 +469,16 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-25 | 已登录 CLI、模型、额度及并发可用性 | P0 | Codex | 02、03 | DESIGN_READY |
 | CLI-26 | 备用引擎有界切换及工作区接续 | P0 | Codex | 05、23、24、25、27 | DESIGN_READY |
 | CLI-27 | 原 Agent 身份、任务上下文及记忆保持 | P0 | ChatGPT | 01、04、07、23 | DESIGN_READY |
-| CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | DESIGN_READY |
+| CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | IN_PROGRESS |
 | CLI-29 | 普通/中等/复杂任务难度识别，独立于 L0～L3 | P0 | ChatGPT | 01 | DESIGN_READY |
 | CLI-30 | 依据真实能力缺口的有界模型/强度升级 | P0 | Codex | 05、28、29、32 | DESIGN_READY |
 | CLI-31 | 动态模型 variants 到实际 CLI/推理参数映射 | P0 | Codex | 35 | IN_PROGRESS |
 | CLI-32 | 同/跨模型升级时保留任务成果并真实接续 | P0 | Codex | 05、27、31 | DESIGN_READY |
-| CLI-33 | 统一模型配置真源与 Agent 对话持久默认解析 | P0 | ChatGPT | 01 | IN_PROGRESS |
-| CLI-34 | 移除专业任务独立模型/强度/引擎绑定，兼容旧回执 | P0 | ChatGPT | 33 | IN_PROGRESS |
-| CLI-35 | 复用全部实时可用模型及思考档位目录、刷新与状态 | P0 | Codex | 33 | DESIGN_READY |
-| CLI-36 | AGY 等 CLI 动态协议兼容，移除单一版本判断并实测 | P0 | Codex | 35、31 | DESIGN_READY |
-| CLI-37 | Agent 对话选择持久化、全局 AI 页末 CLI 能力配置与即时生效 | P0 | Antigravity | 28、33、34、35 | DESIGN_READY |
+| CLI-33 | 统一模型配置真源与 Agent 对话持久默认解析 | P0 | ChatGPT | 01 | CODE_DONE |
+| CLI-34 | 移除专业任务独立模型/强度/引擎绑定，兼容旧回执 | P0 | ChatGPT | 33 | CODE_DONE |
+| CLI-35 | 复用全部实时可用模型及思考档位目录、刷新与状态 | P0 | Codex | 33 | CODE_DONE |
+| CLI-36 | AGY 等 CLI 动态协议兼容，移除单一版本判断并实测 | P0 | Codex | 35、31 | CODE_DONE |
+| CLI-37 | Agent 对话选择持久化、全局 AI 页末 CLI 能力配置与即时生效 | P0 | Antigravity | 28、33、34、35 | CODE_DONE |
 | CLI-38 | 旧配置迁移、淘汰模型残留及重复真源收口 | P0 | ChatGPT | 34、35、36、37 | DESIGN_READY |
 
 ### 12.1 集中开发批次（重新排序，保持 CLI-01～38 编号稳定）
@@ -508,6 +508,16 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 隔离验证：TypeScript 类型检查通过；80 项定向 Vitest 验证（含真实 HTTP + loopback fixture 的默认模型切换、六角色及任务回执恢复），另新增推理强度映射测试通过；68 项 Python 回归通过。上述是本地/隔离证据，不是实际云模型或 CLI 完整执行验收。
 - 当前阻塞/剩余：Agent 对话选择持久化 UI、CLI 难度全局配置接口和 AI 页末区块、CLI 1.5.25 真实兼容验收、正式旧配置迁移均未完成。保留 1.5.20 原有版本门槛直到新版协议实测；不直接放开。生产 bots.json 中旧默认值仍存在，未修改生产环境。未交付完整 H-CLI-00，不应开始依赖未完成配置接口的页面假集成。CLI-01/31/33/34 标记 IN_PROGRESS；其他任务保持原状态。
 - 本批只修改已有专业任务解析及驱动、相关验证，没有新增配置中心、服务、任务队列、权限系统或市场专用实现。后续收口实际对话持久默认及全局 CLI 配置后再完成迁移。
+
+### 12.4 A0 第二批实际交接（统一配置、对话持久化、真实 CLI 目录）
+
+- 已实现 CLI-33/34：ChatView 与 ComposerAdvancedTools 复用 ModelPicker，具有既有管理权限的用户正常选择模型/effort/variant 时发送 updateBotDefault:true；显式勾选“仅本次会话”则发送 false，不再修改 newThreadModel。后端继续使用现有 task PATCH 与 store.switchTaskModel；专业任务读取 Agent 持久默认，历史回执不改写。旧专业绑定字段兼容读取但不参与新任务的模型选择。实际生产旧默认和角色预算文件迁移尚未执行（CLI-38）。
+- 已实现 CLI-35/37：AiPage 最后一项 CliExecutionSettings，复用现有 SettingsGroup/SettingsRows/Select、AdminOnly、实例目录和 POST /api/instances/{instanceId}/refresh-models；普通/高级模式均可访问，不增加量化配置入口。所有模型与 variants/effortLevels 来自现有目录；旧不可用选择保留，目录未确认时不允许当作新可用选择。Codex 暴露原有目录未确认状态。新增全局配置区块使用中文标签，非中文完整本地化及实际浏览器视觉验收留待前端收口。
+- H-CLI-00 部分交接：GET /api/config 返回 cliExecution；PUT /api/config 提交 {cliExecution:{engines:{codex:{normal,medium,complex},agy:{normal,medium,complex}},grokDefault,grokTasks,fallback,escalation}}。每个 tier 为 null 或现有 ModelSelection {instanceId,model,effort? / variant?}，effort 与 variant 互斥。默认六项均为 null，Grok 默认 agy，已有任务类型映射可调整。保存复用 config.json 与现有配置广播，未选择模型不自动填充；保存并读取接口已通过隔离 HTTP 验证。CLI-28 仍 IN_PROGRESS：上述配置尚未接入完整 L2/L3 任务执行，不得宣称已完成实际自主执行路由、升级或备用切换。CLI-29 尚未实现。
+- 已实现 CLI-36 原生 AGY 兼容修订：移除 1.5.20 单一版本等式，保留原生 CLI 要求及已有 structured stream 的 strict/model/tool/usage/result 验证，沿用原专业推理启用配置；1.5.25 实际 Hydrogen Low 结构化推理成功（input 12142、output 105、cache read 7875、2 turns）。独立临时工作区 raw strict canary 出现 tool 事件但未创建目标文件，模型自报 ok:true 与文件证据不一致；既有专业解析器仍拒绝工具事件，因此不能认定 raw CLI 返回成功就是实际工具执行成功。未证明所有未来版本、所有权限及所有模型均兼容。
+- 实际目录：AGY 1.5.25 ACP 返回 8 个模型（Neon/Hydrogen: low/medium/high/xhigh；Carbon、Claude Opus/Sonnet: low/medium/high；三个 Orchestrator 未返回独立档位）。Codex app-server 返回 16 个模型/优先级路由条目；其中 Sol/Astra/Terra 等支持至 ultra，Luna 支持至 max。未将任何具体模型列表写入选择器。目录实测不等同每个模型均已执行验收；CLI-31 仍需覆盖各实际模型、档位及优先级路由的原生参数实测。
+- 验证：TypeScript 类型检查通过；7 组 Vitest、410 通过、1 项原有跳过，包含实际隔离 HTTP 配置保存/读取、普通与复杂专业任务继承 Agent 默认、临时选择保持后台默认、历史回执、模型选择器和 AI 页面最后区块的渲染结构；真实 AGY/Codex 目录与 AGY 原生推理另行实测。没有对生产 Bot 配置、服务或交易数据进行修改；未部署、未完成浏览器视觉验收、未启动 L2/L3 完整 CLI。状态 CODE_DONE 表示本批源码交付，后续实际运行验收仍须完成。
+- 下一集中范围：完成 01/28/29/31 与 23/24/16 的实际执行契约、难度/亲和路由及动态配置消费，并推进 38 旧配置迁移（先核对用户已选模型与实际目录；正式环境变更须按部署授权）。再接入两个完整 CLI 工作区执行；不新建配置中心、Agent 或队列。
 
 ## 13. 验收标准
 
@@ -552,3 +562,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-07 20:11 UTC | ChatGPT | V1.1 重整：Agent 对话模型真源、CLI 全量动态模型与档位、Grok 默认 AGY、Hydrogen/Neon 推荐分级、版本兼容、CLI-28～38 与 A0 优先整改 | DESIGN_READY；仅文档，尚未迁移配置、修改源码或部署 |
 | 2026-12-07 20:24 UTC | ChatGPT | V1.2 用户确认 CLI 能力配置唯一入口：全局设置→AI 页面最底部；明确 AiPage 实际插入位置、前端布局约束及验收 | DESIGN_READY；仅设计修订，尚未开展源码开发或部署 |
 | 2026-12-07 20:33 UTC | ChatGPT | A0 第一批源码：统一专业任务模型解析、强度传递及回执快照，兼容旧角色预算 | IN_PROGRESS；隔离测试通过；未部署、未改生产绑定、未完成 CLI 新版兼容或前端 |
+| 2026-12-07 21:34 UTC | ChatGPT | A0 第二批：对话默认持久化、全局 AI 页末 CLI 配置、动态目录与 AGY 1.5.25 兼容 | CODE_DONE: 33/34/35/36/37；28/31/01 继续开发；410 项测试通过、真实目录/AGY 推理；未部署或迁移生产配置 |

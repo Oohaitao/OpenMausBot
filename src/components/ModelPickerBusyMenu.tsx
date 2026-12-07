@@ -2,13 +2,14 @@ import type { Bot } from "@/state/store";
 import { t } from "@/lib/i18n";
 import { EffortRow } from "./ModelPicker";
 
-export function BusyModelMenu({ bot, threadId, variants }: { bot: Bot; threadId?: string; variants: boolean }) {
+export function BusyModelMenu({ bot, threadId, variants, updateBotDefault }: { bot: Bot; threadId?: string; variants: boolean; updateBotDefault?: boolean }) {
   return (
     <div data-model-busy className="flex flex-col py-1">
       <EffortRow
         compact
         bot={bot}
         threadId={threadId}
+        updateBotDefault={updateBotDefault}
         className="px-3.5 py-[5px]"
         label={<span className="text-[13px] leading-[18px] text-ink">{variants ? t("model.simple.reasoning") : t("model.section.effort")}</span>}
       />

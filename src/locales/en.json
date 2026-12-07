@@ -3987,6 +3987,7 @@
   "model.threadBusy": "Stop this thread's turn before changing its model",
   "model.reasoningNextTurn": "Reasoning level applies from the next message",
   "model.choose": "Choose model",
+  "model.temporaryThreadOnly": "Only this conversation (temporary)",
   "model.customSwitchOnHost": "This thread uses Custom approval. Switch its model in the app on the host computer, so leaving Custom can be confirmed there.",
   "model.providerSwitch.title": "Switch model with Ask permissions?",
   "model.providerSwitch.threadBody": "Switch this thread to {model} and reset its permissions to Ask. Existing tool approvals are cleared. Your bot default and other threads stay unchanged. You can review access for the new provider afterward.",

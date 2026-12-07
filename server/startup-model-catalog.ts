@@ -88,6 +88,10 @@ export function unconfirmedModelCatalog(catalog: ModelCatalog): void {
   unconfirmed.add(catalog);
 }
 
+export function modelCatalogUnconfirmed(catalog: ModelCatalog): boolean {
+  return unconfirmed.has(catalog);
+}
+
 export interface StartupModelCacheEntry {
   catalog: ModelCatalog;
   checkedAt: number | null;
@@ -100,6 +104,7 @@ export function readStartupModelCacheEntry(instanceId: string): StartupModelCach
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as { checkedAt?: unknown; build?: unknown };
     const catalog = catalogFrom(raw);
+    if (catalog && raw.checkedAt === 0) unconfirmedModelCatalog(catalog);
     return catalog ? {
       catalog,
       checkedAt: typeof raw.checkedAt === "number" && Number.isFinite(raw.checkedAt) ? raw.checkedAt : null,

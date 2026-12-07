@@ -1,3 +1,4 @@
+import { CLI_ENGINES, CLI_DIFFICULTIES, cliEngineForDriver } from "../../shared/agent-cli-config.ts";
 import { liveSavePatch } from "../live-config.ts";
 import { signInEnvRefusal } from "../sign-in-env.ts";
 import { seatInviteRefusal } from "../license-seats.ts";
@@ -207,6 +208,25 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (hostedModels && patch.defaultModelSelection) {
         const checked = checkedModelSelection(patch.defaultModelSelection);
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+      }
+      if (patch.cliExecution) {
+        for (const engine of CLI_ENGINES) for (const tier of CLI_DIFFICULTIES) {
+          const selection = patch.cliExecution.engines[engine][tier];
+          if (!selection) continue;
+          const target = registry.get(selection.instanceId);
+          const model = target?.models.options.find(option => option.id === selection.model);
+          const unchanged = JSON.stringify(selection) === JSON.stringify(cfg.cliExecution?.engines[engine][tier]);
+          if (unchanged) continue;
+          const checked = checkedModelSelection(selection, undefined, true);
+          if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+          if (!target?.enabled || target.modelsUnconfirmed || target.modelsUnreadable || cliEngineForDriver(target.driverKind) !== engine || !model || model.orgBlocked || model.needsCliUpdate ||
+              (selection.variant !== undefined && !model.variants?.some(variant => variant.id === selection.variant))) {
+            return json(res, 400, { error: "Selected CLI model or thinking level is unavailable." });
+          }
+          const refusal = policyModelRefusal(target);
+          if (refusal) return json(res, 403, { error: refusal, code: "managed_policy" });
+          patch.cliExecution.engines[engine][tier] = checked.selection;
+        }
       }
       if (patch.automaticRecovery?.enabled) {
         const checked = checkedModelSelection(patch.automaticRecovery.backup, undefined, true);

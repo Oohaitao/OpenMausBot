@@ -113,14 +113,14 @@ function bot(effort?: EffortLevel, instanceId = "claude", model = "claude-opus-5
   };
 }
 
-function render(forBot: Bot, options: { contained?: boolean; thread?: boolean } = {}) {
+function render(forBot: Bot, options: { contained?: boolean; thread?: boolean; persistDefault?: boolean } = {}) {
   fixture.values.length = Math.min(fixture.values.length, fixture.own);
   let tree: ReactNode = null;
   function Capture() {
     fixture.index = 0;
     tree = options.contained
       ? ModelPicker({ bot: forBot, contained: true, label: "Default model", ...(options.thread ? { threadId: forBot.threadId } : {}) })
-      : ModelPicker({ bot: forBot, threadId: forBot.threadId });
+      : ModelPicker({ bot: forBot, threadId: forBot.threadId, persistDefault: options.persistDefault });
     fixture.own = fixture.index;
     return tree;
   }
@@ -128,7 +128,7 @@ function render(forBot: Bot, options: { contained?: boolean; thread?: boolean } 
   return { html, nodes: nodes(tree) };
 }
 
-function open(forBot: Bot, options: { contained?: boolean; thread?: boolean } = {}) {
+function open(forBot: Bot, options: { contained?: boolean; thread?: boolean; persistDefault?: boolean } = {}) {
   const trigger = render(forBot, options).nodes.find((node) => node.props["data-tour"] === "model")!;
   (trigger.props.onClick as () => void)();
   return render(forBot, options);
@@ -456,6 +456,26 @@ describe("the model picker in Simple mode", () => {
     expect(String(chip.props.title).split("\n")).toContain("Sign-in required");
     fixture.instances = [claude()];
     expect(renderToStaticMarkup(render(bot()).nodes.find((node) => node.props["data-tour"] === "model")!)).not.toContain("data-model-attention");
+  });
+
+  it("uses the Agent default by default in conversations, with an explicit temporary scope", () => {
+    const current = bot();
+    const opened = open(current, { persistDefault: true });
+    expect(opened.html).toContain('type="checkbox"');
+    thinking(opened).onPick("high");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", updateBotDefault: true, selection: expect.objectContaining({ effort: "high" }) }));
+    pane(opened)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: true }));
+  });
+
+  it("keeps an explicitly temporary conversation model away from the Agent default", () => {
+    const current = bot();
+    const opened = open(current, { persistDefault: true });
+    const checkbox = opened.nodes.find(n => n.type === "input" && n.props.type === "checkbox")!;
+    (checkbox.props.onChange as (event: unknown) => void)({ target: { checked: true } });
+    const temporary = render(current, { persistDefault: true });
+    pane(temporary)!.props.onPick(instance("claude"), "claude-sonnet-5-5");
+    expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ updateBotDefault: false }));
   });
 
   it("keeps a pick in a thread to that thread, with no checkbox or scope switch", () => {

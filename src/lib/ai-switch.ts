@@ -189,7 +189,7 @@ async function saveSwitch(action: SetModel): Promise<unknown> {
   if (askBridge) {
     return askBridge.setMode(action.botId, "ask", { threadId, modelSelection, updateBotDefault: Boolean(updateBotDefault) });
   }
-  const body = { modelSelection, ...(updateBotDefault ? { updateBotDefault: true } : {}), ...(resetApprovalToAsk ? { resetApprovalToAsk: true } : {}) };
+  const body = { modelSelection, ...(updateBotDefault !== undefined ? { updateBotDefault } : {}), ...(resetApprovalToAsk ? { resetApprovalToAsk: true } : {}) };
   const result = await api(`/api/bots/${action.botId}/tasks/${threadId}`, { method: "PATCH", body: JSON.stringify(body) }) as { bot?: unknown } | null;
   return result?.bot;
 }

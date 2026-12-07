@@ -3498,6 +3498,7 @@
   "model.threadBusy": "變更模型前，請先停止這個對話的回合",
   "model.reasoningNextTurn": "推理層級從下一則訊息開始套用",
   "model.choose": "選擇模型",
+  "model.temporaryThreadOnly": "僅本次會話（暫時覆蓋）",
   "model.customSwitchOnHost": "這個對話使用自訂核准。請在主機電腦上的應用程式中切換它的模型，以便在那裡確認離開自訂模式。",
   "model.providerSwitch.title": "要使用「詢問」權限切換模型嗎？",
   "model.providerSwitch.threadBody": "將此對話切換為 {model}，並將其權限重設為「詢問」。現有的工具核准會清除。機器人的預設值與其他對話不會變更。之後你可以檢查新供應商的存取權。",

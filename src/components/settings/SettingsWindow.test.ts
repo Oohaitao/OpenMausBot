@@ -62,6 +62,15 @@ describe("the Settings window", () => {
     expect(html).toContain('aria-current="page"');
   });
 
+  it.each([false, true])("places CLI capabilities last in the existing AI page (advanced: %s)", advanced => {
+    fixture.advanced = advanced;
+    const html = render("ai");
+    expect(html).toContain('data-settings-block="cli-capability"');
+    expect(html.indexOf('data-settings-block="cli-capability"')).toBeGreaterThan(html.indexOf('data-settings-block="providers"'));
+    expect(html.lastIndexOf('data-settings-block="')).toBe(html.indexOf('data-settings-block="cli-capability"'));
+    expect(render("overview")).not.toContain('data-settings-block="cli-capability"');
+  });
+
   it("titles Overview with the place's name and its status line, never For …", () => {
     const html = render("overview");
     expect(html).toMatch(/<h2[^>]*>This computer<\/h2>/);

@@ -55,18 +55,20 @@ export function EffortRow({
   className,
   label,
   compact = false,
+  updateBotDefault,
 }: {
   bot: Bot;
   threadId?: string;
   className?: string;
   label?: ReactNode;
   compact?: boolean;
+  updateBotDefault?: boolean;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch();
   const selection = bot.modelSelection;
   const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
   if (instance?.capabilities?.modelVariants) {
-    return <ModelVariantRow bot={bot} threadId={threadId} className={className} label={label} compact={compact} quiet={compact} />;
+    return <ModelVariantRow bot={bot} threadId={threadId} updateBotDefault={updateBotDefault} className={className} label={label} compact={compact} quiet={compact} />;
   }
   const levels = offeredEffortLevels(instance, selection.model);
   if (!levels?.length) return null;
@@ -75,7 +77,7 @@ export function EffortRow({
     <label className={cn("flex items-center justify-between gap-3", className)}>
       {label}
       <Select size="sm" variant="quiet" className="max-w-[65%]" aria-label={t("model.effort.label")} value={selection.effort ?? ""}
-        onChange={(event) => dispatch({ type: "setModel", botId: bot.id, threadId,
+        onChange={(event) => dispatch({ type: "setModel", botId: bot.id, threadId, ...(updateBotDefault !== undefined ? { updateBotDefault } : {}),
           selection: { ...selection, effort: levels.find((level) => level === event.target.value) } })}>
         <option value="">{t("model.effort.default")}</option>
         {levels.map((level) => <option key={level} value={level}>{effortLabel(level)}</option>)}
@@ -97,7 +99,7 @@ export function EffortRow({
                 ? t("model.effort.noLevel")
                 : t("model.effort.ask", { level: effortLabel(level) })
             }
-            onClick={() => dispatch({ type: "setModel", botId: bot.id, threadId, selection: { ...selection, effort: level } })}
+            onClick={() => dispatch({ type: "setModel", botId: bot.id, threadId, ...(updateBotDefault !== undefined ? { updateBotDefault } : {}), selection: { ...selection, effort: level } })}
             className={cn(
               "rounded-full border px-2.5 py-1 text-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70",
               selection.effort === level
@@ -113,7 +115,7 @@ export function EffortRow({
   );
 }
 
-export function ModelVariantRow({ bot, threadId, className, label, compact = false, wide = false, quiet = false }: {
+export function ModelVariantRow({ bot, threadId, className, label, compact = false, wide = false, quiet = false, updateBotDefault }: {
   bot: Bot;
   threadId?: string;
   className?: string;
@@ -121,6 +123,7 @@ export function ModelVariantRow({ bot, threadId, className, label, compact = fal
   compact?: boolean;
   wide?: boolean;
   quiet?: boolean;
+  updateBotDefault?: boolean;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances, modelVariantSessions: s.modelVariantSessions }), sameFields), dispatch = useStoreDispatch();
   const selection = bot.modelSelection;
@@ -132,7 +135,7 @@ export function ModelVariantRow({ bot, threadId, className, label, compact = fal
   const current = reported?.currentValue;
   const choose = (variant?: string) => {
     const { effort: _effort, variant: _variant, ...model } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId, selection: { ...model, ...(variant !== undefined ? { variant } : {}) } });
+    dispatch({ type: "setModel", botId: bot.id, threadId, ...(updateBotDefault !== undefined ? { updateBotDefault } : {}), selection: { ...model, ...(variant !== undefined ? { variant } : {}) } });
   };
   if (compact) return (
     <div className={className}>
@@ -200,12 +203,13 @@ export function ModelPicker({
   className,
   contained = false,
   label,
-  size = "md", quiet = false, folded = false,
+  size = "md", quiet = false, folded = false, persistDefault = false,
 }: {
   bot: Bot;
   threadId?: string;
   className?: string;
   contained?: boolean;
+  persistDefault?: boolean;
   label?: ReactNode;
   size?: "sm" | "md"; quiet?: boolean; /** The header's pill folds to its mark while a side panel narrows the chat. */ folded?: boolean;
 }) {
@@ -223,6 +227,8 @@ export function ModelPicker({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const advanced = useAdvancedMode();
   const ownerOrAdmin = useOwnerOrAdmin();
+  const [temporary, setTemporary] = useState(false);
+  const defaultScope = persistDefault && ownerOrAdmin === true ? !temporary : undefined;
   const [fullView, setFullView] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<{ botId: string; threadId: string;
     selection: ModelSelection; updateBotDefault: boolean; name: string } | null>(null);
@@ -403,6 +409,7 @@ export function ModelPicker({
 
   const openMenu = () => {
     if (locked) return;
+    setTemporary(false);
     if (active && isClaudeAccount(active)) lastClaudeIdRef.current = active.instanceId;
     if (active && signInFamily(active) === "openai") lastOpenaiIdRef.current = active.instanceId;
     const initial = pickerInstances.find((instance) => instance.instanceId === selection.instanceId) ?? pickerInstances[0];
@@ -453,7 +460,7 @@ export function ModelPicker({
     if (bot.busy || instance.policy) return;
     const nextSelection = modelSelectionForPick(selection, instance, model);
     if (variant !== undefined) nextSelection.variant = variant;
-    const updateBotDefault = !threadId;
+    const updateBotDefault = defaultScope ?? !threadId;
     const targets = [currentTaskBot(profile, threadId ?? bot.threadId), ...(updateBotDefault ? [profile] : [])];
     if (targets.some((target) => modelSwitchNeedsAsk(approvalModeFor(target),
       state.instances.find((candidate) => candidate.instanceId === target.modelSelection.instanceId)?.driverKind,
@@ -478,7 +485,7 @@ export function ModelPicker({
 
   const resetVariant = contained && selection.variant !== undefined ? () => {
     const { variant: _variant, ...nextSelection } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: !threadId, selection: nextSelection });
+    dispatch({ type: "setModel", botId: bot.id, threadId: threadId ?? bot.threadId, updateBotDefault: defaultScope ?? !threadId, selection: nextSelection });
     close(true);
   } : undefined;
 
@@ -513,12 +520,12 @@ export function ModelPicker({
   const levels = offeredEffortLevels(active, selection.model);
   const writeEffort = (effort: EffortLevel | undefined) => {
     const { effort: _effort, ...model } = selection;
-    dispatch({ type: "setModel", botId: bot.id, threadId, selection: effort ? { ...model, effort } : model });
+    dispatch({ type: "setModel", botId: bot.id, threadId, ...(defaultScope !== undefined ? { updateBotDefault: defaultScope } : {}), selection: effort ? { ...model, effort } : model });
   };
   const thinking: SimpleThinking | null = contained ? null
     : variantChoices(state, selection, threadId ?? bot.threadId) ? {
       variants: (
-        <ModelVariantRow compact quiet bot={shown} threadId={threadId} className="px-2 py-1"
+        <ModelVariantRow compact quiet bot={shown} threadId={threadId} updateBotDefault={defaultScope} className="px-2 py-1"
           label={<span className="shrink-0 text-[12px] font-medium leading-4 text-ink-tertiary">{t("botSettings.simple.thinking")}</span>} />
       ),
     }
@@ -838,6 +845,7 @@ export function ModelPicker({
                   compact
                   bot={shown}
                   threadId={threadId}
+                  {...(defaultScope !== undefined ? { updateBotDefault: defaultScope } : {})}
                   className="shrink-0 border-t-[0.5px] border-ink/10 px-3.5 py-[5px]"
                   label={<span className="text-[13px] leading-[18px] text-ink">{active?.capabilities?.modelVariants ? t("model.simple.reasoning") : t("model.section.effort")}</span>}
                 />
@@ -913,7 +921,11 @@ export function ModelPicker({
       className={cn("menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
     >
       <UsageMenuRows engine={selection.instanceId} />
-      {bot.busy ? <BusyModelMenu bot={shown} threadId={threadId} variants={Boolean(active?.capabilities?.modelVariants)} /> : simpleMenu ? (
+      {persistDefault && ownerOrAdmin === true && !bot.busy && <label className="flex shrink-0 items-center gap-2 border-b-[0.5px] border-ink/10 px-3 py-2 text-[12px] text-ink-secondary">
+        <input type="checkbox" checked={temporary} onChange={event => setTemporary(event.target.checked)} />
+        {t("model.temporaryThreadOnly")}
+      </label>}
+      {bot.busy ? <BusyModelMenu bot={shown} threadId={threadId} updateBotDefault={defaultScope} variants={Boolean(active?.capabilities?.modelVariants)} /> : simpleMenu ? (
         <SimpleModelMenu
           menu={simpleMenu}
           query={query}

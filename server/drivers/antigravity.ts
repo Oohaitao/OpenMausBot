@@ -424,17 +424,19 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     };
     return {
       ...base,
-      // Experimental native path requires explicit operator opt-in after the
-      // installed CLI has passed the deny-rule acceptance probe.
+      // The native structured stream verifies strict permissions, pinned model and terminal evidence; Classic ACP has no such stream.
       ...(process.env.OMB_ANTIGRAVITY_PROFESSIONAL_ENABLED === "1" ? {
         professionalExecutionMode: "native" as const,
         professionalInference: async (request: import("../professional-task.ts").ProfessionalInferenceInput) => {
           try {
             const {runtime,profile}=await runtimeAndProfile();
-            if(runtime.harnessPath!==null||runtime.version!=="1.5.20")
+            if(runtime.harnessPath!==null)
               return {text:"",error:"professional_native_runtime_unverified"};
-            if(!base.models.options.some(option=>option.id===request.model))
+            const option = base.models.options.find(option => option.id === request.model);
+            if(!option || option.orgBlocked || option.needsCliUpdate)
               return {text:"",error:"professional_model_unavailable"};
+            if(request.reasoningEffort !== undefined && !option.variants?.some(variant => variant.id === request.reasoningEffort))
+              return {text:"",error:"professional_effort_unavailable"};
             await nativeSignOutDone(input.instanceId);
             return await runAntigravityProfessional({spawn:spawnCli,kill:killCliTree,cli:runtime.executablePath,
               env:profile.environment,request,onProcess:tracked(input.instanceId)});

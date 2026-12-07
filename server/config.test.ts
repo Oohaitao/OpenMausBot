@@ -1,3 +1,4 @@
+import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
@@ -57,6 +58,18 @@ const reloaded = (patch: object, cfg: AppConfig = {}) =>
   changedInstanceIds(engineLaunches(instanceConfigs(cfg), {}), engineLaunches(instanceConfigs({ ...cfg, ...patch } as AppConfig), {}));
 
 describe("configuration boundaries", () => {
+  it("stores user-selected CLI tiers without a fixed model whitelist", () => {
+    const cliExecution = emptyCliExecutionConfig();
+    cliExecution.engines.codex.normal = { instanceId: "codex", model: "fixture-new-model", effort: "ultra" };
+    cliExecution.engines.agy.complex = { instanceId: "antigravity", model: "fixture-other-model", variant: "xhigh" };
+    expect(parseConfigPatch(JSON.parse(JSON.stringify({ cliExecution }))).cliExecution).toEqual(cliExecution);
+    expect(parseStoredConfig(JSON.parse(JSON.stringify({ cliExecution }))).cliExecution).toEqual(cliExecution);
+    expect(reloaded({ cliExecution })).toEqual([]);
+    expect(cliExecution.grokDefault).toBe("agy");
+    cliExecution.engines.agy.complex = { ...cliExecution.engines.agy.complex, effort: "low" };
+    expect(() => parseConfigPatch(JSON.parse(JSON.stringify({ cliExecution })))).toThrow();
+  });
+
   it("keeps the optional promotions preference in stored config and patches", () => {
     expect(parseStoredConfig({ features: { promotions: false } }).features).toEqual({ promotions: false });
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
