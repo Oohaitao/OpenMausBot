@@ -14,6 +14,7 @@ from services.canonical_market.source import SOURCES, get_primary_source
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
     collector_for,
+    collection_controls,
     configured_symbols,
     process_backfill,
 )
@@ -64,6 +65,7 @@ def main():
     with ThreadPoolExecutor(max_workers=4 if equity_enabled else 2, thread_name_prefix='market-worker') as executor:
         active_backfill = None
         equity_job = None
+        equity_job_automatic = False
         equity_minute = None
         equity_stream = None
         equity_stream_stop = Event()
@@ -73,8 +75,22 @@ def main():
         configuration = (None, ())
         collector = None
         last_minute = None
+        controls = {"CRYPTO": True, "US_EQUITY": True}
         try:
             while not stopped.is_set():
+                try:
+                    controls = collection_controls()
+                except SQLAlchemyError as error:
+                    log.warning('Collection controls unavailable: %s', type(error).__name__)
+                crypto_automatic = controls['CRYPTO']
+                equity_automatic = controls['US_EQUITY'] and equity_enabled
+                if not crypto_automatic:
+                    stream_stop.set()
+                    configuration = (None, ())
+                    last_minute = None
+                if not equity_automatic:
+                    equity_stream_stop.set()
+                    equity_symbols = {}
                 if equity_enabled:
                     minute=int(time.time())//60
                     if equity_job is not None and equity_job.done():
@@ -86,22 +102,25 @@ def main():
                     if equity_job is None and minute!=equity_minute:
                         from services.canonical_market.equity_market import collect_equity_cycle, configured_equity_instruments
                         from services.canonical_market.source import instrument_catalog, equity_baseline_bindings
-                        try:
-                            selected_ids,_=configured_equity_instruments()
-                            selected_set=set(selected_ids)
-                            items=instrument_catalog('US_EQUITY')['instruments']
-                            bindings=equity_baseline_bindings()
-                            baseline_ids={b['instrument_id'] for b in bindings.values()} & selected_set
-                            selected={i['venue_symbol']:i['instrument_id'] for i in items
-                                      if i['venue']=='hyperliquid' and i['instrument_id'] in baseline_ids}
-                            if selected!=equity_symbols or (equity_stream is not None and equity_stream.done()):
-                                equity_stream_stop.set()
-                                equity_stream_stop=Event()
-                                equity_stream=executor.submit(watch_hyperliquid,None,selected,equity_stream_stop,equity=True) if selected else None
-                                equity_symbols=selected
-                        except MARKET_WORKER_ERRORS as error:
-                            log.warning('Equity stream catalog unavailable: %s',type(error).__name__)
-                        equity_job=executor.submit(collect_equity_cycle)
+                        if equity_automatic:
+                            try:
+                                selected_ids,_=configured_equity_instruments()
+                                selected_set=set(selected_ids)
+                                items=instrument_catalog('US_EQUITY')['instruments']
+                                bindings=equity_baseline_bindings()
+                                baseline_ids={b['instrument_id'] for b in bindings.values()} & selected_set
+                                selected={i['venue_symbol']:i['instrument_id'] for i in items
+                                          if i['venue']=='hyperliquid' and i['instrument_id'] in baseline_ids}
+                                if equity_automatic and (selected!=equity_symbols or (equity_stream is not None and equity_stream.done())) and not (
+                                        equity_stream_stop.is_set() and equity_stream is not None and not equity_stream.done()):
+                                    equity_stream_stop.set()
+                                    equity_stream_stop=Event()
+                                    equity_stream=executor.submit(watch_hyperliquid,None,selected,equity_stream_stop,equity=True) if selected else None
+                                    equity_symbols=selected
+                            except MARKET_WORKER_ERRORS as error:
+                                log.warning('Equity stream catalog unavailable: %s',type(error).__name__)
+                        equity_job=executor.submit(collect_equity_cycle, equity_automatic)
+                        equity_job_automatic=equity_automatic
                         equity_minute=minute
                 if active_backfill is not None and active_backfill.done():
                     try:
@@ -115,7 +134,8 @@ def main():
                     if active_backfill is None:
                         active_backfill = executor.submit(process_collection_jobs, source)
                     minute = int(time.time()) // 60
-                    if (source, minute) != last_minute:
+                    if crypto_automatic and (source, minute) != last_minute and not (
+                            stream_stop.is_set() and stream is not None and not stream.done()):
                         with read_engine().connect() as connection:
                             symbols = tuple(configured_symbols(connection, source))
                             stream_closed = stream is not None and stream.done()
@@ -144,9 +164,15 @@ def main():
                 except MARKET_WORKER_ERRORS as error:
                     cycle_error = type(error).__name__
                     log.warning('Canonical collection cycle unavailable: %s', cycle_error)
+                crypto_state = ('UNAVAILABLE' if cycle_error else 'STARTING' if last_minute is None else 'RUNNING') if crypto_automatic else (
+                    'PAUSING' if stream is not None and not stream.done() else 'PAUSED')
+                equity_state = ('RUNNING' if equity_enabled else 'UNAVAILABLE') if controls['US_EQUITY'] else (
+                    'PAUSING' if (equity_stream is not None and not equity_stream.done())
+                    or (equity_job_automatic and equity_job is not None and not equity_job.done()) else 'PAUSED')
                 write_cache(COLLECTION_WORKER_KEY, {
                     'observed_at': int(time.time()), 'source': source, 'error': cycle_error,
-                    'stream_running': stream is not None and not stream.done(),
+                    'stream_running': crypto_automatic and stream is not None and not stream.done(),
+                    'collection_states': {'CRYPTO': crypto_state, 'US_EQUITY': equity_state},
                 }, 180)
                 stopped.wait(5)
         finally:

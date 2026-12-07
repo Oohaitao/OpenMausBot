@@ -49,6 +49,33 @@ def _set_config(connection, key, value):
     '''), {'key': key, 'value': value})
 
 
+def collection_enabled(connection, market_type):
+    return _config_value(connection, f'collection_enabled:{market_type}') != 'false'
+
+
+def collection_controls():
+    from database.connection import read_engine
+    with read_engine().connect() as connection:
+        return {market: collection_enabled(connection, market) for market in ('CRYPTO', 'US_EQUITY')}
+
+
+def set_collection_enabled(market_type, enabled):
+    with collection_write_engine().begin() as connection:
+        _set_config(connection, f'collection_enabled:{market_type}', 'true' if enabled else 'false')
+    return {'state': 'SAVED', 'market_type': market_type, 'enabled': enabled}
+
+
+def collection_runtime(market_type, heartbeat, now):
+    enabled = collection_controls()[market_type]
+    observed = heartbeat.get('observed_at', 0)
+    state = (heartbeat.get('collection_states') or {}).get(market_type)
+    if not observed or now - observed > 30:
+        state = 'UNAVAILABLE'
+    elif state is None or (enabled and state in ('PAUSED', 'PAUSING')) or (not enabled and state not in ('PAUSED', 'PAUSING')):
+        state = 'STARTING' if enabled else 'PAUSING'
+    return {'enabled': enabled, 'state': state, 'observed_at': observed or None}
+
+
 def refresh_market_symbols(source):
     client = BinancePublic() if source == 'binance' else HyperliquidPublic()
     symbols = client.available_symbols()
@@ -69,7 +96,7 @@ def save_collection_config(source, symbols, retention_days, make_primary):
         available = _config_value(connection, f'{source}_available_symbols')
         known = {row['symbol'] for row in json.loads(available)} if available else set()
         selected = set(configured_symbols(connection, source))
-        if set(symbols) - (known | selected):
+        if not make_primary and set(symbols) - (known | selected):
             return {'state': 'UNAVAILABLE', 'reason': 'COLLECTION_SYMBOLS_UNKNOWN'}
         primary = _config_value(connection, 'primary_market_source') or 'hyperliquid'
         if make_primary and primary != source:
@@ -80,8 +107,9 @@ def save_collection_config(source, symbols, retention_days, make_primary):
                 if active:
                     return {'state': 'UNAVAILABLE', 'reason': 'BACKFILL_IN_PROGRESS'}
             _set_config(connection, 'primary_market_source', source)
-        _set_config(connection, f'{source}_selected_symbols', json.dumps(symbols))
-        _set_config(connection, f'{source}_retention_days', str(retention_days))
+        if not make_primary:
+            _set_config(connection, f'{source}_selected_symbols', json.dumps(symbols))
+            _set_config(connection, f'{source}_retention_days', str(retention_days))
     return {'state': 'SAVED', 'primary_source': source if make_primary else primary}
 
 

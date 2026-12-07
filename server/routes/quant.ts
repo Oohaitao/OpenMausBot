@@ -22,7 +22,7 @@ const collectionRetention = collectionSource.extend({
   retention_days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(180), z.literal(365), z.literal(730)]),
 });
 const collectionConfig = collectionRetention.extend({
-  symbols: z.array(symbol).min(1).max(10),
+  symbols: z.array(symbol).max(10),
   make_primary: z.boolean(),
 });
 const chartQuery = z.object({
@@ -329,6 +329,7 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/collection/backfill": { upstream: "/collection/backfill", body: backfillRequest },
   "/api/quant/collection/recent": { upstream: "/collection/recent", body: collectionSource },
   "/api/quant/collection/retention-cleanup": { upstream: "/collection/retention-cleanup", body: collectionRetention },
+  "/api/quant/collection/control": { upstream: "/collection/control", body: z.object({market_type: marketType, enabled: z.boolean()}).strict() },
   "/api/quant/collection/config": { upstream: "/collection/config", body: collectionConfig },
   "/api/quant/collection/symbols-refresh": { upstream: "/collection/symbols-refresh", body: collectionSource },
 };

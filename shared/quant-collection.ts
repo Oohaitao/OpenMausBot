@@ -28,7 +28,10 @@ export interface QuantTimelineDetail extends QuantMarketEvidence {
   }> | null;
 }
 
+export type CollectionRuntime = { enabled: boolean; state: "RUNNING" | "PAUSED" | "STARTING" | "PAUSING" | "UNAVAILABLE"; observed_at: number | null };
+
 export interface QuantCollectionStatus {
+  collection_runtime?: CollectionRuntime;
   source: QuantSource;
   primary_source: QuantSource;
   environment: "mainnet";

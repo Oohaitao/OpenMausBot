@@ -150,12 +150,17 @@ class CollectionSource(BaseModel):
     source: MarketSource
 
 
+class CollectionControl(BaseModel):
+    market_type: Literal['CRYPTO', 'US_EQUITY']
+    enabled: bool
+
+
 class CollectionRetention(CollectionSource):
     retention_days: Literal[7, 30, 90, 180, 365, 730]
 
 
 class CollectionConfig(CollectionRetention):
-    symbols: list[Annotated[str, Field(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')]] = Field(min_length=1, max_length=10)
+    symbols: list[Annotated[str, Field(min_length=1, max_length=48, pattern=r'^[A-Za-z0-9][A-Za-z0-9:._/-]*$')]] = Field(max_length=10)
     make_primary: bool
 
 
@@ -567,6 +572,14 @@ def request_retention_cleanup(request: CollectionRetention):
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
         raise HTTPException(503, 'Collection writer is not configured')
     return enqueue_retention_cleanup(request.source, request.retention_days)
+
+
+@app.post('/collection/control')
+def control_collection(request: CollectionControl):
+    from services.collection_jobs import set_collection_enabled
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Collection writer is not configured')
+    return set_collection_enabled(request.market_type, request.enabled)
 
 
 @app.post('/collection/config')

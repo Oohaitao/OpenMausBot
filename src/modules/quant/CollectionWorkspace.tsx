@@ -9,6 +9,7 @@ import {
   Layers,
   ListChecks,
   Play,
+  Pause,
   RefreshCw,
   RotateCcw,
   Save,
@@ -18,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import type { QuantCollectionStatus } from "../../../shared/quant-collection";
+import type { QuantCollectionStatus, CollectionRuntime } from "../../../shared/quant-collection";
 import type { QuantEquityBaseline, QuantInstrument, QuantSource } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
@@ -56,6 +57,7 @@ type StreamSummary = {
 
 type EquityCollectionStatus = {
   market_type: "US_EQUITY";
+  collection_runtime?: CollectionRuntime;
   as_of: number;
   start?: number;
   cutoff?: number;
@@ -93,7 +95,8 @@ type ServicesLite = {
 
 type BackfillReply =
   | { state: "QUEUED" | "EXISTING"; id?: number; status?: string; count?: number }
-  | { state: "UNAVAILABLE"; reason: string };
+  | { state: "COMPLETED"; cleaned_tables: string[] }
+  | { state: "UNAVAILABLE" | "FAILED"; reason: string; cleaned_tables?: string[] };
 
 type CollectionChange =
   | { state: "SAVED"; count?: number }
@@ -262,7 +265,7 @@ export function CollectionWorkspace() {
   };
   const klineToday = latestDayDelta(activeKlineStream);
   const flowToday = latestDayDelta(activeFlowStream);
-  const totalCryptoRecords = data?.streams.reduce((sum, s) => sum + s.records, 0) ?? 0;
+  const totalCryptoRecords = data?.streams.filter(s => s.id === "klines" || s.id === "flow").reduce((sum, s) => sum + s.records, 0) ?? 0;
   const totalEquityRecords = eqData?.streams
     ? eqData.streams.reduce((sum, s) => sum + s.records, 0)
     : (eqData?.instruments.reduce((sum, row) => sum + (row.coverage?.records ?? 0), 0) ?? 0);
@@ -278,14 +281,17 @@ export function CollectionWorkspace() {
     allCryptoTasks.filter((tItem) => tItem.status === "queued" || tItem.status === "pending").length +
     allEqTasks.filter((tItem) => tItem.status === "queued" || tItem.status === "pending").length;
 
-  const isHealthy = Boolean(
-    data &&
-      !data.worker_heartbeat?.error &&
-      (data.worker_heartbeat?.stream_running || (cryptoKlineStream?.age_seconds != null && cryptoKlineStream.age_seconds < 600)),
+  const runtime = isEquity ? eqData?.collection_runtime : data?.collection_runtime;
+  const runtimeLabel = runtime?.state === "RUNNING" ? qtr("Running", "运行中")
+    : runtime?.state === "PAUSED" ? qtr("Paused", "已暂停")
+    : runtime?.state === "PAUSING" ? qtr("Pausing", "正在暂停")
+    : runtime?.state === "STARTING" ? qtr("Starting", "正在启动") : qtr("Unavailable", "状态待确认");
+  const isHealthy = runtime?.state === "RUNNING" && Boolean(
+    isEquity ? eqData?.worker : data?.worker_heartbeat && !data.worker_heartbeat.error,
   );
-  const canCollect = isEquity
-    ? equitySelection.length > 0
-    : Boolean(data && activeVenue === data.primary_source && cryptoSelection.length > 0);
+  const canCollect = !isDirtyConfig && (isEquity
+    ? Boolean(eqData?.selected_instruments?.length)
+    : Boolean(data && activeVenue === data.primary_source && data.selected_symbols.length > 0));
 
   function toggleCryptoSymbol(sym: string) {
     setActionError("");
@@ -346,7 +352,7 @@ export function CollectionWorkspace() {
           method: "POST",
           body: JSON.stringify({
             source: targetVenue,
-            symbols: cryptoSelection.length > 0 ? cryptoSelection : (data?.selected_symbols ?? []),
+            symbols: cryptoSelection,
             retention_days: cryptoRetention,
             make_primary: makePrimary,
           }),
@@ -370,6 +376,21 @@ export function CollectionWorkspace() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function changeCollectionState(enabled: boolean) {
+    setBusy(true); setActionError(""); setActionNotice("");
+    try {
+      const reply = await api<CollectionChange>("/api/quant/collection/control", {
+        method: "POST", body: JSON.stringify({ market_type: isEquity ? "US_EQUITY" : "CRYPTO", enabled }),
+      });
+      if (reply.state === "SAVED") {
+        setActionNotice(enabled ? qtr("Resume requested", "已提交恢复采集，等待 Worker 确认") : qtr("Pause requested", "已提交暂停自动采集，等待当前采集结束"));
+        refresh(v => v + 1);
+      } else setActionError(reply.reason);
+    } catch (failure) {
+      setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally { setBusy(false); }
   }
 
   async function refreshActiveSymbolList() {
@@ -437,9 +458,14 @@ export function CollectionWorkspace() {
         });
       }
 
-      if (reply.state === "UNAVAILABLE") {
-        setActionError(t("collection.taskUnavailable", { reason: reply.reason }));
-      } else {
+      if (reply.state === "UNAVAILABLE" || reply.state === "FAILED") {
+        setActionError(reply.state === "FAILED"
+          ? qtr("Cleanup failed; check the remaining data before retrying.", "历史清理失败，可能已有部分数据被清理，请刷新后核查。")
+          : t("collection.taskUnavailable", { reason: reply.reason }));
+      } else if (reply.state === "COMPLETED") {
+        setActionNotice(qtr("Historical cleanup completed", "超期 K 线和资金流清理完成"));
+        refresh(v => v + 1);
+      } else if (reply.state === "QUEUED" || reply.state === "EXISTING") {
         setActionNotice(
           reply.count && reply.count > 1
             ? qtr(`Queued ${reply.count} selected pairs.`, `已为 ${reply.count} 个选中交易对提交采集任务。`)
@@ -455,8 +481,12 @@ export function CollectionWorkspace() {
     }
   }
 
-  const barsK = [58, 82, 74, 92, 86, 95, 80, 94, 88, 78, 92, 86, 90, 98, 84, 90];
-  const barsF = [64, 85, 78, 94, 88, 92, 82, 90, 96, 86, 90, 84, 92, 96, 88, 91];
+  const observedBars = (stream?: StreamSummary) => {
+    const counts = coverageDays.map(day => stream?.symbols.reduce((sum, symbol) =>
+      sum + (symbol.days.find(row => row.day === day)?.records ?? 0), 0) ?? 0);
+    const max = Math.max(1, ...counts);
+    return counts.map(count => count * 100 / max);
+  };
 
   return (
     <section className="qx-page qx-page-fit !gap-2">
@@ -489,7 +519,7 @@ export function CollectionWorkspace() {
             }`}
           >
             <span className={`size-2 rounded-full ${isHealthy ? "bg-success" : "bg-ink-tertiary"}`} />
-            {isHealthy ? qtr("Data Healthy", "数据正常") : data ? qtr("Sync Standby", "等待心跳") : qtr("Loading…", "加载中…")}
+            {runtimeLabel}
           </span>
         </div>
       </header>
@@ -501,7 +531,7 @@ export function CollectionWorkspace() {
             <HardDrive size={15} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Storage / Records", "当前存储 / 记录")}</span>
+            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Storage / Period Records", "存储 / 周期记录")}</span>
             <strong className="block truncate font-mono text-base font-bold text-ink tabular-nums">
               {chService?.bytes != null ? fmtBytes(chService.bytes) : data ? numeric.format(totalCryptoRecords + totalEquityRecords) : "—"}
             </strong>
@@ -533,7 +563,7 @@ export function CollectionWorkspace() {
             <strong className="block truncate font-mono text-base font-bold text-ink tabular-nums">
               {t("collection.days", { count: String(activeRetention) })}
             </strong>
-            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Auto-pruned by policy", "按设置自动清理")}</span>
+            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Manual cleanup uses saved policy", "按已保存期限手动清理")}</span>
           </div>
         </div>
 
@@ -557,14 +587,14 @@ export function CollectionWorkspace() {
             <Activity size={15} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Collector Service", "采集服务状态")}</span>
+            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Automatic Collection", "自动采集状态")}</span>
             <strong className={`block truncate text-base font-bold ${isHealthy ? "text-success" : "text-ink"}`}>
-              {isHealthy ? qtr("Normal", "数据正常") : data ? qtr("Standby", "待更新") : "—"}
+              {runtimeLabel}
             </strong>
             <span className="block truncate text-[10px] text-ink-tertiary">
-              {data?.stream_worker
+              {!isEquity && runtime?.state === "RUNNING" && data?.stream_worker
                 ? `${data.stream_worker.subscribed_symbols.length} ${qtr("live streams", "实时流运行中")}`
-                : qtr("Realtime & backfill queue", "实时流与任务队列")}
+                : qtr("Automatic collection only", "仅控制自动采集")}
             </span>
           </div>
         </div>
@@ -670,6 +700,10 @@ export function CollectionWorkspace() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" className={BTN} disabled={busy || !runtime} onClick={() => void changeCollectionState(!runtime?.enabled)}>
+                {runtime?.enabled ? <Pause size={12}/> : <Play size={12}/>}
+                {runtime?.enabled ? qtr("Pause automatic collection", "暂停采集") : qtr("Resume automatic collection", "恢复采集")}
+              </button>
               <select
                 aria-label={t("collection.backfillDays")}
                 value={backfillDays}
@@ -709,7 +743,7 @@ export function CollectionWorkspace() {
               </button>
               <button
                 type="button"
-                disabled={busy || (!isEquity && !data)}
+                disabled={busy || isDirtyConfig || !(isEquity ? eqData : data)}
                 onClick={() => setConfirmCleanup(true)}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-danger/50 bg-danger/10 px-2.5 text-xs font-medium text-danger transition hover:bg-danger/20 disabled:opacity-50"
               >
@@ -722,7 +756,7 @@ export function CollectionWorkspace() {
           {/* 4 Mini Stats Strip (Identical for Crypto & US Equity) */}
           <div className="shrink-0 grid grid-cols-2 gap-2 rounded-lg border border-hairline bg-inset/70 px-3 py-1.5 sm:grid-cols-4">
             <div>
-              <span className="block text-[10px] text-ink-tertiary">{qtr("Stored Records", "已存储记录")}</span>
+              <span className="block text-[10px] text-ink-tertiary">{qtr("Records in selected period", "所选周期记录")}</span>
               <strong className="font-mono text-sm font-bold text-ink tabular-nums">
                 {numeric.format(activeStoredRecords)}
               </strong>
@@ -764,28 +798,28 @@ export function CollectionWorkspace() {
                 title: qtr("1m K-Line Data", "1m K线数据"),
                 stream: activeKlineStream,
                 today: klineToday,
-                bars: barsK,
+                bars: observedBars(activeKlineStream),
                 barColor: "var(--qx-cyan)",
               },
               {
                 title: qtr("1m Order Flow Data", "1m 资金流数据"),
                 stream: activeFlowStream,
                 today: flowToday,
-                bars: barsF,
+                bars: observedBars(activeFlowStream),
                 barColor: "var(--qx-mint)",
               },
             ].map((card) => {
-              const fresh = card.stream?.age_seconds != null && card.stream.age_seconds < 300;
+              const fresh = runtime?.state === "RUNNING" && card.stream?.age_seconds != null && card.stream.age_seconds < 300;
               return (
                 <div key={card.title} className="rounded-lg border border-hairline bg-inset/60 px-3 py-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <strong className="text-xs font-semibold text-ink">{card.title}</strong>
                       <span className={`block text-[10px] ${fresh ? "text-success" : "text-ink-tertiary"}`}>
-                        {fresh
+                        {runtime?.state !== "RUNNING" ? runtimeLabel : fresh
                           ? qtr("Collection running normally", "采集正常运行")
                           : (isEquity ? eqData : data)
-                            ? qtr("Synced / awaiting selected tick", "主库已同步")
+                            ? qtr("Waiting for fresh records", "等待最新数据")
                             : qtr("Loading…", "加载中…")}
                       </span>
                     </div>
@@ -797,7 +831,7 @@ export function CollectionWorkspace() {
                   </div>
                   <dl className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px] tabular-nums">
                     <div className="flex justify-between gap-1">
-                      <dt className="text-ink-tertiary">{qtr("History Total", "历史总数")}</dt>
+                      <dt className="text-ink-tertiary">{qtr("Records in selected period", "所选周期记录")}</dt>
                       <dd className="font-mono text-ink">{card.stream ? `${numeric.format(card.stream.records)} ${qtr("rows", "条")}` : "—"}</dd>
                     </div>
                     <div className="flex justify-between gap-1">
@@ -888,7 +922,7 @@ export function CollectionWorkspace() {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || (!isEquity && cryptoSelection.length === 0)}
+                  disabled={busy || !(isEquity ? eqData : data)}
                   onClick={() => void saveActiveConfig(false)}
                   className={`inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50 ${
                     isDirtyConfig ? "qx-pill-active" : "border-accent-border/45 bg-raised text-accent-text hover:bg-raised-hover"
@@ -1111,7 +1145,7 @@ export function CollectionWorkspace() {
                 <dd className="font-mono font-medium text-ink">{fmtBytes(chService?.bytes)}</dd>
               </div>
               <div className="flex justify-between py-1">
-                <dt className="text-ink-tertiary">{qtr("Crypto / US Equity Rows", "加密 / 美股记录")}</dt>
+                <dt className="text-ink-tertiary">{qtr("Crypto / US Equity Period Rows", "加密 / 美股周期记录")}</dt>
                 <dd className="font-mono text-ink">{numeric.format(totalCryptoRecords)} / {numeric.format(totalEquityRecords)}</dd>
               </div>
               <div className="flex justify-between py-1">
@@ -1236,10 +1270,10 @@ export function CollectionWorkspace() {
         open={confirmCleanup}
         pending={busy}
         title={t("collection.cleanHistory")}
-        body={t("collection.cleanConfirm", {
-          source: isEquity ? qtr("US Equity", "美股交易对") : SOURCES[activeVenue],
-          days: activeRetention,
-        })}
+        body={qtr(
+          `Delete 1m K-line and flow records older than ${activeRetention} days for ${isEquity ? "US Equity" : SOURCES[activeVenue]}? This cannot be undone.`,
+          `清理${isEquity ? "美股" : SOURCES[activeVenue]}超过 ${activeRetention} 天的 1m K 线和资金流数据？删除后不可恢复。`,
+        )}
         confirmLabel={t("collection.cleanHistory")}
         onCancel={() => {
           if (!busy) setConfirmCleanup(false);

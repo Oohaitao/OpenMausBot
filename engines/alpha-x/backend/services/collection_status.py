@@ -94,7 +94,9 @@ def collection_status(source=None, days=7):
                for key, table, condition in STREAMS]
     heartbeat = read_cache(COLLECTION_WORKER_KEY)
     stream = read_cache(f'market:stream:mainnet:{source}') if heartbeat.get('source') == source and heartbeat.get('stream_running') else {}
-    return {'source': source, 'primary_source': primary, 'environment': 'mainnet', 'as_of': now,
+    from services.collection_jobs import collection_runtime
+    return {'source': source, 'primary_source': primary,
+            'collection_runtime': collection_runtime('CRYPTO', heartbeat, now), 'environment': 'mainnet', 'as_of': now,
             'start': start, 'cutoff': cutoff, 'retention_days': retention_days, 'selected_symbols': watchlist,
             'available_symbols': available, 'streams': streams, 'backfill_tasks': tasks,
             'worker': read_cache(f'market:collector:mainnet:{source}') or None,

@@ -815,10 +815,11 @@ def store_latest_basis(item,ref,repo,end):
     return result
 
 
-def collect_equity_cycle():
-    if not read_cache('market:collector:US_EQUITY:catalog'):
-        refresh_catalog()
-    collect_recent_equities()
+def collect_equity_cycle(automatic=True):
+    if automatic:
+        if not read_cache('market:collector:US_EQUITY:catalog'):
+            refresh_catalog()
+        collect_recent_equities()
     process_equity_backfill()
 
 def enqueue_equity_backfill(instrument, days):
@@ -910,13 +911,17 @@ def cleanup_equity_retained_history(retention_days):
     repo=EquityRepository()
     cleaned=[]
     for table in ('equity_market.market_klines_1m','equity_market.market_flow_1m'):
-        repo.client.command(
-            f'ALTER TABLE {table} DELETE WHERE ts < fromUnixTimestamp(%(cutoff)s)',
-            parameters={'cutoff':cutoff},
-            settings={'mutations_sync':1},
-        )
+        try:
+            repo.client.command(
+                f'ALTER TABLE {table} DELETE WHERE ts < fromUnixTimestamp(%(cutoff)s)',
+                parameters={'cutoff':cutoff},
+                settings={'mutations_sync':1},
+            )
+        except ClickHouseError:
+            return {'state':'FAILED','reason':'RETENTION_CLEANUP_FAILED',
+                    'cleaned_tables':cleaned,'cutoff':cutoff}
         cleaned.append(table)
-    return {'state':'QUEUED','id':0,'status':'completed','cleaned_tables':cleaned,'cutoff':cutoff}
+    return {'state':'COMPLETED','status':'completed','cleaned_tables':cleaned,'cutoff':cutoff}
 
 
 def refresh_equity_symbols():
@@ -1068,7 +1073,10 @@ def equity_collection_status(instrument=None,days=7):
             WHERE (CAST(:id AS text) IS NULL OR instrument_id=:id)
             ORDER BY id DESC LIMIT 30
         """),{'id':job_instrument or instrument}).mappings()]
+    from services.collection_jobs import collection_runtime
+    from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY
     return {'market_type':MARKET,'as_of':now,'start':start,'cutoff':cutoff,'days':days,
+            'collection_runtime':collection_runtime(MARKET,read_cache(COLLECTION_WORKER_KEY),now),
             'retention_days':retention_days,'selected_instruments':selected_instruments,'streams':streams,
             'worker':read_cache('market:collector:US_EQUITY:worker') or None,
             'catalog':read_cache('market:collector:US_EQUITY:catalog') or None,
