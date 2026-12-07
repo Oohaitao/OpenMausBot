@@ -23,7 +23,7 @@ from services.research_budget import cancel_check, deadline
 from services.research_request import EquityResearchRequest, ResearchRequest
 from services.research_topics import equity_topic_catalog
 from services.trading_risk_policy import configured_limits
-from services.research_configuration import topic_factors
+from services.research_configuration import topic_factors, shared_research_resources
 from services.research_configuration_contract import ResearchConfig
 from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
@@ -285,12 +285,14 @@ def submit_equity_job(owner, submission, request_key, *, autonomous=False):
         if equity_holdout_overlaps(connection, owner, product, submission.start, submission.end):
             raise ValueError('EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT')
         limits = configured_limits(connection, account.id, product['venue'], account.max_leverage).model_dump()
-        raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
-            {'key': f'adaptive.research.v25.{account.id}'}).scalar_one_or_none()
-        settings = json.loads(raw) if raw else {}
+        settings = shared_research_resources(connection, owner, account.id)
         config = ResearchConfig.model_validate({key: settings[key] for key in ResearchConfig.model_fields if key in settings})
         if not config.enabled or config.training_initial_equity is None:
             raise ValueError('LAB_CONFIGURATION_REQUIRED')
+        if config.research_fee_rate is None or config.research_slippage is None:
+            raise ValueError('RESEARCH_COST_CONFIGURATION_REQUIRED')
+        request.update(fee_rate=config.research_fee_rate, slippage=config.research_slippage,
+                       cost_source='saved_account_research_costs')
         if submission.research_mode == 'AI_PYTHON' and (not config.python_enabled or not python_dispatch_configured()):
             raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
         study_hash = None
@@ -332,9 +334,7 @@ def submit_equity_autonomous(owner, account, request_key):
     require_research_dispatch_owner()
     with read_engine().connect() as connection:
         require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
-        raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
-                                 {'key': f'adaptive.research.v25.{account}'}).scalar_one_or_none()
-        settings = json.loads(raw) if raw else {}
+        settings = shared_research_resources(connection, owner, account)
         config = ResearchConfig.model_validate({k: settings[k] for k in ResearchConfig.model_fields if k in settings})
         if not config.enabled or config.training_initial_equity is None:
             raise ValueError('LAB_CONFIGURATION_REQUIRED')

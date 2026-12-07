@@ -43,7 +43,7 @@ export function QuantResearchSettings() {
     revision, NO_LISTS);
   return <section className="w-full space-y-3">
     <h2 className="text-lg font-semibold">{t("quant.researchSettings")}</h2>
-    <p className="text-sm text-ink-secondary">{t("quant.researchSettingsIntro")}</p>
+    <p className="text-sm text-ink-secondary">{t("quant.researchSettingsIntro")} · {t("quant.marketScope")}: Crypto / US Equity</p>
     <RuntimeConfiguration revision={revision}/>
     <label className="flex flex-wrap items-center gap-2 text-sm">{t("quant.settingsAccount")}
       <select className={CONTROL} value={account?.id ?? ""} onChange={(event) => setAccountId(event.target.value)}>
@@ -112,7 +112,7 @@ function ConfigurationEditor({ config, saved }: { config: Config; saved: () => v
     <details className={SECTION}>
       <summary className="cursor-pointer font-medium">{t("quant.researchTopics")}</summary>
       <select className={CONTROL} aria-label={t("quant.researchTopics")} value={topicKey} onChange={(event) => setTopicKey(event.target.value)}>
-        {config.topics.map((item) => <option key={item.key} value={item.key}>{item.name} · {item.key}</option>)}
+        {config.topics.map((item) => <option key={item.key} value={item.key}>{item.name}</option>)}
       </select>
       <p className="text-sm text-ink-secondary">{config.topics.find((item) => item.key === topicKey)?.objective}</p>
       <div className="flex flex-wrap gap-4">

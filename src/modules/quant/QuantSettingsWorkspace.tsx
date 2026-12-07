@@ -36,7 +36,6 @@ import { quantHref, readSettingsSection, type SettingsSection } from "./location
 import { ConnectionEditor, RiskWorkspace } from "./TradingWorkspaces";
 import { UsEquityRiskWorkspace } from "./UsEquityTradingWorkspaces";
 import { QuantResearchSettings } from "./QuantResearchSettings";
-import { UsEquitySettingsWorkspace } from "./UsEquityResearchWorkspaces";
 import { QuantPagination, QuantThemeAppearanceCard, QuantThemeQuickButton, qtr } from "./quant-ui";
 
 const CONNECTIONS_LISTS = ["items"] as const;
@@ -466,7 +465,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
     60_000,
   );
   const researchConfigQuery = useQuantQuery<ResearchConfigLite>(
-    !equity && activeAccount ? `/api/quant/strategy/research-configuration?account_id=${activeAccount.id}` : null,
+    activeAccount ? `/api/quant/strategy/research-configuration?account_id=${activeAccount.id}&market_type=${market}` : null,
     revision,
     NO_LISTS,
   );
@@ -1323,7 +1322,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
       {/* TAB 3: 研究配置 */}
       {section === "research" && (
         <div className="qx-card min-h-0 flex-1 overflow-auto p-3.5">
-          {equity ? <UsEquitySettingsWorkspace /> : <QuantResearchSettings />}
+          <QuantResearchSettings />
         </div>
       )}
 
@@ -1341,7 +1340,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
             </p>
           </section>
           <div className="qx-card p-3.5">
-            {equity ? <UsEquitySettingsWorkspace /> : <QuantResearchSettings />}
+            <QuantResearchSettings />
           </div>
         </div>
       )}

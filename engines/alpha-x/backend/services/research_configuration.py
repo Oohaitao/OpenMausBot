@@ -24,6 +24,22 @@ KEYS = {
 }
 
 
+def shared_research_account(connection, owner, account):
+    """Reuse the existing Crypto research settings for the owner's equity research."""
+    primary = connection.execute(text("""
+        SELECT a.id FROM accounts a
+        JOIN system_configs c ON c.key = 'adaptive.research.v25.' || a.id
+        WHERE a.user_id=:owner AND a.market_type='CRYPTO'
+          AND a.engine_type='FACTOR_DRIVEN' AND a.is_deleted IS FALSE
+        ORDER BY a.id LIMIT 1
+    """), {'owner': owner}).scalar_one_or_none()
+    return primary if primary is not None else account
+
+
+def shared_research_resources(connection, owner, account):
+    return _read(connection, shared_research_account(connection, owner, account))['resources'] or {}
+
+
 def _read(connection, account):
     keys = [prefix + str(account) for prefix in KEYS.values()]
     stored = dict(connection.execute(text("""
@@ -69,7 +85,7 @@ def projection(connection, owner, account, market_type='CRYPTO'):
     from services.research_jobs import python_dispatch_configured
 
     require_owned_account(account, owner, connection=connection, market_type=market_type)
-    raw = _read(connection,account)
+    raw = _read(connection, shared_research_account(connection, owner, account) if market_type == 'US_EQUITY' else account)
     if market_type == 'US_EQUITY':
         resources = ResearchConfig.model_validate(raw['resources'] or {}).model_dump()
         return {'account_id': account, 'market_type': market_type, 'revision': digest(raw),
@@ -106,7 +122,8 @@ def save_configuration(owner, request):
         """),{'account':account,'owner':owner}).scalar_one()
         if engine!='FACTOR_DRIVEN':
             raise HTTPException(422,'FACTOR_DRIVEN_ACCOUNT_REQUIRED')
-        raw = _read(connection,account)
+        config_account = shared_research_account(connection, owner, account) if request.market_type == 'US_EQUITY' else account
+        raw = _read(connection,config_account)
         if digest(raw)!=request.expected_revision:
             raise HTTPException(409,'LAB_CONFIGURATION_REVISION_CONFLICT')
         changes = request.model_dump(exclude={'account_id','market_type','expected_revision'},exclude_none=True)
@@ -123,7 +140,7 @@ def save_configuration(owner, request):
             connection.execute(text('''
                 INSERT INTO system_configs(key,value) VALUES (:key,:value)
                 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=CURRENT_TIMESTAMP
-            '''), {'key': KEYS['resources'] + str(account), 'value': canonical_json(changes['resources'])})
+            '''), {'key': KEYS['resources'] + str(config_account), 'value': canonical_json(changes['resources'])})
             return projection(connection, owner, account, request.market_type)
         if 'approval' in changes:
             changes['approval']=ApprovalPolicy.model_validate(changes['approval']).model_dump()

@@ -18,6 +18,18 @@ const NO_LISTS = [] as const;
 const TOPIC_KEYS = ["ES01", "ES02", "ES03", "ES04", "ES05", "ES06", "ES07", "ES08", "ES09", "ES10"] as const;
 
 type TopicKey = typeof TOPIC_KEYS[number];
+const TOPIC_NAMES: Record<TopicKey, [string, string]> = {
+  ES01: ["Basis Reversion", "基差回归"], ES02: ["Overnight Trend", "夜盘趋势"],
+  ES03: ["Opening Range Breakout", "开盘区间突破"], ES04: ["Earnings Events", "财报事件"],
+  ES05: ["Sector Rotation", "行业轮动"], ES06: ["Index Pair", "指数配对"],
+  ES07: ["Crypto-linked Equities", "加密资产关联股"], ES08: ["Cross-sectional Factors", "横截面多因子"],
+  ES09: ["Funding Rates", "资金费率"], ES10: ["Volatility Regime", "波动率状态切换"],
+};
+function topicName(value: unknown, chinese: boolean) {
+  const names = TOPIC_NAMES[value as TopicKey];
+  return names ? names[chinese ? 1 : 0] : "—";
+}
+
 type EquityFactorItem = {
   name: string;
   category?: string;
@@ -90,13 +102,7 @@ type EquityReadiness = {
     } | null;
   } | null;
 };
-type ResearchConfig = {
-  account_id: number;
-  revision: string;
-  groups?: { resources?: Record<string, string | number | boolean | null> };
-  python_dispatch_available?: boolean;
-  research_dispatch_configured?: boolean;
-};
+
 type EquityRosterItem = {
   market_type: "US_EQUITY";
   account_id: number;
@@ -193,13 +199,13 @@ export function TopicReferenceFields({ instruments, current, referenceId, benchm
         </option>)}
       </select>
     </label>
-    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Source (ES07)", "加密参考源 (ES07)", "加密參考源 (ES07)")}
+    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Reference Source", "加密参考源", "加密參考源")}
       <select className={CONTROL} value={cryptoSource} onChange={(event) => onCryptoSource(event.target.value as "" | QuantSource)}>
         <option value="">—</option>
         {QUANT_SOURCES.map((src) => <option key={src} value={src}>{src}</option>)}
       </select>
     </label>
-    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Ref Symbol (ES07)", "加密参考标的 (ES07)", "加密參考標的 (ES07)")}
+    <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Crypto Reference Symbol", "加密参考标的", "加密參考標的")}
       <input className={CONTROL} placeholder="BTC" value={cryptoSymbol} onChange={(event) => onCryptoSymbol(event.target.value)} maxLength={20} />
     </label>
   </>;
@@ -334,7 +340,7 @@ export function FrozenRosterPanel({ accountId, instruments, researchPool, revisi
 
   return <details className={SECTION}>
     <summary className="cursor-pointer font-semibold text-ink">
-      {tr("Frozen Baseline Rosters (ES05 / ES08)", "冻结单基准品种名单 (ES05 / ES08)", "凍結單基準品種名單 (ES05 / ES08)")}
+      {tr("Research Universe", "研究品种名单", "研究品種名單")}
       {rosterId && <span className="ms-2 text-xs font-normal text-ink-secondary" translate="no">· {rosterId.slice(0, 8)}</span>}
     </summary>
     <div className="space-y-3 pt-2 text-xs">
@@ -584,7 +590,7 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
   const factors = Array.isArray(request.names) ? request.names.filter(name => typeof name === "string").join("、") : "—";
   const details: Array<[string, unknown]> = [
     [tr("Instrument", "研究标的"), request.symbol ?? request.instrument_id],
-    [tr("Research topic", "研究课题"), request.topic_key],
+    [tr("Research topic", "研究课题"), topicName(request.topic_key, chinese)],
     [tr("Research method", "研究方法"), request.research_mode],
     [tr("Start", "开始时间"), fmtTime(request.start as number | undefined)],
     [tr("End", "结束时间"), fmtTime(request.end as number | undefined)],
@@ -625,9 +631,11 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
   const [startDate, setStartDate] = useState(() => isoDateDaysAgo(5));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
   const [factorNames, setFactorNames] = useState("BASIS_PCT,SESSION_REGULAR");
-  const [feeRate, setFeeRate] = useState("0.0005");
-  const [slippage, setSlippage] = useState("0.0005");
-  const [costSource, setCostSource] = useState("venue_schedule");
+  const sharedCosts = useQuantQuery<{ groups: { resources: { research_fee_rate: number | null; research_slippage: number | null } } }>(
+    scope.account ? `/api/quant/strategy/research-configuration?account_id=${scope.account.id}&market_type=US_EQUITY` : null,
+    revision, NO_LISTS);
+  const costs = sharedCosts?.data?.groups.resources;
+  const costsReady = costs?.research_fee_rate != null && costs?.research_slippage != null;
   const [goal, setGoal] = useState("");
   const [jobId, setJobId] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState("");
@@ -693,7 +701,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
 
   async function submitResearch(event: FormEvent) {
     event.preventDefault();
-    if (!scope.account || !scope.instrument) return;
+    if (!scope.account || !scope.instrument || !costsReady || !costs) return;
     const names = factorNames.split(/[\s,，]+/).map((item) => item.trim()).filter(Boolean).slice(0, 12);
     if (!names.length) return;
     setBusy(true); setError(""); setNotice("");
@@ -709,10 +717,10 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
             end: Math.min(toEpochSeconds(endDate) + 86400, Math.floor(Date.now() / 60000) * 60),
             topic_key: topicKey,
             names,
-            fee_rate: Number(feeRate),
-            slippage: Number(slippage),
-            cost_source: costSource.trim() || "venue_schedule",
-            research_goal: goal.trim() || `${topicKey} ${researchMode} evaluation`,
+            fee_rate: costs.research_fee_rate,
+            slippage: costs.research_slippage,
+            cost_source: "saved_account_research_costs",
+            research_goal: goal.trim() || topicsQuery?.data?.topics.find(topic => topic.key === topicKey)?.objective || topicName(topicKey, chinese),
             research_mode: researchMode,
             ...(rosterId ? { roster_id: rosterId } : {}),
             ...(referenceId ? { reference_instrument_id: referenceId } : {}),
@@ -854,7 +862,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
       <h4 className="text-sm font-semibold">{tr("Recent runs", "近期研究")}</h4>
       <div className="max-h-[48vh] space-y-1 overflow-auto">
         {(jobs?.data?.items ?? []).map(job => <button key={job.id} type="button" onClick={() => setJobId(job.id)} className={`w-full rounded-lg border p-2 text-start text-xs ${activeJob?.id === job.id ? "border-accent bg-raised" : "border-hairline"}`}>
-          <span className="block font-medium">{job.symbol} · {job.topic_key}</span>
+          <span className="block font-medium">{job.symbol} · {topicName(job.topic_key, chinese)}</span>
           <span className="text-ink-secondary">{fmtTime(job.created_at)} · {researchState(job.state, chinese)}</span>
         </button>)}
         {jobs?.data?.items.length === 0 && <p className="text-sm text-ink-secondary">{tr("No research runs yet", "暂无研究记录")}</p>}
@@ -886,14 +894,14 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
 
     {showTopics && <section className={SECTION}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold text-ink">{tr("ES01–ES10 Research Topics", "ES01–ES10 研究课题与证据状态", "ES01–ES10 研究課題與證據狀態")}</h3>
+          <h3 className="font-semibold text-ink">{tr("Research Topics", "研究方向与数据状态", "研究方向與資料狀態")}</h3>
           {topicsQuery?.data && <span className="text-xs text-ink-secondary" translate="no">
             baseline: {topicsQuery.data.baseline
               ? `${topicsQuery.data.baseline.venue}:${topicsQuery.data.baseline.venue_symbol} (v${topicsQuery.data.baseline.version})`
               : t("quant.usEquity.statusUnavailable")}
           </span>}
         </div>
-      {!scope.account ? <p className="text-sm text-ink-secondary">{tr("Select or create a US_EQUITY account first.", "请先选择或创建美股影子账户。", "請先選擇或建立美股影子帳戶。")}</p>
+      {!scope.account ? <p className="text-sm text-ink-secondary">{tr("Select or create a US_EQUITY account first.", "暂无可用的美股研究账户。", "暫無可用的美股研究帳戶。")}</p>
         : topics.length ? <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           {topics.map((topic) => <button key={topic.key} type="button" onClick={() => {
             setTopicKey(topic.key);
@@ -901,11 +909,11 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
           }} aria-pressed={topicKey === topic.key}
             className="rounded-lg border border-hairline p-3 text-start text-xs hover:bg-raised aria-pressed:border-focus aria-pressed:bg-raised">
             <div className="flex items-center justify-between gap-2">
-              <strong translate="no">{topic.key}</strong>
-              <span className="rounded bg-card px-1.5 py-0.5 text-[11px] text-ink-secondary" translate="no">{topic.status}</span>
+              <strong>{topicName(topic.key, chinese)}</strong>
+              <span className="rounded bg-card px-1.5 py-0.5 text-[11px] text-ink-secondary" translate="no">{topic.status === "unverified" ? tr("Awaiting evidence", "待数据验证") : tr("Unavailable", "暂不可用")}</span>
             </div>
-            <p className="mt-1 font-medium text-ink">{topic.name}</p>
-            <p className="mt-1 break-words text-ink-secondary" translate="no">{topic.reason}</p>
+            <p className="mt-1 text-ink">{topic.objective}</p>
+            <p className="mt-1 break-words text-ink-secondary" translate="no">{researchError(topic.reason, chinese)}</p>
           </button>)}
         </div> : <p className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
     </section>}
@@ -915,7 +923,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Topic", "研究课题", "研究課題")}
           <select className={CONTROL} value={topicKey} onChange={(event) => setTopicKey(event.target.value as TopicKey)}>
-            {TOPIC_KEYS.map((key) => <option key={key} value={key}>{key}</option>)}
+            {TOPIC_KEYS.map((key) => <option key={key} value={key}>{topicName(key, chinese)}</option>)}
           </select>
         </label>
         <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Research Mode", "研究模式", "研究模式")}
@@ -933,22 +941,18 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
         <label className="flex flex-col gap-1 text-xs text-ink-secondary sm:col-span-2">{tr("Factors (comma-separated, max 12)", "因子列表（逗号分隔，最多 12 个）", "因子列表（逗號分隔，最多 12 個）")}
           <input className={CONTROL} value={factorNames} onChange={(event) => setFactorNames(event.target.value)} required />
         </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Fee Rate", "手续费率", "手續費率")}
-          <input type="number" step="any" min="0" max="0.01" className={CONTROL} value={feeRate} onChange={(event) => setFeeRate(event.target.value)} required />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Slippage", "滑点", "滑點")}
-          <input type="number" step="any" min="0" max="0.01" className={CONTROL} value={slippage} onChange={(event) => setSlippage(event.target.value)} required />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Cost Source", "成本来源", "成本來源")}
-          <input className={CONTROL} value={costSource} onChange={(event) => setCostSource(event.target.value)} required maxLength={500} />
-        </label>
+        <p className="rounded-lg border border-hairline p-2 text-xs text-ink-secondary sm:col-span-2">
+          {tr("Shared research costs", "双市场共享研究成本")} · {costsReady
+            ? `${tr("Fee", "手续费")} ${Number(costs?.research_fee_rate) * 100}% · ${tr("Slippage", "滑点")} ${Number(costs?.research_slippage) * 100}%`
+            : tr("Configure once in System Settings", "请在系统设置统一保存")}
+        </p>
         <label className="flex flex-col gap-1 text-xs text-ink-secondary sm:col-span-3">{tr("Research Goal", "研究目标", "研究目標")}
           <input className={CONTROL} value={goal} onChange={(event) => setGoal(event.target.value)} placeholder={tr("Hypothesis & cost-adjusted objective", "研究假设与扣费目标", "研究假設與扣費目標")} />
         </label>
       </div>
       <details className="rounded-lg border border-hairline/70 px-3 py-2 text-xs">
         <summary className="cursor-pointer text-ink-secondary">
-          {tr("Optional Topic References (ES06 / ES07 / ES09)", "按课题可选参考源 (ES06 / ES07 / ES09)", "按課題可選參考源 (ES06 / ES07 / ES09)")}
+          {tr("Optional Research References", "研究参考数据（可选）", "研究參考資料（可選）")}
         </summary>
         <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <TopicReferenceFields instruments={scope.instruments} current={scope.instrument}
@@ -957,13 +961,13 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
         </div>
       </details>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !scope.account || !scope.instrument}>
+        <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy || !scope.account || !scope.instrument || !costsReady}>
           {tr("Submit Research Task", "提交研究任务", "提交研究任務")}
         </button>
         {activeJob && <label className="flex items-center gap-2 text-xs text-ink-secondary">{tr("Research history", "研究记录", "研究記錄")}
           <select className={CONTROL} value={activeJob.id} onChange={(event) => setJobId(event.target.value)}>
             {jobs?.data?.items.map((job) => <option key={job.id} value={job.id}>
-              {job.symbol} · {job.topic_key} · {fmtTime(job.created_at)} · {job.state}
+              {job.symbol} · {topicName(job.topic_key, chinese)} · {fmtTime(job.created_at)} · {job.state}
             </option>)}
           </select>
         </label>}
@@ -987,7 +991,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
             onClick={() => setSelectedVersionId(item.id)}>
             {item.definition?.name ?? item.id.slice(0, 8)} · v{item.version}
           </button>
-          <span className="text-xs text-ink-secondary" translate="no">{item.state} · {item.definition?.topic_key ?? "—"} · {fmtTime(item.created_at)}</span>
+          <span className="text-xs text-ink-secondary" translate="no">{item.state} · {topicName(item.definition?.topic_key, chinese)} · {fmtTime(item.created_at)}</span>
         </li>)}
       </ul> : <p className="text-sm text-ink-secondary">{tr("No US_EQUITY strategy versions for this account yet.", "当前账户暂无美股策略版本。", "目前帳戶暫無美股策略版本。")}</p>}
 
@@ -1175,69 +1179,5 @@ export function UsEquityMacroWorkspace() {
         </> : <p className="text-sm text-ink-secondary">{ready ? t("factor.loading") : t("quant.usEquity.statusUnavailable")}</p>}
       </section>
     </div>
-  </section>;
-}
-
-export function UsEquitySettingsWorkspace() {
-  const { tr } = useTr();
-  const [revision, refresh] = useState(0);
-  const scope = useEquityScope(revision);
-  const configQuery = useQuantQuery<ResearchConfig>(
-    scope.account ? `/api/quant/strategy/research-configuration?account_id=${scope.account.id}&market_type=US_EQUITY` : null,
-    revision, NO_LISTS,
-  );
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [saved, setSaved] = useState("");
-
-  const config = configQuery?.data;
-  const currentResources = config?.groups?.resources ?? {};
-  const textValue = draft || (config ? JSON.stringify(currentResources, null, 2) : "");
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!scope.account || !config) return;
-    setBusy(true); setError(""); setSaved("");
-    try {
-      const parsed = JSON.parse(textValue);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid JSON object");
-      await api("/api/quant/strategy/research-configuration", {
-        method: "POST",
-        body: JSON.stringify({
-          account_id: scope.account.id,
-          market_type: "US_EQUITY",
-          expected_revision: config.revision,
-          resources: parsed,
-        }),
-      });
-      setSaved(t("quant.settingsSaved"));
-      setDraft("");
-      refresh((n) => n + 1);
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : failure instanceof Error ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <section className="mx-auto max-w-7xl space-y-4">
-    <div className="flex flex-wrap items-center gap-2">
-      <h2 className="text-lg font-semibold text-ink">{t("quant.researchSettings")}</h2>
-      <span className="rounded-md border border-hairline bg-raised px-2 py-0.5 text-xs font-medium text-ink" translate="no">US_EQUITY</span>
-    </div>
-    <EquityScopeBar scope={scope} onRefresh={() => { setDraft(""); refresh((n) => n + 1); }} />
-    {(error || configQuery?.error) && <p role="alert" className="text-sm text-danger">{error || configQuery?.error}</p>}
-    {saved && <p role="status" className="text-sm text-ink">{saved}</p>}
-    {config ? <form onSubmit={(event) => void save(event)} className={SECTION}>
-      <p className="text-xs text-ink-secondary" translate="no">
-        revision: {config.revision} · python_dispatch_available: {String(Boolean(config.python_dispatch_available))} · research_dispatch_configured: {String(Boolean(config.research_dispatch_configured))}
-      </p>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">
-        {tr("US_EQUITY Research Resources (JSON)", "美股研究资源配置 (JSON)", "美股研究資源設定 (JSON)")}
-        <textarea rows={10} className={`${CONTROL} font-mono text-xs`} value={textValue} onChange={(event) => setDraft(event.target.value)} />
-      </label>
-      <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{t("quant.settingsSave")}</button>
-    </form> : <p className="text-sm text-ink-secondary">{scope.account ? t("factor.loading") : tr("Select or create a US_EQUITY account first.", "请先选择或创建美股影子账户。", "請先選擇或建立美股影子帳戶。")}</p>}
   </section>;
 }
