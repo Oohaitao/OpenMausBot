@@ -224,6 +224,8 @@ OpenMausBot
 
 ## 8. 专业 Agent、研究与 GBrain
 
+**原生 CLI 与能力进化专项设计：** [OpenMausBot Agent 原生 CLI 执行与持续能力进化开发设计 V1.0](AGENT_NATIVE_CLI_EXECUTION_DESIGN.md)。新增 CLI-01～CLI-27 以专项文档为唯一状态台账；双市场研究执行、脚本复用、模型亲和及协作遵循该设计。既有 V1.7 产品范围、研究配置和交易风险边界不变。
+
 - 沿用已有 chief 统一协调角色；每个市场配置 news、research、approval、analysis、decision、reflection 六类独立角色实例。原则上合计 13 个角色实例（以现有 chief 实际绑定为准），不复制角色代码或运行时。
 - 新闻：SEC 10-K/10-Q/8-K、公司公告、财报、行业及宏观事件；保存原始发布/可获得时间、来源与影响标的。新闻因子区分事实与推测。
 - 研究：复用技术/资金流/微观结构因子；新增期现基差、时段、跳空、行业联动、指数 beta、基本面、财报事件、宏观因子；以实际数据可用性决定启用。
@@ -834,5 +836,7 @@ OpenMausBot
 | 2026-12-07 17:22 UTC | Antigravity | V1.8 美股数据采集逻辑与加密全量对齐 + 交易所连接探针修复 | （1）美股采集全量对齐加密逻辑：`equity_market.py`/`market_worker.py`/`quant_api.py`/`server/routes/quant.ts` 新增 `us_equity_selected_instruments` & `us_equity_retention_days` 选中才采集配置，新增 `/api/quant/collection/equity-config`、`equity-recent`、`equity-symbols-refresh`、`equity-retention-cleanup` 并扩展 `equity-backfill` 支持批量回填已选标的；`equity_collection_status` 返回与加密完全一致的每日 `streams`（`klines` + `flow`）；`CollectionWorkspace.tsx` 加密/美股共用完全一致的多选勾选保存、5 项操作按钮、1m K 线/资金流双卡与底部每日完整率热力条；（2）修复系统设置「测试连接」误报「量化引擎暂时无法读取行情」：`trading_venue_positions.py` 扩展超时并新增 Binance 标准 USD-M 合约（`/fapi/v2/account`）回退兼容（保留统一账户优先），保留交易所错误明细；`trading_account_views.py` `connection_probe` 返回结构化 `probe_status`/`probe_error` 而非裸 502；`QuantSettingsWorkspace.tsx` 移除交易所卡市场区分标签并直显探针延迟/权限/真实错误原因。通过：`py_compile` + Python 探针回退单测、`npm run typecheck`、`oxlint --deny-warnings`、`npm run build` 与 Playwright 4 分辨率 32 项实机验收（0 异常）。 |
 
 | 2026-12-07 17:46 UTC | ChatGPT | 数据采集页面控制与后端对齐 | 保留现有采集算法及手动补数队列，复用 system_configs 保存双市场独立自动采集运行/暂停开关，Worker 心跳反馈正在暂停/已暂停/正在启动/运行中；暂停不清空名单、不取消已有手动任务。切换主行情源不覆盖目标交易所名单及期限，支持保存空名单；历史清理按已保存期限、现有市场范围删除 1m K 线与资金流，美股返回真实完成/失败结果，不伪造任务 ID。前端仅补齐控制和真实状态，移除固定数据柱及虚假自动清理描述。类型检查、前端与 Node 构建、Python 68/68 通过；模拟控制状态与清理契约通过，正式数据库只读检查两市场自动采集开关保持开启，未删除数据、未重启或部署服务。 |
+
+| 2026-12-07 18:34 UTC | ChatGPT | 原生 CLI 执行与能力进化专项设计 | 新增 docs/AGENT_NATIVE_CLI_EXECUTION_DESIGN.md V1.0，综合 L0～L3、能力复用、Codex/AGY/Grok 路由与接续、GBrain 四层记忆、CLI-01～27 台账及真实验收。仅设计提交，未修改源码或部署。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。
