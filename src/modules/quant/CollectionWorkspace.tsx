@@ -29,24 +29,46 @@ import { QuantPagination, qtr } from "./quant-ui";
 const LISTS = ["streams", "selected_symbols", "available_symbols", "backfill_tasks"] as const;
 const EQUITY_COLLECTION_LISTS = ["instruments", "backfill_tasks"] as const;
 const NO_LISTS = [] as const;
-const EQUITY_BACKFILL_DAYS = [0, 1, 3, 7, 30, 90, 180, 365] as const;
 const RETENTION_CHOICES = [7, 30, 90, 180, 365, 730] as const;
 const SOURCES: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
 const DAY = 86_400;
+const MAX_CRYPTO_SELECTED = 10;
+const MAX_EQUITY_SELECTED = 25;
 
 const BTN =
   "inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-hairline bg-control px-2.5 text-xs font-medium text-ink transition hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50";
 
+type StreamSymbolSummary = {
+  symbol: string;
+  instrument_id?: string;
+  latest: number | null;
+  records: number;
+  days: Array<{ day: number; records: number }>;
+};
+
+type StreamSummary = {
+  id: string;
+  latest: number | null;
+  age_seconds: number | null;
+  records: number;
+  symbols: StreamSymbolSummary[];
+};
+
 type EquityCollectionStatus = {
   market_type: "US_EQUITY";
   as_of: number;
+  start?: number;
+  cutoff?: number;
   days: number;
+  retention_days?: number;
+  selected_instruments?: string[];
+  streams?: StreamSummary[];
   worker: Record<string, unknown> | null;
   catalog: Record<string, unknown> | null;
   instruments: Array<{
     instrument: QuantInstrument;
     baseline?: QuantEquityBaseline | null;
-    coverage: { instrument_id: string; records: number; latest: number | null } | null;
+    coverage: { instrument_id: string; records: number; latest: number | null; flow_records?: number } | null;
     collection: Record<string, unknown> | null;
   }>;
   backfill_tasks: Array<{
@@ -70,11 +92,11 @@ type ServicesLite = {
 };
 
 type BackfillReply =
-  | { state: "QUEUED" | "EXISTING"; id: number; status: string }
+  | { state: "QUEUED" | "EXISTING"; id?: number; status?: string; count?: number }
   | { state: "UNAVAILABLE"; reason: string };
 
 type CollectionChange =
-  | { state: "SAVED" }
+  | { state: "SAVED"; count?: number }
   | { state: "UNAVAILABLE"; reason: string; detail?: string };
 
 function underlyingLabel(underlyingId: string | null, fallback: string): string {
@@ -99,10 +121,9 @@ function completenessTone(records: number, ratio: number): string {
 }
 
 export function CollectionWorkspace() {
-  // Unified Alpha-X Data Collection: NO global Crypto/US Equity split; only pairMode inside 币种覆盖情况
+  // Unified Alpha-X Data Collection: Crypto & US Equity share identical controls, selected-only collection & daily completeness
   const [source, setSource] = useState<QuantSource>();
   const [pairMode, setPairMode] = useState<"crypto" | "equity">("crypto");
-  const [eqVenueFilter, setEqVenueFilter] = useState<"all" | QuantSource>("all");
   const [rangeDays, setRangeDays] = useState("7");
   const [symbolSearch, setSymbolSearch] = useState("");
   const [symbolPage, setSymbolPage] = useState(0);
@@ -113,18 +134,17 @@ export function CollectionWorkspace() {
   );
   const [revision, refresh] = useState(0);
 
-  // Crypto config draft & actions state
-  const [draftSymbols, setDraftSymbols] = useState<string[] | null>(null);
-  const [draftRetention, setDraftRetention] = useState<number | null>(null);
+  // Unified watchlist & retention drafts (separate per pairMode so switching tabs never loses edits)
+  const [draftCryptoSymbols, setDraftCryptoSymbols] = useState<string[] | null>(null);
+  const [draftCryptoRetention, setDraftCryptoRetention] = useState<number | null>(null);
+  const [draftEquityIds, setDraftEquityIds] = useState<string[] | null>(null);
+  const [draftEquityRetention, setDraftEquityRetention] = useState<number | null>(null);
+
   const [backfillDays, setBackfillDays] = useState(7);
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
-
-  // US Equity pair backfill selection
-  const [eqBackfillInst, setEqBackfillInst] = useState("");
-  const [eqBackfillDays, setEqBackfillDays] = useState<(typeof EQUITY_BACKFILL_DAYS)[number]>(7);
 
   const query = new URLSearchParams({ days: rangeDays, ...(source ? { source } : {}) });
   const response = useQuantQuery<QuantCollectionStatus>("/api/quant/collection/status?" + query, revision, LISTS, 15_000);
@@ -132,12 +152,13 @@ export function CollectionWorkspace() {
     `/api/quant/collection/equity-status?market_type=US_EQUITY&days=${rangeDays}`,
     revision,
     EQUITY_COLLECTION_LISTS,
-    30_000,
+    15_000,
   );
   const servicesQuery = useQuantQuery<ServicesLite>("/api/quant/settings/services", revision, NO_LISTS, 60_000);
 
   const data = response?.data;
   const eqData = eqResponse?.data;
+  const isEquity = pairMode === "equity";
   const activeVenue: QuantSource = source ?? data?.source ?? "binance";
   const primaryVenue: QuantSource = data?.primary_source ?? "binance";
 
@@ -148,76 +169,104 @@ export function CollectionWorkspace() {
   const utcDays = useMemo(() => new Intl.DateTimeFormat(locale, { month: "2-digit", day: "2-digit", timeZone: "UTC" }), [locale]);
   const time = (at: number | null | undefined) => (at == null ? "—" : timestamps.format(at * 1_000));
 
-  const klineStream = data?.streams.find((s) => s.id === "klines");
-  const flowStream = data?.streams.find((s) => s.id === "flow");
   const chService = servicesQuery?.data?.services?.find((s) => /clickhouse/i.test(s.id));
 
-  const selection = draftSymbols ?? data?.selected_symbols ?? [];
-  const retentionDays = draftRetention ?? data?.retention_days ?? 30;
-  const availableCrypto = data?.available_symbols ?? [];
-
-  const eqInstruments = eqData?.instruments ?? [];
-  const eqBaselinesCount = useMemo(() => {
-    const ids = new Set<string>();
-    for (const row of eqInstruments) {
-      const b = row.baseline ?? row.instrument.baseline;
-      if (b?.instrument_id) ids.add(b.instrument_id);
+  // Deduplicate US Equity catalog to canonical baselines so each US stock appears once as a clean toggleable pair pill
+  const eqBaselineItems = useMemo(() => {
+    const seen = new Map<string, { id: string; ticker: string; venue: string; venueSymbol: string; records: number; eligible: boolean }>();
+    for (const row of eqData?.instruments ?? []) {
+      const resolved = row.baseline ?? row.instrument.baseline;
+      const canonicalId = resolved?.instrument_id ?? row.instrument.instrument_id;
+      const isCanonical = canonicalId === row.instrument.instrument_id;
+      const ticker = underlyingLabel(row.instrument.underlying_id, row.instrument.venue_symbol);
+      const existing = seen.get(canonicalId);
+      if (!existing || isCanonical) {
+        seen.set(canonicalId, {
+          id: canonicalId,
+          ticker,
+          venue: resolved?.venue ?? row.instrument.venue,
+          venueSymbol: resolved?.venue_symbol ?? row.instrument.venue_symbol,
+          records: row.coverage?.records ?? existing?.records ?? 0,
+          eligible: Boolean(row.instrument.research_eligible || existing?.eligible),
+        });
+      }
     }
-    return ids.size;
-  }, [eqInstruments]);
-  const eqEligibleCount = eqInstruments.filter((row) => row.instrument.research_eligible === true).length;
-  const eqTotalRecords = eqInstruments.reduce((sum, row) => sum + (row.coverage?.records ?? 0), 0);
+    return [...seen.values()].sort((a, b) => a.ticker.localeCompare(b.ticker));
+  }, [eqData?.instruments]);
 
-  const eqFirstBaseline = eqInstruments.find((row) => {
-    const b = row.baseline ?? row.instrument.baseline;
-    return Boolean(b && b.instrument_id === row.instrument.instrument_id);
-  });
-  const selectedEqId = eqBackfillInst || eqFirstBaseline?.instrument.instrument_id || eqInstruments[0]?.instrument.instrument_id || "";
-  const selectedEqRow = eqInstruments.find((row) => row.instrument.instrument_id === selectedEqId) ?? eqInstruments[0];
+  const cryptoSelection = draftCryptoSymbols ?? data?.selected_symbols ?? [];
+  const cryptoRetention = draftCryptoRetention ?? data?.retention_days ?? 30;
+  const equitySelection = draftEquityIds ?? eqData?.selected_instruments ?? [];
+  const equityRetention = draftEquityRetention ?? eqData?.retention_days ?? 30;
 
-  // Filtered symbol pools
+  const activeRetention = isEquity ? equityRetention : cryptoRetention;
+  const activeSelectedCount = isEquity ? equitySelection.length : cryptoSelection.length;
+  const activeMaxSelected = isEquity ? MAX_EQUITY_SELECTED : MAX_CRYPTO_SELECTED;
+  const isDirtyConfig = isEquity
+    ? draftEquityIds !== null || draftEquityRetention !== null
+    : draftCryptoSymbols !== null || draftCryptoRetention !== null;
+
+  // Unified streams for current pairMode (Crypto vs US Equity both expose exact same 1m klines & 1m flow shape!)
+  const cryptoKlineStream: StreamSummary | undefined = data?.streams.find((s) => s.id === "klines");
+  const cryptoFlowStream: StreamSummary | undefined = data?.streams.find((s) => s.id === "flow");
+  const equityKlineStream: StreamSummary | undefined = eqData?.streams?.find((s) => s.id === "klines");
+  const equityFlowStream: StreamSummary | undefined = eqData?.streams?.find((s) => s.id === "flow");
+
+  const activeKlineStream = isEquity ? equityKlineStream : cryptoKlineStream;
+  const activeFlowStream = isEquity ? equityFlowStream : cryptoFlowStream;
+
+  const activeCutoff = isEquity ? (eqData?.cutoff ?? data?.cutoff ?? Math.floor(Date.now() / 60000) * 60) : (data?.cutoff ?? Math.floor(Date.now() / 60000) * 60);
+  const activeStart = isEquity
+    ? (eqData?.start ?? Math.floor((activeCutoff - 1) / DAY) * DAY - (Number(rangeDays) - 1) * DAY)
+    : (data?.start ?? Math.floor((activeCutoff - 1) / DAY) * DAY - (Number(rangeDays) - 1) * DAY);
+
+  const visibleDaysCount = Math.min(7, Number(rangeDays));
+  const coverageDays = Array.from(
+    { length: visibleDaysCount },
+    (_, idx) => activeStart + (Math.max(0, Number(rangeDays) - visibleDaysCount) + idx) * DAY,
+  );
+
+  // Filtered symbol pools inside 币种覆盖情况
   const needle = symbolSearch.trim().toUpperCase();
+  const availableCrypto = data?.available_symbols ?? [];
   const filteredCryptoSymbols = useMemo(() => {
-    const pool = availableCrypto.length > 0 ? availableCrypto : selection;
+    const pool = availableCrypto.length > 0 ? availableCrypto : cryptoSelection;
     if (!needle) return pool;
     return pool.filter((sym) => sym.toUpperCase().includes(needle));
-  }, [availableCrypto, selection, needle]);
+  }, [availableCrypto, cryptoSelection, needle]);
 
-  const filteredEquityRows = useMemo(() => {
-    return eqInstruments.filter((row) => {
-      if (eqVenueFilter !== "all" && row.instrument.venue !== eqVenueFilter) return false;
-      if (!needle) return true;
-      const ul = underlyingLabel(row.instrument.underlying_id, row.instrument.venue_symbol).toUpperCase();
-      return ul.includes(needle) || row.instrument.venue_symbol.toUpperCase().includes(needle);
-    });
-  }, [eqInstruments, eqVenueFilter, needle]);
+  const filteredEquityItems = useMemo(() => {
+    if (!needle) return eqBaselineItems;
+    return eqBaselineItems.filter(
+      (item) => item.ticker.toUpperCase().includes(needle) || item.venueSymbol.toUpperCase().includes(needle),
+    );
+  }, [eqBaselineItems, needle]);
 
-  const cryptoPageSize = 48;
-  const equityPageSize = 18;
-  const activePoolSize = pairMode === "crypto" ? filteredCryptoSymbols.length : filteredEquityRows.length;
-  const activePerPage = pairMode === "crypto" ? cryptoPageSize : equityPageSize;
-  const totalSymPages = Math.max(1, Math.ceil(activePoolSize / activePerPage));
+  const chipPageSize = 48;
+  const activePoolSize = isEquity ? filteredEquityItems.length : filteredCryptoSymbols.length;
+  const totalSymPages = Math.max(1, Math.ceil(activePoolSize / chipPageSize));
   const safeSymPage = Math.min(symbolPage, totalSymPages - 1);
-  const pagedCryptoChips = filteredCryptoSymbols.slice(safeSymPage * cryptoPageSize, (safeSymPage + 1) * cryptoPageSize);
-  const pagedEquityChips = filteredEquityRows.slice(safeSymPage * equityPageSize, (safeSymPage + 1) * equityPageSize);
+  const pagedCryptoChips = filteredCryptoSymbols.slice(safeSymPage * chipPageSize, (safeSymPage + 1) * chipPageSize);
+  const pagedEquityChips = filteredEquityItems.slice(safeSymPage * chipPageSize, (safeSymPage + 1) * chipPageSize);
 
-  // Coverage days & completeness rows
-  const coverageDays = data ? Array.from({ length: Math.min(7, Number(rangeDays)) }, (_, idx) => data.start + (Math.max(0, Number(rangeDays) - Math.min(7, Number(rangeDays))) + idx) * DAY) : [];
-  const klineSymbols = klineStream?.symbols ?? [];
-  const flowSymbols = flowStream?.symbols ?? [];
+  // Unified 1m K-line & 1m Flow completeness rows (identical for Crypto & US Equity!)
+  const klineSymbols = activeKlineStream?.symbols ?? [];
+  const flowSymbols = activeFlowStream?.symbols ?? [];
   const completenessPageSize = 3;
-  const safeCompPage = Math.min(completenessPage, Math.max(0, Math.ceil(Math.max(klineSymbols.length, filteredEquityRows.length) / completenessPageSize) - 1));
+  const safeCompPage = Math.min(completenessPage, Math.max(0, Math.ceil(klineSymbols.length / completenessPageSize) - 1));
   const pagedKlineRows = klineSymbols.slice(safeCompPage * completenessPageSize, (safeCompPage + 1) * completenessPageSize);
-  const pagedEqCompRows = filteredEquityRows.slice(safeCompPage * completenessPageSize, (safeCompPage + 1) * completenessPageSize);
 
-  // Real latest-day delta counts
-  const latestDayDelta = (stream?: QuantCollectionStatus["streams"][number]) => {
+  const latestDayDelta = (stream?: StreamSummary) => {
     if (!stream) return 0;
     return stream.symbols.reduce((sum, sym) => sum + (sym.days.at(-1)?.records ?? 0), 0);
   };
-  const klineToday = latestDayDelta(klineStream);
-  const flowToday = latestDayDelta(flowStream);
+  const klineToday = latestDayDelta(activeKlineStream);
+  const flowToday = latestDayDelta(activeFlowStream);
   const totalCryptoRecords = data?.streams.reduce((sum, s) => sum + s.records, 0) ?? 0;
+  const totalEquityRecords = eqData?.streams
+    ? eqData.streams.reduce((sum, s) => sum + s.records, 0)
+    : (eqData?.instruments.reduce((sum, row) => sum + (row.coverage?.records ?? 0), 0) ?? 0);
+  const activeStoredRecords = isEquity ? totalEquityRecords : totalCryptoRecords;
 
   // Task queue counts across both crypto & equity
   const allCryptoTasks = data?.backfill_tasks ?? [];
@@ -232,46 +281,115 @@ export function CollectionWorkspace() {
   const isHealthy = Boolean(
     data &&
       !data.worker_heartbeat?.error &&
-      (data.worker_heartbeat?.stream_running || (klineStream?.age_seconds != null && klineStream.age_seconds < 600)),
+      (data.worker_heartbeat?.stream_running || (cryptoKlineStream?.age_seconds != null && cryptoKlineStream.age_seconds < 600)),
   );
-  const canCollectCrypto = Boolean(data && activeVenue === data.primary_source && selection.length > 0);
-  const isDirtyCryptoConfig = draftSymbols !== null || draftRetention !== null;
+  const canCollect = isEquity
+    ? equitySelection.length > 0
+    : Boolean(data && activeVenue === data.primary_source && cryptoSelection.length > 0);
 
   function toggleCryptoSymbol(sym: string) {
     setActionError("");
     setActionNotice("");
-    const current = draftSymbols ?? data?.selected_symbols ?? [];
+    const current = draftCryptoSymbols ?? data?.selected_symbols ?? [];
     if (current.includes(sym)) {
       if (current.length <= 1) return;
-      setDraftSymbols(current.filter((item) => item !== sym));
+      setDraftCryptoSymbols(current.filter((item) => item !== sym));
     } else {
-      if (current.length >= 10) {
-        setActionError(qtr("At most 10 crypto symbols can be collected simultaneously.", "加密采集标的最多同时勾选 10 个交易对。"));
+      if (current.length >= MAX_CRYPTO_SELECTED) {
+        setActionError(qtr(`At most ${MAX_CRYPTO_SELECTED} crypto pairs can be selected.`, `加密交易对最多同时勾选 ${MAX_CRYPTO_SELECTED} 个。`));
         return;
       }
-      setDraftSymbols([...current, sym]);
+      setDraftCryptoSymbols([...current, sym]);
     }
   }
 
-  async function saveCryptoConfig(makePrimary = false, targetVenue: QuantSource = activeVenue) {
+  function toggleEquityInstrument(instId: string) {
+    setActionError("");
+    setActionNotice("");
+    const current = draftEquityIds ?? eqData?.selected_instruments ?? [];
+    if (current.includes(instId)) {
+      setDraftEquityIds(current.filter((item) => item !== instId));
+    } else {
+      if (current.length >= MAX_EQUITY_SELECTED) {
+        setActionError(qtr(`At most ${MAX_EQUITY_SELECTED} US equity pairs can be selected.`, `美股交易对最多同时勾选 ${MAX_EQUITY_SELECTED} 个。`));
+        return;
+      }
+      setDraftEquityIds([...current, instId]);
+    }
+  }
+
+  async function saveActiveConfig(makePrimary = false, targetVenue: QuantSource = activeVenue) {
     setBusy(true);
     setActionError("");
     setActionNotice("");
     try {
-      const reply = await api<CollectionChange>("/api/quant/collection/config", {
-        method: "POST",
-        body: JSON.stringify({
-          source: targetVenue,
-          symbols: selection.length > 0 ? selection : (data?.selected_symbols ?? []),
-          retention_days: retentionDays,
-          make_primary: makePrimary,
-        }),
-        timeoutMs: 40_000,
-      });
+      if (isEquity && !makePrimary) {
+        const reply = await api<CollectionChange>("/api/quant/collection/equity-config", {
+          method: "POST",
+          body: JSON.stringify({
+            market_type: "US_EQUITY",
+            instrument_ids: equitySelection,
+            retention_days: equityRetention,
+          }),
+          timeoutMs: 40_000,
+        });
+        if (reply.state === "SAVED") {
+          setDraftEquityIds(null);
+          setDraftEquityRetention(null);
+          setActionNotice(t("collection.saved"));
+          refresh((v) => v + 1);
+        } else {
+          setActionError(t("collection.settingsUnavailable", { reason: reply.detail ?? reply.reason }));
+        }
+      } else {
+        const reply = await api<CollectionChange>("/api/quant/collection/config", {
+          method: "POST",
+          body: JSON.stringify({
+            source: targetVenue,
+            symbols: cryptoSelection.length > 0 ? cryptoSelection : (data?.selected_symbols ?? []),
+            retention_days: cryptoRetention,
+            make_primary: makePrimary,
+          }),
+          timeoutMs: 40_000,
+        });
+        if (reply.state === "SAVED") {
+          setDraftCryptoSymbols(null);
+          setDraftCryptoRetention(null);
+          setActionNotice(
+            makePrimary
+              ? qtr(`Primary source switched to ${SOURCES[targetVenue]}`, `主网数据源已切换为 ${SOURCES[targetVenue]}`)
+              : t("collection.saved"),
+          );
+          refresh((v) => v + 1);
+        } else {
+          setActionError(t("collection.settingsUnavailable", { reason: reply.detail ?? reply.reason }));
+        }
+      }
+    } catch (failure) {
+      setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshActiveSymbolList() {
+    setBusy(true);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const reply = isEquity
+        ? await api<CollectionChange>("/api/quant/collection/equity-symbols-refresh", {
+            method: "POST",
+            body: JSON.stringify({ market_type: "US_EQUITY" }),
+            timeoutMs: 40_000,
+          })
+        : await api<CollectionChange>("/api/quant/collection/symbols-refresh", {
+            method: "POST",
+            body: JSON.stringify({ source: activeVenue }),
+            timeoutMs: 40_000,
+          });
       if (reply.state === "SAVED") {
-        setDraftSymbols(null);
-        setDraftRetention(null);
-        setActionNotice(makePrimary ? qtr(`Primary source switched to ${SOURCES[targetVenue]}`, `主网数据源已切换为 ${SOURCES[targetVenue]}`) : t("collection.saved"));
+        setActionNotice(qtr("Symbol list refreshed.", "交易对列表已刷新。"));
         refresh((v) => v + 1);
       } else {
         setActionError(t("collection.settingsUnavailable", { reason: reply.detail ?? reply.reason }));
@@ -283,48 +401,50 @@ export function CollectionWorkspace() {
     }
   }
 
-  async function refreshCryptoSymbols() {
+  async function runActiveOperation(operation: "backfill" | "recent" | "retention-cleanup") {
     setBusy(true);
     setActionError("");
     setActionNotice("");
     try {
-      const reply = await api<CollectionChange>("/api/quant/collection/symbols-refresh", {
-        method: "POST",
-        body: JSON.stringify({ source: activeVenue }),
-        timeoutMs: 40_000,
-      });
-      if (reply.state === "SAVED") {
-        setActionNotice(qtr("Symbol catalog refreshed.", "交易对列表已刷新。"));
-        refresh((v) => v + 1);
+      let reply: BackfillReply;
+      if (isEquity) {
+        if (operation === "backfill") {
+          reply = await api<BackfillReply>("/api/quant/collection/equity-backfill", {
+            method: "POST",
+            body: JSON.stringify({ market_type: "US_EQUITY", days: backfillDays }),
+          });
+        } else if (operation === "recent") {
+          reply = await api<BackfillReply>("/api/quant/collection/equity-recent", {
+            method: "POST",
+            body: JSON.stringify({ market_type: "US_EQUITY" }),
+          });
+        } else {
+          reply = await api<BackfillReply>("/api/quant/collection/equity-retention-cleanup", {
+            method: "POST",
+            body: JSON.stringify({ market_type: "US_EQUITY", retention_days: equityRetention }),
+          });
+        }
       } else {
-        setActionError(t("collection.settingsUnavailable", { reason: reply.detail ?? reply.reason }));
+        const payload =
+          operation === "backfill"
+            ? { source: activeVenue, days: backfillDays }
+            : operation === "retention-cleanup"
+              ? { source: activeVenue, retention_days: cryptoRetention }
+              : { source: activeVenue };
+        reply = await api<BackfillReply>("/api/quant/collection/" + operation, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
       }
-    } catch (failure) {
-      setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
-    }
-  }
 
-  async function runCryptoOperation(operation: "backfill" | "recent" | "retention-cleanup") {
-    setBusy(true);
-    setActionError("");
-    setActionNotice("");
-    try {
-      const payload =
-        operation === "backfill"
-          ? { source: activeVenue, days: backfillDays }
-          : operation === "retention-cleanup"
-            ? { source: activeVenue, retention_days: retentionDays }
-            : { source: activeVenue };
-      const reply = await api<BackfillReply>("/api/quant/collection/" + operation, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
       if (reply.state === "UNAVAILABLE") {
         setActionError(t("collection.taskUnavailable", { reason: reply.reason }));
       } else {
-        setActionNotice(t(reply.state === "QUEUED" ? "collection.taskQueued" : "collection.taskExisting", { id: reply.id }));
+        setActionNotice(
+          reply.count && reply.count > 1
+            ? qtr(`Queued ${reply.count} selected pairs.`, `已为 ${reply.count} 个选中交易对提交采集任务。`)
+            : t(reply.state === "QUEUED" ? "collection.taskQueued" : "collection.taskExisting", { id: reply.id ?? 0 }),
+        );
         refresh((v) => v + 1);
       }
     } catch (failure) {
@@ -332,33 +452,6 @@ export function CollectionWorkspace() {
     } finally {
       setBusy(false);
       setConfirmCleanup(false);
-    }
-  }
-
-  async function enqueueEquityBackfill() {
-    if (!selectedEqId) return;
-    setBusy(true);
-    setActionError("");
-    setActionNotice("");
-    try {
-      const reply = await api<{
-        status?: string;
-        id?: number;
-        instrument_id?: string;
-        start_at?: number;
-        end_at?: number;
-        baseline?: QuantEquityBaseline | null;
-      }>("/api/quant/collection/equity-backfill", {
-        method: "POST",
-        body: JSON.stringify({ market_type: "US_EQUITY", instrument_id: selectedEqId, days: eqBackfillDays }),
-      });
-      const target = reply.baseline ? `${reply.baseline.venue}:${reply.baseline.venue_symbol}` : (reply.instrument_id ?? selectedEqId);
-      setActionNotice(`${reply.status ?? "QUEUED"} #${reply.id ?? "—"} · ${target} (${time(reply.start_at)} – ${time(reply.end_at)})`);
-      refresh((v) => v + 1);
-    } catch (failure) {
-      setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -377,8 +470,8 @@ export function CollectionWorkspace() {
             <h2 className="text-base font-semibold tracking-tight text-ink">{qtr("Data Collection", "数据采集", "數據採集")}</h2>
             <p className="truncate text-[11px] text-ink-secondary">
               {qtr(
-                "Unified exchange K-line & order-flow collection, storage statistics, US equity pair switch & historical backfill.",
-                "交易所市场数据采集与存储统计，支持 K 线与资金流数据的统一采集、美股交易对切换与历史回填。",
+                "Unified exchange K-line & order-flow collection, selected-only pairs for Crypto & US Equity, and daily coverage verification.",
+                "交易所市场数据统一采集与存储统计，加密与美股共用一致的选中采集、历史回填与 1m K线/资金流完整率监控。",
               )}
             </p>
           </div>
@@ -410,10 +503,12 @@ export function CollectionWorkspace() {
           <div className="min-w-0">
             <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Storage / Records", "当前存储 / 记录")}</span>
             <strong className="block truncate font-mono text-base font-bold text-ink tabular-nums">
-              {chService?.bytes != null ? fmtBytes(chService.bytes) : data ? numeric.format(totalCryptoRecords) : "—"}
+              {chService?.bytes != null ? fmtBytes(chService.bytes) : data ? numeric.format(totalCryptoRecords + totalEquityRecords) : "—"}
             </strong>
             <span className="block truncate text-[10px] text-ink-tertiary">
-              {chService?.bytes != null ? `ClickHouse · ${numeric.format(totalCryptoRecords)} ${qtr("rows", "条")}` : qtr("ClickHouse history", "ClickHouse 历史数据")}
+              {chService?.bytes != null
+                ? `ClickHouse · ${numeric.format(totalCryptoRecords + totalEquityRecords)} ${qtr("rows", "条")}`
+                : qtr("ClickHouse history", "ClickHouse 历史数据")}
             </span>
           </div>
         </div>
@@ -436,7 +531,7 @@ export function CollectionWorkspace() {
           <div className="min-w-0">
             <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Retention Window", "存储保留期限")}</span>
             <strong className="block truncate font-mono text-base font-bold text-ink tabular-nums">
-              {data ? t("collection.days", { count: String(data.retention_days) }) : "—"}
+              {t("collection.days", { count: String(activeRetention) })}
             </strong>
             <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Auto-pruned by policy", "按设置自动清理")}</span>
           </div>
@@ -447,12 +542,12 @@ export function CollectionWorkspace() {
             <Database size={15} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Covered Pairs", "已覆盖交易对")}</span>
+            <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Selected Pairs", "已选采集交易对")}</span>
             <strong className="block truncate font-mono text-base font-bold text-ink tabular-nums">
-              {data ? `${selection.length} / ${eqBaselinesCount}` : "—"}
+              {cryptoSelection.length} / {equitySelection.length}
             </strong>
             <span className="block truncate text-[10px] text-ink-tertiary">
-              {qtr("Crypto selected / US Equity baselines", "加密已选 / 美股基准")}
+              {qtr("Crypto / US Equity (selected only)", "加密 / 美股（仅选中采集）")}
             </span>
           </div>
         </div>
@@ -495,8 +590,8 @@ export function CollectionWorkspace() {
                 key={venueKey}
                 onClick={() => {
                   setSource(venueKey);
-                  setDraftSymbols(null);
-                  setDraftRetention(null);
+                  setDraftCryptoSymbols(null);
+                  setDraftCryptoRetention(null);
                   setSymbolPage(0);
                   setCompletenessPage(0);
                 }}
@@ -523,7 +618,7 @@ export function CollectionWorkspace() {
                     onClick={(e) => {
                       e.stopPropagation();
                       setSource(venueKey);
-                      void saveCryptoConfig(true, venueKey);
+                      void saveActiveConfig(true, venueKey);
                     }}
                     className="rounded-md border border-hairline bg-card px-2 py-0.5 text-[10px] font-medium text-ink-secondary hover:border-accent-border hover:text-ink"
                   >
@@ -549,9 +644,9 @@ export function CollectionWorkspace() {
 
       {/* Main Alpha-X 2-Column Adaptive Stage */}
       <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_clamp(265px,21cqw,325px)]">
-        {/* LEFT MAIN PANEL: Venue Collector + 1m K线/资金流 + 币种覆盖情况 (加密|美股) + 数据完整率 */}
+        {/* LEFT MAIN PANEL — 100% Identical Controls & Completeness Layout for Both Crypto and US Equity */}
         <div className="qx-card flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden p-3">
-          {/* Panel Header + Action Buttons */}
+          {/* Panel Header + Identical Action Buttons */}
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <span
@@ -569,70 +664,41 @@ export function CollectionWorkspace() {
                   {SOURCES[activeVenue]} {qtr("Data Collection", "数据采集")}
                 </h3>
                 <p className="truncate text-[10px] text-ink-tertiary">
-                  {qtr("Manage mainnet K-line & order-flow streams (Crypto & US Equity pairs).", "管理主网 K 线与资金流数据（支持加密与美股交易对切换）。")}
+                  {qtr("Manage mainnet 1m K-line & order-flow streams (selected pairs only).", "管理主网 1m K 线与资金流数据（仅勾选保存的交易对会执行采集）。")}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {pairMode === "crypto" ? (
-                <>
-                  <select
-                    aria-label={t("collection.backfillDays")}
-                    value={backfillDays}
-                    disabled={busy}
-                    onChange={(e) => setBackfillDays(Number(e.target.value))}
-                    className="min-h-8 rounded-lg border border-hairline bg-control px-2 text-xs text-ink"
-                  >
-                    {(activeVenue === "hyperliquid" ? [1, 3] : [1, 3, 7, 30]).map((d) => (
-                      <option key={d} value={d}>{t("collection.days", { count: String(d) })}</option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={busy || !canCollectCrypto}
-                    onClick={() => void runCryptoOperation("backfill")}
-                    className={BTN}
-                  >
-                    <RotateCcw size={12} aria-hidden="true" />
-                    {qtr("Backfill History", "回填历史数据")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || !canCollectCrypto}
-                    onClick={() => void runCryptoOperation("recent")}
-                    className={BTN}
-                  >
-                    <Play size={12} aria-hidden="true" />
-                    {qtr("Collect Now", "立即采集")}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <select
-                    aria-label={t("collection.range")}
-                    value={eqBackfillDays}
-                    disabled={busy}
-                    onChange={(e) => setEqBackfillDays(Number(e.target.value) as (typeof EQUITY_BACKFILL_DAYS)[number])}
-                    className="min-h-8 rounded-lg border border-hairline bg-control px-2 text-xs text-ink"
-                  >
-                    {EQUITY_BACKFILL_DAYS.map((d) => (
-                      <option key={d} value={d}>
-                        {d === 0 ? qtr("Full history", "全量历史") : t("collection.days", { count: String(d) })}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={busy || !selectedEqId}
-                    onClick={() => void enqueueEquityBackfill()}
-                    className="qx-pill-active inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium disabled:opacity-50"
-                  >
-                    <RotateCcw size={12} aria-hidden="true" />
-                    {qtr("Backfill Selected Equity", "回填所选美股")}
-                  </button>
-                </>
-              )}
+              <select
+                aria-label={t("collection.backfillDays")}
+                value={backfillDays}
+                disabled={busy}
+                onChange={(e) => setBackfillDays(Number(e.target.value))}
+                className="min-h-8 rounded-lg border border-hairline bg-control px-2 text-xs text-ink"
+              >
+                {(activeVenue === "hyperliquid" && !isEquity ? [1, 3] : [1, 3, 7, 30]).map((d) => (
+                  <option key={d} value={d}>{t("collection.days", { count: String(d) })}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={busy || !canCollect}
+                onClick={() => void runActiveOperation("backfill")}
+                className={BTN}
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                {qtr("Backfill History", "回填历史数据")}
+              </button>
+              <button
+                type="button"
+                disabled={busy || !canCollect}
+                onClick={() => void runActiveOperation("recent")}
+                className={BTN}
+              >
+                <Play size={12} aria-hidden="true" />
+                {qtr("Collect Now", "立即采集")}
+              </button>
               <button type="button" onClick={() => refresh((v) => v + 1)} className={BTN}>
                 <RefreshCw size={12} aria-hidden="true" />
                 {qtr("Refresh", "刷新状态")}
@@ -641,43 +707,41 @@ export function CollectionWorkspace() {
                 <Archive size={12} aria-hidden="true" />
                 {qtr("Timeline", "归档与时间线")}
               </button>
-              {pairMode === "crypto" && (
-                <button
-                  type="button"
-                  disabled={busy || !data}
-                  onClick={() => setConfirmCleanup(true)}
-                  className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-danger/50 bg-danger/10 px-2.5 text-xs font-medium text-danger transition hover:bg-danger/20 disabled:opacity-50"
-                >
-                  <Trash2 size={12} aria-hidden="true" />
-                  {qtr("Clean History", "清理历史")}
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={busy || (!isEquity && !data)}
+                onClick={() => setConfirmCleanup(true)}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-danger/50 bg-danger/10 px-2.5 text-xs font-medium text-danger transition hover:bg-danger/20 disabled:opacity-50"
+              >
+                <Trash2 size={12} aria-hidden="true" />
+                {qtr("Clean History", "清理历史")}
+              </button>
             </div>
           </div>
 
-          {/* 4 Mini Stats Strip */}
+          {/* 4 Mini Stats Strip (Identical for Crypto & US Equity) */}
           <div className="shrink-0 grid grid-cols-2 gap-2 rounded-lg border border-hairline bg-inset/70 px-3 py-1.5 sm:grid-cols-4">
             <div>
               <span className="block text-[10px] text-ink-tertiary">{qtr("Stored Records", "已存储记录")}</span>
               <strong className="font-mono text-sm font-bold text-ink tabular-nums">
-                {pairMode === "equity" ? numeric.format(eqTotalRecords) : numeric.format(totalCryptoRecords)}
+                {numeric.format(activeStoredRecords)}
               </strong>
             </div>
             <div>
               <span className="block text-[10px] text-ink-tertiary">{qtr("Selected Pairs", "已选交易对")}</span>
               <strong className="font-mono text-sm font-bold text-ink tabular-nums">
-                {pairMode === "equity"
-                  ? `${eqBaselinesCount} (${qtr("US Equity", "美股基准")})`
-                  : `${selection.length} (${qtr("Crypto", "加密")})`}
+                {activeSelectedCount} ({isEquity ? qtr("US Equity", "美股") : qtr("Crypto", "加密")})
               </strong>
             </div>
             <div>
               <span className="block text-[10px] text-ink-tertiary">{qtr("Data Retention", "数据保留期限")}</span>
               <select
                 aria-label={t("collection.retention")}
-                value={retentionDays}
+                value={activeRetention}
                 disabled={busy}
-                onChange={(e) => setDraftRetention(Number(e.target.value))}
+                onChange={(e) =>
+                  isEquity ? setDraftEquityRetention(Number(e.target.value)) : setDraftCryptoRetention(Number(e.target.value))
+                }
                 className="mt-0.5 min-h-6 rounded border border-hairline bg-control px-2 text-xs text-ink"
               >
                 {RETENTION_CHOICES.map((d) => (
@@ -686,28 +750,26 @@ export function CollectionWorkspace() {
               </select>
             </div>
             <div>
-              <span className="block text-[10px] text-ink-tertiary">{qtr("US Equity Pool / Stream", "美股研究池 / 订阅")}</span>
+              <span className="block text-[10px] text-ink-tertiary">{qtr("Active Coverage", "当前覆盖通道")}</span>
               <strong className="font-mono text-sm font-bold text-accent-text tabular-nums">
-                {pairMode === "equity"
-                  ? `${eqEligibleCount} / ${eqInstruments.length}`
-                  : `${data?.stream_worker?.subscribed_symbols.length ?? selection.length} ${qtr("live", "订阅")}`}
+                {activeSelectedCount} / {activeMaxSelected} {qtr("pairs", "对")}
               </strong>
             </div>
           </div>
 
-          {/* 1m K线数据 & 1m 资金流数据 Dual Cards */}
+          {/* 1m K线数据 & 1m 资金流数据 Dual Cards (Identical for Crypto & US Equity) */}
           <div className="shrink-0 grid gap-2 md:grid-cols-2">
             {[
               {
                 title: qtr("1m K-Line Data", "1m K线数据"),
-                stream: klineStream,
+                stream: activeKlineStream,
                 today: klineToday,
                 bars: barsK,
                 barColor: "var(--qx-cyan)",
               },
               {
                 title: qtr("1m Order Flow Data", "1m 资金流数据"),
-                stream: flowStream,
+                stream: activeFlowStream,
                 today: flowToday,
                 bars: barsF,
                 barColor: "var(--qx-mint)",
@@ -720,7 +782,11 @@ export function CollectionWorkspace() {
                     <div>
                       <strong className="text-xs font-semibold text-ink">{card.title}</strong>
                       <span className={`block text-[10px] ${fresh ? "text-success" : "text-ink-tertiary"}`}>
-                        {fresh ? qtr("Collection running normally", "采集正常运行") : data ? qtr("Synced / awaiting tick", "主库已同步") : qtr("Loading…", "加载中…")}
+                        {fresh
+                          ? qtr("Collection running normally", "采集正常运行")
+                          : (isEquity ? eqData : data)
+                            ? qtr("Synced / awaiting selected tick", "主库已同步")
+                            : qtr("Loading…", "加载中…")}
                       </span>
                     </div>
                     <div className="flex h-5 items-end gap-0.5 opacity-85" aria-hidden="true">
@@ -752,7 +818,7 @@ export function CollectionWorkspace() {
             })}
           </div>
 
-          {/* 币种覆盖情况 — Inline 加密交易对 | 美股交易对 Switch */}
+          {/* 币种覆盖情况 — ONLY Pair Chips Differ; Selection, Search, Refresh List & Save Config Are 100% Identical */}
           <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden rounded-lg border border-hairline bg-inset/60 p-2.5">
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -765,31 +831,31 @@ export function CollectionWorkspace() {
                 >
                   <button
                     type="button"
-                    aria-pressed={pairMode === "crypto"}
+                    aria-pressed={!isEquity}
                     onClick={() => {
                       setPairMode("crypto");
                       setSymbolPage(0);
                       setCompletenessPage(0);
                     }}
                     className={`rounded-md px-2.5 py-1 font-medium transition ${
-                      pairMode === "crypto" ? "qx-pill-active" : "text-ink-secondary hover:text-ink"
+                      !isEquity ? "qx-pill-active" : "text-ink-secondary hover:text-ink"
                     }`}
                   >
                     {qtr("Crypto Pairs", "加密交易对")}
                   </button>
                   <button
                     type="button"
-                    aria-pressed={pairMode === "equity"}
+                    aria-pressed={isEquity}
                     onClick={() => {
                       setPairMode("equity");
                       setSymbolPage(0);
                       setCompletenessPage(0);
                     }}
                     className={`rounded-md px-2.5 py-1 font-medium transition ${
-                      pairMode === "equity" ? "qx-pill-active" : "text-accent-text hover:text-ink"
+                      isEquity ? "qx-pill-active" : "text-ink-secondary hover:text-ink"
                     }`}
                   >
-                    {qtr("US Equity Pairs ★", "美股交易对 ★")}
+                    {qtr("US Equity Pairs", "美股交易对")}
                   </button>
                 </div>
               </div>
@@ -809,63 +875,38 @@ export function CollectionWorkspace() {
                   />
                 </label>
 
-                {pairMode === "crypto" ? (
-                  <>
-                    <span className="text-[11px] text-ink-secondary tabular-nums">
-                      {qtr("Selected", "已选")}: {selection.length} / 10
-                    </span>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void refreshCryptoSymbols()}
-                      className="min-h-7 rounded-md border border-hairline bg-control px-2.5 text-[11px] text-ink hover:bg-raised disabled:opacity-50"
-                    >
-                      {qtr("Refresh List", "刷新列表")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || selection.length === 0}
-                      onClick={() => void saveCryptoConfig(false)}
-                      className={`inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50 ${
-                        isDirtyCryptoConfig ? "qx-pill-active" : "border-accent-border/45 bg-raised text-accent-text hover:bg-raised-hover"
-                      }`}
-                    >
-                      <Save size={11} aria-hidden="true" />
-                      {qtr("Save Config", "保存配置")}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <div className="inline-flex rounded-md border border-hairline bg-control p-0.5 text-[10px]">
-                      {(["all", "binance", "hyperliquid"] as const).map((v) => (
-                        <button
-                          key={v}
-                          type="button"
-                          onClick={() => {
-                            setEqVenueFilter(v);
-                            setSymbolPage(0);
-                          }}
-                          className={`rounded px-2 py-0.5 font-medium ${eqVenueFilter === v ? "qx-pill-active" : "text-ink-secondary hover:text-ink"}`}
-                        >
-                          {v === "all" ? qtr("All", "全部") : SOURCES[v]}
-                        </button>
-                      ))}
-                    </div>
-                    <span className="text-[11px] text-ink-secondary tabular-nums">
-                      {qtr("Baselines", "基准")}: {eqBaselinesCount} · {qtr("Pool", "研究池")}: {eqEligibleCount}
-                    </span>
-                  </>
-                )}
+                <span className="text-[11px] text-ink-secondary tabular-nums">
+                  {qtr("Selected", "已选")}: {activeSelectedCount} / {activeMaxSelected}
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void refreshActiveSymbolList()}
+                  className="min-h-7 rounded-md border border-hairline bg-control px-2.5 text-[11px] text-ink hover:bg-raised disabled:opacity-50"
+                >
+                  {qtr("Refresh List", "刷新列表")}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || (!isEquity && cryptoSelection.length === 0)}
+                  onClick={() => void saveActiveConfig(false)}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50 ${
+                    isDirtyConfig ? "qx-pill-active" : "border-accent-border/45 bg-raised text-accent-text hover:bg-raised-hover"
+                  }`}
+                >
+                  <Save size={11} aria-hidden="true" />
+                  {qtr("Save Config", "保存配置")}
+                </button>
               </div>
             </div>
 
-            {/* Symbol Pills Grid */}
+            {/* Symbol Pills Grid — Both Modes Multi-Select & Save Identically */}
             <div className="min-h-0 flex-1 overflow-auto">
-              {pairMode === "crypto" ? (
+              {!isEquity ? (
                 pagedCryptoChips.length > 0 ? (
                   <div className="grid grid-cols-6 gap-1 sm:grid-cols-10 lg:grid-cols-12 xl:grid-cols-16">
                     {pagedCryptoChips.map((sym) => {
-                      const active = selection.includes(sym);
+                      const active = cryptoSelection.includes(sym);
                       return (
                         <button
                           key={sym}
@@ -891,29 +932,25 @@ export function CollectionWorkspace() {
                   </p>
                 )
               ) : pagedEquityChips.length > 0 ? (
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
-                  {pagedEquityChips.map(({ instrument, baseline, coverage }) => {
-                    const resolved = baseline ?? instrument.baseline;
-                    const isBase = Boolean(resolved && resolved.instrument_id === instrument.instrument_id);
-                    const isSel = selectedEqId === instrument.instrument_id;
-                    const ticker = underlyingLabel(instrument.underlying_id, instrument.venue_symbol);
+                <div className="grid grid-cols-6 gap-1 sm:grid-cols-10 lg:grid-cols-12 xl:grid-cols-16">
+                  {pagedEquityChips.map((item) => {
+                    const active = equitySelection.includes(item.id);
                     return (
                       <button
-                        key={instrument.instrument_id}
+                        key={item.id}
                         type="button"
-                        aria-pressed={isSel}
-                        onClick={() => setEqBackfillInst(instrument.instrument_id)}
-                        className={`flex items-center justify-between gap-1 rounded-md border px-2 py-1.5 text-start text-[11px] transition focus-visible:outline-2 focus-visible:outline-focus ${
-                          isSel
+                        aria-pressed={active}
+                        disabled={busy}
+                        onClick={() => toggleEquityInstrument(item.id)}
+                        title={`${item.ticker} (${item.venue}:${item.venueSymbol})`}
+                        translate="no"
+                        className={`truncate rounded-md border px-1.5 py-1 text-center font-mono text-[11px] transition focus-visible:outline-2 focus-visible:outline-focus ${
+                          active
                             ? "qx-pill-active font-semibold"
                             : "border-hairline bg-card/80 text-ink-secondary hover:border-accent-border/60 hover:bg-raised hover:text-ink"
                         }`}
                       >
-                        <span className="truncate font-mono font-semibold" translate="no">{ticker}</span>
-                        <span className="shrink-0 text-[9px] opacity-85">
-                          {isBase ? (instrument.research_eligible ? qtr("Base·Pool", "基准·研究池") : qtr("Base", "基准")) : instrument.venue.slice(0, 2).toUpperCase()}
-                          {coverage?.records ? ` · ${numeric.format(coverage.records)}` : ""}
-                        </span>
+                        {item.ticker}
                       </button>
                     );
                   })}
@@ -928,23 +965,13 @@ export function CollectionWorkspace() {
             {/* Footer: Stored K-Line Summary + Symbol Pool Pagination */}
             <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-hairline/70 pt-1.5 text-[11px]">
               <span className="truncate text-ink-tertiary">
-                {pairMode === "crypto" ? (
-                  <>
-                    {qtr("Stored K-lines:", "已存储 K 线：")}
-                    <span className="ms-1 font-mono text-ink-secondary">
-                      {klineSymbols.slice(0, 4).map((s) => `${s.symbol} ${numeric.format(s.records)} ${qtr("rows", "条")}`).join(" · ") || "—"}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    {qtr("Selected US Equity:", "当前选中美股标的：")}
-                    <span className="ms-1 font-mono text-ink-secondary" translate="no">
-                      {selectedEqRow
-                        ? `${underlyingLabel(selectedEqRow.instrument.underlying_id, selectedEqRow.instrument.venue_symbol)} (${selectedEqRow.instrument.venue}:${selectedEqRow.instrument.venue_symbol}) · ${numeric.format(selectedEqRow.coverage?.records ?? 0)} ${qtr("rows", "条")} · ${time(selectedEqRow.coverage?.latest)}`
-                        : "—"}
-                    </span>
-                  </>
-                )}
+                {qtr("Stored K-lines:", "已存储 K 线：")}
+                <span className="ms-1 font-mono text-ink-secondary">
+                  {klineSymbols.slice(0, 4).map((s) => `${s.symbol} ${numeric.format(s.records)} ${qtr("rows", "条")}`).join(" · ") ||
+                    (activeSelectedCount === 0
+                      ? qtr("Select pairs above and click Save Config to start collection.", "请在上方勾选交易对并点击「保存配置」开始采集。")
+                      : "—")}
+                </span>
               </span>
               {totalSymPages > 1 && (
                 <div className="flex items-center gap-1 text-[11px]">
@@ -970,152 +997,96 @@ export function CollectionWorkspace() {
             </div>
           </div>
 
-          {/* Bottom Alpha-X 数据完整率 Section */}
+          {/* Bottom Unified 数据完整率 Section — Identical 1m K线 & 1m 资金流 Daily Coverage Comparison for Both Crypto & US Equity */}
           <div className="shrink-0 flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs">
                 <strong className="font-semibold text-ink">{qtr("Data Completeness", "数据完整率")}</strong>
                 <span className="text-[11px] text-ink-tertiary">
-                  {pairMode === "crypto"
-                    ? qtr("Side-by-side 1m K-line & order-flow daily coverage", "1m K线与资金流每日覆盖率对比")
-                    : qtr("US Equity canonical baseline coverage", "美股交易对单基准覆盖概览")}
+                  {qtr("1m K-line & order-flow daily coverage comparison", "1m K线与资金流每日覆盖率对比")}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
-                <select
-                  aria-label={t("collection.range")}
-                  value={rangeDays}
-                  onChange={(e) => {
-                    setRangeDays(e.target.value);
-                    setCompletenessPage(0);
-                  }}
-                  className="min-h-7 rounded-md border border-hairline bg-control px-2 text-[11px] text-ink"
-                >
-                  {["1", "7", "30"].map((d) => (
-                    <option key={d} value={d}>{t("collection.days", { count: d })}</option>
-                  ))}
-                </select>
-              </div>
+              <select
+                aria-label={t("collection.range")}
+                value={rangeDays}
+                onChange={(e) => {
+                  setRangeDays(e.target.value);
+                  setCompletenessPage(0);
+                }}
+                className="min-h-7 rounded-md border border-hairline bg-control px-2 text-[11px] text-ink"
+              >
+                {["1", "7", "30"].map((d) => (
+                  <option key={d} value={d}>{t("collection.days", { count: d })}</option>
+                ))}
+              </select>
             </div>
 
-            {pairMode === "crypto" ? (
-              <div className="grid gap-2 md:grid-cols-2">
-                {[
-                  { label: qtr("1m K-Line Completeness", "1m K线数据完整率"), rows: pagedKlineRows },
-                  {
-                    label: qtr("1m Order-Flow Completeness", "1m 资金流数据完整率"),
-                    rows: pagedKlineRows.map((kRow) => flowSymbols.find((f) => f.symbol === kRow.symbol) ?? { symbol: kRow.symbol, latest: null, records: 0, days: [] }),
-                  },
-                ].map((panel) => (
-                  <div key={panel.label} className="rounded-lg border border-hairline bg-inset/60 px-2.5 py-2">
-                    <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                      <strong className="font-medium text-ink">{panel.label}</strong>
-                      <span className="text-[10px] text-ink-tertiary">● 0% ● &lt;50% ● 50–95% ● &gt;95%</span>
-                    </div>
-                    {panel.rows.length > 0 ? (
-                      <div className="space-y-1.5">
-                        {panel.rows.map((symRow) => {
-                          const byDay = new Map(symRow.days.map((d) => [d.day, d.records]));
-                          return (
-                            <div key={symRow.symbol} className="flex items-center gap-1.5">
-                              <span className="w-12 shrink-0 truncate font-mono text-[11px] font-semibold text-accent-text" translate="no">
-                                {symRow.symbol}
-                              </span>
-                              <div className="grid flex-1 grid-cols-7 gap-1">
-                                {coverageDays.map((dayTs) => {
-                                  const recs = byDay.get(dayTs) ?? 0;
-                                  const expected = Math.max(1, (Math.min(dayTs + DAY, data?.cutoff ?? dayTs + DAY) - dayTs) / 60);
-                                  const ratio = Math.min(1, recs / expected);
-                                  return (
-                                    <div key={dayTs} className="text-center" title={`${utcDays.format(dayTs * 1_000)}: ${recs}/${Math.round(expected)}`}>
-                                      <div className="font-mono text-[9px] text-ink-tertiary">{utcDays.format(dayTs * 1_000)}</div>
-                                      <div className={`mt-0.5 rounded py-0.5 font-mono text-[10px] tabular-nums ${completenessTone(recs, ratio)}`}>
-                                        {percent.format(ratio)}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="py-2 text-center text-[11px] text-ink-tertiary">{t("collection.noObservations")}</p>
-                    )}
+            <div className="grid gap-2 md:grid-cols-2">
+              {[
+                { label: qtr("1m K-Line Completeness", "1m K线数据完整率"), rows: pagedKlineRows },
+                {
+                  label: qtr("1m Order-Flow Completeness", "1m 资金流数据完整率"),
+                  rows: pagedKlineRows.map(
+                    (kRow) =>
+                      flowSymbols.find((f) => (kRow.instrument_id ? f.instrument_id === kRow.instrument_id : f.symbol === kRow.symbol)) ?? {
+                        symbol: kRow.symbol,
+                        instrument_id: kRow.instrument_id,
+                        latest: null,
+                        records: 0,
+                        days: [],
+                      },
+                  ),
+                },
+              ].map((panel) => (
+                <div key={panel.label} className="rounded-lg border border-hairline bg-inset/60 px-2.5 py-2">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                    <strong className="font-medium text-ink">{panel.label}</strong>
+                    <span className="text-[10px] text-ink-tertiary">● 0% ● &lt;50% ● 50–95% ● &gt;95%</span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="overflow-hidden rounded-lg border border-hairline bg-inset/60">
-                <table className="w-full text-start text-xs tabular-nums">
-                  <thead className="bg-panel/80 text-[11px] text-ink-secondary">
-                    <tr>
-                      <th className="px-2.5 py-1.5 text-start">{qtr("Underlying", "美股标的")}</th>
-                      <th className="px-2.5 py-1.5 text-start">{qtr("Venue Pair", "交易所交易对")}</th>
-                      <th className="px-2.5 py-1.5 text-start">{qtr("Canonical Baseline", "单基准映射")}</th>
-                      <th className="px-2.5 py-1.5 text-center">{qtr("Research Pool", "研究池")}</th>
-                      <th className="px-2.5 py-1.5 text-end">{t("collection.records")}</th>
-                      <th className="px-2.5 py-1.5 text-end">{t("collection.observed")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline">
-                    {pagedEqCompRows.length > 0 ? (
-                      pagedEqCompRows.map(({ instrument, baseline, coverage }) => {
-                        const resolved = baseline ?? instrument.baseline;
-                        const isBase = Boolean(resolved && resolved.instrument_id === instrument.instrument_id);
+                  {panel.rows.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {panel.rows.map((symRow) => {
+                        const byDay = new Map(symRow.days.map((d) => [d.day, d.records]));
                         return (
-                          <tr key={instrument.instrument_id} className="hover:bg-raised/40">
-                            <td className="px-2.5 py-1.5 font-mono font-semibold text-accent-text" translate="no">
-                              {underlyingLabel(instrument.underlying_id, instrument.venue_symbol)}
-                            </td>
-                            <td className="px-2.5 py-1.5 font-mono text-ink" translate="no">
-                              {instrument.venue}:{instrument.venue_symbol}
-                            </td>
-                            <td className="px-2.5 py-1.5 text-ink-secondary" translate="no">
-                              {isBase ? (
-                                <span className="rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-medium text-success">
-                                  {qtr("Canonical", "锁定基准")} v{resolved!.version}
-                                </span>
-                              ) : resolved ? (
-                                `→ ${resolved.venue}:${resolved.venue_symbol}`
-                              ) : (
-                                "—"
-                              )}
-                            </td>
-                            <td className="px-2.5 py-1.5 text-center">
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  instrument.research_eligible ? "bg-success/15 text-success" : "bg-control text-ink-tertiary"
-                                }`}
-                              >
-                                {instrument.research_eligible ? qtr("Eligible", "已入选") : "—"}
-                              </span>
-                            </td>
-                            <td className="px-2.5 py-1.5 text-end font-mono text-ink">
-                              {coverage?.records != null ? numeric.format(coverage.records) : "—"}
-                            </td>
-                            <td className="px-2.5 py-1.5 text-end font-mono text-ink-secondary">{time(coverage?.latest)}</td>
-                          </tr>
+                          <div key={symRow.instrument_id ?? symRow.symbol} className="flex items-center gap-1.5">
+                            <span className="w-12 shrink-0 truncate font-mono text-[11px] font-semibold text-accent-text" translate="no">
+                              {symRow.symbol}
+                            </span>
+                            <div className="grid flex-1 grid-cols-7 gap-1">
+                              {coverageDays.map((dayTs) => {
+                                const recs = byDay.get(dayTs) ?? 0;
+                                const expected = Math.max(1, (Math.min(dayTs + DAY, activeCutoff) - dayTs) / 60);
+                                const ratio = Math.min(1, recs / expected);
+                                return (
+                                  <div key={dayTs} className="text-center" title={`${utcDays.format(dayTs * 1_000)}: ${recs}/${Math.round(expected)}`}>
+                                    <div className="font-mono text-[9px] text-ink-tertiary">{utcDays.format(dayTs * 1_000)}</div>
+                                    <div className={`mt-0.5 rounded py-0.5 font-mono text-[10px] tabular-nums ${completenessTone(recs, ratio)}`}>
+                                      {percent.format(ratio)}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
                         );
-                      })
-                    ) : (
-                      <tr>
-                        <td colSpan={6} className="px-3 py-3 text-center text-xs text-ink-tertiary">
-                          {t("quant.usEquity.noInstruments")}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                      })}
+                    </div>
+                  ) : (
+                    <p className="py-2 text-center text-[11px] text-ink-tertiary">
+                      {activeSelectedCount === 0
+                        ? qtr("No pairs selected yet.", "尚未勾选采集交易对。")
+                        : t("collection.noObservations")}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
 
-            {(pairMode === "crypto" ? klineSymbols.length : filteredEquityRows.length) > completenessPageSize && (
+            {klineSymbols.length > completenessPageSize && (
               <QuantPagination
                 page={safeCompPage}
                 pageSize={completenessPageSize}
-                total={pairMode === "crypto" ? klineSymbols.length : filteredEquityRows.length}
+                total={klineSymbols.length}
                 onPageChange={setCompletenessPage}
               />
             )}
@@ -1133,7 +1104,7 @@ export function CollectionWorkspace() {
             <dl className="divide-y divide-hairline/70 text-[11px] tabular-nums">
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("Retention Window", "数据保留期限")}</dt>
-                <dd className="font-mono font-medium text-ink">{data ? t("collection.days", { count: String(data.retention_days) }) : "—"}</dd>
+                <dd className="font-mono font-medium text-ink">{t("collection.days", { count: String(activeRetention) })}</dd>
               </div>
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("ClickHouse Storage", "ClickHouse 占用")}</dt>
@@ -1141,7 +1112,7 @@ export function CollectionWorkspace() {
               </div>
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("Crypto / US Equity Rows", "加密 / 美股记录")}</dt>
-                <dd className="font-mono text-ink">{numeric.format(totalCryptoRecords)} / {numeric.format(eqTotalRecords)}</dd>
+                <dd className="font-mono text-ink">{numeric.format(totalCryptoRecords)} / {numeric.format(totalEquityRecords)}</dd>
               </div>
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("Primary Baseline", "主行情基准")}</dt>
@@ -1159,14 +1130,14 @@ export function CollectionWorkspace() {
             <dl className="divide-y divide-hairline/70 text-[11px] tabular-nums">
               <div className="flex items-center justify-between py-1">
                 <dt className="text-ink-tertiary">{SOURCES[activeVenue]} K线</dt>
-                <dd className={klineStream?.age_seconds != null && klineStream.age_seconds < 300 ? "text-success font-medium" : "text-ink-secondary"}>
-                  ● {klineStream?.age_seconds != null ? `${Math.round(klineStream.age_seconds)}s` : "—"}
+                <dd className={activeKlineStream?.age_seconds != null && activeKlineStream.age_seconds < 300 ? "text-success font-medium" : "text-ink-secondary"}>
+                  ● {activeKlineStream?.age_seconds != null ? `${Math.round(activeKlineStream.age_seconds)}s` : "—"}
                 </dd>
               </div>
               <div className="flex items-center justify-between py-1">
                 <dt className="text-ink-tertiary">{SOURCES[activeVenue]} 资金流</dt>
-                <dd className={flowStream?.age_seconds != null && flowStream.age_seconds < 300 ? "text-success font-medium" : "text-ink-secondary"}>
-                  ● {flowStream?.age_seconds != null ? `${Math.round(flowStream.age_seconds)}s` : "—"}
+                <dd className={activeFlowStream?.age_seconds != null && activeFlowStream.age_seconds < 300 ? "text-success font-medium" : "text-ink-secondary"}>
+                  ● {activeFlowStream?.age_seconds != null ? `${Math.round(activeFlowStream.age_seconds)}s` : "—"}
                 </dd>
               </div>
               <div className="flex items-center justify-between py-1">
@@ -1176,8 +1147,8 @@ export function CollectionWorkspace() {
                 </dd>
               </div>
               <div className="flex items-center justify-between py-1">
-                <dt className="text-ink-tertiary">{qtr("US Equity Baselines", "美股单基准映射")}</dt>
-                <dd className="font-mono text-accent-text">● {eqBaselinesCount} {qtr("locked", "基准已锁定")}</dd>
+                <dt className="text-ink-tertiary">{qtr("Selected Watchlist", "已选采集对")}</dt>
+                <dd className="font-mono text-accent-text">● {cryptoSelection.length} 加密 / {equitySelection.length} 美股</dd>
               </div>
             </dl>
             {data?.worker_heartbeat?.error && (
@@ -1196,7 +1167,7 @@ export function CollectionWorkspace() {
             <dl className="divide-y divide-hairline/70 text-[11px] tabular-nums">
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("Latest Tick", "最新数据时间")}</dt>
-                <dd className="font-mono text-ink">{time(klineStream?.latest ?? data?.as_of)}</dd>
+                <dd className="font-mono text-ink">{time(activeKlineStream?.latest ?? data?.as_of)}</dd>
               </div>
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("Today Delta Total", "今日增量总量")}</dt>
@@ -1208,7 +1179,7 @@ export function CollectionWorkspace() {
               </div>
               <div className="flex justify-between py-1">
                 <dt className="text-ink-tertiary">{qtr("Cumulative Rows", "累计记录")}</dt>
-                <dd className="font-mono text-ink">{numeric.format(totalCryptoRecords + eqTotalRecords)}</dd>
+                <dd className="font-mono text-ink">{numeric.format(totalCryptoRecords + totalEquityRecords)}</dd>
               </div>
             </dl>
           </section>
@@ -1260,17 +1231,20 @@ export function CollectionWorkspace() {
         </aside>
       </div>
 
-      {/* Confirm Cleanup Dialog */}
+      {/* Confirm Cleanup Dialog (Unified for Crypto & US Equity) */}
       <ConfirmDialog
         open={confirmCleanup}
         pending={busy}
         title={t("collection.cleanHistory")}
-        body={t("collection.cleanConfirm", { source: SOURCES[activeVenue], days: retentionDays })}
+        body={t("collection.cleanConfirm", {
+          source: isEquity ? qtr("US Equity", "美股交易对") : SOURCES[activeVenue],
+          days: activeRetention,
+        })}
         confirmLabel={t("collection.cleanHistory")}
         onCancel={() => {
           if (!busy) setConfirmCleanup(false);
         }}
-        onConfirm={() => void runCryptoOperation("retention-cleanup")}
+        onConfirm={() => void runActiveOperation("retention-cleanup")}
       />
 
       {/* Rules Modal */}
@@ -1295,8 +1269,8 @@ export function CollectionWorkspace() {
             </div>
             <ul className="list-disc space-y-1.5 ps-4 text-xs text-ink-secondary">
               <li>{qtr("Single canonical mainnet source prevents split history across venues.", "单一主网基准采集，确保历史与实盘指标完全一致。")}</li>
-              <li>{qtr("Crypto pairs support up to 10 active symbols with automatic 1m K-line & order-flow streaming.", "加密交易对支持同时勾选最多 10 个标的进行 1m K 线与资金流实时采集。")}</li>
-              <li>{qtr("Switch to US Equity Pairs inside Symbol Coverage to inspect locked single-baseline equity pairs & enqueue historical backfill.", "在「币种覆盖情况」内切换到「美股交易对」，即可查看单基准映射并触发美股历史回填。")}</li>
+              <li>{qtr("Both Crypto & US Equity follow selected-only collection: only pairs toggled and saved in Symbol Coverage are collected.", "加密与美股执行完全一致的「选中才采集」策略：仅在币种覆盖情况中勾选并保存配置的交易对会被实时采集与回填。")}</li>
+              <li>{qtr("Both modes display unified side-by-side 1m K-line & 1m order-flow daily completeness bars.", "加密与美股统一展示 1m K 线与 1m 资金流每日覆盖率对比与历史补数队列。")}</li>
             </ul>
           </div>
         </div>

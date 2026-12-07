@@ -461,8 +461,23 @@ def market_catalog(source: MarketSource | None = None):
 
 class EquityBackfillRequest(BaseModel):
     market_type: Literal['US_EQUITY']
-    instrument_id: str = Field(min_length=1,max_length=512)
+    instrument_id: str | None = Field(default=None, min_length=1, max_length=512)
     days: Literal[0,1,3,7,30,90,180,365]
+
+
+class EquityCollectionConfigRequest(BaseModel):
+    market_type: Literal['US_EQUITY']
+    instrument_ids: list[str] = Field(max_length=25)
+    retention_days: Literal[7, 30, 90, 180, 365, 730] = 30
+
+
+class EquityCollectionScopeRequest(BaseModel):
+    market_type: Literal['US_EQUITY']
+
+
+class EquityCollectionRetentionRequest(BaseModel):
+    market_type: Literal['US_EQUITY']
+    retention_days: Literal[7, 30, 90, 180, 365, 730]
 
 
 @app.post('/collection/equity-backfill')
@@ -472,6 +487,42 @@ def request_equity_backfill(request: EquityBackfillRequest):
         return enqueue_equity_backfill(request.instrument_id,request.days)
     except ValueError as error:
         raise HTTPException(400,str(error)) from None
+
+
+@app.post('/collection/equity-config')
+def configure_equity_collection(request: EquityCollectionConfigRequest):
+    from services.canonical_market.equity_market import save_equity_collection_config
+    try:
+        return save_equity_collection_config(request.instrument_ids, request.retention_days)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.post('/collection/equity-recent')
+def request_equity_recent_collection(request: EquityCollectionScopeRequest):
+    from services.canonical_market.equity_market import enqueue_equity_recent_collection
+    try:
+        return enqueue_equity_recent_collection()
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.post('/collection/equity-symbols-refresh')
+def refresh_equity_collection_symbols(request: EquityCollectionScopeRequest):
+    from services.canonical_market.equity_market import refresh_equity_symbols
+    try:
+        return refresh_equity_symbols()
+    except EXPECTED_COLLECTOR_ERRORS as error:
+        return {'state': 'UNAVAILABLE', 'reason': 'MARKET_SYMBOLS_UNAVAILABLE', 'detail': type(error).__name__}
+
+
+@app.post('/collection/equity-retention-cleanup')
+def request_equity_retention_cleanup(request: EquityCollectionRetentionRequest):
+    from services.canonical_market.equity_market import cleanup_equity_retained_history
+    try:
+        return cleanup_equity_retained_history(request.retention_days)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
 
 
 @app.get('/collection/equity-status')

@@ -142,9 +142,11 @@ export interface TradingConnectionObservation {
   available_balance: Money;
   used_margin: Money;
   balance_currency?: string;
-  balance_scope?: string;
+  balance_scope?: string | null;
   budget_complete?: boolean;
   venue_capable: boolean;
+  probe_status?: "ok" | "failed";
+  probe_error?: string | null;
   observed_at: string;
 }
 

@@ -1,4 +1,5 @@
 """Native equity collection, point-in-time reference prices and market reads."""
+import json
 import math
 import os
 import time
@@ -534,11 +535,84 @@ def collect_equity_funding(item,start,end,repo,client):
     return 0
 
 
+EQUITY_SELECTED_CONFIG_KEY='us_equity_selected_instruments'
+EQUITY_RETENTION_CONFIG_KEY='us_equity_retention_days'
+MAX_EQUITY_SELECTED=25
+
+
+def _equity_config_value(connection, key):
+    return connection.execute(text('SELECT value FROM system_configs WHERE key = :key'),{'key':key}).scalar_one_or_none()
+
+
+def _set_equity_config(connection, key, value):
+    connection.execute(text("""
+        INSERT INTO system_configs (key, value) VALUES (:key, :value)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP
+    """),{'key':key,'value':value})
+
+
+def configured_equity_instruments(connection=None):
+    """Return user-selected US_EQUITY canonical baseline instrument_ids (selected-only collection)."""
+    def _read(conn):
+        raw=_equity_config_value(conn,EQUITY_SELECTED_CONFIG_KEY)
+        retention_raw=_equity_config_value(conn,EQUITY_RETENTION_CONFIG_KEY)
+        retention=int(retention_raw) if retention_raw and retention_raw.isdecimal() else 30
+        if raw is None:
+            return [],retention
+        parsed=json.loads(raw)
+        if not isinstance(parsed,list):
+            return [],retention
+        return list(dict.fromkeys(str(item) for item in parsed if isinstance(item,str) and item.strip())),retention
+    if connection is not None:
+        return _read(connection)
+    with read_engine().connect() as conn:
+        return _read(conn)
+
+
+def save_equity_collection_config(instrument_ids, retention_days=30):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
+        return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
+    if retention_days not in (7,30,90,180,365,730):
+        raise ValueError('INVALID_RETENTION_DAYS')
+    requested=list(dict.fromkeys(str(x).strip() for x in instrument_ids if str(x).strip()))
+    if len(requested)>MAX_EQUITY_SELECTED:
+        return {'state':'UNAVAILABLE','reason':'TOO_MANY_SELECTED_INSTRUMENTS'}
+    with collection_write_engine().begin() as conn:
+        catalog=instrument_catalog(MARKET,connection=conn)['instruments']
+        by_id={item['instrument_id']:item for item in catalog}
+        bindings=equity_baseline_bindings(connection=conn)
+        normalized=[]
+        for raw_id in requested:
+            item=by_id.get(raw_id)
+            if item is None:
+                return {'state':'UNAVAILABLE','reason':'COLLECTION_SYMBOLS_UNKNOWN','detail':raw_id}
+            baseline=equity_baseline(item,bindings=bindings,catalog=catalog)
+            canonical_id=(baseline or {}).get('instrument_id') or item['instrument_id']
+            if canonical_id not in normalized:
+                normalized.append(canonical_id)
+        _set_equity_config(conn,EQUITY_SELECTED_CONFIG_KEY,json.dumps(normalized,ensure_ascii=False))
+        _set_equity_config(conn,EQUITY_RETENTION_CONFIG_KEY,str(retention_days))
+    return {'state':'SAVED','selected_instruments':normalized,'retention_days':retention_days}
+
+
 def collect_recent_equities():
     repo=EquityRepository()
-    items=[i for i in instrument_catalog(MARKET)['instruments'] if i['venue'] in ('binance','hyperliquid')
-           and i['instrument_type']!='EQUITY_REFERENCE']
+    selected_ids,_=configured_equity_instruments()
+    selected_set=set(selected_ids)
+    all_items=[i for i in instrument_catalog(MARKET)['instruments'] if i['venue'] in ('binance','hyperliquid')
+               and i['instrument_type']!='EQUITY_REFERENCE']
     bindings=equity_baseline_bindings()
+    # Selected-only collection: mirror Crypto watchlist behavior.
+    if not selected_set:
+        write_cache('market:collector:US_EQUITY:worker',
+                    {'observed_at':int(time.time()),'instrument_count':0,'selected_count':0},180)
+        return
+    items=[]
+    for item in all_items:
+        baseline=equity_baseline(item,bindings=bindings,catalog=all_items)
+        canonical_id=(baseline or {}).get('instrument_id') or item['instrument_id']
+        if item['instrument_id'] in selected_set or canonical_id in selected_set:
+            items.append(item)
     end=int(time.time())//60*60
     if items:
         try:
@@ -750,6 +824,15 @@ def collect_equity_cycle():
 def enqueue_equity_backfill(instrument, days):
     if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
         return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
+    if not instrument:
+        selected_ids,_=configured_equity_instruments()
+        if not selected_ids:
+            return {'state':'UNAVAILABLE','reason':'COLLECTION_WATCHLIST_EMPTY'}
+        tasks=[enqueue_equity_backfill(inst_id,days) for inst_id in selected_ids]
+        queued=[item for item in tasks if item.get('state') in ('QUEUED','EXISTING')]
+        if not queued:
+            return tasks[0]
+        return {**queued[0],'count':len(queued),'tasks':tasks}
     end=int(time.time())//60*60
     start=end-days*86400 if days else None
     with collection_write_engine().begin() as conn:
@@ -784,6 +867,64 @@ def enqueue_equity_backfill(instrument, days):
             """),{'id':instrument}).mappings().one()
             state='EXISTING'
     return {'state':state,'market_type':MARKET,'requested_instrument_id':requested,'instrument_id':instrument,'baseline':baseline,**dict(row)}
+
+
+def enqueue_equity_recent_collection():
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
+        return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
+    selected_ids,_=configured_equity_instruments()
+    if not selected_ids:
+        return {'state':'UNAVAILABLE','reason':'COLLECTION_WATCHLIST_EMPTY'}
+    end=int(time.time())//60*60
+    start=end-3600
+    tasks=[]
+    with collection_write_engine().begin() as conn:
+        for raw_id in selected_ids:
+            item=require_market_instrument(MARKET,raw_id,connection=conn)
+            baseline=equity_baseline(item,connection=conn)
+            canonical_id=(baseline or {}).get('instrument_id') or item['instrument_id']
+            row=conn.execute(text("""
+                INSERT INTO quant_equity_backfill_tasks(instrument_id,start_at,end_at,next_at)
+                VALUES (:id,:start,:end,:start)
+                ON CONFLICT (instrument_id) WHERE status IN ('pending','running') DO NOTHING
+                RETURNING id,status,start_at,end_at
+            """),dict(id=canonical_id,start=start,end=end)).mappings().one_or_none()
+            state='QUEUED'
+            if row is None:
+                row=conn.execute(text("""
+                    SELECT id,status,start_at,end_at FROM quant_equity_backfill_tasks
+                    WHERE instrument_id=:id AND status IN ('pending','running')
+                """),{'id':canonical_id}).mappings().one()
+                state='EXISTING'
+            tasks.append({'state':state,'instrument_id':canonical_id,**dict(row)})
+    return {'state':tasks[0]['state'],'id':tasks[0]['id'],'status':tasks[0]['status'],'count':len(tasks),'tasks':tasks}
+
+
+def cleanup_equity_retained_history(retention_days):
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
+        return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
+    _,saved_retention=configured_equity_instruments()
+    if retention_days!=saved_retention:
+        return {'state':'UNAVAILABLE','reason':'RETENTION_SETTINGS_CHANGED'}
+    cutoff=int(time.time())-retention_days*86400
+    repo=EquityRepository()
+    cleaned=[]
+    for table in ('equity_market.market_klines_1m','equity_market.market_flow_1m'):
+        repo.client.command(
+            f'ALTER TABLE {table} DELETE WHERE ts < fromUnixTimestamp(%(cutoff)s)',
+            parameters={'cutoff':cutoff},
+            settings={'mutations_sync':1},
+        )
+        cleaned.append(table)
+    return {'state':'QUEUED','id':0,'status':'completed','cleaned_tables':cleaned,'cutoff':cutoff}
+
+
+def refresh_equity_symbols():
+    if not os.getenv('QUANT_COLLECTION_WRITE_DATABASE_URL','').strip():
+        return {'state':'UNAVAILABLE','reason':'COLLECTION_WRITER_NOT_CONFIGURED'}
+    refresh_catalog()
+    items=instrument_catalog(MARKET)['instruments']
+    return {'state':'SAVED','count':len(items)}
 
 
 def process_equity_backfill():
@@ -843,32 +984,82 @@ def process_equity_backfill():
         """),dict(id=job['id'],next=end,total=total,status=status,error=funding_error))
 
 
+def _equity_ticker(item):
+    underlying=item.get('underlying_id') or ''
+    if underlying:
+        parts=underlying.split('/')
+        if parts[-1]:
+            return parts[-1]
+    return item.get('venue_symbol') or item.get('instrument_id') or ''
+
+
 def equity_collection_status(instrument=None,days=7):
     items=instrument_catalog(MARKET,instrument=instrument)['instruments']
     bindings=equity_baseline_bindings()
     catalog=instrument_catalog(MARKET)['instruments'] if instrument else items
     baselines={i['instrument_id']:equity_baseline(i,bindings=bindings,catalog=catalog) for i in items}
+    selected_instruments,retention_days=configured_equity_instruments()
     job_instrument=(baselines.get(instrument) or {}).get('instrument_id') if instrument else None
     now=int(time.time())
+    cutoff=now//60*60
+    start=(cutoff-1)//86400*86400-(days-1)*86400
     repo=EquityRepository()
-    counts=list(repo.client.query("""
-        SELECT instrument_id,uniqExact(ts) AS records,max(toUnixTimestamp(ts)) AS latest
+    kline_daily=list(repo.client.query("""
+        SELECT instrument_id,intDiv(toUnixTimestamp(ts),86400)*86400 AS day,
+            uniqExact(ts) AS records,max(toUnixTimestamp(ts)) AS latest
         FROM equity_market.market_klines_1m
         WHERE is_closed=1 AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
-        GROUP BY instrument_id
-    """,parameters={'start':now-days*86400,'end':now}).named_results())
-    by_id={r['instrument_id']:r for r in counts}
-    flow_counts=list(repo.client.query("""
-        SELECT instrument_id,uniqExact(ts) AS flow_records
+        GROUP BY instrument_id,day ORDER BY instrument_id,day
+    """,parameters={'start':start,'end':cutoff}).named_results())
+    flow_daily=list(repo.client.query("""
+        SELECT instrument_id,intDiv(toUnixTimestamp(ts),86400)*86400 AS day,
+            uniqExact(ts) AS records,max(toUnixTimestamp(ts)) AS latest
         FROM equity_market.market_flow_1m
         WHERE ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
-        GROUP BY instrument_id
-    """,parameters={'start':now-days*86400,'end':now}).named_results())
-    for row in flow_counts:
-        if row['instrument_id'] in by_id:
-            by_id[row['instrument_id']]['flow_records']=row['flow_records']
-    for row in by_id.values():
-        row.setdefault('flow_records',0)
+        GROUP BY instrument_id,day ORDER BY instrument_id,day
+    """,parameters={'start':start,'end':cutoff}).named_results())
+
+    by_id={}
+    for row in kline_daily:
+        entry=by_id.setdefault(row['instrument_id'],{'instrument_id':row['instrument_id'],'records':0,'latest':None,'flow_records':0})
+        entry['records']+=int(row['records'])
+        latest=int(row['latest']) if row['latest'] is not None else None
+        if latest is not None and (entry['latest'] is None or latest>entry['latest']):
+            entry['latest']=latest
+    for row in flow_daily:
+        entry=by_id.setdefault(row['instrument_id'],{'instrument_id':row['instrument_id'],'records':0,'latest':None,'flow_records':0})
+        entry['flow_records']+=int(row['records'])
+
+    # Build Crypto-identical daily stream coverage summaries for selected US Equity baselines
+    item_by_id={i['instrument_id']:i for i in catalog}
+    def _build_stream(stream_id, daily_rows):
+        per_inst={}
+        for inst_id in selected_instruments:
+            meta=item_by_id.get(inst_id)
+            per_inst[inst_id]={'symbol':_equity_ticker(meta) if meta else inst_id,'instrument_id':inst_id,'latest':None,'records':0,'days':[]}
+        for row in daily_rows:
+            inst_id=row['instrument_id']
+            if selected_instruments and inst_id not in per_inst:
+                continue
+            meta=item_by_id.get(inst_id)
+            item=per_inst.setdefault(inst_id,{'symbol':_equity_ticker(meta) if meta else inst_id,'instrument_id':inst_id,'latest':None,'records':0,'days':[]})
+            cnt=int(row['records'])
+            lat=int(row['latest']) if row['latest'] is not None else None
+            item['records']+=cnt
+            if lat is not None and (item['latest'] is None or lat>item['latest']):
+                item['latest']=lat
+            item['days'].append({'day':int(row['day']),'records':cnt})
+        latest_all=max((v['latest'] for v in per_inst.values() if v['latest'] is not None),default=None)
+        return {
+            'id':stream_id,
+            'latest':latest_all,
+            'age_seconds':now-latest_all if latest_all is not None else None,
+            'records':sum(v['records'] for v in per_inst.values()),
+            'symbols':sorted(per_inst.values(),key=lambda x:x['symbol']),
+        }
+
+    streams=[_build_stream('klines',kline_daily),_build_stream('flow',flow_daily)]
+
     with read_engine().connect() as conn:
         jobs=[dict(r) for r in conn.execute(text("""
             SELECT id,instrument_id,start_at,end_at,next_at,status,bars_observed,error_message,
@@ -877,7 +1068,8 @@ def equity_collection_status(instrument=None,days=7):
             WHERE (CAST(:id AS text) IS NULL OR instrument_id=:id)
             ORDER BY id DESC LIMIT 30
         """),{'id':job_instrument or instrument}).mappings()]
-    return {'market_type':MARKET,'as_of':now,'days':days,
+    return {'market_type':MARKET,'as_of':now,'start':start,'cutoff':cutoff,'days':days,
+            'retention_days':retention_days,'selected_instruments':selected_instruments,'streams':streams,
             'worker':read_cache('market:collector:US_EQUITY:worker') or None,
             'catalog':read_cache('market:collector:US_EQUITY:catalog') or None,
             'instruments':[{'instrument':i,'baseline':baselines[i['instrument_id']],

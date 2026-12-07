@@ -18,10 +18,11 @@ from services.evidence_hash import digest
 log = logging.getLogger(__name__)
 BINANCE_POSITION_RISK = 'https://papi.binance.com/papi/v1/um/positionRisk'
 BINANCE_PORTFOLIO_URL = 'https://papi.binance.com'
+BINANCE_FUTURES_URL = 'https://fapi.binance.com'
 BINANCE_SPOT_URL = 'https://api.binance.com'
 BINANCE_TIME_URL = 'https://fapi.binance.com/fapi/v1/time'
 HYPERLIQUID_INFO = 'https://api.hyperliquid.xyz/info'
-REQUEST_TIMEOUT = (3, 5)
+REQUEST_TIMEOUT = (5, 12)
 
 
 def existing_cipher():
@@ -32,7 +33,16 @@ def existing_cipher():
 
 def _payload(response):
     if response.status_code != 200:
-        raise ValueError('EXCHANGE_REQUEST_FAILED')
+        detail = ''
+        try:
+            err_body = response.json()
+            if isinstance(err_body, dict):
+                code = err_body.get('code')
+                msg = err_body.get('msg') or err_body.get('error') or ''
+                detail = f'code={code} {msg}'.strip() if code is not None else str(msg)
+        except Exception:
+            detail = (response.text or '')[:120]
+        raise ValueError(f'EXCHANGE_HTTP_{response.status_code}:{detail}'.rstrip(':'))
     return response.json()
 
 
@@ -264,19 +274,32 @@ def observe_connection(source, credentials, *, dex=None):
     if source == 'binance':
         get = _binance_reader({'api_key_encrypted': credentials['api_key'],
                                'secret_key_encrypted': credentials['secret_key']}, synchronize=True)
-        permissions = get(BINANCE_SPOT_URL + '/sapi/v1/account/apiRestrictions')
-        account = get(BINANCE_PORTFOLIO_URL + '/papi/v1/account')
-        futures = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/accountConfig')
-        from services.trading_market_capital import binance_account_summary
-        summary=binance_account_summary(account,int(time.time()))
-        equity,available,margin=(_number(summary[key]) for key in
-            ('venue_reported_equity','venue_reported_available','venue_reported_margin'))
-        budget_complete=all(v is not None for v in (equity,available,margin))
-        currency,scope='USD','BINANCE_PORTFOLIO_MARGIN_ACCOUNT'
-        capable = (permissions.get('enableReading') is True
-                   and permissions.get('enablePortfolioMarginTrading') is True
-                   and account.get('accountStatus') in (None, 'NORMAL')
-                   and futures.get('canTrade') is True)
+        try:
+            permissions = get(BINANCE_SPOT_URL + '/sapi/v1/account/apiRestrictions')
+        except (requests.RequestException, ValueError):
+            permissions = {}
+        try:
+            account = get(BINANCE_PORTFOLIO_URL + '/papi/v1/account')
+            futures = get(BINANCE_PORTFOLIO_URL + '/papi/v1/um/accountConfig')
+            from services.trading_market_capital import binance_account_summary
+            summary = binance_account_summary(account, int(time.time()))
+            equity, available, margin = (_number(summary[key]) for key in
+                ('venue_reported_equity', 'venue_reported_available', 'venue_reported_margin'))
+            budget_complete = all(v is not None for v in (equity, available, margin))
+            currency, scope = 'USD', 'BINANCE_PORTFOLIO_MARGIN_ACCOUNT'
+            capable = (permissions.get('enableReading') is True
+                       and permissions.get('enablePortfolioMarginTrading') is True
+                       and account.get('accountStatus') in (None, 'NORMAL')
+                       and futures.get('canTrade') is True)
+        except (requests.RequestException, ValueError):
+            # Fall back to standard Binance USD-M Futures account when Portfolio Margin is not enabled.
+            fapi = get(BINANCE_FUTURES_URL + '/fapi/v2/account')
+            equity = _number(fapi.get('totalMarginBalance'))
+            available = _number(fapi.get('availableBalance'))
+            margin = _number(fapi.get('totalInitialMargin'))
+            budget_complete = all(v is not None for v in (equity, available, margin))
+            currency, scope = 'USDT', 'BINANCE_USDM_FUTURES_ACCOUNT'
+            capable = bool(fapi.get('canTrade') is True and (permissions.get('enableReading', True) is True))
     else:
         private_key = existing_cipher().decrypt(credentials['private_key'].encode()).decode()
         signer = EthereumAccount.from_key(private_key).address.lower()

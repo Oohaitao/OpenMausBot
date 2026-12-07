@@ -84,12 +84,14 @@ def main():
                             log.warning('Equity collection unavailable: %s',type(error).__name__)
                         equity_job=None
                     if equity_job is None and minute!=equity_minute:
-                        from services.canonical_market.equity_market import collect_equity_cycle
+                        from services.canonical_market.equity_market import collect_equity_cycle, configured_equity_instruments
                         from services.canonical_market.source import instrument_catalog, equity_baseline_bindings
                         try:
+                            selected_ids,_=configured_equity_instruments()
+                            selected_set=set(selected_ids)
                             items=instrument_catalog('US_EQUITY')['instruments']
                             bindings=equity_baseline_bindings()
-                            baseline_ids={b['instrument_id'] for b in bindings.values()}
+                            baseline_ids={b['instrument_id'] for b in bindings.values()} & selected_set
                             selected={i['venue_symbol']:i['instrument_id'] for i in items
                                       if i['venue']=='hyperliquid' and i['instrument_id'] in baseline_ids}
                             if selected!=equity_symbols or (equity_stream is not None and equity_stream.done()):

@@ -758,16 +758,42 @@ export function QuantSettingsWorkspace() {
   async function probeConnection(connId: number) {
     setProbingId(connId);
     setActionError("");
+    setHealthNotice("");
     const t0 = performance.now();
     try {
       const res = await api<TradingConnectionObservation>("/api/quant/trading/connection-probe", {
         method: "POST",
         body: JSON.stringify({ id: connId }),
+        timeoutMs: 35_000,
       });
       const latency_ms = Math.max(1, Math.round(performance.now() - t0));
       setProbes((prev) => ({ ...prev, [connId]: { ...res, latency_ms } }));
+      if (res.probe_status === "failed" || res.probe_error) {
+        setActionError(
+          qtr(
+            `Exchange probe failed: ${res.probe_error ?? "Verify API key permissions, IP whitelist, or network reachability."}`,
+            `交易所连接测试失败：${res.probe_error ?? "请检查 API 密钥权限、IP 白名单或主网连通性。"}`,
+          ),
+        );
+      } else {
+        setHealthNotice(
+          qtr(
+            `Connection verified (${latency_ms}ms) · ${res.venue_capable ? "Trading capable" : "Read-only / check permissions"}`,
+            `交易所连接测试成功（${latency_ms}ms）· ${res.venue_capable ? "读写权限正常" : "连通正常，请核对交易权限"}`,
+          ),
+        );
+      }
     } catch (failure) {
-      setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+      if (failure instanceof ApiError && (failure.status === 502 || failure.status === 504)) {
+        setActionError(
+          qtr(
+            "Exchange connection probe could not verify credentials. Check API key permissions, IP whitelist, or exchange network reachability.",
+            "交易所连接验证失败：请核对 API 密钥权限、IP 白名单或当前服务器到交易所主网的连通性。",
+          ),
+        );
+      } else {
+        setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+      }
     } finally {
       setProbingId(null);
     }
@@ -860,7 +886,7 @@ export function QuantSettingsWorkspace() {
             key: `conn-${conn.id}`,
             exchange: conn.exchange,
             title: conn.name || (conn.exchange === "binance" ? qtr("Binance Mainnet", "Binance 币安主网") : qtr("Hyperliquid Mainnet", "Hyperliquid 主网")),
-            tag: conn.exchange === "binance" ? (idx === 0 ? qtr("Primary Venue", "主交易所") : qtr("Mainnet", "主网合约")) : qtr("Perps / US Equity", "永续 / 美股代币"),
+            tag: conn.exchange === "binance" ? (idx === 0 ? qtr("Primary Venue", "主交易所") : qtr("Mainnet", "主网接入")) : qtr("Mainnet", "主网接入"),
             connection: conn,
             equityVal,
             equityCurrency: probe?.balance_currency ?? "USD",
@@ -883,7 +909,7 @@ export function QuantSettingsWorkspace() {
             key: `slot-${ex}`,
             exchange: ex,
             title: ex === "binance" ? qtr("Binance Mainnet", "Binance 币安主网") : qtr("Hyperliquid Mainnet", "Hyperliquid 主网"),
-            tag: ex === "binance" ? qtr("Primary Venue", "主交易所") : qtr("Perps / US Equity", "永续 / 美股代币"),
+            tag: ex === "binance" ? qtr("Primary Venue", "主交易所") : qtr("Mainnet", "主网接入"),
             connection: undefined as TradingConnection | undefined,
             equityVal: idObs?.venue_reported_equity ?? ovEq ?? null,
             equityCurrency: "USD",

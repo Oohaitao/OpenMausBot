@@ -3,6 +3,7 @@ import json
 import math
 import os
 import time
+from datetime import datetime, timezone
 from functools import cache
 from uuid import UUID
 from sqlalchemy import create_engine
@@ -294,9 +295,21 @@ def connection_probe(owner, identifier):
     if saved is None:
         raise HTTPException(404, 'Exchange connection not found')
     try:
-        return observe_connection(saved['exchange'], json.loads(saved['credential_encrypted']))
-    except (RequestException, InvalidToken, KeyError, OSError, TypeError, ValueError, InvalidOperation):
-        raise HTTPException(502, 'Exchange capability could not be verified') from None
+        result = observe_connection(saved['exchange'], json.loads(saved['credential_encrypted']))
+        return {**result, 'probe_status': 'ok', 'probe_error': None}
+    except (RequestException, InvalidToken, KeyError, OSError, TypeError, ValueError, InvalidOperation) as error:
+        return {
+            'equity': None,
+            'available_balance': None,
+            'used_margin': None,
+            'balance_currency': 'USD',
+            'balance_scope': None,
+            'budget_complete': False,
+            'venue_capable': False,
+            'probe_status': 'failed',
+            'probe_error': f'{type(error).__name__}: {str(error)[:220]}',
+            'observed_at': datetime.now(timezone.utc).isoformat(),
+        }
 
 
 def _protection_observations(mandate, wallet, journals):
