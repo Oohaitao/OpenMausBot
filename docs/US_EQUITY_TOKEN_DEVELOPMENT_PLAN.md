@@ -224,7 +224,7 @@ OpenMausBot
 
 ## 8. 专业 Agent、研究与 GBrain
 
-**原生 CLI 与能力进化专项设计（V1.1，P0）：** [OpenMausBot Agent 原生 CLI 执行与持续能力进化开发设计 V1.1](AGENT_NATIVE_CLI_EXECUTION_DESIGN.md)。CLI-01～CLI-38 以专项文档为唯一状态台账；先执行 A0 模型配置与驱动兼容整改。Agent 默认模型/强度由对话选择，后台专业任务继承；CLI 难度资源在现有系统设置动态选择全部可用模型与支持档位，Grok 默认 AGY。禁止固定模型白名单、重复绑定和单一 CLI 版本硬编码。双市场共用执行配置、能力复用、研究流程；既有 V1.7 产品范围、研究配置和交易风险边界不变。
+**原生 CLI 与能力进化专项设计（V1.2，P0）：** [OpenMausBot Agent 原生 CLI 执行与持续能力进化开发设计 V1.2](AGENT_NATIVE_CLI_EXECUTION_DESIGN.md)。CLI-01～CLI-38 以专项文档为唯一状态台账；先执行 A0 模型配置与驱动兼容整改。Agent 默认模型/强度由对话选择，后台专业任务继承；CLI 难度资源仅在 OpenMausBot 全局设置→AI 页面最底部「CLI 能力配置」动态选择全部可用模型与支持档位，不放入量化系统设置、不新增侧栏菜单，Grok 默认 AGY。禁止固定模型白名单、重复绑定和单一 CLI 版本硬编码。双市场共用执行配置、能力复用、研究流程；既有 V1.7 产品范围、研究配置和交易风险边界不变。
 
 - 沿用已有 chief 统一协调角色；每个市场配置 news、research、approval、analysis、decision、reflection 六类独立角色实例。原则上合计 13 个角色实例（以现有 chief 实际绑定为准），不复制角色代码或运行时。
 - 新闻：SEC 10-K/10-Q/8-K、公司公告、财报、行业及宏观事件；保存原始发布/可获得时间、来源与影响标的。新闻因子区分事实与推测。
@@ -840,5 +840,7 @@ OpenMausBot
 | 2026-12-07 18:34 UTC | ChatGPT | 原生 CLI 执行与能力进化专项设计 | 新增 docs/AGENT_NATIVE_CLI_EXECUTION_DESIGN.md V1.0，综合 L0～L3、能力复用、Codex/AGY/Grok 路由与接续、GBrain 四层记忆、CLI-01～27 台账及真实验收。仅设计提交，未修改源码或部署。 |
 
 | 2026-12-07 20:11 UTC | ChatGPT | 原生 CLI 专项设计 V1.1 重整 | 用户确认 Agent 对话模型唯一默认来源、CLI 全量动态模型/强度、Grok 默认 AGY、Hydrogen/Neon 推荐分级；专项台账扩展 CLI-01～38，新增 A0 P0 配置和协议整改。仅文档，未修改运行配置、源码或部署。 |
+
+| 2026-12-07 20:24 UTC | ChatGPT | V1.2 确认 CLI 配置入口 | 全局设置→AI 页面最底部新增「CLI 能力配置」，保留原页面结构，不在量化系统设置重复建设；同步专项设计与 AGENTS.md。仅文档，未开始源码开发或部署。 |
 
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。
