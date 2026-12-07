@@ -100,7 +100,7 @@ export interface CodexBackgroundArgsInput {
   providerArgs: readonly string[];
   cwd: string;
   schemaPath?: string;
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: string;
 }
 
 export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
@@ -114,7 +114,7 @@ export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
     "--cd", input.cwd,
     "--model", input.model,
     ...(input.schemaPath ? ["--output-schema", input.schemaPath] : []),
-    "-c", `model_reasoning_effort=${JSON.stringify(input.reasoningEffort ?? CODEX_BACKGROUND_EFFORT)}`,
+    ...(input.reasoningEffort !== undefined || !input.schemaPath ? ["-c", `model_reasoning_effort=${JSON.stringify(input.reasoningEffort ?? CODEX_BACKGROUND_EFFORT)}`] : []),
     "-c", 'approval_policy="never"',
     "-c", 'web_search="disabled"',
     ...(input.modelProvider ? ["-c", `model_provider=${JSON.stringify(input.modelProvider)}`] : []),
@@ -140,7 +140,7 @@ export interface CodexOneShotInput {
   timeoutMs?: number;
   describeError?: (message: string) => string;
   responseSchema?: Record<string, unknown>;
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: string;
 }
 
 export async function runCodexOneShot(input: CodexOneShotInput): Promise<string> {

@@ -55,14 +55,14 @@ it("routes six roles and two tiers through real HTTP, then recovers persisted re
     const port=(upstream.address() as {port:number}).port;
     const provider=await api("POST","/api/instances/openai-compat",{displayName:"Six-role fixture",url:"http://127.0.0.1:"+port+"/v1",key:"fixture-only",models:allModels});
     const bindings:Record<string,unknown>={};
-    const endpoints:Record<string,{endpoint:string;headers:Record<string,string>}>={};
+    const endpoints:Record<string,{botId:string;endpoint:string;headers:Record<string,string>}>={};
     for(const [role,models] of Object.entries(roles)){
       const bot=(await runControlOmb(["new-bot","--name","P013 "+role,"--url",url]) as any).bot;
       const tier=(model:string)=>({instance_id:provider.instanceId,model,context_limit_tokens:8192,
         max_output_tokens:128,context_overhead_tokens:1024,execution_mode:"direct"});
       bindings[bot.id]={role,normal:tier(models[0]),complex:tier(models[1])};
       const enabled=await api("POST","/api/bots/"+bot.id+"/bot-api",{enabled:true});
-      endpoints[role]={endpoint:enabled.url.replace(/messages$/,"professional-tasks"),headers:{authorization:"Bearer "+enabled.key,"content-type":"application/json"}};
+      endpoints[role]={botId:bot.id,endpoint:enabled.url.replace(/messages$/,"professional-tasks"),headers:{authorization:"Bearer "+enabled.key,"content-type":"application/json"}};
     }
     writeFileSync(join(dataDir,"professional-task-bindings.json"),JSON.stringify(bindings));
     const body=(role:keyof typeof roles,tier:"normal"|"complex",id:string,hold=false)=>({
@@ -84,6 +84,7 @@ it("routes six roles and two tiers through real HTTP, then recovers persisted re
     for(const role of Object.keys(roles) as (keyof typeof roles)[]){
       for(const tier of ["normal","complex"] as const){
         const id=role+"-"+tier;
+        await api("PATCH","/api/bots/"+endpoints[role]!.botId,{modelSelection:{instanceId:provider.instanceId,model:roles[role][tier==="normal"?0:1]}});
         await submit(role,body(role,tier,id));
         await expect.poll(async()=>(await poll(role,id)).state,{timeout:hostTimeout(10000)}).toBe("completed");
         expect(await poll(role,id)).toMatchObject({role,complexity:tier,actual_model:roles[role][tier==="normal"?0:1],result:{ok:true}});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withoutAttachmentTags } from "./bot-api.ts";
-import { loadProfessionalBindings, prepareProfessionalTask, professionalDigest, professionalReceipt, professionalTaskSchema } from "./professional-task.ts";
+import { loadProfessionalBindings, resolveProfessionalBinding, prepareProfessionalTask, professionalDigest, professionalReceipt, professionalTaskSchema } from "./professional-task.ts";
 
 const model = { instance_id: "codex", model: "normal-model", context_limit_tokens: 100000,
   max_output_tokens: 4096, context_overhead_tokens: 4096 };
@@ -39,6 +39,22 @@ describe("professional task contract", () => {
     expect(() => prepareProfessionalTask(request, equity)).toThrow("professional_market_mismatch");
     expect(() => professionalTaskSchema.parse({ ...request, scope: { ...scope, instrument_id: "CRYPTO/binance/PERPETUAL/BTC" } })).toThrow();
     expect(professionalReceipt(prepareProfessionalTask(scoped, equity).record, "thread")).toMatchObject({ scope });
+  });
+  it("resolves both task tiers from the Agent default, not legacy model bindings", () => {
+    const stored = loadProfessionalBindings(JSON.stringify({ bot: binding })).bot!;
+    const first = resolveProfessionalBinding(stored, { instanceId: "antigravity", model: "fixture-neon", variant: "high" }, "native", 80000);
+    expect(first.normal).toMatchObject({ instance_id: "antigravity", model: "fixture-neon", variant: "high", execution_mode: "native", context_limit_tokens: 80000 });
+    expect(first.complex.model).toBe(first.normal.model);
+    const snapshot = prepareProfessionalTask({ ...request, expected_model: "fixture-neon" }, first).record;
+    expect(snapshot.selection).toEqual({ instanceId: "antigravity", model: "fixture-neon", variant: "high" });
+    const next = resolveProfessionalBinding(stored, { instanceId: "codex", model: "fixture-other", effort: "xhigh" }, "native");
+    expect(next.normal).toMatchObject({ model: "fixture-other", reasoning_effort: "xhigh" });
+    expect(next.complex).not.toHaveProperty("variant");
+    expect(() => prepareProfessionalTask({ ...request, expected_model: "fixture-neon" }, next)).toThrow("professional_model_mismatch");
+    expect(professionalReceipt(snapshot, "thread")).toMatchObject({ selected_model: "fixture-neon", selected_variant: "high" });
+    const budget = { context_limit_tokens: 100000, max_output_tokens: 4096, context_overhead_tokens: 4096 };
+    const clean = loadProfessionalBindings(JSON.stringify({ bot: { role: "research", normal: budget, complex: budget } })).bot!;
+    expect(resolveProfessionalBinding(clean, { instanceId: "codex", model: "fixture-other", effort: "xhigh" }, "native")).toEqual(next);
   });
   it("has no provider capacity defaults and distinguishes receipts from model guesses", () => {
     expect(loadProfessionalBindings(undefined)).toEqual({});

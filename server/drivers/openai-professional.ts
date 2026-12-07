@@ -4,9 +4,12 @@ import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "..
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number) {
+export function openAIProfessionalInference(apiUrl: string, apiKey: string, timeoutMs: number, reasoningBody?: (model: string, variant: string | undefined) => Record<string, unknown>) {
   return async (input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult> => {
+    const effort = reasoningBody?.(input.model, input.reasoningEffort) ?? {};
+    if (input.reasoningEffort !== undefined && !Object.keys(effort).length) return { text: "", error: "professional_effort_unavailable" };
     const request = {
+      ...effort,
       model: input.model, stream: false,
       messages: [
         { role: "system", content: "Return only JSON matching the supplied response schema. Return typed business actions as data; do not execute tools." },

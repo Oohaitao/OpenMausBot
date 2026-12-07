@@ -27,6 +27,16 @@ describe("direct professional inference", () => {
     expect(payload).not.toHaveProperty("max_completion_tokens");
     expect(payload.messages.at(-1)).toEqual(input.messages[0]);
   });
+  it("uses the provider's existing reasoning mapping and refuses unsupported selections", async () => {
+    const fetcher = vi.fn(async (_url: string, _init: RequestInit) => Response.json(reply));
+    vi.stubGlobal("fetch", fetcher);
+    const infer = openAIProfessionalInference("https://fixture.invalid/v1", "fixture", 5000,
+      (_model, variant) => variant === "high" ? { reasoning_effort: variant } : {});
+    expect(await infer({ ...input, reasoningEffort: "high" })).toMatchObject({ text: '{"ok":true}' });
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1].body))).toMatchObject({ reasoning_effort: "high" });
+    expect(await infer({ ...input, reasoningEffort: "unsupported" })).toMatchObject({ error: "professional_effort_unavailable" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it("accepts valid results beyond the accounting reserve", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...reply, usage: { prompt_tokens: 267, completion_tokens: 278 } })));
     const out = await openAIProfessionalInference("https://fixture.invalid/v1", "fixture", 5000)(input);

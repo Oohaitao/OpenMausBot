@@ -20,7 +20,7 @@ import { parseJson, schemaIssue } from "./schema.ts";
 import type { Message, Store, TaskRecord } from "./store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PROFESSIONAL_TASK_MAX_BODY_BYTES, professionalTaskSchema, prepareProfessionalTask,
-  professionalDigest, professionalReceipt, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
+  professionalDigest, professionalReceipt, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 
@@ -284,7 +284,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (req.method === "GET") {
       if (url.searchParams.get("capabilities") === "1") {
         const tier = (model: ProfessionalBindings[string]["normal"]) => ({
-          ...model, available: (model.execution_mode && model.execution_mode !== "bot_turn" ? deps.professional!.canDirect?.({ instanceId: model.instance_id, model: model.model }, model.execution_mode) : deps.professional!.checkSelection({ instanceId: model.instance_id, model: model.model })) === true,
+          ...model, available: (model.execution_mode && model.execution_mode !== "bot_turn" ? deps.professional!.canDirect?.(professionalModelSelection(model), model.execution_mode) : deps.professional!.checkSelection(professionalModelSelection(model))) === true,
           provider_native_schema_requested: model.execution_mode === "direct" || model.execution_mode === "native",
           provider_output_limit_requested: false,
           provider_model_identity_required: model.execution_mode === "direct",
@@ -363,7 +363,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
             : request.messages,
           responseSchema: request.response_schema,
           outputReserveTokens: request.output_reserve_tokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
-          reasoningEffort: tier.reasoning_effort ?? (request.complexity === "complex" ? "high" : "low"),
+          reasoningEffort: tier.variant ?? tier.reasoning_effort,
         }).then(result => {
           const current = deps.store.taskByThread(botId, thread)?.professionalTask;
           if (!current || current.state !== "running") return;

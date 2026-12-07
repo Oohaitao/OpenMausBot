@@ -31,6 +31,8 @@ it("executes exactly one direct request per professional task and persists actua
     const port = (upstream.address() as { port: number }).port;
     const created = await api("POST", "/api/instances/openai-compat", { displayName: "Structured fixture", url: `http://127.0.0.1:${port}/v1`, key: "fixture-only", models: ["fixture-normal", "fixture-complex"] });
     const bot = (await runControlOmb(["new-bot", "--name", "Direct professional fixture", "--url", url]) as any).bot;
+    const choose = (model: string) => api("PATCH", "/api/bots/" + bot.id, { modelSelection: { instanceId: created.instanceId, model } });
+    await choose("fixture-normal");
     const tier = (model: string) => ({ instance_id: created.instanceId, model, context_limit_tokens: 8192, max_output_tokens: 128,
       context_overhead_tokens: 1024, execution_mode: "direct" });
     writeFileSync(join(dataDir, "professional-task-bindings.json"), JSON.stringify({ [bot.id]: { role: "news",
@@ -39,7 +41,8 @@ it("executes exactly one direct request per professional task and persists actua
     const endpoint = enabled.url.replace(/messages$/, "professional-tasks");
     const headers = { authorization: "Bearer " + enabled.key, "content-type": "application/json" };
     const caps = await (await fetch(endpoint + "?capabilities=1", { headers })).json() as any;
-    expect(caps.normal).toMatchObject({ available: true, provider_model_identity_required: true });
+    expect(caps.normal).toMatchObject({ available: true, provider_model_identity_required: true, model: "fixture-normal" });
+    expect(caps.complex.model).toBe("fixture-normal");
     const request = (complexity: string) => ({ protocol: "omb.professional-task.v1", task_id: complexity, role: "news",
       complexity, expected_model: "fixture-" + complexity, messages: [{ role: "user", content: "synthetic" }],
       response_schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] }, output_reserve_tokens: 128 });
@@ -49,6 +52,11 @@ it("executes exactly one direct request per professional task and persists actua
     await expect.poll(async () => (await poll("normal")).state, { timeout: hostTimeout(10000) }).toBe("completed");
     expect(await poll("normal")).toMatchObject({ actual_model: "fixture-normal", result: { ok: true }, usage: { input_tokens: 100, output_tokens: 24 } });
     expect(await submit("normal")).toEqual(await poll("normal"));
+    await choose("fixture-complex");
+    const changed = await (await fetch(endpoint + "?capabilities=1", { headers })).json() as any;
+    expect(changed.normal.model).toBe("fixture-complex");
+    expect(changed.complex.model).toBe("fixture-complex");
+    expect(await poll("normal")).toMatchObject({ selected_model: "fixture-normal" });
     await submit("complex");
     await expect.poll(async () => (await poll("complex")).state, { timeout: hostTimeout(10000) }).toBe("completed");
     expect(await poll("complex")).toMatchObject({ actual_model: "fixture-complex", result: { ok: true }, usage: { output_tokens: 300 } });

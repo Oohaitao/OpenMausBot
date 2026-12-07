@@ -1,6 +1,6 @@
 # OpenMausBot Agent 原生 CLI 执行与持续能力进化开发设计 V1.2
 
-- 状态：DESIGN_READY（设计方案，尚未实现）
+- 状态：IN_PROGRESS（A0 已启动；下表逐任务标明实际进度）
 - 范围：OpenMausBot 全体 Agent；首个业务落地为量化研究智能体与大总管，随后扩展至审批、分析、决策、复盘、新闻等角色。
 - 仓库：Oohaitao/OpenMausBot，main；设计基准 b4d0226e3（V1.1）。
 - 共同约束：AGENTS.md、docs/US_EQUITY_TOKEN_DEVELOPMENT_PLAN.md §0 V1.7、docs/design/AGENT_ROBOT_INTERACTION_STANDARD.md。
@@ -442,7 +442,7 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 
 | ID | 开发内容 | 优先级 | 建议主责 | 依赖 | 状态 |
 |---|---|---|---|---|---|
-| CLI-01 | 统一执行意图、内部任务契约及回执 | P0 | ChatGPT | 无 | DESIGN_READY |
+| CLI-01 | 统一执行意图、内部任务契约及回执 | P0 | ChatGPT | 无 | IN_PROGRESS |
 | CLI-02 | 复用完整 Codex 会话、真实文件与命令执行 | P0 | Codex | 01、04 | DESIGN_READY |
 | CLI-03 | 复用完整 AGY 会话、真实文件与命令执行 | P0 | Codex | 01、04、36 | DESIGN_READY |
 | CLI-04 | 复用任务目录、冻结数据及产物 | P0 | ChatGPT | 01 | DESIGN_READY |
@@ -472,10 +472,10 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | DESIGN_READY |
 | CLI-29 | 普通/中等/复杂任务难度识别，独立于 L0～L3 | P0 | ChatGPT | 01 | DESIGN_READY |
 | CLI-30 | 依据真实能力缺口的有界模型/强度升级 | P0 | Codex | 05、28、29、32 | DESIGN_READY |
-| CLI-31 | 动态模型 variants 到实际 CLI/推理参数映射 | P0 | Codex | 35 | DESIGN_READY |
+| CLI-31 | 动态模型 variants 到实际 CLI/推理参数映射 | P0 | Codex | 35 | IN_PROGRESS |
 | CLI-32 | 同/跨模型升级时保留任务成果并真实接续 | P0 | Codex | 05、27、31 | DESIGN_READY |
-| CLI-33 | 统一模型配置真源与 Agent 对话持久默认解析 | P0 | ChatGPT | 01 | DESIGN_READY |
-| CLI-34 | 移除专业任务独立模型/强度/引擎绑定，兼容旧回执 | P0 | ChatGPT | 33 | DESIGN_READY |
+| CLI-33 | 统一模型配置真源与 Agent 对话持久默认解析 | P0 | ChatGPT | 01 | IN_PROGRESS |
+| CLI-34 | 移除专业任务独立模型/强度/引擎绑定，兼容旧回执 | P0 | ChatGPT | 33 | IN_PROGRESS |
 | CLI-35 | 复用全部实时可用模型及思考档位目录、刷新与状态 | P0 | Codex | 33 | DESIGN_READY |
 | CLI-36 | AGY 等 CLI 动态协议兼容，移除单一版本判断并实测 | P0 | Codex | 35、31 | DESIGN_READY |
 | CLI-37 | Agent 对话选择持久化、全局 AI 页末 CLI 能力配置与即时生效 | P0 | Antigravity | 28、33、34、35 | DESIGN_READY |
@@ -500,6 +500,14 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - H-CLI-04：真实研究状态、成果/用量查询、实际推理与执行模型/强度、协作回执及能力管理。
 
 只有合并 main 的实际字段、路径与响应才是交接证据。注明 commit、接口、示例和实测范围，不以本文拟定名称冒充已实现 API。
+
+### 12.3 A0 第一批实际交接（专业任务模型来源）
+
+- 已实现：server/index.ts 在专业任务入口从 store.bot(botId).modelSelection 动态解析实例、模型与 effort/variant；normal/complex 仅保留不同业务预算，不再从历史绑定读取模型、强度、执行模式。旧配置可读取，支持仅保留角色、市场与 normal/complex 预算字段的配置。原有上下文预算是配置上限；已知模型 contextWindow 时取较小值。
+- 兼容契约：GET professional-tasks?capabilities=1 的 normal/complex 均返回 Agent 当前模型，实际 execution_mode 来源于已注册实例；现有 expected_model、role、market、task_id、回执协议继续工作。回执新增 selected_effort、selected_variant；旧任务快照和已有回执仍可读取。OpenAI-compatible 专业推理复用原 reasoning 参数映射，无法映射显式选择时返回 professional_effort_unavailable；Codex 原生推理传递选择的强度，未指定时不强制 low。AGY 原生推理接收已选 variant；新版协议实际验证尚未完成。
+- 隔离验证：TypeScript 类型检查通过；80 项定向 Vitest 验证（含真实 HTTP + loopback fixture 的默认模型切换、六角色及任务回执恢复），另新增推理强度映射测试通过；68 项 Python 回归通过。上述是本地/隔离证据，不是实际云模型或 CLI 完整执行验收。
+- 当前阻塞/剩余：Agent 对话选择持久化 UI、CLI 难度全局配置接口和 AI 页末区块、CLI 1.5.25 真实兼容验收、正式旧配置迁移均未完成。保留 1.5.20 原有版本门槛直到新版协议实测；不直接放开。生产 bots.json 中旧默认值仍存在，未修改生产环境。未交付完整 H-CLI-00，不应开始依赖未完成配置接口的页面假集成。CLI-01/31/33/34 标记 IN_PROGRESS；其他任务保持原状态。
+- 本批只修改已有专业任务解析及驱动、相关验证，没有新增配置中心、服务、任务队列、权限系统或市场专用实现。后续收口实际对话持久默认及全局 CLI 配置后再完成迁移。
 
 ## 13. 验收标准
 
@@ -543,3 +551,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-07 18:34 UTC | ChatGPT | 整合原生 CLI、L0～L3、Skill 复用、供应商路由、GBrain 四层记忆及 CLI-01～27 | DESIGN_READY；仅文档，未修改运行代码或部署 |
 | 2026-12-07 20:11 UTC | ChatGPT | V1.1 重整：Agent 对话模型真源、CLI 全量动态模型与档位、Grok 默认 AGY、Hydrogen/Neon 推荐分级、版本兼容、CLI-28～38 与 A0 优先整改 | DESIGN_READY；仅文档，尚未迁移配置、修改源码或部署 |
 | 2026-12-07 20:24 UTC | ChatGPT | V1.2 用户确认 CLI 能力配置唯一入口：全局设置→AI 页面最底部；明确 AiPage 实际插入位置、前端布局约束及验收 | DESIGN_READY；仅设计修订，尚未开展源码开发或部署 |
+| 2026-12-07 20:33 UTC | ChatGPT | A0 第一批源码：统一专业任务模型解析、强度传递及回执快照，兼容旧角色预算 | IN_PROGRESS；隔离测试通过；未部署、未改生产绑定、未完成 CLI 新版兼容或前端 |

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv } from "ajv";
 import { z } from "zod";
+import { isEffortLevel } from "../shared/wire.ts";
 import { QUANT_MARKET_TYPES } from "../shared/quant-market.ts";
 import type { ModelSelection } from "./contracts.ts";
 import type { JsonValue } from "./schema.ts";
@@ -20,7 +21,8 @@ const modelBindingSchema = z.strictObject({
   context_overhead_tokens: z.number().int().nonnegative(),
   execution_mode: z.enum(["bot_turn", "direct", "native"]).optional(),
   output_token_parameter: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
-  reasoning_effort: z.enum(["low", "medium", "high"]).optional(),
+  reasoning_effort: z.string().min(1).optional(),
+  variant: z.string().min(1).optional(),
 });
 const scopeSchema = z.strictObject({
   market_type: z.literal("US_EQUITY"),
@@ -35,6 +37,43 @@ const bindingsSchema = z.record(z.string(), z.strictObject({
   complex: modelBindingSchema,
 }));
 export type ProfessionalBindings = z.infer<typeof bindingsSchema>;
+const storedTierSchema = modelBindingSchema.partial({
+  instance_id: true, model: true, execution_mode: true, reasoning_effort: true,
+  variant: true, output_token_parameter: true,
+});
+const storedBindingsSchema = z.record(z.string(), z.strictObject({
+  role: roleSchema,
+  market_type: z.enum(QUANT_MARKET_TYPES).optional(),
+  normal: storedTierSchema,
+  complex: storedTierSchema,
+}));
+export type StoredProfessionalBindings = z.infer<typeof storedBindingsSchema>;
+
+/** Stored role budgets are independent of the Agent's selected model. */
+export function resolveProfessionalBinding(
+  stored: StoredProfessionalBindings[string],
+  selection: ModelSelection,
+  executionMode: "bot_turn" | "direct" | "native",
+  contextWindow?: number,
+): ProfessionalBindings[string] {
+  const tier = (budget: StoredProfessionalBindings[string]["normal"]): ProfessionalBinding => ({
+    instance_id: selection.instanceId, model: selection.model,
+    context_limit_tokens: contextWindow && contextWindow > 0 ? Math.min(contextWindow, budget.context_limit_tokens) : budget.context_limit_tokens,
+    max_output_tokens: budget.max_output_tokens,
+    context_overhead_tokens: budget.context_overhead_tokens,
+    execution_mode: executionMode,
+    ...(selection.effort !== undefined ? { reasoning_effort: selection.effort } : {}),
+    ...(selection.variant !== undefined ? { variant: selection.variant } : {}),
+  });
+  return { role: stored.role, ...(stored.market_type ? { market_type: stored.market_type } : {}),
+    normal: tier(stored.normal), complex: tier(stored.complex) };
+}
+
+export function professionalModelSelection(model: ProfessionalBinding): ModelSelection {
+  return { instanceId: model.instance_id, model: model.model,
+    ...(model.variant !== undefined ? { variant: model.variant } :
+      isEffortLevel(model.reasoning_effort) ? { effort: model.reasoning_effort } : {}) };
+}
 export type ProfessionalBinding = z.infer<typeof modelBindingSchema>;
 
 export const professionalTaskSchema = z.strictObject({
@@ -64,7 +103,7 @@ export interface ProfessionalInferenceInput {
   responseSchema: ProfessionalRequest["response_schema"];
   outputReserveTokens: number;
   outputTokenParameter: "max_tokens" | "max_completion_tokens";
-  reasoningEffort?: "low" | "medium" | "high";
+  reasoningEffort?: string;
 }
 
 export interface ProfessionalInferenceResult {
@@ -104,11 +143,11 @@ export interface ProfessionalTaskRecord {
   providerTurnCount?: number;
 }
 
-export function loadProfessionalBindings(raw: string | undefined): ProfessionalBindings {
-  return raw ? bindingsSchema.parse(JSON.parse(raw)) : {};
+export function loadProfessionalBindings(raw: string | undefined): StoredProfessionalBindings {
+  return raw ? storedBindingsSchema.parse(JSON.parse(raw)) : {};
 }
 
-export function readProfessionalBindings(dataDir: string): ProfessionalBindings {
+export function readProfessionalBindings(dataDir: string): StoredProfessionalBindings {
   try {
     return loadProfessionalBindings(readFileSync(join(dataDir, "professional-task-bindings.json"), "utf8"));
   } catch (error) {
@@ -159,7 +198,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   } catch {
     refusal("professional_invalid_response_schema");
   }
-  const selection: ModelSelection = { instanceId: model.instance_id, model: model.model };
+  const selection = professionalModelSelection(model);
   const record: ProfessionalTaskRecord = {
     taskId: request.task_id, digest: professionalDigest(request), role: request.role,
     complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",
@@ -183,6 +222,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     ...(record.businessRef ? { business_ref: record.businessRef } : {}),
     ...(record.scope ? { scope: record.scope } : {}),
     selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
+    selected_effort: record.selection.effort ?? null, selected_variant: record.selection.variant ?? null,
     routed_model: record.routedModel ?? null,
     actual_model: record.actualModel ?? null,
     model_identity_status: record.actualModel ? "provider_reported" : "configured_selection",

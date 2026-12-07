@@ -508,7 +508,7 @@ import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, reclaimAutoVm, 
 import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_WAIT_MS, controlRefusal, type ControlState } from "./control-client.ts";
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
-import { PROFESSIONAL_ROLES, readProfessionalBindings } from "./professional-task.ts";
+import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
 import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
@@ -9424,10 +9424,23 @@ const webhooks = new WebhookManager({
     return store.createTask(trigger.botId, "Updates", false)?.threadId;
   }, ...createWebhookRoomPost({ store, cfg, roomTalks }) });
 const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (botId) => store.bot(botId)?.name ?? "the bot" }); const botApi = createBotApiHost({ store, manager: botApiManager, professional: {
-  bindings: () => readProfessionalBindings(DATA_DIR),
+  bindings: () => {
+    const resolved: ProfessionalBindings = {};
+    for (const [botId, binding] of Object.entries(readProfessionalBindings(DATA_DIR))) {
+      const bot = store.bot(botId);
+      if (!bot) continue;
+      const selection = bot.modelSelection;
+      const instance = registry.get(selection.instanceId);
+      const option = instance?.models.options.find(model => model.id === selection.model);
+      resolved[botId] = resolveProfessionalBinding(binding, selection,
+        instance?.professionalExecutionMode ?? "bot_turn", option?.contextWindow);
+    }
+    return resolved;
+  },
   canDirect: (selection, mode) => {
     const instance = registry.get(selection.instanceId);
-    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && instance.professionalExecutionMode === mode && !policyModelRefusal(instance);
+    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && instance.professionalExecutionMode === mode && !policyModelRefusal(instance)
+      && (selection.variant === undefined || instance.models.options.find(model => model.id === selection.model)?.variants?.some(variant => variant.id === selection.variant) === true);
   },
   runDirect: async (botId, threadId, selection, input) => {
     const bot = store.bot(botId), instance = registry.get(selection.instanceId);
@@ -9448,7 +9461,8 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
   checkSelection: selection => {
     const checked = checkedModelSelection(selection, undefined, true);
     const instance = registry.get(selection.instanceId);
-    return checked.ok && !!instance && instance.adapter.capabilities.guestTurns === "confined" && !policyModelRefusal(instance);
+    return checked.ok && !!instance && instance.adapter.capabilities.guestTurns === "confined" && !policyModelRefusal(instance)
+      && (selection.variant === undefined || instance.models.options.find(model => model.id === selection.model)?.variants?.some(variant => variant.id === selection.variant) === true);
   },
 }, actsAsOwner: { available: botApiAsOwnerAvailable, refusal: (auth) => !botApiAsOwnerAvailable() ? "A key can act as the owner only on a server one person uses (no members and at most one admin, named by address), not on a team's Cloud or a shared or hosted workspace." : (sharedWorkspaceFullAccessEnabled() ? auth.scopes.includes("admin") : ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth)) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin") && !CLOUD_HOME)) ? null : "Only this server's owner can let a key act as them." }, startTurn, threadBusy, canStart: canAdmitDirectTurn, canConfine: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined", discard: (botId, threadId) => { store.deleteTask(botId, threadId); }, included: () => !cloudPlanTier.starter(), opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, hooksBaseUrl: () => webhookIngressStatus().baseUrl, manageRefusal: (auth, botId) => auth.scopes.includes("admin") || (CLOUD_TEAM && levelOf(auth, botId) === "edit") ? null : refusalFor(store.bot(botId)?.name ?? "this bot", "edit").error, claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) });
 const appTriggers = createAppTriggerHost({ store, webhooks, webhookBase: () => webhookIngressStatus().baseUrl, routines: () => routines!, botState: unattendedDispatchState, timeZone: routineTimeZone, emit: (frame) => { broadcast(frame); starterRoutineWake?.emitted(frame); }, connectionMode: () => composio.connectionMode(cfg),
