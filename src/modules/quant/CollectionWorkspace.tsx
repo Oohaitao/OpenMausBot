@@ -700,30 +700,6 @@ export function CollectionWorkspace() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <button type="button" className={BTN} disabled={busy || !runtime} onClick={() => void changeCollectionState(!runtime?.enabled)}>
-                {runtime?.enabled ? <Pause size={12}/> : <Play size={12}/>}
-                {runtime?.enabled ? qtr("Pause automatic collection", "暂停采集") : qtr("Resume automatic collection", "恢复采集")}
-              </button>
-              <select
-                aria-label={t("collection.backfillDays")}
-                value={backfillDays}
-                disabled={busy}
-                onChange={(e) => setBackfillDays(Number(e.target.value))}
-                className="min-h-8 rounded-lg border border-hairline bg-control px-2 text-xs text-ink"
-              >
-                {(activeVenue === "hyperliquid" && !isEquity ? [1, 3] : [1, 3, 7, 30]).map((d) => (
-                  <option key={d} value={d}>{t("collection.days", { count: String(d) })}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={busy || !canCollect}
-                onClick={() => void runActiveOperation("backfill")}
-                className={BTN}
-              >
-                <RotateCcw size={12} aria-hidden="true" />
-                {qtr("Backfill History", "回填历史数据")}
-              </button>
               <button
                 type="button"
                 disabled={busy || !canCollect}
@@ -733,6 +709,32 @@ export function CollectionWorkspace() {
                 <Play size={12} aria-hidden="true" />
                 {qtr("Collect Now", "立即采集")}
               </button>
+              <button type="button" className={BTN} disabled={busy || !runtime} onClick={() => void changeCollectionState(!runtime?.enabled)}>
+                {runtime?.enabled ? <Pause size={12}/> : <Play size={12}/>}
+                {runtime?.enabled ? qtr("Pause automatic collection", "暂停采集") : qtr("Resume automatic collection", "恢复采集")}
+              </button>
+              <div className="inline-flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy || !canCollect}
+                  onClick={() => void runActiveOperation("backfill")}
+                  className={BTN}
+                >
+                  <RotateCcw size={12} aria-hidden="true" />
+                  {qtr("Backfill History", "回填历史数据")}
+                </button>
+                <select
+                  aria-label={t("collection.backfillDays")}
+                  value={backfillDays}
+                  disabled={busy}
+                  onChange={(e) => setBackfillDays(Number(e.target.value))}
+                  className="min-h-8 rounded-lg border border-hairline bg-control px-2 text-xs text-ink"
+                >
+                  {(activeVenue === "hyperliquid" && !isEquity ? [1, 3] : [1, 3, 7, 30]).map((d) => (
+                    <option key={d} value={d}>{t("collection.days", { count: String(d) })}</option>
+                  ))}
+                </select>
+              </div>
               <button type="button" onClick={() => refresh((v) => v + 1)} className={BTN}>
                 <RefreshCw size={12} aria-hidden="true" />
                 {qtr("Refresh", "刷新状态")}
