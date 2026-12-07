@@ -10,7 +10,7 @@ import { useQuantQuery } from "./query";
 import { FactorExpressionEditor } from "./FactorExpressionEditor";
 import { FrozenRosterPanel, TopicReferenceFields } from "./UsEquityResearchWorkspaces";
 import { quantHref, useQuantMarket } from "./location";
-import { QuantKpiTile, QuantPagination, qtr } from "./quant-ui";
+import { QuantKpiTile, QuantMarketToggle, QuantPagination, qtr } from "./quant-ui";
 
 const FACTORS = "/api/quant/factors";
 const VENUE: Record<QuantSource, string> = { binance: "Binance", hyperliquid: "Hyperliquid" };
@@ -327,6 +327,7 @@ export function FactorWorkspace() {
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        <QuantMarketToggle compact />
         {equity ? (
           <button type="button" onClick={() => void queryEqEvidence()} disabled={eqBusy || !eqAccount || !eqInstrument || !eqActiveNames.length}
             className="qx-pill-active inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium disabled:opacity-60">

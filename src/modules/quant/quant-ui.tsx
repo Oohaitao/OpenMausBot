@@ -1,7 +1,47 @@
 import type { ReactNode } from "react";
 import { Palette, Moon, Sun, Sparkles } from "lucide-react";
-import { intlLocale } from "@/lib/i18n";
-import { QUANT_THEMES, useQuantTheme, type QuantTheme } from "./location";
+import { QUANT_MARKET_TYPES, type QuantMarketType } from "../../../shared/quant-market";
+import { intlLocale, t } from "@/lib/i18n";
+import { QUANT_THEMES, useQuantMarketControl, useQuantTheme, type QuantTheme } from "./location";
+
+const MARKET_LABELS: Record<QuantMarketType, "quant.marketType.CRYPTO" | "quant.marketType.US_EQUITY"> = {
+  CRYPTO: "quant.marketType.CRYPTO",
+  US_EQUITY: "quant.marketType.US_EQUITY",
+};
+
+export function QuantMarketToggle({
+  compact = false,
+  market: marketProp,
+  onChange,
+}: {
+  compact?: boolean;
+  market?: QuantMarketType;
+  onChange?: (next: QuantMarketType) => void;
+}) {
+  const ctx = useQuantMarketControl();
+  const active = marketProp ?? ctx.market;
+  const select = onChange ?? ctx.setMarket;
+  return (
+    <div
+      role="group"
+      aria-label={t("quant.marketScope")}
+      data-testid="quant-inmenu-market-switch"
+      className="qx-market-switch inline-flex shrink-0 items-center rounded-full p-0.5"
+    >
+      {QUANT_MARKET_TYPES.map((item) => (
+        <button
+          key={item}
+          type="button"
+          aria-pressed={active === item}
+          onClick={() => select(item)}
+          className={`${compact ? "min-h-7 px-2.5 text-[11px]" : "min-h-8 px-3 text-xs"} rounded-full font-medium text-ink-secondary transition hover:text-ink focus-visible:outline-2 focus-visible:outline-focus`}
+        >
+          {t(MARKET_LABELS[item])}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function qtr(en: string, zhHans: string, zhHant?: string): string {
   const locale = intlLocale().toLowerCase();

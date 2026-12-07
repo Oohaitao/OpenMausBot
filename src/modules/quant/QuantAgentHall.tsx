@@ -15,6 +15,7 @@ import type { MausState } from "@/lib/mascot";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { QuantMarketToggle } from "./quant-ui";
 import "./agent-hall.css";
 
 type ProfessionalRoleKey = "analysis" | "decision" | "reflection" | "news" | "research" | "approval";
@@ -202,7 +203,7 @@ function buildSparklinePoints(
 
 export function QuantAgentHall({
   market,
-  onSelectMarket: _onSelectMarket,
+  onSelectMarket,
 }: {
   market: QuantMarketType;
   onSelectMarket?: (next: QuantMarketType) => void;
@@ -430,7 +431,8 @@ export function QuantAgentHall({
                 : `VENUES ${cryptoCatalogQuery?.data?.sources.join("/") || "—"} · SYMBOLS ${cryptoCatalogQuery?.data?.symbols.length ?? "—"}`}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <QuantMarketToggle compact market={market} onChange={onSelectMarket} />
             {accounts.length > 0 && (
               <select aria-label={t("quant.account")} className="min-h-7 rounded-md border border-slate-700/70 bg-slate-900/90 px-2 text-[11px] text-slate-200" value={activeAccount?.id ?? ""}
                 onChange={(event) => setSelectedAccountId(event.target.value)}>

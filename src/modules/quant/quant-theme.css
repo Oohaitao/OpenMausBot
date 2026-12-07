@@ -241,6 +241,34 @@
   box-shadow: var(--qx-active-shadow);
 }
 
+/* Luminous Cyan Range Slider for System Settings */
+.qx-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+.qx-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #5be0ff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 10px rgba(24, 210, 255, 0.85);
+}
+.qx-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #5be0ff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 10px rgba(24, 210, 255, 0.85);
+}
+
 /* Keep Quant Portfolio surface synced with Quant Shell Theme */
 .quant-shell .quant-portfolio {
   --q-page: var(--color-app);

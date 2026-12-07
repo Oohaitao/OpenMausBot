@@ -9,7 +9,7 @@ import { useQuantQuery } from "./query";
 import { EquityCandlesChart, MarketChart } from "./MarketChart";
 import { useQuantMarket } from "./location";
 import { AssistantReports } from "./AssistantReports";
-import { QuantPagination } from "./quant-ui";
+import { QuantMarketToggle, QuantPagination } from "./quant-ui";
 import type { QuantEquityInstrumentData, QuantMarketChart, QuantPeriod } from "../../../shared/quant-market";
 
 const CATALOG = ["signals", "pools"] as const;
@@ -105,6 +105,7 @@ export function SignalWorkspace() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <QuantMarketToggle compact />
         <button type="button" onClick={() => setShowConfig((v) => !v)} className="qx-pill-active min-h-8 rounded-lg border px-3 text-xs font-medium">
           {showConfig ? tr("Back to Monitor", "返回信号监控", "返回信號監控") : `+ ${tr("Manage Signals & Pools", "新建信号 / 信号池", "新建信號 / 信號池")}`}
         </button>

@@ -10,9 +10,10 @@ import { StrategyEvidence } from "./StrategyEvidence";
 import { StrategyResearchHistory } from "./StrategyResearchHistory";
 import { PythonLaboratory } from "./PythonLaboratory";
 import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
+import { QuantResearchSettings } from "./QuantResearchSettings";
 import { UsEquityStrategyWorkspace } from "./UsEquityResearchWorkspaces";
 import { quantAccountId, quantHref, useQuantMarket } from "./location";
-import { QuantPageBanner, QuantPagination, formatQuantState, qtr } from "./quant-ui";
+import { QuantMarketToggle, QuantPageBanner, QuantPagination, formatQuantState, qtr } from "./quant-ui";
 
 const LIST = ["items"] as const;
 const ACCOUNT_LIST = ["accounts"] as const;
@@ -21,7 +22,7 @@ const TOPICS_LIST = ["topics"] as const;
 const SECTION = "qx-card space-y-2.5 p-3.5";
 const CONTROL = "min-h-9 rounded-lg border border-hairline bg-control px-3 text-xs text-ink hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60 sm:text-sm";
 
-type LabTab = "overview" | "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history";
+type LabTab = "overview" | "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history" | "config";
 
 export function StrategyWorkspace() {
   const market = useQuantMarket();
@@ -127,6 +128,7 @@ export function StrategyWorkspace() {
     { id: "approval", label: qtr("Approval", "策略审批", "策略審批") },
     { id: "pool", label: qtr("Strategy Pool", "策略池", "策略池") },
     { id: "history", label: qtr("Research Log", "研究记录", "研究記錄") },
+    { id: "config", label: qtr("Research Config", "研究配置", "研究配置") },
   ];
 
   const NodeCard = ({
@@ -169,6 +171,7 @@ export function StrategyWorkspace() {
         )}
         actions={
           <>
+            <QuantMarketToggle compact />
             {accounts?.data?.accounts.length ? (
               <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} onChange={(e) => setAccountId(e.target.value)}>
                 {accounts.data.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -221,6 +224,9 @@ export function StrategyWorkspace() {
                 </button>
                 <button type="button" className={CONTROL} onClick={() => setTab("python")}>
                   {qtr("Open Python Laboratory", "打开 Python 实验室")}
+                </button>
+                <button type="button" className={CONTROL} onClick={() => setTab("config")}>
+                  {qtr("Open Research Configuration", "进入研究配置")}
                 </button>
               </div>
             </section>
@@ -346,7 +352,13 @@ export function StrategyWorkspace() {
         </div>
       )}
 
-      {tab !== "overview" && (
+      {tab === "config" && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <QuantResearchSettings accountId={account?.id} market={market} />
+        </div>
+      )}
+
+      {tab !== "overview" && tab !== "config" && (
         <div className="min-h-0 flex-1 overflow-auto">
           {equity && <UsEquityStrategyWorkspace key={tab} section={tab} />}
 

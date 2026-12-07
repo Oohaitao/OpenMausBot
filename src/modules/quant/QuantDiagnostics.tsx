@@ -3,7 +3,7 @@ import { ScrollText, Download, RefreshCw, Activity } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { useQuantQuery, useQuantStream } from "./query";
-import { quantHref, useQuantMarket } from "./location";
+import { quantHref } from "./location";
 import { QuantKpiTile, QuantPageBanner, QuantPagination, formatQuantState, qtr } from "./quant-ui";
 
 const SOURCES = ["engine", "research", "professional", "agent", "execution", "memory", "matching", "legacy_execution"] as const;
@@ -45,7 +45,6 @@ function levelClass(lvl: string): string {
 }
 
 export function QuantDiagnostics() {
-  const market = useQuantMarket();
   const [accountId, setAccountId] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [source, setSource] = useState("");
@@ -60,7 +59,8 @@ export function QuantDiagnostics() {
   const [until, setUntil] = useState("");
   const [window, setWindow] = useState(() => ({ days: 1, since: Math.floor(Date.now() / 1000) - 86400 }));
 
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(`/api/quant/accounts?market_type=${market}`, 0, ACCOUNT_LIST);
+  // Unified across Crypto + US Equity: fetch all accounts across both markets
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", 0, ACCOUNT_LIST);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const effectiveSource = activeTab === "__system__" ? "" : source;
   const offset = page * pageSize;
@@ -115,7 +115,11 @@ export function QuantDiagnostics() {
             <select aria-label={t("quant.account")} className={CONTROL} value={account?.id ?? ""} disabled={!account}
               onChange={(event) => { setAccountId(event.target.value); setPage(0); setSelectedRecord(null); }}>
               {!account && <option value="">—</option>}
-              {accounts?.data?.accounts.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+              {accounts?.data?.accounts.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.name} ({item.market_type === "US_EQUITY" ? qtr("US Equity", "美股") : qtr("Crypto", "加密")})
+                </option>
+              ))}
             </select>
             <select aria-label={t("quant.diagnosticsTime")} className={CONTROL} value={window.days} onChange={(event) => {
               const days = Number(event.target.value);

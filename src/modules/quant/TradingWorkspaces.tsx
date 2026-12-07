@@ -16,7 +16,7 @@ import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
 import { quantHref, quantAccountId, useQuantMarket, useQuantTheme, type PortfolioTab } from "./location";
-import { QuantKpiTile, QuantPageBanner, QuantPagination, formatQuantState, qtr } from "./quant-ui";
+import { QuantKpiTile, QuantMarketToggle, QuantPageBanner, QuantPagination, formatQuantState, qtr } from "./quant-ui";
 import "./portfolio.css";
 
 const PORTFOLIO_LISTS = ["positions", "orders", "fills"] as const;
@@ -709,6 +709,7 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
             : (activeBalance?.observed_at != null && <span className="font-mono text-ink-tertiary">{formatTime(activeBalance.observed_at)}</span>)}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <QuantMarketToggle compact />
           {!equity && (
             <div className="inline-flex rounded-lg border border-hairline bg-control p-0.5 text-xs">
               {(["binance", "hyperliquid", "ledger"] as const).map((src) => (
@@ -2641,6 +2642,7 @@ export function AttributionWorkspace() {
         subtitle={qtr("Decompose net PnL by symbol, strategy, venue, fees, funding, and AI diagnostic reflections.", "多维度拆解收益来源、滑点、手续费、资金费与策略贡献。")}
         actions={
           <>
+            <QuantMarketToggle compact />
             <select aria-label={t("quant.account")} className="min-h-8 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink sm:text-sm" value={activeAccount?.id ?? ""} disabled={!activeAccount}
               onChange={(event) => {
                 if (equity) { setEqAccountId(event.target.value); setEqSelectedPlanId(""); }

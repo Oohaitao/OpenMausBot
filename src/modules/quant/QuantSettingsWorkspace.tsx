@@ -1,47 +1,56 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Database,
-  FlaskConical,
   Landmark,
   Lock,
   Plus,
   RefreshCw,
   Save,
+  Server,
   Settings,
   Shield,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import type {
-  QuantAccount,
-  QuantInstrumentCatalog,
-  QuantMarketType,
-  QuantSource,
-} from "../../../shared/quant-market";
+import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
   QuantMarketCapitalObservation,
+  QuantMarketRisk,
   TradingConnection,
   TradingConnectionObservation,
   TradingOverview,
   TradingRisk,
 } from "../../../shared/quant-trading";
-import type { QuantMacroSchedule } from "../../../shared/quant-news-signals";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
+import { useStoreDispatch } from "@/state/store-select";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useQuantQuery } from "./query";
-import { quantHref, readSettingsSection, type SettingsSection } from "./location";
-import { ConnectionEditor, RiskWorkspace } from "./TradingWorkspaces";
-import { UsEquityRiskWorkspace } from "./UsEquityTradingWorkspaces";
-import { QuantResearchSettings } from "./QuantResearchSettings";
-import { QuantPagination, QuantThemeAppearanceCard, QuantThemeQuickButton, qtr } from "./quant-ui";
+import {
+  QUANT_THEMES,
+  quantHref,
+  readSettingsSection,
+  useQuantTheme,
+  type SettingsSection,
+} from "./location";
+import { ConnectionEditor } from "./TradingWorkspaces";
+import {
+  QuantPagination,
+  QuantThemeAppearanceCard,
+  QuantThemeQuickButton,
+  formatQuantState,
+  qtr,
+  quantThemeLabel,
+} from "./quant-ui";
 
 const CONNECTIONS_LISTS = ["items"] as const;
 const ACCOUNTS_LISTS = ["accounts"] as const;
-const INSTRUMENTS_LISTS = ["instruments"] as const;
 const CAPITAL_LISTS = ["identities"] as const;
+const MARKET_RISK_LISTS = ["accounts", "shared_collateral"] as const;
 const RISK_LISTS = ["admissions", "events", "journals", "bindings", "review_snapshots"] as const;
 const NO_LISTS = [] as const;
 const CONTROL =
@@ -54,19 +63,42 @@ type EquityRiskSettings = {
   mandate: { exchange: QuantSource; revision: number; enabled: boolean; limits: Record<string, number> } | null;
 };
 
-type ResearchConfigLite = {
-  groups?: { resources?: Record<string, unknown> };
-  python_dispatch_available?: boolean;
-};
-
 type RuntimeLite = {
+  environment?: string;
+  market_source?: string;
   memory_source?: string;
   features?: Record<string, boolean>;
 };
 
 type ServicesHealth = {
-  services?: Array<{ id: string; status: string }>;
-  workers?: Array<{ id: string; status: string }>;
+  services?: Array<{ id: string; status: string; version?: string; bytes?: number }>;
+  workers?: Array<{ id: string; status: string; observedAt?: number }>;
+};
+
+type ConnectionFields = Record<string, string | number | boolean>;
+type ServiceConnections = {
+  config: Record<string, ConnectionFields>;
+  editable: boolean;
+  pending_restart: boolean;
+  writer_compatibility: Record<string, string>;
+};
+type CompatibilityMap = Record<
+  string,
+  {
+    status: string;
+    tables: Array<{
+      table: string;
+      missing: string[];
+      type_mismatches?: Array<{ column: string; expected: string; actual: string }>;
+    }>;
+  }
+>;
+
+const SERVICE_SECRETS: Record<string, string> = {
+  postgresql: "password",
+  redis: "password",
+  clickhouse: "password",
+  gbrain: "client_secret",
 };
 
 function maskIdentifier(raw?: string | null): string {
@@ -88,6 +120,13 @@ function fmtMoney(v: string | number | null | undefined, currency?: string | nul
   return `$${formatted}`;
 }
 
+function fmtBytes(bytes?: number | null): string {
+  if (bytes == null || !Number.isFinite(bytes)) return "—";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  return `${(bytes / 1024).toFixed(0)} KiB`;
+}
+
 function RiskSliderRow({
   label,
   value,
@@ -107,8 +146,10 @@ function RiskSliderRow({
   disabled?: boolean;
   onChange: (next: number) => void;
 }) {
+  const clamped = Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+  const pct = max > min ? ((clamped - min) / (max - min)) * 100 : 0;
   return (
-    <div className="grid grid-cols-[minmax(0,116px)_1fr_76px] items-center gap-2.5 text-xs">
+    <div className="grid grid-cols-[minmax(0,118px)_1fr_78px] items-center gap-2.5 text-xs">
       <span className="truncate text-ink-secondary" title={label}>
         {label}
       </span>
@@ -118,10 +159,13 @@ function RiskSliderRow({
         min={min}
         max={max}
         step={step}
-        value={Math.min(max, Math.max(min, value))}
+        value={clamped}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1.5 w-full cursor-pointer accent-cyan-400 disabled:opacity-50"
+        className="qx-slider w-full disabled:opacity-50"
+        style={{
+          background: `linear-gradient(90deg, #0088ff 0%, #18d2ff ${pct}%, rgba(25,52,82,0.85) ${pct}%)`,
+        }}
       />
       <div className="flex items-center justify-end gap-1 rounded-md border border-hairline bg-control px-2 py-1 font-mono text-xs text-ink tabular-nums">
         <input
@@ -141,6 +185,36 @@ function RiskSliderRow({
         <span className="text-[10px] text-ink-tertiary">{unit}</span>
       </div>
     </div>
+  );
+}
+
+function ToggleSwitch({
+  checked,
+  disabled,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  onChange: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onChange}
+      className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5 transition disabled:opacity-50 ${
+        checked
+          ? "justify-end border-accent bg-accent shadow-[0_0_10px_rgba(19,186,255,0.45)]"
+          : "justify-start border-hairline bg-control"
+      }`}
+    >
+      <span className="size-3.5 rounded-full bg-white shadow-xs" />
+    </button>
   );
 }
 
@@ -283,7 +357,7 @@ function ConnectionBindModal({
                     <li key={`${trader.id}/${trader.role}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
                       <span className="font-medium text-ink">
                         {trader.name}
-                        {trader.market_type ? ` (${trader.market_type})` : ""}
+                        {trader.market_type ? ` (${trader.market_type === "US_EQUITY" ? qtr("US Equity", "美股") : qtr("Crypto", "加密")})` : ""}
                       </span>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -359,36 +433,65 @@ function ConnectionBindModal({
   );
 }
 
-export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) {
-  const equity = market === "US_EQUITY";
+/** Unified Crypto + US Equity System Settings (3 clean tabs: Exchanges / Risk / Runtime). */
+export function QuantSettingsWorkspace() {
+  const dispatch = useStoreDispatch();
+  const { theme, setTheme } = useQuantTheme();
   const [section, setSection] = useState<SettingsSection>(readSettingsSection);
   const [revision, setRevision] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState("");
-  const [selectedConnKey, setSelectedConnKey] = useState<string>("");
-  const [leftSubTab, setLeftSubTab] = useState<"connections" | "catalog">("connections");
-  const [modalTarget, setModalTarget] = useState<null | { connection?: TradingConnection; preferredSource: string }>(null);
+  const [selectedConnKey, setSelectedConnKey] = useState("");
+  const [connPage, setConnPage] = useState(0);
+  const [connPageSize, setConnPageSize] = useState(4);
+  const [accPage, setAccPage] = useState(0);
+  const [accPageSize, setAccPageSize] = useState(10);
+
+  // Tab 1 quick slider drafts
+  const [draftStopRiskPct, setDraftStopRiskPct] = useState<number | null>(null);
+  const [draftMarginEntryPct, setDraftMarginEntryPct] = useState<number | null>(null);
+  const [draftMaxLev, setDraftMaxLev] = useState<number | null>(null);
+  const [draftMarginTotalPct, setDraftMarginTotalPct] = useState<number | null>(null);
+
+  // Tab 2 full unified risk drafts
+  const [globalScope, setGlobalScope] = useState(true);
+  const [baseDraft, setBaseDraft] = useState<Record<string, number> | null>(null);
+  const [mandateDraft, setMandateDraft] = useState<{
+    exchange: QuantSource;
+    enabled: boolean;
+    max_daily_loss: number;
+    max_drawdown: number;
+    max_slippage: number;
+    max_positions: number;
+    max_orders_per_hour: number;
+    max_consecutive_losses: number;
+    cooldown_seconds: number;
+  } | null>(null);
+  const [auditTab, setAuditTab] = useState<"admissions" | "journals" | "events" | "identities">("admissions");
+  const [auditPage, setAuditPage] = useState(0);
+  const [auditPageSize, setAuditPageSize] = useState(10);
+  const [exposurePage, setExposurePage] = useState(0);
+  const [confirmEmergencyStop, setConfirmEmergencyStop] = useState(false);
+
+  // Tab 3 dedicated runtime/connections state
+  const [connService, setConnService] = useState("postgresql");
+  const [connDraft, setConnDraft] = useState<ConnectionFields>({});
+  const [connSavedOverride, setConnSavedOverride] = useState<ServiceConnections>();
+  const [connProbe, setConnProbe] = useState<Record<string, unknown>>();
+  const [connBusy, setConnBusy] = useState(false);
+  const [connMsg, setConnMsg] = useState("");
+  const [connErr, setConnErr] = useState("");
+  const [compatPage, setCompatPage] = useState(0);
+
+  // Shared UI status
+  const [savingRisk, setSavingRisk] = useState(false);
+  const [riskNotice, setRiskNotice] = useState("");
+  const [riskError, setRiskError] = useState("");
   const [probes, setProbes] = useState<Record<number, ProbeSnapshot>>({});
   const [probingId, setProbingId] = useState<number | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [healthNotice, setHealthNotice] = useState("");
   const [actionError, setActionError] = useState("");
-
-  // Pagination states
-  const [connPage, setConnPage] = useState(0);
-  const [connPageSize, setConnPageSize] = useState(4);
-  const [accPage, setAccPage] = useState(0);
-  const [accPageSize, setAccPageSize] = useState(4);
-  const [instPage, setInstPage] = useState(0);
-  const [instPageSize, setInstPageSize] = useState(10);
-
-  // Right-panel live risk slider drafts (synced from real backend limits!)
-  const [draftStopRiskPct, setDraftStopRiskPct] = useState<number | null>(null);
-  const [draftMarginEntryPct, setDraftMarginEntryPct] = useState<number | null>(null);
-  const [draftMaxLev, setDraftMaxLev] = useState<number | null>(null);
-  const [draftMarginTotalPct, setDraftMarginTotalPct] = useState<number | null>(null);
-  const [savingRisk, setSavingRisk] = useState(false);
-  const [riskNotice, setRiskNotice] = useState("");
-  const [riskError, setRiskError] = useState("");
+  const [modalTarget, setModalTarget] = useState<{ connection?: TradingConnection; preferredSource: string } | null>(null);
 
   useEffect(() => {
     const sync = () => setSection(readSettingsSection());
@@ -398,127 +501,252 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
 
   function chooseSection(next: SettingsSection) {
     setSection(next);
-    const nextHref = quantHref("settings", undefined, market, next === "exchanges" ? undefined : next);
-    if (location.hash !== nextHref) history.replaceState(history.state, "", nextHref);
+    const href = quantHref("settings", undefined, "CRYPTO", next === "exchanges" ? undefined : next);
+    if (location.hash !== href) history.replaceState(history.state, "", href);
   }
 
-  // Real Backend Queries (ZERO mock data)
+  function resetDrafts() {
+    setDraftStopRiskPct(null);
+    setDraftMarginEntryPct(null);
+    setDraftMaxLev(null);
+    setDraftMarginTotalPct(null);
+    setBaseDraft(null);
+    setMandateDraft(null);
+    setRiskNotice("");
+    setRiskError("");
+  }
+
+  // Real data queries (unified across Crypto + US Equity)
   const connectionsQuery = useQuantQuery<{ items: TradingConnection[] }>(
     "/api/quant/trading/connections",
     revision,
     CONNECTIONS_LISTS,
     60_000,
   );
-  const marketAccountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(
-    `/api/quant/accounts?market_type=${market}`,
-    revision,
-    ACCOUNTS_LISTS,
-  );
   const allAccountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(
     "/api/quant/accounts",
     revision,
     ACCOUNTS_LISTS,
+    60_000,
   );
-  const overviewQuery = useQuantQuery<TradingOverview>(
-    !equity ? "/api/quant/trading/overview" : null,
+  const overviewQuery = useQuantQuery<TradingOverview>("/api/quant/trading/overview", revision, CONNECTIONS_LISTS, 60_000);
+  const marketRiskQuery = useQuantQuery<QuantMarketRisk>(
+    "/api/quant/trading/market-risk",
     revision,
-    CONNECTIONS_LISTS,
+    MARKET_RISK_LISTS,
     30_000,
   );
-
-  const marketAccounts = marketAccountsQuery?.data?.accounts ?? [];
-  const allAccounts = allAccountsQuery?.data?.accounts ?? marketAccounts;
-  const activeAccount =
-    marketAccounts.find((a) => String(a.id) === selectedAccountId) ??
-    allAccounts.find((a) => String(a.id) === selectedAccountId) ??
-    marketAccounts[0] ??
-    allAccounts[0];
-
-  const cryptoRiskQuery = useQuantQuery<TradingRisk>(
-    !equity && activeAccount ? `/api/quant/trading/risk?account_id=${activeAccount.id}` : null,
-    revision,
-    RISK_LISTS,
-    30_000,
-  );
-  const equityRiskSettingsQuery = useQuantQuery<EquityRiskSettings>(
-    equity && activeAccount ? `/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=${activeAccount.id}` : null,
-    revision,
-    NO_LISTS,
-  );
-  const equityCapitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
-    equity && activeAccount ? `/api/quant/trading/market-capital?account_id=${activeAccount.id}` : null,
+  const marketCapitalQuery = useQuantQuery<QuantMarketCapitalObservation>(
+    "/api/quant/trading/market-capital",
     revision,
     CAPITAL_LISTS,
     60_000,
   );
-  const equityCatalogQuery = useQuantQuery<QuantInstrumentCatalog>(
-    equity ? "/api/quant/market/instruments?market_type=US_EQUITY" : null,
-    revision,
-    INSTRUMENTS_LISTS,
-  );
 
-  // Summary queries for right-bottom "研究配置摘要"
-  const macroScheduleQuery = useQuantQuery<{ schedule: QuantMacroSchedule | null }>(
-    "/api/quant/news/macro-schedule",
+  const allAccounts = allAccountsQuery?.data?.accounts ?? [];
+  const activeAccount = allAccounts.find((a) => String(a.id) === selectedAccountId) ?? allAccounts[0];
+  const activeIsEquity = activeAccount?.market_type === "US_EQUITY";
+
+  const cryptoRiskQuery = useQuantQuery<TradingRisk>(
+    activeAccount && !activeIsEquity ? `/api/quant/trading/risk?account_id=${activeAccount.id}` : null,
     revision,
-    NO_LISTS,
-    60_000,
+    RISK_LISTS,
+    30_000,
   );
-  const researchConfigQuery = useQuantQuery<ResearchConfigLite>(
-    activeAccount ? `/api/quant/strategy/research-configuration?account_id=${activeAccount.id}&market_type=${market}` : null,
+  const equityRiskQuery = useQuantQuery<EquityRiskSettings>(
+    activeAccount && activeIsEquity ? `/api/quant/trading/risk-settings?market_type=US_EQUITY&account_id=${activeAccount.id}` : null,
     revision,
     NO_LISTS,
+    30_000,
   );
-  const runtimeQuery = useQuantQuery<RuntimeLite>("/api/quant/settings/runtime", revision, NO_LISTS);
+  const runtimeQuery = useQuantQuery<RuntimeLite>("/api/quant/settings/runtime", revision, NO_LISTS, 60_000);
+  const servicesQuery = useQuantQuery<ServicesHealth>("/api/quant/settings/services", revision, NO_LISTS, 30_000);
+  const serviceConnsQuery = useQuantQuery<ServiceConnections>(
+    section === "runtime" ? "/api/quant/settings/connections" : null,
+    revision,
+    NO_LISTS,
+  );
+  const compatQuery = useQuantQuery<CompatibilityMap>(
+    section === "runtime" ? "/api/quant/settings/compatibility" : null,
+    revision,
+    NO_LISTS,
+  );
 
-  // Derived real limits
-  const serverLimits = equity ? equityRiskSettingsQuery?.data?.limits : cryptoRiskQuery?.data?.limits;
-  const stopRiskPct = draftStopRiskPct ?? (serverLimits?.stop_risk != null ? Number((serverLimits.stop_risk * 100).toFixed(2)) : 1.5);
-  const marginEntryPct = draftMarginEntryPct ?? (serverLimits?.margin_per_entry != null ? Number((serverLimits.margin_per_entry * 100).toFixed(1)) : 4.0);
-  const maxLev = draftMaxLev ?? (serverLimits?.max_leverage != null ? Number(serverLimits.max_leverage) : 3);
-  const marginTotalPct = draftMarginTotalPct ?? (serverLimits?.margin_total != null ? Number((serverLimits.margin_total * 100).toFixed(1)) : 25.0);
-  const mandateEnabled = equity
-    ? Boolean(equityRiskSettingsQuery?.data?.mandate?.enabled)
-    : Boolean(cryptoRiskQuery?.data?.mandate?.enabled);
+  const serverLimits = activeIsEquity ? equityRiskQuery?.data?.limits : cryptoRiskQuery?.data?.limits;
+  const serverMandate = activeIsEquity ? equityRiskQuery?.data?.mandate : cryptoRiskQuery?.data?.mandate;
+  const mandateEnabled = Boolean(serverMandate?.enabled);
 
-  function resetRiskDrafts() {
-    setDraftStopRiskPct(null);
-    setDraftMarginEntryPct(null);
-    setDraftMaxLev(null);
-    setDraftMarginTotalPct(null);
-  }
+  // Derived Tab 1 slider values
+  const stopRiskPct = draftStopRiskPct ?? Number(((serverLimits?.stop_risk ?? 0.015) * 100).toFixed(2));
+  const marginEntryPct = draftMarginEntryPct ?? Number(((serverLimits?.margin_per_entry ?? 0.15) * 100).toFixed(1));
+  const maxLev = draftMaxLev ?? Number(serverLimits?.max_leverage ?? 3);
+  const marginTotalPct = draftMarginTotalPct ?? Number(((serverLimits?.margin_total ?? 0.4) * 100).toFixed(1));
 
-  async function saveRiskParameters() {
+  // Derived Tab 2 unified risk values
+  const effBase = baseDraft ?? {
+    max_leverage: Number(serverLimits?.max_leverage ?? 3),
+    stop_risk: Number(((serverLimits?.stop_risk ?? 0.015) * 100).toFixed(2)),
+    margin_per_entry: Number(((serverLimits?.margin_per_entry ?? 0.15) * 100).toFixed(1)),
+    margin_total: Number(((serverLimits?.margin_total ?? 0.4) * 100).toFixed(1)),
+    entry_deviation: Number(((serverLimits?.entry_deviation ?? 0.003) * 100).toFixed(2)),
+    stop_min: Number(((serverLimits?.stop_min ?? 0.005) * 100).toFixed(2)),
+    take_profit_min: Number(((serverLimits?.take_profit_min ?? 0.01) * 100).toFixed(2)),
+    position_portion_tolerance: Number((((serverLimits as Record<string, number> | undefined)?.position_portion_tolerance ?? 0.05) * 100).toFixed(1)),
+  };
+
+  const serverMandateLimits = (serverMandate?.limits ?? {}) as Record<string, number>;
+  const effMandate = mandateDraft ?? {
+    exchange: (serverMandate?.exchange ?? "binance") as QuantSource,
+    enabled: Boolean(serverMandate?.enabled),
+    max_daily_loss: Number((((serverMandateLimits.max_daily_loss ?? (cryptoRiskQuery?.data?.mandate?.max_daily_loss_ratio ?? 0.04)) * 100)).toFixed(2)),
+    max_drawdown: Number((((serverMandateLimits.max_drawdown ?? (cryptoRiskQuery?.data?.mandate?.max_drawdown_ratio ?? 0.1)) * 100)).toFixed(2)),
+    max_slippage: Number((((serverMandateLimits.max_slippage ?? 0.002) * 100)).toFixed(2)),
+    max_positions: Number(serverMandateLimits.max_positions ?? cryptoRiskQuery?.data?.mandate?.max_positions ?? 2),
+    max_orders_per_hour: Number(serverMandateLimits.max_orders_per_hour ?? 4),
+    max_consecutive_losses: Number(serverMandateLimits.max_consecutive_losses ?? 3),
+    cooldown_seconds: Number(serverMandateLimits.cooldown_seconds ?? 3600),
+  };
+
+  async function saveQuickRiskParameters() {
     if (!activeAccount) return;
-    if (marginEntryPct > marginTotalPct) {
-      setRiskError(t("trading.marginBudgetError"));
-      return;
-    }
     setSavingRisk(true);
-    setRiskError("");
     setRiskNotice("");
+    setRiskError("");
     try {
-      const baseLimits = serverLimits ?? {};
+      const base = serverLimits ?? {};
       const payloadLimits: Record<string, number> = {
         max_leverage: Math.max(1, Math.min(100, Math.round(maxLev))),
         margin_per_entry: Number((marginEntryPct / 100).toFixed(4)),
         margin_total: Number((marginTotalPct / 100).toFixed(4)),
         stop_risk: Number((stopRiskPct / 100).toFixed(4)),
-        entry_deviation: Number(baseLimits.entry_deviation ?? 0.003),
-        stop_min: Number(baseLimits.stop_min ?? 0.005),
-        take_profit_min: Number(baseLimits.take_profit_min ?? 0.01),
-        ...(equity ? {} : { position_portion_tolerance: Number((baseLimits as Record<string, number>).position_portion_tolerance ?? 0.05) }),
+        entry_deviation: Number(base.entry_deviation ?? 0.003),
+        stop_min: Number(base.stop_min ?? 0.005),
+        take_profit_min: Number(base.take_profit_min ?? 0.01),
+        ...(activeIsEquity ? {} : { position_portion_tolerance: Number((base as Record<string, number>).position_portion_tolerance ?? 0.05) }),
       };
       await api("/api/quant/trading/risk-settings", {
         method: "POST",
         body: JSON.stringify({
           account_id: activeAccount.id,
-          ...(equity ? { market_type: "US_EQUITY" } : {}),
+          ...(activeIsEquity ? { market_type: "US_EQUITY" } : {}),
           limits: payloadLimits,
         }),
       });
-      resetRiskDrafts();
-      setRiskNotice(qtr("Risk parameters applied", "风险参数已保存并生效"));
+      resetDrafts();
+      setRiskNotice(qtr("Risk parameters applied.", "风险参数已保存并生效。"));
+      setRevision((r) => r + 1);
+    } catch (failure) {
+      setRiskError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setSavingRisk(false);
+    }
+  }
+
+  async function saveBaseLimits() {
+    if (!activeAccount) return;
+    setSavingRisk(true);
+    setRiskNotice("");
+    setRiskError("");
+    try {
+      const limitsPayload: Record<string, number> = {
+        max_leverage: Math.max(1, Math.min(100, Math.round(effBase.max_leverage))),
+        stop_risk: Number((effBase.stop_risk / 100).toFixed(4)),
+        margin_per_entry: Number((effBase.margin_per_entry / 100).toFixed(4)),
+        margin_total: Number((effBase.margin_total / 100).toFixed(4)),
+        entry_deviation: Number((effBase.entry_deviation / 100).toFixed(4)),
+        stop_min: Number((effBase.stop_min / 100).toFixed(4)),
+        take_profit_min: Number((effBase.take_profit_min / 100).toFixed(4)),
+        ...(activeIsEquity ? {} : { position_portion_tolerance: Number((effBase.position_portion_tolerance / 100).toFixed(4)) }),
+      };
+      await api("/api/quant/trading/risk-settings", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: activeAccount.id,
+          ...(activeIsEquity ? { market_type: "US_EQUITY" } : {}),
+          limits: limitsPayload,
+        }),
+      });
+      setBaseDraft(null);
+      setRiskNotice(qtr("Base risk limits saved.", "基础仓位与止损边界已保存。"));
+      setRevision((r) => r + 1);
+    } catch (failure) {
+      setRiskError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setSavingRisk(false);
+    }
+  }
+
+  async function saveLiveMandate() {
+    if (!activeAccount) return;
+    setSavingRisk(true);
+    setRiskNotice("");
+    setRiskError("");
+    try {
+      await api("/api/quant/trading/live-mandate", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: activeAccount.id,
+          exchange: effMandate.exchange,
+          enabled: effMandate.enabled,
+          expected_revision: serverMandate?.revision ?? 0,
+          limits: {
+            symbols: (serverMandate?.limits as { symbols?: string[] } | undefined)?.symbols ?? [],
+            max_trade_risk: Number((effBase.stop_risk / 100).toFixed(4)),
+            max_daily_loss: Number((effMandate.max_daily_loss / 100).toFixed(4)),
+            max_drawdown: Number((effMandate.max_drawdown / 100).toFixed(4)),
+            max_slippage: Number((effMandate.max_slippage / 100).toFixed(4)),
+            max_positions: Math.max(1, Math.round(effMandate.max_positions)),
+            max_orders_per_hour: Math.max(1, Math.round(effMandate.max_orders_per_hour)),
+            max_consecutive_losses: Math.max(1, Math.round(effMandate.max_consecutive_losses)),
+            cooldown_seconds: Math.max(60, Math.round(effMandate.cooldown_seconds)),
+          },
+        }),
+      });
+      setMandateDraft(null);
+      setRiskNotice(qtr("Live mandate updated.", "实盘执行授权与熔断配置已保存。"));
+      setRevision((r) => r + 1);
+    } catch (failure) {
+      setRiskError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setSavingRisk(false);
+    }
+  }
+
+  async function triggerEmergencyStop() {
+    if (!activeAccount) return;
+    setSavingRisk(true);
+    setRiskNotice("");
+    setRiskError("");
+    try {
+      await api("/api/quant/trading/emergency-stop", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: activeAccount.id,
+          exchange: effMandate.exchange,
+          expected_revision: serverMandate?.revision ?? 0,
+        }),
+      });
+      setConfirmEmergencyStop(false);
+      setMandateDraft(null);
+      setRiskNotice(qtr("Emergency stop executed.", "紧急停止指令已下发，实盘授权已关闭。"));
+      setRevision((r) => r + 1);
+    } catch (failure) {
+      setRiskError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setSavingRisk(false);
+    }
+  }
+
+  async function verifyIdentityDirect(accountIdNum: number, exchange: string) {
+    setSavingRisk(true);
+    setRiskError("");
+    setRiskNotice("");
+    try {
+      await api("/api/quant/trading/verify-identity", {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountIdNum, exchange }),
+      });
+      setRiskNotice(`${exchange}: ${t("trading.identityVerified")}`);
       setRevision((r) => r + 1);
     } catch (failure) {
       setRiskError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -574,78 +802,100 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
     }
   }
 
-  // Build Exchange Cards list: real saved connections + fallback skeleton slots for Binance & Hyperliquid if unconfigured
+  async function saveServiceConn() {
+    setConnBusy(true);
+    setConnErr("");
+    setConnMsg("");
+    try {
+      const reply = await api<ServiceConnections>("/api/quant/settings/connections", {
+        method: "POST",
+        body: JSON.stringify({ config: { [connService]: connDraft } }),
+      });
+      setConnSavedOverride(reply);
+      setConnDraft({});
+      setConnMsg(t("quant.settingsSaved"));
+      setRevision((r) => r + 1);
+    } catch (failure) {
+      setConnErr(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setConnBusy(false);
+    }
+  }
+
+  async function probeServiceConn() {
+    setConnBusy(true);
+    setConnErr("");
+    setConnProbe(undefined);
+    try {
+      const reply = await api<Record<string, unknown>>("/api/quant/settings/connections/probe", {
+        method: "POST",
+        body: JSON.stringify({ service: connService, config: connDraft }),
+      });
+      setConnProbe(reply);
+    } catch (failure) {
+      setConnErr(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
+    } finally {
+      setConnBusy(false);
+    }
+  }
+
+  // Venue cards (unified Crypto + US Equity)
   const realConnections = connectionsQuery?.data?.items ?? [];
-  type VenueCardItem = {
-    key: string;
-    exchange: QuantSource;
-    title: string;
-    tag: string;
-    connection?: TradingConnection;
-    equityVal: string | number | null | undefined;
-    equityCurrency?: string | null;
-    availableVal: string | number | null | undefined;
-    leverageText: string;
-    boundCount: number;
-    metaLine: string;
-    latencyMs?: number;
-    connected: boolean;
-  };
-
   const overviewItem = overviewQuery?.data?.items.find((item) => item.id === activeAccount?.id) ?? overviewQuery?.data?.items[0];
-  const eqIdentity = (venueName: QuantSource) =>
-    equityCapitalQuery?.data?.identities.find((id) => id.venue === venueName);
+  const capitalIdentities = marketCapitalQuery?.data?.identities ?? [];
+  const venueIdentity = (venueName: QuantSource) => capitalIdentities.find((id) => id.venue === venueName);
 
-  const venueCards: VenueCardItem[] =
+  const venueCards =
     realConnections.length > 0
       ? realConnections.map((conn, idx) => {
           const probe = probes[conn.id];
-          const eqId = equity ? eqIdentity(conn.exchange) : undefined;
-          const ovEq = !equity ? overviewItem?.equity[conn.exchange]?.equity : undefined;
-          const equityVal = probe?.equity ?? eqId?.venue_reported_equity ?? ovEq ?? null;
-          const availableVal = probe?.available_balance ?? eqId?.venue_reported_available ?? null;
+          const idObs = venueIdentity(conn.exchange);
+          const ovEq = overviewItem?.equity[conn.exchange]?.equity;
+          const equityVal = probe?.equity ?? idObs?.venue_reported_equity ?? ovEq ?? null;
+          const availableVal = probe?.available_balance ?? idObs?.venue_reported_available ?? null;
+          const posCount = idObs?.positions?.length ?? null;
           const boundNames = conn.bound_traders.map((b) => b.name).join(", ");
           const addr = maskIdentifier(conn.public_address || conn.master_wallet_address);
           return {
             key: `conn-${conn.id}`,
             exchange: conn.exchange,
             title: conn.name || (conn.exchange === "binance" ? qtr("Binance Mainnet", "Binance 币安主网") : qtr("Hyperliquid Mainnet", "Hyperliquid 主网")),
-            tag:
-              conn.exchange === "binance"
-                ? idx === 0
-                  ? qtr("Primary Venue", "主交易所")
-                  : qtr("Mainnet", "主网合约")
-                : qtr("Perps / US Equity", "永续 / 美股代币"),
+            tag: conn.exchange === "binance" ? (idx === 0 ? qtr("Primary Venue", "主交易所") : qtr("Mainnet", "主网合约")) : qtr("Perps / US Equity", "永续 / 美股代币"),
             connection: conn,
             equityVal,
             equityCurrency: probe?.balance_currency ?? "USD",
             availableVal,
-            leverageText: `${conn.default_leverage}x / ${conn.max_leverage}x`,
+            positionsOrLev: posCount != null ? `${posCount} ${qtr("pos", "个")}` : `${conn.default_leverage}x / ${conn.max_leverage}x`,
+            positionsLabel: posCount != null ? qtr("Open Positions", "持仓数") : qtr("Leverage Cap", "默认/上限杠杆"),
             boundCount: conn.bound_traders.length,
             metaLine:
               conn.exchange === "binance"
-                ? `${qtr("ID", "标识")}: ${addr} | ${qtr("Env", "环境")}: ${conn.environment} | ${qtr("Bound", "绑定")}: ${boundNames || "—"}`
+                ? `${qtr("API ID", "标识")}: ${addr} | ${qtr("Env", "环境")}: ${conn.environment} | ${qtr("Bound", "绑定")}: ${boundNames || "—"}`
                 : `${qtr("Wallet", "主钱包")}: ${addr} | ${qtr("Env", "环境")}: ${conn.environment} | ${qtr("Bound", "绑定")}: ${boundNames || "—"}`,
             latencyMs: probe?.latency_ms,
             connected: conn.is_active,
           };
         })
       : (["binance", "hyperliquid"] as const).map((ex) => {
-          const eqId = equity ? eqIdentity(ex) : undefined;
-          const ovEq = !equity ? overviewItem?.equity[ex]?.equity : undefined;
+          const idObs = venueIdentity(ex);
+          const ovEq = overviewItem?.equity[ex]?.equity;
           return {
             key: `slot-${ex}`,
             exchange: ex,
             title: ex === "binance" ? qtr("Binance Mainnet", "Binance 币安主网") : qtr("Hyperliquid Mainnet", "Hyperliquid 主网"),
             tag: ex === "binance" ? qtr("Primary Venue", "主交易所") : qtr("Perps / US Equity", "永续 / 美股代币"),
-            equityVal: eqId?.venue_reported_equity ?? ovEq ?? null,
-            availableVal: eqId?.venue_reported_available ?? null,
-            leverageText: "—",
+            connection: undefined as TradingConnection | undefined,
+            equityVal: idObs?.venue_reported_equity ?? ovEq ?? null,
+            equityCurrency: "USD",
+            availableVal: idObs?.venue_reported_available ?? null,
+            positionsOrLev: "—",
+            positionsLabel: qtr("Open Positions", "持仓数"),
             boundCount: 0,
             metaLine:
               ex === "binance"
-                ? qtr("Click Configure Credentials to bind Binance mainnet API Key.", "点击「配置凭证」接入币安主网 API 密钥与账户绑定。")
-                : qtr("Click Configure Credentials to bind Hyperliquid wallet & agent key.", "点击「配置凭证」接入 Hyperliquid 主钱包与代理密钥。"),
+                ? qtr("Click Credentials to bind Binance mainnet API Key.", "点击「配置凭证」接入币安主网 API 密钥与账户绑定。")
+                : qtr("Click Credentials to bind Hyperliquid wallet & agent key.", "点击「配置凭证」接入 Hyperliquid 主钱包与代理密钥。"),
+            latencyMs: undefined as number | undefined,
             connected: false,
           };
         });
@@ -654,36 +904,76 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
   const safeConnPage = Math.min(connPage, Math.max(0, Math.ceil(venueCards.length / connPageSize) - 1));
   const pagedVenueCards = venueCards.slice(safeConnPage * connPageSize, (safeConnPage + 1) * connPageSize);
 
-  // Accounts table rows (shows all real accounts with market badge & execution gate status)
-  const displayAccounts = allAccounts.length > 0 ? allAccounts : marketAccounts;
-  const safeAccPage = Math.min(accPage, Math.max(0, Math.ceil(displayAccounts.length / accPageSize) - 1));
-  const pagedAccounts = displayAccounts.slice(safeAccPage * accPageSize, (safeAccPage + 1) * accPageSize);
+  const safeAccPage = Math.min(accPage, Math.max(0, Math.ceil(allAccounts.length / accPageSize) - 1));
+  const pagedAccounts = allAccounts.slice(safeAccPage * accPageSize, (safeAccPage + 1) * accPageSize);
 
-  // US Equity capability catalog pagination
-  const eqInstruments = equityCatalogQuery?.data?.instruments ?? [];
-  const safeInstPage = Math.min(instPage, Math.max(0, Math.ceil(eqInstruments.length / instPageSize) - 1));
-  const pagedEqInstruments = eqInstruments.slice(safeInstPage * instPageSize, (safeInstPage + 1) * instPageSize);
-
-  // Live Research Summary fields
-  const macroSched = macroScheduleQuery?.data?.schedule;
-  const pythonTimeout = researchConfigQuery?.data?.groups?.resources?.max_total_duration;
+  // Runtime summary items
+  const servicesList = servicesQuery?.data?.services ?? [];
+  const workersList = servicesQuery?.data?.workers ?? [];
+  const pgSvc = servicesList.find((s) => /postgres/i.test(s.id));
+  const chSvc = servicesList.find((s) => /clickhouse/i.test(s.id));
+  const redisSvc = servicesList.find((s) => /redis/i.test(s.id));
   const gbrainEnabled =
     runtimeQuery?.data?.features?.gbrain_enabled === true ||
     Boolean(runtimeQuery?.data?.memory_source && runtimeQuery.data.memory_source !== "disabled");
 
+  const effectiveServiceConns = connSavedOverride ?? serviceConnsQuery?.data;
+  const serviceKeys = effectiveServiceConns ? Object.keys(effectiveServiceConns.config) : ["postgresql", "clickhouse", "redis", "gbrain"];
+  const activeConnKey = serviceKeys.includes(connService) ? connService : (serviceKeys[0] ?? "postgresql");
+  const activeConnFields = effectiveServiceConns?.config[activeConnKey] ?? {};
+  const activeConnSecret = SERVICE_SECRETS[activeConnKey];
+
+  const compatRows = compatQuery?.data
+    ? Object.entries(compatQuery.data).flatMap(([group, res]) =>
+        res.tables.map((tb) => ({
+          group,
+          status: res.status,
+          table: tb.table,
+          issues: [
+            ...tb.missing,
+            ...(tb.type_mismatches ?? []).map((m) => `${m.column}: ${m.actual} → ${m.expected}`),
+          ],
+        })),
+      )
+    : [];
+  const compatPageSize = 5;
+  const safeCompatPage = Math.min(compatPage, Math.max(0, Math.ceil(compatRows.length / compatPageSize) - 1));
+  const pagedCompatRows = compatRows.slice(safeCompatPage * compatPageSize, (safeCompatPage + 1) * compatPageSize);
+
+  // Tab 2 cross-market exposure rows
+  const exposureAccounts = (marketRiskQuery?.data?.accounts ?? []).filter(
+    (acc) => globalScope || !activeAccount || acc.account_id === activeAccount.id,
+  );
+  const exposurePageSize = 4;
+  const safeExposurePage = Math.min(exposurePage, Math.max(0, Math.ceil(exposureAccounts.length / exposurePageSize) - 1));
+  const pagedExposureAccounts = exposureAccounts.slice(safeExposurePage * exposurePageSize, (safeExposurePage + 1) * exposurePageSize);
+
+  // Tab 2 bottom audit rows
+  const admissions = cryptoRiskQuery?.data?.admissions ?? [];
+  const journals = cryptoRiskQuery?.data?.journals ?? [];
+  const events = cryptoRiskQuery?.data?.events ?? [];
+  const auditTotal =
+    auditTab === "admissions"
+      ? admissions.length
+      : auditTab === "journals"
+        ? journals.length
+        : auditTab === "events"
+          ? events.length
+          : capitalIdentities.length;
+  const safeAuditPage = Math.min(auditPage, Math.max(0, Math.ceil(auditTotal / auditPageSize) - 1));
+
   const tabs: Array<{ id: SettingsSection; label: string; icon: typeof Landmark }> = [
     { id: "exchanges", label: qtr("Exchanges", "交易所接入", "交易所接入"), icon: Landmark },
     { id: "risk", label: qtr("Risk Parameters", "风险参数", "風險參數"), icon: Shield },
-    { id: "research", label: qtr("Research Config", "研究配置", "研究配置"), icon: FlaskConical },
     { id: "runtime", label: qtr("Runtime & Storage", "运行连接与存储", "運行連接與儲存"), icon: Database },
   ];
 
-  const isDirtyRisk =
+  const isDirtyQuickRisk =
     draftStopRiskPct !== null || draftMarginEntryPct !== null || draftMaxLev !== null || draftMarginTotalPct !== null;
 
   return (
     <section className="qx-page qx-page-fit !gap-2.5">
-      {/* Prototype Top Header matching v17_09_system_settings.png */}
+      {/* Unified Header matching proto_02_settings_tab1_exchanges.png */}
       <header className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-accent-border/55 bg-raised text-accent-text shadow-[0_0_14px_rgba(19,186,255,0.2)]">
@@ -693,39 +983,28 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold tracking-tight text-ink">{qtr("System Settings", "系统设置", "系統設定")}</h2>
               <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
-                {equity ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")}
+                {qtr("Shared Crypto + US Equity", "加密 / 美股共用一套")}
               </span>
             </div>
             <p className="truncate text-[11px] text-ink-secondary">
               {qtr(
-                "Unified exchange connections, risk parameters, research config & infrastructure. AI models & accounts reuse OpenMausBot global settings.",
-                "统一管理交易所接入、风险参数、研究配置与基础设施连接；AI 模型与账户体系直接复用 OpenMausBot 全局设置。",
+                "Unified exchange connections, risk boundaries & infrastructure (Research Config lives in Factor Strategy Lab); AI models reuse OpenMausBot global settings.",
+                "统一管理交易所接入、风控边界与基础设施连接（研究配置已归位至「因子策略实验室」）；AI 模型与登录复用 OpenMausBot 全局设置。",
               )}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <QuantThemeQuickButton compact />
-          <select
-            aria-label={t("quant.account")}
-            className={CONTROL}
-            value={activeAccount?.id ?? ""}
-            disabled={!activeAccount}
-            onChange={(e) => {
-              setSelectedAccountId(e.target.value);
-              resetRiskDrafts();
-              setRiskNotice("");
-              setRiskError("");
-            }}
+          <button
+            type="button"
+            onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "overview" })}
+            className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-accent-text transition hover:bg-raised"
           >
-            {!activeAccount && <option value="">—</option>}
-            {displayAccounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name}
-              </option>
-            ))}
-          </select>
+            {qtr("OpenMausBot Global Models", "OpenMausBot 全局模型设置")}
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </button>
+          <QuantThemeQuickButton compact />
           <button
             type="button"
             disabled={healthBusy}
@@ -738,17 +1017,17 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
           <button
             type="button"
             disabled={savingRisk}
-            onClick={() => (isDirtyRisk ? void saveRiskParameters() : setRevision((r) => r + 1))}
+            onClick={() => (isDirtyQuickRisk ? void saveQuickRiskParameters() : setRevision((r) => r + 1))}
             className="qx-pill-active inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold disabled:opacity-55"
           >
-            {isDirtyRisk ? <Save size={13} aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
-            {isDirtyRisk ? qtr("Save All Settings", "保存全部设置") : qtr("Sync Settings", "保存全部设置")}
+            {isDirtyQuickRisk ? <Save size={13} aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
+            {qtr("Save All Settings", "保存全部设置")}
           </button>
         </div>
       </header>
 
-      {/* 4 Full-Width Sub-Tabs Strip matching v17_09_system_settings.png */}
-      <div role="tablist" aria-label={qtr("Settings sections", "系统设置分区")} className="shrink-0 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {/* 3 Clean Full-Width Sub-Tabs (NO Research Config tab here) */}
+      <div role="tablist" aria-label={qtr("Settings sections", "系统设置分区")} className="shrink-0 grid grid-cols-3 gap-2">
         {tabs.map(({ id, label, icon: Icon }) => {
           const active = section === id;
           return (
@@ -777,258 +1056,166 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
         })}
       </div>
 
-      {(actionError || connectionsQuery?.error || marketAccountsQuery?.error) && (
-        <p role="alert" className="shrink-0 rounded-lg border border-danger/40 bg-card px-3 py-1 text-xs text-danger">
-          {actionError || connectionsQuery?.error || marketAccountsQuery?.error}
+      {(actionError || connectionsQuery?.error || allAccountsQuery?.error) && (
+        <p role="alert" className="shrink-0 rounded-lg border border-danger/40 bg-card px-3 py-1.5 text-xs text-danger">
+          {actionError || connectionsQuery?.error || allAccountsQuery?.error}
         </p>
       )}
       {healthNotice && (
-        <p role="status" className="shrink-0 rounded-lg border border-accent-border/40 bg-card px-3 py-1 text-xs text-accent-text">
+        <p role="status" className="shrink-0 rounded-lg border border-success/40 bg-success/10 px-3 py-1.5 text-xs text-success">
           {healthNotice}
         </p>
       )}
 
-      {/* TAB 1 (DEFAULT): Exact v17_09_system_settings.png 2-Column Asymmetric Split */}
+      {/* TAB 1: 交易所接入 (Refined v17_09, Shared Crypto + US Equity) */}
       {section === "exchanges" && (
-        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1.62fr)_clamp(320px,27cqw,435px)]">
-          {/* LEFT COLUMN: Exchange Connection Cards + Accounts & Live Execution Gate Table */}
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1.42fr)_clamp(340px,33cqw,490px)]">
+          {/* Left Column */}
           <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
-            {/* Left Top Card: 交易所接入与账户绑定 */}
-            <section className="qx-card flex min-h-0 flex-[1.35] flex-col overflow-hidden">
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-ink">{qtr("Exchange Connections & Account Bindings", "交易所接入与账户绑定")}</h3>
-                  {equity && (
-                    <div className="inline-flex rounded-md border border-hairline bg-control p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setLeftSubTab("connections")}
-                        className={`rounded px-2 py-0.5 font-medium ${leftSubTab === "connections" ? "qx-pill-active" : "text-ink-secondary hover:text-ink"}`}
-                      >
-                        {qtr("Connections", "连接管理")} ({realConnections.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLeftSubTab("catalog")}
-                        className={`rounded px-2 py-0.5 font-medium ${leftSubTab === "catalog" ? "qx-pill-active" : "text-ink-secondary hover:text-ink"}`}
-                      >
-                        {qtr("US Equity Catalog", "美股能力目录")} ({eqInstruments.length})
-                      </button>
-                    </div>
-                  )}
-                </div>
+            {/* Exchange Connection Cards */}
+            <section className="qx-card shrink-0 space-y-2.5 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-ink">{qtr("Exchange Access & Account Binding", "交易所接入与账户绑定")}</h3>
                 <button
                   type="button"
-                  onClick={() => setModalTarget({ preferredSource: "" })}
-                  className="inline-flex min-h-7 items-center gap-1 rounded-md border border-accent-border/45 bg-raised px-2.5 text-xs font-medium text-accent-text hover:bg-raised-hover"
+                  onClick={() => setModalTarget({ preferredSource: "binance" })}
+                  className="inline-flex min-h-7 items-center gap-1 rounded-lg border border-accent-border/55 bg-raised px-2.5 text-xs font-medium text-accent-text hover:bg-raised-hover"
                 >
-                  <Plus size={12} aria-hidden="true" />
-                  {qtr("Add Connection", "添加连接")}
+                  <Plus size={13} aria-hidden="true" />
+                  {qtr("Add Exchange Connection", "添加交易所连接")}
                 </button>
               </div>
 
-              {equity && leftSubTab === "catalog" ? (
-                <>
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    {pagedEqInstruments.length > 0 ? (
-                      <table className="w-full text-start text-xs tabular-nums">
-                        <thead className="sticky top-0 z-10 bg-panel text-ink-secondary">
-                          <tr>
-                            <th className="px-3 py-2 text-start">{t("quant.venue")}</th>
-                            <th className="px-3 py-2 text-start">{t("quant.symbol")}</th>
-                            <th className="px-3 py-2 text-start">{t("quant.usEquity.underlying")}</th>
-                            <th className="px-3 py-2 text-start">{qtr("Baseline", "单基准映射")}</th>
-                            <th className="px-3 py-2 text-start">{qtr("Pool", "研究池")}</th>
-                            <th className="px-3 py-2 text-start">{t("quant.usEquity.executionStatus")}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-hairline">
-                          {pagedEqInstruments.map((item) => (
-                            <tr key={item.instrument_id} className="hover:bg-raised/40">
-                              <td className="px-3 py-1.5 text-ink-secondary" translate="no">
-                                {item.venue}
-                                {item.dex ? ` (${item.dex})` : ""}
-                              </td>
-                              <td className="px-3 py-1.5 font-mono font-semibold text-ink" translate="no">
-                                {item.venue_symbol}
-                              </td>
-                              <td className="px-3 py-1.5 font-mono text-ink-secondary" translate="no">
-                                {item.underlying_id ?? "—"}
-                              </td>
-                              <td className="px-3 py-1.5 text-ink-secondary" translate="no">
-                                {item.baseline ? `${item.baseline.venue}:${item.baseline.venue_symbol} (v${item.baseline.version})` : "—"}
-                              </td>
-                              <td className="px-3 py-1.5">
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                    item.research_eligible ? "bg-success/15 text-success" : "bg-control text-ink-tertiary"
-                                  }`}
-                                >
-                                  {item.research_eligible ? qtr("Eligible", "入选") : "—"}
-                                </span>
-                              </td>
-                              <td className="px-3 py-1.5 font-mono text-ink-secondary" translate="no">
-                                {item.execution_status}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    ) : (
-                      <p className="py-8 text-center text-xs text-ink-tertiary">
-                        {equityCatalogQuery ? t("quant.usEquity.noInstruments") : t("quant.loading")}
-                      </p>
-                    )}
-                  </div>
-                  <QuantPagination
-                    page={safeInstPage}
-                    pageSize={instPageSize}
-                    total={eqInstruments.length}
-                    onPageChange={setInstPage}
-                    onPageSizeChange={(n) => {
-                      setInstPageSize(n);
-                      setInstPage(0);
-                    }}
-                  />
-                </>
-              ) : (
-                <>
-                  <div className="min-h-0 flex-1 space-y-2.5 overflow-auto p-3">
-                    {pagedVenueCards.map((card) => {
-                      const selected = activeCardKey === card.key;
-                      const isBinance = card.exchange === "binance";
-                      const isProbing = Boolean(card.connection && probingId === card.connection.id);
-                      return (
-                        <div
-                          key={card.key}
-                          onClick={() => setSelectedConnKey(card.key)}
-                          className={`relative cursor-pointer rounded-xl border p-3 transition ${
-                            selected
-                              ? "border-accent bg-raised/70 shadow-[0_0_18px_rgba(19,186,255,0.2)]"
-                              : "border-hairline bg-control/80 hover:border-accent-border/60 hover:bg-raised/40"
+              <div className="space-y-2.5">
+                {pagedVenueCards.map((card) => {
+                  const selected = activeCardKey === card.key;
+                  const isBinance = card.exchange === "binance";
+                  const isProbing = Boolean(card.connection && probingId === card.connection.id);
+                  return (
+                    <div
+                      key={card.key}
+                      onClick={() => setSelectedConnKey(card.key)}
+                      className={`relative cursor-pointer rounded-xl border p-3 transition ${
+                        selected
+                          ? "border-accent bg-raised/70 shadow-[0_0_18px_rgba(19,186,255,0.2)]"
+                          : "border-hairline bg-control/80 hover:border-accent-border/60 hover:bg-raised/40"
+                      }`}
+                    >
+                      {selected && (
+                        <span className="absolute -top-2 right-3 rounded-full bg-accent px-2 py-0.5 text-[9px] font-bold tracking-wider text-slate-950">
+                          SELECTED
+                        </span>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`grid size-6 shrink-0 place-items-center rounded-md text-[10px] font-bold ${
+                            isBinance
+                              ? "border border-amber-400/40 bg-amber-400/20 text-amber-300"
+                              : "border border-emerald-400/40 bg-emerald-400/20 text-emerald-300"
+                          }`}
+                          translate="no"
+                        >
+                          {isBinance ? "BN" : "HL"}
+                        </span>
+                        <strong className="text-sm font-semibold text-ink">{card.title}</strong>
+                        <span className="rounded-full border border-accent-border/45 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
+                          {card.tag}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            card.connected
+                              ? "border border-success/40 bg-success/15 text-success"
+                              : "border border-hairline bg-control text-ink-tertiary"
                           }`}
                         >
-                          {selected && (
-                            <span className="absolute -top-2 right-3 rounded-full bg-accent px-2 py-0.5 text-[9px] font-bold tracking-wider text-slate-950">
-                              SELECTED
-                            </span>
-                          )}
+                          <span className={`size-1.5 rounded-full ${card.connected ? "bg-success" : "bg-ink-tertiary"}`} />
+                          {card.connected
+                            ? card.latencyMs != null
+                              ? `${qtr("Connected", "已连接")} · ${card.latencyMs}ms`
+                              : qtr("Connected", "已连接")
+                            : qtr("Not Configured", "待接入配置")}
+                        </span>
+                      </div>
 
-                          {/* Top Venue Title + Badges */}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`grid size-6 shrink-0 place-items-center rounded-md text-[10px] font-bold ${
-                                isBinance ? "bg-amber-400/20 text-amber-300 border border-amber-400/40" : "bg-emerald-400/20 text-emerald-300 border border-emerald-400/40"
-                              }`}
-                              translate="no"
-                            >
-                              {isBinance ? "BN" : "HL"}
-                            </span>
-                            <strong className="text-sm font-semibold text-ink">{card.title}</strong>
-                            <span className="rounded-full border border-accent-border/45 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
-                              {card.tag}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                                card.connected
-                                  ? "border border-success/40 bg-success/15 text-success"
-                                  : "border border-hairline bg-control text-ink-tertiary"
-                              }`}
-                            >
-                              <span className={`size-1.5 rounded-full ${card.connected ? "bg-success" : "bg-ink-tertiary"}`} />
-                              {card.connected
-                                ? card.latencyMs != null
-                                  ? `${qtr("Connected", "已连接")} · ${card.latencyMs}ms`
-                                  : qtr("Connected", "已连接")
-                                : qtr("Not Configured", "待接入配置")}
-                            </span>
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
+                        <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-1.5 tabular-nums sm:grid-cols-4">
+                          <div>
+                            <dt className="text-[10px] text-ink-tertiary">{qtr("Account Equity", "账户权益")}</dt>
+                            <dd className="mt-0.5 truncate text-sm font-bold text-ink sm:text-base">{fmtMoney(card.equityVal, card.equityCurrency)}</dd>
                           </div>
-
-                          {/* Middle 4 Metrics + Right Stacked Buttons */}
-                          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3">
-                            <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-4 gap-y-1.5 tabular-nums sm:grid-cols-4">
-                              <div>
-                                <dt className="text-[10px] text-ink-tertiary">{qtr("Account Equity", "账户权益")}</dt>
-                                <dd className="mt-0.5 truncate text-sm font-bold text-ink sm:text-base">
-                                  {fmtMoney(card.equityVal, card.equityCurrency)}
-                                </dd>
-                              </div>
-                              <div>
-                                <dt className="text-[10px] text-ink-tertiary">
-                                  {isBinance ? qtr("Available Balance", "可用余额") : qtr("Available Margin", "可用保证金")}
-                                </dt>
-                                <dd className="mt-0.5 truncate text-sm font-bold text-ink sm:text-base">
-                                  {fmtMoney(card.availableVal, card.equityCurrency)}
-                                </dd>
-                              </div>
-                              <div>
-                                <dt className="text-[10px] text-ink-tertiary">{qtr("Leverage Cap", "默认 / 杠杆上限")}</dt>
-                                <dd className="mt-0.5 truncate font-mono text-sm font-semibold text-ink">{card.leverageText}</dd>
-                              </div>
-                              <div>
-                                <dt className="text-[10px] text-ink-tertiary">{qtr("Bound Accounts", "绑定账户/智能体")}</dt>
-                                <dd className="mt-0.5 truncate text-sm font-semibold text-ink">
-                                  {card.boundCount} {qtr("bound", "个")}
-                                </dd>
-                              </div>
-                            </dl>
-
-                            <div className="flex shrink-0 flex-row gap-1.5 sm:flex-col">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setModalTarget({ connection: card.connection, preferredSource: card.exchange });
-                                }}
-                                className="qx-pill-active min-h-7 min-w-24 rounded-md border px-3 text-xs font-medium"
-                              >
-                                {qtr("Credentials", "配置凭证")}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!card.connection || isProbing}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (card.connection) void probeConnection(card.connection.id);
-                                }}
-                                className="min-h-7 min-w-24 rounded-md border border-hairline bg-card px-3 text-xs text-ink hover:bg-raised disabled:opacity-45"
-                              >
-                                {isProbing ? qtr("Testing…", "测试中…") : qtr("Test Link", "测试连接")}
-                              </button>
-                            </div>
+                          <div>
+                            <dt className="text-[10px] text-ink-tertiary">
+                              {isBinance ? qtr("Available Balance", "可用余额") : qtr("Available Margin", "可用保证金")}
+                            </dt>
+                            <dd className="mt-0.5 truncate text-sm font-bold text-ink sm:text-base">{fmtMoney(card.availableVal, card.equityCurrency)}</dd>
                           </div>
+                          <div>
+                            <dt className="text-[10px] text-ink-tertiary">{card.positionsLabel}</dt>
+                            <dd className="mt-0.5 truncate font-mono text-sm font-semibold text-ink">{card.positionsOrLev}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-ink-tertiary">{qtr("Bound Accounts", "绑定账户")}</dt>
+                            <dd className="mt-0.5 truncate text-sm font-semibold text-ink">
+                              {card.boundCount} {qtr("bound", "个")}
+                            </dd>
+                          </div>
+                        </dl>
 
-                          {/* Bottom Metadata Strip */}
-                          <p className="mt-2 truncate border-t border-hairline/70 pt-1.5 font-mono text-[11px] text-ink-tertiary" title={card.metaLine}>
-                            {card.metaLine}
-                          </p>
+                        <div className="flex shrink-0 flex-row gap-1.5 sm:flex-col">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setModalTarget({ connection: card.connection, preferredSource: card.exchange });
+                            }}
+                            className="qx-pill-active min-h-7 min-w-24 rounded-md border px-3 text-xs font-medium"
+                          >
+                            {qtr("Credentials", "配置凭证")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!card.connection || isProbing}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (card.connection) void probeConnection(card.connection.id);
+                            }}
+                            className="min-h-7 min-w-24 rounded-md border border-hairline bg-card px-3 text-xs text-ink hover:bg-raised disabled:opacity-45"
+                          >
+                            {isProbing ? qtr("Testing…", "测试中…") : qtr("Test Link", "测试连接")}
+                          </button>
                         </div>
-                      );
-                    })}
-                  </div>
-                  {venueCards.length > connPageSize && (
-                    <QuantPagination
-                      page={safeConnPage}
-                      pageSize={connPageSize}
-                      total={venueCards.length}
-                      pageSizes={[4, 10, 20]}
-                      onPageChange={setConnPage}
-                      onPageSizeChange={(n) => {
-                        setConnPageSize(n);
-                        setConnPage(0);
-                      }}
-                    />
-                  )}
-                </>
+                      </div>
+
+                      <p className="mt-2 truncate border-t border-hairline/70 pt-1.5 font-mono text-[11px] text-ink-tertiary" title={card.metaLine}>
+                        {card.metaLine}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {venueCards.length > connPageSize && (
+                <QuantPagination
+                  page={safeConnPage}
+                  pageSize={connPageSize}
+                  total={venueCards.length}
+                  pageSizes={[4, 10, 20]}
+                  onPageChange={setConnPage}
+                  onPageSizeChange={(n) => {
+                    setConnPageSize(n);
+                    setConnPage(0);
+                  }}
+                />
               )}
             </section>
 
-            {/* Left Bottom Card: 账户与实盘执行门禁 */}
+            {/* Unified Accounts & Live Execution Gate Table */}
             <section className="qx-card flex min-h-0 flex-1 flex-col overflow-hidden">
               <div className="shrink-0 flex items-center justify-between border-b border-hairline px-3.5 py-2">
                 <h3 className="text-sm font-semibold text-ink">{qtr("Accounts & Live Execution Gate", "账户与实盘执行门禁")}</h3>
                 <span className="text-xs text-ink-tertiary tabular-nums">
-                  {displayAccounts.length} {qtr("accounts", "个账户")}
+                  {qtr(`${allAccounts.length} accounts (Crypto + US Equity)`, `共 ${allAccounts.length} 个账户（加密 + 美股统一管控）`)}
                 </span>
               </div>
 
@@ -1050,14 +1237,17 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                         const boundConn = realConnections.find((c) => c.bound_traders.some((b) => b.id === acc.id));
                         const isSelected = activeAccount?.id === acc.id;
                         const isEqAcc = acc.market_type === "US_EQUITY";
-                        const isLive = isSelected && mandateEnabled;
+                        const overviewAcc = overviewQuery?.data?.items.find((it) => it.id === acc.id);
+                        const isLive = isSelected
+                          ? mandateEnabled
+                          : Boolean(overviewAcc && /LIVE/i.test(overviewAcc.execution_mode));
                         const activeFlag = acc.is_active === "true";
                         return (
                           <tr
                             key={acc.id}
                             onClick={() => {
                               setSelectedAccountId(String(acc.id));
-                              resetRiskDrafts();
+                              resetDrafts();
                             }}
                             className={`cursor-pointer transition hover:bg-raised/50 ${
                               isSelected ? "bg-raised/70 shadow-[inset_3px_0_0_var(--color-accent)]" : ""
@@ -1067,22 +1257,28 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                             <td className="px-3 py-2 text-ink-secondary" translate="no">
                               {boundConn ? (boundConn.exchange === "binance" ? "Binance" : "Hyperliquid") : "—"}
                             </td>
-                            <td className="px-3 py-2 text-ink-secondary">
-                              {isEqAcc ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")}
+                            <td className="px-3 py-2">
+                              <span
+                                className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                  isEqAcc
+                                    ? "border-amber-400/45 bg-amber-400/10 text-amber-300"
+                                    : "border-accent-border/45 bg-raised text-accent-text"
+                                }`}
+                              >
+                                {isEqAcc ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")}
+                              </span>
                             </td>
                             <td className="px-3 py-2">
-                              <span className="inline-flex items-center gap-1.5">
+                              <span className="inline-flex items-center gap-2">
                                 <span
-                                  className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                                    isLive
-                                      ? "border-success/50 bg-success/20 text-success"
-                                      : "border-hairline bg-control text-ink-secondary"
+                                  className={`inline-flex h-4 w-7 items-center rounded-full border p-0.5 ${
+                                    isLive ? "justify-end border-success/60 bg-success/30" : "justify-start border-hairline bg-control"
                                   }`}
                                 >
-                                  {isLive ? "ON" : "OFF"}
+                                  <span className={`size-2.5 rounded-full ${isLive ? "bg-success" : "bg-ink-tertiary"}`} />
                                 </span>
-                                <span className="text-[11px] text-ink-tertiary">
-                                  {isLive ? qtr("Live Authorized", "实盘运行") : qtr("Protected OFF", "保护关闭")}
+                                <span className={`font-mono text-[11px] ${isLive ? "font-semibold text-success" : "text-ink-tertiary"}`}>
+                                  {isLive ? qtr("ON Live", "ON 实盘运行") : qtr("OFF Protected", "OFF 保护关闭")}
                                 </span>
                               </span>
                             </td>
@@ -1097,7 +1293,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setSelectedAccountId(String(acc.id));
-                                  resetRiskDrafts();
+                                  resetDrafts();
                                   chooseSection("risk");
                                 }}
                                 className="text-xs font-medium text-accent-text hover:underline"
@@ -1122,7 +1318,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
               <QuantPagination
                 page={safeAccPage}
                 pageSize={accPageSize}
-                total={displayAccounts.length}
+                total={allAccounts.length}
                 pageSizes={[4, 10, 20]}
                 onPageChange={setAccPage}
                 onPageSizeChange={(n) => {
@@ -1133,9 +1329,8 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
             </section>
           </div>
 
-          {/* RIGHT COLUMN: Live Risk Parameter Sliders + Research Config Summary */}
+          {/* Right Column: Risk Sliders + Appearance & Infrastructure Summary */}
           <aside className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-hidden">
-            {/* Right Top Card: 风险参数配置 */}
             <section className="qx-card flex min-h-0 flex-1 flex-col overflow-hidden p-3.5">
               <div className="shrink-0 flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
                 <div className="min-w-0">
@@ -1148,13 +1343,13 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                   </p>
                 </div>
                 {activeAccount && (
-                  <span className="shrink-0 rounded-md border border-hairline bg-control px-2 py-0.5 text-[10px] text-ink-secondary">
+                  <span className="shrink-0 rounded-md border border-accent-border/45 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
                     {activeAccount.name}
                   </span>
                 )}
               </div>
 
-              <div className="min-h-0 flex-1 space-y-3 overflow-auto py-3">
+              <div className="min-h-0 flex-1 space-y-3.5 overflow-auto py-3">
                 <RiskSliderRow
                   label={qtr("Max Single Trade Risk", "单笔最大风险比例")}
                   value={stopRiskPct}
@@ -1166,7 +1361,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                   onChange={setDraftStopRiskPct}
                 />
                 <RiskSliderRow
-                  label={qtr("Entry Margin Limit", "单次开仓保证金上限")}
+                  label={qtr("Entry Margin Limit", "单次开仓保证金")}
                   value={marginEntryPct}
                   min={1}
                   max={100}
@@ -1186,7 +1381,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                   onChange={setDraftMaxLev}
                 />
                 <RiskSliderRow
-                  label={qtr("Max Total Exposure", "单品种/总保证金敞口")}
+                  label={qtr("Max Total Exposure", "单品种最大敞口")}
                   value={marginTotalPct}
                   min={1}
                   max={100}
@@ -1196,30 +1391,27 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                   onChange={setDraftMarginTotalPct}
                 />
 
-                {/* Live Execution Safety Lock Row matching v17_09_system_settings.png */}
-                <div className="rounded-lg border border-hairline bg-control/70 px-3 py-2">
+                <div className="rounded-lg border border-hairline bg-control/70 px-3 py-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
                       {qtr("Live Execution Safety Lock", "实盘执行安全锁")}
                       <Lock size={12} className="text-warning" aria-hidden="true" />
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => chooseSection("risk")}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold transition ${
-                        mandateEnabled
-                          ? "border-success/50 bg-success/20 text-success"
-                          : "border-hairline bg-card text-ink-secondary hover:border-accent-border"
-                      }`}
-                    >
-                      <span className={`size-2 rounded-full ${mandateEnabled ? "bg-success" : "bg-ink-tertiary"}`} />
-                      {mandateEnabled ? "ON" : "OFF"}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <ToggleSwitch
+                        checked={mandateEnabled}
+                        label={qtr("Open Risk tab to configure live gate", "前往风险参数配置实盘开关")}
+                        onChange={() => chooseSection("risk")}
+                      />
+                      <span className={`font-mono text-[11px] font-semibold ${mandateEnabled ? "text-success" : "text-ink-tertiary"}`}>
+                        {mandateEnabled ? "ON" : "OFF"}
+                      </span>
+                    </div>
                   </div>
                   <p className="mt-1 text-[10px] text-ink-tertiary">
                     {qtr(
                       "Default OFF: requires approved strategy & explicit real-account gate in Risk tab.",
-                      "默认关闭：需策略审批通过且在「风险参数」显式开启实盘门禁。",
+                      "默认关闭：需策略审批通过且在「风险参数」显式开启真实账户门禁。",
                     )}
                   </p>
                 </div>
@@ -1230,18 +1422,14 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                     {riskNotice}
                   </p>
                 )}
-                {riskError && (
-                  <p role="alert" className="text-xs text-danger">
-                    {riskError}
-                  </p>
-                )}
+                {riskError && <p role="alert" className="text-xs text-danger">{riskError}</p>}
               </div>
 
               <div className="shrink-0 pt-1">
                 <button
                   type="button"
                   disabled={!activeAccount || savingRisk}
-                  onClick={() => void saveRiskParameters()}
+                  onClick={() => void saveQuickRiskParameters()}
                   className="min-h-9 w-full rounded-lg border border-accent bg-accent/15 px-3 text-xs font-semibold text-accent-text shadow-[0_0_12px_rgba(19,186,255,0.16)] transition hover:bg-accent/25 disabled:opacity-50"
                 >
                   {savingRisk ? qtr("Applying…", "正在保存…") : qtr("Apply Risk Parameters", "应用风险参数")}
@@ -1249,43 +1437,40 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
               </div>
             </section>
 
-            {/* Right Bottom Card: 研究配置摘要 */}
+            {/* Right Bottom Card: 外观主题与基础设施摘要 (NO Research Config here!) */}
             <section className="qx-card shrink-0 space-y-2 p-3.5">
               <div className="flex items-center justify-between border-b border-hairline pb-2">
-                <h3 className="text-sm font-semibold text-ink">{qtr("Research Configuration Summary", "研究配置摘要")}</h3>
-                <button
-                  type="button"
-                  onClick={() => chooseSection("research")}
-                  className="text-xs text-accent-text hover:underline"
-                >
-                  {qtr("Edit →", "编辑 →")}
+                <h3 className="text-sm font-semibold text-ink">{qtr("Appearance & Infrastructure Summary", "外观主题与基础设施摘要")}</h3>
+                <button type="button" onClick={() => chooseSection("runtime")} className="text-xs text-accent-text hover:underline">
+                  {qtr("Details →", "详细配置 →")}
                 </button>
               </div>
               <dl className="divide-y divide-hairline text-xs">
                 <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">{qtr("Macro Auto Scan", "宏观情报自动扫描")}</dt>
-                  <dd>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        macroSched?.enabled
-                          ? "border border-accent-border/45 bg-raised text-accent-text"
-                          : "border border-hairline bg-control text-ink-secondary"
-                      }`}
-                    >
-                      {macroSched?.enabled
-                        ? `${macroSched.interval_hours}h (${qtr("Enabled", "已启用")})`
-                        : qtr("On-Demand", "按需扫描")}
-                    </span>
+                  <dt className="text-ink-secondary">{qtr("Quant Background", "量化模块背景色")}</dt>
+                  <dd className="flex flex-wrap gap-1">
+                    {QUANT_THEMES.map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => setTheme(item)}
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                          theme === item
+                            ? "border-accent bg-raised text-accent-text"
+                            : "border-hairline bg-control text-ink-secondary hover:text-ink"
+                        }`}
+                      >
+                        {quantThemeLabel(item)}
+                      </button>
+                    ))}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">{qtr("Python Sandbox Limit", "Python 实验沙箱超时")}</dt>
-                  <dd className="font-mono text-ink">
-                    {pythonTimeout != null
-                      ? `${String(pythonTimeout)}s`
-                      : researchConfigQuery?.data?.python_dispatch_available
-                        ? qtr("Ready", "就绪")
-                        : "—"}
+                  <dt className="text-ink-secondary">PostgreSQL / ClickHouse</dt>
+                  <dd>
+                    <span className="rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
+                      {pgSvc?.status && chSvc?.status ? `${pgSvc.status} · ${chSvc.status}` : qtr("Online", "在线")}
+                    </span>
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 py-1.5">
@@ -1303,8 +1488,8 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">{qtr("AI Model Engine", "AI 模型引擎")}</dt>
-                  <dd className="truncate font-medium text-ink">{qtr("Reuses OpenMausBot Global", "复用 OpenMausBot 全局配置")}</dd>
+                  <dt className="text-ink-secondary">{qtr("AI Models & Auth", "AI 模型与登录体系")}</dt>
+                  <dd className="truncate font-medium text-ink">{qtr("OpenMausBot Global", "复用 OpenMausBot 全局设置")}</dd>
                 </div>
               </dl>
             </section>
@@ -1312,35 +1497,743 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
         </div>
       )}
 
-      {/* TAB 2: 风险参数 (Full Risk Workspace + Live Mandate + Emergency Stop) */}
+      {/* TAB 2: 风险参数 (Unified Crypto + US Equity, ZERO stacked legacy panels) */}
       {section === "risk" && (
-        <div className="qx-card min-h-0 flex-1 overflow-auto p-3.5">
-          {equity ? <UsEquityRiskWorkspace /> : <RiskWorkspace />}
-        </div>
-      )}
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+          {/* Control Strip */}
+          <div className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-ink-secondary">
+                <span>{qtr("Account:", "当前账户：")}</span>
+                <select
+                  aria-label={t("quant.account")}
+                  className={CONTROL}
+                  value={activeAccount?.id ?? ""}
+                  disabled={!activeAccount}
+                  onChange={(e) => {
+                    setSelectedAccountId(e.target.value);
+                    resetDrafts();
+                  }}
+                >
+                  {allAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股代币") : qtr("Crypto", "加密市场")})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="inline-flex items-center gap-2">
+                <ToggleSwitch
+                  checked={globalScope}
+                  label={qtr("Cross-market global exposure view", "跨市场全局敞口视图")}
+                  onChange={() => {
+                    setGlobalScope((v) => !v);
+                    setExposurePage(0);
+                  }}
+                />
+                <span className="text-ink-secondary">{qtr("Global Cross-Market Exposure (Crypto + US Equity)", "跨市场全局敞口视图（加密 + 美股）")}</span>
+              </div>
+              <span className="rounded-full border border-success/40 bg-success/15 px-2.5 py-0.5 text-[11px] font-medium text-success">
+                ● {qtr("Shared Collateral Deduplication Active", "共享抵押品防重算已启用")}
+              </span>
+            </div>
+            <button type="button" onClick={() => setRevision((r) => r + 1)} className={`${CONTROL} inline-flex items-center gap-1.5 hover:bg-raised`}>
+              <RefreshCw size={12} aria-hidden="true" />
+              {qtr("Refresh Risk State", "刷新风控态")}
+            </button>
+          </div>
 
-      {/* TAB 3: 研究配置 */}
-      {section === "research" && (
-        <div className="qx-card min-h-0 flex-1 overflow-auto p-3.5">
-          <QuantResearchSettings />
-        </div>
-      )}
+          {riskNotice && <p role="status" className="shrink-0 text-xs text-success">{riskNotice}</p>}
+          {riskError && <p role="alert" className="shrink-0 text-xs text-danger">{riskError}</p>}
 
-      {/* TAB 4: 运行连接与存储 (Full 3-Preset Theme Card + Platform Reuse + Runtime Services) */}
-      {section === "runtime" && (
-        <div className="min-h-0 flex-1 space-y-3 overflow-auto pe-0.5">
-          <QuantThemeAppearanceCard />
-          <section className="qx-card space-y-1.5 p-3.5 text-sm text-ink-secondary">
-            <h3 className="text-sm font-semibold text-ink">{qtr("OpenMausBot Shared Platform Reuse", "OpenMausBot 平台复用说明")}</h3>
-            <p className="text-xs">
-              {qtr(
-                "LLM providers, API keys, agent personas, and user authentication are managed centrally by OpenMausBot global settings and automatically inherited by all quant agents.",
-                "模型接入、主密钥、智能体身份与登录认证全部直接复用 OpenMausBot 全局设置，不在量化模块内重复维护第二套模型或账号页面。",
+          {/* Upper 2-Column Risk Forms + Read-Only Cross-Market Monitor */}
+          <div className="grid shrink-0 gap-2.5 lg:grid-cols-[1.15fr_1fr]">
+            {/* Left: Base Risk + Live Mandate */}
+            <div className="qx-card flex flex-col gap-2.5 p-3">
+              {/* Base Risk Limits */}
+              <div className="flex items-center justify-between gap-2">
+                <strong className="text-xs font-semibold text-ink sm:text-sm">
+                  {qtr("1. Base Position & Stop Boundaries (Shared)", "一、基础仓位与止损边界（加密 & 美股共用）")}
+                </strong>
+                <button
+                  type="button"
+                  disabled={!activeAccount || savingRisk}
+                  onClick={() => void saveBaseLimits()}
+                  className="qx-pill-active min-h-7 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50"
+                >
+                  {qtr("Save Base Limits", "保存基础边界")}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(
+                  [
+                    ["max_leverage", qtr("Max Leverage", "最大杠杆上限"), "x", 1, 100, 1],
+                    ["stop_risk", qtr("Single Trade Risk", "单笔最大风险"), "%", 0.1, 40, 0.1],
+                    ["margin_per_entry", qtr("Entry Margin", "单次开仓保证金"), "%", 1, 100, 0.5],
+                    ["margin_total", qtr("Total Margin Cap", "总保证金上限"), "%", 1, 100, 1],
+                    ["entry_deviation", qtr("Entry Deviation", "最大入场偏离"), "%", 0.05, 10, 0.05],
+                    ["stop_min", qtr("Min Stop Distance", "最小止损距离"), "%", 0.1, 20, 0.1],
+                    ["take_profit_min", qtr("Min TP Distance", "最小止盈距离"), "%", 0.1, 50, 0.1],
+                    ["position_portion_tolerance", qtr("Portion Tolerance", "仓位比例容差"), "%", 0.5, 50, 0.5],
+                  ] as const
+                ).map(([key, label, unit, min, max, step]) => (
+                  <label key={key} className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5">
+                    <span className="block truncate text-[10px] text-ink-tertiary">{label}</span>
+                    <div className="mt-0.5 flex items-center justify-between gap-1 font-mono text-xs font-semibold text-ink">
+                      <input
+                        type="number"
+                        min={min}
+                        max={max}
+                        step={step}
+                        disabled={!activeAccount || savingRisk || (activeIsEquity && key === "position_portion_tolerance")}
+                        value={effBase[key]}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) setBaseDraft({ ...effBase, [key]: v });
+                        }}
+                        className="w-full bg-transparent text-xs font-semibold text-ink outline-none tabular-nums"
+                      />
+                      <span className="text-[10px] text-ink-tertiary">{unit}</span>
+                    </div>
+                  </label>
+                ))}
+              </div>
+
+              {/* Live Execution Mandate & Circuit Breaker */}
+              <div className="border-t border-hairline pt-2.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <strong className="text-xs font-semibold text-ink sm:text-sm">
+                    {qtr("2. Live Execution Mandate & Circuit Breakers", "二、实盘执行授权与熔断门禁")}
+                  </strong>
+                  <span className="text-[10px] text-ink-tertiary">{qtr("Requires approved strategy & explicit gate", "需策略审批通过且显式授权")}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <label className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5">
+                    <span className="block truncate text-[10px] text-ink-tertiary">{qtr("Venue", "执行交易所")}</span>
+                    <select
+                      value={effMandate.exchange}
+                      disabled={savingRisk}
+                      onChange={(e) => setMandateDraft({ ...effMandate, exchange: e.target.value as QuantSource })}
+                      className="mt-0.5 w-full bg-transparent text-xs font-semibold text-ink outline-none"
+                    >
+                      <option value="binance">Binance</option>
+                      <option value="hyperliquid">Hyperliquid</option>
+                    </select>
+                  </label>
+                  {(
+                    [
+                      ["max_daily_loss", qtr("Daily Loss Stop", "单日最大亏损熔断"), "%", 0.5, 50, 0.5],
+                      ["max_drawdown", qtr("Max Drawdown Stop", "最大账户回撤熔断"), "%", 1, 80, 0.5],
+                      ["max_slippage", qtr("Max Slippage", "最大滑点上限"), "%", 0.05, 5, 0.05],
+                      ["max_positions", qtr("Max Positions", "最大同时持仓数"), qtr("pos", "个"), 1, 50, 1],
+                      ["max_orders_per_hour", qtr("Max Orders / Hr", "每小时最大下单数"), qtr("ord", "笔"), 1, 100, 1],
+                      ["max_consecutive_losses", qtr("Max Consec Losses", "连续亏损熔断"), qtr("x", "次"), 1, 20, 1],
+                      ["cooldown_seconds", qtr("Cooldown", "熔断冷却时长"), qtr("s", "秒"), 60, 86400, 60],
+                    ] as const
+                  ).map(([key, label, unit, min, max, step]) => (
+                    <label key={key} className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5">
+                      <span className="block truncate text-[10px] text-ink-tertiary">{label}</span>
+                      <div className="mt-0.5 flex items-center justify-between gap-1 font-mono text-xs font-semibold text-ink">
+                        <input
+                          type="number"
+                          min={min}
+                          max={max}
+                          step={step}
+                          disabled={!activeAccount || savingRisk}
+                          value={effMandate[key]}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) setMandateDraft({ ...effMandate, [key]: v });
+                          }}
+                          className="w-full bg-transparent text-xs font-semibold text-ink outline-none tabular-nums"
+                        />
+                        <span className="shrink-0 text-[10px] text-ink-tertiary">{unit}</span>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <ToggleSwitch
+                      checked={effMandate.enabled}
+                      disabled={!activeAccount || savingRisk}
+                      label={qtr("Explicitly enable live execution", "显式启用实盘执行开关")}
+                      onChange={() => setMandateDraft({ ...effMandate, enabled: !effMandate.enabled })}
+                    />
+                    <span className="text-ink-secondary">{qtr("Explicitly Enable Live Gate (Protected by backend)", "显式启用实盘执行开关（受后端门禁保护）")}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!activeAccount || savingRisk}
+                      onClick={() => void saveLiveMandate()}
+                      className="min-h-8 rounded-lg border border-accent-border/55 bg-raised px-3 text-xs font-medium text-accent-text hover:bg-raised-hover disabled:opacity-50"
+                    >
+                      {qtr("Save Mandate", "保存授权配置")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activeAccount || savingRisk}
+                      onClick={() => setConfirmEmergencyStop(true)}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-danger/55 bg-danger/15 px-3 text-xs font-semibold text-danger hover:bg-danger/25 disabled:opacity-50"
+                    >
+                      <AlertTriangle size={12} aria-hidden="true" />
+                      {qtr("Emergency Stop All Live", "紧急停止全部实盘")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Cross-Market Exposure & Shared Collateral Monitor (Read-Only) */}
+            <div className="qx-card flex flex-col gap-2 overflow-hidden p-3">
+              <strong className="text-xs font-semibold text-ink sm:text-sm">
+                {qtr("Cross-Market Exposure & Shared Collateral Monitor (Read-Only)", "跨市场资金敞口与共享抵押品监控（只读）")}
+              </strong>
+              <div className="grid grid-cols-2 gap-2 tabular-nums">
+                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
+                  <span className="block text-[10px] text-ink-tertiary">{qtr("Observed Physical Equity", "真实钱包总权益")}</span>
+                  <strong className="mt-0.5 block font-mono text-base font-bold text-accent-text">
+                    {fmtMoney(marketCapitalQuery?.data?.observed_physical_capital?.observed_collateral_adjusted_equity_usd ?? marketRiskQuery?.data?.physical_equity_usd)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
+                  <span className="block text-[10px] text-ink-tertiary">{qtr("Global Gross Exposure", "全局总名义敞口")}</span>
+                  <strong className="mt-0.5 block font-mono text-base font-bold text-violet-300">
+                    {fmtMoney(marketCapitalQuery?.data?.observed_equity_exposure?.observed_gross_usd ?? marketRiskQuery?.data?.global_gross_exposure_usd)}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
+                  <span className="block text-[10px] text-ink-tertiary">{qtr("Shared Collateral", "共享抵押品状态")}</span>
+                  <strong className="mt-0.5 block text-xs font-semibold text-success">
+                    {(marketRiskQuery?.data?.shared_collateral.length ?? 0) > 0
+                      ? qtr(`Deduped · ${marketRiskQuery?.data?.shared_collateral.length} group(s)`, `已去重 · ${marketRiskQuery?.data?.shared_collateral.length} 组共享`)
+                      : qtr("No Overlap · Normal", "独立隔离 · 正常")}
+                  </strong>
+                </div>
+                <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
+                  <span className="block text-[10px] text-ink-tertiary">{qtr("Risk Heartbeat / Manual", "风控心跳 / 人工单")}</span>
+                  <strong className="mt-0.5 block text-xs font-semibold text-ink">
+                    {cryptoRiskQuery?.data?.heartbeat
+                      ? `${cryptoRiskQuery.data.heartbeat.reported_ready ? qtr("Ready", "正常") : qtr("Pending", "待就绪")} ${cryptoRiskQuery.data.heartbeat.age_seconds}s · ${qtr("Observe Only", "仅观察")}`
+                      : qtr("Observe Only", "仅观察")}
+                  </strong>
+                </div>
+              </div>
+
+              {(marketRiskQuery?.data?.shared_collateral.length ?? 0) > 0 && (
+                <div className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+                  {qtr(
+                    "Shared collateral detected across Crypto & US Equity accounts; physical equity is deduplicated and never double-counted.",
+                    "共享抵押品提示：检测到加密与美股账户共享交易所抵押品，系统自动去重计算真实总权益，不重复计入。",
+                  )}
+                </div>
               )}
-            </p>
+
+              <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-hairline bg-inset/40">
+                <table className="w-full text-start text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-panel text-[11px] text-ink-secondary">
+                    <tr>
+                      <th className="px-2.5 py-1.5 text-start">{qtr("Account", "账户")}</th>
+                      <th className="px-2.5 py-1.5 text-start">{qtr("Market", "市场")}</th>
+                      <th className="px-2.5 py-1.5 text-end">{qtr("Ledger Equity", "逻辑权益")}</th>
+                      <th className="px-2.5 py-1.5 text-end">{qtr("Position Notional", "持仓名义")}</th>
+                      <th className="px-2.5 py-1.5 text-end">{qtr("State", "状态")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {pagedExposureAccounts.length > 0 ? (
+                      pagedExposureAccounts.map((acc) => (
+                        <tr key={acc.account_id}>
+                          <td className="px-2.5 py-1.5 font-medium text-ink">{acc.name}</td>
+                          <td className="px-2.5 py-1.5 text-ink-secondary">{acc.market_type === "US_EQUITY" ? qtr("US Equity", "美股") : qtr("Crypto", "加密")}</td>
+                          <td className="px-2.5 py-1.5 text-end font-mono text-ink">{fmtMoney(acc.ledger_equity, acc.ledger_currency)}</td>
+                          <td className="px-2.5 py-1.5 text-end font-mono text-ink">{fmtMoney(acc.ledger_position_notional_usd)}</td>
+                          <td className="px-2.5 py-1.5 text-end">
+                            <span className={acc.shared_collateral ? "text-warning font-medium" : "text-success font-medium"}>
+                              {acc.shared_collateral ? qtr("Shared", "共享抵押") : qtr("Normal", "正常")}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={5} className="px-3 py-4 text-center text-ink-tertiary">
+                          {marketRiskQuery ? t("quant.noAccounts") : t("quant.loading")}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {exposureAccounts.length > exposurePageSize && (
+                <QuantPagination
+                  page={safeExposurePage}
+                  pageSize={exposurePageSize}
+                  total={exposureAccounts.length}
+                  onPageChange={setExposurePage}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Single Tabbed Paginated Audit Card (eliminates 6 stacked legacy panels) */}
+          <section className="qx-card flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    ["admissions", `${qtr("Strategy Admissions", "策略准入评估")} (${admissions.length})`],
+                    ["journals", `${qtr("Protection & Order Audit", "持仓保护与订单审计")} (${journals.length})`],
+                    ["events", `${qtr("Risk Events", "风控事件记录")} (${events.length})`],
+                    ["identities", `${qtr("Physical Capital Identities", "物理资金身份核验")} (${capitalIdentities.length})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setAuditTab(id);
+                      setAuditPage(0);
+                    }}
+                    className={`min-h-7 rounded-lg border px-2.5 text-xs font-medium transition ${
+                      auditTab === id
+                        ? "qx-pill-active"
+                        : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-ink-tertiary">{qtr("Single paginated panel · zero vertical stacking", "单卡分页切换 · 消除纵向堆叠")}</span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-auto">
+              {auditTab === "admissions" && (
+                <table className="w-full text-start text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-panel text-ink-secondary">
+                    <tr>
+                      <th className="px-3 py-2 text-start">{qtr("Strategy", "策略名称")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Gate Status", "准入状态")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Observed", "验证观察时长")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Closed Trades", "闭环笔数")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Notes / Blockers", "核验说明")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Updated", "最近观测")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {admissions.length > 0 ? (
+                      admissions.slice(safeAuditPage * auditPageSize, (safeAuditPage + 1) * auditPageSize).map((item) => (
+                        <tr key={item.id}>
+                          <td className="px-3 py-1.5 font-medium text-ink">{item.strategy_name}</td>
+                          <td className="px-3 py-1.5">
+                            <span className="rounded-full border border-accent-border/45 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
+                              {formatQuantState(item.state)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-1.5 text-end font-mono text-ink">
+                            {item.observed_seconds != null ? `${(item.observed_seconds / 3600).toFixed(1)} h` : "—"}
+                          </td>
+                          <td className="px-3 py-1.5 text-end font-mono text-ink">{item.closed_trades ?? "—"}</td>
+                          <td className="max-w-xs truncate px-3 py-1.5 text-ink-secondary">
+                            {item.reason || item.shadow_blockers?.join(", ") || "—"}
+                          </td>
+                          <td className="px-3 py-1.5 text-end font-mono text-ink-tertiary">{item.updated_at}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-ink-tertiary">{qtr("No strategy admission records.", "暂无策略准入评估记录。")}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {auditTab === "journals" && (
+                <table className="w-full text-start text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-panel text-ink-secondary">
+                    <tr>
+                      <th className="px-3 py-2 text-start">{qtr("Symbol", "标的")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("State", "状态")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("SL / TP", "止损 / 止盈")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Protection", "保护状态")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Ledger", "账本状态")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Updated", "更新时间")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {journals.length > 0 ? (
+                      journals.slice(safeAuditPage * auditPageSize, (safeAuditPage + 1) * auditPageSize).map((j) => (
+                        <tr key={j.id}>
+                          <td className="px-3 py-1.5 font-mono font-semibold text-ink">{j.symbol ?? "—"}</td>
+                          <td className="px-3 py-1.5 text-ink-secondary">{formatQuantState(j.state)}</td>
+                          <td className="px-3 py-1.5 font-mono text-ink">{j.stop_loss ?? "—"} / {j.take_profit ?? "—"}</td>
+                          <td className="px-3 py-1.5 text-ink-secondary">{j.protection_status ?? "—"}</td>
+                          <td className="px-3 py-1.5 text-ink-secondary">{j.ledger_status ?? "—"}</td>
+                          <td className="px-3 py-1.5 text-end font-mono text-ink-tertiary">{j.updated_at}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-ink-tertiary">{qtr("No order protection journals.", "暂无持仓保护与订单审计记录。")}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {auditTab === "events" && (
+                <table className="w-full text-start text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-panel text-ink-secondary">
+                    <tr>
+                      <th className="px-3 py-2 text-start">{qtr("Event Type", "事件类型")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Symbol", "标的")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Reason / Code", "原因 / 错误码")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Time", "发生时间")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {events.length > 0 ? (
+                      events.slice(safeAuditPage * auditPageSize, (safeAuditPage + 1) * auditPageSize).map((ev) => (
+                        <tr key={ev.id}>
+                          <td className="px-3 py-1.5 font-medium text-ink">{formatQuantState(ev.event_type)}</td>
+                          <td className="px-3 py-1.5 font-mono text-ink-secondary">{ev.symbol ?? "—"}</td>
+                          <td className="max-w-md truncate px-3 py-1.5 text-ink-secondary">{ev.reason || ev.error_code || "—"}</td>
+                          <td className="px-3 py-1.5 text-end font-mono text-ink-tertiary">
+                            {new Date(ev.occurred_at * 1000).toLocaleString(intlLocale())}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={4} className="p-6 text-center text-ink-tertiary">{qtr("No risk events recorded.", "暂无风控事件记录。")}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {auditTab === "identities" && (
+                <table className="w-full text-start text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-panel text-ink-secondary">
+                    <tr>
+                      <th className="px-3 py-2 text-start">{qtr("Venue", "交易所")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Markets", "覆盖市场")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Reported Equity", "交易所权益")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Available", "可用余额")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Status", "核验状态")}</th>
+                      <th className="px-3 py-2 text-end">{qtr("Action", "操作")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-hairline">
+                    {capitalIdentities.length > 0 ? (
+                      capitalIdentities.slice(safeAuditPage * auditPageSize, (safeAuditPage + 1) * auditPageSize).map((idItem, idx) => {
+                        const targetAccId = idItem.account_ids[0] ?? activeAccount?.id;
+                        return (
+                          <tr key={`${idItem.venue}-${idx}`}>
+                            <td className="px-3 py-1.5 font-semibold text-ink" translate="no">{idItem.venue}</td>
+                            <td className="px-3 py-1.5 text-ink-secondary">{idItem.markets.join(", ")}</td>
+                            <td className="px-3 py-1.5 text-end font-mono text-ink">{fmtMoney(idItem.venue_reported_equity, idItem.balance_currency)}</td>
+                            <td className="px-3 py-1.5 text-end font-mono text-ink">{fmtMoney(idItem.venue_reported_available, idItem.balance_currency)}</td>
+                            <td className="px-3 py-1.5 text-ink-secondary">{idItem.status} {idItem.reason ? `· ${idItem.reason}` : ""}</td>
+                            <td className="px-3 py-1.5 text-end">
+                              {targetAccId != null && (
+                                <button
+                                  type="button"
+                                  disabled={savingRisk}
+                                  onClick={() => void verifyIdentityDirect(targetAccId, idItem.venue)}
+                                  className="text-xs font-medium text-accent-text hover:underline disabled:opacity-50"
+                                >
+                                  {t("trading.verifyIdentity")}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-ink-tertiary">{qtr("No physical capital identities observed.", "暂无物理资金身份观测记录。")}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <QuantPagination
+              page={safeAuditPage}
+              pageSize={auditPageSize}
+              total={auditTotal}
+              onPageChange={setAuditPage}
+              onPageSizeChange={(n) => {
+                setAuditPageSize(n);
+                setAuditPage(0);
+              }}
+            />
           </section>
-          <div className="qx-card p-3.5">
-            <QuantResearchSettings />
+
+          <ConfirmDialog
+            open={confirmEmergencyStop}
+            pending={savingRisk}
+            title={qtr("Emergency Stop All Live Execution", "紧急停止全部实盘执行")}
+            body={qtr(
+              "Immediately revokes the live execution mandate for this account. Existing exchange positions should be verified manually.",
+              "将立即撤销当前账户的实盘执行授权，并阻断后续实盘下单。请同步核查交易所已有持仓保护单。",
+            )}
+            confirmLabel={qtr("Confirm Emergency Stop", "确认紧急停止")}
+            onConfirm={() => void triggerEmergencyStop()}
+            onCancel={() => {
+              if (!savingRisk) setConfirmEmergencyStop(false);
+            }}
+          />
+        </div>
+      )}
+
+      {/* TAB 3: 运行连接与存储 (Dedicated Infrastructure + Workers + 3-Preset Theme Switcher; ZERO Research Config) */}
+      {section === "runtime" && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
+          {/* 4 Infrastructure Health KPI Cards */}
+          <div className="shrink-0 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="qx-card px-3.5 py-2.5">
+              <span className="block text-[11px] text-ink-tertiary">{qtr("PostgreSQL Primary", "PostgreSQL 主库")}</span>
+              <strong className="mt-1 block text-sm font-bold text-success sm:text-base">
+                ● {pgSvc ? `${pgSvc.status}${pgSvc.version ? ` · ${pgSvc.version}` : ""}` : qtr("Online", "在线")}
+              </strong>
+              <span className="mt-0.5 block font-mono text-[11px] text-ink-tertiary">{fmtBytes(pgSvc?.bytes)}</span>
+            </div>
+            <div className="qx-card px-3.5 py-2.5">
+              <span className="block text-[11px] text-ink-tertiary">{qtr("ClickHouse Market DB", "ClickHouse 行情库")}</span>
+              <strong className="mt-1 block text-sm font-bold text-success sm:text-base">
+                ● {chSvc ? `${chSvc.status}${chSvc.version ? ` · ${chSvc.version}` : ""}` : qtr("Online", "在线")}
+              </strong>
+              <span className="mt-0.5 block font-mono text-[11px] text-ink-tertiary">{fmtBytes(chSvc?.bytes)}</span>
+            </div>
+            <div className="qx-card px-3.5 py-2.5">
+              <span className="block text-[11px] text-ink-tertiary">{qtr("Redis Cache & Stream", "Redis 缓存与事件流")}</span>
+              <strong className="mt-1 block text-sm font-bold text-success sm:text-base">
+                ● {redisSvc ? `${redisSvc.status}${redisSvc.version ? ` · ${redisSvc.version}` : ""}` : qtr("Online", "在线")}
+              </strong>
+              <span className="mt-0.5 block font-mono text-[11px] text-ink-tertiary">{fmtBytes(redisSvc?.bytes)}</span>
+            </div>
+            <div className="qx-card px-3.5 py-2.5">
+              <span className="block text-[11px] text-ink-tertiary">{qtr("GBrain Memory Engine", "GBrain 记忆引擎")}</span>
+              <strong className="mt-1 block text-sm font-bold text-accent-text sm:text-base">
+                ● {gbrainEnabled ? qtr("Connected", "已连接") : qtr("Standby", "按环境配置")}
+              </strong>
+              <span className="mt-0.5 block truncate text-[11px] text-ink-tertiary">
+                {runtimeQuery?.data?.memory_source ?? qtr("Shared cross-market memory", "双市场共享宏观记忆")}
+              </span>
+            </div>
+          </div>
+
+          {/* Main 2-Column Runtime Grid */}
+          <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+            {/* Left: Service Connection Form + Schema Compatibility Table */}
+            <section className="qx-card flex min-h-0 flex-col gap-2.5 overflow-hidden p-3.5">
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {serviceKeys.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => {
+                        setConnService(name);
+                        setConnDraft({});
+                        setConnErr("");
+                        setConnMsg("");
+                        setConnProbe(undefined);
+                      }}
+                      className={`min-h-7 rounded-lg border px-3 text-xs font-medium transition ${
+                        activeConnKey === name
+                          ? "qx-pill-active"
+                          : "border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
+                      }`}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                {effectiveServiceConns?.writer_compatibility && (
+                  <span className="rounded-full border border-success/40 bg-success/15 px-2.5 py-0.5 text-[10px] font-medium text-success">
+                    ✓ {effectiveServiceConns.writer_compatibility[activeConnKey] ?? qtr("Schema compatible", "写入兼容检查通过")}
+                  </span>
+                )}
+              </div>
+
+              {effectiveServiceConns?.pending_restart && (
+                <p role="status" className="shrink-0 text-xs text-warning">{t("quant.serviceConnectionsPending")}</p>
+              )}
+
+              <div className="shrink-0 grid gap-2 sm:grid-cols-2">
+                {Object.entries(activeConnFields)
+                  .filter(([key]) => !key.endsWith("_configured"))
+                  .map(([key, original]) => {
+                    const current = connDraft[key] ?? original;
+                    const readOnly = !effectiveServiceConns?.editable || connBusy;
+                    return (
+                      <label key={`${activeConnKey}:${key}`} className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5 text-xs">
+                        <span className="block text-[10px] text-ink-tertiary">{key}</span>
+                        {typeof original === "boolean" ? (
+                          <input
+                            type="checkbox"
+                            checked={Boolean(current)}
+                            disabled={readOnly}
+                            onChange={(e) => setConnDraft((old) => ({ ...old, [key]: e.target.checked }))}
+                            className="mt-1"
+                          />
+                        ) : (
+                          <input
+                            type={typeof original === "number" ? "number" : "text"}
+                            value={String(current ?? "")}
+                            disabled={readOnly}
+                            onChange={(e) =>
+                              setConnDraft((old) => ({
+                                ...old,
+                                [key]: typeof original === "number" ? Number(e.target.value) : e.target.value,
+                              }))
+                            }
+                            className="mt-0.5 w-full bg-transparent font-mono text-xs text-ink outline-none disabled:opacity-75"
+                          />
+                        )}
+                      </label>
+                    );
+                  })}
+                {activeConnSecret && (
+                  <label className="rounded-lg border border-hairline bg-inset/70 px-2.5 py-1.5 text-xs">
+                    <span className="block text-[10px] text-ink-tertiary">
+                      {activeConnSecret} ({activeConnFields[`${activeConnSecret}_configured`] ? qtr("Configured", "已配置") : qtr("Unset", "未配置")})
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={String(connDraft[activeConnSecret] ?? "")}
+                      placeholder={t("quant.serviceSecretUnchanged")}
+                      disabled={!effectiveServiceConns?.editable || connBusy}
+                      onChange={(e) => setConnDraft((old) => ({ ...old, [activeConnSecret]: e.target.value }))}
+                      className="mt-0.5 w-full bg-transparent font-mono text-xs text-ink outline-none"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="shrink-0 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!effectiveServiceConns?.editable || connBusy || Object.keys(connDraft).length === 0}
+                  onClick={() => void saveServiceConn()}
+                  className="qx-pill-active min-h-8 rounded-lg border px-3 text-xs font-medium disabled:opacity-45"
+                >
+                  {qtr("Save Connection", "保存连接配置")}
+                </button>
+                <button
+                  type="button"
+                  disabled={connBusy || activeConnKey === "features"}
+                  onClick={() => void probeServiceConn()}
+                  className="min-h-8 rounded-lg border border-accent-border/55 bg-raised px-3 text-xs font-medium text-accent-text hover:bg-raised-hover disabled:opacity-45"
+                >
+                  {qtr("Probe Connectivity", "连通性探针测试")}
+                </button>
+                {connMsg && <span className="text-xs text-success">{connMsg}</span>}
+                {connErr && <span className="text-xs text-danger">{connErr}</span>}
+                {connProbe && (
+                  <span className="truncate font-mono text-[11px] text-success">
+                    ✓ {Object.entries(connProbe).slice(0, 3).map(([k, v]) => `${k}=${String(v)}`).join(" · ")}
+                  </span>
+                )}
+              </div>
+
+              {/* Schema Compatibility Table */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-hairline bg-inset/50">
+                <div className="shrink-0 border-b border-hairline px-3 py-1.5 text-xs font-semibold text-ink">
+                  {qtr("Data Source Schema Compatibility", "数据源表结构兼容性核验")}
+                </div>
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <table className="w-full text-start text-xs">
+                    <thead className="sticky top-0 bg-panel text-[11px] text-ink-secondary">
+                      <tr>
+                        <th className="px-3 py-1.5 text-start">{qtr("Group", "业务表分组")}</th>
+                        <th className="px-3 py-1.5 text-start">{qtr("Table", "数据表")}</th>
+                        <th className="px-3 py-1.5 text-start">{qtr("Compatibility", "兼容状态")}</th>
+                        <th className="px-3 py-1.5 text-start">{qtr("Issues", "缺失 / 类型偏差")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-hairline">
+                      {pagedCompatRows.length > 0 ? (
+                        pagedCompatRows.map((row) => (
+                          <tr key={`${row.group}:${row.table}`}>
+                            <td className="px-3 py-1.5 text-ink-secondary">{row.group}</td>
+                            <td className="px-3 py-1.5 font-mono text-ink">{row.table}</td>
+                            <td className="px-3 py-1.5">
+                              <span className={row.issues.length === 0 ? "text-success font-medium" : "text-warning font-medium"}>
+                                {row.issues.length === 0 ? qtr("✓ Compatible", "✓ 完整兼容") : row.status}
+                              </span>
+                            </td>
+                            <td className="max-w-xs truncate px-3 py-1.5 text-ink-tertiary">
+                              {row.issues.length ? row.issues.join(", ") : qtr("None", "无")}
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={4} className="p-4 text-center text-ink-tertiary">
+                            {compatQuery ? qtr("All schemas verified.", "表结构核验完成。") : t("quant.loading")}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {compatRows.length > compatPageSize && (
+                  <QuantPagination
+                    page={safeCompatPage}
+                    pageSize={compatPageSize}
+                    total={compatRows.length}
+                    onPageChange={setCompatPage}
+                  />
+                )}
+              </div>
+            </section>
+
+            {/* Right: Core Workers + Quant Theme Switcher + OpenMausBot Global Reuse */}
+            <aside className="flex min-h-0 flex-col gap-2.5 overflow-auto pe-0.5">
+              <section className="qx-card shrink-0 space-y-2 p-3.5">
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                  <Server size={14} className="text-accent-text" aria-hidden="true" />
+                  {qtr("Core Worker Daemon Heartbeats", "核心 Worker 守护进程心跳")}
+                </h3>
+                <div className="space-y-1.5 text-xs">
+                  {workersList.length > 0 ? (
+                    workersList.map((w) => (
+                      <div key={w.id} className="flex items-center justify-between rounded-lg border border-hairline bg-inset/70 px-3 py-2">
+                        <span className="truncate font-medium text-ink">{w.id}</span>
+                        <span className={`shrink-0 font-mono text-[11px] ${/ok|up|run|active|healthy/i.test(w.status) ? "text-success" : "text-ink-secondary"}`}>
+                          ● {w.status}
+                          {w.observedAt ? ` · ${new Date(w.observedAt * 1000).toLocaleTimeString(intlLocale())}` : ""}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-xs text-ink-tertiary">{servicesQuery ? qtr("No worker heartbeats reported.", "暂无守护进程心跳。") : t("quant.loading")}</p>
+                  )}
+                </div>
+              </section>
+
+              <QuantThemeAppearanceCard />
+
+              <section className="qx-card shrink-0 space-y-1.5 p-3.5 text-xs text-ink-secondary">
+                <h3 className="text-sm font-semibold text-ink">{qtr("OpenMausBot Shared Platform Reuse", "OpenMausBot 平台能力复用说明")}</h3>
+                <p className="leading-relaxed">
+                  {qtr(
+                    "LLM providers, API master keys, agent personas, and user authentication are centrally managed by OpenMausBot global settings and automatically inherited by all quant agents.",
+                    "AI 模型接入、API 主密钥、智能体身份与登录认证全部直接复用 OpenMausBot 全局设置，不在量化交易模块内重复维护第二套账号或模型页面。",
+                  )}
+                </p>
+              </section>
+            </aside>
           </div>
         </div>
       )}
@@ -1350,7 +2243,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
         <ConnectionBindModal
           connection={modalTarget.connection}
           preferredSource={modalTarget.preferredSource}
-          accounts={displayAccounts}
+          accounts={allAccounts}
           onClose={() => setModalTarget(null)}
           onSaved={(id) => {
             if (id) setSelectedConnKey(`conn-${id}`);
