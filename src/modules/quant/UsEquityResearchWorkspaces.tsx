@@ -545,8 +545,74 @@ export function UsEquityFactorWorkspace() {
   </section>;
 }
 
+function researchObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function researchState(value: unknown, chinese: boolean): string {
+  const states: Record<string, string> = { REQUESTED: "等待执行", RUNNING: "研究中", COMPLETED: "已完成",
+    FAILED: "失败", CANCELLED: "已停止", REPLAYED: "已完成回测", UNAVAILABLE: "数据暂不可用",
+    SUPPORTED: "证据支持", REJECTED: "未通过", PASSED: "验证通过", DRAFT: "待验证" };
+  return value == null ? "—" : chinese ? states[String(value)] ?? "待核验" : String(value);
+}
+
+function researchError(value: string, chinese: boolean) {
+  if (!chinese) return value;
+  const messages: Record<string, string> = {
+    LAB_CONFIGURATION_REQUIRED: "请先在系统设置保存研究配置并启用研究。",
+    RESEARCH_COST_CONFIGURATION_REQUIRED: "请先在系统设置保存研究手续费与滑点，之后自动复用。",
+    EQUITY_RESEARCH_POOL_EMPTY: "当前没有符合研究条件的实时品种。",
+    EQUITY_RESEARCH_DATA_UNAVAILABLE: "历史行情尚不足，请检查数据采集。",
+    QUANT_PROFESSIONAL_FAILED: "研究智能体调用失败，请检查模型运行状态。",
+    FACTOR_EVIDENCE_UNAVAILABLE: "所需因子数据尚不完整。",
+    RESEARCH_WINDOW_EVIDENCE_REQUIRED: "等待研究窗口的真实数据。",
+    EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT: "研究时间与已保留的样本外窗口重叠。",
+  };
+  return Object.entries(messages).find(([key]) => value.includes(key))?.[1] ?? value;
+}
+
+function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
+  const { tr, fmtTime, chinese } = useTr();
+  const request = researchObject(data.request);
+  const result = researchObject(data.result);
+  const report = researchObject(result.report);
+  const gate = researchObject(report.train_gate);
+  const segment = researchObject(researchObject(report.segments).rolling_replay);
+  const metrics = researchObject(segment.metrics);
+  const strategy = researchObject(researchObject(report.strategy).definition);
+  const receipt = researchObject(result.professional_receipt);
+  const factors = Array.isArray(request.names) ? request.names.filter(name => typeof name === "string").join("、") : "—";
+  const details: Array<[string, unknown]> = [
+    [tr("Instrument", "研究标的"), request.symbol ?? request.instrument_id],
+    [tr("Research topic", "研究课题"), request.topic_key],
+    [tr("Research method", "研究方法"), request.research_mode],
+    [tr("Start", "开始时间"), fmtTime(request.start as number | undefined)],
+    [tr("End", "结束时间"), fmtTime(request.end as number | undefined)],
+    [tr("Strategy", "候选策略"), strategy.name],
+    [tr("Model", "实际研究模型"), receipt.actual_model],
+    [tr("Evaluation", "回测结论"), researchState(report.state, chinese)],
+    [tr("Research validation", "研究验证"), researchState(gate.state, chinese)],
+  ];
+  const metricLabels: Record<string, string> = { total_return_pct: "总收益率", total_return_percent: "总收益率",
+    net_return_pct: "净收益率", net_return_percent: "净收益率", final_net_return_percent: "最终净收益率",
+    win_rate: "胜率", win_rate_pct: "胜率", max_drawdown_pct: "最大回撤", max_drawdown_percent: "最大回撤",
+    total_trades: "交易次数", trade_count: "交易次数", sharpe_ratio: "夏普比率", profit_factor: "盈亏比" };
+  const shown = Object.entries(metrics).filter(([key, value]) => key in metricLabels && typeof value === "number");
+  return <div className="space-y-3">
+    <dl className="grid grid-cols-2 gap-2 text-xs md:grid-cols-3">
+      {details.map(([label, value]) => <div className="rounded-md border border-hairline p-2" key={String(label)}>
+        <dt className="text-ink-secondary">{label}</dt><dd className="mt-1 break-words text-ink">{typeof value === "string" || typeof value === "number" ? value : "—"}</dd>
+      </div>)}
+    </dl>
+    <div className="rounded-md border border-hairline p-2 text-xs"><span className="text-ink-secondary">{tr("Factors", "实际研究因子")}：</span>{factors}</div>
+    {shown.length > 0 && <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">{shown.map(([key, value]) => <div key={key} className="rounded-md border border-hairline p-2 text-xs"><dt className="text-ink-secondary">{chinese ? metricLabels[key] : key}</dt><dd className="mt-1 font-semibold tabular-nums">{Number(value).toLocaleString(undefined, {maximumFractionDigits: 4})}</dd></div>)}</dl>}
+    {typeof request.research_goal === "string" && <p className="text-sm">{request.research_goal}</p>}
+    {Boolean(data.error_code || report.reason) && <p role="alert" className="text-sm text-danger">{researchError(String(data.error_code ?? report.reason), chinese)}</p>}
+  </div>;
+}
+
 export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history" } = {}) {
-  const { tr, fmtTime } = useTr();
+  const { tr, fmtTime, chinese } = useTr();
   const [revision, refresh] = useState(0);
   const scope = useEquityScope(revision);
   const [topicKey, setTopicKey] = useState<TopicKey>("ES01");
@@ -745,10 +811,65 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
     }
   }
 
+  const runningJob = jobs?.data?.items.find(job => job.state === "REQUESTED" || job.state === "RUNNING");
+  async function changeAutonomous(cancel = false) {
+    if (!scope.account || busy || (cancel && !runningJob)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const reply = await api<{ job_id?: string; state?: string; reason?: string }>(
+        cancel ? "/api/quant/strategy/research-cancel" : "/api/quant/strategy/equity-research", {
+        method: "POST", timeoutMs: 40_000,
+        body: JSON.stringify(cancel && runningJob
+          ? { account_id: scope.account.id, job_id: runningJob.id }
+          : { account_id: scope.account.id, request_id: crypto.randomUUID() }),
+      });
+      if (reply.state === "UNAVAILABLE") setError(researchError(reply.reason ?? "", chinese));
+      else {
+        if (reply.job_id) setJobId(reply.job_id);
+        setNotice(cancel ? tr("Stop requested", "已请求停止本轮研究") : tr("Research queued", "已提交自主研究"));
+      }
+      refresh(n => n + 1);
+    } catch (failure) {
+      setError(researchError(failure instanceof ApiError ? failure.message : t("quant.unavailable"), chinese));
+    } finally { setBusy(false); }
+  }
+
+  if (section === "autonomous" || section === "history") return <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]">
+    <section className={SECTION}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-semibold">{section === "history" ? tr("Research History", "研究记录") : tr("Autonomous Research", "AI 自主研究")}</h3>
+        <button type="button" className={CONTROL} onClick={() => refresh(n => n+1)} aria-label={t("quant.refresh")}><RotateCw size={14}/></button>
+      </div>
+      {section === "autonomous" && <>
+        <p className="text-sm text-ink-secondary">{tr("The researcher selects eligible products and topics, reuses saved costs and prepares its own research request.", "系统自动选择可研究品种、课题、因子及窗口，复用已保存的研究成本配置。")}</p>
+        <div className="rounded-lg border border-hairline p-3 text-sm">{tr("Current task", "当前任务")}：{researchState(runningJob?.state ?? activeJob?.state, chinese)}</div>
+        <div className="flex gap-2">
+          <button type="button" className="qx-pill-active min-h-9 rounded-lg border px-3 text-sm" disabled={busy || !scope.account || !!runningJob} onClick={() => void changeAutonomous()}>{tr("Start research", "开始研究")}</button>
+          <button type="button" className={CONTROL} disabled={busy || !runningJob} onClick={() => void changeAutonomous(true)}>{tr("Stop current run", "停止本轮")}</button>
+        </div>
+        <a className="text-xs text-accent-text hover:underline" href="#quant/settings?market=US_EQUITY">{tr("Research settings", "研究配置 · 系统设置")}</a>
+      </>}
+      {(error || jobs?.error) && <p role="alert" className="text-sm text-danger">{researchError(error || jobs?.error || "", chinese)}</p>}
+      {notice && <p role="status" className="text-sm">{notice}</p>}
+      <h4 className="text-sm font-semibold">{tr("Recent runs", "近期研究")}</h4>
+      <div className="max-h-[48vh] space-y-1 overflow-auto">
+        {(jobs?.data?.items ?? []).map(job => <button key={job.id} type="button" onClick={() => setJobId(job.id)} className={`w-full rounded-lg border p-2 text-start text-xs ${activeJob?.id === job.id ? "border-accent bg-raised" : "border-hairline"}`}>
+          <span className="block font-medium">{job.symbol} · {job.topic_key}</span>
+          <span className="text-ink-secondary">{fmtTime(job.created_at)} · {researchState(job.state, chinese)}</span>
+        </button>)}
+        {jobs?.data?.items.length === 0 && <p className="text-sm text-ink-secondary">{tr("No research runs yet", "暂无研究记录")}</p>}
+      </div>
+    </section>
+    <section className={SECTION}>
+      <h3 className="font-semibold">{tr("Research report", "研究报告")}</h3>
+      {jobQuery?.data ? <EquityResearchReport data={jobQuery.data}/> : <p className="text-sm text-ink-secondary">{tr("Select a research run to view its evidence.", "选择研究记录，查看研究进度、因子及回测结果。")}</p>}
+    </section>
+  </div>;
+
   const readiness = readinessQuery?.data;
   const topics = topicsQuery?.data?.topics ?? [];
-  const showTopics = !section || section === "autonomous" || section === "pool";
-  const showResearchForm = !section || section === "autonomous" || section === "python" || section === "history";
+  const showTopics = !section || section === "pool";
+  const showResearchForm = !section || section === "python";
   const showVersionsPool = !section || section === "candidates" || section === "backtest" || section === "approval" || section === "pool";
 
   return <div className="space-y-4">
@@ -848,7 +969,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
         </label>}
       </div>
       {(jobs?.error || jobQuery?.error) && <p role="alert" className="text-sm text-danger">{jobs?.error || jobQuery?.error}</p>}
-      {jobQuery?.data && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(jobQuery.data, null, 2)}</pre>}
+      {jobQuery?.data && <EquityResearchReport data={jobQuery.data}/>}
     </form>}
 
     {showVersionsPool && <section className={SECTION}>

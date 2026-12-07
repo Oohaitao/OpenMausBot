@@ -62,7 +62,7 @@ from services.research_topics import equity_topic_catalog, topic_catalog
 from services.validation_exposure import read_equity_holdout, reserve_equity_holdout
 from services.research_request import EquityResearchRequest
 from services.research_jobs import (
-    cancel_job, equity_job, resume_job, revalidation_status, submit_equity_holdout_run, submit_equity_job, submit_job, submit_replay, submit_revalidation,
+    cancel_job, equity_job, resume_job, revalidation_status, submit_equity_holdout_run, submit_equity_job, submit_equity_autonomous, submit_job, submit_replay, submit_revalidation,
 )
 from services.research_campaign import CampaignFinalize, CampaignStart, finalize_campaign, list_campaigns, start_campaign
 from services.research_classic_backtest import ClassicRequest, classic_bindings, classic_detail, classic_history, submit_classic
@@ -181,6 +181,12 @@ class EquityResearchSubmit(BaseModel):
 
     request_id: UUID
     request: EquityResearchRequest
+
+
+class EquityAutonomousSubmit(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    account_id: int = Field(gt=0, le=2147483647)
+    request_id: UUID
 
 
 class EquityHoldoutRequest(BaseModel):
@@ -832,8 +838,10 @@ def research_configuration(account_id: AccountId, x_quant_user_id: QuantUserId, 
 
 
 @app.post('/strategy/equity-research')
-def submit_equity_research(payload: EquityResearchSubmit, x_quant_user_id: QuantUserId):
+def submit_equity_research(payload: EquityResearchSubmit | EquityAutonomousSubmit, x_quant_user_id: QuantUserId):
     try:
+        if isinstance(payload, EquityAutonomousSubmit):
+            return submit_equity_autonomous(x_quant_user_id, payload.account_id, str(payload.request_id))
         return submit_equity_job(x_quant_user_id, payload.request, str(payload.request_id))
     except ValueError as error:
         raise HTTPException(409, str(error)) from None

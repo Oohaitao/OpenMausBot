@@ -372,15 +372,18 @@ def signal_analysis(metric: Annotated[str, Query(min_length=1, max_length=100)],
 
 
 @router.get('/news/macro')
-def macro(account_id: Account, x_quant_user_id: Identity, symbol: Symbol | None = None,
+def macro(x_quant_user_id: Identity, account_id: Account | None = None, symbol: Symbol | None = None,
           limit: Annotated[int, Query(ge=1, le=30)] = 10):
     now = int(time.time())
     with read_engine().connect() as connection:
-        require_owned_account(account_id, x_quant_user_id, connection=connection)
+        if account_id is not None:
+            require_owned_account(account_id, x_quant_user_id, connection=connection, market_type=None)
         digests = connection.execute(text('''
             SELECT id, news_agent_run_id, evidence_hash, content_hash, window_start, window_end,
-                   available_at, summary, facts, source_refs
-            FROM macro_digest_versions WHERE owner_id = :owner AND available_at <= :now
+                   available_at, summary, facts, source_refs,
+                   (SELECT o.state FROM ecosystem_memory_outbox o
+                    WHERE o.owner_id = d.owner_id AND o.fact_key = 'macro:' || d.id) AS memory_state
+            FROM macro_digest_versions d WHERE owner_id = :owner AND available_at <= :now
             ORDER BY available_at DESC, window_end DESC, id DESC LIMIT :limit
         '''), {'owner': x_quant_user_id, 'now': now, 'limit': limit}).mappings().all()
         definitions = connection.execute(text('''
@@ -407,7 +410,7 @@ def request_macro(request: DigestRequest, x_quant_user_id: Identity):
 
 
 @router.get('/news/macro-schedule')
-def macro_schedule(account_id: Account, x_quant_user_id: Identity):
+def macro_schedule(x_quant_user_id: Identity, account_id: Account | None = None):
     return read_macro_schedule(x_quant_user_id, account_id)
 
 
@@ -417,13 +420,14 @@ def configure_macro_schedule(request: MacroScheduleWrite, x_quant_user_id: Ident
 
 
 @router.get('/news/macro-jobs')
-def macro_jobs(account_id: Account, x_quant_user_id: Identity):
+def macro_jobs(x_quant_user_id: Identity, account_id: Account | None = None):
     with read_engine().connect() as connection:
-        require_owned_account(account_id, x_quant_user_id, connection=connection)
+        if account_id is not None:
+            require_owned_account(account_id, x_quant_user_id, connection=connection, market_type=None)
         rows = connection.execute(text('''
             SELECT id, state, error_code, created_at, finished_at, result ->> 'digest_id' AS digest_id
             FROM ecosystem_agent_jobs
-            WHERE owner_id = :owner AND account_id = :account AND agent_key = 'news'
+            WHERE owner_id = :owner AND agent_key = 'news'
               AND idempotency_key LIKE :prefix AND idempotency_key NOT LIKE :classifier
               ORDER BY created_at DESC, id DESC LIMIT 20
         '''), {'owner': x_quant_user_id, 'account': account_id, 'prefix': NAMESPACE + '%',

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowRight,
@@ -163,7 +163,7 @@ function domainKindLabel(domain: string, tr: Translate): string {
 }
 
 function ScheduleStrategyPanel({
-  accountId,
+  issuerSelector,
   equity,
   schedule,
   eqStartDate,
@@ -171,7 +171,6 @@ function ScheduleStrategyPanel({
   setEqStartDate,
   setEqEndDate,
   eqReady,
-  eqInstrumentSymbol,
   activeDigestVersion,
   activeDigestTime,
   queueing,
@@ -183,7 +182,7 @@ function ScheduleStrategyPanel({
   tr,
   date,
 }: {
-  accountId?: number;
+  issuerSelector: ReactNode;
   equity: boolean;
   schedule: QuantMacroSchedule | null;
   eqStartDate: string;
@@ -191,12 +190,11 @@ function ScheduleStrategyPanel({
   setEqStartDate: (v: string) => void;
   setEqEndDate: (v: string) => void;
   eqReady: boolean;
-  eqInstrumentSymbol?: string;
   activeDigestVersion: string;
   activeDigestTime: string;
   queueing: boolean;
   latestJob?: MacroJob;
-  onRunScan: () => void;
+  onRunScan: (hours: number) => void;
   onCollectEquity: (kind: "sec" | "corporate-actions") => void;
   onOpenDigest: () => void;
   onSaved: () => void;
@@ -223,7 +221,6 @@ function ScheduleStrategyPanel({
   }
 
   async function saveSchedule() {
-    if (!accountId) return;
     setSaving(true);
     setFeedback("");
     setSavedNotice("");
@@ -231,7 +228,6 @@ function ScheduleStrategyPanel({
       await api("/api/quant/news/macro-schedule", {
         method: "POST",
         body: JSON.stringify({
-          account_id: accountId,
           expected_revision: schedule?.revision ?? 0,
           enabled,
           interval_hours: intervalHours,
@@ -265,7 +261,7 @@ function ScheduleStrategyPanel({
         </h3>
         <button
           type="button"
-          disabled={!accountId || saving}
+          disabled={saving}
           onClick={() => void saveSchedule()}
           className="rounded-md border border-accent-border/45 bg-raised px-2 py-0.5 text-[11px] font-medium text-accent-text transition hover:bg-raised-hover disabled:opacity-50"
         >
@@ -291,7 +287,7 @@ function ScheduleStrategyPanel({
                   : "border-hairline bg-control text-ink-secondary hover:text-ink"
               }`}
             >
-              {equity ? "12h · 7d" : "12h"}
+              12h
             </button>
             <button
               type="button"
@@ -306,7 +302,7 @@ function ScheduleStrategyPanel({
                   : "border-hairline bg-control text-ink-secondary hover:text-ink"
               }`}
             >
-              {equity ? "24h · 30d" : "24h"}
+              24h
             </button>
             <button
               type="button"
@@ -322,7 +318,7 @@ function ScheduleStrategyPanel({
               }`}
             >
               <Zap size={10} aria-hidden="true" />
-              <span className="truncate">{tr("Event", "重大事件触发", "重大事件觸發")}</span>
+              <span className="truncate">{tr("6h scan", "6 小时扫描", "6 小時掃描")}</span>
             </button>
           </div>
         </div>
@@ -331,26 +327,18 @@ function ScheduleStrategyPanel({
         <div className="space-y-1">
           <span className="block text-[11px] text-ink-secondary">{tr("Data Sources", "数据源", "資料來源")}</span>
           <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-            {(equity
-              ? [
-                  tr("Global Macro News", "全球宏观新闻", "全球宏觀新聞"),
-                  tr("SEC EDGAR Filings", "SEC 监管披露", "SEC 監管披露"),
-                  tr("Corporate Actions", "美股公司行为", "美股公司行為"),
-                  tr("Central Bank / Rates", "央行 / 经济日历", "央行 / 經濟日曆"),
-                ]
-              : [
-                  tr("Global Macro News", "全球宏观新闻", "全球宏觀新聞"),
-                  tr("On-Chain / Crypto", "链上 / 加密媒体", "鏈上 / 加密媒體"),
-                  tr("US Equity / Reg", "美股 / 监管披露", "美股 / 監管披露"),
-                  tr("Central Bank / Rates", "央行 / 经济日历", "央行 / 經濟日曆"),
-                ]
-            ).map((label) => (
+            {([
+                  tr("Global Macro News", "全球宏观新闻"),
+                  tr("Crypto Industry", "加密行业"),
+                  tr("US Equity / SEC", "美股与监管披露"),
+                  tr("Central Bank / Rates", "央行与经济日历"),
+                ]).map((label) => (
               <div
                 key={label}
                 className="flex items-center justify-between gap-1 rounded-md border border-hairline bg-control px-2 py-1 text-ink"
               >
                 <span className="truncate">{label}</span>
-                <span className="size-1.5 shrink-0 rounded-full bg-success" />
+                <span className="size-1.5 shrink-0 rounded-full bg-ink-tertiary" />
               </div>
             ))}
           </div>
@@ -359,12 +347,10 @@ function ScheduleStrategyPanel({
         {/* Keyword Themes */}
         <div className="space-y-1">
           <span className="block text-[11px] text-ink-secondary">
-            {equity ? tr("US Equity & Macro Themes", "美股与宏观关键词主题", "美股與宏觀關鍵字主題") : tr("Keyword Themes", "关键词主题", "關鍵字主題")}
+            {tr("Keyword Themes", "双市场情报主题")}
           </span>
           <div className="rounded-md border border-hairline bg-control px-2 py-1.5 text-[11px] leading-relaxed text-ink-secondary">
-            {equity
-              ? `${eqInstrumentSymbol ? `${eqInstrumentSymbol}、` : ""}SEC 10-K/8-K、财报、拆股/分红、利率、CPI、FOMC、美债、DXY、关税、科技股、流动性`
-              : "利率、CPI、FOMC、就业、美债、油价、DXY、关税、地缘、科技股、加密监管、流动性"}
+            利率、CPI、FOMC、就业、美债、DXY、科技股、财报、加密监管、流动性
           </div>
         </div>
 
@@ -417,7 +403,8 @@ function ScheduleStrategyPanel({
           )}
         </div>
 
-        {/* US Equity Date Window (compact inline pair) */}
+        {issuerSelector}
+        {/* Optional issuer evidence window */}
         {equity && (
           <div className="grid grid-cols-2 gap-1.5">
             <label className="space-y-0.5 text-[10px] text-ink-tertiary">
@@ -454,8 +441,8 @@ function ScheduleStrategyPanel({
         {/* Primary CTA Button: ▶ 立即分析 */}
         <button
           type="button"
-          disabled={!accountId || running}
-          onClick={onRunScan}
+          disabled={running}
+          onClick={() => onRunScan(intervalHours)}
           className="qx-pill-active inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition disabled:opacity-55"
         >
           <Play size={12} aria-hidden="true" />
@@ -519,8 +506,7 @@ function ScheduleStrategyPanel({
 
 export function MacroWorkspace() {
   const marketScope = useQuantMarket();
-  const equity = marketScope === "US_EQUITY";
-  const [accountId, setAccountId] = useState("");
+
   const [instrumentId, setInstrumentId] = useState("");
   const [symbol, setSymbol] = useState("");
   const [sentiment, setSentiment] = useState("");
@@ -544,7 +530,7 @@ export function MacroWorkspace() {
   const [queueing, setQueueing] = useState(false);
   const [queueError, setQueueError] = useState("");
   const [queueNotice, setQueueNotice] = useState("");
-  const [queueReceipt, setQueueReceipt] = useState<{ account: number; job: MacroJob }>();
+  const [queueReceipt, setQueueReceipt] = useState<MacroJob>();
   const [eqStartDate, setEqStartDate] = useState(() => new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
   const [eqEndDate, setEqEndDate] = useState(() => new Date().toISOString().slice(0, 10));
 
@@ -562,23 +548,20 @@ export function MacroWorkspace() {
   if (normalizedSymbol) newsQuery.set("symbol", normalizedSymbol);
   if (sentiment) newsQuery.set("sentiment", sentiment);
 
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(`/api/quant/accounts?market_type=${marketScope}`, revision, ACCOUNTS);
-  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
+  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS);
+  const account = accounts?.data?.accounts[0];
 
   const eqCatalog = useQuantQuery<QuantInstrumentCatalog>(
-    equity ? "/api/quant/market/instruments?market_type=US_EQUITY" : null,
+    "/api/quant/market/instruments?market_type=US_EQUITY",
     revision,
     INSTRUMENTS,
   );
   const eqInstruments = eqCatalog?.data?.instruments ?? [];
-  const defaultEqInstrument =
-    eqInstruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && item.research_eligible === true && Boolean(item.baseline)) ??
-    eqInstruments.find((item) => item.instrument_type !== "EQUITY_REFERENCE" && Boolean(item.baseline)) ??
-    eqInstruments[0];
-  const eqInstrument = eqInstruments.find((item) => item.instrument_id === instrumentId) ?? defaultEqInstrument;
-  const eqReady = Boolean(equity && account && eqInstrument);
+  const eqInstrument = eqInstruments.find((item) => item.instrument_id === instrumentId);
+  const equity = Boolean(eqInstrument);
+  const eqReady = Boolean(account && eqInstrument);
   const eqStartSec = String(Math.floor(Date.parse(eqStartDate + "T00:00:00Z") / 1_000) || Math.floor(Date.now() / 1_000) - 30 * 86400);
-  const eqEndSec = String(Math.floor(Date.parse(eqEndDate + "T23:59:59Z") / 1_000) || Math.floor(Date.now() / 1_000));
+  const eqEndSec = String(Math.min(Math.floor(Date.parse(eqEndDate + "T23:59:59Z") / 1_000) || Math.floor(Date.now() / 1_000), Math.floor(Date.now() / 1_000)));
 
   const eqSecQuery = useQuantQuery<{ items: Record<string, unknown>[]; reason?: string | null }>(
     eqReady
@@ -594,21 +577,6 @@ export function MacroWorkspace() {
       : null,
     revision,
     ARTICLES,
-  );
-  const eqEventsQuery = useQuantQuery<Record<string, unknown>>(
-    eqReady
-      ? "/api/quant/news/equity-events?" +
-          new URLSearchParams({
-            account_id: String(account!.id),
-            instrument_id: eqInstrument!.instrument_id,
-            start: eqStartSec,
-            end: eqEndSec,
-            limit: "50",
-            offset: "0",
-          })
-      : null,
-    revision,
-    NO_LISTS,
   );
   const eqCorpQuery = useQuantQuery<{ items: Record<string, unknown>[]; coverage?: Record<string, unknown> | null; reason?: string | null }>(
     eqReady
@@ -627,32 +595,19 @@ export function MacroWorkspace() {
   );
 
   // Shared Macro News Agent APIs (available for both CRYPTO and US_EQUITY accounts)
-  const feed = useQuantQuery<QuantPageResult<QuantNewsArticle>>(validSymbol ? "/api/quant/news?" + newsQuery : null, revision, ARTICLES);
-  const macroQuery = new URLSearchParams({ limit: "20" });
-  if (account) macroQuery.set("account_id", String(account.id));
-  if (normalizedSymbol) macroQuery.set("symbol", normalizedSymbol);
-  const macro = useQuantQuery<QuantMacroRead>(account && validSymbol ? "/api/quant/news/macro?" + macroQuery : null, revision, MACRO);
-  const jobs = useQuantQuery<{ items: MacroJob[] }>(
-    account ? "/api/quant/news/macro-jobs?" + new URLSearchParams({ account_id: String(account.id) }) : null,
-    revision,
-    ARTICLES,
-    10_000,
-  );
-  const schedule = useQuantQuery<{ schedule: QuantMacroSchedule | null }>(
-    account ? "/api/quant/news/macro-schedule?" + new URLSearchParams({ account_id: String(account.id) }) : null,
-    revision,
-    NO_LISTS,
-    60_000,
-  );
+  const feed = useQuantQuery<QuantPageResult<QuantNewsArticle>>(validSymbol ? "/api/quant/news/articles?" + newsQuery : null, revision, ARTICLES);
+  const macro = useQuantQuery<QuantMacroRead>("/api/quant/news/macro?limit=20", revision, MACRO);
+  const jobs = useQuantQuery<{ items: MacroJob[] }>("/api/quant/news/macro-jobs", revision, ARTICLES, 10_000);
+  const schedule = useQuantQuery<{ schedule: QuantMacroSchedule | null }>("/api/quant/news/macro-schedule", revision, NO_LISTS, 60_000);
   const marketCtx = useQuantQuery<QuantNewsMarketContext>(
-    !equity && normalizedSymbol && validSymbol
+    normalizedSymbol && validSymbol
       ? "/api/quant/news/market-context?" + new URLSearchParams({ symbol: normalizedSymbol, source: venue, hours })
       : null,
     revision,
     ARTICLES,
   );
 
-  const receipt = queueReceipt?.account === account?.id ? queueReceipt?.job : undefined;
+  const receipt = queueReceipt;
   const latestJob = jobs?.data?.items.find((item) => item.id === receipt?.id) ?? receipt ?? jobs?.data?.items[0];
   const sentimentLabels: Record<string, string> = {
     bullish: tr("Bullish", "利多", "利多"),
@@ -666,19 +621,18 @@ export function MacroWorkspace() {
     FAILED: tr("Failed", "失败", "失敗"),
   };
 
-  async function queueScan(retryJobId?: string) {
-    if (!account) return;
+  async function queueScan(retryJobId?: string, scanHours?: number) {
     setQueueing(true);
     setQueueError("");
     setQueueNotice("");
     try {
       const job = await api<MacroJob>("/api/quant/news/macro", {
         method: "POST",
-        body: JSON.stringify({ account_id: account.id, hours: Number(hours), retry_job_id: retryJobId }),
+        body: JSON.stringify({ hours: scanHours ?? schedule?.data?.schedule?.interval_hours ?? 12, retry_job_id: retryJobId }),
       });
       if (job.state === "UNAVAILABLE") setQueueError(job.reason ?? t("quant.unavailable"));
       else {
-        setQueueReceipt({ account: account.id, job });
+        setQueueReceipt(job);
         refresh((value) => value + 1);
       }
     } catch (failure) {
@@ -700,7 +654,7 @@ export function MacroWorkspace() {
           ? { account_id: account.id, instrument_id: eqInstrument.instrument_id, start: Number(eqStartSec), end: Number(eqEndSec) }
           : { account_id: account.id, instrument_id: eqInstrument.instrument_id, start_date: eqStartDate, end_date: eqEndDate };
       const reply = await api<Record<string, unknown>>(path, { method: "POST", body: JSON.stringify(body), timeoutMs: 40_000 });
-      setQueueNotice(`${kind}: ${JSON.stringify(reply)}`);
+      setQueueNotice(reply.status === "unavailable" ? tr("Issuer evidence unavailable", "公司事件资料暂不可用") : tr("Collection response received", "已收到采集结果，请查看补充情报"));
       refresh((value) => value + 1);
     } catch (failure) {
       setQueueError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -716,6 +670,8 @@ export function MacroWorkspace() {
     digests.findIndex((d) => String(d.id) === selectedDigestId),
   );
   const activeDigest = digests[activeDigestIndex] ?? digests[0];
+  const memoryDelivered = activeDigest?.memory_state === "DELIVERED";
+  const memoryStatus = memoryDelivered ? tr("Delivered", "已写入") : activeDigest?.memory_state === "PENDING" ? tr("Pending", "等待写入") : activeDigest?.memory_state === "CANCELLED" ? tr("Cancelled", "写入已取消") : tr("Not verified", "未取得写入回执");
   const activeDigestVersion = activeDigest ? `v${digests.length - activeDigestIndex}.0` : "—";
   const activeDigestTime = activeDigest ? date.format(activeDigest.available_at * 1000) : "—";
   const summaryObj = activeDigest ? objectFields(activeDigest.summary) : {};
@@ -723,14 +679,6 @@ export function MacroWorkspace() {
 
   const eqSecItems = eqSecQuery?.data?.items ?? [];
   const eqCorpItems = eqCorpQuery?.data?.items ?? [];
-  const eqSharedEvents = (() => {
-    const raw = eqEventsQuery?.data;
-    if (!raw) return [] as Record<string, unknown>[];
-    if (Array.isArray(raw.items)) return raw.items.map(objectFields);
-    if (Array.isArray(raw.events)) return raw.events.map(objectFields);
-    return [] as Record<string, unknown>[];
-  })();
-
   const digestRawEvents = Array.isArray(summaryObj.events) ? summaryObj.events.map(objectFields) : [];
   const digestTimelineCards: TimelineCardItem[] = digestRawEvents.map((ev, idx) => {
     const sourceIds = Array.isArray(ev.source_ids) ? [...new Set(ev.source_ids.map(String))] : [];
@@ -749,16 +697,6 @@ export function MacroWorkspace() {
   });
 
   const equityTimelineCards: TimelineCardItem[] = [
-    ...eqSharedEvents.map((item, idx) => ({
-      id: `eq-shared-${idx}`,
-      severity: normalizeSeverity(displayText(item.severity) || "MEDIUM"),
-      category: displayText(item.category) || "MACRO",
-      title: displayText(item.title) || displayText(item.event_type) || displayText(item.headline) || tr("Shared Macro Event", "共享宏观事件", "共享宏觀事件"),
-      summary: displayText(item.summary) || displayText(item.description) || "",
-      sourceCount: 1,
-      timeText: displayText(item.published_at) || displayText(item.available_at) || eqEndDate.slice(5),
-      sourceIds: [],
-    })),
     ...eqSecItems.map((item, idx) => ({
       id: `eq-sec-${idx}`,
       severity: (displayText(item.form).includes("8-K") || displayText(item.form).includes("10-K") ? "HIGH" : "MEDIUM") as TimelineCardItem["severity"],
@@ -782,7 +720,7 @@ export function MacroWorkspace() {
     ...digestTimelineCards,
   ];
 
-  const allTimelineCards = equity ? equityTimelineCards : digestTimelineCards;
+  const allTimelineCards = equityTimelineCards;
   const filteredTimelineCards = allTimelineCards.filter((card) => {
     if (timelineFilter === "major") return card.severity === "HIGH" || card.severity === "MEDIUM";
     return true;
@@ -792,38 +730,21 @@ export function MacroWorkspace() {
   const safeTimelinePage = Math.min(timelinePage, Math.max(0, Math.ceil(filteredTimelineCards.length / timelinePageSize) - 1));
   const visibleTimelineCards = filteredTimelineCards.slice(safeTimelinePage * timelinePageSize, (safeTimelinePage + 1) * timelinePageSize);
 
-  const narrative =
-    (activeDigest ? displayText(summaryObj.summary) || displayText(activeDigest.summary) : "") ||
-    (equity && (eqSecItems.length || eqCorpItems.length || eqSharedEvents.length)
-      ? `${eqInstrument?.venue_symbol ?? "US_EQUITY"} (${eqStartDate} – ${eqEndDate}): ${eqSecItems.length} ${tr("SEC filings", "份 SEC 公告", "份 SEC 公告")}, ${eqCorpItems.length} ${tr("corporate actions", "条公司行为", "條公司行為")}, ${eqSharedEvents.length} ${tr("shared macro events", "条共享宏观事件", "條共享宏觀事件")}。`
-      : "");
-  const outlook =
-    displayText(summaryObj.risk_outlook) ||
-    displayText(summaryObj.key_drivers) ||
-    (equity ? eqCorpQuery?.data?.reason || eqSecQuery?.data?.reason || "" : "");
+  const dimensions = objectFields(summaryObj.dimensions);
+  const dimensionText = (key: string) => {
+    const value = objectFields(dimensions[key]);
+    return [displayText(value.assessment), displayText(value.detail)].filter(Boolean).join(" · ");
+  };
+  const narrative = displayText(summaryObj.summary) || displayText(activeDigest?.summary);
+  const outlook = displayText(summaryObj.risk_outlook) || dimensionText("rate");
   const uncertainty: string[] = Array.isArray(summaryObj.uncertainty)
     ? summaryObj.uncertainty.filter((e): e is string => typeof e === "string")
-    : equity && eqSecQuery?.data?.reason
-      ? [eqSecQuery.data.reason]
-      : [];
+    : [];
   const pressureHighlights = allTimelineCards
     .filter((c) => c.severity === "HIGH" || c.severity === "MEDIUM")
-    .slice(0, 3)
-    .map((c) => `${c.title}${c.summary ? `：${c.summary}` : ""}`);
-  const marketTransmission =
-    displayText(summaryObj.crypto_impact) ||
-    displayText(summaryObj.market_impact) ||
-    displayText(summaryObj.asset_impact) ||
-    (equity
-      ? eqSecItems.length || eqCorpItems.length
-        ? `${eqInstrument?.venue_symbol ?? "US_EQUITY"} ${tr("issuer disclosures", "发行人披露与事件")}: ${eqSecItems.length} SEC · ${eqCorpItems.length} ${tr("corporate actions", "公司行为")} · ${eqSharedEvents.length} ${tr("macro events", "宏观事件")}`
-        : ""
-      : activeDigest?.facts.length
-        ? activeDigest.facts
-            .slice(0, 3)
-            .map((f) => f.title || f.source || String(f.id))
-            .join("；")
-        : "");
+    .slice(0, 3).map((c) => c.title);
+  const marketTransmission = dimensionText("crypto") || displayText(summaryObj.crypto_impact);
+  const equityTransmission = dimensionText("pressure") || displayText(summaryObj.equity_impact);
 
   // Source domain breakdown table rows
   const domainMap = new Map<string, number>();
@@ -837,7 +758,6 @@ export function MacroWorkspace() {
   if (equity) {
     if (eqSecItems.length > 0) domainMap.set("sec.gov (EDGAR)", eqSecItems.length);
     if (eqCorpItems.length > 0) domainMap.set("equity-corporate-actions", eqCorpItems.length);
-    if (eqSharedEvents.length > 0) domainMap.set("shared-macro-events", eqSharedEvents.length);
   }
   const domainRows: DomainRow[] = Array.from(domainMap.entries())
     .sort((a, b) => b[1] - a[1])
@@ -851,9 +771,7 @@ export function MacroWorkspace() {
   const factorRows = macro?.data?.factors ?? [];
   const jobItems = jobs?.data?.items ?? [];
 
-  const newsCount = equity
-    ? eqSecItems.length + eqCorpItems.length + eqSharedEvents.length + (feed?.data?.items.length ?? 0)
-    : activeDigest?.facts.length || feed?.data?.items.length || 0;
+  const newsCount = activeDigest?.facts.length ?? feed?.data?.items.length ?? 0;
   const highEventCount = allTimelineCards.filter((c) => c.severity === "HIGH").length;
   const factsCount = activeDigest?.facts.length ?? 0;
   const factorCount = factorRows.length;
@@ -876,11 +794,8 @@ export function MacroWorkspace() {
     queueError ||
     jobs?.error ||
     macro?.error ||
-    accounts?.error ||
     schedule?.error ||
-    eqSecQuery?.error ||
-    eqEventsQuery?.error ||
-    eqCorpQuery?.error;
+    feed?.error;
 
   return (
     <section className="qx-page qx-page-fit !gap-2">
@@ -896,60 +811,16 @@ export function MacroWorkspace() {
                 Macro News Agent · {tr("Macro Intelligence Center", "宏观情报中心", "宏觀情報中心")}
               </h2>
               <span className="rounded-md border border-accent-border/40 bg-raised px-1.5 py-0.5 text-[10px] font-medium text-accent-text">
-                {equity ? tr("US Equity", "美股代币", "美股代幣") : tr("Crypto", "加密市场", "加密市場")}
+                {tr("Shared intelligence", "双市场共享情报")}
               </span>
             </div>
             <p className="truncate text-[11px] text-ink-secondary">
-              {equity
-                ? tr(
-                    "US Equity SEC filings, corporate actions & shared macro scan — structured digest written to GBrain.",
-                    "美股代币 SEC 公告、公司行为与 12h / 24h 宏观扫描，生成结构化摘要并写入 GBrain。",
-                    "美股代幣 SEC 公告、公司行為與宏觀掃描，生成結構化摘要並寫入 GBrain。",
-                  )
-                : tr(
-                    "12h / 24h macro scan, major event follow-ups, structured digest written to GBrain.",
-                    "12h / 24h 宏观扫描，重大事件按需补查，生成结构化摘要并写入 GBrain。",
-                    "12h / 24h 宏觀掃描，重大事件按需補查，生成結構化摘要並寫入 GBrain。",
-                  )}
+              {tr("One scan and digest for Crypto and US Equity, with market-specific impact analysis.", "统一采集、统一分析、统一情报记忆，分别评估加密与美股市场影响。")}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label={t("quant.account")}
-            className={CONTROL}
-            value={account?.id ?? ""}
-            disabled={!account || queueing}
-            onChange={(event) => {
-              setAccountId(event.target.value);
-              setQueueError("");
-            }}
-          >
-            {!account && <option value="">—</option>}
-            {accounts?.data?.accounts.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          {equity && (
-            <select
-              aria-label={t("quant.symbol")}
-              className={CONTROL}
-              value={eqInstrument?.instrument_id ?? ""}
-              disabled={!eqInstrument}
-              onChange={(event) => setInstrumentId(event.target.value)}
-            >
-              {!eqInstrument && <option value="">—</option>}
-              {eqInstruments.map((item) => (
-                <option key={item.instrument_id} value={item.instrument_id} translate="no">
-                  {item.venue_symbol} · {item.venue}
-                  {item.research_eligible ? " ★" : ""}
-                </option>
-              ))}
-            </select>
-          )}
           <button
             type="button"
             className={`${CONTROL} inline-flex items-center gap-1 hover:bg-raised`}
@@ -959,14 +830,14 @@ export function MacroWorkspace() {
             {tr("Refresh", "刷新", "重新整理")}
           </button>
           <a
-            href={quantHref("strategy", account?.id, marketScope)}
+            href={quantHref("strategy", undefined, marketScope)}
             className={`${CONTROL} inline-flex items-center gap-1 hover:bg-raised`}
           >
             <Play size={11} aria-hidden="true" />
             {tr("Autonomous Research", "进入自主研究", "進入自主研究")}
           </a>
           <a
-            href={quantHref("strategy", account?.id, marketScope)}
+            href={quantHref("strategy", undefined, marketScope)}
             className="qx-pill-active inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium"
           >
             <Plus size={12} aria-hidden="true" />
@@ -990,8 +861,16 @@ export function MacroWorkspace() {
       <div className="grid min-h-0 flex-[1.75] gap-2 lg:grid-cols-[clamp(230px,18.5cqw,310px)_minmax(0,1fr)_clamp(200px,15.5cqw,275px)]">
         {/* Left Column: 调度与策略 */}
         <ScheduleStrategyPanel
-          key={`${marketScope}:${account?.id ?? "none"}:${schedule?.data?.schedule?.revision ?? 0}`}
-          accountId={account?.id}
+          key={String(schedule?.data?.schedule?.revision ?? 0)}
+          issuerSelector={<details className="rounded-md border border-hairline p-2 text-xs">
+            <summary className="cursor-pointer">{tr("Optional issuer evidence", "补充公司事件（可选）")}</summary>
+            <select aria-label={tr("Issuer", "公司")} className={CONTROL + " mt-2 w-full"} value={instrumentId} onChange={(event) => setInstrumentId(event.target.value)}>
+              <option value="">{tr("No issuer filter", "不指定公司")}</option>
+              {eqInstruments.filter(item => item.baseline?.instrument_id === item.instrument_id).map(item => <option key={item.instrument_id} value={item.instrument_id}>{item.venue_symbol}</option>)}
+            </select>
+            {!account && <p className="mt-1 text-ink-secondary">{tr("Issuer evidence connection unavailable", "公司事件资料连接暂不可用")}</p>}
+            {equity && (eqSecQuery?.data?.reason || eqCorpQuery?.data?.reason || eqSecQuery?.error || eqCorpQuery?.error) && <p className="mt-1 text-ink-secondary">{tr("Some issuer evidence is not available yet", "部分公司事件资料尚未就绪，不影响共享宏观分析。")}</p>}
+          </details>}
           equity={equity}
           schedule={schedule?.data?.schedule ?? null}
           eqStartDate={eqStartDate}
@@ -999,12 +878,11 @@ export function MacroWorkspace() {
           setEqStartDate={setEqStartDate}
           setEqEndDate={setEqEndDate}
           eqReady={eqReady}
-          eqInstrumentSymbol={eqInstrument?.venue_symbol}
           activeDigestVersion={activeDigestVersion}
           activeDigestTime={activeDigestTime}
           queueing={queueing}
           latestJob={latestJob}
-          onRunScan={() => void queueScan()}
+          onRunScan={(scanHours) => void queueScan(undefined, scanHours)}
           onCollectEquity={(kind) => void collectEquity(kind)}
           onOpenDigest={() => setModal({ kind: "digest" })}
           onSaved={() => refresh((v) => v + 1)}
@@ -1123,7 +1001,7 @@ export function MacroWorkspace() {
                 </div>
               ) : (
                 <div className="flex h-20 items-center justify-center rounded-lg border border-dashed border-hairline bg-control/40 px-3 text-xs text-ink-tertiary">
-                  {account && !macro
+                  {!macro
                     ? t("factor.loading")
                     : tr(
                         "No macro events in the current digest yet. Click Run Analysis Now to generate structured timeline cards.",
@@ -1203,10 +1081,10 @@ export function MacroWorkspace() {
               <div className="flex min-h-24 flex-col overflow-hidden rounded-lg border border-rose-500/35 bg-rose-500/5 p-2.5">
                 <h4 className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-danger">
                   <Flame size={12} aria-hidden="true" />
-                  {equity ? tr("Equity & Risk Pressure", "美股事件与压力", "美股事件與壓力") : tr("Market Pressure", "风险与市场压力", "風險與市場壓力")}
+                  {tr("US Equity Impact", "美股市场影响")}
                 </h4>
                 <div className="mt-1.5 min-h-0 flex-1 overflow-auto text-[11px] leading-relaxed text-ink-secondary">
-                  {pressureHighlights.length > 0 ? (
+                  {equityTransmission ? <p>{equityTransmission}</p> : pressureHighlights.length > 0 ? (
                     <ul className="list-disc space-y-1 ps-3.5">
                       {pressureHighlights.map((item, i) => (
                         <li key={i}>{item}</li>
@@ -1222,9 +1100,7 @@ export function MacroWorkspace() {
               <div className="flex min-h-24 flex-col overflow-hidden rounded-lg border border-amber-500/35 bg-amber-500/5 p-2.5">
                 <h4 className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-warning">
                   <Coins size={12} aria-hidden="true" />
-                  {equity
-                    ? tr("US Equity Transmission", "对美股代币的传导", "對美股代幣的傳導")
-                    : tr("Crypto Transmission", "对 BTC/ETH 的传导", "對 BTC/ETH 的傳導")}
+                  {tr("Crypto Impact", "加密市场影响")}
                 </h4>
                 <div className="mt-1.5 min-h-0 flex-1 overflow-auto text-[11px] leading-relaxed text-ink-secondary">
                   {marketTransmission ||
@@ -1278,7 +1154,7 @@ export function MacroWorkspace() {
                   {
                     icon: Database,
                     title: tr("Write GBrain", "写入 GBrain", "寫入 GBrain"),
-                    stat: `${factorCount} ${tr("factors", "个因子", "個因子")}`,
+                    stat: activeDigest ? memoryStatus : tr("Pending digest", "等待摘要"),
                     highlight: false,
                   },
                 ].map((step) => {
@@ -1340,22 +1216,17 @@ export function MacroWorkspace() {
               action: () => setModal({ kind: "news" }),
             },
             {
-              label: equity ? tr("SEC / Corp Records", "SEC / 公司行为", "SEC / 公司行為") : tr("Active Factors", "已生成因子", "已生成因子"),
-              value: equity ? `${eqSecItems.length} / ${eqCorpItems.length}` : `${factorCount} ${tr("factors", "个", "個")}`,
-              sub: equity ? `${eqSharedEvents.length} ${tr("shared macro", "条共享宏观", "條共享宏觀")}` : tr("Ready for strategy lab", "可供因子策略实验室调用", "可供策略實驗室調用"),
+              label: tr("Active Factors", "已生成因子"),
+              value: `${factorCount} ${tr("factors", "个")}`,
+              sub: tr("Shared macro factors", "双市场共享宏观因子"),
               tone: "text-ink",
               action: () => setModal({ kind: "news" }),
             },
             {
-              label: tr("GBrain Write Status", "GBrain 写入状态", "GBrain 寫入狀態"),
-              value:
-                factorCount > 0
-                  ? tr("Synced", "已同步写入", "已同步寫入")
-                  : activeDigest
-                    ? tr("Digest Ready", "等待因子归档", "等待因子歸檔")
-                    : tr("Waiting", "等待归档", "等待歸檔"),
-              sub: `${tr("Synced factors", "已同步因子", "已同步因子")} ${factorCount}`,
-              tone: factorCount > 0 ? "text-success" : "text-accent-text",
+              label: tr("GBrain Write Status", "GBrain 写入状态"),
+              value: activeDigest ? memoryStatus : tr("Waiting", "等待摘要"),
+              sub: tr("Actual memory delivery status", "实际记忆写入状态"),
+              tone: memoryDelivered ? "text-success" : "text-accent-text",
               action: () => setModal({ kind: "digest" }),
             },
           ].map((stat) => (
@@ -1518,7 +1389,7 @@ export function MacroWorkspace() {
               <span className="truncate">{tr("Factors for Autonomous Quant Researcher", "供 Autonomous Quant Researcher 使用的因子集", "供 Autonomous Quant Researcher 使用的因子集")}</span>
             </h3>
             <a
-              href={quantHref("factors", account?.id, marketScope)}
+              href={quantHref("factors", undefined, marketScope)}
               className="shrink-0 rounded border border-hairline bg-control px-2 py-0.5 text-[10px] text-ink-secondary hover:bg-raised hover:text-ink"
             >
               {tr("Factor Details", "查看因子详情", "檢視因子詳情")}
@@ -1824,7 +1695,7 @@ export function MacroWorkspace() {
                       <option value="72">72h</option>
                       <option value="168">7d</option>
                     </select>
-                    {!equity && normalizedSymbol && (
+                    {normalizedSymbol && (
                       <select
                         aria-label={t("quant.venue")}
                         className={CONTROL}
@@ -1837,7 +1708,7 @@ export function MacroWorkspace() {
                     )}
                   </div>
 
-                  {!equity && marketCtx?.data?.items.length ? (
+                  {marketCtx?.data?.items.length ? (
                     <div className="rounded-lg border border-hairline bg-control p-2.5">
                       <h4 className="mb-1 font-semibold text-ink">{tr("Market Flow Context", "行情资金流上下文", "行情資金流上下文")} ({normalizedSymbol})</h4>
                       <ul className="space-y-1 text-[11px] text-ink-secondary">

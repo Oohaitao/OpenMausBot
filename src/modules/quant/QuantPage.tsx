@@ -56,7 +56,7 @@ export function QuantPage() {
           <ToolPageHeader backLabel={t("automations.back")} backRef={back} onBack={() => dispatch({ type: "showChat" })}>
             <h1 className={TOOL_PAGE_TITLE}>{t("quant.title")}</h1>
             <ToolPageActions>
-              <div role="group" aria-label={t("quant.marketScope")} className="qx-market-switch inline-flex rounded-full p-0.5">
+              {page !== "macro" && <div role="group" aria-label={t("quant.marketScope")} className="qx-market-switch inline-flex rounded-full p-0.5">
                 {QUANT_MARKET_TYPES.map((item) => (
                   <button
                     key={item}
@@ -68,7 +68,7 @@ export function QuantPage() {
                     {t(MARKET_LABELS[item])}
                   </button>
                 ))}
-              </div>
+              </div>}
             </ToolPageActions>
           </ToolPageHeader>
           <QuantMarketContext.Provider value={market}>
@@ -85,7 +85,7 @@ export function QuantPage() {
               ))}
             </nav>
             <div className="qx-stage overflow-auto lg:overflow-hidden px-3 py-2.5 sm:px-4">
-              <MessageBoundary key={`${market}:${page}`} fallbackText={t("quant.unavailable")}>
+              <MessageBoundary key={page === "macro" ? page : `${market}:${page}`} fallbackText={t("quant.unavailable")}>
                 {page === "trader" && <QuantAgentHall market={market} onSelectMarket={selectMarket} />}
                 {page === "macro" && <MacroWorkspace />}
                 {page === "strategy" && <StrategyWorkspace />}

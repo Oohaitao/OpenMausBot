@@ -460,7 +460,7 @@ export function QuantSettingsWorkspace({ market }: { market: QuantMarketType }) 
 
   // Summary queries for right-bottom "研究配置摘要"
   const macroScheduleQuery = useQuantQuery<{ schedule: QuantMacroSchedule | null }>(
-    activeAccount ? `/api/quant/news/macro-schedule?account_id=${activeAccount.id}` : null,
+    "/api/quant/news/macro-schedule",
     revision,
     NO_LISTS,
     60_000,

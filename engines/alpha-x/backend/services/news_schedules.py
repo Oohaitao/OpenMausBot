@@ -10,7 +10,7 @@ from database.connection import read_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json
 from services.news_collection import write_engine
-from services.news_publication import enqueue_digest, owns_ecosystem_dispatch, require_ecosystem_dispatch
+from services.news_publication import enqueue_digest, macro_dispatch_account, owns_ecosystem_dispatch, require_ecosystem_dispatch
 
 
 Domain = Annotated[str, Field(min_length=1, max_length=253, pattern=r'^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$')]
@@ -19,7 +19,7 @@ SCHEDULE_FIELDS = 'account_id, enabled, interval_hours, next_run_at, revision, v
 
 class MacroScheduleWrite(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    account_id: int = Field(gt=0, le=2147483647)
+    account_id: int | None = Field(default=None, gt=0, le=2147483647)
     expected_revision: int = Field(ge=0, le=2147483647)
     enabled: bool
     interval_hours: int = Field(ge=1, le=168)
@@ -34,9 +34,10 @@ def _presentation(row):
     }
 
 
-def read_macro_schedule(owner, account):
+def read_macro_schedule(owner, account=None):
     with read_engine().connect() as connection:
-        require_owned_account(account, owner, connection=connection)
+        if account is not None:
+            require_owned_account(account, owner, connection=connection, market_type=None)
         row = connection.execute(text(f'''
             SELECT {SCHEDULE_FIELDS} FROM macro_agent_schedules WHERE owner_id = :owner
         '''), {'owner': owner}).mappings().one_or_none()
@@ -46,7 +47,8 @@ def read_macro_schedule(owner, account):
 def save_macro_schedule(owner, request):
     require_ecosystem_dispatch()
     with write_engine().begin() as connection:
-        require_owned_account(request.account_id, owner, connection=connection)
+        if request.account_id is not None:
+            require_owned_account(request.account_id, owner, connection=connection, market_type=None)
         connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('openmausbot.macro_schedule'), :owner)"),
                            {'owner': owner})
         previous = connection.execute(text(f'''
@@ -55,6 +57,7 @@ def save_macro_schedule(owner, request):
         revision = previous['revision'] if previous else 0
         if revision != request.expected_revision:
             raise HTTPException(409, 'MACRO_CONFIG_REVISION_CONFLICT')
+        account = macro_dispatch_account(connection, owner)
         values = dict(previous['values'] or {}) if previous else {}
         values['source_domains'] = sorted({domain.lower() for domain in request.source_domains})
         row = connection.execute(text(f'''
@@ -64,7 +67,7 @@ def save_macro_schedule(owner, request):
                 interval_hours = EXCLUDED.interval_hours, next_run_at = EXCLUDED.next_run_at,
                 revision = EXCLUDED.revision, values = EXCLUDED.values
             RETURNING {SCHEDULE_FIELDS}
-        '''), {'owner': owner, 'account': request.account_id, 'enabled': request.enabled,
+        '''), {'owner': owner, 'account': account, 'enabled': request.enabled,
                'interval': request.interval_hours, 'revision': revision + 1,
                'due': int(time.time()) if request.enabled else None,
                'values': canonical_json(values)}).mappings().one()
@@ -84,9 +87,9 @@ def dispatch_due_macro_schedules():
         for record in due:
             hours = max(1, min(168, record.interval_hours))
             try:
-                enqueue_digest(connection, record.owner_id, record.account_id, hours, now)
+                enqueue_digest(connection, record.owner_id, None, hours, now)
             except HTTPException as error:
-                if error.status_code != 404:
+                if error.status_code not in (404, 409):
                     raise
                 connection.execute(text('''
                     UPDATE macro_agent_schedules SET enabled = false, next_run_at = NULL, revision = revision + 1

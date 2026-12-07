@@ -243,7 +243,7 @@ def submit_job(owner, submission, request_key, *, version_id=None, origin=None, 
     return {'state': 'REQUESTED', 'job_id': job_id}
 
 
-def submit_equity_job(owner, submission, request_key):
+def submit_equity_job(owner, submission, request_key, *, autonomous=False):
     require_research_dispatch_owner()
     request = submission.model_dump()
     intent = digest(request)
@@ -266,6 +266,15 @@ def submit_equity_job(owner, submission, request_key):
             if existing.result.get('intent_hash') != intent:
                 raise ValueError('RESEARCH_REQUEST_CONFLICT')
             return {'state': existing.state, 'job_id': existing.id, 'market_type': 'US_EQUITY'}
+        if autonomous:
+            active = connection.execute(text("""
+                SELECT id, state FROM adaptive_strategy_research_jobs
+                WHERE owner_id=:owner AND account_id=:account AND state IN ('REQUESTED','RUNNING')
+                  AND request->>'market_type'='US_EQUITY'
+                ORDER BY created_at DESC LIMIT 1
+            """), {'owner': owner, 'account': account.id}).mappings().one_or_none()
+            if active:
+                return {'state': active.state, 'job_id': active.id, 'market_type': 'US_EQUITY'}
         baselines = equity_research_baselines(connection, product, submission.benchmark_instrument_id)
         if baselines['baseline'] is None:
             raise ValueError('EQUITY_BASELINE_MAPPING_UNAVAILABLE')
@@ -313,6 +322,73 @@ def submit_equity_job(owner, submission, request_key):
         request.update(market_type='US_EQUITY', market_source=product['venue'], symbol=product['venue_symbol'])
         job_id = insert_job(connection, owner, account.id, 'RESEARCH', request, result, key)
     return {'state': 'REQUESTED', 'job_id': job_id, 'market_type': 'US_EQUITY'}
+
+
+def submit_equity_autonomous(owner, account, request_key):
+    """Choose a covered research candidate from the existing pool and saved research configuration."""
+    from services.canonical_market.source import catalog_with_equity_baselines
+    from services.canonical_market.equity_market import EquityRepository
+
+    require_research_dispatch_owner()
+    with read_engine().connect() as connection:
+        require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
+        raw = connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),
+                                 {'key': f'adaptive.research.v25.{account}'}).scalar_one_or_none()
+        settings = json.loads(raw) if raw else {}
+        config = ResearchConfig.model_validate({k: settings[k] for k in ResearchConfig.model_fields if k in settings})
+        if not config.enabled or config.training_initial_equity is None:
+            raise ValueError('LAB_CONFIGURATION_REQUIRED')
+        if config.research_fee_rate is None or config.research_slippage is None:
+            raise ValueError('RESEARCH_COST_CONFIGURATION_REQUIRED')
+        active = connection.execute(text("""
+            SELECT id, state FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND state IN ('REQUESTED','RUNNING')
+              AND request->>'market_type'='US_EQUITY'
+            ORDER BY created_at DESC LIMIT 1
+        """), {'owner': owner, 'account': account}).mappings().one_or_none()
+        if active:
+            return {'state': active.state, 'job_id': active.id, 'market_type': 'US_EQUITY'}
+        history = connection.execute(text("""
+            SELECT request->>'instrument_id', request->>'topic_key', COUNT(*)
+            FROM adaptive_strategy_research_jobs
+            WHERE owner_id=:owner AND account_id=:account AND request->>'market_type'='US_EQUITY'
+            GROUP BY 1,2
+        """), {'owner': owner, 'account': account}).all()
+    counts = {(instrument, topic): count for instrument, topic, count in history}
+    catalog = catalog_with_equity_baselines('US_EQUITY')
+    pool = catalog.get('research_pool', {}).get('baselines', [])
+    products = {item['instrument_id']: item for item in catalog['instruments']}
+    if not pool:
+        raise ValueError('EQUITY_RESEARCH_POOL_EMPTY')
+    now = int(time.time())
+    end = now // 60 * 60
+    start = end - 5 * 86400
+    repo = EquityRepository()
+    choices = []
+    # Other topics require issuer, cross-section, benchmark or settlement evidence.
+    for baseline in pool:
+        instrument = baseline['instrument_id']
+        product = products.get(instrument)
+        if not product:
+            continue
+        bars = repo.bars(instrument, start, end, limit=1000, known_at=now)
+        if len(bars) < 60:
+            continue
+        sessions = {bar['session_status'] for bar in bars}
+        for topic in equity_topic_catalog(product, has_baseline=True):
+            key = topic['key']
+            if key != 'ES10' and not (key == 'ES02' and 'OVERNIGHT' in sessions) and not (key == 'ES03' and 'REGULAR' in sessions):
+                continue
+            choices.append((counts.get((instrument, key), 0), -len(bars), instrument, key, topic))
+    if not choices:
+        raise ValueError('EQUITY_RESEARCH_DATA_UNAVAILABLE')
+    _, _, instrument, key, topic = min(choices, key=lambda row: row[:4])
+    mode = 'AI_PYTHON' if config.python_enabled and python_dispatch_configured() else 'AI_DSL'
+    submission = EquityResearchRequest(account_id=account, instrument_id=instrument,
+        topic_key=key, start=start, end=end, names=topic['default_factors'],
+        fee_rate=config.research_fee_rate, slippage=config.research_slippage,
+        cost_source='saved_account_research_costs', research_goal=topic['objective'], research_mode=mode)
+    return submit_equity_job(owner, submission, request_key, autonomous=True)
 
 
 def equity_job(owner, account, job_id=None):
@@ -449,7 +525,7 @@ def insert_job(connection, owner, account, kind, request, result, key):
 
 def cancel_job(owner, account, job_id):
     with strategy_write_engine().begin() as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=None)
         row = connection.execute(text('''
             SELECT state, result FROM adaptive_strategy_research_jobs
             WHERE id = :id AND owner_id = :owner AND account_id = :account FOR UPDATE

@@ -50,6 +50,7 @@ export interface QuantMacroRead {
     id: string;
     available_at: number;
     evidence_hash: string;
+    memory_state?: string | null;
     summary: unknown;
     facts: QuantMacroFact[];
   }>;
