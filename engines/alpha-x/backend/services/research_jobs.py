@@ -388,7 +388,7 @@ def submit_equity_autonomous(owner, account, request_key):
     if not choices:
         raise ValueError('EQUITY_RESEARCH_DATA_UNAVAILABLE')
     _, _, instrument, key, topic = min(choices, key=lambda row: row[:4])
-    mode = 'AI_PYTHON' if config.python_enabled and python_dispatch_configured() else 'AI_DSL'
+    mode = 'AI_PYTHON' if config.python_enabled else 'AI_DSL'
     submission = EquityResearchRequest(account_id=account, instrument_id=instrument,
         topic_key=key, start=start, end=end, names=topic['default_factors'],
         fee_rate=config.research_fee_rate, slippage=config.research_slippage,
@@ -748,6 +748,10 @@ def run_once():
         result = {**latest['result'], 'lease_token': None}
         if result.get('cancel_requested'):
             error, report, candidates, classic = 'RESEARCH_CANCELLED', None, None, None
+        if report and result.get('operation') == 'EQUITY_RESEARCH':
+            experiment = report.get('experiment') or {}
+            if experiment.get('state') in ('FAILED','TIMED_OUT','CANCELLED'):
+                error = experiment.get('error_code') or report.get('reason') or 'EQUITY_PYTHON_EXPERIMENT_FAILED'
         state = 'CANCELLED' if error == 'RESEARCH_CANCELLED' else 'FAILED' if error else 'COMPLETED'
         classic_summary = None
         if classic is not None:

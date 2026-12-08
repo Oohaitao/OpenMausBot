@@ -35,12 +35,16 @@ class ResearchCapabilityTest(TestCase):
         req=ResearchRequest(account_id=1,start=60,end=120,research_mode='AI_PYTHON',
             factor_combinations=[{'period':'3m','factors':['A']}])
         data={'schema_version':'alpha_research_dataset_v2'}
-        row={'experiment_id':str(uuid4()),'source_status':'SUPPORTED',
+        row={'experiment_id':str(uuid4()),'source_status':'SUPPORTED','platform_replayed':True,
              'capability':research_capability(req,{},data,'CRYPTO',{'thesis':'fixed'})}
         self.assertIsNone(selected_capability(req,{},data,[row],'CRYPTO'))
         self.assertEqual(selected_capability(req,{},data,[row],'CRYPTO',autonomous=True),
                          {**row,'selection_mode':'AUTONOMOUS_EXACT_MATCH'})
-        for rows in ([],[row,{**row,'experiment_id':str(uuid4())}],[{**row,'source_status':'INCONCLUSIVE'}]):
+        unrelated = {**row,'experiment_id':str(uuid4()),'capability':{**row['capability'],'input_signature':'different'}}
+        self.assertEqual(selected_capability(req,{},data,[unrelated,row],'CRYPTO',autonomous=True),
+                         {**row,'selection_mode':'AUTONOMOUS_EXACT_MATCH'})
+        for rows in ([],[row,{**row,'experiment_id':str(uuid4())}],[{**row,'source_status':'INCONCLUSIVE'}],
+                     [{**row,'platform_replayed':False}]):
             self.assertIsNone(selected_capability(req,{},data,rows,'CRYPTO',autonomous=True))
         self.assertIsNone(selected_capability(req.model_copy(update={'research_goal':'different'}),{},data,[row],'CRYPTO',autonomous=True))
 

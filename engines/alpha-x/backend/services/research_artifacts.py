@@ -183,7 +183,9 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
     bars = [dict(bar, available_at=max(
         int(bar['timestamp']) + 60, (max(bar['observed_at_ms'], bar['received_at_ms']) + 999) // 1000))
         for bar in prepared['bars']]
-    bars_known_at_cutoff = sum(bar['available_at'] <= request.end for bar in bars)
+    excluded = sum(bar['available_at'] > request.end for bar in bars)
+    bars = [bar for bar in bars if bar['available_at'] <= request.end]
+    bars_known_at_cutoff = len(bars)
     if not bars_known_at_cutoff:
         raise ValueError('EQUITY_PYTHON_TRAINING_BARS_UNAVAILABLE')
     factor_rows = []
@@ -212,7 +214,7 @@ def freeze_equity_experiment_dataset(store, job, request, product, features, pre
                **({'quote_conversion': prepared['quote_conversion']} if 'quote_conversion' in prepared else {}),
                'corporate_action_evidence': prepared['corporate_action_evidence'],
                'coverage': {'expected_minutes': prepared['expected_minutes'], 'bars_known_at_cutoff': bars_known_at_cutoff,
-                            'nontrading_minutes': prepared['nontrading_minutes']}}
+                            'nontrading_minutes': prepared['nontrading_minutes'], 'bars_excluded_after_cutoff': excluded}}
     identifier = str(uuid4())
     store.directory(identifier, create=True)
     entry = store.write(identifier, 'dataset.json', encoded(payload))

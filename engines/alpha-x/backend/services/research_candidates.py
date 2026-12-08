@@ -147,7 +147,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
     from services.research_dataset import prepare_equity_replay
     from services.research_python_experiment import prepare_equity_experiment, run_equity_experiment
     from services.research_artifacts import ArtifactStore
-    from services.research_workflow_inputs import reusable_scripts, verified_script, selected_capability, research_capability
+    from services.research_workflow_inputs import reusable_scripts, verified_script, selected_capability, research_capability, capability_signature
     from services.research_workflow_contract import ExperimentCode
     from typing import Literal
     from services.strategy_backtester import FactorSeries
@@ -212,7 +212,8 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                                         'data_hash':manifest['data_hash'],'source':'RESEARCH_JOB'}
                 facts['dataset'] = {key: manifest[key] for key in ('dataset_id','data_hash','schema_version',
                     'training_cutoff','factor_snapshot_hash','rows','oos_included')}
-            reusable = reusable_scripts(connection,job,request,market_type='US_EQUITY',store=store) if python_mode else []
+            reusable = reusable_scripts(connection,job,request,market_type='US_EQUITY',store=store,
+                input_signature=capability_signature(request,snapshot,manifest,'US_EQUITY')) if python_mode else []
             chosen = selected_capability(request,snapshot,manifest,reusable,'US_EQUITY',
                 autonomous=(job.get('result') or {}).get('trigger')=='AUTONOMOUS_PLAN') if python_mode else None
             if chosen:

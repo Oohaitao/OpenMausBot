@@ -28,6 +28,14 @@ class ResearchScriptReuseTest(TestCase):
             request = SimpleNamespace(symbol='BTC',market_source='binance',topic_key='MULTI_FACTOR',end=100)
             index = reusable_scripts(conn,job,request,store=store)
             self.assertEqual(verified_script(conn,store,job,identifier,index),code)
+            # A corrupt newer duplicate must not hide the verified older source.
+            newer = str(uuid4())
+            store.directory(newer,create=True)
+            store.write(newer,'research.py',b'result = {}')
+            conn.execute.return_value.mappings.return_value = [{**row,'id':newer,'finished_at':2},row]
+            self.assertEqual([r['experiment_id'] for r in reusable_scripts(conn,job,request,store=store)],[identifier])
+            conn.execute.return_value.mappings.return_value = [row]
+
             equity = SimpleNamespace(instrument_id='US_EQUITY/test',topic_key='ES10',end=100,names=['ATR14'],
                 reference_instrument_id=None,benchmark_instrument_id=None,crypto_reference_symbol=None,crypto_reference_source=None)
             self.assertEqual(len(reusable_scripts(conn,job,equity,market_type='US_EQUITY',store=store)),1)

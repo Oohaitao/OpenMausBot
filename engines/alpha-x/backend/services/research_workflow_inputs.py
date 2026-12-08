@@ -123,12 +123,14 @@ def selected_capability(request, snapshot, dataset, index, market_type, *, auton
         return {**row,'selection_mode':'EXPLICIT_VERSION'}
     # An autonomous repeat is deterministic only when one supported method is
     # applicable. Multiple methods or missing evidence still require judgment.
-    if len(index)==1 and index[0].get('source_status')=='SUPPORTED' and compatible(index[0]):
-        return {**index[0],'selection_mode':'AUTONOMOUS_EXACT_MATCH'}
+    matches = [row for row in index if row.get('source_status')=='SUPPORTED'
+               and row.get('platform_replayed') and compatible(row)]
+    if len(matches)==1:
+        return {**matches[0],'selection_mode':'AUTONOMOUS_EXACT_MATCH'}
     return None
 
 
-def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None):
+def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None, input_signature=None):
     """List causally available, verified source revisions; never reuse old results."""
     equity = market_type == 'US_EQUITY'
     dataset = ("j.result -> 'report' -> 'experiment' -> 'dataset'" if equity
@@ -160,9 +162,14 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
         params.update(symbol=request.symbol,source=request.market_source)
     selected = getattr(request,'capability_experiment_id',None)
     params['selected'] = selected
+    replayed = """j.result->'report'->>'state'='REPLAYED'
+        AND j.result->'report'->'experiment'->>'experiment_id'=e.id""" if equity else """
+        CAST(j.result->'combination_matrix' AS jsonb) @>
+          jsonb_build_array(jsonb_build_object('experiment_id',e.id,'state','COMPLETED'))"""
     rows = connection.execute(text(f"""
-        SELECT DISTINCT ON (e.code_sha256) e.id,e.code_sha256,e.job_id,e.finished_at,
-            e.artifact_manifest_json, e.result_summary_json, j.request AS prior_request
+        SELECT e.id,e.code_sha256,e.job_id,e.finished_at,
+            e.artifact_manifest_json, e.result_summary_json, j.request AS prior_request,
+            (j.state='COMPLETED' AND ({replayed})) AS platform_replayed
         FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
           ON j.id=e.job_id AND j.account_id=e.account_id
         WHERE e.account_id=:account AND j.owner_id=:owner AND j.state IN ('COMPLETED','FAILED')
@@ -180,22 +187,33 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
           AND e.result_summary_json -> 'platform_evidence' ->> 'training_cutoff'={dataset} ->> 'training_cutoff'
           AND NOT EXISTS (SELECT 1 FROM system_configs c
             WHERE c.key='adaptive.python.history.deleted.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id)
-        ORDER BY e.code_sha256,e.finished_at DESC
+        ORDER BY e.finished_at DESC
     """), params).mappings()
-    ordered = sorted(rows, key=lambda row: (row['finished_at'],row['id']), reverse=True)
+    def order(row):
+        capability = (row['artifact_manifest_json'] or {}).get('capability') or {}
+        exact = input_signature is not None and capability.get('input_signature')==input_signature
+        proven = bool(row.get('platform_replayed')) and row['result_summary_json'].get('status')=='SUPPORTED'
+        return (exact,proven,row['finished_at'],row['id'])
+    ordered = sorted(rows,key=order,reverse=True)
     if store is None:
         from services.research_artifacts import ArtifactStore
         store = ArtifactStore()
     from types import SimpleNamespace
     from services.research_python_policy import check_code
-    verified = []
+    verified, seen = [], set()
     for row in ordered:
         check_budget()
+        capability = (row['artifact_manifest_json'] or {}).get('capability') or {}
+        version_key = (row['code_sha256'],capability.get('input_signature'),
+                       digest(capability.get('plan')) if capability else None)
+        if version_key in seen:
+            continue
         try:
             code = load_verified_source(SimpleNamespace(**dict(row)),store)
             check_code(code)
         except (OSError, ValueError):
             continue
+        seen.add(version_key)
         prior = row['prior_request']
         # Expose provenance and applicability, not old performance as a fresh result.
         verified.append({'experiment_id':row['id'],'code_hash':row['code_sha256'],
@@ -204,6 +222,7 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
             'matching_timeframe':'1m' if equity else prior.get('matching_timeframe'),
             'experiment_kind':row['result_summary_json'].get('experiment_kind'),
             'source_status':row['result_summary_json'].get('status'),
+            'platform_replayed':bool(row.get('platform_replayed')),
             **({'capability':row['artifact_manifest_json']['capability']} if (row['artifact_manifest_json'] or {}).get('capability') else {})})
         if len(verified) == 8:
             break
@@ -261,7 +280,8 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
             if str(error) in {'RESEARCH_CANCELLED','RESEARCH_LEASE_LOST','RESEARCH_RUNTIME_BUDGET_EXCEEDED'}:
                 raise
             baseline = {'error_code':str(error)}
-    scripts = reusable_scripts(connection,job,request,store=store)
+    scripts = reusable_scripts(connection,job,request,store=store,
+        input_signature=capability_signature(request,snapshot,dataset,'CRYPTO'))
     chosen = selected_capability(request,snapshot,dataset,scripts,'CRYPTO',
         autonomous=saved.get('trigger')=='AUTONOMOUS_PLAN' and not feedback)
     scripts = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in scripts]
