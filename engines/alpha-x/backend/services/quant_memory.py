@@ -757,7 +757,7 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
             LEFT JOIN LATERAL (
                 SELECT p.id,p.status,COALESCE(p.payload->'delivery_receipt'->>'memory_id',p.payload->>'memory_id') AS remote_id
                 FROM pending_memory_receipts p WHERE p.account_id=e.account_id AND p.operation='remember_trade_lesson'
-                    AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||e.reflection_run_id||':remember_trade_lesson'
+                    AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||e.reflection_run_id||':'||'remember_trade_lesson'
                 ORDER BY p.updated_at DESC,p.id DESC LIMIT 1
             ) classic_receipt ON true
             WHERE e.account_id=:account ORDER BY e.created_at DESC,e.id DESC LIMIT :limit
