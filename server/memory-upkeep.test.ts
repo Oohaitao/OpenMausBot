@@ -9,7 +9,7 @@ import { mergeTopicText, parseTopicHeader } from "./memory-topics.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, ORGANIZE_MARKER, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { flushMemoryJournal, readMemoryJournal, revertMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionBudget, contradictionCandidates, contradictionPrompt, parseContradictions, planTidy } from "./memory-tidy.ts";
-import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
+import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepEngine, type UpkeepDeps } from "./memory-upkeep.ts";
 import { readThreadNotes } from "./thread-notes.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, clearForgotten, commitLearned, listLearnedFacts, planLearned, rememberForgotten, removeLearned } from "./profile-learned.ts";
@@ -271,7 +271,8 @@ describe("the upkeep loop", () => {
   let organizePrompts: string[];
   let transcript: Map<string, CaptureTurn>;
 
-  const upkeep = (threadScoped?: (botId:string,threadId:string)=>boolean) => createMemoryUpkeep({
+  const upkeep = (threadScoped?: (botId:string,threadId:string)=>boolean, publishing:Partial<UpkeepDeps>={}) => createMemoryUpkeep({
+    ...publishing,
     threadScoped,
     bots: () => [BOT],
     bot: (id) => (id === BOT.id ? BOT : undefined),
@@ -353,6 +354,35 @@ describe("the upkeep loop", () => {
     expect(await loop.capture({...batch,turns:[{person:"The milestone uses 4 checks.",bot:"Noted."}]})).toMatchObject({threadNotes:0});
     expect(readThreadNotes(BOT.id,"t2")).toBe("");
     expect(aboutMeAdded).toEqual([]);
+  });
+
+  it("publishes only owner-designated task knowledge with real source references and links a correction",async()=>{
+    ensureWorkspace(BOT.id);
+    const docs:Parameters<NonNullable<UpkeepDeps["publishTask"]>>[0][]=[];
+    const loop=upkeep(()=>true,{mayPublishTask:(_bot,thread)=>thread==="shared",
+      publishTask:async input=>{
+        docs.push(input);
+        return {source:"default",state:"committed",requestId:input.requestId,slug:"openmausbot/memory/"+input.layer.toLowerCase().replaceAll("_","-")+"/"+input.requestId};
+      }});
+    const a="openmausbot/memory/long-term/11111111-1111-4111-8111-111111111111",b="openmausbot/memory/long-term/22222222-2222-4222-8222-222222222222";
+    const statement="The verified procedure uses three checks.";
+    const capture=(threadId:string,person:string,longTermSources:string[]=[])=>loop.capture({botId:BOT.id,threadId,turns:[{person,bot:"Confirmed.",longTermSources}]});
+    const proposal={text:"The procedure uses three checks",kind:"fact",evidence:statement,publication:"LONG_TERM"};
+    answers.push(JSON.stringify([proposal]));
+    expect(await capture("private",statement)).toMatchObject({threadNotes:1});
+    expect(docs).toHaveLength(0);
+    answers.push(JSON.stringify([proposal]));
+    expect(await capture("shared",statement)).toMatchObject({taskKnowledge:[{state:"committed",layer:"LONG_TERM"}]});
+    const first="openmausbot/memory/long-term/"+docs[0]!.requestId;
+    answers.push(JSON.stringify([{text:"The procedure uses four checks",kind:"fact",evidence:"The verified procedure uses four checks.",publication:"LONG_TERM",supersedes:proposal.text}]));
+    await capture("shared","The verified procedure uses four checks.");
+    expect(docs[1]!.evidenceRefs).toContain(first);
+    expect(docs[1]!.content).toContain("Supersedes");
+    answers.push(JSON.stringify([{text:"The two sources agree on evidence-based validation",kind:"decision",evidence:"The two sources agree on evidence-based validation.",publication:"DISTANT_TERM",references:[a,b,"invented"]}]));
+    expect(await capture("shared","The two sources agree on evidence-based validation.",[a,b])).toMatchObject({taskKnowledge:[{state:"committed",layer:"DISTANT_TERM"}]});
+    expect(docs[2]!.evidenceRefs).toEqual(["task:shared",a,b]);
+    answers.push(JSON.stringify([{text:"A separate synthesis needs verification",kind:"decision",evidence:"A separate synthesis needs verification.",publication:"DISTANT_TERM",references:[a,b]}]));
+    expect(await capture("shared","A separate synthesis needs verification.",[a])).toMatchObject({taskKnowledge:[{state:"committed",layer:"MEDIUM_TERM"}]});
   });
 
   it("keeps a bot's notes but adds nothing to About me while its switch for that is off", async () => {

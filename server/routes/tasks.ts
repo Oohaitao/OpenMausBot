@@ -79,6 +79,7 @@ export interface TaskRouteDeps {
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
   executionPlan?(bot: BotRecord, intent: ExecutionIntent): ExecutionPlan;
+  mayShareKnowledge?(bot: BotRecord): boolean;
   /** The model, and level where it is not the bot's, of a thread a person opens on `bot` (host/own-threads.ts). */
   newThreadStart(bot: BotRecord): { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
   /** A conversation's model changed (host/no-terminal.ts); `routinesFollow`: the bot's own model changed with it. */
@@ -220,6 +221,10 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
+      if(body.shareKnowledge !== undefined && typeof body.shareKnowledge !== "boolean")
+        return json(res,400,{error:"shareKnowledge must be boolean"});
+      if(body.shareKnowledge && (!ownerOrAdmin(auth) || !deps.mayShareKnowledge?.(bot)))
+        return json(res,403,{error:"Shared task knowledge requires an authorized ordinary owner task."});
       let execution: ExecutionPlan | undefined;
       if (body.executionIntent !== undefined) {
         if (!ownerOrAdmin(auth) || (CLOUD_HOME && !cloudOwnerSession(auth))) return json(res, 403, { error: "execution intent requires existing owner or admin access" });
@@ -241,7 +246,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, execution ? body.select === true : body.select !== false, body.projectId, undefined, level, startsOn, cwd,
         auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
-      if (execution?.selection) store.patchTask(bot.id, task.threadId, { modelSelection: execution.selection, nativeExecution: execution });
+      if (execution?.selection || body.shareKnowledge) store.patchTask(bot.id, task.threadId, { ...(execution?.selection ? {modelSelection: execution.selection, nativeExecution: execution}:{}), ...(body.shareKnowledge?{shareKnowledge:true}:{}) });
       madeThread(bot.id, task.threadId);
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(store.taskByThread(bot.id, task.threadId) ?? task, store.bot(bot.id)!.modelSelection), ...(execution ? { execution } : {}) } satisfies TaskResponse & { execution?: ExecutionPlan });
     }

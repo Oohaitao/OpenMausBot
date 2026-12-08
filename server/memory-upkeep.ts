@@ -1,10 +1,13 @@
+import { createHash } from "node:crypto";
+import type { DurableMemoryLayer, SharedMemoryDocumentReceipt } from "../shared/shared-memory.ts";
+import { redactSecretsInText } from "./redact.ts";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, newCandidates, parseCandidates, statedInConversation, statedInTaskConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
+import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, newCandidates, parseCandidates, statedInConversation, statedInTaskConversation, taskCapturePrompt, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
@@ -68,6 +71,9 @@ export interface UpkeepDeps {
   mayCapture?: (botId: string, threadId: string) => boolean;
   /** A task-specific conversation keeps its capture in its existing thread notes. */
   threadScoped?: (botId: string, threadId: string) => boolean;
+  mayPublishTask?: (botId:string,threadId:string)=>boolean;
+  publishTask?: (input:{requestId:string;layer:DurableMemoryLayer;content:string;evidenceRefs:string[]})=>Promise<SharedMemoryDocumentReceipt>;
+  publicationReceipt?: (requestId:string,layer:DurableMemoryLayer)=>Promise<SharedMemoryDocumentReceipt>;
   restoreTurn?: (botId: string, threadId: string, turnId: string) => CaptureTurn | null;
   /** The person's chats with a bot since a time, for a dream; without it a bot cannot dream. */
   conversations?: (botId: string, since: number) => DreamConversation[];
@@ -100,6 +106,8 @@ export interface CaptureReport {
   aboutMe: number;
   organized?: number;
   threadNotes?: number;
+  taskKnowledge?: Array<{requestId:string;layer:DurableMemoryLayer;state:"committed"|"pending"|"failed";slug?:string}>;
+  candidates?: number;
   note?: string;
 }
 
@@ -117,6 +125,8 @@ interface UpkeepState {
   bots: Record<string, {
     lastTidy?: TidyReport;
     lastCapture?: CaptureReport;
+    pendingKnowledge?: NonNullable<CaptureReport["taskKnowledge"]>;
+    publishedKnowledge?: Record<string,string>;
     core?: string[];
     topicCursor?: string;
     lastDream?: DreamReport;
@@ -364,7 +374,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     return promise;
   };
 
-  const taskScoped = (batch: CaptureBatch) => batch.turns.some(turn => turn.taskScoped) || Boolean(deps.threadScoped?.(batch.botId,batch.threadId));
+  const taskScoped = (batch: CaptureBatch) => batch.turns.some(turn => turn.taskScoped) || Boolean(deps.threadScoped?.(batch.botId,batch.threadId) || deps.mayPublishTask?.(batch.botId,batch.threadId));
   const writing = deps.writing ?? (<T>(_botId: string, write: () => T): T => write());
 
   /** Files items under one source label, with the step and thread (when there is one) on every journal row. */
@@ -472,13 +482,15 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     }
     ensureWorkspace(id);
     const today = memoryDate(now());
-    const answer = await ask(id, engine, capturePrompt({
+    const share = scoped && Boolean(deps.mayPublishTask?.(id,conversations[0]!.threadId));
+    const answer = await ask(id, engine, scoped ? taskCapturePrompt({
+      botName:bot.name,turns:conversations[0]!.turns,notebook:readThreadNotes(id,conversations[0]!.threadId),today,share
+    }) : capturePrompt({
       botName: bot.name,
       conversations: conversations.map((conversation) => conversation.turns),
-      notebook: scoped ? readThreadNotes(id, conversations[0]!.threadId) : readRaw(id, "MEMORY.md") ?? "",
+      notebook: readRaw(id, "MEMORY.md") ?? "",
       today,
-      topics: scoped ? undefined : memoryTopicIndex(id),
-      threadScoped: scoped,
+      topics: memoryTopicIndex(id),
     }));
     if (started !== generation) return { ...off, note: "upkeep stopped" };
     if (answer === null) {
@@ -500,6 +512,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const source = deps.sourceLabel(id, threadId) + " (task capture)";
       const candidates = parseCandidates(answer,today).filter(candidate =>
         !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
+      const saved:Candidate[]=[];
       const threadNotes = writing(id, () => {
         let count = 0;
         for (const candidate of newCandidates(candidates,readThreadNotes(id,threadId))) {
@@ -508,11 +521,40 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
           if (candidate.supersedes && !old) continue;
           const update = old ? {action:"supersede" as const,oldText:old.body,text:candidate.text}
             : {action:"append" as const,text:candidate.text};
-          if (updateThreadNotes(id,threadId,{...update,...(candidate.until?{until:candidate.until}:{})},{source,now:now()}).ok) count++;
+          if (updateThreadNotes(id,threadId,{...update,...(candidate.until?{until:candidate.until}:{})},{source,now:now()}).ok) {count++;saved.push(candidate);}
         }
         return count;
       });
-      const report: CaptureReport = {at,added:0,topics:0,aboutMe:0,threadNotes};
+      const taskKnowledge:NonNullable<CaptureReport["taskKnowledge"]>=[];
+      if (share && deps.publishTask && !cancelled(started) && deps.mayPublishTask?.(id,threadId)) {
+        const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
+        const published={...(loaded().bots[id]?.publishedKnowledge??{})};
+        const key=(value:string)=>threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
+        for(const candidate of saved) {
+          if(!candidate.publication || candidate.until || candidate.aboutUser || redactSecretsInText(candidate.text)!==candidate.text)continue;
+          let layer=candidate.publication;
+          const refs=(candidate.references??[]).filter(ref=>known.has(ref));
+          // Long-term claims without a source are only a task finding. A distant synthesis needs two actual parents.
+          if(layer==="DISTANT_TERM" && refs.length<2)layer="MEDIUM_TERM";
+          if(layer==="LONG_TERM" && !refs.length && !conversation.turns.some(turn=>turn.person.includes(candidate.evidence??"\0")))layer="MEDIUM_TERM";
+          const previous=candidate.supersedes?published[key(candidate.supersedes)]:undefined;
+          const evidenceRefs=[...new Set(["task:"+threadId,...refs,...(previous?[previous]:[])])];
+          const content="# Task knowledge\n\n"+candidate.text+"\n\nSource: "+(refs.length?"previously read engineering knowledge; no new independent proof is implied.":"owner/task-reported evidence; scope limited to the cited task.")+(previous?"\nSupersedes the prior shared record "+previous+". Retain its original evidence as history.":candidate.supersedes?"\nThis updates an earlier note from the same task.":"");
+          const hex=createHash("sha256").update(JSON.stringify([threadId,layer,content,evidenceRefs])).digest("hex");
+          const requestId=hex.slice(0,8)+"-"+hex.slice(8,12)+"-5"+hex.slice(13,16)+"-8"+hex.slice(17,20)+"-"+hex.slice(20,32);
+          if(cancelled(started)||!deps.mayPublishTask?.(id,threadId))break;
+          try {
+            let receipt=await deps.publishTask({requestId,layer,content,evidenceRefs});
+            if(receipt.state==="pending"&&deps.publicationReceipt){try{receipt=await deps.publicationReceipt(requestId,layer);}catch{/* native request already accepted */}}
+            taskKnowledge.push({requestId,layer,state:receipt.state,slug:receipt.slug});
+            if(receipt.state==="committed")published[key(candidate.text)]=receipt.slug;
+          }catch{taskKnowledge.push({requestId,layer,state:"failed"});}
+        }
+        record(id,{publishedKnowledge:published});
+      }
+      const report: CaptureReport = {at,added:0,topics:0,aboutMe:0,threadNotes,candidates:candidates.length,...(taskKnowledge.length?{taskKnowledge}:{})};
+      const pending=taskKnowledge.filter(item=>item.state==="pending");
+      if(pending.length)record(id,{pendingKnowledge:[...(loaded().bots[id]?.pendingKnowledge??[]),...pending]});
       record(id,{lastCapture:report});
       if (threadNotes) log(`memory upkeep: captured ${threadNotes} task note(s) for ${id} in ${threadId}`);
       return report;
@@ -917,6 +959,19 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       for (const bot of deps.bots()) {
         if (cancelled(started)) return;
         if (!upkeepEnabled(bot) || deps.busy(bot.id)) continue;
+        const pending=loaded().bots[bot.id]?.pendingKnowledge;
+        if(pending?.length && deps.publicationReceipt){
+          const remaining:typeof pending=[];
+          for(const item of pending){
+            try{
+              const receipt=await deps.publicationReceipt(item.requestId,item.layer);
+              const last=loaded().bots[bot.id]?.lastCapture;
+              if(last?.taskKnowledge)record(bot.id,{lastCapture:{...last,taskKnowledge:last.taskKnowledge.map(row=>row.requestId===item.requestId?{...row,state:receipt.state,slug:receipt.slug}:row)}});
+              if(receipt.state==="pending")remaining.push(item);
+            }catch{remaining.push(item);}
+          }
+          record(bot.id,{pendingKnowledge:remaining});
+        }
         if (due(bot.id)) {
           try {
             await tidy(bot.id);
@@ -939,7 +994,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     noteTurn(botId, threadId, turn) {
       if (!upkeepEnabled(deps.bot(botId))) return;
       if (!turn.person.trim() && !turn.bot.trim()) return;
-      buffer.add(botId, threadId, deps.threadScoped?.(botId,threadId) ? {...turn,taskScoped:true} : turn);
+      buffer.add(botId, threadId, (deps.threadScoped?.(botId,threadId)||deps.mayPublishTask?.(botId,threadId)) ? {...turn,taskScoped:true} : turn);
     },
     flushThread: (threadId) => buffer.flush(threadId),
     dropBot(botId) {

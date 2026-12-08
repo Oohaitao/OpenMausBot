@@ -516,6 +516,7 @@ import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBindin
 import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
 import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
+import { createSharedMemory } from "./shared-memory.ts";
 import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
 import { createQuantNewsSignalToolRoute } from "./routes/quant-news-signal-tool.ts";
@@ -5146,6 +5147,9 @@ const personPreference = createPersonPreference<InternalCapability>({ team: Bool
 const setupSuggestions = setupSuggestionsFor({ store, config: () => cfg, shared: sharedMembership, languageCode: personLanguages.forPlace, engine: (bot) => registry.get(bot.modelSelection.instanceId)?.adapter.capabilities, browserOn: () => builtInBrowserEnabled(cfg),
   withinBudget: () => { try { assertWithinBudget(cfg, DATA_DIR); return true; } catch { return false; } }, writer: (botId) => sideJobs.text("setup-suggestions", botId), apps: { configured: () => composio.configured(cfg), mode: () => composio.connectionMode(cfg), connected: () => composio.connectedServices(cfg) }, log: (line) => console.log(line) });
 
+const sharedTaskMemory = createSharedMemory();
+const mayShareTaskKnowledge = (bot:BotRecord) => !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE &&
+  bot.memoryEnabled!==false && bot.memoryUpkeep!==false && !chiefLevel(bot) && quantProfessionalRole(bot.id)===undefined && sharedTaskMemory.writable;
 const memoryUpkeep = createMemoryUpkeep({
   bots: () => { const paused = new Set(starterAwake.paused()); return store.bots.filter((bot) => !paused.has(bot.id) && !botHolds.held(bot.id)); },
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
@@ -5159,6 +5163,14 @@ const memoryUpkeep = createMemoryUpkeep({
     return !room || roomCaptureAllowed(room, store.bot(teamHost.baseBotId(botId)));
   },
   threadScoped: (botId,threadId) => threadScoped(teamHost.baseBotId(botId),threadId),
+  mayPublishTask: (botId,threadId) => {
+    const bot=store.bot(botId),task=store.taskByThread(botId,threadId);
+    return Boolean(bot && task?.shareKnowledge && !task.professionalTask && !task.quantJobs?.length && !task.quantRefs?.length &&
+      mayShareTaskKnowledge(bot) && !store.groupByThread(threadId) && !outsideWorkStaysHere(threadId) &&
+      !cloudGuestDriven(threadId) && ownersOwnAsk(store.activePath(threadId)));
+  },
+  publishTask: input=>sharedTaskMemory.document(input),
+  publicationReceipt:(requestId,layer)=>sharedTaskMemory.documentReceipt(requestId,layer),
   restoreTurn: (botId, threadId, turnId) => {
     if (routines?.runForThread(threadId)) return null;
     const room = store.groupByThread(threadId);
@@ -5198,10 +5210,18 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
   if (!asked || asked.peerAsk) return null;
   const observed = path.filter(message => message.kind === "activity" && message.turnId === turnId && message.tool?.itemId);
+  const longTermSources=observed.flatMap(message=>{
+    if(message.tool?.name!=="gbrain_memory" || message.tool.ok!==true)return [];
+    try{
+      const args=JSON.parse(message.tool.input??"{}");
+      return args.action==="read" && typeof args.slug==="string" && /^openmausbot\/memory\/long-term\/[0-9a-f-]{36}$/.test(args.slug)?[args.slug]:[];
+    }catch{return [];}
+  });
   const execution = {succeeded: observed.filter(message => message.tool?.ok===true).length,
     failed: observed.filter(message => message.tool?.ok===false).length};
   return {
     ...(execution.succeeded+execution.failed ? {execution} : {}),
+    ...(longTermSources.length?{longTermSources}:{}),
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
     owner: !asked.sender,
@@ -12296,6 +12316,7 @@ const taskRoutes = createTaskRoutes({
   supportsApprovalMode,
   threadBusy, broadcast, notificationListed, newThreadStart: ownThreads.startsOn,
   executionPlan: planAgentExecution,
+  mayShareKnowledge: mayShareTaskKnowledge,
   publicBot,
   wireBot,
   wireTask,
