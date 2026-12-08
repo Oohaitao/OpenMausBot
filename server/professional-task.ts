@@ -1,3 +1,5 @@
+import { researchInputSchema, type ResearchInput } from "./research-cli-workspace.ts";
+import type { ExecutionPlan } from "./agent-execution.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -83,6 +85,7 @@ export const professionalTaskSchema = z.strictObject({
   complexity: tierSchema,
   scope: scopeSchema.optional(),
   expected_model: z.string().min(1),
+  research_input: researchInputSchema.optional(),
   messages: z.array(z.strictObject({
     role: z.enum(["system", "user", "assistant"]),
     content: z.string(),
@@ -135,6 +138,8 @@ export interface ProfessionalTaskRecord {
   routedModel?: string;
   actualModel?: string;
   executionMode?: "bot_turn" | "direct" | "native";
+  researchInput?: ResearchInput;
+  executionPlan?: ExecutionPlan;
   businessRef?: ProfessionalRequest["business_ref"];
   scope?: ProfessionalRequest["scope"];
   finishReason?: string;
@@ -214,6 +219,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",
     ...(request.business_ref ? { businessRef: request.business_ref } : {}),
     ...(request.scope ? { scope: request.scope } : {}),
+    ...(request.research_input ? { researchInput: request.research_input } : {}),
     budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
       contextOverheadTokens: model.context_overhead_tokens, outputReserveTokens: request.output_reserve_tokens },
   };
@@ -231,6 +237,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     role: record.role, complexity: record.complexity, state,
     ...(record.businessRef ? { business_ref: record.businessRef } : {}),
     ...(record.scope ? { scope: record.scope } : {}),
+    ...(record.researchInput ? { research_input: record.researchInput, execution_plan: JSON.parse(JSON.stringify(record.executionPlan ?? null)) as JsonValue } : {}),
     selected_model: record.selection.model, selected_instance_id: record.selection.instanceId,
     selected_effort: record.selection.effort ?? null, selected_variant: record.selection.variant ?? null,
     routed_model: record.routedModel ?? null,

@@ -58,6 +58,8 @@ it("uses configured models and difficulty tiers, and only Grok uses task-type af
 it("does not infer a provider from the OpenAI-compatible protocol; fallback uses the other configured selection", () => {
   const deps = fixture();
   expect(resolveExecutionPlan({ ...grok, model: "unknown" }, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_provider_unmapped" });
+  deps.config.otherDefault = "agy";
+  expect(resolveExecutionPlan({ ...grok, model: "unknown" }, { needsCode: true }, deps)).toMatchObject({engine:"agy",selection:agy});
   deps.snapshots.set("codex", { state: "unavailable", authenticated: false });
   expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ engine: "agy", fallbackFrom: "codex", selection: agy });
   expect(resolveExecutionPlan(gpt, { needsCode: true, engine: "codex" }, deps)).toMatchObject({ blocked: "cli_account_unavailable" });

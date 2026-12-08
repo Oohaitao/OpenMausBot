@@ -153,6 +153,14 @@ def _proof(row, as_of, cutoff):
     return False
 
 
+def research_memory_layer(row):
+    """Only an independently supported validation record can enter long-term research memory."""
+    if row.get('evaluation_state') == 'SUPPORTED' and row.get('verification_status') == 'SUPPORTED':
+        return 'LONG_TERM'
+    # An executed training experiment or observed reflection is evidence, not an independently validated rule.
+    return 'MEDIUM_TERM'
+
+
 def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
                            exclude_job_id=None, limit=5, topic=None, factors=(), question=None):
     as_of = min(as_of, int(time.time()))
@@ -221,6 +229,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         identities.add(identity)
         items.append({'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
                       'finding': _compact_finding(row.payload), 'verification_status': row.verification_status,
+                      'memory_layer': research_memory_layer(row),
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
                       'knowledge_available_at': row.created_at,
                       **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})})
@@ -308,6 +317,7 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
     items = [{'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
               'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
               'verification_status': row.verification_status, 'knowledge_available_at': row.created_at,
+              'memory_layer': research_memory_layer(row),
               **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})}
              for row in ordered[:limit]]
     return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
@@ -709,7 +719,8 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         if not isinstance(dataset_hash, str) or not dataset_hash or type(cutoff) is not int or not isinstance(summary, str) or not summary:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
-                   'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE'}
+                   'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE',
+                   'memory_layer': 'MEDIUM_TERM'}
         experiments = ([result.get('report', {}).get('experiment')] if market == 'US_EQUITY'
                        else result.get('experiments', []))
         versions = []

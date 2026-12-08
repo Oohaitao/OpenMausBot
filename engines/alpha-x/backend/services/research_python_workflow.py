@@ -82,7 +82,8 @@ def _experiment(connection, store, journal, config, dataset, context):
         if not status['python_sandbox_enabled']:
             raise ValueError(status['error_code'])
         pending = {'kind':'experiment', 'code_hash':sha(code.encode()), 'data_hash':dataset['data_hash'],
-                   'runtime_hash':status['runtime_hash'], 'source_experiment_id':proposal.reuse_experiment_id}
+                   'runtime_hash':status['runtime_hash'], 'source_experiment_id':proposal.reuse_experiment_id,
+                   'source_execution':workflow.get('source_execution') if not proposal.reuse_experiment_id else None}
         old = journal.result.get('experiments', [])
         if any(r['code_hash'] == pending['code_hash'] for r in old):
             raise ValueError('PYTHON_DUPLICATE_FAILED_EXPERIMENT')
@@ -94,10 +95,12 @@ def _experiment(connection, store, journal, config, dataset, context):
                                      (old[-1]['experiment_id'] if old else None))
     source = pending.get('source_experiment_id', (workflow.get('answer') or {}).get('reuse_experiment_id'))
     receipt = {**receipt,'code_hash':pending['code_hash'], 'dataset_hash':dataset['data_hash'],
-               'source_experiment_id':source, 'source_mode':'VERIFIED_PRIOR_SCRIPT' if source else 'MODEL_GENERATED'}
+               'source_experiment_id':source, 'source_mode':'VERIFIED_PRIOR_SCRIPT' if source else
+               'NATIVE_CLI' if (pending.get('source_execution') or {}).get('execution_plan') else 'MODEL_GENERATED',
+               **({'source_execution':pending['source_execution']} if pending.get('source_execution') else {})}
     journal.save('EXPERIMENT_RECEIPT', {k:receipt[k] for k in ('experiment_id','state','error_code')},
         phase='DECIDE' if receipt['state'] == 'COMPLETED' else 'PLAN',
-        workflow={'pending':None,'answer':None,'action_error':None},
+        workflow={'pending':None,'answer':None,'action_error':None,'source_execution':None},
         updates={'experiments':[*journal.result.get('experiments', []),receipt]}, allow_cancel=True)
     if receipt['state'] == 'CANCELLED':
         raise ValueError('RESEARCH_CANCELLED')
@@ -164,7 +167,8 @@ def run_python_workflow(connection, request, snapshot, job):
         phase = journal.workflow['phase']
         if phase in ('PLAN','DECIDE'):
             planning = phase == 'PLAN'
-            choose = planning and context.get('script_selection_contract') == 2 and bool(context.get('reusable_scripts'))
+            choose = planning and (context.get('script_selection_contract') == 3 or
+                context.get('script_selection_contract') == 2 and bool(context.get('reusable_scripts')))
             schema = ExperimentSelection if choose else ExperimentProposal if planning else ResearchDecision
             model_turn(journal, schema, _facts(journal,context,planning=planning),
                 SELECT_SCRIPT if choose else PLAN if planning else DECIDE,
@@ -187,13 +191,14 @@ def run_python_workflow(connection, request, snapshot, job):
         elif phase == 'GENERATE_SCRIPT':
             model_turn(journal, ExperimentCode, {**_facts(journal,context,planning=True),
                 'script_selection':journal.workflow['script_selection']}, GENERATE_SCRIPT,
-                'APPLY_SCRIPT')
+                'APPLY_SCRIPT', research_input={**{key:manifest[key] for key in ('dataset_id','data_hash','training_cutoff')},
+                    'account_id':job['account_id']} if context.get('script_selection_contract') == 3 else None)
         elif phase == 'APPLY_SCRIPT':
             choice = ExperimentSelection.model_validate(journal.workflow['script_selection'])
             code = ExperimentCode.model_validate(journal.workflow['answer']).code
-            journal.save('SCRIPT_SOURCE_READY', {'source':'MODEL_GENERATED','code_hash':sha(code.encode())},
+            journal.save('SCRIPT_SOURCE_READY', {'source':'NATIVE_CLI' if context.get('script_selection_contract') == 3 else 'MODEL_GENERATED','code_hash':sha(code.encode())},
                 phase='EXPERIMENT', workflow={'answer':ExperimentProposal(plan=choice.plan,code=code).model_dump(),
-                    'script_selection':None})
+                    'script_selection':None,'source_execution':journal.result.get('professional_receipt')})
         elif phase == 'EXPERIMENT':
             try:
                 _experiment(connection,store,journal,config,manifest,context)

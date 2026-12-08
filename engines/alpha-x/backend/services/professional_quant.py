@@ -56,7 +56,7 @@ def binding(role, market_type='CRYPTO'):
 
 
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
-                     on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None):
+                     on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None, research_input=None):
     market_type = 'CRYPTO'
     scope = None
     if account_id is not None:
@@ -95,11 +95,12 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_INVALID')
             return payload
 
-        capabilities = exchange('GET', params={'capabilities': '1'})
+        capabilities = exchange('GET', params={'capabilities': '1', **({'execution':'research_code'} if research_input else {})})
         model = capabilities.get(tier, {})
         if (capabilities.get('role') != role or model.get('available') is not True
                 or capabilities.get('market_type', 'CRYPTO') != market_type):
-            raise ValueError('QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
+            reason = model.get('error') if research_input else None
+            raise ValueError(reason.upper() if isinstance(reason,str) and re.fullmatch(r'cli_[a-z_]+',reason) else 'QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
         if market_type == 'US_EQUITY' and model.get('execution_mode') == 'native' and model['instance_id'] == 'codex':
             schema = _strict_native_schema(schema)
         limit = model['context_limit_tokens'] - model['context_overhead_tokens']
@@ -110,6 +111,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
         request = {'protocol': PROTOCOL, 'task_id': task_id, 'role': role, 'complexity': tier,
                    'expected_model': model['model'], 'messages': messages,
                    'response_schema': schema, 'output_reserve_tokens': reserve}
+        if research_input:
+            request['research_input'] = research_input
         if scope:
             request['scope'] = scope
         if business_ref:
@@ -119,8 +122,21 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             raise ValueError('QUANT_PROFESSIONAL_BODY_TOO_LARGE')
         if on_dispatch:
             on_dispatch({'task_id': task_id, 'role': role, 'model': model['model'],
-                         'instance_id': model['instance_id'], 'complexity': tier})
-        receipt = exchange('POST', data=data, headers={'Content-Type': 'application/json'})
+                         'instance_id': model['instance_id'], 'complexity': tier,
+                         **({'research_input':research_input,'execution_plan':model.get('execution_plan')} if research_input else {})})
+        def cancel_native():
+            if research_input:
+                try:
+                    session.post(url, params={'task_id':task_id,'cancel':'1'}, allow_redirects=False, timeout=(3,5))
+                except RequestException:
+                    pass
+
+        try:
+            receipt = exchange('POST', data=data, headers={'Content-Type': 'application/json'})
+        except ValueError as error:
+            if str(error) in ('RESEARCH_CANCELLED','RESEARCH_RUNTIME_BUDGET_EXCEEDED'):
+                cancel_native()
+            raise
         thread = receipt.get('thread')
         while True:
             if (receipt.get('task_id') != task_id or receipt.get('thread') != thread
@@ -128,6 +144,9 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     or receipt.get('complexity') != tier or receipt.get('selected_model') != model['model']
                     or receipt.get('selected_instance_id') != model['instance_id']):
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+            if research_input and (receipt.get('research_input') != research_input or
+                    receipt.get('execution_plan') != model.get('execution_plan')):
+                raise ValueError('QUANT_PROFESSIONAL_RESEARCH_RECEIPT_MISMATCH')
             if receipt.get('scope') != scope:
                 raise ValueError('QUANT_PROFESSIONAL_SCOPE_MISMATCH')
             if business_ref and receipt.get('business_ref') != business_ref:
@@ -140,11 +159,17 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
                 return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
-                    'usage_scope': receipt.get('usage_scope'), **({'scope': scope} if scope else {})}
+                    'usage_scope': receipt.get('usage_scope'), **({'scope': scope} if scope else {}),
+                    **({'research_input':research_input,'execution_plan':receipt['execution_plan']} if research_input else {})}
             if state != 'running':
                 error = receipt.get('error')
                 if state == 'failed' and isinstance(error, str) and re.fullmatch(r'professional_[a-z0-9_]{1,80}', error):
                     raise ValueError(error.upper())
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
             time.sleep(.5)
-            receipt = exchange('GET', params={'task_id': task_id})
+            try:
+                receipt = exchange('GET', params={'task_id': task_id})
+            except ValueError as error:
+                if str(error) in ('RESEARCH_CANCELLED','RESEARCH_RUNTIME_BUDGET_EXCEEDED'):
+                    cancel_native()
+                raise

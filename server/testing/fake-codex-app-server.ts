@@ -465,6 +465,11 @@ const contextReading = (): number => {
 };
 
 const finishTurn = () => {
+  // Synthetic fixture only: exercise the host's actual artifact return path.
+  if (process.env.FAKE_CODEX_RESEARCH_SOURCE === "1") {
+    const cwd = (calls.findLast(call => call.method === "thread/start")?.params as { cwd?: string } | undefined)?.cwd;
+    if (cwd && existsSync(join(cwd, "dataset.json"))) writeFileSync(join(cwd, "research.py"), 'result = {"fixture": True}');
+  }
   if (process.env.FAKE_CODEX_COMPACTION === "1") {
     notify("item/started", { item: { id: "c1", type: "contextCompaction" } });
     notify("item/completed", { item: { id: "c1", type: "contextCompaction" } });

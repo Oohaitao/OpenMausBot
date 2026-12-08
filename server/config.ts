@@ -249,6 +249,7 @@ const cliTierSchema = z.strictObject({
 const cliExecutionSchema = z.strictObject({
   engines: z.strictObject({ codex: cliTierSchema, agy: cliTierSchema }),
   grokDefault: z.enum(CLI_ENGINES),
+  otherDefault: z.enum(CLI_ENGINES).nullable().optional(),
   grokTasks: z.partialRecord(z.enum(CLI_TASK_TYPES), z.enum(CLI_ENGINES)),
   fallback: z.boolean(),
   escalation: z.boolean(),

@@ -9,6 +9,7 @@ export type CliTaskType = typeof CLI_TASK_TYPES[number];
 export type CliExecutionConfig = {
   engines: Record<CliEngine, Record<CliDifficulty, ModelSelection | null>>;
   grokDefault: CliEngine;
+  otherDefault?: CliEngine | null;
   grokTasks: Partial<Record<CliTaskType, CliEngine>>;
   fallback: boolean;
   escalation: boolean;

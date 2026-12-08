@@ -16,7 +16,15 @@ def _lookup(dispatch, business):
     with Session() as session:
         session.headers.update(Authorization='Bearer ' + token)
         while True:
-            check_budget()
+            try:
+                check_budget()
+            except ValueError as error:
+                if dispatch.get("research_input") and str(error) in ("RESEARCH_CANCELLED","RESEARCH_RUNTIME_BUDGET_EXCEEDED"):
+                    try:
+                        session.post(url,params={"task_id":dispatch["task_id"],"cancel":"1"},allow_redirects=False,timeout=(3,5))
+                    except RequestException:
+                        pass
+                raise
             remaining = max(.001, deadline.get() - time.monotonic())
             try:
                 response = session.get(url, params={'task_id': dispatch['task_id']}, allow_redirects=False,
@@ -31,6 +39,9 @@ def _lookup(dispatch, business):
                     or receipt.get('selected_model') != dispatch['model'] or receipt.get('complexity') != 'complex'
                     or receipt.get('selected_instance_id') != dispatch['instance_id'] or not receipt.get('thread')):
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+            if dispatch.get('research_input') and (receipt.get('research_input') != dispatch['research_input'] or
+                    receipt.get('execution_plan') != dispatch.get('execution_plan')):
+                raise ValueError('QUANT_PROFESSIONAL_RESEARCH_RECEIPT_MISMATCH')
             if receipt.get('state') == 'running':
                 time.sleep(.5)
                 continue
@@ -53,10 +64,11 @@ def _lookup(dispatch, business):
                 raise ValueError('RESEARCH_RECEIPT_MODEL_MISMATCH')
             return receipt['result'], {'task_id': dispatch['task_id'], 'thread': receipt['thread'],
                 'selected_model': dispatch['model'], 'actual_model': receipt.get('actual_model'),
-                'charged_tokens': charged, 'usage_scope': receipt.get('usage_scope'), 'recovered': True}
+                'charged_tokens': charged, 'usage_scope': receipt.get('usage_scope'), 'recovered': True,
+                **({'research_input':dispatch['research_input'],'execution_plan':receipt['execution_plan']} if dispatch.get('research_input') else {})}
 
 
-def model_turn(journal, schema, facts, instructions, next_phase):
+def model_turn(journal, schema, facts, instructions, next_phase, *, research_input=None):
     wf, saved = journal.workflow, journal.result
     job_id = journal.job['id']
     business = {'module': 'quant', 'kind': 'research_job', 'id': job_id}
@@ -65,6 +77,8 @@ def model_turn(journal, schema, facts, instructions, next_phase):
     task = f"quant-research-{job_id}-{wf['turn'] + 1}"
     wire = schema.model_json_schema()
     context_hash = digest({'facts': facts, 'instructions': instructions, 'schema': wire})
+    if research_input:
+        context_hash = digest({'context_hash':context_hash,'research_input':research_input})
     pending = wf.get('pending')
     if pending:
         if (pending.get('kind') != 'model' or pending['context_hash'] != context_hash
@@ -84,7 +98,7 @@ def model_turn(journal, schema, facts, instructions, next_phase):
                           'unconfirmed': True}})
 
         output, receipt = run_professional('research', task, instructions, facts, wire, available,
-                                         on_dispatch=dispatched, business_ref=business)
+                                         on_dispatch=dispatched, business_ref=business, research_input=research_input)
     new_usage = {**journal.result['usage'], 'unconfirmed': False,
                  'budget_tokens_charged': usage['budget_tokens_charged'] + receipt['charged_tokens']}
     journal.save('MODEL_RECEIPT', {k: receipt.get(k) for k in ('task_id','selected_model','charged_tokens')},

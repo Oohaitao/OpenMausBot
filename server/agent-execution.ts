@@ -53,7 +53,7 @@ function familyOf(value: string | undefined): ProviderFamily {
 
 export function executionProvider(selection: ModelSelection, instance: Engine | null | undefined): ProviderFamily {
   const option = instance?.models.options.find(m => m.id === selection.model);
-  if (option?.provider) return familyOf(option.provider);
+  if (option?.provider && familyOf(option.provider) !== "other") return familyOf(option.provider);
   // OpenAI-compatible is a transport, not a provider. Recognize the selected model's explicit family namespace.
   const qualified = selection.model.toLowerCase();
   const family = qualified.includes("/") ? familyOf(qualified.split("/")[0]) : "other";
@@ -109,7 +109,7 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
   const level = intent.independentReview ? "L3" : "L2";
   const family = executionProvider(agentSelection, deps.instance(agentSelection.instanceId));
   const preferred = intent.engine ?? (family === "openai" ? "codex" : family === "gemini" ? "agy" :
-    family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : undefined);
+    family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : deps.config.otherDefault ?? undefined);
   if (!preferred) return { ...base, level, reason: "explicit_cli_required_for_provider", blocked: "cli_provider_unmapped" };
   const reason = intent.independentReview ? "independent_review" : "code_or_method_required";
   const first = deps.config.engines[preferred][difficulty];

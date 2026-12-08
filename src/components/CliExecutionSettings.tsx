@@ -89,6 +89,12 @@ export function CliExecutionSettings() {
           {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
         </Select>
       </SettingRow>
+      <SettingRow title="其他供应商默认 CLI" subtitle="未配置时由任务明确指定引擎">
+        <Select size="sm" value={value.otherDefault ?? ""} disabled={busy} onChange={e => change({ ...value, otherDefault: e.target.value === "codex" || e.target.value === "agy" ? e.target.value : null })}>
+          <option value="">未配置</option>
+          {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
+        </Select>
+      </SettingRow>
       <details className="px-4 py-3 text-[13px] text-ink">
         <summary className="cursor-pointer">Grok 任务类型路由</summary>
         {CLI_TASK_TYPES.map(task => <SettingRow key={task} title={tasks[task]}>
