@@ -3,9 +3,9 @@
 - 状态：IN_PROGRESS（A0 已启动；下表逐任务标明实际进度）
 - 范围：OpenMausBot 全体 Agent；首个业务落地为量化研究智能体与大总管，随后扩展至审批、分析、决策、复盘、新闻等角色。
 - 仓库：Oohaitao/OpenMausBot，main；设计基准 b4d0226e3（V1.1）。
-- 共同约束：AGENTS.md、docs/US_EQUITY_TOKEN_DEVELOPMENT_PLAN.md §0 V1.7、docs/design/AGENT_ROBOT_INTERACTION_STANDARD.md。
+- 共同约束：根目录 [AGENTS.md 的 P0 项目开发铁律](../AGENTS.md)（每次任务开始前必读，覆盖本台账冲突的研发、测试及交付条款）、docs/US_EQUITY_TOKEN_DEVELOPMENT_PLAN.md §0 V1.7、docs/design/AGENT_ROBOT_INTERACTION_STANDARD.md。
 - 本文是 CLI-01～CLI-38 的唯一任务状态台账；原交易计划只登记链接、跨计划依赖与实际交付记录，避免双份任务状态。后续开发者先 fetch origin main，读取本设计及现有代码，再集中实施。
-- 本设计不授权修改生产交易权限、部署服务或提交真实订单。文中新增契约、工具名称、配置值均为拟实施设计，不代表当前系统已具备这些能力。
+- 按根目录开发铁律，在已有授权范围内直接完成环境整改、必要验证、部署和真实业务联调；本设计不授权新增生产交易权限或提交真实订单。文中新增契约、工具名称、配置值均为拟实施设计，不代表当前系统已具备这些能力。
 
 ## 0. V1.2 用户确认的 P0 强制准则（覆盖旧版冲突内容）
 

@@ -1,5 +1,11 @@
 # Verifying OpenMausBot
 
+> Project-wide development rules: read [AGENTS.md — P0 项目开发铁律](../../AGENTS.md)
+> before every task. The fixture recipes below are for necessary isolated
+> regression checks, not a mandatory substitute for actual authorized deployment
+> and business acceptance. Prefer real workflows; keep destructive/synthetic
+> mutations isolated and preserve existing financial and credential boundaries.
+
 OpenMausBot has one development control surface: `pnpm control:omb`. It runs
 the published `openmausbot` verbs (docs/headless-cli.md), which call the MCP
 tools in `scripts/mcp-server.ts`, so verification uses the same URL
