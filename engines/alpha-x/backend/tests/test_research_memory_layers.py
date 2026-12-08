@@ -5,4 +5,33 @@ class ResearchMemoryLayerTest(TestCase):
     def test_training_or_reflection_not_promoted_to_independent_knowledge(self):
         self.assertEqual(research_memory_layer({'verification_status':'PROVISIONAL'}),'MEDIUM_TERM')
         self.assertEqual(research_memory_layer({'verification_status':'SUPPORTED'}),'MEDIUM_TERM')
-        self.assertEqual(research_memory_layer({'evaluation_state':'SUPPORTED','verification_status':'SUPPORTED'}),'LONG_TERM')
+        self.assertEqual(research_memory_layer({'evaluation_state':'SUPPORTED','verification_status':'SUPPORTED'}),'MEDIUM_TERM')
+        self.assertEqual(research_memory_layer({'evaluation_state':'SUPPORTED','verification_status':'SUPPORTED',
+            'evaluation_report':{'out_of_sample':True,'validation_independence':{'independent':True,'selection_consumed':False}}}),'LONG_TERM')
+
+    def test_holdout_proof_and_distant_references_require_independent_windows(self):
+        from services.quant_memory import equity_holdout_memory_proof, research_memory_layers
+        from types import SimpleNamespace
+        class Row(dict):
+            __getattr__ = dict.__getitem__
+        rows=[]
+        for i,window in enumerate(([100,200],[150,250],[200,300])):
+            reservation={'holdout_id':str(i),'training_dataset_hash':'train','validation_plan_hash':'plan',
+                         'reserved_at':90,'training_cutoff':80,'definition_hash':'strategy'}
+            report={'state':'REPLAYED','qualified':True,'out_of_sample':True,'instrument_id':'instrument',
+                'validation_independence':{'independent':True,'selection_consumed':False},'holdout':reservation,
+                'windows':{'oos':window},'strategy_hash':'strategy','dataset_hash':str(i),'cost_model_hash':'cost'}
+            result={'operation':'EQUITY_HOLDOUT','report':report,'holdout':reservation}
+            request={'start':window[0],'end':window[1],'instrument_id':'instrument'}
+            proof=equity_holdout_memory_proof(result,request)
+            self.assertIsNotNone(proof)
+            rows.append(Row(id=str(i),payload=proof,verification_status='SUPPORTED',research_result=result,
+                            research_request=request,evidence_ref='research:'+str(i),content_hash=str(i),gbrain_id=None))
+        items=[{'memory_id':'0','memory_layer':'LONG_TERM'}]
+        self.assertEqual(len(research_memory_layers(items,rows[:2])['distant_term']),0)
+        distant=research_memory_layers(items,rows)['distant_term']
+        self.assertEqual(len(distant),1)
+        self.assertEqual([r['window'] for r in distant[0]['evidence_refs']],[[100,200],[200,300]])
+        self.assertFalse(distant[0]['profitability_claim'])
+        rows[0]['research_result']['report']['qualified']=False
+        self.assertIsNone(equity_holdout_memory_proof(rows[0].research_result,rows[0].research_request))

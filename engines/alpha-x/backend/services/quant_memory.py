@@ -127,6 +127,34 @@ def _compact_finding(payload):
     return re.sub(r'[-+]?\d+(?:\.\d+)?%?', '[historical metric]', finding[:600])
 
 
+def independent_research_report(report):
+    independence = report.get('validation_independence') or {}
+    return (report.get('out_of_sample') is True and independence.get('independent') is True
+            and independence.get('selection_consumed') is False)
+
+
+def equity_holdout_memory_proof(result, request):
+    report, reservation = result.get('report') or {}, result.get('holdout') or {}
+    if (result.get('operation') != 'EQUITY_HOLDOUT' or report.get('state') != 'REPLAYED'
+            or report.get('qualified') is not True or not independent_research_report(report)):
+        return None
+    window = (report.get('windows') or {}).get('oos')
+    proof = report.get('holdout') or {}
+    if (window != [request.get('start'),request.get('end')]
+            or not all(type(v) is int for v in window or [])
+            or not 0 < reservation.get('training_cutoff',0) <= reservation.get('reserved_at',0) < window[0] < window[1]
+            or any(proof.get(key) != reservation.get(key) or not proof.get(key)
+                   for key in ('holdout_id','training_dataset_hash','validation_plan_hash','reserved_at','training_cutoff'))
+            or report.get('strategy_hash') != reservation.get('definition_hash')
+            or report.get('instrument_id') != request.get('instrument_id')
+            or not all(isinstance(report.get(key),str) and report[key] for key in ('strategy_hash','dataset_hash','cost_model_hash'))):
+        return None
+    return {'holdout_report_hash':digest(report),'holdout_id':proof['holdout_id'],
+            'strategy_hash':report['strategy_hash'],'dataset_hash':report['dataset_hash'],
+            'cost_model_hash':report['cost_model_hash'],'windows':{'oos':window},
+            'training_cutoff':window[1]}
+
+
 def _proof(row, as_of, cutoff):
     payload = row.payload
     if not isinstance(payload, dict) or digest(payload) != row.content_hash or not _compact_finding(payload):
@@ -135,6 +163,13 @@ def _proof(row, as_of, cutoff):
         dataset = (row.research_result or {}).get('dataset') or {}
         closed = _epoch(row.research_finished)
         request = row.research_request or {}
+        if payload.get('memory_layer') == 'LONG_TERM' and payload.get('market_type') == 'US_EQUITY':
+            evidence = equity_holdout_memory_proof(row.research_result or {},request)
+            return (row.research_state == 'COMPLETED' and closed is not None and closed <= as_of
+                    and row.verification_status == 'SUPPORTED' and row.verified_at is not None and row.verified_at <= as_of
+                    and evidence is not None and evidence['training_cutoff'] <= cutoff
+                    and request.get('instrument_id') == payload.get('instrument_id')
+                    and all(payload.get(key)==value for key,value in evidence.items()))
         known_cutoff = dataset.get('training_cutoff')
         return (row.research_state in RESEARCH_STATES and closed is not None and closed <= as_of
                 and request.get('market_source') == row.market_source and request.get('symbol') == row.symbol
@@ -155,10 +190,42 @@ def _proof(row, as_of, cutoff):
 
 def research_memory_layer(row):
     """Only an independently supported validation record can enter long-term research memory."""
-    if row.get('evaluation_state') == 'SUPPORTED' and row.get('verification_status') == 'SUPPORTED':
-        return 'LONG_TERM'
+    if row.get('verification_status') == 'SUPPORTED':
+        if row.get('evaluation_state') == 'SUPPORTED' and independent_research_report(row.get('evaluation_report') or {}):
+            return 'LONG_TERM'
+        if equity_holdout_memory_proof(row.get('research_result') or {},row.get('research_request') or {}):
+            return 'LONG_TERM'
     # An executed training experiment or observed reflection is evidence, not an independently validated rule.
     return 'MEDIUM_TERM'
+
+
+def research_memory_layers(items, proven_rows=()):
+    groups = {}
+    selected = {item['memory_id'] for item in items}
+    selected_strategies = {row.payload.get('strategy_hash') for row in proven_rows if row.id in selected and research_memory_layer(row)=='LONG_TERM'}
+    for row in proven_rows:
+        if research_memory_layer(row) != 'LONG_TERM':
+            continue
+        payload = row.payload
+        strategy = payload.get('strategy_hash')
+        window = (payload.get('windows') or {}).get('oos')
+        if strategy not in selected_strategies or not strategy or not isinstance(window,list) or len(window)!=2 or not all(type(v) is int for v in window):
+            continue
+        groups.setdefault(strategy,[]).append({'memory_id':row.id,'evidence_ref':row.evidence_ref,
+            'content_hash':row.content_hash,'window':window,'gbrain_id':row.gbrain_id})
+    distant = []
+    for strategy, refs in groups.items():
+        independent = []
+        for ref in sorted(refs,key=lambda item:(item['window'][1],item['window'][0])):
+            if not independent or ref['window'][0] >= independent[-1]['window'][1]:
+                independent.append(ref)
+        if len(independent)>1:
+            distant.append({'memory_layer':'DISTANT_TERM','strategy_hash':strategy,
+                'evidence_refs':independent,'finding':'Same method has multiple non-overlapping independently verified observation windows; review the individual outcomes before drawing conclusions.',
+                'scope':'REFERENCE_SYNTHESIS_ONLY','profitability_claim':False})
+    return {'medium_term':[item['memory_id'] for item in items if item['memory_layer']=='MEDIUM_TERM'],
+            'long_term':[item['memory_id'] for item in items if item['memory_layer']=='LONG_TERM'],
+            'distant_term':distant}
 
 
 def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
@@ -176,7 +243,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         rows = connection.execute(text('''
             SELECT memory.*, job.state AS research_state, job.finished_at AS research_finished,
                    job.request AS research_request, job.result AS research_result,
-                   evaluation.state AS evaluation_state, evaluation.created_at AS evaluation_created,
+                   evaluation.state AS evaluation_state, evaluation.created_at AS evaluation_created, evaluation.report AS evaluation_report,
                    evaluation.strategy_hash, evaluation.dataset_hash, evaluation.cost_model_hash
             FROM adaptive_memory_records AS memory
             LEFT JOIN adaptive_strategy_research_jobs AS job
@@ -235,7 +302,8 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                       **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})})
         if len(items) >= min(8, max(1, limit)):
             break
-    return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote}
+    return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
+            'layers': research_memory_layers(items,proof)}
 
 
 def _equity_memory_entity(owner_id, account_id, role, instrument_id):
@@ -321,7 +389,7 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
               **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})}
              for row in ordered[:limit]]
     return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
-            'remote': remote, 'items': items}
+            'remote': remote, 'items': items, 'layers':research_memory_layers(items,proof)}
 
 
 def _legacy_mappings_in_connection(connection, owner_id, account_id, *, limit=200):
@@ -702,6 +770,21 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         dataset, conclusion = result.get('dataset') or {}, result.get('conclusion')
         dataset_hash, cutoff = dataset.get('data_hash'), dataset.get('training_cutoff')
         summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
+        if market == 'US_EQUITY' and result.get('operation') == 'EQUITY_HOLDOUT':
+            evidence = equity_holdout_memory_proof(result,request)
+            if row.state != 'COMPLETED' or evidence is None:
+                return {'status':'UNAVAILABLE','reason':'INDEPENDENT_HOLDOUT_PROOF_REQUIRED'}
+            instrument = request['instrument_id']
+            product = require_market_instrument(market,instrument,connection=connection)
+            if request.get('market_source') != product['venue'] or request.get('symbol') != product['venue_symbol']:
+                return {'status':'UNAVAILABLE','reason':'EQUITY_RESEARCH_SCOPE_MISMATCH'}
+            payload = {**evidence,'finding':'Independent future holdout was replayed with qualified evidence coverage. This records a verified test, not proof of profitable trading.',
+                'research_job_id':str(job_id),'market_type':market,'instrument_id':instrument,'role':'research',
+                'scope':'ACCOUNT_PRIVATE','memory_layer':'LONG_TERM',
+                'observed_metrics':result['report']['segments']['oos']['metrics']}
+            return _stage_memory(connection,owner_id,account_id,'research:'+str(job_id),
+                'strategy_research_finding','RESEARCH_EXPERIMENT',request['symbol'],request['market_source'],payload,
+                entity=_equity_memory_entity(owner_id,account_id,'research',instrument),verification_status='SUPPORTED')
         if market == 'US_EQUITY':
             report = result.get('report') or {}
             if result.get('operation') == 'EQUITY_HOLDOUT' or report.get('state') != 'REPLAYED':
@@ -718,6 +801,9 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
             )
         if not isinstance(dataset_hash, str) or not dataset_hash or type(cutoff) is not int or not isinstance(summary, str) or not summary:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
+        training = result.get('training_conclusion') or {}
+        if market == 'CRYPTO' and isinstance(training.get('summary'),str) and training['summary']:
+            summary = training['summary']
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
                    'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE',
                    'memory_layer': 'MEDIUM_TERM'}
@@ -732,7 +818,8 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
                     and proof.get('code_hash') == experiment.get('code_hash')
                     and isinstance(proof.get('code_hash'), str) and isinstance(proof.get('dataset_hash'), str)):
                 versions.append({'experiment_id':experiment['experiment_id'],'code_hash':proof['code_hash'],
-                    'dataset_hash':proof['dataset_hash'],'source_experiment_id':experiment.get('source_experiment_id')})
+                    'dataset_hash':proof['dataset_hash'],'source_experiment_id':experiment.get('source_experiment_id'),
+                    'execution_level':experiment.get('execution_level')})
         if versions:
             payload['script_versions'] = versions
         entity = None
@@ -835,7 +922,7 @@ def publish_reflection_memory(owner_id, account_id, episode_id):
 
 
 def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, origin, symbol, source,
-                  payload, *, ttl=None, strategy_version_id=None,engine_type='FACTOR_DRIVEN', entity=None):
+                  payload, *, ttl=None, strategy_version_id=None,engine_type='FACTOR_DRIVEN', entity=None, verification_status='PROVISIONAL'):
     if not symbol or not source or (entity is None and source not in ('binance', 'hyperliquid')):
         return {'status': 'UNAVAILABLE', 'reason': 'MEMORY_SOURCE_MISSING'}
     content_hash = digest(payload)
@@ -846,7 +933,8 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
               'engine_type':engine_type,
               'type': memory_type, 'symbol': symbol, 'source': source, 'origin': origin, 'version': strategy_version_id,
               'evidence_ref': evidence_ref, 'hash': content_hash, 'payload': canonical_json(payload), 'now': now,
-              'expires_at': now + ttl if ttl is not None else None}
+              'expires_at': now + ttl if ttl is not None else None,
+              'verification_status':verification_status,'verified_at':now if verification_status=='SUPPORTED' else None}
     existing = connection.execute(text('''
             SELECT id, gbrain_id, revoked_at FROM adaptive_memory_records
             WHERE account_id = :account AND evidence_ref = :evidence_ref ORDER BY created_at, id LIMIT 1
@@ -856,9 +944,9 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
     connection.execute(text('''
             INSERT INTO adaptive_memory_records (
                 id, account_id, engine_type, scope, entity, memory_type, symbol, market_source, evidence_ref,
-                content_hash, evidence_origin, verification_status, payload, created_at, expires_at, strategy_version_id
+                content_hash, evidence_origin, verification_status, verified_at, payload, created_at, expires_at, strategy_version_id
             ) VALUES (:id, :account, :engine_type, 'ACCOUNT_PRIVATE', :entity, :type, :symbol, :source,
-                :evidence_ref, :hash, :origin, 'PROVISIONAL', CAST(:payload AS json), :now, :expires_at, :version)
+                :evidence_ref, :hash, :origin, :verification_status, :verified_at, CAST(:payload AS json), :now, :expires_at, :version)
             ON CONFLICT (account_id, memory_type, evidence_ref, content_hash) DO NOTHING
     '''), record)
     receipt_id = str(uuid5(NAMESPACE_URL, 'openmausbot:memory-receipt:' + identity))
@@ -1902,7 +1990,7 @@ def deliver_pending_memory():
                    receipt.payload AS receipt_payload, account.user_id AS current_owner_id,
                    owner.is_active AS owner_active, account.is_deleted AS account_deleted,
                    memory.id AS memory_id, memory.entity, memory.engine_type,memory.memory_type, memory.evidence_ref, memory.payload,
-                   memory.content_hash, memory.revoked_at, memory.expires_at, memory.gbrain_id,memory.symbol,memory.market_source
+                   memory.content_hash, memory.revoked_at, memory.expires_at, memory.gbrain_id,memory.symbol,memory.market_source,memory.verification_status
             FROM pending_memory_receipts AS receipt
             JOIN adaptive_memory_records AS memory ON memory.id = (receipt.payload ->> 'adaptive_memory_id')
                 AND memory.account_id = receipt.account_id
@@ -1943,7 +2031,7 @@ def deliver_pending_memory():
                 else:
                     fact={**item.payload,'schema_version':'adaptive_memory_v2','memory_id':item.memory_id,
                         'account_id':item.account_id,'engine_type':item.engine_type,'type':item.memory_type,
-                        'verification_status':'PROVISIONAL','evidence_ref':item.evidence_ref}
+                        'verification_status':item.verification_status,'evidence_ref':item.evidence_ref}
                 native=_remember_fact(item.entity,item.idempotency_key,fact,item.evidence_ref)
                 remote_id=native['memory_id']
                 connection.execute(text('UPDATE adaptive_memory_records SET gbrain_id = :id WHERE id = :memory_id'),

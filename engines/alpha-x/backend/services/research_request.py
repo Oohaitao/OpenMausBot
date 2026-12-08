@@ -30,6 +30,7 @@ class EquityResearchRequest(Strict):
     slippage: float = Field(ge=0, le=.01)
     cost_source: str = Field(min_length=1, max_length=500)
     research_goal: str = Field(min_length=1, max_length=4500)
+    capability_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$', exclude_if=lambda v: v is None)
     research_mode: Literal['AI_DSL', 'AI_PYTHON'] = 'AI_DSL'
     strategy: dict | None = None
 
@@ -88,6 +89,7 @@ class ResearchRequest(Strict):
     funding_rate: float | None = Field(default=None, ge=0, le=.1)
     initial_equity: float | None = Field(default=None, gt=0, le=100000000)
     use_ai: bool = False
+    capability_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$', exclude_if=lambda v: v is None)
     research_mode: Literal['TEMPLATE', 'AI_DSL', 'AI_PYTHON'] | None = None
     research_goal: str = Field(default='Discover a falsifiable factor strategy using frozen evidence.', max_length=4500)
 

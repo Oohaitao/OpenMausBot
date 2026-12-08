@@ -46,7 +46,7 @@ const strategyDraft = z.object({
 const researchWindowPreview = z.object({ account_id: z.number().int().positive().max(2_147_483_647) }).loose();
 const strategyReplay = z.object({ request: researchWindowPreview, strategy_version_id: z.uuid(),
   request_id: z.uuid(), validate: z.boolean().optional() }).strict();
-const strategyResearch = strategyReplay.omit({ strategy_version_id: true, validate: true });
+const strategyResearch = strategyReplay.omit({ strategy_version_id: true, validate: true }).extend({ request: researchWindowPreview.extend({ capability_experiment_id: z.uuid().optional() }) });
 const researchCancel = z.object({ account_id: z.number().int().positive().max(2_147_483_647), job_id: z.uuid() }).strict();
 const snapshotsQuery = z.object({ account_id: z.string().regex(/^[1-9][0-9]{0,9}$/), source, symbol }).strict();
 const strategyAccount = snapshotsQuery.pick({ account_id: true });
@@ -109,7 +109,7 @@ const equityResearch = equityWindow.extend({ roster_id: z.uuid().optional(), top
   crypto_reference_symbol: optionalSymbol, fee_rate: z.number().min(0).max(.01),
   slippage: z.number().min(0).max(.01), cost_source: z.string().min(1).max(500),
   research_goal: z.string().min(1).max(4500), research_mode: z.enum(["AI_DSL", "AI_PYTHON"]).optional(),
-  strategy: z.record(z.string(), z.unknown()).optional(),
+  strategy: z.record(z.string(), z.unknown()).optional(), capability_experiment_id: z.uuid().optional(),
 });
 const signalCondition = z.record(z.string(), z.unknown());
 const signalDefinition = z.object({

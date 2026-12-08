@@ -29,7 +29,7 @@ def _require_lease(connection, job):
         raise ValueError('RESEARCH_CANCELLED')
 
 
-def execute_experiment(job, dataset, values, config, *, store=None, parent_id=None):
+def execute_experiment(job, dataset, values, config, *, store=None, parent_id=None, capability=None):
     config = PythonRuntimeConfig.model_validate(config)
     action = PythonInput.model_validate(values)
     if job['request']['research_mode'] != 'AI_PYTHON' or action.dataset_id != dataset['dataset_id']:
@@ -110,6 +110,7 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
                                                for key in ('market_type', 'instrument_id', 'account_id', 'as_of')})
         manifest = {'manifest':execution['manifest'],'artifacts':execution['artifacts'],
                     'execution_identity':execution['execution_identity'],
+                    **({'capability':capability} if capability else {}),
                     'source_archive':{'schema_version':1,'code':action.code,'sha256':params['code'],
                                       'origin':{'kind':'COMPLETED_EXECUTION', **({'parent_experiment_id':parent_id} if parent_id else {})}}}
         state,error,exit_code = 'COMPLETED',None,execution['exit_code']
@@ -156,11 +157,11 @@ def prepare_equity_experiment(job, request, snapshot, features, prepared, *, sto
 
 
 def run_equity_experiment(job, request, snapshot, features, prepared, code, *, parent_id=None,
-                          frozen=None, store=None):
+                          frozen=None, store=None, capability=None):
     store = store or ArtifactStore()
     dataset, config = frozen or prepare_equity_experiment(job, request, snapshot, features, prepared, store=store)
     receipt = execute_experiment(job, dataset, {'code': code, 'dataset_id': dataset['dataset_id']},
-                                 config, store=store,parent_id=parent_id)
+                                 config, store=store,parent_id=parent_id,capability=capability)
     return {**receipt, 'dataset': dataset, 'code_hash':sha(code.encode()),
             'source_mode':'VERIFIED_PRIOR_SCRIPT' if parent_id else 'MODEL_GENERATED',
             'source_experiment_id':parent_id}

@@ -192,6 +192,8 @@ def revalidation_status(owner, account_id, version_id):
 
 def submit_job(owner, submission, request_key, *, version_id=None, origin=None, validate=False):
     require_research_dispatch_owner()
+    if submission.capability_experiment_id and (version_id or submission.research_mode != 'AI_PYTHON'):
+        raise ValueError('RESEARCH_CAPABILITY_REQUIRES_PYTHON')
     operation = 'CONFIGURED_REPLAY' if version_id else 'CANDIDATE_RESEARCH'
     intent = digest({'request': submission.model_dump(), 'version_id': version_id})
     key = 'omb:' + ('validate:' if validate else 'replay:' if version_id else 'research:') + request_key
@@ -245,6 +247,8 @@ def submit_job(owner, submission, request_key, *, version_id=None, origin=None, 
 
 def submit_equity_job(owner, submission, request_key, *, autonomous=False):
     require_research_dispatch_owner()
+    if submission.capability_experiment_id and (submission.strategy is not None or submission.research_mode != 'AI_PYTHON'):
+        raise ValueError('RESEARCH_CAPABILITY_REQUIRES_PYTHON')
     request = submission.model_dump()
     intent = digest(request)
     key = 'omb:equity-research:' + request_key
@@ -457,6 +461,7 @@ def submit_equity_holdout_run(owner, account, holdout_id, *, retry=False, retry_
             raise ValueError('EQUITY_HOLDOUT_PLAN_CHANGED')
         request = {**training.request, 'start': holdout['start'], 'end': holdout['end'],
                    'strategy': training.definition, 'research_mode': 'AI_DSL'}
+        request.pop('capability_experiment_id', None)
         result = {'dispatcher': DISPATCHER, 'operation': 'EQUITY_HOLDOUT', 'phase': 'QUEUED',
                   'configuration_snapshot': training.config, 'holdout': holdout}
         job_id = insert_job(connection, owner, account, 'VALIDATION', request, result, key)
@@ -809,7 +814,7 @@ def run_once():
         step_output = ({'replay_hash': report.get('replay_hash')} if report else
                        {'run_id': classic_summary['run_id']} if classic_summary else None)
         _finish_step(connection, result['step_id'], state, error, step_output)
-    if 'dataset' in result and state == 'COMPLETED' and result.get('operation') != 'EQUITY_HOLDOUT':
+    if 'dataset' in result and state == 'COMPLETED':
         try:
             publish_research_memory(job['owner_id'], job['account_id'], job['id'], market_type=job['request'].get('market_type', 'CRYPTO'))
         except (SQLAlchemyError, HTTPException) as exc:

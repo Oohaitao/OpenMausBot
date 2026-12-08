@@ -77,6 +77,46 @@ def screen_features(features, bars, cutoff, horizon, *, redundancy_threshold):
 
 
 
+def capability_signature(request, snapshot, dataset, market_type):
+    """Stable method inputs; the time window is a parameter, not old evidence."""
+    req = request if isinstance(request, dict) else request.model_dump()
+    keys = ('instrument_id','topic_key','names','reference_instrument_id','benchmark_instrument_id',
+            'crypto_reference_symbol','crypto_reference_source','research_goal','fee_rate','slippage','roster_id') if market_type == 'US_EQUITY' else (
+            'symbol','market_source','topic_key','matching_timeframe','factor_combinations','factor_selection',
+            'factors','research_goal','training_costs','fee_rate','slippage','funding_rate','initial_equity','execution_exchange')
+    values = {key:req.get(key) for key in keys}
+    if market_type == 'US_EQUITY':
+        values['names'] = sorted(values['names'] or [])
+        values['resources'] = {key:snapshot.get(key) for key in ('risk','initial_equity','baseline','benchmark_baseline')}
+    else:
+        values['factor_combinations'] = sorted(
+            [{'period':row['period'],'factors':sorted(row['factors'])} for row in (values['factor_combinations'] or [])],
+            key=lambda row:row['period'])
+        values['factors'] = sorted(values['factors'] or [])
+        values['resources'] = {key:snapshot.get(key) for key in ('trader_risk_constraints','factor_definitions','market_execution_timeframe')}
+    return digest({'market':market_type,'schema':dataset['schema_version'],'parameters':values})
+
+
+def research_capability(request, snapshot, dataset, market_type, plan):
+    return {'schema_version':'research_capability_v1','market_type':market_type,
+            'input_signature':capability_signature(request,snapshot,dataset,market_type),
+            'plan':plan}
+
+
+def selected_capability(request, snapshot, dataset, index, market_type):
+    identifier = getattr(request,'capability_experiment_id',None)
+    if not identifier:
+        return None
+    row = next((row for row in index if row['experiment_id']==identifier),None)
+    capability = (row or {}).get('capability') or {}
+    if (capability.get('schema_version') != 'research_capability_v1'
+            or capability.get('market_type') != market_type
+            or capability.get('input_signature') != capability_signature(request,snapshot,dataset,market_type)
+            or not isinstance(capability.get('plan'),dict)):
+        raise ValueError('RESEARCH_CAPABILITY_INPUT_MISMATCH')
+    return row
+
+
 def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None):
     """List causally available, verified source revisions; never reuse old results."""
     equity = market_type == 'US_EQUITY'
@@ -107,6 +147,8 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
             crypto_symbol=request.crypto_reference_symbol or '',crypto_source=request.crypto_reference_source or '')
     else:
         params.update(symbol=request.symbol,source=request.market_source)
+    selected = getattr(request,'capability_experiment_id',None)
+    params['selected'] = selected
     rows = connection.execute(text(f"""
         SELECT DISTINCT ON (e.code_sha256) e.id,e.code_sha256,e.job_id,e.finished_at,
             e.artifact_manifest_json, e.result_summary_json, j.request AS prior_request
@@ -114,6 +156,7 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
           ON j.id=e.job_id AND j.account_id=e.account_id
         WHERE e.account_id=:account AND j.owner_id=:owner AND j.state IN ('COMPLETED','FAILED')
           AND j.id<>:job AND e.state='COMPLETED'
+          AND (CAST(:selected AS text) IS NULL OR e.id=CAST(:selected AS text))
           {scope}
           AND CAST(j.finished_at AS timestamptz)<=to_timestamp(:cutoff)
           AND CAST(e.finished_at AS timestamptz)<=to_timestamp(:cutoff)
@@ -149,7 +192,8 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
             'factor_scope':prior.get('names') if equity else prior.get('factor_combinations'),
             'matching_timeframe':'1m' if equity else prior.get('matching_timeframe'),
             'experiment_kind':row['result_summary_json'].get('experiment_kind'),
-            'source_status':row['result_summary_json'].get('status')})
+            'source_status':row['result_summary_json'].get('status'),
+            **({'capability':row['artifact_manifest_json']['capability']} if (row['artifact_manifest_json'] or {}).get('capability') else {})})
         if len(verified) == 8:
             break
     return verified
@@ -206,10 +250,13 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
             if str(error) in {'RESEARCH_CANCELLED','RESEARCH_LEASE_LOST','RESEARCH_RUNTIME_BUDGET_EXCEEDED'}:
                 raise
             baseline = {'error_code':str(error)}
+    scripts = reusable_scripts(connection,job,request,store=store)
+    chosen = selected_capability(request,snapshot,dataset,scripts,'CRYPTO')
+    scripts = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in scripts]
     context = {'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
                     'factor_snapshot_hash','funding_coverage','evidence_kind','bars_period','period_rows')},
                'factor_catalog':snapshot['factor_definitions'], 'screening':screening, 'memory':memory,
-               'reusable_scripts':reusable_scripts(connection,job,request,store=store), 'script_selection_contract':4, 'review_source_training':baseline,
+               'reusable_scripts':scripts, 'script_selection_contract':5, **({'selected_capability':chosen} if chosen else {}), 'review_source_training':baseline,
                'request': request.model_dump(), 'account_risk':snapshot['trader_risk_constraints'],
                'resources':snapshot['effective_budget'], 'current_research_job_id':job['id'],
                'origin': {k:saved[k] for k in ('campaign_id','campaign_topic','initialization_exploration','trigger',

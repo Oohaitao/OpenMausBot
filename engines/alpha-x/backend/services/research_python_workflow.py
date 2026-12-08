@@ -10,7 +10,7 @@ from services.research_process_runner import runtime_status
 from services.research_python_contract import PythonResult, PythonRuntimeConfig
 from services.research_python_experiment import execute_experiment
 from services.research_workflow_contract import ExperimentProposal, ExperimentSelection, ExperimentSelectionV4, ExperimentCode, ResearchDecision
-from services.research_workflow_inputs import build_context, load_context, verified_script
+from services.research_workflow_inputs import build_context, load_context, verified_script, research_capability
 from services.research_workflow_journal import WorkflowJournal, experiment_receipt, resume_status
 from services.research_workflow_model import model_turn
 from services.research_workflow_selection import compare, eligible_combinations, evaluate, freeze, training_conclusion
@@ -50,7 +50,7 @@ def _facts(journal, context, *, planning):
         matrix.append({**{k:r.get(k) for k in ('combination_id','direction_id','kind','definition_hash','state',
                          'error_code','baseline_id','training_evidence_hash')}, 'gate':{k:gate.get(k) for k in
                          ('state','reasons','trade_count','final_net_return_percent')}, 'uplift':r.get('uplift')})
-    experiment_fields = ('experiment_id','state','error_code','result') + (('diagnostic',) if context.get('script_selection_contract') == 4 else ())
+    experiment_fields = ('experiment_id','state','error_code','result') + (('diagnostic',) if context.get('script_selection_contract') in (4,5) else ())
     facts = {**context, 'research_plan':result.get('research_plan'), 'training':matrix,
              'experiments':[{k:e.get(k) for k in experiment_fields}
                             for e in result.get('experiments',[])],
@@ -109,9 +109,12 @@ def _experiment(connection, store, journal, config, dataset, context):
                                                     'python_runs':len(old)+1})
         receipt = execute_experiment(journal.job, dataset, {'code':code,'dataset_id':dataset['dataset_id']},config,
                                      store=store,parent_id=proposal.reuse_experiment_id or
-                                     (old[-1]['experiment_id'] if old else None))
+                                     (old[-1]['experiment_id'] if old else None),
+                                     capability=research_capability(journal.job['request'],journal.result['configuration_snapshot'],
+                                         dataset,'CRYPTO',proposal.plan.model_dump()))
     source = pending.get('source_experiment_id', (workflow.get('answer') or {}).get('reuse_experiment_id'))
     receipt = {**receipt,'code_hash':pending['code_hash'], 'dataset_hash':dataset['data_hash'],
+               'execution_level':'L0',
                'source_experiment_id':source, 'source_mode':'VERIFIED_PRIOR_SCRIPT' if source else
                'NATIVE_CLI' if (pending.get('source_execution') or {}).get('execution_plan') else 'MODEL_GENERATED',
                **({'source_execution':pending['source_execution']} if pending.get('source_execution') else {})}
@@ -182,17 +185,23 @@ def run_python_workflow(connection, request, snapshot, job):
     while True:
         check_budget()
         phase = journal.workflow['phase']
-        if phase in ('PLAN','DECIDE'):
+        if phase == 'PLAN' and context.get('selected_capability') and not journal.result.get('experiments') and not journal.workflow.get('action_error'):
+            selected = context['selected_capability']
+            proposal = ExperimentProposal.model_validate({'plan':selected['capability']['plan'],
+                'reuse_experiment_id':selected['experiment_id']})
+            journal.save('CAPABILITY_REUSE',{'execution_level':'L0','experiment_id':selected['experiment_id'],
+                'code_hash':selected['code_hash']},phase='EXPERIMENT',workflow={'answer':proposal.model_dump()})
+        elif phase in ('PLAN','DECIDE'):
             planning = phase == 'PLAN'
             version = context.get('script_selection_contract')
-            choose = planning and (version in (3,4) or
+            choose = planning and (version in (3,4,5) or
                 context.get('script_selection_contract') == 2 and bool(context.get('reusable_scripts')))
-            schema = (ExperimentSelectionV4 if version == 4 else ExperimentSelection) if choose else ExperimentProposal if planning else ResearchDecision
+            schema = (ExperimentSelectionV4 if version in (4,5) else ExperimentSelection) if choose else ExperimentProposal if planning else ResearchDecision
             model_turn(journal, schema, _facts(journal,context,planning=planning),
-                SELECT_SCRIPT + (SELECT_DIFFICULTY if version == 4 else '') if choose else PLAN if planning else DECIDE,
+                SELECT_SCRIPT + (SELECT_DIFFICULTY if version in (4,5) else '') if choose else PLAN if planning else DECIDE,
                 'SELECT_SCRIPT' if choose else 'EXPERIMENT' if planning else 'APPLY_DECISION')
         elif phase == 'SELECT_SCRIPT':
-            choice = (ExperimentSelectionV4 if context.get('script_selection_contract') == 4 else ExperimentSelection).model_validate(journal.workflow['answer'])
+            choice = (ExperimentSelectionV4 if context.get('script_selection_contract') in (4,5) else ExperimentSelection).model_validate(journal.workflow['answer'])
             if bool(choice.reuse_experiment_id) == bool(choice.new_script_reason):
                 _correct(journal, ValueError('PYTHON_SELECT_CODE_OR_REUSE'), 'PLAN')
                 continue
@@ -210,12 +219,12 @@ def run_python_workflow(connection, request, snapshot, job):
             model_turn(journal, ExperimentCode, {**_facts(journal,context,planning=True),
                 'script_selection':journal.workflow['script_selection']}, GENERATE_SCRIPT,
                 'APPLY_SCRIPT', research_input=(native_research_input(manifest,job,journal.workflow['script_selection'],journal.result.get('experiments',[]))
-                    if context.get('script_selection_contract') == 4 else {**{key:manifest[key] for key in ('dataset_id','data_hash','training_cutoff')},
+                    if context.get('script_selection_contract') in (4,5) else {**{key:manifest[key] for key in ('dataset_id','data_hash','training_cutoff')},
                     'account_id':job['account_id']} if context.get('script_selection_contract') == 3 else None))
         elif phase == 'APPLY_SCRIPT':
-            choice = (ExperimentSelectionV4 if context.get('script_selection_contract') == 4 else ExperimentSelection).model_validate(journal.workflow['script_selection'])
+            choice = (ExperimentSelectionV4 if context.get('script_selection_contract') in (4,5) else ExperimentSelection).model_validate(journal.workflow['script_selection'])
             code = ExperimentCode.model_validate(journal.workflow['answer']).code
-            journal.save('SCRIPT_SOURCE_READY', {'source':'NATIVE_CLI' if context.get('script_selection_contract') in (3,4) else 'MODEL_GENERATED','code_hash':sha(code.encode())},
+            journal.save('SCRIPT_SOURCE_READY', {'source':'NATIVE_CLI' if context.get('script_selection_contract') in (3,4,5) else 'MODEL_GENERATED','code_hash':sha(code.encode())},
                 phase='EXPERIMENT', workflow={'answer':ExperimentProposal(plan=choice.plan,code=code).model_dump(),
                     'script_selection':None,'source_execution':journal.result.get('professional_receipt')})
         elif phase == 'EXPERIMENT':
