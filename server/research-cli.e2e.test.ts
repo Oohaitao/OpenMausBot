@@ -1,13 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { launchVerificationServer } from "../scripts/control-omb.ts";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("uses the real professional HTTP entry and CLI driver for a frozen research artifact", async () => {
-  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_QUANT_RESEARCH: "1", FAKE_CODEX_RESEARCH_SOURCE: "1", FAKE_CODEX_EFFORTS: "1" }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
+  const scratch = mkdtempSync(join(tmpdir(),"omb-research-cancel-"));
+  const gate=join(scratch,"finish"), dump=join(scratch,"calls.json");
+  writeFileSync(gate,"");
+  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_QUANT_RESEARCH: "1", FAKE_CODEX_RESEARCH_SOURCE: "1", FAKE_CODEX_EFFORTS: "1",
+    FAKE_CODEX_COMMAND_GATE:gate,FAKE_CODEX_DUMP:dump,FAKE_CODEX_DUMP_TURNS_ONLY:"1" }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
   try {
     const { url, dataDir } = fixture.info;
     const api = async (method: string, path: string, body?: unknown) => {
@@ -50,6 +55,7 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
       messages:[{role:"user",content:"Synthetic test; create the research source."}],
       response_schema:{type:"object",properties:{code:{type:"string"}},required:["code"],additionalProperties:false},output_reserve_tokens:1024};
     expect((await call("",{...request,research_input:{...input,data_hash:"0".repeat(64)}})).status).toBe(409);
+    expect((await call("",{...request,expected_selection:{instance_id:"codex",effort:"low",variant:null}})).body.error).toBe("professional_selection_changed");
     const started = await call("",request);
     expect([200,202]).toContain(started.status);
     const receipt = () => call("?task_id="+request.task_id);
@@ -111,7 +117,24 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
     const finalRevision = await call("?capabilities=1&execution=research_code&revision_of="+repair.task_id,undefined,true);
     expect(finalRevision.body.complex.execution_plan).toMatchObject({difficulty:"complex",escalationUsed:true});
     expect(finalRevision.body.complex.execution_plan.escalatedFrom).toBeUndefined();
+    // Hold the fixture's next actual provider turn open, then exercise the real cancel route.
+    unlinkSync(gate);
+    const cancelRequest={...serviceRequest,task_id:"native-research-cancel"};
+    const cancelStarted=await call("",cancelRequest,true);
+    expect(cancelStarted.status).toBe(202);
+    const cancelledThread=cancelStarted.body.thread;
+    await expect.poll(async()=> {
+      const rows=(await api("GET","/api/threads/"+cancelledThread+"/messages")).messages;
+      return rows.some((row:any)=>row.kind==="activity" && JSON.stringify(row.tool).includes("ls -la"));
+    },{timeout:hostTimeout(15000)}).toBe(true);
+    const cancelled=await call("?task_id="+cancelRequest.task_id+"&cancel=1",{},true);
+    expect(cancelled.body).toMatchObject({state:"failed",error:"professional_research_cancelled",selected_effort:"high"});
+    await expect.poll(()=> {
+      try {return JSON.parse(readFileSync(dump,"utf8")).calls.some((entry:any)=>entry.method==="turn/interrupt");} catch {return false;}
+    },{timeout:hostTimeout(10000)}).toBe(true);
+    expect((await call("?task_id="+cancelRequest.task_id,undefined,true)).body).toMatchObject({state:"failed",error:"professional_research_cancelled"});
 
 
-  } finally { await fixture.close(); }
+
+  } finally { await fixture.close(); rmSync(scratch,{recursive:true,force:true}); }
 },hostTimeout(60000));

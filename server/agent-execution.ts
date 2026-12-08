@@ -32,6 +32,8 @@ export type ExecutionPlan = {
   engine?: CliEngine;
   preferredEngine?: CliEngine;
   fallbackFrom?: CliEngine;
+  allowFallback?: boolean;
+  fallbackSelection?: ModelSelection;
   revisionOf?: string;
   escalationUsed?: boolean;
   escalatedFrom?: CliDifficulty;
@@ -115,15 +117,28 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
     family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : deps.config.otherDefault ?? undefined);
   if (!preferred) return { ...base, level, reason: "explicit_cli_required_for_provider", blocked: "cli_provider_unmapped" };
   const reason = intent.independentReview ? "independent_review" : "code_or_method_required";
+  const allowFallback = !intent.engine && deps.config.fallback;
   const first = deps.config.engines[preferred][difficulty];
   const problem = cliUnavailable(preferred, first, deps);
-  if (!problem && first) return { ...base, level, reason, preferredEngine: preferred, engine: preferred, selection: structuredClone(first) };
+  if (!problem && first) return { ...base, level, reason, preferredEngine: preferred, engine: preferred, allowFallback, selection: structuredClone(first) };
   const alternate = preferred === "codex" ? "agy" : "codex";
   const backup = deps.config.engines[alternate][difficulty];
   if (!intent.engine && deps.config.fallback && backup && !cliUnavailable(alternate, backup, deps)) {
-    return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, selection: structuredClone(backup) };
+    return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, allowFallback: false, ...(first ? { fallbackSelection: structuredClone(first) } : {}), selection: structuredClone(backup) };
   }
   return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
+}
+
+/** A driver-proven unsent ordinary CLI task can use its configured backup once.
+ * The caller retains the same thread, workspace, request and coordination callback. */
+export function resolveStartupFallback(previous: ExecutionPlan, deps: RouterDeps): ExecutionPlan | undefined {
+  if (previous.level !== "L2" || !previous.engine || !previous.selection || previous.fallbackFrom ||
+      previous.allowFallback !== true || !deps.config.fallback) return undefined;
+  const engine = previous.engine === "codex" ? "agy" : "codex";
+  const selection = deps.config.engines[engine][previous.difficulty];
+  if (!selection || cliUnavailable(engine, selection, deps)) return undefined;
+  return { ...previous, engine, selection: structuredClone(selection), reason: "confirmed_unsent_cli_fallback",
+    fallbackFrom: previous.engine, fallbackSelection: structuredClone(previous.selection), allowFallback: false };
 }
 
 /** Correct a confirmed source defect using the prior attempt's identity.

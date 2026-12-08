@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
-import { deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, resolveStartupFallback, verifiedWorkflowCapability } from "./agent-execution.ts";
 import { createRunHistory } from "./skill-burger/history.ts";
 import { saveWorkflowSkill, replaceWorkflowSkill } from "./skill-burger/store.ts";
 import { createExecutors } from "./skill-burger/executors.ts";
@@ -122,4 +122,24 @@ it("does not call a workflow deterministic when its actual runner hands a judgem
   expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,check:true}]})).toBe(false);
   expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,where:"yourComputer"}]})).toBe(false);
   expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,check:{says:"Exists",rule:{op:"exists"}}}]})).toBe(true);
+});
+
+it("uses only one configured backup for a proven-unsent ordinary native task", () => {
+  const deps=fixture();
+  const original=resolveExecutionPlan(gpt,{needsCode:true,difficulty:"medium"},deps);
+  const backup=resolveStartupFallback(original,deps);
+  expect(backup).toMatchObject({engine:"agy",difficulty:"medium",selection:agy,agentSelection:gpt,
+    fallbackFrom:"codex",fallbackSelection:original.selection,allowFallback:false});
+  expect(resolveStartupFallback(backup!,deps)).toBeUndefined();
+  expect(resolveStartupFallback(resolveExecutionPlan(gpt,{engine:"codex",needsCode:true},deps),deps)).toBeUndefined();
+  deps.snapshots.set("agy",{state:"unavailable",authenticated:false});
+  expect(resolveStartupFallback(original,deps)).toBeUndefined();
+  deps.config.fallback=false;
+  expect(resolveStartupFallback(original,deps)).toBeUndefined();
+});
+
+it("uses the configured alternative when the selected account has a known model limit",()=>{
+  const deps=fixture();
+  expect(resolveExecutionPlan(gpt,{needsCode:true},{...deps,unavailable:selection=>
+    selection.instanceId==="codex"?"cli_usage_limit":undefined})).toMatchObject({engine:"agy",fallbackFrom:"codex"});
 });

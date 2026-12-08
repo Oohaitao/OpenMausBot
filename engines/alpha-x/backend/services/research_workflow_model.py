@@ -41,6 +41,10 @@ def _lookup(dispatch, business):
                     or receipt.get('selected_model') != dispatch['model'] or receipt.get('complexity') != 'complex'
                     or receipt.get('selected_instance_id') != dispatch['instance_id'] or not receipt.get('thread')):
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+            selected = dispatch.get('expected_selection')
+            if selected is not None and (receipt.get('selected_effort') != selected['effort'] or
+                    receipt.get('selected_variant') != selected['variant']):
+                raise ValueError('QUANT_PROFESSIONAL_SELECTION_MISMATCH')
             if dispatch.get('research_input') and (receipt.get('research_input') != dispatch['research_input'] or
                     receipt.get('execution_plan') != dispatch.get('execution_plan')):
                 raise ValueError('QUANT_PROFESSIONAL_RESEARCH_RECEIPT_MISMATCH')

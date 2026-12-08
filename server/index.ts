@@ -510,7 +510,7 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
+import { resolveStartupFallback, resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
@@ -6736,7 +6736,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const facts = { ...turnStops.read(event.threadId, event.turnId)?.flags, stopReason: directRequestOwners.get(event.threadId)?.stopped ? "cancelled" : event.stopReason };
       const held = facts.limit ?? (signedOutStop(facts.stopReason, failureDetail) ? "signed-out" as const : undefined); // a limit or a sign-out: one incident a stretch, the person told by its own notice
       const fileIncident = () => { if (broken && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); };
-      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const resumeWait = failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
+      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const locked = bot && store.taskByThread(bot.id, event.threadId); const fixedExecution = Boolean(locked?.nativeExecution || locked?.professionalTask); const resumeWait = !fixedExecution && failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot && !fixedExecution) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
       else if (bot && event.ok) { quotaSwitch.turnSucceeded(bot, event.threadId); setupRecovery.succeeded(bot.id, event.threadId, { replayed, stopped }); }
       if (bot && event.ok && !stopped && completedTurnId && !routineRun && !coordinator.assignerOf(event.threadId)) askCards.ownQuestion(bot.id, event.threadId, completedTurnId);
       const lastReported = turnUsage.get(event.threadId);
@@ -6774,8 +6774,8 @@ bus.subscribe((event: RuntimeEvent) => {
         const routedModel = quickFallback.routedModel(event.threadId);
         const contextModel = routedModel ?? store.taskByThread(bot.id, event.threadId)?.modelSelection?.model ?? bot.modelSelection.model;
         const professional = store.taskByThread(bot.id, event.threadId)?.professionalTask;
-        if (professional?.state === "running") store.patchTask(bot.id, event.threadId, { professionalTask: {
-          ...professional, routedModel: contextModel, ...(event.usage ? { terminalUsage: event.usage } : {}),
+        if (professional && (professional.state === "running" || professional.error === "professional_research_cancelled")) store.patchTask(bot.id, event.threadId, { professionalTask: {
+          ...professional, routedModel: contextModel, ...(tokens ? { terminalUsage: tokens } : {}),
         } });
 
         store.addTaskUsage(bot.id, event.threadId, {
@@ -7550,6 +7550,7 @@ async function beginTurn(
   }
   const planned = store.taskByThread(botId, threadId)?.nativeExecution;
   const professional = store.taskByThread(botId, threadId)?.professionalTask;
+  const lockedExecution = Boolean(planned || professional);
   if (planned) {
     // Planned execution uses the stored selection, not ordinary chat model healing or quota failover.
     const selected = store.taskByThread(botId, threadId)?.modelSelection;
@@ -7557,8 +7558,7 @@ async function beginTurn(
       throw Object.assign(new Error("The planned execution model changed or is unavailable. Create a new execution plan."), { status: 409, code: "execution_selection_changed" });
   } else if (professional) {
     const selected = store.taskByThread(botId, threadId)?.modelSelection;
-    if (!selected || selected.instanceId !== professional.selection.instanceId || selected.model !== professional.selection.model ||
-        threadModelGivingWay(botId, threadId)) {
+    if (!sameModelSelection(selected, professional.selection) || threadModelGivingWay(botId, threadId)) {
       throw Object.assign(new Error("professional_model_unavailable"), { status: 409, code: "professional_model_unavailable" });
     }
   } else {
@@ -7639,9 +7639,9 @@ async function beginTurn(
   const instanceId = instance.instanceId;
   const automated = commsDepth > 0 || opts?.automationSource !== undefined
     || Boolean(opts?.unattended || opts?.cardContinuation || opts?.peerAsk || opts?.coordination || opts?.compactOnly || opts?.computerSelectionContinuation);
-  let { model, effort, variant, quickModel } = checkedDirectRoute(bot, task, store.activePath(threadId), resolvedImages, instance, automated || Boolean(planned), quickFallback.refused(instance.instanceId));
+  let { model, effort, variant, quickModel } = checkedDirectRoute(bot, task, store.activePath(threadId), resolvedImages, instance, automated || lockedExecution, quickFallback.refused(instance.instanceId));
   if (professional) {
-    if (model !== professional.selection.model || quickModel) throw Object.assign(new Error("professional_routed_model_mismatch"), { status: 409 });
+    if (!sameModelSelection({ instanceId: instance.instanceId, model, effort, variant }, professional.selection) || quickModel) throw Object.assign(new Error("professional_routed_model_mismatch"), { status: 409 });
     store.patchTask(botId, threadId, { professionalTask: { ...professional, routedModel: model } });
   }
 
@@ -7729,7 +7729,7 @@ async function beginTurn(
   if (pendingSource) store.patchMessage(threadId, pendingSource, { requestPending: true });
   const settleOutcome = opts?.coordination?.settle ?? opts?.onSettled;
   if (settleOutcome) directCoordinationSettlers.set(dispatchClaimId, { nodeId: opts?.coordination?.id ?? dispatchClaimId, settle: settleOutcome });
-  directFollowupSettlers.set(dispatchClaimId, { threadId, settle: opts?.onTurnSettled }); peerLimitResend.track({ generation: dispatchClaimId, botId: bot.id, threadId, text, opts: opts ?? {}, userMessage, latestUser: recoveryUserMessageId });
+  directFollowupSettlers.set(dispatchClaimId, { threadId, settle: opts?.onTurnSettled }); if (!lockedExecution) peerLimitResend.track({ generation: dispatchClaimId, botId: bot.id, threadId, text, opts: opts ?? {}, userMessage, latestUser: recoveryUserMessageId });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" }); liveTurns.dispatchStarted(threadId);
   directTurnBots.set(threadId, bot);
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
@@ -7783,7 +7783,7 @@ async function beginTurn(
         drainQueuedSends();
         return;
       }
-      if (!planned && !automated && !opts?.userMessage?.peerAsk && !quickModel && !effort) { effort = await resolveTurnEffort(cfg, decider, { model, effort, variant }, instance, { ...turnEffortMessage(resolvedImages.text), priorTurnUsedTools: priorTurnUsedTools(store.activePath(threadId), userMessage.id) }) ?? effort; if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped during effort selection"); }
+      if (!lockedExecution && !automated && !opts?.userMessage?.peerAsk && !quickModel && !effort) { effort = await resolveTurnEffort(cfg, decider, { model, effort, variant }, instance, { ...turnEffortMessage(resolvedImages.text), priorTurnUsedTools: priorTurnUsedTools(store.activePath(threadId), userMessage.id) }) ?? effort; if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped during effort selection"); }
       const skipTranscript = new Set<string>([userMessage.id, ...(opts?.excludeMessageIds ?? [])]);
       const activeMessages = sinceFreshStart(store.activePath(threadId));
       const coordinationChildren = opts?.coordination?.resumed
@@ -8397,8 +8397,10 @@ async function beginTurn(
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
-      const startupRecovery = !planned && (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
-      const held = limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
+      const startupRecovery = lockedExecution
+        ? Boolean(planned && !professional && !guestConfined && !linkLimited && resolveStartupFallback(planned, executionRouterDeps(liveBot ?? bot)))
+        : (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
+      const held = lockedExecution ? limitTakeover.holdOn({ instanceId, model }) : limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
       burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && !opts?.app?.context && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkLimited, instance, {
         threadId,
@@ -8527,9 +8529,12 @@ async function beginTurn(
       if (e instanceof PlaceUnavailableError) clearFailedAutoPin(bot.id, threadId, e.place);
       let message = e instanceof Error ? e.message : String(e);
       const current = store.projectBotForTask(bot.id, threadId), takeoverScope = e instanceof TurnUsageLimitRefusedError ? e.scope : e instanceof TurnAuthenticationRefusedError ? "signed-out" as const : undefined;
-      const weighed = !planned && takeoverScope && current && quotaSwitchEnabled() ? limitTakeover.weighBackups(bot.id, current.modelSelection, takeoverScope, approvalModeFor(current)) : null; if (weighed && takeoverScope && current) limitTakeover.passedOver(current, current.modelSelection, takeoverScope, weighed.skipped);
-      const backups = planned ? [] : weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
-      const nextIndex = backups.findIndex((candidate, index) => index >= (opts?.automaticRecoveryIndex ?? 0) &&
+      const weighed = !lockedExecution && takeoverScope && current && quotaSwitchEnabled() ? limitTakeover.weighBackups(bot.id, current.modelSelection, takeoverScope, approvalModeFor(current)) : null; if (weighed && takeoverScope && current) limitTakeover.passedOver(current, current.modelSelection, takeoverScope, weighed.skipped);
+      const nativeBackup = mayRecover && planned && !professional && current && !guestConfined && !linkLimited
+        ? resolveStartupFallback(planned, executionRouterDeps(current)) : undefined;
+      const backups = nativeBackup?.selection ? [nativeBackup.selection] :
+        lockedExecution ? [] : weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
+      const nextIndex = backups.findIndex((candidate, index) => index >= (nativeBackup ? 0 : opts?.automaticRecoveryIndex ?? 0) &&
         registry.get(candidate.instanceId)?.enabled && (e instanceof TurnUsageLimitRefusedError ? (candidate.instanceId === instanceId ? e.scope !== "engine" : limitBackupAllowed(instance, registry.get(candidate.instanceId)!, instanceConfigs(cfg)[candidate.instanceId]))
           : !(e instanceof TurnAuthenticationRefusedError) || candidate.instanceId !== instanceId) &&
         (candidate.instanceId !== instanceId || candidate.model !== model));
@@ -8554,8 +8559,10 @@ async function beginTurn(
             assertWithinBudget(cfg, DATA_DIR);
             store.switchTaskModel(bot.id, threadId, checked.selection, false, false, {
               ...hostedModels?.resetTask(current.modelSelection, checked.selection), rewound: true,
+              ...(nativeBackup ? { nativeExecution: nativeBackup } : {}),
             });
-            const rows = takeoverScope ? limitTakeover.carriedOn(current, threadId, current.modelSelection, checked.selection, { scope: takeoverScope, ...(e instanceof TurnUsageLimitRefusedError && e.resetsAt ? { resetsAt: e.resetsAt } : {}) })
+            if (nativeBackup) store.patchTask(bot.id, threadId, { modelSelection: nativeBackup.selection });
+            const rows = takeoverScope && !nativeBackup ? limitTakeover.carriedOn(current, threadId, current.modelSelection, checked.selection, { scope: takeoverScope, ...(e instanceof TurnUsageLimitRefusedError && e.resetsAt ? { resetsAt: e.resetsAt } : {}) })
               : [{ name: `recovery: Automatic recovery: ${instance.displayName || instance.driverKind} could not start. Trying ${target.displayName || target.driverKind} · ${checked.selection.model} once in this thread.`, ok: true }]; for (const tool of rows) { const row = store.appendMessage(threadId, { role: "bot", kind: "activity", tool }); if (takeoverScope === "signed-out" && "setup" in tool && tool.setup) void signInResume.noticed({ instanceId: current.modelSelection.instanceId, threadId, messageId: row.id, at: row.at }); }
             if (opts?.coordination || opts?.onSettled) {
               directCoordinationSettlers.delete(dispatchClaimId);
@@ -12253,6 +12260,8 @@ function executionRouterDeps(bot: BotRecord) {
       const instance = registry.get(selection.instanceId);
       const checked = checkedModelSelection(selection, undefined, true);
       if (!checked.ok || !instance) return "cli_model_unavailable";
+      const hold = limitTakeover.holdOn(selection);
+      if (hold) return hold.scope === "signed-out" ? "cli_account_unavailable" : "cli_usage_limit";
       return policyModelRefusal(instance);
     },
   };

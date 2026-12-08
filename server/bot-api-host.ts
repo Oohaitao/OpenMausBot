@@ -303,7 +303,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       if (task.professionalTask.state === "running") {
         await deps.professional.stopResearch(botId, task.threadId);
         const latest = deps.store.taskByThread(botId, task.threadId)?.professionalTask;
-        if (latest?.state !== "completed") deps.store.patchTask(botId, task.threadId, { professionalTask: { ...task.professionalTask, state: "failed", error: "professional_research_cancelled" } });
+        if (latest && latest.state !== "completed") deps.store.patchTask(botId, task.threadId, { professionalTask: { ...latest, state: "failed", error: "professional_research_cancelled" } });
         professionalStarting.delete(task.threadId);
         markRunning(botId, task.threadId, false);
       }

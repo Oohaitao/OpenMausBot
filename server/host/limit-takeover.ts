@@ -319,6 +319,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
      * with no refused turn first. Null when nothing holds it, or when nothing could carry on and the AI is tried as
      * usual. `recovering`: Automatic recovery has backups of its own for a limit. */
     heldAtStart,
+    holdOn,
     /** Every runtime event of a bot's thread, with the model its turn ran on: a model's own limit holds that model, a
      * refused sign-in holds the AI, and a turn that works ends what held it. */
     noteRuntimeEvent(botId: string, selection: ModelSelection | undefined, event: RuntimeEvent): void {

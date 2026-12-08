@@ -168,6 +168,11 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
         request = {'protocol': PROTOCOL, 'task_id': task_id, 'role': role, 'complexity': tier,
                    'expected_model': model['model'], 'messages': messages,
                    'response_schema': schema, 'output_reserve_tokens': reserve}
+        # Lock the capability response's exact instance and reasoning selection.
+        expected_selection = {'instance_id':model['instance_id'],
+                              'effort':None if model.get('variant') else model.get('reasoning_effort'),
+                              'variant':model.get('variant')}
+        request['expected_selection'] = expected_selection
         if research_input:
             request['research_input'] = research_input
         if scope:
@@ -179,7 +184,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             raise ValueError('QUANT_PROFESSIONAL_BODY_TOO_LARGE')
         if on_dispatch:
             on_dispatch({'task_id': task_id, 'role': role, 'model': model['model'],
-                         'instance_id': model['instance_id'], 'complexity': tier,
+                         'instance_id': model['instance_id'], 'complexity': tier, 'expected_selection':expected_selection,
                          **({'research_input':research_input,'execution_plan':model.get('execution_plan')} if research_input else {})})
         def cancel_native():
             if research_input:
@@ -201,6 +206,9 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     or receipt.get('complexity') != tier or receipt.get('selected_model') != model['model']
                     or receipt.get('selected_instance_id') != model['instance_id']):
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+            if (receipt.get('selected_effort') != expected_selection['effort'] or
+                    receipt.get('selected_variant') != expected_selection['variant']):
+                raise ValueError('QUANT_PROFESSIONAL_SELECTION_MISMATCH')
             if research_input and (receipt.get('research_input') != research_input or
                     receipt.get('execution_plan') != model.get('execution_plan')):
                 raise ValueError('QUANT_PROFESSIONAL_RESEARCH_RECEIPT_MISMATCH')

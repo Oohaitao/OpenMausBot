@@ -85,6 +85,9 @@ export const professionalTaskSchema = z.strictObject({
   complexity: tierSchema,
   scope: scopeSchema.optional(),
   expected_model: z.string().min(1),
+  expected_selection: z.strictObject({
+    instance_id: z.string().min(1), effort: z.string().nullable(), variant: z.string().nullable(),
+  }).optional(),
   research_input: researchInputSchema.optional(),
   messages: z.array(z.strictObject({
     role: z.enum(["system", "user", "assistant"]),
@@ -215,6 +218,10 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     refusal("professional_invalid_response_schema");
   }
   const selection = professionalModelSelection(model);
+  if (request.expected_selection && (request.expected_selection.instance_id !== selection.instanceId ||
+      request.expected_selection.effort !== (selection.effort ?? null) ||
+      request.expected_selection.variant !== (selection.variant ?? null)))
+    refusal("professional_selection_changed", 409);
   const record: ProfessionalTaskRecord = {
     taskId: request.task_id, digest: professionalDigest(request), role: request.role,
     complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",

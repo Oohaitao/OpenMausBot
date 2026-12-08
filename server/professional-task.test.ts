@@ -56,6 +56,16 @@ describe("professional task contract", () => {
     const clean = loadProfessionalBindings(JSON.stringify({ bot: { role: "research", normal: budget, complex: budget } })).bot!;
     expect(resolveProfessionalBinding(clean, { instanceId: "codex", model: "fixture-other", effort: "xhigh" }, "native")).toEqual(next);
   });
+  it("pins the exact account and thinking selection between capability discovery and dispatch", () => {
+    const stored = loadProfessionalBindings(JSON.stringify({ bot: binding })).bot!;
+    const chosen = resolveProfessionalBinding(stored,{instanceId:"codex",model:"complex-model",effort:"high"},"native");
+    const locked = {...request,expected_selection:{instance_id:"codex",effort:"high",variant:null}};
+    expect(prepareProfessionalTask(locked,chosen).record.selection.effort).toBe("high");
+    for (const selection of [{instanceId:"other",model:"complex-model",effort:"high" as const},
+      {instanceId:"codex",model:"complex-model",effort:"low" as const},
+      {instanceId:"codex",model:"complex-model",variant:"high"}])
+      expect(()=>prepareProfessionalTask(locked,resolveProfessionalBinding(stored,selection,"native"))).toThrow("professional_selection_changed");
+  });
   it("has no provider capacity defaults and distinguishes receipts from model guesses", () => {
     expect(loadProfessionalBindings(undefined)).toEqual({});
     expect(() => loadProfessionalBindings(JSON.stringify({ bot: { role: "research", normal: { model: "x" }, complex: model } }))).toThrow();
