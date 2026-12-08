@@ -110,7 +110,7 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
         manifest = {'manifest':execution['manifest'],'artifacts':execution['artifacts'],
                     'execution_identity':execution['execution_identity'],
                     'source_archive':{'schema_version':1,'code':action.code,'sha256':params['code'],
-                                      'origin':{'kind':'COMPLETED_EXECUTION'}}}
+                                      'origin':{'kind':'COMPLETED_EXECUTION', **({'parent_experiment_id':parent_id} if parent_id else {})}}}
         state,error,exit_code = 'COMPLETED',None,execution['exit_code']
     except (ValueError, OSError) as exc:
         error = str(exc) if isinstance(exc,ValueError) and str(exc).isupper() and len(str(exc))<=100 else 'PYTHON_PROCESS_FAILED'
@@ -127,7 +127,7 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
     return {'experiment_id':params['id'],'state':state,'result':result,'error_code':error}
 
 
-def run_equity_experiment(job, request, snapshot, features, prepared, code):
+def prepare_equity_experiment(job, request, snapshot, features, prepared, *, store):
     product = snapshot['product']
     if (job['account_id'] != request.account_id or job['request'].get('market_type') != 'US_EQUITY'
             or job['request'].get('instrument_id') != request.instrument_id
@@ -148,9 +148,17 @@ def run_equity_experiment(job, request, snapshot, features, prepared, code):
     if not status['python_sandbox_enabled']:
         raise ValueError(status['error_code'])
     check_budget()
-    store = ArtifactStore()
     dataset = freeze_equity_experiment_dataset(store, job, request, product, features, prepared,
                                                initial_equity=snapshot['initial_equity'])
+    return dataset, config
+
+
+def run_equity_experiment(job, request, snapshot, features, prepared, code, *, parent_id=None,
+                          frozen=None, store=None):
+    store = store or ArtifactStore()
+    dataset, config = frozen or prepare_equity_experiment(job, request, snapshot, features, prepared, store=store)
     receipt = execute_experiment(job, dataset, {'code': code, 'dataset_id': dataset['dataset_id']},
-                                 config, store=store)
-    return {**receipt, 'dataset': dataset}
+                                 config, store=store,parent_id=parent_id)
+    return {**receipt, 'dataset': dataset, 'code_hash':sha(code.encode()),
+            'source_mode':'VERIFIED_PRIOR_SCRIPT' if parent_id else 'MODEL_GENERATED',
+            'source_experiment_id':parent_id}

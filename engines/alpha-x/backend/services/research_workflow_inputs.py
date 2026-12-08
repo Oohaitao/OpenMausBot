@@ -77,30 +77,82 @@ def screen_features(features, bars, cutoff, horizon, *, redundancy_threshold):
 
 
 
-def reusable_scripts(connection, job, request):
-    rows = connection.execute(text("""
-        SELECT DISTINCT ON (e.code_sha256) e.id,e.code_sha256,e.job_id,e.finished_at
+def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None):
+    """List causally available, verified source revisions; never reuse old results."""
+    equity = market_type == 'US_EQUITY'
+    dataset = ("j.result -> 'report' -> 'experiment' -> 'dataset'" if equity
+               else "j.result -> 'dataset'")
+    # Equity replay and Python evidence have different hashes. Use the original
+    # experiment manifest, not the final strategy-replay dataset.
+    scope = """
+          AND j.request ->> 'market_type'='US_EQUITY'
+          AND j.request ->> 'instrument_id'=:instrument
+          AND j.request ->> 'topic_key'=:topic
+          AND CAST(j.request -> 'names' AS jsonb) @> CAST(:names AS jsonb)
+          AND CAST(:names AS jsonb) @> CAST(j.request -> 'names' AS jsonb)
+          AND COALESCE(j.request ->> 'reference_instrument_id','')=:reference
+          AND COALESCE(j.request ->> 'benchmark_instrument_id','')=:benchmark
+          AND COALESCE(j.request ->> 'crypto_reference_symbol','')=:crypto_symbol
+          AND COALESCE(j.request ->> 'crypto_reference_source','')=:crypto_source
+    """ if equity else """
+          AND COALESCE(j.request ->> 'market_type','CRYPTO')='CRYPTO'
+          AND j.request ->> 'symbol'=:symbol AND j.request ->> 'market_source'=:source
+          AND COALESCE(j.request ->> 'topic_key', j.request ->> 'family')=:topic
+    """
+    params = {'job':job['id'],'owner':job['owner_id'],'account':job['account_id'],
+              'topic':request.topic_key,'cutoff':request.end}
+    if equity:
+        params.update(instrument=request.instrument_id,names=json.dumps(request.names),
+            reference=request.reference_instrument_id or '',benchmark=request.benchmark_instrument_id or '',
+            crypto_symbol=request.crypto_reference_symbol or '',crypto_source=request.crypto_reference_source or '')
+    else:
+        params.update(symbol=request.symbol,source=request.market_source)
+    rows = connection.execute(text(f"""
+        SELECT DISTINCT ON (e.code_sha256) e.id,e.code_sha256,e.job_id,e.finished_at,
+            e.artifact_manifest_json, e.result_summary_json, j.request AS prior_request
         FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
           ON j.id=e.job_id AND j.account_id=e.account_id
         WHERE e.account_id=:account AND j.owner_id=:owner AND j.state IN ('COMPLETED','FAILED')
-          AND j.id<>:job AND j.request ->> 'symbol'=:symbol AND j.request ->> 'market_source'=:source
-          AND COALESCE(j.request ->> 'topic_key', j.request ->> 'family')=:topic
-          AND e.state='COMPLETED'
+          AND j.id<>:job AND e.state='COMPLETED'
+          {scope}
           AND CAST(j.finished_at AS timestamptz)<=to_timestamp(:cutoff)
           AND CAST(e.finished_at AS timestamptz)<=to_timestamp(:cutoff)
-          AND CAST(j.result -> 'dataset' ->> 'training_cutoff' AS bigint)<=:cutoff
-          AND e.dataset_sha256=j.result -> 'dataset' ->> 'data_hash'
-          AND j.result -> 'dataset' ->> 'oos_included'='false'
+          AND CAST({dataset} ->> 'training_cutoff' AS bigint)<=:cutoff
+          AND e.dataset_sha256={dataset} ->> 'data_hash'
+          AND {dataset} ->> 'oos_included'='false'
           AND e.result_summary_json -> 'platform_evidence' ->> 'oos_included'='false'
           AND e.result_summary_json -> 'platform_evidence' ->> 'dataset_hash'=e.dataset_sha256
           AND e.result_summary_json -> 'platform_evidence' ->> 'code_hash'=e.code_sha256
-          AND e.result_summary_json -> 'platform_evidence' ->> 'training_cutoff'=j.result -> 'dataset' ->> 'training_cutoff'
+          AND e.result_summary_json -> 'platform_evidence' ->> 'training_cutoff'={dataset} ->> 'training_cutoff'
+          AND NOT EXISTS (SELECT 1 FROM system_configs c
+            WHERE c.key='adaptive.python.history.deleted.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id)
         ORDER BY e.code_sha256,e.finished_at DESC
-    """), {'job': job['id'], 'owner': job['owner_id'], 'account': job['account_id'],
-           'symbol': request.symbol, 'source': request.market_source, 'topic': request.topic_key,
-           'cutoff': request.end}).mappings()
+    """), params).mappings()
     ordered = sorted(rows, key=lambda row: (row['finished_at'],row['id']), reverse=True)
-    return [{'experiment_id': r['id'], 'code_hash': r['code_sha256'], 'source_job_id': r['job_id']} for r in ordered[:8]]
+    if store is None:
+        from services.research_artifacts import ArtifactStore
+        store = ArtifactStore()
+    from types import SimpleNamespace
+    from services.research_python_policy import check_code
+    verified = []
+    for row in ordered:
+        check_budget()
+        try:
+            code = load_verified_source(SimpleNamespace(**dict(row)),store)
+            check_code(code)
+        except (OSError, ValueError):
+            continue
+        prior = row['prior_request']
+        # Expose provenance and applicability, not old performance as a fresh result.
+        verified.append({'experiment_id':row['id'],'code_hash':row['code_sha256'],
+            'source_job_id':row['job_id'],'research_goal':prior.get('research_goal'),
+            'factor_scope':prior.get('names') if equity else prior.get('factor_combinations'),
+            'matching_timeframe':'1m' if equity else prior.get('matching_timeframe'),
+            'experiment_kind':row['result_summary_json'].get('experiment_kind'),
+            'source_status':row['result_summary_json'].get('status')})
+        if len(verified) == 8:
+            break
+    return verified
 
 
 def verified_script(connection, store, job, identifier, index):
@@ -112,6 +164,8 @@ def verified_script(connection, store, job, identifier, index):
         JOIN adaptive_strategy_research_jobs j ON j.id=e.job_id AND j.account_id=e.account_id
         WHERE e.id=:id AND e.job_id=:origin AND e.account_id=:account AND j.owner_id=:owner
             AND e.state='COMPLETED' AND e.code_sha256=:code
+            AND NOT EXISTS (SELECT 1 FROM system_configs c
+                WHERE c.key='adaptive.python.history.deleted.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id)
     """), {'id':identifier,'origin':original['source_job_id'],'account':job['account_id'],
            'owner':job['owner_id'],'code':original['code_hash']}).one_or_none()
     if not row:
@@ -153,7 +207,7 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
     context = {'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
                     'factor_snapshot_hash','funding_coverage','evidence_kind','bars_period','period_rows')},
                'factor_catalog':snapshot['factor_definitions'], 'screening':screening, 'memory':memory,
-               'reusable_scripts':reusable_scripts(connection,job,request), 'review_source_training':baseline,
+               'reusable_scripts':reusable_scripts(connection,job,request,store=store), 'script_selection_contract':2, 'review_source_training':baseline,
                'request': request.model_dump(), 'account_risk':snapshot['trader_risk_constraints'],
                'resources':snapshot['effective_budget'], 'current_research_job_id':job['id'],
                'origin': {k:saved[k] for k in ('campaign_id','campaign_topic','initialization_exploration','trigger',

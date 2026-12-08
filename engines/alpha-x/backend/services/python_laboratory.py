@@ -101,7 +101,7 @@ def experiment_detail(owner, account, experiment):
             previews[name] = None
     result['artifact_manifest_json'] = {**manifest, 'source_archive': {k: v for k, v in manifest.get('source_archive', {}).items() if k != 'code'}}
     result['previews'] = previews
-    dataset = job.get('dataset') or {}
+    dataset = job.get('python_dataset') or job.get('dataset') or {}
     matrix = [{**{k: v for k, v in item.items() if k != 'statistics'},
                'statistics': {k: v for k, v in (item.get('statistics') or {}).items() if k != 'events'}}
               for item in job.get('combination_matrix', [])]

@@ -691,7 +691,8 @@ def run_once():
             fields = EquityResearchRequest.model_fields
             request = EquityResearchRequest.model_validate({key: value for key, value in job['request'].items() if key in fields})
             with read_engine().connect() as connection:
-                report, receipt = run_equity_research(connection, request, saved['configuration_snapshot'], job)
+                report, receipt = run_equity_research(connection, request, saved['configuration_snapshot'], job,
+                    lambda field,evidence: _record_professional(job,field,evidence))
         elif saved.get('operation') == 'CLASSIC_PROGRAM_REPLAY':
             require_owned_account(job['account_id'], job['owner_id'])
             from services.research_classic_backtest import execute_classic

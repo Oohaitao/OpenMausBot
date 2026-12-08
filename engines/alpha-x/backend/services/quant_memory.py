@@ -222,7 +222,8 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         items.append({'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
                       'finding': _compact_finding(row.payload), 'verification_status': row.verification_status,
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
-                      'knowledge_available_at': row.created_at})
+                      'knowledge_available_at': row.created_at,
+                      **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})})
         if len(items) >= min(8, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote}
@@ -306,7 +307,8 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
     ordered = sorted(proof, key=lambda row: (ranks.get(str(row.gbrain_id), len(ranks)), -row.created_at, row.id))
     items = [{'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
               'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
-              'verification_status': row.verification_status, 'knowledge_available_at': row.created_at}
+              'verification_status': row.verification_status, 'knowledge_available_at': row.created_at,
+              **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})}
              for row in ordered[:limit]]
     return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
             'remote': remote, 'items': items}
@@ -708,6 +710,20 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_PROOF_MISSING'}
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
                    'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE'}
+        experiments = ([result.get('report', {}).get('experiment')] if market == 'US_EQUITY'
+                       else result.get('experiments', []))
+        versions = []
+        for experiment in experiments:
+            if not experiment or experiment.get('state') != 'COMPLETED':
+                continue
+            proof = (experiment.get('result') or {}).get('platform_evidence') or {}
+            if (proof.get('oos_included') is False and proof.get('training_cutoff') == cutoff
+                    and proof.get('code_hash') == experiment.get('code_hash')
+                    and isinstance(proof.get('code_hash'), str) and isinstance(proof.get('dataset_hash'), str)):
+                versions.append({'experiment_id':experiment['experiment_id'],'code_hash':proof['code_hash'],
+                    'dataset_hash':proof['dataset_hash'],'source_experiment_id':experiment.get('source_experiment_id')})
+        if versions:
+            payload['script_versions'] = versions
         entity = None
         if market == 'US_EQUITY':
             instrument = request.get('instrument_id')

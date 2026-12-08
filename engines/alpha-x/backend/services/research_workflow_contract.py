@@ -37,6 +37,17 @@ class ExperimentProposal(Strict):
     reuse_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$')
 
 
+class ExperimentSelection(Strict):
+    """Choose an existing revision or explain a genuine method gap, without rewriting code."""
+    plan: ResearchPlan
+    reuse_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$')
+    new_script_reason: str | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class ExperimentCode(Strict):
+    code: str = Field(min_length=1, max_length=30000)
+
+
 class Combination(Strict):
     combination_id: str = Field(min_length=1, max_length=80)
     direction_id: str = Field(min_length=1, max_length=80)

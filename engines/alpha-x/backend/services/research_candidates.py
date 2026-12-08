@@ -140,12 +140,15 @@ EQUITY_REQUIRED_FACTORS = {
 }
 
 
-def run_equity_research(connection, request, snapshot, job):
+def run_equity_research(connection, request, snapshot, job, record=lambda field, evidence: None):
     from services.equity_factors import read_equity_factor_evidence
     from services.quant_memory import recall_equity_memory
     from services.research_backtest import equity_backtest, replay_equity_holdout
     from services.research_dataset import prepare_equity_replay
-    from services.research_python_experiment import run_equity_experiment
+    from services.research_python_experiment import prepare_equity_experiment, run_equity_experiment
+    from services.research_artifacts import ArtifactStore
+    from services.research_workflow_inputs import reusable_scripts, verified_script
+    from services.research_workflow_contract import ExperimentCode
     from services.strategy_backtester import FactorSeries
 
     product = snapshot['product']
@@ -199,7 +202,20 @@ def run_equity_research(connection, request, snapshot, job):
                      'factor_evidence': [{**series, 'items': series['items'][-24:]} for series in evidence['series']],
                      'memory': memory}
             python_mode = request.research_mode == 'AI_PYTHON'
-            if python_mode:
+            store = ArtifactStore() if python_mode else None
+            frozen = prepare_equity_experiment(job,request,snapshot,features,prepared,store=store) if python_mode else None
+            if frozen:
+                manifest = frozen[0]
+                record('python_dataset', manifest)
+                facts['dataset'] = {key: manifest[key] for key in ('dataset_id','data_hash','schema_version',
+                    'training_cutoff','factor_snapshot_hash','rows','oos_included')}
+            reusable = reusable_scripts(connection,job,request,market_type='US_EQUITY',store=store) if python_mode else []
+            if reusable:
+                response = create_model('EquityPythonSelection', __base__=StrategyDSL,
+                    reuse_experiment_id=(Annotated[str | None, Field(pattern=r'^[0-9a-f-]{36}$')], None),
+                    new_script_reason=(Annotated[str | None, Field(min_length=1,max_length=1000)], None))
+                facts['reusable_scripts'] = reusable
+            elif python_mode:
                 response = create_model('EquityPythonCandidate', __base__=StrategyDSL,
                                         code=(Annotated[str, Field(min_length=1, max_length=30000)], ...))
             else:
@@ -213,19 +229,46 @@ def run_equity_research(connection, request, snapshot, job):
                    'with experiment_kind, status (SUPPORTED, REFUTED, or INSUFFICIENT_DATA), and limitations. '
                    'Use dataset bars, factor_snapshot.rows, configured_costs and training_cutoff. '
                    'Use each row as signal input only at or after its available_at. Return observations and limitations.'
-                   if python_mode else ''),
+                   if python_mode and not reusable else
+                   'Choose reuse_experiment_id for a compatible verified script, or new_script_reason for a genuine method gap. Do not write source in this planning response.' if reusable else ''),
                 {**facts, 'account_id': request.account_id}, response.model_json_schema(),
                 snapshot['effective_budget']['token_budget'],
                 business_ref={'module': 'quant', 'kind': 'research_job', 'id': job['id']},
                 owner_id=job['owner_id'], account_id=job['account_id'], instrument_id=request.instrument_id,
             )
+            record('professional_receipt', receipt)
             if python_mode:
                 generated = response.model_validate(payload)
-                experiment = run_equity_experiment(job, request, snapshot, features, prepared, generated.code)
+                parent = None
+                if reusable:
+                    parent = generated.reuse_experiment_id
+                    if bool(parent) == bool(generated.new_script_reason):
+                        raise ValueError('PYTHON_SELECT_CODE_OR_REUSE')
+                    if parent:
+                        code = verified_script(connection,store,job,parent,reusable)
+                    else:
+                        remaining = snapshot['effective_budget']['token_budget'] - receipt['charged_tokens']
+                        source, source_receipt = run_professional(
+                            'research','quant-equity-code-' + job['id'],
+                            'Generate the Python experiment source for this already chosen strategy and research goal. '
+                            'Use the preloaded dataset dict, only mature bars and factor_snapshot.rows, configured_costs '
+                            'and training_cutoff. Assign result with experiment_kind, status and limitations. No I/O.',
+                            {**facts,'selected_strategy':generated.model_dump(exclude={'reuse_experiment_id','new_script_reason'}),
+                             'new_script_reason':generated.new_script_reason}, ExperimentCode.model_json_schema(),remaining,
+                            business_ref={'module':'quant','kind':'research_job','id':job['id']},
+                            owner_id=job['owner_id'],account_id=job['account_id'],instrument_id=request.instrument_id)
+                        code = ExperimentCode.model_validate(source).code
+                        receipt = {**receipt,'source_generation_receipt':source_receipt,
+                                   'charged_tokens':receipt['charged_tokens']+source_receipt['charged_tokens']}
+                        record('professional_receipt', receipt)
+                    payload = generated.model_dump(exclude={'reuse_experiment_id','new_script_reason'})
+                else:
+                    code = generated.code
+                    payload = generated.model_dump(exclude={'code'})
+                experiment = run_equity_experiment(job, request, snapshot, features, prepared, code, parent_id=parent, frozen=frozen, store=store)
                 if experiment['state'] != 'COMPLETED':
                     return {**unavailable, 'reason': experiment.get('error_code') or 'EQUITY_PYTHON_EXPERIMENT_FAILED',
                             'experiment': experiment}, receipt
-                payload = generated.model_dump(exclude={'code'})
         else:
             payload = request.strategy
         draft = StrategyDSL.model_validate(payload)

@@ -447,10 +447,10 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-03 | 复用完整 AGY 会话、真实文件与命令执行 | P0 | Codex | 01、04、36 | IN_PROGRESS |
 | CLI-04 | 复用任务目录、冻结数据及产物 | P0 | ChatGPT | 01 | IN_PROGRESS |
 | CLI-05 | 启停、取消、接续、实际日志/用量及预算 | P0 | Codex | 02、03、04 | IN_PROGRESS |
-| CLI-06 | 既有数据、因子、Python、平台回测能力接入 | P0 | ChatGPT | 01、04、15 | DESIGN_READY |
-| CLI-07 | GBrain 四层记忆读写与任务上下文 | P0 | ChatGPT | 01、04 | DESIGN_READY |
-| CLI-08 | 量化研究智能体自主执行与迭代 | P0 | Codex | 05、06、07、16、17、18、20、26、30、32、38 | DESIGN_READY |
-| CLI-09 | 双市场共同研究流程与脚本复用 | P0 | ChatGPT | 08、17 | DESIGN_READY |
+| CLI-06 | 既有数据、因子、Python、平台回测能力接入 | P0 | ChatGPT | 01、04、15 | IN_PROGRESS |
+| CLI-07 | GBrain 四层记忆读写与任务上下文 | P0 | ChatGPT | 01、04 | IN_PROGRESS |
+| CLI-08 | 量化研究智能体自主执行与迭代 | P0 | Codex | 05、06、07、16、17、18、20、26、30、32、38 | IN_PROGRESS |
+| CLI-09 | 双市场共同研究流程与脚本复用 | P0 | ChatGPT | 08、17 | IN_PROGRESS |
 | CLI-10 | AGY 审批独立审查、实验复现 | P1 | Codex | 03、05、09 | DESIGN_READY |
 | CLI-11 | 大总管及其他角色的执行接入（大总管基础执行先行） | P0/P1 | ChatGPT | 05、16、26、38 | IN_PROGRESS |
 | CLI-12 | Codex/AGY 多 Agent 原生协作 | P1 | Codex | 10、11 | DESIGN_READY |
@@ -458,10 +458,10 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-14 | 真实双 CLI、双市场业务验收与授权部署 | P1 | ChatGPT | 08～13、21、22、30、32、37、38 | DESIGN_READY |
 | CLI-15 | 复用现有 Skills 的可执行能力描述/注册 | P0 | ChatGPT | 01 | IN_PROGRESS |
 | CLI-16 | L0～L3 确定性优先路由 | P0 | ChatGPT | 01、15、23、24、29、33 | IN_PROGRESS |
-| CLI-17 | 历史实验复用升级及参数化 | P0 | Codex | 04、06、15 | DESIGN_READY |
+| CLI-17 | 历史实验复用升级及参数化 | P0 | Codex | 04、06、15 | IN_PROGRESS |
 | CLI-18 | CLI 研发、实际验证、成熟能力注册 | P0 | Codex | 02、03、05、06、15、19 | DESIGN_READY |
 | CLI-19 | 既有 Skills/产物版本管理与更新 | P0 | ChatGPT | 15 | IN_PROGRESS |
-| CLI-20 | GBrain 经验与能力版本关联 | P0 | ChatGPT | 07、15、19 | DESIGN_READY |
+| CLI-20 | GBrain 经验与能力版本关联 | P0 | ChatGPT | 07、15、19 | IN_PROGRESS |
 | CLI-21 | 执行级别、CLI 调用、用量及复用率统计 | P1 | ChatGPT | 05、16、18 | DESIGN_READY |
 | CLI-22 | 既有页面可执行能力管理 | P1 | Antigravity | 15、19、21 | DESIGN_READY |
 | CLI-23 | 实际模型供应商与可配置 CLI 亲和 | P0 | ChatGPT | 01、33、35 | IN_PROGRESS |
@@ -538,6 +538,16 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 实际运行环境只读核查：系统 Codex CLI 0.172.0；生产 AGY 实例的显式路径 /usr/local/bin/antigravity 实际为 1.5.20，已安装的托管版本为 1.5.25，但生产实例尚未切换；生产 config.json 尚无 cliExecution 配置。真实云模型隔离工作区验收的工具调用被环境安全检查阻止，未尝试绕过，不能将 fixture 的成功当 E01/E02/E18 实际验收。未修改生产账号、模型配置、任务、交易权限或服务，未部署。
 - 状态：CLI-01/02/03/04/05/11/16/27 仍 IN_PROGRESS（真实 Agent 自主发起的通用 L2 调用链代码及 fixture 回传已通，AGY 路由复用现有完整驱动但未实测）；CLI-06 等仍待接入。下一集中范围：研究 worker 内部调用/冻结数据/原有 Python 实验执行及结构化结果回传，沿用现有研究目录与预算；两 CLI 真实工作区验证、文件产物与取消/恢复；无需模型的成熟能力执行入口。上线前在现有 AI 设置配置真实 CLI 档位并核对 AGY 实际运行路径，不擅自指定模型。
 
+### 12.7 量化研究第一批（双市场冻结输入、源版本选择与复用）
+
+- 复用原 adaptive_research_experiments、研究任务记录、ArtifactStore 与 ResearchProcessRunner，未新增数据库/服务/执行器。共享 reusable_scripts 与 verified_script，候选限同账户、市场、研究主题及历史截止时点的已完成实验，排除隐藏记录、不可读或被修改的源码，保留原始 SHA-256、父实验、因子/周期和研究目标；不复用旧收益/结果。美股核对同一 instrument、因子集合及参考资产范围，使用 report.experiment.dataset 的原始 Python 数据哈希，不将平台策略回测哈希混为 Python 证据；当前仅市场内同账户复用，跨市场共用程序接口而不任意跨市场套用代码。
+- 加密新冻结上下文含 script_selection_contract=2。有适用候选时先由原研究 Agent 作 L1 选择（ExperimentSelection），复用分支不要求再生成脚本，直接读取验证过的原始版本并调用现有 Python 运行器；确需新方法时先记录理由，再生成新源。没有候选时保留原单次生成路径，避免无意义额外推理。选择、代码准备、实验派发及回执沿用 WorkflowJournal；旧冻结上下文/旧 pending 合约保持兼容；没有新建 L0 服务或任务队列。复用后的策略仍由原平台独立回放，不是批准实盘。
+- 美股 Python 数据集在专业推理前完成冻结并通过原 lease 更新入口保存 python_dataset；实验复用同一清单，结果保留 code_hash、source_mode、source_experiment_id；实验库详情优先展示 Python 数据集而非独立回测数据。已有版本时模型选择复用或说明真实方法缺口；确需新源才再推理，累计原有 token_budget；专业回执在实际返回后持久化。美股完整断点恢复仍未实现。
+- 记忆：现有 GBrain 研究记忆 payload 增加经过实际实验回执佐证的 script_versions（实验 ID、代码及数据哈希、来源版本），现有读取/投递通路消费该字段；不改变已有记忆开关、TTL 或历史记录，不宣称远/长/中/短四层记忆或远端 GBrain 实际投递已经完成。
+- 验证：原 68 项 Python 测试及新增 1 项源码复用回归全部通过；使用现有非 root Python 子进程运行器实际运行三次合成输入，相同源码哈希、不同冻结数据哈希，mean 分别 3、15、40，源码变更后排除旧版本；数据库候选行在此独立验证中为 mock。真实数据库只读查询两个市场均成功，检查所选近期历史任务范围内可复用版本各 0，没有运行生产研究任务或写入生产记录。未验证真实 Agent L1 选择响应，也未验证两市场真实回测。
+- 明确未完成：自动量化 worker 的完整 L2 CLI 执行仍不能通过现有外部 professional-tasks 受限推理入口获得任意 Shell 权限（保留现有边界）；当前新源码生成仍沿用原专业结构化推理，不是完整 CLI 自主写文件/运行/修错。原生 CLI 工作区接续、任务取消联动、自动零模型 L0 调度、四层 GBrain 记忆与真实双市场验收均待后续。CLI-06/07/08/09/17/20 置 IN_PROGRESS，CLI-01/04/05/15/16/19 保持 IN_PROGRESS。未部署、未修改生产模型、交易数据或权限。
+- 下一集中范围：将可信内部研究任务与前批已实现原生 Agent CLI 会话连接，复用冻结文件/现有运行器进行真实研发—运行—修正—回执；将已验证脚本作为可直接执行能力，提供确定性参数入口、取消与版本证据，逐项完成 E01～E05、E08～E11。保留现有生产权限边界，不将普通外部 Bot API 扩展为任意命令执行入口。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
@@ -584,3 +594,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-07 21:34 UTC | ChatGPT | A0 第二批：对话默认持久化、全局 AI 页末 CLI 配置、动态目录与 AGY 1.5.25 兼容 | CODE_DONE: 33/34/35/36/37；28/31/01 继续开发；410 项测试通过、真实目录/AGY 推理；未部署或迁移生产配置 |
 | 2026-12-08 04:48 UTC | ChatGPT | A0 第三批 / A：执行分级、难度、Grok 路由、CLI 配置消费与计划线程；工作流 revision 复用证据、只读迁移核查 | CODE_DONE: 24/28/29；01/15/16/19/23/31/38 继续；51 项定向通过，22 项重叠复测；未部署 |
 | 2026-12-08 05:29 UTC | ChatGPT | 原生执行第一批：start_thread 消费执行意图，L2 使用原协调器自有线程、模型快照及结果回传 | IN_PROGRESS: 01/02/03/04/05/11/16/27；195 项定向测试通过；真实云端验收受阻；未部署 |
+| 2026-12-08 05:50 UTC | ChatGPT | 量化研究第一批：双市场源代码版本选择与复用、提前冻结美股 Python 数据、现有记忆增加版本引用 | IN_PROGRESS: 06/07/08/09/17/20；69 项 Python 测试、真实合成数据子进程复用；量化完整 CLI 未接入、未部署 |
