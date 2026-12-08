@@ -184,6 +184,9 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
             .filter(botId => verifiedWorkflowCapability(botId, { name: skill.name, version: skill.sha256, inputsComplete: true }, deps.history!, deps.root)) : [];
           return { ...skill, canChange: mayChange(auth, skill.name), executionEvidence: {
             recentRuns: runs.length, successfulRuns: runs.filter(run => run.status === "ok").length, verifiedBotIds,
+            memoryEvidence: runs.filter(run => deps.sees(auth,run.threadId) && run.memoryRefs?.length).map(run=>({
+              run:run.run, revision:run.sha256, threadId:run.threadId, status:run.status, memoryRefs:run.memoryRefs!,
+            })),
           } };
         }) });
       }
@@ -257,7 +260,11 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       // A burger's recent runs, by the bots this person can see.
       const burger = name.slice(0, -"/runs".length);
       const visible = new Set(admin(auth) ? botIds : botIds.filter((botId) => level(auth, botId) !== "none"));
-      return json(res, 200, { runs: deps.history?.list(burger, visible) ?? [] });
+      return json(res, 200, { runs: (deps.history?.list(burger, visible) ?? []).map(run => {
+        if (deps.sees(auth,run.threadId)) return run;
+        const {memoryRefs: _memoryRefs,...existing}=run;
+        return existing;
+      }) });
     }
     if (method === "GET") {
       const runner = url.searchParams.get("runner");

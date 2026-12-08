@@ -67,7 +67,7 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
 export const WORKFLOW_TOOL_DEFINITIONS = [
   {
     name: RUN_WORKFLOW_TOOL,
-    description: "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
+    description: "Run a saved Skill Burger exactly, without redoing it by hand: when the person writes /<its-name> or asks for what one does. Prefer the verified current revision for matching tasks, and use its version when provided. When prior GBrain methods informed a run, the system links the actual page reads to its run receipt. A failed current revision requires repair and another actual successful run before mature L0 reuse. Do not repeat a failed operation automatically or edit a workflow without the existing permission. Fill args from their request. It hands back only steps that need your judgement; do them, then call again with resume and response.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

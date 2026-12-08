@@ -38,6 +38,7 @@ export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connecte
   /** Saved burgers are everyone's: whether a bot's own turn may change one (not on a Team Cloud, where only whoever saved
    * it, or an admin, does). */
   mayEditBurgers: boolean;
+  memoryRefs?: () => readonly string[];
 }
 
 const CANT_EDIT = "On a Team Cloud a bot can't change a saved Skill Burger: whoever saved it, or an admin, can.";
@@ -97,7 +98,7 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
   });
   const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope, sha256?: string) => {
     if (envelope.status !== "needs_input") open.delete(envelope.run);
-    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256 }, envelope);
+    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256, memoryRefs: turn.memoryRefs?.() }, envelope);
     return envelope;
   };
 

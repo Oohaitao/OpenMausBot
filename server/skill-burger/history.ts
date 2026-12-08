@@ -27,6 +27,8 @@ export interface RunRecord {
   defaults?: string[];
   /** A later run of the same burger in that chat went on from the failed step and finished. */
   fixedBy?: string;
+  /** Shared engineering source pages actually read in this run’s conversation. */
+  memoryRefs?: string[];
 }
 
 type Ledger = Record<string, RunRecord[]>;
@@ -48,7 +50,7 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
   };
   return {
     /** Notes where the run `envelope` stands. */
-    record(context: { name: string; botId: string; threadId: string; sha256?: string }, envelope: RunEnvelope): void {
+    record(context: { name: string; botId: string; threadId: string; sha256?: string; memoryRefs?: readonly string[] }, envelope: RunEnvelope): void {
       try {
         const ledger = read();
         const runs = ledger[context.name] ?? [];
@@ -57,11 +59,13 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
         const steps = envelope.steps.length ? envelope.steps.map((step) => ({ id: step.id, label: step.label, state: step.state })) : before?.steps ?? [];
         const failedStep = envelope.error?.step ? steps.find((step) => step.id === envelope.error!.step) : undefined;
         const status: RunRecord["status"] = envelope.error ? "failed" : envelope.status === "needs_input" ? "waiting" : envelope.status === "cancelled" ? "cancelled" : envelope.ok && envelope.status === "ok" ? "ok" : "failed";
+        const memoryRefs = [...new Set([...(before?.memoryRefs ?? []), ...(context.memoryRefs ?? [])])].slice(0, 20);
         const record: RunRecord = {
           run: envelope.run, name: context.name, ...(context.sha256 || before?.sha256 ? { sha256: context.sha256 ?? before?.sha256 } : {}), botId: context.botId, threadId: context.threadId, startedAt: before?.startedAt ?? now(), at: now(), status, steps,
           ...(envelope.error ? { failed: { step: envelope.error.step ?? "", label: failedStep?.label ?? "", error: envelope.error.message.slice(0, 300) } } : {}),
           ...(envelope.defaults?.length ? { defaults: envelope.defaults.map((one) => one.name) } : before?.defaults ? { defaults: before.defaults } : {}),
           ...(before?.fixedBy ? { fixedBy: before.fixedBy } : {}),
+          ...(memoryRefs.length ? { memoryRefs } : {}),
         };
         // A run that went on from its failed step, and that step then worked, was fixed in its chat: the card can offer to
         // keep the fix, whether or not the run has finished since.

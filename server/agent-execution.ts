@@ -184,7 +184,12 @@ export function verifiedWorkflowCapability(botId: string, capability: NonNullabl
   const found = listed && findWorkflowSkill(botId, capability.name, root);
   if (!found || found.sha256 !== capability.version) return false;
   if (!deterministicWorkflow(found.workflow)) return false;
-  return history.list(capability.name, new Set([botId])).some(run => run.sha256 === capability.version &&
-    run.status === "ok" && run.steps.length === found.workflow.steps.length &&
-    run.steps.every(step => ["done", "skipped", "not_taken"].includes(step.state)));
+  const latest = history.list(capability.name, new Set([botId])).find(run =>
+    run.sha256 === capability.version && (run.status === "ok" || run.status === "failed"));
+  // A real failure of the current revision suspends L0 eligibility until it succeeds again.
+  // Cancellation and paused runs do not establish or invalidate a completed verification.
+  return latest?.status === "ok" && latest.steps.length === found.workflow.steps.length &&
+    latest.steps.some(step=>step.state==="done") &&
+    latest.steps.every((step,index) => step.id === found.workflow.steps[index]?.id &&
+      ["done", "skipped", "not_taken"].includes(step.state));
 }

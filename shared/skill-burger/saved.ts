@@ -24,7 +24,7 @@ export interface SavedWorkflow {
   botId?: string;
   /** Whether the person reading the list may rename or remove it: whoever saved it, or an admin. */
   canChange?: boolean;
-  executionEvidence?: { recentRuns: number; successfulRuns: number; verifiedBotIds: string[] };
+  executionEvidence?: { recentRuns: number; successfulRuns: number; verifiedBotIds: string[]; memoryEvidence?: Array<{run:string;revision?:string;threadId:string;status:string;memoryRefs:string[]}> };
 }
 
 /** The source a saved burger records: the bot it was made with. */

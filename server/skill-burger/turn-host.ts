@@ -20,6 +20,7 @@ export interface BurgerHostDeps {
   /** The chat's event bus, with the engine of the turn that is running in the thread. */
   publish(threadId: string, event: Record<string, unknown>): void;
   mayEditBurgers(): boolean;
+  memoryRefs?(turn: CallingTurn): readonly string[];
   /** The apps this turn's bot is connected to, or null when that can't be told. */
   connectedApps?(turn: CallingTurn): Promise<readonly string[] | null>;
   /** The computer this very turn mounted, or null when it mounted none (or is another turn). */
@@ -44,6 +45,7 @@ export function burgerTurn(host: BurgerHostDeps, turn: CallingTurn, authorizatio
     threadId: turn.threadId,
     cwd: host.cwd(turn.botId, turn.threadId),
     mayEditBurgers: host.mayEditBurgers(),
+    ...(host.memoryRefs ? { memoryRefs: () => host.memoryRefs!(turn) } : {}),
     ...(host.connectedApps ? { connected: () => host.connectedApps!(turn) } : {}),
     desk: () => deskReach(host.desk?.(turn) ?? null),
     publish: (event: StepEvent) => host.publish(turn.threadId, { eventId: randomUUID(), createdAt: new Date().toISOString(), threadId: turn.threadId, itemType: "tool", ...event }),

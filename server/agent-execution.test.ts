@@ -91,6 +91,11 @@ it("reuses a real workflow revision only after its exact version ran successfull
     history.record({ name: saved.name, botId: "agent", threadId: "task", sha256: saved.sha256 }, envelope);
     expect(verifiedWorkflowCapability("agent", capability, history, library)).toBe(true);
     expect(verifiedWorkflowCapability("other", capability, history, library)).toBe(false);
+    history.record({name:saved.name,botId:"agent",threadId:"failed-task",sha256:saved.sha256},{...envelope,run:"failed-run",ok:false,error:{type:"step_failed",message:"Actual step failed"}});
+    expect(verifiedWorkflowCapability("agent",capability,history,library)).toBe(false);
+    history.record({name:saved.name,botId:"agent",threadId:"fixed-task",sha256:saved.sha256,memoryRefs:["openmausbot/memory/long-term/example"]},{...envelope,run:"rechecked-run"});
+    expect(verifiedWorkflowCapability("agent",capability,history,library)).toBe(true);
+    expect(history.list(saved.name)[0]?.memoryRefs).toEqual(["openmausbot/memory/long-term/example"]);
     const changed = replaceWorkflowSkill({ name: saved.name, sha256: saved.sha256, workflow: { ...workflow, summary: "New revision" }, root: library });
     if ("error" in changed || "stale" in changed) throw new Error("replace failed");
     expect(verifiedWorkflowCapability("agent", capability, history, library)).toBe(false);
