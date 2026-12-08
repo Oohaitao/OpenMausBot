@@ -325,7 +325,7 @@ import {
 import * as tts from "./tts/index.ts";
 import { voiceNoteFailure } from "./tts/errors.ts";
 import { createDecider, deciderReady, describeDecider } from "./decider/index.ts"; import { priorTurnUsedTools, resolveTurnEffort, turnEffortMessage } from "./decider/turn-effort.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
-import { createStopLineRoutes } from "./routes/stop-line.ts"; import { createSuggestedReplyRoutes } from "./routes/suggested-reply.ts"; import { lightModelFor } from "./suggested-reply/light-model.ts"; import { createSkillBurgerRoutes } from "./skill-burger/routes.ts"; import { migrateBotBurgers, skillBurgerEnabled, listWorkflowSkills } from "./skill-burger/store.ts"; import { createSkillBurgerRuns } from "./skill-burger/runs.ts"; import { createBurgerDesk } from "./skill-burger/desk.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
+import { createStopLineRoutes } from "./routes/stop-line.ts"; import { createSuggestedReplyRoutes } from "./routes/suggested-reply.ts"; import { lightModelFor } from "./suggested-reply/light-model.ts"; import { createSkillBurgerRoutes } from "./skill-burger/routes.ts"; import { migrateBotBurgers, skillBurgerEnabled, listWorkflowSkills, learnLocalWorkflow } from "./skill-burger/store.ts"; import { createSkillBurgerRuns } from "./skill-burger/runs.ts"; import { createBurgerDesk } from "./skill-burger/desk.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
 import { autoRoomDefault, roomTurnMembers } from "./room-routing-members.ts";
 import { liveHistoryFrom, LiveSessionError, type LiveBot, type LiveHistoryMessage } from "./live-call.ts";
 import { localLiveCodex } from "./live-codex.ts"; import { LiveCallController, LiveCallSignedOutError } from "./live-call-controller.ts"; import { liveSessionWiring } from "./live-session-wiring.ts";
@@ -399,7 +399,7 @@ import { createSkillsLibraryHost } from "./host/skills-library.ts";
 import { skillExport } from "./skill-export.ts";
 import { pickBotName } from "./names.ts";
 import { botSkillTemplateSchema, newBotApproval, newBotDefaultsSchema } from "./new-bot-defaults.ts";
-import { expandLearnTurnText, learnSource } from "./skill-learn.ts";
+import { expandLearnTurnText, learnSource, executableLearnRequest } from "./skill-learn.ts";
 import { connectedAppsForSetup, expandSetupTurnText, setupModeActive, setupSystemPrompt, type SetupConnectedApps } from "./setup-mode.ts"; import { forgetSetupPresser, setupPresser, setupTurnText, takeSetupRequest } from "./setup-request.ts"; import { setupSuggestionsFor } from "./setup-suggestions.ts"; import { createSetupRequestRoutes } from "./routes/setup-request.ts";
 import { isSkillSwitchAction, type SkillRequestCardData } from "../shared/skill-request.ts"; import { createSkillSwitchHost } from "./host/skill-switch-host.ts"; import { createTeammateSkillsHost } from "./host/teammate-skills-host.ts";
 import { checkSoulDrift, readSoulDrift, soulFile, writeSoulMirror } from "./bot-folder.ts";
@@ -12090,7 +12090,22 @@ let restartRequested = false;
 const cloudMoveRoutes = createCloudMoveRoutes();
 
 // `workspaceAccess` is assigned at boot, after this line: read it per request.
-ROUTES.push(createHostedSlackRoutes({ bot: (id) => store.bot(id), hostedReady: () => Boolean(workspaceAccess) && entitled("admin") })); ROUTES.push(createStopLineRoutes()); const draftGuard = createDraftGuard(); ROUTES.push(createEmailDraftRoutes({ store, guard: draftGuard, language: conversationLanguage, sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), inRoom: (threadId) => Boolean(store.groupByThread(threadId)), mayChat: (auth, botId) => ["chat", "edit"].includes(levelOf(auth, botId)), connection: createDraftConnection({ bot: (id) => store.bot(id), cfg: () => cfg, teamConnections, rules: managedPolicy, person: actorKey }) })); ROUTES.push(createSuggestedReplyRoutes({ enabled: () => cfg.features?.suggestedReplies !== false, owns: (botId, threadId) => store.bot(botId)?.threadId === threadId || Boolean(store.taskByThread(botId, threadId)), sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), mayChat: (auth, botId) => ["chat", "edit"].includes(levelOf(auth, botId)), messages: (threadId) => store.activePath(threadId), busy: threadBusy, writer: (botId) => sideJobs.text("suggested-reply", botId) })); const skillBurgerRuns = createSkillBurgerRuns({ dataDir: DATA_DIR, host: { port: PORT, memoryRefs: (turn) => {
+ROUTES.push(createHostedSlackRoutes({ bot: (id) => store.bot(id), hostedReady: () => Boolean(workspaceAccess) && entitled("admin") })); ROUTES.push(createStopLineRoutes()); const draftGuard = createDraftGuard(); ROUTES.push(createEmailDraftRoutes({ store, guard: draftGuard, language: conversationLanguage, sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), inRoom: (threadId) => Boolean(store.groupByThread(threadId)), mayChat: (auth, botId) => ["chat", "edit"].includes(levelOf(auth, botId)), connection: createDraftConnection({ bot: (id) => store.bot(id), cfg: () => cfg, teamConnections, rules: managedPolicy, person: actorKey }) })); ROUTES.push(createSuggestedReplyRoutes({ enabled: () => cfg.features?.suggestedReplies !== false, owns: (botId, threadId) => store.bot(botId)?.threadId === threadId || Boolean(store.taskByThread(botId, threadId)), sees: (auth, threadId) => visibleTo(viewerFor(auth)).thread(threadId), mayChat: (auth, botId) => ["chat", "edit"].includes(levelOf(auth, botId)), messages: (threadId) => store.activePath(threadId), busy: threadBusy, writer: (botId) => sideJobs.text("suggested-reply", botId) })); const skillBurgerRuns = createSkillBurgerRuns({ dataDir: DATA_DIR, host: { port: PORT, learnWorkflow: (turn,input) => {
+  const capability=turn as unknown as InternalCapability;
+  const path=store.activePath(turn.threadId);
+  const task=store.taskByThread(turn.botId,turn.threadId);
+  const ask=path.findLast(message=>message.role==="user"&&message.kind==="text");
+  // Use the existing owner-driven learning request and skill authoring grant.
+  // Shared executable registration is not an ordinary quant/private-memory action.
+  if(!skillAuthoringEnabled(cfg) || !skillBurgerEnabled(cfg) || !capability.skillAuthoring ||
+     !internalCapabilityIsActive(capability) || !task || task.professionalTask || task.quantJobs?.length || task.quantRefs?.length ||
+     CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE || outsideWorkStaysHere(turn.threadId) ||
+     store.groupByThread(turn.threadId) || isUnattended(turn.botId,turn.threadId) || !ownersOwnAsk(path) ||
+     !appliesDirectly(turn.botId,turn.threadId) || executableLearnRequest(ask?.text??"")===null)
+    return {error:"Executable learning requires an owner-driven ordinary /learn workflow task with existing skill authoring permission.",status:403};
+  const saved=learnLocalWorkflow({messages:path,botIds:store.bots.map(bot=>bot.id),origin:turn.botId,cwd:task.cwd || store.bot(turn.botId)?.cwd || workspaceDir(turn.botId),...input});
+  return "error" in saved ? {error:saved.error,status:saved.taken?409:422} : {skill:saved};
+}, memoryRefs: (turn) => {
   const path = store.activePath(turn.threadId);
   const start = path.findLastIndex(message=>message.role==="user" && message.kind==="text");
   if(CLOUD_TEAM || CLOUD_HOME || HOSTED_WORKSPACE || outsideWorkStaysHere(turn.threadId) || !ownersOwnAsk(path) || start<0)return [];

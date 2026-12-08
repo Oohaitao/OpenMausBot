@@ -55,6 +55,12 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
     return { text: runText(body), ...(body.ok === false ? { isError: true } : {}) };
   }
   const action = String(args.action ?? "");
+  if(action==="learn"){
+    const {ok,body}=await apiResponse("/api/internal/skill-burgers/edit",{method:"POST",body:JSON.stringify({action,name:args.name,summary:args.summary})});
+    if(!ok)return {text:String(body.error??"Executable learning was refused."),isError:true};
+    const skill=body.skill as Json|undefined;
+    return {text:`Registered candidate ${String(skill?.name)} version ${String(skill?.sha256)} from actual task steps. This is not a mature capability yet. Validate it with run_workflow using the exact name and version when safe to repeat within the authorized task.`};
+  }
   if (action === "undo") {
     const { ok, body } = await apiResponse("/api/internal/skill-burgers/undo", { method: "POST", body: JSON.stringify({ undo: String(args.undo ?? "") }) });
     return ok ? { text: "Put the Skill Burger back as it was." } : { text: String(body.error ?? "Couldn't undo that."), isError: true };
@@ -82,13 +88,14 @@ export const WORKFLOW_TOOL_DEFINITIONS = [
   },
   {
     name: WORKFLOW_EDIT_TOOL,
-    description: "Change a saved Skill Burger's steps when the person asks (\"if it's support, make a Linear issue\"). Applies at once with an Undo.",
+    description: "Change a saved Skill Burger's steps when the person asks. In an owner /learn workflow task, action learn registers a candidate from successful local task steps. Supply name and summary, then verify the returned version with run_workflow. Edits apply at once with an Undo.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         name: { type: "string", maxLength: 64 },
-        action: { type: "string", enum: ["add_case", "remove_case", "set_when", "undo"] },
+        action: { type: "string", enum: ["add_case", "remove_case", "set_when", "undo", "learn"] },
+        summary: { type:"string",maxLength:160,description:"learn: concise capability description and scope." },
         decide: { description: "add_case: {\"id\"} of a decide step, or a new fork {\"after\",\"label\",\"prompt\",\"input\":{\"$step\"}}. remove_case: its id." },
         case: { type: "string", maxLength: 40 },
         steps: { type: "array", maxItems: 20, items: { type: "object" }, description: "add_case: steps shaped like the saved ones in workflow.json." },

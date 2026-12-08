@@ -7,7 +7,7 @@ import { renderWorkflowSkillMd, WORKFLOW_FILE, type Workflow } from "../../share
 import { burgerSource } from "../../shared/skill-burger/saved.ts";
 import { librarySkillDirectory, readSkillLibraryIndex } from "../skill-library.ts";
 import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
-import { findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
+import { learnLocalWorkflow, findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
 
 const workflow: Workflow = {
   version: 1,
@@ -114,4 +114,18 @@ it("saving the same run again from the same bot gives back the burger it already
   const again = saveWorkflowSkill({ workflow, origin: bot, botIds: [bot], root });
   expect(again).toEqual(first);
   expect(listWorkflowSkills(root)).toHaveLength(1);
+});
+
+
+it("learns actual local syntax checks without capturing external or failed operations",()=>{
+  const {root,bot,botIds}=fixture();
+  const cwd="/task/source";
+  const call=(id:string,command:string,ok=true)=>({id,role:"bot",kind:"activity",tool:{name:"exec_command",itemId:id,ok,input:JSON.stringify({command,cwd})}});
+  const messages=[{id:"u",role:"user",kind:"text",text:"/learn workflow check source syntax"},
+    call("a","/bin/bash -lc 'node --check first.mjs'"),call("b","node --check second.mjs"),
+    call("c","node --check broken.mjs",false),call("d","git push origin main"),call("e","node --check ../other.mjs")];
+  const saved=learnLocalWorkflow({messages,botIds,origin:bot,name:"source-checks",summary:"Check source syntax",cwd,root});
+  if("error" in saved)throw new Error(saved.error);
+  expect(readWorkflowSkill(saved.name,root)?.workflow.steps.map(step=>step.kind==="shell"&&step.run)).toEqual(["node --check first.mjs","node --check second.mjs"]);
+  expect(learnLocalWorkflow({messages:messages.slice(0,2),botIds,origin:bot,name:"insufficient",summary:"Check source",cwd,root})).toHaveProperty("error");
 });

@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from "../../shared/skill-burger/saved.ts";
 import { isSkillName } from "../../shared/skill-md.ts";
+import { draftFromLayers } from "../../shared/skill-burger/draft.ts";
+import { burgerLayers,type RunMessage } from "../../shared/skill-burger/layers.ts";
 import { caseOf, WORKFLOW_FILE, WORKFLOW_MAX_BYTES, WORKFLOW_TAG, renderWorkflowSkillMd, workflowSchema, workflowSkillName, type Workflow } from "../../shared/skill-burger/format.ts";
 import {
   installLibrarySkill, librarySkillDirectory, librarySkillFilePath, librarySkillOptOuts, listLibrarySkills, readSkillLibraryIndex,
@@ -157,6 +159,28 @@ export function saveWorkflowSkill(input: { workflow: unknown; botIds: readonly s
   const saved = write(asked || workflowSkillName(checked.data.summary, names), checked.data, input.origin, root);
   if (!("error" in saved)) setSaver(root, saved.name, input.savedBy);
   return saved;
+}
+
+/** Learn only actual local source-validation commands, not arbitrary past shell operations.
+ * This first executable learning mode is intentionally limited to repeatable syntax checks.
+ * Reuse the native drafter and registry; never learn a command from the model's description. */
+export function learnLocalWorkflow(input:{messages:readonly RunMessage[];botIds:readonly string[];origin:string;name:string;summary:string;cwd:string;root?:string}):SavedWorkflow|Failure {
+  const lastAsk=input.messages.findLastIndex(message=>message.role==="user"&&message.kind==="text");
+  const observed=input.messages.slice(Math.max(lastAsk,0)).filter(message=>message.role==="user" ||
+    (message.kind==="activity" && message.tool?.itemId && message.tool.ok===true));
+  const layers=burgerLayers(observed).flatMap(layer=>{
+    if(layer.kind!=="shell" || layer.where!=="bot" || layer.replay!=="exact" || layer.args?.cwd!==input.cwd)return [];
+    const raw=String(layer.args.command??"").trim();
+    // Codex records the actual shell wrapper. Only strip it for this exact command grammar.
+    const command=raw.replace(/^\/bin\/(?:ba)?sh -lc (["'])([^"'\n]+)\1$/,"$2");
+    const localFile="(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*";
+    if(!new RegExp("^(?:node --check "+localFile+"\\.(?:mjs|cjs|js)|python3 -m py_compile "+localFile+"\\.py)$").test(command))return [];
+    return [{...layer,args:{command},words:command}];
+  });
+  if(layers.length<2)return {error:"Learning requires at least two real successful local source syntax checks in the current task directory (node --check or python3 -m py_compile)."};
+  const workflow=draftFromLayers(layers,"",input.summary);
+  if(workflow.steps.some(step=>step.kind!=="shell" || step.where!=="bot" || step.cwd))return {error:"The source checks are not repeatable in the task directory."};
+  return saveWorkflowSkill({workflow,botIds:input.botIds,name:input.name,origin:input.origin,root:input.root});
 }
 
 /** Undo or remove: takes away the copy with this hash, so it never removes one someone changed since. */

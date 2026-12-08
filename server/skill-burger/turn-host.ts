@@ -21,6 +21,7 @@ export interface BurgerHostDeps {
   publish(threadId: string, event: Record<string, unknown>): void;
   mayEditBurgers(): boolean;
   memoryRefs?(turn: CallingTurn): readonly string[];
+  learnWorkflow?(turn:CallingTurn,input:{name:string;summary:string}):ReturnType<NonNullable<BurgerTurn["learnWorkflow"]>>;
   /** The apps this turn's bot is connected to, or null when that can't be told. */
   connectedApps?(turn: CallingTurn): Promise<readonly string[] | null>;
   /** The computer this very turn mounted, or null when it mounted none (or is another turn). */
@@ -46,6 +47,7 @@ export function burgerTurn(host: BurgerHostDeps, turn: CallingTurn, authorizatio
     cwd: host.cwd(turn.botId, turn.threadId),
     mayEditBurgers: host.mayEditBurgers(),
     ...(host.memoryRefs ? { memoryRefs: () => host.memoryRefs!(turn) } : {}),
+    ...(host.learnWorkflow ? {learnWorkflow:input=>host.learnWorkflow!(turn,input)} : {}),
     ...(host.connectedApps ? { connected: () => host.connectedApps!(turn) } : {}),
     desk: () => deskReach(host.desk?.(turn) ?? null),
     publish: (event: StepEvent) => host.publish(turn.threadId, { eventId: randomUUID(), createdAt: new Date().toISOString(), threadId: turn.threadId, itemType: "tool", ...event }),

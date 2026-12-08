@@ -39,11 +39,13 @@ export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connecte
    * it, or an admin, does). */
   mayEditBurgers: boolean;
   memoryRefs?: () => readonly string[];
+  learnWorkflow?: (input:{name:string;summary:string}) => {skill:import("../../shared/skill-burger/saved.ts").SavedWorkflow}|{error:string;status:number};
 }
 
 const CANT_EDIT = "On a Team Cloud a bot can't change a saved Skill Burger: whoever saved it, or an admin, can.";
 const runBody = z.object({ name: z.string().min(1).max(64), version: z.string().regex(/^[a-f0-9]{64}$/).optional(), args: z.record(z.string(), z.unknown()).optional() }).strict();
 const resumeBody = z.object({ run: z.string().min(1).max(64), response: z.string().max(20_000) }).strict();
+const learnBody = z.object({action:z.literal("learn"),name:z.string().min(1).max(64),summary:z.string().trim().min(1).max(160)}).strict();
 const undoBody = z.object({ undo: z.string().min(1).max(64) }).strict();
 
 const DETAIL_MAX = 6_000;
@@ -136,6 +138,13 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
       return "error" in restored ? json(res, 422, restored) : json(res, 200, { skill: restored });
     }
     const raw = body && typeof body === "object" ? body as Record<string, unknown> : {};
+    if(raw.action==="learn"){
+      const parsed=learnBody.safeParse(raw);
+      if(!parsed.success)return json(res,400,{error:"Learning requires a name and concise summary."});
+      if(!turn.mayEditBurgers || !turn.learnWorkflow)return json(res,403,{error:CANT_EDIT});
+      const result=turn.learnWorkflow(parsed.data);
+      return "error" in result ? json(res,result.status,{error:result.error}) : json(res,201,{skill:result.skill,state:"candidate"});
+    }
     const name = typeof raw.name === "string" ? raw.name : "";
     const { name: _name, ...rest } = raw;
     const edit = editSchema.safeParse(rest);
