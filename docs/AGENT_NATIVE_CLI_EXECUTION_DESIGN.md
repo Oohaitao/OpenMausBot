@@ -587,6 +587,14 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 更正 §12.10 静态环境核查：实际运行中的 research/memory Worker 均启用 ADAPTIVE_MEMORY_ENABLED 且已有 GBrain MCP 地址；隔离只读调用真实 MCP recall 成功、返回 0 条匹配事实；业务层 CRYPTO 返回本地 5 条、US_EQUITY 返回本地 1 条，remote 均 NO_VISIBLE_MATCHES。本批未写远端记忆或修改权限；下一批须核对远端事实 ID/实体/来源及索引，完成真实回读。系统 Codex CLI 0.172.0、AGY 1.5.25；全局 CLI 档位仍为空、Node 共享产物根目录尚未配置、Worker 加密 research 绑定仍缺，待部署配置与真实执行验收。
 - 未新增父任务。下一集中范围优先解决上述现存环境缺口、真实双 CLI 执行与记忆召回；通用 Skills L0、定时模板和配置迁移仍在原任务台账。未部署。
 
+### 12.12 P0-C/E：实际 GBrain 可见范围及角色模型迁移准备
+
+- 实际运行的记忆 Worker 配置只读复核：43 条 adaptive_remember 投递记录为 succeeded；当前两组有远端 ID 的实体分别关联 42、1 条本地记录，按实体精确 inventory recall 与语义 recall 均返回 0 条，未报告降级。现有量化写入使用 private，原 GBrain 上游契约（QUANT_MIGRATION_PROGRESS S11/G03）明确远程 recall world-only。实际 MCP tools/list 暴露 context_pack、correct、delta、entity、forget、recall、remember、request_tools、synthesize，未发现明确授权的私有事实读取工具；独立只读库存连接未配置。不能将 0 条匹配解释为远端数据丢失，也不能将已提交写回执当作私有事实回读成功。保留私有写入与原权限，不通过特权 CLI、数据库库存或改公开可见性绕过。真实私有远端回读仍阻塞，CLI-07/20 保持 IN_PROGRESS。
+- 消除三处重复远端匹配逻辑：research / equity / analysis-decision role memory 共用 recall_linked_evidence，仅查询已有远端 ID 的实际实体；同时匹配 source、entity_slug、fact id、有效状态，修正原加密排名对数字/字符串 ID 的不一致。保持原账户、截止时间、实际业务证据核验和本地内容真源；明确 remote_visibility=WORLD_ONLY、evidence_source=LOCAL_VERIFIED_EVIDENCE，不将本地事实冒充 GBrain 返回结果。无远端 ID 不发送无意义请求。真实业务回读：加密 5 条本地、美股 1 条本地，远端均 NO_VISIBLE_MATCHES。
+- 复用 scripts/plan-agent-model-migration.ts 增加 --write-role-bindings <new-output-file>，只导出角色、市场及原预算，使用新文件独占写入，不覆盖正在运行的配置或 bots.json。以真实生产配置导出到临时隔离目录并比对：12 个角色的市场与全部预算完全保留，旧模型/强度等字段全部剥离，重复导出拒绝覆盖；临时验证产物已清理。实际默认模型迁移仍需用户确认原保存选择：6 个 Agent 的 newThreadModel 与默认不同，其中两个分析 Agent 默认 Flash 不在缓存目录中，保存的 Hydrogen high/low 在缓存中可用；两个审批 Agent 仅强度差异，两个新闻 Agent Grok 目录未经确认。不自动修改任何 Agent 默认值，也不把缓存目录当作当前在线可用性证明。CLI-38 保持 IN_PROGRESS。
+- 实际环境文件核对：研究 Worker 的 quant.env 只含 US_EQUITY 六角色，根级六角色缺失；美股 research 使用本机 HTTP 8800。Node 当前加载 quant-bot.env 与 gbrain-shared-runtime.env，研究 Worker 加载 quant.env 与 gbrain-quant-runtime.env；Node 未加载 RESEARCH_ARTIFACT_ROOT，Worker 路径为 /var/lib/openmausbot/quant-research-experiments。正式部署时复用已有 Bot API 角色身份补全根级角色入口及共享目录，保留两市场现有映射；未重置 API key、未编辑正式环境、未重启服务。
+- 验证：77 项 Python 回归全部通过、TypeScript 类型检查通过、真实现有角色预算导出比对通过、真实 GBrain MCP 只读核查通过。未执行远端记忆写入、真实云模型 CLI 或生产交易；未部署。下一集中重点为已确认的模型默认迁移、CLI 全局档位与角色/目录部署配置，以及 GBrain 原生所有者授权的私有记忆回读契约；继续通用 Skills L0 和大总管业务闭环，不新增父任务。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
@@ -638,3 +646,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-08 09:02 UTC | ChatGPT | P0-A/D：现有量化服务身份、研究三难度及失败源码版本接续 | CLI-04 CODE_DONE；26/32 IN_PROGRESS；42 Node、72 Python 通过；未部署 |
 | 2026-12-08 09:50 UTC | ChatGPT | P0-B/C：已完成实验能力描述自动注册、双市场显式版本 L0 复用、独立验证记忆及远期证据引用 | IN_PROGRESS；75 项 Python、类型检查及真实合成子进程通过；GBrain 配置未就绪、未部署 |
 | 2026-12-08 10:41 UTC | ChatGPT | P0-D：配置驱动有界升档、双市场源码修复、终态用量与 GBrain 实际只读核查 | CLI-30 IN_PROGRESS；43 Node、76 Python 通过；远端事实未匹配，未部署 |
+| 2026-12-08 12:13 UTC | ChatGPT | P0-C/E：远端记忆可见范围实查、统一证据检索及真实角色预算迁移导出 | IN_PROGRESS；77 Python、类型检查及实际只读验证通过；私有远端回读仍阻塞，未部署 |

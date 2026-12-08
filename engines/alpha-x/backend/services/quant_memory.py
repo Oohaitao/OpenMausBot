@@ -228,6 +228,45 @@ def research_memory_layers(items, proven_rows=()):
             'distant_term':distant}
 
 
+def recall_linked_evidence(records, question, *, limit=16):
+    """Rank only existing, proof-checked local evidence using visible remote facts.
+
+    Native MCP recall is world-only. A private remember receipt is not evidence
+    that its body can be read back by this client. Never republish private facts
+    as world-visible just to make recall return a match.
+    """
+    entities = {}
+    for row in records:
+        if row.gbrain_id:
+            entities.setdefault(row.entity,set()).add(str(row.gbrain_id))
+    if not entities:
+        return {}, 'LOCAL_PROOF_ONLY'
+    ranks = {}
+    degraded = unavailable = False
+    for entity, ids in entities.items():
+        try:
+            data = call_memory_tool('recall', {'query':question,'entity':entity,'limit':limit,
+                                               'budget_policy':'facts_first'})
+            facts = data.get('facts')
+            if not isinstance(facts,list):
+                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
+            degraded = degraded or bool(data.get('facts_degraded') or data.get('search_degraded'))
+            for fact in facts:
+                if (isinstance(fact,dict) and (fact.get('source_id') or fact.get('sourceId'))==SOURCE
+                        and fact.get('entity_slug')==entity and not (fact.get('expired_at') or fact.get('superseded_by'))
+                        and type(fact.get('id')) in (str,int) and str(fact['id']) in ids):
+                    ranks.setdefault(str(fact['id']),len(ranks))
+        except MemoryUnavailable:
+            unavailable = True
+    if unavailable:
+        return ranks, 'DEGRADED' if ranks else 'UNAVAILABLE'
+    if degraded:
+        return ranks, 'DEGRADED'
+    # Do not claim that the remote record is missing or deleted: the private
+    # fact may exist but the remote tool cannot return it.
+    return ranks, 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
+
+
 def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
                            exclude_job_id=None, limit=5, topic=None, factors=(), question=None):
     as_of = min(as_of, int(time.time()))
@@ -261,31 +300,14 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
     proof = [row for row in rows if row.memory_type in MEMORY_TYPES and _proof(row, as_of, training_cutoff)]
     if not proof:
         return {**empty, 'remote': 'LOCAL_PROOF_REQUIRED', 'status': 'EMPTY'}
-    ranks = {}
-    try:
-        question = ' '.join(filter(None, (symbol, source, topic or '', *tuple(factors), question or '', 'research evidence findings')))
-        data = call_memory_tool('recall', {'query': question, 'question': f'{symbol} {source} research evidence findings',
-                                           'entity': proof[0].entity, 'limit': 16,
-                                           'budget_policy': 'facts_first'})
-        facts = data.get('facts')
-        if not isinstance(facts, list):
-            raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-        visible_ids = {str(row.gbrain_id) for row in proof if row.gbrain_id}
-        for fact in facts:
-            if isinstance(fact, dict) and (fact.get('source_id') or fact.get('sourceId')) == SOURCE and not (
-                    fact.get('expired_at') or fact.get('superseded_by')):
-                identity = fact.get('id')
-                if type(identity) in (str, int) and str(identity) in visible_ids:
-                    ranks.setdefault(str(identity), len(ranks))
-        remote = 'DEGRADED' if data.get('facts_degraded') or data.get('search_degraded') else 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
-    except MemoryUnavailable:
-        remote = 'UNAVAILABLE'
+    question = ' '.join(filter(None, (symbol, source, topic or '', *tuple(factors), question or '', 'research evidence findings')))
+    ranks, remote = recall_linked_evidence(proof,question)
     names = {str(name).casefold() for name in factors}
     def rank(row):
         request = row.research_request or {}
         saved_topic = request.get('topic_key') or request.get('family') or row.payload.get('topic_key')
         overlap = len(names & {str(name).casefold() for name in (request.get('factors') or [])})
-        return (-int(bool(topic and topic == saved_topic)), -overlap, ranks.get(row.gbrain_id, len(ranks)),
+        return (-int(bool(topic and topic == saved_topic)), -overlap, ranks.get(str(row.gbrain_id), len(ranks)),
                 -row.created_at, row.id)
     items = []
     identities = set()
@@ -303,7 +325,8 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         if len(items) >= min(8, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
-            'layers': research_memory_layers(items,proof)}
+            'layers': research_memory_layers(items,proof),
+            'remote_visibility':'WORLD_ONLY', 'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}
 
 
 def _equity_memory_entity(owner_id, account_id, role, instrument_id):
@@ -360,27 +383,7 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
                  and row.reflection_available_at <= training_cutoff
                  and _equity_reflection_proof(row.payload, row.reflection_evidence, instrument_id, row.reflection_plan)
                  and digest(row.payload) == row.content_hash)]
-    visible = {str(row.gbrain_id) for row in proof if row.gbrain_id}
-    ranks = {}
-    remote = 'LOCAL_PROOF_ONLY'
-    if visible:
-        try:
-            query = question or 'Prior evidence for this equity instrument'
-            response = call_memory_tool('recall', {'entity': entity, 'query': query, 'limit': 16,
-                                                    'budget_policy': 'facts_first'})
-            facts = response.get('facts')
-            if not isinstance(facts, list):
-                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-            for fact in facts:
-                if isinstance(fact, dict) and (fact.get('source_id') or fact.get('sourceId')) == SOURCE and not (
-                        fact.get('expired_at') or fact.get('superseded_by')):
-                    key = str(fact.get('id'))
-                    if key in visible:
-                        ranks.setdefault(key, len(ranks))
-            remote = ('AVAILABLE' if ranks else 'DEGRADED'
-                      if response.get('facts_degraded') or response.get('search_degraded') else 'NO_VISIBLE_MATCHES')
-        except MemoryUnavailable:
-            remote = 'UNAVAILABLE'
+    ranks, remote = recall_linked_evidence(proof,question or 'Prior evidence for this equity instrument')
     ordered = sorted(proof, key=lambda row: (ranks.get(str(row.gbrain_id), len(ranks)), -row.created_at, row.id))
     items = [{'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
               'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
@@ -389,7 +392,8 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
               **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})}
              for row in ordered[:limit]]
     return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
-            'remote': remote, 'items': items, 'layers':research_memory_layers(items,proof)}
+            'remote': remote, 'items': items, 'layers':research_memory_layers(items,proof),
+            'remote_visibility':'WORLD_ONLY', 'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}
 
 
 def _legacy_mappings_in_connection(connection, owner_id, account_id, *, limit=200):

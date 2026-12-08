@@ -6,8 +6,8 @@ from sqlalchemy import text
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
-from services.quant_memory import MEMORY_TYPES,_permission,_proof
-from services.gbrain_client import SOURCE,MemoryUnavailable,call_memory_tool
+from services.quant_memory import MEMORY_TYPES,_permission,_proof,recall_linked_evidence
+from services.gbrain_client import SOURCE
 
 
 def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3,fingerprint=None):
@@ -49,25 +49,7 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
         records=[row for row in records if matches(row)]
     if not records:
         return {**empty,'status':'EMPTY'}
-    remote='LOCAL_PROOF_ONLY'
-    ranks={}
-    if any(row.gbrain_id for row in records):
-        try:
-            response=call_memory_tool('recall',{'query':f'{symbol} {source} supported strategy lessons',
-                'question':f'{symbol} {source} supported strategy lessons',
-                'entity':records[0].entity,'limit':8,'budget_policy':'facts_first'})
-            facts=response.get('facts')
-            if not isinstance(facts,list):
-                raise MemoryUnavailable('GBRAIN_RECALL_INVALID')
-            visible={str(row.gbrain_id) for row in records if row.gbrain_id}
-            for fact in facts:
-                if (isinstance(fact,dict) and (fact.get('source_id') or fact.get('sourceId'))==SOURCE
-                        and not (fact.get('expired_at') or fact.get('superseded_by'))
-                        and str(fact.get('id')) in visible):
-                    ranks.setdefault(str(fact['id']),len(ranks))
-            remote='DEGRADED' if response.get('facts_degraded') or response.get('search_degraded') else 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES'
-        except MemoryUnavailable:
-            remote='UNAVAILABLE'
+    ranks,remote=recall_linked_evidence(records,f'{symbol} {source} supported strategy lessons',limit=8)
     items=[]
     seen=set()
     for row in sorted(records,key=lambda r:(ranks.get(str(r.gbrain_id),len(ranks)),-r.created_at,r.id)):
@@ -81,4 +63,4 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
             'content_hash':row.content_hash,'knowledge_available_at':row.created_at})
         if len(items)>=min(3,max(1,limit)):
             break
-    return {**empty,'status':'AVAILABLE','remote':remote,'items':items,'knowledge_asof':at}
+    return {**empty,'status':'AVAILABLE','remote':remote,'items':items,'knowledge_asof':at,'remote_visibility':'WORLD_ONLY','evidence_source':'LOCAL_VERIFIED_EVIDENCE'}

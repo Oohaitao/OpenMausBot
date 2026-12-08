@@ -35,3 +35,22 @@ class ResearchMemoryLayerTest(TestCase):
         self.assertFalse(distant[0]['profitability_claim'])
         rows[0]['research_result']['report']['qualified']=False
         self.assertIsNone(equity_holdout_memory_proof(rows[0].research_result,rows[0].research_request))
+
+    def test_remote_rank_requires_exact_visible_entity_and_source(self):
+        from services.quant_memory import recall_linked_evidence
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        rows=[SimpleNamespace(entity='one',gbrain_id='1'),SimpleNamespace(entity='two',gbrain_id='2')]
+        def recall(name,args):
+            if args['entity']=='one':
+                return {'facts':[{'id':1,'entity_slug':'wrong','source_id':'default'},
+                    {'id':1,'entity_slug':'one','source_id':'other'}]}
+            return {'facts':[{'id':2,'entity_slug':'two','source_id':'default'}]}
+        with patch('services.quant_memory.call_memory_tool',side_effect=recall) as call:
+            self.assertEqual(recall_linked_evidence(rows,'question'),({'2':0},'AVAILABLE'))
+            self.assertEqual(call.call_count,2)
+        with patch('services.quant_memory.call_memory_tool',return_value={'facts':[]}):
+            self.assertEqual(recall_linked_evidence(rows,'question'),({},'NO_VISIBLE_MATCHES'))
+        with patch('services.quant_memory.call_memory_tool') as call:
+            self.assertEqual(recall_linked_evidence([SimpleNamespace(entity='one',gbrain_id=None)],'question'),({},'LOCAL_PROOF_ONLY'))
+            call.assert_not_called()
