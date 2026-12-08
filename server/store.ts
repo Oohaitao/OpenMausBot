@@ -1,3 +1,4 @@
+import type { ExecutionPlan } from "./agent-execution.ts";
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
@@ -83,6 +84,7 @@ export function isProjectEmoji(value: unknown): value is string {
 export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   resumeCursors: Record<string, unknown>;
   professionalTask?: ProfessionalTaskRecord;
+  nativeExecution?: ExecutionPlan;
   quantJobs?: Array<{ owner: number; account_id: number; job_id: string }>;
   quantRefs?: Array<{ owner: number; account_id: number; kind: "research_campaign" | "experience_validation"; id: string }>;
   lastInstanceId?: string;
@@ -96,7 +98,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   askedAt?: number;
 }
 
-export type TaskWirePrivateKeys = "quantRefs" | "quantJobs" | "professionalTask" | "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt";
+export type TaskWirePrivateKeys = "quantRefs" | "quantJobs" | "professionalTask" | "nativeExecution" | "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt";
 export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
@@ -106,7 +108,7 @@ export type TaskWireProjectionIsExact = AssertExact<WireTask, TaskWireProjection
 export const taskWireProjectionIsExact: TaskWireProjectionIsExact = true;
 
 export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask {
-  const { quantRefs: _quantRefs, quantJobs: _quantJobs, professionalTask: _professionalTask, resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
+  const { quantRefs: _quantRefs, quantJobs: _quantJobs, professionalTask: _professionalTask, nativeExecution: _nativeExecution, resumeCursors: _resumeCursors, lastInstanceId: _lastInstanceId, handedMessages: _handedMessages,
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
     surfaceSource, askedAt: _askedAt, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
@@ -118,7 +120,7 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
 const TASK_PATCH_FIELDS = [
   "title", "titleMode", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
-  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "outside", "professionalTask", "quantJobs", "quantRefs",
+  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "usage", "setupRequest", "botApi", "botApiAsOwner", "outside", "professionalTask", "nativeExecution", "quantJobs", "quantRefs",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number]>>;
 

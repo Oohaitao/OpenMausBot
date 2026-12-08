@@ -508,6 +508,8 @@ import { keepTransient, lazyClaimFailedText, lazyClaimRetryText, reclaimAutoVm, 
 import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_WAIT_MS, controlRefusal, type ControlState } from "./control-client.ts";
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
+import { sameModelSelection } from "../shared/thread-model.ts";
+import { resolveExecutionPlan, verifiedWorkflowCapability } from "./agent-execution.ts";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
@@ -7539,8 +7541,14 @@ async function beginTurn(
       },
     };
   }
+  const planned = store.taskByThread(botId, threadId)?.nativeExecution;
   const professional = store.taskByThread(botId, threadId)?.professionalTask;
-  if (professional) {
+  if (planned) {
+    // Planned execution uses the stored selection, not ordinary chat model healing or quota failover.
+    const selected = store.taskByThread(botId, threadId)?.modelSelection;
+    if (!sameModelSelection(selected, planned.selection) || threadModelGivingWay(botId, threadId))
+      throw Object.assign(new Error("The planned execution model changed or is unavailable. Create a new execution plan."), { status: 409, code: "execution_selection_changed" });
+  } else if (professional) {
     const selected = store.taskByThread(botId, threadId)?.modelSelection;
     if (!selected || selected.instanceId !== professional.selection.instanceId || selected.model !== professional.selection.model ||
         threadModelGivingWay(botId, threadId)) {
@@ -7624,7 +7632,7 @@ async function beginTurn(
   const instanceId = instance.instanceId;
   const automated = commsDepth > 0 || opts?.automationSource !== undefined
     || Boolean(opts?.unattended || opts?.cardContinuation || opts?.peerAsk || opts?.coordination || opts?.compactOnly || opts?.computerSelectionContinuation);
-  let { model, effort, variant, quickModel } = checkedDirectRoute(bot, task, store.activePath(threadId), resolvedImages, instance, automated, quickFallback.refused(instance.instanceId));
+  let { model, effort, variant, quickModel } = checkedDirectRoute(bot, task, store.activePath(threadId), resolvedImages, instance, automated || Boolean(planned), quickFallback.refused(instance.instanceId));
   if (professional) {
     if (model !== professional.selection.model || quickModel) throw Object.assign(new Error("professional_routed_model_mismatch"), { status: 409 });
     store.patchTask(botId, threadId, { professionalTask: { ...professional, routedModel: model } });
@@ -7768,7 +7776,7 @@ async function beginTurn(
         drainQueuedSends();
         return;
       }
-      if (!automated && !opts?.userMessage?.peerAsk && !quickModel && !effort) { effort = await resolveTurnEffort(cfg, decider, { model, effort, variant }, instance, { ...turnEffortMessage(resolvedImages.text), priorTurnUsedTools: priorTurnUsedTools(store.activePath(threadId), userMessage.id) }) ?? effort; if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped during effort selection"); }
+      if (!planned && !automated && !opts?.userMessage?.peerAsk && !quickModel && !effort) { effort = await resolveTurnEffort(cfg, decider, { model, effort, variant }, instance, { ...turnEffortMessage(resolvedImages.text), priorTurnUsedTools: priorTurnUsedTools(store.activePath(threadId), userMessage.id) }) ?? effort; if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) throw new DirectTurnSetupCancelled("turn stopped during effort selection"); }
       const skipTranscript = new Set<string>([userMessage.id, ...(opts?.excludeMessageIds ?? [])]);
       const activeMessages = sinceFreshStart(store.activePath(threadId));
       const coordinationChildren = opts?.coordination?.resumed
@@ -8381,7 +8389,7 @@ async function beginTurn(
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
-      const startupRecovery = (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
+      const startupRecovery = !planned && (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
       const held = limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
       burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && !opts?.app?.context && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkLimited, instance, {
@@ -8511,8 +8519,8 @@ async function beginTurn(
       if (e instanceof PlaceUnavailableError) clearFailedAutoPin(bot.id, threadId, e.place);
       let message = e instanceof Error ? e.message : String(e);
       const current = store.projectBotForTask(bot.id, threadId), takeoverScope = e instanceof TurnUsageLimitRefusedError ? e.scope : e instanceof TurnAuthenticationRefusedError ? "signed-out" as const : undefined;
-      const weighed = takeoverScope && current && quotaSwitchEnabled() ? limitTakeover.weighBackups(bot.id, current.modelSelection, takeoverScope, approvalModeFor(current)) : null; if (weighed && takeoverScope && current) limitTakeover.passedOver(current, current.modelSelection, takeoverScope, weighed.skipped);
-      const backups = weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
+      const weighed = !planned && takeoverScope && current && quotaSwitchEnabled() ? limitTakeover.weighBackups(bot.id, current.modelSelection, takeoverScope, approvalModeFor(current)) : null; if (weighed && takeoverScope && current) limitTakeover.passedOver(current, current.modelSelection, takeoverScope, weighed.skipped);
+      const backups = planned ? [] : weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
       const nextIndex = backups.findIndex((candidate, index) => index >= (opts?.automaticRecoveryIndex ?? 0) &&
         registry.get(candidate.instanceId)?.enabled && (e instanceof TurnUsageLimitRefusedError ? (candidate.instanceId === instanceId ? e.scope !== "engine" : limitBackupAllowed(instance, registry.get(candidate.instanceId)!, instanceConfigs(cfg)[candidate.instanceId]))
           : !(e instanceof TurnAuthenticationRefusedError) || candidate.instanceId !== instanceId) &&
@@ -12237,6 +12245,18 @@ const taskRoutes = createTaskRoutes({
   sharedWorkspaceFullAccessEnabled,
   supportsApprovalMode,
   threadBusy, broadcast, notificationListed, newThreadStart: ownThreads.startsOn,
+  executionPlan: (bot, intent) => resolveExecutionPlan(bot.modelSelection, intent, {
+    config: cfg.cliExecution ?? emptyCliExecutionConfig(),
+    instance: id => registry.get(id),
+    snapshot: id => registry.knownSnapshot(id),
+    verifiedCapability: capability => skillBurgerEnabled(cfg) && verifiedWorkflowCapability(bot.id, capability, skillBurgerRuns.history),
+    unavailable: selection => {
+      const instance = registry.get(selection.instanceId);
+      const checked = checkedModelSelection(selection, undefined, true);
+      if (!checked.ok || !instance) return "cli_model_unavailable";
+      return policyModelRefusal(instance);
+    },
+  }),
   publicBot,
   wireBot,
   wireTask,

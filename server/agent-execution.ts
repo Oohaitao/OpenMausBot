@@ -1,0 +1,138 @@
+import { z } from "zod";
+import { CLI_DIFFICULTIES, CLI_ENGINES, CLI_TASK_TYPES, cliEngineForDriver, type CliDifficulty, type CliEngine, type CliExecutionConfig } from "../shared/agent-cli-config.ts";
+import { offeredEffortLevels } from "../shared/wire.ts";
+import { listWorkflowSkills, findWorkflowSkill } from "./skill-burger/store.ts";
+import { librarySkillOptOuts } from "./skill-library.ts";
+import type { RunHistory } from "./skill-burger/history.ts";
+import type { ModelSelection, ProviderInstance, ProviderSnapshot } from "./contracts.ts";
+
+// Facts supplied by the business caller or Agent's planning step, not keyword guesses from the prompt.
+export const executionIntentSchema = z.strictObject({
+  taskType: z.enum(CLI_TASK_TYPES).optional(),
+  difficulty: z.enum(CLI_DIFFICULTIES).optional(),
+  scope: z.enum(["small", "multiple_files", "cross_module"]).optional(),
+  novelMethod: z.boolean().optional(),
+  independentReview: z.boolean().optional(),
+  needsJudgment: z.boolean().optional(),
+  needsCode: z.boolean().optional(),
+  capability: z.strictObject({ name: z.string().min(1), version: z.string().min(1), inputsComplete: z.boolean(), needsJudgment: z.boolean().optional() }).optional(),
+  failure: z.enum(["missing_data", "configuration", "service", "network", "quota", "login", "code_defect", "method_insufficient"]).optional(),
+  engine: z.enum(CLI_ENGINES).optional(),
+});
+export type ExecutionIntent = z.infer<typeof executionIntentSchema>;
+export type ExecutionLevel = "L0" | "L1" | "L2" | "L3";
+type ProviderFamily = "openai" | "gemini" | "grok" | "other";
+type Engine = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "models" | "modelsUnconfirmed" | "modelsUnreadable" | "adapter">;
+export type ExecutionPlan = {
+  level: ExecutionLevel;
+  difficulty: CliDifficulty;
+  reason: string;
+  agentSelection: ModelSelection;
+  selection?: ModelSelection;
+  engine?: CliEngine;
+  preferredEngine?: CliEngine;
+  fallbackFrom?: CliEngine;
+  capability?: { name: string; version: string };
+  blocked?: string;
+};
+
+export function executionDifficulty(intent: ExecutionIntent): CliDifficulty {
+  if (intent.difficulty) return intent.difficulty;
+  if (intent.scope === "cross_module" || intent.novelMethod || intent.independentReview || intent.failure === "method_insufficient") return "complex";
+  if (intent.scope === "multiple_files") return "medium";
+  return "normal";
+}
+
+function familyOf(value: string | undefined): ProviderFamily {
+  const name = value?.toLowerCase().trim() ?? "";
+  if (["openai", "gpt"].includes(name)) return "openai";
+  if (["google", "google-ai", "googleai", "gemini", "vertex", "vertex-ai"].includes(name)) return "gemini";
+  if (["xai", "x-ai", "grok"].includes(name)) return "grok";
+  return "other";
+}
+
+export function executionProvider(selection: ModelSelection, instance: Engine | null | undefined): ProviderFamily {
+  const option = instance?.models.options.find(m => m.id === selection.model);
+  if (option?.provider) return familyOf(option.provider);
+  // OpenAI-compatible is a transport, not a provider. Recognize the selected model's explicit family namespace.
+  const qualified = selection.model.toLowerCase();
+  const family = qualified.includes("/") ? familyOf(qualified.split("/")[0]) : "other";
+  if (family !== "other") return family;
+  if (/^grok(?:[-.]|$)/.test(qualified)) return "grok";
+  if (/^gemini(?:[-.]|$)/.test(qualified)) return "gemini";
+  if (/^gpt(?:[-.]|$)/.test(qualified)) return "openai";
+  if (instance?.driverKind === "grokAgent") return "grok";
+  // AGY also offers Claude: a CLI account alone does not prove a selected model is Gemini.
+  return "other";
+}
+
+type RouterDeps = {
+  config: CliExecutionConfig;
+  instance(id: string): Engine | null | undefined;
+  snapshot(id: string): ProviderSnapshot | undefined;
+  unavailable?(selection: ModelSelection): string | undefined;
+  /** Check the actual existing capability/validation record, never a model's claim of validation. */
+  verifiedCapability?(capability: NonNullable<ExecutionIntent["capability"]>): boolean;
+};
+
+function cliUnavailable(engine: CliEngine, selection: ModelSelection | null, deps: RouterDeps): string | undefined {
+  if (!selection) return "cli_tier_not_configured";
+  const instance = deps.instance(selection.instanceId);
+  if (!instance?.enabled || cliEngineForDriver(instance.driverKind) !== engine) return "cli_instance_unavailable";
+  if (instance.modelsUnconfirmed || instance.modelsUnreadable) return "cli_catalog_unconfirmed";
+  const model = instance.models.options.find(m => m.id === selection.model);
+  if (!model || model.orgBlocked || model.needsCliUpdate) return "cli_model_unavailable";
+  if (selection.variant !== undefined && !model.variants?.some(v => v.id === selection.variant)) return "cli_variant_unavailable";
+  if (selection.effort !== undefined && !offeredEffortLevels(instance, selection.model).includes(selection.effort)) return "cli_effort_unavailable";
+  const snapshot = deps.snapshot(selection.instanceId);
+  if (!snapshot || snapshot.unverified || snapshot.busy) return "cli_status_unknown";
+  if (snapshot.state !== "available" || snapshot.authenticated === false || snapshot.installing) return "cli_account_unavailable";
+  if (engine === "agy" && snapshot.nativeCli !== true) return "cli_native_runtime_required";
+  return deps.unavailable?.(selection);
+}
+
+export function resolveExecutionPlan(agentSelection: ModelSelection, intent: ExecutionIntent, deps: RouterDeps): ExecutionPlan {
+  const difficulty = executionDifficulty(intent);
+  const base = { agentSelection: structuredClone(agentSelection), difficulty };
+  if (intent.failure && !["code_defect", "method_insufficient"].includes(intent.failure)) {
+    return { ...base, level: "L1", reason: "resolve_operational_blocker", blocked: intent.failure };
+  }
+  const reusable = intent.capability && deps.verifiedCapability?.(intent.capability) === true ? intent.capability : undefined;
+  const code = intent.needsCode || intent.novelMethod || intent.failure === "code_defect" || intent.failure === "method_insufficient";
+  if (!code && !intent.independentReview && reusable?.inputsComplete && !intent.needsJudgment && !reusable.needsJudgment) {
+    return { ...base, level: "L0", reason: "verified_capability_reuse", capability: { name: reusable.name, version: reusable.version } };
+  }
+  if (!code && !intent.independentReview) {
+    return { ...base, level: "L1", reason: reusable ? "select_capability_parameters" : "agent_judgment", selection: structuredClone(agentSelection),
+      ...(reusable ? { capability: { name: reusable.name, version: reusable.version } } : {}) };
+  }
+  const level = intent.independentReview ? "L3" : "L2";
+  const family = executionProvider(agentSelection, deps.instance(agentSelection.instanceId));
+  const preferred = intent.engine ?? (family === "openai" ? "codex" : family === "gemini" ? "agy" :
+    family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : undefined);
+  if (!preferred) return { ...base, level, reason: "explicit_cli_required_for_provider", blocked: "cli_provider_unmapped" };
+  const reason = intent.independentReview ? "independent_review" : "code_or_method_required";
+  const first = deps.config.engines[preferred][difficulty];
+  const problem = cliUnavailable(preferred, first, deps);
+  if (!problem && first) return { ...base, level, reason, preferredEngine: preferred, engine: preferred, selection: structuredClone(first) };
+  const alternate = preferred === "codex" ? "agy" : "codex";
+  const backup = deps.config.engines[alternate][difficulty];
+  if (!intent.engine && deps.config.fallback && backup && !cliUnavailable(alternate, backup, deps)) {
+    return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, selection: structuredClone(backup) };
+  }
+  return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
+}
+
+/** A saved instruction alone is not evidence. Require a current, enabled, deterministic workflow
+ * and a successful execution of its exact content revision in the same Agent's existing history. */
+export function verifiedWorkflowCapability(botId: string, capability: NonNullable<ExecutionIntent["capability"]>, history: RunHistory, root?: string): boolean {
+  if (librarySkillOptOuts(botId).has(capability.name)) return false;
+  const listed = listWorkflowSkills(root).find(skill => skill.name === capability.name && skill.sha256 === capability.version);
+  const found = listed && findWorkflowSkill(botId, capability.name, root);
+  if (!found || found.sha256 !== capability.version) return false;
+  if (found.workflow.steps.some(step => step.kind === "ai" || step.kind === "delegate" || step.kind === "computer" ||
+      (step.kind === "decide" && (!step.rules?.length || !step.otherwise)))) return false;
+  return history.list(capability.name, new Set([botId])).some(run => run.sha256 === capability.version &&
+    run.status === "ok" && run.steps.length === found.workflow.steps.length &&
+    run.steps.every(step => ["done", "skipped", "not_taken"].includes(step.state)));
+}

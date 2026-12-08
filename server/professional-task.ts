@@ -156,6 +156,16 @@ export function readProfessionalBindings(dataDir: string): StoredProfessionalBin
   }
 }
 
+/** Migration strips only obsolete selection fields; role, market and accounting limits survive. */
+export function roleBudgetBindings(bindings: StoredProfessionalBindings): StoredProfessionalBindings {
+  const budget = ({ context_limit_tokens, max_output_tokens, context_overhead_tokens }: StoredProfessionalBindings[string]["normal"]) =>
+    ({ context_limit_tokens, max_output_tokens, context_overhead_tokens });
+  return Object.fromEntries(Object.entries(bindings).map(([id, binding]) => [id, {
+    role: binding.role, ...(binding.market_type ? { market_type: binding.market_type } : {}),
+    normal: budget(binding.normal), complex: budget(binding.complex),
+  }]));
+}
+
 export function professionalDigest(request: ProfessionalRequest): string {
   return createHash("sha256").update(JSON.stringify(request)).digest("hex");
 }

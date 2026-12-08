@@ -456,21 +456,21 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-12 | Codex/AGY 多 Agent 原生协作 | P1 | Codex | 10、11 | DESIGN_READY |
 | CLI-13 | 前端真实执行状态、日志及研究产物 | P1 | Antigravity | 01、05、08、09 的实际契约 | DESIGN_READY |
 | CLI-14 | 真实双 CLI、双市场业务验收与授权部署 | P1 | ChatGPT | 08～13、21、22、30、32、37、38 | DESIGN_READY |
-| CLI-15 | 复用现有 Skills 的可执行能力描述/注册 | P0 | ChatGPT | 01 | DESIGN_READY |
-| CLI-16 | L0～L3 确定性优先路由 | P0 | ChatGPT | 01、15、23、24、29、33 | DESIGN_READY |
+| CLI-15 | 复用现有 Skills 的可执行能力描述/注册 | P0 | ChatGPT | 01 | IN_PROGRESS |
+| CLI-16 | L0～L3 确定性优先路由 | P0 | ChatGPT | 01、15、23、24、29、33 | IN_PROGRESS |
 | CLI-17 | 历史实验复用升级及参数化 | P0 | Codex | 04、06、15 | DESIGN_READY |
 | CLI-18 | CLI 研发、实际验证、成熟能力注册 | P0 | Codex | 02、03、05、06、15、19 | DESIGN_READY |
-| CLI-19 | 既有 Skills/产物版本管理与更新 | P0 | ChatGPT | 15 | DESIGN_READY |
+| CLI-19 | 既有 Skills/产物版本管理与更新 | P0 | ChatGPT | 15 | IN_PROGRESS |
 | CLI-20 | GBrain 经验与能力版本关联 | P0 | ChatGPT | 07、15、19 | DESIGN_READY |
 | CLI-21 | 执行级别、CLI 调用、用量及复用率统计 | P1 | ChatGPT | 05、16、18 | DESIGN_READY |
 | CLI-22 | 既有页面可执行能力管理 | P1 | Antigravity | 15、19、21 | DESIGN_READY |
-| CLI-23 | 实际模型供应商与可配置 CLI 亲和 | P0 | ChatGPT | 01、33、35 | DESIGN_READY |
-| CLI-24 | Grok 任务类型路由，AGY 默认兜底 | P0 | ChatGPT | 23 | DESIGN_READY |
+| CLI-23 | 实际模型供应商与可配置 CLI 亲和 | P0 | ChatGPT | 01、33、35 | IN_PROGRESS |
+| CLI-24 | Grok 任务类型路由，AGY 默认兜底 | P0 | ChatGPT | 23 | CODE_DONE |
 | CLI-25 | 已登录 CLI、模型、额度及并发可用性 | P0 | Codex | 02、03 | DESIGN_READY |
 | CLI-26 | 备用引擎有界切换及工作区接续 | P0 | Codex | 05、23、24、25、27 | DESIGN_READY |
 | CLI-27 | 原 Agent 身份、任务上下文及记忆保持 | P0 | ChatGPT | 01、04、07、23 | DESIGN_READY |
-| CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | IN_PROGRESS |
-| CLI-29 | 普通/中等/复杂任务难度识别，独立于 L0～L3 | P0 | ChatGPT | 01 | DESIGN_READY |
+| CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | CODE_DONE |
+| CLI-29 | 普通/中等/复杂任务难度识别，独立于 L0～L3 | P0 | ChatGPT | 01 | CODE_DONE |
 | CLI-30 | 依据真实能力缺口的有界模型/强度升级 | P0 | Codex | 05、28、29、32 | DESIGN_READY |
 | CLI-31 | 动态模型 variants 到实际 CLI/推理参数映射 | P0 | Codex | 35 | IN_PROGRESS |
 | CLI-32 | 同/跨模型升级时保留任务成果并真实接续 | P0 | Codex | 05、27、31 | DESIGN_READY |
@@ -479,7 +479,7 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-35 | 复用全部实时可用模型及思考档位目录、刷新与状态 | P0 | Codex | 33 | CODE_DONE |
 | CLI-36 | AGY 等 CLI 动态协议兼容，移除单一版本判断并实测 | P0 | Codex | 35、31 | CODE_DONE |
 | CLI-37 | Agent 对话选择持久化、全局 AI 页末 CLI 能力配置与即时生效 | P0 | Antigravity | 28、33、34、35 | CODE_DONE |
-| CLI-38 | 旧配置迁移、淘汰模型残留及重复真源收口 | P0 | ChatGPT | 34、35、36、37 | DESIGN_READY |
+| CLI-38 | 旧配置迁移、淘汰模型残留及重复真源收口 | P0 | ChatGPT | 34、35、36、37 | IN_PROGRESS |
 
 ### 12.1 集中开发批次（重新排序，保持 CLI-01～38 编号稳定）
 
@@ -518,6 +518,16 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 实际目录：AGY 1.5.25 ACP 返回 8 个模型（Neon/Hydrogen: low/medium/high/xhigh；Carbon、Claude Opus/Sonnet: low/medium/high；三个 Orchestrator 未返回独立档位）。Codex app-server 返回 16 个模型/优先级路由条目；其中 Sol/Astra/Terra 等支持至 ultra，Luna 支持至 max。未将任何具体模型列表写入选择器。目录实测不等同每个模型均已执行验收；CLI-31 仍需覆盖各实际模型、档位及优先级路由的原生参数实测。
 - 验证：TypeScript 类型检查通过；7 组 Vitest、410 通过、1 项原有跳过，包含实际隔离 HTTP 配置保存/读取、普通与复杂专业任务继承 Agent 默认、临时选择保持后台默认、历史回执、模型选择器和 AI 页面最后区块的渲染结构；真实 AGY/Codex 目录与 AGY 原生推理另行实测。没有对生产 Bot 配置、服务或交易数据进行修改；未部署、未完成浏览器视觉验收、未启动 L2/L3 完整 CLI。状态 CODE_DONE 表示本批源码交付，后续实际运行验收仍须完成。
 - 下一集中范围：完成 01/28/29/31 与 23/24/16 的实际执行契约、难度/亲和路由及动态配置消费，并推进 38 旧配置迁移（先核对用户已选模型与实际目录；正式环境变更须按部署授权）。再接入两个完整 CLI 工作区执行；不新建配置中心、Agent 或队列。
+
+### 12.5 A0 第三批 / A 批次实际交接（配置消费、任务路由、工作流版本）
+
+- 新增 server/agent-execution.ts：执行意图由可信业务调用者提供结构化任务事实，难度与 L0～L3 正交。已有通过验证的确定性工作流且输入齐全优先 L0；主观判断/未明确需要代码为 L1，始终保持 Agent 默认模型；新方法/代码缺口 L2；独立复核 L3。缺数据、配置、服务、网络、额度和登录故障返回阻塞，不升级为 Coding Agent。未接入自动语义分类模型。
+- CLI 资源调度实际消费 cfg.cliExecution：OpenAI/Codex、Google/Gemini、xAI/Grok 依据模型目录 provider 或明确模型家族识别，OpenAI-compatible 不等于 OpenAI。Grok 读取任务映射，默认 AGY；未知供应商可由可信调用者显式指定引擎，其他供应商的可配置映射界面仍未实现。读取实际实例状态、目录、模型档位；首选不可用时只选择已配置的另一 CLI 同难度资源且 fallback 开启。没有配置则返回明确原因，不填充硬编码模型。仅启动前备用选择，执行中接续与 escalation 开关消费归后续 CLI-26/30/32。
+- H-CLI-01 部分实际接口：现有 POST /api/bots/{botId}/tasks 可传 executionIntent（例：{"taskType":"python","needsCode":true,"scope":"multiple_files"}，可选 difficulty、engine、capability、failure 等，以 executionIntentSchema 为准）。沿用既有 owner/admin 路径，不扩大 Bot API 权限。L1/L2 返回 201 与 execution 计划及实际 task/thread，随后使用原消息发送接口或运行器启动该线程；L0/L3 返回 409 与计划，要求调用原工作流/协作入口，不冒充已执行。阻塞亦返回 409，无任务假成功。现有普通任务创建行为保持不变。计划任务默认不切换当前会话；任务存储 nativeExecution 记录配置快照与 Agent 原始选择，实际 thread 模型独立覆盖，不更改 Agent 默认。beginTurn 对计划线程不采用普通聊天模型 healing、quick model、自动 effort、通用备用模型；若显式改动计划线程选择，要求重新规划。跨实例沿用 Ask 边界，未扩大权限。尚未完成完整内部业务调用、task_id 幂等、研究目录/预算/产物/回执和自动结果回传；不是 H-CLI-01 完整交付。
+- CLI-15/19/16 部分：复用现有 Skills/Skill Burger 的 workflow.json 和 sha256 revision；运行与恢复时在现有 history.json 保存实际版本。确定性工作流需当前启用、同 Agent 有该版本成功运行证据（不把旧无版本历史或有 AI/委派步骤的流程标记为 L0）；旧版本更新后不继承成功证据。run_workflow 接受可选 version，防止意图已选版本却执行新版；无新能力库或数据库。真实文件步骤通过既有执行器测试，实际写入并读取 result.txt，无新增模型调用。自动无模型 L0 定时入口、跨市场 Python 能力注册、不可变历史版本保留仍待 CLI-15/19/17/18，不能把仅判定 L0 视为完成端到端。
+- CLI-38：新增 scripts/plan-agent-model-migration.ts 只读核查，以及 roleBudgetBindings 清除冗余字段函数；保留角色/市场/预算。实际正式环境核查 12 条绑定均待清理；6 个持久默认与 newThreadModel 不一致：两分析分别建议已有 Hydrogen High/Low，两审批 Hydrogen Medium，两新闻已有 Grok 4.7 新会话选择（目录缓存未确认，须实时确认）；不得从历史会话猜测，不写死替代模型。尚未应用任何正式配置迁移。
+- 验证：TypeScript 类型检查通过，7 组 51 项定向测试通过；模型快照调整后 4 组 22 项复测通过（有重叠，非额外 22 项独立测试）。真实隔离 HTTP 验证配置保存、任务创建、使用仓库自带 Codex fixture 完整会话驱动发送并收回工具活动、保留 Agent 原模型与已选档位；实际文件工作流执行验证；正式环境仅只读迁移检查，未调用真实云模型做本批完整执行，未部署。CODE_DONE 为 CLI-24/28/29 的当前基础实现，自动研究仍未调用新路由；CLI-01/15/16/19/23/31/38 保持 IN_PROGRESS。
+- 下一集中范围：在现有可信 Agent 工具及内部量化入口接上实际 dispatch（CLI-01/02/03/04/05），复用现有目录/研究产物，提供真实工作区、两 CLI 写代码与运行、取消/接续和结果验证；推进可执行能力版本及无需模型的 L0 入口。L3 复用已有 coordinate_bots；不新建 Agent 或队列。正式迁移随授权部署核对用户原选择。
 
 ## 13. 验收标准
 
@@ -563,3 +573,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-07 20:24 UTC | ChatGPT | V1.2 用户确认 CLI 能力配置唯一入口：全局设置→AI 页面最底部；明确 AiPage 实际插入位置、前端布局约束及验收 | DESIGN_READY；仅设计修订，尚未开展源码开发或部署 |
 | 2026-12-07 20:33 UTC | ChatGPT | A0 第一批源码：统一专业任务模型解析、强度传递及回执快照，兼容旧角色预算 | IN_PROGRESS；隔离测试通过；未部署、未改生产绑定、未完成 CLI 新版兼容或前端 |
 | 2026-12-07 21:34 UTC | ChatGPT | A0 第二批：对话默认持久化、全局 AI 页末 CLI 配置、动态目录与 AGY 1.5.25 兼容 | CODE_DONE: 33/34/35/36/37；28/31/01 继续开发；410 项测试通过、真实目录/AGY 推理；未部署或迁移生产配置 |
+| 2026-12-08 04:48 UTC | ChatGPT | A0 第三批 / A：执行分级、难度、Grok 路由、CLI 配置消费与计划线程；工作流 revision 复用证据、只读迁移核查 | CODE_DONE: 24/28/29；01/15/16/19/23/31/38 继续；51 项定向通过，22 项重叠复测；未部署 |

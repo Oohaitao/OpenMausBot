@@ -41,7 +41,7 @@ export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connecte
 }
 
 const CANT_EDIT = "On a Team Cloud a bot can't change a saved Skill Burger: whoever saved it, or an admin, can.";
-const runBody = z.object({ name: z.string().min(1).max(64), args: z.record(z.string(), z.unknown()).optional() }).strict();
+const runBody = z.object({ name: z.string().min(1).max(64), version: z.string().regex(/^[a-f0-9]{64}$/).optional(), args: z.record(z.string(), z.unknown()).optional() }).strict();
 const resumeBody = z.object({ run: z.string().min(1).max(64), response: z.string().max(20_000) }).strict();
 const undoBody = z.object({ undo: z.string().min(1).max(64) }).strict();
 
@@ -95,9 +95,9 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
     save: (state) => states.save(state),
     signal,
   });
-  const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope) => {
+  const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope, sha256?: string) => {
     if (envelope.status !== "needs_input") open.delete(envelope.run);
-    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId }, envelope);
+    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256 }, envelope);
     return envelope;
   };
 
@@ -112,15 +112,16 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
       if (!found) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
+      if (parsed.data.version !== undefined && parsed.data.version !== found.sha256) return json(res, 409, { error: "The selected workflow version changed; read its current revision before running." });
       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
-      return json(res, 200, finished(turn, parsed.data.name, envelope));
+      return json(res, 200, finished(turn, parsed.data.name, envelope, found.sha256));
     }
     if (path === RESUME_PATH) {
       const parsed = resumeBody.safeParse(body);
       if (!parsed.success) return json(res, 400, { error: "Resume needs the run's token and your response." });
       const state = states.take(parsed.data.run, turn.botId);
       if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
-      return json(res, 200, finished(turn, state.name, await resumeRun({ ...state, threadId: turn.threadId }, parsed.data.response, runDeps(turn, controller.signal))));
+      return json(res, 200, finished(turn, state.name, await resumeRun({ ...state, threadId: turn.threadId }, parsed.data.response, runDeps(turn, controller.signal)), state.sha256));
     }
     if (path === UNDO_PATH) {
       const parsed = undoBody.safeParse(body);

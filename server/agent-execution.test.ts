@@ -1,0 +1,97 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { expect, it } from "vitest";
+import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
+import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
+import { resolveExecutionPlan, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { createRunHistory } from "./skill-burger/history.ts";
+import { saveWorkflowSkill, replaceWorkflowSkill } from "./skill-burger/store.ts";
+import { createExecutors } from "./skill-burger/executors.ts";
+import { startRun } from "./skill-burger/runner.ts";
+
+const codex = { instanceId: "codex", model: "fixture-model", effort: "high" as const };
+const agy = { instanceId: "agy", model: "fixture-gemini", variant: "xhigh" };
+const grok = { instanceId: "compatible", model: "grok-fixture" };
+const gpt = { instanceId: "compatible", model: "gpt-fixture" };
+const gemini = { instanceId: "compatible", model: "gemini-fixture" };
+const fixture = () => {
+  const config = emptyCliExecutionConfig();
+  for (const tier of ["normal", "medium", "complex"] as const) {
+    config.engines.codex[tier] = { ...codex, effort: tier === "normal" ? "low" : tier === "medium" ? "medium" : "high" };
+    config.engines.agy[tier] = agy;
+  }
+  const instances = new Map([
+    ["codex", { instanceId: "codex", driverKind: "codex", enabled: true, models: { default: codex.model, options: [{ id: codex.model, label: "Fixture", effortLevels: ["low", "medium", "high"] }] }, adapter: { capabilities: { effortLevels: ["low", "medium", "high"] } } }],
+    ["agy", { instanceId: "agy", driverKind: "antigravityAgent", enabled: true, models: { default: agy.model, options: [{ id: agy.model, label: "Fixture", variants: [{ id: "xhigh", label: "XHigh" }] }] }, adapter: { capabilities: { modelVariants: true } } }],
+    ["compatible", { instanceId: "compatible", driverKind: "openai-compat", enabled: true, models: { default: grok.model, options: [grok, gpt, gemini].map(s => ({ id: s.model, label: s.model })) }, adapter: { capabilities: {} } }],
+  ]) as unknown as Map<string, ProviderInstance>;
+  const snapshots = new Map<string, ProviderSnapshot>([
+    ["codex", { state: "available", authenticated: true }],
+    ["agy", { state: "available", authenticated: true, nativeCli: true }],
+  ]);
+  return { config, instances, snapshots, instance: (id: string) => instances.get(id), snapshot: (id: string) => snapshots.get(id) };
+};
+
+it("routes independently of difficulty, prioritizing a verified reusable capability and preserving L1 selection", () => {
+  const deps = fixture();
+  const capability = { name: "factor-research", version: "revision", inputsComplete: true };
+  const reuse = resolveExecutionPlan(grok, { capability }, { ...deps, verifiedCapability: () => true });
+  expect(reuse).toMatchObject({ level: "L0", capability: { name: capability.name, version: capability.version }, difficulty: "normal" });
+  expect(reuse.selection).toBeUndefined();
+  expect(resolveExecutionPlan(grok, { capability, difficulty: "complex" }, deps)).toMatchObject({ level: "L1", selection: grok, difficulty: "complex" });
+  expect(resolveExecutionPlan(grok, { capability, needsCode: true }, { ...deps, verifiedCapability: () => true }).level).toBe("L2");
+  expect(resolveExecutionPlan(grok, { failure: "missing_data", needsCode: true }, deps)).toMatchObject({ blocked: "missing_data" });
+});
+
+it("uses configured models and difficulty tiers, and only Grok uses task-type affinity", () => {
+  const deps = fixture();
+  expect(resolveExecutionPlan(grok, { needsCode: true, taskType: "python", scope: "multiple_files" }, deps)).toMatchObject({ level: "L2", engine: "codex", difficulty: "medium", selection: { ...codex, effort: "medium" } });
+  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "agy", selection: agy });
+  expect(resolveExecutionPlan(gpt, { needsCode: true, taskType: "frontend" }, deps)).toMatchObject({ engine: "codex", selection: { ...codex, effort: "low" } });
+  expect(resolveExecutionPlan(gemini, { novelMethod: true, taskType: "python" }, deps)).toMatchObject({ engine: "agy", difficulty: "complex", selection: agy });
+  expect(resolveExecutionPlan(gpt, { independentReview: true }, deps)).toMatchObject({ level: "L3", difficulty: "complex", selection: codex });
+  deps.config.engines.codex.medium = { ...codex, effort: "high" };
+  expect(resolveExecutionPlan(gpt, { needsCode: true, scope: "multiple_files" }, deps).selection).toEqual(codex);
+});
+
+it("does not infer a provider from the OpenAI-compatible protocol; fallback uses the other configured selection", () => {
+  const deps = fixture();
+  expect(resolveExecutionPlan({ ...grok, model: "unknown" }, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_provider_unmapped" });
+  deps.snapshots.set("codex", { state: "unavailable", authenticated: false });
+  expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ engine: "agy", fallbackFrom: "codex", selection: agy });
+  expect(resolveExecutionPlan(gpt, { needsCode: true, engine: "codex" }, deps)).toMatchObject({ blocked: "cli_account_unavailable" });
+  deps.config.fallback = false;
+  expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_account_unavailable" });
+});
+
+it("reuses a real workflow revision only after its exact version ran successfully", async () => {
+  const root = mkdtempSync(join(tmpdir(), "omb-execution-skill-"));
+  try {
+    const workspace = join(root, "work");
+    const { mkdirSync, readFileSync } = await import("node:fs");
+    mkdirSync(workspace);
+    const library = join(root, "skills");
+    const history = createRunHistory(join(root, "history"));
+    const workflow = { version: 1, summary: "Write a reusable marker", args: {}, steps: [{ id: "marker", kind: "file", label: "Write marker", path: "result.txt", content: "actual" }] };
+    const saved = saveWorkflowSkill({ workflow, botIds: [], name: "marker-skill", root: library });
+    if ("error" in saved) throw new Error(saved.error);
+    const capability = { name: saved.name, version: saved.sha256, inputsComplete: true };
+    expect(verifiedWorkflowCapability("agent", capability, history, library)).toBe(false);
+    const { findWorkflowSkill } = await import("./skill-burger/store.ts");
+    const found = findWorkflowSkill("agent", saved.name, library)!;
+    const envelope = await startRun({ name: saved.name, botId: "agent", threadId: "task", sha256: saved.sha256, workflow: found.workflow }, {
+      exec: createExecutors({ botId: "agent", cwd: workspace, internal: async () => { throw Error("unexpected model or connector call"); } }),
+      save: () => {}, events: { started: () => {}, ended: () => {} },
+    });
+    expect(envelope.status).toBe("ok");
+    expect(readFileSync(join(workspace, "result.txt"), "utf8")).toBe("actual");
+    history.record({ name: saved.name, botId: "agent", threadId: "task", sha256: saved.sha256 }, envelope);
+    expect(verifiedWorkflowCapability("agent", capability, history, library)).toBe(true);
+    expect(verifiedWorkflowCapability("other", capability, history, library)).toBe(false);
+    const changed = replaceWorkflowSkill({ name: saved.name, sha256: saved.sha256, workflow: { ...workflow, summary: "New revision" }, root: library });
+    if ("error" in changed || "stale" in changed) throw new Error("replace failed");
+    expect(verifiedWorkflowCapability("agent", capability, history, library)).toBe(false);
+    expect(verifiedWorkflowCapability("agent", { ...capability, version: changed.sha256 }, history, library)).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -50,7 +50,7 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
     const resume = typeof args.resume === "string" ? args.resume.trim() : "";
     const { ok, body } = resume
       ? await apiResponse("/api/internal/skill-burgers/resume", { method: "POST", body: JSON.stringify({ run: resume, response: typeof args.response === "string" ? args.response : args.response === undefined || args.response === null ? "" : JSON.stringify(args.response) }) })
-      : await apiResponse("/api/internal/skill-burgers/run", { method: "POST", body: JSON.stringify({ name: String(args.name ?? ""), ...(args.args && typeof args.args === "object" ? { args: args.args } : {}) }) });
+      : await apiResponse("/api/internal/skill-burgers/run", { method: "POST", body: JSON.stringify({ name: String(args.name ?? ""), ...(typeof args.version === "string" ? { version: args.version } : {}), ...(args.args && typeof args.args === "object" ? { args: args.args } : {}) }) });
     if (!ok || body.error && !body.protocolVersion) return { text: String(body.error ?? "The Skill Burger couldn't run."), isError: true };
     return { text: runText(body), ...(body.ok === false ? { isError: true } : {}) };
   }
@@ -73,6 +73,7 @@ export const WORKFLOW_TOOL_DEFINITIONS = [
       additionalProperties: false,
       properties: {
         name: { type: "string", maxLength: 64 },
+        version: { type: "string", description: "Exact SHA-256 revision from a selected verified workflow, when supplied by the task plan." },
         args: { type: "object", description: "By arg name; omitted ones keep their saved defaults." },
         resume: { type: "string", maxLength: 64, description: "A paused run's token." },
         response: { type: "string", maxLength: 20_000, description: "With resume: your output, the case you chose, or a note of what you did." },

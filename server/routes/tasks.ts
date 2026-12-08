@@ -1,3 +1,4 @@
+import { executionIntentSchema, type ExecutionIntent, type ExecutionPlan } from "../agent-execution.ts";
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
 import type { TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
@@ -77,6 +78,7 @@ export interface TaskRouteDeps {
   rejectDeletedThreadSkillStages(cleanups: Array<{ botId: string; stagedId: string }>): void;
   /** A person opened this conversation (a Team Cloud's Needs you lines for them there are done). */
   threadRead?(auth: RequestAuth, threadId: string): void;
+  executionPlan?(bot: BotRecord, intent: ExecutionIntent): ExecutionPlan;
   /** The model, and level where it is not the bot's, of a thread a person opens on `bot` (host/own-threads.ts). */
   newThreadStart(bot: BotRecord): { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
   /** A conversation's model changed (host/no-terminal.ts); `routinesFollow`: the bot's own model changed with it. */
@@ -218,14 +220,30 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
-      const start = deps.newThreadStart(bot), startsOn = start.modelSelection && checkedModelSelection(start.modelSelection).ok ? start.modelSelection : undefined;
-      const level = startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
+      let execution: ExecutionPlan | undefined;
+      if (body.executionIntent !== undefined) {
+        if (!ownerOrAdmin(auth) || (CLOUD_HOME && !cloudOwnerSession(auth))) return json(res, 403, { error: "execution intent requires existing owner or admin access" });
+        if (!deps.executionPlan) return json(res, 409, { error: "execution routing is unavailable" });
+        const parsed = executionIntentSchema.safeParse(body.executionIntent);
+        if (!parsed.success) return json(res, 400, { error: "invalid execution intent" });
+        execution = deps.executionPlan(bot, parsed.data);
+        if (execution.blocked) return json(res, 409, { error: execution.blocked, execution });
+        // L0 and L3 belong to the existing workflow/coordination entrypoints, not an ordinary model turn.
+        if (execution.level === "L0" || execution.level === "L3") return json(res, 409, {
+          error: execution.level === "L0" ? "use_existing_workflow" : "use_existing_coordination", execution });
+      }
+      const start = deps.newThreadStart(bot);
+      const startsOn = execution?.selection ?? (start.modelSelection && checkedModelSelection(start.modelSelection).ok ? start.modelSelection : undefined);
+      // A route must not widen the original Agent's authority when selecting a different engine.
+      const level = execution && startsOn && startsOn.instanceId !== bot.modelSelection.instanceId ? "ask" :
+        startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
-      const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, body.select !== false, body.projectId, undefined, level, startsOn, cwd,
+      const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, execution ? body.select === true : body.select !== false, body.projectId, undefined, level, startsOn, cwd,
         auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
+      if (execution?.selection) store.patchTask(bot.id, task.threadId, { modelSelection: execution.selection, nativeExecution: execution });
       madeThread(bot.id, task.threadId);
-      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
+      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection), ...(execution ? { execution } : {}) } satisfies TaskResponse & { execution?: ExecutionPlan });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
     if (m && method === "POST") {

@@ -14,6 +14,7 @@ const NAMES_KEPT = 200;
 export interface RunRecord {
   run: string;
   name: string;
+  sha256?: string;
   botId: string;
   threadId: string;
   startedAt: number;
@@ -47,7 +48,7 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
   };
   return {
     /** Notes where the run `envelope` stands. */
-    record(context: { name: string; botId: string; threadId: string }, envelope: RunEnvelope): void {
+    record(context: { name: string; botId: string; threadId: string; sha256?: string }, envelope: RunEnvelope): void {
       try {
         const ledger = read();
         const runs = ledger[context.name] ?? [];
@@ -55,9 +56,9 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
         const before = at >= 0 ? runs[at]! : undefined;
         const steps = envelope.steps.length ? envelope.steps.map((step) => ({ id: step.id, label: step.label, state: step.state })) : before?.steps ?? [];
         const failedStep = envelope.error?.step ? steps.find((step) => step.id === envelope.error!.step) : undefined;
-        const status: RunRecord["status"] = envelope.error ? "failed" : envelope.status === "needs_input" ? "waiting" : envelope.status === "cancelled" ? "cancelled" : "ok";
+        const status: RunRecord["status"] = envelope.error ? "failed" : envelope.status === "needs_input" ? "waiting" : envelope.status === "cancelled" ? "cancelled" : envelope.ok && envelope.status === "ok" ? "ok" : "failed";
         const record: RunRecord = {
-          run: envelope.run, name: context.name, botId: context.botId, threadId: context.threadId, startedAt: before?.startedAt ?? now(), at: now(), status, steps,
+          run: envelope.run, name: context.name, ...(context.sha256 || before?.sha256 ? { sha256: context.sha256 ?? before?.sha256 } : {}), botId: context.botId, threadId: context.threadId, startedAt: before?.startedAt ?? now(), at: now(), status, steps,
           ...(envelope.error ? { failed: { step: envelope.error.step ?? "", label: failedStep?.label ?? "", error: envelope.error.message.slice(0, 300) } } : {}),
           ...(envelope.defaults?.length ? { defaults: envelope.defaults.map((one) => one.name) } : before?.defaults ? { defaults: before.defaults } : {}),
           ...(before?.fixedBy ? { fixedBy: before.fixedBy } : {}),
