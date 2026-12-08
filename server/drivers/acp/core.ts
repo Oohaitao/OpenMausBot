@@ -360,6 +360,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           use: (saved) => { catalog.models = saved; startupSaved = true; },
           current: () => catalog.models,
           refresh: refreshModels,
+          confirmOnStart: support.modelListStandsIn === true,
         }))?.pending ?? null;
       } else if (support.resolveModelsOnCreate !== false) {
         await refreshModels();

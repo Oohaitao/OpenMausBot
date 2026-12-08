@@ -50,18 +50,23 @@ export function CliExecutionSettings() {
           const selection = value.engines[engine][tier];
           const key = selection ? JSON.stringify([selection.instanceId, selection.model]) : "";
           const selected = choices.find(c => c.key === key);
+          const savedInstance = instances.find(i => i.instanceId === selection?.instanceId);
+          const awaitingCatalog = savedInstance?.snapshot.state === "available" &&
+            savedInstance.snapshot.authenticated !== false && Boolean(savedInstance.modelsUnconfirmed || savedInstance.modelsUnreadable);
+          const unavailableLabel = awaitingCatalog ? "目录待确认" : "不可用";
+
           const variants = selected?.model.variants ?? [];
           const efforts = selected?.instance.capabilities?.modelVariants ? [] : offeredEffortLevels(selected?.instance, selected?.model.id);
           const strength = selection?.variant !== undefined ? "v:" + selection.variant : selection?.effort !== undefined ? "e:" + selection.effort : "";
           const strengths = [...variants.map(v => ({ key: "v:" + v.id, label: v.label })), ...efforts.map(e => ({ key: "e:" + e, label: effortLabel(e) }))];
-          return <SettingRow key={tier} title={tiers[tier]} subtitle={selection && !selected ? "所保存模型当前不可用，请重新选择" : undefined}>
+          return <SettingRow key={tier} title={tiers[tier]} subtitle={selection && !selected ? awaitingCatalog ? "正在确认模型目录，保留已保存配置" : "所保存模型当前不可用，请重新选择" : undefined}>
             <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-1">
               <Select size="sm" aria-label={names[engine] + tiers[tier] + "模型"} value={key} disabled={busy} onChange={e => {
                 const next = choices.find(c => c.key === e.target.value);
                 update(engine, tier, next ? { instanceId: next.instance.instanceId, model: next.model.id } : null);
               }}>
                 <option value="">未配置</option>
-                {selection && !selected && <option value={key} disabled>{selection.model}（不可用）</option>}
+                {selection && !selected && <option value={key} disabled>{selection.model}（{unavailableLabel}）</option>}
                 {choices.map(c => <option key={c.key} value={c.key}>{c.model.label}{instances.length > 1 ? " · " + c.instance.displayName : ""}</option>)}
               </Select>
               <Select size="sm" aria-label={names[engine] + tiers[tier] + "思考强度"} value={strength} disabled={busy || !selected} onChange={e => {
@@ -74,7 +79,7 @@ export function CliExecutionSettings() {
                 update(engine, tier, next);
               }}>
                 <option value="">模型默认</option>
-                {strength && !strengths.some(s => s.key === strength) && <option value={strength} disabled>{strength.slice(2)}（不可用）</option>}
+                {strength && !strengths.some(s => s.key === strength) && <option value={strength} disabled>{strength.slice(2)}（{unavailableLabel}）</option>}
                 {strengths.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}
               </Select>
             </div>

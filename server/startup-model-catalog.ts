@@ -138,6 +138,7 @@ export function openStartupModelCatalog(input: {
   current: () => ModelCatalog;
   refresh: () => Promise<void>;
   now?: number;
+  confirmOnStart?: boolean;
 }): Promise<null> | DeferredStartupModelRefresh {
   const reopened = openedThisRun.has(input.instanceId);
   openedThisRun.add(input.instanceId);
@@ -157,8 +158,9 @@ export function openStartupModelCatalog(input: {
     });
   }
   const age = (input.now ?? Date.now()) - (entry?.checkedAt ?? -Infinity);
-  if (cached && !reopened && entry?.build === buildStamp() && age >= 0 && age < STARTUP_MODEL_CACHE_FRESH_MS) return Promise.resolve(null);
+  if (!input.confirmOnStart && cached && !reopened && entry?.build === buildStamp() && age >= 0 && age < STARTUP_MODEL_CACHE_FRESH_MS) return Promise.resolve(null);
   // A saved list stands in while the refresh waits; with none the engine would offer no model at all until it runs.
-  const startAfter = cached ? afterFirstEngineRead() : Promise.resolve();
+  // A catalog requiring live confirmation cannot wait for a first turn that itself needs the catalog.
+  const startAfter = cached && !input.confirmOnStart ? afterFirstEngineRead() : Promise.resolve();
   return { pending: startAfter.then(() => input.refresh()).then(persist, () => undefined) };
 }

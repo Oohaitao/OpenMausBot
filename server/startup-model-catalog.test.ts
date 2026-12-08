@@ -201,6 +201,23 @@ describe("startup model catalogs", () => {
     expect(readStartupModelCacheEntry("timed-fresh")).toMatchObject({ catalog: CACHED, checkedAt: now - STARTUP_MODEL_CACHE_FRESH_MS + 1, build: expect.any(String) });
   });
 
+  it("confirms an AGY-style saved list at startup without waiting for a first turn", async () => {
+    seedBots();
+    writeStartupModelCache("native-confirmation", CACHED);
+    const release = holdUntilFirstEngineRead();
+    const driver = createAcpDriver({ ...acpSupport(() => FRESH), modelListStandsIn: true });
+    try {
+      const instance = await driver.create({ instanceId: "native-confirmation", displayName: "Native",
+        enabled: true, environment: {}, config: driver.defaultConfig() });
+      try {
+        expect(instance.startupModelRefresh).toBeDefined();
+        await instance.startupModelRefresh;
+        expect(instance.modelsUnconfirmed).toBe(false);
+        expect(instance.models).toEqual(FRESH);
+      } finally { await instance.dispose(); }
+    } finally { release(); }
+  });
+
   it("reads the list again when an engine opens a second time in one run: its key or settings just changed", async () => {
     seedBots();
     let refreshes = 0;
