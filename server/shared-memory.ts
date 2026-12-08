@@ -107,6 +107,7 @@ function hit(value: unknown, kind: "fact" | "document"): SharedMemoryHit | null 
     text: content,
     provenance: text(row.provenance),
     kind,
+    ...(kind === "fact" && (row.visibility === "private" || row.visibility === "world") ? {visibility:row.visibility} : {}),
     ...(row.delivered!==undefined ? {delivery:row.delivered} : {}),
   };
 }
@@ -283,9 +284,10 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const result = await call("recall", { query, limit: 20, ...WINDOW_RECALL, include_meta:true });
       const answer = z.object({ facts: z.array(z.unknown()), results: z.array(z.unknown()).default([]),
         budget_tokens:z.number().optional(),budget_used:z.number().optional(),dropped_count:z.number().optional(),
-        search_degraded:z.unknown().optional(),facts_degraded:z.unknown().optional(),delivery:z.unknown().optional() }).parse(result);
+        search_degraded:z.unknown().optional(),facts_degraded:z.unknown().optional(),delivery:z.unknown().optional(),
+        _meta:z.object({access:z.object({relaxation:z.string().optional()}).optional()}).optional() }).parse(result);
       const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))].filter(item=>item!==null);
-      return { source: SOURCE, items, budgetTokens:answer.budget_tokens??WINDOW_RECALL.budget_tokens,
+      return { source: SOURCE, items, ...(answer._meta?.access?.relaxation ? {accessRelaxation:answer._meta.access.relaxation} : {}), budgetTokens:answer.budget_tokens??WINDOW_RECALL.budget_tokens,
         budgetUsed:answer.budget_used,droppedCount:answer.dropped_count,
         degraded:Boolean(answer.search_degraded||answer.facts_degraded),delivery:answer.delivery };
     },

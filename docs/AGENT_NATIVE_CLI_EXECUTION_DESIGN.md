@@ -654,6 +654,13 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 正式接口实际返回 authenticated=true，手动模型刷新耗时8.67秒，确认8个模型及原三档 AGY 资源。发现 startup-model-catalog 的新鲜缓存短路与 ACP 本进程确认语义冲突；复用现有启动模型发现机制，AGY 启动时后台直接确认，不等待依赖同一目录的首轮任务，不改变其他引擎缓存策略。设置页在目录待确认期间保留已保存模型和强度，避免误报为模型退役，不放宽实际可用性判定。
 - 14项启动目录定向测试、前后端构建通过。按开发铁律部署并检查实际重启后的模型目录；真实量化研究端到端、GBrain私有事实回读等仍需要各自实际结果，不能将模型发现视为完整研究验收。
 
+### 12.19 用户确认：先验证通用 CLI 与 GBrain，最后执行双市场研究
+
+当前实施顺序调整为：① 真实通用 Codex/AGY 代码生成、命令执行、失败修复与回传；② GBrain 原生私有记忆实际回读；③ 双市场自主研究与成熟能力注册（最后实施）。不将量化研究、行情覆盖、平台回测或能力注册作为前两项的验收前提；不启动交易、研究定时计划或实盘执行。
+
+- 实际生产大总管 L2 路由：Codex GPT-6 Luna Low、AGY Gemini 4 Hydrogen Medium 各在独立原生 task-workspaces 中执行同一非交易 Python 修复任务。初始三项单测中两项失败，两个模型各自修复 parser.py、生成 summarize.py，复跑三项单测通过，实际程序均输出 10932；独立复验通过且原测试未修改。Codex 线程 2ed0c9dd-77de-4b06-b231-10f54eadce24；AGY 线程 3034ad81-5c85-46ba-b2d2-0a63cdfcdca3。AGY 使用原生单次命令/文件确认，未扩大全局执行权限。首次非原生 /app 工作目录被 ProtectSystem=strict 拒绝写入，改用既有可写任务目录，保留服务保护。
+- GBrain 原生 access check 与 auth clients 实查：shared、quant 均为 default 来源 read/write，原 private_facts=none，非 owner member。按用户当前优先级仅为现有 openmausbot-shared 客户端原生开启 private-facts=granted_sources；保留原来源、scopes、private_pages=none，量化客户端保持原权限。共享记忆检索保留 GBrain 实际返回的 fact visibility 与 access relaxation，不将写入回执或本地记录当远端私有回读。真实私有回读须核对实际响应，不能仅凭授权变更标记完成。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。

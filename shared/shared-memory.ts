@@ -12,6 +12,7 @@ export interface SharedMemoryHit {
   text: string;
   provenance: string | null;
   kind?: "fact" | "document";
+  visibility?: "private" | "world";
   delivery?: unknown;
 }
 
@@ -23,6 +24,7 @@ export interface SharedMemoryList {
 export interface SharedMemorySearch {
   source: "default";
   items: SharedMemoryHit[];
+  accessRelaxation?: string;
   budgetTokens?: number;
   budgetUsed?: number;
   droppedCount?: number;

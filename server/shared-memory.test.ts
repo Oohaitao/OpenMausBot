@@ -32,14 +32,16 @@ afterEach(() => vi.unstubAllGlobals());
 describe("GBrain native long memory contract", () => {
   it("preserves long input and delivered text, with native window defaults and distinct fact identity", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: {
-      facts: [{ source_id: "default", id: 7, fact: longText }],
+      facts: [{ source_id: "default", id: 7, fact: longText, visibility: "private" }],
+      _meta: { access: { relaxation: "granted_sources" } },
       results: [{ source_id: "default", id: 8, slug, chunk: longText, delivered: { unit: "window" } }],
       budget_tokens: 8192, budget_used: 8100, dropped_count: 1, search_degraded: true,
     } }));
     const result = await memory.search(memorySearchInput.parse({ query: longText }).query);
     expect(calls[0]).toEqual({ name: "recall", args: { source_id: "default", query: longText, limit: 20, return_unit: "window", return_window: 1, budget_tokens: 8192, budget_policy: "query_first", include_meta: true } });
     expect(result.items.map(item => [item.kind, item.id, item.text])).toEqual([["fact", "7", longText], ["document", null, longText]]);
-    expect(result).toMatchObject({ budgetTokens: 8192, budgetUsed: 8100, droppedCount: 1, degraded: true });
+    expect(result.items[0]?.visibility).toBe("private");
+    expect(result).toMatchObject({ accessRelaxation: "granted_sources", budgetTokens: 8192, budgetUsed: 8100, droppedCount: 1, degraded: true });
   });
   it("follows native cursors and preserves complete markdown windows", async () => {
     const total = Buffer.byteLength(longText);
