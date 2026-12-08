@@ -661,6 +661,14 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 实际生产大总管 L2 路由：Codex GPT-6 Luna Low、AGY Gemini 4 Hydrogen Medium 各在独立原生 task-workspaces 中执行同一非交易 Python 修复任务。初始三项单测中两项失败，两个模型各自修复 parser.py、生成 summarize.py，复跑三项单测通过，实际程序均输出 10932；独立复验通过且原测试未修改。Codex 线程 2ed0c9dd-77de-4b06-b231-10f54eadce24；AGY 线程 3034ad81-5c85-46ba-b2d2-0a63cdfcdca3。AGY 使用原生单次命令/文件确认，未扩大全局执行权限。首次非原生 /app 工作目录被 ProtectSystem=strict 拒绝写入，改用既有可写任务目录，保留服务保护。
 - GBrain 原生 access check 与 auth clients 实查：shared、quant 均为 default 来源 read/write，原 private_facts=none，非 owner member。按用户当前优先级仅为现有 openmausbot-shared 客户端原生开启 private-facts=granted_sources；保留原来源、scopes、private_pages=none，量化客户端保持原权限。共享记忆检索保留 GBrain 实际返回的 fact visibility 与 access relaxation，不将写入回执或本地记录当远端私有回读。真实私有回读须核对实际响应，不能仅凭授权变更标记完成。
 
+### 12.20 GBrain 私有事实真实召回验收
+
+- 复查 GBrain 0.60.802.0 与原生授权：shared 客户端继续使用 default 来源的 private-facts=granted_sources，未扩大来源、私有页面权限或 quant 客户端权限。原生规则对无归属页面、受限页面及会话档案的私有事实仍有限制，不批量开放、修改或重建历史事实。
+- 将 §12.19 真实双 CLI 验收结果写入独立项目实体 openmausbot/cli-validation-20261208，使用原生 put 与 remember（visibility=private，content_origin=tool_output，保留两次任务回执来源）。GBrain 返回事实 ID 403；本地精确实体召回确认 private/default。正式 OpenMausBot /api/shared-memory/search 以实体名及描述性问题分别检索，两次均返回 ID 403 且 visibility=private。
+- 正式大总管独立 L1 新任务 dfb0aa73-152e-4c41-a182-738aeaaf7e6e，用户提示仅给项目实体及所需字段，未给事实 ID、答案或来源内容；实际调用 gbrain_memory 一次并返回 ID 403、private、原两次 CLI 任务回执来源、10932 秒。共享客户端的私有事实真实召回通过。未验证每个历史私有事实、量化客户端或完整四层记忆生命周期，不据此关闭 CLI-07 全部范围。
+- 检索质量另行核查：GBrain 原生 ops doctor 健康分 100，向量诊断发现 304 条缺少可比较事实向量；原生零成本补齐预览判定 222 条超长、82 条候选，使用已有本地 llama-server:embeddinggemma-2、256维、费用上限0实际执行时，首批15条被模型512 Token（含特殊标记）输入限制拒绝，实际补齐0条。现有估算与真实分词长度存在差异；原文、现有向量和隐私属性保留，不通过截断、删除或公开事实解决。语义检索降级仍存在，但不妨碍本次已验证的私有事实回读。
+- 按用户明确优先级，双市场自主研究与成熟能力注册后置；本轮未启动研究任务、定时计划、交易及未扩大权限。六个 OpenMausBot 核心服务正常；实际业务回读使用现有已部署源码，无需重复构建或重启。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
@@ -718,3 +726,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-08 13:21 UTC | ChatGPT | A组执行核心十项：精确账号/强度快照、已知限额路由、一次未提交启动切换、取消及用量回执 | 574 Node、78 Python、最终16项重叠复测通过；真实双CLI及跨引擎接续待验收，未部署 |
 | 2026-12-08 13:53 UTC | ChatGPT | 正式环境配置整改、统一部署及实际12角色能力接口验收 | CLI 6/6、角色12/12、共享目录、AGY1.5.25、四Agent默认迁移；六服务active；真实云端执行及私有回读待验证 |
 | 2026-12-08 14:04 UTC | ChatGPT | B组自主研究：归档源码版本匹配、实际回放成熟条件、美股因果输入及失败终态修复 | 78 Python通过；真实历史索引只读核查；实际新数据研究仍待验收 |
+| 2026-12-08 15:03 UTC | ChatGPT | GBrain 私有事实实际召回 | 原生私有事实403，正式接口两次及大总管gbrain_memory真实回读成功；历史向量补齐受实际512 Token限制，原文保留；双市场后置 |
