@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from functools import cache
 from uuid import NAMESPACE_URL, uuid5
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 
 from database.connection import read_engine, source_pool_options
@@ -2052,6 +2053,47 @@ def deliver_pending_memory():
             receipt_payload=_delivery_receipt(receipt_payload,remote_id,native=native)
         _finish_receipt(connection,item,status,error,receipt_payload)
     return True
+
+def recover_research_memory():
+    """Recover the commit-to-memory gap without rerunning a research job or reviving revoked records."""
+    if os.getenv('ADAPTIVE_MEMORY_ENABLED', '').strip().lower() not in {'1', 'true', 'yes', 'on'}:
+        return False
+    now = int(time.time())
+    # Use the existing 30-day training-memory lifetime for recovery of recent completed jobs.
+    since = datetime.fromtimestamp(now - 2592000, timezone.utc).isoformat()
+    with read_engine().connect() as connection:
+        rows = connection.execute(text("""
+            SELECT j.id, j.owner_id, j.account_id, a.market_type, j.finished_at
+            FROM adaptive_strategy_research_jobs j
+            JOIN accounts a ON a.id=j.account_id AND a.user_id=j.owner_id
+                AND a.engine_type='FACTOR_DRIVEN' AND NOT a.is_deleted
+            JOIN users u ON u.id=j.owner_id AND u.is_active='true'
+            JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key='research'
+                AND c.enabled AND c.memory_write_enabled
+            WHERE j.state='COMPLETED' AND j.finished_at >= :since
+                AND a.market_type=COALESCE(j.request->>'market_type','CRYPTO')
+                AND (j.result->'dataset'->>'data_hash') IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM adaptive_memory_records m
+                    WHERE m.account_id=j.account_id AND m.evidence_ref='research:'||j.id
+                )
+            ORDER BY j.finished_at,j.id
+        """), {'since': since}).mappings().all()
+    for row in rows:
+        finished = _epoch(row['finished_at'])
+        if finished is None or not now - 2592000 <= finished <= now:
+            continue
+        # The same publisher checks account/market authorization, maturity, proof and idempotency.
+        try:
+            result = publish_research_memory(row['owner_id'], row['account_id'], row['id'], market_type=row['market_type'])
+        except HTTPException as error:
+            if error.status_code != 404:
+                raise
+            continue  # Account/instrument disappeared after the candidate read.
+        if result.get('status') == 'QUEUED':
+            return True
+    return False
+
 
 def recover_reflection_memory():
     """Restage one proven eligible result if the completion preceded its outbox transaction."""

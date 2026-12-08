@@ -512,22 +512,25 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const source = deps.sourceLabel(id, threadId) + " (task capture)";
       const candidates = parseCandidates(answer,today).filter(candidate =>
         !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
+      const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
       const saved:Candidate[]=[];
       const threadNotes = writing(id, () => {
         let count = 0;
         for (const candidate of newCandidates(candidates,readThreadNotes(id,threadId))) {
+          const refs=(candidate.references??[]).filter(ref=>known.has(ref));
+          // All source reads remain in the originating task's native tool history.
+          const noteSource=refs.length===1 ? "GBrain "+refs[0] : source;
           const old = candidate.supersedes && parseMemoryEntries(readThreadNotes(id,threadId)).find(entry =>
             !entry.struck && entry.body===candidate.supersedes);
           if (candidate.supersedes && !old) continue;
           const update = old ? {action:"supersede" as const,oldText:old.body,text:candidate.text}
             : {action:"append" as const,text:candidate.text};
-          if (updateThreadNotes(id,threadId,{...update,...(candidate.until?{until:candidate.until}:{})},{source,now:now()}).ok) {count++;saved.push(candidate);}
+          if (updateThreadNotes(id,threadId,{...update,...(candidate.until?{until:candidate.until}:{})},{source:noteSource,now:now()}).ok) {count++;saved.push(candidate);}
         }
         return count;
       });
       const taskKnowledge:NonNullable<CaptureReport["taskKnowledge"]>=[];
       if (share && deps.publishTask && !cancelled(started) && deps.mayPublishTask?.(id,threadId)) {
-        const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
         const published={...(loaded().bots[id]?.publishedKnowledge??{})};
         const key=(value:string)=>threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
         for(const candidate of saved) {

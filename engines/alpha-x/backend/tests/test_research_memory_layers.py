@@ -57,3 +57,27 @@ class ResearchMemoryLayerTest(TestCase):
         with patch('services.quant_memory.call_memory_tool') as call:
             self.assertEqual(recall_linked_evidence([SimpleNamespace(entity='one',gbrain_id=None)],'question'),({},'LOCAL_PROOF_ONLY','NOT_QUERIED'))
             call.assert_not_called()
+
+
+    def test_recovery_reuses_publisher_for_recent_completed_results(self):
+        from datetime import datetime, timezone
+        from unittest.mock import MagicMock, patch
+        from services.quant_memory import recover_research_memory
+        now = 1796756000
+        def row(job, age, market="CRYPTO"):
+            return {"id": job, "owner_id": 1, "account_id": 2, "market_type": market,
+                    "finished_at": datetime.fromtimestamp(now-age, timezone.utc).isoformat()}
+        engine = MagicMock()
+        connection = engine.connect.return_value.__enter__.return_value
+        connection.execute.return_value.mappings.return_value.all.return_value = [
+            row("expired", 2592001), row("future", -1), row("recent", 60, "US_EQUITY")]
+        with patch.dict("os.environ", {"ADAPTIVE_MEMORY_ENABLED": "true"}), \
+             patch("services.quant_memory.time.time", return_value=now), \
+             patch("services.quant_memory.read_engine", return_value=engine), \
+             patch("services.quant_memory.publish_research_memory", return_value={"status": "QUEUED"}) as publish:
+            self.assertTrue(recover_research_memory())
+            publish.assert_called_once_with(1, 2, "recent", market_type="US_EQUITY")
+        query = str(connection.execute.call_args.args[0])
+        self.assertIn("j.state='COMPLETED'", query)
+        self.assertIn("NOT EXISTS", query)
+        self.assertIn("m.evidence_ref='research:'||j.id", query)

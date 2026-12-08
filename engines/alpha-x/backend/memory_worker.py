@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from services.canonical_market.realtime_cache import write_cache
 from services.quant_memory import (
-    MemoryUnavailable, deliver_pending_memory, recover_equity_reflection_memory, recover_outcome_memory, recover_reflection_memory,
+    MemoryUnavailable, deliver_pending_memory, recover_equity_reflection_memory, recover_outcome_memory, recover_reflection_memory, recover_research_memory,
 )
 
 
@@ -27,9 +27,12 @@ def main():
             recovered = recover_reflection_memory()
             outcome_recovered = recover_outcome_memory()
             equity_recovered = recover_equity_reflection_memory()
+            research_recovered = recover_research_memory()
+            if research_recovered:
+                log.info("Recovered missing private research memory from a completed job")
             count = deliver_pending_memory()
             write_cache('quant:worker:memory', {'observed_at': int(time.time())}, 180)
-            if count or recovered or outcome_recovered or equity_recovered:
+            if count or recovered or outcome_recovered or equity_recovered or research_recovered:
                 continue
         except (MemoryUnavailable, SQLAlchemyError) as error:
             log.warning('GBrain memory delivery cycle unavailable (%s)', type(error).__name__)

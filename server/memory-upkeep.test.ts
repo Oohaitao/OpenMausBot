@@ -356,6 +356,21 @@ describe("the upkeep loop", () => {
     expect(aboutMeAdded).toEqual([]);
   });
 
+  it("retains the substantive recalled result with its observed source reference", async () => {
+    ensureWorkspace(BOT.id);
+    const source="openmausbot/memory/long-term/11111111-1111-4111-8111-111111111111";
+    const loop=upkeep(()=>true);
+    answers.push(JSON.stringify([{text:"Historical procedure used the original test and checked the actual output; three checks passed",kind:"outcome",
+      evidence:"The original three tests passed",references:[source]}]));
+    const report=await loop.capture({botId:BOT.id,threadId:"review",turns:[{
+      person:"Review the existing engineering method.",bot:"The original three tests passed. This was a historical result.",execution:{succeeded:1,failed:0},longTermSources:[source]}]});
+    expect(report).toMatchObject({threadNotes:1});
+    expect(readThreadNotes(BOT.id,"review")).toContain("GBrain "+source);
+    expect(readThreadNotes(BOT.id,"review")).toContain("three checks passed");
+    expect(prompts.at(-1)).toContain("Retain the substantive knowledge");
+    expect(prompts.at(-1)).toContain("historical source-reported evidence");
+  });
+
   it("publishes only owner-designated task knowledge with real source references and links a correction",async()=>{
     ensureWorkspace(BOT.id);
     const docs:Parameters<NonNullable<UpkeepDeps["publishTask"]>>[0][]=[];
