@@ -1,3 +1,4 @@
+import type { ExecutionPlan } from "./agent-execution.ts";
 import { RuntimeCoordinator } from "./runtime-coordinator.ts";
 import type { WorkOrigin } from "./peer-provenance.ts";
 import type { LegacyThreadResolver } from "./runtime/import-legacy.ts";
@@ -27,7 +28,7 @@ export type CoordinateBotsCall = {
   /** Files that travel with the work, already in the attachment store (server/host/handoff-files.ts). */
   files?: readonly PassedFile[];
   /** start_thread's report_back: the one target is the sender's own new thread, run on this model. */
-  ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel };
+  ownThread?: { modelSelection?: ModelSelection; approvalMode?: NewThreadLevel; execution?: ExecutionPlan };
   /** coordinate_bots thread "new": the thread it opens is this one hand-off's, so it closes once the result is back. */
   oneShot?: true;
   /** post_to_thread: one message into this existing thread; wake starts a run there, else it waits for the next one. */

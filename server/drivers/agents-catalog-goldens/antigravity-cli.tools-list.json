@@ -265,6 +265,9 @@
             "type": "string",
             "maxLength": 64
           },
+          "version": {
+            "type": "string"
+          },
           "args": {
             "type": "object"
           },
@@ -357,6 +360,84 @@
               "instanceId",
               "model"
             ]
+          },
+          "execution_intent": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "taskType": {
+                "type": "string",
+                "enum": [
+                  "quantitative_research",
+                  "python",
+                  "backend",
+                  "database",
+                  "operations",
+                  "frontend",
+                  "visual_design",
+                  "independent_review",
+                  "reproduction"
+                ]
+              },
+              "difficulty": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "medium",
+                  "complex"
+                ]
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "multiple_files",
+                  "cross_module"
+                ]
+              },
+              "needsCode": {
+                "type": "boolean"
+              },
+              "novelMethod": {
+                "type": "boolean"
+              },
+              "needsJudgment": {
+                "type": "boolean"
+              },
+              "independentReview": {
+                "type": "boolean"
+              },
+              "engine": {
+                "type": "string",
+                "enum": [
+                  "codex",
+                  "agy"
+                ]
+              },
+              "capability": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "inputsComplete": {
+                    "type": "boolean"
+                  },
+                  "needsJudgment": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "version",
+                  "inputsComplete"
+                ]
+              }
+            }
           },
           "report_back": {
             "type": "boolean"

@@ -1,3 +1,4 @@
+import { CLI_TASK_TYPES, CLI_DIFFICULTIES, CLI_ENGINES } from "../../shared/agent-cli-config.ts";
 // The agents tool catalog and which tools a turn sees: definitions only, no environment, no calls.
 import { CREDENTIAL_TARGETS } from "../../shared/credential-request.ts";
 import { EMAIL_CREDENTIAL } from "../../shared/email.ts";
@@ -270,7 +271,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "start_thread",
     description:
-      "Open a separate job on yourself: one conversation with its own history and its own run, shown to the person as a row under you, without switching the person's selected conversation. Use it only when the user requests independent jobs (for example one review per pull request, \"review each pull request\" — one thread per pull request) instead of doing them inside this conversation, or a second opinion from another model (model_selection from list_models, report_back true). The title becomes the row's name, so make it short and specific, and write it as #Title when you mention it to the person; give complete instructions, since the run will not see this conversation. You can open at most five per turn; a self-opened job cannot open more jobs. This is not a teammate handoff: use coordinate_bots for teammates (thread \"new\" opens a fresh thread on them) and their automatic replies. If a call is refused, do not retry it: say what you still wanted opened.",
+      "Open a job on yourself without switching the person's chat. Use for requested independent jobs, second opinions (model_selection from list_models, report_back), or new code/methods needing a configured CLI (execution_intent). Give complete instructions: the child has its own history. Mention it as #Title. At most five per turn; children cannot open more. For teammates use coordinate_bots. A report-back resumes you; end your turn. If refused, do not repeat unchanged.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -284,6 +285,16 @@ const TOOL_DEFINITIONS = [
           properties: { instanceId: { type: "string", minLength: 1 }, model: { type: "string", minLength: 1 }, effort: { type: "string", minLength: 1 } },
           required: ["instanceId", "model"],
           description: "Optional: ids (and effort) exactly as list_models gives them. Default: this conversation's model.",
+        },
+        execution_intent: { type: "object", additionalProperties: false, description: "Route by configured resources; reuse verified workflows first. Incompatible with model_selection; automatically reports back.",
+          properties: {
+            taskType: { type: "string", enum: [...CLI_TASK_TYPES] },
+            difficulty: { type: "string", enum: [...CLI_DIFFICULTIES] },
+            scope: { type: "string", enum: ["small", "multiple_files", "cross_module"] },
+            needsCode: { type: "boolean" }, novelMethod: { type: "boolean" }, needsJudgment: { type: "boolean" }, independentReview: { type: "boolean" },
+            engine: { type: "string", enum: [...CLI_ENGINES], description: "Only when explicitly required; otherwise use model affinity." },
+            capability: { type: "object", additionalProperties: false, properties: { name: { type: "string" }, version: { type: "string" }, inputsComplete: { type: "boolean" }, needsJudgment: { type: "boolean" } }, required: ["name", "version", "inputsComplete"] },
+          },
         },
         report_back: { type: "boolean", description: "True: its result resumes you here; end your turn. Not in a room." },
       },

@@ -509,7 +509,7 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { resolveExecutionPlan, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
@@ -12224,6 +12224,20 @@ ROUTES.push(createChannelRoutes({
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
 }));
+function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
+  return resolveExecutionPlan(bot.modelSelection, intent, {
+    config: cfg.cliExecution ?? emptyCliExecutionConfig(),
+    instance: id => registry.get(id),
+    snapshot: id => registry.knownSnapshot(id),
+    verifiedCapability: capability => skillBurgerEnabled(cfg) && verifiedWorkflowCapability(bot.id, capability, skillBurgerRuns.history),
+    unavailable: selection => {
+      const instance = registry.get(selection.instanceId);
+      const checked = checkedModelSelection(selection, undefined, true);
+      if (!checked.ok || !instance) return "cli_model_unavailable";
+      return policyModelRefusal(instance);
+    },
+  });
+}
 const taskRoutes = createTaskRoutes({
   store, threadRead: teamMessages.seen, modelSwitched: noTerminal.modelSwitched,
   cloudHome: Boolean(CLOUD_HOME),
@@ -12245,18 +12259,7 @@ const taskRoutes = createTaskRoutes({
   sharedWorkspaceFullAccessEnabled,
   supportsApprovalMode,
   threadBusy, broadcast, notificationListed, newThreadStart: ownThreads.startsOn,
-  executionPlan: (bot, intent) => resolveExecutionPlan(bot.modelSelection, intent, {
-    config: cfg.cliExecution ?? emptyCliExecutionConfig(),
-    instance: id => registry.get(id),
-    snapshot: id => registry.knownSnapshot(id),
-    verifiedCapability: capability => skillBurgerEnabled(cfg) && verifiedWorkflowCapability(bot.id, capability, skillBurgerRuns.history),
-    unavailable: selection => {
-      const instance = registry.get(selection.instanceId);
-      const checked = checkedModelSelection(selection, undefined, true);
-      if (!checked.ok || !instance) return "cli_model_unavailable";
-      return policyModelRefusal(instance);
-    },
-  }),
+  executionPlan: planAgentExecution,
   publicBot,
   wireBot,
   wireTask,
@@ -13777,6 +13780,9 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               if (!task) throw new Error("The recipient no longer exists");
               target.threadId = task.threadId;
               if (!continued) createdThread = task.threadId;
+              if (!continued && call.ownThread?.execution?.selection) store.patchTask(recipient.id, task.threadId, {
+                modelSelection: call.ownThread.execution.selection, nativeExecution: call.ownThread.execution,
+              });
               delegatedLevel.apply(internalSender, internalCapability.threadId, internalCapability.roomHandoffId ?? generation, recipient, target.threadId, !continued); if (lends && !levelWithin(approvalModeForTurn(store.projectBotForTask(recipient.id, target.threadId) ?? recipient, true, target.threadId), approvalModeForTurn(store.projectBotForTask(internalSender.id, address.threadId) ?? internalSender, internalCapability.depth > 0, address.threadId))) { lends = false; handedInUnproven(target.threadId); }
             }
             const routed = lane ? { botId: target.botId, threadId: lane.threadId } : target;
@@ -14090,12 +14096,22 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           projectId = project.id;
         }
         const sourceTitle = owner.group ? owner.group.name : (store.taskByThread(from.id, fromThreadId)?.title ?? "");
-        const picked = body.modelSelection === undefined ? null : checkedModelSelection(body.modelSelection, undefined, true, true); const refused = !picked ? null : target.id !== from.id ? "model_selection is only for threads on yourself" : !picked.ok ? picked.error : ownThreads.refusal(picked.selection, from); if (refused) return json(res, 400, { error: refused });
+        const intent = body.executionIntent === undefined ? undefined : executionIntentSchema.safeParse(body.executionIntent);
+        if (intent && (!intent.success || body.modelSelection !== undefined || target.id !== from.id || owner.group))
+          return json(res, 400, { error: "execution_intent requires a valid intent in your own direct conversation, without model_selection" });
+        const execution = intent?.success ? planAgentExecution(from, intent.data) : undefined;
+        if (execution?.blocked) return json(res, 409, { error: execution.blocked, execution });
+        if (execution && execution.level !== "L2") return json(res, 200, { execution, action:
+          execution.level === "L0" ? "run_workflow" : execution.level === "L3" ? "coordinate_bots" : "continue_inference" });
+        if (execution && store.taskByThread(from.id, fromThreadId)?.nativeExecution)
+          return json(res, 409, { error: "Finish this CLI task in its own thread; return the result to its parent." });
+        const selectedModel = execution?.selection ?? body.modelSelection;
+        const picked = selectedModel === undefined ? null : checkedModelSelection(selectedModel, undefined, true, !execution); const refused = !picked ? null : target.id !== from.id ? "model_selection is only for threads on yourself" : !picked.ok ? picked.error : ownThreads.refusal(picked.selection, from); if (refused) return json(res, 400, { error: refused });
         if (target.id === from.id) { const selfRefused = selfThreadRefusal({ handoff: Boolean(internalCapability.roomHandoffId), requestLine: store.activePath(fromThreadId).findLast((line) => line.role === "user" && line.kind === "text") }); if (selfRefused) return json(res, 409, { error: selfRefused });
           const inherited = ownThreads.inherited(from.id, fromThreadId, picked?.ok ? picked.selection : undefined);
-          if (body.reportBack === true) { if (owner.group) return json(res, 400, { error: "report_back works only from your own conversation, not a room. Leave it out; the thread's result then stays in that thread." }); const tooLong = reportBackTooLong(message); if (tooLong) return json(res, 400, { error: tooLong });
-            const result = await coordinateBots({ botIds: [from.id], message, rework: false, thread: "new", reply: "resume", consult: false, title, projectId, ownThread: inherited }), receipt = (result.body.receipts as PeerDeliveryReceipt[] | undefined)?.[0];
-            return json(res, result.status === 200 ? 201 : result.status, { ...result.body, self: true, reportBack: true, title, botId: from.id, botName: from.name, threadId: receipt?.threadId, requestId: receipt?.requestId }); }
+          if (body.reportBack === true || execution) { if (owner.group) return json(res, 400, { error: "report_back works only from your own conversation, not a room. Leave it out; the thread's result then stays in that thread." }); const tooLong = reportBackTooLong(message); if (tooLong) return json(res, 400, { error: tooLong });
+            const result = await coordinateBots({ botIds: [from.id], message, rework: false, thread: "new", reply: "resume", consult: false, title, projectId, ownThread: { ...inherited, ...(execution ? { execution } : {}) } }), receipt = (result.body.receipts as PeerDeliveryReceipt[] | undefined)?.[0];
+            return json(res, result.status === 200 ? 201 : result.status, { ...result.body, self: true, reportBack: true, title, botId: from.id, botName: from.name, threadId: receipt?.threadId, requestId: receipt?.requestId, ...(execution ? { execution } : {}) }); }
           const task = store.createTask(from.id, title, false, projectId, { botId: from.id, name: from.name, at: Date.now() }, inherited.approvalMode, inherited.modelSelection, undefined,
             (created) => threadStarters.set(created.threadId, (CLOUD_TEAM ? teamConnections.handOnFor(internalCapability.threadId, internalCapability.generation) : null) ?? openerFrom(fromThreadId)));
           if (!task) return json(res, 500, { error: "couldn't create that thread" });
