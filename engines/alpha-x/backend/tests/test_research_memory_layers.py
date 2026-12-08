@@ -81,3 +81,26 @@ class ResearchMemoryLayerTest(TestCase):
         self.assertIn("j.state='COMPLETED'", query)
         self.assertIn("NOT EXISTS", query)
         self.assertIn("m.evidence_ref='research:'||j.id", query)
+
+    def test_history_layer_tracks_original_validation_and_revocation(self):
+        from services.quant_memory import history_memory_classification
+        from services.evidence_hash import digest
+        class Row(dict):
+            __getattr__ = dict.__getitem__
+        payload = {'finding':'Historical validation record', 'strategy_hash':'strategy',
+                   'dataset_hash':'data', 'cost_model_hash':'cost', 'windows':{'rolling_replay':[100,200]}}
+        row=Row(payload=payload,content_hash=digest(payload),memory_type='strategy_research_finding',
+                created_at=210,verified_at=210,revoked_at=None,expires_at=None,
+                research_state=None,evaluation_state='SUPPORTED',
+                evaluation_created='1970-01-01T00:03:30+00:00',verification_status='SUPPORTED',
+                strategy_hash='strategy',dataset_hash='data',cost_model_hash='cost',
+                evaluation_report={'out_of_sample':False,'validation_independence':{'independent':False,'selection_consumed':True}},
+                evidence_ref='evaluation:example')
+        self.assertEqual(history_memory_classification(row,300),('MEDIUM_TERM','CURRENT'))
+        row['evaluation_report']={'out_of_sample':True,'validation_independence':{'independent':True,'selection_consumed':False}}
+        self.assertEqual(history_memory_classification(row,300),('LONG_TERM','CURRENT'))
+        row['revoked_at']=250
+        self.assertEqual(history_memory_classification(row,300),(None,'REVOKED'))
+        row['revoked_at']=None
+        row['evaluation_state']='REJECTED'
+        self.assertEqual(history_memory_classification(row,300),(None,'EVIDENCE_UNCONFIRMED'))

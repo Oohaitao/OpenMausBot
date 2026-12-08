@@ -693,18 +693,44 @@ def read_legacy_memory_mappings(owner_id, account_id, *, connection=None, limit=
         return _legacy_mappings_in_connection(conn, owner_id, account_id, limit=limit)
 
 
+def history_memory_classification(row, now):
+    """History classification is evidence metadata, not a trading eligibility decision."""
+    if row.revoked_at is not None:
+        return None, 'REVOKED'
+    if row.expires_at is not None and row.expires_at <= now:
+        return None, 'EXPIRED'
+    if row.created_at > now:
+        return None, 'NOT_YET_AVAILABLE'
+    if row.research_state or row.evaluation_state:
+        if row.memory_type in MEMORY_TYPES and _proof(row, now, now):
+            return research_memory_layer(row), 'CURRENT'
+        return None, 'EVIDENCE_UNCONFIRMED'
+    # Reflection/outcome history is retained with original source and receipt. It is
+    # not promoted by a label; the specific reflection recall path proves eligibility.
+    return None, 'HISTORICAL_OBSERVATION' if row.evidence_ref.startswith(('outcome:', 'reflection:', 'equity-reflection:')) else 'EVIDENCE_UNCONFIRMED'
+
+
 def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60):
-    params = {'account': account_id, 'memory_id': memory_id or '', 'limit': limit}
+    now = int(time.time())
+    params = {'account': account_id, 'owner': owner_id, 'memory_id': memory_id or '', 'limit': limit, 'now': now}
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
-        require_owned_account(account_id, owner_id, connection=connection)
+        market = require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         records = connection.execute(text('''
             SELECT memory.id, memory.entity, memory.scope, memory.engine_type, memory.memory_type, memory.symbol, memory.market_source,
                    memory.evidence_ref, memory.evidence_origin, memory.verification_status, memory.content_hash,
                    memory.created_at, memory.verified_at, memory.revoked_at, memory.expires_at, memory.gbrain_id,
                    memory.payload ->> 'finding' AS finding, receipt.id AS receipt_id,
+                   memory.payload, job.state AS research_state, job.finished_at AS research_finished,
+                   job.request AS research_request, job.result AS research_result,
+                   evaluation.state AS evaluation_state, evaluation.created_at AS evaluation_created,
+                   evaluation.report AS evaluation_report, evaluation.strategy_hash, evaluation.dataset_hash, evaluation.cost_model_hash,
                    receipt.status AS receipt_status, receipt.error_code AS receipt_error,receipt.operation AS receipt_operation,
                    receipt.payload -> 'delivery_receipt' ->> 'received_at' AS receipt_delivered_at
             FROM adaptive_memory_records AS memory
+            LEFT JOIN adaptive_strategy_research_jobs job ON memory.evidence_ref='research:'||job.id
+                AND job.account_id=:account AND job.owner_id=:owner
+            LEFT JOIN adaptive_strategy_validation_runs evaluation ON memory.evidence_ref='evaluation:'||evaluation.id
+                AND evaluation.owner_id=:owner AND evaluation.strategy_version_id=memory.strategy_version_id
             LEFT JOIN LATERAL (
                 SELECT id, status, error_code, payload, operation FROM pending_memory_receipts
                 WHERE account_id = :account AND payload ->> 'adaptive_memory_id' = memory.id
@@ -714,8 +740,27 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
             ORDER BY memory.created_at DESC, memory.id LIMIT :limit
         '''), params).mappings().all()
         episodes = connection.execute(text('''
-            SELECT id, trade_id, symbol, market_source, status, reflection_run_id, created_at, closed_at, error_code
-            FROM reflection_episodes WHERE account_id = :account ORDER BY created_at DESC, id DESC LIMIT :limit
+            SELECT e.id, e.trade_id, e.symbol, e.market_source, e.status, e.reflection_run_id, e.created_at, e.closed_at, e.error_code,
+                   e.reflection->>'memory_candidate' AS memory_candidate, r.status AS run_status,
+                   COALESCE(native_receipt.id,classic_receipt.id) AS memory_receipt_id,
+                   COALESCE(native_receipt.status,classic_receipt.status) AS memory_receipt_status,
+                   COALESCE(native_receipt.remote_id,classic_receipt.remote_id) AS memory_remote_id
+            FROM reflection_episodes e
+            LEFT JOIN agent_runs r ON r.run_id=e.reflection_run_id AND r.account_id=e.account_id AND r.agent_key='reflection'
+            LEFT JOIN LATERAL (
+                SELECT p.id,p.status,m.gbrain_id AS remote_id
+                FROM adaptive_memory_records m JOIN pending_memory_receipts p
+                    ON p.account_id=m.account_id AND p.payload->>'adaptive_memory_id'=m.id AND p.operation='adaptive_remember'
+                WHERE m.account_id=e.account_id AND m.evidence_ref='reflection:'||e.id
+                ORDER BY p.updated_at DESC,p.id DESC LIMIT 1
+            ) native_receipt ON true
+            LEFT JOIN LATERAL (
+                SELECT p.id,p.status,COALESCE(p.payload->'delivery_receipt'->>'memory_id',p.payload->>'memory_id') AS remote_id
+                FROM pending_memory_receipts p WHERE p.account_id=e.account_id AND p.operation='remember_trade_lesson'
+                    AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||e.reflection_run_id||':remember_trade_lesson'
+                ORDER BY p.updated_at DESC,p.id DESC LIMIT 1
+            ) classic_receipt ON true
+            WHERE e.account_id=:account ORDER BY e.created_at DESC,e.id DESC LIMIT :limit
         '''), params).mappings().all() if memory_id is None else []
         old_receipts = connection.execute(text('''
             SELECT id, operation, status, error_code, updated_at,
@@ -745,8 +790,32 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
             ORDER BY event.available_at DESC, outcome.id LIMIT :limit
         '''), {**params, 'owner': owner_id, 'now': int(time.time())}).mappings().all() if memory_id is None else []
         legacy = _legacy_mappings_in_connection(connection, owner_id, account_id, limit=limit) if memory_id is None else None
+    # Classify against current, owned source evidence rather than legacy SUPPORTED labels.
+    # Do not return the full research reports or use these history summaries as trading instructions.
+    items, groups = [], {}
+    hidden = {'payload','research_state','research_finished','research_request','research_result',
+              'evaluation_state','evaluation_created','evaluation_report','strategy_hash','dataset_hash','cost_model_hash'}
+    for row in records:
+        item = {key:value for key,value in row.items() if key not in hidden}
+        layer, lifecycle = history_memory_classification(row, now)
+        item.update(memory_layer=layer, lifecycle_status=lifecycle)
+        items.append(item)
+        if layer and lifecycle == 'CURRENT':
+            scope = (row.entity,row.symbol,row.market_source)
+            group = groups.setdefault(scope,([],[]))
+            group[0].append({'memory_id':row.id,'memory_layer':layer})
+            group[1].append(row)
+    layers = {'medium_term':[], 'long_term':[], 'distant_term':[]}
+    for selected, proof in groups.values():
+        result = research_memory_layers(selected,proof)
+        for key in layers:
+            layers[key].extend(result[key])
     return {
-        'items': [dict(row) for row in records],
+        'market_type': market,
+        'items': items,
+        'layers': layers,
+        'layer_basis': 'CURRENT_EVIDENCE_IN_RETURNED_HISTORY',
+        'short_term': 'EXISTING_TASK_CONTEXT',
         'episodes': [dict(row) for row in episodes],
         'legacy_receipts': [dict(row) for row in old_receipts],
         'matured_outcomes': [dict(row) for row in outcomes],

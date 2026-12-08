@@ -100,6 +100,10 @@ export interface SharedMemoryPageHistory {
 }
 
 export interface QuantMemoryHistory {
+  market_type?: "CRYPTO" | "US_EQUITY";
+  layers?: {medium_term:string[];long_term:string[];distant_term:Array<{memory_layer:"DISTANT_TERM";strategy_hash:string;evidence_refs:unknown[];finding:string;scope:string;profitability_claim:false}>};
+  layer_basis?: string;
+  short_term?: string;
   items: Array<{
     id: string;
     entity: string;
@@ -109,6 +113,8 @@ export interface QuantMemoryHistory {
     market_source: string;
     evidence_ref: string;
     evidence_origin: string;
+    memory_layer?: DurableMemoryLayer | null;
+    lifecycle_status?: string;
     verification_status: string;
     content_hash: string;
     created_at: number;
@@ -130,6 +136,11 @@ export interface QuantMemoryHistory {
     market_source: string;
     status: string;
     reflection_run_id: string | null;
+    memory_candidate?: string | null;
+    run_status?: string | null;
+    memory_receipt_id?: string | null;
+    memory_receipt_status?: string | null;
+    memory_remote_id?: string | null;
     closed_at: string | null;
     error_code: string | null;
   }>;

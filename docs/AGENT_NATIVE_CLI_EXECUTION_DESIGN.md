@@ -701,6 +701,13 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 正式部署 be353cb97c9f1c875dd9adece6263db53e777cef；恢复 worker 在正式启动后实际恢复2条缺失研究记忆。现有数据库回执聚合证明2/2 succeeded、2/2取得 GBrain memory_id、2/2 canonical source default。未发起任何研究或交易任务。六个服务均 active。
 - 独立通用任务 0a390550-a9c5-4c3a-8b7c-8b70d8fcfdda 实际三次 gbrain_memory 调用完成，基于两份长期原文制定缺陷修复验收准则，区分历史验证和新任务，未手动写入记忆。自动会话笔记实际存在，共3条；内容质量按原文记录核查。
 
+### 12.25 专业记忆历史的真实层级与生命周期
+
+- 正式记录元数据：CRYPTO research PROVISIONAL 28条、evaluation SUPPORTED 15条，US_EQUITY research PROVISIONAL 2条；45/45已有远程ID。15条evaluation原始报告均out_of_sample=false、independent=false、selection_consumed=true，不能作为独立长期验证。另有1条completed复盘及4359条MATURED原始观察，不等同于已写入的私有记忆。
+- 复用原有 /memory/history：按当前账户所属市场读取，关联原研究任务或验证报告并复用原有 _proof、research_memory_layer；返回memory_layer、lifecycle_status和当前返回范围内的层级汇总。撤回、过期、证据不符的记录不进入当前经验汇总；远期归纳按同实体、标的、行情源分别使用既有独立窗口算法，保留引用而不重复写入派生结论。复盘历史关联实际原生或旧版回执，保留原始状态，不将成功回执等同于验证成熟。
+- 仅调整记忆历史读取、类型与工具说明，不改变策略、订单、模型权限或任何实际交易执行逻辑。保留专业角色原有读写权限；美股专业角色仍走既有 equity_recall。当前无充分独立长期证据，不强行创建或提升长期/远期记录。尚需真实专业模型业务使用验收，不把历史接口读通当作智能体自主学习闭环。
+- 80项既有及新增 Python 回归和 TypeScript 检查通过。此前未提交的共享实体查询修改保持隔离。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
