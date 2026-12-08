@@ -194,7 +194,7 @@ def run_python_workflow(connection, request, snapshot, job):
             proposal = ExperimentProposal.model_validate({'plan':selected['capability']['plan'],
                 'reuse_experiment_id':selected['experiment_id']})
             journal.save('CAPABILITY_REUSE',{'execution_level':'L0','experiment_id':selected['experiment_id'],
-                'code_hash':selected['code_hash']},phase='EXPERIMENT',workflow={'answer':proposal.model_dump()})
+                'code_hash':selected['code_hash'],'selection_mode':selected.get('selection_mode','EXPLICIT_VERSION')},phase='EXPERIMENT',workflow={'answer':proposal.model_dump()})
         elif phase in ('PLAN','DECIDE'):
             planning = phase == 'PLAN'
             version = context.get('script_selection_contract')

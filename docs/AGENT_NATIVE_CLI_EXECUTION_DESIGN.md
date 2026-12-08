@@ -595,6 +595,14 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 实际环境文件核对：研究 Worker 的 quant.env 只含 US_EQUITY 六角色，根级六角色缺失；美股 research 使用本机 HTTP 8800。Node 当前加载 quant-bot.env 与 gbrain-shared-runtime.env，研究 Worker 加载 quant.env 与 gbrain-quant-runtime.env；Node 未加载 RESEARCH_ARTIFACT_ROOT，Worker 路径为 /var/lib/openmausbot/quant-research-experiments。正式部署时复用已有 Bot API 角色身份补全根级角色入口及共享目录，保留两市场现有映射；未重置 API key、未编辑正式环境、未重启服务。
 - 验证：77 项 Python 回归全部通过、TypeScript 类型检查通过、真实现有角色预算导出比对通过、真实 GBrain MCP 只读核查通过。未执行远端记忆写入、真实云模型 CLI 或生产交易；未部署。下一集中重点为已确认的模型默认迁移、CLI 全局档位与角色/目录部署配置，以及 GBrain 原生所有者授权的私有记忆回读契约；继续通用 Skills L0 和大总管业务闭环，不新增父任务。
 
+### 12.13 P0-B/C：定时研究成熟能力自动复用与新版 GBrain 原生授权适配
+
+- GBrain 版本核查更正 §12.12：正式容器 gbrain --version 为 0.60.802.0；服务器源码 /app/gbrain/source-code 与 fork origin/master 均为 bcada24254f6bca50be203140ff8ac60c1a55c67。该仓库当前默认分支 master，未擅自改分支。新版本 src/core/search/private-visibility.ts 的 worldOnlyFacts 与 src/core/ops/facts.ts 已支持原生 owner 私有事实读取（0.60.623.0 起），docs/guides/access-designations.md 还明确逐凭据 private-facts granted-sources 授权，受来源、页面、读者及其他原生限制。后者不会读取没有可核验页面的私有事实，不是任意私有事实读取授权。旧 0.60.411.0 world-only 结论不适用于全部新版授权上下文。当前研究凭据的实际精确实体读取仍返回 0 条，未确认其 private-facts/owner 授权状态；不推断记录不存在，不自动授予更宽的读取权或改写可见性。
+- OpenMausBot 共用 recall_linked_evidence 按已通过本地证明校验的实体、来源、事实 ID 识别实际返回的 private fact，remote_visibility 改为 PRIVATE_MATCHED / NO_PRIVATE_MATCH_OBSERVED / NOT_QUERIED；不再将所有远端调用硬编码 WORLD_ONLY。未返回私有匹配不能证明凭据无权，实际业务证据正文仍来自已验证本地记录，不宣称本地内容是 GBrain 回读。现有私有写入、账户权限、事实和历史证据不变。CLI-07/20 保持 IN_PROGRESS，真实私有回读与写入闭环仍待原生授权及验收。
+- 自动研究复用：同一 selected_capability 兼容显式版本选择，同时由现有 AUTONOMOUS_PLAN 触发自动匹配，现有已验证源码索引恰好有一条 SUPPORTED 实验且研究参数、数据模式、成本/风险、市场与能力签名完全相同时，自动选择 AUTONOMOUS_EXACT_MATCH；多候选、不同输入、缺少能力描述、未支持结果及人工研究不自动猜测。加密排除复核反馈任务；原加密定时研究调度无需新增配置或队列，美股自主研究提交保存原生 trigger 标记。真实执行仍走原冻结数据、verified_script、Python 子进程和平台独立回放，不复制历史收益、不自动批准实盘。加密首次实验直接 L0，之后的策略选择仍可使用 L1；美股明确记录能力复用分支零规划模型调用。通用 Skills/其他定时任务尚未全部完成，CLI-15/16/17/18/19 保持 IN_PROGRESS。
+- 验证：78 项 Python 回归通过（新增自动复用唯一匹配测试，更新现有 GBrain 匹配测试覆盖实际 private 字段）；真实运行 GBrain 版本、fork 最新提交、现有授权凭据只读 recall 核查完成。新版 GBrain 未作源码修改、未更改授权，实际私有事实召回仍为零；未派发生产自主研究、未启动真实 CLI、未部署。生产共享研究目录、加密角色入口、六个 Agent 默认选择与 CLI 档位的正式配置迁移仍须在部署/用户确认后执行。
+- 后续集中范围：先用 GBrain 现有原生授权配置与实际历史事实核对，避免开发重复权限层；完成已确认的 Agent 默认选择、CLI 资源与角色目录部署迁移，再做真实双市场研究、CLI 和通用 Skills 端到端验收。没有新增父任务或新服务。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
@@ -647,3 +655,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-08 09:50 UTC | ChatGPT | P0-B/C：已完成实验能力描述自动注册、双市场显式版本 L0 复用、独立验证记忆及远期证据引用 | IN_PROGRESS；75 项 Python、类型检查及真实合成子进程通过；GBrain 配置未就绪、未部署 |
 | 2026-12-08 10:41 UTC | ChatGPT | P0-D：配置驱动有界升档、双市场源码修复、终态用量与 GBrain 实际只读核查 | CLI-30 IN_PROGRESS；43 Node、76 Python 通过；远端事实未匹配，未部署 |
 | 2026-12-08 12:13 UTC | ChatGPT | P0-C/E：远端记忆可见范围实查、统一证据检索及真实角色预算迁移导出 | IN_PROGRESS；77 Python、类型检查及实际只读验证通过；私有远端回读仍阻塞，未部署 |
+| 2026-12-08 12:53 UTC | ChatGPT | P0-B/C：双市场定时研究唯一签名自动复用，新版 GBrain 私有读取状态适配 | IN_PROGRESS；78 Python 通过；GBrain 0.60.802.0 原生支持授权读取，当前未召回私有事实，未部署 |

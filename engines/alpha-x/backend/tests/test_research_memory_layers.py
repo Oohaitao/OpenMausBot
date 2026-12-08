@@ -47,10 +47,13 @@ class ResearchMemoryLayerTest(TestCase):
                     {'id':1,'entity_slug':'one','source_id':'other'}]}
             return {'facts':[{'id':2,'entity_slug':'two','source_id':'default'}]}
         with patch('services.quant_memory.call_memory_tool',side_effect=recall) as call:
-            self.assertEqual(recall_linked_evidence(rows,'question'),({'2':0},'AVAILABLE'))
+            self.assertEqual(recall_linked_evidence(rows,'question'),({'2':0},'AVAILABLE','NO_PRIVATE_MATCH_OBSERVED'))
             self.assertEqual(call.call_count,2)
+        with patch('services.quant_memory.call_memory_tool',return_value={'facts':[
+                {'id':1,'entity_slug':'one','source_id':'default','visibility':'private'}]}):
+            self.assertEqual(recall_linked_evidence(rows,'question'),({'1':0},'AVAILABLE','PRIVATE_MATCHED'))
         with patch('services.quant_memory.call_memory_tool',return_value={'facts':[]}):
-            self.assertEqual(recall_linked_evidence(rows,'question'),({},'NO_VISIBLE_MATCHES'))
+            self.assertEqual(recall_linked_evidence(rows,'question'),({},'NO_VISIBLE_MATCHES','NO_PRIVATE_MATCH_OBSERVED'))
         with patch('services.quant_memory.call_memory_tool') as call:
-            self.assertEqual(recall_linked_evidence([SimpleNamespace(entity='one',gbrain_id=None)],'question'),({},'LOCAL_PROOF_ONLY'))
+            self.assertEqual(recall_linked_evidence([SimpleNamespace(entity='one',gbrain_id=None)],'question'),({},'LOCAL_PROOF_ONLY','NOT_QUERIED'))
             call.assert_not_called()

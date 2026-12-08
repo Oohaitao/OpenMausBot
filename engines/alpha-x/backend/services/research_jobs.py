@@ -317,6 +317,7 @@ def submit_equity_job(owner, submission, request_key, *, autonomous=False):
                 raise ValueError('EQUITY_BASELINE_STUDY_ALREADY_EXISTS')
         result = {'dispatcher': DISPATCHER, 'operation': 'EQUITY_RESEARCH', 'phase': 'QUEUED', 'intent_hash': intent,
                   'baseline_study_hash': study_hash,
+                  **({'trigger':'AUTONOMOUS_PLAN'} if autonomous else {}),
                   'configuration_snapshot': {'risk': limits, 'initial_equity': config.training_initial_equity,
                                              'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
                                                                   'token_budget': config.token_budget,

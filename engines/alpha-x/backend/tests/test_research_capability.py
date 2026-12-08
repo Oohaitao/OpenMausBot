@@ -21,7 +21,7 @@ class ResearchCapabilityTest(TestCase):
         identifier=str(uuid4())
         row={'experiment_id':identifier,'capability':capability}
         current=req.model_copy(update={'start':120,'end':180,'capability_experiment_id':identifier})
-        self.assertEqual(selected_capability(current,config,{**dataset,'data_hash':'two'},[row],'CRYPTO'),row)
+        self.assertEqual(selected_capability(current,config,{**dataset,'data_hash':'two'},[row],'CRYPTO'),{**row,'selection_mode':'EXPLICIT_VERSION'})
         self.assertNotIn('capability_experiment_id',req.model_dump())
         for changes in ({'research_goal':'different'},{'matching_timeframe':'1h'}):
             with self.assertRaisesRegex(ValueError,'RESEARCH_CAPABILITY_INPUT_MISMATCH'):
@@ -30,6 +30,19 @@ class ResearchCapabilityTest(TestCase):
             selected_capability(current,{'factor_definitions':{'A':{'name':'changed'}}},dataset,[row],'CRYPTO')
         with self.assertRaisesRegex(ValueError,'RESEARCH_CAPABILITY_INPUT_MISMATCH'):
             selected_capability(current,config,dataset,[{'experiment_id':identifier}],'CRYPTO')
+
+    def test_autonomous_repeat_uses_only_unique_exact_supported_capability(self):
+        req=ResearchRequest(account_id=1,start=60,end=120,research_mode='AI_PYTHON',
+            factor_combinations=[{'period':'3m','factors':['A']}])
+        data={'schema_version':'alpha_research_dataset_v2'}
+        row={'experiment_id':str(uuid4()),'source_status':'SUPPORTED',
+             'capability':research_capability(req,{},data,'CRYPTO',{'thesis':'fixed'})}
+        self.assertIsNone(selected_capability(req,{},data,[row],'CRYPTO'))
+        self.assertEqual(selected_capability(req,{},data,[row],'CRYPTO',autonomous=True),
+                         {**row,'selection_mode':'AUTONOMOUS_EXACT_MATCH'})
+        for rows in ([],[row,{**row,'experiment_id':str(uuid4())}],[{**row,'source_status':'INCONCLUSIVE'}]):
+            self.assertIsNone(selected_capability(req,{},data,rows,'CRYPTO',autonomous=True))
+        self.assertIsNone(selected_capability(req.model_copy(update={'research_goal':'different'}),{},data,[row],'CRYPTO',autonomous=True))
 
     def test_pinned_crypto_branch_dispatches_experiment_before_model_turn(self):
         plan=ResearchPlan(thesis='fixed',novelty_vs_prior='none',training_evidence_required=['observations'],

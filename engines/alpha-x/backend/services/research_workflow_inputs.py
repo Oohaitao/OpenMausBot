@@ -103,18 +103,29 @@ def research_capability(request, snapshot, dataset, market_type, plan):
             'plan':plan}
 
 
-def selected_capability(request, snapshot, dataset, index, market_type):
+def selected_capability(request, snapshot, dataset, index, market_type, *, autonomous=False):
     identifier = getattr(request,'capability_experiment_id',None)
-    if not identifier:
+    if not identifier and not autonomous:
         return None
-    row = next((row for row in index if row['experiment_id']==identifier),None)
-    capability = (row or {}).get('capability') or {}
-    if (capability.get('schema_version') != 'research_capability_v1'
-            or capability.get('market_type') != market_type
-            or capability.get('input_signature') != capability_signature(request,snapshot,dataset,market_type)
-            or not isinstance(capability.get('plan'),dict)):
-        raise ValueError('RESEARCH_CAPABILITY_INPUT_MISMATCH')
-    return row
+    signature = capability_signature(request,snapshot,dataset,market_type)
+
+    def compatible(row):
+        capability = row.get('capability') or {}
+        return (capability.get('schema_version') == 'research_capability_v1'
+                and capability.get('market_type') == market_type
+                and capability.get('input_signature') == signature
+                and isinstance(capability.get('plan'),dict))
+
+    if identifier:
+        row = next((row for row in index if row['experiment_id']==identifier),None)
+        if not row or not compatible(row):
+            raise ValueError('RESEARCH_CAPABILITY_INPUT_MISMATCH')
+        return {**row,'selection_mode':'EXPLICIT_VERSION'}
+    # An autonomous repeat is deterministic only when one supported method is
+    # applicable. Multiple methods or missing evidence still require judgment.
+    if len(index)==1 and index[0].get('source_status')=='SUPPORTED' and compatible(index[0]):
+        return {**index[0],'selection_mode':'AUTONOMOUS_EXACT_MATCH'}
+    return None
 
 
 def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None):
@@ -251,7 +262,8 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
                 raise
             baseline = {'error_code':str(error)}
     scripts = reusable_scripts(connection,job,request,store=store)
-    chosen = selected_capability(request,snapshot,dataset,scripts,'CRYPTO')
+    chosen = selected_capability(request,snapshot,dataset,scripts,'CRYPTO',
+        autonomous=saved.get('trigger')=='AUTONOMOUS_PLAN' and not feedback)
     scripts = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in scripts]
     context = {'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
                     'factor_snapshot_hash','funding_coverage','evidence_kind','bars_period','period_rows')},

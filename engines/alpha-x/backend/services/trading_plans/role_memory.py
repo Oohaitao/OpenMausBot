@@ -49,7 +49,7 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
         records=[row for row in records if matches(row)]
     if not records:
         return {**empty,'status':'EMPTY'}
-    ranks,remote=recall_linked_evidence(records,f'{symbol} {source} supported strategy lessons',limit=8)
+    ranks,remote,visibility=recall_linked_evidence(records,f'{symbol} {source} supported strategy lessons',limit=8)
     items=[]
     seen=set()
     for row in sorted(records,key=lambda r:(ranks.get(str(r.gbrain_id),len(ranks)),-r.created_at,r.id)):
@@ -63,4 +63,4 @@ def recall_role_memory(owner,account,role,symbol,source,versions,*,as_of,limit=3
             'content_hash':row.content_hash,'knowledge_available_at':row.created_at})
         if len(items)>=min(3,max(1,limit)):
             break
-    return {**empty,'status':'AVAILABLE','remote':remote,'items':items,'knowledge_asof':at,'remote_visibility':'WORLD_ONLY','evidence_source':'LOCAL_VERIFIED_EVIDENCE'}
+    return {**empty,'status':'AVAILABLE','remote':remote,'items':items,'knowledge_asof':at,'remote_visibility':visibility,'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}

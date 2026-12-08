@@ -213,7 +213,8 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                 facts['dataset'] = {key: manifest[key] for key in ('dataset_id','data_hash','schema_version',
                     'training_cutoff','factor_snapshot_hash','rows','oos_included')}
             reusable = reusable_scripts(connection,job,request,market_type='US_EQUITY',store=store) if python_mode else []
-            chosen = selected_capability(request,snapshot,manifest,reusable,'US_EQUITY') if python_mode else None
+            chosen = selected_capability(request,snapshot,manifest,reusable,'US_EQUITY',
+                autonomous=(job.get('result') or {}).get('trigger')=='AUTONOMOUS_PLAN') if python_mode else None
             if chosen:
                 payload = chosen['capability']['plan']
                 draft = StrategyDSL.model_validate(payload)
@@ -226,7 +227,8 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                     frozen=frozen,store=store,capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload))
                 experiment['execution_level'] = 'L0'
                 record('capability_execution',{'execution_level':'L0','experiment_id':experiment['experiment_id'],
-                    'source_experiment_id':parent,'code_hash':chosen['code_hash'],'model_calls':0})
+                    'source_experiment_id':parent,'code_hash':chosen['code_hash'],'model_calls':0,
+                    'selection_mode':chosen['selection_mode']})
                 if experiment['state'] != 'COMPLETED':
                     return {**unavailable,'reason':experiment.get('error_code') or 'EQUITY_PYTHON_EXPERIMENT_FAILED','experiment':experiment}, None
             else:
