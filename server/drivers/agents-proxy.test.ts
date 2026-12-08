@@ -2207,6 +2207,18 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
+  it("finds a verified executable workflow and its exact revision through the existing skill search", async () => {
+    const before=skillsResponse;
+    skillsResponse={skills:[],staged:[],workflows:[{name:"python-checks",description:"Run Python unittest validation.",version:"a".repeat(64),args:["directory"]}]};
+    try {
+      const found=(await callTool("skills_list",{query:"Python unittest"})).result.content[0].text as string;
+      expect(found).toContain("Verified executable workflows");
+      expect(found).toContain("a".repeat(64));
+      expect(found).toContain("run_workflow");
+      expect(found).not.toContain("No enabled skill matches");
+    } finally {skillsResponse=before;}
+  });
+
   it("lists, views, and stages skills without enabling them", async () => {
     const list = await rpc("tools/list");
     const manage = list.result.tools.find((t: { name: string }) => t.name === "skill_manage");

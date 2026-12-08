@@ -899,8 +899,18 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     const skills = Array.isArray(r.skills) ? r.skills : [];
     const staged = Array.isArray(r.staged) ? r.staged : [];
     const words = typeof args.query === "string" ? args.query.trim() : "";
-    if (words) return skillSearchResult(words, skills);
-    if (!skills.length && !staged.length) {
+    const verified = (Array.isArray(r.workflows) ? r.workflows : []).filter(jsonRecord).flatMap(row =>
+      typeof row.name==="string" && typeof row.description==="string" && typeof row.version==="string"
+        ? [{name:row.name,description:row.description,version:row.version,args:Array.isArray(row.args)?row.args:[]}] : []);
+    const matching = (words ? rankSkills(verified,words) : verified).slice(0,SKILL_SEARCH_HITS);
+    const workflows = matching.length ? "Verified executable workflows for this Agent (latest successful exact revision; only use when inputs and scope match):\n"+
+      matching.map(row=>`- ${row.name}: ${row.description} | version ${row.version} | args ${JSON.stringify(row.args)}`).join("\n")+
+      "\nUse run_workflow with the exact name, version and current inputs; no need to develop it again." : "";
+    if (words) {
+      const ordinary=skillSearchResult(words,skills.filter(row=>!jsonRecord(row)||!matching.some(workflow=>workflow.name===row.name)));
+      return {text:[workflows,...(workflows && ordinary.text.startsWith("No enabled skill matches")?[]:[ordinary.text])].filter(Boolean).join("\n\n")};
+    }
+    if (!skills.length && !staged.length && !workflows) {
       return { text: "This bot has no imported skills and nothing staged. Use skill_manage action=\"create\" for a user-requested skill, then follow its applied or pending result." };
     }
     const live = skills.length
@@ -920,7 +930,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         return `- ${row.action} ${row.name}`;
       }).join("\n")
       : "(none)";
-    return { text: `Imported skills:\n${live}\n\nStaged (waiting for the user's decision):\n${pending}` };
+    return { text: [workflows,`Imported skills:\n${live}\n\nStaged (waiting for the user's decision):\n${pending}`].filter(Boolean).join("\n\n") };
   }
   if (name === "skill_manage") {
     if (args.action === "teammates") return completedProposalResult(await api("/api/internal/skills/stage", { method: "POST", body: JSON.stringify({ fromBotId: BOT_ID, fromThreadId: THREAD_ID, action: "teammates", changes: args.changes }) }), "the change to your teammates' skills")
