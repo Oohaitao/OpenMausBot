@@ -1,3 +1,4 @@
+import { verifiedWorkflowCapability } from "../agent-execution.ts";
 // Skill Burger over HTTP. POST /api/skill-burgers saves the run in a conversation as a workflow skill for every chat and
 // every bot, built here from the stored messages (their full inputs and outputs, already scrubbed of held secrets); GET
 // lists every saved one; PATCH renames one or undoes a change to its steps; DELETE with the sha256 it was saved with is its
@@ -175,7 +176,17 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
     if (path !== SKILL_BURGERS_PATH && !path.startsWith(`${SKILL_BURGERS_PATH}/`)) return PASS;
     const botIds = deps.botIds();
     if (path === SKILL_BURGERS_PATH) {
-      if (method === "GET") return json(res, 200, { skills: listWorkflowSkills(deps.root).map((skill) => ({ ...skill, canChange: mayChange(auth, skill.name) })) });
+      if (method === "GET") {
+        const visible = new Set(botIds.filter(botId => level(auth, botId) !== "none"));
+        return json(res, 200, { skills: listWorkflowSkills(deps.root).map(skill => {
+          const runs = deps.history?.list(skill.name, visible).filter(run => run.sha256 === skill.sha256) ?? [];
+          const verifiedBotIds = deps.history ? [...new Set(runs.filter(run => run.status === "ok").map(run => run.botId))]
+            .filter(botId => verifiedWorkflowCapability(botId, { name: skill.name, version: skill.sha256, inputsComplete: true }, deps.history!, deps.root)) : [];
+          return { ...skill, canChange: mayChange(auth, skill.name), executionEvidence: {
+            recentRuns: runs.length, successfulRuns: runs.filter(run => run.status === "ok").length, verifiedBotIds,
+          } };
+        }) });
+      }
       if (method !== "POST") return json(res, 405, { error: "Use GET or POST." });
       const body = saveBody.safeParse(await readBody(req));
       if (!body.success) return json(res, 400, { error: "Send botId and threadId." });

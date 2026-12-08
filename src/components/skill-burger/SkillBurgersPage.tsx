@@ -80,6 +80,11 @@ function BurgerCard({ skill, onRemove }: { skill: SavedWorkflow; onRemove: () =>
           <span className="shrink-0">{skill.layers.length === 1 ? t("skillBurger.layersOne") : t("skillBurger.layersMany", { count: skill.layers.length })}</span>
           {advanced && bot && <><span aria-hidden="true">·</span><span dir="auto" className="min-w-0 truncate">{t("skillBurger.card.madeBy", { name: bot.name })}</span></>}
         </p>
+        {skill.executionEvidence && <p className="flex flex-wrap gap-x-2 text-[12px] text-ink-secondary">
+          <span className="font-mono" title={skill.sha256}>{skill.sha256.slice(0, 12)}</span>
+          <span>{t("execution.recentRuns", { successful: skill.executionEvidence.successfulRuns, total: skill.executionEvidence.recentRuns })}</span>
+          <span>{runner && skill.executionEvidence.verifiedBotIds.includes(runner.id) ? t("execution.verifiedL0") : t("execution.notVerifiedL0")}</span>
+        </p>}
         {runner && (
           <RunWithInputs skill={skill} onRun={(inputs) => runBurgerIn(dispatch, runner, skill.name, inputs)} className="ui-button ui-button-md self-start" />
         )}

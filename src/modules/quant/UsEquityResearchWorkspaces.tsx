@@ -587,6 +587,12 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
   const metrics = researchObject(segment.metrics);
   const strategy = researchObject(researchObject(report.strategy).definition);
   const receipt = researchObject(result.professional_receipt);
+  const experiment = researchObject(report.experiment);
+  const source = researchObject(experiment.source_execution ?? receipt.source_repair_receipt ?? receipt.source_generation_receipt);
+  const execution = researchObject(source.execution_plan);
+  const selection = researchObject(execution.selection);
+  const capability = researchObject(result.capability_execution);
+
   const factors = Array.isArray(request.names) ? request.names.filter(name => typeof name === "string").join("、") : "—";
   const details: Array<[string, unknown]> = [
     [tr("Instrument", "研究标的"), request.symbol ?? request.instrument_id],
@@ -596,6 +602,14 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
     [tr("End", "结束时间"), fmtTime(request.end as number | undefined)],
     [tr("Strategy", "候选策略"), strategy.name],
     [tr("Model", "实际研究模型"), receipt.actual_model],
+    [tr("Execution level", "执行级别"), experiment.execution_level ?? capability.execution_level ?? execution.level],
+    [tr("CLI engine", "实际 CLI 引擎"), execution.engine],
+    [tr("CLI model", "CLI 执行模型"), source.actual_model ?? source.selected_model],
+    [tr("CLI reasoning", "CLI 思考强度"), selection.variant ?? selection.effort],
+    [tr("Charged tokens", "计入研究预算 Token"), receipt.charged_tokens],
+    [tr("Usage accounting", "用量依据"), source.usage_accounting],
+    [tr("Source version", "复用来源版本"), experiment.source_experiment_id ?? capability.source_experiment_id],
+
     [tr("Evaluation", "回测结论"), researchState(report.state, chinese)],
     [tr("Research validation", "研究验证"), researchState(gate.state, chinese)],
   ];

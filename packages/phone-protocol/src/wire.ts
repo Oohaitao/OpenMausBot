@@ -161,6 +161,20 @@ export interface WireTask extends InboxTask, HandoffStatusField {
   /** true: the thread runs on its bot's model and moves with it; false: a
    * person picked this thread's model. Derived at projection, never stored. */
   followsBotModel?: boolean;
+  /** Server-projected execution evidence; never includes internal request bodies or provider cursors. */
+  executionSummary?: {
+    level: "L0" | "L1" | "L2" | "L3";
+    difficulty: "normal" | "medium" | "complex";
+    engine?: "codex" | "agy";
+    selection?: ModelSelection;
+    actualModel?: string;
+    state?: "running" | "completed" | "failed";
+    error?: string;
+    fallbackFrom?: "codex" | "agy";
+    escalatedFrom?: "normal" | "medium" | "complex";
+    usage?: { input: number; output: number; cachedInput?: number };
+  };
+
   approvalMode?: ApprovalMode;
   autoApprove?: boolean;
   alwaysAllow?: string[];

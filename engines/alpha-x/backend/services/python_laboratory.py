@@ -42,7 +42,7 @@ def listing(owner, account, offset, limit, query, state):
               OR j.request ->> 'symbol' ILIKE :query ESCAPE '!')
         """
     with read_engine().connect() as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=None)
         counts = {key: connection.execute(text('SELECT count(*) ' + HISTORY + condition), args).scalar_one()
                   for key, condition in STATE.items()}
         scope += STATE[state]
@@ -70,7 +70,7 @@ def listing(owner, account, offset, limit, query, state):
 
 def experiment_detail(owner, account, experiment):
     with read_engine().connect() as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=None)
         row = connection.execute(text("""
             SELECT e.id,e.job_id,e.account_id,e.strategy_version_id,e.parent_experiment_id,
                 e.code_sha256,e.dataset_sha256,e.python_runtime_hash,e.state,e.result_summary_json,
@@ -123,7 +123,7 @@ def hide_experiment_history(owner, account, experiment):
 
     require_research_dispatch_owner()
     with strategy_write_engine().begin() as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=None)
         row = connection.execute(text("""
             SELECT e.id, e.state AS experiment_state, j.state AS job_state
             FROM adaptive_research_experiments AS e
@@ -144,7 +144,7 @@ def hide_experiment_history(owner, account, experiment):
 
 def list_experiment_artifacts(owner, account, experiment):
     with read_engine().connect() as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=None)
         row = connection.execute(text("""
             SELECT e.id,e.job_id,e.code_sha256,e.artifact_manifest_json
             FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
@@ -164,7 +164,7 @@ def list_experiment_artifacts(owner, account, experiment):
 
 def read_experiment_artifact(owner, account, experiment, name, *, preview=False):
     with read_engine().connect() as connection:
-        require_owned_account(account, owner, connection=connection)
+        require_owned_account(account, owner, connection=connection, market_type=None)
         row = connection.execute(text("""
             SELECT e.id,e.code_sha256,e.artifact_manifest_json FROM adaptive_research_experiments AS e
             JOIN adaptive_strategy_research_jobs AS j ON j.id=e.job_id AND j.account_id=e.account_id

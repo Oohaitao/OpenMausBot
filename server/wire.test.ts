@@ -53,6 +53,21 @@ describe("shared wire model", () => {
     expect(fullTask.lastInstanceId).toBe("claude");
   });
 
+  it("projects execution evidence without publishing native task inputs or professional results", () => {
+    const plan = { level:"L2" as const, difficulty:"medium" as const, engine:"codex" as const, reason:"code_required",
+      agentSelection:botModel, selection:{...botModel,effort:"high" as const} };
+    const receipt = { taskId:"internal-task", digest:"private-hash", role:"research" as const, complexity:"complex" as const,
+      selection:plan.selection, state:"completed" as const, budget:{inputBytes:10,estimatedInputTokens:20,contextLimitTokens:1000,
+      contextOverheadTokens:10,outputReserveTokens:100}, actualModel:plan.selection.model, terminalUsage:{input:20,output:4},
+      result:{code:"private source"}, researchService:true as const };
+    const wire = toWireTask({...fullTask,nativeExecution:plan,professionalTask:receipt},botModel);
+    expect(wire.executionSummary).toEqual({level:"L2",difficulty:"medium",engine:"codex",selection:plan.selection,
+      state:"completed",actualModel:plan.selection.model,usage:{input:20,output:4}});
+    expect(wire).not.toHaveProperty("professionalTask");
+    expect(wire).not.toHaveProperty("nativeExecution");
+    expect(JSON.stringify(wire)).not.toContain("private source");
+  });
+
   it("tells a client only whether a surface pin is the machine's own record", () => {
     expect(toWireTask({ ...fullTask, surfaceSource: "auto" }, botModel)).toEqual({ ...toWireTask(fullTask, botModel), surfaceAuto: true });
     expect(toWireTask({ ...fullTask, surfaceSource: "user" }, botModel)).not.toHaveProperty("surfaceAuto");

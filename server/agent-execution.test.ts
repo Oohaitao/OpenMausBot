@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
-import { resolveExecutionPlan, resolveResearchRevision, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, verifiedWorkflowCapability } from "./agent-execution.ts";
 import { createRunHistory } from "./skill-burger/history.ts";
 import { saveWorkflowSkill, replaceWorkflowSkill } from "./skill-burger/store.ts";
 import { createExecutors } from "./skill-burger/executors.ts";
@@ -114,4 +114,12 @@ it("upgrades a confirmed revision once, preserves identity, and uses only config
   deps.snapshots.set("codex",{state:"available",authenticated:true});
   deps.config.escalation=false;
   expect(resolveResearchRevision(initial,"first",deps)).toMatchObject({difficulty:"normal",escalationUsed:false});
+});
+
+it("does not call a workflow deterministic when its actual runner hands a judgement check back", () => {
+  const workflow = {version:1 as const,summary:"Check a file",args:{},steps:[{id:"marker",kind:"file" as const,label:"Write marker",path:"result.txt",content:"actual"}]};
+  expect(deterministicWorkflow(workflow)).toBe(true);
+  expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,check:true}]})).toBe(false);
+  expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,where:"yourComputer"}]})).toBe(false);
+  expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,check:{says:"Exists",rule:{op:"exists"}}}]})).toBe(true);
 });

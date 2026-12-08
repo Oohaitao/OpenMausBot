@@ -727,6 +727,7 @@ const CHATHEAD_PILL = `flex min-w-0 items-center gap-2 rounded-full py-0.5 pl-1.
 
 export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = false }: { bot: Bot; inForkPanel?: boolean }) {
   const bot = useMemo(() => currentTaskBot(profile), [profile]);
+  const execution = profile.tasks?.find(task => task.threadId === bot.threadId)?.executionSummary;
   const state = useStoreSelector((s) => ({ computerStart: s.computerStarts[profile.id], mascotMotion: s.mascotMotion?.botId === profile.id ? s.mascotMotion : null, instances: s.instances, config: s.config, focusMessage: s.focusMessage, forkPanelOpen: s.forkPanel !== null, settingsOpen: s.settingsOpen, computerOpen: s.computerOpen, error: s.error, notice: s.notice }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef();
   const showThreads = useShowThreads();
   const remoteClient = window.ogb?.remoteClient?.active === true;
@@ -1037,6 +1038,16 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         <span className="min-w-0 flex-1 truncate">{t("routines.executionDetails", { name: routineExecution.routineName })}</span>
         {canOpenResults && resultsThreadId && <button type="button" onClick={() => openThread(dispatch, { botId: bot.id, threadId: resultsThreadId }, store.state(), showThreads)} className="rounded px-2 py-1 text-accent hover:bg-raised">{t("routines.results.back")}</button>}
         <button type="button" onClick={() => dispatch({ type: "showRoutines", section: "logs", routineId: routineExecution.routineId, botId: bot.id })} className="rounded px-2 py-1 hover:bg-raised hover:text-ink">{t("routines.logs")}</button>
+      </div>}
+      {execution && <div data-execution-summary className="mx-5 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[12px] text-ink-secondary">
+        <span className="font-semibold text-ink">{execution.level} · {execution.engine === "agy" ? "AGY" : execution.engine === "codex" ? "Codex" : t("execution.agent")}</span>
+        <span>{t(`execution.difficulty.${execution.difficulty}`)}</span>
+        <span className="break-all" title={execution.selection?.model}>{execution.actualModel ?? execution.selection?.model ?? "—"}{execution.selection?.variant || execution.selection?.effort ? ` · ${execution.selection.variant ?? execution.selection.effort}` : ""}</span>
+        {execution.state && <span>{t(`execution.state.${execution.state}`)}</span>}
+        {execution.usage && <span className="tabular-nums">{execution.usage.input + execution.usage.output} tokens</span>}
+        {execution.fallbackFrom && <span>{t("execution.fallback")} · {execution.fallbackFrom}</span>}
+        {execution.escalatedFrom && <span>{t("execution.escalated")} · {t(`execution.difficulty.${execution.escalatedFrom}`)}</span>}
+        {execution.error && <span className="text-danger">{execution.error}</span>}
       </div>}
       {findOpen && <ChatFindBar threadId={bot.threadId} inForkPanel={inForkPanel} onClose={() => setFindOpen(false)} />}
 

@@ -117,6 +117,10 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
           <dt className="text-ink-secondary" translate="no">{name}</dt><dd>{value ?? "—"}</dd>
         </div>)}
       </dl>
+      {evidence.artifact_manifest_json.capability && <dl className="grid gap-2 rounded-lg border border-hairline p-3 break-all text-xs sm:grid-cols-2">
+        <div><dt className="text-ink-secondary">{t("execution.capabilityVersion")}</dt><dd>{evidence.artifact_manifest_json.capability.schema_version} · {evidence.artifact_manifest_json.capability.market_type}</dd></div>
+        <div><dt className="text-ink-secondary">{t("execution.inputSignature")}</dt><dd>{evidence.artifact_manifest_json.capability.input_signature}</dd></div>
+      </dl>}
       <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">{JSON.stringify(evidence.result_summary_json, null, 2)}</pre>
       <details><summary className="cursor-pointer">{t("strategy.pythonContext")}</summary>
         <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{JSON.stringify(evidence.context, null, 2)}</pre>

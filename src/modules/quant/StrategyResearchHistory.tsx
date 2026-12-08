@@ -188,6 +188,12 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         <ul className="divide-y divide-hairline">
           {data.experiments.map((item) => <li key={item.id} className="break-all py-2" translate="no">
             {[item.id, item.state, item.strategy_version_id, item.error_code].filter(Boolean).join(" · ")}
+            <p className="text-xs text-ink-secondary">{[item.execution_level,item.source_mode,item.capability_version,item.source_execution?.engine,
+              item.source_execution?.difficulty,item.source_execution?.actual_model ?? item.source_execution?.selected_model,item.source_execution?.effort,
+              item.source_execution?.charged_tokens != null ? item.source_execution.charged_tokens + " tokens" : null,
+              item.source_execution?.usage_accounting].filter(Boolean).join(" · ")}</p>
+            {(item.source_experiment_id || item.parent_experiment_id) && <p className="text-xs text-ink-secondary">{t("execution.sourceVersion")} · {item.source_experiment_id ?? item.parent_experiment_id}</p>}
+
           </li>)}
         </ul>
       </details>}

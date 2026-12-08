@@ -99,7 +99,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
 }
 
 export type TaskWirePrivateKeys = "quantRefs" | "quantJobs" | "professionalTask" | "nativeExecution" | "resumeCursors" | "lastInstanceId" | "handedMessages" | "appliedCompactionId" | "contextFloor" | "lastContextModel" | "surfaceSource" | "askedAt";
-export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel";
+export type TaskWireDerivedKeys = "surfaceAuto" | "followsBotModel" | "executionSummary";
 export type TaskWireProjection = Pick<TaskRecord, Exclude<keyof TaskRecord, TaskWirePrivateKeys>> & Pick<WireTask, TaskWireDerivedKeys>;
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type AssertSameKeys<A, B> = [keyof A] extends [keyof B] ? ([keyof B] extends [keyof A] ? true : never) : never;
@@ -112,6 +112,19 @@ export function toWireTask(task: TaskRecord, botModel: ModelSelection): WireTask
     appliedCompactionId: _appliedCompactionId, contextFloor: _contextFloor, lastContextModel: _lastContextModel,
     surfaceSource, askedAt: _askedAt, ...stored } = task;
   const wire: WireTask = { ...stored, modelSelection: structuredClone(task.modelSelection ?? botModel), followsBotModel: task.modelSelection === undefined };
+  const plan = _nativeExecution ?? _professionalTask?.executionPlan;
+  const receipt = _professionalTask;
+  if (plan || receipt) wire.executionSummary = {
+    level: plan?.level ?? "L1",
+    difficulty: plan?.difficulty ?? receipt!.complexity,
+    ...(plan?.engine ? { engine: plan.engine } : {}),
+    ...(plan?.selection || receipt?.selection ? { selection: structuredClone(plan?.selection ?? receipt!.selection) } : {}),
+    ...(receipt ? { state: receipt.state, ...(receipt.actualModel ? { actualModel: receipt.actualModel } : {}),
+      ...(receipt.terminalUsage ? { usage: structuredClone(receipt.terminalUsage) } : {}) } : {}),
+    ...(receipt?.error && /^professional_[a-z0-9_]+$/.test(receipt.error) ? { error: receipt.error } : {}),
+    ...(plan?.fallbackFrom ? { fallbackFrom: plan.fallbackFrom } : {}),
+    ...(plan?.escalatedFrom ? { escalatedFrom: plan.escalatedFrom } : {}),
+  };
   return surfaceSource === "auto" && wire.surface !== undefined ? { ...wire, surfaceAuto: true } : wire;
 }
 

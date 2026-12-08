@@ -17,7 +17,7 @@ JOB_FIELDS = """
 
 def list_research_jobs(owner_id, account_id):
     with read_engine().connect() as connection:
-        require_owned_account(account_id, owner_id, connection=connection)
+        require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         rows = connection.execute(text(f'''
             SELECT {JOB_FIELDS} FROM adaptive_strategy_research_jobs
             WHERE owner_id = :owner AND account_id = :account
@@ -29,7 +29,7 @@ def list_research_jobs(owner_id, account_id):
 def research_job_detail(owner_id, account_id, job_id):
     parameters = {'owner': owner_id, 'account': account_id, 'job': job_id}
     with read_engine().connect() as connection:
-        require_owned_account(account_id, owner_id, connection=connection)
+        require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         job = connection.execute(text(f'''
             SELECT {JOB_FIELDS}, owner_id, request, result, result -> 'candidates' AS candidates,
                    result -> 'report' -> 'segments' -> 'rolling_replay' -> 'metrics' AS metrics,
@@ -50,7 +50,8 @@ def research_job_detail(owner_id, account_id, job_id):
         if job is None:
             raise HTTPException(404, 'Research job not found')
         resume = None
-        if job['native'] and job['research_mode'] == 'AI_PYTHON' and job['state'] == 'FAILED':
+        if (job['native'] and job['research_mode'] == 'AI_PYTHON' and job['state'] == 'FAILED'
+                and job['request'].get('market_type','CRYPTO') == 'CRYPTO'):
             from services.research_python_workflow import resume_status
 
             resume = resume_status(connection, job)
@@ -62,8 +63,9 @@ def research_job_detail(owner_id, account_id, job_id):
             ORDER BY seq
         '''), parameters).mappings().all()
         experiments = connection.execute(text('''
-            SELECT id, strategy_version_id, state, error_code, code_sha256,
-                   dataset_sha256, wall_seconds, created_at, finished_at
+            SELECT id, strategy_version_id, state, error_code, code_sha256, parent_experiment_id,
+                   dataset_sha256, wall_seconds, created_at, finished_at,
+                   artifact_manifest_json -> 'capability' ->> 'schema_version' AS capability_version
             FROM adaptive_research_experiments WHERE job_id = :job AND account_id = :account
             ORDER BY created_at, id
         '''), parameters).mappings().all()
@@ -71,5 +73,25 @@ def research_job_detail(owner_id, account_id, job_id):
     records = ([{key: row.get(key) for key in ('strategy_version_id', 'evaluation_id', 'status', 'state')}
                 for row in candidates if isinstance(row, dict)] if isinstance(candidates, list) else [])
     item = {key: value for key, value in job.items() if key not in {'owner_id', 'request', 'result'}}
+    saved = job['result'] or {}
+    report = saved.get('report') or {}
+    executed = {row['experiment_id']:row for row in (saved.get('experiments') or []) if isinstance(row,dict) and row.get('experiment_id')}
+    equity = report.get('experiment') or {}
+    if equity.get('experiment_id'):
+        executed[equity['experiment_id']] = equity
+    projected = []
+    for row in experiments:
+        evidence = executed.get(row['id'],{})
+        receipt = evidence.get('source_execution') or {}
+        plan = receipt.get('execution_plan') or {}
+        selection = plan.get('selection') or {}
+        projected.append({**dict(row),
+            'execution_level':evidence.get('execution_level'),
+            'source_mode':evidence.get('source_mode'),
+            'source_experiment_id':evidence.get('source_experiment_id'),
+            'source_execution':{'engine':plan.get('engine'),'difficulty':plan.get('difficulty'),
+                'selected_model':receipt.get('selected_model'),'actual_model':receipt.get('actual_model'),
+                'effort':selection.get('variant') or selection.get('effort'),
+                'charged_tokens':receipt.get('charged_tokens'),'usage_accounting':receipt.get('usage_accounting')} if receipt else None})
     return {**item, 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
-            'experiments': [dict(row) for row in experiments]}
+            'experiments': projected}

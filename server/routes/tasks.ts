@@ -243,7 +243,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       if (execution?.selection) store.patchTask(bot.id, task.threadId, { modelSelection: execution.selection, nativeExecution: execution });
       madeThread(bot.id, task.threadId);
-      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection), ...(execution ? { execution } : {}) } satisfies TaskResponse & { execution?: ExecutionPlan });
+      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(store.taskByThread(bot.id, task.threadId) ?? task, store.bot(bot.id)!.modelSelection), ...(execution ? { execution } : {}) } satisfies TaskResponse & { execution?: ExecutionPlan });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
     if (m && method === "POST") {

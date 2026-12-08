@@ -157,13 +157,18 @@ export function resolveResearchRevision(previous: ExecutionPlan, previousTask: s
 
 /** A saved instruction alone is not evidence. Require a current, enabled, deterministic workflow
  * and a successful execution of its exact content revision in the same Agent's existing history. */
-export function verifiedWorkflowCapability(botId: string, capability: NonNullable<ExecutionIntent["capability"]>, history: RunHistory, root?: string): boolean {
+export function deterministicWorkflow(workflow: import("../shared/skill-burger/format.ts").Workflow): boolean {
+  return !workflow.steps.some(step => step.kind === "ai" || step.kind === "delegate" || step.kind === "computer" ||
+    step.where === "yourComputer" || (step.kind === "decide" && (!step.rules?.length || !step.otherwise)) ||
+    (step.check && (step.check === true || !step.check.rule)));
+}
+
+export function verifiedWorkflowCapability(botId: string, capability: NonNullable<ExecutionIntent["capability"]>, history: Pick<RunHistory, "list">, root?: string): boolean {
   if (librarySkillOptOuts(botId).has(capability.name)) return false;
   const listed = listWorkflowSkills(root).find(skill => skill.name === capability.name && skill.sha256 === capability.version);
   const found = listed && findWorkflowSkill(botId, capability.name, root);
   if (!found || found.sha256 !== capability.version) return false;
-  if (found.workflow.steps.some(step => step.kind === "ai" || step.kind === "delegate" || step.kind === "computer" ||
-      (step.kind === "decide" && (!step.rules?.length || !step.otherwise)))) return false;
+  if (!deterministicWorkflow(found.workflow)) return false;
   return history.list(capability.name, new Set([botId])).some(run => run.sha256 === capability.version &&
     run.status === "ok" && run.steps.length === found.workflow.steps.length &&
     run.steps.every(step => ["done", "skipped", "not_taken"].includes(step.state)));

@@ -98,7 +98,11 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   steps: Array<{ id: string; seq: number; step_type: string; status: string; error_code: string | null;
     task_id?: string | null; selected_model?: string | null; experiment_id?: string | null; charged_tokens?: string | null }>;
   experiments: Array<{ id: string; state: string; strategy_version_id: string | null; error_code: string | null;
-    code_sha256: string; dataset_sha256: string }>;
+    code_sha256: string; dataset_sha256: string; parent_experiment_id?: string | null;
+    capability_version?: string | null; execution_level?: string | null; source_mode?: string | null;
+    source_experiment_id?: string | null; source_execution?: { engine?: string | null; difficulty?: string | null;
+      selected_model?: string | null; actual_model?: string | null; effort?: string | null;
+      charged_tokens?: number | null; usage_accounting?: string | null } | null }>;
   candidates: Array<{ strategy_version_id: string | null; evaluation_id: string | null;
     status: string | null; state: string | null }>;
 }
@@ -138,5 +142,5 @@ export interface QuantPythonDetail {
   result_summary_json: Record<string, unknown>;
   context: Record<string, unknown>;
   previews: Record<string, string | null>;
-  artifact_manifest_json: { artifacts?: Array<{ name: string; sha256: string; bytes: number }> };
+  artifact_manifest_json: { artifacts?: Array<{ name: string; sha256: string; bytes: number }>; capability?: {schema_version: string; market_type: string; input_signature: string} };
 }
