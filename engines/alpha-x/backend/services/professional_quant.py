@@ -55,6 +55,15 @@ def binding(role, market_type='CRYPTO'):
     return endpoint.geturl(), token
 
 
+def research_service_headers(url):
+    # The existing internal service credential is never forwarded to a remote endpoint.
+    endpoint = urlsplit(url)
+    token = os.getenv('QUANT_ENGINE_TOKEN', '').strip()
+    if endpoint.scheme == 'http' and endpoint.hostname in {'localhost','127.0.0.1','::1'} and token:
+        return {'X-Quant-Research-Token': token}
+    return {}
+
+
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
                      on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None, research_input=None):
     market_type = 'CRYPTO'
@@ -76,6 +85,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 {'role': 'user', 'content': canonical_json(facts)}]
     with Session() as session:
         session.headers.update(Authorization='Bearer ' + token)
+        if research_input:
+            session.headers.update(research_service_headers(url))
 
         def exchange(method, **values):
             check_budget()
@@ -95,7 +106,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_INVALID')
             return payload
 
-        capabilities = exchange('GET', params={'capabilities': '1', **({'execution':'research_code'} if research_input else {})})
+        capabilities = exchange('GET', params={'capabilities': '1', **({'execution':'research_code', **({'difficulty':research_input['difficulty']} if research_input.get('difficulty') else {})} if research_input else {})})
         model = capabilities.get(tier, {})
         if (capabilities.get('role') != role or model.get('available') is not True
                 or capabilities.get('market_type', 'CRYPTO') != market_type):

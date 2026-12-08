@@ -5,7 +5,7 @@ from requests import Session
 from requests.exceptions import RequestException
 
 from services.evidence_hash import digest
-from services.professional_quant import PROTOCOL, binding, run_professional
+from services.professional_quant import PROTOCOL, binding, run_professional, research_service_headers
 from services.research_budget import check_budget, deadline
 
 
@@ -15,6 +15,8 @@ def _lookup(dispatch, business):
         raise ValueError('RESEARCH_ORIGINAL_ENDPOINT_UNAVAILABLE')
     with Session() as session:
         session.headers.update(Authorization='Bearer ' + token)
+        if dispatch.get('research_input'):
+            session.headers.update(research_service_headers(url))
         while True:
             try:
                 check_budget()

@@ -139,6 +139,7 @@ export interface ProfessionalTaskRecord {
   actualModel?: string;
   executionMode?: "bot_turn" | "direct" | "native";
   researchInput?: ResearchInput;
+  researchService?: true;
   executionPlan?: ExecutionPlan;
   businessRef?: ProfessionalRequest["business_ref"];
   scope?: ProfessionalRequest["scope"];

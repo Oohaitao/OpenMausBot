@@ -681,7 +681,7 @@ function mutatingPublicRoute(method: string, path: string): boolean {
     path !== "/api/pair";
 }
 
-function secureTokenMatch(actual: string | undefined, expected: string): boolean {
+export function secureTokenMatch(actual: string | undefined, expected: string): boolean {
   if (!actual || !expected) return false;
   const left = Buffer.from(actual);
   const right = Buffer.from(expected);

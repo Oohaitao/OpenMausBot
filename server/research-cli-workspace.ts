@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, readFileSync, chmodSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, readFileSync, chmodSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { CLI_DIFFICULTIES } from "../shared/agent-cli-config.ts";
 
 export const researchInputSchema = z.strictObject({
   dataset_id: z.uuid(), data_hash: z.string().regex(/^[a-f0-9]{64}$/),
   account_id: z.number().int().positive(), training_cutoff: z.number().int().positive(),
-});
+  difficulty: z.enum(CLI_DIFFICULTIES).optional(),
+  previous_task_id: z.string().regex(/^[\w-]{1,128}$/).optional(),
+  previous_code_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).refine(value => Boolean(value.previous_task_id) === Boolean(value.previous_code_hash));
 export type ResearchInput = z.infer<typeof researchInputSchema>;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -41,4 +45,12 @@ export function researchSource(cwd: string, input: ResearchInput): string {
   if (!existsSync(file) || !lstatSync(file).isFile() || lstatSync(file).size === 0 || lstatSync(file).size > 30000)
     throw new Error("professional_research_source_missing");
   return readFileSync(file, "utf8");
+}
+
+/** A correction gets a writable copy of the verified previous source; the original receipt is immutable. */
+export function stageResearchRevision(cwd: string, input: ResearchInput, code: string) {
+  const raw = Buffer.from(code, "utf8");
+  if (!input.previous_code_hash || raw.length === 0 || raw.length > 30000 || hash(raw) !== input.previous_code_hash)
+    throw new Error("professional_research_previous_source_invalid");
+  writeFileSync(join(cwd, "research.py"), raw, { mode: 0o600, flag: "wx" });
 }

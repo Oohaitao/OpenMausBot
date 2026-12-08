@@ -44,6 +44,8 @@
 - 独立 `backend/matching_worker.py` 每 15 秒读取自动匹配开启的影子账户和标的，复用原生匹配发布、闭合周期、Redis 账户锁及数据库已有周期证据。启动前需完成旧匹配器归属交接。项目监控显示其独立 Redis 心跳。不会执行影子成交或实盘订单。
 - `QUANT_PROFESSIONAL_BINDINGS` 由私有引擎环境注入，值为以现有稳定角色 ID 为键的 JSON，例如 `{"research":{"url":"http://127.0.0.1:7655/hooks/api/bots/research-bot/professional-tasks","token":"<secret>"}}`。URL 中的机器人标识和密钥来自该机器人已有的 Professional Task 配置。密钥保存在服务的凭据配置中。非本机地址使用 HTTPS。
 
+- 原生 CLI 研究任务部署：Node 主服务与研究 Worker 必须使用同一个已有 `QUANT_ENGINE_TOKEN`、同一个 `RESEARCH_ARTIFACT_ROOT`（绝对路径）。保留原有 Bot API key；`QUANT_PROFESSIONAL_BINDINGS` 的根级 `research` 对应加密，`US_EQUITY.research` 对应美股。完整 CLI 研究使用直连的本机 HTTP hooks 地址，不通过对外代理；无需为研究机器人打开通用 actsAsOwner。先在设置 → AI → CLI 能力配置保存实际登录账户的普通、中等、复杂档位，检查两 CLI 可用性、目录及实际工作区权限，再执行隔离研究验收。不要把现有凭据复制到源码、模型提示或日志。
+
 ## 宏观情报与信号中心
 
 - `backend/news_worker.py` 从已有 `system_configs` 的新闻源配置采集 RSS、CryptoPanic 和 Finnhub，写入 PostgreSQL `news_articles` 并镜像到 ClickHouse `market_news`。原生宏观页面同时呈现新闻筛选、摘要引用、定时任务回执、新闻因子及闭合 UTC 小时的主动成交和大单统计。

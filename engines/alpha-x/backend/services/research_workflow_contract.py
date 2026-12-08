@@ -44,6 +44,10 @@ class ExperimentSelection(Strict):
     new_script_reason: str | None = Field(default=None, min_length=1, max_length=1000)
 
 
+class ExperimentSelectionV4(ExperimentSelection):
+    cli_difficulty: Literal['normal', 'medium', 'complex'] = 'complex'
+
+
 class ExperimentCode(Strict):
     code: str = Field(min_length=1, max_length=30000)
 

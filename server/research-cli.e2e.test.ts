@@ -7,7 +7,7 @@ import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 it("uses the real professional HTTP entry and CLI driver for a frozen research artifact", async () => {
-  const fixture = await launchVerificationServer({ ...process.env, FAKE_CODEX_RESEARCH_SOURCE: "1", FAKE_CODEX_EFFORTS: "1" }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
+  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_QUANT_RESEARCH: "1", FAKE_CODEX_RESEARCH_SOURCE: "1", FAKE_CODEX_EFFORTS: "1" }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
   try {
     const { url, dataDir } = fixture.info;
     const api = async (method: string, path: string, body?: unknown) => {
@@ -22,6 +22,7 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
     const selection = { ...agent, effort: "high" as const };
     const config = emptyCliExecutionConfig();
     config.engines.codex.complex = selection;
+    config.engines.codex.medium = { ...agent, effort:"medium" };
     config.fallback = false;
     await api("PUT", "/api/config", { cliExecution: config });
     const bot = (await api("POST", "/api/bots", { name: "Research proof", modelSelection: agent })).bot;
@@ -36,8 +37,8 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
     const enabled = await api("POST", "/api/bots/"+bot.id+"/bot-api", {enabled:true});
     const endpoint = enabled.url.replace(/messages$/,"professional-tasks");
     const headers = { authorization: "Bearer "+enabled.key, "content-type":"application/json" };
-    const call = async (query: string, body?: unknown) => {
-      const res = await fetch(endpoint+query,{ headers, method: body===undefined?"GET":"POST", ...(body===undefined?{}:{body:JSON.stringify(body)}) });
+    const call = async (query: string, body?: unknown, service = false) => {
+      const res = await fetch(endpoint+query,{ headers: {...headers,...(service?{"x-quant-research-token":"fixture-research-service-only"}:{})}, method: body===undefined?"GET":"POST", ...(body===undefined?{}:{body:JSON.stringify(body)}) });
       return {status:res.status,body:await res.json() as any};
     };
     expect((await call("?capabilities=1&execution=research_code")).status).toBe(403);
@@ -63,5 +64,40 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
     expect(readFileSync(join(dir,"dataset.json"),"utf8")).toBe('{"bars":[{"close":42}]}');
     await api("POST","/api/bots/"+bot.id+"/bot-api/acts-as-owner",{enabled:false});
     expect((await receipt()).status).toBe(403);
+    // The existing local service identity is not a general owner grant.
+    const serviceCaps = await call("?capabilities=1&execution=research_code",undefined,true);
+    expect(serviceCaps.body.complex).toMatchObject({available:true,model:selection.model});
+    const deniedProxy = await fetch(endpoint+"?capabilities=1&execution=research_code",{headers:{...headers,"x-quant-research-token":"fixture-research-service-only","x-forwarded-for":"203.0.113.1"}});
+    expect(deniedProxy.status).toBe(403);
+    const deniedToken = await fetch(endpoint+"?capabilities=1&execution=research_code",{headers:{...headers,"x-quant-research-token":"wrong"}});
+    expect(deniedToken.status).toBe(403);
+    const serviceRequest = {...request,task_id:"native-service-research"};
+    const serviceStart = await call("",serviceRequest,true);
+    expect([200,202]).toContain(serviceStart.status);
+    const serviceReceipt = () => call("?task_id="+serviceRequest.task_id,undefined,true);
+    await expect.poll(async()=> (await serviceReceipt()).body.state,{timeout:hostTimeout(15000)}).toBe("completed");
+    const serviceResult=await serviceReceipt();
+    expect(serviceResult.body.result).toEqual({code:'result = {"fixture": True}'});
+    expect((await call("?task_id="+serviceRequest.task_id)).status).toBe(403);
+    const final=JSON.parse(readFileSync(join(dataDir,"bots.json"),"utf8")).find((b:any)=>b.id===bot.id);
+    const serviceTask=final.tasks.find((t:any)=>t.threadId===serviceResult.body.thread);
+    expect(serviceTask.professionalTask.researchService).toBe(true);
+    expect(serviceTask.botApiAsOwner).not.toBe(true);
+    expect(final.modelSelection).toEqual(agent);
+    expect((await api("GET","/api/bots/"+bot.id+"/bot-api")).actsAsOwner).toBe(false);
+    const medium = await call("?capabilities=1&execution=research_code&difficulty=medium",undefined,true);
+    expect(medium.body.complex).toMatchObject({available:true,execution_plan:{difficulty:"medium",selection:{...agent,effort:"medium"}}});
+    const correction = {...serviceRequest,task_id:"native-research-correction",
+      research_input:{...input,difficulty:"medium",previous_task_id:serviceRequest.task_id,
+        previous_code_hash:createHash("sha256").update(serviceResult.body.result.code).digest("hex")}};
+    expect((await call("",{...correction,business_ref:{...request.business_ref,id:randomUUID()}},true)).status).toBe(409);
+    expect((await call("",{...correction,research_input:{...correction.research_input,previous_code_hash:"0".repeat(64)}},true)).status).toBe(409);
+    expect([200,202]).toContain((await call("",correction,true)).status);
+    const corrected = () => call("?task_id="+correction.task_id,undefined,true);
+    await expect.poll(async()=> (await corrected()).body.state,{timeout:hostTimeout(15000)}).toBe("completed");
+    expect((await corrected()).body).toMatchObject({result:{code:'result = {"fixture": True, "repaired": True}'},
+      execution_plan:{difficulty:"medium"},selected_effort:"medium"});
+    expect(readFileSync(join(serviceTask.cwd,"research.py"),"utf8")).toBe(serviceResult.body.result.code);
+
   } finally { await fixture.close(); }
 },hostTimeout(60000));

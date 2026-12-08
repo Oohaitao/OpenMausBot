@@ -62,7 +62,8 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
         """),params).mappings().one_or_none()
         if previous:
             return {'experiment_id':previous['id'],'state':previous['state'],'reused':True,
-                    'result':previous['result_summary_json'],'error_code':previous['error_code']}
+                    'result':previous['result_summary_json'],'error_code':previous['error_code'],
+                    'diagnostic':(previous['artifact_manifest_json'] or {}).get('diagnostic',{})}
         if parent_id is not None:
             parent = connection.execute(text("""
                 SELECT e.id FROM adaptive_research_experiments e
@@ -124,7 +125,8 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
         """), {'id':params['id'],'state':state,'error':error,'exit_code':exit_code,
               'result':canonical_json(result),'manifest':canonical_json(manifest),
               'wall':time.monotonic()-started,'finished':_utc()})
-    return {'experiment_id':params['id'],'state':state,'result':result,'error_code':error}
+    return {'experiment_id':params['id'],'state':state,'result':result,'error_code':error,
+            **({'diagnostic':manifest.get('diagnostic',{})} if error else {})}
 
 
 def prepare_equity_experiment(job, request, snapshot, features, prepared, *, store):

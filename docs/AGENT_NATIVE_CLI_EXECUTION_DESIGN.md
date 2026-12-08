@@ -445,7 +445,7 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-01 | 统一执行意图、内部任务契约及回执 | P0 | ChatGPT | 无 | IN_PROGRESS |
 | CLI-02 | 复用完整 Codex 会话、真实文件与命令执行 | P0 | Codex | 01、04 | IN_PROGRESS |
 | CLI-03 | 复用完整 AGY 会话、真实文件与命令执行 | P0 | Codex | 01、04、36 | IN_PROGRESS |
-| CLI-04 | 复用任务目录、冻结数据及产物 | P0 | ChatGPT | 01 | IN_PROGRESS |
+| CLI-04 | 复用任务目录、冻结数据及产物 | P0 | ChatGPT | 01 | CODE_DONE |
 | CLI-05 | 启停、取消、接续、实际日志/用量及预算 | P0 | Codex | 02、03、04 | IN_PROGRESS |
 | CLI-06 | 既有数据、因子、Python、平台回测能力接入 | P0 | ChatGPT | 01、04、15 | IN_PROGRESS |
 | CLI-07 | GBrain 四层记忆读写与任务上下文 | P0 | ChatGPT | 01、04 | IN_PROGRESS |
@@ -467,13 +467,13 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-23 | 实际模型供应商与可配置 CLI 亲和 | P0 | ChatGPT | 01、33、35 | CODE_DONE |
 | CLI-24 | Grok 任务类型路由，AGY 默认兜底 | P0 | ChatGPT | 23 | CODE_DONE |
 | CLI-25 | 已登录 CLI、模型、额度及并发可用性 | P0 | Codex | 02、03 | IN_PROGRESS |
-| CLI-26 | 备用引擎有界切换及工作区接续 | P0 | Codex | 05、23、24、25、27 | DESIGN_READY |
+| CLI-26 | 备用引擎有界切换及工作区接续 | P0 | Codex | 05、23、24、25、27 | IN_PROGRESS |
 | CLI-27 | 原 Agent 身份、任务上下文及记忆保持 | P0 | ChatGPT | 01、04、07、23 | IN_PROGRESS |
 | CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | CODE_DONE |
 | CLI-29 | 普通/中等/复杂任务难度识别，独立于 L0～L3 | P0 | ChatGPT | 01 | CODE_DONE |
 | CLI-30 | 依据真实能力缺口的有界模型/强度升级 | P0 | Codex | 05、28、29、32 | DESIGN_READY |
 | CLI-31 | 动态模型 variants 到实际 CLI/推理参数映射 | P0 | Codex | 35 | IN_PROGRESS |
-| CLI-32 | 同/跨模型升级时保留任务成果并真实接续 | P0 | Codex | 05、27、31 | DESIGN_READY |
+| CLI-32 | 同/跨模型升级时保留任务成果并真实接续 | P0 | Codex | 05、27、31 | IN_PROGRESS |
 | CLI-33 | 统一模型配置真源与 Agent 对话持久默认解析 | P0 | ChatGPT | 01 | CODE_DONE |
 | CLI-34 | 移除专业任务独立模型/强度/引擎绑定，兼容旧回执 | P0 | ChatGPT | 33 | CODE_DONE |
 | CLI-35 | 复用全部实时可用模型及思考档位目录、刷新与状态 | P0 | Codex | 33 | CODE_DONE |
@@ -558,6 +558,16 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 验证：TypeScript 类型检查通过；最新 6 组 Vitest 321 通过/1 跳过，另外先前 5 组 39 通过（有重叠，不相加）；70 项 Python 回归全部通过。新增 research-cli.e2e.test.ts 启动真实隔离 HTTP 服务及仓库 Codex fixture 驱动，覆盖原有 owner grant、实际研究输入文件、真实工作区源文件回传、重复请求、默认模型保持、输入篡改拒绝及撤销授权后的访问拒绝。此处 CLI 是合成测试驱动，不是真实云端模型；尚无 AGY/Worker/真实双市场回测端到端通过证据。生产服务未部署、未改账号权限、未写交易/研究数据。
 - P0 剩余父任务仍按真实缺口标记 IN_PROGRESS 或 DESIGN_READY：CLI-01/02/03/04/05/06/07/08/09/11/15/16/17/18/19/20/25/26/27/30/31/32/38 等。下一批以专用可信内部研究执行路径、真实双 CLI 验收、已验证能力 L0 直接运行、四层记忆与实际失败接续为主，不再重复新增通用框架。
 
+### 12.9 P0-A/D 集中收口：可信研究服务入口、三难度与失败源码接续
+
+- 复用原有 Professional Task HTTP 入口和已经部署在 Node/量化 Worker 两侧的 QUANT_ENGINE_TOKEN。专用研究请求仍须原 Bot API key、research 角色绑定及本机非代理 HTTP；Worker 只向 HTTP loopback 地址发送服务凭据。该凭据不打开 Bot API 的通用 actsAsOwner，不用于普通外部消息。任务记录 researchService 标志，仅内部研究运行期间使用原生 CLI 工作能力；保持原 Ask 审批及本机工作区，限制业务工具、连接器和远程计算机，不扩展实盘权限。原显式 owner 路径兼容。普通推理、原外部 API 不改变。
+- 新冻结上下文 script_selection_contract=4：研究规划选择 cli_difficulty（normal/medium/complex），两市场均将难度传到统一 CLI 资源解析；professional complexity 仍表示原模型调用预算，不引入重复模型配置。旧冻结上下文和 pending 哈希兼容。未选难度时保留原 complex 兼容默认，不写死模型名称。
+- 加密研究中已确认的代码/结果契约失败可携带同一 job、account、dataset/hash 的 previous_task_id 和 previous_code_hash。Node 从既有已完成源码回执复制实际版本到新任务的 research.py，前次任务文件及冻结数据保持不变；跨研究任务或哈希不符不允许接续。失败诊断沿用实验回执和 journal。运行时不可用等运维失败不误判为代码缺陷。新任务仍按现有资源可用性及首选/备用配置路由，具备源码跨资源接续的基础；真实 AGY、运行中切换、模型自动升档和美股完整多轮失败修正仍未验收/完成。
+- CLI-04 源码完成：真实隔离 HTTP/文件工作区验证已覆盖冻结输入、源版本复制、旧成果不变、当前成果回传；CLI-26/32 进入 IN_PROGRESS。完整 session 恢复、跨引擎实际执行、用量/预算、L0 自动能力、GBrain 四层、历史模型迁移等仍按原父任务状态保留；不增加父任务。
+- 验证：TypeScript 类型检查通过；5 组 42 项 Node 定向测试、72 项 Python 回归测试全部通过。隔离服务 E2E 使用仓库 Codex fixture 驱动，验证无通用 owner 授权的本机服务请求、错误凭据和代理请求拒绝、实际中等档位选择、真实源码文件复制及修订、原始成果保持。未调用真实云模型或生产交易/研究任务。
+- 部署核查（只读）：Node 与 Worker 现有 QUANT_ENGINE_TOKEN 均已配置且一致；Node 未配置 RESEARCH_ARTIFACT_ROOT，Worker 使用 /var/lib/openmausbot/quant-research-experiments；当前运行中的 research Worker 的 QUANT_PROFESSIONAL_BINDINGS 根键仅 US_EQUITY，缺加密 research 角色映射；全局 CLI 档位仍需实际保存。部署前须给两服务设置同一现有数据根目录并补齐原角色绑定，核对 AGY 运行版本及用户原模型选择。不修改现有生产服务环境和账号授权。本批未部署。
+- 下一集中任务：CLI-15/16/17/18/19 的成熟能力注册、参数化及无模型 L0 实际调度；CLI-07/20 的真实分层知识读写和远期归纳；CLI-05/26/30/32 的实际取消、失败后有界升档/跨资源接续及使用量；CLI-38 的配置迁移验收。以实际业务结果为完成标准。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
@@ -606,3 +616,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-08 05:29 UTC | ChatGPT | 原生执行第一批：start_thread 消费执行意图，L2 使用原协调器自有线程、模型快照及结果回传 | IN_PROGRESS: 01/02/03/04/05/11/16/27；195 项定向测试通过；真实云端验收受阻；未部署 |
 | 2026-12-08 05:50 UTC | ChatGPT | 量化研究第一批：双市场源代码版本选择与复用、提前冻结美股 Python 数据、现有记忆增加版本引用 | IN_PROGRESS: 06/07/08/09/17/20；69 项 Python 测试、真实合成数据子进程复用；量化完整 CLI 未接入、未部署 |
 | 2026-12-08 08:48 UTC | ChatGPT | P0 集中：研究 Worker 原生 CLI 桥接、冻结产物回执、其他供应商路由及记忆分层基础 | CLI-23 CODE_DONE；18/25 IN_PROGRESS；321 Node + 70 Python 通过；生产授权/资源未就绪，未部署 |
+| 2026-12-08 09:02 UTC | ChatGPT | P0-A/D：现有量化服务身份、研究三难度及失败源码版本接续 | CLI-04 CODE_DONE；26/32 IN_PROGRESS；42 Node、72 Python 通过；未部署 |

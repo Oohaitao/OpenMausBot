@@ -25,7 +25,7 @@ def _proof(job, result, workflow):
 
 def experiment_receipt(connection, job, pending):
     rows = connection.execute(text("""
-        SELECT id,state,error_code,result_summary_json,wall_seconds FROM adaptive_research_experiments
+        SELECT id,state,error_code,result_summary_json,wall_seconds,artifact_manifest_json FROM adaptive_research_experiments
         WHERE job_id=:id AND account_id=:account AND code_sha256=:code AND dataset_sha256=:dataset
           AND python_runtime_hash=:runtime ORDER BY created_at DESC LIMIT 2
     """), {'id': job['id'], 'account': job['account_id'], 'code': pending['code_hash'],
@@ -34,7 +34,8 @@ def experiment_receipt(connection, job, pending):
         return None
     row = rows[0]
     return {'experiment_id': row['id'], 'state': row['state'], 'error_code': row['error_code'],
-            'result': row['result_summary_json'], 'wall_seconds': row['wall_seconds'], 'reused': True}
+            'result': row['result_summary_json'], 'wall_seconds': row['wall_seconds'], 'reused': True,
+            **({'diagnostic':(row['artifact_manifest_json'] or {}).get('diagnostic',{})} if row['error_code'] else {})}
 
 
 def resume_status(connection, job):
