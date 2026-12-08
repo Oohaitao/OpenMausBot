@@ -7,7 +7,7 @@ from pydantic import Field, create_model
 
 from services.canonical_market.repository import MarketDataRepository
 from services.evidence_hash import digest
-from services.professional_quant import run_professional
+from services.professional_quant import run_professional, ResearchTerminalFailure
 from services.quant_memory import recall_research_memory
 from services.research_backtest import backtest
 from services.research_budget import check_budget
@@ -281,12 +281,42 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                         capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload))
                     if not parent:
                         experiment.update(source_mode='NATIVE_CLI',source_execution=source_receipt)
+                        from services.research_python_workflow import native_research_input, CONFIRMED_SOURCE_DEFECTS
+                        if experiment['state'] == 'FAILED' and experiment.get('error_code') in CONFIRMED_SOURCE_DEFECTS:
+                            first = experiment
+                            record('source_repair_previous_experiment',first)
+                            repair_input = native_research_input(manifest,job,{'cli_difficulty':generated.cli_difficulty},
+                                [first],escalation=True)
+                            remaining = snapshot['effective_budget']['token_budget'] - receipt['charged_tokens']
+                            repaired, repair_receipt = run_professional(
+                                'research','quant-equity-repair-' + job['id'],
+                                'Correct the previous research.py source using the actual Python failure evidence. '
+                                'Keep the same research plan and frozen input. Do not change strategy parameters. '
+                                'The platform independently executes the corrected code.',
+                                {'selected_strategy':payload,'dataset':facts['dataset'],
+                                 'failure':{'code':first['error_code'],'diagnostic':first.get('diagnostic',{})}},
+                                ExperimentCode.model_json_schema(),remaining,
+                                business_ref={'module':'quant','kind':'research_job','id':job['id']},
+                                owner_id=job['owner_id'],account_id=job['account_id'],instrument_id=request.instrument_id,
+                                research_input=repair_input)
+                            receipt = {**receipt,'source_repair_receipt':repair_receipt,
+                                       'charged_tokens':receipt['charged_tokens']+repair_receipt['charged_tokens']}
+                            record('professional_receipt',receipt)
+                            experiment = run_equity_experiment(job,request,snapshot,features,prepared,
+                                ExperimentCode.model_validate(repaired).code,parent_id=first['experiment_id'],
+                                frozen=frozen,store=store,capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload))
+                            experiment.update(source_mode='NATIVE_CLI_REVISION',source_execution=repair_receipt,
+                                              previous_failed_experiment_id=first['experiment_id'])
                     if experiment['state'] != 'COMPLETED':
                         return {**unavailable, 'reason': experiment.get('error_code') or 'EQUITY_PYTHON_EXPERIMENT_FAILED',
                                 'experiment': experiment}, receipt
         else:
             payload = request.strategy
         draft = StrategyDSL.model_validate(payload)
+    except ResearchTerminalFailure as failure:
+        record('professional_receipt',{**(receipt or {}),'native_failure_receipt':failure.receipt,
+            'charged_tokens':(receipt or {}).get('charged_tokens',0)+failure.receipt['charged_tokens']})
+        raise
     finally:
         registered_names.reset(token)
     if (draft.market_type != 'US_EQUITY' or draft.account_id != request.account_id or draft.instrument_id != request.instrument_id

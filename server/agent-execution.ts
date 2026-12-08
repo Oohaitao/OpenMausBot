@@ -32,6 +32,9 @@ export type ExecutionPlan = {
   engine?: CliEngine;
   preferredEngine?: CliEngine;
   fallbackFrom?: CliEngine;
+  revisionOf?: string;
+  escalationUsed?: boolean;
+  escalatedFrom?: CliDifficulty;
   capability?: { name: string; version: string };
   blocked?: string;
 };
@@ -121,6 +124,35 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
     return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, selection: structuredClone(backup) };
   }
   return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
+}
+
+/** Correct a confirmed source defect using the prior attempt's identity.
+ * At most one automatic tier upgrade per revision chain; all resources come from saved configuration. */
+export function resolveResearchRevision(previous: ExecutionPlan, previousTask: string, deps: RouterDeps): ExecutionPlan {
+  const engine = previous.engine;
+  const base: ExecutionPlan = { level: "L2", agentSelection: structuredClone(previous.agentSelection),
+    difficulty: previous.difficulty, reason: "research_source_revision", revisionOf: previousTask,
+    escalationUsed: previous.escalationUsed === true, preferredEngine: engine };
+  if (!engine || !previous.selection) return { ...base, blocked: "cli_previous_selection_unavailable" };
+  const alternate = engine === "codex" ? "agy" : "codex";
+  const sameSelection = (selection: ModelSelection) => selection.instanceId === previous.selection!.instanceId &&
+    selection.model === previous.selection!.model && selection.effort === previous.selection!.effort && selection.variant === previous.selection!.variant;
+  const select = (candidate: CliEngine, difficulty: CliDifficulty, upgrade: boolean): ExecutionPlan | undefined => {
+    const selection = deps.config.engines[candidate][difficulty];
+    if (!selection || cliUnavailable(candidate, selection, deps) || (upgrade && sameSelection(selection))) return undefined;
+    return { ...base, difficulty, engine: candidate, selection: structuredClone(selection),
+      ...(candidate !== engine ? { fallbackFrom: engine } : {}),
+      ...(upgrade ? { reason: "confirmed_source_defect_escalation", escalatedFrom: previous.difficulty, escalationUsed: true } : {}) };
+  };
+  if (deps.config.escalation && !base.escalationUsed) {
+    for (const difficulty of CLI_DIFFICULTIES.slice(CLI_DIFFICULTIES.indexOf(previous.difficulty) + 1)) {
+      const next = select(engine, difficulty, true) ?? (deps.config.fallback ? select(alternate, difficulty, true) : undefined);
+      if (next) return next;
+    }
+  }
+  return select(engine, previous.difficulty, false) ??
+    (deps.config.fallback ? select(alternate, previous.difficulty, false) : undefined) ??
+    { ...base, blocked: cliUnavailable(engine, deps.config.engines[engine][previous.difficulty], deps) ?? "cli_revision_resource_unavailable" };
 }
 
 /** A saved instruction alone is not evidence. Require a current, enabled, deterministic workflow

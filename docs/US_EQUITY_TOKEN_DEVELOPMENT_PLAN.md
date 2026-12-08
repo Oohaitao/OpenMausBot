@@ -859,4 +859,6 @@ OpenMausBot
 
 | 2026-12-08 09:50 UTC | ChatGPT | CLI 专项 P0-B/C | 原实验归档注册能力版本，双市场显式 capability_experiment_id 参数复用；独立 holdout 长期记忆及远期证据归纳。75 Python 通过，TypeScript 类型检查及实际合成数据子进程验证；详见 §12.10。未部署，GBrain 真实投递待验收。 |
 
+| 2026-12-08 10:41 UTC | ChatGPT | CLI 专项 P0-D | 实际源码错误触发有界升档、同一冻结输入的美股一次修复、终态用量记账；真实 GBrain 只读请求成功但无匹配事实。43 Node、76 Python 通过，详见 §12.11；未部署。 |
+
 后续所有开发者使用实际 UTC 时间追加简明记录。所有工作最终合并 main。本文件是协作约定，不是外部 Agent 已经启动或真实业务已经运行的证明。

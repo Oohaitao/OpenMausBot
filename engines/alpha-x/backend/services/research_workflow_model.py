@@ -5,7 +5,7 @@ from requests import Session
 from requests.exceptions import RequestException
 
 from services.evidence_hash import digest
-from services.professional_quant import PROTOCOL, binding, run_professional, research_service_headers
+from services.professional_quant import PROTOCOL, binding, run_professional, research_service_headers, native_research_receipt, ResearchTerminalFailure
 from services.research_budget import check_budget, deadline
 
 
@@ -47,6 +47,9 @@ def _lookup(dispatch, business):
             if receipt.get('state') == 'running':
                 time.sleep(.5)
                 continue
+            if dispatch.get('research_input') and receipt.get('state') in ('completed','failed'):
+                result = native_research_receipt(receipt)
+                return receipt['result'],{**result,'recovered':True}
             if receipt.get('state') != 'completed':
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if receipt.get('state') == 'needs_approval' else 'FAILED'))
             usage = receipt.get('usage')
@@ -81,26 +84,35 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
     context_hash = digest({'facts': facts, 'instructions': instructions, 'schema': wire})
     if research_input:
         context_hash = digest({'context_hash':context_hash,'research_input':research_input})
-    pending = wf.get('pending')
-    if pending:
-        if (pending.get('kind') != 'model' or pending['context_hash'] != context_hash
-                or pending['dispatch']['task_id'] != task):
-            raise ValueError('RESEARCH_CONTINUATION_CONTEXT_CHANGED')
-        output, receipt = _lookup(pending['dispatch'], business)
-    else:
-        endpoint, _ = binding('research')
+    try:
+        pending = wf.get('pending')
+        if pending:
+            if (pending.get('kind') != 'model' or pending['context_hash'] != context_hash
+                    or pending['dispatch']['task_id'] != task):
+                raise ValueError('RESEARCH_CONTINUATION_CONTEXT_CHANGED')
+            output, receipt = _lookup(pending['dispatch'], business)
+        else:
+            endpoint, _ = binding('research')
 
-        def dispatched(info):
-            dispatch = {**info, 'endpoint_hash': digest(endpoint)}
-            pending = {'kind': 'model', 'dispatch': dispatch, 'context_hash': context_hash,
-                       'started_at': time.time()}
-            journal.save('MODEL_DISPATCH', {'task_id': task, 'selected_model': info['model']},
-                workflow={'pending': pending},
-                updates={'professional_dispatch': info, 'usage': {**usage, 'calls': usage['calls'] + 1,
-                          'unconfirmed': True}})
+            def dispatched(info):
+                dispatch = {**info, 'endpoint_hash': digest(endpoint)}
+                pending = {'kind': 'model', 'dispatch': dispatch, 'context_hash': context_hash,
+                           'started_at': time.time()}
+                journal.save('MODEL_DISPATCH', {'task_id': task, 'selected_model': info['model']},
+                    workflow={'pending': pending},
+                    updates={'professional_dispatch': info, 'usage': {**usage, 'calls': usage['calls'] + 1,
+                              'unconfirmed': True}})
 
-        output, receipt = run_professional('research', task, instructions, facts, wire, available,
-                                         on_dispatch=dispatched, business_ref=business, research_input=research_input)
+            output, receipt = run_professional('research', task, instructions, facts, wire, available,
+                                             on_dispatch=dispatched, business_ref=business, research_input=research_input)
+    except ResearchTerminalFailure as failure:
+        evidence = failure.receipt
+        new_usage = {**journal.result['usage'],'unconfirmed':False,
+                     'budget_tokens_charged':usage['budget_tokens_charged']+evidence['charged_tokens']}
+        journal.save('MODEL_TERMINAL_FAILURE',{'task_id':evidence['task_id'],'error_code':str(failure),
+            'charged_tokens':evidence['charged_tokens']},workflow={'pending':None,'turn':wf['turn']+1,'answer':None},
+            updates={'professional_receipt':evidence,'usage':new_usage},allow_cancel=True)
+        raise
     new_usage = {**journal.result['usage'], 'unconfirmed': False,
                  'budget_tokens_charged': usage['budget_tokens_charged'] + receipt['charged_tokens']}
     journal.save('MODEL_RECEIPT', {k: receipt.get(k) for k in ('task_id','selected_model','charged_tokens')},

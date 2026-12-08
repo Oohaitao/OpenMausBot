@@ -471,7 +471,7 @@ Agent 自身模型与强度仍在 Agent 对话窗口选择，不移入 CLI 能�
 | CLI-27 | 原 Agent 身份、任务上下文及记忆保持 | P0 | ChatGPT | 01、04、07、23 | IN_PROGRESS |
 | CLI-28 | CLI 全局难度模型及思考强度配置 | P0 | ChatGPT | 33、35、31 | CODE_DONE |
 | CLI-29 | 普通/中等/复杂任务难度识别，独立于 L0～L3 | P0 | ChatGPT | 01 | CODE_DONE |
-| CLI-30 | 依据真实能力缺口的有界模型/强度升级 | P0 | Codex | 05、28、29、32 | DESIGN_READY |
+| CLI-30 | 依据真实能力缺口的有界模型/强度升级 | P0 | Codex | 05、28、29、32 | IN_PROGRESS |
 | CLI-31 | 动态模型 variants 到实际 CLI/推理参数映射 | P0 | Codex | 35 | IN_PROGRESS |
 | CLI-32 | 同/跨模型升级时保留任务成果并真实接续 | P0 | Codex | 05、27、31 | IN_PROGRESS |
 | CLI-33 | 统一模型配置真源与 Agent 对话持久默认解析 | P0 | ChatGPT | 01 | CODE_DONE |
@@ -577,6 +577,16 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 验证：75 项 Python 回归全部通过，TypeScript 类型检查通过。新增版本参数匹配及加密显式 L0 分支绕过初始模型的测试（调用边界 mock）、独立 holdout 证据与非重叠窗口归纳测试。实际非 root Python 子进程使用同一代码在两个合成数据集上得到均值 3 和 15，源码哈希相同、数据哈希不同、执行阶段零模型调用，数据库候选行使用 mock。正式数据库两个市场历史脚本查询成功但抽查符合条件的版本仍为 0；现有记忆 43 条（SUPPORTED 15、PROVISIONAL 28），没有 qualified 的已完成美股留出验证。读取 /etc/openmausbot/quant.env 时记忆开关关闭、GBrain MCP 地址未配置；未验证远程实际写入、未生成虚构验证记录。正式数据只读，未部署。
 - 下一集中范围：先完成通用 Skills/定时模板的 L0 自动执行及两市场真实能力闭环，继续四层记忆可靠远端写入/回读与远期知识持久化；同时收口 CLI-05/26/30/32 的实际取消、有限升级与跨资源接续，CLI-25/31/38 的真实资源配置/迁移。没有新增父任务。
 
+### 12.11 P0-D：有界源码修复、配置驱动升档及终态用量
+
+- 新冻结研究上下文 contract=6；保留旧 contract 1～5 及其 pending 上下文。现有 research_code 路径通过 previous_task_id / previous_code_hash / repair_failure 表示已确认的源码契约失败，capabilities 查询由原任务记录解析 revision_of，复用统一配置与模型目录。仅现有可信内部量化服务请求可触发此自动修复路由；保留已有手工源码接续兼容行为。不增加新服务、配置文件、队列或模型真源。
+- resolveResearchRevision 保留前次 Agent 身份、实际引擎及难度快照，消费全局 escalation / fallback 开关。仅确认代码语法、源码执行政策或结果契约失败可自动升档；通用进程失败可能是环境故障，不作为自动升档证据。选用用户配置且实际可用的后续难度资源，不选择未配置模型；同一修复链最多自动升档一次（escalationUsed 持久记录），同一前次任务仅允许派发一个自动修复任务。首选不可用时按现有备用开关选择已配置引擎，不盲目提升网络、登录、缺数据、配额或环境故障。保留原研究任务、冻结输入、源代码及独立运行回执，修复使用新尝试线程。真实运行中引擎故障的中断及跨 CLI 接续仍待完成，不宣称当前已实现全部运行期 fallback。
+- 加密新研究路径消费上述修复证据；美股新生成源码若平台真实实验产生明确源码契约错误，在原冻结数据、原研究定义和剩余预算内执行最多一次源码修复，并记录父实验及前次实际失败回执。旧源代码和数据不修改，仍由原 Python 执行器和平台回放验证。美股 Worker 完整故障恢复仍未完成。
+- native_research_receipt 区分真实供应商 input/output 用量和缺失时的 reservation estimate。终态失败、实际模型不匹配、预算超额保留实际回执和用量；加密既有 journal 记录 MODEL_TERMINAL_FAILURE、关闭已确认的 pending 并累计本轮用量，美股原 professional_receipt 保存失败证据和累计用量。传输不确定或等待授权仍不冒充已确认终态，不新增自动重派发。CLI-05/26/30/32 保持 IN_PROGRESS，尚缺真实双云模型、运行期取消与接续验收。
+- 验证：5 组 43 项 Node 定向测试及 76 项 Python 回归全部通过；最终 TypeScript 类型检查通过。真实隔离 HTTP 服务使用 Codex fixture 验证实际源文件接续、medium→complex 已配置档位、同一链不可重复升级、重复派发拒绝；备用引擎及开关用路由单测验证。未调用真实云端模型、未真实执行完整双市场修复工作流或正式交易。
+- 更正 §12.10 静态环境核查：实际运行中的 research/memory Worker 均启用 ADAPTIVE_MEMORY_ENABLED 且已有 GBrain MCP 地址；隔离只读调用真实 MCP recall 成功、返回 0 条匹配事实；业务层 CRYPTO 返回本地 5 条、US_EQUITY 返回本地 1 条，remote 均 NO_VISIBLE_MATCHES。本批未写远端记忆或修改权限；下一批须核对远端事实 ID/实体/来源及索引，完成真实回读。系统 Codex CLI 0.172.0、AGY 1.5.25；全局 CLI 档位仍为空、Node 共享产物根目录尚未配置、Worker 加密 research 绑定仍缺，待部署配置与真实执行验收。
+- 未新增父任务。下一集中范围优先解决上述现存环境缺口、真实双 CLI 执行与记忆召回；通用 Skills L0、定时模板和配置迁移仍在原任务台账。未部署。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
@@ -627,3 +637,4 @@ V1.2 用户确认 CLI 能力配置位于全局设置 AI 页最后、Agent 模型
 | 2026-12-08 08:48 UTC | ChatGPT | P0 集中：研究 Worker 原生 CLI 桥接、冻结产物回执、其他供应商路由及记忆分层基础 | CLI-23 CODE_DONE；18/25 IN_PROGRESS；321 Node + 70 Python 通过；生产授权/资源未就绪，未部署 |
 | 2026-12-08 09:02 UTC | ChatGPT | P0-A/D：现有量化服务身份、研究三难度及失败源码版本接续 | CLI-04 CODE_DONE；26/32 IN_PROGRESS；42 Node、72 Python 通过；未部署 |
 | 2026-12-08 09:50 UTC | ChatGPT | P0-B/C：已完成实验能力描述自动注册、双市场显式版本 L0 复用、独立验证记忆及远期证据引用 | IN_PROGRESS；75 项 Python、类型检查及真实合成子进程通过；GBrain 配置未就绪、未部署 |
+| 2026-12-08 10:41 UTC | ChatGPT | P0-D：配置驱动有界升档、双市场源码修复、终态用量与 GBrain 实际只读核查 | CLI-30 IN_PROGRESS；43 Node、76 Python 通过；远端事实未匹配，未部署 |

@@ -87,7 +87,7 @@ export interface BotApiHostDeps {
   professional?: {
     bindings(): ProfessionalBindings;
     researchService?(req: IncomingMessage): boolean;
-    researchPlan?(botId: string, tier: CliDifficulty): ExecutionPlan | undefined;
+    researchPlan?(botId: string, tier: CliDifficulty, revision?: { previous: ExecutionPlan; taskId: string }): ExecutionPlan | undefined;
     researchWorkspace?(botId: string, threadId: string): string;
     stopResearch?(botId: string, threadId: string): Promise<void>;
     checkSelection(selection: ModelSelection): boolean;
@@ -289,8 +289,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const receipt = professionalState(botId, task);
       return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
     }
-    const researchBinding = (original: ProfessionalBindings[string], tier: "normal" | "complex", difficulty: CliDifficulty = tier) => {
-      const plan = deps.professional?.researchPlan?.(botId, difficulty);
+    const researchBinding = (original: ProfessionalBindings[string], tier: "normal" | "complex", difficulty: CliDifficulty = tier, revision?: { previous: ExecutionPlan; taskId: string }) => {
+      const plan = deps.professional?.researchPlan?.(botId, difficulty, revision);
       if (!plan?.selection || plan.blocked || plan.level !== "L2") return { plan, model: undefined };
       const selection = plan.selection, budget = original[tier];
       return { plan, model: { ...budget, instance_id: selection.instanceId, model: selection.model,
@@ -319,8 +319,13 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           if (binding.role !== "research" || !ownerResearch()) return json(res, 403, { error: "professional_research_owner_required" });
           const difficulty = url.searchParams.get("difficulty");
           if (difficulty !== null && !CLI_DIFFICULTIES.includes(difficulty as CliDifficulty)) return json(res, 400, { error: "professional_invalid_request" });
+          const previousId = url.searchParams.get("revision_of");
+          const previous = previousId ? find(previousId)?.professionalTask : undefined;
+          if (previousId && (!serviceResearch || previous?.state !== "completed" || !previous.researchInput || !previous.executionPlan))
+            return json(res, 409, { error: "professional_research_previous_source_invalid" });
+          const revision = previousId && previous?.executionPlan ? { previous: previous.executionPlan, taskId: previousId } : undefined;
           const capability = (name: "normal" | "complex"): JsonValue => {
-            const {plan, model} = researchBinding(binding!, name, difficulty === null ? name : difficulty as CliDifficulty);
+            const {plan, model} = researchBinding(binding!, name, difficulty === null ? name : difficulty as CliDifficulty, revision);
             return model ? JSON.parse(JSON.stringify({ ...model, available: true, execution_plan: plan })) as JsonValue : { available: false, error: plan?.blocked ?? "cli_tier_not_configured" };
           };
           return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role, market_type: binding.market_type ?? "CRYPTO",
@@ -360,10 +365,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (request.research_input) {
       if (request.role !== "research" || binding.role !== "research" || request.business_ref?.kind !== "research_job" || !ownerResearch())
         return json(res, 403, { error: "professional_research_owner_required" });
-      const route = researchBinding(binding, request.complexity, request.research_input.difficulty);
-      if (!route.model || !route.plan) return json(res, 409, { error: route.plan?.blocked ?? "cli_tier_not_configured" });
-      plan = route.plan;
-      binding = { ...binding, [request.complexity]: route.model };
+      let revision: { previous: ExecutionPlan; taskId: string } | undefined;
       if (request.research_input.previous_task_id) {
         const prior = find(request.research_input.previous_task_id)?.professionalTask;
         const input = prior?.researchInput;
@@ -374,7 +376,18 @@ export function createBotApiHost(deps: BotApiHostDeps) {
             input.training_cutoff !== request.research_input.training_cutoff)
           return json(res, 409, { error: "professional_research_previous_source_invalid" });
         previousCode = code.data.code;
+        if (request.research_input.repair_failure) {
+          if (!serviceResearch || !prior.executionPlan) return json(res, 409, { error: "professional_research_previous_source_invalid" });
+          revision = { previous: prior.executionPlan, taskId: prior.taskId };
+          if (deps.store.tasks(botId).some(task => task.professionalTask?.researchInput?.repair_failure &&
+            task.professionalTask.researchInput.previous_task_id === prior.taskId))
+            return json(res, 409, { error: "professional_research_revision_already_dispatched" });
+        }
       }
+      const route = researchBinding(binding, request.complexity, request.research_input.difficulty, revision);
+      if (!route.model || !route.plan) return json(res, 409, { error: route.plan?.blocked ?? "cli_tier_not_configured" });
+      plan = route.plan;
+      binding = { ...binding, [request.complexity]: route.model };
       try { dataset = researchDataset(request.research_input, request.scope); }
       catch { return json(res, 409, { error: "professional_research_input_invalid" }); }
     }

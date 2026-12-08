@@ -10,7 +10,8 @@ export const researchInputSchema = z.strictObject({
   difficulty: z.enum(CLI_DIFFICULTIES).optional(),
   previous_task_id: z.string().regex(/^[\w-]{1,128}$/).optional(),
   previous_code_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-}).refine(value => Boolean(value.previous_task_id) === Boolean(value.previous_code_hash));
+  repair_failure: z.enum(["PYTHON_CODE_INVALID","PYTHON_CODE_POLICY_REJECTED","PYTHON_INVALID_RESULT"]).optional(),
+}).refine(value => Boolean(value.previous_task_id) === Boolean(value.previous_code_hash) && (!value.repair_failure || Boolean(value.previous_task_id)));
 export type ResearchInput = z.infer<typeof researchInputSchema>;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 

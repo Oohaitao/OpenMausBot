@@ -64,6 +64,45 @@ def research_service_headers(url):
     return {}
 
 
+class ResearchTerminalFailure(ValueError):
+    """A confirmed terminal receipt, not a transport timeout or an approval wait."""
+    def __init__(self, error, receipt):
+        super().__init__(error)
+        self.receipt = receipt
+
+
+def native_research_receipt(payload):
+    usage = payload.get('usage')
+    if usage is not None:
+        counts = [usage.get(key) for key in ('input_tokens','output_tokens')]
+        if any(type(v) is not int or v < 0 for v in counts):
+            raise ValueError('RESEARCH_RECEIPT_USAGE_INVALID')
+        charged, accounting = sum(counts), 'PROVIDER_REPORTED'
+    else:
+        budget = payload.get('budget') or {}
+        counts = [budget.get(key) for key in ('estimated_input_tokens','output_reserve_tokens')]
+        if any(type(v) is not int or v <= 0 for v in counts):
+            raise ValueError('RESEARCH_RECEIPT_USAGE_INVALID')
+        charged, accounting = sum(counts), 'RESERVATION_ESTIMATE'
+    if (payload.get('actual_model') not in (None,payload['selected_model'])
+            or payload.get('routed_model') not in (None,payload['selected_model'])):
+        # Keep the usage receipt even if the runtime model is not the planned one.
+        error = 'RESEARCH_RECEIPT_MODEL_MISMATCH'
+    else:
+        error = None
+    result = {'task_id':payload['task_id'],'thread':payload['thread'],'selected_model':payload['selected_model'],
+              'actual_model':payload.get('actual_model'),'charged_tokens':charged,'usage_accounting':accounting,
+              'usage_scope':payload.get('usage_scope'),'state':payload['state'],
+              'research_input':payload['research_input'],'execution_plan':payload['execution_plan'],
+              **({'scope':payload['scope']} if payload.get('scope') else {})}
+    if error or payload['state']=='failed':
+        raw = payload.get('error')
+        error = error or (raw.upper() if isinstance(raw,str) and re.fullmatch(r'professional_[a-z0-9_]{1,80}',raw)
+                          else 'QUANT_PROFESSIONAL_FAILED')
+        raise ResearchTerminalFailure(error,{**result,'error_code':error})
+    return result
+
+
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
                      on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None, research_input=None):
     market_type = 'CRYPTO'
@@ -106,7 +145,14 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 raise ValueError('QUANT_PROFESSIONAL_RECEIPT_INVALID')
             return payload
 
-        capabilities = exchange('GET', params={'capabilities': '1', **({'execution':'research_code', **({'difficulty':research_input['difficulty']} if research_input.get('difficulty') else {})} if research_input else {})})
+        params = {'capabilities':'1'}
+        if research_input:
+            params['execution'] = 'research_code'
+            if research_input.get('difficulty'):
+                params['difficulty'] = research_input['difficulty']
+            if research_input.get('repair_failure'):
+                params['revision_of'] = research_input['previous_task_id']
+        capabilities = exchange('GET', params=params)
         model = capabilities.get(tier, {})
         if (capabilities.get('role') != role or model.get('available') is not True
                 or capabilities.get('market_type', 'CRYPTO') != market_type):
@@ -163,6 +209,12 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             if business_ref and receipt.get('business_ref') != business_ref:
                 raise ValueError('QUANT_PROFESSIONAL_BUSINESS_REFERENCE_MISMATCH')
             state = receipt.get('state')
+            if research_input and state in ('completed','failed'):
+                result = native_research_receipt(receipt)
+                if result['charged_tokens'] > token_budget:
+                    raise ResearchTerminalFailure('RESEARCH_TOKEN_BUDGET_EXCEEDED',
+                        {**result,'error_code':'RESEARCH_TOKEN_BUDGET_EXCEEDED'})
+                return receipt['result'], result
             if state == 'completed':
                 usage = receipt.get('usage') or {}
                 charged = sum(usage.get(key, 0) for key in ('input_tokens', 'output_tokens')) or estimate + reserve

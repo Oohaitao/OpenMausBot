@@ -98,6 +98,20 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
     expect((await corrected()).body).toMatchObject({result:{code:'result = {"fixture": True, "repaired": True}'},
       execution_plan:{difficulty:"medium"},selected_effort:"medium"});
     expect(readFileSync(join(serviceTask.cwd,"research.py"),"utf8")).toBe(serviceResult.body.result.code);
+    const prior = (await corrected()).body;
+    const upgrade = await call("?capabilities=1&execution=research_code&difficulty=medium&revision_of="+correction.task_id,undefined,true);
+    expect(upgrade.body.complex.execution_plan).toMatchObject({difficulty:"complex",escalatedFrom:"medium",escalationUsed:true,revisionOf:correction.task_id});
+    const repair = {...request,task_id:"native-research-upgrade",research_input:{...input,difficulty:"medium",
+      previous_task_id:correction.task_id,previous_code_hash:createHash("sha256").update(prior.result.code).digest("hex"),repair_failure:"PYTHON_INVALID_RESULT"}};
+    expect([200,202]).toContain((await call("",repair,true)).status);
+    const upgraded = () => call("?task_id="+repair.task_id,undefined,true);
+    await expect.poll(async()=> (await upgraded()).body.state,{timeout:hostTimeout(15000)}).toBe("completed");
+    expect((await upgraded()).body).toMatchObject({execution_plan:{difficulty:"complex",escalationUsed:true,revisionOf:correction.task_id},selected_effort:"high"});
+    expect((await call("",{...repair,task_id:"duplicate-repair"},true)).status).toBe(409);
+    const finalRevision = await call("?capabilities=1&execution=research_code&revision_of="+repair.task_id,undefined,true);
+    expect(finalRevision.body.complex.execution_plan).toMatchObject({difficulty:"complex",escalationUsed:true});
+    expect(finalRevision.body.complex.execution_plan.escalatedFrom).toBeUndefined();
+
 
   } finally { await fixture.close(); }
 },hostTimeout(60000));

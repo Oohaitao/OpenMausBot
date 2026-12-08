@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
-import { resolveExecutionPlan, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { resolveExecutionPlan, resolveResearchRevision, verifiedWorkflowCapability } from "./agent-execution.ts";
 import { createRunHistory } from "./skill-burger/history.ts";
 import { saveWorkflowSkill, replaceWorkflowSkill } from "./skill-burger/store.ts";
 import { createExecutors } from "./skill-burger/executors.ts";
@@ -96,4 +96,22 @@ it("reuses a real workflow revision only after its exact version ran successfull
     expect(verifiedWorkflowCapability("agent", capability, history, library)).toBe(false);
     expect(verifiedWorkflowCapability("agent", { ...capability, version: changed.sha256 }, history, library)).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("upgrades a confirmed revision once, preserves identity, and uses only configured resources", () => {
+  const deps = fixture();
+  const initial = resolveExecutionPlan(gpt, { needsCode: true, difficulty: "normal" }, deps);
+  const revision = resolveResearchRevision(initial, "first", deps);
+  expect(revision).toMatchObject({ agentSelection:gpt, difficulty:"medium", engine:"codex", revisionOf:"first",
+    escalatedFrom:"normal", escalationUsed:true, selection:{...codex,effort:"medium"} });
+  const again = resolveResearchRevision(revision,"second",deps);
+  expect(again).toMatchObject({difficulty:"medium",escalationUsed:true,selection:{...codex,effort:"medium"}});
+  expect(again.escalatedFrom).toBeUndefined();
+  deps.snapshots.set("codex",{state:"unavailable",authenticated:false});
+  expect(resolveResearchRevision(revision,"second",deps)).toMatchObject({engine:"agy",fallbackFrom:"codex",difficulty:"medium",selection:agy,agentSelection:gpt});
+  deps.config.fallback=false;
+  expect(resolveResearchRevision(revision,"second",deps)).toMatchObject({blocked:"cli_account_unavailable"});
+  deps.snapshots.set("codex",{state:"available",authenticated:true});
+  deps.config.escalation=false;
+  expect(resolveResearchRevision(initial,"first",deps)).toMatchObject({difficulty:"normal",escalationUsed:false});
 });

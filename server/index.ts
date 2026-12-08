@@ -510,7 +510,7 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
+import { resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
@@ -9444,10 +9444,10 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
   researchService: req => botApiAsOwnerAvailable() && secureTokenMatch(
     typeof req.headers["x-quant-research-token"] === "string" ? req.headers["x-quant-research-token"] : undefined,
     process.env.QUANT_ENGINE_TOKEN?.trim() ?? ""),
-  researchPlan: (botId, tier) => {
+  researchPlan: (botId, tier, revision) => {
     const bot = store.bot(botId);
     if (!bot || bot.home || botHolds.held(botId)) return undefined;
-    return planAgentExecution(bot, { taskType: "quantitative_research", needsCode: true, difficulty: tier });
+    return revision ? resolveResearchRevision(revision.previous, revision.taskId, executionRouterDeps(bot)) : planAgentExecution(bot, { taskType: "quantitative_research", needsCode: true, difficulty: tier });
   },
   researchWorkspace: (botId, threadId) => ensureTaskWorkspace(botId, threadId),
   stopResearch: (botId, threadId) => interruptDirectThread(botId, threadId, "Research job cancelled"),
@@ -12243,19 +12243,22 @@ ROUTES.push(createChannelRoutes({
   stagedSkillCleanupsForThread,
   rejectDeletedThreadSkillStages,
 }));
-function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
-  return resolveExecutionPlan(bot.modelSelection, intent, {
+function executionRouterDeps(bot: BotRecord) {
+  return {
     config: cfg.cliExecution ?? emptyCliExecutionConfig(),
-    instance: id => registry.get(id),
-    snapshot: id => registry.knownSnapshot(id),
-    verifiedCapability: capability => skillBurgerEnabled(cfg) && verifiedWorkflowCapability(bot.id, capability, skillBurgerRuns.history),
-    unavailable: selection => {
+    instance: (id: string) => registry.get(id),
+    snapshot: (id: string) => registry.knownSnapshot(id),
+    verifiedCapability: (capability: NonNullable<ExecutionIntent["capability"]>) => skillBurgerEnabled(cfg) && verifiedWorkflowCapability(bot.id, capability, skillBurgerRuns.history),
+    unavailable: (selection: ModelSelection) => {
       const instance = registry.get(selection.instanceId);
       const checked = checkedModelSelection(selection, undefined, true);
       if (!checked.ok || !instance) return "cli_model_unavailable";
       return policyModelRefusal(instance);
     },
-  });
+  };
+}
+function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
+  return resolveExecutionPlan(bot.modelSelection, intent, executionRouterDeps(bot));
 }
 const taskRoutes = createTaskRoutes({
   store, threadRead: teamMessages.seen, modelSwitched: noTerminal.modelSwitched,
