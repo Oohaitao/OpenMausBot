@@ -5158,6 +5158,7 @@ const memoryUpkeep = createMemoryUpkeep({
     if (cloudGuestDriven(threadId)) return false;
     return !room || roomCaptureAllowed(room, store.bot(teamHost.baseBotId(botId)));
   },
+  threadScoped: (botId,threadId) => threadScoped(teamHost.baseBotId(botId),threadId),
   restoreTurn: (botId, threadId, turnId) => {
     if (routines?.runForThread(threadId)) return null;
     const room = store.groupByThread(threadId);
@@ -5196,7 +5197,11 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   if (replyAt < 0) return null;
   const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
   if (!asked || asked.peerAsk) return null;
+  const observed = path.filter(message => message.kind === "activity" && message.turnId === turnId && message.tool?.itemId);
+  const execution = {succeeded: observed.filter(message => message.tool?.ok===true).length,
+    failed: observed.filter(message => message.tool?.ok===false).length};
   return {
+    ...(execution.succeeded+execution.failed ? {execution} : {}),
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
     owner: !asked.sender,
@@ -5347,7 +5352,7 @@ bus.subscribe((event: RuntimeEvent) => {
     }
     const bot = store.botByThread(event.threadId);
     if (!bot || !upkeepEnabled(bot) || isInternalTurn(event.threadId)
-      || isUnattended(bot.id, event.threadId) || routines?.runForThread(event.threadId) || threadScoped(bot.id, event.threadId)) return;
+      || isUnattended(bot.id, event.threadId) || routines?.runForThread(event.threadId)) return;
     if (CLOUD_PERSONAL && !cloudOwnerOnlyThread(event.threadId)) return;
     const turn = captureTurnFor(event.threadId, event.turnId);
     if (turn) memoryUpkeep.noteTurn(teamHost.layer(bot.id, event.threadId), event.threadId, teamHost.ownTurn(event.threadId) ? { ...turn, owner: true } : turn);

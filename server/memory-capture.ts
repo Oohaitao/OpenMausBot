@@ -18,6 +18,7 @@ export interface Candidate {
   from?: number;
   /** The words said to the bot that the item rests on, quoted exactly. */
   evidence?: string;
+  supersedes?: string;
 }
 
 export function topicFileName(raw: unknown): string | null {
@@ -47,6 +48,8 @@ export interface CaptureTurn {
   owner?: boolean;
   turnId?: string;
   room?: RoomLine[];
+  execution?: { succeeded: number; failed: number };
+  taskScoped?: boolean;
 }
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -62,7 +65,7 @@ export function captureItemLimit(conversations: number): number {
 const clip = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, LINE_MAX);
 
 /** One conversation per entry of `conversations`; `turns` is the same as a single one. */
-export function capturePrompt(input: { botName: string; turns?: readonly CaptureTurn[]; conversations?: readonly (readonly CaptureTurn[])[]; notebook: string; today: string; topics?: string }): string {
+export function capturePrompt(input: { botName: string; turns?: readonly CaptureTurn[]; conversations?: readonly (readonly CaptureTurn[])[]; notebook: string; today: string; topics?: string; threadScoped?: boolean }): string {
   const said = (line: RoomLine) =>
     line.by === "person" ? `Person: ${clip(line.text)}`
     : line.by === "other" ? `${clip(line.name).slice(0, 40)} (another person): ${clip(line.text)}`
@@ -71,6 +74,7 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     .flatMap((turn) => [
       ...(turn.room ? turn.room.filter((line) => line.text.trim()).map(said) : [turn.person.trim() ? `Person: ${clip(turn.person)}` : ""]),
       turn.bot.trim() ? `${input.botName}: ${clip(turn.bot)}` : "",
+      ...(input.threadScoped && turn.execution ? [`Observed tool results: ${turn.execution.succeeded} successful, ${turn.execution.failed} failed; counts alone do not verify a claim.`] : []),
     ])
     .filter(Boolean)
     .join("\n");
@@ -111,6 +115,11 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     `- Judge the Person's words yourself. What ${input.botName} said it would or would not remember does not decide what you keep.`,
     "- aboutUser is true only for a durable fact about the Person themselves that any of their assistants should know (a diet, where they live, their company, how they like to be spoken to).",
     "",
+    ...(input.threadScoped ? [
+      "This is a task-specific conversation. Keep only useful task milestones, verified outcomes, failure lessons, decisions and unresolved work as notes for this conversation. Do not move them into shared or bot-wide memory.",
+      "Every item needs an exact evidence quote from this conversation. A bot-reported outcome is eligible only if actual tool results were observed and the quoted outcome describes what was verified or failed; never turn a claim into a proven general method.",
+      "If new evidence corrects an existing dated task note, include supersedes with its exact old body. Otherwise omit supersedes. Do not invent corrections."
+    ] : []),
     "Where each fact goes:",
     "- No topic: a core fact the assistant needs in every conversation — who the Person is, their core preferences, standing decisions.",
     "- A topic: everything else, grouped by subject — a person (\"asha\"), a place, a project or client, a domain of preferences (\"food\", \"travel\"), their work. Reuse an existing topic name when one fits; otherwise name a new one in one or two words. Always give topicAliases: two to five other words someone might use when asking about that subject (for food: restaurants, dinner, lunch, cuisine; for a sister: family, sibling, her name).",
@@ -122,6 +131,7 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     "",
     "Work through the Person's messages sentence by sentence and check each stated fact against these rules before answering.",
     ...(many ? ['Give every item "from": the number of the conversation it came from.'] : []),
+    ...(input.threadScoped ? ["For task notes the optional supersedes field is the exact old note body; topic and aboutUser do not change scope."] : []),
     `Answer with a JSON list and nothing else, at most ${limit} items. Answer [] only when the Person stated nothing worth keeping:`,
     many
       ? '[{"from": 1, "text": "...", "kind": "preference|fact|decision|outcome", "evidence": "the exact words", "until": "YYYY-MM-DD or omit", "aboutUser": true|false, "noted": true|false, "topic": "name or omit", "topicAliases": ["..."], "confidence": 0..1}]'
@@ -175,7 +185,7 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
   const out: Candidate[] = [];
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
-    const { text: raw, kind, until, aboutUser, noted, topic, topicAliases, confidence, from: rawFrom, evidence } = item as Record<string, unknown>;
+    const { text: raw, kind, until, aboutUser, noted, topic, topicAliases, confidence, from: rawFrom, evidence, supersedes } = item as Record<string, unknown>;
     const from = typeof rawFrom === "string" && /^\d+$/.test(rawFrom.trim()) ? Number(rawFrom) : rawFrom;
     if (typeof raw !== "string" || !raw.trim()) continue;
     if (typeof kind !== "string" || !CANDIDATE_KINDS.includes(kind as CandidateKind)) continue;
@@ -196,6 +206,7 @@ export function parseCandidates(text: string, today: string, max = MAX_CANDIDATE
         : {}),
       ...(typeof from === "number" && Number.isInteger(from) && from >= 1 ? { from } : {}),
       ...(typeof evidence === "string" && evidence.trim() ? { evidence: evidence.replace(/\s+/g, " ").trim().slice(0, TEXT_MAX) } : {}),
+      ...(typeof supersedes === "string" && supersedes.trim() && supersedes.length <= TEXT_MAX ? { supersedes: supersedes.trim() } : {}),
     });
     if (out.length >= max) break;
   }
@@ -231,6 +242,15 @@ export function statedInConversation(candidate: Candidate, turns: readonly Captu
     ? turn.room.filter((line) => line.by === "person" || (!aboutMe && line.by === "other")).map((line) => line.text)
     : [turn.person]);
   return said.some((text) => statedIn(text, candidate.evidence!));
+}
+
+/** Scoped task lessons must quote their source; a bare assertion from a bot is not an observed result. */
+export function statedInTaskConversation(candidate: Candidate, turns: readonly CaptureTurn[]): boolean {
+  if (!candidate.evidence) return false;
+  if (turns.some(turn => statedIn(turn.person, candidate.evidence!))) return true;
+  return candidate.kind === "outcome" && turns.some(turn =>
+    !!turn.execution && turn.execution.succeeded + turn.execution.failed > 0 &&
+    statedIn(turn.bot, candidate.evidence!));
 }
 
 export function newCandidates(candidates: readonly Candidate[], notebook: string): Candidate[] {

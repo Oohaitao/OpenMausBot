@@ -4,11 +4,12 @@ import { join } from "node:path";
 import type { MemoryModelRun, MemoryModelStatus } from "../shared/memory-model.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
-import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, newCandidates, parseCandidates, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
+import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, newCandidates, parseCandidates, statedInConversation, statedInTaskConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
 import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
 import { mergeTopicText } from "./memory-topics.ts";
+import { readThreadNotes, updateThreadNotes } from "./thread-notes.ts";
 import { isForgotten } from "./profile-learned.ts";
 import { applyMoves, MAX_MOVES, organizeCandidates, organizePrompt, parseMoves } from "./memory-organize.ts";
 import { recordMemoryChange } from "./memory-journal.ts";
@@ -65,6 +66,8 @@ export interface UpkeepDeps {
   sourceLabel: (botId: string, threadId: string) => string;
   /** Asked again at capture, so a turn queued before a visibility change is dropped. */
   mayCapture?: (botId: string, threadId: string) => boolean;
+  /** A task-specific conversation keeps its capture in its existing thread notes. */
+  threadScoped?: (botId: string, threadId: string) => boolean;
   restoreTurn?: (botId: string, threadId: string, turnId: string) => CaptureTurn | null;
   /** The person's chats with a bot since a time, for a dream; without it a bot cannot dream. */
   conversations?: (botId: string, since: number) => DreamConversation[];
@@ -96,6 +99,7 @@ export interface CaptureReport {
   topics: number;
   aboutMe: number;
   organized?: number;
+  threadNotes?: number;
   note?: string;
 }
 
@@ -360,6 +364,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     return promise;
   };
 
+  const taskScoped = (batch: CaptureBatch) => batch.turns.some(turn => turn.taskScoped) || Boolean(deps.threadScoped?.(batch.botId,batch.threadId));
   const writing = deps.writing ?? (<T>(_botId: string, write: () => T): T => write());
 
   /** Files items under one source label, with the step and thread (when there is one) on every journal row. */
@@ -448,6 +453,17 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const refused: CaptureReport = { at, added: 0, topics: 0, aboutMe: 0, note: "this conversation no longer feeds the bot's memory" };
     const conversations = [...byThread.values()].filter((conversation) => allowed(conversation.threadId));
     if (!conversations.length) return refused;
+    const scoped = conversations.some(taskScoped);
+    // A scope change while queued must never send a task's notes to another conversation.
+    if (scoped && conversations.length !== 1) {
+      let report: CaptureReport = {at,added:0,topics:0,aboutMe:0,threadNotes:0};
+      for (const conversation of conversations) {
+        const result = await captureCall([conversation]);
+        report = {...result,added:report.added+result.added,topics:report.topics+result.topics,
+          aboutMe:report.aboutMe+result.aboutMe,threadNotes:(report.threadNotes??0)+(result.threadNotes??0)};
+      }
+      return report;
+    }
     const engine = deps.engine(id);
     if (!engine?.generateText) {
       const report = { at, added: 0, topics: 0, aboutMe: 0, note: NO_TEXT_ENGINE };
@@ -459,9 +475,10 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const answer = await ask(id, engine, capturePrompt({
       botName: bot.name,
       conversations: conversations.map((conversation) => conversation.turns),
-      notebook: readRaw(id, "MEMORY.md") ?? "",
+      notebook: scoped ? readThreadNotes(id, conversations[0]!.threadId) : readRaw(id, "MEMORY.md") ?? "",
       today,
-      topics: memoryTopicIndex(id),
+      topics: scoped ? undefined : memoryTopicIndex(id),
+      threadScoped: scoped,
     }));
     if (started !== generation) return { ...off, note: "upkeep stopped" };
     if (answer === null) {
@@ -475,8 +492,31 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     }
     // Re-read after the await; from here to the journal rows there is no await, so no write interleaves.
     if (!upkeepEnabled(deps.bot(id))) return off;
-    const still = conversations.map((conversation) => allowed(conversation.threadId));
+    const still = conversations.map((conversation) => allowed(conversation.threadId) && (scoped || !deps.threadScoped?.(id,conversation.threadId)));
     if (!still.some(Boolean)) return refused;
+    if (scoped) {
+      const conversation = conversations[0]!;
+      const threadId = conversation.threadId;
+      const source = deps.sourceLabel(id, threadId) + " (task capture)";
+      const candidates = parseCandidates(answer,today).filter(candidate =>
+        !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
+      const threadNotes = writing(id, () => {
+        let count = 0;
+        for (const candidate of newCandidates(candidates,readThreadNotes(id,threadId))) {
+          const old = candidate.supersedes && parseMemoryEntries(readThreadNotes(id,threadId)).find(entry =>
+            !entry.struck && entry.body===candidate.supersedes);
+          if (candidate.supersedes && !old) continue;
+          const update = old ? {action:"supersede" as const,oldText:old.body,text:candidate.text}
+            : {action:"append" as const,text:candidate.text};
+          if (updateThreadNotes(id,threadId,{...update,...(candidate.until?{until:candidate.until}:{})},{source,now:now()}).ok) count++;
+        }
+        return count;
+      });
+      const report: CaptureReport = {at,added:0,topics:0,aboutMe:0,threadNotes};
+      record(id,{lastCapture:report});
+      if (threadNotes) log(`memory upkeep: captured ${threadNotes} task note(s) for ${id} in ${threadId}`);
+      return report;
+    }
     const filed = attribute(parseCandidates(answer, today, captureItemLimit(conversations.length)), conversations, still).flatMap((item) => {
       const turns = conversations[item.at]!.turns;
       if (isForgotten(item.candidate.text) || !statedInConversation(item.candidate, turns, false)) return [];
@@ -513,7 +553,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     for (let i = 0; i < queue.length;) {
       const next = queue[i]!;
       const size = callBytes(next.batch);
-      if (next.batch.botId === first.batch.botId && turns + next.batch.turns.length <= CAPTURE_CALL_MAX_TURNS && bytes + size <= CAPTURE_CALL_MAX_BYTES) {
+      const separate = next.batch.threadId !== first.batch.threadId && (taskScoped(first.batch) || taskScoped(next.batch));
+      if (!separate && next.batch.botId === first.batch.botId && turns + next.batch.turns.length <= CAPTURE_CALL_MAX_TURNS && bytes + size <= CAPTURE_CALL_MAX_BYTES) {
         call.push(...queue.splice(i, 1));
         turns += next.batch.turns.length;
         bytes += size;
@@ -898,7 +939,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     noteTurn(botId, threadId, turn) {
       if (!upkeepEnabled(deps.bot(botId))) return;
       if (!turn.person.trim() && !turn.bot.trim()) return;
-      buffer.add(botId, threadId, turn);
+      buffer.add(botId, threadId, deps.threadScoped?.(botId,threadId) ? {...turn,taskScoped:true} : turn);
     },
     flushThread: (threadId) => buffer.flush(threadId),
     dropBot(botId) {

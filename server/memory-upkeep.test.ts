@@ -10,6 +10,7 @@ import { applyMoves, MAX_MOVES, organizeCandidates, ORGANIZE_MARKER, organizePro
 import { flushMemoryJournal, readMemoryJournal, revertMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionBudget, contradictionCandidates, contradictionPrompt, parseContradictions, planTidy } from "./memory-tidy.ts";
 import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot, type UpkeepEngine } from "./memory-upkeep.ts";
+import { readThreadNotes } from "./thread-notes.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, clearForgotten, commitLearned, listLearnedFacts, planLearned, rememberForgotten, removeLearned } from "./profile-learned.ts";
 import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
@@ -270,7 +271,8 @@ describe("the upkeep loop", () => {
   let organizePrompts: string[];
   let transcript: Map<string, CaptureTurn>;
 
-  const upkeep = () => createMemoryUpkeep({
+  const upkeep = (threadScoped?: (botId:string,threadId:string)=>boolean) => createMemoryUpkeep({
+    threadScoped,
     bots: () => [BOT],
     bot: (id) => (id === BOT.id ? BOT : undefined),
     engine: () => engine,
@@ -328,6 +330,29 @@ describe("the upkeep loop", () => {
     await flushMemoryJournal(BOT.id);
     expect(readMemoryJournal(BOT.id, 5)[0]).toMatchObject({ actor: "upkeep", via: "capture", threadId: "t1", path: "MEMORY.md" });
     expect(aboutMeAdded).toEqual(["The person is vegetarian"]);
+  });
+
+  it("captures, corrects and deduplicates scoped task notes without sharing them", async () => {
+    ensureWorkspace(BOT.id);
+    const loop=upkeep((_bot,thread)=>thread==="t1");
+    answers.push(JSON.stringify([
+      {text:"The milestone uses 3 checks",kind:"fact",evidence:"The milestone uses 3 checks"},
+      {text:"All checks passed",kind:"outcome",evidence:"All checks passed"},
+      {text:"Unsupported claim",kind:"outcome"}
+    ]));
+    const batch={botId:BOT.id,threadId:"t1",turns:[{person:"The milestone uses 3 checks.",bot:"All checks passed.",execution:{succeeded:1,failed:0}}]};
+    expect(await loop.capture(batch)).toMatchObject({threadNotes:2,added:0,topics:0,aboutMe:0});
+    expect(readThreadNotes(BOT.id,"t1")).toContain("All checks passed");
+    expect(readThreadNotes(BOT.id,"t1")).not.toContain("Unsupported claim");
+    expect(memory()).not.toContain("The milestone uses 3 checks");
+    answers.push(JSON.stringify([{text:"The milestone uses 4 checks",kind:"fact",evidence:"The milestone uses 4 checks",supersedes:"The milestone uses 3 checks"}]));
+    expect(await loop.capture({...batch,turns:[{person:"The milestone uses 4 checks.",bot:"Noted."}]})).toMatchObject({threadNotes:1});
+    expect(readThreadNotes(BOT.id,"t1")).toContain("~~The milestone uses 3 checks~~");
+    expect(readThreadNotes(BOT.id,"t1")).toContain("The milestone uses 4 checks");
+    answers.push(JSON.stringify([{text:"The milestone uses 4 checks",kind:"fact",evidence:"The milestone uses 4 checks"}]));
+    expect(await loop.capture({...batch,turns:[{person:"The milestone uses 4 checks.",bot:"Noted."}]})).toMatchObject({threadNotes:0});
+    expect(readThreadNotes(BOT.id,"t2")).toBe("");
+    expect(aboutMeAdded).toEqual([]);
   });
 
   it("keeps a bot's notes but adds nothing to About me while its switch for that is off", async () => {
