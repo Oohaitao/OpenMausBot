@@ -13,6 +13,7 @@ import type {
   SharedMemoryReceipt,
   SharedMemorySearch,
 } from "../shared/shared-memory.ts";
+import { DURABLE_MEMORY_LAYERS, type DurableMemoryLayer } from "../shared/shared-memory.ts";
 import { RemoteMcpClient } from "./mcp-http.ts";
 
 const SOURCE = "default" as const;
@@ -22,9 +23,12 @@ const LIMIT = 20;
 export const MEMORY_BODY_BYTES = 1_000_000;
 export const MEMORY_TIMEOUT_MS = 180_000;
 export const memorySearchInput = z.object({ query: z.string().refine(v=>v.trim().length>0) }).strict();
+export const durableMemoryLayer = z.enum(DURABLE_MEMORY_LAYERS);
 export const memoryDocument = z.object({
   requestId: z.uuid(),
   content: z.string().refine(v=>v.trim().length>0),
+  layer: durableMemoryLayer.optional(),
+  evidenceRefs: z.array(z.string().trim().min(1).max(500)).optional(),
 }).strict();
 const WINDOW_RECALL = { return_unit: "window", return_window: 1, budget_tokens: 8192, budget_policy: "query_first" } as const;
 const record = z.record(z.string(), z.unknown());
@@ -88,10 +92,14 @@ function sameSource(row: Record<string, unknown>): void {
   if ((row.source_id ?? row.sourceId) !== SOURCE) throw new Error("gbrain_source_unverified");
 }
 
+const layerPrefix = (layer: DurableMemoryLayer) => "openmausbot/memory/" + layer.toLowerCase().replaceAll("_", "-") + "/";
+const documentSlug = (requestId: string, layer?: DurableMemoryLayer) => (layer ? layerPrefix(layer) : "openmausbot/memory/") + requestId;
+const layerOf = (slug: string | null) => DURABLE_MEMORY_LAYERS.find(layer => slug?.startsWith(layerPrefix(layer)));
+
 function pageRef(row: Record<string, unknown>): SharedMemoryPageRef {
   sameSource(row);
   const slug = memorySlug.parse(row.slug ?? row.path);
-  return { slug, title: text(row.title) || slug, revision: text(row.revision), updatedAt: text(row.updated_at ?? row.updatedAt) };
+  return { slug, ...(layerOf(slug) ? {memoryLayer:layerOf(slug)} : {}), title: text(row.title) || slug, revision: text(row.revision), updatedAt: text(row.updated_at ?? row.updatedAt) };
 }
 
 function hit(value: unknown, kind: "fact" | "document"): SharedMemoryHit | null {
@@ -99,7 +107,8 @@ function hit(value: unknown, kind: "fact" | "document"): SharedMemoryHit | null 
   sameSource(row);
   const content = [row.fact, row.chunk, row.chunk_text, row.snippet, row.content, row.text].find((field) => typeof field === "string");
   if (typeof content !== "string" || !content.trim()) return null;
-  const slug = memorySlug.safeParse(row.slug);
+  const slug = memorySlug.safeParse(row.slug ?? (kind === "fact" && typeof row.entity_slug==="string" && layerOf(row.entity_slug) ? row.entity_slug : undefined));
+  const memoryLayer = layerOf(slug.success ? slug.data : null);
   return {
     id: kind==="fact" ? text(row.fact_id ?? row.id) ?? (typeof row.id === "number" ? String(row.id) : null) : null,
     slug: slug.success ? slug.data : null,
@@ -107,6 +116,7 @@ function hit(value: unknown, kind: "fact" | "document"): SharedMemoryHit | null 
     text: content,
     provenance: text(row.provenance),
     kind,
+    ...(memoryLayer ? {memoryLayer} : {}),
     ...(kind === "fact" && (row.visibility === "private" || row.visibility === "world") ? {visibility:row.visibility} : {}),
     ...(row.delivered!==undefined ? {delivery:row.delivered} : {}),
   };
@@ -273,11 +283,11 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         supported: capabilityFlags(specs),
       };
     },
-    async list(): Promise<SharedMemoryList> {
-      const value = await call("list_pages", { sort: "updated_desc", limit: LIMIT });
+    async list(layer?: DurableMemoryLayer): Promise<SharedMemoryList> {
+      const value = await call("list_pages", { sort: "updated_desc", limit: LIMIT, ...(layer ? {slug_prefix:layerPrefix(layer)} : {}) });
       const collection = Array.isArray(value) ? value : record.parse(value);
       const rows = Array.isArray(collection) ? collection : collection.pages ?? collection.items ?? collection.results;
-      const pages = z.array(record).parse(rows).slice(0, LIMIT).map(pageRef);
+      const pages = z.array(record).parse(rows).map(pageRef).filter(page=>!layer || page.memoryLayer===layer).slice(0,LIMIT);
       return { source: SOURCE, pages };
     },
     async search(query: string): Promise<SharedMemorySearch> {
@@ -317,14 +327,23 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
     async document(input:z.infer<typeof memoryDocument>):Promise<SharedMemoryDocumentReceipt> {
       // Separate document writes from fact replacement. The stable request id
       // makes creation idempotent; no force/overwrite, no client-made chunks.
-      const slug="openmausbot/memory/"+input.requestId;
-      const response=record.parse(await call("put_page", {slug,content:input.content,request_id:input.requestId,
+      const slug=documentSlug(input.requestId,input.layer);
+      const refs=[...new Set(input.evidenceRefs ?? [])];
+      if(input.layer && !refs.length)throw new Error("layered_memory_requires_evidence");
+      if(input.layer==="DISTANT_TERM"){
+        const parents=refs.filter(ref=>layerOf(ref)==="LONG_TERM");
+        if(parents.length<2)throw new Error("distant_memory_requires_two_long_term_sources");
+        await Promise.all(parents.map(ref=>this.page(ref)));
+      }
+      // Native page links retain source evidence without replacing the original text.
+      const content=input.layer ? input.content+"\n\n## Memory evidence references\n"+refs.map(ref=>"- "+(layerOf(ref) ? "[["+ref+"]]" : ref)).join("\n")+"\n" : input.content;
+      const response=record.parse(await call("put_page", {slug,content,request_id:input.requestId,
         content_origin:"tool_output",wait_ms:30_000}));
       return documentReceipt(response,input.requestId,slug);
     },
-    async documentReceipt(requestId:string):Promise<SharedMemoryDocumentReceipt> {
+    async documentReceipt(requestId:string, layer?:DurableMemoryLayer):Promise<SharedMemoryDocumentReceipt> {
       const response=record.parse(await call("get_write_request",{request_id:requestId},false));
-      return documentReceipt(response,requestId,"openmausbot/memory/"+requestId);
+      return documentReceipt(response,requestId,documentSlug(requestId,layer));
     },
     async pageHistory(slug: string, kind: "versions" | "links"): Promise<SharedMemoryPageHistory> {
       const toolName = kind === "versions" ? "get_versions" : "get_links";

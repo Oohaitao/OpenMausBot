@@ -1,5 +1,9 @@
+export const DURABLE_MEMORY_LAYERS = ["MEDIUM_TERM", "LONG_TERM", "DISTANT_TERM"] as const;
+export type DurableMemoryLayer = typeof DURABLE_MEMORY_LAYERS[number];
+
 export interface SharedMemoryPageRef {
   slug: string;
+  memoryLayer?: DurableMemoryLayer;
   title: string;
   revision: string | null;
   updatedAt: string | null;
@@ -12,6 +16,7 @@ export interface SharedMemoryHit {
   text: string;
   provenance: string | null;
   kind?: "fact" | "document";
+  memoryLayer?: DurableMemoryLayer;
   visibility?: "private" | "world";
   delivery?: unknown;
 }

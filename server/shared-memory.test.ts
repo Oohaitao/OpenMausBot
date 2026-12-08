@@ -73,6 +73,21 @@ describe("GBrain native long memory contract", () => {
     expect(await memory.documentReceipt(requestId)).toMatchObject({ state: "committed", searchable: "pending" });
     expect(calls[1]).toEqual({ name: "get_write_request", args: { request_id: requestId } });
   });
+  it("stores a durable layer in native pages and lists only that layer", async () => {
+    const layeredSlug = "openmausbot/memory/long-term/" + requestId;
+    const { memory, calls } = fixture(name => ({ structuredContent: name === "list_pages"
+      ? [{source_id:"default",slug:layeredSlug,title:"Verified method"}]
+      : name === "recall" ? {facts:[],results:[{source_id:"default",slug:layeredSlug,chunk:"method"}]}
+      : {request_id:requestId,source_id:"default",slug:layeredSlug,state:"committed"} }));
+    const input = memoryDocument.parse({requestId,content:longText,layer:"LONG_TERM",evidenceRefs:["task:verified-example"]});
+    expect(await memory.document(input)).toMatchObject({slug:layeredSlug,state:"committed"});
+    expect(calls[0].args.content).toBe(longText+"\n\n## Memory evidence references\n- task:verified-example\n");
+    expect((await memory.list("LONG_TERM")).pages[0]).toMatchObject({memoryLayer:"LONG_TERM"});
+    expect(calls[1].args.slug_prefix).toBe("openmausbot/memory/long-term/");
+    expect((await memory.search("method")).items[0]).toMatchObject({memoryLayer:"LONG_TERM"});
+    expect(await memory.documentReceipt(requestId,"LONG_TERM")).toMatchObject({slug:layeredSlug,state:"committed"});
+    await expect(memory.document({...input,layer:"DISTANT_TERM"})).rejects.toThrow("distant_memory_requires_two_long_term_sources");
+  });
   it("retains long native facts and reports degraded deduplication", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: { source_id: "default", state: "committed", status: "inserted", id: 7, degraded_dedup: true } }));
     const input = memoryWrite.parse({ requestId, entity: "research", provenance: "test", fact: longText });

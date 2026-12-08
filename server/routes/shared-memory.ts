@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { ownerOrAdmin } from "../request-auth.ts";
-import { createSharedMemory, memoryForget, memoryHistoryQuery, memorySlug, memoryWrite, memorySearchInput, memoryDocument, MEMORY_BODY_BYTES } from "../shared-memory.ts";
+import { createSharedMemory, memoryForget, memoryHistoryQuery, memorySlug, memoryWrite, memorySearchInput, memoryDocument, durableMemoryLayer, MEMORY_BODY_BYTES } from "../shared-memory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
-const routeQuery = z.object({ q: z.string().trim().min(1).optional(), slug: memorySlug.optional(), cursor: z.string().min(1).optional() }).strict()
-  .refine(({ q, slug, cursor }) => (q === undefined || slug === undefined) && (cursor===undefined || slug!==undefined));
+const routeQuery = z.object({ q: z.string().trim().min(1).optional(), slug: memorySlug.optional(), cursor: z.string().min(1).optional(), layer:durableMemoryLayer.optional() }).strict()
+  .refine(({ q, slug, cursor, layer }) => (q === undefined || slug === undefined) && (cursor===undefined || slug!==undefined) && (layer===undefined || q===undefined && slug===undefined));
 
 export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): RouteHandler {
   const memory = createSharedMemory(env);
@@ -33,8 +33,9 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
       try{
         if(receipt){
           const parsed=z.uuid().safeParse(url.searchParams.get("requestId"));
-          if(!parsed.success)return json(res,400,{error:"Invalid request ID."});
-          return json(res,200,await memory.documentReceipt(parsed.data));
+          const layer=durableMemoryLayer.optional().safeParse(url.searchParams.get("layer")??undefined);
+          if(!parsed.success||!layer.success)return json(res,400,{error:"Invalid request ID."});
+          return json(res,200,await memory.documentReceipt(parsed.data,layer.data));
         }
         if(parsedDocument?.success)return json(res,200,await memory.document(parsedDocument.data));
       }catch{return json(res,502,{error:"GBrain did not confirm the document write.",errorKey:"serverError.sharedMemory.writeReceipt"});}
@@ -83,8 +84,8 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
     const query = routeQuery.safeParse(Object.fromEntries(url.searchParams));
     if (!query.success) return json(res, 400, { error: "Invalid shared memory query.", errorKey: "serverError.sharedMemory.query" });
     try {
-      const { q, slug, cursor } = query.data;
-      const result = slug ? await memory.page(slug,cursor) : q ? await memory.search(q) : await memory.list();
+      const { q, slug, cursor, layer } = query.data;
+      const result = slug ? await memory.page(slug,cursor) : q ? await memory.search(q) : await memory.list(layer);
       return json(res, 200, { ...result, writeEnabled: memory.writable });
     } catch {
       return json(res, 502, { error: "GBrain could not return source-verified data.", errorKey: "serverError.sharedMemory.unavailable" });

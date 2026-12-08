@@ -14,7 +14,7 @@ function fixture(allowed=true,canWrite=true){
   async function call(body:unknown){
     const sent:{status?:number;body?:unknown}={};
     const ctx={path:"/api/internal/gbrain-memory",method:"POST",res:{},json:(_res:unknown,status:number,data:unknown)=>{sent.status=status;sent.body=data}} as unknown as RouteContext;
-    await createGBrainMemoryToolRoute({active:()=>{},allowed:()=>allowed,canWrite:()=>canWrite,read:async()=>body},native)(ctx);
+    await createGBrainMemoryToolRoute({active:()=>{},allowed:()=>allowed,canWrite:()=>canWrite,read:async()=>body,origin:"task:current-thread"},native)(ctx);
     return sent;
   }
   return {call,search,document};
@@ -33,6 +33,11 @@ describe("GBrain memory agents",()=>{
     expect(f.search).toHaveBeenCalledWith(content);
     expect((await f.call({action:"document",requestId,content})).status).toBe(200);
     expect(f.document).toHaveBeenCalledWith({requestId,content});
+  });
+  it("links the actual originating task to layered writes",async()=>{
+    const f=fixture();
+    expect((await f.call({action:"document",requestId,content,layer:"MEDIUM_TERM"})).status).toBe(200);
+    expect(f.document).toHaveBeenCalledWith({requestId,content,layer:"MEDIUM_TERM",evidenceRefs:["task:current-thread"]});
   });
   it("does not call GBrain for unauthorized turns or shared writes from quant bots",async()=>{
     const guest=fixture(false);

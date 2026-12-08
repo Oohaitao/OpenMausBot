@@ -12997,6 +12997,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             specialistMarket !== "US_EQUITY" && Boolean(ownedQuantToolScope.identity()) &&
             (!CLOUD_TEAM || teamConnections.actsForAdmin(internalCapability.threadId,internalCapability.generation)),
           canWrite:()=>!quantMarketForBot(internalSender),
+          origin:"task:"+internalCapability.threadId,
         }),
         createQuantMarketToolRoute(quantToolScope),
         createQuantFactorToolRoute(ownedQuantToolScope),

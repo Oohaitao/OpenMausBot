@@ -1,18 +1,19 @@
 import { z } from "zod";
-import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite } from "../shared-memory.ts";
+import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite, durableMemoryLayer } from "../shared-memory.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const input=z.discriminatedUnion("action",[
   memorySearchInput.extend({action:z.literal("search")}),
+  z.object({action:z.literal("list"),layer:durableMemoryLayer}).strict(),
   z.object({action:z.literal("read"),slug:memorySlug,cursor:z.string().min(1).optional()}).strict(),
   memoryWrite.omit({replaces:true}).extend({action:z.literal("remember")}),
   memoryDocument.extend({action:z.literal("document")}),
-  z.object({action:z.literal("document_receipt"),requestId:z.uuid()}).strict(),
+  z.object({action:z.literal("document_receipt"),requestId:z.uuid(),layer:durableMemoryLayer.optional()}).strict(),
 ]);
 type Memory = ReturnType<typeof createSharedMemory>;
 
 export function createGBrainMemoryToolRoute(deps:{
-  active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;
+  active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;origin?:string;
 },memory:Memory=createSharedMemory()):RouteHandler {
   return async ({path,method,res,json})=>{
     if(path!=="/api/internal/gbrain-memory"||method!=="POST")return PASS;
@@ -27,9 +28,11 @@ export function createGBrainMemoryToolRoute(deps:{
     deps.active();
     try{
       const result=await (args.action==="search"?memory.search(args.query):
+        args.action==="list"?memory.list(args.layer):
         args.action==="read"?memory.page(args.slug,args.cursor):
         args.action==="remember"?memory.remember({requestId:args.requestId,entity:args.entity,fact:args.fact,provenance:args.provenance}):
-        args.action==="document"?memory.document({requestId:args.requestId,content:args.content}):memory.documentReceipt(args.requestId));
+        args.action==="document"?memory.document({requestId:args.requestId,content:args.content,
+          ...(args.layer?{layer:args.layer,evidenceRefs:[...new Set([...(args.evidenceRefs??[]),...(deps.origin?[deps.origin]:[])])]}:{})}):memory.documentReceipt(args.requestId,args.layer));
       deps.active();
       return json(res,200,result);
     }catch{return json(res,502,{error:"GBrain did not confirm the requested operation."});}
