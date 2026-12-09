@@ -22,7 +22,7 @@ const LIMIT = 20;
 // This is a transport byte limit, not an embedding or document-token limit.
 export const MEMORY_BODY_BYTES = 1_000_000;
 export const MEMORY_TIMEOUT_MS = 180_000;
-export const memorySearchInput = z.object({ query: z.string().refine(v=>v.trim().length>0) }).strict();
+export const memorySearchInput = z.object({ query: z.string().refine(v=>v.trim().length>0), entity:z.string().trim().min(1).max(160).optional() }).strict();
 export const durableMemoryLayer = z.enum(DURABLE_MEMORY_LAYERS);
 export const memoryDocument = z.object({
   requestId: z.uuid(),
@@ -290,8 +290,8 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const pages = z.array(record).parse(rows).map(pageRef).filter(page=>!layer || page.memoryLayer===layer).slice(0,LIMIT);
       return { source: SOURCE, pages };
     },
-    async search(query: string): Promise<SharedMemorySearch> {
-      const result = await call("recall", { query, limit: 20, ...WINDOW_RECALL, include_meta:true });
+    async search(query: string, entity?:string): Promise<SharedMemorySearch> {
+      const result = await call("recall", { query, ...(entity ? {entity} : {}), limit: 20, ...WINDOW_RECALL, include_meta:true });
       const answer = z.object({ facts: z.array(z.unknown()), results: z.array(z.unknown()).default([]),
         budget_tokens:z.number().optional(),budget_used:z.number().optional(),dropped_count:z.number().optional(),
         search_degraded:z.unknown().optional(),facts_degraded:z.unknown().optional(),delivery:z.unknown().optional(),

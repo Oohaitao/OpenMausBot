@@ -27,7 +27,7 @@ export function createGBrainMemoryToolRoute(deps:{
     if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
     deps.active();
     try{
-      const result=await (args.action==="search"?memory.search(args.query):
+      const result=await (args.action==="search"?memory.search(args.query,...(args.entity?[args.entity] as [string]:[])):
         args.action==="list"?memory.list(args.layer):
         args.action==="read"?memory.page(args.slug,args.cursor):
         args.action==="remember"?memory.remember({requestId:args.requestId,entity:args.entity,fact:args.fact,provenance:args.provenance}):

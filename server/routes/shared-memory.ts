@@ -23,7 +23,7 @@ export function createSharedMemoryRoutes(env: NodeJS.ProcessEnv = process.env): 
     if(search){
       const parsed=memorySearchInput.safeParse(await readBody(req,MEMORY_BODY_BYTES));
       if(!parsed.success)return json(res,400,{error:"Invalid shared memory query.",errorKey:"serverError.sharedMemory.query"});
-      try{return json(res,200,{...await memory.search(parsed.data.query),writeEnabled:memory.writable});}
+      try{return json(res,200,{...await memory.search(parsed.data.query,parsed.data.entity),writeEnabled:memory.writable});}
       catch{return json(res,502,{error:"GBrain search unavailable.",errorKey:"serverError.sharedMemory.unavailable"});}
     }
     if(document||receipt){
