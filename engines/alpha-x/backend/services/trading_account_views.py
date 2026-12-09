@@ -495,19 +495,30 @@ def risk(owner, account_id):
 
 
 def _performance(history):
-    values = [Decimal(item['equity']) for item in reversed(history) if item['equity'] is not None]
+    observations = [item for item in reversed(history) if item['equity'] is not None]
+    values = [Decimal(item['equity']) for item in observations]
     if len(values) < 2:
         return None
     first, last = values[0], values[-1]
     peak = first
     drawdown = None
-    for value in values:
-        peak = max(peak, value)
+    peak_at = 0
+    longest = 0
+    times = [datetime.fromisoformat(str(item['observed_at']).replace('Z','+00:00')) for item in observations]
+    for i, value in enumerate(values):
+        if value >= peak:
+            if i > peak_at + 1:
+                longest = max(longest, int((times[i]-times[peak_at]).total_seconds()))
+            peak, peak_at = value, i
         if peak > 0:
             drawdown = max(drawdown or 0, (peak - value) / peak)
+    underwater = int((times[-1]-times[peak_at]).total_seconds()) if last < peak else 0
     return {'change': str(last - first), 'return_ratio': str((last - first) / first) if first > 0 else None,
             'max_drawdown_ratio': str(drawdown) if drawdown is not None else None,
-            'observations': len(values), 'from': history[-1]['observed_at'], 'to': history[0]['observed_at']}
+            'observations': len(values), 'from': observations[0]['observed_at'], 'to': observations[-1]['observed_at'],
+            'longest_observed_drawdown_seconds': max(longest, underwater) if first > 0 else None,
+            'current_observed_drawdown_seconds': underwater if first > 0 else None,
+            'performance_basis': 'RAW_EQUITY_SNAPSHOTS_NOT_CASH_FLOW_ADJUSTED'}
 
 
 def _strategy_performance(plans, live_ledgers):

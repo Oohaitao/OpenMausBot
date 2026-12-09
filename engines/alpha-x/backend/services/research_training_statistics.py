@@ -99,3 +99,45 @@ def semantic_hash(definition):
     value['factor_requirements'] = sorted([{k:v for k,v in r.items() if k not in {'role','group'}}
         for r in value.get('factor_requirements',[])],key=digest)
     return digest(value)
+
+
+def observed_comparisons(rows):
+    """Describe archived experiments only; no new hypotheses or optimization."""
+    if not rows:
+        return None
+    completed = [row for row in rows if row.get('state') == 'COMPLETED']
+    pairs = []
+    for i, left in enumerate(completed):
+        for right in completed[i+1:]:
+            scope = ('dataset_hash','plan_hash','direction_id','cost_hash','training_costs')
+            if not left.get('dataset_hash') or not left.get('plan_hash') or any(left.get(k) != right.get(k) for k in scope):
+                continue
+            a,b = left.get('definition') or {},right.get('definition') or {}
+            if not a or not b or {k:v for k,v in a.items() if k not in ('name','factor_requirements')} != {k:v for k,v in b.items() if k not in ('name','factor_requirements')}:
+                continue
+            ar,br = a.get('factor_requirements',[]),b.get('factor_requirements',[])
+            if not ar or not br:
+                continue
+            kind = None
+            changed = None
+            if len(ar) == len(br):
+                differences = [(x,y) for x,y in zip(ar,br) if x!=y]
+                if len(differences)==1:
+                    x,y=differences[0]
+                    keys=[k for k in set(x)|set(y) if x.get(k)!=y.get(k)]
+                    if len(keys)==1 and keys[0] in ('value','upper') and all(type(v.get(keys[0])) in (int,float) for v in (x,y)):
+                        kind='SINGLE_PARAMETER_OBSERVED'; changed={'factor':x.get('name'),'period':x.get('period'),'field':keys[0]}
+            elif abs(len(ar)-len(br))==1:
+                shorter,longer=(ar,br) if len(ar)<len(br) else (br,ar)
+                for j,item in enumerate(longer):
+                    if longer[:j]+longer[j+1:]==shorter:
+                        kind='SINGLE_FACTOR_REMOVAL_OBSERVED'; changed={'factor':item.get('name'),'period':item.get('period')};break
+            if kind:
+                pairs.append({'kind':kind,'left':left['combination_id'],'right':right['combination_id'],
+                    'change':changed,'left_events':(left.get('statistics') or {}).get('direction_event_count'),
+                    'right_events':(right.get('statistics') or {}).get('direction_event_count')})
+    return {'scope':'ARCHIVED_COMPARISONS_ONLY','attempted':len(rows),'completed':len(completed),
+            'failed':sum(r.get('state')=='FAILED' for r in rows),'comparable_pairs':pairs,
+            'multiple_testing_adjusted':False,'independent_oos':False,
+            'limitations':['Post-hoc comparison of recorded definitions; not a complete parameter grid.',
+                'Adaptive selection and unrecorded tests prevent valid multiplicity correction from this report alone.']}

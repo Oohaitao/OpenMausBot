@@ -12,8 +12,30 @@ from services.strategy_schema import StrategyDSL, registered_names
 from services.trading_plans.position_kernel import evaluated_policy
 
 
+class FrozenFactorIndex:
+    """Task-local index of archived observations; no shared or persistent cache."""
+    def __init__(self, observations):
+        self.rows = {}
+        for i, row in enumerate(observations):
+            if i % 1000 == 0:
+                check_budget()
+            self.rows.setdefault((row['factor_name'], row['period']), []).append(row)
+        self.series = {}
+
+    def features(self, strategy, request, definitions):
+        required = {(rule.name, rule.period) for rule in strategy.factor_requirements}
+        for key in sorted(required):
+            if key not in self.series:
+                self.series.update(_build_features({key}, request, definitions, self.rows.get(key, [])))
+        return {key: self.series[key] for key in sorted(required)}
+
+
 def _features(strategy, request, definitions, observations):
     required = {(rule.name, rule.period) for rule in strategy.factor_requirements}
+    return _build_features(required, request, definitions, observations)
+
+
+def _build_features(required, request, definitions, observations):
     points = {key: [] for key in required}
     for i, row in enumerate(observations):
         if i % 1000 == 0:
@@ -39,7 +61,7 @@ def _features(strategy, request, definitions, observations):
     return {key: FactorSeries(sorted(points[key], key=lambda row: row[0])) for key in sorted(points)}
 
 
-def replay_candidate(request, snapshot, manifest, version, *, inputs=None):
+def replay_candidate(request, snapshot, manifest, version, *, inputs=None, factor_index=None):
     definitions = snapshot['factor_definitions']
     if (manifest['account_id'] != request.account_id or manifest['symbol'] != request.symbol
             or manifest['market_source'] != request.market_source or manifest['start'] != request.start
@@ -61,7 +83,8 @@ def replay_candidate(request, snapshot, manifest, version, *, inputs=None):
             or any((r.name, r.period) not in allowed for r in strategy.factor_requirements)):
         raise ValueError('RESEARCH_CANDIDATE_SCOPE_INVALID')
     bars, funding, factors = inputs or read_frozen_replay(ArtifactStore(), manifest)
-    features = _features(strategy, request, definitions, factors['rows'])
+    features = (factor_index.features(strategy, request, definitions) if factor_index is not None
+                else _features(strategy, request, definitions, factors['rows']))
     budget = SimpleNamespace(**snapshot['effective_budget'])
     risk = snapshot['trader_risk_constraints']
     segment = replay(strategy, bars, features, fee_rate=request.fee_rate, slippage=request.slippage,

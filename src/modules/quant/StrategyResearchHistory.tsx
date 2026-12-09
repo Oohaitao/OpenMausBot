@@ -169,6 +169,12 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         {data.funding_status && <div className="col-span-full break-all" translate="no">{data.funding_status}</div>}
         {!!data.gate_reasons?.length && <div className="col-span-full break-all text-danger" translate="no">{data.gate_reasons.join(", ")}</div>}
       </dl>}
+      {data.research_quality && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer">{intlLocale().startsWith("zh") ? "历史实验质量与对照证据" : "Historical comparison evidence"}</summary>
+        <p className="text-xs text-ink-secondary tabular-nums">{intlLocale().startsWith("zh") ? "实际实验 / 完成 / 失败" : "Attempted / completed / failed"} · {data.research_quality.attempted} / {data.research_quality.completed} / {data.research_quality.failed}</p>
+        <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "仅分析已归档实验，未实施多重比较校正，不构成独立样本验证。" : "Archived observations only; no multiple-testing adjustment or independent validation."}</p>
+        {data.research_quality.comparable_pairs.length ? <ul className="divide-y divide-hairline text-xs">{data.research_quality.comparable_pairs.map(pair=><li key={pair.left+":"+pair.right} className="py-2 break-words" translate="no">{pair.kind} · {pair.left} / {pair.right} · {pair.change.factor} · {pair.change.period} · n={pair.left_events??"—"}/{pair.right_events??"—"}</li>)}</ul> : <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "未发现满足单变量对照条件的归档实验。" : "No comparable single-variable pairs in the archive."}</p>}
+      </details>}
       {data.validation_independence && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.validationExposure")}</summary>
         {data.validation_independence.independent === false && <p className="text-xs text-ink-secondary">{t("strategy.replayNotOos")}</p>}

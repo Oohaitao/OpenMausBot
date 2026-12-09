@@ -11,12 +11,14 @@ const PREFIX = "/api/quant/factors";
 const FIELD = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const NO_LISTS = [] as const;
 
+type QualityCheck = { timestamp: number; bars: number; status: string; absolute_difference: number | null; reason?: string };
 type Preview = {
   success: true;
   cutoff: number;
   dependencies: string[];
   bars: number;
   items: Array<{ timestamp: number; value: number | null }>;
+  quality?: { reference_bars: number; prefix_checks: QualityCheck[]; warmup_checks: QualityCheck[] };
 };
 type Failure = { success: false; error: string };
 type Saved = { success: true; id: number; name: string };
@@ -131,6 +133,15 @@ export function FactorExpressionEditor({ definition, scope, close, saved }: {
     {result && <div className="space-y-2 text-sm">
       <p className="text-ink-secondary">{t("factor.previewCutoff", { date: dates.format(result.cutoff * 1000), count: result.bars })}</p>
       {result.dependencies.length > 0 && <p className="break-words font-mono text-xs text-ink-secondary" translate="no">{result.dependencies.join(", ")}</p>}
+      {result.quality && <details className="rounded-lg border border-hairline p-2">
+        <summary className="cursor-pointer font-medium">{locale.startsWith("zh") ? "历史截断与预热一致性" : "Historical prefix and warm-up checks"}</summary>
+        <p className="text-xs text-ink-secondary">{locale.startsWith("zh") ? "仅检查抽样指标值；不代表所有研究信号均不存在未来数据泄漏。" : "Sampled indicator values only; not proof for every research signal."}</p>
+        {([ [locale.startsWith("zh") ? "历史截断" : "Prefix", result.quality.prefix_checks], [locale.startsWith("zh") ? "预热长度" : "Warm-up", result.quality.warmup_checks] ] as const).map(([label, checks]) => <div key={label} className="mt-2 text-xs">
+          <div className="font-medium">{label}</div>
+          {checks.length === 0 && <p className="text-ink-secondary">—</p>}
+          {checks.map((item) => <div key={item.timestamp + ":" + item.bars} className="flex flex-wrap gap-2 py-1 tabular-nums"><span>{dates.format(item.timestamp * 1000)}</span><span>{item.bars}</span><span>{item.status}</span><span>{item.absolute_difference == null ? "—" : numbers.format(item.absolute_difference)}</span>{item.reason && <span>{item.reason}</span>}</div>)}
+        </div>)}
+      </details>}
       <ul className="divide-y divide-hairline">
         {result.items.toReversed().map((item) => <li key={item.timestamp} className="flex justify-between gap-4 py-1.5 tabular-nums">
           <span>{dates.format(item.timestamp * 1000)}</span><span>{item.value === null ? "—" : numbers.format(item.value)}</span>

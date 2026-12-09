@@ -93,5 +93,6 @@ def research_job_detail(owner_id, account_id, job_id):
                 'selected_model':receipt.get('selected_model'),'actual_model':receipt.get('actual_model'),
                 'effort':selection.get('variant') or selection.get('effort'),
                 'charged_tokens':receipt.get('charged_tokens'),'usage_accounting':receipt.get('usage_accounting')} if receipt else None})
-    return {**item, 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
+    from services.research_training_statistics import observed_comparisons
+    return {**item, 'research_quality': observed_comparisons(saved.get('combination_matrix') or []), 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
             'experiments': projected}

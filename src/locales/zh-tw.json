@@ -484,6 +484,8 @@
   "trading.start": "起點",
   "trading.end": "終點",
   "trading.observationCount": "觀測數",
+  "trading.longestObservedDrawdown": "最長觀測回撤（小時）",
+  "trading.currentObservedDrawdown": "目前觀測回撤（小時）",
   "trading.decisions": "決策證據",
   "trading.realizedPnl": "已實現損益",
   "trading.plans": "交易計畫",

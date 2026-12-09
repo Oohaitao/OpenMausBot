@@ -484,6 +484,8 @@
   "trading.start": "From",
   "trading.end": "To",
   "trading.observationCount": "Observations",
+  "trading.longestObservedDrawdown": "Longest observed drawdown (h)",
+  "trading.currentObservedDrawdown": "Current observed drawdown (h)",
   "trading.decisions": "Decision evidence",
   "trading.realizedPnl": "Realized PnL",
   "trading.plans": "Trading plans",

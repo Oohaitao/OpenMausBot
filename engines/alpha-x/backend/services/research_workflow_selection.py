@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from services.evidence_hash import digest
 from services.research_budget import check_budget
-from services.research_frozen_replay import replay_candidate
+from services.research_frozen_replay import FrozenFactorIndex, replay_candidate
 from services.research_training_statistics import block_interval, semantic_hash, statistics
 
 
@@ -49,6 +49,7 @@ def compare(journal, request, snapshot, manifest, inputs, decision):
     plan = journal.result['research_plan']
     directions = {d['direction_id']: d for d in plan['directions']}
     budget = snapshot['effective_budget']
+    factor_index = FrozenFactorIndex(inputs[2]['rows'])
     for proposal in decision.combinations:
         check_budget()
         draft = proposal.definition
@@ -76,7 +77,7 @@ def compare(journal, request, snapshot, manifest, inputs, decision):
                'dataset_hash': manifest['data_hash'], 'plan_hash': digest(plan), 'oos_exposed': False,
                'experiment_id': journal.result['experiments'][-1]['experiment_id']}
         try:
-            report = replay_candidate(request, snapshot, manifest, row, inputs=inputs)
+            report = replay_candidate(request, snapshot, manifest, row, inputs=inputs, factor_index=factor_index)
             segment = report['segments']['rolling_replay']
             stats = statistics(draft, segment, inputs[0], request, inputs[1], request.end)
             row.update(state='COMPLETED', gate=report['train_gate'], statistics=stats, replay_hash=report['replay_hash'])

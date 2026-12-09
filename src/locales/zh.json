@@ -484,6 +484,8 @@
   "trading.start": "起点",
   "trading.end": "终点",
   "trading.observationCount": "观测数",
+  "trading.longestObservedDrawdown": "最长观测回撤（小时）",
+  "trading.currentObservedDrawdown": "当前观测回撤（小时）",
   "trading.decisions": "决策证据",
   "trading.realizedPnl": "已实现盈亏",
   "trading.plans": "交易计划",

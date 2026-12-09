@@ -270,6 +270,9 @@ export interface TradingAttribution {
   }[];
   performance: Record<PortfolioSource, {
     change: Money; return_ratio: Money; max_drawdown_ratio: Money; observations: number; from: string; to: string;
+    longest_observed_drawdown_seconds?: number | null;
+    current_observed_drawdown_seconds?: number | null;
+    performance_basis?: string;
   } | null>;
   decisions: {
     id: number; symbol: string | null; operation: string; executed: boolean; realized_pnl: Money;

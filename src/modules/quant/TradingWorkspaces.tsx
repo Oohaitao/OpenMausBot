@@ -2869,14 +2869,15 @@ export function AttributionWorkspace() {
             {data && (
               <>
                 <Panel title="trading.performance">
+                  <p className="text-xs text-ink-secondary">{qtr("Observed equity snapshots; not adjusted for deposits or withdrawals.", "基于账户净值观测快照，未扣除出入金影响。")}</p>
                   <SnapshotStatus status={data.hyperliquid_equity} />
                   <Records columns={["trading.source", "trading.equityChange", "trading.return", "trading.drawdown",
-                    "trading.start", "trading.end", "trading.observationCount"]}
+                    "trading.start", "trading.end", "trading.observationCount", "trading.longestObservedDrawdown", "trading.currentObservedDrawdown"]}
                     records={PORTFOLIO_SOURCES.flatMap((source) => {
                       const record = data.performance[source];
                       return record ? [{ key: source, cells: [venue(source), formatNumber(record.change),
                         formatNumber(record.return_ratio, true), formatNumber(record.max_drawdown_ratio, true),
-                        formatTime(record.from), formatTime(record.to), record.observations] }] : [];
+                        formatTime(record.from), formatTime(record.to), record.observations, record.longest_observed_drawdown_seconds == null ? "—" : formatNumber(record.longest_observed_drawdown_seconds / 3600), record.current_observed_drawdown_seconds == null ? "—" : formatNumber(record.current_observed_drawdown_seconds / 3600)] }] : [];
                     })} />
                 </Panel>
                 <Panel title="trading.strategyPerformance">
