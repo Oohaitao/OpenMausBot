@@ -7,7 +7,7 @@ import { renderWorkflowSkillMd, WORKFLOW_FILE, type Workflow } from "../../share
 import { burgerSource } from "../../shared/skill-burger/saved.ts";
 import { librarySkillDirectory, readSkillLibraryIndex } from "../skill-library.ts";
 import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
-import { sourceCheckWorkflow, observedSourceChecks, repairLocalWorkflow, learnLocalWorkflow, findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
+import { reportProfileWorkflow, observedReportProfile, sourceCheckWorkflow, observedSourceChecks, repairLocalWorkflow, learnLocalWorkflow, findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
 
 const workflow: Workflow = {
   version: 1,
@@ -139,4 +139,24 @@ it("learns actual local syntax checks without capturing external or failed opera
   expect(repaired).not.toMatchObject({sha256:old.sha256});
   expect(repairLocalWorkflow({name:old.name,version:old.sha256,origin:bot,messages,cwd,root})).toHaveProperty("error");
   expect(learnLocalWorkflow({messages:messages.slice(0,2),botIds,origin:bot,name:"insufficient",summary:"Check source",cwd,root})).toHaveProperty("error");
+});
+
+it("learns a structured report profile only from all three successful operations on the same report",()=>{
+  const {root,bot,botIds}=fixture();
+  const cwd="/task/report";
+  const call=(id:string,command:string,ok=true)=>({id,role:"bot",kind:"activity",tool:{name:"exec_command",itemId:id,ok,input:JSON.stringify({command,cwd})}});
+  const count="jq -ce '.replies | length' report.json";
+  const metric="jq -ce '.replies | map(.latency | numbers) | {count:length,min:min,max:max,sum:add,mean:(if length>0 then add/length else null end)}' report.json";
+  const group="jq -ce '.replies | group_by(.shape) | map({value:.[0].shape,count:length})' report.json";
+  const messages=[{id:"u",role:"user",kind:"text",text:"Analyze report"},call("a",count),
+    call("b",'/bin/bash -lc "'+metric+'"'),call("c",group)];
+  expect(observedReportProfile(messages,cwd)).toBe(true);
+  expect(observedReportProfile(messages.slice(0,3),cwd)).toBe(false);
+  expect(observedReportProfile([...messages.slice(0,3),call("d",group,false)],cwd)).toBe(false);
+  expect(observedReportProfile([...messages.slice(0,3),call("d",group.replace("report.json","other.json"))],cwd)).toBe(false);
+  const saved=learnLocalWorkflow({messages,botIds,origin:bot,cwd,root});
+  if("error" in saved)throw new Error(saved.error);
+  expect(saved.args).toEqual(["reports"]);
+  expect(readWorkflowSkill(saved.name,root)?.workflow).toEqual(reportProfileWorkflow());
+  expect(learnLocalWorkflow({messages,botIds,origin:bot,cwd,root})).toEqual(saved);
 });

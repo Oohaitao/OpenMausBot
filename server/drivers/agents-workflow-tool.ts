@@ -65,7 +65,7 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
     const {ok,body}=await apiResponse("/api/internal/skill-burgers/edit",{method:"POST",body:JSON.stringify({action,name:args.name,summary:args.summary})});
     if(!ok)return {text:String(body.error??"Executable learning was refused."),isError:true};
     const skill=body.skill as Json|undefined;
-    return {text:`Registered candidate ${String(skill?.name)} version ${String(skill?.sha256)} from actual task steps. This is not a mature capability yet. Required args: ${JSON.stringify(skill?.args)}. For a source-check workflow supply files as an array of current relative filenames. Validate it with run_workflow using the exact name and version when safe to repeat within the authorized task.`};
+    return {text:`Registered candidate ${String(skill?.name)} version ${String(skill?.sha256)} from actual task steps. This is not a mature capability yet. Required args: ${JSON.stringify(skill?.args)}. For source checks supply files as an array of relative filenames. For report profiles supply reports as an array of {file,records,metrics,groups}; records is a dot path, metrics and groups are field name arrays. Validate it with run_workflow using the exact name and version when safe to repeat within the authorized task.`};
   }
   if (action === "undo") {
     const { ok, body } = await apiResponse("/api/internal/skill-burgers/undo", { method: "POST", body: JSON.stringify({ undo: String(args.undo ?? "") }) });

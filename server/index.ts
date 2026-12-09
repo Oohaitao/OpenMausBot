@@ -5455,7 +5455,7 @@ bus.subscribe((event: RuntimeEvent) => {
       if(ask&&executableLearnRequest(ask.text??"")===null){
         const learned=learnLocalWorkflow({messages:[ask,...messages.filter(message=>message.kind==="activity"&&message.turnId===event.turnId)],
           botIds:store.bots.map(one=>one.id),origin:bot.id,cwd:task.cwd||bot.cwd||workspaceDir(bot.id)});
-        if(!("error" in learned))console.log("skill review: source-check candidate "+learned.name+" from task "+event.threadId);
+        if(!("error" in learned))console.log("skill review: learned workflow candidate "+learned.name+" from task "+event.threadId);
       }
     }
     skillReview.botSettled(bot.id);

@@ -169,13 +169,19 @@ function sourceCheck(command:string):{family:SourceFamily;file:string}|null {
   const file=match[2]!;
   return (family==="python")===file.endsWith(".py")?{family,file}:null;
 }
-export function observedSourceChecks(messages:readonly RunMessage[],cwd:string) {
+function observedLocalCommands(messages:readonly RunMessage[],cwd:string):string[] {
   const lastAsk=messages.findLastIndex(message=>message.role==="user"&&message.kind==="text");
   const observed=messages.slice(Math.max(lastAsk,0)).filter(message=>message.kind==="activity" && message.tool?.itemId && message.tool.ok===true);
   return burgerLayers(observed).flatMap(layer=>{
     if(layer.kind!=="shell"||layer.where!=="bot"||layer.replay!=="exact"||layer.args?.cwd!==cwd)return [];
     const raw=String(layer.args.command??"").trim();
-    const command=raw.replace(/^\/bin\/(?:ba)?sh -lc (["'])([^"'\n]+)\1$/,"$2");
+    const command=raw.replace(/^\/bin\/(?:ba)?sh -lc "([^"\n]+)"$/,"$1")
+      .replace(/^\/bin\/(?:ba)?sh -lc '([^\n]+)'$/,"$1").replaceAll("'\\''","'");
+    return [command];
+  });
+}
+export function observedSourceChecks(messages:readonly RunMessage[],cwd:string) {
+  return observedLocalCommands(messages,cwd).flatMap(command=>{
     const checked=sourceCheck(command);
     return checked?[checked]:[];
   });
@@ -208,16 +214,67 @@ function learnedSourceFamily(messages:readonly RunMessage[],cwd:string):SourceFa
   const checks=observedSourceChecks(messages,cwd);
   return (["node","python"] as const).find(family=>new Set(checks.filter(c=>c.family===family).map(c=>c.file)).size>=2)??null;
 }
+// The report learner recognizes the same three jq operations that the fixed report
+// workflow performs. The reusable artifact contains no input filenames or raw data.
+const reportField="[A-Za-z_][A-Za-z0-9_]*";
+const reportPath="(?:\\.(?:"+reportField+"(?:\\."+reportField+")*)?)";
+const reportFile="(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.json";
+const metricTail=" | {count:length,min:min,max:max,sum:add,mean:(if length>0 then add/length else null end)}";
+const metricQuery=(path:string,field:string)=>path+" | map(."+field+" | numbers)"+metricTail;
+const groupQuery=(path:string,field:string)=>path+" | group_by(."+field+") | map({value:.[0]."+field+",count:length})";
+
+export function observedReportProfile(messages:readonly RunMessage[],cwd:string):boolean {
+  const records=new Map<string,Set<string>>();
+  for(const command of observedLocalCommands(messages,cwd)){
+    const match=new RegExp("^jq -ce '([^']+)' ("+reportFile+")$").exec(command);
+    if(!match)continue;
+    const [,query,file]=match;
+    const path=new RegExp("^("+reportPath+") \\| ").exec(query!)?.[1];
+    if(!path)continue;
+    const field=new RegExp("\\.("+reportField+")").exec(query!.slice(path.length))?.[1];
+    const operation=query===path+" | length"?"count":
+      field&&query===metricQuery(path,field)?"metric":
+      field&&query===groupQuery(path,field)?"group":null;
+    if(!operation)continue;
+    const key=file+"::"+path;
+    const kinds=records.get(key)??new Set<string>();
+    kinds.add(operation);records.set(key,kinds);
+  }
+  return [...records.values()].some(kinds=>kinds.size===3);
+}
+
+export function reportProfileWorkflow():Workflow {
+  // Like the source checker, a fixed read-only program takes only data arguments.
+  // jq runs with a literal, reconstructed query; the source bytes are passed on
+  // stdin so the provenance hash covers exactly the data being analyzed.
+  const program=[
+    'const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process"),crypto=require("node:crypto");',
+    'const plans=JSON.parse(process.env.OMB_ARG_REPORTS||"null"),root=fs.realpathSync("."),key=/^[A-Za-z_][A-Za-z0-9_]*$/,fieldPath=/^\\.(?:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)?$/;',
+    'if(!Array.isArray(plans)||!plans.length||plans.length>8)throw Error("reports must contain 1-8 report definitions");',
+    'const read=(f)=>{if(typeof f!=="string"||p.isAbsolute(f)||f.split(/[\\/]/).some(x=>!x||x==="."||x===".."||x.startsWith("-"))||p.extname(f)!==".json")throw Error("invalid relative JSON report filename");const full=fs.realpathSync(f),rel=p.relative(root,full),st=fs.statSync(full);if(!rel||rel===".."||rel.startsWith(".."+p.sep)||p.isAbsolute(rel)||!st.isFile()||st.size>16*1024*1024)throw Error("report must be a regular JSON file in this task, up to 16 MiB");return fs.readFileSync(full)};',
+    'const query=(data,q)=>{const r=cp.spawnSync("jq",["-ce",q],{input:data,encoding:"utf8",maxBuffer:1024*1024});if(r.status!==0)throw Error((r.stderr||"jq failed").slice(0,600));return JSON.parse(r.stdout)};',
+    'const out=plans.map(plan=>{if(!plan||typeof plan!=="object"||typeof plan.records!=="string"||!fieldPath.test(plan.records))throw Error("records must be a dot path to an array");const {file,records,metrics,groups}=plan;if(!Array.isArray(metrics)||!metrics.length||metrics.length>8||!Array.isArray(groups)||!groups.length||groups.length>4||![...metrics,...groups].every(k=>typeof k==="string"&&key.test(k)))throw Error("metrics and groups must name fields (1-8 metrics, 1-4 groups)");const data=read(file);const doc=JSON.parse(data);const rows=records==="."?doc:records.slice(1).split(".").reduce((v,k)=>v&&Object.hasOwn(v,k)?v[k]:undefined,doc);if(!Array.isArray(rows)||!rows.every(r=>r&&typeof r==="object"&&!Array.isArray(r)))throw Error("records must select an array of objects");',
+    'const count=query(data,records+" | length");const summaries=Object.fromEntries([...new Set(metrics)].map(k=>{const stats=query(data,records+" | map(."+k+" | numbers)"+'+JSON.stringify(metricTail)+');return [k,{...stats,nonNumericOrMissing:count-stats.count}]}));',
+    'const categories=Object.fromEntries([...new Set(groups)].map(k=>{if(rows.some(r=>r[k]!=null&&!["string","number","boolean"].includes(typeof r[k])))throw Error("group fields must be scalar");const buckets=query(data,records+" | group_by(."+k+") | map({value:.[0]."+k+",count:length})");if(buckets.length>40)throw Error("too many group categories");return [k,buckets]}));',
+    'const context=Object.fromEntries(["kind","label","date","modeled","measuredBuildCommit"].filter(k=>doc&&["string","boolean","number"].includes(typeof doc[k])).map(k=>[k,doc[k]]));if(typeof doc?.totals?.modeled==="boolean")context.modeled=doc.totals.modeled;if(rows.some(r=>r.modeled===true))context.modeled=true;',
+    'return {file,sha256:crypto.createHash("sha256").update(data).digest("hex"),records,count,context,metrics:summaries,groups:categories}});',
+    'console.log(JSON.stringify({kind:"local-structured-report-profile",reports:out}));'
+  ].join("");
+  return {version:1,summary:"Profile local JSON experiment reports: row counts, numeric statistics, categorical counts and source hashes.",args:{
+    reports:{label:"Array of {file,records,metrics,groups}; no default"}
+  },steps:[{id:"s1",kind:"shell",where:"bot",label:"Profile reports with source hashes and missing-value counts",run:"node -e '"+program.replaceAll("'","'\\''")+"'"}]};
+}
+
 /** Extract a parameterized local checker from at least two distinct successful actual checks. */
 export function learnLocalWorkflow(input:{messages:readonly RunMessage[];botIds:readonly string[];origin:string;name?:string;summary?:string;cwd:string;root?:string}):SavedWorkflow|Failure {
   const family=learnedSourceFamily(input.messages,input.cwd);
-  if(!family)return {error:"Learning requires two distinct successful local source syntax checks in the current task directory."};
+  const workflow=family?sourceCheckWorkflow(family):observedReportProfile(input.messages,input.cwd)?reportProfileWorkflow():null;
+  if(!workflow)return {error:"Learning requires actual successful local source checks or a complete count/metric/group report profile."};
   const root=input.root??skillsLibraryRoot();
-  const workflow=sourceCheckWorkflow(family);
   // Match exact executable semantics, not the model's chosen label.
-  const existing=listWorkflowSkills(root).find(skill=>JSON.stringify(readWorkflowSkill(skill.name,root)?.workflow)===JSON.stringify(workflow));
+  const existing=listWorkflowSkills(root).find(skill=>JSON.stringify(readWorkflowSkill(skill.name,root)?.workflow)===JSON.stringify(workflowSchema.parse(workflow)));
   if(existing)return existing;
-  return saveWorkflowSkill({workflow,botIds:input.botIds,name:input.name,origin:input.origin,root});
+  return saveWorkflowSkill({workflow,botIds:input.botIds,name:input.name??(!family?"json-experiment-report-profile":undefined),origin:input.origin,root});
 }
 export function repairLocalWorkflow(input:{name:string;version:string;messages:readonly RunMessage[];origin:string;cwd:string;root?:string}) {
   const root=input.root??skillsLibraryRoot();
