@@ -29,7 +29,7 @@ def main():
             equity_recovered = recover_equity_reflection_memory()
             research_recovered = recover_research_memory()
             if research_recovered:
-                log.info("Recovered missing private research memory from a completed job")
+                log.info("Recovered missing private research memory from a terminal research job")
             count = deliver_pending_memory()
             write_cache('quant:worker:memory', {'observed_at': int(time.time())}, 180)
             if count or recovered or outcome_recovered or equity_recovered or research_recovered:
