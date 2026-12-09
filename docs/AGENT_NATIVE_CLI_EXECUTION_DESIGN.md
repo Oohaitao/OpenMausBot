@@ -737,6 +737,11 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - workflow_edit action=repair 使用实际失败 run ID、原精确版本、当前任务以及失败后同类成功检查；只修订原 Agent 所登记的旧式固定文件语法检查工作流。原生 replaceWorkflowSkill、Undo、history 关联旧失败 revisedTo，旧版本的成功/失败证据保留，修订版需重新实际执行。输入源码本身语法错误并不授权改动检查规则。此处为限定类型的修复，不是任意代码或任意 Skill 自动改写。
 - 24 项定向回归、服务端类型检查通过。部署及实际参数化、普通任务自动登记和真实失败修订证据随后记录。原独立实体检索修改不纳入本次提交。
 
+- 正式验收 f58202afa：普通任务 0222d255-2450-4ad7-ac67-6fc84d5d6d5e 未使用 /learn 或 workflow_edit，两次原生 Python 源码语法检查 exitCode=0；任务结束后的现有 skill review 自动登记 check-python-source-syntax-in-the，版本 58c43cf4f88492d45f2a743c3ef206c3740f4fbe9f167d4eb39846429b0dc7b4，登记时 0 次运行、未成熟。
+- 修订任务 67a9d709-8f47-4285-b9ca-5e0924bb6086 实际运行旧版 c5862684，run d2dee543-1ce7-4291-a241-e50b7e9fdc06 因固定文件 bundle-server.mjs 不在当前目录失败，目录撤销旧版成熟资格；两次独立 node --check after-pack.mjs / bundle-updater.mjs 均 exitCode=0。Agent 调用 workflow_edit repair 自行更新原能力，生成 89c559cbb1fadf1c44bc6c56831667ecc2eee2c6ea2558f2e0749da2f7ed8430。失败历史 revisedTo 指向新版本；新 run 228e81bf-b6de-49bc-b875-e0eb9ee1642e 两文件均 PASS，重新取得成熟资格。
+- 独立任务 ab4ec810-e1a3-497e-b3da-aa108cd169ee 使用精确版本及新 files 参数分别运行 Python 候选（run 5e6b735e-a1e6-4b43-a037-a44537b39e28；parser.py、test_parser.py 均 PASS）及修订 Node 能力（run 848b717f-f064-45c6-85f3-e54b41be52ca；build-model-catalog.mjs、bundle-server.mjs 均 PASS）。目录三项能力均具备当前大总管成熟资格：原 Python 工程测试能力3次成功，自动学习 Python 检查1次成功，新版 Node 检查2次成功。原代码和原测试未改；未新增运行服务、扩大执行权限或执行任何交易。
+- 本次自动学习是已有 Skill Review 在普通任务结束时的确定性候选提炼；修订是明确授权的真实固定文件名缺陷修复，不是所有失败均自动改写或自动重跑。当前执行学习和参数化仅实际覆盖 JavaScript/Python 源码语法检查。通用任意业务能力归纳、其他专业 Agent 的独立验证、自动注册复杂业务工作流、跨版本长期学习质量仍需真实业务证据。此次没有新增实际 GBrain 长期 Page 引用；旧引用机制保留。此前隔离实体检索修改保持原状。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
