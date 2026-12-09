@@ -327,8 +327,11 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
         if (key in points and row['value'] is not None and request.start <= row['available_at'] < request.end
                 and row['timestamp'] + width <= row['available_at'] < row['timestamp'] + 2 * width):
             points[key].append((row['available_at'],row['value']))
-    screening = screen_features({k:sorted(v) for k,v in points.items()}, bars, request.end,
+    ordered = {k:sorted(v) for k,v in points.items()}
+    screening = screen_features(ordered, bars, request.end,
         TIMEFRAMES[request.matching_timeframe], redundancy_threshold=snapshot['research_resources']['factor_redundancy_threshold'])
+    from services.research_factor_stability import factor_stability_grid
+    screening['stability_grid'] = factor_stability_grid(ordered,bars,request.start,request.end,TIMEFRAMES[request.matching_timeframe])
     memory = recall_research_memory(job['owner_id'], job['account_id'],request.symbol,request.market_source,
         as_of=request.end,training_cutoff=request.end,exclude_job_id=job['id'],topic=request.topic_key,
         factors=sorted(snapshot['factor_definitions']))
