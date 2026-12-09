@@ -658,7 +658,7 @@ import { handedOwnServerLender, lendingPerson, lendingPersonKey, OWN_SERVER_LEND
 import { createOutsideLineage, outsideEvent, OUTSIDE_STAYS_HERE } from "./host/outside-lineage.ts"; import { OUTSIDE_REFUSAL, outsideRouteRefused } from "./host/outside-fence.ts"; import { createOutsideWrites } from "./host/outside-writes.ts";
 import { teamAiOwner } from "./host/team-ai-owner.ts"; import { createTeamOwners, type AskViewer } from "./host/team-owners.ts"; import { createTeamMessages } from "./host/team-messages.ts"; import { botsElsewhere } from "./host/message-person-bots.ts"; import { createTeamAwayHost } from "./host/team-away-host.ts"; import { createPlaceInbox, guestNameIn, placeInboxViewer } from "./host/place-inbox.ts"; import { relayedTurn } from "./host/relayed-turn.ts"; import { createPersonCalendar } from "./host/person-calendar.ts";
 import { createDevsReports } from "./host/devs-reports.ts"; import { createSettingNudges } from "./host/setting-nudges.ts"; import { cloudStorage, createPerfHost } from "./perf/perf-host.ts"; import { afterLaunchSettles, launchListening, launchServerPart } from "./perf/launch-probe.ts"; import { footprintOwners } from "./host/bot-footprint-owners.ts"; import { engineOwners } from "./engine-owners.ts"; import { startBotMemoryCapHost } from "./host/bot-memory-cap-host.ts"; import { botMemoryCapReport } from "./bot-memory-cap.ts"; import { createPerfDiagnosticsRoutes } from "./routes/perf-diagnostics.ts"; import { createCachesRoutes } from "./routes/caches.ts"; import { botEnginesLive, createCacheSweepHost, withCacheCounters } from "./cache-sweep/host.ts"; import { bugReportEndpoint, devsReportSender, devsStatusAsker } from "./devs-report-send.ts"; import { captureRecentLog } from "./recent-log.ts"; import { createShareAnswer } from "./host/share-answer.ts";
-import { createCardRequester, linePersonKey } from "./host/thread-person.ts"; import { selfThreadRefusal } from "./host/self-threads.ts"; import { lookedAfterBy } from "./host/looked-after.ts"; import { createActingPeople, HANDED_PEOPLE_FILE, HandedPeople, type HandedRun, keptPrivate, privateHandBack, withPerson } from "./host/acting-person.ts"; import { createTurnCallSignals } from "./host/turn-call-signals.ts";
+import { createCardRequester, linePersonKey } from "./host/thread-person.ts"; import { selfThreadRefusal } from "./host/self-threads.ts"; import { lookedAfterBy } from "./host/looked-after.ts"; import { createActingPeople, HANDED_PEOPLE_FILE, HandedPeople, type HandedRun, keptPrivate, onlyTheirs, privateHandBack, withPerson } from "./host/acting-person.ts"; import { createTurnCallSignals } from "./host/turn-call-signals.ts";
 import { createThreadRoutes } from "./routes/threads.ts";
 import { createWebhookRoutes } from "./routes/webhooks.ts"; import { createRemoteTeammateRoutes } from "./routes/remote-teammates.ts"; import { RemoteTeammates } from "./remote-teammates.ts"; import { createRemoteHandoff, isRemoteBotId } from "./host/remote-teammate-handoff.ts";
 import { withScopeHint } from "./connector-scope-hint.ts"; import { accountsByApp, withAccountHint } from "./connector-account-hint.ts";
@@ -13062,7 +13062,24 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           if (person) {
             return sessions.list().find((session) => session.scopes.includes("admin") && personKey(session) === person)?.email;
           }
-          return !CLOUD_HOME && phones.turnOwner(internalCapability) ? "local" : undefined;
+          if (CLOUD_HOME) return undefined;
+          if (phones.turnOwner(internalCapability)) return "local";
+          // A personal server's authorized Chief can hand its existing quant scope to a professional.
+          // Reuse the live coordinator and the original owner's existing authorization, not phone/computer grants.
+          if (!ownHome.ownServer() || LOOPBACK.trust !== "owner" || !quantProfessionalBinding(internalSender.id) ||
+              !quantMarketForBot(internalSender) || turnOrigin(internalCapability).kind !== "user") return undefined;
+          const assignmentId = directCoordinationSettlers.get(generation)?.nodeId;
+          const assignment = assignmentId ? coordinator.node(assignmentId) : undefined;
+          if (!assignment?.parentId || assignment.parentId !== assignment.rootId || assignment.threadId !== threadId ||
+              assignment.botId !== internalSender.id || assignment.groupId || assignment.mode !== "work" ||
+              assignment.reply !== "resume" || ENDED.has(assignment.status)) return undefined;
+          const root = coordinator.node(assignment.rootId);
+          const task = store.taskByThread(internalSender.id, threadId);
+          if (!root || root.groupId || root.origin?.kind !== "user" || ENDED.has(root.status) ||
+              !chiefLevel(store.bot(root.botId)) || !quantMarketForBot(store.bot(root.botId) ?? undefined) ||
+              task?.openedBy?.botId !== root.botId || task.openedBy.threadId !== root.threadId || task.createdAt < root.createdAt ||
+              !onlyTheirs(store.messagesFor(threadId), "", 0) || actingPeople.requester(root.threadId, root.id)) return undefined;
+          return phones.turnOwner({ botId: root.botId, threadId: root.threadId, generation: root.id }) ? "local" : undefined;
         },
       };
       if (await dispatchRoutes([
