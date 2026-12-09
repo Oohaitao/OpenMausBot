@@ -519,6 +519,8 @@ export function quantEngineConnection(env: NodeJS.ProcessEnv = process.env) {
 
 const problem = (status: number, error: string, key: string) => ({ status, body: { error, errorKey: `serverError.quant.${key}` } });
 const invalidQuery = () => problem(400, "Invalid market query.", "query");
+const invalidToolQuery = (error: z.ZodError, hint?: string) => ({ ...invalidQuery().body,
+  error: `Invalid market query: ${error.issues.map(issue => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; ")}${hint ? `. ${hint}` : ""}` });
 const noAccount = () => problem(403, "No quant account is linked to your sign-in.", "accountBinding");
 
 export function readQuantEngine(env: NodeJS.ProcessEnv, path: string, query: Record<string, unknown>, owner?: number, cancel?: AbortSignal) {
@@ -691,7 +693,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     deps.active();
     if (!deps.allowed()) return json(res, 403, { error: "This turn cannot use the quant workbench." });
     const checked = workbenchAction.safeParse(await deps.read());
-    if (!checked.success) return json(res, 400, invalidQuery().body);
+    if (!checked.success) return json(res, 400, invalidToolQuery(checked.error));
     const { action, ...input } = checked.data;
     if (action === "status") {
       if (!emptyQuery.safeParse(input).success) return json(res, 400, invalidQuery().body);
@@ -843,7 +845,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       ...(typeof input.offset === "number" ? { offset: String(input.offset) } : {}),
     };
     const parsed = route.query.safeParse(query);
-    if (!parsed.success) return json(res, 400, invalidQuery().body);
+    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_jobs" ? "research_jobs accepts account_id only; research_job accepts account_id and job_id" : undefined));
     const reply = await readQuantEngine(process.env, route.upstream, parsed.data, owner, deps.signal);
     deps.active();
     return json(res, reply.status, reply.body);
@@ -856,7 +858,7 @@ export function createQuantMarketToolRoute(deps: QuantToolScope): RouteHandler {
     deps.active();
     if (!deps.allowed()) return json(res, 403, { error: "This turn cannot read the quant market store." });
     const parsed = marketToolQuery.safeParse(await deps.read());
-    if (!parsed.success) return json(res, 400, invalidQuery().body);
+    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error));
 
     const data = parsed.data;
     if(data.action==="instrument_data"){
@@ -907,7 +909,8 @@ const factorToolQuery = z.discriminatedUnion("action", [
     benchmark_instrument_id: equityInstrument.optional(), crypto_reference_source: source.optional(),
     crypto_reference_symbol: optionalSymbol }),
   z.object({ action: z.literal("catalog"), name: factorName.optional() }).strict(),
-  factorHistoryQuery.extend({ action: z.literal("history") }),
+  factorHistoryQuery.extend({ action: z.literal("history"), start: z.number().int().positive().optional(),
+    end: z.number().int().positive().optional(), limit: z.number().int().min(1).max(120).optional() }),
   factorEffectivenessQuery.extend({ action: z.literal("effectiveness") }),
   factorEffectivenessQuery.omit({name:true}).extend({action:z.literal("overview")}),
   factorHistoryQuery.omit({end_time:true}).extend({action:z.literal("windows")}),
@@ -928,7 +931,7 @@ export function createQuantFactorToolRoute(deps: QuantToolScope & { identity: ()
     deps.active();
     if (!deps.allowed()) return json(res, 403, { error: "This turn cannot use quant factor data." });
     const parsed = factorToolQuery.safeParse(await deps.read());
-    if (!parsed.success) return json(res, 400, invalidQuery().body);
+    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error));
 
     const { action, ...input } = parsed.data;
     if (action === "equity_catalog" || action === "equity_evidence") {
@@ -958,6 +961,23 @@ export function createQuantFactorToolRoute(deps: QuantToolScope & { identity: ()
       ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
     if ((action === "news" || action === "snapshots" || action === "overview" || action === "status") && owner === undefined) return json(res, 403, noAccount().body);
     const upstream = factorToolPaths[action];
+    if (parsed.data.action === "history") {
+      const { action: _, start, end, limit, end_time, ...query } = parsed.data;
+      const cutoff = end ?? (end_time ? Number(end_time) : undefined);
+      if ((end !== undefined && end_time !== undefined && end !== Number(end_time)) ||
+          (start !== undefined && (cutoff === undefined || start >= cutoff))) {
+        return json(res, 400, { ...invalidQuery().body, error: "history requires start < end (Unix seconds); end and end_time must agree when both are provided." });
+      }
+      const reply = await readQuantEngine(process.env, upstream, { ...query, ...(cutoff !== undefined ? { end_time: String(cutoff) } : {}) }, undefined, deps.signal);
+      deps.active();
+      if (reply.status !== 200) return json(res, reply.status, reply.body);
+      const history = reply.body as FactorHistory;
+      const matching = history.items.filter(row => start === undefined || row.timestamp >= start);
+      const size = limit ?? (start !== undefined ? 120 : 30);
+      const items = matching.slice(-size);
+      return json(res, 200, { ...history, items, requested_start: start ?? null,
+        truncated: matching.length > size || (start !== undefined && history.items.length >= 120 && (history.items[0]?.timestamp ?? 0) > start) });
+    }
     const result = action === "preview"
       ? await requestQuantEngine(process.env, upstream, {}, undefined, deps.signal, input)
       : await readQuantEngine(process.env, upstream, action === "catalog" ? {} : input, owner, deps.signal);
@@ -967,10 +987,6 @@ export function createQuantFactorToolRoute(deps: QuantToolScope & { identity: ()
       const catalog = result.body as FactorCatalog;
       const name = parsed.data.name;
       return json(res, 200, { ...catalog, factors: catalog.factors.filter((factor) => factor.name === name) });
-    }
-    if (action === "history") {
-      const history = result.body as FactorHistory;
-      return json(res, 200, { ...history, items: history.items.slice(-30) });
     }
     if (action === "effectiveness") {
       const stats = result.body as FactorEffectiveness;
