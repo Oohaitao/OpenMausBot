@@ -43,7 +43,7 @@ class ResearchCapabilityTest(TestCase):
         unrelated = {**row,'experiment_id':str(uuid4()),'capability':{**row['capability'],'input_signature':'different'}}
         self.assertEqual(selected_capability(req,{},data,[unrelated,row],'CRYPTO',autonomous=True),
                          {**row,'selection_mode':'AUTONOMOUS_EXACT_MATCH'})
-        for rows in ([],[row,{**row,'experiment_id':str(uuid4())}],[{**row,'source_status':'INCONCLUSIVE'}],
+        for rows in ([],[row,{**row,'experiment_id':str(uuid4())}],[{**row,'unresolved_source_failure':{'error_code':'PYTHON_INVALID_RESULT'}}],[{**row,'source_status':'INCONCLUSIVE'}],
                      [{**row,'platform_replayed':False}]):
             self.assertIsNone(selected_capability(req,{},data,rows,'CRYPTO',autonomous=True))
         self.assertIsNone(selected_capability(req.model_copy(update={'research_goal':'different'}),{},data,[row],'CRYPTO',autonomous=True))

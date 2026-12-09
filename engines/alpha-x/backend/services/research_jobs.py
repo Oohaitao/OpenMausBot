@@ -819,7 +819,7 @@ def run_once():
         step_output = ({'replay_hash': report.get('replay_hash')} if report else
                        {'run_id': classic_summary['run_id']} if classic_summary else None)
         _finish_step(connection, result['step_id'], state, error, step_output)
-    if 'dataset' in result and state == 'COMPLETED':
+    if (result.get('dataset') or result.get('python_dataset')) and state in ('COMPLETED','FAILED'):
         try:
             publish_research_memory(job['owner_id'], job['account_id'], job['id'], market_type=job['request'].get('market_type', 'CRYPTO'))
         except (SQLAlchemyError, HTTPException) as exc:

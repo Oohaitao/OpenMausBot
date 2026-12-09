@@ -161,7 +161,7 @@ def _proof(row, as_of, cutoff):
     if not isinstance(payload, dict) or digest(payload) != row.content_hash or not _compact_finding(payload):
         return False
     if row.research_state:
-        dataset = (row.research_result or {}).get('dataset') or {}
+        dataset = (row.research_result or {}).get('dataset') or (row.research_result or {}).get('python_dataset') or {}
         closed = _epoch(row.research_finished)
         request = row.research_request or {}
         if payload.get('memory_layer') == 'LONG_TERM' and payload.get('market_type') == 'US_EQUITY':
@@ -325,7 +325,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                       'memory_layer': research_memory_layer(row),
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
                       'knowledge_available_at': row.created_at,
-                      **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})})
+                      **({key:row.payload[key] for key in ('script_versions','source_failures') if row.payload.get(key)})})
         if len(items) >= min(8, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
@@ -393,7 +393,7 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
               'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
               'verification_status': row.verification_status, 'knowledge_available_at': row.created_at,
               'memory_layer': research_memory_layer(row),
-              **({'script_versions':row.payload['script_versions']} if row.payload.get('script_versions') else {})}
+              **({key:row.payload[key] for key in ('script_versions','source_failures') if row.payload.get(key)})}
              for row in ordered[:limit]]
     return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
             'remote': remote, 'items': items, 'layers':research_memory_layers(items,proof),
@@ -844,9 +844,44 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         if row is None or row.state not in RESEARCH_STATES or row.finished_at is None:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_NOT_MATURE'}
         result, request = row.result or {}, row.request or {}
-        dataset, conclusion = result.get('dataset') or {}, result.get('conclusion')
+        dataset, conclusion = result.get('dataset') or result.get('python_dataset') or {}, result.get('conclusion')
         dataset_hash, cutoff = dataset.get('data_hash'), dataset.get('training_cutoff')
         summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
+        if row.state == 'FAILED':
+            if not isinstance(dataset_hash,str) or not dataset_hash or type(cutoff) is not int or cutoff != request.get('end'):
+                return {'status':'UNAVAILABLE','reason':'RESEARCH_PROOF_MISSING'}
+            failures = connection.execute(text("""
+                SELECT id AS experiment_id,code_sha256 AS code_hash,dataset_sha256 AS dataset_hash,
+                       parent_experiment_id,error_code,
+                       artifact_manifest_json->'diagnostic'->>'reason' AS diagnostic
+                FROM adaptive_research_experiments
+                WHERE job_id=:job AND account_id=:account AND dataset_sha256=:dataset
+                  AND state='FAILED'
+                  AND error_code IN ('PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT')
+                ORDER BY finished_at DESC,id DESC LIMIT 8
+            """),{**params,'dataset':dataset_hash}).mappings().all()
+            if not failures:
+                return {'status':'UNAVAILABLE','reason':'RESEARCH_SOURCE_FAILURE_PROOF_MISSING'}
+            evidence = [{**failure,'diagnostic':(failure['diagnostic'] or '')[:500]} for failure in failures]
+            payload = {'finding':'Research source execution failed: ' + '; '.join(
+                dict.fromkeys(failure['error_code'] + ': ' + failure['diagnostic'] for failure in evidence))
+                + '. Correct the source contract before reuse. This does not disprove the research hypothesis.',
+                'research_job_id':str(job_id),'dataset_hash':dataset_hash,'training_cutoff':cutoff,
+                'topic_key':request.get('topic_key'),'scope':'ACCOUNT_PRIVATE','memory_layer':'MEDIUM_TERM',
+                'source_failures':evidence}
+            entity = None
+            if market == 'US_EQUITY':
+                instrument = request.get('instrument_id')
+                if not instrument or dataset.get('instrument_id') != instrument:
+                    return {'status':'UNAVAILABLE','reason':'EQUITY_RESEARCH_SCOPE_MISSING'}
+                product = require_market_instrument(market,instrument,connection=connection)
+                if request.get('market_source') != product['venue'] or request.get('symbol') != product['venue_symbol']:
+                    return {'status':'UNAVAILABLE','reason':'EQUITY_RESEARCH_SCOPE_MISMATCH'}
+                entity = _equity_memory_entity(owner_id,account_id,'research',instrument)
+                payload.update(market_type=market,role='research',instrument_id=instrument)
+            return _stage_memory(connection,owner_id,account_id,'research:'+str(job_id),
+                'strategy_failure_pattern','RESEARCH_EXPERIMENT',request.get('symbol'),
+                request.get('market_source'),payload,ttl=2592000,entity=entity)
         if market == 'US_EQUITY' and result.get('operation') == 'EQUITY_HOLDOUT':
             evidence = equity_holdout_memory_proof(result,request)
             if row.state != 'COMPLETED' or evidence is None:
@@ -896,7 +931,8 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
                     and isinstance(proof.get('code_hash'), str) and isinstance(proof.get('dataset_hash'), str)):
                 versions.append({'experiment_id':experiment['experiment_id'],'code_hash':proof['code_hash'],
                     'dataset_hash':proof['dataset_hash'],'source_experiment_id':experiment.get('source_experiment_id'),
-                    'execution_level':experiment.get('execution_level')})
+                    'execution_level':experiment.get('execution_level'),
+                    'previous_failed_experiment_id':experiment.get('previous_failed_experiment_id')})
         if versions:
             payload['script_versions'] = versions
         entity = None
@@ -2139,9 +2175,13 @@ def recover_research_memory():
             JOIN users u ON u.id=j.owner_id AND u.is_active='true'
             JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key='research'
                 AND c.enabled AND c.memory_write_enabled
-            WHERE j.state='COMPLETED' AND j.finished_at >= :since
+            WHERE (j.state='COMPLETED' OR (j.state='FAILED' AND EXISTS (
+                    SELECT 1 FROM adaptive_research_experiments e WHERE e.job_id=j.id AND e.account_id=j.account_id
+                      AND e.state='FAILED' AND e.error_code IN ('PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT')
+                      AND e.dataset_sha256=COALESCE(j.result->'dataset'->>'data_hash',j.result->'python_dataset'->>'data_hash')
+                ))) AND j.finished_at >= :since
                 AND a.market_type=COALESCE(j.request->>'market_type','CRYPTO')
-                AND (j.result->'dataset'->>'data_hash') IS NOT NULL
+                AND COALESCE(j.result->'dataset'->>'data_hash',j.result->'python_dataset'->>'data_hash') IS NOT NULL
                 AND NOT EXISTS (
                     SELECT 1 FROM adaptive_memory_records m
                     WHERE m.account_id=j.account_id AND m.evidence_ref='research:'||j.id

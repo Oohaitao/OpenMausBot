@@ -117,7 +117,8 @@ def execute_experiment(job, dataset, values, config, *, store=None, parent_id=No
     except (ValueError, OSError) as exc:
         error = str(exc) if isinstance(exc,ValueError) and str(exc).isupper() and len(str(exc))<=100 else 'PYTHON_PROCESS_FAILED'
         state = 'CANCELLED' if error in ('RESEARCH_CANCELLED','RESEARCH_LEASE_LOST') else 'TIMED_OUT' if error=='PYTHON_TIMEOUT' else 'FAILED'
-        result,manifest,exit_code = {},{'diagnostic':getattr(exc,'diagnostic',{})},None
+        result,manifest,exit_code = {},{'diagnostic':getattr(exc,'diagnostic',{}),
+            **({'capability':capability} if capability else {})},None
     with strategy_write_engine().begin() as connection:
         connection.execute(text("""
             UPDATE adaptive_research_experiments SET state=:state,error_code=:error,exit_code=:exit_code,

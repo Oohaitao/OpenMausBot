@@ -103,6 +103,41 @@ def research_capability(request, snapshot, dataset, market_type, plan):
             'plan':plan}
 
 
+CONFIRMED_SOURCE_DEFECTS = frozenset({'PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT'})
+
+
+def source_failure_evidence(connection, job, request, market_type):
+    # Completed receipts in the same account and research scope, available before the new input cutoff.
+    equity = market_type == 'US_EQUITY'
+    scope = ("j.request->>'instrument_id'=:instrument" if equity else
+             "j.request->>'symbol'=:symbol AND j.request->>'market_source'=:source")
+    params = {'owner':job['owner_id'],'account':job['account_id'],'job':job['id'],
+              'market':market_type,'topic':request.topic_key,'cutoff':request.end}
+    if equity:
+        params['instrument'] = request.instrument_id
+    else:
+        params.update(symbol=request.symbol,source=request.market_source)
+    rows = connection.execute(text(f"""
+        SELECT e.id,e.parent_experiment_id,e.code_sha256,e.dataset_sha256,e.error_code,
+               e.artifact_manifest_json->'diagnostic'->>'reason' AS diagnostic,
+               e.artifact_manifest_json->'capability'->>'input_signature' AS input_signature,
+               EXTRACT(EPOCH FROM CAST(e.finished_at AS timestamptz))::bigint AS finished_epoch
+        FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
+          ON j.id=e.job_id AND j.account_id=e.account_id
+        WHERE j.owner_id=:owner AND j.account_id=:account AND j.id<>:job
+          AND j.state IN ('COMPLETED','FAILED') AND e.state='FAILED'
+          AND e.error_code IN ('PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT')
+          AND COALESCE(j.request->>'market_type','CRYPTO')=:market
+          AND COALESCE(j.request->>'topic_key',j.request->>'family')=:topic AND {scope}
+          AND CAST(j.finished_at AS timestamptz)<=to_timestamp(:cutoff)
+          AND CAST(e.finished_at AS timestamptz)<=to_timestamp(:cutoff)
+          AND NOT EXISTS (SELECT 1 FROM system_configs c
+            WHERE c.key='adaptive.python.history.deleted.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id)
+        ORDER BY e.finished_at DESC,e.id DESC
+    """),params).mappings()
+    return [{**row,'diagnostic':(row['diagnostic'] or '')[:500]} for row in rows]
+
+
 def selected_capability(request, snapshot, dataset, index, market_type, *, autonomous=False):
     identifier = getattr(request,'capability_experiment_id',None)
     if not identifier and not autonomous:
@@ -124,13 +159,13 @@ def selected_capability(request, snapshot, dataset, index, market_type, *, auton
     # An autonomous repeat is deterministic only when one supported method is
     # applicable. Multiple methods or missing evidence still require judgment.
     matches = [row for row in index if row.get('source_status')=='SUPPORTED'
-               and row.get('platform_replayed') and compatible(row)]
+               and row.get('platform_replayed') and not row.get('unresolved_source_failure') and compatible(row)]
     if len(matches)==1:
         return {**matches[0],'selection_mode':'AUTONOMOUS_EXACT_MATCH'}
     return None
 
 
-def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None, input_signature=None):
+def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=None, input_signature=None, failures=()):
     """List causally available, verified source revisions; never reuse old results."""
     equity = market_type == 'US_EQUITY'
     dataset = ("j.result -> 'report' -> 'experiment' -> 'dataset'" if equity
@@ -167,7 +202,8 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
         CAST(j.result->'combination_matrix' AS jsonb) @>
           jsonb_build_array(jsonb_build_object('experiment_id',e.id,'state','COMPLETED'))"""
     rows = connection.execute(text(f"""
-        SELECT e.id,e.code_sha256,e.job_id,e.finished_at,
+        SELECT e.id,e.code_sha256,e.job_id,e.finished_at, e.parent_experiment_id,
+            EXTRACT(EPOCH FROM CAST(e.finished_at AS timestamptz))::bigint AS finished_epoch,
             e.artifact_manifest_json, e.result_summary_json, j.request AS prior_request,
             (j.state='COMPLETED' AND ({replayed})) AS platform_replayed
         FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
@@ -215,6 +251,9 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
             continue
         seen.add(version_key)
         prior = row['prior_request']
+        failure = next((f for f in failures if f['code_sha256']==row['code_sha256']
+            and f['finished_epoch'] > row.get('finished_epoch', 0)
+            and (not f.get('input_signature') or f['input_signature']==capability.get('input_signature'))),None)
         # Expose provenance and applicability, not old performance as a fresh result.
         verified.append({'experiment_id':row['id'],'code_hash':row['code_sha256'],
             'source_job_id':row['job_id'],'research_goal':prior.get('research_goal'),
@@ -223,6 +262,8 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
             'experiment_kind':row['result_summary_json'].get('experiment_kind'),
             'source_status':row['result_summary_json'].get('status'),
             'platform_replayed':bool(row.get('platform_replayed')),
+            'parent_experiment_id':row.get('parent_experiment_id'),
+            **({'unresolved_source_failure':failure} if failure else {}),
             **({'capability':row['artifact_manifest_json']['capability']} if (row['artifact_manifest_json'] or {}).get('capability') else {})})
         if len(verified) == 8:
             break
@@ -280,15 +321,16 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
             if str(error) in {'RESEARCH_CANCELLED','RESEARCH_LEASE_LOST','RESEARCH_RUNTIME_BUDGET_EXCEEDED'}:
                 raise
             baseline = {'error_code':str(error)}
+    failures = source_failure_evidence(connection,job,request,'CRYPTO')
     scripts = reusable_scripts(connection,job,request,store=store,
-        input_signature=capability_signature(request,snapshot,dataset,'CRYPTO'))
+        input_signature=capability_signature(request,snapshot,dataset,'CRYPTO'),failures=failures)
     chosen = selected_capability(request,snapshot,dataset,scripts,'CRYPTO',
         autonomous=saved.get('trigger')=='AUTONOMOUS_PLAN' and not feedback)
     scripts = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in scripts]
     context = {'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
                     'factor_snapshot_hash','funding_coverage','evidence_kind','bars_period','period_rows')},
                'factor_catalog':snapshot['factor_definitions'], 'screening':screening, 'memory':memory,
-               'reusable_scripts':scripts, 'script_selection_contract':6, **({'selected_capability':chosen} if chosen else {}), 'review_source_training':baseline,
+               'reusable_scripts':scripts, 'prior_source_failures':failures[:8], 'script_selection_contract':6, **({'selected_capability':chosen} if chosen else {}), 'review_source_training':baseline,
                'request': request.model_dump(), 'account_risk':snapshot['trader_risk_constraints'],
                'resources':snapshot['effective_budget'], 'current_research_job_id':job['id'],
                'origin': {k:saved[k] for k in ('campaign_id','campaign_topic','initialization_exploration','trigger',

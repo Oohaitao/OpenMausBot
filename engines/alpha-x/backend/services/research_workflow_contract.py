@@ -35,6 +35,7 @@ class ExperimentProposal(Strict):
     plan: ResearchPlan
     code: str | None = Field(default=None, min_length=1, max_length=30000)
     reuse_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$')
+    repair_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$')
 
 
 class ExperimentSelection(Strict):
@@ -45,6 +46,7 @@ class ExperimentSelection(Strict):
 
 
 class ExperimentSelectionV4(ExperimentSelection):
+    repair_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$')
     cli_difficulty: Literal['normal', 'medium', 'complex'] = 'complex'
 
 
