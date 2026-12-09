@@ -239,6 +239,10 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
       request: researchWindowPreview.optional() }).strict() },
   "/api/quant/strategy/python-experiment-hide": { upstream: "/strategy/python-experiment-hide", account: true,
     body: z.object({ account_id: signalId, experiment_id: z.uuid() }).strict() },
+  "/api/quant/strategy/research-capability-governance": { upstream: "/strategy/research-capability-governance", account: true,
+    body: z.object({ account_id: signalId, experiment_id: z.uuid(), action: z.enum(["deprecate", "mark_needs_revision", "merge", "restore"]),
+      reason: z.string().min(1).max(500), evidence_refs: z.array(z.string().min(1).max(120)).max(16).optional(),
+      target_experiment_id: z.uuid().optional(), actor_role: z.string().min(1).max(40).optional() }).strict() },
   "/api/quant/strategy/research-cancel": { upstream: "/strategy/research-cancel", body: researchCancel, account: true },
   "/api/quant/strategy/research-resume": { upstream: "/strategy/research-resume", body: researchCancel, account: true },
   "/api/quant/strategy/research-campaign-start": { upstream: "/strategy/research-campaign-start", account: true,
@@ -395,6 +399,9 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   }), account: true },
   "/api/quant/strategy/python-experiment": { upstream: "/strategy/python-experiment",
     query: strategyAccount.extend({ experiment_id: z.uuid() }), account: true },
+  "/api/quant/strategy/research-capabilities": { upstream: "/strategy/research-capabilities",
+    query: strategyAccount.extend({ market_type: marketType.optional(), topic_key: z.string().max(80).optional(),
+      include_deprecated: z.enum(["true", "false"]).optional(), limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional() }), account: true },
   "/api/quant/strategy/python-artifacts": {upstream:"/strategy/python-artifacts",query:strategyAccount.extend({experiment_id:z.uuid()}),account:true},
   "/api/quant/strategy/python-artifact-preview": {upstream:"/strategy/python-artifact-preview",query:strategyAccount.extend({experiment_id:z.uuid(),name:z.enum(["research.py","manifest.json","result.json","stdout.log","stderr.log","done.json","diagnostics.json"])}),account:true},
   "/api/quant/strategy/python-artifact": { upstream: "/strategy/python-artifact",
@@ -725,6 +732,47 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
         market_type: deps.market ?? input.market_type, instrument_id: deps.instrumentId ?? input.instrument_id });
       if (!query.success) return json(res, 400, invalidQuery().body);
       const reply = await readQuantEngine(process.env, route.upstream, query.data, owner, deps.signal);
+      deps.active();
+      return json(res, reply.status, reply.body);
+    }
+    if (action === "research_capabilities") {
+      const route = quantPaths["/api/quant/strategy/research-capabilities"]!;
+      if ((deps.market && input.market_type && deps.market !== input.market_type) ||
+          (deps.accountId !== undefined && deps.accountId !== input.account_id)) {
+        return json(res, 403, { error: "Research capability query differs from the specialist scope." });
+      }
+      const query = route.query.safeParse({
+        account_id: typeof input.account_id === "number" ? String(input.account_id) : input.account_id,
+        ...(deps.market || input.market_type ? { market_type: deps.market ?? input.market_type } : {}),
+        ...(typeof input.topic_key === "string" ? { topic_key: input.topic_key } : {}),
+        ...(typeof input.include_deprecated === "boolean" ? { include_deprecated: String(input.include_deprecated) } : {}),
+        ...(typeof input.limit === "number" ? { limit: String(input.limit) } : {}),
+      });
+      if (!query.success) return json(res, 400, invalidQuery().body);
+      const reply = await readQuantEngine(process.env, route.upstream, query.data, owner, deps.signal);
+      deps.active();
+      return json(res, reply.status, reply.body);
+    }
+    if (action === "research_capability_governance") {
+      if (!deps.canManageResearch() && !deps.canManageReflection?.() && !deps.canSubmitCognition?.()) {
+        return json(res, 403, { error: "This turn cannot govern research capabilities." });
+      }
+      if (deps.accountId !== undefined && deps.accountId !== input.account_id) {
+        return json(res, 403, { error: "Governance request differs from the specialist account scope." });
+      }
+      const route = quantWrites["/api/quant/strategy/research-capability-governance"]!;
+      const actorRole = deps.canManageResearch() ? "research" : deps.canManageReflection?.() ? "reflection" : "chief";
+      const parsed = route.body.safeParse({
+        account_id: input.account_id,
+        experiment_id: input.experiment_id,
+        action: input.governance_action,
+        reason: input.reason,
+        ...(input.evidence_refs !== undefined ? { evidence_refs: input.evidence_refs } : {}),
+        ...(input.target_experiment_id !== undefined ? { target_experiment_id: input.target_experiment_id } : {}),
+        actor_role: actorRole,
+      });
+      if (!parsed.success) return json(res, 400, invalidQuery().body);
+      const reply = await requestQuantEngine(process.env, route.upstream, {}, owner, deps.signal, parsed.data);
       deps.active();
       return json(res, reply.status, reply.body);
     }

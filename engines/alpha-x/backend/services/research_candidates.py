@@ -228,7 +228,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                 parent = chosen['experiment_id']
                 code = verified_script(connection,store,job,parent,reusable)
                 experiment = run_equity_experiment(job,request,snapshot,features,prepared,code,parent_id=parent,
-                    frozen=frozen,store=store,capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload))
+                    frozen=frozen,store=store,capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload,reused_experiment_id=parent))
                 experiment['execution_level'] = 'L0'
                 record('capability_execution',{'execution_level':'L0','experiment_id':experiment['experiment_id'],
                     'source_experiment_id':parent,'code_hash':chosen['code_hash'],'model_calls':0,
@@ -288,7 +288,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                         record('professional_receipt', receipt)
                     payload = generated.model_dump(exclude={'reuse_experiment_id','new_script_reason','cli_difficulty','repair_experiment_id'})
                     experiment = run_equity_experiment(job, request, snapshot, features, prepared, code, parent_id=parent or repair_of, frozen=frozen, store=store,
-                        capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload))
+                        capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload,reused_experiment_id=parent,repair_experiment_id=repair_of))
                     if not parent:
                         experiment.update(source_mode='NATIVE_CLI_REVISION' if repair_of else 'NATIVE_CLI',source_execution=source_receipt)
                         if repair_of:
@@ -316,7 +316,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                             record('professional_receipt',receipt)
                             experiment = run_equity_experiment(job,request,snapshot,features,prepared,
                                 ExperimentCode.model_validate(repaired).code,parent_id=first['experiment_id'],
-                                frozen=frozen,store=store,capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload))
+                                frozen=frozen,store=store,capability=research_capability(request,snapshot,manifest,'US_EQUITY',payload,repair_experiment_id=first['experiment_id']))
                             experiment.update(source_mode='NATIVE_CLI_REVISION',source_execution=repair_receipt,source_experiment_id=None,
                                               previous_failed_experiment_id=first['experiment_id'])
                     if experiment['state'] != 'COMPLETED':

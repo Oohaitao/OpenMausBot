@@ -20,6 +20,27 @@ class ResearchDirection(Strict):
     unavailable_reason: str | None = Field(default=None, max_length=500)
 
 
+class CapabilityStep(Strict):
+    step_id: str = Field(min_length=1, max_length=60)
+    kind: Literal['data_prepare', 'feature_screen', 'python_experiment', 'platform_replay', 'quality_review', 'custom_method']
+    name: str = Field(min_length=1, max_length=120)
+    depends_on: list[str] = Field(default_factory=list, max_length=8)
+    capability_ref: str | None = Field(default=None, max_length=120)
+    inputs: list[str] = Field(default_factory=list, max_length=12)
+    outputs: list[str] = Field(default_factory=list, max_length=12)
+
+
+class CapabilitySpec(Strict):
+    name: str = Field(min_length=1, max_length=120)
+    purpose: str = Field(min_length=1, max_length=500)
+    applicability: list[str] = Field(default_factory=list, max_length=12)
+    parameterized_inputs: list[str] = Field(default_factory=list, max_length=16)
+    steps: list[CapabilityStep] = Field(min_length=1, max_length=10)
+    output_contract: str = Field(min_length=1, max_length=500)
+    verification_method: str = Field(min_length=1, max_length=500)
+    limitations: list[str] = Field(default_factory=list, max_length=12)
+
+
 class ResearchPlan(Strict):
     schema_version: Literal['research_plan_v2'] = 'research_plan_v2'
     directions: list[ResearchDirection] = Field(default_factory=list, max_length=10)
@@ -29,6 +50,7 @@ class ResearchPlan(Strict):
     experiment_intent: str = Field(min_length=1,max_length=100)
     next_step: Literal['PYTHON_EXPERIMENT','TRAIN_GATE','DSL_FROZEN','RESEARCH_FINISHED']
     stop_if: str = Field(min_length=1,max_length=500)
+    capability_spec: CapabilitySpec | None = None
 
 
 class ExperimentProposal(Strict):

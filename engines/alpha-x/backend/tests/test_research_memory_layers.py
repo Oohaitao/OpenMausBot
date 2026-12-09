@@ -104,3 +104,38 @@ class ResearchMemoryLayerTest(TestCase):
         row['revoked_at']=None
         row['evaluation_state']='REJECTED'
         self.assertEqual(history_memory_classification(row,300),(None,'EVIDENCE_UNCONFIRMED'))
+
+
+    def test_distant_term_groups_by_capability_id_and_anchor_page(self):
+        from services.quant_memory import research_memory_layers, _remember_fact, _ANCHORED_ENTITIES
+        from unittest.mock import patch
+        class Row(dict):
+            __getattr__ = dict.__getitem__
+        rows = []
+        for idx, win in enumerate(([100, 200], [200, 300])):
+            rows.append(Row(
+                id=f'm{idx}', evidence_ref=f'evaluation:e{idx}', content_hash=f'h{idx}', gbrain_id=str(500 + idx),
+                verification_status='SUPPORTED', evaluation_state='SUPPORTED',
+                evaluation_report={'out_of_sample': True, 'validation_independence': {'independent': True, 'selection_consumed': False}},
+                payload={'windows': {'oos': win}, 'capability_refs': [{'capability_id': 'cap_demo123'}]},
+            ))
+        res = research_memory_layers([{'memory_id': 'm0', 'memory_layer': 'LONG_TERM'}], rows)
+        self.assertEqual(len(res['distant_term']), 1)
+        self.assertEqual(res['distant_term'][0]['capability_id'], 'cap_demo123')
+        self.assertFalse(res['distant_term'][0]['profitability_claim'])
+        # Anchor page helper runs before remember
+        _ANCHORED_ENTITIES.discard('test-anchor-entity')
+        calls = []
+        def fake_call(name, args):
+            calls.append(name)
+            if name == 'get_page':
+                from services.gbrain_client import MemoryUnavailable
+                raise MemoryUnavailable('NOT_FOUND')
+            if name == 'put_page':
+                return {'slug': args['slug'], 'status': 'created_or_updated'}
+            return {'id': 999, 'source_id': 'default', 'state': 'committed', 'status': 'inserted'}
+        with patch('services.quant_memory.call_memory_tool', side_effect=fake_call):
+            receipt = _remember_fact('test-anchor-entity', 'k1', {'a': 1}, 'research:j1')
+        self.assertEqual(calls, ['get_page', 'put_page', 'remember'])
+        self.assertEqual(receipt['memory_id'], '999')
+        _ANCHORED_ENTITIES.discard('test-anchor-entity')

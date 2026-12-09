@@ -44,6 +44,10 @@ from services.market_regime import market_regime
 from services.native_initialization import cancel as cancel_initialization, initialize
 from services.native_research_schedule import ResearchScheduleWrite, read_schedule, save_schedule
 from services.quant_diagnostics import diagnostics,current_system_logs,install_system_logging,diagnostic_detail
+from services.research_capabilities import (
+    apply_capability_governance,
+    list_capabilities,
+)
 from services.python_laboratory import (
     listing as list_python_experiments, experiment_detail, hide_experiment_history, read_experiment_artifact, list_experiment_artifacts,
 )
@@ -222,6 +226,16 @@ class StrategyRevalidate(BaseModel):
 class PythonExperimentHide(BaseModel):
     account_id: int = Field(gt=0, le=2147483647)
     experiment_id: UUID
+
+
+class ResearchCapabilityGovernance(BaseModel):
+    account_id: int = Field(gt=0, le=2147483647)
+    experiment_id: UUID
+    action: Literal['deprecate', 'mark_needs_revision', 'merge', 'restore']
+    reason: str = Field(min_length=1, max_length=500)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=16)
+    target_experiment_id: UUID | None = None
+    actor_role: str = Field(default='research', min_length=1, max_length=40)
 
 
 class ClassicSubmit(ClassicRequest):
@@ -1073,6 +1087,44 @@ def python_experiment_hide(payload: PythonExperimentHide, x_quant_user_id: Quant
         return hide_experiment_history(x_quant_user_id, payload.account_id, str(payload.experiment_id))
     except ValueError as error:
         return {'state': 'UNAVAILABLE', 'reason': str(error)}
+
+
+@app.get('/strategy/research-capabilities')
+def strategy_research_capabilities(
+    account_id: AccountId,
+    x_quant_user_id: QuantUserId,
+    market_type: MarketType | None = None,
+    topic_key: Annotated[str | None, Query(max_length=80)] = None,
+    include_deprecated: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 40,
+):
+    return list_capabilities(
+        x_quant_user_id,
+        account_id,
+        market_type=market_type,
+        topic_key=topic_key,
+        include_deprecated=include_deprecated,
+        limit=limit,
+    )
+
+
+@app.post('/strategy/research-capability-governance')
+def strategy_research_capability_governance(payload: ResearchCapabilityGovernance, x_quant_user_id: QuantUserId):
+    if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL', '').strip():
+        raise HTTPException(503, 'Strategy writer is not configured')
+    try:
+        return apply_capability_governance(
+            x_quant_user_id,
+            payload.account_id,
+            str(payload.experiment_id),
+            payload.action,
+            reason=payload.reason,
+            evidence_refs=payload.evidence_refs,
+            target_experiment_id=str(payload.target_experiment_id) if payload.target_experiment_id else None,
+            actor_role=payload.actor_role,
+        )
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @app.get('/strategy/revalidation')

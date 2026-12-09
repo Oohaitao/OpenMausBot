@@ -30,6 +30,7 @@ from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
 from services.validation_exposure import equity_holdout_overlaps, read_equity_holdout
 from services.quant_memory import publish_research_memory
+from services.research_capabilities import step_receipts_for_job
 
 
 log = logging.getLogger(__name__)
@@ -815,6 +816,9 @@ def run_once():
                 result['dataset'] = {'data_hash': digest(reports), 'training_cutoff': job['request']['end']}
         if state == 'FAILED':
             _record_continuation(connection, job, result, error)
+        step_receipts = step_receipts_for_job(result, market_type=job['request'].get('market_type', 'CRYPTO'))
+        if step_receipts:
+            result['capability_execution_summary'] = {'schema_version': 'capability_execution_v1', 'step_receipts': step_receipts}
         _update(connection, job['id'], state, {**result, 'phase': state}, error)
         step_output = ({'replay_hash': report.get('replay_hash')} if report else
                        {'run_id': classic_summary['run_id']} if classic_summary else None)

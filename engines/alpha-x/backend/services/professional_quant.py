@@ -158,27 +158,29 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 or capabilities.get('market_type', 'CRYPTO') != market_type):
             reason = model.get('error') if research_input else None
             raise ValueError(reason.upper() if isinstance(reason,str) and re.fullmatch(r'cli_[a-z_]+',reason) else 'QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
-        if market_type == 'US_EQUITY' and model.get('execution_mode') == 'native' and model['instance_id'] == 'codex':
+        if model.get('execution_mode') == 'native' and model['instance_id'] == 'codex':
             schema = _strict_native_schema(schema)
         limit = model['context_limit_tokens'] - model['context_overhead_tokens']
-        estimate = len(canonical_json({'messages': messages, 'schema': schema}).encode())
-        reserve = min(model['max_output_tokens'], token_budget - estimate, limit - estimate - 1024)
-        if reserve < 128:
-            raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
-        request = {'protocol': PROTOCOL, 'task_id': task_id, 'role': role, 'complexity': tier,
-                   'expected_model': model['model'], 'messages': messages,
-                   'response_schema': schema, 'output_reserve_tokens': reserve}
         # Lock the capability response's exact instance and reasoning selection.
         expected_selection = {'instance_id':model['instance_id'],
                               'effort':None if model.get('variant') else model.get('reasoning_effort'),
                               'variant':model.get('variant')}
-        request['expected_selection'] = expected_selection
+        request = {'protocol': PROTOCOL, 'task_id': task_id, 'role': role, 'complexity': tier,
+                   'expected_model': model['model'], 'messages': messages,
+                   'response_schema': schema, 'output_reserve_tokens': 1,
+                   'expected_selection': expected_selection}
         if research_input:
             request['research_input'] = research_input
         if scope:
             request['scope'] = scope
         if business_ref:
             request['business_ref'] = business_ref
+        # Measure the full escaped JSON wire body (+ instruction header margin) so reserve never trips HTTP 413.
+        estimate = len(json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) + 2048
+        reserve = min(model['max_output_tokens'], token_budget - estimate, limit - estimate)
+        if reserve < 128:
+            raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
+        request['output_reserve_tokens'] = reserve
         data = canonical_json(request).encode()
         if len(data) > capabilities['max_body_bytes']:
             raise ValueError('QUANT_PROFESSIONAL_BODY_TOO_LARGE')

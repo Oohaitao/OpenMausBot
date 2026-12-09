@@ -7,7 +7,8 @@ export const QUANT_WORKBENCH_ACTIONS = ["status", "accounts", "professional_role
   "strategy_versions", "strategy_evidence", "strategy_revalidation", "match_preview", "entry_pool", "plan_evidence", "order_review", "research_jobs", "research_job", "research_links", "task_links", "research_campaigns",
   "research_submit", "research_cancel", "research_resume", "research_campaign_start", "research_campaign_finalize",
   "backtest_submit", "revalidate_submit", "classic_bindings", "classic_backtests", "classic_backtest", "classic_backtest_submit",
-  "python_experiment", "python_artifacts", "python_artifact", "factor_freeze", "factor_materialize", "factor_recompute"] as const;
+  "python_experiment", "python_artifacts", "python_artifact", "research_capabilities", "research_capability_governance",
+  "factor_freeze", "factor_materialize", "factor_recompute"] as const;
 
 export const QUANT_WORKBENCH_TOOL_DEFINITION = {
   name: QUANT_WORKBENCH_TOOL,
@@ -21,6 +22,8 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
     + "For submissions use one request_id or request_key per intent and reuse it on retry. "
     + "Set account_id inside request for research_submit and backtest_submit; pass strategy_version_id for backtest_submit. "
     + "The research role can use factor_freeze with account_id, source, symbol, period, bar_end, requirements and request_id to preserve a closed-bar factor snapshot. "
+    + "Use research_capabilities with account_id (and optional market_type, topic_key, include_deprecated, limit) to inspect registered research capability versions, composite steps, execution quality and independent validation maturity across authorized professional roles. "
+    + "Authorized research/reflection/Chief roles can record auditable capability governance (deprecate, mark_needs_revision, merge, restore) via research_capability_governance with account_id, experiment_id, governance_action, reason, optional evidence_refs and target_experiment_id without deleting history. "
     + "The research role can use factor_materialize with source, symbol, period, names, start and end to materialize closed historical factors; factor_recompute with source, symbol, period and name refreshes factor effectiveness.",
   inputSchema: {
     type: "object",
@@ -40,7 +43,13 @@ export const QUANT_WORKBENCH_TOOL_DEFINITION = {
       job_id: { type: "string", format: "uuid" },
       campaign_id: { type: "string", format: "uuid" },
       accept_interrupted: { type: "boolean", description: "Exclude interrupted campaign topics when finalizing a WAITING_CONTINUATION campaign." },
-      experiment_id: { type: "string", format: "uuid", description: "Use the experiment ID from research_job with python_experiment." },
+      experiment_id: { type: "string", format: "uuid", description: "Use the experiment ID from research_job with python_experiment or research_capability_governance." },
+      topic_key: { type: "string", maxLength: 80, description: "Optional research topic filter for research_capabilities." },
+      include_deprecated: { type: "boolean", description: "Include deprecated capability versions in research_capabilities." },
+      governance_action: { type: "string", enum: ["deprecate", "mark_needs_revision", "merge", "restore"], description: "Lifecycle governance action for research_capability_governance." },
+      reason: { type: "string", minLength: 1, maxLength: 500, description: "Evidence-backed governance rationale." },
+      evidence_refs: { type: "array", maxItems: 16, items: { type: "string", minLength: 1, maxLength: 120 } },
+      target_experiment_id: { type: "string", format: "uuid", description: "Target experiment ID when governance_action is merge." },
       request_id: { type: "string", format: "uuid" },
       request_key: { type: "string", minLength: 1, maxLength: 120, description: "Idempotency key for research_campaign_start (UUID) or classic_backtest_submit." },
       strategy_version_id: { type: "string", format: "uuid" },

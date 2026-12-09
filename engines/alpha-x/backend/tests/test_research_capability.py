@@ -75,3 +75,48 @@ class ResearchCapabilityTest(TestCase):
                 patch('services.research_python_workflow.model_turn',side_effect=AssertionError('unexpected model')):
             self.assertEqual(run_python_workflow(Mock(),None,budget,job),([],None))
             dispatched.assert_called_once()
+
+
+    def test_composite_capability_spec_and_governance_filter(self):
+        from services.research_capabilities import validate_composition_steps, lifecycle_state
+        req = ResearchRequest(account_id=1, start=60, end=120, research_mode='AI_PYTHON',
+            factor_combinations=[{'period': '3m', 'factors': ['A']}])
+        dataset = {'schema_version': 'alpha_research_dataset_v2', 'data_hash': 'h1'}
+        config = {'factor_definitions': {'A': {'name': 'A'}}, 'trader_risk_constraints': {}}
+        prior_id = str(uuid4())
+        plan = {
+            'thesis': 'composite momentum + volatility filter',
+            'capability_spec': {
+                'name': 'btc-trend-composite',
+                'purpose': 'Multi-step trend exploration and replay',
+                'applicability': ['market=CRYPTO', 'topic=TREND_FOLLOWING'],
+                'parameterized_inputs': ['start', 'end', 'symbol'],
+                'steps': [
+                    {'step_id': 'prep', 'kind': 'data_prepare', 'name': 'Freeze bars', 'depends_on': []},
+                    {'step_id': 'exp', 'kind': 'python_experiment', 'name': 'Run trend script', 'depends_on': ['prep'], 'capability_ref': prior_id},
+                    {'step_id': 'replay', 'kind': 'platform_replay', 'name': 'Canonical replay', 'depends_on': ['exp']},
+                ],
+                'output_contract': 'PythonResult + replay train_gate',
+                'verification_method': 'Canonical replay on frozen window',
+                'limitations': ['Training window only'],
+            },
+        }
+        cap = research_capability(req, config, dataset, 'CRYPTO', plan, reused_experiment_id=prior_id)
+        self.assertEqual(cap['schema_version'], 'research_capability_v2')
+        self.assertEqual(cap['composition_mode'], 'COMPOSITE')
+        self.assertEqual([s['step_id'] for s in cap['steps']], ['prep', 'exp', 'replay'])
+        self.assertEqual(cap['composed_from_experiment_ids'], [prior_id])
+        # Deprecated capability must be excluded from selection
+        row = {'experiment_id': prior_id, 'source_status': 'SUPPORTED', 'platform_replayed': True,
+               'lifecycle_state': 'DEPRECATED', 'governance': {'state': 'DEPRECATED'}, 'capability': cap}
+        self.assertIsNone(selected_capability(req, config, dataset, [row], 'CRYPTO', autonomous=True))
+        # Cycle detection
+        with self.assertRaisesRegex(ValueError, 'CAPABILITY_STEP_CYCLE_DETECTED'):
+            validate_composition_steps([
+                {'step_id': 'a', 'kind': 'data_prepare', 'name': 'A', 'depends_on': ['b']},
+                {'step_id': 'b', 'kind': 'python_experiment', 'name': 'B', 'depends_on': ['a']},
+            ])
+        # Honest lifecycle separation
+        self.assertEqual(lifecycle_state('COMPLETED', platform_replayed=False), 'EXECUTED')
+        self.assertEqual(lifecycle_state('COMPLETED', platform_replayed=True, train_gate_passed=True), 'VERIFIED')
+        self.assertEqual(lifecycle_state('COMPLETED', platform_replayed=True, train_gate_passed=True, governance={'state': 'DEPRECATED'}), 'DEPRECATED')

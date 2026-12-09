@@ -200,33 +200,53 @@ def research_memory_layer(row):
     return 'MEDIUM_TERM'
 
 
+def _row_capability_ids(payload):
+    ids = []
+    for ref in (payload.get('capability_refs') or []):
+        if isinstance(ref, dict) and ref.get('capability_id'):
+            ids.append(ref['capability_id'])
+    return list(dict.fromkeys(ids))
+
+
 def research_memory_layers(items, proven_rows=()):
     groups = {}
     selected = {item['memory_id'] for item in items}
-    selected_strategies = {row.payload.get('strategy_hash') for row in proven_rows if row.id in selected and research_memory_layer(row)=='LONG_TERM'}
+    selected_keys = set()
+    for row in proven_rows:
+        if row.id in selected and research_memory_layer(row) == 'LONG_TERM':
+            if row.payload.get('strategy_hash'):
+                selected_keys.add(('strategy_hash', row.payload['strategy_hash']))
+            for cid in _row_capability_ids(row.payload):
+                selected_keys.add(('capability_id', cid))
     for row in proven_rows:
         if research_memory_layer(row) != 'LONG_TERM':
             continue
         payload = row.payload
-        strategy = payload.get('strategy_hash')
         window = (payload.get('windows') or {}).get('oos')
-        if strategy not in selected_strategies or not strategy or not isinstance(window,list) or len(window)!=2 or not all(type(v) is int for v in window):
+        if not isinstance(window, list) or len(window) != 2 or not all(type(v) is int for v in window):
             continue
-        groups.setdefault(strategy,[]).append({'memory_id':row.id,'evidence_ref':row.evidence_ref,
-            'content_hash':row.content_hash,'window':window,'gbrain_id':row.gbrain_id})
+        row_keys = []
+        if payload.get('strategy_hash'):
+            row_keys.append(('strategy_hash', payload['strategy_hash']))
+        for cid in _row_capability_ids(payload):
+            row_keys.append(('capability_id', cid))
+        for key in row_keys:
+            if key in selected_keys:
+                groups.setdefault(key, []).append({'memory_id': row.id, 'evidence_ref': row.evidence_ref,
+                    'content_hash': row.content_hash, 'window': window, 'gbrain_id': row.gbrain_id})
     distant = []
-    for strategy, refs in groups.items():
+    for (kind, value), refs in groups.items():
         independent = []
-        for ref in sorted(refs,key=lambda item:(item['window'][1],item['window'][0])):
+        for ref in sorted(refs, key=lambda item: (item['window'][1], item['window'][0])):
             if not independent or ref['window'][0] >= independent[-1]['window'][1]:
                 independent.append(ref)
-        if len(independent)>1:
-            distant.append({'memory_layer':'DISTANT_TERM','strategy_hash':strategy,
-                'evidence_refs':independent,'finding':'Same method has multiple non-overlapping independently verified observation windows; review the individual outcomes before drawing conclusions.',
-                'scope':'REFERENCE_SYNTHESIS_ONLY','profitability_claim':False})
-    return {'medium_term':[item['memory_id'] for item in items if item['memory_layer']=='MEDIUM_TERM'],
-            'long_term':[item['memory_id'] for item in items if item['memory_layer']=='LONG_TERM'],
-            'distant_term':distant}
+        if len(independent) > 1:
+            distant.append({'memory_layer': 'DISTANT_TERM', kind: value,
+                'evidence_refs': independent, 'finding': 'Same method has multiple non-overlapping independently verified observation windows; review the individual outcomes before drawing conclusions.',
+                'scope': 'REFERENCE_SYNTHESIS_ONLY', 'profitability_claim': False})
+    return {'medium_term': [item['memory_id'] for item in items if item['memory_layer'] == 'MEDIUM_TERM'],
+            'long_term': [item['memory_id'] for item in items if item['memory_layer'] == 'LONG_TERM'],
+            'distant_term': distant}
 
 
 def recall_linked_evidence(records, question, *, limit=16):
@@ -325,7 +345,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                       'memory_layer': research_memory_layer(row),
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
                       'knowledge_available_at': row.created_at,
-                      **({key:row.payload[key] for key in ('script_versions','source_failures') if row.payload.get(key)})})
+                      **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs') if row.payload.get(key)})})
         if len(items) >= min(8, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
@@ -393,7 +413,7 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
               'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
               'verification_status': row.verification_status, 'knowledge_available_at': row.created_at,
               'memory_layer': research_memory_layer(row),
-              **({key:row.payload[key] for key in ('script_versions','source_failures') if row.payload.get(key)})}
+              **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs') if row.payload.get(key)})}
              for row in ordered[:limit]]
     return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
             'remote': remote, 'items': items, 'layers':research_memory_layers(items,proof),
@@ -935,6 +955,25 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
                     'previous_failed_experiment_id':experiment.get('previous_failed_experiment_id')})
         if versions:
             payload['script_versions'] = versions
+        cap_rows = connection.execute(text("""
+            SELECT id, parent_experiment_id, code_sha256, state, artifact_manifest_json->'capability' AS capability
+            FROM adaptive_research_experiments
+            WHERE job_id = :job AND account_id = :account
+              AND artifact_manifest_json->'capability'->>'capability_id' IS NOT NULL
+            ORDER BY created_at DESC, id DESC LIMIT 8
+        """), params).mappings().all()
+        if cap_rows:
+            payload['capability_refs'] = [{
+                'capability_id': r['capability']['capability_id'],
+                'name': r['capability'].get('name'),
+                'schema_version': r['capability'].get('schema_version'),
+                'composition_mode': r['capability'].get('composition_mode'),
+                'step_count': len(r['capability'].get('steps') or []),
+                'experiment_id': r['id'],
+                'parent_experiment_id': r['parent_experiment_id'],
+                'code_hash': r['code_sha256'],
+                'state': r['state'],
+            } for r in cap_rows]
         entity = None
         if market == 'US_EQUITY':
             instrument = request.get('instrument_id')
@@ -1143,7 +1182,34 @@ def recover_equity_reflection_memory():
         return False
 
 
+_ANCHORED_ENTITIES = set()
+
+
+def _ensure_entity_anchor_page(entity):
+    """Ensure a non-sensitive entity page exists so GBrain attaches private facts to its fence for native private_facts recall."""
+    if not entity or entity in _ANCHORED_ENTITIES:
+        return
+    try:
+        call_memory_tool('get_page', {'slug': entity})
+        _ANCHORED_ENTITIES.add(entity)
+        return
+    except MemoryUnavailable:
+        pass
+    try:
+        call_memory_tool('put_page', {
+            'slug': entity,
+            'content': f'---\ntype: note\ntitle: Scoped Memory Anchor ({entity})\n---\n\n# Scoped Memory Anchor\n\nAccount-scoped anchor page for native private facts.\n',
+            'request_id': str(uuid5(NAMESPACE_URL, f'openmausbot:quant-entity-page:{entity}')),
+            'content_origin': 'inferred',
+            'reason': 'Anchor scoped quant memory entity for native private_facts authorization',
+        })
+        _ANCHORED_ENTITIES.add(entity)
+    except MemoryUnavailable:
+        pass
+
+
 def _remember_fact(entity,key,fact,provenance):
+    _ensure_entity_anchor_page(entity)
     result=call_memory_tool('remember',{
         'entity':entity,'infer_entity':False,'kind':'belief','visibility':'private',
         'content_origin':'inferred','provenance':provenance,

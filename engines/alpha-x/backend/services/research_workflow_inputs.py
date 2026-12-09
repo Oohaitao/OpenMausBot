@@ -10,6 +10,9 @@ from services.research_artifacts import sha
 from services.research_budget import check_budget
 from services.research_experiment_source import load_verified_source
 from services.research_frozen_replay import replay_candidate
+from services.research_capabilities import (
+    CAPABILITY_SCHEMAS, build_capability_record, lifecycle_state,
+)
 from services.research_request import TIMEFRAMES
 
 
@@ -97,10 +100,14 @@ def capability_signature(request, snapshot, dataset, market_type):
     return digest({'market':market_type,'schema':dataset['schema_version'],'parameters':values})
 
 
-def research_capability(request, snapshot, dataset, market_type, plan):
-    return {'schema_version':'research_capability_v1','market_type':market_type,
-            'input_signature':capability_signature(request,snapshot,dataset,market_type),
-            'plan':plan}
+def research_capability(request, snapshot, dataset, market_type, plan, *,
+                        reused_experiment_id=None, repair_experiment_id=None):
+    return build_capability_record(
+        request, snapshot, dataset, market_type, plan,
+        capability_signature(request, snapshot, dataset, market_type),
+        reused_experiment_id=reused_experiment_id,
+        repair_experiment_id=repair_experiment_id,
+    )
 
 
 CONFIRMED_SOURCE_DEFECTS = frozenset({'PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT'})
@@ -124,6 +131,8 @@ def source_failure_evidence(connection, job, request, market_type):
                EXTRACT(EPOCH FROM CAST(e.finished_at AS timestamptz))::bigint AS finished_epoch
         FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
           ON j.id=e.job_id AND j.account_id=e.account_id
+        LEFT JOIN system_configs gov
+          ON gov.key='adaptive.capability.governance.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id
         WHERE j.owner_id=:owner AND j.account_id=:account AND j.id<>:job
           AND j.state IN ('COMPLETED','FAILED') AND e.state='FAILED'
           AND e.error_code IN ('PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT')
@@ -146,10 +155,12 @@ def selected_capability(request, snapshot, dataset, index, market_type, *, auton
 
     def compatible(row):
         capability = row.get('capability') or {}
-        return (capability.get('schema_version') == 'research_capability_v1'
+        if (row.get('governance') or {}).get('state') == 'DEPRECATED' or row.get('lifecycle_state') == 'DEPRECATED':
+            return False
+        return (capability.get('schema_version') in CAPABILITY_SCHEMAS
                 and capability.get('market_type') == market_type
                 and capability.get('input_signature') == signature
-                and isinstance(capability.get('plan'),dict))
+                and isinstance(capability.get('plan'), dict))
 
     if identifier:
         row = next((row for row in index if row['experiment_id']==identifier),None)
@@ -205,9 +216,12 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
         SELECT e.id,e.code_sha256,e.job_id,e.finished_at, e.parent_experiment_id,
             EXTRACT(EPOCH FROM CAST(e.finished_at AS timestamptz))::bigint AS finished_epoch,
             e.artifact_manifest_json, e.result_summary_json, j.request AS prior_request,
-            (j.state='COMPLETED' AND ({replayed})) AS platform_replayed
+            (j.state='COMPLETED' AND ({replayed})) AS platform_replayed,
+            gov.value AS governance_json
         FROM adaptive_research_experiments e JOIN adaptive_strategy_research_jobs j
           ON j.id=e.job_id AND j.account_id=e.account_id
+        LEFT JOIN system_configs gov
+          ON gov.key='adaptive.capability.governance.' || CAST(:owner AS text) || '.' || CAST(:account AS text) || '.' || e.id
         WHERE e.account_id=:account AND j.owner_id=:owner AND j.state IN ('COMPLETED','FAILED')
           AND j.id<>:job AND e.state='COMPLETED'
           AND (CAST(:selected AS text) IS NULL OR e.id=CAST(:selected AS text))
@@ -254,6 +268,17 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
         failure = next((f for f in failures if f['code_sha256']==row['code_sha256']
             and f['finished_epoch'] > row.get('finished_epoch', 0)
             and (not f.get('input_signature') or f['input_signature']==capability.get('input_signature'))),None)
+        raw_gov = row.get('governance_json')
+        gov = json.loads(raw_gov) if isinstance(raw_gov, str) and raw_gov else (raw_gov if isinstance(raw_gov, dict) else None)
+        if (gov or {}).get('state') == 'DEPRECATED' and selected != row['id']:
+            continue
+        lstate = lifecycle_state(
+            'COMPLETED',
+            platform_replayed=bool(row.get('platform_replayed')),
+            train_gate_passed=bool(row.get('platform_replayed')) and row['result_summary_json'].get('status') == 'SUPPORTED',
+            has_unresolved_failure=bool(failure),
+            governance=gov,
+        )
         # Expose provenance and applicability, not old performance as a fresh result.
         verified.append({'experiment_id':row['id'],'code_hash':row['code_sha256'],
             'source_job_id':row['job_id'],'research_goal':prior.get('research_goal'),
@@ -263,6 +288,8 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
             'source_status':row['result_summary_json'].get('status'),
             'platform_replayed':bool(row.get('platform_replayed')),
             'parent_experiment_id':row.get('parent_experiment_id'),
+            'lifecycle_state': lstate,
+            **({'governance': gov} if gov else {}),
             **({'unresolved_source_failure':failure} if failure else {}),
             **({'capability':row['artifact_manifest_json']['capability']} if (row['artifact_manifest_json'] or {}).get('capability') else {})})
         if len(verified) == 8:
