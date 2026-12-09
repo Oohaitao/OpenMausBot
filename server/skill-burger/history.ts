@@ -27,6 +27,7 @@ export interface RunRecord {
   defaults?: string[];
   /** A later run of the same burger in that chat went on from the failed step and finished. */
   fixedBy?: string;
+  revisedTo?: string;
   /** Shared engineering source pages actually read in this run’s conversation. */
   memoryRefs?: string[];
 }
@@ -65,6 +66,7 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
           ...(envelope.error ? { failed: { step: envelope.error.step ?? "", label: failedStep?.label ?? "", error: envelope.error.message.slice(0, 300) } } : {}),
           ...(envelope.defaults?.length ? { defaults: envelope.defaults.map((one) => one.name) } : before?.defaults ? { defaults: before.defaults } : {}),
           ...(before?.fixedBy ? { fixedBy: before.fixedBy } : {}),
+          ...(before?.revisedTo ? {revisedTo:before.revisedTo} : {}),
           ...(memoryRefs.length ? { memoryRefs } : {}),
         };
         // A run that went on from its failed step, and that step then worked, was fixed in its chat: the card can offer to
@@ -76,6 +78,11 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
       } catch {
         // A run never fails because its history couldn't be written.
       }
+    },
+    linkRevision(name:string,run:string,revision:string):void {
+      const ledger=read();
+      const previous=ledger[name]?.find(row=>row.run===run&&row.status==="failed");
+      if(previous){previous.revisedTo=revision;write(ledger);}
     },
     /** The burger's recent runs, newest first, by the bots in `botIds` (every bot when absent). */
     list(name: string, botIds?: ReadonlySet<string>): RunRecord[] {

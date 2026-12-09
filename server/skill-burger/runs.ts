@@ -39,12 +39,14 @@ export interface BurgerTurn extends Pick<ExecutorContext, "internal" | "connecte
    * it, or an admin, does). */
   mayEditBurgers: boolean;
   memoryRefs?: () => readonly string[];
+  repairWorkflow?: (input:{name:string;version:string;failedRun:string}) => {skill:import("../../shared/skill-burger/saved.ts").SavedWorkflow}|{error:string;status:number};
   learnWorkflow?: (input:{name:string;summary:string}) => {skill:import("../../shared/skill-burger/saved.ts").SavedWorkflow}|{error:string;status:number};
 }
 
 const CANT_EDIT = "On a Team Cloud a bot can't change a saved Skill Burger: whoever saved it, or an admin, can.";
 const runBody = z.object({ name: z.string().min(1).max(64), version: z.string().regex(/^[a-f0-9]{64}$/).optional(), args: z.record(z.string(), z.unknown()).optional() }).strict();
 const resumeBody = z.object({ run: z.string().min(1).max(64), response: z.string().max(20_000) }).strict();
+const repairBody = z.object({action:z.literal("repair"),name:z.string().min(1).max(64),version:z.string().regex(/^[a-f0-9]{64}$/),failedRun:z.uuid()}).strict();
 const learnBody = z.object({action:z.literal("learn"),name:z.string().min(1).max(64),summary:z.string().trim().min(1).max(160)}).strict();
 const undoBody = z.object({ undo: z.string().min(1).max(64) }).strict();
 
@@ -138,6 +140,20 @@ export function createSkillBurgerRuns(deps: { dataDir: string; root?: string; ho
       return "error" in restored ? json(res, 422, restored) : json(res, 200, { skill: restored });
     }
     const raw = body && typeof body === "object" ? body as Record<string, unknown> : {};
+    if(raw.action==="repair"){
+      const parsed=repairBody.safeParse(raw);
+      if(!parsed.success)return json(res,400,{error:"Repair requires the exact failed run and revision."});
+      if(!turn.mayEditBurgers||!turn.repairWorkflow)return json(res,403,{error:CANT_EDIT});
+      const {name,version,failedRun}=parsed.data;
+      const failed=history.list(name,new Set([turn.botId])).find(run=>run.run===failedRun);
+      const old=findWorkflowSkill(turn.botId,name,deps.root);
+      if(!failed||failed.status!=="failed"||failed.threadId!==turn.threadId||failed.sha256!==version||old?.sha256!==version||!failed.failed?.step)
+        return json(res,409,{error:"Repair needs an actual failed run of this task and current revision."});
+      const result=turn.repairWorkflow(parsed.data);
+      if("error" in result)return json(res,result.status,{error:result.error});
+      history.linkRevision(name,failedRun,result.skill.sha256);
+      return json(res,200,{skill:result.skill,state:"candidate",undo:editUndo.keep(name,old.workflow,result.skill.sha256)});
+    }
     if(raw.action==="learn"){
       const parsed=learnBody.safeParse(raw);
       if(!parsed.success)return json(res,400,{error:"Learning requires a name and concise summary."});

@@ -8,7 +8,6 @@ import { join } from "node:path";
 
 import { burgerBotOf, burgerSource, isBurgerSource, type SavedWorkflow } from "../../shared/skill-burger/saved.ts";
 import { isSkillName } from "../../shared/skill-md.ts";
-import { draftFromLayers } from "../../shared/skill-burger/draft.ts";
 import { burgerLayers,type RunMessage } from "../../shared/skill-burger/layers.ts";
 import { caseOf, WORKFLOW_FILE, WORKFLOW_MAX_BYTES, WORKFLOW_TAG, renderWorkflowSkillMd, workflowSchema, workflowSkillName, type Workflow } from "../../shared/skill-burger/format.ts";
 import {
@@ -161,26 +160,73 @@ export function saveWorkflowSkill(input: { workflow: unknown; botIds: readonly s
   return saved;
 }
 
-/** Learn only actual local source-validation commands, not arbitrary past shell operations.
- * This first executable learning mode is intentionally limited to repeatable syntax checks.
- * Reuse the native drafter and registry; never learn a command from the model's description. */
-export function learnLocalWorkflow(input:{messages:readonly RunMessage[];botIds:readonly string[];origin:string;name:string;summary:string;cwd:string;root?:string}):SavedWorkflow|Failure {
-  const lastAsk=input.messages.findLastIndex(message=>message.role==="user"&&message.kind==="text");
-  const observed=input.messages.slice(Math.max(lastAsk,0)).filter(message=>message.role==="user" ||
-    (message.kind==="activity" && message.tool?.itemId && message.tool.ok===true));
-  const layers=burgerLayers(observed).flatMap(layer=>{
-    if(layer.kind!=="shell" || layer.where!=="bot" || layer.replay!=="exact" || layer.args?.cwd!==input.cwd)return [];
+type SourceFamily = "node" | "python";
+const sourceCommand = /^(node --check|python3 -m py_compile) ((?:[A-Za-z0-9_][A-Za-z0-9_-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:mjs|cjs|js|py))$/;
+function sourceCheck(command:string):{family:SourceFamily;file:string}|null {
+  const match=sourceCommand.exec(command.trim());
+  if(!match)return null;
+  const family=match[1]==="node --check"?"node":"python";
+  const file=match[2]!;
+  return (family==="python")===file.endsWith(".py")?{family,file}:null;
+}
+export function observedSourceChecks(messages:readonly RunMessage[],cwd:string) {
+  const lastAsk=messages.findLastIndex(message=>message.role==="user"&&message.kind==="text");
+  const observed=messages.slice(Math.max(lastAsk,0)).filter(message=>message.kind==="activity" && message.tool?.itemId && message.tool.ok===true);
+  return burgerLayers(observed).flatMap(layer=>{
+    if(layer.kind!=="shell"||layer.where!=="bot"||layer.replay!=="exact"||layer.args?.cwd!==cwd)return [];
     const raw=String(layer.args.command??"").trim();
-    // Codex records the actual shell wrapper. Only strip it for this exact command grammar.
     const command=raw.replace(/^\/bin\/(?:ba)?sh -lc (["'])([^"'\n]+)\1$/,"$2");
-    const localFile="(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*";
-    if(!new RegExp("^(?:node --check "+localFile+"\\.(?:mjs|cjs|js)|python3 -m py_compile "+localFile+"\\.py)$").test(command))return [];
-    return [{...layer,args:{command},words:command}];
+    const checked=sourceCheck(command);
+    return checked?[checked]:[];
   });
-  if(layers.length<2)return {error:"Learning requires at least two real successful local source syntax checks in the current task directory (node --check or python3 -m py_compile)."};
-  const workflow=draftFromLayers(layers,"",input.summary);
-  if(workflow.steps.some(step=>step.kind!=="shell" || step.where!=="bot" || step.cwd))return {error:"The source checks are not repeatable in the task directory."};
-  return saveWorkflowSkill({workflow,botIds:input.botIds,name:input.name,origin:input.origin,root:input.root});
+}
+const sourceSummary = (family:SourceFamily) => family==="node"?"Check syntax of JavaScript source files in the current task directory (files: array of relative filenames).":"Check Python source syntax in the current task directory (files: array of relative filenames).";
+export function sourceCheckWorkflow(family:SourceFamily):Workflow {
+  // Fixed program, not generated source. Validate the complete input list and real
+  // paths before invoking the existing syntax checker, with no shell expansion.
+  const program = [
+    'const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process");',
+    'const files=JSON.parse(process.env.OMB_ARG_FILES||"null"),root=fs.realpathSync(".");',
+    'if(!Array.isArray(files)||!files.length||files.length>40)throw Error("files must contain 1-40 relative source filenames");',
+    'const ext='+JSON.stringify(family==="node"?[".js",".mjs",".cjs"]:[".py"])+';',
+    'const paths=files.map(f=>{if(typeof f!=="string"||!f||p.isAbsolute(f)||f.split(/[\\/]/).some(x=>!x||x===".."||x==="."||x.startsWith("-"))||!ext.includes(p.extname(f)))throw Error("invalid relative source filename");const full=fs.realpathSync(f),rel=p.relative(root,full);if(!rel||rel===".."||rel.startsWith(".."+p.sep)||p.isAbsolute(rel)||!fs.statSync(full).isFile())throw Error("source outside current task directory");return [f,full]});',
+    family==="node"
+      ? 'for(const [f,full] of paths){const r=cp.spawnSync(process.execPath,["--check",full],{stdio:"inherit"});if(r.status!==0)process.exit(r.status||1);console.log("PASS "+f)}'
+      : 'for(const [f,full] of paths){const r=cp.spawnSync("python3",["-c",'+JSON.stringify('import sys;compile(open(sys.argv[1],"rb").read(),sys.argv[1],"exec")')+',full],{stdio:"inherit"});if(r.status!==0)process.exit(r.status||1);console.log("PASS "+f)}',
+  ].join("");
+  return {version:1,summary:sourceSummary(family),args:{files:{label:"Relative source filenames (array; required)"}},steps:[
+    {id:"s1",kind:"shell",where:"bot",label:"Check source syntax for supplied files",run:"node -e '"+program.replaceAll("'","'\\''")+"'"}
+  ]};
+}
+export function legacySourceFamily(workflow:Workflow):SourceFamily|null {
+  if(Object.keys(workflow.args).length||workflow.steps.length<2)return null;
+  const checks=workflow.steps.map(step=>step.kind==="shell"&&step.where==="bot"&&!step.cwd&&!step.stdin&&!step.when&&!step.check?sourceCheck(step.run):null);
+  const family=checks[0]?.family;
+  return family&&checks.every(check=>check?.family===family)?family:null;
+}
+function learnedSourceFamily(messages:readonly RunMessage[],cwd:string):SourceFamily|null {
+  const checks=observedSourceChecks(messages,cwd);
+  return (["node","python"] as const).find(family=>new Set(checks.filter(c=>c.family===family).map(c=>c.file)).size>=2)??null;
+}
+/** Extract a parameterized local checker from at least two distinct successful actual checks. */
+export function learnLocalWorkflow(input:{messages:readonly RunMessage[];botIds:readonly string[];origin:string;name?:string;summary?:string;cwd:string;root?:string}):SavedWorkflow|Failure {
+  const family=learnedSourceFamily(input.messages,input.cwd);
+  if(!family)return {error:"Learning requires two distinct successful local source syntax checks in the current task directory."};
+  const root=input.root??skillsLibraryRoot();
+  const workflow=sourceCheckWorkflow(family);
+  // Match exact executable semantics, not the model's chosen label.
+  const existing=listWorkflowSkills(root).find(skill=>JSON.stringify(readWorkflowSkill(skill.name,root)?.workflow)===JSON.stringify(workflow));
+  if(existing)return existing;
+  return saveWorkflowSkill({workflow,botIds:input.botIds,name:input.name,origin:input.origin,root});
+}
+export function repairLocalWorkflow(input:{name:string;version:string;messages:readonly RunMessage[];origin:string;cwd:string;root?:string}) {
+  const root=input.root??skillsLibraryRoot();
+  const saved=listWorkflowSkills(root).find(skill=>skill.name===input.name&&skill.botId===input.origin);
+  const old=readWorkflowSkill(input.name,root);
+  if(!saved||saved.sha256!==input.version||!old)return {error:"Only the original Agent's current learned source-check workflow may be repaired."};
+  const family=legacySourceFamily(old.workflow);
+  if(!family||learnedSourceFamily(input.messages,input.cwd)!==family)return {error:"The actual successful checks must establish a correction to the same legacy source-check family."};
+  return replaceWorkflowSkill({name:input.name,sha256:input.version,workflow:sourceCheckWorkflow(family),root});
 }
 
 /** Undo or remove: takes away the copy with this hash, so it never removes one someone changed since. */

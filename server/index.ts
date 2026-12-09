@@ -325,7 +325,7 @@ import {
 import * as tts from "./tts/index.ts";
 import { voiceNoteFailure } from "./tts/errors.ts";
 import { createDecider, deciderReady, describeDecider } from "./decider/index.ts"; import { priorTurnUsedTools, resolveTurnEffort, turnEffortMessage } from "./decider/turn-effort.ts"; import { createExtractor, describeHelpers } from "./extractor/index.ts";
-import { createStopLineRoutes } from "./routes/stop-line.ts"; import { createSuggestedReplyRoutes } from "./routes/suggested-reply.ts"; import { lightModelFor } from "./suggested-reply/light-model.ts"; import { createSkillBurgerRoutes } from "./skill-burger/routes.ts"; import { migrateBotBurgers, skillBurgerEnabled, listWorkflowSkills, learnLocalWorkflow } from "./skill-burger/store.ts"; import { createSkillBurgerRuns } from "./skill-burger/runs.ts"; import { createBurgerDesk } from "./skill-burger/desk.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
+import { createStopLineRoutes } from "./routes/stop-line.ts"; import { createSuggestedReplyRoutes } from "./routes/suggested-reply.ts"; import { lightModelFor } from "./suggested-reply/light-model.ts"; import { createSkillBurgerRoutes } from "./skill-burger/routes.ts"; import { migrateBotBurgers, skillBurgerEnabled, listWorkflowSkills, learnLocalWorkflow, repairLocalWorkflow } from "./skill-burger/store.ts"; import { createSkillBurgerRuns } from "./skill-burger/runs.ts"; import { createBurgerDesk } from "./skill-burger/desk.ts"; import { decideRoomResponder } from "./decider/room-routing.ts"; import { roomRoutingInput } from "./host/room-routing-input.ts";
 import { autoRoomDefault, roomTurnMembers } from "./room-routing-members.ts";
 import { liveHistoryFrom, LiveSessionError, type LiveBot, type LiveHistoryMessage } from "./live-call.ts";
 import { localLiveCodex } from "./live-codex.ts"; import { LiveCallController, LiveCallSignedOutError } from "./live-call-controller.ts"; import { liveSessionWiring } from "./live-session-wiring.ts";
@@ -5386,6 +5386,13 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
+function ordinaryWorkflowLearningAllowed(botId:string,threadId:string):boolean {
+  const task=store.taskByThread(botId,threadId);
+  return Boolean(skillAuthoringEnabled(cfg)&&skillBurgerEnabled(cfg)&&task&&!task.professionalTask&&!task.quantJobs?.length&&!task.quantRefs?.length&&
+    !CLOUD_HOME&&!CLOUD_TEAM&&!HOSTED_WORKSPACE&&!outsideWorkStaysHere(threadId)&&!store.groupByThread(threadId)&&
+    !isUnattended(botId,threadId)&&!routines?.runForThread(threadId)&&ownersOwnAsk(store.activePath(threadId))&&appliesDirectly(botId,threadId));
+}
+
 const skillReview = createSkillReview({
   enabled: () => skillReviewEnabled(cfg),
   threshold: () => skillReviewSteps(cfg),
@@ -5440,6 +5447,17 @@ bus.subscribe((event: RuntimeEvent) => {
       && !isUnattended(bot.id, event.threadId) && !routines?.runForThread(event.threadId)
       && !(CLOUD_HOME && !cloudOwnerOnlyThread(event.threadId));
     if (counts) skillReview.noteTurn(bot.id, event.threadId, turnToolSteps(messages, event.turnId, bot.id, Boolean(room)));
+    if(counts&&skillReviewEnabled(cfg)&&ordinaryWorkflowLearningAllowed(bot.id,event.threadId)){
+      const task=store.taskByThread(bot.id,event.threadId)!;
+      const ask=messages.findLast(message=>message.role==="user"&&message.kind==="text");
+      // Existing automatic skill-review setting grants ordinary candidate learning.
+      // Do not execute anything here; mature status is still earned by a later real run.
+      if(ask&&executableLearnRequest(ask.text??"")===null){
+        const learned=learnLocalWorkflow({messages:[ask,...messages.filter(message=>message.kind==="activity"&&message.turnId===event.turnId)],
+          botIds:store.bots.map(one=>one.id),origin:bot.id,cwd:task.cwd||bot.cwd||workspaceDir(bot.id)});
+        if(!("error" in learned))console.log("skill review: source-check candidate "+learned.name+" from task "+event.threadId);
+      }
+    }
     skillReview.botSettled(bot.id);
   } catch (error) {
     console.warn(`skill review: could not count a turn: ${(error as Error).message}`);
@@ -12095,16 +12113,24 @@ ROUTES.push(createHostedSlackRoutes({ bot: (id) => store.bot(id), hostedReady: (
   const path=store.activePath(turn.threadId);
   const task=store.taskByThread(turn.botId,turn.threadId);
   const ask=path.findLast(message=>message.role==="user"&&message.kind==="text");
-  // Use the existing owner-driven learning request and skill authoring grant.
-  // Shared executable registration is not an ordinary quant/private-memory action.
-  if(!skillAuthoringEnabled(cfg) || !skillBurgerEnabled(cfg) || !capability.skillAuthoring ||
-     !internalCapabilityIsActive(capability) || !task || task.professionalTask || task.quantJobs?.length || task.quantRefs?.length ||
-     CLOUD_HOME || CLOUD_TEAM || HOSTED_WORKSPACE || outsideWorkStaysHere(turn.threadId) ||
-     store.groupByThread(turn.threadId) || isUnattended(turn.botId,turn.threadId) || !ownersOwnAsk(path) ||
-     !appliesDirectly(turn.botId,turn.threadId) || executableLearnRequest(ask?.text??"")===null)
+  if(!capability.skillAuthoring||!internalCapabilityIsActive(capability)||!task||
+    !ordinaryWorkflowLearningAllowed(turn.botId,turn.threadId)||executableLearnRequest(ask?.text??"")===null)
     return {error:"Executable learning requires an owner-driven ordinary /learn workflow task with existing skill authoring permission.",status:403};
   const saved=learnLocalWorkflow({messages:path,botIds:store.bots.map(bot=>bot.id),origin:turn.botId,cwd:task.cwd || store.bot(turn.botId)?.cwd || workspaceDir(turn.botId),...input});
   return "error" in saved ? {error:saved.error,status:saved.taken?409:422} : {skill:saved};
+}, repairWorkflow: (turn,input) => {
+  const capability=turn as unknown as InternalCapability;
+  const task=store.taskByThread(turn.botId,turn.threadId);
+  if(!capability.skillAuthoring||!internalCapabilityIsActive(capability)||!task||!ordinaryWorkflowLearningAllowed(turn.botId,turn.threadId))
+    return {error:"This task cannot repair a shared workflow.",status:403};
+  const path=store.activePath(turn.threadId);
+  // Only actual checks after this workflow failed, not earlier successful commands.
+  const at=path.findLastIndex(message=>message.kind==="activity"&&message.tool?.ok===false&&
+    message.tool.input?.includes(JSON.stringify(input.failedRun))&&message.tool.input?.includes('"skillBurgerRun"'));
+  if(at<0)return {error:"The failed step must be present in this task's actual tool history.",status:409};
+  const saved=repairLocalWorkflow({name:input.name,version:input.version,origin:turn.botId,messages:path.slice(at+1),
+    cwd:task.cwd||store.bot(turn.botId)?.cwd||workspaceDir(turn.botId)});
+  return "error" in saved?{error:saved.error,status:422}:"stale" in saved?{error:"The workflow changed meanwhile.",status:409}:{skill:saved};
 }, memoryRefs: (turn) => {
   const path = store.activePath(turn.threadId);
   const start = path.findLastIndex(message=>message.role==="user" && message.kind==="text");

@@ -7,7 +7,7 @@ import { renderWorkflowSkillMd, WORKFLOW_FILE, type Workflow } from "../../share
 import { burgerSource } from "../../shared/skill-burger/saved.ts";
 import { librarySkillDirectory, readSkillLibraryIndex } from "../skill-library.ts";
 import { installSkill, listSkills, setSkillEnabled } from "../skills.ts";
-import { learnLocalWorkflow, findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
+import { sourceCheckWorkflow, observedSourceChecks, repairLocalWorkflow, learnLocalWorkflow, findWorkflowSkill, listWorkflowSkills, migrateBotBurgers, readWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, saveWorkflowSkill, saverOf, workflowSkillsPrompt } from "./store.ts";
 
 const workflow: Workflow = {
   version: 1,
@@ -126,6 +126,17 @@ it("learns actual local syntax checks without capturing external or failed opera
     call("c","node --check broken.mjs",false),call("d","git push origin main"),call("e","node --check ../other.mjs")];
   const saved=learnLocalWorkflow({messages,botIds,origin:bot,name:"source-checks",summary:"Check source syntax",cwd,root});
   if("error" in saved)throw new Error(saved.error);
-  expect(readWorkflowSkill(saved.name,root)?.workflow.steps.map(step=>step.kind==="shell"&&step.run)).toEqual(["node --check first.mjs","node --check second.mjs"]);
+  expect(observedSourceChecks(messages,cwd).map(check=>check.file)).toEqual(["first.mjs","second.mjs"]);
+  expect(readWorkflowSkill(saved.name,root)?.workflow).toEqual(sourceCheckWorkflow("node"));
+  expect(saved.args).toEqual(["files"]);
+  expect(learnLocalWorkflow({messages,botIds,origin:bot,cwd,root})).toEqual(saved);
+  const old=saveWorkflowSkill({name:"legacy",origin:bot,botIds,root,workflow:{version:1,summary:"Old fixed filenames",args:{},steps:[
+    {id:"s1",kind:"shell",where:"bot",label:"First",run:"node --check old.mjs"},
+    {id:"s2",kind:"shell",where:"bot",label:"Second",run:"node --check old-two.mjs"}]}});
+  if("error" in old)throw new Error(old.error);
+  const repaired=repairLocalWorkflow({name:old.name,version:old.sha256,origin:bot,messages,cwd,root});
+  expect(repaired).toMatchObject({name:"legacy",args:["files"]});
+  expect(repaired).not.toMatchObject({sha256:old.sha256});
+  expect(repairLocalWorkflow({name:old.name,version:old.sha256,origin:bot,messages,cwd,root})).toHaveProperty("error");
   expect(learnLocalWorkflow({messages:messages.slice(0,2),botIds,origin:bot,name:"insufficient",summary:"Check source",cwd,root})).toHaveProperty("error");
 });

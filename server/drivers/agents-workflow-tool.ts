@@ -23,7 +23,7 @@ export function runText(envelope: Json): string {
   }
   if (error) {
     const goOn = typeof error.resumeToken === "string" ? ` Once the cause is fixed, call run_workflow with resume ${JSON.stringify(error.resumeToken)} to go on from that step.` : "";
-    return [...reused, `The Skill Burger stopped: ${String(error.message)}`, ...lines, "", `Nothing after that step ran, and no step is tried twice by itself. Tell the person what failed; don't redo the step by hand unless they ask.${goOn}`].join("\n");
+    return [...reused, `The Skill Burger stopped (run ${String(envelope.run)}): ${String(error.message)}`, ...lines, "", `Nothing after that step ran, and no step is tried twice by itself. Tell the person what failed; don't redo the step by hand unless they ask.${goOn}`].join("\n");
   }
   if (envelope.status === "cancelled") return ["The Skill Burger was stopped.", ...lines].join("\n");
   if (envelope.status === "needs_input" && ask) {
@@ -55,11 +55,17 @@ export async function callWorkflowTool(name: string, args: Json, context: ToolCa
     return { text: runText(body), ...(body.ok === false ? { isError: true } : {}) };
   }
   const action = String(args.action ?? "");
+  if(action==="repair"){
+    const {ok,body}=await apiResponse("/api/internal/skill-burgers/edit",{method:"POST",body:JSON.stringify({action,name:args.name,version:args.version,failedRun:args.failedRun})});
+    if(!ok)return {text:String(body.error??"Repair refused."),isError:true};
+    const skill=body.skill as Json|undefined;
+    return {text:`Revised candidate ${String(skill?.name)} version ${String(skill?.sha256)} from the real failed run. Required args: ${JSON.stringify(skill?.args)}. Validate with run_workflow using the new revision and actual files; undo ${String(body.undo)}. No mature qualification until actual success.`};
+  }
   if(action==="learn"){
     const {ok,body}=await apiResponse("/api/internal/skill-burgers/edit",{method:"POST",body:JSON.stringify({action,name:args.name,summary:args.summary})});
     if(!ok)return {text:String(body.error??"Executable learning was refused."),isError:true};
     const skill=body.skill as Json|undefined;
-    return {text:`Registered candidate ${String(skill?.name)} version ${String(skill?.sha256)} from actual task steps. This is not a mature capability yet. Validate it with run_workflow using the exact name and version when safe to repeat within the authorized task.`};
+    return {text:`Registered candidate ${String(skill?.name)} version ${String(skill?.sha256)} from actual task steps. This is not a mature capability yet. Required args: ${JSON.stringify(skill?.args)}. For a source-check workflow supply files as an array of current relative filenames. Validate it with run_workflow using the exact name and version when safe to repeat within the authorized task.`};
   }
   if (action === "undo") {
     const { ok, body } = await apiResponse("/api/internal/skill-burgers/undo", { method: "POST", body: JSON.stringify({ undo: String(args.undo ?? "") }) });
@@ -88,13 +94,15 @@ export const WORKFLOW_TOOL_DEFINITIONS = [
   },
   {
     name: WORKFLOW_EDIT_TOOL,
-    description: "Change a saved Skill Burger's steps when the person asks. In an owner /learn workflow task, action learn registers a candidate from successful local task steps. Supply name and summary, then verify the returned version with run_workflow. Edits apply at once with an Undo.",
+    description: "Change a saved Skill Burger's steps when the person asks. In an owner /learn workflow task, action learn registers a candidate from successful local task steps. Supply name and summary, then verify the returned version with run_workflow. For an explicitly requested repair of a learned legacy source checker, action repair uses the actual failed run in this task plus successful source checks of the same family; supply name, version and failedRun. Validate the new candidate with files. Edits apply at once with an Undo.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         name: { type: "string", maxLength: 64 },
-        action: { type: "string", enum: ["add_case", "remove_case", "set_when", "undo", "learn"] },
+        action: { type: "string", enum: ["add_case", "remove_case", "set_when", "undo", "learn", "repair"] },
+        version: {type:"string",description:"repair: exact failed revision"},
+        failedRun: {type:"string",description:"repair: actual failed run ID from this task"},
         summary: { type:"string",maxLength:160,description:"learn: concise capability description and scope." },
         decide: { description: "add_case: {\"id\"} of a decide step, or a new fork {\"after\",\"label\",\"prompt\",\"input\":{\"$step\"}}. remove_case: its id." },
         case: { type: "string", maxLength: 40 },
