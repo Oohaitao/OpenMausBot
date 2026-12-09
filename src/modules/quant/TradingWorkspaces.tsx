@@ -2879,6 +2879,28 @@ export function AttributionWorkspace() {
                         formatNumber(record.return_ratio, true), formatNumber(record.max_drawdown_ratio, true),
                         formatTime(record.from), formatTime(record.to), record.observations, record.longest_observed_drawdown_seconds == null ? "—" : formatNumber(record.longest_observed_drawdown_seconds / 3600), record.current_observed_drawdown_seconds == null ? "—" : formatNumber(record.current_observed_drawdown_seconds / 3600)] }] : [];
                     })} />
+                  <details className="mt-3 rounded-md border border-hairline p-3">
+                    <summary className="cursor-pointer text-sm font-medium">{qtr("Observed equity distribution & drawdown episodes", "净值观测分布与回撤周期")}</summary>
+                    <p className="mt-2 text-xs text-ink-secondary">{qtr("Adjacent UTC hours, last snapshot within 10 minutes of hour end. Missing hours are excluded; no cash-flow adjustment or annualization. The bottom 5% average needs at least 40 hourly changes.", "仅比较相邻 UTC 小时末 10 分钟内最后一次快照，缺失时段不填补，不扣除出入金、不年化。底部 5% 均值至少需要 40 个小时变化样本。")}</p>
+                    {PORTFOLIO_SOURCES.map(source => {
+                      const record = data.performance[source];
+                      const dist = record?.observed_hourly_distribution;
+                      if (!record || !dist) return null;
+                      const episode = record.deepest_observed_drawdown;
+                      return <section key={source} className="mt-3 border-t border-hairline pt-2 text-xs tabular-nums">
+                        <h4 className="font-medium">{venue(source)} · {qtr("Hourly observations", "小时变化样本")} {dist.sample_count}</h4>
+                        <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          {[[qtr("Median change", "变化中位数"),formatNumber(dist.median_change,true)],
+                            [qtr("Sample deviation", "样本标准差"),formatNumber(dist.sample_stddev,true)],
+                            [qtr("Worst change", "最小变化"),formatNumber(dist.worst_change,true)],
+                            [qtr("Best change", "最大变化"),formatNumber(dist.best_change,true)],
+                            [qtr("Bottom 5% mean", "底部 5% 均值"),dist.lower_tail_mean == null ? qtr("Insufficient samples", "样本不足") : formatNumber(dist.lower_tail_mean,true)],
+                            [qtr("Drawdown episodes", "回撤周期数"),record.observed_drawdown_episode_count??"—"]].map(([label,value]) => <div key={label}><dt className="text-ink-secondary">{label}</dt><dd>{value}</dd></div>)}
+                        </dl>
+                        {episode && <div className="mt-2 break-words text-ink-secondary">{qtr("Deepest observed drawdown", "最深观测回撤")} · {formatNumber(episode.depth_ratio,true)} · {formatTime(episode.peak_at)} → {formatTime(episode.trough_at)} → {formatTime(episode.end_at)} · {episode.recovered ? qtr("Recovered", "已恢复") : qtr("Unrecovered", "未恢复")}</div>}
+                      </section>;
+                    })}
+                  </details>
                 </Panel>
                 <Panel title="trading.strategyPerformance">
                   <Records columns={["trading.strategy", "trading.executionMode", "trading.reconciledLedgers", "trading.ledgerNetPnl"]}

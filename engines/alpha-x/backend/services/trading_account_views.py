@@ -494,6 +494,34 @@ def risk(owner, account_id):
             'runtime_policy':policy.model_dump() if policy else None}
 
 
+def _observed_hourly_distribution(values, times):
+    """Descriptive raw equity changes between adjacent UTC hour-end observations.
+
+    Do not interpolate missing observations, annualize partial history, or
+    interpret wallet transfers as strategy returns.
+    """
+    from statistics import median, stdev
+    hourly = {}
+    for value, at in zip(values, times):
+        stamp = at.timestamp()
+        hour = int(stamp // 3600)
+        if stamp >= (hour + 1) * 3600 - 600:
+            hourly[hour] = value
+    changes = [float(hourly[hour] / hourly[hour-1] - 1)
+               for hour in sorted(hourly) if hour-1 in hourly and hourly[hour-1] > 0]
+    if not changes:
+        return {'sample_count': 0, 'status': 'INSUFFICIENT_ADJACENT_HOUR_END_OBSERVATIONS'}
+    ordered = sorted(changes)
+    tail_count = len(ordered) // 20
+    return {'sample_count': len(ordered), 'status': 'OBSERVED',
+            'median_change': median(ordered), 'sample_stddev': stdev(ordered) if len(ordered) >= 2 else None,
+            'worst_change': ordered[0], 'best_change': ordered[-1],
+            'lower_tail_mean': sum(ordered[:tail_count])/tail_count if tail_count >= 2 else None,
+            'lower_tail_count': tail_count if tail_count >= 2 else 0,
+            'lower_tail_status': 'OBSERVED' if tail_count >= 2 else 'INSUFFICIENT_TAIL_OBSERVATIONS',
+            'basis': 'ADJACENT_UTC_HOURS_LAST_OBSERVATION_WITHIN_10_MINUTES_OF_END'}
+
+
 def _performance(history):
     observations = [item for item in reversed(history) if item['equity'] is not None]
     values = [Decimal(item['equity']) for item in observations]
@@ -505,20 +533,38 @@ def _performance(history):
     peak_at = 0
     longest = 0
     times = [datetime.fromisoformat(str(item['observed_at']).replace('Z','+00:00')) for item in observations]
+    times = [at if at.tzinfo else at.replace(tzinfo=timezone.utc) for at in times]
+    episodes = []
+    trough_at = None
+    def episode(end, recovered):
+        return {'peak_at': observations[peak_at]['observed_at'], 'trough_at': observations[trough_at]['observed_at'],
+                'end_at': observations[end]['observed_at'], 'recovered': recovered,
+                'depth_ratio': str((values[peak_at]-values[trough_at])/values[peak_at]),
+                'duration_seconds': int((times[end]-times[peak_at]).total_seconds())}
     for i, value in enumerate(values):
         if value >= peak:
             if i > peak_at + 1:
                 longest = max(longest, int((times[i]-times[peak_at]).total_seconds()))
+            if trough_at is not None:
+                episodes.append(episode(i,True))
+                trough_at = None
             peak, peak_at = value, i
+        elif peak > 0 and (trough_at is None or value < values[trough_at]):
+            trough_at = i
         if peak > 0:
             drawdown = max(drawdown or 0, (peak - value) / peak)
     underwater = int((times[-1]-times[peak_at]).total_seconds()) if last < peak else 0
+    if trough_at is not None:
+        episodes.append(episode(len(values)-1,False))
+    deepest = max(episodes,key=lambda x: Decimal(x['depth_ratio'])) if episodes else None
     return {'change': str(last - first), 'return_ratio': str((last - first) / first) if first > 0 else None,
             'max_drawdown_ratio': str(drawdown) if drawdown is not None else None,
             'observations': len(values), 'from': observations[0]['observed_at'], 'to': observations[-1]['observed_at'],
             'longest_observed_drawdown_seconds': max(longest, underwater) if first > 0 else None,
             'current_observed_drawdown_seconds': underwater if first > 0 else None,
-            'performance_basis': 'RAW_EQUITY_SNAPSHOTS_NOT_CASH_FLOW_ADJUSTED'}
+            'performance_basis': 'RAW_EQUITY_SNAPSHOTS_NOT_CASH_FLOW_ADJUSTED',
+            'observed_drawdown_episode_count': len(episodes), 'deepest_observed_drawdown': deepest,
+            'observed_hourly_distribution': _observed_hourly_distribution(values,times)}
 
 
 def _strategy_performance(plans, live_ledgers):

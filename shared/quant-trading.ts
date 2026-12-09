@@ -273,6 +273,10 @@ export interface TradingAttribution {
     longest_observed_drawdown_seconds?: number | null;
     current_observed_drawdown_seconds?: number | null;
     performance_basis?: string;
+    observed_drawdown_episode_count?: number;
+    deepest_observed_drawdown?: { peak_at: string; trough_at: string; end_at: string; recovered: boolean; depth_ratio: Money; duration_seconds: number } | null;
+    observed_hourly_distribution?: { sample_count: number; status: string; median_change?: number | null; sample_stddev?: number | null;
+      worst_change?: number | null; best_change?: number | null; lower_tail_mean?: number | null; lower_tail_count?: number; lower_tail_status?: string; basis?: string };
   } | null>;
   decisions: {
     id: number; symbol: string | null; operation: string; executed: boolean; realized_pnl: Money;
