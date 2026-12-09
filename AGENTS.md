@@ -49,6 +49,8 @@ Follow [Agent Native CLI Execution Design V1.2](docs/AGENT_NATIVE_CLI_EXECUTION_
 
 ## Personal integration development baseline
 
+Bot 项目后续统一在 Home 服务器开展源码研究、开发、构建、测试和部署；OpenMausBot 工作目录为 `/agent/OpenMausBot`。不再将其他云 Box 作为默认开发环境。GitHub `origin/main` 仍为源码同步基准。
+
 For Alpha-X / X-Brain / GBrain integration, the sole development repository is [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. Fetch the latest fork `origin/main` before implementation; use `milind-soni/OpenMausBot` only as `upstream` for synchronization and official release references. See [integration development baseline](docs/integration/DEVELOPMENT_BASELINE.md). Do not mistake the upstream-sync anchor for the deployed version or a permanent version pin.
 
 For necessary regression tests, use the existing fixtures in
