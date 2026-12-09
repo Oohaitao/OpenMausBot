@@ -15,15 +15,22 @@ JOB_FIELDS = """
 """
 
 
-def list_research_jobs(owner_id, account_id):
+def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         rows = connection.execute(text(f'''
             SELECT {JOB_FIELDS} FROM adaptive_strategy_research_jobs
             WHERE owner_id = :owner AND account_id = :account
-            ORDER BY created_at DESC, id DESC LIMIT 30
-        '''), {'owner': owner_id, 'account': account_id}).mappings().all()
-    return {'items': [dict(row) for row in rows]}
+            ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
+        '''), {'owner': owner_id, 'account': account_id, 'limit': limit + 1, 'offset': offset}).mappings().all()
+    items = [dict(row) for row in rows[:limit]]
+    if summary:
+        for item in items:
+            conclusion = item.get('conclusion') or ''
+            item['conclusion'] = conclusion[:320]
+            item['conclusion_truncated'] = len(conclusion) > 320
+    return {'items': items, 'offset': offset, 'limit': limit, 'has_more': len(rows) > limit,
+            'next_offset': offset + limit if len(rows) > limit else None}
 
 
 def research_job_detail(owner_id, account_id, job_id):

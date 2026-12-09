@@ -25,6 +25,7 @@ class RecallRequest(BaseModel):
     as_of: Annotated[int, Field(gt=0)]
     training_cutoff: Annotated[int, Field(gt=0)]
     limit: Annotated[int, Field(ge=1, le=8)] = 5
+    budget_tokens: Annotated[int, Field(ge=1000, le=9000)] = 7000
     question: str | None = None
 
 
@@ -37,6 +38,7 @@ class EquityRecallRequest(BaseModel):
     as_of: Annotated[int, Field(gt=0)]
     training_cutoff: Annotated[int, Field(gt=0)]
     limit: Annotated[int, Field(ge=1, le=8)] = 5
+    budget_tokens: Annotated[int, Field(ge=1000, le=9000)] = 7000
     question: Annotated[str | None, Field(max_length=4500)] = None
 
 
@@ -64,14 +66,18 @@ class ReflectionCandidateRequest(BaseModel):
 
 
 @router.get('/memory/history')
-def memory_history(account_id: AccountId, x_quant_user_id: Owner, memory_id: UUID | None = None):
-    return read_quant_memory_history(x_quant_user_id, account_id, memory_id=str(memory_id) if memory_id else None)
+def memory_history(account_id: AccountId, x_quant_user_id: Owner, memory_id: UUID | None = None,
+                   limit: Annotated[int, Query(ge=1, le=60)] = 60,
+                   offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+                   view: Literal['full', 'records'] = 'full'):
+    return read_quant_memory_history(x_quant_user_id, account_id, memory_id=str(memory_id) if memory_id else None,
+                                     limit=limit, offset=offset, records_only=view == 'records' and memory_id is None)
 
 
 @router.post('/memory/recall')
 def recall_memory(request: RecallRequest, x_quant_user_id: Owner):
     return recall_research_memory(x_quant_user_id, request.account_id, request.symbol, request.source,
-                                  as_of=request.as_of, training_cutoff=request.training_cutoff, limit=request.limit, question=request.question)
+                                  as_of=request.as_of, training_cutoff=request.training_cutoff, limit=request.limit, question=request.question, budget_tokens=request.budget_tokens)
 
 
 @router.post('/memory/equity-recall')
@@ -79,7 +85,7 @@ def recall_equity(request: EquityRecallRequest, x_quant_user_id: Owner):
     try:
         return recall_equity_memory(x_quant_user_id, request.account_id, request.role, request.instrument_id,
                                     as_of=request.as_of, training_cutoff=request.training_cutoff,
-                                    limit=request.limit, question=request.question)
+                                    limit=request.limit, question=request.question, budget_tokens=request.budget_tokens)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 

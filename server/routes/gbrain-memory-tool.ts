@@ -3,8 +3,8 @@ import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memo
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const input=z.discriminatedUnion("action",[
-  memorySearchInput.extend({action:z.literal("search")}),
-  z.object({action:z.literal("list"),layer:durableMemoryLayer}).strict(),
+  memorySearchInput.extend({action:z.literal("search"),budget_tokens:z.number().int().min(1).max(9000).optional()}),
+  z.object({action:z.literal("list"),layer:durableMemoryLayer.optional()}).strict(),
   z.object({action:z.literal("read"),slug:memorySlug,cursor:z.string().min(1).optional()}).strict(),
   memoryWrite.omit({replaces:true}).extend({action:z.literal("remember")}),
   memoryDocument.extend({action:z.literal("document")}),
@@ -21,13 +21,13 @@ export function createGBrainMemoryToolRoute(deps:{
     if(!deps.allowed())return json(res,403,{error:"Shared memory requires an authorized owner conversation."});
     if(!memory.configured)return json(res,503,{error:"GBrain is not configured."});
     const parsed=input.safeParse(await deps.read());
-    if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments."});
+    if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments: "+parsed.error.issues.map(issue=>`${issue.path.join(".")||"arguments"}: ${issue.message}`).join("; ")+". search uses query and optional entity/budget_tokens; list accepts optional layer; read requires slug.",errorKey:"serverError.memory.arguments"});
     const args=parsed.data;
     const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt";
     if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
     deps.active();
     try{
-      const result=await (args.action==="search"?memory.search(args.query,...(args.entity?[args.entity] as [string]:[])):
+      const result=await (args.action==="search"?memory.search(args.query,args.entity,args.budget_tokens??7000):
         args.action==="list"?memory.list(args.layer):
         args.action==="read"?memory.page(args.slug,args.cursor):
         args.action==="remember"?memory.remember({requestId:args.requestId,entity:args.entity,fact:args.fact,provenance:args.provenance}):

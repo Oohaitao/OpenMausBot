@@ -295,8 +295,46 @@ def recall_linked_evidence(records, question, *, limit=16):
     return ranks, 'AVAILABLE' if ranks else 'NO_VISIBLE_MATCHES', visibility
 
 
+# Model-facing recall keeps complete evidence entries, never cuts a JSON object or source proof.
+# UTF-8 serialized bytes are a deliberately conservative proxy, not provider-measured tokens.
+def bounded_recall(result, proof, budget_tokens=7000):
+    budget = min(9000, max(1000, int(budget_tokens)))
+    items = result['items']
+    macro = result.get('shared_macro', [])
+    output = {**result, 'items': [], 'layers': {'medium_term': [], 'long_term': [], 'distant_term': []},
+              **({'shared_macro': []} if 'shared_macro' in result else {}),
+              'recall_budget': {'requested_tokens': budget, 'basis': 'CONSERVATIVE_SERIALIZED_UTF8_BYTES',
+                                'omitted_items': len(items), 'omitted_macro': len(macro), 'omitted_syntheses': 0}}
+    def fits():
+        return len(json.dumps(output, ensure_ascii=False, separators=(',', ':'), default=str).encode()) <= budget - 64
+    for item in items:
+        layer = {'MEDIUM_TERM': 'medium_term', 'LONG_TERM': 'long_term'}.get(item.get('memory_layer'))
+        output['items'].append(item)
+        if layer:
+            output['layers'][layer].append(item['memory_id'])
+        if not fits():
+            output['items'].pop()
+            if layer:
+                output['layers'][layer].pop()
+    distant = research_memory_layers(output['items'], proof)['distant_term']
+    for synthesis in distant:
+        output['layers']['distant_term'].append(synthesis)
+        if not fits():
+            output['layers']['distant_term'].pop()
+    for fact in macro:
+        output['shared_macro'].append(fact)
+        if not fits():
+            output['shared_macro'].pop()
+    output['recall_budget'].update(omitted_items=len(items)-len(output['items']),
+        omitted_macro=len(macro)-len(output.get('shared_macro', [])),
+        omitted_syntheses=len(result.get('layers', {}).get('distant_term', []))-len(output['layers']['distant_term']))
+    if (items or macro) and not (output['items'] or output.get('shared_macro')):
+        output['status'] = 'BUDGET_LIMITED'
+    return output
+
+
 def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
-                           exclude_job_id=None, limit=5, topic=None, factors=(), question=None):
+                           exclude_job_id=None, limit=5, topic=None, factors=(), question=None, budget_tokens=7000):
     as_of = min(as_of, int(time.time()))
     training_cutoff = min(training_cutoff, as_of)
     params = {'owner': owner_id, 'account': account_id, 'symbol': symbol, 'source': source, 'as_of': as_of,
@@ -352,16 +390,16 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                       **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs','research_quality') if row.payload.get(key)})})
         if len(items) >= min(8, max(1, limit)):
             break
-    return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
+    return bounded_recall({**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
             'layers': research_memory_layers(items,proof),
-            'remote_visibility':visibility, 'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}
+            'remote_visibility':visibility, 'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}, proof, budget_tokens)
 
 
 def _equity_memory_entity(owner_id, account_id, role, instrument_id):
     return f'quant/equity/owner-{owner_id}/account-{account_id}/{role}/{digest(instrument_id)[:24]}'
 
 
-def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, training_cutoff, limit=5, question=None):
+def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, training_cutoff, limit=5, question=None, budget_tokens=7000):
     as_of = min(as_of, int(time.time()))
     training_cutoff = min(training_cutoff, as_of)
     entity = _equity_memory_entity(owner_id, account_id, role, instrument_id)
@@ -419,9 +457,9 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
               'memory_layer': research_memory_layer(row),
               **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs') if row.payload.get(key)})}
              for row in ordered[:limit]]
-    return {**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
+    return bounded_recall({**empty, 'status': 'AVAILABLE' if items or empty['shared_macro'] else 'EMPTY',
             'remote': remote, 'items': items, 'layers':research_memory_layers(items,proof),
-            'remote_visibility':visibility, 'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}
+            'remote_visibility':visibility, 'evidence_source':'LOCAL_VERIFIED_EVIDENCE'}, proof, budget_tokens)
 
 
 def _legacy_mappings_in_connection(connection, owner_id, account_id, *, limit=200):
@@ -734,9 +772,9 @@ def history_memory_classification(row, now):
     return None, 'HISTORICAL_OBSERVATION' if row.evidence_ref.startswith(('outcome:', 'reflection:', 'equity-reflection:')) else 'EVIDENCE_UNCONFIRMED'
 
 
-def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60):
+def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60, offset=0, records_only=False):
     now = int(time.time())
-    params = {'account': account_id, 'owner': owner_id, 'memory_id': memory_id or '', 'limit': limit, 'now': now}
+    params = {'account': account_id, 'owner': owner_id, 'memory_id': memory_id or '', 'limit': limit + int(records_only), 'offset': offset, 'now': now}
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         market = require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         records = connection.execute(text('''
@@ -761,8 +799,21 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60)
                 ORDER BY (operation='adaptive_forget') DESC,updated_at DESC, id DESC LIMIT 1
             ) AS receipt ON true
             WHERE memory.account_id = :account AND (:memory_id = '' OR memory.id = :memory_id)
-            ORDER BY memory.created_at DESC, memory.id LIMIT :limit
+            ORDER BY memory.created_at DESC, memory.id LIMIT :limit OFFSET :offset
         '''), params).mappings().all()
+        if records_only:
+            items = []
+            for row in records[:limit]:
+                layer, lifecycle = history_memory_classification(row, now)
+                finding = row.finding or ''
+                item = {key: row[key] for key in ('id', 'memory_type', 'symbol', 'market_source',
+                    'evidence_ref', 'verification_status', 'created_at', 'gbrain_id', 'receipt_status')}
+                item.update(memory_layer=layer, lifecycle_status=lifecycle, finding=finding[:400],
+                            finding_truncated=len(finding) > 400)
+                items.append(item)
+            return {'market_type': market, 'view': 'records', 'items': items, 'limit': limit, 'offset': offset,
+                    'has_more': len(records) > limit, 'next_offset': offset + limit if len(records) > limit else None,
+                    'detail': 'Use memory_id for original record and evidence. This is an inventory, not recall.'}
         episodes = connection.execute(text('''
             SELECT e.id, e.trade_id, e.symbol, e.market_source, e.status, e.reflection_run_id, e.created_at, e.closed_at, e.error_code,
                    e.reflection->>'memory_candidate' AS memory_candidate, r.status AS run_status,

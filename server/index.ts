@@ -360,7 +360,8 @@ import {
   workspaceDir,
   botSettingsFile,
 } from "./workspace.ts";
-import { ensureTaskWorkspace, memoryDate, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { ensureTaskWorkspace, memoryDate, writeMemoryFile, readMemoryTopic, writeMemoryTopic } from "./workspace.ts";
+import { observeToolRepair, mergeToolRepair, TOOL_REPAIR_TOPIC, type ToolRepairState } from "./tool-usage-learning.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -1617,6 +1618,7 @@ type InternalCapability = {
   /** A Team Cloud member's own connected-apps bridge: their person key. */
   connectorsFor?: string;
   gmailDrafts?: Set<string>;
+  toolRepairs?: ToolRepairState;
 };
 const MAX_ATTACHED_FILES_PER_TURN = 10;
 const MAX_ROOM_POSTS_PER_TURN = 3;
@@ -13082,6 +13084,21 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return phones.turnOwner({ botId: root.botId, threadId: root.threadId, generation: root.id }) ? "local" : undefined;
         },
       };
+      const quantReply: typeof json = (response, status, body) => {
+        // The call already ran. Learning is local, non-sensitive, and cannot change its outcome.
+        if (!CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE && internalSender.memoryEnabled !== false) {
+          try {
+            const repair = observeToolRepair(internalCapability.toolRepairs ??= new Map(), path, parsedBodyOf(req), status, body);
+            if (repair && ownedQuantToolScope.allowed() && ownedQuantToolScope.identity()) {
+              const layer = teamHost.layer(internalSender.id, internalCapability.threadId);
+              const content = mergeToolRepair(readMemoryTopic(layer, TOOL_REPAIR_TOPIC), repair, internalCapability.threadId);
+              if (content) journalTurnWrite(layer, `memory/${TOOL_REPAIR_TOPIC}`, internalCapability.threadId,
+                () => writeMemoryTopic(layer, TOOL_REPAIR_TOPIC, content));
+            }
+          } catch (error) { console.warn("tool usage learning could not save a repair: " + (error as Error).message); }
+        }
+        return json(response, status, body);
+      };
       if (await dispatchRoutes([
         createGBrainMemoryToolRoute({
           active:requireActiveInternalCapability,
@@ -13126,7 +13143,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             }
           },
         }),
-      ], { req, res, url, path, method, auth, json, readBody })) return;
+      ], { req, res, url, path, method, auth, json: quantReply, readBody })) return;
       const delegatedThisTurn = (taskId: string) => {
         (internalCapability.delegatedThisTurn ??= new Set()).add(taskId);
       };

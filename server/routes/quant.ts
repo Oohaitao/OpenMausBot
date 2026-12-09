@@ -383,7 +383,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/revalidation": { upstream: "/strategy/revalidation", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
-  "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount.extend({ limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(), offset: numericQuery.optional(), summary: z.enum(["true", "false"]).optional() }), account: true },
   "/api/quant/strategy/research-campaigns": { upstream: "/strategy/research-campaigns", query: strategyAccount, account: true },
   "/api/quant/strategy/classic-bindings": { upstream: "/strategy/classic-bindings", query: strategyAccount, account: true },
   "/api/quant/strategy/classic-backtests": { upstream: "/strategy/classic-backtests",
@@ -844,8 +844,9 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       ...(typeof input.limit === "number" ? { limit: String(input.limit) } : {}),
       ...(typeof input.offset === "number" ? { offset: String(input.offset) } : {}),
     };
-    const parsed = route.query.safeParse(query);
-    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_jobs" ? "research_jobs accepts account_id only; research_job accepts account_id and job_id" : undefined));
+    if (action === "research_jobs" && typeof input.limit === "number" && input.limit > 20) return json(res, 400, { ...invalidQuery().body, error: "Invalid market query: research_jobs limit is 1-20; use next_offset for the next page." });
+    const parsed = route.query.safeParse(action === "research_jobs" ? { ...query, limit: query.limit ?? "5", offset: query.offset ?? "0", summary: "true" } : query);
+    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_jobs" ? "research_jobs: account_id, optional limit and offset; research_job: account_id and job_id" : undefined));
     const reply = await readQuantEngine(process.env, route.upstream, parsed.data, owner, deps.signal);
     deps.active();
     return json(res, reply.status, reply.body);
