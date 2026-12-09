@@ -330,7 +330,8 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
     ordered = {k:sorted(v) for k,v in points.items()}
     screening = screen_features(ordered, bars, request.end,
         TIMEFRAMES[request.matching_timeframe], redundancy_threshold=snapshot['research_resources']['factor_redundancy_threshold'])
-    from services.research_factor_stability import factor_stability_grid
+    from services.research_factor_stability import factor_stability_grid, frozen_observation_audit
+    screening['observation_audit'] = frozen_observation_audit(dataset,inputs)
     screening['stability_grid'] = factor_stability_grid(ordered,bars,request.start,request.end,TIMEFRAMES[request.matching_timeframe])
     memory = recall_research_memory(job['owner_id'], job['account_id'],request.symbol,request.market_source,
         as_of=request.end,training_cutoff=request.end,exclude_job_id=job['id'],topic=request.topic_key,
