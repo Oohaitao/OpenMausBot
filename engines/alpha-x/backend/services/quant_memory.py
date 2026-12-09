@@ -171,6 +171,10 @@ def _proof(row, as_of, cutoff):
                     and evidence is not None and evidence['training_cutoff'] <= cutoff
                     and request.get('instrument_id') == payload.get('instrument_id')
                     and all(payload.get(key)==value for key,value in evidence.items()))
+        if payload.get('research_quality'):
+            from services.research_capabilities import research_quality_evidence
+            if payload['research_quality'] != research_quality_evidence(row.research_result or {}):
+                return False
         known_cutoff = dataset.get('training_cutoff')
         return (row.research_state in RESEARCH_STATES and closed is not None and closed <= as_of
                 and request.get('market_source') == row.market_source and request.get('symbol') == row.symbol
@@ -345,7 +349,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                       'memory_layer': research_memory_layer(row),
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
                       'knowledge_available_at': row.created_at,
-                      **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs') if row.payload.get(key)})})
+                      **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs','research_quality') if row.payload.get(key)})})
         if len(items) >= min(8, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
@@ -939,6 +943,11 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         payload = {'finding': summary, 'research_job_id': str(job_id), 'dataset_hash': dataset_hash,
                    'training_cutoff': cutoff, 'topic_key': request.get('topic_key'), 'scope': 'ACCOUNT_PRIVATE',
                    'memory_layer': 'MEDIUM_TERM'}
+        if market == 'CRYPTO':
+            from services.research_capabilities import research_quality_evidence
+            quality = research_quality_evidence(result)
+            if quality:
+                payload['research_quality'] = quality
         experiments = ([result.get('report', {}).get('experiment')] if market == 'US_EQUITY'
                        else result.get('experiments', []))
         versions = []

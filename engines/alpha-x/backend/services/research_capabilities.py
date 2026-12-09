@@ -201,6 +201,46 @@ def build_capability_record(request, snapshot, dataset, market_type, plan, input
     }
 
 
+def research_quality_reference(dataset, screening, context_ref):
+    """Compact reference to completed descriptive diagnostics, not a method result."""
+    audit = screening.get('observation_audit') or {}
+    grid = screening.get('stability_grid') or {}
+    if (audit.get('schema_version') != 'frozen_observation_audit_v1'
+            or grid.get('schema_version') != 'factor_stability_grid_v1'
+            or audit.get('dataset_hash') != dataset.get('data_hash')
+            or audit.get('training_cutoff') != dataset.get('training_cutoff')
+            or any(not item.get('evidence_hash') or item['evidence_hash'] != digest({k:v for k,v in item.items() if k!='evidence_hash'}) for item in (audit,grid))):
+        return None
+    family = grid.get('nominal_multiple_comparison') or {}
+    ref = {'schema_version':'research_quality_reference_v1','dataset_hash':dataset['data_hash'],
+           'dataset_id':dataset['dataset_id'],'training_cutoff':dataset['training_cutoff'],
+           'context_hash':context_ref['sha256'],'observation_audit_hash':audit['evidence_hash'],
+           'stability_grid_hash':grid['evidence_hash'],'observation_status':audit['status'],
+           'provenance_status':audit['provenance_status'],'planned_cells':family.get('planned_cells'),
+           'computed_cells':family.get('computed_cells'),'scope':'DESCRIPTIVE_TRAIN_ONLY',
+           'independent_oos':False,'strategy_profitability_corrected':False,
+           'limitations':['Historical reconstruction is not contemporaneous observation.',
+                          'Conditional grid correction does not establish time-series inference or strategy validity.']}
+    return {**ref,'reference_hash':digest(ref)}
+
+
+def research_quality_evidence(result):
+    """Read a reference recorded in the existing hash-bound workflow checkpoint."""
+    dataset = result.get('dataset') or {}
+    workflow = result.get('python_workflow') or {}
+    ref = workflow.get('quality_evidence')
+    if not isinstance(ref,dict) or ref.get('schema_version')!='research_quality_reference_v1':
+        return None
+    if (not ref.get('reference_hash') or ref['reference_hash']!=digest({k:v for k,v in ref.items() if k!='reference_hash'})
+            or not ref.get('context_hash') or ref['context_hash']!=(workflow.get('context') or {}).get('sha256')
+            or any(ref.get(key)!=dataset.get(key) or ref.get(key) is None for key in ('dataset_id','training_cutoff'))
+            or not ref.get('dataset_hash') or ref['dataset_hash']!=dataset.get('data_hash')
+            or ref.get('scope')!='DESCRIPTIVE_TRAIN_ONLY' or ref.get('independent_oos') is not False
+            or ref.get('strategy_profitability_corrected') is not False):
+        return None
+    return ref
+
+
 def step_receipts_for_job(job_result, *, market_type='CRYPTO'):
     """Derive actual per-step receipts from persisted job outputs; never fabricate missing steps."""
     result = job_result or {}
@@ -214,6 +254,11 @@ def step_receipts_for_job(job_result, *, market_type='CRYPTO'):
             'evidence_ref': dataset.get('dataset_id') or dataset.get('data_hash'),
             'artifact_hash': dataset.get('data_hash'),
         })
+    quality = research_quality_evidence(result) if market_type == 'CRYPTO' else None
+    if quality:
+        receipts.append({'step_id':'screen_causal_features','kind':'feature_screen',
+                         'status':'COMPLETED','evidence_ref':quality['dataset_id'],
+                         'artifact_hash':quality['context_hash'],'quality_evidence':quality})
     experiments = ([result.get('report', {}).get('experiment')] if market_type == 'US_EQUITY'
                    else result.get('experiments', []))
     experiments = [e for e in experiments if isinstance(e, dict) and e.get('experiment_id')]

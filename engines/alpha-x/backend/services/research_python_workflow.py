@@ -181,9 +181,9 @@ def run_python_workflow(connection, request, snapshot, job):
     if journal.workflow['phase'] == 'DATA_FREEZE':
         manifest = freeze_research_dataset(connection, request, snapshot, store)
         inputs = read_frozen_replay(store, manifest)
-        reference, baseline = build_context(connection,store,job,request,snapshot,manifest,inputs)
+        reference, baseline, quality = build_context(connection,store,job,request,snapshot,manifest,inputs)
         journal.save('DATA_FREEZE', {k:manifest[k] for k in ('dataset_id','data_hash')}, phase='PLAN',
-                     workflow={'context':reference},updates={'dataset':manifest,'review_source_training':baseline,
+                     workflow={'context':reference, **({'quality_evidence':quality} if quality else {})},updates={'dataset':manifest,'review_source_training':baseline,
                          'usage':{'calls':0,'budget_tokens_charged':0,'unconfirmed':False}})
     else:
         manifest = journal.result['dataset']

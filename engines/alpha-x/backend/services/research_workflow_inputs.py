@@ -397,7 +397,10 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
     context['market_context']=model_market_context(market)
     context['market_context_audit']={'context_hash':market['context_hash'],'provenance':market['provenance'],
                                     'data_cutoff':request.end,'factor_snapshot_hash':dataset['factor_snapshot_hash']}
-    return store.write(dataset['dataset_id'],'continuation.json',context), baseline
+    reference = store.write(dataset['dataset_id'],'continuation.json',context)
+    from services.research_capabilities import research_quality_reference
+    quality = research_quality_reference(dataset,screening,reference)
+    return reference, baseline, quality
 
 
 def load_context(store, dataset, reference):
