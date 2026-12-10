@@ -93,6 +93,7 @@ def research_terminal_receipt(payload):
     result = {'task_id':payload['task_id'],'thread':payload['thread'],'selected_model':payload['selected_model'],
               'actual_model':payload.get('actual_model'),'charged_tokens':charged,'usage_accounting':accounting,
               'usage_scope':payload.get('usage_scope'),'state':payload['state'],
+              **({'usage':usage} if usage is not None else {}),
               **({'research_input':payload['research_input'],'execution_plan':payload['execution_plan']} if payload.get('research_input') is not None else {}),
               **({'scope':payload['scope']} if payload.get('scope') else {})}
     if error or payload['state']=='failed':
@@ -179,12 +180,15 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             request['scope'] = scope
         if business_ref:
             request['business_ref'] = business_ref
-        # Measure the full escaped JSON wire body (+ instruction header margin) so reserve never trips HTTP 413.
-        estimate = len(json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) + 2048
-        # New phased budgets reserve the host's configured context overhead as well as caller input.
-        budget_overhead = model['context_overhead_tokens'] if output_cap is not None else 0
+        wire_bytes = len(json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+        context_estimate = wire_bytes + 2048
+        if output_cap is None:
+            budget_input = context_estimate
+        else:
+            # The host measures its context limit in bytes. The phase budget is measured in tokens.
+            budget_input = (wire_bytes + 1) // 2 + model['context_overhead_tokens']
         reserve = min(model['max_output_tokens'], output_cap or model['max_output_tokens'],
-                      token_budget - estimate - budget_overhead, limit - estimate)
+                      token_budget - budget_input, limit - context_estimate)
         if reserve < 128:
             raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
         request['output_reserve_tokens'] = reserve

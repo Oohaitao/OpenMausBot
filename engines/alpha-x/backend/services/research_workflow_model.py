@@ -5,6 +5,7 @@ import json
 from requests import Session
 from requests.exceptions import RequestException
 
+from services.research_budget import python_phase_budget
 from services.evidence_hash import digest
 from services.professional_quant import PROTOCOL, binding, run_professional, research_service_headers, native_research_receipt, research_terminal_receipt, ResearchTerminalFailure
 from services.research_budget import check_budget, deadline
@@ -96,10 +97,8 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
     available = budget['token_budget'] - usage['budget_tokens_charged']
     phase_budget, output_cap = available, None
     if budget.get('compact_phase_budget'):
-        phase = wf['phase']
-        fraction, output_cap = {'PLAN': (.40, 4000), 'GENERATE_SCRIPT': (.60, 8000),
-                                'DECIDE': (.30, 3000)}.get(phase, (.40, 4000))
-        phase_budget = min(available, int(budget['token_budget'] * fraction))
+        phase_budget, output_cap = python_phase_budget(
+            budget['token_budget'], usage['budget_tokens_charged'], wf['phase'])
     task = f"quant-research-{job_id}-{wf['turn'] + 1}"
     wire = schema.model_json_schema()
     context_hash = digest({'facts': facts, 'instructions': instructions, 'schema': wire})
@@ -133,12 +132,12 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
         new_usage = {**journal.result['usage'],'unconfirmed':False,
                      'budget_tokens_charged':usage['budget_tokens_charged']+evidence['charged_tokens']}
         journal.save('MODEL_TERMINAL_FAILURE',{'task_id':evidence['task_id'],'error_code':str(failure),
-            'charged_tokens':evidence['charged_tokens']},workflow={'pending':None,'turn':wf['turn']+1,'answer':None},
+            'charged_tokens':evidence['charged_tokens'], 'usage':evidence.get('usage')},workflow={'pending':None,'turn':wf['turn']+1,'answer':None},
             updates={'professional_receipt':evidence,'usage':new_usage},allow_cancel=True)
         raise
     new_usage = {**journal.result['usage'], 'unconfirmed': False,
                  'budget_tokens_charged': usage['budget_tokens_charged'] + receipt['charged_tokens']}
-    journal.save('MODEL_RECEIPT', {k: receipt.get(k) for k in ('task_id','selected_model','charged_tokens')},
+    journal.save('MODEL_RECEIPT', {k: receipt.get(k) for k in ('task_id','selected_model','charged_tokens','usage')},
         phase=next_phase, workflow={'pending': None, 'turn': wf['turn'] + 1, 'answer': output},
         updates={'professional_receipt': receipt, 'usage': new_usage}, allow_cancel=True)
     if receipt['charged_tokens'] > phase_budget:

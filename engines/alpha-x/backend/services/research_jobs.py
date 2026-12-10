@@ -19,7 +19,7 @@ from services.evidence_hash import canonical_json, digest
 from services.factor_reads import factor_catalog, lock_factor_catalog
 from services.research_backtest import backtest, configuration, prepare_factor_history
 from services.research_candidates import build_candidates, run_equity_research
-from services.research_budget import cancel_check, deadline
+from services.research_budget import cancel_check, deadline, python_token_budget
 from services.research_request import EquityResearchRequest, ResearchRequest
 from services.research_topics import equity_topic_catalog
 from services.trading_risk_policy import configured_limits
@@ -321,7 +321,9 @@ def submit_equity_job(owner, submission, request_key, *, autonomous=False):
                   **({'trigger':'AUTONOMOUS_PLAN'} if autonomous else {}),
                   'configuration_snapshot': {'risk': limits, 'initial_equity': config.training_initial_equity,
                                              'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
-                                                                  'token_budget': config.token_budget,
+                                                                  'token_budget': python_token_budget(config.token_budget)
+                                                                  if submission.research_mode == 'AI_PYTHON' else config.token_budget,
+                                                                  'compact_phase_budget': submission.research_mode == 'AI_PYTHON',
                                                                   'python_enabled': config.python_enabled,
                                                                   'python_timeout_seconds': config.python_timeout_seconds,
                                                                   'minimum_total_trades': config.minimum_total_trades,
@@ -504,8 +506,8 @@ def prepare_job(connection, owner, account, submission, version=None):
             snapshot['research_resources'] = config.model_dump()
             snapshot['effective_budget'] = {**snapshot['research_resources'], **snapshot['effective_budget']}
             # Only new AI_PYTHON jobs; the saved account settings and earlier frozen jobs remain intact.
-            requested_cap = submission.token_budget if submission.token_budget is not None else 50_000
-            snapshot['effective_budget']['token_budget'] = min(snapshot['effective_budget']['token_budget'], requested_cap, 150_000)
+            snapshot['effective_budget']['token_budget'] = python_token_budget(
+                snapshot['effective_budget']['token_budget'], submission.token_budget)
             snapshot['effective_budget']['compact_phase_budget'] = True
     lock_factor_catalog(connection)
     definitions = {row['name']: row for row in factor_catalog(owner, connection=connection)['factors'] if row['name'] in names}

@@ -10,7 +10,7 @@ from services.evidence_hash import digest
 from services.professional_quant import run_professional, ResearchTerminalFailure
 from services.quant_memory import recall_research_memory
 from services.research_backtest import backtest
-from services.research_budget import check_budget
+from services.research_budget import check_budget, python_phase_budget
 from services.strategy_schema import FAMILIES, StrategyDSL, Strict, registered_names
 
 
@@ -245,6 +245,11 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                     facts['reusable_scripts'] = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in reusable]
                 else:
                     response = StrategyDSL
+                budget = snapshot['effective_budget']
+                total_tokens = budget['token_budget']
+                compact = budget.get('compact_phase_budget')
+                plan_budget, plan_output_cap = (python_phase_budget(total_tokens, 0, 'PLAN')
+                                                if compact else (total_tokens, None))
                 payload, receipt = run_professional(
                     'research', 'quant-equity-research-' + job['id'],
                     'Propose one research-only strategy for this exact US_EQUITY instrument. Use 1m signal, execution and factor timeframes. '
@@ -254,7 +259,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                        'Review prior_source_failures and unresolved_source_failure; choose a corrected method for unresolved source defects. For a new script correcting a prior_source_failures entry, set repair_experiment_id to its exact id; otherwise leave it null. If there is no applicable prior version, explain the method needed. Set cli_difficulty by actual code scope: normal small, medium several related methods, complex novel or cross-module. Do not write source in this planning response.'
                        if python_mode else ''),
                     {**facts, 'account_id': request.account_id}, response.model_json_schema(),
-                    snapshot['effective_budget']['token_budget'],
+                    plan_budget, output_cap=plan_output_cap,
                     business_ref={'module': 'quant', 'kind': 'research_job', 'id': job['id']},
                     owner_id=job['owner_id'], account_id=job['account_id'], instrument_id=request.instrument_id,
                 )
@@ -270,14 +275,18 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                     if parent:
                         code = verified_script(connection,store,job,parent,reusable)
                     else:
-                        remaining = snapshot['effective_budget']['token_budget'] - receipt['charged_tokens']
+                        remaining = total_tokens - receipt['charged_tokens']
+                        source_budget, source_output_cap = (python_phase_budget(total_tokens, receipt['charged_tokens'], 'GENERATE_SCRIPT')
+                                                            if compact else (remaining, None))
+                        source_facts = ({key: facts[key] for key in ('dataset', 'hypothesis', 'window', 'risk')}
+                                        if compact else facts)
                         source, source_receipt = run_professional(
                             'research','quant-equity-code-' + job['id'],
                             'Generate the Python experiment source for this already chosen strategy and research goal. '
                             'Use the preloaded dataset dict, only mature bars and factor_snapshot.rows, configured_costs '
                             'and training_cutoff. Assign result with experiment_kind, status and limitations. No I/O.',
-                            {**facts,'selected_strategy':generated.model_dump(exclude={'reuse_experiment_id','new_script_reason','cli_difficulty','repair_experiment_id'}),
-                             'new_script_reason':generated.new_script_reason}, ExperimentCode.model_json_schema(),remaining,
+                            {**source_facts,'selected_strategy':generated.model_dump(exclude={'reuse_experiment_id','new_script_reason','cli_difficulty','repair_experiment_id'}),
+                             'new_script_reason':generated.new_script_reason}, ExperimentCode.model_json_schema(),source_budget,output_cap=source_output_cap,
                             business_ref={'module':'quant','kind':'research_job','id':job['id']},
                             owner_id=job['owner_id'],account_id=job['account_id'],instrument_id=request.instrument_id,
                             research_input={**{key:manifest[key] for key in ('dataset_id','data_hash','training_cutoff')},
@@ -299,7 +308,9 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                             record('source_repair_previous_experiment',first)
                             repair_input = native_research_input(manifest,job,{'cli_difficulty':generated.cli_difficulty},
                                 [first],escalation=True)
-                            remaining = snapshot['effective_budget']['token_budget'] - receipt['charged_tokens']
+                            remaining = total_tokens - receipt['charged_tokens']
+                            source_budget, source_output_cap = (python_phase_budget(total_tokens, receipt['charged_tokens'], 'GENERATE_SCRIPT')
+                                                                if compact else (remaining, None))
                             repaired, repair_receipt = run_professional(
                                 'research','quant-equity-repair-' + job['id'],
                                 'Correct the previous research.py source using the actual Python failure evidence. '
@@ -307,7 +318,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                                 'The platform independently executes the corrected code.',
                                 {'selected_strategy':payload,'dataset':facts['dataset'],
                                  'failure':{'code':first['error_code'],'diagnostic':first.get('diagnostic',{})}},
-                                ExperimentCode.model_json_schema(),remaining,
+                                ExperimentCode.model_json_schema(),source_budget,output_cap=source_output_cap,
                                 business_ref={'module':'quant','kind':'research_job','id':job['id']},
                                 owner_id=job['owner_id'],account_id=job['account_id'],instrument_id=request.instrument_id,
                                 research_input=repair_input)

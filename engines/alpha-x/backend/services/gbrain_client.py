@@ -150,6 +150,8 @@ def _tool_data(result, *, tool_name=None, arguments=None):
             if body.get('reason') == 'entity_not_entity':
                 raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
             code = body.get('code')
+            if tool_name == 'get_page' and code == 'page_not_found':
+                raise MemoryUnavailable('GBRAIN_NOT_FOUND')
             if code in ('permission_denied', 'scope_denied', 'invalid_params', 'not_found', 'page_body_segmented', 'revision_conflict'):
                 raise MemoryUnavailable('GBRAIN_' + code.upper())
             raise MemoryUnavailable('GBRAIN_TOOL_FAILED')

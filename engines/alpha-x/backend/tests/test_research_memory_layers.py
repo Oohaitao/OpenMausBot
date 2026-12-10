@@ -130,9 +130,9 @@ class ResearchMemoryLayerTest(TestCase):
             calls.append(name)
             if name == 'get_page':
                 from services.gbrain_client import MemoryUnavailable
-                raise MemoryUnavailable('NOT_FOUND')
+                raise MemoryUnavailable('GBRAIN_NOT_FOUND')
             if name == 'put_page':
-                return {'slug': args['slug'], 'status': 'created_or_updated'}
+                return {'slug': args['slug'], 'state': 'committed'}
             return {'id': 999, 'source_id': 'default', 'state': 'committed', 'status': 'inserted'}
         with patch('services.quant_memory.call_memory_tool', side_effect=fake_call):
             receipt = _remember_fact('test-anchor-entity', 'k1', {'a': 1}, 'research:j1')

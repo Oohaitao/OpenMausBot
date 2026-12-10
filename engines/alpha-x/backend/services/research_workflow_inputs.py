@@ -361,7 +361,7 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
     context = {'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
                     'factor_snapshot_hash','funding_coverage','evidence_kind','bars_period','period_rows')},
                'factor_catalog':snapshot['factor_definitions'], 'screening':screening, 'memory':memory,
-               'reusable_scripts':scripts, 'prior_source_failures':failures[:8], 'script_selection_contract':6, 'compact_source_contract':True, **({'selected_capability':chosen} if chosen else {}), 'review_source_training':baseline,
+               'reusable_scripts':scripts, 'prior_source_failures':failures[:8], 'script_selection_contract':6, 'compact_source_contract':2, **({'selected_capability':chosen} if chosen else {}), 'review_source_training':baseline,
                'request': request.model_dump(), 'account_risk':snapshot['trader_risk_constraints'],
                'resources':snapshot['effective_budget'], 'current_research_job_id':job['id'],
                'origin': {k:saved[k] for k in ('campaign_id','campaign_topic','initialization_exploration','trigger',

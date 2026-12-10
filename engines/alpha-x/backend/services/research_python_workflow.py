@@ -76,6 +76,23 @@ def _facts(journal, context, *, planning):
             facts['market_context'][name] = {'columns':group.get('columns',[]),'data':group.get('data',[])[-4:],
                                                'original_rows':len(group.get('data',[]))}
         facts['market_context']['projection_note'] = 'Recent samples only; original frozen data and full diagnostics remain unchanged. Do not infer missing observations.'
+        if context['compact_source_contract'] == 2:
+            macro = market.get('macro_digest') or {}
+            summary = (macro.get('summary') or {}).get('summary')
+            facts['market_context'].pop('provenance', None)
+            facts['market_context']['macro_digest'] = {
+                **{key: macro[key] for key in ('status','id','available_at','window_end','evidence_hash') if key in macro},
+                **({'summary': summary[:240]} if summary else {}),
+            }
+            memory = context.get('memory') or {}
+            facts['memory'] = {
+                **{key: memory.get(key) for key in ('status','knowledge_asof','short_term')},
+                'items': [{**{key: item.get(key) for key in ('memory_id','memory_layer','evidence_ref','verification_status')},
+                           'finding': (item.get('finding') or '')[:240]}
+                          for item in memory.get('items', [])[:4]],
+            }
+            screening.pop('observation_audit', None)
+            screening['stability_grid'].pop('nominal_multiple_comparison', None)
         if planning and context.get('script_selection_contract') == 6:
             facts.pop('required_python_result_schema', None)
     return facts
