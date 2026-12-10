@@ -19,21 +19,27 @@ def block_interval(values, seed):
     """Seeded moving-block bootstrap; small samples explicitly lack an interval."""
     if len(values) < 10: return {'interval': None, 'reason': 'INSUFFICIENT_EVENTS', 'count': len(values)}
     rng = random.Random(seed); n = len(values); width = max(2, int(math.sqrt(n)))
+    circular = list(values) * 2
     estimates = []
     for iteration in range(400):
         if iteration % 40 == 0: check_budget()
         sample = []
         while len(sample) < n:
             start = rng.randrange(n)
-            sample.extend(values[(start+i) % n] for i in range(width))
+            sample.extend(circular[start:start+width])
         estimates.append(sum(sample[:n])/n)
     estimates.sort()
     return {'interval': [estimates[10], estimates[389]], 'count': n, 'method': 'CIRCULAR_MOVING_BLOCK_BOOTSTRAP',
             'block_events': width, 'replicates': 400, 'seed': seed, 'multiple_testing_adjusted': False}
 
 
-def statistics(candidate, report, bars, request, funding, cutoff):
-    prices = {int(b['timestamp']): float(b['open']) for b in bars if request.start <= int(b['timestamp']) < cutoff}
+def historical_price_index(bars, start, cutoff):
+    return {int(b['timestamp']): float(b['open']) for b in bars if start <= int(b['timestamp']) < cutoff}
+
+
+def statistics(candidate, report, bars, request, funding, cutoff, *, prices=None):
+    if prices is None:
+        prices = historical_price_index(bars,request.start,cutoff)
     horizon = TIMEFRAMES[request.matching_timeframe]
     sign = 1 if candidate.direction == 'long' else -1
     outcomes, after = [], request.start
@@ -107,6 +113,12 @@ def observed_comparisons(rows):
         return None
     completed = [row for row in rows if row.get('state') == 'COMPLETED']
     pairs = []
+
+    def observed_delta(a,b):
+        if all(type(v) in (int,float) and math.isfinite(v) for v in (a,b)):
+            return b-a
+        return None
+
     for i, left in enumerate(completed):
         for right in completed[i+1:]:
             scope = ('dataset_hash','plan_hash','direction_id','cost_hash','training_costs')
@@ -126,7 +138,7 @@ def observed_comparisons(rows):
                     x,y=differences[0]
                     keys=[k for k in set(x)|set(y) if x.get(k)!=y.get(k)]
                     if len(keys)==1 and keys[0] in ('value','upper') and all(type(v.get(keys[0])) in (int,float) for v in (x,y)):
-                        kind='SINGLE_PARAMETER_OBSERVED'; changed={'factor':x.get('name'),'period':x.get('period'),'field':keys[0]}
+                        kind='SINGLE_PARAMETER_OBSERVED'; changed={'factor':x.get('name'),'period':x.get('period'),'field':keys[0],'left_value':x[keys[0]],'right_value':y[keys[0]]}
             elif abs(len(ar)-len(br))==1:
                 shorter,longer=(ar,br) if len(ar)<len(br) else (br,ar)
                 for j,item in enumerate(longer):
@@ -135,7 +147,12 @@ def observed_comparisons(rows):
             if kind:
                 pairs.append({'kind':kind,'left':left['combination_id'],'right':right['combination_id'],
                     'change':changed,'left_events':(left.get('statistics') or {}).get('direction_event_count'),
-                    'right_events':(right.get('statistics') or {}).get('direction_event_count')})
+                     'right_events':(right.get('statistics') or {}).get('direction_event_count'),
+                    'observed_net_return_delta':observed_delta(((left.get('gate') or {}).get('metrics') or {}).get('net_return'),
+                        ((right.get('gate') or {}).get('metrics') or {}).get('net_return')),
+                    'observed_expectancy_delta':observed_delta((left.get('statistics') or {}).get('net_expectancy'),
+                        (right.get('statistics') or {}).get('net_expectancy')),
+                    'evidence_refs':[left.get('training_evidence_hash'),right.get('training_evidence_hash')]})
     return {'scope':'ARCHIVED_COMPARISONS_ONLY','attempted':len(rows),'completed':len(completed),
             'failed':sum(r.get('state')=='FAILED' for r in rows),'comparable_pairs':pairs,
             'multiple_testing_adjusted':False,'independent_oos':False,

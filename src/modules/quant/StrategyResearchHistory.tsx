@@ -148,6 +148,16 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         {t("strategy.chargedTokens")} · {numbers.format(data.usage.budget_tokens_charged)}
         {data.usage.unconfirmed ? " · " + t("quant.unavailable") : ""}
       </p>}
+      {data.research_efficiency && <dl className="grid grid-cols-2 gap-2 rounded-lg border border-hairline p-3 tabular-nums sm:grid-cols-3">
+        {[
+          [intlLocale().startsWith("zh") ? "任务预算" : "Task budget", data.token_budget],
+          [intlLocale().startsWith("zh") ? "完成实验" : "Completed experiments", data.research_efficiency.completed_experiments],
+          [intlLocale().startsWith("zh") ? "已执行能力" : "Executed capabilities", data.research_efficiency.executed_capabilities],
+          [intlLocale().startsWith("zh") ? "每个完成实验 Token" : "Tokens per completed experiment", data.research_efficiency.tokens_per_completed_experiment],
+          [intlLocale().startsWith("zh") ? "每个已执行能力 Token" : "Tokens per executed capability", data.research_efficiency.tokens_per_executed_capability],
+        ].map(([label,value]) => <div key={String(label)}><dt className="text-xs text-ink-secondary">{label}</dt><dd>{typeof value === "number" ? numbers.format(value) : "—"}</dd></div>)}
+        {!data.research_efficiency.usage_confirmed && <p className="col-span-full text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "用量未完整确认，单位成本暂不可计算。" : "Usage not fully accounted for; unit costs are unavailable."}</p>}
+      </dl>}
       {data.dataset_hash && <p className="break-all text-xs text-ink-secondary">
         {t("strategy.frozenDataset")} · {data.dataset_hash}
       </p>}
@@ -173,7 +183,7 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         <summary className="cursor-pointer">{intlLocale().startsWith("zh") ? "历史实验质量与对照证据" : "Historical comparison evidence"}</summary>
         <p className="text-xs text-ink-secondary tabular-nums">{intlLocale().startsWith("zh") ? "实际实验 / 完成 / 失败" : "Attempted / completed / failed"} · {data.research_quality.attempted} / {data.research_quality.completed} / {data.research_quality.failed}</p>
         <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "仅分析已归档实验，未实施多重比较校正，不构成独立样本验证。" : "Archived observations only; no multiple-testing adjustment or independent validation."}</p>
-        {data.research_quality.comparable_pairs.length ? <ul className="divide-y divide-hairline text-xs">{data.research_quality.comparable_pairs.map(pair=><li key={pair.left+":"+pair.right} className="py-2 break-words" translate="no">{pair.kind} · {pair.left} / {pair.right} · {pair.change.factor} · {pair.change.period} · n={pair.left_events??"—"}/{pair.right_events??"—"}</li>)}</ul> : <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "未发现满足单变量对照条件的归档实验。" : "No comparable single-variable pairs in the archive."}</p>}
+        {data.research_quality.comparable_pairs.length ? <ul className="divide-y divide-hairline text-xs">{data.research_quality.comparable_pairs.map(pair=><li key={pair.left+":"+pair.right} className="py-2 break-words" translate="no">{pair.kind} · {pair.left} / {pair.right} · {pair.change.factor} · {pair.change.period} · n={pair.left_events??"—"}/{pair.right_events??"—"}{pair.observed_net_return_delta!=null && <span className="block text-ink-secondary">{intlLocale().startsWith("zh") ? "历史净收益率差异（后者减前者）" : "Observed net-return difference (right minus left)"} · {percent.format(pair.observed_net_return_delta)}</span>}</li>)}</ul> : <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "未发现满足单变量对照条件的归档实验。" : "No comparable single-variable pairs in the archive."}</p>}
       </details>}
       {data.validation_independence && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.validationExposure")}</summary>

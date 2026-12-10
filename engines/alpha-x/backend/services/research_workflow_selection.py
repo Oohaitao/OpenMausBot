@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from services.evidence_hash import digest
 from services.research_budget import check_budget
 from services.research_frozen_replay import FrozenFactorIndex, replay_candidate
-from services.research_training_statistics import block_interval, semantic_hash, statistics
+from services.research_training_statistics import block_interval, historical_price_index, semantic_hash, statistics
 
 
 def eligible_combinations(result, config):
@@ -50,6 +50,7 @@ def compare(journal, request, snapshot, manifest, inputs, decision):
     directions = {d['direction_id']: d for d in plan['directions']}
     budget = snapshot['effective_budget']
     factor_index = FrozenFactorIndex(inputs[2]['rows'])
+    prices = historical_price_index(inputs[0], request.start, request.end)
     for proposal in decision.combinations:
         check_budget()
         draft = proposal.definition
@@ -79,7 +80,7 @@ def compare(journal, request, snapshot, manifest, inputs, decision):
         try:
             report = replay_candidate(request, snapshot, manifest, row, inputs=inputs, factor_index=factor_index)
             segment = report['segments']['rolling_replay']
-            stats = statistics(draft, segment, inputs[0], request, inputs[1], request.end)
+            stats = statistics(draft, segment, inputs[0], request, inputs[1], request.end, prices=prices)
             row.update(state='COMPLETED', gate=report['train_gate'], statistics=stats, replay_hash=report['replay_hash'])
             if baseline:
                 events = {event['entry_at']: event for event in baseline['statistics']['events']}

@@ -33,6 +33,15 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             'next_offset': offset + limit if len(rows) > limit else None}
 
 
+def research_efficiency(usage, completed, capabilities):
+    charged = (usage or {}).get('budget_tokens_charged')
+    known = charged is not None and (usage or {}).get('unconfirmed') is False
+    return {'completed_experiments':completed,'executed_capabilities':capabilities,
+        'accounted_tokens':charged,'usage_confirmed':known,
+        'tokens_per_completed_experiment':round(charged/completed) if known and completed else None,
+        'tokens_per_executed_capability':round(charged/capabilities) if known and capabilities else None}
+
+
 def research_job_status(owner_id, account_id, job_id):
     """Bounded progress and evidence references for agent polling; full history remains available."""
     params = {'owner': owner_id, 'account': account_id, 'job': job_id}
@@ -77,12 +86,7 @@ def research_job_status(owner_id, account_id, job_id):
             FROM adaptive_research_experiments WHERE job_id=:job AND account_id=:account
         """), params).mappings().one()
     item = dict(job)
-    charged = (item.get('usage') or {}).get('budget_tokens_charged')
-    known = charged is not None and (item.get('usage') or {}).get('unconfirmed') is False
-    item['research_efficiency'] = {**dict(efficiency),'accounted_tokens':charged,
-        'usage_confirmed':known,
-        'tokens_per_completed_experiment':round(charged/efficiency['completed_experiments']) if known and efficiency['completed_experiments'] else None,
-        'tokens_per_executed_capability':round(charged/efficiency['executed_capabilities']) if known and efficiency['executed_capabilities'] else None}
+    item['research_efficiency'] = research_efficiency(item.get('usage'), efficiency['completed_experiments'], efficiency['executed_capabilities'])
     from services.research_capabilities import research_quality_evidence
     quality = research_quality_evidence({
         'dataset': {'dataset_id': item.pop('quality_dataset_id'), 'training_cutoff': item.pop('quality_cutoff'),
@@ -122,7 +126,8 @@ def research_job_detail(owner_id, account_id, job_id):
                    result -> 'report' ->> 'replay_hash' AS replay_hash,
                    result -> 'report' ->> 'funding_status' AS funding_status,
                    result -> 'bot_origin' AS bot_origin, result -> 'professional_receipt' AS professional_receipt,
-                   result -> 'usage' AS usage, result -> 'dataset' ->> 'data_hash' AS dataset_hash,
+                   result -> 'usage' AS usage, result -> 'configuration_snapshot' -> 'effective_budget' -> 'token_budget' AS token_budget,
+                   result -> 'dataset' ->> 'data_hash' AS dataset_hash,
                    result ->> 'initialization_id' AS initialization_id, result ->> 'campaign_id' AS campaign_id,
                    result -> 'review_research' AS review_research, result ->> 'revision_parent_job_id' AS revision_parent_job_id,
                    result -> 'classic_backtest' AS classic_backtest
@@ -147,6 +152,7 @@ def research_job_detail(owner_id, account_id, job_id):
         experiments = connection.execute(text('''
             SELECT id, strategy_version_id, state, error_code, code_sha256, parent_experiment_id,
                    dataset_sha256, wall_seconds, created_at, finished_at,
+                   artifact_manifest_json -> 'capability' ->> 'capability_id' AS capability_id,
                    artifact_manifest_json -> 'capability' ->> 'schema_version' AS capability_version
             FROM adaptive_research_experiments WHERE job_id = :job AND account_id = :account
             ORDER BY created_at, id
@@ -175,6 +181,8 @@ def research_job_detail(owner_id, account_id, job_id):
                 'selected_model':receipt.get('selected_model'),'actual_model':receipt.get('actual_model'),
                 'effort':selection.get('variant') or selection.get('effort'),
                 'charged_tokens':receipt.get('charged_tokens'),'usage_accounting':receipt.get('usage_accounting')} if receipt else None})
+    completed = [row for row in experiments if row['state']=='COMPLETED']
+    item['research_efficiency'] = research_efficiency(item.get('usage'), len(completed), len({row['capability_id'] for row in completed if row['capability_id']}))
     from services.research_training_statistics import observed_comparisons
     return {**item, 'research_quality': observed_comparisons(saved.get('combination_matrix') or []), 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
             'experiments': projected}

@@ -71,7 +71,7 @@ export interface QuantStrategyResearchJob {
 export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   research_quality?: { scope: string; attempted: number; completed: number; failed: number; multiple_testing_adjusted: boolean;
     independent_oos: boolean; limitations: string[]; comparable_pairs: Array<{kind:string;left:string;right:string;
-      change:{factor:string;period:string;field?:string};left_events:number|null;right_events:number|null}> } | null;
+      change:{factor:string;period:string;field?:string;left_value?:number;right_value?:number};left_events:number|null;right_events:number|null; observed_net_return_delta?:number|null;observed_expectancy_delta?:number|null;evidence_refs?:Array<string|null>}> } | null;
   bot_origin?: {bot_id:string;thread_id:string}|null;
   metrics: { net_return: number; net_pnl: number; max_drawdown: number; trade_count: number; fees: number; funding: number } | null;
   gate_reasons: string[] | null;
@@ -84,6 +84,9 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
     outcomes?: Record<string,{ state: string; review_id?: string; reasons?: string[] }>; rejected?: unknown[] } | null;
   resume?: { available: boolean; reason: string | null; remaining_runtime_seconds?: number } | null;
   usage?: { calls: number; budget_tokens_charged: number; unconfirmed: boolean } | null;
+  token_budget?: number | null;
+  research_efficiency?: { completed_experiments: number; executed_capabilities: number; accounted_tokens: number | null;
+    usage_confirmed: boolean; tokens_per_completed_experiment: number | null; tokens_per_executed_capability: number | null };
   dataset_hash?: string | null;
   classic_backtest?: {
     evidence_kind: string;
@@ -102,7 +105,7 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
     task_id?: string | null; selected_model?: string | null; experiment_id?: string | null; charged_tokens?: string | null }>;
   experiments: Array<{ id: string; state: string; strategy_version_id: string | null; error_code: string | null;
     code_sha256: string; dataset_sha256: string; parent_experiment_id?: string | null;
-    capability_version?: string | null; execution_level?: string | null; source_mode?: string | null;
+    capability_id?: string | null; capability_version?: string | null; execution_level?: string | null; source_mode?: string | null;
     source_experiment_id?: string | null; source_execution?: { engine?: string | null; difficulty?: string | null;
       selected_model?: string | null; actual_model?: string | null; effort?: string | null;
       charged_tokens?: number | null; usage_accounting?: string | null } | null }>;
