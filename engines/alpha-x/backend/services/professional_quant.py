@@ -104,7 +104,7 @@ def native_research_receipt(payload):
 
 
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
-                     on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None, research_input=None):
+                     on_dispatch=None, business_ref=None, owner_id=None, account_id=None, instrument_id=None, research_input=None, output_cap=None):
     market_type = 'CRYPTO'
     scope = None
     if account_id is not None:
@@ -177,7 +177,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             request['business_ref'] = business_ref
         # Measure the full escaped JSON wire body (+ instruction header margin) so reserve never trips HTTP 413.
         estimate = len(json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) + 2048
-        reserve = min(model['max_output_tokens'], token_budget - estimate, limit - estimate)
+        reserve = min(model['max_output_tokens'], output_cap or model['max_output_tokens'], token_budget - estimate, limit - estimate)
         if reserve < 128:
             raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
         request['output_reserve_tokens'] = reserve

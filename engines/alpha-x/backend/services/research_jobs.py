@@ -503,6 +503,10 @@ def prepare_job(connection, owner, account, submission, version=None):
                 raise ValueError('RESEARCH_PYTHON_RUNTIME_UNAVAILABLE')
             snapshot['research_resources'] = config.model_dump()
             snapshot['effective_budget'] = {**snapshot['research_resources'], **snapshot['effective_budget']}
+            # Only new AI_PYTHON jobs; the saved account settings and earlier frozen jobs remain intact.
+            requested_cap = submission.token_budget if submission.token_budget is not None else 50_000
+            snapshot['effective_budget']['token_budget'] = min(snapshot['effective_budget']['token_budget'], requested_cap, 150_000)
+            snapshot['effective_budget']['compact_phase_budget'] = True
     lock_factor_catalog(connection)
     definitions = {row['name']: row for row in factor_catalog(owner, connection=connection)['factors'] if row['name'] in names}
     if names.difference(definitions):

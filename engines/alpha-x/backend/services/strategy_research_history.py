@@ -40,6 +40,7 @@ def research_job_status(owner_id, account_id, job_id):
         require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         job = connection.execute(text(f"""
             SELECT {JOB_FIELDS}, result -> 'usage' AS usage,
+                   result -> 'configuration_snapshot' -> 'effective_budget' -> 'token_budget' AS token_budget,
                    result -> 'dataset' ->> 'data_hash' AS dataset_hash,
                    result -> 'dataset' ->> 'dataset_id' AS quality_dataset_id,
                    result -> 'dataset' -> 'training_cutoff' AS quality_cutoff,
@@ -69,7 +70,19 @@ def research_job_status(owner_id, account_id, job_id):
             FROM adaptive_research_experiments WHERE job_id=:job AND account_id=:account
             ORDER BY created_at DESC,id DESC LIMIT 9
         """), params).mappings().all()
+        efficiency = connection.execute(text("""
+            SELECT count(*) FILTER (WHERE state='COMPLETED') AS completed_experiments,
+                   count(DISTINCT artifact_manifest_json->'capability'->>'capability_id')
+                       FILTER (WHERE state='COMPLETED') AS executed_capabilities
+            FROM adaptive_research_experiments WHERE job_id=:job AND account_id=:account
+        """), params).mappings().one()
     item = dict(job)
+    charged = (item.get('usage') or {}).get('budget_tokens_charged')
+    known = charged is not None and (item.get('usage') or {}).get('unconfirmed') is False
+    item['research_efficiency'] = {**dict(efficiency),'accounted_tokens':charged,
+        'usage_confirmed':known,
+        'tokens_per_completed_experiment':round(charged/efficiency['completed_experiments']) if known and efficiency['completed_experiments'] else None,
+        'tokens_per_executed_capability':round(charged/efficiency['executed_capabilities']) if known and efficiency['executed_capabilities'] else None}
     from services.research_capabilities import research_quality_evidence
     quality = research_quality_evidence({
         'dataset': {'dataset_id': item.pop('quality_dataset_id'), 'training_cutoff': item.pop('quality_cutoff'),

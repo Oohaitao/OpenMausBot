@@ -1,5 +1,6 @@
 """Bound research turns and lookup of an already-dispatched professional task."""
 import time
+import json
 
 from requests import Session
 from requests.exceptions import RequestException
@@ -111,7 +112,14 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
     job_id = journal.job['id']
     business = {'module': 'quant', 'kind': 'research_job', 'id': job_id}
     usage = saved['usage']
-    available = saved['configuration_snapshot']['effective_budget']['token_budget'] - usage['budget_tokens_charged']
+    budget = saved['configuration_snapshot']['effective_budget']
+    available = budget['token_budget'] - usage['budget_tokens_charged']
+    phase_budget, output_cap = available, None
+    if budget.get('compact_phase_budget'):
+        phase = wf['phase']
+        fraction, output_cap = {'PLAN': (.40, 4000), 'GENERATE_SCRIPT': (.60, 8000),
+                                'DECIDE': (.30, 3000)}.get(phase, (.40, 4000))
+        phase_budget = min(available, int(budget['token_budget'] * fraction))
     task = f"quant-research-{job_id}-{wf['turn'] + 1}"
     wire = schema.model_json_schema()
     context_hash = digest({'facts': facts, 'instructions': instructions, 'schema': wire})
@@ -131,13 +139,15 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
                 dispatch = {**info, 'endpoint_hash': digest(endpoint)}
                 pending = {'kind': 'model', 'dispatch': dispatch, 'context_hash': context_hash,
                            'started_at': time.time()}
-                journal.save('MODEL_DISPATCH', {'task_id': task, 'selected_model': info['model']},
+                journal.save('MODEL_DISPATCH', {'task_id': task, 'selected_model': info['model'],
+                    'phase_budget':phase_budget, 'output_reserve_cap':output_cap,
+                    'facts_bytes':len(json.dumps(facts, ensure_ascii=False, separators=(',', ':')).encode())},
                     workflow={'pending': pending},
                     updates={'professional_dispatch': info, 'usage': {**usage, 'calls': usage['calls'] + 1,
                               'unconfirmed': True}})
 
-            output, receipt = run_professional('research', task, instructions, facts, wire, available,
-                                             on_dispatch=dispatched, business_ref=business, research_input=research_input)
+            output, receipt = run_professional('research', task, instructions, facts, wire, phase_budget,
+                                             on_dispatch=dispatched, business_ref=business, research_input=research_input, output_cap=output_cap)
     except ResearchTerminalFailure as failure:
         evidence = failure.receipt
         new_usage = {**journal.result['usage'],'unconfirmed':False,
@@ -151,5 +161,5 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
     journal.save('MODEL_RECEIPT', {k: receipt.get(k) for k in ('task_id','selected_model','charged_tokens')},
         phase=next_phase, workflow={'pending': None, 'turn': wf['turn'] + 1, 'answer': output},
         updates={'professional_receipt': receipt, 'usage': new_usage}, allow_cancel=True)
-    if receipt['charged_tokens'] > available:
+    if receipt['charged_tokens'] > phase_budget:
         raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')

@@ -378,7 +378,9 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
     items = []
     identities = set()
     for row in sorted(proof, key=rank):
-        identity = (row.content_hash, row.evidence_ref)
+        failure = row.payload.get('execution_failure') or {}
+        identity = (('execution_failure',failure.get('kind'),failure.get('error_code')) if failure
+                    else (row.content_hash, row.evidence_ref))
         if identity in identities:
             continue
         identities.add(identity)
@@ -387,7 +389,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                       'memory_layer': research_memory_layer(row),
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
                       'knowledge_available_at': row.created_at,
-                      **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs','research_quality') if row.payload.get(key)})})
+                      **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs','research_quality','execution_failure') if row.payload.get(key)})})
         if len(items) >= min(8, max(1, limit)):
             break
     return bounded_recall({**empty, 'status': 'AVAILABLE', 'items': items, 'remote': remote,
@@ -913,7 +915,7 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         connection.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:operation, 0))'),
                            {'operation': f'openmausbot:research-memory:{account_id}:{job_id}'})
         row = connection.execute(text('''
-            SELECT request, result, state, finished_at FROM adaptive_strategy_research_jobs
+            SELECT request, result, state, error_code, finished_at FROM adaptive_strategy_research_jobs
             WHERE id = :job AND owner_id = :owner AND account_id = :account
         '''), params).mappings().one_or_none()
         if row is None or row.state not in RESEARCH_STATES or row.finished_at is None:
@@ -935,15 +937,37 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
                   AND error_code IN ('PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT')
                 ORDER BY finished_at DESC,id DESC LIMIT 8
             """),{**params,'dataset':dataset_hash}).mappings().all()
-            if not failures:
-                return {'status':'UNAVAILABLE','reason':'RESEARCH_SOURCE_FAILURE_PROOF_MISSING'}
-            evidence = [{**failure,'diagnostic':(failure['diagnostic'] or '')[:500]} for failure in failures]
-            payload = {'finding':'Research source execution failed: ' + '; '.join(
-                dict.fromkeys(failure['error_code'] + ': ' + failure['diagnostic'] for failure in evidence))
-                + '. Correct the source contract before reuse. This does not disprove the research hypothesis.',
-                'research_job_id':str(job_id),'dataset_hash':dataset_hash,'training_cutoff':cutoff,
-                'topic_key':request.get('topic_key'),'scope':'ACCOUNT_PRIVATE','memory_layer':'MEDIUM_TERM',
-                'source_failures':evidence}
+            payload = {'research_job_id':str(job_id),'dataset_hash':dataset_hash,'training_cutoff':cutoff,
+                       'topic_key':request.get('topic_key'),'scope':'ACCOUNT_PRIVATE','memory_layer':'MEDIUM_TERM'}
+            if failures:
+                evidence = [{**failure,'diagnostic':(failure['diagnostic'] or '')[:500]} for failure in failures]
+                payload.update(finding='Research source execution failed: ' + '; '.join(
+                    dict.fromkeys(failure['error_code'] + ': ' + failure['diagnostic'] for failure in evidence))
+                    + '. Correct the source contract before reuse. This does not disprove the research hypothesis.',
+                    source_failures=evidence)
+            else:
+                receipt = result.get('professional_receipt') or {}
+                native = receipt.get('research_input') or {}
+                error = 'PROFESSIONAL_RESEARCH_SOURCE_MISSING'
+                if (row.error_code != error or receipt.get('state') != 'failed' or receipt.get('error_code') != error
+                        or native.get('account_id') != account_id or native.get('data_hash') != dataset_hash
+                        or native.get('training_cutoff') != cutoff or native.get('dataset_id') != dataset.get('dataset_id')
+                        or result.get('usage',{}).get('unconfirmed') is not False):
+                    return {'status':'UNAVAILABLE','reason':'RESEARCH_SOURCE_FAILURE_PROOF_MISSING'}
+                step = connection.execute(text("""
+                    SELECT id FROM adaptive_research_steps WHERE job_id=:job AND account_id=:account
+                    AND step_type='MODEL_TERMINAL_FAILURE' AND status='COMPLETED'
+                    AND output_ref->>'task_id'=:task AND output_ref->>'error_code'=:error
+                    ORDER BY seq DESC LIMIT 1
+                """),{**params,'task':receipt.get('task_id'),'error':error}).scalar_one_or_none()
+                if not step:
+                    return {'status':'UNAVAILABLE','reason':'RESEARCH_SOURCE_FAILURE_PROOF_MISSING'}
+                payload.update(finding='Native source delivery failed: required research.py was missing in the terminal receipt. '
+                    'This source-delivery stage produced no Python experiment or market finding. Preserve the original failure; '
+                    'respect any denial, and do not retry or substitute chat code. Before a future independently authorized '
+                    'research task, confirm the normal execution environment and artifact contract. This is an operational lesson only.',
+                    execution_failure={'kind':'NATIVE_SOURCE_DELIVERY','error_code':error,'task_id':receipt['task_id'],
+                        'step_id':step,'charged_tokens':receipt['charged_tokens'],'usage_accounting':receipt['usage_accounting']})
             entity = None
             if market == 'US_EQUITY':
                 instrument = request.get('instrument_id')

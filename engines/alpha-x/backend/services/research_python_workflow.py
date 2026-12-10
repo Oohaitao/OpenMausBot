@@ -57,7 +57,42 @@ def _facts(journal, context, *, planning):
              'action_error':journal.workflow.get('action_error')}
     if planning:
         facts['required_python_result_schema'] = PythonResult.model_json_schema()
+    if context.get('compact_source_contract'):
+        # Retain diagnostic summaries and the frozen references; detailed grid and segment
+        # rows remain in continuation.json, not repeated in every model turn.
+        screening = dict(context['screening'])
+        grid = screening.get('stability_grid') or {}
+        screening['stability_grid'] = {**{k:grid.get(k) for k in ('scope','evidence_hash','horizons_seconds',
+            'windows','minimum_samples','independent_oos','limitations','ablations')},
+            'rows':[{k:r.get(k) for k in ('factor','period','stability')} for r in grid.get('rows',[])],
+            'nominal_multiple_comparison':{k:v for k,v in (grid.get('nominal_multiple_comparison') or {}).items()
+                                           if k not in ('cells','rows','tests','hypotheses_detail')}}
+        facts['screening'] = screening
+        market = context.get('market_context') or {}
+        facts['market_context'] = {k:v for k,v in market.items() if k not in
+            ('market_analysis_4h_segments','factor_reference_contract','execution_3m','factor_4h','factor_1h')}
+        for name in ('execution_3m','factor_4h','factor_1h'):
+            group = market.get(name) or {}
+            facts['market_context'][name] = {'columns':group.get('columns',[]),'data':group.get('data',[])[-4:],
+                                               'original_rows':len(group.get('data',[]))}
+        facts['market_context']['projection_note'] = 'Recent samples only; original frozen data and full diagnostics remain unchanged. Do not infer missing observations.'
+        if planning and context.get('script_selection_contract') == 6:
+            facts.pop('required_python_result_schema', None)
     return facts
+
+
+def script_facts(journal, context):
+    """Source authoring needs the selected method and input contract, not a second research plan."""
+    choice = journal.workflow['script_selection']
+    return {'dataset': context['dataset'], 'factor_catalog': context['factor_catalog'],
+            'request': {k: context['request'].get(k) for k in ('start','end','symbol','market_source',
+                'matching_timeframe','factor_combinations','research_goal','topic_key','training_costs','fee_rate','slippage','funding_rate','initial_equity')},
+            'account_risk':context.get('account_risk'),
+            'script_selection': choice, 'required_python_result_schema': PythonResult.model_json_schema(),
+            'action_error': journal.workflow.get('action_error'),
+            'prior_source_failures': [r for r in context.get('prior_source_failures', [])
+                                     if r.get('id') == choice.get('repair_experiment_id')],
+            'evidence_policy': 'Read frozen data through the existing permitted task tools. The selected plan is authoritative; previous observations are not new results. Respect refusals and approvals.'}
 
 
 def native_research_input(manifest, job, selection, experiments, *, escalation=False):
@@ -229,7 +264,7 @@ def run_python_workflow(connection, request, snapshot, job):
                 journal.save('SCRIPT_SELECTION', {'source':'NEW_SCRIPT','reason':choice.new_script_reason},
                     phase='GENERATE_SCRIPT', workflow={'script_selection':choice.model_dump(),'answer':None})
         elif phase == 'GENERATE_SCRIPT':
-            model_turn(journal, ExperimentCode, {**_facts(journal,context,planning=True),
+            model_turn(journal, ExperimentCode, script_facts(journal,context) if context.get('compact_source_contract') else {**_facts(journal,context,planning=True),
                 'script_selection':journal.workflow['script_selection']}, GENERATE_SCRIPT,
                 'APPLY_SCRIPT', research_input=(native_research_input(manifest,job,journal.workflow['script_selection'],journal.result.get('experiments',[]),
                         escalation=context.get('script_selection_contract') == 6)

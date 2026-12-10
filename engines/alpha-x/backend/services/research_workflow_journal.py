@@ -147,6 +147,14 @@ def reconcile_failed_model_receipts():
             db.execute(text('UPDATE adaptive_strategy_research_jobs SET result=CAST(:result AS json),error_code=:error WHERE id=:id'),
                        {'id':job['id'],'result':canonical_json(saved),'error':receipt['error_code']})
             settled+=1
+        # The existing private research publisher enforces write permissions and deduplicates by job.
+        from services.quant_memory import publish_research_memory
+        from fastapi import HTTPException
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            publish_research_memory(job['owner_id'],job['account_id'],job['id'],market_type=job['request'].get('market_type','CRYPTO'))
+        except (SQLAlchemyError,HTTPException) as exc:
+            log.warning('Research memory staging failed for %s (%s)',job['id'],type(exc).__name__)
     return settled
 
 
