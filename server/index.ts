@@ -361,7 +361,7 @@ import {
   botSettingsFile,
 } from "./workspace.ts";
 import { ensureTaskWorkspace, memoryDate, writeMemoryFile, readMemoryTopic, writeMemoryTopic } from "./workspace.ts";
-import { observeToolRepair, mergeToolRepair, TOOL_REPAIR_TOPIC, type ToolRepairState } from "./tool-usage-learning.ts";
+import { observeToolRepair, mergeToolRepair, TOOL_REPAIR_TOPIC, reserveTaskRecall, recordSharedToolRepair, sharedToolHints, type RecallBudget, type ToolRepairState } from "./tool-usage-learning.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -1190,7 +1190,12 @@ function autoRecallPrompt(bot: BotRecord, threadId: string, message: string, opt
       author: (hit) => (hit.role === "user" ? hit.peer ?? personOf(opts.userName, typeof opts.userName === "string" ? {} : store.messagesFor(hit.threadId).find((line) => line.id === hit.messageId) ?? {}) : hit.from ?? bot.name),
     });
     if (recalled) console.log(`auto-recall: ${bot.name} (${bot.id}) got ${recalled.notes} note and ${recalled.conversations} conversation passage(s) in ${threadId}`);
-    return recalled?.text ?? "";
+    const local=recalled?.text??"";
+    const shared=!CLOUD_HOME&&!CLOUD_TEAM&&!HOSTED_WORKSPACE&&ownHome.ownServer()&&quantMarketForBot(bot)&&quantProfessionalBinding(bot.id)?.market_type!=="US_EQUITY"&&
+      !store.groupByThread(threadId)&&!outsideWorkStaysHere(threadId)&&!cloudGuestDriven(threadId)
+      ?sharedToolHints(join(DATA_DIR,"shared-tool-repairs.json"),message,local):"";
+    if(shared)console.log(`shared-tool-recall: ${bot.id} ${threadId} bytes=${Buffer.byteLength(shared)}`);
+    return [local,shared].filter(Boolean).join("\n\n");
   } catch (err) {
     console.warn(`auto-recall failed for ${bot.id}: ${(err as Error).message}`);
     return "";
@@ -1619,6 +1624,7 @@ type InternalCapability = {
   connectorsFor?: string;
   gmailDrafts?: Set<string>;
   toolRepairs?: ToolRepairState;
+  memoryRecallBudget?: RecallBudget;
 };
 const MAX_ATTACHED_FILES_PER_TURN = 10;
 const MAX_ROOM_POSTS_PER_TURN = 3;
@@ -1869,7 +1875,8 @@ function agentsIntegration(
   const bot = store.bot(botId), speaking = botForThread(botId, threadId) ?? bot;
   // Only advertises the tools; the routes behind them refuse regardless.
   const host = { skillAuthoring: skillAuthoringEnabled(cfg), skillBurger: skillBurgerEnabled(cfg), sharedComputers: botLending(), cloudHome: Boolean(CLOUD_HOME), team: Boolean(CLOUD_TEAM), board: Boolean(CLOUD_TEAM),
-    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: imageGenerationReady(cfg), meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), quantMarket: quantMarketForBot(bot ?? undefined) };
+    voiceNotes: tts.voiceReady(cfg, speaking?.voice) && speaking?.voiceNotes !== false, x: Boolean(researchCredential(cfg.treg?.key)), research: researchAvailability.available(), imageGeneration: imageGenerationReady(cfg), meetings: boat.boatConfigured(cfg), appHosting: hostingCredential() !== null, localVm: localVmAvailability.available(), quantMarket: quantMarketForBot(bot ?? undefined),
+    quantProfile: bot && chiefLevel(bot) ? "chief:ANY" : bot ? `${quantProfessionalRole(bot.id)??""}:${quantProfessionalBinding(bot.id)?.market_type??"CRYPTO"}` : undefined };
   return { ...agentsProxyLaunch(), env: agentsServerEnv({ threadId, bot: bot ?? { id: botId }, room: Boolean(store.groupByThread(threadId)), teamComputer: Boolean(bot && inheritedTeamComputer(bot)), botDriven: automated || botDrivenConversation(store.taskByThread(botId, threadId)), host },
     { generation, depth, skillAuthoring, roomHandoffId, ...(hostFiles && !CLOUD_HOME && !HOSTED_WORKSPACE ? { deliversSavedFiles: true } : {}) },
     (turn) => mintInternalCapability({ botId, threadId, kind: "agents", createdBots: 0, openedThreads: 0, ...turn }), `http://127.0.0.1:${PORT}`) };
@@ -13084,6 +13091,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return phones.turnOwner({ botId: root.botId, threadId: root.threadId, generation: root.id }) ? "local" : undefined;
         },
       };
+      const reserveRecall = (requested:number) => {
+        const {threadId}=internalCapability;
+        const task=()=>store.taskByThread(internalSender.id,threadId);
+        const epoch=task()?.askedAt??task()?.createdAt??internalCapability.turnStartedAt??0;
+        return reserveTaskRecall(epoch,requested,()=>task()?.memoryRecallBudget??internalCapability.memoryRecallBudget,
+          state=>{if(task())store.patchTask(internalSender.id,threadId,{memoryRecallBudget:state});else internalCapability.memoryRecallBudget=state;});
+      };
       const quantReply: typeof json = (response, status, body) => {
         // The call already ran. Learning is local, non-sensitive, and cannot change its outcome.
         if (!CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE && internalSender.memoryEnabled !== false) {
@@ -13094,8 +13108,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               const content = mergeToolRepair(readMemoryTopic(layer, TOOL_REPAIR_TOPIC), repair, internalCapability.threadId);
               if (content) journalTurnWrite(layer, `memory/${TOOL_REPAIR_TOPIC}`, internalCapability.threadId,
                 () => writeMemoryTopic(layer, TOOL_REPAIR_TOPIC, content));
+              if(ownHome.ownServer())recordSharedToolRepair(join(DATA_DIR,"shared-tool-repairs.json"),repair);
             }
           } catch (error) { console.warn("tool usage learning could not save a repair: " + (error as Error).message); }
+        }
+        if(body && typeof body==="object" && "taskRecallBudget" in body){
+          const budget=(body as {taskRecallBudget:unknown;budgetUsed?:number}).taskRecallBudget;
+          console.log(`memory-recall-budget: ${internalCapability.threadId} ${path} ${JSON.stringify(budget)} responseBytes=${Buffer.byteLength(JSON.stringify(body))}`);
         }
         return json(response, status, body);
       };
@@ -13108,12 +13127,12 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             specialistMarket !== "US_EQUITY" && Boolean(ownedQuantToolScope.identity()) &&
             (!CLOUD_TEAM || teamConnections.actsForAdmin(internalCapability.threadId,internalCapability.generation)),
           canWrite:()=>!quantMarketForBot(internalSender),
-          origin:"task:"+internalCapability.threadId,
+          origin:"task:"+internalCapability.threadId, reserveRecall,
         }),
         createQuantMarketToolRoute(quantToolScope),
         createQuantFactorToolRoute(ownedQuantToolScope),
         createQuantMemoryToolRoute({ ...ownedQuantToolScope,
-          role: quantProfessionalRole(internalSender.id),
+          role: quantProfessionalRole(internalSender.id), reserveRecall,
           allowed: () => internalSender.memoryEnabled !== false && ownedQuantToolScope.allowed() }),
         createQuantNewsSignalToolRoute(ownedQuantToolScope),
         createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,

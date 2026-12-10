@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { RecallReservation } from "../tool-usage-learning.ts";
 import { PROFESSIONAL_ROLES } from "../professional-task.ts";
 import { QUANT_SOURCES, type QuantMarketType } from "../../shared/quant-market.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
@@ -39,6 +40,7 @@ export function createQuantMemoryToolRoute(deps: {
   role?: typeof PROFESSIONAL_ROLES[number];
   accountId?: number;
   instrumentId?: string;
+  reserveRecall?: (requested:number)=>RecallReservation;
 }): RouteHandler {
   return async ({ path, method, res, json }) => {
     if (path !== "/api/internal/quant/memory" || method !== "POST") return PASS;
@@ -48,6 +50,17 @@ export function createQuantMemoryToolRoute(deps: {
     if (owner === undefined) return json(res, 403, { error: "No quant account is linked to the person who requested this turn." });
     const parsed = request.safeParse(await deps.read());
     if (!parsed.success) return json(res, 400, { error: "Invalid quant memory arguments: " + parsed.error.issues.map(issue => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; ") + ". history uses account_id, optional limit/offset or memory_id; recall requires symbol/source/as_of/training_cutoff.", errorKey: "serverError.quant.arguments" });
+    async function recall(upstream:string, input:Record<string,unknown>) {
+      const reservation=deps.reserveRecall?.(Number(input.budget_tokens??7000));
+      if(reservation && reservation.tokens<1000){return json(res,200,{status:"BUDGET_EXHAUSTED",items:[],taskRecallBudget:reservation.settle(0),note:"Reuse recalled evidence; insufficient budget for another private semantic recall."});}
+      try {
+        const reply=await requestQuantEngine(process.env,upstream,{},owner!,deps.signal,{...input,...(reservation?{budget_tokens:reservation.tokens}:{})});
+        deps.active();
+        if(reservation){const used=reply.status===200?Buffer.byteLength(JSON.stringify(reply.body)):0;
+          return json(res,reply.status,{...(reply.body as Record<string,unknown>),taskRecallBudget:{...reservation.settle(used),basis:"CONSERVATIVE_UTF8_BYTES"}});}
+        return json(res,reply.status,reply.body);
+      }catch(error){reservation?.settle(0);throw error;}
+    }
     if (parsed.data.action === "equity_recall") {
       const { action: _, ...input } = parsed.data;
       if (deps.market !== "US_EQUITY" || !deps.role ||
@@ -55,9 +68,7 @@ export function createQuantMemoryToolRoute(deps: {
           (deps.instrumentId !== undefined && deps.instrumentId !== input.instrument_id)) {
         return json(res, 403, { error: "Memory request differs from the specialist scope." });
       }
-      const reply = await requestQuantEngine(process.env, "/memory/equity-recall", {}, owner, deps.signal, { ...input, role: deps.role });
-      deps.active();
-      return json(res, reply.status, reply.body);
+      return recall("/memory/equity-recall", { ...input, role: deps.role });
     }
     if (deps.market === "US_EQUITY" && (parsed.data.action !== "candidate" || deps.role !== "research" ||
         (deps.accountId !== undefined && deps.accountId !== parsed.data.account_id))) {
@@ -71,6 +82,7 @@ export function createQuantMemoryToolRoute(deps: {
       return json(res, reply.status, reply.body);
     }
     const { action, ...input } = parsed.data;
+    if (action === "recall") return recall("/memory/recall", input);
     const reply = await requestQuantEngine(process.env, writePaths[action],
       {}, owner, deps.signal, action === "candidate" ? { ...input, market_type: deps.market ?? "CRYPTO" } : input);
     deps.active();

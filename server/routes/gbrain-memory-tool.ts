@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite, durableMemoryLayer } from "../shared-memory.ts";
+import type { RecallReservation } from "../tool-usage-learning.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
 const input=z.discriminatedUnion("action",[
@@ -13,7 +14,7 @@ const input=z.discriminatedUnion("action",[
 type Memory = ReturnType<typeof createSharedMemory>;
 
 export function createGBrainMemoryToolRoute(deps:{
-  active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;origin?:string;
+  active:()=>void;allowed:()=>boolean;canWrite:()=>boolean;read:()=>Promise<unknown>;origin?:string; reserveRecall?:(requested:number)=>RecallReservation;
 },memory:Memory=createSharedMemory()):RouteHandler {
   return async ({path,method,res,json})=>{
     if(path!=="/api/internal/gbrain-memory"||method!=="POST")return PASS;
@@ -26,15 +27,19 @@ export function createGBrainMemoryToolRoute(deps:{
     const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt";
     if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
     deps.active();
+    const reservation=args.action==="search"?deps.reserveRecall?.(args.budget_tokens??7000):undefined;
+    if(reservation && reservation.tokens<1)return json(res,200,{source:"default",items:[],status:"BUDGET_EXHAUSTED",taskRecallBudget:reservation.settle(0),note:"Reuse recalled evidence; original documents remain accessible by slug."});
     try{
-      const result=await (args.action==="search"?memory.search(args.query,args.entity,args.budget_tokens??7000):
+      const result=await (args.action==="search"?memory.search(args.query,args.entity,reservation?.tokens??args.budget_tokens??7000):
         args.action==="list"?memory.list(args.layer):
         args.action==="read"?memory.page(args.slug,args.cursor):
         args.action==="remember"?memory.remember({requestId:args.requestId,entity:args.entity,fact:args.fact,provenance:args.provenance}):
         args.action==="document"?memory.document({requestId:args.requestId,content:args.content,
           ...(args.layer?{layer:args.layer,evidenceRefs:[...new Set([...(args.evidenceRefs??[]),...(deps.origin?[deps.origin]:[])])]}:{})}):memory.documentReceipt(args.requestId,args.layer));
       deps.active();
+      if(reservation){const used="budgetUsed" in result && typeof result.budgetUsed==="number" ? result.budgetUsed : reservation.tokens;
+        return json(res,200,{...result,taskRecallBudget:{...reservation.settle(used),basis:typeof ("budgetUsed" in result?result.budgetUsed:undefined)==="number"?"GBRAIN_NATIVE":"REQUEST_RESERVED"}});}
       return json(res,200,result);
-    }catch{return json(res,502,{error:"GBrain did not confirm the requested operation."});}
+    }catch{reservation?.settle(0);return json(res,502,{error:"GBrain did not confirm the requested operation."});}
   };
 }

@@ -30,7 +30,7 @@ describe("GBrain memory agents",()=>{
   it("passes complete text and stable request identity",async()=>{
     const f=fixture();
     expect((await f.call({action:"search",query:content})).status).toBe(200);
-    expect(f.search).toHaveBeenCalledWith(content);
+    expect(f.search).toHaveBeenCalledWith(content,undefined,7000);
     expect((await f.call({action:"document",requestId,content})).status).toBe(200);
     expect(f.document).toHaveBeenCalledWith({requestId,content});
   });
