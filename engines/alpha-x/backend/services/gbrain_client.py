@@ -139,13 +139,19 @@ def _tool_data(result, *, tool_name=None, arguments=None):
         if not isinstance(result, dict):
             break
         if result.get('isError'):
+            body = _extract_error_body(result)
             if tool_name == 'forget':
-                body = _extract_error_body(result)
                 if body.get('code') == 'forget_requires_owner' or body.get('canonical') == 'forget_requires_owner':
                     raise MemoryUnavailable('GBRAIN_NATIVE_OWNER_REVIEW_REQUIRED')
                 if body.get('code') == 'not_found':
                     return {'state': 'committed', 'expired': True, 'already_absent': True,
                             'id': (arguments or {}).get('id'), 'confirmation': 'REMOTE_NOT_FOUND'}
+            # Keep only stable, non-sensitive protocol classifications; never persist remote text or payload.
+            if body.get('reason') == 'entity_not_entity':
+                raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
+            code = body.get('code')
+            if code in ('permission_denied', 'scope_denied', 'invalid_params', 'not_found', 'page_body_segmented', 'revision_conflict'):
+                raise MemoryUnavailable('GBRAIN_' + code.upper())
             raise MemoryUnavailable('GBRAIN_TOOL_FAILED')
         if 'structuredContent' in result:
             result = result['structuredContent']

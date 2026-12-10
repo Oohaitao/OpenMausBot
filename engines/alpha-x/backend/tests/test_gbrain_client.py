@@ -1,5 +1,5 @@
 import unittest
-from services.gbrain_client import recall_arguments, committed_fact_receipt, MemoryUnavailable
+from services.gbrain_client import recall_arguments, committed_fact_receipt, MemoryUnavailable, _tool_data
 
 
 class GBrainContractTests(unittest.TestCase):
@@ -24,3 +24,10 @@ class GBrainContractTests(unittest.TestCase):
         for change in ({'state': 'queued'}, {'source_id': 'other'}):
             with self.assertRaises(MemoryUnavailable):
                 committed_fact_receipt({**result, **change})
+
+    def test_native_error_code_without_payload(self):
+        for body,expected in [({'code':'invalid_params','reason':'entity_not_entity'},'GBRAIN_ENTITY_NOT_ENTITY'),
+                              ({'code':'permission_denied'},'GBRAIN_PERMISSION_DENIED'),
+                              ({'code':'not_found'},'GBRAIN_NOT_FOUND')]:
+            with self.assertRaisesRegex(MemoryUnavailable, '^'+expected+'$'):
+                _tool_data({'isError':True,'structuredContent':{**body,'message':'private body'}},tool_name='remember')

@@ -1274,22 +1274,24 @@ def _ensure_entity_anchor_page(entity):
     if not entity or entity in _ANCHORED_ENTITIES:
         return
     try:
-        call_memory_tool('get_page', {'slug': entity})
+        page = call_memory_tool('get_page', {'slug': entity})
+        if page.get('type') == 'note' and '/' not in entity:
+            raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
         _ANCHORED_ENTITIES.add(entity)
         return
-    except MemoryUnavailable:
-        pass
-    try:
-        call_memory_tool('put_page', {
-            'slug': entity,
-            'content': f'---\ntype: note\ntitle: Scoped Memory Anchor ({entity})\n---\n\n# Scoped Memory Anchor\n\nAccount-scoped anchor page for native private facts.\n',
-            'request_id': str(uuid5(NAMESPACE_URL, f'openmausbot:quant-entity-page:{entity}')),
-            'content_origin': 'inferred',
-            'reason': 'Anchor scoped quant memory entity for native private_facts authorization',
-        })
-        _ANCHORED_ENTITIES.add(entity)
-    except MemoryUnavailable:
-        pass
+    except MemoryUnavailable as error:
+        if str(error) not in ('GBRAIN_NOT_FOUND',):
+            raise
+    created = call_memory_tool('put_page', {
+        'slug': entity,
+        'content': f'---\ntype: entity\ntitle: Scoped Memory Anchor ({entity})\n---\n\n# Scoped Memory Anchor\n\nAccount-scoped anchor page for native private facts.\n',
+        'request_id': str(uuid5(NAMESPACE_URL, f'openmausbot:quant-entity-page:{entity}')),
+        'content_origin': 'inferred',
+        'reason': 'Anchor scoped quant memory entity for native private_facts authorization',
+    })
+    if created.get('state') != 'committed':
+        raise MemoryUnavailable('GBRAIN_ANCHOR_NOT_COMMITTED')
+    _ANCHORED_ENTITIES.add(entity)
 
 
 def _remember_fact(entity,key,fact,provenance):
@@ -2301,7 +2303,8 @@ def deliver_pending_memory():
                                    {'id': remote_id, 'memory_id': item.memory_id})
             except MemoryUnavailable as failure:
                 error = str(failure)
-                status = 'pending' if item.attempts + 1 < item.max_attempts else 'exhausted'
+                permanent = error in ('GBRAIN_ENTITY_NOT_ENTITY','GBRAIN_PERMISSION_DENIED','GBRAIN_SCOPE_DENIED','GBRAIN_INVALID_PARAMS')
+                status = 'pending' if not permanent and item.attempts + 1 < item.max_attempts else 'exhausted'
             except (KeyError,TypeError):
                 status,error='exhausted','MEMORY_PAYLOAD_INVALID'
         if status == 'succeeded' and remote_id and 'delivery_receipt' not in receipt_payload:
