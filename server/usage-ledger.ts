@@ -30,7 +30,7 @@ export interface UsageRow {
   input: number;
   output: number;
   cachedInput?: number;
-  promptBytes?: { stable: number; volatile: number };
+  promptBytes?: { stable: number; volatile: number; recall?: number; quantToolResponses?: number };
   costUsd: number | null;
   costSource?: CostSource;
   trigger: UsageTrigger;
@@ -92,11 +92,13 @@ const clean = (value: unknown): number =>
 const finiteOrNull = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 
-const promptBytesOf = (value: unknown): { stable: number; volatile: number } | null => {
+const promptBytesOf = (value: unknown): NonNullable<UsageRow["promptBytes"]> | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as { stable?: unknown; volatile?: unknown };
+  const record = value as { stable?: unknown; volatile?: unknown; recall?:unknown; quantToolResponses?:unknown };
   return typeof record.stable === "number" && typeof record.volatile === "number"
-    ? { stable: clean(record.stable), volatile: clean(record.volatile) }
+    ? { stable: clean(record.stable), volatile: clean(record.volatile),
+        ...(typeof record.recall==="number"?{recall:clean(record.recall)}:{}),
+        ...(typeof record.quantToolResponses==="number"?{quantToolResponses:clean(record.quantToolResponses)}:{}) }
     : null;
 };
 

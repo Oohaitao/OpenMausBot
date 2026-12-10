@@ -361,7 +361,7 @@ import {
   botSettingsFile,
 } from "./workspace.ts";
 import { ensureTaskWorkspace, memoryDate, writeMemoryFile, readMemoryTopic, writeMemoryTopic } from "./workspace.ts";
-import { observeToolRepair, mergeToolRepair, TOOL_REPAIR_TOPIC, reserveTaskRecall, recordSharedToolRepair, sharedToolHints, type RecallBudget, type ToolRepairState } from "./tool-usage-learning.ts";
+import { observeToolRepair, mergeToolRepair, TOOL_REPAIR_TOPIC, reserveTaskRecall, recordSharedToolRepair, confirmSharedToolRepair, sharedToolHints, type RecallBudget, type ToolRepairState } from "./tool-usage-learning.ts";
 import {
   beginMemoryTurn,
   endMemoryTurn,
@@ -2121,7 +2121,7 @@ function settleDirectFollowup(generation: string | undefined, outcome: DirectTur
 }
 // A running conversation keeps its exact bot settings: another thread or a changed default must not retarget its tools.
 const directTurnBots = new Map<string, BotRecord>();
-const turnPromptBytes = new Map<string, { stable: number; volatile: number }>();
+const turnPromptBytes = new Map<string, NonNullable<UsageRow["promptBytes"]>>();
 let providerFleetReloading = false;
 const turnResources = new TurnResources(); engineMemory.useTurnOrder(createTurnOrder({ turn: (threadId) => directRequestOwners.get(threadId), unattended: (threadId) => isUnattended(store.botByThread(threadId)?.id, threadId), running: (threadId) => coordinator.runningIn(threadId), roomLine: (threadId) => [...(groupTurnOperations.get(store.groupByThread(threadId)?.id ?? "") ?? [])].some((operation) => operation.threadId === threadId && operation.requestMessageId !== undefined) })); const waitWords = createWaitWords({ language: (threadId) => threadLanguage(threadId), starter: () => cloudPlanTier.starter(), held: (threadId, why) => { coordinator.held(threadId, why); perf.noteHeld(threadId, why.startsWith("plan") ? "plan-limit" : "memory"); }, changed: () => broadcast({ kind: "config", ...configStatus() }) }); engineMemory.useWaits(waitWords);
 const sharedComputerControl = new SharedComputerControl(turnResources, (owner) => store.botByThread(owner.threadId)?.name);
@@ -5484,6 +5484,8 @@ bus.subscribe((event: RuntimeEvent) => {
     const tools = messages
       .filter((message) => message.kind === "activity" && message.turnId === event.turnId && message.tool?.name)
       .map((message) => message.tool!.name);
+    const missingFile = messages.some(message=>message.kind==="activity"&&message.turnId===event.turnId&&message.tool?.ok===false&&
+      /^File\s/i.test(message.tool.name)&&/\b(?:ENOENT|does not exist|no such file|file not found)\b/i.test(message.tool.output??""));
     const line = turnOutcomeLine({ ok: event.ok, reply: reply?.text, stopReason: turnStops.failureCause(event), tools });
     if (!line) return;
     // A room fewer people can see than this bot leaves no line: session_search would hand it to anyone who sees the bot.
@@ -5492,6 +5494,11 @@ bus.subscribe((event: RuntimeEvent) => {
     if (cloudGuestDriven(event.threadId) || (CLOUD_PERSONAL && (room || !cloudOwnerOnlyThread(event.threadId)))) return;
     // Lands after this turn's journal diff, so it is journaled here as the turn's own.
     const now = new Date(), layer = teamHost.layer(bot.id, event.threadId);
+    if(missingFile&&ownHome.ownServer()&&!CLOUD_HOME&&!CLOUD_TEAM&&!HOSTED_WORKSPACE&&!room&&!botApiThread(event.threadId)&&!outsideWorkStaysHere(event.threadId)){
+      const topic="native-file-observation.md";
+      if(!readMemoryTopic(layer,topic))journalTurnWrite(layer,`memory/${topic}`,event.threadId,()=>writeMemoryTopic(layer,topic,
+        "---\ntitle: Native file missing observation 文件不存在\naliases: [file, 文件, 路径, CLI]\n---\n\nA native file read failed because its target did not exist. No repair has been verified. Prefer known task workspace paths and available official tools; inspect the relevant directory if needed, not provider internals. Do not repeat an unchanged missing-file request.\n"));
+    }
     const writeLine = () => journalTurnWrite(layer, memoryLogPath(now), event.threadId, () => appendMemoryLog(layer, line, {
       now,
       source: memorySourceLabel({
@@ -8443,6 +8450,8 @@ async function beginTurn(
         conversations: commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced,
         userName: userNameFor(threadId),
       });
+      const promptMeasure=turnPromptBytes.get(threadId);
+      if(promptMeasure)promptMeasure.recall=Buffer.byteLength(recalled);
       if (!directTurnClaimIsCurrent(bot.id, dispatchClaimId, threadId)) {
         throw new DirectTurnSetupCancelled("turn stopped before dispatch");
       }
@@ -13108,13 +13117,19 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               const content = mergeToolRepair(readMemoryTopic(layer, TOOL_REPAIR_TOPIC), repair, internalCapability.threadId);
               if (content) journalTurnWrite(layer, `memory/${TOOL_REPAIR_TOPIC}`, internalCapability.threadId,
                 () => writeMemoryTopic(layer, TOOL_REPAIR_TOPIC, content));
-              if(ownHome.ownServer())recordSharedToolRepair(join(DATA_DIR,"shared-tool-repairs.json"),repair);
+              if(ownHome.ownServer())recordSharedToolRepair(join(DATA_DIR,"shared-tool-repairs.json"),repair,internalCapability.threadId);
+            }else if(status===200&&ownHome.ownServer()&&ownedQuantToolScope.allowed()&&ownedQuantToolScope.identity()){
+              if(confirmSharedToolRepair(join(DATA_DIR,"shared-tool-repairs.json"),path,parsedBodyOf(req),status,body,internalCapability.threadId))
+                console.log(`tool-repair-confirmed: ${internalSender.id} ${internalCapability.threadId}`);
             }
           } catch (error) { console.warn("tool usage learning could not save a repair: " + (error as Error).message); }
         }
+        const responseBytes=Buffer.byteLength(JSON.stringify(body)??"");
+        const promptMeasure=turnPromptBytes.get(internalCapability.threadId);
+        if(promptMeasure)promptMeasure.quantToolResponses=(promptMeasure.quantToolResponses??0)+responseBytes;
         if(body && typeof body==="object" && "taskRecallBudget" in body){
           const budget=(body as {taskRecallBudget:unknown;budgetUsed?:number}).taskRecallBudget;
-          console.log(`memory-recall-budget: ${internalCapability.threadId} ${path} ${JSON.stringify(budget)} responseBytes=${Buffer.byteLength(JSON.stringify(body))}`);
+          console.log(`memory-recall-budget: ${internalCapability.threadId} ${path} ${JSON.stringify(budget)} responseBytes=${responseBytes}`);
         }
         return json(response, status, body);
       };

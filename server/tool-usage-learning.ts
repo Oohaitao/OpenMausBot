@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "./atomic.ts";
 
@@ -13,7 +14,7 @@ const fields = new Set("account_id memory_id limit offset market_type layer quer
 export type ToolRepairState = Map<string, string>;
 export type ToolRepair = { name: string; before: string; after: string };
 
-export function observeToolRepair(state: ToolRepairState, path: string, input: unknown, status: number, result: unknown): ToolRepair | undefined {
+function observation(path:string,input:unknown,result:unknown) {
   if (!input || typeof input !== "object" || !result || typeof result !== "object") return;
   const args = input as Record<string, unknown>, body = result as Record<string, unknown>;
   if (typeof args.action !== "string") return;
@@ -24,12 +25,20 @@ export function observeToolRepair(state: ToolRepairState, path: string, input: u
   const shape = keys.filter(k => fields.has(k)).sort().map(k => `${k}:${typeof args[k]}`).join(", ") || "(no fields)";
   const unknown = keys.filter(k => !fields.has(k)).length;
   const signature = shape + (unknown ? `; ${unknown} other field(s)` : "");
+  return {name:name!,collection:collection!,signature,body};
+}
+function successfulObservation(o:NonNullable<ReturnType<typeof observation>>,status:number):boolean {
+  return status===200&&!o.body.error&&o.body.status!=="BUDGET_EXHAUSTED"&&o.body.status!=="BUDGET_LIMITED"&&Array.isArray(o.body[o.collection]);
+}
+export function observeToolRepair(state: ToolRepairState, path: string, input: unknown, status: number, result: unknown): ToolRepair | undefined {
+  const observed=observation(path,input,result);if(!observed)return;
+  const {name,signature,body}=observed;
   // Only explicit local argument validation errors, never permissions, network errors or business failures.
   if (status === 400 && typeof body.error === "string" && /^(Invalid market query:|Invalid quant memory arguments:|Invalid GBrain memory arguments:)/.test(body.error)) {
     state.set(name!, signature);
     return;
   }
-  if (status !== 200 || body.error || body.status === "BUDGET_EXHAUSTED" || body.status === "BUDGET_LIMITED" || !Array.isArray(body[collection!])) return;
+  if (!successfulObservation(observed,status)) return;
   const before = state.get(name!);
   state.delete(name!);
   if (before && before !== signature) return { name: name!, before, after: signature };
@@ -71,15 +80,31 @@ function validRepair(value:unknown):value is ToolRepair {
   return known.has(r.name) && [r.before,r.after].every(s=>typeof s==="string" && s.length<=400 && shapes.test(s) &&
     [...s.matchAll(/([a-z_]+):/g)].every(m=>fields.has(m[1]!)));
 }
-function sharedRepairs(file:string):ToolRepair[] {
-  try {const v=JSON.parse(readFileSync(file,"utf8"));return Array.isArray(v)?v.filter(validRepair).slice(0,known.size):[];}catch{return [];}
+type SharedRepair = ToolRepair & {version:string;origin?:string;confirmations:string[]};
+const digest=(text:string)=>createHash("sha256").update(text).digest("hex").slice(0,24);
+const versionOf=(r:ToolRepair)=>digest(JSON.stringify([1,r.name,r.before,r.after]));
+const fingerprint=(s:unknown):s is string=>typeof s==="string"&&/^[a-f0-9]{24}$/.test(s);
+function sharedRepairs(file:string):SharedRepair[] {
+  try {const v=JSON.parse(readFileSync(file,"utf8"));return Array.isArray(v)?v.filter(validRepair).slice(0,known.size).map(raw=>{
+    const r=raw as Partial<SharedRepair>&ToolRepair,version=versionOf(r),same=r.version===version;
+    return {name:r.name,before:r.before,after:r.after,version,...(same&&fingerprint(r.origin)?{origin:r.origin}:{}),
+      confirmations:same&&Array.isArray(r.confirmations)?[...new Set(r.confirmations.filter(fingerprint))].slice(0,3):[]};
+  }):[];}catch{return [];}
 }
-export function recordSharedToolRepair(file:string,repair:ToolRepair):boolean {
+function saveRepairs(file:string,rows:SharedRepair[]){writeFileAtomic(file,JSON.stringify(rows)+"\n",{mode:0o600});}
+export function recordSharedToolRepair(file:string,repair:ToolRepair,threadId?:string):boolean {
   if(!validRepair(repair))return false;
-  const rows=sharedRepairs(file);
-  if(rows.some(r=>r.name===repair.name&&r.before===repair.before&&r.after===repair.after))return false;
-  writeFileAtomic(file,JSON.stringify([{name:repair.name,before:repair.before,after:repair.after},...rows.filter(r=>r.name!==repair.name).map(r=>({name:r.name,before:r.before,after:r.after}))])+"\n",{mode:0o600});
+  const rows=sharedRepairs(file),version=versionOf(repair);
+  if(rows.some(r=>r.name===repair.name&&r.version===version))return false;
+  saveRepairs(file,[{name:repair.name,before:repair.before,after:repair.after,version,...(threadId?{origin:digest(threadId)}:{}),confirmations:[]},...rows.filter(r=>r.name!==repair.name)]);
   return true;
+}
+/** Matching later successful calls validate the current technical version, not a trading method or a skill. */
+export function confirmSharedToolRepair(file:string,path:string,input:unknown,status:number,result:unknown,threadId:string):boolean {
+  const o=observation(path,input,result);if(!o||!successfulObservation(o,status))return false;
+  const rows=sharedRepairs(file),row=rows.find(r=>r.name===o.name&&r.after===o.signature);if(!row)return false;
+  const id=digest(threadId);if(row.origin===id||row.confirmations.includes(id)||row.confirmations.length>=3)return false;
+  row.confirmations.push(id);saveRepairs(file,rows);return true;
 }
 export function sharedToolHints(file:string,message:string,alreadyRecalled:string):string {
   const relevance:Record<string,RegExp>={
@@ -92,7 +117,7 @@ export function sharedToolHints(file:string,message:string,alreadyRecalled:strin
   const lines:string[]=[];
   for(const r of sharedRepairs(file)){
     if(alreadyRecalled.includes(r.name)||!relevance[r.name]?.test(message))continue;
-    const line=`${r.name}: rejected [${r.before}]; accepted [${r.after}].`;
+    const line=`${r.name}: rejected [${r.before}]; accepted [${r.after}]. ${r.confirmations.length>=2?"Confirmed in independent tasks.":"Observed repair; check current contract."}`;
     if(Buffer.byteLength(lines.concat(line).join("\n"))<=550)lines.push(line);
   }
   return lines.length?"Shared technical tool observations (not permissions; current contract wins):\n"+lines.join("\n"):"";

@@ -639,7 +639,7 @@ function topicIndexBlock(botId: string, fileTools: boolean): string {
   if (!index) return "";
   // Every turn reaches this, including one whose prompt names no other memory path, and a turn runs in a task folder.
   const how = fileTools
-    ? `paths are relative to ${JSON.stringify(workspaceDir(botId))}, not your working folder; when a request touches one of these topics, read that file with your file tools before you answer`
-    : "when a request touches one of these topics, look it up with session_search before you answer";
+    ? `paths are relative to ${JSON.stringify(workspaceDir(botId))}, not your working folder; when a request touches a topic, use the relevant passage already recalled; read the file only if that passage is missing or insufficient`
+    : "when a request touches a topic, use the passage already recalled; look it up with session_search only if missing or insufficient";
   return `\n\nYour topic notes (not loaded; ${how}):\n${index}`;
 }
