@@ -9,6 +9,21 @@ from services.professional_quant import PROTOCOL, binding, run_professional, res
 from services.research_budget import check_budget, deadline
 
 
+def _validate_lookup_receipt(receipt, dispatch, business):
+    if (receipt.get('protocol') != PROTOCOL or receipt.get('task_id') != dispatch['task_id']
+            or receipt.get('business_ref') != business or receipt.get('role') != 'research'
+            or receipt.get('selected_model') != dispatch['model'] or receipt.get('complexity') != 'complex'
+            or receipt.get('selected_instance_id') != dispatch['instance_id'] or not receipt.get('thread')):
+        raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
+    selected = dispatch.get('expected_selection')
+    if selected is not None and (receipt.get('selected_effort') != selected['effort'] or
+            receipt.get('selected_variant') != selected['variant']):
+        raise ValueError('QUANT_PROFESSIONAL_SELECTION_MISMATCH')
+    if dispatch.get('research_input') and (receipt.get('research_input') != dispatch['research_input'] or
+            receipt.get('execution_plan') != dispatch.get('execution_plan')):
+        raise ValueError('QUANT_PROFESSIONAL_RESEARCH_RECEIPT_MISMATCH')
+
+
 def _lookup(dispatch, business):
     url, token = binding('research')
     if digest(url) != dispatch['endpoint_hash']:
@@ -36,18 +51,7 @@ def _lookup(dispatch, business):
             if response.status_code not in (200, 202):
                 raise ValueError('RESEARCH_PENDING_ACTION_NOT_CONFIRMED')
             receipt = response.json()
-            if (receipt.get('protocol') != PROTOCOL or receipt.get('task_id') != dispatch['task_id']
-                    or receipt.get('business_ref') != business or receipt.get('role') != 'research'
-                    or receipt.get('selected_model') != dispatch['model'] or receipt.get('complexity') != 'complex'
-                    or receipt.get('selected_instance_id') != dispatch['instance_id'] or not receipt.get('thread')):
-                raise ValueError('QUANT_PROFESSIONAL_RECEIPT_MISMATCH')
-            selected = dispatch.get('expected_selection')
-            if selected is not None and (receipt.get('selected_effort') != selected['effort'] or
-                    receipt.get('selected_variant') != selected['variant']):
-                raise ValueError('QUANT_PROFESSIONAL_SELECTION_MISMATCH')
-            if dispatch.get('research_input') and (receipt.get('research_input') != dispatch['research_input'] or
-                    receipt.get('execution_plan') != dispatch.get('execution_plan')):
-                raise ValueError('QUANT_PROFESSIONAL_RESEARCH_RECEIPT_MISMATCH')
+            _validate_lookup_receipt(receipt, dispatch, business)
             if receipt.get('state') == 'running':
                 time.sleep(.5)
                 continue
@@ -75,6 +79,31 @@ def _lookup(dispatch, business):
                 'selected_model': dispatch['model'], 'actual_model': receipt.get('actual_model'),
                 'charged_tokens': charged, 'usage_scope': receipt.get('usage_scope'), 'recovered': True,
                 **({'research_input':dispatch['research_input'],'execution_plan':receipt['execution_plan']} if dispatch.get('research_input') else {})}
+
+
+def late_failed_receipt(dispatch, business):
+    """Read only an already-dispatched native task; never dispatch, resume or cancel it."""
+    if not dispatch.get('research_input'):
+        return None
+    url, token = binding('research')
+    if digest(url) != dispatch['endpoint_hash']:
+        raise ValueError('RESEARCH_ORIGINAL_ENDPOINT_UNAVAILABLE')
+    with Session() as session:
+        session.headers.update(Authorization='Bearer ' + token)
+        session.headers.update(research_service_headers(url))
+        response = session.get(url, params={'task_id': dispatch['task_id']},
+                               allow_redirects=False, timeout=(3, 5))
+        if response.status_code not in (200, 202):
+            return None
+        receipt = response.json()
+        _validate_lookup_receipt(receipt, dispatch, business)
+        if receipt.get('state') != 'failed':
+            return None
+        try:
+            native_research_receipt(receipt)
+        except ResearchTerminalFailure as failure:
+            return failure.receipt
+    return None
 
 
 def model_turn(journal, schema, facts, instructions, next_phase, *, research_input=None):

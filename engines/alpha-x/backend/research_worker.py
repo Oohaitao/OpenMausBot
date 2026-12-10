@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from services.assistant_reports import run_report_once
 from services.trading_plans.delegated_cognition import run_once as run_cognition_once
 from services.research_jobs import require_research_dispatch_owner, run_once
+from services.research_workflow_journal import reconcile_failed_model_receipts
 from services.research_campaign import dispatch_campaigns
 from services.native_initialization import advance
 from services.review_followup import dispatch_review_followups
@@ -26,8 +27,14 @@ def main():
     if not os.getenv('QUANT_STRATEGY_WRITE_DATABASE_URL'):
         raise SystemExit('Strategy writer is not configured')
     require_research_dispatch_owner()
+    next_receipt_check = 0.
     while not stopped.is_set():
         try:
+            if time.monotonic() >= next_receipt_check:
+                next_receipt_check = time.monotonic() + 300
+                settled = reconcile_failed_model_receipts()
+                if settled:
+                    logging.info("Settled %s late research terminal receipts", settled)
             dispatch_campaigns()
             dispatch_review_followups()
             advance()

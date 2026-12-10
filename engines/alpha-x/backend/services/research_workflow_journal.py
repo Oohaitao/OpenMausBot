@@ -82,6 +82,74 @@ def resume_status(connection, job):
     return {'available': reason is None, 'reason': reason, 'remaining_runtime_seconds': remaining}
 
 
+def reconcile_failed_model_receipts():
+    """Settle late terminal usage in the original failed job, without further model execution."""
+    import logging
+    from requests.exceptions import RequestException
+    from services.research_workflow_model import late_failed_receipt
+    log = logging.getLogger(__name__)
+    with strategy_write_engine().connect() as db:
+        rows = db.execute(text("""
+            SELECT id,account_id,owner_id,request,result,state FROM adaptive_strategy_research_jobs
+            WHERE state='FAILED' AND error_code='QUANT_PROFESSIONAL_NEEDS_APPROVAL'
+              AND result->>'dispatcher'='openmausbot' AND result->'usage'->>'unconfirmed'='true'
+              AND result->'python_workflow'->'pending'->>'kind'='model'
+              AND result->'python_workflow'->'pending'->'dispatch'->>'research_input' IS NOT NULL
+            ORDER BY finished_at DESC LIMIT 8
+        """)).mappings().all()
+    settled = 0
+    for job in rows:
+        result = job['result']; wf = result['python_workflow']; pending = wf['pending']
+        if _proof(job,result,wf) != wf.get('checkpoint_hash'):
+            continue
+        try:
+            receipt = late_failed_receipt(pending['dispatch'], {'module':'quant','kind':'research_job','id':job['id']})
+        except (ValueError,RequestException) as exc:
+            log.warning('Late research receipt unavailable for %s (%s)', job['id'], type(exc).__name__)
+            continue
+        if not receipt:
+            continue
+        with strategy_write_engine().begin() as db:
+            current = db.execute(text("""
+                SELECT state,error_code,result FROM adaptive_strategy_research_jobs
+                WHERE id=:id AND owner_id=:owner AND account_id=:account FOR UPDATE
+            """), {'id':job['id'],'owner':job['owner_id'],'account':job['account_id']}).mappings().one_or_none()
+            if not current or current['state']!='FAILED' or current['error_code']!='QUANT_PROFESSIONAL_NEEDS_APPROVAL':
+                continue
+            saved=current['result']; state=saved.get('python_workflow') or {}
+            if not saved.get('usage',{}).get('unconfirmed') or state.get('pending')!=pending or _proof(job,saved,state)!=state.get('checkpoint_hash'):
+                continue
+            previous_hash=state['checkpoint_hash']
+            previous_usage=saved['usage']
+            usage={**previous_usage,'unconfirmed':False,
+                   'budget_tokens_charged':previous_usage['budget_tokens_charged']+receipt['charged_tokens']}
+            state={**state,'pending':None,'answer':None,'turn':state['turn']+1,'serial':state['serial']+1}
+            event='MODEL_TERMINAL_FAILURE'
+            step=str(uuid5(NAMESPACE_URL,f"quant:{job['id']}:{state['serial']}:{event}"))
+            ref={'action_id':step,'phase':event,'task_id':receipt['task_id'],'error_code':receipt['error_code'],
+                 'charged_tokens':receipt['charged_tokens'],'late_receipt':True,'previous_checkpoint_hash':previous_hash}
+            input_hash=digest({'parent':previous_hash,'request':job['request'],'event':event})
+            state.update(last_step=step,step_hash=digest({'status':'COMPLETED','output_ref':ref,'input_hash':input_hash}))
+            saved={**saved,'usage':usage,'professional_receipt':receipt,'continuation_available':False,
+                   'continuation_closed_reason':receipt['error_code'],
+                   'late_terminal_reconciliation':{'previous_error_code':current['error_code'],
+                       'previous_usage':previous_usage,'previous_checkpoint_hash':previous_hash}}
+            state['checkpoint_hash']=_proof(job,saved,state)
+            saved['python_workflow']=state
+            seq=db.execute(text('SELECT COALESCE(MAX(seq),0)+1 FROM adaptive_research_steps WHERE job_id=:job'),{'job':job['id']}).scalar_one()
+            now=datetime.now(timezone.utc).isoformat()
+            db.execute(text("""
+                INSERT INTO adaptive_research_steps
+                    (id,job_id,account_id,seq,step_type,status,input_hash,output_ref,started_at,finished_at,usage_json)
+                VALUES (:step,:job,:account,:seq,:event,'COMPLETED',:hash,CAST(:ref AS json),:now,:now,CAST(:usage AS json))
+            """), {'step':step,'job':job['id'],'account':job['account_id'],'seq':seq,'event':event,
+                   'hash':input_hash,'ref':canonical_json(ref),'now':now,'usage':canonical_json(usage)})
+            db.execute(text('UPDATE adaptive_strategy_research_jobs SET result=CAST(:result AS json),error_code=:error WHERE id=:id'),
+                       {'id':job['id'],'result':canonical_json(saved),'error':receipt['error_code']})
+            settled+=1
+    return settled
+
+
 class WorkflowJournal:
     def __init__(self, job):
         self.job = job
