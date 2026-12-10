@@ -23,6 +23,20 @@ describe("professional task contract", () => {
     expect(() => prepared.validateReply('{"ok":"yes"}')).toThrow("professional_schema_mismatch");
     expect(() => prepared.validateReply('not JSON')).toThrow("professional_invalid_json");
   });
+  it("uses file delivery rather than JSON chat delivery for native research source", () => {
+    const native = professionalTaskSchema.parse({ ...request,
+      research_input: { dataset_id: "08840f34-89e9-450c-a508-5f093bf61a74", data_hash: "a".repeat(64), account_id: 11, training_cutoff: 100 },
+      response_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"], additionalProperties: false },
+    });
+    const prepared = prepareProfessionalTask(native, binding);
+    expect(prepared.prompt.split("\n")[0]).toContain("actual research.py file");
+    expect(prepared.prompt.split("\n")[0]).not.toContain("return only a JSON value");
+    expect(prepared.prompt.split("\n")[0]).toContain("honor approval or refusal");
+    expect(JSON.parse(withoutAttachmentTags(prepared.prompt).split("\n")[1]!)).toEqual(native);
+    expect(prepared.validateReply('{"code":"result = {}"}')).toEqual({code:"result = {}"});
+    expect(() => prepared.validateReply('{"ok":true}')).toThrow("professional_schema_mismatch");
+    expect(prepareProfessionalTask(request,binding).prompt.split("\n")[0]).toContain("return only a JSON value");
+  });
   it("enforces exact role/tier and configured budget, not an invented model limit", () => {
     expect(() => prepareProfessionalTask(request, undefined)).toThrow("professional_role_not_bound");
     expect(() => prepareProfessionalTask({ ...request, role: "decision" }, binding)).toThrow("professional_role_not_bound");
