@@ -60,7 +60,7 @@ const diagnosticQuery=strategyAccount.extend({
   });
 const strategyInitialization = strategyAccount.extend({ initialization_id: z.uuid() });
 const strategyReviewVersion = strategyAccount.extend({ strategy_version_id: z.uuid() });
-const strategyResearchJob = strategyAccount.extend({ job_id: z.uuid() });
+const strategyResearchJob = strategyAccount.extend({ job_id: z.uuid(), view: z.enum(["full", "status"]).optional() });
 const evidenceQuery = snapshotsQuery.extend({ snapshot: z.uuid() });
 const factorName = z.string().trim().min(1).max(100);
 const factorHistoryQuery = chartQuery.extend({ name: factorName });
@@ -544,6 +544,12 @@ export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, q
       ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
     });
     if (response.ok) return { status: 200, body: await response.json() as unknown };
+    if (response.status === 422 && path === "/strategy/research-submit") {
+      // Pydantic's input and context may include user text; return field paths and validation types only.
+      const validation = z.object({ detail: z.array(z.object({ loc: z.array(z.union([z.string().regex(/^[a-zA-Z0-9_]+$/), z.number()])), type: z.string().regex(/^[a-zA-Z0-9_]+$/) })).max(32) }).safeParse(await response.json());
+      if (validation.success) return problem(400, "Invalid research request: " + validation.data.detail.map(issue=>`${issue.loc.join(".")}: ${issue.type}`).join("; "), "query");
+      return invalidQuery();
+    }
     await response.body?.cancel();
     if (response.status === 401 || response.status === 503) return problem(503, "The quant engine rejected its service configuration.", "config");
     if (response.status === 400 || response.status === 422) return invalidQuery();
@@ -815,7 +821,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       if (experience?!deps.canManageReflection?.():!deps.canManageResearch()) return json(res, 403, { error: "This turn cannot change the requested quant research records." });
       const route = quantWrites[workbenchWrites[action as keyof typeof workbenchWrites]]!;
       const parsed = route.body.safeParse(input);
-      if (!parsed.success) return json(res, 400, invalidQuery().body);
+      if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_submit" ? "research_submit: request_id and request (account_id, factor_combinations, time window); use current research topic and existing settings" : undefined));
       const submission = action === "research_submit" || action === "backtest_submit"
         ? researchWindowPreview.safeParse(input.request)
         : action === "classic_backtest_submit" || action === "revalidate_submit"
@@ -845,8 +851,8 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       ...(typeof input.offset === "number" ? { offset: String(input.offset) } : {}),
     };
     if (action === "research_jobs" && typeof input.limit === "number" && input.limit > 20) return json(res, 400, { ...invalidQuery().body, error: "Invalid market query: research_jobs limit is 1-20; use next_offset for the next page." });
-    const parsed = route.query.safeParse(action === "research_jobs" ? { ...query, limit: query.limit ?? "5", offset: query.offset ?? "0", summary: "true" } : query);
-    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_jobs" ? "research_jobs: account_id, optional limit and offset; research_job: account_id and job_id" : undefined));
+    const parsed = route.query.safeParse(action === "research_jobs" ? { ...query, limit: query.limit ?? "5", offset: query.offset ?? "0", summary: "true" } : action === "research_job" ? { ...query, view: input.view ?? "status" } : query);
+    if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_jobs" ? "research_jobs: account_id, optional limit and offset; research_job: account_id, job_id, optional view=status/full" : undefined));
     const reply = await readQuantEngine(process.env, route.upstream, parsed.data, owner, deps.signal);
     deps.active();
     return json(res, reply.status, reply.body);

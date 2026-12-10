@@ -33,6 +33,46 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             'next_offset': offset + limit if len(rows) > limit else None}
 
 
+def research_job_status(owner_id, account_id, job_id):
+    """Bounded progress and evidence references for agent polling; full history remains available."""
+    params = {'owner': owner_id, 'account': account_id, 'job': job_id}
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner_id, connection=connection, market_type=None)
+        job = connection.execute(text(f"""
+            SELECT {JOB_FIELDS}, result -> 'usage' AS usage,
+                   result -> 'dataset' ->> 'data_hash' AS dataset_hash,
+                   result -> 'python_workflow' -> 'quality_evidence' IS NOT NULL AS quality_linked
+            FROM adaptive_strategy_research_jobs
+            WHERE id=:job AND owner_id=:owner AND account_id=:account
+        """), params).mappings().one_or_none()
+        if job is None:
+            raise HTTPException(404, 'Research job not found')
+        steps = connection.execute(text("""
+            SELECT status, count(*) AS count FROM adaptive_research_steps
+            WHERE job_id=:job AND account_id=:account GROUP BY status ORDER BY status
+        """), params).mappings().all()
+        recent = connection.execute(text("""
+            SELECT seq, step_type, status, error_code, output_ref->>'task_id' AS task_id,
+                   output_ref->>'experiment_id' AS experiment_id
+            FROM adaptive_research_steps WHERE job_id=:job AND account_id=:account
+            ORDER BY seq DESC LIMIT 3
+        """), params).mappings().all()
+        experiments = connection.execute(text("""
+            SELECT id, state, error_code, parent_experiment_id, code_sha256, dataset_sha256,
+                   artifact_manifest_json->'capability'->>'capability_id' AS capability_id,
+                   artifact_manifest_json->'capability'->>'schema_version' AS capability_version
+            FROM adaptive_research_experiments WHERE job_id=:job AND account_id=:account
+            ORDER BY created_at DESC,id DESC LIMIT 9
+        """), params).mappings().all()
+    item = dict(job)
+    conclusion = item.get('conclusion') or ''
+    item['conclusion'] = conclusion[:320]
+    return {**item, 'view': 'status', 'conclusion_truncated': len(conclusion)>320,
+            'step_counts': [dict(row) for row in steps], 'recent_steps': [dict(row) for row in recent],
+            'experiments': [dict(row) for row in experiments[:8]], 'more_experiments': len(experiments)>8,
+            'detail': 'Use view=full once when original evidence is required; status is not acceptance proof.'}
+
+
 def research_job_detail(owner_id, account_id, job_id):
     parameters = {'owner': owner_id, 'account': account_id, 'job': job_id}
     with read_engine().connect() as connection:

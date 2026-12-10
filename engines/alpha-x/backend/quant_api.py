@@ -79,7 +79,7 @@ from services.strategy_review import equity_readiness, readiness as review_readi
 from services.review_research import request_revision
 from services.review_discussion import discussion_thread
 from services.strategy_initializations import initialization_detail, list_initializations
-from services.strategy_research_history import list_research_jobs, research_job_detail
+from services.strategy_research_history import list_research_jobs, research_job_detail, research_job_status
 from services.strategy_versions import list_templates, list_versions, save_draft
 
 
@@ -1151,8 +1151,10 @@ def strategy_revalidate(payload: StrategyRevalidate, x_quant_user_id: QuantUserI
 
 
 @app.get('/strategy/research-job')
-def strategy_research_job(account_id: AccountId, x_quant_user_id: QuantUserId, job_id: UUID):
-    return research_job_detail(x_quant_user_id, account_id, str(job_id))
+def strategy_research_job(account_id: AccountId, x_quant_user_id: QuantUserId, job_id: UUID,
+                          view: Literal['full', 'status'] = 'full'):
+    reader = research_job_status if view == 'status' else research_job_detail
+    return reader(x_quant_user_id, account_id, str(job_id))
 
 
 @app.post('/strategy/research-window-preview')
