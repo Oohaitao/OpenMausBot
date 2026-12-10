@@ -232,7 +232,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             state = receipt.get('state')
             # The journal owns settlement for both structured planning and native source turns.
             if (research_input or (role == 'research' and business_ref and business_ref.get('kind') == 'research_job'
-                                   and on_dispatch is not None)) and state in ('completed','failed'):
+                                   and (on_dispatch is not None or output_cap is not None))) and state in ('completed','failed'):
                 result = research_terminal_receipt(receipt)
                 if result['charged_tokens'] > token_budget:
                     raise ResearchTerminalFailure('RESEARCH_TOKEN_BUDGET_EXCEEDED',
@@ -240,12 +240,13 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 return receipt['result'], result
             if state == 'completed':
                 usage = receipt.get('usage') or {}
-                charged = sum(usage.get(key, 0) for key in ('input_tokens', 'output_tokens')) or estimate + reserve
+                charged = sum(usage.get(key, 0) for key in ('input_tokens', 'output_tokens')) or context_estimate + reserve
                 if charged > token_budget:
                     raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
                 return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
-                    'usage_scope': receipt.get('usage_scope'), **({'scope': scope} if scope else {}),
+                    'usage_scope': receipt.get('usage_scope'), **({'usage': usage} if usage else {}),
+                    **({'scope': scope} if scope else {}),
                     **({'research_input':research_input,'execution_plan':receipt['execution_plan']} if research_input else {})}
             if state != 'running':
                 error = receipt.get('error')

@@ -198,11 +198,17 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                 reflection = recall_equity_memory(job['owner_id'], job['account_id'], 'reflection',
                                                   request.instrument_id, **memory_scope)
                 memory['historical_reflection'] = reflection['items']
+            python_mode = request.research_mode == 'AI_PYTHON'
+            compact = python_mode and snapshot['effective_budget'].get('compact_phase_budget')
+            if compact:
+                factor_context = [{'name': series['name'], 'source': series['source'], 'observations': len(series['items']),
+                    'sample': [{key: point[key] for key in ('available_at', 'value')} for point in series['items'][-3:]]}
+                    for series in evidence['series']]
+            else:
+                factor_context = [{**series, 'items': series['items'][-24:]} for series in evidence['series']]
             facts = {**scope, 'hypothesis': request.research_goal, 'topic': snapshot['topic'],
                      'instrument': product, **baselines, 'window': [request.start, request.end], 'risk': snapshot['risk'],
-                     'factor_evidence': [{**series, 'items': series['items'][-24:]} for series in evidence['series']],
-                     'memory': memory}
-            python_mode = request.research_mode == 'AI_PYTHON'
+                     'factor_evidence': factor_context, 'memory': memory}
             store = ArtifactStore() if python_mode else None
             frozen = prepare_equity_experiment(job,request,snapshot,features,prepared,store=store) if python_mode else None
             if frozen:
@@ -247,7 +253,6 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                     response = StrategyDSL
                 budget = snapshot['effective_budget']
                 total_tokens = budget['token_budget']
-                compact = budget.get('compact_phase_budget')
                 plan_budget, plan_output_cap = (python_phase_budget(total_tokens, 0, 'PLAN')
                                                 if compact else (total_tokens, None))
                 payload, receipt = run_professional(

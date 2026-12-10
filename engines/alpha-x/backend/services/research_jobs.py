@@ -29,6 +29,7 @@ from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
 from services.validation_exposure import equity_holdout_overlaps, read_equity_holdout
+from services.professional_quant import ResearchTerminalFailure
 from services.quant_memory import publish_research_memory
 from services.research_capabilities import step_receipts_for_job
 
@@ -740,6 +741,10 @@ def run_once():
                         lambda dispatch: _record_professional(job, 'professional_dispatch', dispatch),
                         lambda receipt: _record_professional(job, 'professional_receipt', receipt),
                         lambda field,evidence: _record_professional(job,field,evidence))
+    except ResearchTerminalFailure as failure:
+        error = str(failure)
+        if job['result'].get('operation') == 'EQUITY_RESEARCH':
+            receipt = failure.receipt
     except (ValueError, TypeError, KeyError, HTTPException, ClickHouseError, SQLAlchemyError) as exc:
         error = str(exc) if isinstance(exc, ValueError) and str(exc).replace('_', '').replace(':', '').isalnum() else type(exc).__name__
         log.warning('Quant research job %s interrupted (%s)', job['id'], error)
@@ -755,6 +760,12 @@ def run_once():
         result = {**latest['result'], 'lease_token': None}
         if result.get('cancel_requested'):
             error, report, candidates, classic = 'RESEARCH_CANCELLED', None, None, None
+        if error and receipt and result.get('operation') == 'EQUITY_RESEARCH':
+            previous = result.get('professional_receipt')
+            if previous and previous.get('task_id') != receipt['task_id']:
+                receipt = {**previous, 'terminal_failure_receipt': receipt,
+                           'charged_tokens': previous['charged_tokens'] + receipt['charged_tokens']}
+            result['professional_receipt'] = receipt
         if report and result.get('operation') == 'EQUITY_RESEARCH':
             experiment = report.get('experiment') or {}
             if experiment.get('state') in ('FAILED','TIMED_OUT','CANCELLED'):
