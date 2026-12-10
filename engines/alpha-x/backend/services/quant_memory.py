@@ -2329,7 +2329,9 @@ def recover_research_memory():
                     SELECT 1 FROM adaptive_research_experiments e WHERE e.job_id=j.id AND e.account_id=j.account_id
                       AND e.state='FAILED' AND e.error_code IN ('PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT')
                       AND e.dataset_sha256=COALESCE(j.result->'dataset'->>'data_hash',j.result->'python_dataset'->>'data_hash')
-                ))) AND j.finished_at >= :since
+                )) OR (j.state='FAILED' AND j.error_code='PROFESSIONAL_RESEARCH_SOURCE_MISSING'
+                    AND j.result->'professional_receipt'->>'state'='failed'
+                    AND j.result->'usage'->>'unconfirmed'='false')) AND j.finished_at >= :since
                 AND a.market_type=COALESCE(j.request->>'market_type','CRYPTO')
                 AND COALESCE(j.result->'dataset'->>'data_hash',j.result->'python_dataset'->>'data_hash') IS NOT NULL
                 AND NOT EXISTS (
