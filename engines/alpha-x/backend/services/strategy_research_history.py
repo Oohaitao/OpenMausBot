@@ -41,7 +41,12 @@ def research_job_status(owner_id, account_id, job_id):
         job = connection.execute(text(f"""
             SELECT {JOB_FIELDS}, result -> 'usage' AS usage,
                    result -> 'dataset' ->> 'data_hash' AS dataset_hash,
-                   result -> 'python_workflow' -> 'quality_evidence' IS NOT NULL AS quality_linked
+                   result -> 'dataset' ->> 'dataset_id' AS quality_dataset_id,
+                   result -> 'dataset' -> 'training_cutoff' AS quality_cutoff,
+                   result -> 'python_workflow' -> 'quality_evidence' AS quality_reference,
+                   result -> 'python_workflow' -> 'context' ->> 'sha256' AS quality_context_hash,
+                   result -> 'python_workflow' -> 'pending' -> 'dispatch' ->> 'task_id' AS pending_task_id,
+                   result -> 'continuation_available' AS continuation_available
             FROM adaptive_strategy_research_jobs
             WHERE id=:job AND owner_id=:owner AND account_id=:account
         """), params).mappings().one_or_none()
@@ -65,6 +70,23 @@ def research_job_status(owner_id, account_id, job_id):
             ORDER BY created_at DESC,id DESC LIMIT 9
         """), params).mappings().all()
     item = dict(job)
+    from services.research_capabilities import research_quality_evidence
+    quality = research_quality_evidence({
+        'dataset': {'dataset_id': item.pop('quality_dataset_id'), 'training_cutoff': item.pop('quality_cutoff'),
+                    'data_hash': item['dataset_hash']},
+        'python_workflow': {'quality_evidence': item.pop('quality_reference'),
+                            'context': {'sha256': item.pop('quality_context_hash')}}})
+    item['quality_linked'] = quality is not None
+    if quality:
+        item['quality_coverage'] = {key: quality[key] for key in ('reference_hash', 'scope', 'planned_cells',
+            'computed_cells', 'provenance_status', 'observation_status', 'independent_oos')}
+        planned, computed = quality['planned_cells'], quality['computed_cells']
+        item['quality_coverage']['status'] = ('UNAVAILABLE' if planned is None or computed is None else
+            'INSUFFICIENT_OBSERVATIONS' if computed == 0 else 'PARTIAL' if computed < planned else 'COMPUTED')
+    if item['error_code'] == 'QUANT_PROFESSIONAL_NEEDS_APPROVAL' and item['pending_task_id']:
+        item['approval_blocker'] = {'task_id': item['pending_task_id'], 'state': 'APPROVAL_REQUIRED_AT_LAST_CHECK',
+            'next_action': 'Inspect the original professional task and resolve its actual approval card if appropriate. '
+                           'Use the existing research_resume on the original job only when eligible; do not submit a duplicate.'}
     conclusion = item.get('conclusion') or ''
     item['conclusion'] = conclusion[:320]
     return {**item, 'view': 'status', 'conclusion_truncated': len(conclusion)>320,
