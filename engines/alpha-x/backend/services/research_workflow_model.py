@@ -6,7 +6,7 @@ from requests import Session
 from requests.exceptions import RequestException
 
 from services.evidence_hash import digest
-from services.professional_quant import PROTOCOL, binding, run_professional, research_service_headers, native_research_receipt, ResearchTerminalFailure
+from services.professional_quant import PROTOCOL, binding, run_professional, research_service_headers, native_research_receipt, research_terminal_receipt, ResearchTerminalFailure
 from services.research_budget import check_budget, deadline
 
 
@@ -56,30 +56,10 @@ def _lookup(dispatch, business):
             if receipt.get('state') == 'running':
                 time.sleep(.5)
                 continue
-            if dispatch.get('research_input') and receipt.get('state') in ('completed','failed'):
-                result = native_research_receipt(receipt)
+            if receipt.get('state') in ('completed','failed'):
+                result = research_terminal_receipt(receipt)
                 return receipt['result'],{**result,'recovered':True}
-            if receipt.get('state') != 'completed':
-                raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if receipt.get('state') == 'needs_approval' else 'FAILED'))
-            usage = receipt.get('usage')
-            if usage is not None:
-                counts = [usage.get(k) for k in ('input_tokens', 'output_tokens')]
-                if any(type(v) is not int or v < 0 for v in counts) or sum(counts) <= 0:
-                    raise ValueError('RESEARCH_RECEIPT_USAGE_INVALID')
-                charged = sum(counts)
-            else:
-                budget = receipt.get('budget') or {}
-                counts = [budget.get(k) for k in ('estimated_input_tokens', 'output_reserve_tokens')]
-                if any(type(v) is not int or v <= 0 for v in counts):
-                    raise ValueError('RESEARCH_RECEIPT_USAGE_INVALID')
-                charged = sum(counts)
-            if (receipt.get('actual_model') not in (None, dispatch['model'])
-                    or receipt.get('routed_model') not in (None, dispatch['model'])):
-                raise ValueError('RESEARCH_RECEIPT_MODEL_MISMATCH')
-            return receipt['result'], {'task_id': dispatch['task_id'], 'thread': receipt['thread'],
-                'selected_model': dispatch['model'], 'actual_model': receipt.get('actual_model'),
-                'charged_tokens': charged, 'usage_scope': receipt.get('usage_scope'), 'recovered': True,
-                **({'research_input':dispatch['research_input'],'execution_plan':receipt['execution_plan']} if dispatch.get('research_input') else {})}
+            raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if receipt.get('state') == 'needs_approval' else 'FAILED'))
 
 
 def late_failed_receipt(dispatch, business):

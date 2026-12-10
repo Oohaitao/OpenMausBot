@@ -43,3 +43,16 @@ class NativeResearchContinuationTest(TestCase):
         self.assertEqual(caught.exception.receipt['usage_accounting'],'RESERVATION_ESTIMATE')
         payload.update(state='completed',usage={'input_tokens':0,'output_tokens':0})
         self.assertEqual(native_research_receipt(payload)['charged_tokens'],0)
+
+    def test_structured_research_failure_preserves_provider_usage(self):
+        from services.professional_quant import research_terminal_receipt, ResearchTerminalFailure
+        payload={'task_id':'plan','thread':'thread','selected_model':'chosen','actual_model':'chosen',
+                 'state':'failed','error':'professional_native_execution_failed',
+                 'usage':{'input_tokens':20000,'output_tokens':1000},'usage_scope':'provider_reported'}
+        with self.assertRaises(ResearchTerminalFailure) as caught:
+            research_terminal_receipt(payload)
+        self.assertEqual(caught.exception.receipt['charged_tokens'],21000)
+        self.assertEqual(caught.exception.receipt['usage_accounting'],'PROVIDER_REPORTED')
+        self.assertNotIn('research_input',caught.exception.receipt)
+        payload.update(state='completed',usage={'input_tokens':0,'output_tokens':0})
+        self.assertEqual(research_terminal_receipt(payload)['charged_tokens'],0)

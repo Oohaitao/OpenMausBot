@@ -71,7 +71,7 @@ class ResearchTerminalFailure(ValueError):
         self.receipt = receipt
 
 
-def native_research_receipt(payload):
+def research_terminal_receipt(payload):
     usage = payload.get('usage')
     if usage is not None:
         counts = [usage.get(key) for key in ('input_tokens','output_tokens')]
@@ -93,7 +93,7 @@ def native_research_receipt(payload):
     result = {'task_id':payload['task_id'],'thread':payload['thread'],'selected_model':payload['selected_model'],
               'actual_model':payload.get('actual_model'),'charged_tokens':charged,'usage_accounting':accounting,
               'usage_scope':payload.get('usage_scope'),'state':payload['state'],
-              'research_input':payload['research_input'],'execution_plan':payload['execution_plan'],
+              **({'research_input':payload['research_input'],'execution_plan':payload['execution_plan']} if payload.get('research_input') is not None else {}),
               **({'scope':payload['scope']} if payload.get('scope') else {})}
     if error or payload['state']=='failed':
         raw = payload.get('error')
@@ -101,6 +101,10 @@ def native_research_receipt(payload):
                           else 'QUANT_PROFESSIONAL_FAILED')
         raise ResearchTerminalFailure(error,{**result,'error_code':error})
     return result
+
+
+def native_research_receipt(payload):
+    return research_terminal_receipt(payload)
 
 
 def run_professional(role, task_id, instructions, facts, schema, token_budget, *, tier='complex',
@@ -177,7 +181,10 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             request['business_ref'] = business_ref
         # Measure the full escaped JSON wire body (+ instruction header margin) so reserve never trips HTTP 413.
         estimate = len(json.dumps(request, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) + 2048
-        reserve = min(model['max_output_tokens'], output_cap or model['max_output_tokens'], token_budget - estimate, limit - estimate)
+        # New phased budgets reserve the host's configured context overhead as well as caller input.
+        budget_overhead = model['context_overhead_tokens'] if output_cap is not None else 0
+        reserve = min(model['max_output_tokens'], output_cap or model['max_output_tokens'],
+                      token_budget - estimate - budget_overhead, limit - estimate)
         if reserve < 128:
             raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
         request['output_reserve_tokens'] = reserve
@@ -219,8 +226,10 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             if business_ref and receipt.get('business_ref') != business_ref:
                 raise ValueError('QUANT_PROFESSIONAL_BUSINESS_REFERENCE_MISMATCH')
             state = receipt.get('state')
-            if research_input and state in ('completed','failed'):
-                result = native_research_receipt(receipt)
+            # The journal owns settlement for both structured planning and native source turns.
+            if (research_input or (role == 'research' and business_ref and business_ref.get('kind') == 'research_job'
+                                   and on_dispatch is not None)) and state in ('completed','failed'):
+                result = research_terminal_receipt(receipt)
                 if result['charged_tokens'] > token_budget:
                     raise ResearchTerminalFailure('RESEARCH_TOKEN_BUDGET_EXCEEDED',
                         {**result,'error_code':'RESEARCH_TOKEN_BUDGET_EXCEEDED'})
