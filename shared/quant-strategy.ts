@@ -148,5 +148,5 @@ export interface QuantPythonDetail {
   result_summary_json: Record<string, unknown>;
   context: Record<string, unknown>;
   previews: Record<string, string | null>;
-  artifact_manifest_json: { artifacts?: Array<{ name: string; sha256: string; bytes: number }>; capability?: {schema_version: string; market_type: string; input_signature: string} };
+  artifact_manifest_json: { artifacts?: Array<{ name: string; sha256: string; bytes: number }>; capability?: {capability_id?: string; schema_version: string; market_type: string; input_signature: string} };
 }

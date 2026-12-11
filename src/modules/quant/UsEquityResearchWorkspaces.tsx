@@ -6,6 +6,7 @@ import {
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { PythonLaboratory } from "./PythonLaboratory";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const SECTION = "qx-card space-y-3 p-4";
@@ -989,6 +990,11 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
       {(jobs?.error || jobQuery?.error) && <p role="alert" className="text-sm text-danger">{jobs?.error || jobQuery?.error}</p>}
       {jobQuery?.data && <EquityResearchReport data={jobQuery.data}/>}
     </form>}
+
+    {section === "python" && scope.account && <section className={SECTION}>
+      <h3 className="font-semibold text-ink">{tr("Python Experiments", "Python 实验记录", "Python 實驗記錄")}</h3>
+      <PythonLaboratory key={scope.account.id} accountId={scope.account.id} revision={revision} />
+    </section>}
 
     {showVersionsPool && <section className={SECTION}>
       <div className="flex flex-wrap items-center justify-between gap-2">
