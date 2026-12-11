@@ -89,3 +89,17 @@ class ResearchDecision(Strict):
     combinations: list[Combination] = Field(default_factory=list, max_length=128)
     combination_ids: list[str] = Field(default_factory=list, max_length=8)
     rationale: str = Field(min_length=1, max_length=1000)
+
+
+class CryptoResearchStrategy(StrategyDSL):
+    market_type: Literal['CRYPTO'] = 'CRYPTO'
+    account_id: None = None
+    instrument_id: None = None
+
+
+class CryptoResearchCombination(Combination):
+    definition: CryptoResearchStrategy
+
+
+class CryptoResearchDecision(ResearchDecision):
+    combinations: list[CryptoResearchCombination] = Field(default_factory=list, max_length=128)
