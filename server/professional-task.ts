@@ -204,7 +204,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     request.research_input
       ? [
           "Write the actual research.py file in the task workspace using the CLI shell or file editing tool. When using the shell, write the file and run python3 to check its syntax in the same command. The platform runs the experiment independently. Use the documented fields directly. Let the runner check values and coverage.",
-          "The Python runner injects dataset and experiment_id. Assign the module-level result dict. Avoid reading or exporting data from the script.",
+          "The Python runner injects dataset and experiment_id. Assign the module-level result dict. Read research_start and training_cutoff from dataset at runtime and use those bounds for observation selection and training_window. Keep timestamp, identifier and hash values out of source constants. Avoid reading or exporting data from the script.",
           "Bars use timestamp (period start, seconds) and OHLCV keys. Factor rows are at dataset.factor_snapshot.rows and carry period, timestamp, available_at and value.",
           request.scope?.market_type === "US_EQUITY"
             ? "Equity factor rows use name. Use dataset.bars, a list of records, and costs in dataset.configured_costs."

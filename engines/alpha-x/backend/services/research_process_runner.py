@@ -258,6 +258,11 @@ class ResearchProcessRunner:
                 or sha(self.store.read(experiment_id, 'dataset.json')) != manifest['dataset_hash']):
             raise PythonResultContractError('EXECUTION_RECEIPT_OR_ARTIFACT_MISMATCH')
         result, identity_binding = bind_result_identity(result_raw, experiment_id)
+        if result.training_window is not None and not (
+            dataset_manifest['start'] <= result.training_window[0] < result.training_window[1]
+            <= dataset_manifest['training_cutoff']
+        ):
+            raise PythonResultContractError('TRAINING_WINDOW_OUTSIDE_FROZEN_DATASET')
         values=result.model_dump()
         values['code_hash']=manifest['code_hash']
         values['dataset_hash']=manifest['dataset_hash']
