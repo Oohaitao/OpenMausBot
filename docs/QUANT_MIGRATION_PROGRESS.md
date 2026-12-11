@@ -158,7 +158,7 @@
 |---|---|---|---|
 | G01 | 直接访问与契约 | CODE_DONE | server/shared-memory.ts、quant_memory.py、memory_worker.py；Bot 与独立引擎直连 GBrain default |
 | G02 | 通用记忆管理 | CODE_DONE | S11：实测二进制版本0.60.411.0及官方同版本源提交，原生指纹/向量去重、supersession、contested提案及版本契约核对；Bot严格committed、真实替换ID、降级及冲突提案回执。所有者提案按原生GBrain授权处理，不重建。 |
-| G03 | 记忆生命周期 | DOING | S11：原生PG facts/sources/persistence_requests只读库存及同源/实体/ID的原生所有者committed撤销回执接续源码已接；独立只读角色与Source incarnation尚未配置/验收，历史私有事实须原生所有者权限，未知来源仍需内容核证。；2026-12-11 Home NVDA 离线研究 Fact `879` 已在原私有实体写入并召回，长期与远期实际归纳仍待验收。 |
+| G03 | 记忆生命周期 | DOING | S11：原生PG facts/sources/persistence_requests只读库存及同源/实体/ID的原生所有者committed撤销回执接续源码已接；独立只读角色与Source incarnation尚未配置/验收，历史私有事实须原生所有者权限，未知来源仍需内容核证。；2026-12-11 Home NVDA 离线研究 Fact `879` 已在原私有实体写入并召回，BTC Fact `880` 已被后续研究纳入点时冻结上下文。长期与远期实际归纳仍待验收。 |
 | G04 | 原生记忆页面 | CODE_DONE | S09/S10：原生页面接通已知版本/关联、replaces、forget及真实回执；历史身份与退役索引清理状态，完整覆盖未验证明确显示；S11原生去重、替换及冲突提案回执，不提供模拟合并。 |
 | G05 | 历史兼容 | CODE_DONE | S09/S10：Adaptive、退役索引、Classic、生态四类历史来源及远端ID、本地证据、归并目标映射已接，保留原身份和回执，常规业务统一default。 |
 
