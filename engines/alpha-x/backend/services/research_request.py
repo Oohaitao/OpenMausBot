@@ -31,6 +31,7 @@ class EquityResearchRequest(Strict):
     cost_source: str = Field(min_length=1, max_length=500)
     research_goal: str = Field(min_length=1, max_length=4500)
     capability_experiment_id: str | None = Field(default=None, pattern=r'^[0-9a-f-]{36}$', exclude_if=lambda v: v is None)
+    token_budget: int | None = Field(default=None, ge=500, le=MAX_RESEARCH_TOKEN_BUDGET, exclude_if=lambda v: v is None)
     research_mode: Literal['AI_DSL', 'AI_PYTHON'] = 'AI_DSL'
     strategy: dict | None = None
 

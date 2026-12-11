@@ -321,7 +321,7 @@ def submit_equity_job(owner, submission, request_key, *, autonomous=False):
                   **({'trigger':'AUTONOMOUS_PLAN'} if autonomous else {}),
                   'configuration_snapshot': {'risk': limits, 'initial_equity': config.training_initial_equity,
                                              'effective_budget': {'max_runtime_seconds': config.max_runtime_seconds,
-                                                                  'token_budget': python_token_budget(config.token_budget)
+                                                                  'token_budget': python_token_budget(config.token_budget, submission.token_budget)
                                                                   if submission.research_mode == 'AI_PYTHON' else config.token_budget,
                                                                   'compact_phase_budget': submission.research_mode == 'AI_PYTHON',
                                                                   'python_enabled': config.python_enabled,

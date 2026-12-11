@@ -146,6 +146,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
     from services.research_backtest import equity_backtest, replay_equity_holdout
     from services.research_dataset import prepare_equity_replay
     from services.research_python_experiment import prepare_equity_experiment, run_equity_experiment
+    from services.research_python_contract import PythonResult
     from services.research_artifacts import ArtifactStore
     from services.research_workflow_inputs import reusable_scripts, verified_script, selected_capability, research_capability, capability_signature, source_failure_evidence
     from services.research_workflow_contract import ExperimentCode
@@ -285,11 +286,13 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                                                             if compact else (remaining, None))
                         source_facts = ({key: facts[key] for key in ('dataset', 'hypothesis', 'window', 'risk')}
                                         if compact else facts)
+                        source_facts = {**source_facts, 'required_python_result_schema': PythonResult.model_json_schema()}
                         source, source_receipt = run_professional(
                             'research','quant-equity-code-' + job['id'],
                             'Generate the Python experiment source for this already chosen strategy and research goal. '
                             'Use the preloaded dataset dict, only mature bars and factor_snapshot.rows, configured_costs '
-                            'and training_cutoff. Assign result with experiment_kind, status and limitations. No I/O.',
+                            'and training_cutoff. Use bar and factor available_at to enforce point-in-time inputs. '
+                            'Assign the module-level result matching required_python_result_schema. No I/O.',
                             {**source_facts,'selected_strategy':generated.model_dump(exclude={'reuse_experiment_id','new_script_reason','cli_difficulty','repair_experiment_id'}),
                              'new_script_reason':generated.new_script_reason}, ExperimentCode.model_json_schema(),source_budget,output_cap=source_output_cap,
                             business_ref={'module':'quant','kind':'research_job','id':job['id']},
@@ -321,7 +324,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                                 'Correct the previous research.py source using the actual Python failure evidence. '
                                 'Keep the same research plan and frozen input. Do not change strategy parameters. '
                                 'The platform independently executes the corrected code.',
-                                {'selected_strategy':payload,'dataset':facts['dataset'],
+                                {**source_facts, 'selected_strategy':payload,
                                  'failure':{'code':first['error_code'],'diagnostic':first.get('diagnostic',{})}},
                                 ExperimentCode.model_json_schema(),source_budget,output_cap=source_output_cap,
                                 business_ref={'module':'quant','kind':'research_job','id':job['id']},
