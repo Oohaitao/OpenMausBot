@@ -98,7 +98,8 @@ def model_turn(journal, schema, facts, instructions, next_phase, *, research_inp
     phase_budget, output_cap = available, None
     if budget.get('compact_phase_budget'):
         phase_budget, output_cap = python_phase_budget(
-            budget['token_budget'], usage['budget_tokens_charged'], wf['phase'])
+            budget['token_budget'], usage['budget_tokens_charged'], wf['phase'],
+            compact_decision=facts.get('compact_source_contract', 0) >= 4)
     task = f"quant-research-{job_id}-{wf['turn'] + 1}"
     wire = schema.model_json_schema()
     context_hash = digest({'facts': facts, 'instructions': instructions, 'schema': wire})

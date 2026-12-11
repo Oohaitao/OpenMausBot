@@ -76,7 +76,7 @@ def _facts(journal, context, *, planning):
             facts['market_context'][name] = {'columns':group.get('columns',[]),'data':group.get('data',[])[-4:],
                                                'original_rows':len(group.get('data',[]))}
         facts['market_context']['projection_note'] = 'Recent samples only; original frozen data and full diagnostics remain unchanged. Do not infer missing observations.'
-        if context['compact_source_contract'] in (2, 3):
+        if context['compact_source_contract'] >= 2:
             macro = market.get('macro_digest') or {}
             summary = (macro.get('summary') or {}).get('summary')
             facts['market_context'].pop('provenance', None)
@@ -95,6 +95,9 @@ def _facts(journal, context, *, planning):
             screening['stability_grid'].pop('nominal_multiple_comparison', None)
         if planning and context.get('script_selection_contract') == 6:
             facts.pop('required_python_result_schema', None)
+    if not planning and context.get('compact_source_contract', 0) >= 4:
+        for field in ('selected_capability', 'reusable_scripts', 'prior_source_failures', 'market_context_audit'):
+            facts.pop(field, None)
     return facts
 
 
@@ -262,7 +265,7 @@ def run_python_workflow(connection, request, snapshot, job):
             choose = planning and (version in (3,4,5,6) or
                 context.get('script_selection_contract') == 2 and bool(context.get('reusable_scripts')))
             schema = (ExperimentSelectionV4 if version in (4,5,6) else ExperimentSelection) if choose else ExperimentProposal if planning else ResearchDecision
-            if not planning and context.get('compact_source_contract') == 3:
+            if not planning and context.get('compact_source_contract', 0) >= 3:
                 schema = CryptoResearchDecision
             model_turn(journal, schema, _facts(journal,context,planning=planning),
                 SELECT_SCRIPT + (SELECT_DIFFICULTY if version in (4,5,6) else '') if choose else PLAN if planning else DECIDE,
