@@ -203,7 +203,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   const prompt = [
     request.research_input
       ? [
-          "Write the actual research.py file in the task workspace using the permitted native tool. Use one file write with a syntax check when practical. The platform runs the experiment independently.",
+          "Write the actual research.py file in the task workspace using the CLI shell or file editing tool. When using the shell, write the file and run python3 to check its syntax in the same command. The platform runs the experiment independently.",
           "The Python runner injects dataset and experiment_id. Assign the module-level result dict. Avoid reading or exporting data from the script.",
           "Bars use timestamp (period start, seconds) and OHLCV keys. Factor rows are at dataset.factor_snapshot.rows and carry period, timestamp, available_at and value.",
           request.scope?.market_type === "US_EQUITY"
