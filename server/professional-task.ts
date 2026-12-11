@@ -203,13 +203,13 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   const prompt = [
     request.research_input
       ? [
-          "Write the actual research.py file in the task workspace using the CLI shell or file editing tool. When using the shell, write the file and run python3 to check its syntax in the same command. The platform runs the experiment independently.",
+          "Write the actual research.py file in the task workspace using the CLI shell or file editing tool. When using the shell, write the file and run python3 to check its syntax in the same command. The platform runs the experiment independently. Use the documented fields directly. Let the runner check values and coverage.",
           "The Python runner injects dataset and experiment_id. Assign the module-level result dict. Avoid reading or exporting data from the script.",
           "Bars use timestamp (period start, seconds) and OHLCV keys. Factor rows are at dataset.factor_snapshot.rows and carry period, timestamp, available_at and value.",
           request.scope?.market_type === "US_EQUITY"
-            ? "Equity factor rows use name. Bars are at dataset.bars. Cost assumptions are at dataset.configured_costs."
-            : "Crypto factor rows use factor_name. Frozen bars are at dataset.periods[period].bars. The runner also provides dataset.bars for the selected period.",
-          "Use the supplied contract. If a field is unclear, inspect only the needed keys of dataset.json once. Use the frozen training window and honor approval or refusal. Report completion or the blocker briefly.",
+            ? "Equity factor rows use name. Use dataset.bars, a list of records, and costs in dataset.configured_costs."
+            : "Crypto factor rows use factor_name. The runner decodes the on-disk columnar bars to lists of records. Use dataset.bars for the selected period or dataset.periods[period].bars.",
+          "Use the frozen training window and honor approval or refusal. The task contract contains the fields needed for authoring. Keep the complete script compact and avoid extra discovery or test commands. Report completion or the blocker briefly.",
         ].join(" ")
       : "Execute the professional task from the JSON data below. Follow the business contract and return only a JSON value conforming to response_schema. Return typed business tool actions as data; do not execute business actions here.",
     promptJson(request),
