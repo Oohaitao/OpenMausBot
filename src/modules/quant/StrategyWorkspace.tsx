@@ -7,6 +7,7 @@ import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { StrategyInitializations } from "./StrategyInitializations";
 import { StrategyEvidence } from "./StrategyEvidence";
+import { QuantMemoryHistory } from "../memory/QuantMemoryHistory";
 import { StrategyResearchHistory } from "./StrategyResearchHistory";
 import { PythonLaboratory } from "./PythonLaboratory";
 import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
@@ -29,6 +30,7 @@ export function StrategyWorkspace() {
   const equity = market === "US_EQUITY";
   const [tab, setTab] = useState<LabTab>(() => (quantAccountId() ? "approval" : "overview"));
   const [accountId, setAccountId] = useState(quantAccountId);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(10);
@@ -270,7 +272,7 @@ export function StrategyWorkspace() {
                 <NodeCard title={qtr("Factor Library", "因子库")} tag={qtr("Module", "独立模块")} desc={qtr("Sentiment & price-volume factor scoring", "新闻情绪与量价因子 · 缓存与版本管理")} tone="border-hairline" href={quantHref("factors", undefined, market)} />
 
                 {/* Middle Row: GBrain | CENTRAL LUMINOUS DB CORE | Python Lab */}
-                <NodeCard title={qtr("GBrain Memory", "GBrain 记忆")} tag={qtr("Module", "独立模块")} desc={qtr("Research memory & context recall", "研究记忆 · 经验沉淀 · 上下文增强")} tone="border-accent/35" onClick={() => setTab("history")} />
+                <NodeCard title={qtr("GBrain Memory", "GBrain 记忆")} tag={qtr("Module", "独立模块")} desc={qtr("Research memory & context recall", "研究记忆 · 经验沉淀 · 上下文增强")} tone="border-accent/35" onClick={() => { setMemoryOpen(true); setTab("history"); }} />
 
                 <div className="flex flex-col items-center justify-center rounded-xl border border-accent-border/60 bg-inset/90 p-3 text-center shadow-[inset_0_0_24px_rgba(19,186,255,0.22)]">
                   <span className="grid size-11 place-items-center rounded-2xl border border-accent bg-raised text-accent-text shadow-[0_0_18px_rgba(19,186,255,0.45)]">
@@ -360,6 +362,12 @@ export function StrategyWorkspace() {
 
       {tab !== "overview" && tab !== "config" && (
         <div className="min-h-0 flex-1 overflow-auto">
+          {tab === "history" && account && (
+            <details className={SECTION} open={memoryOpen} onToggle={(event) => setMemoryOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer font-semibold text-ink">{qtr("GBrain Memory", "GBrain 记忆")}</summary>
+              {memoryOpen && <QuantMemoryHistory key={account.id} fixedAccount={account.id} />}
+            </details>
+          )}
           {equity && <UsEquityStrategyWorkspace key={tab} section={tab} />}
 
           {!equity && tab === "autonomous" && (

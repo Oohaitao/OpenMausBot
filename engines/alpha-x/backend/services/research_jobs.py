@@ -404,7 +404,8 @@ def equity_job(owner, account, job_id=None):
         require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
         if job_id is None:
             rows = connection.execute(text("""
-                SELECT id, state, request->>'symbol' AS symbol, request->>'topic_key' AS topic_key,
+                SELECT id, state, result->'report'->>'state' AS report_state,
+                    request->>'symbol' AS symbol, request->>'topic_key' AS topic_key,
                     request->>'research_mode' AS research_mode, created_at, finished_at
                 FROM adaptive_strategy_research_jobs
                 WHERE owner_id=:owner AND account_id=:account AND request->>'market_type'='US_EQUITY'

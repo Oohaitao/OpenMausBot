@@ -685,7 +685,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
     : null;
   const readinessQuery = useQuantQuery<EquityReadiness>(readinessPath, revision, NO_LISTS);
   const accountPath = scope.account ? new URLSearchParams({ account_id: String(scope.account.id) }) : null;
-  const jobs = useQuantQuery<{ items: Array<{ id: string; state: string; symbol: string; topic_key: string; created_at: string }> }>(
+  const jobs = useQuantQuery<{ items: Array<{ id: string; state: string; report_state?: string | null; symbol: string; topic_key: string; created_at: string }> }>(
     accountPath ? "/api/quant/strategy/equity-research?" + accountPath : null, revision, ITEMS, 10_000,
   );
   const activeJob = jobs?.data?.items.find((job) => job.id === jobId) ?? jobs?.data?.items[0];
@@ -877,7 +877,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
       <div className="max-h-[48vh] space-y-1 overflow-auto">
         {(jobs?.data?.items ?? []).map(job => <button key={job.id} type="button" onClick={() => setJobId(job.id)} className={`w-full rounded-lg border p-2 text-start text-xs ${activeJob?.id === job.id ? "border-accent bg-raised" : "border-hairline"}`}>
           <span className="block font-medium">{job.symbol} · {topicName(job.topic_key, chinese)}</span>
-          <span className="text-ink-secondary">{fmtTime(job.created_at)} · {researchState(job.state, chinese)}</span>
+          <span className="text-ink-secondary">{fmtTime(job.created_at)} · {researchState(job.state === "COMPLETED" ? job.report_state ?? job.state : job.state, chinese)}</span>
         </button>)}
         {jobs?.data?.items.length === 0 && <p className="text-sm text-ink-secondary">{tr("No research runs yet", "暂无研究记录")}</p>}
       </div>
