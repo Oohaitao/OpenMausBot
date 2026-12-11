@@ -128,6 +128,7 @@ class ResearchProcessRunner:
         memory = int(os.getenv('RESEARCH_PYTHON_MEMORY_MB', '2048')) * 1024 * 1024
         manifest = {'schema_version': 'embedded_python_experiment_v1', 'experiment_id': experiment_id,
             'research_job_id': job_id, 'account_id': account_id,
+            'dataset_id': dataset_manifest['dataset_id'],
             'code_hash': sha(code.encode()), 'dataset_hash': sha(dataset), 'python_runtime_hash': status['runtime_hash'],
             'limits': {'cpu_seconds': max(1, int(wall)), 'memory_bytes': memory,
                 'artifact_bytes': MAX_ARTIFACT, 'result_bytes': RESULT_LIMIT, 'wall_seconds': wall}}

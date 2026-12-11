@@ -66,6 +66,7 @@ def main():
     if hashlib.sha256(code).hexdigest() != manifest['code_hash'] or hashlib.sha256(dataset).hexdigest() != manifest['dataset_hash']:
         raise ValueError('PYTHON_INPUT_HASH_MISMATCH')
     runtime_dataset = json.loads(dataset)
+    runtime_dataset.update(data_hash=manifest['dataset_hash'], dataset_id=manifest.get('dataset_id'))
     if runtime_dataset.get('schema_version') == 'research_period_dataset_v2':
         for group in runtime_dataset['periods'].values():
             records = group['bars']
