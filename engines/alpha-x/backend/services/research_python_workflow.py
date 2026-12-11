@@ -129,6 +129,15 @@ def native_research_input(manifest, job, selection, experiments, *, escalation=F
     return result
 
 
+def _check_plan_scope(plan, journal, context):
+    directions = plan.directions
+    keys = {d.direction_id for d in directions}
+    limits = journal.result['configuration_snapshot']['research_resources']
+    if (len(keys) != len(directions) or not limits['minimum_directions'] <= len(keys) <= limits['maximum_directions']
+            or any(role.factor not in context['factor_catalog'] for d in directions for role in d.factor_roles)):
+        raise ValueError('RESEARCH_PLAN_SCOPE_INVALID')
+
+
 def _experiment(connection, store, journal, config, dataset, context):
     workflow = journal.workflow
     pending = workflow.get('pending')
@@ -144,12 +153,7 @@ def _experiment(connection, store, journal, config, dataset, context):
         if proposal.repair_experiment_id and (not proposal.code or not any(
                 row['id']==proposal.repair_experiment_id for row in context.get('prior_source_failures',[]))):
             raise ValueError('RESEARCH_REPAIR_EVIDENCE_REQUIRED')
-        directions = proposal.plan.directions
-        keys = {d.direction_id for d in directions}
-        limits = journal.result['configuration_snapshot']['research_resources']
-        if (len(keys) != len(directions) or not limits['minimum_directions'] <= len(keys) <= limits['maximum_directions']
-                or any(role.factor not in context['factor_catalog'] for d in directions for role in d.factor_roles)):
-            raise ValueError('RESEARCH_PLAN_SCOPE_INVALID')
+        _check_plan_scope(proposal.plan, journal, context)
         code = proposal.code or verified_script(connection,store,journal.job,proposal.reuse_experiment_id,
                                                 context['reusable_scripts'])
         status = runtime_status(config)
@@ -263,6 +267,11 @@ def run_python_workflow(connection, request, snapshot, job):
                 'SELECT_SCRIPT' if choose else 'EXPERIMENT' if planning else 'APPLY_DECISION')
         elif phase == 'SELECT_SCRIPT':
             choice = (ExperimentSelectionV4 if context.get('script_selection_contract') in (4,5,6) else ExperimentSelection).model_validate(journal.workflow['answer'])
+            try:
+                _check_plan_scope(choice.plan, journal, context)
+            except ValueError as error:
+                _correct(journal, error, 'PLAN')
+                continue
             if bool(choice.reuse_experiment_id) == bool(choice.new_script_reason):
                 _correct(journal, ValueError('PYTHON_SELECT_CODE_OR_REUSE'), 'PLAN')
                 continue

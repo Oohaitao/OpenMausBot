@@ -165,7 +165,7 @@ class ResearchProcessRunner:
             for path in [directory, *directory.iterdir()]:
                 os.chown(path, int(uid), int(gid))
             started = time.monotonic()
-            proc = subprocess.Popen([sys.executable, '-I', '-B', str(LAUNCHER), str(directory / 'manifest.json')],
+            proc = subprocess.Popen([sys.executable, '-I', '-B', str(LAUNCHER), 'manifest.json'],
                 cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 start_new_session=True, shell=False, **kwargs)
             if on_started:
