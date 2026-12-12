@@ -34,6 +34,6 @@ export interface InstanceEndpointInfo {
   claudeEndpoint?: ClaudeEndpointInfo;
   claudeBedrock?: ClaudeBedrockInfo;
   codexEndpoint?: CodexEndpointInfo;
-  grokCliEndpoint?: { baseUrl: string; model: string; providerId?: string };
+  grokCliEndpoint?: { baseUrl: string; model: string; models?: string[]; providerId?: string };
   url?: string;
 }

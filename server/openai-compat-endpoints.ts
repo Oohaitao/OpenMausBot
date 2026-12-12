@@ -131,10 +131,10 @@ export function withEndpointUrls(described: unknown, configs: InstanceConfigMap)
     if (!entry) return instance;
     const compat = openAiCompatSummaryFields(entry);
     if (entry.driver === "grokAgent" && instance.instanceId === "grokBuild") {
-      const config = entry.config as { grokCliEndpoint?: { baseUrl: string; model: string; providerId?: string } } | undefined;
+      const config = entry.config as { grokCliEndpoint?: { baseUrl: string; model: string; models?: string[]; providerId?: string } } | undefined;
       if (config?.grokCliEndpoint) {
-        const { baseUrl, model, providerId } = config.grokCliEndpoint;
-        return { ...instance, grokCliEndpoint: { baseUrl, model, providerId } };
+        const { baseUrl, model, models, providerId } = config.grokCliEndpoint;
+        return { ...instance, grokCliEndpoint: { baseUrl, model, models, providerId } };
       }
     }
     if (!isAddedEndpoint(instance.instanceId!, entry)) {

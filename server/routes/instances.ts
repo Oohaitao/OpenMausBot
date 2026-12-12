@@ -216,9 +216,11 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     if (method === "POST" && path === "/api/instances/grokBuild/cli-endpoint") {
       if (!ownerOrAdmin(auth) || fromPairedDevice(req, auth)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.settings });
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
-      const parsed = z.object({ providerId: z.string().optional(), url: addEndpointSchema.shape.url, key: addEndpointSchema.shape.key, model: z.string().trim().min(1).max(200) }).strict().safeParse(await readBody(req, 8192));
+      const parsed = z.object({ providerId: z.string().optional(), url: addEndpointSchema.shape.url, key: addEndpointSchema.shape.key, model: z.string().trim().min(1).max(200), models: addEndpointSchema.shape.models }).strict().safeParse(await readBody(req, 8192));
       if (!parsed.success) return json(res, 400, { error: "Enter the CLI endpoint, its API key and model." });
       const { providerId, key, model } = parsed.data;
+      const models = [...new Set(parsed.data.models ?? [])];
+      if (models.length && !models.includes(model)) return json(res, 400, { error: "The default model must be enabled." });
       const baseUrl = endpointBaseUrl(parsed.data.url);
       if (!baseUrl || !baseUrl.startsWith("https://")) return json(res, 400, { error: "Use an HTTPS API base URL." });
       if (providerConfigBusy.get() || busyProviderSelections().some(selection => selection.instanceId === "grokBuild")) return json(res, 409, { error: "Wait for Grok Build tasks to finish before editing its connection." });
@@ -229,9 +231,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         const instances = persistableInstanceConfigs(cfg);
         if (providerId && (!isAddedEndpoint(providerId, instances[providerId]) || endpointDisplayUrl(instances[providerId].config) !== baseUrl)) return json(res, 400, { error: "The chosen provider address changed. Choose the provider again." });
         const rows = await fetchEndpointModelRows({ url: baseUrl, key }).catch(() => null);
-        if (!rows?.some(row => row.id === model)) return json(res, 400, { error: "The endpoint did not offer the selected model with this API key." });
-        instances.grokBuild = { driver: "grokAgent", displayName: "Grok Build", config: { grokCliEndpoint: { baseUrl, model, ...(providerId ? { providerId } : {}) } },
-          environment: { GROK_HOME: join(DATA_DIR, "providers", "grok-build-cli"), GROK_MODELS_BASE_URL: baseUrl, GROK_DEFAULT_MODEL: model, XAI_API_KEY: key } };
+        if (!rows || [model, ...models].some(id => !rows.some(row => row.id === id))) return json(res, 400, { error: "One or more selected models are not offered by the endpoint with this API key." });
+        instances.grokBuild = { driver: "grokAgent", displayName: "Grok Build", config: { grokCliEndpoint: { baseUrl, model, models, ...(providerId ? { providerId } : {}) } },
+          environment: { GROK_HOME: join(DATA_DIR, "providers", "grok-build-cli"), GROK_MODELS_BASE_URL: baseUrl, GROK_DEFAULT_MODEL: model, GROK_ENABLED_MODELS: JSON.stringify(models), XAI_API_KEY: key } };
         await persistProviderInstance("grokBuild", instances);
         await registry.refreshModels("grokBuild");
         return json(res, 200, { instances: await describeInstances() });

@@ -2,6 +2,7 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as store from "@/state/store";
+import { GrokCliEndpointSettings } from "./GrokCliEndpointSettings";
 import { BuiltInReplyWait, modelIds, originChanged, OtherOpenAiCompatServers, LmStudioServer, lmStudioBaseUrl } from "./OpenAiCompatServers";
 
 const fixture = vi.hoisted(() => ({ counting: false, values: [] as unknown[], index: 0, api: vi.fn(), track: vi.fn(), advanced: false }));
@@ -40,6 +41,21 @@ function render(instances: store.InstanceInfo[]) {
   });
   return renderToStaticMarkup(createElement(OtherOpenAiCompatServers));
 }
+
+describe("Grok Build CLI model selection", () => {
+  it("renders multiple enabled models and keeps the default separate", () => {
+    const ids = ["grok-build-latest", "grok-build-0.1", "composer-2.5"];
+    const grok = instance("grokBuild", "Grok Build", { driverKind: "grokAgent", grokCliEndpoint: { baseUrl: "https://example.test/v1", model: ids[0], models: ids.slice(0, 2) }, models: { default: ids[0], options: ids.map(id => ({ id, label: id })) } });
+    vi.stubGlobal("window", {});
+    vi.spyOn(store, "useStore").mockReturnValue({ state: { ...store.initialState, instances: [grok] }, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() });
+    const html = renderToStaticMarkup(createElement(GrokCliEndpointSettings, { instance: grok }));
+    expect(html.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(2);
+    expect(html).toContain('data-model-catalog=""');
+    expect(html).toContain('value="grok-build-latest" selected=""');
+    expect(html).toContain('value="grok-build-0.1"');
+    expect(html).not.toContain('<option value="composer-2.5"');
+  });
+});
 
 describe("other OpenAI-compatible servers", () => {
   it("lists only servers added here, by name and base URL", () => {

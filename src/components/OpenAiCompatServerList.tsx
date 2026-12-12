@@ -89,7 +89,7 @@ export function BuiltInReplyWait() {
 
 type RemoteModel = { id: string; label: string };
 
-function ModelCatalogChoices({ catalog, selected, onChange, disabled }: { catalog: RemoteModel[]; selected: string; onChange: (value: string) => void; disabled: boolean }) {
+export function ModelCatalogChoices({ catalog, selected, onChange, disabled }: { catalog: RemoteModel[]; selected: string; onChange: (value: string) => void; disabled: boolean }) {
   const [search, setSearch] = useState("");
   const ids = modelIds(selected);
   const query = search.trim().toLowerCase();

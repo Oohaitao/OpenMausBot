@@ -674,10 +674,11 @@ const nativeCliDriver = () => {
       const url = env.GROK_MODELS_BASE_URL, model = env.GROK_DEFAULT_MODEL;
       if (!url || !model || !env.XAI_API_KEY) throw new Error("Configure the Grok Build CLI endpoint and its API key.");
       const rows = await fetchEndpointModelRows({ url, key: env.XAI_API_KEY });
+      const enabled = JSON.parse(env.GROK_ENABLED_MODELS || "[]") as string[];
       const options = [...new Map(rows.flatMap(row => {
         const id = typeof row.id === "string" ? row.id : "";
         return id && id.length <= 200 && !/\s|[\x00-\x1f]/.test(id) ? [[id, { id, label: typeof row.name === "string" ? row.name : id, custom: true }] as const] : [];
-      })).values()];
+      })).values()].filter(option => !enabled.length || enabled.includes(option.id));
       if (!options.some(option => option.id === model)) throw new Error("The configured default model is not listed by this API provider.");
       const home = grokHome(env);
       mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -707,13 +708,18 @@ const nativeCliDriver = () => {
       env.GROK_MODELS_BASE_URL = own.GROK_MODELS_BASE_URL;
       env.GROK_XAI_API_BASE_URL = own.GROK_MODELS_BASE_URL;
       env.GROK_DEFAULT_MODEL = own.GROK_DEFAULT_MODEL;
+      env.GROK_ENABLED_MODELS = own.GROK_ENABLED_MODELS;
       env.GROK_HOME = own.GROK_HOME;
       delete env.GROK_MODELS_LIST_URL;
       delete env.GROK_CODE_XAI_API_KEY;
       delete env.GROK_CONFIG;
       delete env.GROK_CONFIG_PATH;
     },
-    resolveTurnModel: (model, _env, models) => model || models.default,
+    resolveTurnModel: (model, _env, models) => {
+      const chosen = model || models.default;
+      if (!models.options.some(option => option.id === chosen)) throw new Error("Choose an enabled Grok Build CLI model.");
+      return chosen;
+    },
     oneShotModel: (model, _env, models) => models.options.some(option => option.id === model) ? model : undefined,
   });
 };
