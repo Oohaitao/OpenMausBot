@@ -55,6 +55,8 @@ export interface CaptureTurn {
   execution?: { succeeded: number; failed: number };
   taskScoped?: boolean;
   longTermSources?: string[];
+  /** This turn already submitted a shared document through the native tool. */
+  sharedDocumentSubmitted?: boolean;
 }
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -151,10 +153,10 @@ export function taskCapturePrompt(input:{botName:string;turns:readonly CaptureTu
     "Every item MUST contain a short evidence quote copied verbatim from an owner's statement or the assistant's substantive result. Use kind outcome for findings reported by the assistant, including evidence read from existing knowledge. Cite any relevant actual LONG_TERM source slugs from longTermSources in references, even for private notes. Label recalled results as historical source-reported evidence, not as a new test. Observed tool counts are not independent proof. Use the language of the source. Do not invent facts. Return [] only if nothing new or corrected is worth retaining.",
     "When an existing note is corrected, use supersedes with its exact old body. Do not repeat unchanged notes.",
     ...(input.share?[
-      "The owner designated this ordinary engineering task for shared project knowledge. Set publication only on non-sensitive shareable lessons. MEDIUM_TERM for confirmed project decisions and task findings. LONG_TERM only for an owner-confirmed reusable verified method or an outcome grounded in an actual LONG_TERM page read in this task; state its limitations. DISTANT_TERM only for a synthesis of at least two distinct actual LONG_TERM sources listed below. Include references from that list. Never publish private facts or whole conversations."
+      "The owner designated this ordinary engineering task for shared project knowledge. Set publication only on non-sensitive shareable lessons. MEDIUM_TERM for confirmed project decisions and task findings. LONG_TERM only for an owner-confirmed reusable verified method or an outcome grounded in an actual LONG_TERM page read in this task; state its limitations. DISTANT_TERM only for a synthesis of at least two distinct actual LONG_TERM sources listed below. Include references from that list. Never publish private facts or whole conversations. A turn with sharedDocumentSubmitted=true has already used the document tool: keep its local notes, but do not publish it again."
     ]:[]),
     "Existing task notes:\n"+(input.notebook.trim().slice(-6000)||"(none)"),
-    ...input.turns.map(turn=>JSON.stringify({owner:clip(turn.person),assistant:turn.bot.trim().slice(0,LINE_MAX),observedTools:turn.execution??null,longTermSources:turn.longTermSources??[]})),
+    ...input.turns.map(turn=>JSON.stringify({owner:clip(turn.person),assistant:turn.bot.trim().slice(0,LINE_MAX),observedTools:turn.execution??null,longTermSources:turn.longTermSources??[],sharedDocumentSubmitted:turn.sharedDocumentSubmitted??false})),
     'Return a JSON array of up to 8 objects: {"text":"one useful task fact or lesson","kind":"fact|decision|outcome","evidence":"exact source words","supersedes":"exact old body, only when correcting", "references":["actual source slugs"]'+(input.share?', "publication":"MEDIUM_TERM|LONG_TERM|DISTANT_TERM, only when suitable"':'')+'}. No prose outside JSON.'
   ].join("\n");
 }

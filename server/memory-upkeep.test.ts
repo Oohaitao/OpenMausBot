@@ -494,6 +494,24 @@ describe("the upkeep loop", () => {
     expect(await capture("shared","A separate synthesis needs verification.",[a])).toMatchObject({taskKnowledge:[{state:"committed",layer:"MEDIUM_TERM"}]});
   });
 
+  it("keeps local notes without republishing a turn that submitted a shared document",async()=>{
+    ensureWorkspace(BOT.id);
+    const docs:Parameters<NonNullable<UpkeepDeps["publishTask"]>>[0][]=[];
+    const loop=upkeep(()=>true,{mayPublishTask:()=>true,publishTask:async input=>{docs.push(input);return {source:"default",state:"committed",requestId:input.requestId,slug:"openmausbot/memory/medium-term/"+input.requestId};}});
+    answers.push(JSON.stringify([
+      {text:"First method already documented",kind:"fact",evidence:"First method already documented",publication:"MEDIUM_TERM"},
+      {text:"New finding in another turn",kind:"fact",evidence:"New finding in another turn",publication:"MEDIUM_TERM"}
+    ]));
+    const report=await loop.capture({botId:BOT.id,threadId:"shared",turns:[
+      {person:"First method already documented",bot:"Committed.",sharedDocumentSubmitted:true},
+      {person:"New finding in another turn",bot:"Noted."}
+    ]});
+    expect(report.threadNotes).toBe(2);
+    expect(docs).toHaveLength(1);
+    expect(docs[0]!.content).toContain("New finding in another turn");
+    expect(readThreadNotes(BOT.id,"shared")).toContain("First method already documented");
+  });
+
   it("keeps the source link when a pending shared write commits on a later tick", async () => {
     ensureWorkspace(BOT.id);
     const docs:Parameters<NonNullable<UpkeepDeps["publishTask"]>>[0][]=[];

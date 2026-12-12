@@ -540,6 +540,8 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         const key=(value:string)=>threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
         for(const candidate of saved) {
           if(!candidate.publication || candidate.until || candidate.aboutUser || redactSecretsInText(candidate.text)!==candidate.text)continue;
+          // Explicit native publication already covers this turn; still keep its task-local notes.
+          if(!statedInTaskConversation(candidate,conversation.turns.filter(turn=>!turn.sharedDocumentSubmitted)))continue;
           let layer=candidate.publication;
           const refs=(candidate.references??[]).filter(ref=>known.has(ref));
           // Long-term claims without a source are only a task finding. A distant synthesis needs two actual parents.

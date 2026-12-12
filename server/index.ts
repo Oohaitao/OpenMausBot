@@ -5212,11 +5212,18 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   if (!asked || asked.peerAsk) return null;
   const observed = path.filter(message => message.kind === "activity" && message.turnId === turnId && message.tool?.itemId);
   const longTermSources=observedLongTermSources(observed);
+  const sharedDocumentSubmitted = observed.some(message => {
+    if (message.tool?.name !== "gbrain_memory" || message.tool.ok !== true) return false;
+    try {
+      return JSON.parse(message.tool.input ?? "{}").action === "document";
+    } catch { return false; }
+  });
   const execution = {succeeded: observed.filter(message => message.tool?.ok===true).length,
     failed: observed.filter(message => message.tool?.ok===false).length};
   return {
     ...(execution.succeeded+execution.failed ? {execution} : {}),
     ...(longTermSources.length?{longTermSources}:{}),
+    ...(sharedDocumentSubmitted?{sharedDocumentSubmitted}:{}),
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
     owner: !asked.sender,
