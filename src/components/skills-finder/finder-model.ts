@@ -116,7 +116,7 @@ export function skillsForLocation(
 ): WorkspaceSkillItem[] {
   switch (loc.kind) {
     case "root":
-      return [];
+      return snapshot.skills.filter(s => s.origin === "workspace");
     case "all-bots":
       return snapshot.skills.filter((s) => (s.origin === "workspace" || s.origin === "linked") && s.scope.allBots);
     case "department":

@@ -307,7 +307,7 @@ function uniqueWorkspaceName(name: string, index: Record<string, WorkspaceEntry>
   return candidate(`${suffix}-${randomUUID().slice(0, 8)}`);
 }
 
-function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
+export function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
   const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
   if (!fm) return ensureSkillFrontmatter(text, nextName);
   const fields = fm[1]!;
@@ -319,6 +319,7 @@ function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
 }
 
 export function createWorkspaceSkill(input: {
+  register?: typeof installWorkspaceSkillFolder;
   name: string;
   description?: string;
   instructions?: string;
@@ -334,7 +335,7 @@ export function createWorkspaceSkill(input: {
   const yamlDesc = /[:#[\]{}&*!|>'"%@`]/.test(description) ? JSON.stringify(description) : description;
   const body = input.instructions?.trim() || `# ${name}\n\nWrite clear instructions for how bots should perform this task.`;
   const skillMd = `---\nname: ${name}\ndescription: ${yamlDesc}\n---\n\n${body}\n`;
-  return installWorkspaceSkillFolder({
+  return (input.register ?? installWorkspaceSkillFolder)({
     source: "Created here",
     sourceKind: "created",
     files: [{ path: "SKILL.md", content: skillMd, executable: false }],
@@ -655,7 +656,7 @@ export function deleteWorkspaceSkillFile(name: string, filePath: string, dataDir
 export function copyExternalSkillToWorkspace(
   sourceId: string,
   targetScope: Partial<SkillScope>,
-  options: { dataDir?: string; home?: string; platform?: NodeJS.Platform; env?: Record<string, string | undefined> } = {},
+  options: { dataDir?: string; home?: string; platform?: NodeJS.Platform; env?: Record<string, string | undefined>; register?: typeof installWorkspaceSkillFolder } = {},
 ): WorkspaceSkillItem | { error: string } {
   const dataDir = options.dataDir ?? DATA_DIR;
   if (sourceId.startsWith("bot:")) {
@@ -672,7 +673,7 @@ export function copyExternalSkillToWorkspace(
         executable: false,
       })),
     ];
-    return installWorkspaceSkillFolder({
+    return (options.register ?? installWorkspaceSkillFolder)({
       source: "Promoted from bot",
       sourceKind: "bot",
       files,
@@ -704,7 +705,7 @@ export function copyExternalSkillToWorkspace(
       if (!bytes) return { error: "Could not read that script." };
       const scriptPath = `scripts/${disk.files[0]!}`;
       const md = buildScriptSkillMd(disk.name, [{ path: scriptPath, text: bytes.toString("utf8") }]);
-      return installWorkspaceSkillFolder({
+      return (options.register ?? installWorkspaceSkillFolder)({
         source: item.source,
         sourceKind: "linked",
         files: [
@@ -725,7 +726,7 @@ export function copyExternalSkillToWorkspace(
   if (!folderPath) return { error: "Unsupported skill source." };
   const files = readFolderFilesFromDisk(folderPath);
   if (!files.some((f) => f.path === "SKILL.md")) return { error: "No SKILL.md found in that folder." };
-  return installWorkspaceSkillFolder({
+  return (options.register ?? installWorkspaceSkillFolder)({
     source: sourceLabel,
     sourceKind,
     files,

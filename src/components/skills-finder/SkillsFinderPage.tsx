@@ -135,6 +135,19 @@ export function SkillsFinderPage({ initialBotId }: { initialBotId?: string | nul
     return () => controller.abort();
   }, [refresh]);
 
+  // Learn/share operations elsewhere use the same library. Keep an open Finder current without changing its selection.
+  useEffect(() => {
+    const controller = new AbortController();
+    const update = () => {
+      if (document.visibilityState === "visible") void fetchWorkspaceSkills(controller.signal).then(next => {
+        if (!controller.signal.aborted) setSnapshot(next);
+      }).catch(() => {});
+    };
+    const timer = window.setInterval(update, 30_000);
+    window.addEventListener("focus", update);
+    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener("focus", update); };
+  }, []);
+
   useEffect(() => {
     if (!initialBotId) return;
     const next: FinderLocation = { kind: "bot", botId: initialBotId };

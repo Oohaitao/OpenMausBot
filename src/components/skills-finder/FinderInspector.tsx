@@ -196,6 +196,9 @@ export function FinderInspector({
           </div>
         )}
 
+        {skill.id.startsWith("library:") && !skill.enabled && (
+          <p className="text-[12px] text-ink-secondary">{t("skillsFinder.libraryReviewHint")}</p>
+        )}
         {skill.origin === "computer" && (
           <div className="flex flex-col gap-2 rounded-xl border border-hairline bg-card p-3">
             <p className="text-[12px] text-ink-secondary">{t("skillsFinder.computerReadOnlyHint")}</p>

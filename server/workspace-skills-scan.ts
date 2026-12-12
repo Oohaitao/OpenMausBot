@@ -180,6 +180,15 @@ export function computerLocationSpecs(
       : "OpenClaw";
     push({ id, source: item.source, label, root: item.root, nested: item.nested, bundled: item.bundled });
   }
+  push({ id: "antigravity", source: "agents", label: "Antigravity", root: join(home, ".gemini", "antigravity", "skills"), nested: true });
+  push({ id: "antigravity-builtin", source: "agents", label: "Antigravity built-in (engine-specific)", root: join(home, ".gemini", "antigravity-cli", "builtin", "skills"), nested: true });
+  push({ id: "antigravity-contrib", source: "agents", label: "Antigravity contributed skills", root: join(home, ".gemini", "antigravity-cli", "builtin", "contrib", "skills"), nested: true });
+  push({ id: "gemini", source: "agents", label: "Gemini CLI", root: join(home, ".gemini", "skills"), nested: true });
+  push({ id: "grok-build", source: "agents", label: "Grok Build CLI", root: join(env.GROK_HOME || join(home, ".grok"), "skills"), nested: true });
+  if (env.OMB_DATA_DIR) push({ id: "grok-build-api", source: "agents", label: "Grok Build API CLI", root: join(env.OMB_DATA_DIR, "providers", "grok-build-cli", "skills"), nested: true });
+  push({ id: "codex-system", source: "codex", label: "Codex built-in (engine-specific)", root: join(home, ".codex", "skills", ".system") });
+  const bundled = env.OMB_SKILLS_DIR || (home === homedir() ? join(process.cwd(), "skills") : undefined);
+  if (bundled) push({ id: "openmausbot-bundled", source: "local", label: "OpenMausBot built-in", root: bundled });
   push({ id: "agents", source: "agents", label: "Agents (~/.agents)", root: join(home, ".agents", "skills"), nested: true });
   push({ id: "cursor", source: "cursor", label: "Cursor", root: join(home, ".cursor", "skills"), nested: true });
   return specs;

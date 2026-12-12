@@ -14884,6 +14884,7 @@
   "devicesPage.network.turnOn": "Turn on",
   "devicesPage.access.createLink": "Create invite link",
   "sidebar.nav.skills": "Skill Finder",
+  "skillsFinder.libraryReviewHint": "This registered skill is disabled. Review its files and turn it on to share it within its assigned scope. Edits retain the previous version and disable the new one until enabled.",
   "skillsFinder.title": "Skill Finder",
   "skillsFinder.sidebarAria": "Skill folders",
   "skillsFinder.breadcrumbAria": "Folder path",

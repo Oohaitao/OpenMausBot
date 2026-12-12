@@ -7,8 +7,9 @@ import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR, type AppConfig } from "./config.ts";
-import { githubSkillOriginSchema, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder } from "./skill-folder.ts";
+import { githubSkillOriginSchema, prepareSkillFolder, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type SkillFolderFile } from "./skill-folder.ts";
 import { entryExistsWithoutFollowing } from "./skill-storage.ts";
+import type { SkillSourceKind } from "../shared/workspace-skills.ts";
 import type { GitHubSkillOrigin } from "../shared/skill-import.ts";
 import { disableModelInvocationFromSkillMd, isSkillName, parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import type { SkillPackageStamp } from "./skills.ts";
@@ -142,6 +143,7 @@ export function renderSkillInstructions(
 export type LibraryReviewState = "approved" | "disabled";
 
 export interface SkillLibraryEntry {
+  finder?: { sourceKind: SkillSourceKind; plugin?: { name: string; version?: string } };
   name: string;
   description: string;
   source: string;
@@ -193,6 +195,7 @@ export interface LibrarySkillListing {
 }
 
 const skillLibraryEntrySchema = z.object({
+  finder: z.object({ sourceKind: z.enum(["claudeCode", "hermes", "codex", "openclaw", "agents", "cursor", "github", "local", "created", "linked", "bot"]), plugin: z.object({ name: z.string(), version: z.string().optional() }).optional() }).optional(),
   name: z.string(),
   description: z.string(),
   source: z.string(),
@@ -355,15 +358,15 @@ export function librarySkillOptOuts(botId: string, dataDir: string = DATA_DIR): 
   return noLibraryOptOuts(path, "not a list of skill names");
 }
 
-export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean): void {
+export function setLibrarySkillOptOut(botId: string, name: string, optedOut: boolean, dataDir = DATA_DIR): void {
   if (!isSkillName(name)) return;
-  const path = libraryOptOutPath(botId, DATA_DIR);
+  const path = libraryOptOutPath(botId, dataDir);
   if (!path) return;
-  const names = new Set(librarySkillOptOuts(botId));
+  const names = new Set(librarySkillOptOuts(botId, dataDir));
   if (names.has(name) === optedOut) return;
   if (optedOut) names.add(name);
   else names.delete(name);
-  mkdirSync(join(DATA_DIR, "skill-state", botId), { recursive: true, mode: 0o700 });
+  mkdirSync(join(dataDir, "skill-state", botId), { recursive: true, mode: 0o700 });
   writeFileAtomic(path, `${JSON.stringify([...names].sort(), null, 2)}\n`, { mode: 0o600 });
 }
 
@@ -464,6 +467,7 @@ export function listLibrarySkills(root: string = skillsLibraryRoot()): LibrarySk
 }
 
 export function installLibrarySkill(input: {
+  finder?: SkillLibraryEntry["finder"];
   name: string;
   description?: string;
   instructions: string;
@@ -499,6 +503,7 @@ export function installLibrarySkill(input: {
   }
   const tags = input.tags?.length ? input.tags : parsed.tags;
   const entry: SkillLibraryEntry = {
+    ...(input.finder ? { finder: input.finder } : {}),
     name: input.name,
     description: input.description?.trim() || parsed.description,
     source: input.source,
@@ -889,6 +894,39 @@ export function updateLibrarySkill(input: {
   writeSkillLibraryIndex(root, index);
   skillLibraryEvents.emit("invalidate", { kind: "update", name: input.name });
   return librarySkillListing(root, next);
+}
+
+/** Finder edits use the same reviewed library entry and keep the previous folder as a version. */
+export function replaceFinderLibraryFolder(name: string, files: readonly SkillFolderFile[], root = skillsLibraryRoot()): LibrarySkillListing | { error: string } {
+  const state = readSkillLibraryIndexState(root);
+  if ("error" in state) return state;
+  const entry = state.index[name];
+  if (!entry?.finder || !libraryContentMatches(root, entry)) return { error: "Only intact Finder-registered skills can be edited here." };
+  const prepared = prepareSkillFolder(files);
+  if ("error" in prepared) return prepared;
+  if (prepared.parsed.name !== name || prepared.skipped.length) return { error: "Keep the registered skill name and supported file paths." };
+  const directory = librarySkillDirectory(root, name), staged = join(root, "skills", `.edit-${name}-${randomUUID()}`);
+  const archive = join(root, "archive", "versions", `${name}.${entry.sha256}.${randomUUID()}`);
+  let archived = false, replaced = false;
+  try {
+    writeSkillFolder(staged, prepared.skillMd, prepared.files);
+    const filesSha256 = skillFolderDigest(staged, prepared.files.map(file => file.path), { remember: false });
+    if (!filesSha256) throw new Error("Could not verify the edited folder.");
+    mkdirSync(dirname(archive), { recursive: true, mode: 0o700 });
+    renameSync(directory, archive); archived = true;
+    renameSync(staged, directory); replaced = true;
+    const next: SkillLibraryEntry = { ...entry, description: prepared.parsed.description, sha256: sha256Hex(prepared.skillMd),
+      files: prepared.files.map(file => file.path), filesSha256, warnings: prepared.warnings, reviewState: "disabled", importedAt: new Date().toISOString(),
+      license: prepared.parsed.license, compatibility: prepared.parsed.compatibility, tags: prepared.parsed.tags };
+    writeSkillLibraryIndex(root, { ...state.index, [name]: next });
+    skillLibraryEvents.emit("invalidate", { kind: "update", name });
+    return librarySkillListing(root, next);
+  } catch (error) {
+    if (replaced) rmSync(directory, { recursive: true, force: true });
+    if (archived) renameSync(archive, directory);
+    rmSync(staged, { recursive: true, force: true });
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** Bytes move to the write-once archive before the index entry goes; they are never deleted. */

@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import type { AppConfig } from "../config.ts";
+import { skillsLibraryEnabled } from "../skill-library.ts";
+import { finderLibrary } from "../finder-library.ts";
 import { pluginSkills, readPluginUpload, reviewPlugin, withoutPluginFiles } from "../plugin-folder.ts";
 import { fetchSkillFromSource, skillImportToken } from "../skill-fetch.ts";
 import { SKILL_FOLDER_LIMITS, type SkillFolderFile } from "../skill-folder.ts";
@@ -55,7 +57,7 @@ const uploadedFileSchema = z.object({
 const PLUGIN_CHANGED = "The plugin changed after you reviewed it. Review it again.";
 
 export interface WorkspaceSkillsRouteDeps {
-  store: Pick<Store, "bots" | "bot">;
+  store: Pick<Store, "bots" | "bot" | "patchBot">;
   team: boolean;
   localAvailable: boolean;
   cloudHome?: boolean;
@@ -66,6 +68,8 @@ export interface WorkspaceSkillsRouteDeps {
 
 export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): RouteHandler {
   const { store, team, localAvailable, cloudHome, cfg, teamComputers, dataDir } = deps;
+  const library = cfg && skillsLibraryEnabled(cfg) ? finderLibrary(store, dataDir) : undefined;
+  const register = library?.register ?? installWorkspaceSkillFolder;
 
   return async ({ req, res, url, path, method, json, readBody, auth }) => {
     if (!path.startsWith("/api/workspace-skills")) return PASS;
@@ -74,7 +78,9 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
       let teamList: readonly TeamComputerRecord[] = [];
       try { teamList = teamComputers?.() ?? []; } catch {}
       const devices = listSkillDevices(store.bots, { cfg, localAvailable, cloudHome, teamComputers: teamList });
-      return json(res, 200, listWorkspaceSkillsSnapshot(store.bots, { dataDir, localAvailable, devices }));
+      const snapshot = listWorkspaceSkillsSnapshot(store.bots, { dataDir, localAvailable, devices });
+      const registered = library?.items() ?? [];
+      return json(res, 200, { ...snapshot, skills: [...registered, ...snapshot.skills.filter(item => item.origin !== "workspace" || !registered.some(skill => skill.name === item.name))] });
     }
 
     if (path === "/api/workspace-skills/create" && method === "POST") {
@@ -85,7 +91,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         scope: scopeSchema.optional(),
       }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide a valid skill name." });
-      const created = createWorkspaceSkill({ ...parsed.data, dataDir });
+      const created = createWorkspaceSkill({ ...parsed.data, dataDir, register });
       if ("error" in created) return json(res, 422, { error: created.error });
       return json(res, 201, { skill: created });
     }
@@ -112,7 +118,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         const installed = [];
         const errors: string[] = [];
         for (const { label, ...skill } of skills) {
-          const result = installWorkspaceSkillFolder({ ...skill, scope, autoEnableClean: true, renameOnCollision: true, dataDir });
+          const result = register({ ...skill, scope, autoEnableClean: true, renameOnCollision: true, dataDir });
           if ("error" in result) errors.push(label ? `${label}: ${result.error}` : result.error);
           else installed.push(result);
         }
@@ -133,7 +139,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
           return true;
         }
         const { name, version } = plugin.manifest;
-        const alreadyAdded = isPluginInstalled(name, dataDir);
+        const alreadyAdded = isPluginInstalled(name, dataDir) || Boolean(library?.items().some(skill => skill.plugin?.name === name));
         if (pluginDigest === undefined) {
           // An app from before plugins shows only `errors`.
           json(res, 200, { skills: [], errors: ["This is a plugin. Review it before adding it."], plugin: reviewPlugin(plugin, alreadyAdded) });
@@ -191,7 +197,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
 
       if (text?.trim()) {
         const wrapped = ensureSkillFrontmatter(text, filename || "new-skill");
-        const installed = installWorkspaceSkillFolder({
+        const installed = register({
           source: filename || "Pasted skill",
           sourceKind: "local",
           files: [{ path: "SKILL.md", content: wrapped, executable: false }],
@@ -214,9 +220,9 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         move: z.boolean().optional(),
       }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Invalid copy request." });
-      const copied = copyExternalSkillToWorkspace(parsed.data.sourceId, parsed.data.scope, { dataDir });
+      const copied = copyExternalSkillToWorkspace(parsed.data.sourceId, parsed.data.scope, { dataDir, register });
       if ("error" in copied) return json(res, 422, { error: copied.error });
-      if (parsed.data.move && parsed.data.sourceId.startsWith("bot:")) {
+      if (parsed.data.move && parsed.data.sourceId.startsWith("bot:") && (!library || copied.enabled)) {
         const [, botId, name] = parsed.data.sourceId.split(":");
         if (botId && name) removeSkill(botId, name);
       }
@@ -230,7 +236,8 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         scope: scopeSchema.optional(),
       }).safeParse(await readBody(req));
       if (!parsed.success) return json(res, 400, { error: "Provide a folder path." });
-      const added = addLinkedSkillFolder(parsed.data.path, parsed.data.scope, dataDir);
+      // Linked folders discover candidates; sharing is a deliberate registration in the library.
+      const added = addLinkedSkillFolder(parsed.data.path, library ? { allBots: false, departments: [], bots: [] } : parsed.data.scope, dataDir);
       if ("error" in added) return json(res, 422, { error: added.error });
       return json(res, 201, { folder: added });
     }
@@ -245,7 +252,7 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
           label: z.string().min(1).max(80).optional(),
         }).safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Invalid linked folder update." });
-        const updated = updateLinkedSkillFolder(id, parsed.data, dataDir);
+        const updated = updateLinkedSkillFolder(id, library ? { label: parsed.data.label } : parsed.data, dataDir);
         if ("error" in updated) return json(res, 404, { error: updated.error });
         return json(res, 200, { folder: updated });
       }
@@ -263,11 +270,15 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         const parsed = z.object({ botId: z.string().min(1), enabled: z.boolean() }).safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Invalid plugin update." });
         if (!store.bot(parsed.data.botId)) return json(res, 404, { error: "No such bot." });
-        if (!togglePluginForBot(name, parsed.data.botId, parsed.data.enabled, dataDir)) return json(res, 404, { error: "No such plugin." });
+        const registered = library?.items().filter(skill => skill.plugin?.name === name) ?? [];
+        for (const skill of registered) library!.toggle(skill.name, parsed.data.botId, parsed.data.enabled);
+        if (!togglePluginForBot(name, parsed.data.botId, parsed.data.enabled, dataDir) && !registered.length) return json(res, 404, { error: "No such plugin." });
         return json(res, 200, { ok: true });
       }
       if (method === "DELETE") {
-        if (!deletePlugin(name, dataDir)) return json(res, 404, { error: "No such plugin." });
+        const registered = library?.items().filter(skill => skill.plugin?.name === name) ?? [];
+        for (const skill of registered) { const removed = library!.remove(skill.name); if ("error" in removed) return json(res, 422, removed); }
+        if (!deletePlugin(name, dataDir) && !registered.length) return json(res, 404, { error: "No such plugin." });
         return json(res, 200, { ok: true });
       }
     }
@@ -278,25 +289,26 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
       if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       if (method === "GET") {
         const filePath = url.searchParams.get("path") || "SKILL.md";
-        const content = readSkillItemFile(id, filePath, { dataDir });
+        const file = id.startsWith("library:") ? library?.files(id.slice(8))?.find(file => file.path === filePath) : undefined;
+        const content = id.startsWith("library:") ? (file ? Buffer.from(file.content).toString("utf8") : null) : readSkillItemFile(id, filePath, { dataDir });
         if (content === null) return json(res, 404, { error: "File not found." });
         return json(res, 200, { path: filePath, content });
       }
       if (method === "PUT") {
-        if (!id.startsWith("ws:")) return json(res, 403, { error: "Only workspace skills can be edited in place." });
+        if (!id.startsWith("ws:") && !(library && id.startsWith("library:"))) return json(res, 403, { error: "Only workspace skills can be edited in place." });
         const parsed = z.object({
           path: z.string().min(1).max(260),
           content: z.string().max(SKILL_FOLDER_LIMITS.fileBytes),
         }).safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Invalid file update." });
-        const updated = writeWorkspaceSkillFile(id.slice(3), parsed.data.path, parsed.data.content, dataDir);
+        const updated = id.startsWith("library:") ? library!.edit(id.slice(8), parsed.data.path, parsed.data.content) : writeWorkspaceSkillFile(id.slice(3), parsed.data.path, parsed.data.content, dataDir);
         if ("error" in updated) return json(res, 422, { error: updated.error });
         return json(res, 200, { skill: updated });
       }
       if (method === "DELETE") {
-        if (!id.startsWith("ws:")) return json(res, 403, { error: "Only workspace skill files can be deleted." });
+        if (!id.startsWith("ws:") && !(library && id.startsWith("library:"))) return json(res, 403, { error: "Only workspace skill files can be deleted." });
         const filePath = url.searchParams.get("path") || "";
-        const updated = deleteWorkspaceSkillFile(id.slice(3), filePath, dataDir);
+        const updated = id.startsWith("library:") ? library!.edit(id.slice(8), filePath, null) : deleteWorkspaceSkillFile(id.slice(3), filePath, dataDir);
         if ("error" in updated) return json(res, 422, { error: updated.error });
         return json(res, 200, { skill: updated });
       }
@@ -308,12 +320,20 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
       if (id === null) return json(res, 400, { error: SKILL_NAME_UNREADABLE });
       const parsed = z.object({ scope: scopeSchema.optional() }).safeParse(await readBody(req).catch(() => ({})));
       const targetScope = parsed.success ? parsed.data.scope : undefined;
+      if (id.startsWith("library:") && library) {
+        const item = library.get(id.slice(8));
+        const files = item && library.files(item.name);
+        if (!item || !files) return json(res, 404, { error: "Library skill not found." });
+        const copy = library.duplicate(item.name, targetScope);
+        if ("error" in copy) return json(res, 422, copy);
+        return json(res, 200, { skill: copy });
+      }
       if (id.startsWith("ws:")) {
         const copy = duplicateWorkspaceSkill(id.slice(3), targetScope, dataDir);
         if ("error" in copy) return json(res, 422, { error: copy.error });
         return json(res, 201, { skill: copy });
       }
-      const copy = copyExternalSkillToWorkspace(id, targetScope ?? { allBots: true, departments: [], bots: [] }, { dataDir });
+      const copy = copyExternalSkillToWorkspace(id, targetScope ?? { allBots: true, departments: [], bots: [] }, { dataDir, register });
       if ("error" in copy) return json(res, 422, { error: copy.error });
       return json(res, 201, { skill: copy });
     }
@@ -331,6 +351,15 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
         }).safeParse(await readBody(req));
         if (!parsed.success) return json(res, 400, { error: "Invalid skill update." });
 
+        if (id.startsWith("library:") && library) {
+          const name = id.slice(8), item = library.get(name);
+          if (!item) return json(res, 404, { error: "Library skill not found." });
+          if (parsed.data.rename !== undefined) { const result = library.rename(name, parsed.data.rename); if ("error" in result) return json(res, 422, result); return json(res, 200, { skill: result }); }
+          if (parsed.data.scope) { const result = library.scopeTo(name, parsed.data.scope); if ("error" in result) return json(res, 422, result); }
+          if (parsed.data.enabled !== undefined) { const result = library.enable(name, parsed.data.enabled); if ("error" in result) return json(res, 422, result); }
+          if (parsed.data.botToggle) { const result = library.toggle(name, parsed.data.botToggle.botId, parsed.data.botToggle.enabled); if ("error" in result) return json(res, 422, result); }
+          return json(res, 200, { skill: library.get(name) });
+        }
         if (id.startsWith("ws:")) {
           const updated = updateWorkspaceSkill(id.slice(3), parsed.data, dataDir);
           if ("error" in updated) return json(res, 422, { error: updated.error });
@@ -357,6 +386,11 @@ export function createWorkspaceSkillsRoutes(deps: WorkspaceSkillsRouteDeps): Rou
       }
 
       if (method === "DELETE") {
+        if (id.startsWith("library:") && library) {
+          const result = library.remove(id.slice(8));
+          if ("error" in result) return json(res, 422, result);
+          return json(res, 200, result);
+        }
         if (id.startsWith("ws:")) {
           const removed = deleteWorkspaceSkill(id.slice(3), dataDir);
           if ("error" in removed) return json(res, 404, { error: removed.error });

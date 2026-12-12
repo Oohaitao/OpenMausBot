@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, beforeEach } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AppConfig } from "./config.ts";
@@ -307,4 +307,39 @@ describe("renaming a shared skill's audience", () => {
       library.setLibrarySkillEveryBot(name, false);
     }
   });
+});
+
+it("registers Finder imports in the existing library, shares scopes without duplicate folders, and archives edits", async () => {
+  const { finderLibrary } = await import("./finder-library.ts");
+  const { createWorkspaceSkillsRoutes } = await import("./routes/workspace-skills.ts");
+  const { callRoute } = await import("./routes/call-route.ts");
+  const { readWorkspaceIndex } = await import("./workspace-skills.ts");
+  const dataDir = mkdtempSync(join(tmpdir(), "omb-finder-unified-")), root = library.skillsLibraryRoot(dataDir);
+  const bots = [{ id: "finder-a", name: "A", assignedSkills: [] as string[] }, { id: "finder-b", name: "B", assignedSkills: [] as string[] }];
+  const store = { bots, bot: (id: string) => bots.find(b => b.id === id), patchBot: (id: string, patch: { assignedSkills: string[] }) => Object.assign(bots.find(b => b.id === id)!, patch) } as never;
+  const host = finderLibrary(store, dataDir);
+  library.installLibrarySkill({ name: "already-shared", instructions: SKILL("already-shared"), source: "learn:test", reviewState: "approved", root });
+  library.setLibrarySkillEveryBot("already-shared", true, root);
+  expect(host.get("already-shared")).toMatchObject({ id: "library:already-shared", enabled: true, scope: { allBots: true } });
+  const routes = createWorkspaceSkillsRoutes({ store, cfg: { features: { skillsLibrary: true } } as AppConfig, team: false, localAvailable: false, dataDir });
+  const send = (method: string, path: string, body?: unknown) => callRoute(routes, { method, path, body, auth: { kind: "loopback", scopes: ["admin", "client"] } });
+  const input = { text: SKILL("finder-import"), scope: { allBots: false, bots: [bots[0].id], departments: [] } };
+  expect((await send("POST", "/api/workspace-skills/import", input)).status).toBe(201);
+  expect(host.get("finder-import")).toMatchObject({ enabled: false, scope: { allBots: false, bots: [bots[0].id] } });
+  expect((await send("PATCH", "/api/workspace-skills/item/library%3Afinder-import", { enabled: true })).status).toBe(200);
+  expect(library.librarySkillsForBot(bots[0], bots[0].assignedSkills, new Set(), dataDir).map(s => s.name)).toContain("finder-import");
+  expect(library.librarySkillsForBot(bots[1], bots[1].assignedSkills, new Set(), dataDir).map(s => s.name)).not.toContain("finder-import");
+  expect((await send("POST", "/api/workspace-skills/import", { ...input, scope: { allBots: false, bots: [bots[1].id] } })).status).toBe(201);
+  expect(host.get("finder-import")?.scope.bots).toEqual(bots.map(b => b.id));
+  expect(Object.keys(library.readSkillLibraryIndex(root)).sort()).toEqual(["already-shared", "finder-import"]);
+  expect(readWorkspaceIndex(dataDir)).toEqual({});
+  expect((await send("PUT", "/api/workspace-skills/item/library%3Afinder-import/file", { path: "SKILL.md", content: SKILL("finder-import", "Updated instructions.") })).status).toBe(200);
+  expect(host.get("finder-import")?.enabled).toBe(false);
+  expect(readdirSync(join(root, "archive", "versions"))).toHaveLength(1);
+  expect((await send("GET", "/api/workspace-skills/item/library%3Afinder-import/file")).body.content).toContain("Updated instructions.");
+  expect((await send("PATCH", "/api/workspace-skills/item/library%3Afinder-import", { enabled: true })).status).toBe(200);
+  expect((await send("PATCH", "/api/workspace-skills/item/library%3Afinder-import", { botToggle: { botId: bots[1].id, enabled: false } })).status).toBe(200);
+  expect(library.librarySkillsForBot(bots[1], bots[1].assignedSkills, new Set(), dataDir).map(s => s.name)).not.toContain("finder-import");
+  const snapshot = await send("GET", "/api/workspace-skills");
+  expect((snapshot.body.skills as {id:string}[]).map(s => s.id)).toEqual(expect.arrayContaining(["library:already-shared", "library:finder-import"]));
 });

@@ -14757,5 +14757,6 @@
   "app.liveHeld.tooManyFiles": "這個頁面已停止更新：它的資料夾檔案太多。",
   "app.liveHeld.noIndex": "這個頁面已停止更新：它的資料夾沒有 index.html。",
   "app.liveHeld.missing": "這個頁面已停止更新：它的資料夾已被移動或刪除。",
-  "app.liveHeld.told": "已請 {bot} 修正。"
+  "app.liveHeld.told": "已請 {bot} 修正。",
+  "skillsFinder.libraryReviewHint": "此註冊技能尚未啟用。檢查技能檔案後開啟，即可在已分配範圍內共享。修改會保留舊版本，新版本需啟用後生效。"
 }
