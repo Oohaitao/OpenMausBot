@@ -1007,7 +1007,7 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 
 ### 12.51 P09 上游源码集中合并（2026-12-12，用户确认）
 
-**负责人：Codex。状态：INTEGRATED_BUILD_OK（已合并构建，待正式业务验收）。** 本节为上游融合的最新执行口径，覆盖此前关于 Grok 默认 AGY、能力中心归属、X-Brain 及移动端范围的冲突描述。P01～P08 原台账、业务证据及尚未完成的交付继续有效；共享成果一次验收，不重复开发或计数。
+**负责人：Codex。状态：DEPLOYED_PARTIAL_ACCEPTANCE（已正式部署，真实联调部分通过）。** 本节为上游融合的最新执行口径，覆盖此前关于 Grok 默认 AGY、能力中心归属、X-Brain 及移动端范围的冲突描述。P01～P08 原台账、业务证据及尚未完成的交付继续有效；共享成果一次验收，不重复开发或计数。
 
 #### 合并边界与架构
 
@@ -1046,14 +1046,23 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 | 编号 | 集中任务 | 真实完成条件 | 当前状态 |
 |---|---|---|---|
 | P09-01 | 上游源码及依赖统一合并 | 固定上游版本/SHA，记录实际分叉、差异和冲突；完整继承上述通用模块，消除依赖与构建冲突，不重复实现 | CODE_DONE（v0.1.204，Git 冲突 41/41；依赖、前后端、伴侣及 Linux SDK 构建通过） |
-| P09-02 | 自研业务融合与冲突解决 | 保留双市场、GBrain、能力库、预算、配置、数据、专业页面及历史；所有 Agent 公共能力独立可用，X-Brain 不恢复 | CODE_DONE（编译通过，实际业务回归待完成） |
-| P09-03 | 通用能力真实联调 | Codex/AGY/Grok Build 原生任务和实际回执；普通非团队 Agent 直接使用 Skills、插件、MCP 及执行能力；实际可用第三方端点（如已配置 SubAPI）新增/模型发现或手动配置/推理；脚本 Skill 与零 Token 自动化真实运行，保留真实未授权或不可用状态 | CODE_DONE（全 Agent 工具目录与三引擎配置通过，真实调用待验收） |
-| P09-04 | 通用界面及移动端融合 | 已登录 Web 实际操作 Skills/插件/MCP/Providers/应用/Activity，Telegram 群组与官方手机客户端连接 Home、任务状态和应用入口；保留两市场专业菜单及机器人布局；无客户端/账号时只记录实际未验收项 | CODE_DONE（页面及伴侣源码构建通过，实际页面、客户端待验收） |
-| P09-05 | 构建、提交、部署和联合验收 | 必要构建、最小真实业务回归、GitHub main 提交、Home 正式部署，验证原有双市场历史研究/回放/GBrain/任务；记录实际合并 SHA、运行版本、回执及剩余缺口，不以编译通过或文档代替完成 | IN_PROGRESS（提交部署及真实业务联调） |
+| P09-02 | 自研业务融合与冲突解决 | 保留双市场、GBrain、能力库、预算、配置、数据、专业页面及历史；所有 Agent 公共能力独立可用，X-Brain 不恢复 | DEPLOYED（双市场历史研究、GBrain、配置及旧数据读回通过；完整业务验收未闭合） |
+| P09-03 | 通用能力真实联调 | Codex/AGY/Grok Build 原生任务和实际回执；普通非团队 Agent 直接使用 Skills、插件、MCP 及执行能力；实际可用第三方端点（如已配置 SubAPI）新增/模型发现或手动配置/推理；脚本 Skill 与零 Token 自动化真实运行，保留真实未授权或不可用状态 | PARTIAL_ACCEPTANCE（Codex 和已配置第三方 Grok API 真实 Skills 读取通过；AGY 原有审批待用户决定；Grok Build 未登录） |
+| P09-04 | 通用界面及移动端融合 | 已登录 Web 实际操作 Skills/插件/MCP/Providers/应用/Activity，Telegram 群组与官方手机客户端连接 Home、任务状态和应用入口；保留两市场专业菜单及机器人布局；无客户端/账号时只记录实际未验收项 | DEPLOYED（Web 产物、公网及应用/Skills 接口通过；已登录浏览器、手机和 Telegram 待验收） |
+| P09-05 | 构建、提交、部署和联合验收 | 必要构建、最小真实业务回归、GitHub main 提交、Home 正式部署，验证原有双市场历史研究/回放/GBrain/任务；记录实际合并 SHA、运行版本、回执及剩余缺口，不以编译通过或文档代替完成 | DEPLOYED_PARTIAL_ACCEPTANCE（已合并提交和正式部署，真实验收剩余项见下） |
 
 执行前 `git fetch origin main` 并读取根 AGENTS.md，确认并行任务最新改动。依据实际 upstream 目标进行一次集中集成、构建、提交、部署与联调，不要求用户逐项发送继续。不重复建设 CLI、MCP、插件、Skills、权限、数据库、记忆及调度框架。以本节为 P09 唯一进度台账；涉及 P01～P08 的实际交付同步原编号状态，不新增重复台账。完成时列明真实冲突数、涉及文件/行数、上游及 main SHA、被保留的自研差异、正式服务版本与业务回执；没有 Grok Build 付费资格或实际第三方端点/手机客户端时不得伪造运行成功。
 
-**2026-12-12 Home 合并证据：** 基线 `712bec7c4094a030b55cb4b4ab2131688272104d`，上游稳定版 `v0.1.204` / `13e23f8e82a80d8d22c9dab1f092b9985a1b3555`，共同祖先 `5b4db98d91bca0a77480658b9e086a0cee52f7f6`，自研独有 314 / 上游独有 1291 提交；初始合并 4283 文件 +403680/-121644 行，41 个冲突全部处理。TypeScript Web、server、phone protocol、Vite、server bundle、companion bundle、Linux native SDK 均通过。既有路由/配置/记忆/Skills及应用回归303通过1跳过；工具目录64通过。为保留自研 workflow 和 execution_intent，通用工具目录 default 66589 bytes、non-chief 58055 bytes、full 84715 bytes（实测后重设2%预算基线，Gemini 56000-byte fitted limit 不提高）。普通与量化 Agent 目录均可发现公共工具与 codex/agy/grokBuild，量化仍按现有角色范围。未调用真实 Grok Build、第三方 API 或手机客户端，不将其记为完成。原 Python 量化源码无差异，不迁移业务数据库；不启用 Phone Harness、不恢复 X-Brain。Web 构建单次使用6GB堆内存。
+**2026-12-12 Home 合并证据：** 基线 `712bec7c4094a030b55cb4b4ab2131688272104d`，上游稳定版 `v0.1.204` / `13e23f8e82a80d8d22c9dab1f092b9985a1b3555`，共同祖先 `5b4db98d91bca0a77480658b9e086a0cee52f7f6`，自研独有 314 / 上游独有 1291 提交；初始合并 4283 文件 +403680/-121644 行，41 个冲突全部处理。TypeScript Web、server、phone protocol、Vite、server bundle、companion bundle、Linux native SDK 均通过。既有路由/配置/记忆/Skills及应用回归303通过1跳过；工具目录64通过。为保留自研 workflow 和 execution_intent，通用工具目录 default 66589 bytes、non-chief 58055 bytes、full 84715 bytes（实测后重设2%预算基线，Gemini 56000-byte fitted limit 不提高）。普通与量化 Agent 目录均可发现公共工具与 codex/agy/grokBuild，量化仍按现有角色范围。构建时尚未调用真实 Grok Build、第三方 API 或手机客户端；后续部署证据见下。原 Python 量化源码无差异，不迁移业务数据库；不启用 Phone Harness、不恢复 X-Brain。Web 构建单次使用6GB堆内存。
+
+**2026-12-12 Home 正式部署与实际业务回执：**
+
+- 双父合并提交 `ac4dd6314995b37013aa2b847b8fc75e5db0a503` 已推送 main；最终 4289 文件 +403763/-121672 行，运行版本 `0.1.204`，部署标记为该源码 SHA。部署前 13 Agent、579 个历史任务，无忙任务；旧运行产物和原数据快照已保存至 Home `native/backups/p09-ac4dd6314-20261212132456`，未执行 registry 格式3迁移。部署后 6 个服务 active，公网入口 HTTP 200，CLI doctor 返回 ok / 5 available engines。
+- 实际发现量化账户接口 502，根因是 Home 重启后 Docker IP 漂移，旧 PostgreSQL/Redis/ClickHouse 地址失效；备份原 quant.env 后仅修正 9 项现有连接配置为宿主机固定端口 PostgreSQL 15432、Redis 16379、ClickHouse HTTP 18123，保留原凭据、数据库、账户及交易设置。PostgreSQL 真实只读连接、Redis PING、ClickHouse SELECT 1 通过；重启量化四服务后无新的连接拒绝/HTTP500/Traceback。
+- 双市场账户及角色接口均 200，各1账户和6专业角色；CRYPTO 历史研究列表30条（12完成、17失败、1取消），真实已完成任务 `1d29772b-5434-4f86-9547-014a280f065c` 详情200；US_EQUITY 列表14条（6完成、8失败），历史任务 `be8ca9b6-d33d-49e4-b06e-f6abddab4e5d` 详情200。列表数量为接口返回页，不等于全库83任务（30完成、52失败、1取消）；实验库36条（28完成、8失败）。本次读取既有真实实验/回放字段，不声称重跑回测或执行实盘。
+- GBrain 实际检索返回18项、7066/8192 token，0.61s、degraded=false；长/远期页面分别2/1；能力发现 complete=true、writeEnabled=true。Skills 库接口200（2项），本地应用3项；插件连接0、MCP 自定义服务器0、例程0、配对手机0。没有启用 Phone Harness 或恢复 X-Brain；旧独立系统应用入口不再返回。
+- 真实已配置第三方 Grok API（不是新建 SubAPI）：非 Chief 新闻 Agent 新线程 `8b08bd4f-446d-4ddc-8a45-da4716096613` 完成，数据库工具回执 `9b281221-b4e7-40b2-be9d-0b5325434a4c` agents_skills_list ok=true，0技能。Codex 非 Chief 研究 Agent 新线程 `795f8e43-3785-47dd-a206-97e96d6a0019` 完成，回执 `72d88c25-ee5e-418d-840d-6f605db16d96` skills_list ok=true，返回已验证工作流 check-python-source-syntax-in-the。AGY 分析 Agent 真实线程 `87fad316-279c-4e40-975d-4107864d0e2b` 已到 MCP skills_list 审批，尚未执行完成；保留原有审批，不自行批准、绕过或重派。Grok Build 原生 SDK 1.5.3 实际加载且供应商目录6模型，authenticated=false，需用户有效登录/资格后验收。Codex/AGY 账户可用，目录分别16/8模型。
+- 剩余联合验收：Grok Build 登录后原生任务；AGY 等待现有审批决定；非专业普通 Agent 真实任务（当前13实例均为专业角色或总管）；新自定义端点配置和真实 SubAPI（当前无明确 SubAPI 实例证据）；实际外部 MCP/插件、Script Skill/零 Token 例程、已登录浏览器、Telegram/官方手机真实连接；实际完整研究/回放重跑。上述未验收不伪报，不增加无用框架、权限或交易动作。
 
 ## 13. 验收标准
 
