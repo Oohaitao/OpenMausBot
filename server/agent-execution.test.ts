@@ -67,6 +67,22 @@ it("does not infer a provider from the OpenAI-compatible protocol; fallback uses
   expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_account_unavailable" });
 });
 
+it("honors an explicit Grok Build tier even when unavailable and records configured fallback", () => {
+  const deps = fixture();
+  const native = { instanceId: "grokBuild", model: "grok-4.7" };
+  deps.config.engines.grokBuild.normal = native;
+  deps.instances.set(native.instanceId, { instanceId: native.instanceId, driverKind: "grokAgent", enabled: true, models: { default: native.model, options: [{ id: native.model, label: native.model }] } } as ProviderInstance);
+  deps.snapshots.set(native.instanceId, { state: "available", authenticated: true });
+  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "grokBuild", selection: native });
+  deps.snapshots.set(native.instanceId, { state: "available", authenticated: false });
+  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "agy", preferredEngine: "grokBuild", fallbackFrom: "grokBuild" });
+  expect(resolveExecutionPlan(grok, { needsCode: true, taskType: "python" }, deps)).toMatchObject({ engine: "codex", preferredEngine: "grokBuild", fallbackFrom: "grokBuild" });
+  deps.config.fallback = false;
+  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ preferredEngine: "grokBuild", blocked: "cli_account_unavailable" });
+  deps.config.engines.grokBuild.normal = null;
+  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "agy" });
+});
+
 it("reuses a real workflow revision only after its exact version ran successfully", async () => {
   const root = mkdtempSync(join(tmpdir(), "omb-execution-skill-"));
   try {

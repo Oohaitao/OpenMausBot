@@ -494,6 +494,24 @@ describe("the upkeep loop", () => {
     expect(await capture("shared","A separate synthesis needs verification.",[a])).toMatchObject({taskKnowledge:[{state:"committed",layer:"MEDIUM_TERM"}]});
   });
 
+  it("keeps the source link when a pending shared write commits on a later tick", async () => {
+    ensureWorkspace(BOT.id);
+    const docs:Parameters<NonNullable<UpkeepDeps["publishTask"]>>[0][]=[];
+    let settled=false;
+    const slug=(requestId:string)=>"openmausbot/memory/long-term/"+requestId;
+    const loop=upkeep(()=>true,{mayPublishTask:()=>true,
+      publishTask:async input=>{docs.push(input);return {source:"default",state:docs.length===1?"pending":"committed",requestId:input.requestId,slug:slug(input.requestId)};},
+      publicationReceipt:async requestId=>({source:"default",state:settled?"committed":"pending",requestId,slug:slug(requestId)})});
+    const capture=(person:string)=>loop.capture({botId:BOT.id,threadId:"shared",turns:[{person,bot:"Confirmed."}]});
+    answers.push(JSON.stringify([{text:"The procedure uses three checks",kind:"fact",evidence:"The procedure uses three checks.",publication:"LONG_TERM"}]));
+    expect(await capture("The procedure uses three checks.")).toMatchObject({taskKnowledge:[{state:"pending"}]});
+    settled=true; await loop.tick(); await loop.idle();
+    answers.push(JSON.stringify([{text:"The procedure uses four checks",kind:"fact",evidence:"The procedure uses four checks.",publication:"LONG_TERM",supersedes:"The procedure uses three checks"}]));
+    expect(await capture("The procedure uses four checks.")).toMatchObject({taskKnowledge:[{state:"committed"}]});
+    expect(docs[1]!.evidenceRefs).toContain(slug(docs[0]!.requestId));
+    expect(docs[1]!.content).toContain("Supersedes");
+  });
+
   it("keeps a bot's notes but adds nothing to About me while its switch for that is off", async () => {
     BOT.memoryLearnAboutMe = false;
     ensureWorkspace(BOT.id);

@@ -119,14 +119,17 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
   const family = executionProvider(agentSelection, deps.instance(agentSelection.instanceId));
   const grokTier = deps.config.engines.grokBuild?.[difficulty];
   const preferred = intent.engine ?? (family === "openai" ? "codex" : family === "gemini" ? "agy" :
-    family === "grok" ? (grokTier && !cliUnavailable("grokBuild", grokTier, deps) ? "grokBuild" : (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault) : deps.config.otherDefault ?? undefined);
+    family === "grok" ? (grokTier ? "grokBuild" : (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault) : deps.config.otherDefault ?? undefined);
   if (!preferred) return { ...base, level, reason: "explicit_cli_required_for_provider", blocked: "cli_provider_unmapped" };
   const reason = intent.independentReview ? "independent_review" : "code_or_method_required";
   const allowFallback = !intent.engine && deps.config.fallback;
   const first = deps.config.engines[preferred]?.[difficulty] ?? null;
   const problem = cliUnavailable(preferred, first, deps);
   if (!problem && first) return { ...base, level, reason, preferredEngine: preferred, engine: preferred, allowFallback, selection: structuredClone(first) };
-  if (allowFallback) for (const alternate of alternateEngines(preferred)) {
+  const legacyGrokFallback = preferred === "grokBuild" && family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : undefined;
+  const alternatives = alternateEngines(preferred);
+  if (legacyGrokFallback && alternatives.includes(legacyGrokFallback)) alternatives.sort((a,b) => Number(b === legacyGrokFallback) - Number(a === legacyGrokFallback));
+  if (allowFallback) for (const alternate of alternatives) {
     const backup = deps.config.engines[alternate]?.[difficulty];
     if (backup && !cliUnavailable(alternate, backup, deps)) return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, allowFallback: false, ...(first ? { fallbackSelection: structuredClone(first) } : {}), selection: structuredClone(backup) };
   }

@@ -128,7 +128,7 @@ interface UpkeepState {
   bots: Record<string, {
     lastTidy?: TidyReport;
     lastCapture?: CaptureReport;
-    pendingKnowledge?: NonNullable<CaptureReport["taskKnowledge"]>;
+    pendingKnowledge?: Array<NonNullable<CaptureReport["taskKnowledge"]>[number] & { knowledgeKey?: string }>;
     publishedKnowledge?: Record<string,string>;
     core?: string[];
     topicCursor?: string;
@@ -534,6 +534,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         return count;
       });
       const taskKnowledge:NonNullable<CaptureReport["taskKnowledge"]>=[];
+      const pendingKnowledge: NonNullable<UpkeepState["bots"][string]["pendingKnowledge"]> = [];
       if (share && deps.publishTask && !cancelled(started) && deps.mayPublishTask?.(id,threadId)) {
         const published={...(loaded().bots[id]?.publishedKnowledge??{})};
         const key=(value:string)=>threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
@@ -553,15 +554,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
           try {
             let receipt=await deps.publishTask({requestId,layer,content,evidenceRefs});
             if(receipt.state==="pending"&&deps.publicationReceipt){try{receipt=await deps.publicationReceipt(requestId,layer);}catch{/* native request already accepted */}}
-            taskKnowledge.push({requestId,layer,state:receipt.state,slug:receipt.slug});
+            const item={requestId,layer,state:receipt.state,slug:receipt.slug};
+            taskKnowledge.push(item);
             if(receipt.state==="committed")published[key(candidate.text)]=receipt.slug;
+            else if(receipt.state==="pending")pendingKnowledge.push({...item,knowledgeKey:key(candidate.text)});
           }catch{taskKnowledge.push({requestId,layer,state:"failed"});}
         }
         record(id,{publishedKnowledge:published});
       }
       const report: CaptureReport = {at,added:0,topics:0,aboutMe:0,threadNotes,candidates:candidates.length,...(taskKnowledge.length?{taskKnowledge}:{})};
-      const pending=taskKnowledge.filter(item=>item.state==="pending");
-      if(pending.length)record(id,{pendingKnowledge:[...(loaded().bots[id]?.pendingKnowledge??[]),...pending]});
+      if(pendingKnowledge.length)record(id,{pendingKnowledge:[...(loaded().bots[id]?.pendingKnowledge??[]),...pendingKnowledge]});
       record(id,{lastCapture:report});
       if (threadNotes) log(`memory upkeep: captured ${threadNotes} task note(s) for ${id} in ${threadId}`);
       return report;
@@ -978,6 +980,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
               const last=loaded().bots[bot.id]?.lastCapture;
               if(last?.taskKnowledge)record(bot.id,{lastCapture:{...last,taskKnowledge:last.taskKnowledge.map(row=>row.requestId===item.requestId?{...row,state:receipt.state,slug:receipt.slug}:row)}});
               if(receipt.state==="pending")remaining.push(item);
+              else if(receipt.state==="committed" && item.knowledgeKey && receipt.slug) {
+                record(bot.id,{publishedKnowledge:{...(loaded().bots[bot.id]?.publishedKnowledge??{}),[item.knowledgeKey]:receipt.slug}});
+              }
             }catch{remaining.push(item);}
           }
           record(bot.id,{pendingKnowledge:remaining});
