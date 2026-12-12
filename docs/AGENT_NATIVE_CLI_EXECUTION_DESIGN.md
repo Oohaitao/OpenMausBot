@@ -1071,6 +1071,8 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 
 **2026-12-12 Skills Finder / Library 统一整改（SK-01～09）：** 正式环境启用 `features.skillsLibrary`，原有五项已审核技能直接由既有 Library 注册表投影至 Finder，无复制，不改变四项 everyBot 与 quant-strategy-matching 单 Agent 分配。Finder 根目录显示所有已注册技能；新建、导入、外部技能复制及插件技能使用同一 `installLibrarySkill`，名称/内容/附件及执行位一致时复用注册，同名异版本不覆盖；共享范围映射现有全局、部门及 Agent 分配，沿用既有停用和审核机制，更新保留旧文件版本，移除归档，保留原有自主学习和工作流登记。新增 Finder 技能默认停用，用户审核后使用现有启用开关；原有已审核工作流保持不可随意编辑。内置、Codex、Antigravity、Gemini、Grok CLI 路径仅发现候选，不自动授权或安装专属技能，链接目录只发现候选，复制注册后共享。Finder 可见时30秒刷新及窗口聚焦刷新；既有私有技能保留原权限与同名覆盖优先级。旧 workspace 注册表兼容保留，正式环境无旧工作区注册需迁移；设备级动态分配尚未并入 Library（当前支持全局、部门、独立 Agent），不新增第二套授予机制。相关99项回归通过，其中新增验证导入、去重、审核、Agent 范围和版本归档。
 
+- **正式验收（fdcc2dc01）：** Finder 返回42项（5项注册、36项本机候选：Codex6、Antigravity17、OpenMausBot13，1项私有），`/api/skills-library` 与 Finder 的5个注册名称完全一致，逐项文件预览成功。13个 Agent 的正式技能接口核对，四项全局技能覆盖13个 Agent（大总管有同名私有副本优先，故其 library 计数3），quant-strategy-matching 仅分析 Agent 有权使用。Codex 美股研究实际任务 `338b4c3c-20d9-4844-a60d-581710802cfc`、skills_list 回执 `9b52c127-9f7d-4e69-853c-528d6bd7539e` ok=true，完整返回4项；第三方 Grok 美股新闻实际任务 `54e0958c-3bf9-48db-977b-2b43e9761e37`、agents_skills_list 回执 `6cd58d12-c2e5-4b86-8eb4-cb21dc520f88` ok=true，带 query 的匹配结果2项，非完整目录。未启动额外技能执行或修改授权；原生 AGY/Grok Build 实际任务验收仍待后续正常可用条件。正式六服务 active，公网200，双市场账户正常。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
