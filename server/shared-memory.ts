@@ -328,7 +328,11 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       // Separate document writes from fact replacement. The stable request id
       // makes creation idempotent; no force/overwrite, no client-made chunks.
       const slug=documentSlug(input.requestId,input.layer);
-      const refs=[...new Set(input.evidenceRefs ?? [])];
+      // Models may quote page links as [[slug]]. Normalize the same native reference before counting parents.
+      const refs=[...new Set((input.evidenceRefs ?? []).map(ref => {
+        const linked = /^\[\[([^\[\]]+)\]\]$/.exec(ref)?.[1];
+        return linked && memorySlug.safeParse(linked).success && layerOf(linked) ? linked : ref;
+      }))];
       if(input.layer && !refs.length)throw new Error("layered_memory_requires_evidence");
       if(input.layer==="DISTANT_TERM"){
         const parents=refs.filter(ref=>layerOf(ref)==="LONG_TERM");

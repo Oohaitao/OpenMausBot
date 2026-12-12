@@ -1086,6 +1086,8 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 
 **2026-12-12 T03 共享记忆重复发布收口：** 通过正式 GBrain 逐篇回读确认上一轮的主动 document 写入 d78124dd-e077-4bac-ac22-9bb0b6292298 与自动 capture 634a796d-ebfd-59b4-85b6-1995d6f9a62c、93a21b63-179a-560a-8fe3-4812b4f1e27b 共享相同任务与主要内容，存在重复沉淀。`captureTurnFor` 从实际成功的 gbrain_memory document 回执标记已提交轮次；自动整理继续保留任务笔记，只有来自未提交轮次的实际证据才允许再次自动发布，原权限、其他任务的自动学习与 GBrain 服务端证据要求不变。保留历史三份文档，未自动删除。TypeScript、68项相关回归、server build 通过；新任务真实写入及去重仍待部署后验证。
 
+**2026-12-12 T02/T03 收口及回执整改：** 上轮普通研发审计线程 `0dd50300-4a0e-4021-afd6-1a2e546e6178` 已 completed；实际 JSON 工作流历史 `318b4b16-6ea6-4472-bc9a-772c68c81bc2` / `d81e2d36-9a91-4326-8632-84519988166e` 版本 `2ef037ae77d08a651ecd58c1209110878cd4cf728c5d0d4a168ff43034f509a7` 均 OK，输入 SHA `f7a0146f810d005bba3b0150b53199d7c82630cc8f45800ba4aa17e1efe78d71`；7条实际 GBrain 文档、14链接、8长期引用，不是8个独立实验。原生工具自动生成 requestId 的长期写入回执 e33dfc24-93a7-4eb9-bb50-2c350757cb4c committed，slug `openmausbot/memory/long-term/baefed29-f17c-5a5e-8da6-ee27faa24373`，revision `99381482-c4f1-4edf-854f-355e684ebd33`，回读确认7条引用。中期仍4项，长期3项，远期1项，证明同轮显式写入未再次产生重复共享文档。真实 skill_manage 回执 530110ad-a4ad-41c4-95f0-3ae497fdb714 创建私有 `gbrain-engineering-evidence-audit`，SHA ac081c722c4f9c8f28f7c0bd8abf82c04dce4d64cf5879256423a49948993ba0。此次源码改造让 run_workflow 回执包含运行 UUID、注册版本与终态，版本冲突返回当前注册版本；统一裸 slug 和 [[slug]]，同一来源不得重复计数。工作流运行/续跑/修订复用已启用技能范围，旧全局运行入口不再越过 Finder 停用状态，版本替换保留 everyBot。相关26项回归、TS及 server build 通过。上轮受限的 Grok Bash 回执操作未重试。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。

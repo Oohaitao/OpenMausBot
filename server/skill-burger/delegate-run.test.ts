@@ -180,8 +180,8 @@ describe("the run_workflow tool", () => {
   it("reads resume and response nested inside args as a resume, never as a new run", async () => {
     const { callWorkflowTool } = await import("../drivers/agents-workflow-tool.ts");
     const calls: Array<{ path: string; body: unknown }> = [];
-    const context = { client: { apiResponse: async (path: string, init: { body: string }) => { calls.push({ path, body: JSON.parse(init.body) }); return { ok: true, status: 200, body: { protocolVersion: 1, ok: true, status: "ok", run: "r", steps: [] } }; } } };
-    await callWorkflowTool("run_workflow", { name: "qa", args: { resume: "run-7", response: "Wrote wait.md" } }, context as never);
+    const context = { client: { apiResponse: async (path: string, init: { body: string }) => { calls.push({ path, body: JSON.parse(init.body) }); return { ok: true, status: 200, body: { protocolVersion: 1, ok: true, status: "ok", run: "r", name: "qa", revision: "abc", steps: [] } }; } } };
+    expect((await callWorkflowTool("run_workflow", { name: "qa", args: { resume: "run-7", response: "Wrote wait.md" } }, context as never)).text).toContain("Run receipt: r · qa · revision abc · state ok");
     await callWorkflowTool("run_workflow", { name: "qa", resume: "run-7", response: { redo: { Rio: "add the URL" } } }, context as never);
     expect(calls).toEqual([
       { path: "/api/internal/skill-burgers/resume", body: { run: "run-7", response: "Wrote wait.md" } },

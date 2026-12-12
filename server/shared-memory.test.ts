@@ -87,6 +87,9 @@ describe("GBrain native long memory contract", () => {
     expect((await memory.search("method")).items[0]).toMatchObject({memoryLayer:"LONG_TERM"});
     expect(await memory.documentReceipt(requestId,"LONG_TERM")).toMatchObject({slug:layeredSlug,state:"committed"});
     await expect(memory.document({...input,layer:"DISTANT_TERM"})).rejects.toThrow("distant_memory_requires_two_long_term_sources");
+    await expect(memory.document({...input,layer:"DISTANT_TERM",evidenceRefs:[layeredSlug,"[["+layeredSlug+"]]"]})).rejects.toThrow("distant_memory_requires_two_long_term_sources");
+    await memory.document({...input,evidenceRefs:[layeredSlug,"[["+layeredSlug+"]]"]});
+    expect(calls.at(-1)?.args.content).toBe(longText+"\n\n## Memory evidence references\n- [["+layeredSlug+"]]\n");
   });
   it("retains long native facts and reports degraded deduplication", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: { source_id: "default", state: "committed", status: "inserted", id: 7, degraded_dedup: true } }));

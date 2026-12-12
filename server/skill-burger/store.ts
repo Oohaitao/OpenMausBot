@@ -122,7 +122,7 @@ function taken(botIds: readonly string[], root: string): Set<string> {
 
 /** Writes a checked workflow under `name` for every chat; the caller has made sure the name is free. `origin`: the bot
  * it was made with. */
-function write(name: string, workflow: Workflow, origin: string | undefined, root: string): SavedWorkflow | Failure {
+function write(name: string, workflow: Workflow, origin: string | undefined, root: string, sharedEveryBot = true): SavedWorkflow | Failure {
   const body = `${JSON.stringify(workflow, null, 2)}\n`;
   if (Buffer.byteLength(body, "utf8") > WORKFLOW_MAX_BYTES) return { error: "This run is too large to save as a skill." };
   const installed = installLibrarySkill({
@@ -130,7 +130,7 @@ function write(name: string, workflow: Workflow, origin: string | undefined, roo
     reviewState: "approved", files: [{ path: WORKFLOW_FILE, content: body }], root,
   });
   if ("error" in installed) return { error: installed.error };
-  const everyBot = setLibrarySkillEveryBot(name, true, root);
+  const everyBot = setLibrarySkillEveryBot(name, sharedEveryBot, root);
   if ("error" in everyBot) return { error: everyBot.error };
   return listWorkflowSkills(root).find((skill) => skill.name === name) ?? { error: "The skill was saved but can't be read back." };
 }
@@ -314,10 +314,11 @@ export function replaceWorkflowSkill(input: { name: string; workflow: unknown; s
   if (!checked.success) return { error: checked.error.issues.map((issue) => issue.message).join("; ").slice(0, 300) };
   const found = readAt(GLOBAL, input.name, root);
   if (!found || found.sha256 !== input.sha256) return { stale: true };
+  const everyBot = readSkillLibraryIndex(root)[input.name]?.everyBot === true;
   const gone = erase(input.name, found.sha256, root);
   if (!("removed" in gone)) return "error" in gone ? gone : { stale: true };
-  const written = write(input.name, checked.data, found.botId, root);
-  if ("error" in written) write(input.name, found.workflow, found.botId, root);
+  const written = write(input.name, checked.data, found.botId, root, everyBot);
+  if ("error" in written) write(input.name, found.workflow, found.botId, root, everyBot);
   return written;
 }
 

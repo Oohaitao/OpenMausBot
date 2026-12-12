@@ -33,8 +33,9 @@ async function serve() {
     ],
   });
   saveWorkflowSkill({ workflow, origin: bot, botIds: [bot], root });
+  let workflowOn = true;
   const runs = createSkillBurgerRuns({
-    dataDir: root, root,
+    dataDir: root, root, workflowAllowed: () => workflowOn,
     executors: () => ({
       app: async (input) => { calls.push(`${input.tool} ${JSON.stringify(input.args)}`); return { ok: true, output: { rows: [[1]] } }; },
       shell: async () => ({ ok: true, output: "" }), browser: async () => ({ ok: true, output: "" }), file: async () => ({ ok: true, output: "" }),
@@ -51,13 +52,13 @@ async function serve() {
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = async (path: string, body: unknown) => (await fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as Promise<Record<string, any>>;
-  return { post, events, calls, bot, actAs: (id: string) => { as = id; }, teamCloud: () => { mayEdit = false; } };
+  return { post, events, calls, bot, actAs: (id: string) => { as = id; }, teamCloud: () => { mayEdit = false; }, disableWorkflow: () => { workflowOn = false; } };
 }
 
 it("runs a bot's Skill Burger, hands its AI step back, and goes on once the bot resumes it", async () => {
   const h = await serve();
   const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet", args: { to: "priya@example.com" } });
-  expect(paused).toMatchObject({ ok: true, status: "needs_input", requiresInput: { type: "ai_step", step: "s2" } });
+  expect(paused).toMatchObject({ ok: true, status: "needs_input", name: "email-the-sheet", revision: expect.stringMatching(/^[a-f0-9]{64}$/), requiresInput: { type: "ai_step", step: "s2" } });
   expect(runText(paused)).toContain(`call run_workflow with resume "${paused.requiresInput.resumeToken}"`);
   expect(h.events.map((event) => [event.type, event.title])).toEqual([
     ["item.started", "Read the sheet"], ["item.completed", undefined], ["item.started", "Write the body"],
@@ -68,7 +69,7 @@ it("runs a bot's Skill Burger, hands its AI step back, and goes on once the bot 
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "x" })).toHaveProperty("error");
   h.actAs(h.bot);
   const done = await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "One row." });
-  expect(done).toMatchObject({ ok: true, status: "ok" });
+  expect(done).toMatchObject({ ok: true, status: "ok", name: "email-the-sheet", run: paused.run, revision: paused.revision });
   expect(h.calls.at(-1)).toBe('GMAIL_SEND_EMAIL {"to":"priya@example.com","body":"One row."}');
   expect(h.events.filter((event) => event.type === "item.started").map((event) => event.title)).toEqual(["Read the sheet", "Write the body", "Send email"]);
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "again" })).toHaveProperty("error");
@@ -93,3 +94,12 @@ it("runs a burger saved from one bot from any other bot, and on a Team Cloud a b
   h.teamCloud();
   expect((await h.post("/api/internal/skill-burgers/edit", { name: "email-the-sheet", action: "set_when", step: "s3", when: { $step: "s1", op: "exists" } })).error).toMatch(/whoever saved it/);
 });
+
+ it("does not execute or resume a workflow disabled for this bot", async () => {
+  const h = await serve();
+  const paused = await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" });
+  h.disableWorkflow();
+  expect(await h.post("/api/internal/skill-burgers/run", { name: "email-the-sheet" })).toHaveProperty("error");
+  expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "stop" })).toHaveProperty("error");
+  expect(h.calls).toHaveLength(1);
+ });

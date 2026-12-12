@@ -98,6 +98,7 @@ export type ScriptLookup = (botId: string, name: string) => { source: string; sh
 export function createSkillBurgerRuns(deps: {
   dataDir: string; root?: string; host?: BurgerHostDeps; executors?: (turn: BurgerTurn) => StepExecutors; scripts?: ScriptLookup;
   ran?: (use: { name: string; botId: string; threadId: string }) => void;
+  workflowAllowed?: (botId: string, name: string) => boolean;
 }) {
   const states = createRunStates(join(deps.dataDir, "skill-burger-runs"));
   const scriptRuns = createScriptRuns(join(deps.dataDir, "skill-burger-scripts"));
@@ -114,7 +115,7 @@ export function createSkillBurgerRuns(deps: {
   const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope, sha256?: string) => {
     if (envelope.status !== "needs_input") open.delete(envelope.run);
     if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256, memoryRefs: turn.memoryRefs?.() }, envelope);
-    return envelope;
+    return { ...envelope, name, ...(sha256 ? { revision: sha256 } : {}) };
   };
 
   const internalRoutes = (turn: BurgerTurn): RouteHandler => async ({ req, res, path, method, json, readBody }) => {
@@ -127,17 +128,19 @@ export function createSkillBurgerRuns(deps: {
       const parsed = runBody.safeParse(body);
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
+      if (found && deps.workflowAllowed && !deps.workflowAllowed(turn.botId, parsed.data.name)) return json(res, 404, { error: "This workflow is not enabled for this Agent." });
       if (!found) {
         // A script Skill Burger: a skill of this bot's whose references/script.md holds an approved program.
         const script = deps.scripts?.(turn.botId, parsed.data.name) ?? null;
         if (!script) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
         if ("error" in script) return json(res, 422, { error: script.error });
+        if (parsed.data.version !== undefined && parsed.data.version !== script.sha256) return json(res, 409, { error: "The selected script version changed; current registered revision: " + script.sha256 });
         deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
         const envelope = await scripts.start({ name: parsed.data.name, source: script.source, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, scriptTurn(turn, controller.signal));
-        return json(res, 200, finished(turn, parsed.data.name, envelope));
+        return json(res, 200, finished(turn, parsed.data.name, envelope, script.sha256));
       }
+      if (parsed.data.version !== undefined && parsed.data.version !== found.sha256) return json(res, 409, { error: "The selected workflow version changed; current registered revision: " + found.sha256 });
       deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
-      if (parsed.data.version !== undefined && parsed.data.version !== found.sha256) return json(res, 409, { error: "The selected workflow version changed; read its current revision before running." });
       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
       return json(res, 200, finished(turn, parsed.data.name, envelope, found.sha256));
     }
@@ -166,6 +169,7 @@ export function createSkillBurgerRuns(deps: {
       }
       const state = states.take(parsed.data.run, turn.botId);
       if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
+      if (deps.workflowAllowed && !deps.workflowAllowed(turn.botId, state.name)) return json(res, 404, { error: "This workflow is no longer enabled for this Agent." });
       return json(res, 200, finished(turn, state.name, await resumeRun({ ...state, threadId: turn.threadId }, parsed.data.response, runDeps(turn, controller.signal)), state.sha256));
     }
     if (path === UNDO_PATH) {
@@ -184,6 +188,7 @@ export function createSkillBurgerRuns(deps: {
       const parsed=repairBody.safeParse(raw);
       if(!parsed.success)return json(res,400,{error:"Repair requires the exact failed run and revision."});
       if(!turn.mayEditBurgers||!turn.repairWorkflow)return json(res,403,{error:CANT_EDIT});
+      if (deps.workflowAllowed && !deps.workflowAllowed(turn.botId, parsed.data.name)) return json(res, 404, { error: "This workflow is not enabled for this Agent." });
       const {name,version,failedRun}=parsed.data;
       const failed=history.list(name,new Set([turn.botId])).find(run=>run.run===failedRun);
       const old=findWorkflowSkill(turn.botId,name,deps.root);
@@ -206,7 +211,7 @@ export function createSkillBurgerRuns(deps: {
     const edit = editSchema.safeParse(rest);
     if (!name || !edit.success) return json(res, 400, { error: `workflow_edit needs name and a change: ${edit.success ? "name" : edit.error.issues[0]?.message ?? ""}` });
     const found = findWorkflowSkill(turn.botId, name, deps.root);
-    if (!found) return json(res, 404, { error: `No Skill Burger named "${name}" here.` });
+    if (!found || (deps.workflowAllowed && !deps.workflowAllowed(turn.botId, name))) return json(res, 404, { error: `No Skill Burger named "${name}" here.` });
     if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
     const next = applyEdit(found.workflow, edit.data);
     if ("error" in next) return json(res, 422, next);
