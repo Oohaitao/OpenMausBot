@@ -1082,6 +1082,8 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 
 - T01/T02 后续真实失败回执：Grok Build 原线程修复 turn 已结束，但独立复验实际脚本 SHA `fd35dfc2234ee5e05123267bd3b04d819d7b85f50d2eb304d1434574f776fbf5` 未修复，每个来源仍错误使用全局42；回执 ade31d1f-f88f-48f0-a993-57071b974b5d、f13bd7c9-4bd0-4852-b5e9-64cd44beae2d、65e77d99-83cd-47ea-8a37-a5a50ee808b3 的 Bash 原始 exit_code=2 而外层 ok=true，不能将 ACP completed 当成命令成功。修正这一回执及任务脚本的工具调用受安全检查拒绝，未写入，不重试或换路径；保留真实失败证据，不能注册为成熟技能。T01 原生生成/执行/取消恢复已有真实实证，错误回执及自主修复仍未闭合。
 
+**2026-12-12 T03 普通研发 Agent 实际共享记忆闭环：** 增加长期使用的普通「研发运维智能体」`c94f93c3-fd48-40cf-b304-e636346f8f06`，Codex gpt-6.2-sol medium、Ask、非 Chief、无交易权限，不改变原13个专业/总管 Agent。由既有任务入口显式 shareKnowledge 创建真实线程 `b6ec0da7-a398-4ab4-a29d-15f4fcff98eb`；skills_list 回执 fc28a45f-0a82-4352-89e2-340f71fd1684，实际读取两份长期和一份中期记录，首次 document 因模型 UUID 格式失败 a5e24e6c-b362-45ba-8d9a-172f94a35603，Agent 自行纠正后提交 6da7991e-09fe-48f1-a0e4-961bc7912dea，state=committed、slug `openmausbot/memory/medium-term/d78124dd-e077-4bac-ac22-9bb0b6292298`、revision `34b81224-e0e3-4c52-8bc2-5ac46a3efc59`。正式读回及两份 LONG_TERM 引用通过；中期页增至2。新经验明确 Python 语法检查与 JSON 结构剖析的证据边界，历史工作流运行并非本轮重新执行。适配层自动为未提供合法 UUID 的 document/remember 生成任务和实际载荷确定的稳定请求 ID，保留合法显式 ID 与 receipt 查询语义，原服务端校验与权限不变。类型检查、67项相关回归及 server build 通过；自动 ID 的正式写入尚待独立后续任务验证，不能将改造前 Agent 自行纠正的回执计为改造后结果。长期跨任务更新、远期独立归纳、遗忘和技能版本自主修复未关闭；上轮受限的 Grok Bash 回执与任务产物修改未重试。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。

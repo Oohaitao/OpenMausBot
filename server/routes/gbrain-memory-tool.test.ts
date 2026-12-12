@@ -1,4 +1,7 @@
 import { describe,expect,it,vi } from "vitest";
+import { z } from "zod";
+import { callGBrainMemoryTool } from "../drivers/agents-gbrain-memory.ts";
+import type { ToolCallContext } from "../drivers/agents-call.ts";
 import { createGBrainMemoryToolRoute } from "./gbrain-memory-tool.ts";
 import { createSharedMemory } from "../shared-memory.ts";
 import type { RouteContext } from "./pass.ts";
@@ -49,3 +52,20 @@ describe("GBrain memory agents",()=>{
     expect((await quant.call({action:"search",query:content})).status).toBe(200);
   });
 });
+
+ it("derives stable task-scoped write IDs without changing receipt lookups or server authorization", async()=>{
+  const seen: Record<string,unknown>[]=[];
+  const context={botId:"a",threadId:"t1",client:{apiResponse:async (_path:string,options:{body:string})=>{const body=JSON.parse(options.body);seen.push(body);return {ok:true,body:{requestId:body.requestId}};}}} as unknown as ToolCallContext;
+  const doc={action:"document",content:"verified method",layer:"MEDIUM_TERM",evidenceRefs:["task:t1"]};
+  await callGBrainMemoryTool({...doc,requestId:"not-a-uuid"},context);
+  await callGBrainMemoryTool(doc,context);
+  expect(z.uuid().safeParse(seen[0]!.requestId).success).toBe(true);
+  expect(seen[1]!.requestId).toBe(seen[0]!.requestId);
+  await callGBrainMemoryTool(doc,{...context,threadId:"t2"});
+  expect(seen[2]!.requestId).not.toBe(seen[0]!.requestId);
+  await callGBrainMemoryTool({...doc,requestId},context);
+  expect(seen[3]!.requestId).toBe(requestId);
+  await callGBrainMemoryTool({action:"document_receipt",requestId,layer:"MEDIUM_TERM"},context);
+  expect(seen[4]!.requestId).toBe(requestId);
+  expect((await fixture(true,false).call(seen[0])).status).toBe(403);
+ });
