@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { join } from "node:path";
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
@@ -32,8 +33,8 @@ import {
 import { busyProviderSelections as busySelections } from "../busy-providers.ts";
 import { updateClaudeCli } from "../claude-update.ts";
 import { appUpdateLock } from "../cli-updates.ts";
-import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
-import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, fetchEndpointModelRows, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
+import { DATA_DIR, instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
+import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointDisplayUrl, endpointModelsReadable, fetchEndpointModelRows, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
 import { geminiChatModelId } from "../drivers/openai-compat.ts";
 import { isContextName } from "../drivers/ollama-context.ts";
@@ -210,6 +211,32 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const companyMutation = /^\/api\/instances\/(company\.[\w.-]+)(?:\/|$)/.exec(path);
     if (hostedModels && path.startsWith("/api/instances/") && method !== "GET") return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
     if (companyMutation && method !== "GET") return json(res, 403, { error: "Company accounts are read-only here. Manage this connection in desktop Settings." });
+
+    // Native Grok Build CLI has its own explicit API credentials; never copy another provider's stored credential.
+    if (method === "POST" && path === "/api/instances/grokBuild/cli-endpoint") {
+      if (!ownerOrAdmin(auth) || fromPairedDevice(req, auth)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.settings });
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+      const parsed = z.object({ providerId: z.string().optional(), url: addEndpointSchema.shape.url, key: addEndpointSchema.shape.key, model: z.string().trim().min(1).max(200) }).strict().safeParse(await readBody(req, 8192));
+      if (!parsed.success) return json(res, 400, { error: "Enter the CLI endpoint, its API key and model." });
+      const { providerId, key, model } = parsed.data;
+      const baseUrl = endpointBaseUrl(parsed.data.url);
+      if (!baseUrl || !baseUrl.startsWith("https://")) return json(res, 400, { error: "Use an HTTPS API base URL." });
+      if (providerConfigBusy.get() || busyProviderSelections().some(selection => selection.instanceId === "grokBuild")) return json(res, 409, { error: "Wait for Grok Build tasks to finish before editing its connection." });
+      if (cfg.instances?.grokBuild?.driver !== "grokAgent" && providerInUse("grokBuild")) return json(res, 409, { error: "Move existing SDK conversations to another provider before changing execution mode." });
+      providerConfigBusy.set(true);
+      providerInstancesChanging.add("grokBuild");
+      try {
+        const instances = persistableInstanceConfigs(cfg);
+        if (providerId && (!isAddedEndpoint(providerId, instances[providerId]) || endpointDisplayUrl(instances[providerId].config) !== baseUrl)) return json(res, 400, { error: "The chosen provider address changed. Choose the provider again." });
+        const rows = await fetchEndpointModelRows({ url: baseUrl, key }).catch(() => null);
+        if (!rows?.some(row => row.id === model)) return json(res, 400, { error: "The endpoint did not offer the selected model with this API key." });
+        instances.grokBuild = { driver: "grokAgent", displayName: "Grok Build", config: { grokCliEndpoint: { baseUrl, model, ...(providerId ? { providerId } : {}) } },
+          environment: { GROK_HOME: join(DATA_DIR, "providers", "grok-build-cli"), GROK_MODELS_BASE_URL: baseUrl, GROK_DEFAULT_MODEL: model, XAI_API_KEY: key } };
+        await persistProviderInstance("grokBuild", instances);
+        await registry.refreshModels("grokBuild");
+        return json(res, 200, { instances: await describeInstances() });
+      } finally { providerInstancesChanging.delete("grokBuild"); providerConfigBusy.set(false); }
+    }
 
     // Preview the endpoint catalog without saving settings or exposing a stored key.
     if (method === "POST" && path === "/api/instances/openai-compat/model-catalog") {

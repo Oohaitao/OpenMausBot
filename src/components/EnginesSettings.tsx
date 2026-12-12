@@ -1,3 +1,4 @@
+import { GrokCliEndpointSettings } from "./GrokCliEndpointSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 
@@ -428,7 +429,8 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   return (
     <EngineCard instance={instance} bare={bare}>
       {policyNote}
-      {!engineReady(instance) && <EngineSetup instance={instance} intent={instance.access === "custom" ? "inject" : "cloud"} description={instance.codexEndpoint ? t("agentEndpoints.codexHint") : undefined} unframed />}
+      {instance.instanceId === "grokBuild" && <GrokCliEndpointSettings instance={instance} />}
+      {!engineReady(instance) && !instance.grokCliEndpoint && <EngineSetup instance={instance} intent={instance.access === "custom" ? "inject" : "cloud"} description={instance.codexEndpoint ? t("agentEndpoints.codexHint") : undefined} unframed />}
       {engineReady(instance) && <ApiKeyEngineManage instance={instance} className="mt-3" />}
       {engineReady(instance) && instance.serverKind === "ollama" && <OllamaModels instance={instance} className="mt-3" />}
       {/* A server added by address (LM Studio, Ollama, a gateway) is removed here too, not only from API keys. */}
@@ -470,6 +472,7 @@ function simpleStatus(instance: InstanceInfo, ready: boolean): { tone: "success"
     const email = instance.snapshot.authenticated === true ? instance.snapshot.account?.email : undefined;
     return { tone: "success", text: email ? `${t("settings.ai.ready")} · ${email}` : t("settings.ai.ready") };
   }
+  if (instance.instanceId === "grokBuild" && !instance.grokCliEndpoint && instance.snapshot.authenticated !== true) return { tone: null, text: "未配置 · 官方账号或第三方 API" };
   if (instance.snapshot.ollama) return { tone: null, text: ollamaShortStatus(instance.snapshot.ollama) };
   if (instance.snapshot.state === "available" && instance.snapshot.authenticated === false) return { tone: "warning", text: t("settings.ai.attention") };
   // What it still needs, in a few plain words: an account sign-in or a key.

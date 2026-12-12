@@ -32,5 +32,5 @@ export function normalizeCliExecutionConfig(saved?: CliExecutionConfig): CliExec
 }
 
 export function cliEngineForDriver(driver: string): CliEngine | undefined {
-  return driver === "codex" ? "codex" : driver === "antigravityAgent" ? "agy" : driver === "grokBuild" ? "grokBuild" : undefined;
+  return driver === "codex" ? "codex" : driver === "antigravityAgent" ? "agy" : (driver === "grokBuild" || driver === "grokAgent") ? "grokBuild" : undefined;
 }

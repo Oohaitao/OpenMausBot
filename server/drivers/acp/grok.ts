@@ -1,17 +1,18 @@
 // Grok Build: the official `grok` CLI over ACP stdio (`grok … agent stdio`) on the grok.com
 // subscription login (~/.grok/auth.json), not the xAI API key. Verified against grok 1.0.0.
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parse as parseYaml } from "yaml";
 
+import { fetchEndpointModelRows } from "../../openai-compat-endpoints.ts";
 import type { ModelCatalog, SendTurnInput } from "../../contracts.ts";
 import { harnessHome, splitCliString } from "../../env-path.ts";
 import type { DeviceSignIn, DeviceSignInState } from "../device-auth.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { LiveSwitchRefused } from "./driver-hooks.ts";
-import { grokLoginCheck } from "./grok-sign-in.ts";
+import { askGrokModels, grokLoginCheck } from "./grok-sign-in.ts";
 import { grokToolImages } from "./grok-media.ts";
 import { closeEndsBackgroundWork } from "./background-work.ts";
 import { readGrokFollowUp } from "./grok-follow-up.ts";
@@ -664,4 +665,58 @@ export const GROK_SUPPORT: AcpSupport = {
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),
 };
 
-export const GrokAgentDriver = createAcpDriver(GROK_SUPPORT);
+/** Explicit API-key configuration belongs to the native CLI instance, not to its subscription account. */
+const nativeCliDriver = () => {
+  let last: { at: number; value: Promise<ModelCatalog> } | undefined;
+  const catalog = async (env: Record<string, string | undefined>, cli: string, fresh = false): Promise<ModelCatalog> => {
+    if (!fresh && last && Date.now() - last.at < 60_000) return last.value;
+    const value = (async () => {
+      const url = env.GROK_MODELS_BASE_URL, model = env.GROK_DEFAULT_MODEL;
+      if (!url || !model || !env.XAI_API_KEY) throw new Error("Configure the Grok Build CLI endpoint and its API key.");
+      const rows = await fetchEndpointModelRows({ url, key: env.XAI_API_KEY });
+      const options = [...new Map(rows.flatMap(row => {
+        const id = typeof row.id === "string" ? row.id : "";
+        return id && id.length <= 200 && !/\s|[\x00-\x1f]/.test(id) ? [[id, { id, label: typeof row.name === "string" ? row.name : id, custom: true }] as const] : [];
+      })).values()];
+      if (!options.some(option => option.id === model)) throw new Error("The configured default model is not listed by this API provider.");
+      const home = grokHome(env);
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      const q = JSON.stringify;
+      const config = ["[cli]", "auto_update = false", "[endpoints]", `models_base_url = ${q(url)}`, "[models]", `default = ${q(model)}`,
+        `allowed_models = ${q(options.map(option => option.id))}`, "[ui]", 'follow_up_behavior = "steer"',
+        ...options.flatMap(option => ["", `[model.${q(option.id)}]`, `model = ${q(option.id)}`, `base_url = ${q(url)}`, 'env_key = "XAI_API_KEY"', 'api_backend = "chat_completions"'])].join("\n") + "\n";
+      writeFileSync(join(home, "config.toml"), config, { mode: 0o600 });
+      if (await askGrokModels(cli, env, 12_000) !== "signed-in") throw new Error("The native Grok CLI did not confirm API authentication.");
+      return { default: model, options };
+    })();
+    last = { at: Date.now(), value };
+    try { return await value; } catch (error) { if (last?.value === value) last = undefined; throw error; }
+  };
+  return createAcpDriver({
+    ...GROK_SUPPORT, displayName: "Grok Build CLI", models: { default: "", options: [] },
+    deviceSignIn: undefined, credentialEnv: ["XAI_API_KEY"],
+    loginNote: "Configure the Grok Build CLI API endpoint and verify its key in Settings → AI.",
+    modelListStandsIn: true, requireAuthenticationBeforeSpawn: true,
+    pickAuthMethod: methods => methods.some(method => method.id === "xai.api_key") ? "xai.api_key" : null,
+    authMeta: () => ({ headless: true }),
+    resolveModels: (env, config, _id, fresh) => catalog(env, config.cli, fresh),
+    isAuthenticated: async (env, config) => { try { await catalog(env, config.cli); return true; } catch { return false; } },
+    transformEnv: (env, _config, _id, own) => {
+      // Only the credential explicitly entered for this CLI is accepted here.
+      env.XAI_API_KEY = own.XAI_API_KEY;
+      env.GROK_MODELS_BASE_URL = own.GROK_MODELS_BASE_URL;
+      env.GROK_XAI_API_BASE_URL = own.GROK_MODELS_BASE_URL;
+      env.GROK_DEFAULT_MODEL = own.GROK_DEFAULT_MODEL;
+      env.GROK_HOME = own.GROK_HOME;
+      delete env.GROK_MODELS_LIST_URL;
+      delete env.GROK_CODE_XAI_API_KEY;
+      delete env.GROK_CONFIG;
+      delete env.GROK_CONFIG_PATH;
+    },
+    resolveTurnModel: (model, _env, models) => model || models.default,
+    oneShotModel: (model, _env, models) => models.options.some(option => option.id === model) ? model : undefined,
+  });
+};
+const subscriptionDriver = createAcpDriver(GROK_SUPPORT);
+export const GrokAgentDriver = { ...subscriptionDriver, create: (input: Parameters<typeof subscriptionDriver.create>[0]) =>
+  (input.instanceId === "grokBuild" && input.environment.GROK_MODELS_BASE_URL ? nativeCliDriver() : subscriptionDriver).create(input) };

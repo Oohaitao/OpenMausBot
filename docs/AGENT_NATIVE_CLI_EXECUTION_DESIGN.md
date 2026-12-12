@@ -1064,6 +1064,9 @@ A0 中 36 必须在真实新版协议验收后完成，不能仅将等式换成�
 - 真实已配置第三方 Grok API（不是新建 SubAPI）：非 Chief 新闻 Agent 新线程 `8b08bd4f-446d-4ddc-8a45-da4716096613` 完成，数据库工具回执 `9b281221-b4e7-40b2-be9d-0b5325434a4c` agents_skills_list ok=true，0技能。Codex 非 Chief 研究 Agent 新线程 `795f8e43-3785-47dd-a206-97e96d6a0019` 完成，回执 `72d88c25-ee5e-418d-840d-6f605db16d96` skills_list ok=true，返回已验证工作流 check-python-source-syntax-in-the。AGY 分析 Agent 真实线程 `87fad316-279c-4e40-975d-4107864d0e2b` 已到 MCP skills_list 审批，尚未执行完成；保留原有审批，不自行批准、绕过或重派。Grok Build 原生 SDK 1.5.3 实际加载且供应商目录6模型，authenticated=false，需用户有效登录/资格后验收。Codex/AGY 账户可用，目录分别16/8模型。
 - 剩余联合验收：Grok Build 登录后原生任务；AGY 等待现有审批决定；非专业普通 Agent 真实任务（当前13实例均为专业角色或总管）；新自定义端点配置和真实 SubAPI（当前无明确 SubAPI 实例证据）；实际外部 MCP/插件、Script Skill/零 Token 例程、已登录浏览器、Telegram/官方手机真实连接；实际完整研究/回放重跑。上述未验收不伪报，不增加无用框架、权限或交易动作。
 
+
+**2026-12-12 Grok Build CLI 第三方 API 追加整改：** 官方稳定 CLI 1.0.106 已安装至 Home `/usr/local/bin/grok`，实际 ACP initialize 返回 grokShell=true/agentVersion=1.0.106。保留原 SDK 驱动，新增在已有 Grok Build 实例内选择官方 CLI 的第三方端点模式，复用 `grokAgent` ACP、既有模型目录 API、CLI 三档配置和现有认证机制。AI 设置支持选择现有供应商地址、完整目录、搜索及默认模型，CLI 密钥由用户在正常设置页面单独提交，不读取或迁移其他供应商已经保存的密钥。按真实 `/models` 生成独立 Grok CLI config，使用官方 API-key 方法认证，未验证的引擎不得标记可用。原 Grok SDK 仍可使用官方登录；未提交 CLI 密钥之前不改变正式实例绑定。保留 1.0.41 已验证的原生工具范围限制，1.0.106 的精细工具范围仍需真实验收，不放宽权限。第三方真实推理、代码生成执行、登录后页面操作尚未验收。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
