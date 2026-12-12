@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { agentEndpointAddress, discoverAgentEndpointModels, hasExplicitModel, isGatewayEndpoint } from "../agent-endpoint-models.ts";
 import { codexEndpointSchema, codexEndpointUpdateSchema, newCodexEndpoint, updateCodexEndpoint, withCodexEndpointInfo, isCodexEndpoint } from "../codex-endpoints.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
@@ -32,8 +33,10 @@ import { busyProviderSelections as busySelections } from "../busy-providers.ts";
 import { updateClaudeCli } from "../claude-update.ts";
 import { appUpdateLock } from "../cli-updates.ts";
 import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
-import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
+import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, fetchEndpointModelRows, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
+import { geminiChatModelId } from "../drivers/openai-compat.ts";
+import { isContextName } from "../drivers/ollama-context.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
 import type { InstanceConfigMap, ModelSelection, ProviderInstance } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
@@ -207,6 +210,41 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const companyMutation = /^\/api\/instances\/(company\.[\w.-]+)(?:\/|$)/.exec(path);
     if (hostedModels && path.startsWith("/api/instances/") && method !== "GET") return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
     if (companyMutation && method !== "GET") return json(res, 403, { error: "Company accounts are read-only here. Manage this connection in desktop Settings." });
+
+    // Preview the endpoint catalog without saving settings or exposing a stored key.
+    if (method === "POST" && path === "/api/instances/openai-compat/model-catalog") {
+      if (!ownerOrAdmin(auth) || fromPairedDevice(req, auth)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.settings });
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+      const parsed = z.object({ instanceId: z.string().optional(), url: addEndpointSchema.shape.url.optional(), key: addEndpointSchema.shape.key.optional() }).strict().safeParse(await readBody(req, 8192));
+      if (!parsed.success) return json(res, 400, { error: "Invalid model catalog request." });
+      const body = parsed.data;
+      let config: { url: string; key: string; catalog?: unknown };
+      if (body.instanceId) {
+        const instances = persistableInstanceConfigs(cfg);
+        if (!isAddedEndpoint(body.instanceId, instances[body.instanceId])) return json(res, 404, { error: "Unknown custom endpoint." });
+        const changed = changeEndpointAddress(instances, body.instanceId, { url: body.url, apiKey: body.key });
+        if ("error" in changed) return json(res, changed.status, { error: changed.error });
+        config = instances[body.instanceId].config as typeof config;
+      } else {
+        const address = endpointBaseUrl(body.url ?? "");
+        if (!address || !body.key) return json(res, 400, { error: "Enter the base URL and API key first." });
+        config = { url: address, key: body.key };
+      }
+      res.setHeader("cache-control", "no-store");
+      try {
+        const rows = await fetchEndpointModelRows(config);
+        const google = new URL(config.url).hostname === "generativelanguage.googleapis.com";
+        const models = new Map<string, { id: string; label: string }>();
+        for (const row of rows) {
+          const raw = typeof row.id === "string" ? row.id.trim() : "";
+          const id = google ? geminiChatModelId(raw) : raw;
+          if (id && id.length <= 200 && !isContextName(id) && !models.has(id)) models.set(id, { id, label: typeof row.name === "string" ? row.name : id });
+        }
+        return json(res, 200, { models: [...models.values()] });
+      } catch (error) {
+        return json(res, 502, { error: error instanceof Error && error.message.startsWith("Model catalog returned HTTP ") ? error.message : "Could not read the endpoint model catalog. Check the URL and API key." });
+      }
+    }
 
     const instanceIconPatch = /^\/api\/instances\/([\w.-]+)\/icon$/.exec(path);
     if (method === "PATCH" && instanceIconPatch) {
@@ -696,7 +734,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const [, readable] = await Promise.all([registry?.refreshModels(instanceId).catch(() => {}), detectModels(detect)]);
       return json(res, 200, {
         instances: await describeInstances(),
-        ...(readable ? {} : { warning: "Saved. The model list could not be read at this address with this key, so the model picker may show sample models. Check the address and key, or enter the model IDs." }),
+        ...(readable ? {} : { warning: "Saved. The model list could not be read at this address with this key. Check the address and key, or enter the model IDs." }),
       });
     }
 

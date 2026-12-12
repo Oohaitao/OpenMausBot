@@ -95,19 +95,22 @@ export function changeEndpointAddress(
   return { addressChanged: url !== saved };
 }
 
-/** Whether the server at `url` lists its models with `key`: Ollama's own list for an Ollama server, else /models. */
+/** Read the complete remote catalog, independently of locally enabled models. */
+export async function fetchEndpointModelRows(config: { url: string; key: string }, timeoutMs = 8_000): Promise<Record<string, unknown>[]> {
+  const response = await fetch(`${config.url}/models`, {
+    headers: { authorization: `Bearer ${config.key}` }, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`Model catalog returned HTTP ${response.status}.`);
+  const body = await response.json() as { data?: unknown } | unknown[] | null;
+  const rows = Array.isArray(body) ? body : body?.data;
+  if (!Array.isArray(rows)) throw new Error("The endpoint did not return an OpenAI-compatible model catalog.");
+  return rows.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object" && !Array.isArray(row)));
+}
+
+/** Whether the server at `url` lists its models with `key`. */
 export async function endpointModelsReadable(config: { url: string; key: string; catalog?: unknown }, timeoutMs = 8_000): Promise<boolean> {
   if (isOllamaServer(config)) return ["ready", "no-models"].includes((await probeOllama(config.url, { key: config.key, timeoutMs })).state);
-  try {
-    const response = await fetch(`${config.url}/models`, {
-      headers: { authorization: `Bearer ${config.key}` }, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) return false;
-    const body = await response.json() as { data?: unknown } | unknown[];
-    return Array.isArray(body) || Array.isArray((body as { data?: unknown }).data);
-  } catch {
-    return false;
-  }
+  try { await fetchEndpointModelRows(config, timeoutMs); return true; } catch { return false; }
 }
 
 export function openAiCompatSummaryFields(entry: InstanceConfig | undefined): Record<string, unknown> {

@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 // Transcript-replay driver for OpenRouter, Groq, Together, llama.cpp, and
 // other endpoints that speak the OpenAI chat-completions contract.
 import { titleCaseModelId, type ModelCatalog, type ProviderDriver } from "../contracts.ts";
+import { ADDED_ENDPOINT_PREFIX, fetchEndpointModelRows } from "../openai-compat-endpoints.ts";
 import { onWorkspaceServer, operatorEnvKey } from "../credential-env.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { isGlmOrigin } from "../../shared/glm-provider.ts";
@@ -93,7 +94,7 @@ function isGeminiOrigin(url: string): boolean {
 }
 
 /** Gemini's /models names each model "models/<id>" and also lists embedding, speech, image and live-audio models. */
-function geminiChatModelId(id: string): string | null {
+export function geminiChatModelId(id: string): string | null {
   const bare = id.replace(/^models\//, "");
   return bare.startsWith("gemini-") && !/embedding|tts|image|live|native-audio/.test(bare) ? bare : null;
 }
@@ -255,7 +256,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       ? "No API key — open Settings → AI → Providers."
       : `no API key — set ${config.apiKeyEnv} or add it to the instance config`;
     const glm = isGlmOrigin(config.url);
-    const seeded = config.catalog === "openai" ? OPENAI_MODELS : isOllamaServer(config) || glm ? NO_MODELS : DEFAULT_MODELS;
+    const customEndpoint = input.instanceId.startsWith(ADDED_ENDPOINT_PREFIX);
+    const seeded = config.catalog === "openai" ? OPENAI_MODELS : isOllamaServer(config) || glm || customEndpoint ? NO_MODELS : DEFAULT_MODELS;
     let catalog: ModelCatalog = config.managedModels
       ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : config.model
@@ -353,14 +355,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             // Native LM Studio catalog unavailable; try OpenAI-compatible /models below.
           }
         }
-        const response = await fetch(`${config.url}/models`, {
-          headers: { authorization: `Bearer ${apiKey}` },
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!response.ok) return;
         type Row = OpenRouterModelRow & Record<string, unknown> & { name?: unknown; created?: unknown; owned_by?: unknown };
-        const json = await response.json() as { data?: Row[] } | Row[];
-        let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
+        let rows = await fetchEndpointModelRows({ url: config.url, key: apiKey }) as Row[];
         rememberReasoning(reasoningMetadata, rows, (id) => gemini ? geminiChatModelId(id) : id);
         // OpenAI lists its catalog unordered and mixed with non-chat models.
         if (config.catalog === "openai") {
@@ -418,7 +414,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     };
     const loading = apiKey ? Promise.all([
       config.model ? null : freeTier().then((free) => {
-        if (free && catalog === seeded) catalog = freeFallbackCatalog(seeded);
+        if (free && !customEndpoint && catalog === seeded) catalog = freeFallbackCatalog(seeded);
       }),
       fetchModels(),
     ]) : null;

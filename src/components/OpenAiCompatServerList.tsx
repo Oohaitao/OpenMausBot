@@ -8,6 +8,7 @@ import { addedServers } from "@/lib/openai-compat-endpoints";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { KEY_FIELD } from "./keys/KeyRow";
+import { FIELD_EDGE } from "./SettingsPrimitives";
 import { OpenAiCompatCustomHeaders } from "./OpenAiCompatCustomHeaders";
 import { Select } from "./Select";
 import { useAddServer } from "./GlmServer";
@@ -86,6 +87,33 @@ export function BuiltInReplyWait() {
   );
 }
 
+type RemoteModel = { id: string; label: string };
+
+function ModelCatalogChoices({ catalog, selected, onChange, disabled }: { catalog: RemoteModel[]; selected: string; onChange: (value: string) => void; disabled: boolean }) {
+  const [search, setSearch] = useState("");
+  const ids = modelIds(selected);
+  const query = search.trim().toLowerCase();
+  const visible = catalog.filter((model) => `${model.id} ${model.label}`.toLowerCase().includes(query));
+  const missing = ids.filter((id) => !catalog.some((model) => model.id === id));
+  const update = (next: string[]) => onChange([...new Set(next)].join(", "));
+  return <div className={cn("flex flex-col gap-2 rounded-lg p-2", FIELD_EDGE)} data-model-catalog="">
+    <p className="text-[12px] text-ink-secondary">{t("apiInstances.catalogCount", { count: catalog.length, selected: ids.length })}</p>
+    <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("apiInstances.catalogSearch")} aria-label={t("apiInstances.catalogSearch")} className={INPUT} />
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="ui-button" disabled={disabled || new Set([...ids, ...visible.map((m) => m.id)]).size > MODEL_ID_LIMITS.count} onClick={() => update([...ids, ...visible.map((m) => m.id)])}>{t("apiInstances.catalogSelectVisible")}</button>
+      <button type="button" className="ui-button" disabled={disabled} onClick={() => update([])}>{t("apiInstances.catalogAutomatic")}</button>
+    </div>
+    <p className="text-[12px] text-ink-secondary">{t("apiInstances.catalogSelectionHint")}</p>
+    <div className="max-h-64 overflow-y-auto space-y-1" role="group" aria-label={t("apiInstances.catalogSearch")}>
+      {[...visible, ...missing.filter((id) => id.toLowerCase().includes(query)).map((id) => ({ id, label: t("apiInstances.catalogMissing") }))].map((model) => <label key={model.id} className="flex items-start gap-2 rounded px-1 py-1 text-[13px]">
+        <input type="checkbox" className="mt-1 accent-accent" checked={ids.includes(model.id)} disabled={disabled || (!ids.includes(model.id) && ids.length >= MODEL_ID_LIMITS.count)} onChange={(e) => update(e.target.checked ? [...ids, model.id] : ids.filter((id) => id !== model.id))} />
+        <span className="min-w-0 break-all">{model.id}{model.label !== model.id && <span className="block text-[11px] text-ink-secondary">{model.label}</span>}</span>
+      </label>)}
+      {!visible.length && !missing.length && <p className="text-[12px] text-ink-secondary">{t("apiInstances.catalogEmpty")}</p>}
+    </div>
+  </div>;
+}
+
 export function OtherOpenAiCompatServers() {
   const instances = useStoreSelector((state) => state.instances);
   return <AddedServers servers={addedServers(instances)} />;
@@ -111,7 +139,20 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
   const [editKey, setEditKey] = useState("");
   /** The server saved at an address whose model list could not be read: the open editor says so in one line. */
   const [unreadable, setUnreadable] = useState<string | null>(null);
+  const [addCatalog, setAddCatalog] = useState<RemoteModel[] | null>(null);
+  const [editCatalog, setEditCatalog] = useState<RemoteModel[] | null>(null);
   const ready = Boolean(name.trim() && url.trim() && key.trim());
+  const loadCatalog = (body: { instanceId?: string; url?: string; key?: string }) => {
+    if (busy) return;
+    setBusy("other");
+    setError(null);
+    const save = body.instanceId ? setEditCatalog : setAddCatalog;
+    void api("/api/instances/openai-compat/model-catalog", { method: "POST", body: JSON.stringify(body) })
+      .then((result) => save(result.models as RemoteModel[]))
+      .catch((e: Error) => { save(null); setError({ text: e.message || t("apiInstances.failed"), at: body.instanceId }); })
+      .finally(() => setBusy(null));
+  };
+
 
   const run = (kind: "add" | "other", request: () => Promise<{ instances?: unknown; warning?: unknown }>, onDone?: (warned: boolean) => void, at?: string) => {
     if (busy) return;
@@ -128,7 +169,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
       .finally(() => setBusy(null));
   };
 
-  const add = () => ready && run(
+  const add = () => ready && withinModelIdLimits(modelIds(models)) && run(
     "add",
     () => api("/api/instances/openai-compat", {
       method: "POST",
@@ -137,7 +178,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
       (added) => { keySaved("custom_endpoint", "settings", "unverified"); return added; },
       (cause: unknown) => { keySaved("custom_endpoint", "settings", "error"); throw cause; },
     ),
-    () => { setName(""); setUrl(""); setKey(""); setModels(""); setLocal(false); },
+    () => { setName(""); setUrl(""); setKey(""); setModels(""); setLocal(false); setAddCatalog(null); },
   );
 
   return (
@@ -168,6 +209,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
                 setEditText((server.managedModels ?? []).join(", "));
                 setEditUrl(server.url ?? "");
                 setEditKey("");
+                setEditCatalog(null);
                 setEditing(editing === server.instanceId ? null : server.instanceId);
                 setError(null);
                 setUnreadable(null);
@@ -182,7 +224,10 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
             </button>
             <button
               type="button"
-              onClick={() => run("other", () => api(`/api/instances/${encodeURIComponent(server.instanceId)}/refresh-models`, { method: "POST" }))}
+              onClick={() => {
+                setEditing(server.instanceId); setEditText((server.managedModels ?? []).join(", ")); setEditUrl(server.url ?? ""); setEditKey(""); setEditCatalog(null);
+                loadCatalog({ instanceId: server.instanceId });
+              }}
               disabled={busy !== null}
               aria-label={t("apiInstances.refreshModels", { name: server.displayName })}
               title={t("apiInstances.refreshModels", { name: server.displayName })}
@@ -205,18 +250,22 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
             <div className="mt-1.5 flex flex-col gap-1.5">
               <label className={EDIT_LABEL}>
                 {t("apiInstances.url")}
-                <input type="url" value={editUrl} onChange={(e) => setEditUrl(e.target.value)} placeholder="https://api.example.com/v1"
+                <input type="url" value={editUrl} onChange={(e) => { setEditUrl(e.target.value); setEditCatalog(null); }} placeholder="https://api.example.com/v1"
                   aria-label={t("apiInstances.urlFor", { name: server.displayName })} spellCheck={false} disabled={busy !== null} className={INPUT} />
               </label>
               <label className={EDIT_LABEL}>
                 {t("apiInstances.key")}
-                <input type="password" value={editKey} onChange={(e) => setEditKey(e.target.value)} placeholder={t("apiInstances.keepKey")}
+                <input type="password" value={editKey} onChange={(e) => { setEditKey(e.target.value); setEditCatalog(null); }} placeholder={t("apiInstances.keepKey")}
                   aria-label={t("apiInstances.keyFor", { name: server.displayName })} autoComplete="off" disabled={busy !== null} className={INPUT} />
               </label>
               {needsKey && <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.newHostKey")}</p>}
-              <input value={editText} onChange={(e) => setEditText(e.target.value)} placeholder={t("apiInstances.models")}
-                aria-label={t("apiInstances.modelsFor", { name: server.displayName })} spellCheck={false} disabled={busy !== null} className={INPUT} />
-              <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.editModelsHint")}</p>
+              <button type="button" className="ui-button self-start" disabled={busy !== null || needsKey || !editUrl.trim()} onClick={() => loadCatalog({ instanceId: server.instanceId, url: newUrl, ...(editKey.trim() ? { key: editKey.trim() } : {}) })}>{t("apiInstances.catalogFetch")}</button>
+              {editCatalog?.length ? <ModelCatalogChoices catalog={editCatalog} selected={editText} onChange={setEditText} disabled={busy !== null} /> : <>
+                <input value={editText} onChange={(e) => setEditText(e.target.value)} placeholder={t("apiInstances.models")}
+                  aria-label={t("apiInstances.modelsFor", { name: server.displayName })} spellCheck={false} disabled={busy !== null} className={INPUT} />
+                <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.editModelsHint")}</p>
+                {editCatalog && <p className="text-[12px] text-ink-secondary">{t("apiInstances.catalogEmpty")}</p>}
+              </>}
               <div className="flex gap-1.5">
                 <button
                   type="button"
@@ -252,7 +301,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
       <div className="mt-2 flex flex-col gap-1.5">
         <button
           type="button"
-          onClick={() => { setName(GEMINI_PRESET.name); setUrl(GEMINI_PRESET.url); }}
+          onClick={() => { setName(GEMINI_PRESET.name); setUrl(GEMINI_PRESET.url); setAddCatalog(null); }}
           disabled={busy !== null}
           className="ui-button self-end"
         >
@@ -261,13 +310,17 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
         {url.trim() === GEMINI_PRESET.url && <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.geminiKeyHint")}</p>}
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("apiInstances.name")} aria-label={t("apiInstances.name")}
           spellCheck={false} disabled={busy !== null} className={INPUT} />
-        <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://api.example.com/v1" aria-label={t("apiInstances.url")}
+        <input type="url" value={url} onChange={(e) => { setUrl(e.target.value); setAddCatalog(null); if (addCatalog) setModels(""); }} placeholder="https://api.example.com/v1" aria-label={t("apiInstances.url")}
           spellCheck={false} disabled={busy !== null} className={INPUT} />
-        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t("apiInstances.key")} aria-label={t("apiInstances.key")}
+        <input type="password" value={key} onChange={(e) => { setKey(e.target.value); setAddCatalog(null); if (addCatalog) setModels(""); }} onBlur={() => { if (!addCatalog && !models.trim() && url.trim() && key.trim()) loadCatalog({ url: url.trim(), key: key.trim() }); }} placeholder={t("apiInstances.key")} aria-label={t("apiInstances.key")}
           autoComplete="off" disabled={busy !== null} className={INPUT} />
-        <input value={models} onChange={(e) => setModels(e.target.value)} placeholder={t("apiInstances.models")} aria-label={t("apiInstances.models")}
-          spellCheck={false} disabled={busy !== null} className={INPUT} />
-        <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.modelsHint")}</p>
+        <button type="button" className="ui-button self-start" disabled={busy !== null || !url.trim() || !key.trim()} onClick={() => loadCatalog({ url: url.trim(), key: key.trim() })}>{t("apiInstances.catalogFetch")}</button>
+        {addCatalog?.length ? <ModelCatalogChoices catalog={addCatalog} selected={models} onChange={setModels} disabled={busy !== null} /> : <>
+          <input value={models} onChange={(e) => setModels(e.target.value)} placeholder={t("apiInstances.models")} aria-label={t("apiInstances.models")}
+            spellCheck={false} disabled={busy !== null} className={INPUT} />
+          <p className="text-[12px] leading-4 text-ink-secondary">{t("apiInstances.modelsHint")}</p>
+          {addCatalog && <p className="text-[12px] text-ink-secondary">{t("apiInstances.catalogEmpty")}</p>}
+        </>}
         {advanced && <label className="flex items-start gap-2 text-[13px]">
           <input className="mt-1 accent-accent" type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} disabled={busy !== null} />
           <span className="text-ink">
@@ -278,7 +331,7 @@ function AddedServers({ servers }: { servers: ReturnType<typeof addedServers> })
         <button
           type="button"
           onClick={add}
-          disabled={busy !== null || !ready}
+          disabled={busy !== null || !ready || !withinModelIdLimits(modelIds(models))}
           className="ui-button self-end"
         >
           {busy === "add" ? t("apiInstances.adding") : t("apiInstances.add")}

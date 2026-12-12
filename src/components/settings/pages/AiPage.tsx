@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { t } from "@/lib/i18n";
 import { AdminOnly } from "../../AdminOnly";
+import { OtherOpenAiCompatServers } from "../../OpenAiCompatServerList";
 import { CliExecutionSettings } from "../../CliExecutionSettings";
 import { AutomaticRecoverySettings } from "../../AutomaticRecoverySettings";
 import { ContinueAfterLimitSetting } from "../../ContinueAfterLimitSetting";
@@ -32,6 +33,7 @@ export function AiPage() {
       <div data-settings-block="providers" className="flex scroll-mt-4 flex-col gap-6">
         <EnginesSettings simple more={{ id: "ai-more", open: more, onToggle: () => setMore((open) => !open) }} />
       </div>
+      <SettingsGroup label={t("apiInstances.catalogGroup")} block="custom-model-providers"><OtherOpenAiCompatServers /></SettingsGroup>
       {!ctx.advanced && (
         <SettingsGroup block="ai-keys-fold">
           <SettingsRows>
