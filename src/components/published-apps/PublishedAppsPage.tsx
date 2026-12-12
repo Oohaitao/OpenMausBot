@@ -1,21 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe } from "lucide-react";
 
-import type { PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList, IntegratedSystem } from "../../../shared/published-apps";
+import type { PublishedApp, PublishedAppDeleteRefusal, PublishedAppsList } from "../../../shared/published-apps";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { showAppBesideChat } from "@/lib/page-open";
 import { rememberPublishedApps } from "@/lib/published-apps";
 import { api, ApiError } from "@/state/api";
-import { useStore, type AppState } from "@/state/store";
+import type { AppState } from "@/state/store";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
 import { PublishedAppCard, type DeleteProblem } from "./PublishedAppCard";
 import { chatOfApp, LocalAppsSection, openAppWindow, SECTION_TITLE } from "./LocalAppsSection";
 import { LocalAppView } from "./LocalAppView";
 import { openLocalApp, useLocalApps, useOpenLocalApp } from "@/lib/local-apps";
-import { IntegratedSystems, IntegratedSystemView } from "./IntegratedSystems";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 
 const DELETE_PROBLEMS: Record<PublishedAppDeleteRefusal, LocaleKey> = {
   gone: "publishedApps.delete.failed", failed: "publishedApps.delete.failed", forbidden: "publishedApps.delete.forbidden",
@@ -49,13 +48,12 @@ function OpenApp({ id: open }: { id: string }) {
 }
 
 function AppsList() {
-  const { state, dispatch } = useStore();
+  const state = useStoreSelector((s) => ({ bots: s.bots, groups: s.groups, cloudHome: s.config?.cloudHome === true }), sameFields);
+  const dispatch = useStoreDispatch();
   const [apps, setApps] = useState<PublishedApp[] | null>(null);
   const [included, setIncluded] = useState<PublishedAppsList["included"]>();
   const saved = useLocalApps().apps;
-  const [systems, setSystems] = useState<IntegratedSystem[]>([]);
-  const [system, setSystem] = useState<IntegratedSystem | null>(null);
-  const nothingYet = apps?.length === 0 && saved?.length === 0 && systems.length === 0;
+  const nothingYet = apps?.length === 0 && saved?.length === 0;
   const [failed, setFailed] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const loading = useRef<AbortController | null>(null);
@@ -69,7 +67,6 @@ function AppsList() {
       if (controller.signal.aborted) return;
       rememberPublishedApps(list.apps);
       setApps(list.apps);
-      setSystems(list.systems ?? []);
       setIncluded(list.included);
       setFailed(false);
     } catch {
@@ -102,7 +99,6 @@ function AppsList() {
     return null;
   };
 
-  if (system) return <IntegratedSystemView key={system.id} app={system} onBack={() => setSystem(null)} />;
   return (
     <ToolPage label={t("publishedApps.title")}>
       <ToolPageHeader backLabel={t("automations.back")} onBack={() => dispatch({ type: "showChat" })} backRef={back}>
@@ -110,8 +106,7 @@ function AppsList() {
       </ToolPageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto" data-published-apps={apps ? apps.length : "loading"}>
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 p-4 sm:p-6">
-          <IntegratedSystems apps={systems} onOpen={setSystem} />
-          <LocalAppsSection place={state.config?.cloudHome === true ? "cloud" : "computer"} alone={apps?.length === 0 && systems.length === 0} />
+          <LocalAppsSection place={state.cloudHome ? "cloud" : "computer"} alone={apps?.length === 0} />
           {!nothingYet && <section aria-labelledby="published-apps-title">
           <h2 id="published-apps-title" className={`${SECTION_TITLE} mb-3`}>{t("publishedApps.section.published")}</h2>
           {apps && included && <p data-included-apps={`${included.used}/${included.max}`} className="mb-3 text-[13px] text-ink-secondary">{t("publishedApps.included.used", included)}</p>}

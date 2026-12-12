@@ -92,6 +92,12 @@ export function mayRename(bot: { yourAccess?: string; defaultBot?: { person?: st
   return Boolean(person) && person === team.me?.email.toLowerCase();
 }
 
+/** Whether the Chief of Staff choice is offered for a bot: always off a team; on one, to its admins, and never for a
+ * person's own MausBot, which reaches no bot everyone sees. */
+export function offersChief(bot: { defaultBot?: unknown }, team: Pick<TeamPeople, "admin"> | null): boolean {
+  return !team || (team.admin && !bot.defaultBot);
+}
+
 export function mayChangeOwner(bot: { createdBy?: string; reportsTo?: string; defaultBot?: { person?: string } }, team: TeamPeople | null): boolean {
   return Boolean(team && !bot.defaultBot?.person && (team.admin || (team.me && botOwner(bot) === team.me.email)));
 }
@@ -127,9 +133,14 @@ export function refreshNeedsYou(): void {
 type VersionedBot = { id: string; reportsTo?: string; activity?: string; tasks?: ReadonlyArray<{ activity?: string; unread?: boolean; openAsks?: number }> };
 /** Changes whenever something may have reached or left this person's Needs you: an owner, a bot's work, a conversation
  * read or not, an ask in their inbox answered or closed, a notification. */
-export function needsYouVersion(bots: readonly VersionedBot[], groups: ReadonlyArray<{ unread?: boolean }>, notifications: ReadonlyArray<{ read: boolean }>): string {
+export function needsYouVersion(
+  bots: readonly VersionedBot[],
+  groups: ReadonlyArray<{ unread?: boolean; tasks?: ReadonlyArray<{ activity?: string }> }>,
+  notifications: ReadonlyArray<{ read: boolean }>,
+): string {
   const bot = (one: VersionedBot) => `${one.id}:${one.reportsTo ?? ""}:${one.activity ?? ""}:${(one.tasks ?? []).filter((task) => task.activity === "waiting-on-you").length}:${(one.tasks ?? []).filter((task) => task.unread).length}:${openAsksOf(one)}`;
-  return `${bots.map(bot).join("|")}|${groups.filter((group) => group.unread).length}|${notifications.length}:${notifications.filter((entry) => !entry.read).length}`;
+  const groupWaiting = groups.reduce((sum, group) => sum + (group.tasks ?? []).filter((task) => task.activity === "waiting-on-you").length, 0);
+  return `${bots.map(bot).join("|")}|${groups.filter((group) => group.unread).length}:${groupWaiting}|${notifications.length}:${notifications.filter((entry) => !entry.read).length}`;
 }
 
 let peopleTimer: ReturnType<typeof setTimeout> | null = null;

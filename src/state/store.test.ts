@@ -1165,7 +1165,7 @@ describe("task rename", () => {
       { ...initialState, groups: [group] },
       { type: "renameGroupTask", groupId: group.id, threadId: "room-task-1", title: "Renamed" },
     );
-    expect(next.groups[0]?.tasks?.find((task) => task.threadId === "room-task-1")?.title).toBe("Renamed");
+    expect(next.groups[0]?.tasks?.find((task) => task.threadId === "room-task-1")).toMatchObject({ title: "Renamed", titleMode: "manual" });
     expect(next.groups[0]?.tasks?.find((task) => task.threadId === "room-task-2")?.title).toBe("Other");
   });
 
@@ -1335,6 +1335,61 @@ describe("optimistic sent messages", () => {
     });
     expect(removed.bots[0]?.messages).toEqual([root]);
     expect(removed.bots[0]?.activeLeafId).toBe(root.id);
+  });
+
+  it("shows a delivered queued send when a live reply beats the queue acknowledgement", () => {
+    const sibling: Message = {
+      id: "older-reply", role: "bot", kind: "text", text: "Another branch", at: 2, parentId: root.id,
+    };
+    const reply: Message = {
+      id: "live-reply", role: "bot", kind: "text", text: "Finished", at: 3, parentId: root.id,
+    };
+    const delivered: Message = {
+      id: "delivered", role: "user", kind: "text", text: "Follow up", at: 4,
+      parentId: reply.id, sendId: "s", queueId: "q",
+    };
+    const { threadId } = bot;
+    const sent = reducer(
+      { ...initialState, bots: [{ ...bot, busy: true, messages: [root, sibling] }], selectedId: bot.id },
+      { type: "send", botId: bot.id, threadId, sendId: "s", text: "Follow up" },
+    );
+    expect(sent.bots[0]?.activeLeafId).toBe("optimistic-s");
+    const replied = reducer(sent, { type: "messageAdded", threadId, message: reply });
+    expect(replied.bots[0]?.activeLeafId).toBe("optimistic-s");
+    const removed = reducer(replied, { type: "optimisticMessageRemoved", threadId, sendId: "s" });
+    expect(removed.bots[0]?.messages).toEqual([root, sibling, reply]);
+    const queued = reducer(removed, { type: "pendingQueued", threadId, queueId: "q", text: "Follow up" });
+    expect(queued.pendingQueued[threadId]).toEqual([{ queueId: "q", text: "Follow up" }]);
+    const landed = reducer(queued, { type: "messageAdded", threadId, message: delivered });
+    const settled = reducer(landed, { type: "consumePendingQueued", threadId, queueId: "q" });
+    const openBot = settled.bots.find((candidate) => candidate.id === settled.selectedId)!;
+    expect(settled.pendingQueued[threadId]).toBeUndefined();
+    expect(openBot.messages).toEqual([root, sibling, reply, delivered]);
+    expect(visibleMessages(openBot).map((message) => message.id)).toEqual([root.id, reply.id, delivered.id]);
+    expect(openBot.activeLeafId).toBe(delivered.id);
+  });
+
+  it("rolls a send back to the server's leaf when a late parent insertion lands after its children", () => {
+    const reply: Message = {
+      id: "live-reply", role: "bot", kind: "text", text: "Finished", at: 3, parentId: root.id,
+    };
+    const inserted: Message = {
+      id: "inserted", role: "bot", kind: "text", text: "Earlier step", at: 2, parentId: root.id,
+    };
+    const { threadId } = bot;
+    const sent = reducer(
+      { ...initialState, bots: [{ ...bot, busy: true, messages: [root] }], selectedId: bot.id },
+      { type: "send", botId: bot.id, threadId, sendId: "s", text: "Follow up" },
+    );
+    const replied = reducer(sent, { type: "messageAdded", threadId, message: reply });
+    const withInserted = reducer(replied, { type: "messageAdded", threadId, message: inserted });
+    const reparented = reducer(withInserted, {
+      type: "messagePatched", threadId, message: { ...reply, parentId: inserted.id },
+    });
+    expect(reparented.bots[0]?.messages.map((message) => message.id))
+      .toEqual([root.id, "optimistic-s", reply.id, inserted.id]);
+    const removed = reducer(reparented, { type: "optimisticMessageRemoved", threadId, sendId: "s" });
+    expect(removed.bots[0]?.activeLeafId).toBe(reply.id);
   });
 
   describe("edits", () => {
@@ -2966,6 +3021,30 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(container?.querySelector("#snapshot-crash")).toBeNull();
       expect(seen.selectedId).toBe("bot-1");
+    });
+
+    it("saves a Bot settings Switch AI pick on the chat alone when the bot's model is refused, and says so", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      const patches: unknown[] = [];
+      const selection = { instanceId: "codex", model: "gpt-5.6" };
+      vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+        if (!path.includes("/tasks/")) return Promise.resolve(new Response("{}"));
+        const body = JSON.parse(String(init?.body));
+        patches.push(body);
+        return Promise.resolve(body.updateBotDefault
+          ? new Response(JSON.stringify({ error: "the bot is working — stop it before changing models", errorKey: "serverError.model.botBusy" }), { status: 409 })
+          : new Response(JSON.stringify({ bot: { ...first, tasks: [{ threadId: first.threadId, title: "Chat", createdAt: 1, modelSelection: selection, followsBotModel: false }] } })));
+      });
+      dispatch({ type: "setModel", botId: first.id, threadId: first.threadId, selection, updateBotDefault: true, resetApprovalToAsk: true, orChatAlone: { ask: false, name: first.name } });
+      await settle();
+      expect(patches).toEqual([
+        { modelSelection: selection, updateBotDefault: true, resetApprovalToAsk: true },
+        { modelSelection: selection, updateBotDefault: false },
+      ]);
+      expect(seen.notice?.text).toBe(`Switched this chat only. ${first.name}'s own model, which its rooms use, stayed as it was.`);
+      expect(seen.error).toBeFalsy();
     });
 
     it("keeps the UI mounted when a reconnect receives a malformed routines snapshot", async () => {

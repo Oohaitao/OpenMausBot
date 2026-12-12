@@ -677,3 +677,60 @@ describe("the computer the person types on", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("multi-computer chromeLender and linkable metadata", () => {
+  it("chromeLender prefers the online Chrome-lending computer from the active typing session, and linkable exposes session and computerId", async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const dir = mkdtempSync(join(tmpdir(), "omb-chrome-lender-"));
+    const broker = new SharedComputers(() => true, new LentComputers(join(dir, "lent.json")));
+    const first = { ...registration(), name: "Work Mac", platform: "darwin" as const, chrome: true, internet: true, environments: ["env-work-1"] };
+    const second = { ...registration(), name: "Home PC", platform: "win32" as const, chrome: true, internet: true };
+    broker.register(first, { session: "sess-work", person: alice.person }, secret);
+    await vi.advanceTimersByTimeAsync(1_000);
+    broker.register(second, { session: "sess-home", person: alice.person }, other);
+    expect(broker.chromeLender(alice.person)).toEqual({ name: "Home PC", device: "PC", online: true });
+    expect(broker.chromeLender(alice.person, "sess-work")).toEqual({ name: "Work Mac", device: "Mac", online: true });
+    expect(broker.chromeLender(alice.person, "sess-home")).toEqual({ name: "Home PC", device: "PC", online: true });
+    expect(broker.chromeLender(alice.person, "sess-phone")).toEqual({ name: "Home PC", device: "PC", online: true });
+    const linkInfo = broker.linkable(first.id, "sess-work", secret);
+    expect(linkInfo.computerId).toBe(first.id);
+    expect(linkInfo.session).toBe("sess-work");
+    expect(broker.known(alice.person).find(c => c.id === first.id)?.environments).toEqual(["env-work-1"]);
+    broker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("a computer that runs jobs side by side", () => {
+  const sideBySide = () => ({ ...registration({ terminal: true, computer: true }), parallelJobs: true as const });
+  it("takes a second command while the first still runs, but never two screen actions at once", async () => {
+    const broker = new SharedComputers(() => true);
+    const computer = sideBySide(); broker.register(computer, alice, secret);
+    const command = (text: string) => broker.request({ computer_id: computer.id, action: "run_command", command: text }, alice.person, () => true);
+    const waiting = command("wait for marker");
+    const making = command("make marker");
+    const first = await broker.poll(computer.id, alice.session, secret);
+    const second = await broker.poll(computer.id, alice.session, secret);
+    expect([first?.operation.command, second?.operation.command]).toEqual(["wait for marker", "make marker"]);
+    broker.complete(computer.id, alice.session, secret, second!.id, { made: true });
+    broker.complete(computer.id, alice.session, secret, first!.id, { saw: true });
+    await expect(making).resolves.toEqual({ made: true });
+    await expect(waiting).resolves.toEqual({ saw: true });
+    const click = { computer_id: computer.id, action: "computer_call" as const, tool_name: "click" };
+    const clicking = broker.request(click, alice.person, () => true);
+    await expect(broker.request(click, alice.person, () => true)).rejects.toThrow(/busy/);
+    const alongside = command("ls");
+    const closed = Promise.all([expect(clicking).rejects.toThrow(/disconnected/), expect(alongside).rejects.toThrow(/disconnected/)]);
+    broker.disconnect(computer.id, alice.session, secret);
+    await closed;
+  });
+  it("an older desktop, which does not say it runs jobs side by side, still gets one at a time", async () => {
+    const broker = new SharedComputers(() => true);
+    const computer = registration({ terminal: true }); broker.register(computer, alice, secret);
+    const running = broker.request({ computer_id: computer.id, action: "run_command", command: "sleep 5" }, alice.person, () => true);
+    await expect(broker.request({ computer_id: computer.id, action: "run_command", command: "ls" }, alice.person, () => true)).rejects.toThrow(/busy/);
+    const closed = expect(running).rejects.toThrow(/Workspace stopped/);
+    broker.close();
+    await closed;
+  });
+});

@@ -1,7 +1,8 @@
 // Security: Shiki's output is generator-escaped; nothing else reaches the DOM as HTML.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
-import { Check, Copy, Download, MoreHorizontal, WrapText, X } from "lucide-react";
+import { Download, MoreHorizontal, WrapText } from "lucide-react";
+import { CopyFeedbackIcon } from "./CopyFeedbackIcon";
 
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
@@ -163,12 +164,55 @@ const highlightKey = (lang: string, code: string) => `${lang}:${codeHash(code)}`
 // Shiki tokenizes on the renderer's main thread: 100 KB of TypeScript took 1.1 s, 1 MB took 12 s.
 export const HIGHLIGHT_MAX_CHARS = 100_000;
 
+/** Colourings waiting for the page to be idle, one per idle period, in the order their blocks mounted. */
+const idleColouring: Array<{ key: string; code: string; lang: string }> = [];
+let idleColouringRuns = false;
+function nextIdleColouring() {
+  const job = idleColouring.shift();
+  if (!job) {
+    idleColouringRuns = false;
+    return;
+  }
+  const run = (deadline?: IdleDeadline) => {
+    // Only a long idle period: a job is a tokenizing pass (and, the first time, a grammar) that must not hold up a
+    // switch's answer or a frame. A short one waits for the next.
+    if (deadline && deadline.timeRemaining() < IDLE_COLOURING_MIN_MS) {
+      requestIdleCallback(run);
+      return;
+    }
+    if (highlightCache.has(job.key)) return nextIdleColouring();
+    highlightFence(job.code, job.lang).then((out) => rememberHighlight(job.key, out)).catch(() => {}).finally(nextIdleColouring);
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run);
+  else setTimeout(run, 50);
+}
+const IDLE_COLOURING_MIN_MS = 10;
+/**
+ * Colours a block that is not near the screen while the page is idle, into the cache only: the first scroll that brings
+ * it near then swaps in markup already made, and the highlighter and its grammar load before anyone scrolls, not during
+ * the scroll. Returns the cancel, for a block that unmounts or comes near first.
+ */
+export function colourWhenIdle(key: string, code: string, lang: string): () => void {
+  const job = { key, code, lang };
+  idleColouring.push(job);
+  if (!idleColouringRuns) {
+    idleColouringRuns = true;
+    nextIdleColouring();
+  }
+  return () => {
+    const at = idleColouring.indexOf(job);
+    if (at >= 0) idleColouring.splice(at, 1);
+  };
+}
+
 export interface CodeBlockProps {
   code: string;
   lang: string;
   initialWrap?: boolean;
   /** The fence is still being written: no colouring and no actions until it closes. */
   open?: boolean;
+  /** False where the file itself is saved from elsewhere, so the block offers no snippet download of its own. */
+  saveable?: boolean;
 }
 
 const PLATE_BUTTON = "inline-flex size-7 touch:size-11 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
@@ -186,9 +230,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
       <button type="button" onClick={onCopy} className={PLATE_BUTTON}
         title={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : copyLabel}
         aria-label={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : copyLabel}>
-        {copied === "failed" ? <X size={16} className="text-danger" aria-hidden="true" />
-          : copied === "copied" ? <Check size={16} className="text-success" aria-hidden="true" />
-            : <Copy size={16} aria-hidden="true" />}
+        <CopyFeedbackIcon state={copied} size={16} />
       </button>
       {copied !== "idle" && <span role="status" className="sr-only">{copied === "failed" ? t("common.copyFailed") : t("code.copiedTitle")}</span>}
       <SidebarPopoverMenu items={items} ariaLabel={t("chat.more")} placement="above" align="end" triggerTitle={t("chat.more")}
@@ -198,7 +240,7 @@ export function CodePlate({ copied, onCopy, copyLabel, items }: {
   );
 }
 
-export function CodeBlock({ code, lang, initialWrap = false, open = false }: CodeBlockProps) {
+export function CodeBlock({ code, lang, initialWrap = false, open = false, saveable = true }: CodeBlockProps) {
   const simple = !useAdvancedMode();
   const frame = useRef<HTMLDivElement>(null);
   // A long chat can hold dozens of blocks: coloured ones are thousands of spans to style and lay out on every switch,
@@ -237,6 +279,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
       alive = false;
     };
   }, [code, lang, key, near]);
+  useEffect(() => (key !== null && !near && !highlightCache.has(key) ? colourWhenIdle(key, code, lang || "text") : undefined), [code, lang, key, near]);
 
   const download = () => {
     const filename = getSnippetFileName(lang);
@@ -263,7 +306,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
       <div ref={frame} dir="ltr" data-look="code-block" className="chat-code-block group/code relative my-2.5 overflow-hidden rounded-xl bg-ink/[0.04]">
         {!open && <CodePlate copied={copied} onCopy={copy} copyLabel={t("code.copyTitle")} items={[
           { key: "wrap", label: t("code.wrapLines"), icon: <WrapText size={14} aria-hidden="true" />, active: wrapLines, onSelect: () => setWrapLines((wrap) => !wrap) },
-          { key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download },
+          ...(saveable ? [{ key: "save", label: t("code.saveAsFile"), icon: <Download size={14} aria-hidden="true" />, onSelect: download }] : []),
           { key: "about", label: t("code.caption", { language: displayLanguage, lines: formatLineCount(lineCount) }), disabled: true, separatorBefore: true, onSelect: () => {} },
         ]} />}
         {body("leading-5 [&_pre]:px-3 [&_pre]:py-2", "text-ink-secondary")}
@@ -300,7 +343,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
             <WrapText size={12} aria-hidden="true" />
             <span>{wrapLines ? t("code.unwrap") : t("code.wrap")}</span>
           </button>
-          <button
+          {saveable && <button
             type="button"
             onClick={download}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink transition-colors"
@@ -309,7 +352,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
           >
             <Download size={12} aria-hidden="true" />
             <span>{t("code.save")}</span>
-          </button>
+          </button>}
           <button
             type="button"
             onClick={copy}
@@ -317,9 +360,7 @@ export function CodeBlock({ code, lang, initialWrap = false, open = false }: Cod
             title={copied === "copied" ? t("code.copiedTitle") : copied === "failed" ? t("common.copyFailed") : t("code.copyTitle")}
             aria-label={copied === "copied" ? t("code.copiedAria") : copied === "failed" ? t("common.copyFailed") : t("code.copyAria")}
           >
-            {copied === "failed" ? <X size={12} className="text-danger" aria-hidden="true" />
-              : copied === "copied" ? <Check size={12} className="text-success" aria-hidden="true" />
-                : <Copy size={12} aria-hidden="true" />}
+            <CopyFeedbackIcon state={copied} size={12} />
             <span aria-hidden="true" className="hidden max-sm:inline touch:inline">{t("code.copy")}</span>
             <span role="status" className={`max-sm:sr-only touch:sr-only ${copied === "failed" ? "text-danger font-medium" : copied === "copied" ? "text-success font-medium" : ""}`}>
               {copied === "failed" ? t("common.copyFailed") : copied === "copied" ? t("code.copied") : t("code.copy")}

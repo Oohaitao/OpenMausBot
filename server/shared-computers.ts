@@ -28,6 +28,9 @@ export const sharedComputerRegistration = z.object({
   environments: z.array(z.string().uuid()).max(8).optional(),
   /** It passes an MCP call's caller on to the MCP server; sent only to a server that advertises mcpCaller. */
   mcpCaller: z.literal(true).optional(),
+  /** It runs several actions at once, never two on its screen; sent only to a server that advertises parallelJobs. Older
+   * desktops refuse a second job while one runs, so they keep getting one at a time. */
+  parallelJobs: z.literal(true).optional(),
 }).strict();
 const wireSecrets = z.record(z.string().min(1).max(256), z.string().max(16_384));
 /** An MCP server as this server keeps it for a lent computer: that computer starts, or reaches, exactly this and nothing else. */
@@ -58,6 +61,14 @@ const MCP_DEADLINE_MS = { mcp_tools: 145_000, mcp_call: 315_000 } as const;
 /** How long an MCP call waits behind the computer's current action, since an engine calls its tools side by side. */
 const MCP_QUEUE_MS = 30_000;
 const isMcp = (operation: Pick<Operation, "action">): operation is Operation & { action: "mcp_tools" | "mcp_call" } => operation.action === "mcp_tools" || operation.action === "mcp_call";
+/** How many actions a computer that runs them side by side takes at once. */
+const SIDE_BY_SIDE = 4;
+const onScreen = (operation: Pick<Operation, "action">) => operation.action.startsWith("computer_");
+/** Whether `operation` must wait: an older desktop runs one action at a time; one that runs them side by side never
+ * runs two on its screen at once. */
+const busyFor = (entry: { registration: Registration; jobs: Map<string, { operation: Pick<Operation, "action"> }> }, operation: Operation) =>
+  !entry.registration.parallelJobs ? entry.jobs.size >= 1
+    : entry.jobs.size >= SIDE_BY_SIDE || (onScreen(operation) && [...entry.jobs.values()].some(job => onScreen(job.operation)));
 /** A command's deadline is its own limit on the desktop plus time for the result to come back. */
 const jobDeadlineMs = (registration: Registration, operation: Operation) =>
   isMcp(operation) ? MCP_DEADLINE_MS[operation.action]
@@ -74,6 +85,8 @@ export type KnownLentComputer = {
   lastSeenAt: number; lastUsedAt: number | null; scopes: { folders: number; terminal: boolean; screen: boolean; internet: boolean; chrome: boolean };
   /** The person typed this turn's line on it: the session that sent the line lends it, online now. */
   typing?: true;
+  /** Local environment UUIDs reported by this desktop, for strong cross-source device correlation. */
+  environments?: string[];
 };
 /** The bot an action is for, so the lent computer's menu can name it with its colour. */
 export type ActingBot = { name: string; color: string };
@@ -294,16 +307,19 @@ export class SharedComputers {
     const records = this.lent?.list(principal) ?? [];
     const known = records.map((record): KnownLentComputer => {
       const entry = this.chosen(principal, record.id);
+      const environments = entry?.registration.environments ?? record.environments;
       return { ...(record.id === typing?.registration.id ? { typing: true as const } : {}), id: record.id, name: record.name, platform: record.platform, online: entry ? this.online(entry) : false, busy: (entry?.jobs.size ?? 0) > 0,
         lent: record.stoppedAt === null, lastSeenAt: entry ? Math.max(entry.seen, record.lastSeenAt) : record.lastSeenAt, lastUsedAt: record.lastUsedAt,
-        scopes: { folders: record.folders, terminal: record.terminal, screen: record.screen, internet: record.internet === true, chrome: record.chrome === true } };
+        scopes: { folders: record.folders, terminal: record.terminal, screen: record.screen, internet: record.internet === true, chrome: record.chrome === true },
+        ...(environments?.length ? { environments } : {}) };
     });
     // Two computers with one name share one record, kept for the newer, so the one they type on can have none: listed live.
     const unrecorded = typing && !records.some(record => record.id === typing.registration.id) ? [typing] : [];
     return [
       ...unrecorded.map(({ registration, jobs, seen }): KnownLentComputer => ({ typing: true, id: registration.id, name: registration.name, platform: registration.platform ?? null,
         online: true, busy: jobs.size > 0, lent: true, lastSeenAt: seen, lastUsedAt: null,
-        scopes: { folders: registration.folders.length, terminal: registration.terminal, screen: registration.computer, internet: registration.internet === true, chrome: registration.chrome === true } })),
+        scopes: { folders: registration.folders.length, terminal: registration.terminal, screen: registration.computer, internet: registration.internet === true, chrome: registration.chrome === true },
+        ...(registration.environments?.length ? { environments: registration.environments } : {}) })),
       ...known.filter(computer => computer.typing), ...known.filter(computer => !computer.typing),
     ];
   }
@@ -329,8 +345,12 @@ export class SharedComputers {
     if (!lending.length || lending.some(record => online.has(record.id))) return null;
     return { away: deviceWord(lending[0]!.platform) };
   }
-  /** The newest computer lending its Chrome, and whether it is online now; null when none lends it. */
-  chromeLender(principal: string): { name: string; device: "PC" | "Mac" | "computer"; online: boolean } | null {
+  /** The computer lending its Chrome, preferring the online one lent by `sending` (the session typing now), else the newest; null when none lends it. */
+  chromeLender(principal: string, sending?: string): { name: string; device: "PC" | "Mac" | "computer"; online: boolean } | null {
+    if (sending !== undefined) {
+      const typing = [...this.computers.values()].find(entry => entry.owner.person === principal && entry.owner.session === sending && entry.registration.chrome === true && this.online(entry));
+      if (typing) return { name: typing.registration.name, device: deviceWord(typing.registration.platform), online: true };
+    }
     const record = (this.lent?.list(principal) ?? []).find(candidate => candidate.chrome === true && candidate.stoppedAt === null);
     if (!record) return null;
     return { name: record.name, device: deviceWord(record.platform), online: this.list(principal).some(registration => registration.id === record.id) };
@@ -339,7 +359,7 @@ export class SharedComputers {
   linkable(id: string, session: string, secret: string): LinkedComputer {
     const entry = this.authorize(id, session, secret);
     entry.seen = Date.now();
-    return { key: SharedComputers.key(session, id), person: entry.owner.person, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
+    return { key: SharedComputers.key(session, id), person: entry.owner.person, computerId: id, session, internet: entry.registration.internet === true, chrome: entry.registration.chrome === true, seenAs: null,
       live: () => this.sessionLive(session), used: () => this.lent?.used(entry.owner.person, id) };
   }
   status(principal: string | null): SharedComputerStatus[] {
@@ -455,7 +475,7 @@ export class SharedComputers {
     if (operation.action === "run_command" && entry.registration.commandTimeouts && !entry.registration.longCommands && (operation.timeout_seconds ?? 0) > OLD_MAX_COMMAND_SECONDS) {
       throw failure(`${entry.registration.name} runs an older OpenMausBot that stops a command after at most ${OLD_MAX_COMMAND_SECONDS} seconds. Give timeout_seconds of ${OLD_MAX_COMMAND_SECONDS} or less, or run longer jobs in the background with output to a file.`, 400);
     }
-    for (const until = Date.now() + (isMcp(operation) ? MCP_QUEUE_MS : 0); entry.jobs.size >= 1;) {
+    for (const until = Date.now() + (isMcp(operation) ? MCP_QUEUE_MS : 0); busyFor(entry, operation);) {
       if (Date.now() >= until || !active()) throw failure("This shared computer is busy. Wait for its current action to finish.");
       await new Promise(resolve => setTimeout(resolve, 250));
       const again = lent();

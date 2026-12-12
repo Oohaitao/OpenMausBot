@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AudioLines, Check, GraduationCap, ListChecks, Paperclip, Phone, Plus, Target, X } from "lucide-react";
+import { AudioLines, Check, ListChecks, Paperclip, Phone, Plus, Target, X } from "lucide-react";
 import { approvalModeFor } from "../../shared/approval-mode";
 import {
   approvalModeOptions,
@@ -86,6 +86,10 @@ function approvalMenu(choice: ApprovalChoice, simple: boolean) {
   };
 }
 
+export function simpleApprovalLabel(choice: ApprovalChoice): string {
+  return approvalMenu(choice, true).current.label;
+}
+
 function approvalItem(name: string, choice: ApprovalChoice, simple: boolean): SidebarMenuItem {
   const { current, note, items } = approvalMenu(choice, simple);
   const CurrentIcon = current.Icon;
@@ -129,14 +133,12 @@ export function ApprovalChip({ choice, quiet = false }: { choice: ApprovalChoice
 }
 
 /**
- * The composer's round +: attach files, Work until done (Finish together in a group) and Teach a task. A phone's + and
+ * The composer's round +: attach files and Work until done (Finish together in a group). A phone's + and
  * Advanced mode's also hold the thread's approval level, the call mode and where the bot works.
  * With attaching the only choice, the + opens the file picker.
  */
-export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, extraItems = [], circle = false, quiet = false }: {
+export function ComposerPlusMenu({ onAttach, goal, approval, callBotId, extraItems = [], circle = false, quiet = false }: {
   onAttach: () => void;
-  /** Starts a /learn draft in the field, where the composer offers /learn. */
-  teach?: () => void;
   /** Entries a phone composer moves here from its hidden buttons, such as where the bot works. */
   extraItems?: SidebarMenuItem[];
   /** The phone dock: a round button of its own beside the field, not a small chip inside it. */
@@ -154,9 +156,9 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
   const storedMode = useCallMode();
   const onCall = useOnCall();
   const media = useLiveMedia();
-  const turnsHere = !ready || listensHere(capabilities, config);
-  const callMode = effectiveCallMode(storedMode, { turnsHere, canLive: true });
-  const turnsHelp = turnsHere ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingListenKey(capabilities, config));
+  const turnsCanRun = !ready || capabilities.dictation.available;
+  const callMode = effectiveCallMode(storedMode, { turnsCanRun, canLive: true });
+  const turnsHelp = !ready || listensHere(capabilities, config) ? null : callCapabilityHelp(capabilities, Boolean(speechBridge(config)?.speechStart), missingListenKey(capabilities, config));
   // As the call button, which hides while Live is the mode and its line is held on another device.
   const lineHeldElsewhere = callMode === "live" && liveLineHeldElsewhere(media, liveCall);
   const calling = callBotId !== undefined && (onCall === callBotId || isLiveCallRunning(media.phase) || lineHeldElsewhere);
@@ -171,7 +173,6 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
       trailing: goal.on ? check : undefined,
       onSelect: goal.onToggle,
     } satisfies SidebarMenuItem] : []),
-    ...(teach ? [{ key: "teach", label: t("composer.teachTask"), icon: <GraduationCap size={16} />, onSelect: teach } satisfies SidebarMenuItem] : []),
     ...extraItems,
     ...(approval ? [approvalItem(approval.name, approval.choice, simple)] : []),
     ...(callBotId === undefined ? [] : CALL_MODES.map((entry, index): SidebarMenuItem => {
@@ -185,7 +186,7 @@ export function ComposerPlusMenu({ onAttach, goal, teach, approval, callBotId, e
         note: unavailable ? `${unavailable.label}. ${unavailable.reason}` : undefined,
         icon: entry.id === "live" ? <Phone size={16} /> : <AudioLines size={16} />,
         trailing: callMode === entry.id ? check : undefined,
-        disabled: calling || Boolean(unavailable),
+        disabled: calling || (Boolean(unavailable) && !turnsCanRun),
         onSelect: () => requestCallStart(callBotId, entry.id),
       };
     })),

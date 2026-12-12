@@ -66,7 +66,7 @@ export function executionProvider(selection: ModelSelection, instance: Engine | 
   if (/^grok(?:[-.]|$)/.test(qualified)) return "grok";
   if (/^gemini(?:[-.]|$)/.test(qualified)) return "gemini";
   if (/^gpt(?:[-.]|$)/.test(qualified)) return "openai";
-  if (instance?.driverKind === "grokAgent") return "grok";
+  if ((instance?.driverKind === "grokAgent" || instance?.driverKind === "grokBuild")) return "grok";
   // AGY also offers Claude: a CLI account alone does not prove a selected model is Gemini.
   return "other";
 }
@@ -79,6 +79,10 @@ type RouterDeps = {
   /** Check the actual existing capability/validation record, never a model's claim of validation. */
   verifiedCapability?(capability: NonNullable<ExecutionIntent["capability"]>): boolean;
 };
+
+function alternateEngines(engine: CliEngine): CliEngine[] {
+  return (engine === "codex" ? ["agy", "grokBuild"] : engine === "agy" ? ["codex", "grokBuild"] : ["agy", "codex"]) as CliEngine[];
+}
 
 function cliUnavailable(engine: CliEngine, selection: ModelSelection | null, deps: RouterDeps): string | undefined {
   if (!selection) return "cli_tier_not_configured";
@@ -113,18 +117,18 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
   }
   const level = intent.independentReview ? "L3" : "L2";
   const family = executionProvider(agentSelection, deps.instance(agentSelection.instanceId));
+  const grokTier = deps.config.engines.grokBuild?.[difficulty];
   const preferred = intent.engine ?? (family === "openai" ? "codex" : family === "gemini" ? "agy" :
-    family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : deps.config.otherDefault ?? undefined);
+    family === "grok" ? (grokTier && !cliUnavailable("grokBuild", grokTier, deps) ? "grokBuild" : (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault) : deps.config.otherDefault ?? undefined);
   if (!preferred) return { ...base, level, reason: "explicit_cli_required_for_provider", blocked: "cli_provider_unmapped" };
   const reason = intent.independentReview ? "independent_review" : "code_or_method_required";
   const allowFallback = !intent.engine && deps.config.fallback;
-  const first = deps.config.engines[preferred][difficulty];
+  const first = deps.config.engines[preferred]?.[difficulty] ?? null;
   const problem = cliUnavailable(preferred, first, deps);
   if (!problem && first) return { ...base, level, reason, preferredEngine: preferred, engine: preferred, allowFallback, selection: structuredClone(first) };
-  const alternate = preferred === "codex" ? "agy" : "codex";
-  const backup = deps.config.engines[alternate][difficulty];
-  if (!intent.engine && deps.config.fallback && backup && !cliUnavailable(alternate, backup, deps)) {
-    return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, allowFallback: false, ...(first ? { fallbackSelection: structuredClone(first) } : {}), selection: structuredClone(backup) };
+  if (allowFallback) for (const alternate of alternateEngines(preferred)) {
+    const backup = deps.config.engines[alternate]?.[difficulty];
+    if (backup && !cliUnavailable(alternate, backup, deps)) return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, allowFallback: false, ...(first ? { fallbackSelection: structuredClone(first) } : {}), selection: structuredClone(backup) };
   }
   return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
 }
@@ -134,11 +138,11 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
 export function resolveStartupFallback(previous: ExecutionPlan, deps: RouterDeps): ExecutionPlan | undefined {
   if (previous.level !== "L2" || !previous.engine || !previous.selection || previous.fallbackFrom ||
       previous.allowFallback !== true || !deps.config.fallback) return undefined;
-  const engine = previous.engine === "codex" ? "agy" : "codex";
-  const selection = deps.config.engines[engine][previous.difficulty];
-  if (!selection || cliUnavailable(engine, selection, deps)) return undefined;
-  return { ...previous, engine, selection: structuredClone(selection), reason: "confirmed_unsent_cli_fallback",
-    fallbackFrom: previous.engine, fallbackSelection: structuredClone(previous.selection), allowFallback: false };
+  for (const engine of alternateEngines(previous.engine)) {
+    const selection = deps.config.engines[engine]?.[previous.difficulty];
+    if (selection && !cliUnavailable(engine, selection, deps)) return { ...previous, engine, selection: structuredClone(selection), reason: "confirmed_unsent_cli_fallback", fallbackFrom: previous.engine, fallbackSelection: structuredClone(previous.selection), allowFallback: false };
+  }
+  return undefined;
 }
 
 /** Correct a confirmed source defect using the prior attempt's identity.
@@ -149,11 +153,11 @@ export function resolveResearchRevision(previous: ExecutionPlan, previousTask: s
     difficulty: previous.difficulty, reason: "research_source_revision", revisionOf: previousTask,
     escalationUsed: previous.escalationUsed === true, preferredEngine: engine };
   if (!engine || !previous.selection) return { ...base, blocked: "cli_previous_selection_unavailable" };
-  const alternate = engine === "codex" ? "agy" : "codex";
+  const alternates = deps.config.fallback ? alternateEngines(engine) : [];
   const sameSelection = (selection: ModelSelection) => selection.instanceId === previous.selection!.instanceId &&
     selection.model === previous.selection!.model && selection.effort === previous.selection!.effort && selection.variant === previous.selection!.variant;
   const select = (candidate: CliEngine, difficulty: CliDifficulty, upgrade: boolean): ExecutionPlan | undefined => {
-    const selection = deps.config.engines[candidate][difficulty];
+    const selection = deps.config.engines[candidate]?.[difficulty];
     if (!selection || cliUnavailable(candidate, selection, deps) || (upgrade && sameSelection(selection))) return undefined;
     return { ...base, difficulty, engine: candidate, selection: structuredClone(selection),
       ...(candidate !== engine ? { fallbackFrom: engine } : {}),
@@ -161,13 +165,13 @@ export function resolveResearchRevision(previous: ExecutionPlan, previousTask: s
   };
   if (deps.config.escalation && !base.escalationUsed) {
     for (const difficulty of CLI_DIFFICULTIES.slice(CLI_DIFFICULTIES.indexOf(previous.difficulty) + 1)) {
-      const next = select(engine, difficulty, true) ?? (deps.config.fallback ? select(alternate, difficulty, true) : undefined);
+      const next = select(engine, difficulty, true) ?? alternates.map(candidate => select(candidate, difficulty, true)).find(Boolean);
       if (next) return next;
     }
   }
   return select(engine, previous.difficulty, false) ??
-    (deps.config.fallback ? select(alternate, previous.difficulty, false) : undefined) ??
-    { ...base, blocked: cliUnavailable(engine, deps.config.engines[engine][previous.difficulty], deps) ?? "cli_revision_resource_unavailable" };
+    alternates.map(candidate => select(candidate, previous.difficulty, false)).find(Boolean) ??
+    { ...base, blocked: cliUnavailable(engine, deps.config.engines[engine]?.[previous.difficulty] ?? null, deps) ?? "cli_revision_resource_unavailable" };
 }
 
 /** A saved instruction alone is not evidence. Require a current, enabled, deterministic workflow

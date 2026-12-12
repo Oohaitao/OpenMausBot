@@ -7,7 +7,7 @@ import type { VisibleSet } from "../bot-visibility.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { PublishedApps } from "../host/published-apps.ts";
 import { requiredScope, type RequestAuth } from "../request-auth.ts";
-import { configuredSystemApps, createPublishedAppsRoutes } from "./published-apps.ts";
+import { createPublishedAppsRoutes } from "./published-apps.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
@@ -43,23 +43,6 @@ async function fixture() {
 }
 
 describe("the Published apps routes", () => {
-  it("registers only the two configured HTTPS system origins and rejects the Bot origin", () => {
-    expect(configuredSystemApps({
-      OMB_XBRAIN_WEB_ORIGIN: "https://bot.example.test:18088",
-      OMB_XBRAIN_SYSTEM_ORIGIN: "https://xbrain.example.test:18088",
-      OMB_ALPHA_X_SYSTEM_ORIGIN: "https://alpha.example.test:18088",
-    })).toEqual([
-      { id: "x-brain", url: "https://xbrain.example.test:18088/" },
-      { id: "alpha-x", url: "https://alpha.example.test:18088/" },
-    ]);
-    expect(configuredSystemApps({
-      OMB_XBRAIN_WEB_ORIGIN: "https://bot.example.test",
-      OMB_XBRAIN_SYSTEM_ORIGIN: "https://bot.example.test",
-      OMB_ALPHA_X_SYSTEM_ORIGIN: "http://alpha.example.test",
-    })).toEqual([]);
-    expect(configuredSystemApps({ OMB_ALPHA_X_SYSTEM_ORIGIN: "https://alpha.example.test/path" })).toEqual([]);
-  });
-
   it("are open to a member's session, and nothing beside them is", () => {
     for (const [method, path] of [["GET", "/api/published-apps"], ["GET", "/api/published-apps/framing"], ["POST", "/api/published-apps/delete"]] as const) {
       expect(requiredScope(method, path), `${method} ${path}`).toBe("client");

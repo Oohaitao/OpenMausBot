@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { isNetlifySiteUrl, type IntegratedSystem, type PublishedAppsList } from "../../shared/published-apps.ts";
-import { webOrigin } from "../../shared/app-frame/csp.ts";
+import { isNetlifySiteUrl, type PublishedAppsList } from "../../shared/published-apps.ts";
 import { PAGE_ID } from "../../shared/published-page.ts";
 import type { VisibleSet } from "../bot-visibility.ts";
 import type { PublishedApps } from "../host/published-apps.ts";
@@ -23,22 +22,6 @@ function isPageUrl(value: string): boolean {
   return url.protocol === "https:" && !url.username && !url.password && !url.port && host.endsWith(".mausbot.page") && PAGE_ID.test(host.slice(0, -".mausbot.page".length));
 }
 
-/** Explicit server configuration, not a user-controlled URL or a proxy. */
-export function configuredSystemApps(env: NodeJS.ProcessEnv = process.env): IntegratedSystem[] {
-  const botOrigin = webOrigin(env.OMB_XBRAIN_WEB_ORIGIN?.trim());
-  const entries = [
-    ["x-brain", env.OMB_XBRAIN_SYSTEM_ORIGIN ?? env.XBRAIN_APP_PUBLISH_URL],
-    ["alpha-x", env.OMB_ALPHA_X_SYSTEM_ORIGIN],
-  ] as const;
-  const systems: IntegratedSystem[] = [];
-  for (const [id, value] of entries) {
-    const origin = webOrigin(value?.trim());
-    if (!origin?.startsWith("https://") || origin === botOrigin || systems.some(app => app.url === origin + "/")) continue;
-    systems.push({ id, url: origin + "/" });
-  }
-  return systems;
-}
-
 const deleteBody = z.object({ id: z.string().min(1).max(300) }).strict();
 
 /** GET /api/published-apps: what this viewer's bots put online. POST /api/published-apps/delete `{ id }`: takes one of
@@ -52,8 +35,7 @@ export function createPublishedAppsRoutes(deps: PublishedAppsRouteDeps): RouteHa
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === "/api/published-apps" && method === "GET") {
       const [apps, included] = await Promise.all([deps.apps.list(deps.visibleFor(auth), auth), deps.apps.allowance()]);
-      const systems = configuredSystemApps();
-      return json(res, 200, { apps, ...(systems.length ? { systems } : {}), ...(included ? { included } : {}) } satisfies PublishedAppsList);
+      return json(res, 200, { apps, ...(included ? { included } : {}) } satisfies PublishedAppsList);
     }
     if (path === "/api/published-apps/framing" && method === "GET") {
       const page = url.searchParams.get("url"), origin = url.searchParams.get("origin");

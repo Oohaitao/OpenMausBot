@@ -23,7 +23,7 @@ class FakeApiError extends Error {
 }
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api, ApiError: FakeApiError }));
-vi.mock("@/lib/app-links", () => ({ openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
+vi.mock("@/lib/app-links", async (actual) => ({ ...await actual<typeof import("@/lib/app-links")>(), openExternalLink: async (url: string) => { fixture.opened.push(url); } }));
 vi.mock("@/lib/app-preview", () => ({ openAppPreview: (preview: unknown) => { fixture.previews.push(preview); }, closeAppPreview: () => {}, useAppPreview: () => null }));
 
 const { chatFor, PublishedAppsPage } = await import("./PublishedAppsPage");
@@ -89,7 +89,7 @@ const button = (within: ParentNode, name: string) => [...within.querySelectorAll
 const dialog = () => document.body.querySelector<HTMLElement>('[role="alertdialog"]');
 
 describe("the Published apps page", () => {
-  it("opens the configured complete systems inside Published apps, without external navigation, and returns to the list", async () => {
+  it("does not expose legacy standalone systems as active apps", async () => {
     systems = [
       { id: "x-brain", url: "https://xbrain.example.test:18088/" },
       { id: "alpha-x", url: "https://alpha.example.test:18088/" },
@@ -97,19 +97,8 @@ describe("the Published apps page", () => {
     apps = [];
     saved = [SAVED];
     await show();
-    expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(2);
-    expect(host.querySelector("[data-app-integration]")).toBeNull();
-    for (const system of systems) {
-      const card = host.querySelector<HTMLButtonElement>(`[data-integrated-system="${system.id}"]`)!;
-      await act(async () => card.click());
-      const frame = host.querySelector<HTMLIFrameElement>("[data-integrated-system-frame]")!;
-      expect(frame.getAttribute("src")).toBe(system.url);
-      expect(frame.getAttribute("sandbox")).toContain("allow-same-origin");
-      expect(frame.getAttribute("sandbox")).not.toContain("allow-top-navigation");
-      expect(fixture.opened).toEqual([]);
-      await act(async () => button(host, "返回已发布的应用").click());
-      expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(2);
-    }
+    expect(host.querySelectorAll("[data-integrated-system]")).toHaveLength(0);
+    expect(host.querySelector("[data-integrated-system-frame]")).toBeNull();
   });
 
   it("says in one empty state how to get the first app when nothing is saved or published", async () => {
@@ -178,7 +167,7 @@ describe("the Published apps page", () => {
     act(() => button(card(SITE.id), "Preview").click());
     expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([
       { type: "switchTask", botId: "mira", threadId: "ada-chat" },
-      { type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false },
+      { type: "toggleComputer", open: false }, { type: "toggleSettings", open: false }, { type: "toggleInspector", open: false }, { type: "toggleActivity", open: false }, { type: "toggleNotifications", open: false },
     ]);
     expect(fixture.previews).toEqual([{ url: SITE.url, title: "Bakery order page" }]);
     act(() => button(card(TEAM_ONLY.id), "Preview Staff rota").click());

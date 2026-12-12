@@ -11,6 +11,7 @@ vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
 import { ChatHeadPill } from "./ChatHeadPill";
 import { useThreadCycleKeys } from "./thread-cycle";
+import { threadPrefetch } from "@/state/use-thread-prefetch";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,6 +64,35 @@ describe("the pill's thread switcher", () => {
     expect(rows()[2]!.textContent).toMatch(/ago|yesterday|\//);
   });
 
+  it("names a folder only beside its threads; threads outside a folder lead with no heading", () => {
+    const bot = pepper([
+      task("sales", "Weekly sales", 5, { projectId: "work" }),
+      task("launch", "Launch plan", 1, { pinned: true, projectId: "work" }),
+      task("trip", "Berlin trip", 3, { projectId: "travel" }),
+      task("loose", "Shopping", 2, { projectId: "deleted" }),
+    ], "trip");
+    bot.projects = [{ id: "travel", name: "Travel" }, { id: "work", name: "Work" }];
+    render(bot);
+    act(() => trigger().click());
+    expect(rows().map((row) => [row.previousElementSibling?.textContent, row.title])).toEqual([
+      [undefined, "Shopping"], ["Travel", "Berlin trip"], ["Work", "Launch plan"], [undefined, "Weekly sales"],
+    ]);
+    expect(document.body.textContent).not.toContain("No folder");
+    const keys = [...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
+    expect(keys.slice(-2), "Archive for the open thread, then New thread, after every folder").toEqual(["archive-thread", "new-thread"]);
+    act(() => rows()[0]!.click());
+    expect(sent()).toEqual([{ type: "switchTask", botId: "pepper", threadId: "loose" }]);
+  });
+
+  it("keeps the plain list, with no heading, when no thread here is in a folder", () => {
+    const bot = pepper(THREADS, "launch");
+    bot.projects = [{ id: "travel", name: "Travel" }];
+    render(bot);
+    act(() => trigger().click());
+    expect(rows().map((row) => row.title)).toEqual(["Launch plan", "Weekly sales", "Berlin trip"]);
+    expect(rows().map((row) => row.previousElementSibling?.textContent)).toEqual([undefined, undefined, undefined]);
+  });
+
   it("switches to a picked thread and closes; the open one only closes", () => {
     render(pepper(THREADS, "launch"));
     act(() => trigger().click());
@@ -100,19 +130,16 @@ describe("the pill's thread switcher", () => {
     expect(document.activeElement).toBe(rows()[1]);
   });
 
-  it("finds the open thread while the bot panel is open beside it", async () => {
-    const panel = document.body.appendChild(document.createElement("div"));
-    panel.id = "bot-panel";
-    panel.innerHTML = '<button type="button" role="switch" aria-checked="true">Setting</button>';
+  it("steps out of reach while the bot panel is open, whose Threads list stands in, and finds the open thread again once it closes", async () => {
     render(pepper(THREADS, "sales"), true);
-    expect(q("[data-chathead-pill]")!.getAttribute("aria-controls")).toBeTruthy();
+    const slot = q("[data-chathead-pill-slot]")!;
+    expect([slot.dataset.chatheadPillSlot, slot.hasAttribute("inert")]).toEqual(["covered", true]);
+    expect(slot.contains(trigger())).toBe(true);
+    render(pepper(THREADS, "sales"));
+    expect([slot.dataset.chatheadPillSlot, slot.hasAttribute("inert")]).toEqual(["shown", false]);
     act(() => trigger().focus());
     act(() => trigger().click());
     await nextFrame();
-    expect(document.activeElement).toBe(rows()[1]);
-    press("Escape");
-    act(() => { trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })); });
-    press("ArrowDown");
     expect(document.activeElement).toBe(rows()[1]);
   });
 
@@ -172,10 +199,81 @@ describe("the pill's thread switcher", () => {
     expect(visited).toEqual([...order.slice(1), order[0]]);
   });
 
+  it("gives way on a narrow header thread name first, wrapping it out of sight before the bot's name shortens; tooltips keep both", () => {
+    render(pepper(THREADS, "launch"));
+    const pill = q("[data-chathead-switch]")!;
+    const threads = q("[data-chathead-threads]")!;
+    const title = q("[data-chathead-conversation]")!;
+    expect(title.title).toBe("Launch plan");
+    expect(q('[data-chathead-pill] span[title="Pepper"]')).not.toBeNull();
+    expect(pill.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "[&>div]:shrink-[100000]", "[&>div]:min-w-7"]));
+    expect(threads.className.split(" ")).toEqual(expect.arrayContaining(["flex-row-reverse", "flex-wrap", "h-5", "overflow-hidden"]));
+    expect(threads.firstElementChild!.tagName.toLowerCase()).toBe("svg");
+    expect(title.className.split(" ")).toEqual(expect.arrayContaining(["max-w-max", "basis-12", "truncate"]));
+    expect(trigger().title).toBe("Launch plan");
+  });
+
+  it("archives the open thread from the menu, goes back to the main thread, and Undo brings it back", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1234);
+    render(pepper(THREADS, "trip"));
+    act(() => trigger().click());
+    const keys = [...document.querySelectorAll("[data-menu-key]")].map((row) => row.getAttribute("data-menu-key"));
+    expect(keys.slice(-2), "New thread stays the last row").toEqual(["archive-thread", "new-thread"]);
+    act(() => q('[data-menu-key="archive-thread"]')!.click());
+    expect(sent()).toEqual([
+      { type: "switchTask", botId: "pepper", threadId: "sales" },
+      { type: "updateTask", botId: "pepper", threadId: "trip", patch: { archivedAt: 1234 } },
+    ]);
+    render(pepper([THREADS[0]!, task("trip", "Berlin trip", 3, { archivedAt: 1234 })], "sales"));
+    expect(q("[data-chathead-switch]"), "one thread left: the plain pill").toBeNull();
+    expect(document.body.textContent).toContain("Thread hidden");
+    dispatch.mockClear();
+    act(() => [...document.querySelectorAll("button")].find((button) => button.textContent === "Undo")!.click());
+    expect(sent()).toEqual([
+      { type: "updateTask", botId: "pepper", threadId: "trip", patch: { archivedAt: null } },
+      { type: "switchTask", botId: "pepper", threadId: "trip" },
+    ]);
+    vi.restoreAllMocks();
+  });
+
+  it("offers no Archive on the main thread, a thread at work, or to a view-only person", () => {
+    for (const [bot, why] of [
+      [pepper(THREADS, "sales"), "the main thread"],
+      [pepper([THREADS[0]!, THREADS[1]!, task("trip", "Berlin trip", 3, { busy: true })], "trip"), "a thread at work"],
+      [{ ...pepper(THREADS, "trip"), yourAccess: "view" } as Bot, "view only"],
+    ] as const) {
+      render(bot);
+      act(() => trigger().click());
+      expect(q('[data-menu-key="archive-thread"]'), why).toBeNull();
+      act(() => root?.unmount()); root = null; document.body.innerHTML = "";
+    }
+  });
+
   it("stays the plain pill for a bot with one thread", () => {
     render(pepper([task("sales", "Weekly sales", 5)], "sales"));
     expect(q("[data-chathead-threads]")).toBeNull();
     expect(q("[data-chathead-switch]")).toBeNull();
     expect(q("[data-chathead-pill]")).not.toBeNull();
+  });
+
+  it("reads a thread ahead while it is pointed at or focused in the menu, as the sidebar does, and never on a touch", () => {
+    const intend = vi.spyOn(threadPrefetch, "intend").mockImplementation(() => undefined);
+    const leave = vi.spyOn(threadPrefetch, "leave").mockImplementation(() => undefined);
+    render(pepper(THREADS, "launch"));
+    act(() => trigger().click());
+    const trip = rows().find((row) => row.title === "Berlin trip")!;
+    const point = (type: string, pointerType: string) => act(() => { trip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType })); });
+    point("pointerover", "touch");
+    expect(intend).not.toHaveBeenCalledWith("pepper", "trip");
+    point("pointerout", "touch");
+    point("pointerover", "mouse");
+    expect(intend).toHaveBeenCalledWith("pepper", "trip");
+    point("pointerout", "mouse");
+    expect(leave).toHaveBeenLastCalledWith("trip");
+    intend.mockClear();
+    act(() => trip.focus());
+    expect(intend).toHaveBeenCalledWith("pepper", "trip");
+    intend.mockRestore();
+    leave.mockRestore();
   });
 });

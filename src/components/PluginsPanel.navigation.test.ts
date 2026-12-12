@@ -56,6 +56,7 @@ vi.mock("./XCard", () => ({
   X_CARD_SEARCH: "x twitter treg tweets posts",
   XCard: () => createElement("div", { "data-x-card": true }, "X (Twitter)"),
 }));
+vi.mock("./GoogleCard", () => ({ GOOGLE_CARD_SEARCH: "google gmail calendar drive", GoogleCard: () => null }));
 vi.mock("./EmailCard", () => ({
   EmailCard: () => createElement("div", { "data-email-card": true }, "Email"),
 }));
@@ -77,6 +78,7 @@ const X_CONNECTED = 21;
 const CATEGORY = 20;
 const POSTIZ_CONNECTED = 22;
 const EMAIL_CONNECTED = 23;
+const GOOGLE_CONNECTED = 24;
 const MODE = 4;
 const SEARCH = 15;
 const HOSTED_CONNECTED = 18;
@@ -324,6 +326,44 @@ describe("Apps pop-up", () => {
     expect(page.location.replace).toHaveBeenCalledWith("https://auth.example.test/retry");
     const cleanup = fixture.effects.find(({ deps }) => deps?.length === 0)!.effect();
     if (typeof cleanup === "function") cleanup();
+  });
+
+  it("lists the apps with an active account under N connected, and folds the signed-out ones below", () => {
+    const active = Object.fromEntries(Array.from({ length: 30 }, (_, n) => [`live${n}`, { connected: true, accounts: [{ id: `ca_live${n}`, status: "ACTIVE" }] }]));
+    const old = Object.fromEntries(Array.from({ length: 41 }, (_, n) => [`old${n}`, { connected: false, status: "EXPIRED", accounts: [{ id: `ca_old${n}`, status: n % 2 ? "EXPIRED" : "REVOKED" }] }]));
+    fixture.overrides.set(STATUS, { ...active, ...old });
+    fixture.overrides.set(CARDS, []);
+    fixture.overrides.set(TAB, "connected");
+    const { html } = render();
+    expect(html).toContain("30 connected");
+    const [listed, folded] = html.split("data-apps-signed-out");
+    expect(listed!.match(/data-app-tile="live\d+"/g)).toHaveLength(30);
+    expect(listed).not.toMatch(/data-app-tile="old/);
+    expect(folded).toContain("Signed out (41)");
+    expect(folded!.match(/data-app-tile="old\d+"/g)).toHaveLength(41);
+    expect(html).not.toMatch(/<details data-apps-signed-out[^>]*open/);
+  });
+
+  it("shows a tile with one active and four expired accounts as one account, the four folded behind a count", () => {
+    fixture.overrides.set(STATUS, { gmail: { connected: true, accounts: [
+      { id: "ca_now", status: "ACTIVE" }, { id: "ca_a", status: "EXPIRED" }, { id: "ca_b", status: "EXPIRED" }, { id: "ca_c", status: "REVOKED" }, { id: "ca_d", status: "FAILED" },
+    ] } });
+    fixture.overrides.set(TAB, "connected");
+    const { html } = render();
+    const tile = html.slice(html.indexOf('data-app-tile="gmail"'));
+    const [shown, folded] = tile.split("data-app-signed-out-accounts");
+    expect(shown).toContain("ca_now");
+    expect(shown).not.toMatch(/ca_[abcd]\b/);
+    expect(shown).not.toContain('data-app-accounts="gmail"');
+    expect(folded).toContain("4 signed out");
+    for (const id of ["ca_a", "ca_b", "ca_c", "ca_d"]) expect(folded).toContain(id);
+  });
+
+  it("gives a connected app the catalog doesn't list its own tile, counted in the header", () => {
+    fixture.overrides.set(CARDS, [card("gmail")]);
+    const { html, nodes: tree } = render();
+    expect(tree.some((node) => node.props["data-app-tile"] === "slack")).toBe(true);
+    expect(html).toContain("1 connected");
   });
 
   it("shows an app whose only account expired as signed out, and reconnects that account under its own label", async () => {
@@ -593,7 +633,7 @@ describe("Apps pop-up", () => {
     expect(fixture.overrides.get(20)).toBe("Productivity");
   });
 
-  const MCP_SERVERS = 24, SUGGESTIONS = 28;
+  const MCP_SERVERS = 25, SUGGESTIONS = 29;
   const headings = (html: string) => [...html.matchAll(/<h3 id="[^"]*"[^>]*>([^<]*)/g)].map((match) => match[1]);
   const tiles = (html: string) => [...html.matchAll(/data-app-tile="([^"]*)"/g)].map((match) => match[1]).filter((slug) => !HOSTED_MCP_APPS.some((app) => app.id === slug));
   const server = (name: string, extra: Record<string, unknown> = {}) => ({ name, type: "http", url: `https://${name}.example/mcp`, headerKeys: [], enabled: true, ...extra });
@@ -681,7 +721,7 @@ describe("Apps pop-up", () => {
   it("doesn't call the Connected view empty while an MCP server is listed there", () => {
     fixture.overrides.set(STATUS, {});
     fixture.overrides.set(TAB, "connected");
-    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false);
+    fixture.overrides.set(21, false); fixture.overrides.set(22, false); fixture.overrides.set(23, false); fixture.overrides.set(GOOGLE_CONNECTED, false);
     fixture.overrides.set(18, Object.fromEntries(HOSTED_MCP_APPS.map((app) => [app.id, false])));
     const emptyTitle = connectedInventoryCopy("ready").title;
     expect(render().html).toContain(emptyTitle);
@@ -700,6 +740,7 @@ describe("Apps pop-up", () => {
   });
 
   it("caps the unsearched catalog so the MCP servers stay a short scroll away", () => {
+    fixture.overrides.set(STATUS, {});
     fixture.overrides.set(CARDS, Array.from({ length: APPS_PREVIEW_COUNT + 5 }, (_, index) => card(`app${index}`)));
     const { html } = render();
     expect(html.match(/data-app-tile=/g)).toHaveLength(APPS_PREVIEW_COUNT);

@@ -9,6 +9,7 @@ import type { Handoffs } from "../delta-context.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { taskCreationKey } from "../send-idempotency.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SkillReview } from "../skill-review.ts";
 import type { ThreadTitleGate } from "../host/thread-titles.ts";
@@ -21,8 +22,11 @@ import type { MessagePage } from "./channels.ts";
 import { bulkDeleteThreadIds, outsideClosedScope, type BulkDeleteRefusal } from "./bulk-delete.ts";
 import { FORK_BUSY, FORK_NO_TEXT, parseForkRequest } from "./fork-request.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { readMessage } from "../message-db.ts";
 import { madeThread, sawThread } from "../thread-presence.ts";
 import { refusalBody, userError } from "../user-errors.ts";
+import type { PreparedThreads } from "../prepared-threads.ts";
+import { sideActor, type SideConversations } from "../side-conversations.ts";
 import type { ServerErrorBody } from "../../shared/server-text.ts";
 import { readThreadNotifications, type NotificationListed } from "./notifications.ts";
 
@@ -32,7 +36,8 @@ export interface TaskRouteDeps {
   store: Pick<Store,
     | "bot" | "bots" | "taskByThread" | "project" | "projectBotForTask" | "patchTask" | "patchProject" | "tasks"
     | "switchTaskModel" | "switchTask" | "retitleTask" | "taskTitleChanges" | "reorderProjects" | "refreshTaskPermissions" | "messagesTail"
-    | "messagesFor" | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject">;
+    | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject" | "appendMessage">;
+  sideConversations: Pick<SideConversations, "get" | "drop">;
   /** On a Cloud home only the owner changes how a bot asks for approval. */
   cloudHome: boolean;
   /** The desktop app owns this server, so a loopback caller is its owner. */
@@ -56,6 +61,8 @@ export interface TaskRouteDeps {
   sharedWorkspaceFullAccessEnabled(): boolean;
   supportsApprovalMode(selection: ModelSelection, mode: ApprovalMode): boolean;
   threadBusy(botId: string, threadId: string): boolean;
+  /** Conversations a blank chat makes ahead of its first message, when this server starts engines ahead at all. */
+  prepared?: { threads: Pick<PreparedThreads, "add" | "land" | "has" | "discard">; allowed(): boolean };
   broadcast(payload: Record<string, unknown>): void;
   notificationListed: NotificationListed;
   publicBot(bot: BotRecord): WireBot;
@@ -93,7 +100,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     directTurnGenerationByThread, actorKey, cloudOwnerSession, cloudThreadRefusal, sharedWorkspaceFullAccessEnabled,
     supportsApprovalMode, threadBusy, broadcast, notificationListed, publicBot, wireBot, wireTask, pageSize, messagePage, checkedModelSelection,
     checkedTaskModelSwitch, threadTitleGate, generateThreadTitle, settleDirectFollowup, clearTurnDigestState,
-    revokeInternalCapabilitiesForThread, stagedSkillCleanupsForThread, rejectDeletedThreadSkillStages,
+    revokeInternalCapabilitiesForThread, stagedSkillCleanupsForThread, rejectDeletedThreadSkillStages, sideConversations,
   } = deps;
   const CLOUD_HOME = deps.cloudHome;
   const DESKTOP_MANAGED = deps.desktopManaged;
@@ -182,29 +189,41 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
       if (threadBusy(bot.id, m[2])) return json(res, 409, FORK_BUSY);
-      const task = store.forkTask(bot.id, m[2], fork.messageId, fork.branchLeafId);
-      if (!task) return json(res, 404, fork.messageId === undefined ? FORK_NO_TEXT : { error: "no such completed message in this conversation" });
+      const side = fork.side === undefined ? null : sideConversations.get(fork.side, { botId: bot.id, threadId: m[2], actor: sideActor(auth, actorKey) });
+      if (fork.side !== undefined && !side) return json(res, 404, userError("serverError.sideQuestion.ended"));
+      const anchorId = side?.anchorId ?? fork.messageId;
+      const task = store.forkTask(bot.id, m[2], anchorId, fork.branchLeafId);
+      if (!task) return json(res, 404, anchorId === undefined ? FORK_NO_TEXT : { error: "no such completed message in this conversation" });
+      if (side) {
+        // A side conversation becomes the fork's newest turns; a fork left half-written is removed, so a retry starts clean.
+        try {
+          for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text });
+        } catch (error) {
+          store.deleteTasks(bot.id, [task.threadId]);
+          throw error;
+        }
+        sideConversations.drop(side.id, side);
+      }
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) } satisfies TaskResponse);
     }
 
+    m = path.match(/^\/api\/bots\/([\w-]+)\/prepared-tasks\/([\w-]+)$/);
+    if (m && method === "DELETE") return json(res, 200, { discarded: deps.prepared?.threads.discard(m[1], m[2]) ?? false });
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks$/);
     if (m && method === "POST") {
       const body = await readBody(req);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
+      if (body.prepare !== undefined && (body.prepare !== true || body.select !== false || body.cwd !== undefined || body.approvalMode !== undefined)) {
+        return json(res, 400, { error: "prepare takes select false and no cwd or approvalMode" });
+      }
+      if (body.prepare === true && !deps.prepared?.allowed()) return json(res, 200, { prepared: null });
       if (body.select !== undefined && typeof body.select !== "boolean") return json(res, 400, { error: "select must be a boolean" });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
-      let cwd: string | undefined;
-      if (body.cwd !== undefined) {
-        // Choosing where its file tools run takes the same authority as editing the bot's folder.
-        if (!auth.scopes.includes("admin")) {
-          return json(res, 403, { error: "Choosing a working folder requires the admin scope" });
-        }
-        const checked = validateBotCwd(body.cwd);
-        if (!checked.ok) return json(res, 400, { error: checked.error });
-        if (!checked.cwd) return json(res, 400, { error: "Choose an existing working folder, or omit cwd to use the bot's default" });
-        cwd = checked.cwd;
+      // Choosing where its file tools run takes the same authority as editing the bot's folder.
+      if (body.cwd !== undefined && !auth.scopes.includes("admin")) {
+        return json(res, 403, { error: "Choosing a working folder requires the admin scope" });
       }
       if (body.approvalMode !== undefined && body.approvalMode !== "ask" && body.approvalMode !== "full") {
         return json(res, 400, { error: "new task approvalMode must be ask or full" });
@@ -217,6 +236,31 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       if (phoneSecretSubmissions.hasBot(bot.id)) {
         return json(res, 409, { error: "this bot is securely saving a credential — try again when it finishes" });
+      }
+      const creationKey = taskCreationKey(body.sendId, bot.id, auth, actorKey);
+      if (body.prepare === true && !creationKey) return json(res, 400, { error: "prepare needs a sendId" });
+      let key = creationKey, existing = creationKey && store.tasks(bot.id).find(task => task.creationKey === creationKey);
+      // A conversation made ahead serves only a blank chat in the same folder. One moved to another folder meanwhile gets
+      // a fresh conversation there, and the one made ahead goes.
+      if (existing && deps.prepared?.threads.has(existing.threadId) && (existing.projectId !== body.projectId || body.cwd !== undefined)) {
+        deps.prepared.threads.discard(bot.id, existing.threadId);
+        if (store.taskByThread(bot.id, existing.threadId)) key = undefined;
+        existing = undefined;
+      }
+      if (existing) {
+        const refusal = cloudThreadRefusal(auth, existing.threadId);
+        if (refusal) return json(res, 403, { error: refusal });
+        if (body.prepare === true) return json(res, 200, { prepared: deps.prepared?.threads.has(existing.threadId) ? existing.threadId : null });
+        // The blank chat that made it ahead now sends into it: it opens as the new conversation.
+        const landed = body.select !== false && deps.prepared?.threads.land(existing.threadId) ? store.switchTask(bot.id, existing.threadId) : null;
+        return json(res, 200, { bot: publicBot(landed ?? bot), task: wireTask(existing, bot.modelSelection) } satisfies TaskResponse);
+      }
+      let cwd: string | undefined;
+      if (body.cwd !== undefined) {
+        const checked = validateBotCwd(body.cwd);
+        if (!checked.ok) return json(res, 400, { error: checked.error });
+        if (!checked.cwd) return json(res, 400, { error: "Choose an existing working folder, or omit cwd to use the bot's default" });
+        cwd = checked.cwd;
       }
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
@@ -244,10 +288,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         startsOn && start.approvalMode === "ask" ? "ask" : body.approvalMode;
       // Who opened it decides who may answer its cards on a shared workspace, and on a team who sees it at all.
       const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, execution ? body.select === true : body.select !== false, body.projectId, undefined, level, startsOn, cwd,
-        auth.kind === "session" ? (created) => threadStarters.set(created.threadId, actorKey(auth)) : undefined);
+        (created) => { if (body.prepare === true) deps.prepared?.threads.add(bot.id, created.threadId); if (auth.kind === "session") threadStarters.set(created.threadId, actorKey(auth)); }, key);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       if (execution?.selection || body.shareKnowledge) store.patchTask(bot.id, task.threadId, { ...(execution?.selection ? {modelSelection: execution.selection, nativeExecution: execution}:{}), ...(body.shareKnowledge?{shareKnowledge:true}:{}) });
       madeThread(bot.id, task.threadId);
+      if (body.prepare === true) return json(res, 201, { prepared: task.threadId });
       return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(store.taskByThread(bot.id, task.threadId) ?? task, store.bot(bot.id)!.modelSelection), ...(execution ? { execution } : {}) } satisfies TaskResponse & { execution?: ExecutionPlan });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
@@ -400,7 +445,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       }
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;
-        else if (typeof body.pinnedMessageId === "string" && store.messagesFor(current.threadId).some((message) => message.id === body.pinnedMessageId)) patch.pinnedMessageId = body.pinnedMessageId;
+        else if (typeof body.pinnedMessageId === "string" && readMessage(current.threadId, body.pinnedMessageId) !== null) patch.pinnedMessageId = body.pinnedMessageId;
         else return json(res, 400, { error: "pinnedMessageId must belong to this thread" });
       }
       if (body.modelSelection !== undefined) {

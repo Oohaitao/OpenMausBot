@@ -8,7 +8,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { cardSaveTarget, saveLoginFromCard } from "@/lib/logins";
 import { answerSignIn, signInHostIsHere } from "@/lib/sign-in";
-import { useStore, type Bot, type Message } from "@/state/store";
+import type { Bot, Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { ASK_CHIP, ASK_CHIP_IDLE, askPrimary, ASK_QUIET_BUTTON, AskCard, AskSettledLine, returnFocusToComposer } from "./AskCard";
 import { HandoffCard } from "./HandoffCard";
 import { LoginForm } from "./LoginForm";
@@ -33,6 +34,7 @@ type CardProps = {
   message: Message;
   /** False when the host already pins the card in a reserved slot outside the scrollport. */
   stays?: boolean;
+  onSettled?: () => void;
 };
 
 /** A bot's handoff (its own instruction) or a site sign-in. */
@@ -40,11 +42,13 @@ export function SignInRequestCard(props: CardProps) {
   return isHandoff(props.message.signIn) ? <HandoffCard {...props} /> : <SiteSignInCard {...props} />;
 }
 
-export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true }: CardProps) {
-  const { state, dispatch } = useStore();
+const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+export function SiteSignInCard({ botId, botName, color, threadId, message, stays = true, onSettled }: CardProps) {
+  const dispatch = useStoreDispatch();
   const card = message.signIn!;
   // A login saved here is kept to every bot this browser signs in (server/bot-logins.ts cardBots).
-  const mates = browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []);
+  const mates = useStoreSelector((state) => browserMatesOf(state.bots, botId).flatMap((id) => state.bots.find((bot) => bot.id === id)?.name ?? []), sameStrings);
   const [pending, setPending] = useState<"done" | "cancel" | null>(null);
   const [explained, setExplained] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -70,6 +74,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
     setLocalError(null);
     try {
       await answerSignIn(ref, choice);
+      onSettled?.();
       returnFocusToComposer();
     } catch (cause) {
       setLocalError(cause instanceof Error ? cause.message : String(cause));
@@ -163,7 +168,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
           <bdi dir="auto">“{card.reason}”</bdi> <span className="text-ink-tertiary">— {botName}</span>
         </blockquote>
       )}
-      {canSave && !saving && <div className="mt-2.5"><VaultChoices kind="login" botId={botId} botName={botName} threadId={threadId} messageId={message.id} /></div>}
+      {canSave && !saving && <div className="mt-2.5"><VaultChoices kind="login" botId={botId} botName={botName} threadId={threadId} messageId={message.id} onUsed={onSettled} /></div>}
       {saving ? (
         <div className="mt-2.5" data-testid="sign-in-save">
           <p className="mb-2 text-[13px] leading-snug text-ink-secondary">{mates.length
@@ -173,6 +178,7 @@ export function SiteSignInCard({ botId, botName, color, threadId, message, stays
             onSubmit={async (fields) => {
               await saveLoginFromCard({ botId, threadId, messageId: message.id }, fields, alsoThere ? target?.signInHost : undefined);
               setSaving(false);
+              onSettled?.();
               returnFocusToComposer();
             }}>
             {target?.signInHost && (

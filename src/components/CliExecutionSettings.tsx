@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CLI_ENGINES, CLI_DIFFICULTIES, CLI_TASK_TYPES, cliEngineForDriver, emptyCliExecutionConfig, type CliExecutionConfig, type CliEngine, type CliDifficulty } from "../../shared/agent-cli-config";
+import { CLI_ENGINES, CLI_DIFFICULTIES, CLI_TASK_TYPES, cliEngineForDriver, normalizeCliExecutionConfig, type CliExecutionConfig, type CliEngine, type CliDifficulty } from "../../shared/agent-cli-config";
 import { offeredEffortLevels, type ModelSelection } from "../../shared/wire";
 import { api, type ConfigStatus } from "@/state/store";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -7,7 +7,7 @@ import { SettingsGroup, SettingsRows, SettingRow, Switch } from "./SettingsPrimi
 import { Select } from "./Select";
 import { effortLabel } from "./ModelPicker";
 
-const names = { codex: "Codex CLI", agy: "Antigravity CLI" };
+const names = { codex: "Codex CLI", agy: "Antigravity CLI", grokBuild: "Grok Build" };
 const tiers = { normal: "普通任务", medium: "中等任务", complex: "复杂任务" };
 const tasks = { quantitative_research: "量化研究", python: "Python", backend: "后端开发", database: "数据库", operations: "系统运维", frontend: "前端开发", visual_design: "视觉设计", independent_review: "独立审查", reproduction: "实验复现" };
 
@@ -17,7 +17,7 @@ export function CliExecutionSettings() {
   const [draft, setDraft] = useState<CliExecutionConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const value = draft ?? state.config?.cliExecution ?? emptyCliExecutionConfig();
+  const value = draft ?? normalizeCliExecutionConfig(state.config?.cliExecution);
   const change = (next: CliExecutionConfig) => { setDraft(next); setMessage(""); };
   const update = (engine: CliEngine, tier: CliDifficulty, selection: ModelSelection | null) =>
     change({ ...value, engines: { ...value.engines, [engine]: { ...value.engines[engine], [tier]: selection } } });
@@ -88,14 +88,14 @@ export function CliExecutionSettings() {
       </SettingsRows>;
     })}
     <SettingsRows>
-      <SettingRow title="模型亲和" subtitle="OpenAI → Codex；Gemini → AGY">{null}</SettingRow>
-      <SettingRow title="Grok 默认 CLI">
-        <Select size="sm" value={value.grokDefault} disabled={busy} onChange={e => change({ ...value, grokDefault: e.target.value === "codex" ? "codex" : "agy" })}>
+      <SettingRow title="模型亲和" subtitle="OpenAI → Codex；Gemini → AGY；Grok 优先可用的 Grok Build">{null}</SettingRow>
+      <SettingRow title="Grok 备用 CLI">
+        <Select size="sm" value={value.grokDefault} disabled={busy} onChange={e => change({ ...value, grokDefault: e.target.value as CliEngine })}>
           {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
         </Select>
       </SettingRow>
       <SettingRow title="其他供应商默认 CLI" subtitle="未配置时由任务明确指定引擎">
-        <Select size="sm" value={value.otherDefault ?? ""} disabled={busy} onChange={e => change({ ...value, otherDefault: e.target.value === "codex" || e.target.value === "agy" ? e.target.value : null })}>
+        <Select size="sm" value={value.otherDefault ?? ""} disabled={busy} onChange={e => change({ ...value, otherDefault: CLI_ENGINES.includes(e.target.value as CliEngine) ? e.target.value as CliEngine : null })}>
           <option value="">未配置</option>
           {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
         </Select>
@@ -105,7 +105,7 @@ export function CliExecutionSettings() {
         {CLI_TASK_TYPES.map(task => <SettingRow key={task} title={tasks[task]}>
           <Select size="sm" value={value.grokTasks[task] ?? ""} disabled={busy} onChange={e => {
             const grokTasks = { ...value.grokTasks };
-            if (e.target.value === "codex" || e.target.value === "agy") grokTasks[task] = e.target.value; else delete grokTasks[task];
+            if (CLI_ENGINES.includes(e.target.value as CliEngine)) grokTasks[task] = e.target.value as CliEngine; else delete grokTasks[task];
             change({ ...value, grokTasks });
           }}>
             <option value="">使用默认</option>
