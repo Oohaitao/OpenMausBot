@@ -1104,6 +1104,9 @@ F04：复用现有 handoffFiles.carried，仅无附件咨询且原有受众/工�
 
 **2026-12-13 F01 Codex → Antigravity 同任务接续正式验收：** 用户通过现有设置将研发运维智能体及对话权限调整为 Full access；原线程 `f49f171c-5b11-4943-b146-27b010f92d7d` 继续运行 Gemini 4 Hydrogen High，原 Agent 默认 Codex 不变。真实原生 Python 命令回执 `64336c35-26a8-4b0e-b857-3b332a7cb95b`、`01181eae-0502-45d5-aedf-a2decdacae69`、`ff915692-88a3-43bf-9c93-01f131133c55` 均成功；新文件写入 `ad3b410d-a083-47f1-8f29-9745ff45e76b`、回读 `1a74c1f7-45de-4f3e-b99f-19baf7c056b4`，生成 `cross_model_acceptance.json` SHA-256 `fbaa95d0c7e619c3acc3cb5db1afc4ad39ae1ad65fb20537d6f6888d61f11521`。原清单、交接文件 SHA-256 均不变，实际复算 8行/21链接/10长期引用，分层4/3/1，引用6/11/4，长期引用6/2/2；服务器独立复核通过，job completed，completed=1 failed=0 needsInput=0。本次接续使用同一任务原目录和原始本地历史快照，非实时 GBrain 再查询；未改运行源码、权限配置或交易配置。F01 此方向本地研发交付与验收闭环通过；Grok 原生退出码错误、其余方向跨模型接续不据此标记完成。
 
+
+**2026-12-13 F01 Antigravity → Codex 反向接续正式验收：** 原线程 `f49f171c-5b11-4943-b146-27b010f92d7d` 使用现有任务模型切换接口切回 Codex gpt-6.2-sol medium，工作目录、用户已设置的 Full access 和 Agent 默认模型保持不变。真实原生命令回执 `7a0c9062-934f-4e00-9a6b-66b02c6cf0f3`、`ecdcd9e5-dea1-4f02-b483-93d1fb1ff1d8` 均成功，实际生成并回读 `codex_return_acceptance.json` SHA-256 `a9d3f7d2c44fce319c3762c5964f0444b71b282069b22c34f4f3b25b0c5570c1`；三份输入哈希均保持不变，8行/21引用/10长期引用及全部分层、数值缺失统计与 Antigravity 报告一致，独立复核通过。实际 job completed，failed=0、needsInput=0。Codex ↔ Antigravity 同一任务的本地文件研发交付及双向执行接续闭环已验收，不代表实时 GBrain 查询或 Grok 接续及退出码已验收。本次仅追加真实验收记录，不改运行源码、不重启服务。
+
 ## 13. 验收标准
 
 必须使用真实已授权 CLI 和真实执行程序。遵循 docs/verification/README.md，以独立工作区/测试数据验证变更；不得以正式交易数据的破坏性操作进行测试。只做能证明业务闭环的测试，避免大量重复 mock。构建、类型检查、HTTP 200 及模拟测试仅为基础验证，不代表业务功能完成。
