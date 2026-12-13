@@ -157,6 +157,11 @@ def research_job_detail(owner_id, account_id, job_id):
         '''), parameters).mappings().one_or_none()
         if job is None:
             raise HTTPException(404, 'Research job not found')
+        refs = [r['evaluation_id'] for r in job['candidates'] or [] if r.get('evaluation_id') and not r.get('report')]
+        prior = dict(connection.execute(text("""
+            SELECT id, report FROM adaptive_strategy_validation_runs
+            WHERE owner_id=:owner AND id=ANY(:refs)
+        """), {'owner': owner_id, 'refs': refs}).all()) if refs else {}
         resume = None
         if (job['native'] and job['research_mode'] == 'AI_PYTHON' and job['state'] == 'FAILED'
                 and job['request'].get('market_type','CRYPTO') == 'CRYPTO'):
@@ -178,6 +183,7 @@ def research_job_detail(owner_id, account_id, job_id):
             FROM adaptive_research_experiments WHERE job_id = :job AND account_id = :account
             ORDER BY created_at, id
         '''), parameters).mappings().all()
+    from services.research_math import summary
     candidates = job['candidates']
     records = ([{key: row.get(key) for key in ('strategy_version_id', 'evaluation_id', 'status', 'state')}
                 for row in candidates if isinstance(row, dict)] if isinstance(candidates, list) else [])
@@ -185,6 +191,9 @@ def research_job_detail(owner_id, account_id, job_id):
     saved = job['result'] or {}
     report = saved.get('report') or {}
     executed = {row['experiment_id']:row for row in (saved.get('experiments') or []) if isinstance(row,dict) and row.get('experiment_id')}
+    for record, candidate in zip(records, (row for row in (candidates or []) if isinstance(row, dict))):
+        record['math_evidence'] = summary(candidate.get('report') or prior.get(candidate.get('evaluation_id')) or {})
+    item['math_evidence'] = summary(report)
     equity = report.get('experiment') or {}
     if equity.get('experiment_id'):
         executed[equity['experiment_id']] = equity

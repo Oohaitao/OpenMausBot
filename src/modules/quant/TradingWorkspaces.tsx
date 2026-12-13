@@ -2700,6 +2700,24 @@ export function AttributionWorkspace() {
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto pe-0.5">
       {attrTab === "overview" && (
         <>
+          {!equity && data?.risk_observations && (
+            <details className="qx-card shrink-0 p-3 text-xs tabular-nums">
+              <summary className="cursor-pointer py-1 font-semibold focus-visible:outline-2 focus-visible:outline-focus">
+                {qtr("Hourly equity risk · historical 95% VaR / ES", "账户每小时风险 · 历史 95% VaR / ES")}
+              </summary>
+              {Object.entries(data.risk_observations.sources).map(([source, r]) => (
+                <p key={source} className="border-t border-hairline py-2">
+                  {source} · {r.observations} {qtr("hours", "小时")} · {r.var95 == null || r.es95 == null
+                    ? qtr("Need 20 hourly changes", "需至少 20 个小时变动样本")
+                    : `VaR ${(r.var95 * 100).toFixed(2)}% · ES ${(r.es95 * 100).toFixed(2)}%`}
+                </p>
+              ))}
+              {data.risk_observations.correlation.pairs.map(pair => <p key={pair.symbols.join("/")}>
+                {pair.symbols.join(" / ")} · {qtr("Correlation", "相关系数")} {pair.correlation?.toFixed(3) ?? "—"} · n={pair.sample_count}
+              </p>)}
+              <p className="text-ink-secondary">{qtr("Snapshot changes include deposits and withdrawals. Each source is shown separately.", "按来源分别观察权益快照，变化包含出入金。")}</p>
+            </details>
+          )}
           {/* Middle Row 1: 4-Column Dimension Breakdown Cards */}
           <div className="shrink-0 grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
             <section className="qx-card space-y-2 p-3">
@@ -3030,6 +3048,11 @@ function PlanAttribution({ attribution }: { attribution: FillAttribution }) {
       {t(reconciliation[attribution.status])}
     </summary>
     <div className="space-y-2 py-2">
+      {attribution.shortfall && <p className="text-xs tabular-nums">
+        {qtr("Fill shortfall", "成交价差成本")} · {attribution.shortfall.covered}/{attribution.shortfall.total} {qtr("fills covered", "笔有基准价")} · {attribution.shortfall.bps == null
+          ? qtr("No reference price", "缺少基准价")
+          : `${attribution.shortfall.filled_cost?.toFixed(4)} ${qtr("quote units", "计价币")} (${attribution.shortfall.bps.toFixed(2)} bp) · ${qtr("Included in PnL", "已计入成交盈亏")}`}
+      </p>}
       <Fields fields={[
         ["trading.attributedNetPnl", formatNumber(attribution.attributed_net_pnl)],
         ["trading.ledgerNetPnl", formatNumber(attribution.ledger_net_pnl)],

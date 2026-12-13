@@ -134,6 +134,7 @@ export function dreamPrompt(input: {
     'For each learned and outdated entry, give "evidence": one exact quote from the Person in each cited conversation, in the same order as "from". Every number, path and URL in the entry must appear in those quotes.',
     "aboutUser is true only for a durable fact about the Person that any of their assistants should know. topic: as in the notebook, a one- or two-word subject for anything that is not needed in every conversation; omit it for a core preference. topicAliases: two to five other words for that subject.",
     "",
+    "Prefer the latest explicit correction in the same project. Mark an obsolete standing reminder as outdated when the Person explicitly resolves it. Never turn a task recap into a new standing reminder or duplicate a resolved item.",
     "outdated: a numbered notebook line that the conversations show is no longer true. Give \"line\", the current fact as \"now\" in the same style, and \"from\". Only when a conversation states the change; never because a line simply did not come up.",
     "",
     `ideas: at most ${MAX_IDEAS} things ${input.botName} could set up so the Person stops asking by hand, such as an automation for a request they repeat on a schedule or a saved skill for steps they keep walking through. One sentence each, with "from" (at least two conversations). Only for a clear repeat.`,

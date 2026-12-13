@@ -1,0 +1,9 @@
+{
+  "id": "quant-trading-math",
+  "name": "Quant Trading Math",
+  "version": "1.2.0",
+  "description": "Interpret research statistics, independent holdouts, portfolio risk and fill costs from existing reports.",
+  "defaultEnabled": true,
+  "triggerTerms": ["quant-trading-math", "夏普", "策略验证", "样本外", "过拟合", "交易归因", "成交成本", "尾部风险", "sharpe", "mintrl", "implementation shortfall"],
+  "requiredCapabilities": []
+}

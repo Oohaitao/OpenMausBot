@@ -201,6 +201,7 @@ def _queue_validations(connection, value, jobs, selected):
             'formal_validation': True, 'research_only': True, 'campaign_id': value['campaign_id'],
             'global_freeze_hash': value['freeze']['hash'], 'global_candidate_count': len(selected),
             'bot_origin': value.get('bot_origin'),
+            'trial_family': (parent['result'].get('candidate_batch') or {}).get('trial_family'),
             'validation_group': group, 'revision_parent_job_id': parent['id'],
             'configuration_snapshot': parent['result']['configuration_snapshot'],
             'window_resolution': parent['result']['window_resolution'], 'frozen_dataset': parent['result']['dataset'],

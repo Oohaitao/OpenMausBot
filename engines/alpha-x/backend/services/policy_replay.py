@@ -179,7 +179,9 @@ def replay(dsl,bars,features,*,fee_rate,slippage,initial,start,end,funding,risk_
         'funding':float(p.get('funding_paid',0)),'slippage_cost':float(p.get('slippage_cost',0)),
         'balance_after':ledger_by_exit.get(int(p['last_action_at']),{}).get('balance_after'),
         'fill_ledger':p} for p in report['positions'] if p['state']=='CLOSED']
-    return {**report,'trades':trades, 'cooldown_skips': cooldown_skips,
+    from .research_math import daily_evidence
+    evidence = daily_evidence(report['curve'], initial, start, end, sessions=equity_costs is not None)
+    return {**report,'math_evidence':evidence,'trades':trades, 'cooldown_skips': cooldown_skips,
         'signal_diagnostics': dict(signal_diagnostics),
         'execution_assumptions':{'signal':'closed_versioned_signal_bar','fill':'next_minute_open',
             'intrabar_conflict':'pessimistic_stop_first','policy':'FROZEN_DETERMINISTIC_RULES',

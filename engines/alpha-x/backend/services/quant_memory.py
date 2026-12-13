@@ -1024,6 +1024,11 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
                    'memory_layer': 'MEDIUM_TERM'}
         if market == 'CRYPTO':
             from services.research_capabilities import research_quality_evidence
+            from services.research_math import summary as math_summary
+            reports = [result.get('report')] + [c.get('report') for c in result.get('candidates') or [] if isinstance(c, dict)]
+            diagnostics = [item for source in reports if source and (item := math_summary(source))]
+            if diagnostics:
+                payload['math_evidence'] = diagnostics
             quality = research_quality_evidence(result)
             if quality:
                 payload['research_quality'] = quality

@@ -3391,6 +3391,7 @@
   "chat.handoff.waitingOn": "等待 {name}",
   "chat.handoff.waitingOnTeammate": "等待队友",
   "chat.handoff.waitingOnYou": "等你处理",
+  "chat.handoff.returnedFiles": "已回传 {count} 个附件",
   "chat.handoff.done": "已完成",
   "chat.handoff.failed": "失败",
   "chat.handoff.failedWhy": "失败：{why}",

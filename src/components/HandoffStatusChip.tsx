@@ -12,7 +12,7 @@ export function handoffStateText(line: HandoffStatusLine): string {
       if (on?.name) return t("chat.handoff.waitingOn", { name: on.name });
       return on?.kind === "bot" ? t("chat.handoff.waitingOnTeammate") : t("chat.handoff.waitingOnYou");
     }
-    case "done": return t("chat.handoff.done");
+    case "done": return line.returnedFiles ? t("chat.handoff.returnedFiles", { count: line.returnedFiles }) : t("chat.handoff.done");
     case "failed": return line.why ? t("chat.handoff.failedWhy", { why: line.why }) : t("chat.handoff.failed");
   }
 }

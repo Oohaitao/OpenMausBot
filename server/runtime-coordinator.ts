@@ -111,6 +111,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
     lastProgressAt: a.lastActivityAt, kind: kindOf(groupId, parent), restarts: a.restarts,
     mode: a.mode, reply: a.reply,
   };
+  if (a.doneWhen) node.doneWhen = a.doneWhen;
   if (a.outcome !== undefined) node.outcome = a.outcome;
   if (a.outcomeDetail !== undefined) node.outcomeDetail = a.outcomeDetail;
   if (a.question !== undefined) node.question = a.question;

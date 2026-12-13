@@ -74,6 +74,13 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
       change:{factor:string;period:string;field?:string;left_value?:number;right_value?:number};left_events:number|null;right_events:number|null; observed_net_return_delta?:number|null;observed_expectancy_delta?:number|null;evidence_refs?:Array<string|null>}> } | null;
   bot_origin?: {bot_id:string;thread_id:string}|null;
   metrics: { net_return: number; net_pnl: number; max_drawdown: number; trade_count: number; fees: number; funding: number } | null;
+  math_evidence?: {
+    period?: string; psr?: number | null; dsr?: number | null; mintrl?: number | null;
+    observations?: number; reason?: string | null; trials?: number; effective_trials?: number; dsr_reason?: string | null;
+    costs?: { funding_available: boolean; funding_applied: boolean; fee_applied: boolean; slippage_applied: boolean } | null;
+    funding_checks: Record<string, number>; dataset_hash?: string; strategy_hash?: string; source?: string; symbol?: string;
+    library?: string; window?: number[];
+  } | null;
   gate_reasons: string[] | null;
   replay_hash: string | null;
   out_of_sample?: boolean | null;
@@ -109,7 +116,7 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
     source_experiment_id?: string | null; source_execution?: { engine?: string | null; difficulty?: string | null;
       selected_model?: string | null; actual_model?: string | null; effort?: string | null;
       charged_tokens?: number | null; usage_accounting?: string | null } | null }>;
-  candidates: Array<{ strategy_version_id: string | null; evaluation_id: string | null;
+  candidates: Array<{ math_evidence?: QuantStrategyResearchDetail["math_evidence"]; strategy_version_id: string | null; evaluation_id: string | null;
     status: string | null; state: string | null }>;
 }
 

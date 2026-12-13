@@ -49,7 +49,9 @@ def _facts(journal, context, *, planning):
         gate = r.get('gate', {})
         matrix.append({**{k:r.get(k) for k in ('combination_id','direction_id','kind','definition_hash','state',
                          'error_code','baseline_id','training_evidence_hash')}, 'gate':{k:gate.get(k) for k in
-                         ('state','reasons','trade_count','final_net_return_percent')}, 'uplift':r.get('uplift')})
+                         ('state','reasons','trade_count','final_net_return_percent')}, 'uplift':r.get('uplift'),
+                       'net_statistics':{k:v for k,v in (r.get('math_evidence') or {}).items()
+                                         if k in ('psr','observations','reason','period','mintrl')}})
     experiment_fields = ('experiment_id','state','error_code','result') + (('diagnostic',) if context.get('script_selection_contract') in (4,5,6) else ())
     facts = {**context, 'research_plan':result.get('research_plan'), 'training':matrix,
              'experiments':[{k:e.get(k) for k in experiment_fields}

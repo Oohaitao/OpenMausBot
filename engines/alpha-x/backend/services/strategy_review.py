@@ -622,6 +622,8 @@ def _evaluate(job, evidence, turns):
     report_summary = {key: report.get(key) for key in ('evidence_kind', 'out_of_sample', 'validation_independence',
         'windows', 'train_gate', 'risk_policy', 'risk_policy_version', 'holding_policy', 'validation_cost_policy',
         'funding_status', 'cost_model_hash', 'dataset_hash', 'factor_provenance_hash', 'replay_hash')}
+    from services.research_math import summary
+    report_summary['math_evidence'] = summary(report)
     ledger = ((report.get('segments') or {}).get('rolling_replay') or {}).get('capital_ledger')
     if ledger:
         report_summary['replay_costs'] = {key: ledger.get(key) for key in
@@ -655,7 +657,8 @@ def _evaluate(job, evidence, turns):
                 break
             output, receipt = run_professional('approval', f'quant-review-{review_id}-{round_no}',
                 'Review this immutable strategy and replay evidence. Use only the supplied references. '
-                'Use cost_availability to distinguish missing costs from zero. Replay costs are estimates, not actual fills. '
+                'PSR and within-plan DSR are descriptive only. Missing trials or samples are unknown. Never infer independent OOS. '
+                  + 'Use cost_availability to distinguish missing costs from zero. Replay costs are estimates, not actual fills. '
                 'Record limitations and unresolved checks explicitly. A model opinion cannot grant live execution. '
                  + ('For formal US_EQUITY eligibility, only PASS_LIVE_ELIGIBLE is an allowed pass. '
                     'Cite the holdout job and assess the out-of-sample performance and costs.' if formal else

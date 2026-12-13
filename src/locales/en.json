@@ -3544,6 +3544,7 @@
   "chat.handoff.waitingOn": "Waiting on {name}",
   "chat.handoff.waitingOnTeammate": "Waiting on a teammate",
   "chat.handoff.waitingOnYou": "Waiting on you",
+  "chat.handoff.returnedFiles": "Returned files · {count}",
   "chat.handoff.done": "Done",
   "chat.handoff.failed": "Failed",
   "chat.handoff.failedWhy": "Failed: {why}",

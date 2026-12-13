@@ -247,6 +247,7 @@ export interface TradingOrderReview {
 }
 
 export interface FillAttribution {
+  shortfall?: { covered: number; total: number; filled_cost: number | null; bps: number | null };
   actions: Record<string, { cash_flow: string; fees: string; funding_paid: string; measured_slippage_cost: string }>;
   funding_paid: string;
   unallocated_funding_paid: string;
@@ -260,6 +261,10 @@ export interface FillAttribution {
 }
 
 export interface TradingAttribution {
+  risk_observations?: {
+    sources: Record<string, { observations: number; var95: number | null; es95: number | null }>;
+    correlation: { pairs: Array<{ symbols: string[]; sample_count: number; correlation: number | null }> };
+  };
   hyperliquid_equity: SnapshotAvailability;
   strategy_performance: {
     strategy_version_id: string; execution_mode: string; ledger_count: number; net_pnl: Money;

@@ -12090,6 +12090,7 @@
   "chat.handoff.waitingOn": "等待 {name}",
   "chat.handoff.waitingOnTeammate": "等待團隊成員",
   "chat.handoff.waitingOnYou": "等你處理",
+  "chat.handoff.returnedFiles": "已回傳 {count} 個附件",
   "chat.handoff.done": "已完成",
   "chat.handoff.failed": "失敗",
   "chat.handoff.failedWhy": "失敗：{why}",

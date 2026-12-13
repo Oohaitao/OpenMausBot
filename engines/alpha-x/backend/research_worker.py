@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from services.assistant_reports import run_report_once
 from services.trading_plans.delegated_cognition import run_once as run_cognition_once
-from services.research_jobs import require_research_dispatch_owner, run_once
+from services.research_jobs import dispatch_reserved_holdouts, require_research_dispatch_owner, run_once
 from services.research_workflow_journal import reconcile_failed_model_receipts
 from services.research_campaign import dispatch_campaigns
 from services.native_initialization import advance
@@ -33,6 +33,7 @@ def main():
             if time.monotonic() >= next_receipt_check:
                 next_receipt_check = time.monotonic() + 300
                 settled = reconcile_failed_model_receipts()
+                dispatch_reserved_holdouts()
                 if settled:
                     logging.info("Settled %s late research terminal receipts", settled)
             dispatch_campaigns()

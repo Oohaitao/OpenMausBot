@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 from services.evidence_hash import digest
+from services.research_math import trial_family, selection_evidence
 from services.research_budget import check_budget
 from services.research_frozen_replay import FrozenFactorIndex, replay_candidate
 from services.research_training_statistics import block_interval, historical_price_index, semantic_hash, statistics
@@ -81,7 +82,8 @@ def compare(journal, request, snapshot, manifest, inputs, decision):
             report = replay_candidate(request, snapshot, manifest, row, inputs=inputs, factor_index=factor_index)
             segment = report['segments']['rolling_replay']
             stats = statistics(draft, segment, inputs[0], request, inputs[1], request.end, prices=prices)
-            row.update(state='COMPLETED', gate=report['train_gate'], statistics=stats, replay_hash=report['replay_hash'])
+            row.update(state='COMPLETED', gate=report['train_gate'], statistics=stats,
+                       math_evidence=segment.get('math_evidence'), replay_hash=report['replay_hash'])
             if baseline:
                 events = {event['entry_at']: event for event in baseline['statistics']['events']}
                 deltas = [event['net_horizon_return'] - events[event['entry_at']]['net_horizon_return']
@@ -108,7 +110,7 @@ def freeze(journal, ids, rule, budget):
             or not set(ids) <= eligible):
         raise ValueError('CANDIDATE_TRAIN_GATE_REQUIRED')
     by_id = {r['combination_id']: r for r in result['combination_matrix']}
-    batch = {'schema_version': 'candidate_batch_v1', 'combination_ids': ids, 'selection_rule': rule,
+    batch = {'trial_family': trial_family(result['combination_matrix']), 'schema_version': 'candidate_batch_v1', 'combination_ids': ids, 'selection_rule': rule,
              'dataset_hash': result['dataset']['data_hash'], 'plan_hash': digest(result['research_plan']),
              'skipped_directions': {}, 'selection_bias': 'TRAIN_SELECTED_MULTIPLE_CANDIDATES',
              'multiple_testing_adjusted': False, 'candidates': [
@@ -130,6 +132,8 @@ def evaluate(journal, request, snapshot, manifest, inputs):
             continue
         try:
             report = replay_candidate(request, snapshot, manifest, entry, inputs=inputs)
+            report['math_evidence'] = selection_evidence(report['segments']['rolling_replay'].get('math_evidence'),
+                                                         batch.get('trial_family'), entry['definition_hash'])
             trial = {'state': report['state'], 'report': report}
         except ValueError as exc:
             if str(exc) in STOP_ERRORS:

@@ -422,6 +422,25 @@ def equity_job(owner, account, job_id=None):
     return dict(job)
 
 
+def dispatch_reserved_holdouts():
+    """Only continue explicitly reserved windows with no existing attempt."""
+    from services.validation_exposure import EQUITY_RESERVATION
+    with read_engine().connect() as connection:
+        due = connection.execute(text("""
+            SELECT e.owner_id, e.payload->>'account_id' AS account, e.id
+            FROM adaptive_validation_exposures e
+            WHERE e.payload->>'exposure_reason'=:reason AND e.window_end <= EXTRACT(EPOCH FROM now())
+              AND NOT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs j
+                  WHERE j.owner_id=e.owner_id AND j.result->'holdout'->>'holdout_id'=e.id)
+            ORDER BY e.window_end
+        """), {'reason': EQUITY_RESERVATION}).all()
+    for owner, account, holdout in due:
+        try:
+            submit_equity_holdout_run(owner, int(account), holdout)
+        except (ValueError, HTTPException) as error:
+            log.warning('Reserved research window %s unavailable: %s', holdout, error)
+
+
 def submit_equity_holdout_run(owner, account, holdout_id, *, retry=False, retry_job_id=None):
     require_research_dispatch_owner()
     holdout = read_equity_holdout(owner, account, holdout_id)
@@ -729,6 +748,9 @@ def run_once():
                     else:
                         report = backtest(connection, request, saved['configuration_snapshot'], saved['strategy'], owner_id=job['owner_id'])
                     if saved.get('campaign_id'):
+                        from services.research_math import selection_evidence
+                        report['math_evidence'] = selection_evidence(report['segments']['rolling_replay'].get('math_evidence'),
+                            saved.get('trial_family'), saved['strategy']['definition_hash'])
                         report.update(campaign_id=saved['campaign_id'], global_freeze_hash=saved['global_freeze_hash'])
                     if exposure is not None:
                         report['validation_independence'] = exposure

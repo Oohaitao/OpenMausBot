@@ -3,6 +3,7 @@ name = "openmausbot-alpha-x-engine"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "quant-trading-math @ git+https://github.com/51bodila/quant-trading-math.git@19e52378e8ac499bd833d51c35bb6efbadf4315c",
     "asteval>=1.0.5",
     "clickhouse-connect>=0.8.0",
     "cryptography>=44.0.0",

@@ -48,6 +48,7 @@ export interface HandoffView {
   botId: string;
   key: string;
   text: string;
+  doneWhen?: string;
   createdAt: number;
   requestBatchKey?: string;
   /** Its reply only acknowledged (runtime/status-reply.ts). */

@@ -74,6 +74,7 @@ const sameLine = (a: HandoffStatusLine | undefined, b: HandoffStatusLine) =>
 const ended = (line: HandoffStatusLine) => line.state === "done" || line.state === "failed";
 
 export interface HandoffStatusDeps {
+  returnedFiles?(id: string): number;
   dataDir: string;
   now?: () => number;
   node(id: string): HandoffNode | undefined;
@@ -151,6 +152,10 @@ export function createHandoffStatus(deps: HandoffStatusDeps) {
         continue;
       }
       const next = handoffLine(node, facts(node, row), now());
+      if (next.state === "done" && !next.forPerson?.private) {
+        const count = deps.returnedFiles?.(node.id);
+        if (count) next.returnedFiles = count;
+      }
       if (sameLine(row.line, next)) continue;
       if (row.line && row.line.state === next.state) next.at = row.line.at;
       row.line = next;

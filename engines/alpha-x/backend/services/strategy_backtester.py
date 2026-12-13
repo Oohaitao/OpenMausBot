@@ -4,7 +4,7 @@ from bisect import bisect_right
 from .strategy_schema import StrategyDSL, TIMEFRAMES, digest, satisfied
 from .research_budget import check_budget
 
-EVALUATOR_VERSION = 'adaptive_minute_v10_replay_evidence'
+EVALUATOR_VERSION = 'adaptive_minute_v11_net_evidence'
 VALIDATION_COST_POLICY = {'policy': 'APPLY_COSTS_WHEN_AVAILABLE_V1',
     'fee_rate_source': 'FROZEN_ACCOUNT_RESEARCH_CONFIGURATION',
     'slippage_source': 'FROZEN_ACCOUNT_RESEARCH_CONFIGURATION',
@@ -121,6 +121,7 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
     cooldown_skips = 0
     sign = 1 if dsl.direction == 'long' else -1
     funding = funding or {}
+    funding_checks = []
     atr_cache = {}
     def atr_series(period):
         if period not in atr_cache:
@@ -159,6 +160,12 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
         if index % 1000 == 0:
             check_budget()
         at = int(bar['timestamp'])
+        if at in funding:
+            amount = float(funding_amount(position['size']*sign, bar['open'], funding[at], position['leverage'])) if position else 0.
+            if position:
+                position['funding'] += amount
+            funding_checks.append({'settlement_at': at, 'amount': amount, 'rate': funding[at],
+                                   'status': 'SETTLED' if position else 'NO_POSITION'})
         atr_points, atr_times = atr_series(dsl.execution_timeframe)
         if pending and not position:
             atr_idx = bisect_right(atr_times, at) - 1
@@ -183,7 +190,6 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
             pending = False
             last_trade_at = at
         if position:
-            position['funding'] += float(funding_amount(position['size']*sign, bar['open'], funding.get(at, 0), position['leverage']))
             stop_hit = float(bar['low']) <= position['stop'] if sign == 1 else float(bar['high']) >= position['stop']
             take_hit = float(bar['high']) >= position['take'] if sign == 1 else float(bar['low']) <= position['take']
             if stop_hit and take_hit:
@@ -228,14 +234,16 @@ def replay(dsl, bars, features, *, fee_rate=None, slippage=None, initial=None,
         close(int(active_bars[-1]['timestamp']) + 60, float(active_bars[-1]['close']), 'WINDOW_END')
         curve[-1]['equity'] = balance
     result = metrics(curve, trades, initial, end - start)
-    return dict(cost_basis='POSITION_MARGIN', metrics=result, curve=curve[::max(1, len(curve)//600)], trades=trades,
+    from .research_math import daily_evidence
+    return dict(math_evidence=daily_evidence(curve, initial, start, end), funding_settlement_checks=funding_checks,
+        cost_basis='POSITION_MARGIN', metrics=result, curve=curve[::max(1, len(curve)//600)], trades=trades,
         capital_ledger={'cost_basis':'POSITION_MARGIN', 'initial_equity':float(initial), 'ending_equity':float(balance),
             'gross_pnl':sum(t['gross_pnl'] for t in trades), 'fees':sum(t['fees'] for t in trades),
             'slippage_cost':sum(t.get('slippage_cost',0) for t in trades), 'funding':sum(t.get('funding',0) for t in trades),
             'net_pnl':sum(t['net_pnl'] for t in trades),
             'cost_availability':{'fee_available':fee_available, 'slippage_available':slippage_available,
                 'funding_available':funding_available, 'fee_applied':fee_available, 'slippage_applied':slippage_available,
-                'funding_applied':funding_available}},
+                'funding_applied':any(c['status'] == 'SETTLED' for c in funding_checks)}},
         ambiguous_bars=ambiguous, cooldown_skips=cooldown_skips, execution_assumptions={
             'signal': 'closed_bar', 'fill': 'next_minute_open', 'intrabar_conflict': 'pessimistic_stop_first',
             'supported_entry': 'market_only', 'liquidity_capacity': 'NOT_MODELED',
