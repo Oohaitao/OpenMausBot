@@ -27,6 +27,16 @@ import { allowsTool, canUseMcpServer, narrowsNativeTools, parseToolScope } from 
 import { OWN_APPS_SERVER } from "../../../shared/own-apps.ts";
 import { MAX_QUESTIONS, parseProtocolAskQuestions, pickedOptionLabels, questionAnswersById, repeatsQuestionText } from "../../../shared/ask-question.ts";
 
+/** Grok reports Bash completion as ACP "completed" even when the command exited nonzero. */
+export function grokBashUpdate(update: Record<string, any>): Record<string, any> {
+  const result = update.rawOutput;
+  if (update.status !== "completed" && update.status !== "failed" || result?.type !== "Bash") return update;
+  const { exit_code, timed_out, signal, output, output_for_prompt, ...rest } = result;
+  const failed = update.status === "failed" || (typeof exit_code === "number" && exit_code !== 0) || timed_out === true || Boolean(signal);
+  // Keep the native exit metadata ahead of potentially large byte-array output in the receipt.
+  return { ...update, status: failed ? "failed" : "completed", rawOutput: { type: "Bash", exit_code, timed_out, signal, output_for_prompt, ...rest, output } };
+}
+
 export const STATIC_GROK_MODELS: ModelCatalog = bundledEngineCatalog("grok");
 
 const SLUG = ENGINE_MODEL_ID.grok;
@@ -520,6 +530,7 @@ export const GROK_SUPPORT: AcpSupport = {
   effortLevels: ["low", "medium", "high"],
   defaultCli: "grok",
   nativeSource: "grok.acp",
+  updateFilter: () => grokBashUpdate,
   ownMcpOverHttp: "advertised",
   loginNote: "Grok (SuperGrok) is not signed in to your grok.com account — choose Sign in to Grok in engine setup",
 
