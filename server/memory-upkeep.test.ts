@@ -487,10 +487,10 @@ describe("the upkeep loop", () => {
     await capture("shared","The verified procedure uses four checks.");
     expect(docs[1]!.evidenceRefs).toContain(first);
     expect(docs[1]!.content).toContain("Supersedes");
-    answers.push(JSON.stringify([{text:"The two sources agree on evidence-based validation",kind:"decision",evidence:"The two sources agree on evidence-based validation.",publication:"DISTANT_TERM",references:[a,b,"invented"]}]));
+    answers.push(JSON.stringify([{text:"The two sources agree on evidence-based validation",kind:"decision",evidence:"The two sources agree on evidence-based validation.",publication:"DISTANT_TERM",references:[a,`[[${a}]]`,`[[${b}]]`,"invented"]}]));
     expect(await capture("shared","The two sources agree on evidence-based validation.",[a,b])).toMatchObject({taskKnowledge:[{state:"committed",layer:"DISTANT_TERM"}]});
     expect(docs[2]!.evidenceRefs).toEqual(["task:shared",a,b]);
-    answers.push(JSON.stringify([{text:"A separate synthesis needs verification",kind:"decision",evidence:"A separate synthesis needs verification.",publication:"DISTANT_TERM",references:[a,b]}]));
+    answers.push(JSON.stringify([{text:"A separate synthesis needs verification",kind:"decision",evidence:"A separate synthesis needs verification.",publication:"DISTANT_TERM",references:[a,`[[${a}]]`]}]));
     expect(await capture("shared","A separate synthesis needs verification.",[a])).toMatchObject({taskKnowledge:[{state:"committed",layer:"MEDIUM_TERM"}]});
   });
 

@@ -1,6 +1,7 @@
 // Script Skill Burgers through run_workflow's own routes: an approved skill's program runs by name, waits on the bot in
 // the envelope the tool already speaks, and goes on once answered; its paused runs are sealed, taken once, and the bot's
 // own.
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -87,7 +88,7 @@ describe("run_workflow with a script skill", () => {
     const events: StepEvent[] = [];
     const runs = createSkillBurgerRuns({ root, dataDir: root, executors: () => exec, scripts: (_bot, name) => {
       if (options.throws) throw new Error("EIO: i/o error");
-      return name === "triage" && !options.revoked ? options.script ?? { source: PROGRAM, sha256: "x" } : null;
+      return name === "triage" && !options.revoked ? options.script ?? { source: PROGRAM, sha256: createHash("sha256").update(PROGRAM).digest("hex") } : null;
     } });
     const turn: BurgerTurn = { botId: "b1", threadId: "t1", cwd: root, mayEditBurgers: true, publish: (event) => events.push(event), internal: async () => ({ ok: false, body: {} }) };
     const server = createServer(async (req, res) => {
@@ -105,8 +106,13 @@ describe("run_workflow with a script skill", () => {
   }
 
   it("runs by name, hands the bot each judgement in the envelope it knows, and finishes with every step done once", async () => {
-    const { post, calls, events } = await routes();
+    const options: { script?: ReturnType<typeof readScriptSkill> } = {};
+    const { post, calls, events } = await routes(options);
+    const revision = createHash("sha256").update(PROGRAM).digest("hex");
     const first = await post(RUN_PATH, { name: "triage", args: { query: "label:support" } });
+    expect(first.body).toMatchObject({ revision });
+    const replacement = "return 2";
+    options.script = { source: replacement, sha256: createHash("sha256").update(replacement).digest("hex") };
     expect(first.body).toMatchObject({ ok: true, status: "needs_input", steps: [{ id: "fetch#1", label: "fetch", state: "done" }],
       requiresInput: { type: "decide", step: "route", label: "Bug or billing?", cases: ["bug", "billing"], input: "Every export since Tuesday crashes.", resumeToken: first.body.run } });
     expect(first.body.requiresInput!.prompt).toContain('Answer with exactly one of: "bug", "billing".');
@@ -114,7 +120,7 @@ describe("run_workflow with a script skill", () => {
     // An answer that is none of the cases is refused, and the run waits on, still resumable.
     expect((await post(RESUME_PATH, { run, response: "maybe" })).body).toMatchObject({ ok: false, error: { message: 'Answer with one of: "bug", "billing".', resumeToken: run } });
     expect((await post(RESUME_PATH, { run, response: "Bug" })).body).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "summary" } });
-    expect((await post(RESUME_PATH, { run, response: "Exports crash since Tuesday." })).body).toMatchObject({ ok: true, status: "ok", output: { route: "bug", ticket: "LIN-1" } });
+    expect((await post(RESUME_PATH, { run, response: "Exports crash since Tuesday." })).body).toMatchObject({ ok: true, status: "ok", revision, output: { route: "bug", ticket: "LIN-1" } });
     expect((await post(RESUME_PATH, { run, response: "again" })).status).toBe(404);
     expect(calls.map((call) => call.what)).toEqual(["gmail/GMAIL_FETCH_EMAILS", "linear/LINEAR_CREATE_ISSUE"]);
     expect(calls[0]!.input).toEqual({ query: "label:support" });

@@ -517,11 +517,15 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const candidates = parseCandidates(answer,today).filter(candidate =>
         !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
       const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
+      const knownRefs=(candidate:Candidate)=>[...new Set((candidate.references??[]).map(ref=>{
+        const linked=/^\[\[([^\[\]]+)\]\]$/.exec(ref)?.[1];
+        return linked && known.has(linked) ? linked : ref;
+      }).filter(ref=>known.has(ref)))];
       const saved:Candidate[]=[];
       const threadNotes = await writing(id, () => {
         let count = 0;
         for (const candidate of newCandidates(candidates,readThreadNotes(id,threadId))) {
-          const refs=(candidate.references??[]).filter(ref=>known.has(ref));
+          const refs=knownRefs(candidate);
           // All source reads remain in the originating task's native tool history.
           const noteSource=refs.length===1 ? "GBrain "+refs[0] : source;
           const old = candidate.supersedes && parseMemoryEntries(readThreadNotes(id,threadId)).find(entry =>
@@ -543,7 +547,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
           // Explicit native publication already covers this turn; still keep its task-local notes.
           if(!statedInTaskConversation(candidate,conversation.turns.filter(turn=>!turn.sharedDocumentSubmitted)))continue;
           let layer=candidate.publication;
-          const refs=(candidate.references??[]).filter(ref=>known.has(ref));
+          const refs=knownRefs(candidate);
           // Long-term claims without a source are only a task finding. A distant synthesis needs two actual parents.
           if(layer==="DISTANT_TERM" && refs.length<2)layer="MEDIUM_TERM";
           if(layer==="LONG_TERM" && !refs.length && !conversation.turns.some(turn=>turn.person.includes(candidate.evidence??"\0")))layer="MEDIUM_TERM";

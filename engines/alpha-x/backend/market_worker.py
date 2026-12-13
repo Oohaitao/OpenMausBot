@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine
 from services.canonical_market.flow import watch_binance, watch_hyperliquid
-from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, write_cache
+from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, read_cache, write_cache
 from services.canonical_market.source import SOURCES, get_primary_source
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
@@ -164,14 +164,18 @@ def main():
                 except MARKET_WORKER_ERRORS as error:
                     cycle_error = type(error).__name__
                     log.warning('Canonical collection cycle unavailable: %s', cycle_error)
-                crypto_state = ('UNAVAILABLE' if cycle_error else 'STARTING' if last_minute is None else 'RUNNING') if crypto_automatic else (
+                stream_running = crypto_automatic and stream is not None and not stream.done()
+                stream_observation = read_cache(f'market:stream:mainnet:{source}') if stream_running else {}
+                stream_ready = bool(stream_observation.get('subscribed_symbols')) and time.time() - stream_observation.get('observed_at', 0) <= 30
+                waiting_for_stream = bool(configuration[1]) and not stream_ready
+                crypto_state = ('UNAVAILABLE' if cycle_error else 'STARTING' if last_minute is None or waiting_for_stream else 'RUNNING') if crypto_automatic else (
                     'PAUSING' if stream is not None and not stream.done() else 'PAUSED')
                 equity_state = ('RUNNING' if equity_enabled else 'UNAVAILABLE') if controls['US_EQUITY'] else (
                     'PAUSING' if (equity_stream is not None and not equity_stream.done())
                     or (equity_job_automatic and equity_job is not None and not equity_job.done()) else 'PAUSED')
                 write_cache(COLLECTION_WORKER_KEY, {
                     'observed_at': int(time.time()), 'source': source, 'error': cycle_error,
-                    'stream_running': crypto_automatic and stream is not None and not stream.done(),
+                    'stream_running': bool(stream_ready),
                     'collection_states': {'CRYPTO': crypto_state, 'US_EQUITY': equity_state},
                 }, 180)
                 stopped.wait(5)

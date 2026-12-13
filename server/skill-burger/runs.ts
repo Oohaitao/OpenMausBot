@@ -1,6 +1,7 @@
 // The bot's side of running and changing Skill Burgers: the internal routes behind the run_workflow and workflow_edit
 // tools. A run is the bot's own turn doing the steps, so every step goes through the doors that turn has (executors.ts),
 // and each step shows in the chat as it starts and ends, which is what the burger card cooks and stacks from.
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 
@@ -165,7 +166,7 @@ export function createSkillBurgerRuns(deps: {
           scriptRuns.save(run);
           return json(res, 422, { error: `${still.error} The run still waits: resume it again once that is fixed.` });
         }
-        return json(res, 200, finished(turn, run.name, await scripts.resume(run, parsed.data.response, scriptTurn(turn, controller.signal))));
+        return json(res, 200, finished(turn, run.name, await scripts.resume(run, parsed.data.response, scriptTurn(turn, controller.signal)), createHash("sha256").update(run.source).digest("hex")));
       }
       const state = states.take(parsed.data.run, turn.botId);
       if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
