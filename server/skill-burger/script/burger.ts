@@ -176,7 +176,7 @@ export function createScriptBurgers(runs: ScriptRuns) {
           const cases = Array.isArray(record(ask.request).cases) ? (record(ask.request).cases as unknown[]).map(String) : [];
           const chosen = cases.find((one) => one.toLowerCase() === response.trim().replace(/^["']|["']$/g, "").toLowerCase());
           if (cases.length && !chosen) {
-            return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: `Answer with one of: ${cases.map((one) => JSON.stringify(one)).join(", ")}.`, step: ask.step, resumeToken: run.id } };
+            return { protocolVersion: 1, ok: false, status: "needs_input", run: run.id, steps: [], error: { type: "runtime_error", message: `Answer with one of: ${cases.map((one) => JSON.stringify(one)).join(", ")}.`, step: ask.step, resumeToken: run.id } };
           }
           value = chosen ?? response.trim();
         }

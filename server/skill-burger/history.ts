@@ -59,11 +59,11 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
         const before = at >= 0 ? runs[at]! : undefined;
         const steps = envelope.steps.length ? envelope.steps.map((step) => ({ id: step.id, label: step.label, state: step.state })) : before?.steps ?? [];
         const failedStep = envelope.error?.step ? steps.find((step) => step.id === envelope.error!.step) : undefined;
-        const status: RunRecord["status"] = envelope.error ? "failed" : envelope.status === "needs_input" ? "waiting" : envelope.status === "cancelled" ? "cancelled" : envelope.ok && envelope.status === "ok" ? "ok" : "failed";
+        const status: RunRecord["status"] = envelope.status === "needs_input" ? "waiting" : envelope.error ? "failed" : envelope.status === "cancelled" ? "cancelled" : envelope.ok && envelope.status === "ok" ? "ok" : "failed";
         const memoryRefs = [...new Set([...(before?.memoryRefs ?? []), ...(context.memoryRefs ?? [])])].slice(0, 20);
         const record: RunRecord = {
           run: envelope.run, name: context.name, ...(context.sha256 || before?.sha256 ? { sha256: context.sha256 ?? before?.sha256 } : {}), botId: context.botId, threadId: context.threadId, startedAt: before?.startedAt ?? now(), at: now(), status, steps,
-          ...(envelope.error ? { failed: { step: envelope.error.step ?? "", label: failedStep?.label ?? "", error: envelope.error.message.slice(0, 300) } } : {}),
+          ...(status === "failed" && envelope.error ? { failed: { step: envelope.error.step ?? "", label: failedStep?.label ?? "", error: envelope.error.message.slice(0, 300) } } : {}),
           ...(envelope.defaults?.length ? { defaults: envelope.defaults.map((one) => one.name) } : before?.defaults ? { defaults: before.defaults } : {}),
           ...(before?.fixedBy ? { fixedBy: before.fixedBy } : {}),
           ...(before?.revisedTo ? {revisedTo:before.revisedTo} : {}),

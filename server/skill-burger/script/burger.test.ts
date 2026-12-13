@@ -118,7 +118,7 @@ describe("run_workflow with a script skill", () => {
     expect(first.body.requiresInput!.prompt).toContain('Answer with exactly one of: "bug", "billing".');
     const run = first.body.run;
     // An answer that is none of the cases is refused, and the run waits on, still resumable.
-    expect((await post(RESUME_PATH, { run, response: "maybe" })).body).toMatchObject({ ok: false, error: { message: 'Answer with one of: "bug", "billing".', resumeToken: run } });
+    expect((await post(RESUME_PATH, { run, response: "maybe" })).body).toMatchObject({ ok: false, status: "needs_input", error: { message: 'Answer with one of: "bug", "billing".', resumeToken: run } });
     expect((await post(RESUME_PATH, { run, response: "Bug" })).body).toMatchObject({ status: "needs_input", requiresInput: { type: "ai_step", step: "summary" } });
     expect((await post(RESUME_PATH, { run, response: "Exports crash since Tuesday." })).body).toMatchObject({ ok: true, status: "ok", revision, output: { route: "bug", ticket: "LIN-1" } });
     expect((await post(RESUME_PATH, { run, response: "again" })).status).toBe(404);

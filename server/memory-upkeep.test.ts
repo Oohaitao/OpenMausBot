@@ -159,6 +159,20 @@ describe("tidy plan", () => {
     expect(archived).toEqual(["- 2026-09-01 · Exams this weekend · until 2026-09-07 · expired 2026-09-25"]);
   });
 
+  it("deduplicates complete multiline notes without dropping distinct evidence or leaving orphan lines", () => {
+    const notes = [
+      "- 2026-09-01 · Research result", "  Evidence A",
+      "- 2026-09-02 · Research result", "  Evidence B",
+      "- 2026-09-03 · Research result", "  Evidence A",
+    ].join("\n");
+    const plan = planTidy(notes, TODAY);
+    expect(plan.duplicates.map(e => e.date)).toEqual(["2026-09-01"]);
+    expect(applyTidy(notes, plan, TODAY).text).toBe([
+      "- 2026-09-02 · Research result", "  Evidence B",
+      "- 2026-09-03 · Research result", "  Evidence A",
+    ].join("\n"));
+  });
+
   it("changes no contradiction at all below five entries, and at most a fifth above", () => {
     expect(contradictionBudget(1)).toBe(0);
     expect(contradictionBudget(4)).toBe(0);

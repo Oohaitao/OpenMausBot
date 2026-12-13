@@ -11,7 +11,7 @@ const node = (id: string, parentId: string | undefined, threadId: string): Hando
   result: "", reported: false, executions: 1, kind: "work", restarts: 0, mode: "consult", reply: "resume",
 });
 
-function rule(over: { audiences?: Record<string, string>; pinned?: Record<string, string | null>; botFolder?: string } = {}) {
+function rule(over: { audiences?: Record<string, string>; pinned?: Record<string, string | null>; botFolder?: string; files?: string[] } = {}) {
   const asked: Record<string, string> = { "scout-turn": "scout-chat", "quill-turn": "quill-chat" };
   return createShareAnswer({
     askedFrom: (one) => (one.parentId ? asked[one.parentId] : undefined),
@@ -19,6 +19,7 @@ function rule(over: { audiences?: Record<string, string>; pinned?: Record<string
     pinned: (_botId, threadId) => over.pinned?.[threadId],
     botFolder: () => over.botFolder,
     privateFolders: PRIVATE,
+    hasFiles: id => over.files?.includes(id) ?? false,
   });
 }
 const first = node("a", "scout-turn", "bolt-for-scout");
@@ -43,6 +44,12 @@ describe("whether a bot's answer to one requester may answer another's same requ
   it("never shares an answer the bot worked out in another folder: a question about files is answered from the files there", () => {
     expect(rule({ pinned: { "bolt-for-scout": "/work/site", "bolt-for-quill": "/work/app" } })(first, joiner)).toBe(false);
     expect(rule({ pinned: { "bolt-for-scout": "/work/site" } })(first, joiner)).toBe(false);
+  });
+
+  it("keeps actual work and file-based consultations independent", () => {
+    expect(rule()({ ...first, mode: "work" }, { ...joiner, mode: "work" })).toBe(false);
+    expect(rule({ files: [first.id] })(first, joiner)).toBe(false);
+    expect(rule({ files: [joiner.id] })(first, joiner)).toBe(false);
   });
 
   it("never shares one whose requester is unknown", () => {

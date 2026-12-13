@@ -61,8 +61,10 @@ describe("a burger's run history", () => {
     history.record(where, envelope("r1", { status: "ok" }));
     now = 3_000;
     history.record({ ...where, threadId: "t2" }, envelope("r2", { status: "needs_input" }));
+    history.record({ ...where, threadId: "t2" }, envelope("r2", { ok: false, status: "needs_input", error: { type: "runtime_error", message: "Invalid answer", step: "s1", resumeToken: "r2" } }));
     const runs = history.list("make-csv");
     expect(runs.map((run) => [run.run, run.status])).toEqual([["r2", "waiting"], ["r1", "ok"]]);
+    expect(runs[0]).not.toHaveProperty("failed");
     expect(runs[1]).toMatchObject({ defaults: ["url"], fixedBy: "s1", startedAt: 1_000, at: 2_000 });
     expect(history.list("make-csv", new Set(["someone-else"]))).toEqual([]);
   });

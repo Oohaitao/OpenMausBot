@@ -1,7 +1,5 @@
-// Whether a bot's answer to one requester may also answer another requester's same request (the coordinator's
-// shareAnswer): only where the same people see both requesters' conversations, and only when the bot works on both in
-// the same folder, since a question about files is answered from the files there. A conversation's own private folder
-// starts with nothing of either requester's, so two of those count as one.
+// Reuse only file-free consultations with the same audience and working folder. Concrete work must deliver its own
+// result and artifacts; identical words do not establish identical inputs or completed side effects.
 import { sep } from "node:path";
 
 import type { HandoffView } from "../coordinator.ts";
@@ -16,6 +14,8 @@ export interface ShareAnswerDeps {
   botFolder(botId: string): string | undefined;
   /** Where conversations' own private folders live. */
   privateFolders: string;
+  /** A supplied file belongs to its own request, even when the text matches. */
+  hasFiles?(assignmentId: string): boolean;
 }
 
 export function createShareAnswer(deps: ShareAnswerDeps): (first: HandoffView, joiner: HandoffView) => boolean {
@@ -25,6 +25,7 @@ export function createShareAnswer(deps: ShareAnswerDeps): (first: HandoffView, j
     return cwd && !cwd.startsWith(deps.privateFolders + sep) ? cwd : null;
   };
   return (first, joiner) => {
+    if (first.mode !== "consult" || joiner.mode !== "consult" || deps.hasFiles?.(first.id) || deps.hasFiles?.(joiner.id)) return false;
     const a = deps.askedFrom(first), b = deps.askedFrom(joiner);
     return a !== undefined && b !== undefined && deps.audienceOf(a) === deps.audienceOf(b) && folder(first) === folder(joiner);
   };
