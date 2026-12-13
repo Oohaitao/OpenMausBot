@@ -148,7 +148,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
     from services.research_python_experiment import prepare_equity_experiment, run_equity_experiment
     from services.research_python_contract import PythonResult
     from services.research_artifacts import ArtifactStore
-    from services.research_workflow_inputs import reusable_scripts, verified_script, selected_capability, research_capability, capability_signature, source_failure_evidence
+    from services.research_workflow_inputs import reusable_scripts, verified_script, selected_capability, research_capability, capability_signature, source_failure_evidence, planning_scripts, prior_job_lesson
     from services.research_workflow_contract import ExperimentCode
     from typing import Literal
     from services.strategy_backtester import FactorSeries
@@ -224,6 +224,8 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                 input_signature=capability_signature(request,snapshot,manifest,'US_EQUITY'),failures=failures) if python_mode else []
             if python_mode:
                 facts['prior_source_failures'] = failures[:8]
+                if lesson := prior_job_lesson(connection, job, request, 'US_EQUITY', product['venue']):
+                    facts['prior_job_lesson'] = lesson
             chosen = selected_capability(request,snapshot,manifest,reusable,'US_EQUITY',
                 autonomous=(job.get('result') or {}).get('trigger')=='AUTONOMOUS_PLAN') if python_mode else None
             if chosen:
@@ -249,7 +251,7 @@ def run_equity_research(connection, request, snapshot, job, record=lambda field,
                         new_script_reason=(Annotated[str | None, Field(min_length=1,max_length=1000)], None),
                         repair_experiment_id=(Annotated[str | None, Field(pattern=r'^[0-9a-f-]{36}$')], None),
                         cli_difficulty=(Literal['normal','medium','complex'],'complex'))
-                    facts['reusable_scripts'] = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in reusable]
+                    facts['reusable_scripts'] = planning_scripts(reusable)
                 else:
                     response = StrategyDSL
                 budget = snapshot['effective_budget']

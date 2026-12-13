@@ -145,7 +145,7 @@ def _tool_data(result, *, tool_name=None, arguments=None):
                     raise MemoryUnavailable('GBRAIN_NATIVE_OWNER_REVIEW_REQUIRED')
                 if body.get('code') == 'not_found':
                     return {'state': 'committed', 'expired': True, 'already_absent': True,
-                            'id': (arguments or {}).get('id'), 'confirmation': 'REMOTE_NOT_FOUND'}
+                            'id': (arguments or {}).get('fact_id', (arguments or {}).get('id')), 'confirmation': 'REMOTE_NOT_FOUND'}
             # Keep only stable, non-sensitive protocol classifications; never persist remote text or payload.
             if body.get('reason') == 'entity_not_entity':
                 raise MemoryUnavailable('GBRAIN_ENTITY_NOT_ENTITY')
@@ -236,7 +236,10 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
                 return {'tools': len(names), 'names': names, 'complete': cursor is None,
                         'protocol': initialized['protocolVersion']}
             args = recall_arguments(arguments) if name == 'recall' else dict(arguments or {})
-            if source_id is not None and name not in ('whoami', 'sources_list', 'get_write_request'):
+            # The default GBrain forget tool binds the fact to the caller's source and rejects source_id.
+            if name == 'forget' and source_id == SOURCE:
+                args['fact_id'] = str(args.pop('id'))
+            elif source_id is not None and name not in ('whoami', 'sources_list', 'get_write_request'):
                 args['source_id'] = source_id
             return _tool_data(rpc('tools/call', {'name': name, 'arguments': args}), tool_name=name, arguments=args)
     except MemoryUnavailable:

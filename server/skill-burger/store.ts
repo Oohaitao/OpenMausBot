@@ -215,9 +215,10 @@ export function legacySourceFamily(workflow:Workflow):SourceFamily|null {
   const family=checks[0]?.family;
   return family&&checks.every(check=>check?.family===family)?family:null;
 }
-function learnedSourceFamily(messages:readonly RunMessage[],cwd:string):SourceFamily|null {
+function learnedSourceFamily(messages:readonly RunMessage[],cwd:string, expected?:SourceFamily):SourceFamily|null {
   const checks=observedSourceChecks(messages,cwd);
-  return (["node","python"] as const).find(family=>new Set(checks.filter(c=>c.family===family).map(c=>c.file)).size>=2)??null;
+  const families: SourceFamily[] = expected ? [expected] : ["node", "python"];
+  return families.find(family=>new Set(checks.filter(c=>c.family===family).map(c=>c.file)).size>=2)??null;
 }
 // The report learner recognizes the same three jq operations that the fixed report
 // workflow performs. The reusable artifact contains no input filenames or raw data.
@@ -287,7 +288,7 @@ export function repairLocalWorkflow(input:{name:string;version:string;messages:r
   const old=readWorkflowSkill(input.name,root);
   if(!saved||saved.sha256!==input.version||!old)return {error:"Only the original Agent's current learned source-check workflow may be repaired."};
   const family=legacySourceFamily(old.workflow);
-  if(!family||learnedSourceFamily(input.messages,input.cwd)!==family)return {error:"The actual successful checks must establish a correction to the same legacy source-check family."};
+  if(!family||!learnedSourceFamily(input.messages,input.cwd,family))return {error:"The actual successful checks must establish a correction to the same legacy source-check family."};
   return replaceWorkflowSkill({name:input.name,sha256:input.version,workflow:sourceCheckWorkflow(family),root});
 }
 

@@ -404,15 +404,15 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         const response = record.parse(unwrapTool(await client.request("tools/call", {
           name: "forget",
           arguments: {
-            source_id: SOURCE,
-            id: input.id,
+            fact_id: input.id,
             request_id: input.requestId,
             reason: input.reason,
             semantic_review: false,
           },
         }, signal)));
         if (response.source_id !== undefined || response.sourceId !== undefined) sameSource(response);
-        if (response.state !== "committed" || response.expired !== true || response.already_absent === true) {
+        if (response.state !== "committed" || response.expired !== true || response.already_absent === true ||
+            String(response.id ?? response.fact_id) !== input.id || response.request_id !== input.requestId) {
           throw new Error("gbrain_forget_unverified");
         }
         return {

@@ -15,6 +15,22 @@ JOB_FIELDS = """
 """
 
 
+def failure_hint(code):
+    if not code:
+        return None
+    if code in ('RESEARCH_TOKEN_BUDGET_EXCEEDED', 'RESEARCH_BUDGET_EXHAUSTED', 'QUANT_PROFESSIONAL_HTTP_413'):
+        return 'Reduce the input scope or reuse a verified script. Keep the configured budget.'
+    if code == 'RESEARCH_NO_PROGRESS':
+        return 'Change the hypothesis or stop. Do not repeat the same experiment.'
+    if code in ('PROFESSIONAL_RESEARCH_SOURCE_MISSING', 'PROFESSIONAL_NATIVE_EXECUTION_FAILED'):
+        return 'Inspect the original CLI receipt and repair the source in its working directory before reuse.'
+    if code == 'RESEARCH_CAPABILITY_INPUT_MISMATCH':
+        return 'Select a capability matching the current market, factors and input signature.'
+    if code in ('RESEARCH_MODEL_TIMEOUT', 'RESEARCH_MODEL_FAILED', 'QUANT_PROFESSIONAL_FAILED'):
+        return 'Check the original model receipt before retrying. This is not a strategy rejection.'
+    return None
+
+
 def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=None)
@@ -24,6 +40,9 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
         '''), {'owner': owner_id, 'account': account_id, 'limit': limit + 1, 'offset': offset}).mappings().all()
     items = [dict(row) for row in rows[:limit]]
+    for item in items:
+        if hint := failure_hint(item.get('error_code')):
+            item['next_action'] = hint
     if summary:
         for item in items:
             conclusion = item.get('conclusion') or ''
@@ -100,6 +119,8 @@ def research_job_status(owner_id, account_id, job_id):
         planned, computed = quality['planned_cells'], quality['computed_cells']
         item['quality_coverage']['status'] = ('UNAVAILABLE' if planned is None or computed is None else
             'INSUFFICIENT_OBSERVATIONS' if computed == 0 else 'PARTIAL' if computed < planned else 'COMPUTED')
+    if hint := failure_hint(item['error_code']):
+        item['next_action'] = hint
     if item['error_code'] == 'QUANT_PROFESSIONAL_NEEDS_APPROVAL' and item['pending_task_id']:
         item['approval_blocker'] = {'task_id': item['pending_task_id'], 'state': 'APPROVAL_REQUIRED_AT_LAST_CHECK',
             'next_action': 'Inspect the original professional task and resolve its actual approval card if appropriate. '

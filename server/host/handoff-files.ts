@@ -384,7 +384,9 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
       return result;
     };
     return (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
-      if (node.parentId && node.mode === "work" && node.reply !== "none") {
+      const expectsFile = node.parentId && node.mode === "work" && node.reply !== "none" &&
+        /attach_file|附件|交付文件|return (?:the |a )?file/i.test(node.text);
+      if (expectsFile) {
         const hint = "\nIf the requester needs a file, call attach_file on the finished file before replying. A path in chat stays in your workspace. Check the return receipt.";
         composed = { ...composed, text: composed.text + hint, note: composed.note + hint };
       }
@@ -394,7 +396,12 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
       } catch (error) {
         deps.log?.(`handoff files: ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
       }
-      return has ? delivered(node, resumed, signal, composed) : run(node, resumed, signal, composed);
+      const turn = has ? delivered(node, resumed, signal, composed) : run(node, resumed, signal, composed);
+      if (!expectsFile) return turn;
+      return turn.then(result => {
+        if (!result.ok || result.question || result.cap || batchOf(node.id, "returned")?.files.length) return result;
+        return { ...result, text: "No attachment was returned for this assignment. Do not rely on a file claim in the reply.\n" + result.text };
+      });
     };
   }
 

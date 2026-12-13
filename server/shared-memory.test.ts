@@ -20,6 +20,7 @@ function fixture(reply: (name: string, args: Record<string, unknown>) => unknown
     if (rpc.method === "notifications/initialized") return new Response(null, { status: 202 });
     let result: unknown;
     if (rpc.method === "initialize") result = { protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: "fixture", version: "1" } };
+    else if (rpc.method === "tools/list") result = { tools: [{ name: "forget" }] };
     else if (rpc.method === "tools/call") {
       calls.push({ name: rpc.params.name, args: rpc.params.arguments });
       result = reply(rpc.params.name, rpc.params.arguments);
@@ -30,6 +31,13 @@ function fixture(reply: (name: string, args: Record<string, unknown>) => unknown
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("GBrain native long memory contract", () => {
+  it("expires only the requested fact using the native forget arguments", async () => {
+    const { memory, calls } = fixture(() => ({ structuredContent: { state: "committed", expired: true, request_id: requestId, id: 42 } }));
+    const input = { requestId, id: "42", reason: "obsolete" };
+    expect(await memory.forget(input)).toMatchObject({ id: "42", expired: true });
+    expect(calls[0].args).toEqual({ fact_id: "42", request_id: requestId, reason: "obsolete", semantic_review: false });
+    await expect(memory.forget({ ...input, id: "43" })).rejects.toThrow("gbrain_forget_unverified");
+  });
   it("preserves long input and delivered text, with native window defaults and distinct fact identity", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: {
       facts: [{ source_id: "default", id: 7, fact: longText, visibility: "private" }],

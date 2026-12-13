@@ -621,7 +621,11 @@ def _evaluate(job, evidence, turns):
     report = evidence['report']
     report_summary = {key: report.get(key) for key in ('evidence_kind', 'out_of_sample', 'validation_independence',
         'windows', 'train_gate', 'risk_policy', 'risk_policy_version', 'holding_policy', 'validation_cost_policy',
-        'funding_status', 'dataset_hash', 'factor_provenance_hash', 'replay_hash')}
+        'funding_status', 'cost_model_hash', 'dataset_hash', 'factor_provenance_hash', 'replay_hash')}
+    ledger = ((report.get('segments') or {}).get('rolling_replay') or {}).get('capital_ledger')
+    if ledger:
+        report_summary['replay_costs'] = {key: ledger.get(key) for key in
+            ('cost_basis', 'gross_pnl', 'net_pnl', 'fees', 'funding', 'slippage_cost', 'cost_availability')}
     review_id = job['payload']['review_id']
     equity = evidence.get('market_type') == 'US_EQUITY'
     scope = {'owner_id': job['owner_id'], 'account_id': job['account_id'],
@@ -651,6 +655,7 @@ def _evaluate(job, evidence, turns):
                 break
             output, receipt = run_professional('approval', f'quant-review-{review_id}-{round_no}',
                 'Review this immutable strategy and replay evidence. Use only the supplied references. '
+                'Use cost_availability to distinguish missing costs from zero. Replay costs are estimates, not actual fills. '
                 'Record limitations and unresolved checks explicitly. A model opinion cannot grant live execution. '
                  + ('For formal US_EQUITY eligibility, only PASS_LIVE_ELIGIBLE is an allowed pass. '
                     'Cite the holdout job and assess the out-of-sample performance and costs.' if formal else

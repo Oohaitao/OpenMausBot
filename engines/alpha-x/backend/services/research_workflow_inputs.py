@@ -113,6 +113,34 @@ def research_capability(request, snapshot, dataset, market_type, plan, *,
 CONFIRMED_SOURCE_DEFECTS = frozenset({'PYTHON_CODE_INVALID','PYTHON_CODE_POLICY_REJECTED','PYTHON_INVALID_RESULT'})
 
 
+def planning_scripts(scripts):
+    # The full plan and governance history stay with the stored capability.
+    return [{**{key: value for key, value in row.items() if key not in ('capability', 'governance')},
+             'capability': {key: value for key, value in (row.get('capability') or {}).items()
+                            if key in ('capability_id', 'input_signature', 'name', 'purpose', 'applicability')}}
+            for row in scripts if not row.get('unresolved_source_failure')]
+
+
+def prior_job_lesson(connection, job, request, market_type, source):
+    """Use the last comparable job available at the cutoff, never a future result."""
+    from services.strategy_research_history import failure_hint
+    row = connection.execute(text("""
+        SELECT id, error_code FROM adaptive_strategy_research_jobs
+        WHERE owner_id=:owner AND account_id=:account AND id<>:job AND kind='RESEARCH'
+          AND state IN ('COMPLETED','FAILED') AND CAST(finished_at AS timestamptz)<=to_timestamp(:cutoff)
+          AND COALESCE(request->>'market_type','CRYPTO')=:market
+          AND COALESCE(request->>'topic_key',request->>'family')=:topic
+          AND COALESCE(request->>'instrument_id', request->>'symbol')=:instrument
+          AND request->>'market_source'=:source
+        ORDER BY finished_at DESC, id DESC LIMIT 1
+    """), {'owner':job['owner_id'], 'account':job['account_id'], 'job':job['id'], 'market':market_type,
+           'cutoff':request.end, 'topic':request.topic_key, 'instrument':getattr(request,'instrument_id',None) or request.symbol,
+           'source':source}).mappings().first()
+    if row and (hint := failure_hint(row['error_code'])):
+        return {'job_id':row['id'], 'error':row['error_code'], 'next_action':hint}
+    return None
+
+
 def source_failure_evidence(connection, job, request, market_type):
     # Completed receipts in the same account and research scope, available before the new input cutoff.
     equity = market_type == 'US_EQUITY'
@@ -155,7 +183,7 @@ def selected_capability(request, snapshot, dataset, index, market_type, *, auton
 
     def compatible(row):
         capability = row.get('capability') or {}
-        if (row.get('governance') or {}).get('state') == 'DEPRECATED' or row.get('lifecycle_state') == 'DEPRECATED':
+        if row.get('unresolved_source_failure') or (row.get('governance') or {}).get('state') == 'DEPRECATED' or row.get('lifecycle_state') == 'DEPRECATED':
             return False
         return (capability.get('schema_version') in CAPABILITY_SCHEMAS
                 and capability.get('market_type') == market_type
@@ -170,7 +198,7 @@ def selected_capability(request, snapshot, dataset, index, market_type, *, auton
     # An autonomous repeat is deterministic only when one supported method is
     # applicable. Multiple methods or missing evidence still require judgment.
     matches = [row for row in index if row.get('source_status')=='SUPPORTED'
-               and row.get('platform_replayed') and not row.get('unresolved_source_failure') and compatible(row)]
+               and row.get('platform_replayed') and compatible(row)]
     if len(matches)==1:
         return {**matches[0],'selection_mode':'AUTONOMOUS_EXACT_MATCH'}
     return None
@@ -299,7 +327,7 @@ def reusable_scripts(connection, job, request, *, market_type='CRYPTO', store=No
 
 def verified_script(connection, store, job, identifier, index):
     original = next((r for r in index if r['experiment_id'] == identifier), None)
-    if not original:
+    if not original or original.get('unresolved_source_failure'):
         raise ValueError('PYTHON_REUSE_EXPERIMENT_NOT_FOUND')
     row = connection.execute(text("""
         SELECT e.id,e.code_sha256,e.artifact_manifest_json FROM adaptive_research_experiments e
@@ -357,8 +385,9 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
         input_signature=capability_signature(request,snapshot,dataset,'CRYPTO'),failures=failures)
     chosen = selected_capability(request,snapshot,dataset,scripts,'CRYPTO',
         autonomous=saved.get('trigger')=='AUTONOMOUS_PLAN' and not feedback)
-    scripts = [{**row, **({'capability':{k:v for k,v in row['capability'].items() if k != 'plan'}} if row.get('capability') else {})} for row in scripts]
-    context = {'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
+    scripts = planning_scripts(scripts)
+    lesson = prior_job_lesson(connection, job, request, 'CRYPTO', request.market_source)
+    context = {**({'prior_job_lesson': lesson} if lesson else {}), 'dataset':{k: dataset[k] for k in ('dataset_id','data_hash','start','end','training_cutoff','oos_included',
                     'factor_snapshot_hash','funding_coverage','evidence_kind','bars_period','period_rows')},
                'factor_catalog':snapshot['factor_definitions'], 'screening':screening, 'memory':memory,
                'reusable_scripts':scripts, 'prior_source_failures':failures[:8], 'script_selection_contract':6, 'compact_source_contract':4, **({'selected_capability':chosen} if chosen else {}), 'review_source_training':baseline,
