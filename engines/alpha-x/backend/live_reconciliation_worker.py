@@ -63,17 +63,18 @@ def tick():
             if not lease.acquire(blocking=False):
                 continue
             try:
+                pending = False
                 if dispatch_enabled() and (root['state'] in ('SUBMITTED','UNKNOWN','RECONCILIATION_REQUIRED','PROTECTED') or root['capital_pending']):
                     result=recover_native_family(root['user_id'],root['account_id'],root['id'],lease=lease,market_type=root['market_type'])
-                    recovered+=int(result['state']!='RECONCILIATION_REQUIRED')
-                    incomplete+=int(result['state']=='RECONCILIATION_REQUIRED')
+                    pending = result['state'] == 'RECONCILIATION_REQUIRED'
+                    recovered += int(not pending)
                     if result['state']=='PROTECTED':
                         close_expired_position(root['user_id'],root['account_id'],root['id'],lease=lease,market_type=root['market_type'])
                 else:
                     reconcile=reconcile_equity_family if root['market_type']=='US_EQUITY' else reconcile_family
                     result=reconcile(root['user_id'],root['account_id'],root['id'],lease=lease)
                 processed+=1
-                incomplete+=int(result['receipt_status'] not in ('ACTUAL_FILL_LEDGER_FUNDING_SEPARATE','NO_CONFIRMED_FILLS','NATIVE_RECEIPTS_COMPLETE'))
+                incomplete += int(pending or result['receipt_status'] not in ('ACTUAL_FILL_LEDGER_FUNDING_SEPARATE','NO_CONFIRMED_FILLS','NATIVE_RECEIPTS_COMPLETE'))
             finally:
                 if lease.owned():
                     lease.release()

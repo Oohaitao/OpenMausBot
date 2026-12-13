@@ -384,6 +384,10 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
       return result;
     };
     return (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
+      if (node.parentId && node.mode === "work" && node.reply !== "none") {
+        const hint = "\nIf the requester needs a file, call attach_file on the finished file before replying. A path in chat stays in your workspace. Check the return receipt.";
+        composed = { ...composed, text: composed.text + hint, note: composed.note + hint };
+      }
       let has = false;
       try {
         has = awaits(node, resumed, composed.turn);

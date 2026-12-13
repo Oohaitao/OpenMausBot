@@ -213,7 +213,10 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
       body: JSON.stringify({ path: args.path, ...(typeof args.name === "string" ? { name: args.name } : {}) }),
     });
     if (!ok) return { text: String(body.error ?? "Could not attach that file."), isError: true };
-    return { text: `Attached ${String(body.name ?? "the file")} (${Number(body.bytes ?? 0)} bytes). It now appears in the chat with a preview.` };
+    const attached = `Attached ${String(body.name ?? "the file")} (${Number(body.bytes ?? 0)} bytes).`;
+    if (body.queuedForReturn === true) return { text: `${attached} Queued to return with your completed assignment.` };
+    if (body.queuedForReturn === false) return { text: `${attached} In this chat only. The file was not queued for the requester. Report the missing delivery.` };
+    return { text: `${attached} It now appears in the chat with a preview.` };
   }
   if (CARD_TOOL_NAMES.has(name)) return callCardTool(name, args, context);
   if (RESEARCH_TOOL_NAMES.has(name)) return callResearchTool(name, args, context);

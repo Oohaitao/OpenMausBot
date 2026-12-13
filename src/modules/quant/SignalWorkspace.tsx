@@ -43,6 +43,12 @@ export function SignalWorkspace() {
   const normalized = symbol.trim().toUpperCase();
   const valid = normalized === "" || /^[A-Z0-9][A-Z0-9:._/-]{0,19}$/.test(normalized);
   const catalog = useQuantQuery<QuantSignalCatalog>(`/api/quant/signals/catalog?market_type=${market}`, revision, CATALOG);
+  const conditionLabels = {
+    ACTIVE: tr("Met", "满足", "符合"),
+    INACTIVE: tr("Idle", "未触发", "未觸發"),
+    STALE: tr("Stale", "已过期", "已過期"),
+    UNKNOWN: tr("No observation", "暂无观测", "暫無觀測"),
+  };
   const baselines = catalog?.data?.baselines?.[venue];
   const baseline = baselines?.[normalized];
   const historyQuery = new URLSearchParams({ market_type: market, source: venue, limit: String(pageSize), offset: String(page * pageSize) });
@@ -358,12 +364,20 @@ export function SignalWorkspace() {
             <details className="rounded-lg border border-hairline bg-control p-2.5">
               <summary className="cursor-pointer font-medium text-ink">{tr("Live Worker Conditions", "实时条件状态", "即時條件狀態")}</summary>
               {snapshot?.error && <p role="alert" className="mt-2 text-danger">{snapshot.error}</p>}
+              {snapshot?.data && !snapshot.error && !Object.keys(snapshot.data.states).length &&
+                <p className="mt-2 text-ink-secondary">{conditionLabels.UNKNOWN}</p>}
               <ul className="mt-2 divide-y divide-hairline">
                 {Object.entries(snapshot?.data?.states ?? {}).filter(([, item]) => !normalized || item.symbol === normalized)
-                  .map(([key, item]) => <li key={key} className="flex justify-between gap-2 py-1.5">
-                    <span className="truncate text-ink">{item.signal_id ? definitions.find((r) => r.id === item.signal_id)?.signal_name ?? key : pools.find((p) => p.id === item.pool_id)?.pool_name ?? key} · {item.symbol}</span>
-                    <span className={item.is_active ? "text-success" : "text-ink-tertiary"}>{item.is_active ? tr("Met", "满足", "符合") : tr("Idle", "未触发", "未觸發")}</span>
-                  </li>)}
+                  .map(([key, item]) => {
+                    const status = snapshot?.error ? "STALE" : item.status ?? "UNKNOWN";
+                    const name = item.signal_id ? definitions.find((r) => r.id === item.signal_id)?.signal_name : pools.find((p) => p.id === item.pool_id)?.pool_name;
+                    return <li key={key} className="flex justify-between gap-2 py-1.5">
+                      <span className="min-w-0 break-words">{name ?? key} · {item.symbol}
+                        {item.observed_at != null && <span className="block text-xs text-ink-secondary">{dates.format(item.observed_at * 1000)}</span>}
+                      </span>
+                      <span className={status === "ACTIVE" ? "shrink-0 text-success" : "shrink-0 text-ink-secondary"}>{conditionLabels[status]}</span>
+                    </li>;
+                  })}
               </ul>
             </details>
           </div>

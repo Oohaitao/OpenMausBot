@@ -227,7 +227,7 @@ def research_memory_layers(items, proven_rows=()):
             continue
         payload = row.payload
         window = (payload.get('windows') or {}).get('oos')
-        if not isinstance(window, list) or len(window) != 2 or not all(type(v) is int for v in window):
+        if not isinstance(window, list) or len(window) != 2 or not all(type(v) is int for v in window) or window[0] >= window[1]:
             continue
         row_keys = []
         if payload.get('strategy_hash'):
@@ -241,9 +241,13 @@ def research_memory_layers(items, proven_rows=()):
     distant = []
     for (kind, value), refs in groups.items():
         independent = []
+        sources = set()
         for ref in sorted(refs, key=lambda item: (item['window'][1], item['window'][0])):
+            if not ref['evidence_ref'] or ref['evidence_ref'] in sources:
+                continue
             if not independent or ref['window'][0] >= independent[-1]['window'][1]:
                 independent.append(ref)
+                sources.add(ref['evidence_ref'])
         if len(independent) > 1:
             distant.append({'memory_layer': 'DISTANT_TERM', kind: value,
                 'evidence_refs': independent, 'finding': 'Same method has multiple non-overlapping independently verified observation windows; review the individual outcomes before drawing conclusions.',

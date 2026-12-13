@@ -20,11 +20,27 @@ def _key(venue):
     return 'openmausbot.market_signal_states.' + venue
 
 
-def read_states(venue, market_type='CRYPTO'):
+def _snapshot(venue, market_type='CRYPTO'):
     with read_engine().connect() as connection:
         value = connection.execute(text('SELECT value FROM system_configs WHERE key = :key'),
                                    {'key': _key(signal_exchange(venue, market_type))}).scalar_one_or_none()
     return json.loads(value) if value else {'states': {}, 'observed_at': None}
+
+
+def read_states(venue, market_type='CRYPTO'):
+    snapshot = _snapshot(venue, market_type)
+    now = int(time.time())
+    # Match the signal worker heartbeat lifetime, including when the worker stops entirely.
+    offline = now - (snapshot['observed_at'] or 0) >= 120
+    for item in snapshot['states'].values():
+        if item['observed_at'] is None:
+            item['status'] = 'UNKNOWN'
+        elif offline or now >= item.get('valid_until', 0):
+            item['status'] = 'STALE'
+        else:
+            item['status'] = 'ACTIVE' if item['is_active'] else 'INACTIVE'
+        item['is_active'] = item['status'] == 'ACTIVE'
+    return snapshot
 
 
 def _configured_symbols(connection, venue):
@@ -62,13 +78,12 @@ def _observation(series, condition, symbol, venue, now, market_type, baseline=No
     if key not in series:
         rows = metric_series(metric, symbol, venue, period, max(1, end - width), end,
                              market_type=market_type, baseline=baseline)
-        series[key] = next(((at, value) for at, value in reversed(rows) if at == end
-                            or market_type == 'US_EQUITY' and at == end - width), None)
+        series[key] = next(((at, value) for at, value in reversed(rows) if at == end), None)
     row = series[key]
     if row is None:
         return None
     at, value = row
-    return {'observed_at': at, 'is_active': _met(condition, metric, value),
+    return {'observed_at': at, 'valid_until': at + width, 'is_active': _met(condition, metric, value),
             'evidence': {'metric': metric, 'value': value, 'threshold': condition.get('threshold'),
                          'operator': condition.get('operator'), 'source': venue, 'time_window': period,
                          **({'instrument_id': baseline['instrument_id']} if baseline else {})}}
@@ -78,7 +93,7 @@ def detect_pass(venue, market_type='CRYPTO'):
     observations = {}
     current = {}
     storage_venue = signal_exchange(venue, market_type)
-    previous_snapshot = read_states(venue, market_type)['states']
+    previous_snapshot = _snapshot(venue, market_type)['states']
     with read_engine().connect() as connection:
         definitions = connection.execute(text('''
             SELECT id, trigger_condition FROM signal_definitions
@@ -108,7 +123,7 @@ def detect_pass(venue, market_type='CRYPTO'):
         symbols = default_symbols | {symbol for _, members, options in pool_map if definition.id in members for symbol in options}
         for symbol in sorted(symbols):
             key = f'signal:{definition.id}:{symbol}'
-            current[key] = None
+            current[key] = {'signal_id': definition.id, 'symbol': symbol}
             try:
                 observed = _observation(observations, condition, symbol, venue, now, market_type, baselines.get(symbol))
             except ValueError as error:
@@ -123,23 +138,25 @@ def detect_pass(venue, market_type='CRYPTO'):
             continue
         for symbol in sorted(symbols):
             key = f'pool:{pool.id}:{symbol}'
-            current[key] = None
+            current[key] = {'pool_id': pool.id, 'symbol': symbol}
             evaluated = [current.get(f'signal:{signal_id}:{symbol}') for signal_id in sorted(enabled_members)]
-            known = [item for item in evaluated if item is not None]
+            known = [item for item in evaluated if item and 'observed_at' in item]
             matches = [item for item in known if item['is_active']]
             is_and = (pool.logic or 'OR').upper() == 'AND'
             if not known or (len(known) < len(enabled_members) and (is_and or not matches)):
                 continue
             current[key] = {
                 'pool_id': pool.id, 'symbol': symbol, 'observed_at': max(item['observed_at'] for item in known),
+                'valid_until': min(item['valid_until'] for item in known),
                 'is_active': len(matches) == len(enabled_members) if is_and else bool(matches),
                 'evidence': {'logic': 'AND' if is_and else 'OR', 'source': venue, 'trigger_type': 'signal',
                              'source_type': 'market_signals',
+                             'member_times': {item['signal_id']: item['observed_at'] for item in known},
                              'signals_triggered': [{'signal_id': item['signal_id'], **item['evidence']} for item in matches]},
             }
     regimes = {}
     for state_key, record in current.items() if market_type == 'CRYPTO' else ():
-        if record is None or not record['is_active'] or previous_snapshot.get(state_key, {}).get('is_active'):
+        if not record.get('is_active') or previous_snapshot.get(state_key, {}).get('is_active'):
             continue
         identity = (record['symbol'], record['observed_at'])
         if identity not in regimes:
@@ -156,12 +173,19 @@ def detect_pass(venue, market_type='CRYPTO'):
         state = {}
         for state_key, value in current.items():
             previous = prior.get(state_key)
-            if value is None or (previous and value['observed_at'] <= previous['observed_at']):
-                if previous:
-                    state[state_key] = previous
+            # Retain the last edge across data gaps. The API only exposes active, fresh observations.
+            if 'observed_at' not in value:
+                state[state_key] = {'observed_at': None, 'is_active': False, **(previous or value), 'valid_until': 0}
                 continue
-            if value['is_active'] and not (previous and previous['is_active']):
+            # Late members can change a pool without advancing its maximum timestamp.
+            if previous and (previous['observed_at'] or 0) > value['observed_at'] and 'pool_id' not in value:
+                state[state_key] = previous
+                continue
+            last_trigger = (previous or {}).get('last_trigger_at', 0)
+            if value['is_active'] and not (previous and previous['is_active']) and value['observed_at'] > last_trigger:
                 _event(connection, value, value['observed_at'], regimes.get((value['symbol'], value['observed_at'])))
+                last_trigger = value['observed_at']
+            value['last_trigger_at'] = last_trigger
             state[state_key] = value
         serialized = json.dumps({'states': state, 'observed_at': now}, allow_nan=False, ensure_ascii=False)
         connection.execute(text('''

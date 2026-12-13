@@ -110,7 +110,8 @@ export interface QuantSignalState {
     pool_id?: number;
     symbol: string;
     is_active: boolean;
-    observed_at: number;
-    evidence: Record<string, unknown>;
+    status: "ACTIVE" | "INACTIVE" | "STALE" | "UNKNOWN";
+    observed_at: number | null;
+    evidence?: Record<string, unknown>;
   }>;
 }
