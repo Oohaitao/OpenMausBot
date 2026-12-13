@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite, durableMemoryLayer } from "../shared-memory.ts";
+import { createSharedMemory, memorySlug, memoryDocument, memorySearchInput, memoryWrite, memoryForget, durableMemoryLayer } from "../shared-memory.ts";
 import type { RecallReservation } from "../tool-usage-learning.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
 
@@ -9,6 +9,7 @@ const input=z.discriminatedUnion("action",[
   z.object({action:z.literal("read"),slug:memorySlug,cursor:z.string().min(1).optional()}).strict(),
   memoryWrite.omit({replaces:true}).extend({action:z.literal("remember")}),
   memoryDocument.extend({action:z.literal("document")}),
+  memoryForget.extend({action:z.literal("forget")}),
   z.object({action:z.literal("document_receipt"),requestId:z.uuid(),layer:durableMemoryLayer.optional()}).strict(),
 ]);
 type Memory = ReturnType<typeof createSharedMemory>;
@@ -24,7 +25,7 @@ export function createGBrainMemoryToolRoute(deps:{
     const parsed=input.safeParse(await deps.read());
     if(!parsed.success)return json(res,400,{error:"Invalid GBrain memory arguments: "+parsed.error.issues.map(issue=>`${issue.path.join(".")||"arguments"}: ${issue.message}`).join("; ")+". search uses query and optional entity/budget_tokens; list accepts optional layer; read requires slug.",errorKey:"serverError.memory.arguments"});
     const args=parsed.data;
-    const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt";
+    const write=args.action==="remember"||args.action==="document"||args.action==="document_receipt"||args.action==="forget";
     if(write&&(!deps.canWrite()||!memory.writable))return json(res,403,{error:"Shared writes are not enabled here. Account-private records belong in quant_memory."});
     deps.active();
     const reservation=args.action==="search"?deps.reserveRecall?.(args.budget_tokens??7000):undefined;
@@ -34,6 +35,7 @@ export function createGBrainMemoryToolRoute(deps:{
         args.action==="list"?memory.list(args.layer):
         args.action==="read"?memory.page(args.slug,args.cursor):
         args.action==="remember"?memory.remember({requestId:args.requestId,entity:args.entity,fact:args.fact,provenance:args.provenance}):
+        args.action==="forget"?memory.forget({requestId:args.requestId,id:args.id,reason:args.reason}):
         args.action==="document"?memory.document({requestId:args.requestId,content:args.content,
           ...(args.layer?{layer:args.layer,evidenceRefs:[...new Set([...(args.evidenceRefs??[]),...(deps.origin?[deps.origin]:[])])]}:{})}):memory.documentReceipt(args.requestId,args.layer));
       deps.active();

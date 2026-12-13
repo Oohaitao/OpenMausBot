@@ -106,6 +106,15 @@ export function antigravityUpdateFilter(): (update: Record<string, any>) => Reco
   return (update) => {
     if (update.sessionUpdate !== "agent_message_chunk" || update.content?.type === "image") {
       runStart = true;
+      // AGY 1.5.x marks run_command completed even when its native shell exits nonzero.
+      if (update.status === "completed" && update.name === "run_command" && update.kind === "execute") {
+        const output = update.rawOutput?.output;
+        const match = typeof output === "string" && /^Command exited with code (-?\d+)\./.exec(output);
+        if (match) {
+          const exitCode = Number(match[1]);
+          return { ...update, status: exitCode === 0 ? "completed" : "failed", rawOutput: { ...update.rawOutput, exitCode } };
+        }
+      }
       return update;
     }
     const text = update.content?.text;

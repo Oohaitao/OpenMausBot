@@ -5193,14 +5193,20 @@ bus.subscribe((event: RuntimeEvent) => {
   }
 });
 
-// Reuse the task's observed native page reads, not model-supplied memory identifiers.
+// Reuse observed native tool calls, including Antigravity's MCP envelope.
+function observedGBrainArgs(message: {tool?: {name?:string;ok?:boolean;input?:string}}): Record<string,unknown> | undefined {
+  const tool=message.tool;
+  if(tool?.ok!==true || !tool.input) return;
+  try {
+    const args=JSON.parse(tool.input);
+    if(tool.name==="gbrain_memory") return args;
+    if(tool.name==="MCP Tool gbrain_memory" && args.ServerName==="agents" && args.ToolName==="gbrain_memory") return args.Arguments;
+  } catch { return; }
+}
 function observedLongTermSources(observed: readonly {tool?: {name?:string;ok?:boolean;input?:string}}[]):string[] {
   return [...new Set(observed.flatMap(message=>{
-    if(message.tool?.name!=="gbrain_memory" || message.tool.ok!==true)return [];
-    try{
-      const args=JSON.parse(message.tool.input??"{}");
-      return args.action==="read" && typeof args.slug==="string" && /^openmausbot\/memory\/long-term\/[0-9a-f-]{36}$/.test(args.slug)?[args.slug]:[];
-    }catch{return [];}
+    const args=observedGBrainArgs(message);
+    return args?.action==="read" && typeof args.slug==="string" && /^openmausbot\/memory\/long-term\/[0-9a-f-]{36}$/.test(args.slug)?[args.slug]:[];
   }))];
 }
 
@@ -5212,12 +5218,7 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   if (!asked || asked.peerAsk) return null;
   const observed = path.filter(message => message.kind === "activity" && message.turnId === turnId && message.tool?.itemId);
   const longTermSources=observedLongTermSources(observed);
-  const sharedDocumentSubmitted = observed.some(message => {
-    if (message.tool?.name !== "gbrain_memory" || message.tool.ok !== true) return false;
-    try {
-      return JSON.parse(message.tool.input ?? "{}").action === "document";
-    } catch { return false; }
-  });
+  const sharedDocumentSubmitted = observed.some(message => observedGBrainArgs(message)?.action === "document");
   const execution = {succeeded: observed.filter(message => message.tool?.ok===true).length,
     failed: observed.filter(message => message.tool?.ok===false).length};
   return {

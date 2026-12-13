@@ -13,14 +13,15 @@ function fixture(allowed=true,canWrite=true){
   const memory=createSharedMemory({});
   const search=vi.fn(async()=>({source:"default" as const,items:[],budgetTokens:8192}));
   const document=vi.fn(async()=>({source:"default" as const,slug:"openmausbot/memory/"+requestId,requestId,state:"committed" as const}));
-  const native={...memory,configured:true,writable:true,search,document};
+  const forget=vi.fn(async()=>({source:"default" as const,id:"887",state:"committed" as const,expired:true as const,confirmation:"REMOTE_FORGET_COMMITTED"}));
+  const native={...memory,configured:true,writable:true,search,document,forget};
   async function call(body:unknown){
     const sent:{status?:number;body?:unknown}={};
     const ctx={path:"/api/internal/gbrain-memory",method:"POST",res:{},json:(_res:unknown,status:number,data:unknown)=>{sent.status=status;sent.body=data}} as unknown as RouteContext;
     await createGBrainMemoryToolRoute({active:()=>{},allowed:()=>allowed,canWrite:()=>canWrite,read:async()=>body,origin:"task:current-thread"},native)(ctx);
     return sent;
   }
-  return {call,search,document};
+  return {call,search,document,forget};
 }
 describe("GBrain memory agents",()=>{
   it("mounts only when configured, memory enabled and outside rooms",()=>{
@@ -41,6 +42,15 @@ describe("GBrain memory agents",()=>{
     const f=fixture();
     expect((await f.call({action:"document",requestId,content,layer:"MEDIUM_TERM"})).status).toBe(200);
     expect(f.document).toHaveBeenCalledWith({requestId,content,layer:"MEDIUM_TERM",evidenceRefs:["task:current-thread"]});
+  });
+  it("expires an exact shared fact through the existing write gate",async()=>{
+    const args={action:"forget",requestId,id:"887",reason:"explicit expiry acceptance"};
+    const f=fixture();
+    expect((await f.call(args)).status).toBe(200);
+    expect(f.forget).toHaveBeenCalledWith({requestId,id:"887",reason:args.reason});
+    const quant=fixture(true,false);
+    expect((await quant.call(args)).status).toBe(403);
+    expect(quant.forget).not.toHaveBeenCalled();
   });
   it("does not call GBrain for unauthorized turns or shared writes from quant bots",async()=>{
     const guest=fixture(false);
