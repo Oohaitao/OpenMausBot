@@ -307,7 +307,8 @@ def connection_probe(owner, identifier):
             'budget_complete': False,
             'venue_capable': False,
             'probe_status': 'failed',
-            'probe_error': f'{type(error).__name__}: {str(error)[:220]}',
+            'probe_error': ('EXCHANGE_CREDENTIAL_DECRYPTION_FAILED: original encryption key does not match saved credentials'
+                            if isinstance(error, InvalidToken) else f'{type(error).__name__}: {str(error)[:220]}'),
             'observed_at': datetime.now(timezone.utc).isoformat(),
         }
 

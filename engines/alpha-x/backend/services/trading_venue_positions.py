@@ -26,9 +26,17 @@ REQUEST_TIMEOUT = (5, 12)
 
 
 def existing_cipher():
-    key_file = Path('/app/data/.encryption_key')
-    key = key_file.read_bytes().strip() if key_file.is_file() else b''
-    return Fernet(key or os.environ['HYPERLIQUID_ENCRYPTION_KEY'].encode())
+    key = os.getenv('QUANT_CREDENTIAL_ENCRYPTION_KEY', '').strip().encode()
+    if not key:
+        for key_file in (Path('/etc/openmausbot/quant-credentials.key'), Path('/app/data/.encryption_key')):
+            if key_file.is_file():
+                key = key_file.read_bytes().strip()
+                if key:
+                    break
+    key = key or os.getenv('HYPERLIQUID_ENCRYPTION_KEY', '').strip().encode()
+    if not key:
+        raise ValueError('QUANT_CREDENTIAL_ENCRYPTION_KEY_MISSING: restore original exchange credential encryption key')
+    return Fernet(key)
 
 
 def _payload(response):
