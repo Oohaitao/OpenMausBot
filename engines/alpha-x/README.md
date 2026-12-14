@@ -49,6 +49,7 @@
 ## 宏观情报与信号中心
 
 - `backend/news_worker.py` 从已有 `system_configs` 的新闻源配置采集 RSS、CryptoPanic 和 Finnhub，写入 PostgreSQL `news_articles` 并镜像到 ClickHouse `market_news`。原生宏观页面同时呈现新闻筛选、摘要引用、定时任务回执、新闻因子及闭合 UTC 小时的主动成交和大单统计。
+- 迁移期间若原有采集器仍负责新闻入库，将原生新闻 Worker 的 `QUANT_NEWS_COLLECTION_OWNER` 设置为 `external`；原生 Worker 仅处理摘要调度、发布及记忆出箱。不要同时启动两套生态任务扫描器。
 - 宏观写入使用 `QUANT_NEWS_WRITE_DATABASE_URL` 连接同一 PostgreSQL。角色需要读取账户、用户及配置，读写新闻、宏观计划、任务、摘要、新闻因子和生态出箱，以及使用新闻序列。查询进程还需要读取 `market_trades_aggregated` 和 ClickHouse `market_flow_1m`。新闻来源 API 凭据留在已有配置中。
 - 同一数据库只由一个生态 Worker 处理 `ecosystem_agent_jobs`。旧 Alpha-X Worker 会处理该表中的待执行任务。旧 Worker 交出调度归属并结清执行中的任务后，为私有 API 和新闻 Worker 设置 `QUANT_ECOSYSTEM_DISPATCH_OWNER=openmausbot`。新闻分类按启用的宏观调度账户通过新闻角色普通模型执行，宏观任务由该角色复杂模型执行。启用 GBrain 写入范围后，新闻 Worker 按出箱回执提交宏观事实。
 - `backend/signal_worker.py` 读取各交易所的观察列表与信号配置，以闭合行情计算状态并写入原 `signal_trigger_logs` 表。钱包池使用 Hyper Insight 的订阅事件和同一审计表。钱包连接由 Worker 环境中的 `QUANT_WALLET_TRACKING_ENABLED` 和 `QUANT_WALLET_TRACKING_TOKEN` 控制，页面只读取状态。切换到原生信号 Worker 前，将对应行情和钱包事件的写入交给单一部署。

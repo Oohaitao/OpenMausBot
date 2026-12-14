@@ -1,5 +1,6 @@
 """Run source collection independently of the private quant HTTP service."""
 import logging
+import os
 import time
 from threading import Event
 
@@ -21,7 +22,7 @@ def main():
     while not stopped.is_set():
         failed = False
         for name, run in (
-            ('collection', lambda: collect_pass(last_fetch)),
+            ('collection', lambda: collect_pass(last_fetch) if os.getenv('QUANT_NEWS_COLLECTION_OWNER', 'openmausbot') == 'openmausbot' else True),
             ('macro scheduling', dispatch_due_macro_schedules),
             ('macro publication', run_digest_pass),
             ('macro memory', deliver_macro_memory),

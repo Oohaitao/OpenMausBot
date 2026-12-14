@@ -120,3 +120,9 @@ flowchart TD
 - 双市场研究记录、审批复用同一数学证据组件，独立留出证据分开显示；旧报告不回填虚构统计。BTC 研究 `1d29772b` 的两条未通过训练候选可查询，原记录无数学证据，明确标记缺失。15 条已有加密审批均读取各自冻结评价的证据；NVDA 旧研究与审批返回 LEGACY_REPORT。
 - 两市场归因复用相邻 UTC 小时末快照统计，币安实测 420 个样本、每小时历史 95% VaR 约 1.31%、ES 约 3.39%；未剔除出入金。美股账户无可用权益样本，真实成交为 0，相关性、真实价差成本和未来留出仍缺实证。新增真实成交价差依据原委托冻结基准、成交回执、方向及乘数，历史回放单独标注，不重复扣成本。
 - TypeScript、Vite、服务端构建均通过，正式前后端产物与本地构建一致，实际 API 联调通过，原主服务、量化 API、研究 Worker、Edge 均运行。浏览器可打开正式登录页，未取得登录会话，未完成登录后交互验收。未发起交易、改变交易权限或新增服务。部署前备份 `native/backups/ui01-05-20261214T044009Z`。
+
+### 2026-12-14 · 宏观情报运行配置修复
+
+- home-intel 原生量化 API 缺少 `QUANT_NEWS_WRITE_DATABASE_URL`，且 news worker 未启动。复用现有策略数据库角色 `omb_quant_strategy`，补齐新闻表、摘要、宏观计划、新闻因子、记忆出箱及新闻序列所需权限；启用原有 news worker，配置 GBrain 运行环境及开机启动。保留 home-amd 原采集器，使用 `QUANT_NEWS_COLLECTION_OWNER=external` 避免重复采集。
+- 旧 Alpha-X 生态 worker 仍有心跳并产生 `mausbot_http_401` 失败记录。在确认无运行中生态任务、无待处理执行日志且账户自动交易关闭后，以现有 `QUANT_ECOSYSTEM_DISPATCH_OWNER=openmausbot` 开关完成调度交接；旧容器已恢复健康，仅关闭其生态任务 worker。旧部署备份 `/app/backups/alpha-x/macro-dispatch-handoff-20261214T152145Z`，原生部署备份 `native/backups/macro-runtime-20261214T152213Z`。
+- 实际 12 小时分析请求 HTTP 200，任务 `aca883c5-5608-4155-aa29-445ecf79a47e` 正常入队、领取并调用新闻角色；最终上游 `grok-4.6` 返回 503，任务记录 `PROFESSIONAL_PROVIDER_HTTP_503`。sub2api 日志确认多账户上游均返回 503，未获得摘要发布及记忆入库回执。保留原模型绑定，不重复付费重试、不更改交易授权。
