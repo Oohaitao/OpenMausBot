@@ -53,6 +53,12 @@ async function serve(store: Store): Promise<string> {
     hostedModels: null,
     cloudThreadRefusal: () => null,
     cloudOwnerSession: () => true,
+    phoneSecretSubmissions: { hasThread: () => false },
+    threadBusy: (botId: string, threadId: string) => store.taskByThread(botId, threadId)?.activity === "working",
+    routines: () => ({ isActiveThread: () => false }),
+    coordinator: { cancelDirect() {} }, handoffs: { forget() {} }, skillReview: { dropThread() {} },
+    directTurnGenerationByThread: new Map(), stagedSkillCleanupsForThread: () => [],
+    clearTurnDigestState() {}, revokeInternalCapabilitiesForThread() {}, settleDirectFollowup() {}, rejectDeletedThreadSkillStages() {},
     wireTask: (task: unknown) => task,
     publicBot: (bot: unknown) => bot,
   } as unknown as TaskRouteDeps;
@@ -123,6 +129,34 @@ describe("PATCH /api/bots/:id/tasks/:threadId pinnedMessageId", () => {
       const body = (await clearRes.json()) as { task: { pinnedMessageId?: string } };
       expect(body.task.pinnedMessageId).toBeUndefined();
       expect(cache(cold).get(mainThreadId)).toBeUndefined();
+    }
+  });
+});
+
+
+describe("personal conversation deletion", () => {
+  it("deletes a delegated tree across bots and preserves independent conversations", async () => {
+    const store = new Store(() => selection);
+    const parent = store.createBot({ name: "Parent" }, { seedMessages: false });
+    const worker = store.createBot({ name: "Worker" }, { seedMessages: false });
+    const root = parent.threadId;
+    const independent = worker.threadId;
+    const child = store.createTask(worker.id, "Child", false, undefined, { botId: parent.id, name: parent.name, threadId: root, at: Date.now(), oneShot: true })!;
+    const grandchild = store.createTask(parent.id, "Grandchild", false, undefined, { botId: worker.id, name: worker.name, parentThreadId: child.threadId, at: Date.now() })!;
+    const pair = store.createTask(worker.id, "Standing pair", false, undefined, { botId: parent.id, name: parent.name, threadId: root, kind: "pair", at: Date.now() })!;
+    for (const id of [root, child.threadId, grandchild.threadId, independent, pair.threadId]) store.appendMessage(id, { role: "user", kind: "text", text: "Conversation record" });
+    const base = await serve(store);
+    const res = await fetch(`${base}/api/bots/${parent.id}/tasks/${root}`, { method: "DELETE" });
+    expect(res.status).toBe(200);
+    expect(new Set((await res.json()).deleted)).toEqual(new Set([root, child.threadId, grandchild.threadId]));
+    const persisted = new Store(() => selection);
+    for (const [botId, threadId] of [[parent.id, root], [worker.id, child.threadId], [parent.id, grandchild.threadId]]) {
+      expect(persisted.taskByThread(botId!, threadId!)).toBeFalsy();
+      expect(persisted.messagesFor(threadId!)).toHaveLength(0);
+    }
+    for (const id of [independent, pair.threadId]) {
+      expect(persisted.taskByThread(worker.id, id)).toBeTruthy();
+      expect(persisted.messagesFor(id)).toHaveLength(1);
     }
   });
 });

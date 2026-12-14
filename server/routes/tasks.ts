@@ -132,6 +132,45 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     }
     return result;
   };
+  // Explicit personal deletion owns the entire delegated conversation tree, not independent forks or standing pair chats.
+  const deletionTree = (auth: RequestAuth, botId: string, threadId: string) => {
+    const nodes = [{ botId, threadId }];
+    if (CLOUD_HOME || HOSTED_WORKSPACE || !ownerOrAdmin(auth)) return nodes;
+    const seen = new Set([threadId]);
+    const children = new Map<string, typeof nodes>();
+    for (const bot of store.bots) for (const task of bot.tasks ?? []) {
+      const opened = task.openedBy;
+      const parent = opened?.kind !== "pair" ? opened?.parentThreadId ?? opened?.threadId ?? task.sideOf : undefined;
+      if (!parent) continue;
+      const list = children.get(parent) ?? [];
+      list.push({ botId: bot.id, threadId: task.threadId });
+      children.set(parent, list);
+    }
+    for (const node of nodes) for (const child of children.get(node.threadId) ?? []) {
+      if (seen.has(child.threadId)) continue;
+      seen.add(child.threadId);
+      nodes.push(child);
+    }
+    return nodes.reverse();
+  };
+  const treeRefusal = (auth: RequestAuth, nodes: ReturnType<typeof deletionTree>) => {
+    for (const node of nodes) {
+      const refusal = deleteRefusal(auth, node.botId, node.threadId);
+      if (refusal) return refusal;
+    }
+    return null;
+  };
+  const deleteTrees = (nodes: ReturnType<typeof deletionTree>) => {
+    const deleted: string[] = [];
+    const byBot = new Map<string, string[]>();
+    for (const { botId, threadId } of nodes) {
+      const ids = byBot.get(botId) ?? [];
+      ids.push(threadId);
+      byBot.set(botId, ids);
+    }
+    for (const [botId, ids] of byBot) deleted.push(...(deleteTasks(botId, ids)?.deleted ?? []));
+    return deleted;
+  };
   return Object.assign(async ({ req, res, url, path, method, auth, json, readBody }: Parameters<RouteHandler>[0]) => {
     let m: RegExpMatchArray | null = null;
 
@@ -301,18 +340,17 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such bot" });
-      const allowed: string[] = [];
+      const allowed: ReturnType<typeof deletionTree> = [];
       const refused: BulkDeleteRefusal[] = [];
       for (const threadId of parsed.threadIds) {
-        const refusal = deleteRefusal(auth, bot.id, threadId);
+        const tree = parsed.scope === "closed" ? [{ botId: bot.id, threadId }] : deletionTree(auth, bot.id, threadId);
+        const refusal = treeRefusal(auth, tree);
         if (refusal) refused.push({ threadId, reason: refusal.status === 409 ? "busy" : "not-found" });
         else if (parsed.scope === "closed" && outsideClosedScope(store.taskByThread(bot.id, threadId))) refused.push({ threadId, reason: "not-closed" });
-        else allowed.push(threadId);
+        else allowed.push(...tree);
       }
-      const result = deleteTasks(bot.id, allowed);
-      if (!result) return json(res, 404, { error: "no such bot" });
-      for (const threadId of result.missing) refused.push({ threadId, reason: "not-found" });
-      return json(res, 200, { bot: publicBot(result.bot), deleted: result.deleted, refused });
+      const deleted = deleteTrees(allowed);
+      return json(res, 200, { bot: publicBot(store.bot(bot.id)!), deleted, refused });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/([\w-]+)$/);
     if (m && method === "POST") {
@@ -491,11 +529,12 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     if (m && method === "DELETE") {
       const bot = store.bot(m[1]);
       if (!bot) return json(res, 404, { error: "no such task" });
-      const refusal = deleteRefusal(auth, bot.id, m[2]);
+      const tree = deletionTree(auth, bot.id, m[2]);
+      const refusal = treeRefusal(auth, tree);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
-      const updated = deleteTasks(bot.id, [m[2]]);
-      if (!updated?.deleted.length) return json(res, 404, { error: "no such task" });
-      return json(res, 200, { bot: publicBot(updated.bot) });
+      const deleted = deleteTrees(tree);
+      if (!deleted.includes(m[2])) return json(res, 404, { error: "no such task" });
+      return json(res, 200, { bot: publicBot(store.bot(bot.id)!), deleted });
     }
     // A rename that lands while the one-shot runs wins; the late title is dropped.
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/([\w-]+)\/title$/);
