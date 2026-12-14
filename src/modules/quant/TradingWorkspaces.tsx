@@ -5,7 +5,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
 import type {
-  FillAttribution, PortfolioSource, PositionCoverage, QuantEquityReview, QuantMarketCapitalObservation,
+  FillAttribution, FillShortfall, EquityRiskObservations, PortfolioSource, PositionCoverage, QuantEquityReview, QuantMarketCapitalObservation,
   TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
   TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun, TradingOverview,
@@ -2545,7 +2545,7 @@ export function AttributionWorkspace() {
   const eqAccountsQuery = useQuantQuery<{ accounts: QuantAccount[] }>(equity ? "/api/quant/accounts?market_type=US_EQUITY" : null, eqRevision, ACCOUNT_LISTS);
   const eqAccounts = eqAccountsQuery?.data?.accounts ?? [];
   const eqAccount = eqAccounts.find((item) => String(item.id) === eqAccountId) ?? eqAccounts[0];
-  const eqPortfolioQuery = useQuantQuery<{ orders: Array<{ id: string; state: string; instrument_id: string; created_at: number | null }> }>(
+  const eqPortfolioQuery = useQuantQuery<{ orders: Array<{ id: string; state: string; instrument_id: string; created_at: number | null }>; risk_observations?: EquityRiskObservations }>(
     equity && eqAccount ? `/api/quant/trading/equity-portfolio?market_type=US_EQUITY&account_id=${eqAccount.id}` : null,
     eqRevision, EQUITY_ORDERS_LISTS,
   );
@@ -2566,6 +2566,7 @@ export function AttributionWorkspace() {
   const eqReview = eqReviewQuery?.data;
 
   const data = workspace.query?.data;
+  const risk = equity ? eqPortfolioQuery?.data?.risk_observations : data?.risk_observations;
   const eventsByPlan = new Map<string, TradingAttribution["plan_events"]>();
   for (const event of data?.plan_events ?? []) {
     const events = eventsByPlan.get(event.plan_id);
@@ -2700,24 +2701,7 @@ export function AttributionWorkspace() {
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto pe-0.5">
       {attrTab === "overview" && (
         <>
-          {!equity && data?.risk_observations && (
-            <details className="qx-card shrink-0 p-3 text-xs tabular-nums">
-              <summary className="cursor-pointer py-1 font-semibold focus-visible:outline-2 focus-visible:outline-focus">
-                {qtr("Hourly equity risk · historical 95% VaR / ES", "账户每小时风险 · 历史 95% VaR / ES")}
-              </summary>
-              {Object.entries(data.risk_observations.sources).map(([source, r]) => (
-                <p key={source} className="border-t border-hairline py-2">
-                  {source} · {r.observations} {qtr("hours", "小时")} · {r.var95 == null || r.es95 == null
-                    ? qtr("Need 20 hourly changes", "需至少 20 个小时变动样本")
-                    : `VaR ${(r.var95 * 100).toFixed(2)}% · ES ${(r.es95 * 100).toFixed(2)}%`}
-                </p>
-              ))}
-              {data.risk_observations.correlation.pairs.map(pair => <p key={pair.symbols.join("/")}>
-                {pair.symbols.join(" / ")} · {qtr("Correlation", "相关系数")} {pair.correlation?.toFixed(3) ?? "—"} · n={pair.sample_count}
-              </p>)}
-              <p className="text-ink-secondary">{qtr("Snapshot changes include deposits and withdrawals. Each source is shown separately.", "按来源分别观察权益快照，变化包含出入金。")}</p>
-            </details>
-          )}
+          {risk && <HourlyEquityRisk risk={risk} />}
           {/* Middle Row 1: 4-Column Dimension Breakdown Cards */}
           <div className="shrink-0 grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
             <section className="qx-card space-y-2 p-3">
@@ -2853,10 +2837,11 @@ export function AttributionWorkspace() {
           <section className="qx-card flex min-h-[190px] flex-1 flex-col gap-2 overflow-hidden p-3">
             <h3 className="shrink-0 text-sm font-semibold text-ink">{qtr("Trade Attribution Details", "交易归因明细")} ({equity ? eqFills.length : decisions.length})</h3>
             {equity ? (
-              <Records fillHeight columns={["quant.symbol", "quant.time", "trading.quantity", "trading.price", "trading.realizedPnl"]}
+              <Records fillHeight columns={["quant.symbol", "quant.time", "trading.quantity", "trading.price", "trading.realizedPnl", "trading.costBreakdown"]}
                 records={eqFills.map((item) => ({ key: item.fill_id, cells: [
                   item.symbol, formatTime(item.at), formatNumber(item.quantity), formatNumber(item.price),
                   formatNumber(item.venue_realized_pnl ?? item.venue_closed_pnl),
+                  item.shortfall ? <FillShortfallSummary shortfall={item.shortfall} /> : "—",
                 ] }))} />
             ) : (
               <Records fillHeight columns={["quant.symbol", "trading.source", "trading.action", "trading.order", "trading.realizedPnl", "trading.observedAt"]}
@@ -2954,6 +2939,7 @@ export function AttributionWorkspace() {
                   <div><dt className="text-ink-tertiary">{qtr("Closed / Exit", "平仓与原因")}</dt><dd>{formatTime(eqReview.closed_at)} · {eqReview.exit_reason ?? "—"}</dd></div>
                 </dl>
                 <p className="text-ink-secondary">{eqReview.interpretation}</p>
+                {eqReview.attribution?.shortfall && <FillShortfallSummary shortfall={eqReview.attribution.shortfall} simulated />}
               </div>
             )}
           </section>
@@ -3032,6 +3018,33 @@ function PlanEvents({ events }: { events: TradingAttribution["plan_events"] }) {
   </details>;
 }
 
+function HourlyEquityRisk({ risk }: { risk: EquityRiskObservations }) {
+  return <details className="qx-card shrink-0 p-3 text-xs tabular-nums">
+    <summary className="cursor-pointer py-1 font-semibold focus-visible:outline-2 focus-visible:outline-focus">
+      {qtr("Hourly equity risk · historical 95% VaR / ES", "账户每小时风险 · 历史 95% VaR / ES")}
+    </summary>
+    {Object.entries(risk.sources).map(([source, r]) => (
+      <p key={source} className="border-t border-hairline py-2">
+        {source} · {r.observations} {qtr("hours", "小时")} · {r.var95 == null || r.es95 == null
+          ? qtr("Need 20 hourly changes", "需至少 20 个小时变动样本")
+          : `VaR ${(r.var95 * 100).toFixed(2)}% · ES ${(r.es95 * 100).toFixed(2)}%`}
+      </p>
+    ))}
+    {risk.correlation.pairs.map(pair => <p key={pair.symbols.join("/")}>
+      {pair.symbols.join(" / ")} · {qtr("Correlation", "相关系数")} {pair.correlation?.toFixed(3) ?? "—"} · n={pair.sample_count}
+    </p>)}
+    <p className="text-ink-secondary">{qtr("Account snapshots include deposits and withdrawals; shared wallets are not isolated market capital pools.", "按账户来源观察权益快照，包含出入金；共享钱包不代表市场独立资金池。")}</p>
+  </details>;
+}
+
+function FillShortfallSummary({ shortfall: s, simulated = false }: { shortfall: FillShortfall; simulated?: boolean }) {
+  return <p className="text-xs tabular-nums">
+    {simulated ? qtr("Historical replay price shortfall", "历史回放价差成本") : qtr("Fill shortfall", "成交价差成本")} · {s.covered}/{s.total} {qtr("fills covered", "笔有基准价")} · {s.bps == null
+      ? (s.total ? qtr("Missing benchmark or quote data", "缺少基准价或计价信息") : qtr("No fills", "暂无成交"))
+      : `${s.filled_cost?.toFixed(4)} ${s.unit && s.unit !== "LEDGER_QUOTE" ? s.unit : qtr("quote units", "计价币")} (${s.bps.toFixed(2)} bp) · ${qtr("Already reflected in fill price", "已反映在成交价中")}`}
+  </p>;
+}
+
 function PlanAttribution({ attribution }: { attribution: FillAttribution }) {
   const reconciliation = {
     RECONCILED: "trading.reconciled",
@@ -3048,11 +3061,7 @@ function PlanAttribution({ attribution }: { attribution: FillAttribution }) {
       {t(reconciliation[attribution.status])}
     </summary>
     <div className="space-y-2 py-2">
-      {attribution.shortfall && <p className="text-xs tabular-nums">
-        {qtr("Fill shortfall", "成交价差成本")} · {attribution.shortfall.covered}/{attribution.shortfall.total} {qtr("fills covered", "笔有基准价")} · {attribution.shortfall.bps == null
-          ? qtr("No reference price", "缺少基准价")
-          : `${attribution.shortfall.filled_cost?.toFixed(4)} ${qtr("quote units", "计价币")} (${attribution.shortfall.bps.toFixed(2)} bp) · ${qtr("Included in PnL", "已计入成交盈亏")}`}
-      </p>}
+      {attribution.shortfall && <FillShortfallSummary shortfall={attribution.shortfall} />}
       <Fields fields={[
         ["trading.attributedNetPnl", formatNumber(attribution.attributed_net_pnl)],
         ["trading.ledgerNetPnl", formatNumber(attribution.ledger_net_pnl)],

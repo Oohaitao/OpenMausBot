@@ -233,6 +233,7 @@ def verified_funding_snapshot(connection,plans,initial_capital,now):
 
 
 def read_equity_history(owner, account_id):
+    from services.trading_portfolio import hourly_equity_risk
     from database.connection import read_engine
     from services.account_scope import require_owned_account
 
@@ -245,7 +246,7 @@ def read_equity_history(owner, account_id):
             WHERE account_id=:account AND market_type='US_EQUITY' AND execution_mode='SHADOW'
             ORDER BY created_at DESC NULLS LAST, id DESC LIMIT 100
         """), {'account': account_id}).mappings()
-        return {'orders': [dict(row) for row in rows]}
+        return {'orders': [dict(row) for row in rows], 'risk_observations': hourly_equity_risk(connection, account_id)}
 
 
 def equity_marks(connection,plans,now,*,fx_evidence=None):
@@ -317,6 +318,9 @@ def read_equity_review(owner,account_id,plan_id):
         if plan is None:
             raise ValueError('EQUITY_REVIEW_PLAN_UNAVAILABLE')
         report=equity_review_evidence(plan)
+        if report['attribution'] is not None:
+            from services.research_math import fill_shortfall
+            report['attribution'] = {**report['attribution'], 'shortfall': fill_shortfall(plan['payload']['fill_ledger'])}
         events=[dict(r) for r in connection.execute(text("""
             SELECT event_type,occurred_at,available_at,payload
             FROM adaptive_engine_events WHERE owner_id=:owner AND account_id=:account

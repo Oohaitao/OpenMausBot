@@ -430,6 +430,8 @@ def observe_market_capital(owner,account_id=None):
                         fill->>'fee' AS fee, fill->>'fee_currency' AS fee_currency,
                         fill->>'venue_realized_pnl' AS venue_realized_pnl,
                         fill->>'venue_closed_pnl' AS venue_closed_pnl,
+                        j.payload->>'reference_price' AS reference_price, j.payload->>'native_side' AS side,
+                        i.contract_multiplier, i.quote_currency,
                         CASE WHEN fill->>'fill_id' LIKE 'hyperliquid:%' THEN 'USDC'
                              WHEN fill->>'fill_id' LIKE 'binance:%' THEN i.quote_currency END AS pnl_currency
                     FROM adaptive_execution_journal j
@@ -524,9 +526,13 @@ def observe_market_capital(owner,account_id=None):
         except (RequestException,InvalidToken,ValueError,KeyError,TypeError,OSError) as error:
             result['reason']=type(error).__name__
         results.append(result)
+    from services.research_math import native_fill_shortfall
+    recent_fills = sorted(recent_fills, key=lambda fill: fill['at'], reverse=True)[:50]
+    for fill in recent_fills:
+        fill['shortfall'] = native_fill_shortfall(fill)
     now=int(time())
     return {'as_of':now,'scope':'VERIFIED_PHYSICAL_IDENTITIES',
-            'recent_fills':sorted(recent_fills, key=lambda fill: fill['at'], reverse=True)[:50],
+            'recent_fills':recent_fills,
             'recent_funding':recent_funding,
             'observed_equity_exposure':observed_equity_exposure(results,now),
             'observed_physical_capital':observed_physical_capital(results,now),

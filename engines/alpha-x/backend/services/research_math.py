@@ -90,8 +90,9 @@ def summary(report):
     return {**{k: v for k, v in evidence.items() if k not in ('returns', 'closes', 'members')},
             'reason': evidence.get('reason') if evidence else 'LEGACY_REPORT',
             'funding_checks': dict(Counter(c['status'] for c in checks)), 'costs': costs,
-            'window': report.get('windows', {}).get('rolling_replay') or evidence.get('window'),
-            'source': report.get('market_source'), 'symbol': report.get('symbol'),
+            'window': (report.get('windows') or {}).get('rolling_replay') or (report.get('windows') or {}).get('oos') or evidence.get('window'),
+            'independent_oos': report.get('out_of_sample') is True and (report.get('validation_independence') or {}).get('independent') is True,
+            'source': report.get('market_source') or report.get('execution_venue'), 'symbol': report.get('symbol') or report.get('instrument_id'),
             'dataset_hash': report.get('dataset_hash'), 'strategy_hash': report.get('strategy_hash')}
 
 
@@ -128,10 +129,30 @@ def portfolio_tails(history):
     return dict(sources=data, correlation=correlation_report(series))
 
 
-def fill_shortfall(ledger):
-    """Execution component only. The existing ledger already includes this cost."""
+def _execution_shortfall(side, reference, price, quantity):
     from qtmath.level09_microstructure import implementation_shortfall
 
+    return implementation_shortfall(side, reference, [price], [quantity])
+
+
+def native_fill_shortfall(fill):
+    """Venue receipt against the frozen journal reference, in native quote currency."""
+    reference = fill.get('reference_price')
+    side, multiplier, currency = fill.get('side'), fill.get('contract_multiplier'), fill.get('quote_currency')
+    result = dict(covered=0, total=1, filled_cost=None, bps=None, unit=currency)
+    if (reference is None or float(reference) <= 0 or side not in ('buy', 'sell')
+            or multiplier is None or float(multiplier) <= 0 or not currency):
+        return result
+    quantity = float(fill['quantity']) * float(multiplier)
+    if quantity <= 0:
+        return result
+    reference = float(reference)
+    cost = _execution_shortfall(side, reference, float(fill['price']), quantity)
+    return dict(result, covered=1, filled_cost=cost, bps=10000*cost/(reference*quantity))
+
+
+def fill_shortfall(ledger):
+    """Execution component only. The existing ledger already includes this cost."""
     cost, notional, covered = 0., 0., 0
     fills = ledger.get('fills', [])
     for fill in fills:
@@ -141,9 +162,9 @@ def fill_shortfall(ledger):
         opening = fill['action'] in ('OPEN', 'ADD')
         buy = opening == (float(ledger.get('direction', 1)) > 0)
         quantity = float(fill['quantity'])
-        cost += implementation_shortfall('buy' if buy else 'sell', float(reference), [float(fill['price'])], [quantity])
+        cost += _execution_shortfall('buy' if buy else 'sell', float(reference), float(fill['price']), quantity)
         notional += float(reference) * quantity
         covered += 1
-    return dict(covered=covered, total=len(fills), unit='LEDGER_QUOTE', filled_cost=cost if covered else None,
-                bps=10000*cost/notional if notional else None, benchmark='FILL_REFERENCE',
-                includes_fees=False, opportunity_cost=None)
+    return dict(covered=covered, total=len(fills), unit=ledger.get('currency') or 'LEDGER_QUOTE',
+                filled_cost=cost if covered else None, bps=10000*cost/notional if notional else None,
+                benchmark='FILL_REFERENCE', includes_fees=False, opportunity_cost=None)

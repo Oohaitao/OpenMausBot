@@ -7,6 +7,8 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { PythonLaboratory } from "./PythonLaboratory";
+import { ResearchEvidence } from "./ResearchEvidence";
+import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const SECTION = "qx-card space-y-3 p-4";
@@ -71,6 +73,8 @@ type EquityReadiness = {
   approval_scope: "RESEARCH" | "LIVE";
   orders_authorized?: boolean;
   metrics: Record<string, unknown> | null;
+  math_evidence?: QuantStrategyResearchDetail["math_evidence"];
+  holdout_math_evidence?: QuantStrategyResearchDetail["math_evidence"];
   holdout: { state?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
   live_admission?: {
     state: "LIVE_ELIGIBLE" | "READY_FOR_LIVE_REVIEW" | "BLOCKED";
@@ -584,7 +588,9 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
   const result = researchObject(data.result);
   const report = researchObject(result.report);
   const gate = researchObject(report.train_gate);
-  const segment = researchObject(researchObject(report.segments).rolling_replay);
+  const segments = researchObject(report.segments);
+  const segment = researchObject(segments.rolling_replay ?? segments.oos);
+  const mathEvidence = data.math_evidence as QuantStrategyResearchDetail["math_evidence"];
   const metrics = researchObject(segment.metrics);
   const strategy = researchObject(researchObject(report.strategy).definition);
   const receipt = researchObject(result.professional_receipt);
@@ -627,6 +633,7 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
     </dl>
     <div className="rounded-md border border-hairline p-2 text-xs"><span className="text-ink-secondary">{tr("Factors", "实际研究因子")}：</span>{factors}</div>
     {shown.length > 0 && <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">{shown.map(([key, value]) => <div key={key} className="rounded-md border border-hairline p-2 text-xs"><dt className="text-ink-secondary">{chinese ? metricLabels[key] : key}</dt><dd className="mt-1 font-semibold tabular-nums">{Number(value).toLocaleString(undefined, {maximumFractionDigits: 4})}</dd></div>)}</dl>}
+    {mathEvidence && <ResearchEvidence evidence={mathEvidence} />}
     {typeof request.research_goal === "string" && <p className="text-sm">{request.research_goal}</p>}
     {Boolean(data.error_code || report.reason) && <p role="alert" className="text-sm text-danger">{researchError(String(data.error_code ?? report.reason), chinese)}</p>}
   </div>;
@@ -1032,6 +1039,8 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
               <dd className="font-medium text-ink" translate="no">{typeof val === "number" ? (Number.isFinite(val) ? Number(val.toFixed(6)) : "—") : String(val)}</dd>
             </div>)}
         </dl>}
+        {readiness.math_evidence && <ResearchEvidence evidence={readiness.math_evidence} label={tr("Approval replay evidence", "审批回放证据")} />}
+        {readiness.holdout_math_evidence && <ResearchEvidence evidence={readiness.holdout_math_evidence} label={tr("Holdout evidence", "独立留出证据")} />}
         {readiness.holdout && <p className="text-xs text-ink-secondary" translate="no">
           {tr("Future OOS Holdout", "未来留出 OOS 状态", "未來留出 OOS 狀態")}: {readiness.holdout.state ?? "—"}
           {readiness.holdout.qualified != null ? ` · qualified=${String(readiness.holdout.qualified)}` : ""}

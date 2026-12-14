@@ -1,3 +1,4 @@
+import { ResearchEvidence } from "./ResearchEvidence";
 import { useRef, useState } from "react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import type { QuantStrategyResearchDetail, QuantStrategyResearchJob, QuantStrategyVersion } from "../../../shared/quant-strategy";
@@ -185,6 +186,15 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
         <p className="text-xs text-ink-secondary tabular-nums">{intlLocale().startsWith("zh") ? "实际实验 / 完成 / 失败" : "Attempted / completed / failed"} · {data.research_quality.attempted} / {data.research_quality.completed} / {data.research_quality.failed}</p>
         <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "仅分析已归档实验，未实施多重比较校正，不构成独立样本验证。" : "Archived observations only; no multiple-testing adjustment or independent validation."}</p>
         {data.research_quality.comparable_pairs.length ? <ul className="divide-y divide-hairline text-xs">{data.research_quality.comparable_pairs.map(pair=><li key={pair.left+":"+pair.right} className="py-2 break-words" translate="no">{pair.kind} · {pair.left} / {pair.right} · {pair.change.factor} · {pair.change.period} · n={pair.left_events??"—"}/{pair.right_events??"—"}{pair.observed_net_return_delta!=null && <span className="block text-ink-secondary">{intlLocale().startsWith("zh") ? "历史净收益率差异（后者减前者）" : "Observed net-return difference (right minus left)"} · {percent.format(pair.observed_net_return_delta)}</span>}</li>)}</ul> : <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "未发现满足单变量对照条件的归档实验。" : "No comparable single-variable pairs in the archive."}</p>}
+      </details>}
+      {!!data.training_comparisons?.length && <details className="rounded-lg border border-hairline p-3">
+        <summary className="cursor-pointer">{intlLocale().startsWith("zh") ? "训练候选证据（含未通过）" : "Training candidate evidence (including rejected)"}</summary>
+        <ul className="divide-y divide-hairline">
+          {data.training_comparisons.map((item, index) => <li key={item.combination_id ?? index} className="space-y-2 py-2">
+            <p className="break-all text-xs" translate="no">{[item.combination_id, item.kind, item.state, item.gate_state, item.error_code].filter(Boolean).join(" · ")}</p>
+            {item.math_evidence ? <ResearchEvidence evidence={item.math_evidence} independent={false} /> : <p className="text-xs text-ink-secondary">{intlLocale().startsWith("zh") ? "未归档数学证据" : "No archived mathematical evidence"}</p>}
+          </li>)}
+        </ul>
       </details>}
       {data.validation_independence && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{t("strategy.validationExposure")}</summary>
@@ -383,47 +393,5 @@ function ResearchWindowPreview({ accountId, submitted }: { accountId: number; su
         </ul>}
       </div>}
     </form>
-  </details>;
-}
-
-function ResearchEvidence({ evidence: e, independent }: {
-  evidence: NonNullable<QuantStrategyResearchDetail["math_evidence"]>; independent: boolean;
-}) {
-  const zh = intlLocale().startsWith("zh");
-  const percent = new Intl.NumberFormat(intlLocale(), { style: "percent", maximumFractionDigits: 2 });
-  const probability = (p?: number | null) => p == null ? null : p > 0 && p < 0.0001 ? "<0.01%" : percent.format(p);
-  const reasons: Record<string, string> = {
-    LEGACY_REPORT: zh ? "旧报告未保存完整统计证据" : "Legacy report without full statistical evidence",
-    SHORT_SAMPLE: zh ? "不足 10 个收益样本，继续观察" : "Fewer than 10 returns. More data needed.",
-    CONSTANT_RETURNS: zh ? "收益无变化" : "Constant returns",
-    INCOMPLETE_FAMILY: zh ? "同组试验数据不全" : "Incomplete trial history",
-    TRIAL_HISTORY_UNKNOWN: zh ? "缺少同组试验记录" : "Trial history unavailable",
-    NO_INDEPENDENT_SPREAD: zh ? "独立试验或离散度不足" : "Insufficient independent variation",
-    TOO_FEW_TRIALS: zh ? "仅有单次试验" : "Too few trials",
-    MISSING_DAY: zh ? "日收益不连续" : "Missing days",
-    UNSTABLE_MOMENTS: zh ? "高阶矩不稳定" : "Unstable return moments",
-    INVALID_EQUITY: zh ? "净值不适用" : "Invalid equity",
-  };
-  const reason = e.reason ?? e.dsr_reason;
-  const status = independent ? (zh ? "独立样本外" : "Independent holdout") : (zh ? "未确认独立样本外" : "Independent holdout unconfirmed");
-  return <details className="rounded-lg border border-hairline p-3 text-sm tabular-nums">
-    <summary className="cursor-pointer py-1 font-medium focus-visible:outline-2 focus-visible:outline-focus">
-      {zh ? "研究证据" : "Research evidence"} · {status}{reason && ` · ${reasons[reason] ?? reason}`}
-    </summary>
-    <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-hairline pt-2 sm:grid-cols-4">
-      {[
-        [zh ? "收益样本" : "Returns", e.observations],
-        ["PSR", probability(e.psr)],
-        ["DSR", probability(e.dsr)],
-        ["MinTRL (95%)", e.mintrl ?? (e.psr != null && e.psr <= .5 ? (zh ? "未超过基准" : "Below benchmark") : null)],
-        [zh ? "候选 / 有效试验" : "Trials / effective", `${e.trials ?? "—"} / ${e.effective_trials ?? "—"}`],
-        [zh ? "资金费结算次数" : "Settlements", e.funding_checks.SETTLED ?? (e.funding_checks.NO_POSITION ? 0 : null)],
-        [zh ? "结算时无仓位" : "No position", e.funding_checks.NO_POSITION],
-        [zh ? "资金费计入" : "Funding applied", e.costs && (e.costs.funding_applied ? (zh ? "是" : "Yes") : e.costs.funding_available ? (zh ? "未应用" : "Not applied") : (zh ? "缺数据" : "Unavailable"))],
-      ].map(([label, value]) => <div key={String(label)}><dt className="text-xs text-ink-secondary">{label}</dt><dd>{value ?? "—"}</dd></div>)}
-    </dl>
-    <p className="mt-2 break-words text-xs text-ink-secondary">{[e.source, e.symbol, e.period, e.window?.map(s => new Date(s * 1000).toISOString().slice(0, 16)).join(" – "), "UTC"].filter(Boolean).join(" · ")}</p>
-    <p className="mt-1 text-xs text-ink-secondary">{zh ? "PSR 以零夏普为基准，DSR 只修正本计划内的筛选偏差。指标依赖样本假设，不能代替独立验证。" : "PSR uses a zero benchmark. DSR covers this plan only. Neither establishes independent performance."}</p>
-    <p className="mt-1 break-all text-xs text-ink-secondary">{[e.library?.split("@")[0], e.dataset_hash && `${zh ? "数据" : "Data"} ${e.dataset_hash.slice(0, 12)}`, e.strategy_hash && `${zh ? "策略" : "Strategy"} ${e.strategy_hash.slice(0, 12)}`].filter(Boolean).join(" · ")}</p>
   </details>;
 }

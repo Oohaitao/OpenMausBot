@@ -246,8 +246,10 @@ export interface TradingOrderReview {
   recorded_quantity: Money; quantity_differs: boolean | null; source: QuantSource; observed_at: string;
 }
 
+export interface FillShortfall { covered: number; total: number; filled_cost: number | null; bps: number | null; unit?: string | null }
+
 export interface FillAttribution {
-  shortfall?: { covered: number; total: number; filled_cost: number | null; bps: number | null };
+  shortfall?: FillShortfall;
   actions: Record<string, { cash_flow: string; fees: string; funding_paid: string; measured_slippage_cost: string }>;
   funding_paid: string;
   unallocated_funding_paid: string;
@@ -260,11 +262,13 @@ export interface FillAttribution {
   status: "RECONCILED" | "MARK_REQUIRED" | "MISMATCH";
 }
 
+export interface EquityRiskObservations {
+  sources: Record<string, { observations: number; var95: number | null; es95: number | null }>;
+  correlation: { pairs: Array<{ symbols: string[]; sample_count: number; correlation: number | null }> };
+}
+
 export interface TradingAttribution {
-  risk_observations?: {
-    sources: Record<string, { observations: number; var95: number | null; es95: number | null }>;
-    correlation: { pairs: Array<{ symbols: string[]; sample_count: number; correlation: number | null }> };
-  };
+  risk_observations?: EquityRiskObservations;
   hyperliquid_equity: SnapshotAvailability;
   strategy_performance: {
     strategy_version_id: string; execution_mode: string; ledger_count: number; net_pnl: Money;
@@ -392,7 +396,7 @@ export interface QuantMarketCapitalObservation {
   orders_authorized:false;
   manual_orders:"observe_only";
   recent_fills?: {fill_id:string;symbol:string;at:number;quantity:Money;price:Money;fee:Money;fee_currency:string|null;
-    venue_realized_pnl:Money;venue_closed_pnl:Money;pnl_currency:string|null}[];
+    venue_realized_pnl:Money;venue_closed_pnl:Money;pnl_currency:string|null;shortfall?:FillShortfall}[];
   recent_funding?: {venue:string;symbol:string;transaction_id:string|null;at_ms:number;currency:string|null;amount:Money}[];
   identities:{
     venue:string;account_ids:number[];verified_account_ids?:number[];markets:QuantMarketType[];
@@ -429,6 +433,6 @@ export interface QuantEquityReview {
   interpretation:"SIMULATED_CASH_FLOW_NOT_CAUSAL_ALPHA"; evidence_hash:string;
   performance_eligible:false; memory_write_authorized:false; orders_authorized:false;
   fills:Record<string,unknown>[]; funding_receipts:Record<string,unknown>[];
-  attribution:Record<string,unknown>|null; decision_evidence:Record<string,unknown>|null;
+  attribution:(Record<string,unknown> & {shortfall?:FillShortfall})|null; decision_evidence:Record<string,unknown>|null;
   events:{event_type:string;occurred_at:number;available_at:number;payload:Record<string,unknown>}[];
 }

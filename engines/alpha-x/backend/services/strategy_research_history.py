@@ -194,6 +194,16 @@ def research_job_detail(owner_id, account_id, job_id):
     for record, candidate in zip(records, (row for row in (candidates or []) if isinstance(row, dict))):
         record['math_evidence'] = summary(candidate.get('report') or prior.get(candidate.get('evaluation_id')) or {})
     item['math_evidence'] = summary(report)
+    item['training_comparisons'] = [
+        {'combination_id': row.get('combination_id'), 'kind': row.get('kind'),
+         'state': row.get('state'), 'gate_state': (row.get('gate') or {}).get('state'),
+         'error_code': row.get('error_code'),
+         'math_evidence': summary({'math_evidence': row['math_evidence'],
+             'dataset_hash': row.get('dataset_hash'), 'strategy_hash': row.get('definition_hash'),
+             'market_source': job['market_source'], 'symbol': job['symbol']})
+             if row.get('math_evidence') else None}
+        for row in (saved.get('combination_matrix') or []) if isinstance(row, dict)
+    ]
     equity = report.get('experiment') or {}
     if equity.get('experiment_id'):
         executed[equity['experiment_id']] = equity

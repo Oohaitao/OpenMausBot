@@ -173,12 +173,14 @@ def _evidence(connection, owner, account, version_id, *, lock=False, approved=Fa
 
 
 def readiness(owner, account, version_id):
+    from services.research_math import summary
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         evidence = _evidence(connection, owner, account, version_id)
     return {
         'strategy_version_id': version_id, 'evaluation_id': evidence['evaluation_id'],
         'version_state': evidence['version_state'], 'gate_blockers': evidence['blockers'],
-        'metrics': evidence['metrics'], 'can_submit': not evidence['blockers'] and owns_ecosystem_dispatch(),
+        'metrics': evidence['metrics'], 'math_evidence': summary(evidence['report'] or {}),
+        'can_submit': not evidence['blockers'] and owns_ecosystem_dispatch(),
         'dispatcher_configured': owns_ecosystem_dispatch(),
     }
 
@@ -374,6 +376,7 @@ def equity_live_review_evidence(connection, owner, account, version_id, *, evide
 
 
 def equity_readiness(owner, account, version_id):
+    from services.research_math import summary
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         evidence = _equity_evidence(connection, owner, account, version_id)
         live = equity_live_review_evidence(connection, owner, account, version_id, evidence=evidence)
@@ -386,6 +389,7 @@ def equity_readiness(owner, account, version_id):
             'can_submit': configured and not evidence['blockers'], 'dispatcher_configured': configured,
             'approval_scope': 'RESEARCH', 'orders_authorized': False, 'metrics': evidence['metrics'],
             'live_admission': live,
+            'math_evidence': summary(report or {}), 'holdout_math_evidence': summary(holdout or {}),
             'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
             'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
                        'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence',
@@ -646,7 +650,7 @@ def _evaluate(job, evidence, turns):
     if formal:
         holdout = evidence['holdout']
         facts['formal_live_review'] = {**formal, 'metrics': holdout['segments']['oos']['metrics'],
-                                       'cost_evidence': holdout.get('cost_evidence')}
+                                       'cost_evidence': holdout.get('cost_evidence'), 'math_evidence': summary(holdout)}
         known.add(formal['holdout_job_id'])
     clock = deadline.set(time.monotonic() + policy.timeout_seconds)
     remaining = policy.token_budget

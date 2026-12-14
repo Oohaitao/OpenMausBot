@@ -8,6 +8,7 @@ from services.research_topics import TOPICS
 
 
 def strategy_evidence(owner, account, source=None, symbol=None):
+    from services.research_math import summary
     params = {'owner': owner, 'account': account, 'source': source, 'symbol': symbol.upper() if symbol else None}
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account, owner, connection=connection)
@@ -61,12 +62,15 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             SELECT review.id, review.strategy_version_id, review.definition_hash, review.evaluation_id,
                 review.evaluation_hash, review.policy_version, review.state, review.decision, review.round_count, review.turns,
                 review.created_at, review.closed_at, version.state AS version_state,
-                version.evaluation_id AS current_evaluation_id, admission.state AS admission_state
+                version.evaluation_id AS current_evaluation_id, admission.state AS admission_state, evaluation.report AS frozen_report
             FROM strategy_review_sessions AS review
             LEFT JOIN adaptive_strategy_versions AS version ON version.id=review.strategy_version_id
               AND version.owner_id=review.owner_id AND version.deleted_at IS NULL
             LEFT JOIN adaptive_execution_admissions AS admission ON admission.account_id=review.account_id
               AND admission.strategy_version_id=version.id
+            LEFT JOIN adaptive_strategy_validation_runs AS evaluation ON evaluation.id=review.evaluation_id
+              AND evaluation.owner_id=review.owner_id AND evaluation.strategy_version_id=review.strategy_version_id
+              AND evaluation.strategy_hash=review.definition_hash
             WHERE review.account_id=:account AND review.owner_id=:owner
               AND NOT EXISTS (
                   SELECT 1 FROM adaptive_strategy_versions AS scoped
@@ -82,7 +86,8 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             ],
             'matches': [dict(row) for row in matches],
             'active': [dict(row) for row in active],
-            'reviews': [dict(row) for row in reviews],
+            'reviews': [{**{key: value for key, value in row.items() if key != 'frozen_report'},
+                         'math_evidence': summary(row['frozen_report'] or {})} for row in reviews],
         }
 
 

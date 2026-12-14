@@ -141,6 +141,36 @@ def equity_series(connection, account_id):
     return series, 'available'
 
 
+def hourly_equity_risk(connection, account_id):
+    from services.research_math import portfolio_tails
+
+    parameters = {'account': account_id}
+    def hour_marks(database, table, stamp, equity, environment=''):
+        return rows(database, f"""
+            SELECT DISTINCT ON (date_trunc('hour', {stamp}))
+                {stamp} AS observed_at, {equity} AS equity
+            FROM {table}
+            WHERE account_id=:account {environment}
+              AND {stamp} >= (now() AT TIME ZONE 'UTC') - INTERVAL '30 days'
+              AND EXTRACT(MINUTE FROM {stamp}) >= 50
+            ORDER BY date_trunc('hour', {stamp}) DESC, {stamp} DESC, id DESC
+        """, parameters)
+
+    mainnet = "AND environment='mainnet'"
+    history = {
+        'ledger': hour_marks(connection, 'account_asset_snapshots', 'event_time', 'total_assets'),
+        'binance': hour_marks(connection, 'binance_account_snapshots', 'snapshot_time', 'total_margin_balance', mainnet),
+        'hyperliquid': [],
+    }
+    if os.environ.get('SNAPSHOT_DATABASE_URL'):
+        try:
+            with snapshot_engine().connect() as snapshots:
+                history['hyperliquid'] = hour_marks(snapshots, 'hyperliquid_account_snapshots', 'created_at', 'total_equity', mainnet)
+        except SQLAlchemyError as error:
+            log.warning('Hyperliquid equity history is unavailable: %s', type(error).__name__)
+    return portfolio_tails(history)
+
+
 def exchange_fills(account_id):
     if not os.environ.get('SNAPSHOT_DATABASE_URL'):
         return {'status': 'not_configured', 'items': []}

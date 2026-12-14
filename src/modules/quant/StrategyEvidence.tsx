@@ -6,6 +6,8 @@ import type { LocaleKey } from "@/locales";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { StrategyRankings } from "./StrategyRankings";
+import { ResearchEvidence } from "./ResearchEvidence";
+import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
 import { QuantMemoryHistory } from "../memory/QuantMemoryHistory";
 import { quantAccountId,quantHref } from "./location";
 
@@ -23,7 +25,7 @@ interface Evidence {
   active: Array<{ id: string; symbol: string; market_source: string; strategy_version_id: string | null;
     activated_at: number }>;
   reviews: Array<{ id: string; strategy_version_id: string; state: string; admission_state: string | null;
-    created_at: string; decision: Record<string, unknown> }>;
+    created_at: string; decision: Record<string, unknown>; math_evidence?: QuantStrategyResearchDetail["math_evidence"] }>;
 }
 
 const ACCOUNTS = ["accounts"] as const;
@@ -100,6 +102,7 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
         {data.reviews.map((review) => <li key={review.id} className="space-y-1 p-3">
           <p translate="no">{review.state}{review.admission_state ? " · " + review.admission_state : ""}</p>
           <p className="break-all text-xs text-ink-secondary" translate="no">{review.strategy_version_id}</p>
+          {review.math_evidence && <ResearchEvidence evidence={review.math_evidence} />}
           {account && review.state === "REVISION_REQUIRED" &&
             <RevisionControl account={account.id} review={review.id} />}
           {account && <ReviewDiscussion account={account.id} review={review.id} revision={revision + refresh} />}
@@ -241,7 +244,7 @@ function ReviewControls({ account, version, onSubmitted }: { account: number; ve
   const [revalidateKey, setRevalidateKey] = useState(() => crypto.randomUUID());
   const [localRefresh, setLocalRefresh] = useState(0);
   const query = new URLSearchParams({ account_id: String(account), strategy_version_id: version });
-  const readiness = useQuantQuery<{ version_state?: string; evaluation_id?: string | null; can_submit?: boolean; gate_blockers?: string[]; reason?: string }>(
+  const readiness = useQuantQuery<{ version_state?: string; evaluation_id?: string | null; can_submit?: boolean; gate_blockers?: string[]; reason?: string; math_evidence?: QuantStrategyResearchDetail["math_evidence"] }>(
     checking ? "/api/quant/strategy/review-readiness?" + query : null, localRefresh, NO_LISTS);
   const revalidation = useQuantQuery<{ version_state: string; evaluation_id: string | null; approval_current: boolean;
     job: { job_id: string; state: string; conclusion: string | null; error_code: string | null } | null }>(
@@ -307,6 +310,7 @@ function ReviewControls({ account, version, onSubmitted }: { account: number; ve
       {t("strategy.revalidationStatus")} · {[revalidation.data.job.state, revalidation.data.job.conclusion,
         revalidation.data.job.error_code, revalidation.data.job.job_id].filter(Boolean).join(" · ")}
     </p>}
+    {readiness?.data?.math_evidence && <ResearchEvidence evidence={readiness.data.math_evidence} />}
     {readiness?.data?.gate_blockers?.map((blocker) => <p key={blocker} className="text-sm" translate="no">{blocker}</p>)}
     {receipt && <p role="status" className="text-sm">{receipt}</p>}
   </div>;

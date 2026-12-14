@@ -590,17 +590,8 @@ def attribution(owner, account_id):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection)
         history, snapshot_status = equity_series(connection, account_id)
-        # The last 240 ticks can cover less than a day. Select hour-end marks for risk only.
-        risk_history = dict(history)
-        risk_history['binance'] = rows(connection, """
-            SELECT DISTINCT ON (date_trunc('hour', snapshot_time))
-                snapshot_time AS observed_at, total_margin_balance AS equity
-            FROM binance_account_snapshots
-            WHERE account_id=:account AND environment='mainnet'
-              AND snapshot_time >= (now() AT TIME ZONE 'UTC') - INTERVAL '30 days'
-              AND EXTRACT(MINUTE FROM snapshot_time) >= 50
-            ORDER BY date_trunc('hour', snapshot_time) DESC, snapshot_time DESC, id DESC
-        """, scope)
+        from services.trading_portfolio import hourly_equity_risk
+        risk_observations = hourly_equity_risk(connection, account_id)
         decisions = rows(connection, '''
             SELECT id, symbol, operation, executed = 'true' AS executed, realized_pnl, pnl_updated_at,
                 CASE WHEN hyperliquid_environment = 'mainnet' THEN COALESCE(exchange, 'hyperliquid') END AS source,
@@ -647,14 +638,14 @@ def attribution(owner, account_id):
         ''', scope)
     from services.trading_plans.position_kernel import attribute
 
-    from services.research_math import fill_shortfall, portfolio_tails
+    from services.research_math import fill_shortfall
     for record in plans + live_ledgers:
         ledger = record.pop('fill_ledger')
         record['attribution'] = {**attribute(ledger), 'shortfall': fill_shortfall(ledger)} if ledger else None
     return {'decisions': decisions, 'reflections': reflections, 'plans': plans, 'live_ledgers': live_ledgers,
             'plan_events': plan_events,
             'hyperliquid_equity': snapshot_status,
-            'risk_observations': portfolio_tails(risk_history),
+            'risk_observations': risk_observations,
             'strategy_performance': _strategy_performance(plans, live_ledgers),
             'performance': {source: _performance(items) for source, items in history.items()}}
 

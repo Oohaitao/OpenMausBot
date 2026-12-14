@@ -69,13 +69,15 @@ export interface QuantStrategyResearchJob {
 }
 
 export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
+  training_comparisons?: Array<{ combination_id: string; kind: string | null; state: string | null;
+    gate_state: string | null; error_code: string | null; math_evidence?: QuantStrategyResearchDetail["math_evidence"] }>;
   research_quality?: { scope: string; attempted: number; completed: number; failed: number; multiple_testing_adjusted: boolean;
     independent_oos: boolean; limitations: string[]; comparable_pairs: Array<{kind:string;left:string;right:string;
       change:{factor:string;period:string;field?:string;left_value?:number;right_value?:number};left_events:number|null;right_events:number|null; observed_net_return_delta?:number|null;observed_expectancy_delta?:number|null;evidence_refs?:Array<string|null>}> } | null;
   bot_origin?: {bot_id:string;thread_id:string}|null;
   metrics: { net_return: number; net_pnl: number; max_drawdown: number; trade_count: number; fees: number; funding: number } | null;
   math_evidence?: {
-    period?: string; psr?: number | null; dsr?: number | null; mintrl?: number | null;
+    independent_oos?: boolean; period?: string; psr?: number | null; dsr?: number | null; mintrl?: number | null;
     observations?: number; reason?: string | null; trials?: number; effective_trials?: number; dsr_reason?: string | null;
     costs?: { funding_available: boolean; funding_applied: boolean; fee_applied: boolean; slippage_applied: boolean } | null;
     funding_checks: Record<string, number>; dataset_hash?: string; strategy_hash?: string; source?: string; symbol?: string;

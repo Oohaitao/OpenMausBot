@@ -419,7 +419,8 @@ def equity_job(owner, account, job_id=None):
         """), {'id': job_id, 'owner': owner, 'account': account}).mappings().one_or_none()
     if job is None:
         raise HTTPException(404, 'Equity research job not found')
-    return dict(job)
+    from services.research_math import summary
+    return {**dict(job), 'math_evidence': summary((job['result'] or {}).get('report') or {})}
 
 
 def dispatch_reserved_holdouts():
