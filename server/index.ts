@@ -6784,7 +6784,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const facts = { ...turnStops.read(event.threadId, event.turnId)?.flags, stopReason: directRequestOwners.get(event.threadId)?.stopped ? "cancelled" : event.stopReason };
       const held = facts.limit ?? (signedOutStop(facts.stopReason, failureDetail) ? "signed-out" as const : undefined); // a limit or a sign-out: one incident a stretch, the person told by its own notice
       const fileIncident = () => { if (broken && (!held || limitTakeover.firstIncident(broken.id, broken.modelSelection, held, facts.limitResetsAt))) reportIncident({ kind: "failed", bot: broken, threadId: event.threadId, detail: failureDetail, facts, notified: Boolean(held) }); };
-      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const locked = bot && store.taskByThread(bot.id, event.threadId); const fixedExecution = Boolean(locked?.nativeExecution || locked?.professionalTask); if (failed && bot && !fixedExecution && !coordinator.assignerOf(event.threadId)) continueAfterLimit.turnStopped(bot.id, event.threadId, facts); const resumeWait = !fixedExecution && failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot && !fixedExecution) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
+      let directSettled = () => {}; const settledDirect = new Promise<void>((resolve) => { directSettled = resolve; }); const locked = bot && store.taskByThread(bot.id, event.threadId); const fixedExecution = locked?.professionalTask ? locked.professionalTask.state === "running" : Boolean(locked?.nativeExecution); if (failed && bot && !fixedExecution && !coordinator.assignerOf(event.threadId)) continueAfterLimit.turnStopped(bot.id, event.threadId, facts); const resumeWait = !fixedExecution && failed && bot && held === "signed-out" && event.unsent && ownRequest(directRequestOwners.get(event.threadId), event.turnId, internal) ? signInWait(store, bot.id, event.threadId, directRequestOwners.get(event.threadId)?.messageId, turnTriggers.get(event.threadId), Date.now()) : null; if (failed && bot && !fixedExecution) { const settledAll = Promise.all([settledDirect, directTurnDispatchClaims.released(event.threadId)]); const switched = quotaSwitch.turnFailed(bot, event, internal, settledAll); if (resumeWait) void Promise.all([settledAll, switched]).then(() => signInResume.waiting(resumeWait)); }
       else if (bot && event.ok) { quotaSwitch.turnSucceeded(bot, event.threadId); setupRecovery.succeeded(bot.id, event.threadId, { replayed, stopped }); }
       if (bot && event.ok && !stopped && completedTurnId && !routineRun && !coordinator.assignerOf(event.threadId)) askCards.ownQuestion(bot.id, event.threadId, completedTurnId);
       const lastReported = turnUsage.get(event.threadId);
@@ -7596,16 +7596,17 @@ async function beginTurn(
       },
     };
   }
-  const planned = store.taskByThread(botId, threadId)?.nativeExecution;
-  const professional = store.taskByThread(botId, threadId)?.professionalTask;
+  const executionTask = store.taskByThread(botId, threadId);
+  const professional = executionTask?.professionalTask?.state === "running" ? executionTask.professionalTask : undefined;
+  const planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
   const lockedExecution = Boolean(planned || professional);
   if (planned) {
     // Planned execution uses the stored selection, not ordinary chat model healing or quota failover.
-    const selected = store.taskByThread(botId, threadId)?.modelSelection;
+    const selected = executionTask?.modelSelection ?? profile.modelSelection;
     if (!sameModelSelection(selected, planned.selection) || threadModelGivingWay(botId, threadId))
       throw Object.assign(new Error("The planned execution model changed or is unavailable. Create a new execution plan."), { status: 409, code: "execution_selection_changed" });
   } else if (professional) {
-    const selected = store.taskByThread(botId, threadId)?.modelSelection;
+    const selected = executionTask?.modelSelection ?? profile.modelSelection;
     if (!sameModelSelection(selected, professional.selection) || threadModelGivingWay(botId, threadId)) {
       throw Object.assign(new Error("professional_model_unavailable"), { status: 409, code: "professional_model_unavailable" });
     }
