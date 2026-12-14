@@ -203,6 +203,8 @@ export function classifyError(err: FailureInput, provider: { openAi?: boolean } 
   const terminalText = terminalPatternText(text);
   // A surrounding HTTP 5xx/429 must not replay a provider safety block.
   if (isProviderSafetyBlock(text)) return { transient: false, reason: "provider_safety" };
+  // The gateway has already exhausted its account pool; resending immediately only repeats its failover.
+  if (/\bno healthy (?:[\w-]+ )?(?:OAuth )?account is currently available\b/i.test(text)) return { transient: false, reason: "provider_pool_unavailable" };
   if (err && "exitCode" in err) {
     const { exitCode: code } = err;
     if (code !== null && code < 0) return { transient: false, reason: "interrupted" };

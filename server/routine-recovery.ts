@@ -112,6 +112,7 @@ export function classifyRoutineFailure(failure: string, facts: RoutineFailureFac
   if (facts.stalled) return { kind: "retry", cause: "stalled" };
   const engine = engineFailureKind(failure);
   const { reason, transient } = classifyError({ text: failure });
+  if (reason === "provider_pool_unavailable") return { kind: "final" };
   if (facts.trialCredit || (engine === "credits" && !facts.limit)) return { kind: "owner", cause: "credits" };
   if (facts.limit || facts.limitResetsAt || facts.stopReason === "quota" || engine === "usage_limit") {
     return { kind: "owner", cause: "usage_limit", ...(facts.limitResetsAt ? { resetsAt: facts.limitResetsAt } : {}) };

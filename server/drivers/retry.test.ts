@@ -17,6 +17,7 @@ describe("classifyError", () => {
 
   it.each([
     ["HTTP 503: invalid API key for account 400", "auth"],
+    ["upstream HTTP 503: No healthy Grok OAuth account is currently available", "provider_pool_unavailable"],
     ["HTTP 429: weekly limit reached; retry after 400 seconds", "quota"],
     ["HTTP 503: upstream returned HTTP 401", "auth"],
     ["(status 503 Service Unavailable: upstream returned HTTP 401)", "auth"],

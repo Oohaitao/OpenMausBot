@@ -1,3 +1,4 @@
+import { classifyError } from "../drivers/retry.ts";
 import { failedTurnTool } from "../../shared/failed-turn.ts";
 import { admit } from "../admission.ts";
 import { engineMemory, memoryStopped } from "../engine-memory.ts";
@@ -279,6 +280,8 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
   function reportIncident(input: { kind: IncidentKind; bot: BotRecord; threadId: string; detail: string; failure?: string; facts?: RoutineFailureFacts; notified?: boolean }): void {
     const { bot, threadId } = input;
     if (deps.quietThread?.(bot.id, threadId)) return;
+    // The failed turn already shows this gateway error; a Chief cannot restore the provider account pool by retrying.
+    if (input.kind === "failed" && classifyError({ text: input.failure ?? input.detail }).reason === "provider_pool_unavailable") return;
     const task = store.taskByThread(bot.id, threadId);
     if (deps.assignerOf(threadId)) return;
     const group = store.groupByThread(threadId);

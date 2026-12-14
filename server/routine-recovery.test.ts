@@ -98,6 +98,7 @@ describe("classifyRoutineFailure", () => {
     ["xAI hit a rate limit (HTTP 429). Wait a minute, then run it again.", {}, { kind: "retry", cause: "rate_limited" }],
     ["Claude is overloaded right now (HTTP 529). This is usually temporary, so try again in a few minutes.", {}, { kind: "retry", cause: "provider" }],
     [ROUTING, {}, { kind: "retry", cause: "provider" }],
+    ["upstream HTTP 503: No healthy Grok OAuth account is currently available", {}, { kind: "final" }],
     [SIGNED_OUT, { setup: true, stopReason: "auth_required" }, { kind: "owner", cause: "signed_out" }],
     ["workspace routing discovery unauthorized (401)", {}, { kind: "owner", cause: "signed_out" }],
     [codexSignInExpired("workspace routing discovery unauthorized (401)"), {}, { kind: "owner", cause: "signed_out" }],
