@@ -122,7 +122,8 @@ it("learns actual local syntax checks without capturing external or failed opera
   const cwd="/task/source";
   const call=(id:string,command:string,ok=true)=>({id,role:"bot",kind:"activity",tool:{name:"exec_command",itemId:id,ok,input:JSON.stringify({command,cwd})}});
   const messages=[{id:"u",role:"user",kind:"text",text:"/learn workflow check source syntax"},
-    call("a","/bin/bash -lc 'node --check first.mjs'"),call("b","node --check second.mjs"),
+    call("a","/bin/bash -lc 'node --check first.mjs'"),call("b","/bin/bash -c 'node --check second.mjs'"),
+    call("compound","/bin/bash -c 'node --check third.mjs && echo done'"),
     call("c","node --check broken.mjs",false),call("d","git push origin main"),call("e","node --check ../other.mjs")];
   const saved=learnLocalWorkflow({messages,botIds,origin:bot,name:"source-checks",summary:"Check source syntax",cwd,root});
   if("error" in saved)throw new Error(saved.error);

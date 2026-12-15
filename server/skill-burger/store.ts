@@ -180,8 +180,8 @@ function observedLocalCommands(messages:readonly RunMessage[],cwd:string):string
   return burgerLayers(observed).flatMap(layer=>{
     if(layer.kind!=="shell"||layer.where!=="bot"||layer.replay!=="exact"||layer.args?.cwd!==cwd)return [];
     const raw=String(layer.args.command??"").trim();
-    const command=raw.replace(/^\/bin\/(?:ba)?sh -lc "([^"\n]+)"$/,"$1")
-      .replace(/^\/bin\/(?:ba)?sh -lc '([^\n]+)'$/,"$1").replaceAll("'\\''","'");
+    const command=raw.replace(/^\/bin\/(?:ba)?sh -l?c "([^"\n]+)"$/,"$1")
+      .replace(/^\/bin\/(?:ba)?sh -l?c '([^\n]+)'$/,"$1").replaceAll("'\\''","'");
     return [command];
   });
 }
