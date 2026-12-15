@@ -1,10 +1,17 @@
 from unittest import TestCase
 
-from services.research_role_replay import expand_legacy_pool
+from services.research_role_replay import expand_legacy_pool, memory_exposure
 from services.evidence_hash import digest
 
 
 class ReplayEvidenceTest(TestCase):
+    def test_exposure_is_distinct_from_availability_or_adoption(self):
+        self.assertEqual(memory_exposure({'memory_count':1})['MEDIUM_TERM']['shown'], 0)
+        step = {'shown': {'one':'MEDIUM_TERM', 'two':'MEDIUM_TERM'},
+                'usage': [{'memory_id':'one', 'use':'rejected'}]}
+        result = memory_exposure({'recall': {'select':step, 'decide':step}})
+        self.assertEqual(result['MEDIUM_TERM'], {'shown':2, 'rejected':1, 'adopted':0, 'cited':0})
+
     def test_nested_factor_groups_are_part_of_the_original_digest(self):
         factors = {'columns':['name','value'], 'data':[['first',0],['next',None]]}
         raw = {'total_count':1, 'candidates':[{'factor_evidence':{'factors':factors}}]}

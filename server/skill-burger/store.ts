@@ -229,24 +229,28 @@ const metricTail=" | {count:length,min:min,max:max,sum:add,mean:(if length>0 the
 const metricQuery=(path:string,field:string)=>path+" | map(."+field+" | numbers)"+metricTail;
 const groupQuery=(path:string,field:string)=>path+" | group_by(."+field+") | map({value:.[0]."+field+",count:length})";
 
-export function observedReportProfile(messages:readonly RunMessage[],cwd:string):boolean {
+function completeReportProfile(commands: readonly string[], exact = false): boolean {
   const records=new Map<string,Set<string>>();
-  for(const command of observedLocalCommands(messages,cwd)){
+  for(const command of commands){
     const match=new RegExp("^jq -ce '([^']+)' ("+reportFile+")$").exec(command);
-    if(!match)continue;
+    if(!match) { if (exact) return false; continue; }
     const [,query,file]=match;
     const path=new RegExp("^("+reportPath+") \\| ").exec(query!)?.[1];
-    if(!path)continue;
+    if(!path) { if (exact) return false; continue; }
     const field=new RegExp("\\.("+reportField+")").exec(query!.slice(path.length))?.[1];
     const operation=query===path+" | length"?"count":
       field&&query===metricQuery(path,field)?"metric":
       field&&query===groupQuery(path,field)?"group":null;
-    if(!operation)continue;
+    if(!operation) { if (exact) return false; continue; }
     const key=file+"::"+path;
     const kinds=records.get(key)??new Set<string>();
     kinds.add(operation);records.set(key,kinds);
   }
-  return [...records.values()].some(kinds=>kinds.size===3);
+  return (!exact || (commands.length === 3 && records.size === 1)) && [...records.values()].some(kinds=>kinds.size===3);
+}
+
+export function observedReportProfile(messages:readonly RunMessage[],cwd:string):boolean {
+  return completeReportProfile(observedLocalCommands(messages,cwd));
 }
 
 export function reportProfileWorkflow():Workflow {
@@ -286,10 +290,16 @@ export function repairLocalWorkflow(input:{name:string;version:string;messages:r
   const root=input.root??skillsLibraryRoot();
   const saved=listWorkflowSkills(root).find(skill=>skill.name===input.name&&skill.botId===input.origin);
   const old=readWorkflowSkill(input.name,root);
-  if(!saved||saved.sha256!==input.version||!old)return {error:"Only the original Agent's current learned source-check workflow may be repaired."};
+  if(!saved||saved.sha256!==input.version||!old)return {error:"Only the original Agent's current workflow revision may be repaired."};
   const family=legacySourceFamily(old.workflow);
-  if(!family||!learnedSourceFamily(input.messages,input.cwd,family))return {error:"The actual successful checks must establish a correction to the same legacy source-check family."};
-  return replaceWorkflowSkill({name:input.name,sha256:input.version,workflow:sourceCheckWorkflow(family),root});
+  const commands = old.workflow.steps.map(step =>
+    step.kind === "shell" && step.where === "bot" && !step.cwd && !step.stdin && !step.when && !step.check ? step.run : "");
+  const workflow = family && learnedSourceFamily(input.messages,input.cwd,family)
+    ? sourceCheckWorkflow(family)
+    : !Object.keys(old.workflow.args).length && completeReportProfile(commands, true) && observedReportProfile(input.messages,input.cwd)
+      ? reportProfileWorkflow() : null;
+  if (!workflow) return { error: "Repair needs successful local checks of the same source or JSON report method." };
+  return replaceWorkflowSkill({name:input.name,sha256:input.version,workflow,root});
 }
 
 /** Undo or remove: takes away the copy with this hash, so it never removes one someone changed since. */

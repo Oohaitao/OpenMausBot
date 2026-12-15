@@ -97,6 +97,7 @@ export interface AcpConfig {
 
 /** Per-CLI specifics plugged into the shared ACP runtime; `askTool` is the native tool `questionRequests` come from. */
 export interface AcpSupport extends AcpDriverHooks, QuietHints {
+  professionalFollowUp?(turn: SendTurnInput, signal: AbortSignal): Promise<import("../../professional-task.ts").ProfessionalInferenceResult>;
   questionRequests?: Readonly<Record<string, AcpQuestionRequest>>; askTool?: string; /** No approval requests: This computer only on a Full access turn. */ localComputerFullAccessOnly?: boolean;
   /** Verified native catalog parameters, applied before both new and restored sessions. */
   toolScopeSessionParams?(turn: SendTurnInput, initializeResult: unknown, hasMcp: boolean,
@@ -863,6 +864,33 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         }
         const { threadId } = turn;
         if (active.has(threadId) && active.get(threadId) !== retry) throw new Error("a turn is already running on this thread");
+        if (turn.guestConfined || turn.professionalQuestion !== undefined) {
+          // Never fall back to an ordinary ACP session for external input.
+          const answer = support.professionalFollowUp;
+          if (!answer || !turn.guestConfined || !turn.professionalQuestion || retry) throw new Error("Confined turn unavailable");
+          const turnId = newId();
+          const abort = new AbortController();
+          const stop = () => abort.abort();
+          active.set(threadId, { turnId, stop, interrupt: stop, asks: new Map() });
+          emit({ ...base(threadId, turnId), type: "turn.started" });
+          const run = async () => {
+            await turn.engineAdmission?.("process");
+            abort.signal.throwIfAborted();
+            return answer(turn, abort.signal);
+          };
+          void run().catch((): import("../../professional-task.ts").ProfessionalInferenceResult =>
+            ({ text: "", error: "professional_native_execution_failed" })).then(({ text, error, usage }) => {
+            if (active.get(threadId)?.turnId !== turnId) return;
+            active.delete(threadId);
+            const cancelled = abort.signal.aborted;
+            if (usage) emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...usage });
+            if (!cancelled && error) emit({ ...base(threadId, turnId), type: "runtime.error", message: error });
+            if (!cancelled && !error) emit({ ...base(threadId, turnId), type: "item.completed", itemType: "assistant_text", text });
+            emit({ ...base(threadId, turnId), type: "turn.completed", ok: cancelled || !error, cost: null,
+              stopReason: cancelled ? "cancelled" : error ? "failed" : "end_turn", usage });
+          });
+          return { turnId };
+        }
         const turnConfig = turn.approvalMode === undefined
           ? config
           : { ...config, fullAuto: turn.approvalMode === "full" && supportsApprovalMode(DRIVER_KIND, "full") };

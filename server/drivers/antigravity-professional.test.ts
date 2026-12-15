@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { existsSync, readFileSync } from "node:fs";
-import { antigravityProfessionalArgs, antigravityProfessionalSettings, runAntigravityProfessional } from "./antigravity-professional.ts";
+import { answerProfessionalQuestion, antigravityProfessionalArgs, antigravityProfessionalSettings, runAntigravityProfessional } from "./antigravity-professional.ts";
 import type { ProfessionalInferenceInput } from "../professional-task.ts";
 import type { spawnCli, killCliTree } from "../procs.ts";
 
@@ -37,6 +37,21 @@ async function run(events: unknown[], code=0) {
 }
 
 describe("Antigravity experimental native inference",()=>{
+  it("continues a confined text question from the transcript alone without reopening a native session", async () => {
+    const turn = { threadId: "follow", model: request.model, variant: "low", guestConfined: true,
+      professionalQuestion: "UTC?", text: "private host annotation", system: "owner profile",
+      transcript: [{ role: "assistant" as const, text: "SGT 05:26:50" }] };
+    const run = vi.fn(async (_input: typeof request) => ({ text: '{"answer":"21:26:50"}', usage: { input: 8, output: 3 } }));
+    expect(await answerProfessionalQuestion(turn,run)).toEqual({ text: "21:26:50", usage: { input: 8, output: 3 } });
+    expect(run.mock.calls[0]![0]).toMatchObject({ model: request.model, reasoningEffort: "low", messages: [
+      { role: "system" }, { role: "assistant", content: "SGT 05:26:50" }, { role: "user", content: "UTC?" },
+    ] });
+    expect(JSON.stringify(run.mock.calls[0])).not.toMatch(/private host|owner profile/);
+    await expect(answerProfessionalQuestion({ ...turn, guestConfined: false },run)).rejects.toThrow();
+    await expect(answerProfessionalQuestion({ ...turn, professionalQuestion: undefined },run)).rejects.toThrow();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(await answerProfessionalQuestion(turn,async () => ({ text: '{"other":"invalid"}' }))).toMatchObject({ text: "", error: "professional_invalid_json" });
+  });
   it("uses exact model, schema and session-only deny rules",()=>{
     const settings=antigravityProfessionalSettings();
     expect(settings.permissions.deny).toEqual(["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","unsandboxed(*)","mcp(*)"]);

@@ -144,7 +144,9 @@ export interface SendTurnInput {
   /** The engine's own picture tools are off for this turn: no person's message started it, or the bot has Images off.
    * A driver whose engine makes pictures under the person's sign-in turns that tool off. */
   noEngineImages?: true;
-  /** A guest turn: no shell or command execution, no reads outside its folder. Sent only to drivers whose guestTurns is "confined". */
+  /** Restricted professional follow-ups carry the person's question without host notes or native session history. */
+  professionalQuestion?: string;
+  /** No shell or command execution, no reads outside the thread folder. */
   guestConfined?: boolean;
   /** Work from the person's other place while it may not run commands here (server/bot-link/far-side.ts): no shell,
    * command execution or reads outside the working folders, at the level `approvalMode` says (writes in the working
@@ -317,6 +319,8 @@ export interface ProviderAdapter {
     hooks?: boolean;
     /** "confined": sendTurn honours `guestConfined`; absent, a guest turn is refused. */
     guestTurns?: "confined";
+    /** Only completed professional threads, via a separate text-only runtime with all tools denied. */
+    professionalFollowUp?: true;
     /** "meter": `contextTokens` / `contextWindow` are the engine's own report, shown on the context meter but never used to time compaction. */
     contextReading?: "meter";
     /** sendTurn calls `engineAdmission` itself before it starts an engine process or joins one. */

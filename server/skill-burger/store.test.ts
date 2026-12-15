@@ -160,4 +160,15 @@ it("learns a structured report profile only from all three successful operations
   expect(saved.args).toEqual(["reports"]);
   expect(readWorkflowSkill(saved.name,root)?.workflow).toEqual(reportProfileWorkflow());
   expect(learnLocalWorkflow({messages,botIds,origin:bot,cwd,root})).toEqual(saved);
+  const fixed = (name: string, commands: string[]) => {
+    const old = saveWorkflowSkill({ name, origin: bot, botIds, root, workflow: { version: 1, summary: "Fixed report",
+      args: {}, steps: commands.map((run, i) => ({ id: "s" + i, kind: "shell", where: "bot", label: "Report", run })) } });
+    if ("error" in old) throw new Error(old.error);
+    return { name, version: old.sha256, origin: bot, messages, cwd, root };
+  };
+  const old = fixed("fixed-report", [count,metric,group].map(command => command.replace(".replies", ".expenses")));
+  expect(repairLocalWorkflow({ ...old, messages: messages.slice(0,3) })).toHaveProperty("error");
+  expect(repairLocalWorkflow(fixed("mixed-report", [count,metric,group,"echo keep"]))).toHaveProperty("error");
+  expect(repairLocalWorkflow(old)).toMatchObject({ name: old.name, args: ["reports"] });
+  expect(readWorkflowSkill(old.name,root)?.workflow).toEqual(reportProfileWorkflow());
 });

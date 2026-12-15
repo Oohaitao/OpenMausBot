@@ -7675,7 +7675,11 @@ async function beginTurn(
   const toolScope = toolScopeForTurn(bot.id);
   guestDrivenTurns.delete(threadId); linkLimits.begin(threadId, linkSays, instance.driverKind);
   const guestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id, opts?.origin) || botApiThread(threadId);
-  if (guestConfined && instance.adapter.capabilities.guestTurns !== "confined") {
+  const professionalFollowUp = botApiThread(threadId) && task.professionalTask?.state === "completed"
+    && instance.adapter.capabilities.professionalFollowUp && !opts?.automationSource && !opts?.coordination
+    && !opts?.cardContinuation && !opts?.unattended && !opts?.compactOnly && !opts?.commsDepth && !opts?.peerAsk
+    && !resolvedImages.images.length && !resolvedImages.videos.length;
+  if (guestConfined && !professionalFollowUp && instance.adapter.capabilities.guestTurns !== "confined") {
     throw Object.assign(new Error(botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.engineRefusal") : guestEngineRefusal(threadId)), { status: 409, code: "guest_engine" });
   } if (linkSays && instance.adapter.capabilities.guestTurns !== "confined") throw Object.assign(new Error(linkSays.engineRefusal), { status: 409, code: "link_engine" });
   const usesNativeImageInput = instance.adapter.capabilities.nativeImageInput === true;
@@ -8498,6 +8502,7 @@ async function beginTurn(
         approvalModeNow: () => liveApprovalMode(bot, threadId, commsDepth > 0),
         toolScope, ...engineImages.turn(threadId, turnOrigin({ threadId, generation: dispatchClaimId }).kind === "user", bot.toolsOff),
         ...(guestConfined ? { guestConfined: true, confinedWhy: botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.confinedWhy") : confinedWhy(threadId) } : {}),
+        ...(professionalFollowUp ? { professionalQuestion: text } : {}),
         model,
         effort,
         variant,

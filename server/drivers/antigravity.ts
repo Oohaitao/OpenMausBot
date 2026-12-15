@@ -63,7 +63,7 @@ import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./ant
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
 import { augmentedPath } from "../env-path.ts";
 import { killCliTree, spawnCli } from "../procs.ts";
-import { runAntigravityProfessional } from "./antigravity-professional.ts";
+import { answerProfessionalQuestion, runAntigravityProfessional } from "./antigravity-professional.ts";
 import { bundledEngineCatalog } from "../model-manifest/bundled.ts";
 import { currentEngineCatalog } from "../model-manifest/manifest.ts";
 
@@ -378,7 +378,12 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
   async create(input: DriverCreateInput<AcpConfig>): Promise<ProviderInstance> {
     // A rebuilt instance may run another CLI, or the same one after a sign-in made outside MausBot.
     nativeSignIn.forget(input.instanceId);
-    const base = await AcpAntigravityDriver.create(input);
+    const professionalEnabled = process.env.OMB_ANTIGRAVITY_PROFESSIONAL_ENABLED === "1";
+    const driver = professionalEnabled ? createAcpDriver({
+      ...support,
+      professionalFollowUp: (turn, signal) => answerProfessionalQuestion(turn, request => professionalInference(request, signal)),
+    }) : AcpAntigravityDriver;
+    const base = await driver.create(input);
     scheduleAntigravityTempSweep(input.instanceId);
     scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
     // A stopped runtime's unpacked folder can be removed only once it has ended.
@@ -449,30 +454,27 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         done();
       }
     };
+    async function professionalInference(request: import("../professional-task.ts").ProfessionalInferenceInput, signal?: AbortSignal):
+      Promise<import("../professional-task.ts").ProfessionalInferenceResult> {
+      try {
+        const { runtime, profile } = await runtimeAndProfile();
+        if (runtime.harnessPath !== null) return { text: "", error: "professional_native_runtime_unverified" };
+        const option = base.models.options.find(item => item.id === request.model);
+        if (!option || option.orgBlocked || option.needsCliUpdate) return { text: "", error: "professional_model_unavailable" };
+        if (request.reasoningEffort !== undefined && !option.variants?.some(variant => variant.id === request.reasoningEffort))
+          return { text: "", error: "professional_effort_unavailable" };
+        await nativeSignOutDone(input.instanceId);
+        return await runAntigravityProfessional({ spawn: spawnCli, kill: killCliTree, cli: runtime.executablePath,
+          env: profile.environment, request, signal, onProcess: tracked(input.instanceId) });
+      } catch { return { text: "", error: "professional_native_execution_failed" }; }
+    }
     return {
       ...base,
-      // The native structured stream verifies strict permissions, pinned model and terminal evidence; Classic ACP has no such stream.
-      ...(process.env.OMB_ANTIGRAVITY_PROFESSIONAL_ENABLED === "1" ? {
-        professionalExecutionMode: "native" as const,
-        professionalInference: async (request: import("../professional-task.ts").ProfessionalInferenceInput) => {
-          try {
-            const {runtime,profile}=await runtimeAndProfile();
-            if(runtime.harnessPath!==null)
-              return {text:"",error:"professional_native_runtime_unverified"};
-            const option = base.models.options.find(option => option.id === request.model);
-            if(!option || option.orgBlocked || option.needsCliUpdate)
-              return {text:"",error:"professional_model_unavailable"};
-            if(request.reasoningEffort !== undefined && !option.variants?.some(variant => variant.id === request.reasoningEffort))
-              return {text:"",error:"professional_effort_unavailable"};
-            await nativeSignOutDone(input.instanceId);
-            return await runAntigravityProfessional({spawn:spawnCli,kill:killCliTree,cli:runtime.executablePath,
-              env:profile.environment,request,onProcess:tracked(input.instanceId)});
-          }catch{return {text:"",error:"professional_native_execution_failed"};}
-        },
-      } : {}),
+      ...(professionalEnabled ? { professionalExecutionMode: "native" as const, professionalInference } : {}),
       adapter: {
         ...base.adapter,
-        sendTurn: async (turn) => base.adapter.sendTurn(stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
+        sendTurn: async (turn) => base.adapter.sendTurn(turn.guestConfined ? turn :
+          stageAntigravitySkills(turn, antigravityProfileDirectory(input.instanceId))),
       },
       get models() {
         return base.models;

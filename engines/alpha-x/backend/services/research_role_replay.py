@@ -278,6 +278,22 @@ def memory_variant(items, references, *, use_memory, exclude_layer):
     return kept, [ref for ref in references if ref not in hidden]
 
 
+def memory_exposure(arm):
+    """Count distinct IDs per arm. Reusing one memory at two steps is still one exposure."""
+    shown, uses = {}, {}
+    for step in arm.get('recall', {}).values():
+        shown.update(step['shown'])
+        for entry in step['usage']:
+            uses.setdefault(entry['memory_id'], set()).add(entry['use'])
+    result = {}
+    for layer in LAYERS:
+        ids = {key for key, value in shown.items() if value == layer}
+        result[layer] = {'shown': len(ids), **{
+            use: sum(use in uses.get(key, ()) for key in ids) for use in ('cited', 'adopted', 'rejected')
+        }}
+    return result
+
+
 def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
     """A/B/C receive one immutable scope and equal caps. Results are proposals only."""
     result = {'frame': frame, 'memory': use_memory, 'budget_per_arm': token_budget, 'arms': {},
@@ -368,9 +384,13 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
                 raise ValueError('REPLAY_MODEL_CHANGED')
             parsed = schema.model_validate(answer).model_dump()
             shown = {item['memory_id']:item['memory_layer'] for item in inputs.get('memory',{}).get('items',[])}
-            if not {i['memory_id'] for i in parsed.get('memory_usage',[])} <= shown.keys():
+            usage = parsed.get('memory_usage', [])
+            claims = {item['memory_id'] for item in usage}
+            if len(usage) != len(claims) or not claims <= shown.keys():
                 raise ValueError('REPLAY_REFERENCE_NOT_FROZEN')
-            summary.setdefault('recall',{})[step] = {'shown':shown, 'usage':parsed.get('memory_usage',[])}
+            cited = shown.keys() & set(parsed.get('supporting_evidence', []))
+            summary.setdefault('recall',{})[step] = {'shown':shown, 'usage':[
+                *usage, *({'memory_id': key, 'use': 'cited'} for key in sorted(cited - claims))]}
             return parsed
 
         try:
@@ -418,7 +438,10 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
                 summary['tokens'] = None
         finally:
             summary['elapsed_ms'] = int((time.monotonic() - started) * 1000)
+            summary['memory_exposure'] = memory_exposure(summary)
     arms = result['arms'].values()
+    result['exposed_layers'] = [layer for layer in LAYERS if any(
+        not arm.get('error') and arm['memory_exposure'][layer]['shown'] for arm in arms)]
     result.update(model=selection, frozen_at=int(time.time()), state='INCOMPLETE' if any(r.get('error') for r in arms)
                   else 'MODEL_UNCONFIRMED' if any(r.get('model_unconfirmed') for r in arms)
                   else 'AWAIT_INDEPENDENT_OUTCOMES')
