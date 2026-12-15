@@ -13,6 +13,8 @@ class CycleEvidenceTest(TestCase):
             self.assertFalse(row['judgment'])
         failed = {'status': 'BLOCKED', 'reason': 'CYCLE_AGENT_FAILED', 'agent_error': 'PROFESSIONAL_NATIVE_ROUTE_TIMEOUT'}
         self.assertEqual(classify_cycle(failed)['kind'], 'MODEL_TIMEOUT')
+        limited = classify_cycle({**failed, 'agent_error': 'PROFESSIONAL_USAGE_LIMIT'})
+        self.assertEqual(limited, {'kind': 'USAGE_LIMIT', 'judgment': False})
         self.assertFalse(classify_cycle({'status': 'WAIT', 'reason': 'missing evidence'})['judgment'])
         self.assertEqual(classify_cycle({'status': 'WAIT', 'reason': 'wait', 'agent_run_ids': ['a', 'b']}),
                          {'kind': 'DECISION_WAIT', 'judgment': True})

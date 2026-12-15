@@ -372,7 +372,11 @@ describe("returning", () => {
   it("delivers a prerequisite in the receiving workspace without consuming the parent's receipt", async () => {
     const { files, parent, child } = assigned(setup());
     const { attachment: table, saved } = await attachment("table.csv");
-    files.attached(child.id, table, saved.bytes, saved.sha256);
+    const input = await files.stage([table.path], async () => saved);
+    files.sent(child.id, ANA, input.files);
+    expect(files.attached(child.id, table, saved.bytes, saved.sha256)).toBe(true);
+    expect(files.attached(child.id, table, saved.bytes, saved.sha256)).toBe(true);
+    expect(files.returnCount(child.id)).toBe(1);
     child.status = "completed";
     child.receipt = { assignmentId: child.id, revision: 1, attempt: 1, digest: "first" };
     const chart = node("c1", "cy", "t-cy", { parentId: parent.id, inputs: [child.receipt] });

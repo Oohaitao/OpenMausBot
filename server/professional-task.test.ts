@@ -32,6 +32,7 @@ describe("professional task contract", () => {
     const receipt = professionalReceipt(record, "thread1");
     expect(receipt.timing).toEqual(record.timing);
     expect(professionalSummary(record)).toContain("路由");
+    expect(professionalSummary({ ...record, error: "professional_usage_limit" })).toContain("额度已用尽");
     expect(receipt).not.toHaveProperty("result");
   });
   it("preserves caller JSON through the outside message sanitizer", () => {

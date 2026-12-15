@@ -85,6 +85,7 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
   const refresh = cycle.refresh;
   const kind = cycle.assessment?.kind ?? "";
   const states: Record<string, [string, string]> = {
+    USAGE_LIMIT: [qtr("Model usage limit reached", "模型额度已用尽"), qtr("Wait for quota to reset. Expired decisions will not run.", "等待额度恢复，只处理新窗口，不补发过期决策。")],
     AGENT_FAILURE: [qtr("No decision returned", "未完成判断"), qtr("Check the model service. This cycle is excluded from learning.", "检查模型服务。本轮已排除在判断质量评价之外。")],
     MODEL_TIMEOUT: [qtr("Model timed out", "模型调用超时"), qtr("Wait for fresh data. Late replies will not be used.", "等下一轮新数据，过期回执不参与决策。")],
     RECEIPT_UNKNOWN: [qtr("Awaiting confirmation", "模型回执待核对"), qtr("Check the original task before retrying.", "先核对原任务，避免重复派发。")],

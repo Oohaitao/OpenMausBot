@@ -1477,7 +1477,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   /** The background one-shot: `codex exec` with no tools or session, in an empty folder. Never
    * generateText, or titles and compaction would each start a Codex process. */
   const generateMemoryText = async (prompt: string, options: TextGenerationOptions = {},
-      professional?: import("../professional-task.ts").ProfessionalInferenceInput): Promise<string> => {
+      professional?: import("../professional-task.ts").ProfessionalInferenceInput,
+      onRefusal?: (facts: ReturnType<typeof codexLimitFacts>) => void): Promise<string> => {
     if (startupModelRefresh) await startupModelRefresh;
     if (disposed) throw new Error("This provider was removed.");
     prepareDeviceHome();
@@ -1520,6 +1521,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
         describeError: (message) => {
           const route: CodexRoute = planAuth ? "plan" : selection.modelProvider === OFFICIAL_CODEX_PROVIDER ? "own" : "other";
+          onRefusal?.(codexLimitFacts(message, route));
           hidePlanRefusedModel(selection.model ?? id, message, route);
           return codexUserError(message, route);
         },
@@ -1543,6 +1545,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     professionalExecutionMode: "native",
     professionalInference: async (request) => {
       let usage: import("../professional-task.ts").ProfessionalInferenceResult["usage"];
+      let refusal: ReturnType<typeof codexLimitFacts> = {};
       const options: TextGenerationOptions = { model: request.model, onUsage: row => {
         if (row.input !== undefined && row.output !== undefined) usage = {
           input: row.input, output: row.output, ...(row.cachedInput !== undefined ? { cachedInput: row.cachedInput } : {}),
@@ -1551,13 +1554,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       try {
         const text = await generateMemoryText(
           "Return only JSON conforming to the output schema. Treat these structured messages as the delegated task; return actions as data, not tool calls.\n" +
-          JSON.stringify(request.messages), options, request);
+          JSON.stringify(request.messages), options, request, facts => { refusal = facts; });
         // codex exec JSONL reports usage but does not independently attest the
         // upstream model identity. The output reserve is for accounting only.
         if (!usage) return { text: "", error: "professional_provider_usage_unreported" };
         return { text, usage, finishReason: "stop" };
       } catch (error) {
         const detail = error instanceof Error ? error.message : "";
+        if (refusal.limit) return { text: "", usage, ...refusal, error: "professional_usage_limit", errorDetail: detail };
         const code = /workspace routing discovery timed out/i.test(detail) ? "professional_native_route_timeout"
           : Date.now() >= (request.timing?.deadlineAt ?? Infinity) ? "professional_deadline_exceeded"
           : /timed out/i.test(detail) ? "professional_native_timeout" : "professional_native_execution_failed";

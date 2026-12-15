@@ -592,7 +592,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           // provider receipt. Transcript materialization is secondary.
           const next: ProfessionalTaskRecord = {
             ...current, routedModel: request.expected_model, actualModel: result.actualModel,
-            timing: { ...timing, finishedAt: Date.now() },
+            timing: { ...timing, finishedAt: Date.now(), ...(result.limitResetsAt ? { limitResetsAt: result.limitResetsAt } : {}) },
             finishReason: result.finishReason, terminalUsage: result.usage,
             usageScope: result.usageScope, providerTurnCount: result.providerTurnCount,
             state: "failed",

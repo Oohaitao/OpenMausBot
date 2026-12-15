@@ -57,7 +57,9 @@ def classify_cycle(cycle):
     reason, status = cycle.get('reason'), cycle.get('status')
     failure = str(cycle.get('agent_error') or reason or '').upper()
     counts = cycle.get('candidate_counts') or cycle.get('counts') or {}
-    if 'TIMEOUT' in failure or 'DEADLINE_EXCEEDED' in failure or 'RUNTIME_BUDGET_EXCEEDED' in failure:
+    if 'PROFESSIONAL_USAGE_LIMIT' in failure:
+        kind = 'USAGE_LIMIT'
+    elif 'TIMEOUT' in failure or 'DEADLINE_EXCEEDED' in failure or 'RUNTIME_BUDGET_EXCEEDED' in failure:
         kind = 'MODEL_TIMEOUT'
     elif 'UNCERTAIN' in failure or 'RECEIPT_UNRESOLVED' in failure:
         kind = 'RECEIPT_UNKNOWN'

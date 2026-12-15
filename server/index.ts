@@ -9574,7 +9574,15 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
     }
     assertWithinBudget(cfg, DATA_DIR);
     usageCapGate.assertTurn(botId, false, threadLanguage(threadId));
+    const sharedEngine = !runsOnOwnSubscription(selection.instanceId);
+    const held = sharedEngine ? limitTakeover.holdOn(selection) : null;
+    if (held && held.scope !== "signed-out") {
+      return { text: "", error: "professional_usage_limit", providerTurnCount: 0, usage: { input: 0, output: 0 },
+        limitResetsAt: held.resetsAt };
+    }
     const result = await instance.professionalInference(input);
+    if (sharedEngine && result.limit === "engine") limitClock.noteLimit(selection.instanceId, result.limitResetsAt);
+    if (sharedEngine && result.limit === "model") limitTakeover.holdModel(selection, result.limit, result.limitResetsAt);
     if (result.usage) {
       store.addTaskUsage(botId, threadId, { ...result.usage, costUsd: null });
       bookTurnUsage({ botId, botName: bot.name, threadId, instanceId: selection.instanceId,

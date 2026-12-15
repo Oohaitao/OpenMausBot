@@ -189,7 +189,8 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
         const { attachment } = saved;
         if (attachment.kind === "audio") throw statusError(415, `files: ${path} cannot be passed. Nothing was sent.`);
         if (saved.fresh) fresh.push(attachment.path);
-        files.push({ kind: attachment.kind, path: attachment.path, name: attachment.name || basename(path), mime: attachment.mime, bytes: saved.bytes });
+        files.push({ kind: attachment.kind, path: attachment.path, name: attachment.name || basename(path), mime: attachment.mime,
+          bytes: saved.bytes, ...(saved.sha256 ? { sha256: saved.sha256 } : {}) });
       }
       if (total(files) > HANDOFF_BYTES_PER_MESSAGE) {
         throw statusError(413, `files: these are ${sized(total(files))} together; one message carries at most ${megabytes(HANDOFF_BYTES_PER_MESSAGE)}. Nothing was sent.`);
@@ -243,12 +244,13 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     const node = assignmentId ? deps.node(assignmentId) : undefined;
     if (!node?.parentId || node.status !== "running" || node.invalidatedBy || node.supersededBy ||
       node.mode === "notify" || node.reply === "none" || attachment.kind === "audio") return false;
+    // A content-addressed input may itself be the deliverable. Only an earlier return counts as its receipt.
+    const batch = batchOf(node.id, "returned");
+    if (batch?.files.some((passed) => passed.path === attachment.path)) return true;
     const all = carried(node.id);
-    if (all.some((passed) => passed.path === attachment.path)) return true;
     if (all.length >= HANDOFF_FILES_PER_ASSIGNMENT || total(all) + bytes > HANDOFF_BYTES_PER_ASSIGNMENT) return false;
     if (reserveDay(node.botId, 1, bytes)) return false;
     const passed: PassedFile = { kind: attachment.kind, path: attachment.path, name: attachment.name || basename(attachment.path), mime: attachment.mime, bytes, ...(sha256 ? { sha256 } : {}) };
-    const batch = batchOf(node.id, "returned");
     if (batch) batch.files.push(passed);
     else load().batches.push({ assignmentId: node.id, way: "returned", from: { botId: node.botId, name: deps.botName(node.botId) ?? "Teammate" }, files: [passed], at: now() });
     save();

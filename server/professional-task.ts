@@ -182,6 +182,7 @@ export type ProfessionalTiming = {
   spawnedAt?: number;
   firstEventAt?: number;
   firstResponseAt?: number;
+  limitResetsAt?: number;
   finishedAt?: number;
   reconnects?: number;
 };
@@ -198,6 +199,8 @@ export interface ProfessionalInferenceInput {
 
 export interface ProfessionalInferenceResult {
   text: string;
+  limit?: "engine" | "model";
+  limitResetsAt?: number;
   actualModel?: string;
   finishReason?: string;
   usage?: { input: number; output: number; cachedInput?: number };
@@ -374,6 +377,7 @@ export function professionalTitle(request: ProfessionalRequest): string {
 /** Chat shows a short business projection. The verified JSON remains available through the original receipt. */
 export function professionalSummary(record: ProfessionalTaskRecord): string {
   const name = taskNames[record.role];
+  if (record.error === "professional_usage_limit") return name + "未完成 · 模型额度已用尽，恢复后仅处理新任务。";
   if (record.error === "professional_native_route_timeout") return name + "未完成 · 模型服务路由连接超时，未取得判断。";
   if (record.error === "professional_deadline_exceeded") return name + "未完成 · 已超过本轮截止时间，不采用迟到结果。";
   if (record.error === "professional_native_timeout") return name + "未完成 · 模型调用超时，未取得有效结果。";
