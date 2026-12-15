@@ -7940,8 +7940,10 @@ async function beginTurn(
       const integrations: NonNullable<Parameters<typeof instance.adapter.sendTurn>[0]["integrations"]> = {};
       let browser: Awaited<ReturnType<typeof browserIntegration>> = null;
       const skills = availableSkills(), phoneOffered = HAS_USB_PORT && usbPhoneOffered(instance, skills) && !proactive.fence.confines(threadId) && !botApiThread(threadId);
+      const assignment = opts?.coordination && coordinator.node(opts.coordination.id);
+      const skillRequest = assignment ? [assignment.text, assignment.doneWhen].filter(Boolean).join("\n") : providerText;
       const selectedSkills = selectBundledSkills(
-        providerText,
+        skillRequest,
         [
           ...(phoneOffered ? ["phoneMcp"] : []),
           ...(skillAuthoring ? ["skillAuthoring"] : []),
@@ -7967,7 +7969,7 @@ async function beginTurn(
       const skillInstructions = renderSkillInstructions(selectedSkills, {
         includeRoot: worksInWorkspace,
       });
-      const packagePlaybooks = installedPlaybookInstructions(providerText, bot.playbooks);
+      const packagePlaybooks = installedPlaybookInstructions(skillRequest, bot.playbooks);
       // A legacy task with a live provider session pins to null, since moving it breaks resume; a Cloud guest's conversation pins its own private folder.
       const pinnedCwd =
         privateWorkspace
@@ -8404,8 +8406,11 @@ async function beginTurn(
       // history and team details on personal turns without enabling the name-changing bridge.
       const compactNative = integrations.agents && toolScope === undefined && agentsToolBridgeEnabled(cfg) &&
         (engine.driverKind === "antigravityAgent" || engine.driverKind === "codex");
-      const lean = !CLOUD_TEAM && !CLOUD_HOME && !HOSTED_WORKSPACE && !automated && !apiFenced && !confined &&
-        !coordinationNode && !professional && !tagged.length && (Boolean(compactNative) || agentsToolBridged(integrations.agents));
+      const personal = !CLOUD_TEAM && !CLOUD_HOME && !HOSTED_WORKSPACE && !apiFenced && !confined && !professional &&
+        (Boolean(compactNative) || agentsToolBridged(integrations.agents));
+      const lean = personal && !automated && !coordinationNode && !tagged.length;
+      const compactGuidance = lean || (personal && coordinationNode?.origin?.kind === "user" &&
+        !coordinationNode.groupId && !opts?.automationSource && !opts?.unattended);
       setup.lap("sync"); const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
@@ -8454,7 +8459,7 @@ async function beginTurn(
         layeredMemoryPart(memoryNotesPrompt(teamHost.layer(bot.id, threadId), { ...memoryOpts, compact: lean }),
           threadNotesPrompt(bot.id, threadId, { ...memoryOpts, scoped: threadScoped(bot.id, threadId) }), teamHost.sharedNotesPrompt(bot.id, threadId)),
         // liveBot predates awaited setup work; an assignment PUT in that window must still reach this prompt.
-        { id: "skills", label: "Skills index", text: lean && !skillInstructions ? "" : privateWorkspace ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance, cwd ?? null)
+        { id: "skills", label: "Skills index", text: compactGuidance && !skillInstructions ? "" : privateWorkspace ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance, cwd ?? null)
           : skillsHost.vmProjectIndex(store.bot(bot.id) ?? bot, threadId, instance, !CLOUD_HOME && !guestConfined && !linkLimited && !confined && computerKind === "vm" && integrations.agents?.env?.OMB_LOCAL_VM === "1" ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined) },
         { id: "skill-instructions", label: "Skill instructions", text: skillInstructions },
         { id: "playbooks", label: "Playbooks", text: packagePlaybooks },
@@ -8462,7 +8467,7 @@ async function beginTurn(
         { id: "automation-reply", label: "Automation reply", text: opts?.automationSource && automationReports.reportsElsewhere(threadId) ? AUTOMATION_REPLY_PROMPT : "" },
         { id: "mentions", label: "Mentions", text: (tagged.length ? `The user named these existing teammates: ${tagged.map(b => `${peerName(b.name)} (${b.id})`).join(", ")}. Use coordinate_bots when their contribution is needed; do not substitute native helper agents for these bots.${commsDepth === 0 && !store.groupByThread(threadId) ? TAGGED_ANSWER_PROMPT : ""}` : "") + placesElsewhere.mentioned(providerText, store.bots, botLink.reaches) },
       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))
-        && (!nativeResearch || part.id === "webhook")), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages"), lean }); setup.lap("prompt");
+        && (!nativeResearch || part.id === "webhook")), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages"), lean: compactGuidance }); setup.lap("prompt");
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile),
         sections: Object.fromEntries(prompt.sections.map(({ id, bytes }) => [id, bytes])) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.

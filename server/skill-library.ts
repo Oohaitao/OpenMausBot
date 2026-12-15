@@ -121,7 +121,12 @@ export function selectBundledSkills(
   capabilities: Iterable<string>,
   skills: readonly BundledSkill[],
 ): BundledSkill[] {
-  const haystack = text.toLowerCase();
+  // Attachment paths contain the product name. Generated UUIDs can also match short terms such as "adb".
+  const haystack = text.toLowerCase()
+    .replace(/<attached-(?:file|image)\s+[^<>\r\n]*\/>/g, " ")
+    .replaceAll(join(DATA_DIR, "attachments").toLowerCase(), " ")
+    .replace(/(?:[\\/]openmausbot)?[\\/]\.openmausbot[\\/]attachments[\\/]/g, " ")
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/g, " ");
   const available = new Set(capabilities);
   return skills.filter(({ manifest }) =>
     manifest.defaultEnabled &&

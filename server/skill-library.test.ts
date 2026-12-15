@@ -48,6 +48,17 @@ describe("bundled skill library", () => {
     }, "/skills/phone-harness")).toThrow(/invalid id/);
   });
 
+  it("ignores attachment metadata and generated IDs while matching the actual request", () => {
+    const skills = loadBundledSkills();
+    const id = "3adb1d34-016c-4575-96cf-abc309f832ab";
+    const tag = '<attached-file path="/var/lib/openmausbot/.openmausbot/attachments/' + id + '.txt" name="dashboard.txt" />';
+    const text = "核对收货数量 " + tag + " 同事回复 C:\\Users\\owner\\.openmausbot\\attachments\\" + id + ".txt " + id;
+    const ids = (request: string) => selectBundledSkills(request, ["phoneMcp"], skills).map((s) => s.manifest.id);
+    expect(ids(text)).toEqual([]);
+    expect(ids("查看 OpenMausBot 设置 " + text)).toEqual(["openmausbot-docs"]);
+    expect(ids("使用 adb 调试 " + text)).toEqual(["phone-harness"]);
+  });
+
   it("loads a user skill without letting a broken sibling disable it", () => {
     const root = mkdtempSync(join(tmpdir(), "openmausbot-skills-"));
     const valid = join(root, "file-expense");
