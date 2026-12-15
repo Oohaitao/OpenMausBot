@@ -238,7 +238,11 @@ describe("a conversation's requests to an OpenAI-compatible model", () => {
     } as SendTurnInput["integrations"];
     for (const text of ["First question", "Second question", "Third question"]) await chat.turn(text, integrations);
     expect(chat.requests).toHaveLength(6);
-    expect(chat.requests.map((request) => JSON.stringify(request.tools).includes("slow_get"))).toEqual(Array(6).fill(true));
+    for (const request of chat.requests) {
+      expect(JSON.stringify(request.tools)).not.toContain("slow_get");
+      expect(JSON.stringify(request.tools)).toContain("mcp_search_tools");
+      expect(JSON.stringify(request.tools)).toContain("slow");
+    }
     expect(changes(chat.requests)).toEqual([]);
   });
 });

@@ -24,7 +24,7 @@ export interface AppTriggerRequestCard {
 }
 
 export interface AppTriggerRequestStore {
-  messagesFor(threadId: string): Array<{ id: string; card?: AppTriggerRequestCard }>;
+  messagesFor(threadId: string): Array<{ id: string; at?: number; card?: AppTriggerRequestCard }>;
   appendMessage(
     threadId: string,
     message: { role: "bot"; kind: "options"; card: AppTriggerRequestCard; from?: { botId: string; name: string; color: string } },

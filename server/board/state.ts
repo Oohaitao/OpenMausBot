@@ -71,7 +71,7 @@ export function boardResult(raw: unknown): string | undefined {
 }
 
 /** Whether `threadId` needing `needs` closes a loop: some need, through its own needs, already needs `threadId`. */
-export function closesCycle(items: readonly BoardItem[], threadId: string, needs: readonly string[]): boolean {
+export function closesCycle(items: readonly Pick<BoardItem, "threadId" | "needs">[], threadId: string, needs: readonly string[]): boolean {
   const byId = new Map(items.map((item) => [item.threadId, item]));
   const seen = new Set<string>();
   const stack = [...needs];

@@ -41,6 +41,8 @@ export interface RuntimeEventBase {
 
 /** Counts, not request contents. Timing starts at driver entry. */
 export interface TurnRequests {
+  /** Coverage of the model sends, including retries. A partial total contains the reported counts only. */
+  usageStatus?: "complete" | "partial" | "unavailable";
   sends: number;
   retries: number;
   bytes: number;
@@ -235,6 +237,8 @@ export type RuntimeEvent = RuntimeEventBase &
       }
     | {
         type: "thread.token-usage.updated"; input: number; output: number; cachedInput?: number;
+        /** The engine reported only active context. Its two placeholder zeros are not a usage receipt. */
+        contextOnly?: true;
         /** What the model's window held on the most recent model call — the
          * whole prompt, cache reads included — and the window's size when the
          * driver knows it. The figure that predicts the next message's cost. */

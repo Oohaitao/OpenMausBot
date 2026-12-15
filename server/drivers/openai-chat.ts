@@ -137,9 +137,10 @@ interface RuntimeOptions<Config> {
 }
 const usageFrom = (usage: CompletionJson["usage"]): Usage | null => {
   const cachedInput = usage?.prompt_tokens_details?.cached_tokens;
-  return usage
-    ? { input: usage.prompt_tokens ?? 0, output: usage.completion_tokens ?? 0,
-        ...(typeof cachedInput === "number" && Number.isFinite(cachedInput) && cachedInput >= 0 ? { cachedInput } : {}) }
+  const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return count(usage?.prompt_tokens) && count(usage?.completion_tokens)
+    ? { input: usage.prompt_tokens, output: usage.completion_tokens,
+        ...(count(cachedInput) ? { cachedInput } : {}) }
     : null;
 };
 
@@ -211,7 +212,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
   };
 
   type TurnStats = NonNullable<Extract<RuntimeEvent, { type: "turn.completed" }>["requests"]>;
-  type Dispatch = { headerContext?: RuntimeHeaderContext; budget?: { sent: number; deadline: number; stats: TurnStats; started: number } };
+  type Dispatch = { headerContext?: RuntimeHeaderContext; budget?: { sent: number; deadline: number; stats: TurnStats; started: number;
+    trace?: import("../usage-trace/input.ts").InputAttempt; serverOf?: (name: string) => string | undefined } };
   const retryDelays = new WeakMap<Error, number>();
 
   const completeOn = async (
@@ -225,6 +227,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     variant?: string, threadId?: string, { onUsage, maxOutputTokens, headerContext, budget }: Pick<TextGenerationOptions, "onUsage" | "maxOutputTokens"> & Dispatch = {},
   ): Promise<Completion> => {
     const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency) : undefined;
+    let measured: { failed?: true } | undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
     // A retry shares the original deadline, even when the provider keeps sending keep-alive frames.
@@ -271,6 +274,44 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
         const items = Array.isArray(body.input) ? body.input : Array.isArray(body.messages) ? body.messages : [];
         const currentUser = items.findLastIndex(item => item?.role === "user");
+        if (budget?.trace) {
+          const trace = budget.trace;
+          const segments: Array<{ source: string; text: string }> = [];
+          if (typeof body.instructions === "string") segments.push({ source: "instructions", text: body.instructions });
+          let attachments = 0;
+          let opaqueReasoning = false;
+          items.forEach((item, index) => {
+            const source = item.role === "system" || item.role === "developer" ? "instructions"
+              : item.role === "tool" || item.type === "function_call_output" ? "tool-result"
+              : index === currentUser ? "prompt" : "history";
+            const content = item.content ?? item.output;
+            if (item.type === "reasoning" || item.encrypted_content !== undefined) opaqueReasoning = true;
+            for (const field of ["reasoning_content", "reasoning", "reasoning_details"]) {
+              const replay = item[field];
+              if (replay == null) continue;
+              if (typeof replay !== "string") opaqueReasoning = true;
+              segments.push({ source: "reasoning-replay", text: typeof replay === "string" ? replay : JSON.stringify(replay) });
+            }
+            if (Array.isArray(content)) {
+              for (const piece of content) {
+                if (typeof piece.text === "string") segments.push({ source, text: piece.text });
+                else attachments++;
+              }
+            } else if (typeof content === "string") segments.push({ source, text: content });
+            if (item.tool_calls || item.type === "function_call") {
+              segments.push({ source: "tool-request", text: JSON.stringify(item.tool_calls ?? item.arguments ?? "") });
+            }
+          });
+          const sentTools = Array.isArray(body.tools) ? body.tools : [];
+          if (sentTools.length) segments.push({ source: "tool-definitions", text: JSON.stringify(sentTools) });
+          const counts = new Map<string, number>();
+          for (const tool of sentTools) {
+            const server = budget.serverOf?.(tool.function?.name ?? tool.name);
+            if (server) counts.set(server, (counts.get(server) ?? 0) + 1);
+          }
+          for (const [server, count] of counts) trace.mcp(server).modelTools = count;
+          measured = trace.send("http", segments, { attachments, tools: sentTools.length, ...(opaqueReasoning ? { opaqueReasoning: true } : {}) });
+        }
         let system = body.instructions ? bytes(body.instructions) : 0, history = 0, toolResults = 0, current = 0;
         items.forEach((message, index) => {
           const size = bytes(message);
@@ -466,6 +507,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       if (!sawChoice) throw new ChatProtocolError("provider returned no streaming completion choice");
       return { text, reasoning, usage, ...(reportedModel ? { reportedModel } : {}), toolCalls: options.localModel && finishReason === "length" ? [] : calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
     } catch (error) {
+      if (measured) measured.failed = true;
       if (!signal?.aborted && timeoutController.signal.aborted) throw timeoutController.signal.reason;
       throw error;
     } finally {
@@ -530,6 +572,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     if (options.computerUse && (turn.integrations?.localComputer || turn.integrations?.browser)) assertImageTransport(options.apiUrl);
     const turnId = newId();
     const turnStarted = Date.now();
+    const trace = turn.inputTrace?.start();
     const stats: TurnStats = { sends: 0, retries: 0, bytes: 0, firstBytes: 0, firstTools: 0,
       toolBytes: 0, system: 0, history: 0, toolResults: 0, current: 0 };
     let firstVisible = false, firstDelta = false;
@@ -600,6 +643,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let tools: ChatToolSession | undefined;
       const usage: Usage = { input: 0, output: 0 };
       let hasUsage = false;
+      let completeReceipts = 0;
       let ok = false;
       let stopReason: string | null = null;
       let failure: string | undefined;
@@ -636,7 +680,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         // (on its first turn, for whatever starts within a short grace).
         const pinnedServers = listedServers.get(serversKey);
         tools = await mountChatTools(toolsOff ? undefined : withHostFileTools(turn.integrations), abort.signal, options.computerUse, scope, turn.mcpCallTimeoutMs,
-          toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model), { onDemand: true, background: !options.localModel, waitFor: pinnedServers ? new Set(pinnedServers) : undefined, graceMs: pinnedServers ? undefined : FIRST_TURN_START_GRACE_MS, pinned: pinnedServers, conversation: turn.threadId, contextWindow: windowOf(model) ?? modelContextWindow(model), rank: conversationServerRank(turn.botId, turn.threadId), notice: ({ message, text }) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message), text }) });
+          toolSchemaProfileFor({ url: options.apiUrl, model }), turn.cwd ?? turn.toolResultFolder, safeText, chatToolLimitFor(options.apiUrl, model), { trace, onDemand: true, background: !options.localModel, waitFor: pinnedServers ? new Set(pinnedServers) : undefined, graceMs: pinnedServers ? undefined : FIRST_TURN_START_GRACE_MS, pinned: pinnedServers, conversation: turn.threadId, contextWindow: windowOf(model) ?? modelContextWindow(model), rank: conversationServerRank(turn.botId, turn.threadId), notice: ({ message, text }) => emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message), text }) });
         noteToolBudget(turn.botId, tools.budget);
         for (const message of chatToolNotices(tools)) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
         let limitNoticeShown = false;
@@ -658,7 +702,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           for (const message of joined ?? []) emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(message) });
           native("out", { ...object(options.nativeLog.outgoing(turn, messages, model, tools.definitions)), ...conversations.repeated(conversationKey(turn), messages, tools.definitions),
             ...(process.env.OPENMAUS_LOG_CHAT_REQUESTS === "1" ? { messages, tools: tools.definitions } : {}) });
-          const budget = { sent: 0, deadline: Date.now() + options.timeoutMs, started: turnStarted, stats };
+          const budget = { sent: 0, deadline: Date.now() + options.timeoutMs, started: turnStarted, stats, trace, serverOf: tools.serverOf };
           let resends = 0;
           let completion: Completion, prefix = "", willContinue = false, cutOff = false;
           for (;;) {
@@ -726,7 +770,17 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs: 0, reason: "tool_use_failed" });
                 continue;
               }
-              if (!canResend || streamed) throw error;
+              // A local server can run out of shared cache after a reasoning frame. Only retry this call,
+              // keeping the preceding tool results, and never repeat an answer the person has seen.
+              if (canResend && !answerStreamed && room && serverOutOfRoom(error) && room.fitsWindow(messages, tools.definitions)) {
+                const delayMs = computeBackoff(Math.max(0, attempt - 1));
+                if (Date.now() + delayMs >= budget.deadline) throw error;
+                emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs, reason: "overloaded" });
+                await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;
+                abort.signal.throwIfAborted();
+                continue;
+              }
+              if (streamed || abort.signal.aborted || (!canResend && !(error instanceof RequestTooLargeError))) throw error;
               // Refused for too many tools, nothing ran: learn the limit and list fewer (after a call only when servers just joined).
               const listedBefore = tools.definitions.length, refit = streamed || (seenCalls.size && !joined) || abort.signal.aborted ? undefined : await refitChatTools(tools, error, chatToolLimitKey(options.apiUrl, model), [ASK_USER_TOOL_DEFINITION]);
               if (refit && tools.definitions.length < listedBefore) {
@@ -745,22 +799,13 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               // A provider refuses an oversized request before running anything, so a smaller copy may go again.
               if (error instanceof RequestTooLargeError && !abort.signal.aborted) {
                 if (error.window) refusedWindows.set(model, error.window);
-                const resend = resends < resendsAllowed(error) ? smallerResend(messages, request, error.bytes, error.fits) : null;
+                const resend = canResend && resends < resendsAllowed(error) ? smallerResend(messages, request, error.bytes, error.fits) : null;
                 native("out", { refused: "request_too_large", bytes: error.bytes, ...(resend ? { before: resend.before, after: resend.after } : {}) });
                 console.warn(`${options.driverKind}: ${model} refused a ${error.bytes}-byte request as too large; ${resend ? `resending smaller (${sizeChange(resend.before, resend.after)})` : "not resending"}`);
                 if (!resend) throw new ChatProtocolError(requestTooLargeMessage(options.models().options.find((option) => option.id === model)?.label ?? model));
                 messages.splice(0, messages.length, ...resend.messages);
                 resends += 1;
                 emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs: 0, reason: "request_too_large" });
-                continue;
-              }
-              // A local server whose shared cache filled ran nothing of this reply; only this model call goes again.
-              if (room && serverOutOfRoom(error) && !answerStreamed && !abort.signal.aborted && room.fitsWindow(messages, tools.definitions)) {
-                const delayMs = computeBackoff(Math.max(0, attempt - 1));
-                if (Date.now() + delayMs >= budget.deadline) throw error;
-                emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs, reason: "overloaded" });
-                await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;
-                abort.signal.throwIfAborted();
                 continue;
               }
               // A structured parameter rejection executed nothing; never downgrade mounted tools or a handled call.
@@ -783,10 +828,15 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           native("in", options.nativeLog.incoming(completion));
           unread = [];
           if (completion.usage) {
+            trace?.received(completion.usage, "http", reportedModel);
             usage.input += completion.usage.input;
             usage.output += completion.usage.output;
-            if (completion.usage.cachedInput !== undefined) usage.cachedInput = (usage.cachedInput ?? 0) + completion.usage.cachedInput;
+            if (completion.usage.cachedInput !== undefined) {
+              completeReceipts++;
+              usage.cachedInput = (usage.cachedInput ?? 0) + completion.usage.cachedInput;
+            }
             hasUsage = true;
+            trace?.received(usage);
             room?.measured(messages, tools.definitions, completion.usage.input);
             // A request bigger than the refused window went through: the server was given more context since.
             if ((refusedWindows.get(model) ?? Infinity) < completion.usage.input + completion.usage.output) refusedWindows.delete(model);
@@ -1000,6 +1050,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           }
         }
         active.delete(turn.threadId);
+        stats.usageStatus = !hasUsage ? "unavailable" : completeReceipts === stats.sends ? "complete" : "partial";
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
           ...(stats.sends ? { requests: stats } : {}),
           ...(reportedModel ? { reportedModel } : {}),

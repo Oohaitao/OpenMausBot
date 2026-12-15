@@ -4,6 +4,7 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 
 import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
 import { composeEnvelope } from "./envelope.ts";
+import { assignmentReceipt, dependencyState, planDependencies } from "./dependencies.ts";
 import { assignmentLevel } from "./level.ts";
 import type { RuntimeStore } from "./store.ts";
 import { answersSender, asking, awaited, childrenSince, settledSince, clip, continuations, CUT_TWICE, duration, isTerminal, loopStop, nextGuard, outwardDetail, ownsConversation, ownThread, path, restartNote, wakeOwner } from "./tree.ts";
@@ -63,7 +64,7 @@ const defaultClock: Clock = { now: () => Date.now(), monotonic: () => performanc
 
 /** `interruption`: a resume for a teammate's question while other work is still out; the node's restart note waits for its real resume.
  * `carried`: the settled children whose results the turn's input carried; one that settles later owes the node another resume. */
-interface LiveTurn { controller: AbortController; rootId: string; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
+interface LiveTurn { controller: AbortController; rootId: string; executions: number; activeAt: number; interruption: boolean; carried: ReadonlySet<string> }
 
 type TerminalStatus = "completed" | "failed" | "cancelled";
 
@@ -232,6 +233,9 @@ export class Runtime {
     const lineage = parent ? path(this.store, parent) : [];
     const root = lineage[0];
     const target = req.assignee;
+    if ((req.needs?.length || req.revises) && !parent) return refuse("A dependency must belong to an existing request.");
+    const change = parent && (req.needs?.length || req.revises) ? planDependencies(this.store, parent, req) : undefined;
+    if (typeof change === "string") return refuse(change);
     let sameCall = false;
     const ancestors = ownThread(lineage, target, req.ownThread) ? lineage.slice(0, -1) : lineage;
     // Work that would wait on an ancestor's completion closes the wait cycle the delegation already opened; a reply
@@ -242,7 +246,7 @@ export class Runtime {
     }
     if (parent) {
       const siblings = this.store.children(parent.id);
-      const existing = siblings.findLast(c => c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
+      const existing = siblings.findLast(c => !c.supersededBy && !c.invalidatedBy && c.brief === brief && c.mode === mode && c.assignee.botId === target.botId &&
         c.assignee.destination.threadId === target.destination.threadId && c.assignee.destination.groupId === target.destination.groupId);
       if (existing && !(req.rework && isTerminal(existing))) return { ok: true, assignment: existing, duplicate: true };
       if (parent.depth + 1 > this.limits.depth) return refuse(`Assignment depth limit reached (${this.limits.depth})`);
@@ -263,6 +267,8 @@ export class Runtime {
       id: randomUUID(), rootId: parent ? parent.rootId : "", ...(parent ? { parentId: parent.id } : {}), depth: parent ? parent.depth + 1 : 0,
       origin: root ? root.origin : req.origin, requester: req.requester, assignee: target, mode,
       reply, brief, ...(req.doneWhen ? { doneWhen: req.doneWhen } : {}),
+      ...(change?.needs.length ? { needs: change.needs } : {}),
+      ...(change?.prior ? { revises: change.prior.id, revision: (change.prior.revision ?? 1) + 1 } : {}),
       status: "queued", level, levelSource: source, executions: 0, restarts: 0, createdAt: now, lastActivityAt: now, result: "",
       rework: Boolean(req.rework), ...(req.approved !== undefined ? { approved: req.approved } : {}),
       ...(req.batchKey !== undefined ? { batchKey: req.batchKey } : {}), ...(req.fanOut !== undefined ? { fanOut: req.fanOut } : {}), version: 1,
@@ -273,9 +279,20 @@ export class Runtime {
     if (problem) return refuse(problem);
     this.store.transaction(() => {
       this.store.insert(node, { kind: "enqueued", at: now, detail: "queued" });
+      if (change?.prior) {
+        change.prior.supersededBy = node.id;
+        this.store.update(change.prior, { kind: "progress", at: now, detail: `revised by ${node.id}` });
+        for (const row of change.stale) {
+          row.invalidatedBy = node.id;
+          this.store.update(row, { kind: "progress", at: now, detail: `input revised by ${node.id}` });
+        }
+      }
       if (root?.budgets && !sameCall) { root.budgets.requests += 1; this.store.update(root); }
     });
-    this.touch(node, ...root ? [root] : []);
+    for (const row of change?.stale ?? []) {
+      if (!isTerminal(row)) this.cancelTree(row, "A required input was revised.", "failed", "blocked");
+    }
+    this.touch(node, ...(root ? [root] : []), ...(change?.stale ?? []));
     return { ok: true, assignment: node, duplicate: false };
   }
 
@@ -332,7 +349,25 @@ export class Runtime {
     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
       const n = this.store.get(snapshot.id);
       if (!n || isTerminal(n)) continue;
-      if (n.status === "queued" && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
+      if (n.invalidatedBy || n.supersededBy) {
+        this.cancelTree(n, "A required input was revised.", "failed", "blocked");
+        continue;
+      }
+      if (n.status === "queued" && n.needs?.length) {
+        const { blocked, waiting } = dependencyState(n, this.store);
+        if (blocked.length) {
+          n.blockedBy = blocked;
+          this.store.update(n, { kind: "held", at: now, detail: "blocked by a required assignment" });
+          this.cancelTree(n, `Required assignment unavailable: ${blocked.join(", ")}. Do not deliver its old result.`, "failed", "blocked");
+          continue;
+        }
+        if (waiting.length) {
+          this.held(n.id, `waiting for ${waiting.join(", ")}`);
+          continue;
+        }
+      }
+      const queuedAt = Math.max(n.lastActivityAt, ...(n.needs?.map(id => this.store.get(id)?.reportedAt ?? 0) ?? []));
+      if (n.status === "queued" && !n.continuation && !this.away(n) && now - Math.max(this.since(queuedAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
       } else if (n.status === "needs_input" && this.inputExpires(n)) {
         this.chaseParked(n, now);
@@ -393,6 +428,11 @@ export class Runtime {
       if (snapshot.status !== "queued" && snapshot.status !== "resume") continue;
       const n = this.store.get(snapshot.id);
       if (!n || (n.status !== "queued" && n.status !== "resume")) continue;
+      if (n.needs?.length) {
+        const { waiting, blocked, ready } = dependencyState(n, this.store);
+        if (waiting.length || blocked.length) continue;
+        n.inputs = ready.map(row => row.receipt ?? assignmentReceipt(row));
+      }
       if (n.status === "resume" && n.restart !== "rerun" && !this.resumeReason(n)) {
         n.status = "waiting";
         this.store.update(n, { kind: "waiting", at: this.clock.now(), detail: "waiting: nothing left to resume for" });
@@ -451,6 +491,11 @@ export class Runtime {
       const children = this.store.children(n.id);
       // Every settled result, not only new ones: the host keeps reports out of the transcript it replays.
       const settled = awaited(children).filter(isTerminal);
+      const reused = new Set(settled.flatMap(child => child.inputs?.map(input => input.assignmentId) ?? []));
+      for (const id of reused) {
+        const source = this.store.get(id);
+        if (source && source.parentId !== n.id && source.status === "completed" && !source.supersededBy && !source.invalidatedBy) settled.push(source);
+      }
       const ids = new Set(children.map(c => c.id));
       const inbox = this.store.inbox({ threadId: n.assignee.destination.threadId }, true).filter(i => ids.has(i.assignmentId));
       const fresh = new Set(inbox.filter(i => i.kind === "needs_input").map(i => i.assignmentId));
@@ -465,6 +510,7 @@ export class Runtime {
         resumed: turn !== "first",
         restartNote: interruption ? "" : restartNote(n, children, child => this.names(child, n).assignee),
         envelope: composeEnvelope(n, names, parent),
+        ...(n.inputs?.length ? { prerequisites: n.inputs.map(input => this.store.get(input.assignmentId)!) } : {}),
         ...(n.answer !== undefined ? { answer: n.answer } : {}),
         ...(n.continuation ? { continuation: { note: n.continuation.note, ...(n.continuation.handoffPath ? { handoffPath: n.continuation.handoffPath } : {}) } } : {}),
         ...(settled.length ? { settled } : {}),
@@ -497,7 +543,7 @@ export class Runtime {
     this.heldFor.delete(n.id);
     this.touch(n, root);
     const controller = new AbortController();
-    const live: LiveTurn = { controller, rootId: root.id, activeAt: this.clock.monotonic(), interruption, carried };
+    const live: LiveTurn = { controller, rootId: root.id, executions: n.executions, activeAt: this.clock.monotonic(), interruption, carried };
     this.turns.set(n.id, live);
     this.rootActivity.set(root.id, now);
     let turn: Promise<RunResult>;
@@ -522,7 +568,7 @@ export class Runtime {
     try {
       if (this.turns.get(id) !== live) return;
       const n = this.store.get(id);
-      if (!n || n.status !== "running") return;
+      if (!n || n.status !== "running" || n.executions !== live.executions || n.invalidatedBy || n.supersededBy) return;
       if (this.closing && result.kind === "failed") return;
       executions = n.executions;
       this.withBatch(() => this.finishTurn(n, result, live));
@@ -807,6 +853,7 @@ export class Runtime {
     if (isTerminal(n)) return;
     const now = this.clock.now();
     n.status = status; n.outcome = outcome; n.finishedAt = now; n.lastActivityAt = now;
+    if (status === "completed" && n.parentId && n.reply !== "none") n.receipt = assignmentReceipt(n);
     if (detail !== undefined) n.outcomeDetail = clip(detail, DETAIL_MAX); else delete n.outcomeDetail;
     if (status !== "completed" && detail !== undefined && n.result === "") n.result = clip(detail, RESULT_MAX);
     if (outcome === "refused" && detail !== undefined) { n.result = clip(detail, RESULT_MAX); delete n.evidence; }
@@ -820,7 +867,7 @@ export class Runtime {
         if (status === "completed" || !unattendedRoot(root)) this.renew(root, now);
         else {
           root.lastActivityAt = now;
-          if (status === "failed" && outcome !== "budget" && outcome !== "stopped" && detail !== STOPPED_WITH_REQUEST && root.budgets) root.budgets.failed = (root.budgets.failed ?? 0) + 1;
+          if (status === "failed" && outcome !== "budget" && outcome !== "stopped" && outcome !== "blocked" && detail !== STOPPED_WITH_REQUEST && root.budgets) root.budgets.failed = (root.budgets.failed ?? 0) + 1;
         }
         this.store.update(root);
       }

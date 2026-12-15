@@ -8,7 +8,7 @@ import { TOOL_BRIDGE_ENV, createToolBridge } from "./agents-bridge.ts";
 import { availableTools, catalogProfileFromEnv } from "./agents-catalog.ts";
 import { DEFER_TOOLS_ENV, withDeferMarks } from "./agents-claude-defer.ts";
 import { callTool, capResult, toolCallContextFromEnv } from "./agents-call.ts";
-import { sendToolReceipt } from "./agents-timing.ts";
+import { noteAgentsMount, sendToolReceipt } from "./agents-timing.ts";
 import type { Json } from "./agents-client.ts";
 import { capToolListResult, toolLimitFromEnv } from "../tool-count-limit.ts";
 import { fitToolListForBudget, toolSchemaProfileFromEnv } from "../tool-schema-profile.ts";
@@ -38,6 +38,7 @@ export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json |
     const params = (msg.params ?? {}) as Json;
     switch (method) {
       case "initialize":
+        if (env.OMB_COMMS_TOKEN && env.OMB_HARNESS_URL) noteAgentsMount(context);
         return ok(id, {
           protocolVersion: (params.protocolVersion as string) ?? "2024-11-05",
           capabilities: { tools: {} },
@@ -48,8 +49,11 @@ export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json |
         return undefined;
       case "ping":
         return ok(id, {});
-      case "tools/list":
-        return ok(id, capToolListResult({ tools: fitToolListForBudget(listed as Array<{ name: string; inputSchema?: unknown }>, schemaProfile, (line) => console.warn(`[agents] ${line}`)) }, limit, (line) => console.warn(`[agents] ${line}`)));
+      case "tools/list": {
+        const result = capToolListResult({ tools: fitToolListForBudget(listed as Array<{ name: string; inputSchema?: unknown }>, schemaProfile, (line) => console.warn(`[agents] ${line}`)) }, limit, (line) => console.warn(`[agents] ${line}`)) as { tools: unknown[] };
+        if (env.OMB_COMMS_TOKEN && env.OMB_HARNESS_URL) noteAgentsMount(context, result.tools);
+        return ok(id, result);
+      }
       case "tools/call": {
         const called = { name: params.name as string, arguments: (params.arguments ?? {}) as Json };
         // Security: past the bridge a use_tool call is a direct call: same unknown-tool check, callTool and result bounds.
@@ -66,9 +70,9 @@ export function agentsMcp(env: NodeJS.ProcessEnv): (msg: Json) => Promise<Json |
         const startedAt = Date.now();
         try {
           const { text, isError, passthrough } = await callTool(name, args, context);
-          await sendToolReceipt(context, name, args, startedAt, { ok: !isError, error: text });
-          if (passthrough) return ok(id, passthrough);
-          return textResult(id, name === "tool_result_read" ? text : await capResult(text, context), isError);
+          const reply = passthrough ? ok(id, passthrough) : textResult(id, name === "tool_result_read" ? text : await capResult(text, context), isError);
+          await sendToolReceipt(context, name, args, startedAt, { ok: !isError, error: text, resultBytes: Buffer.byteLength(JSON.stringify(reply.result)) });
+          return reply;
         } catch (e) {
           await sendToolReceipt(context, name, args, startedAt, { ok: false, error: (e as Error).message });
           return textResult(id, await capResult((e as Error).message, context), true);

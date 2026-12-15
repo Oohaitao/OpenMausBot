@@ -369,6 +369,22 @@ describe("returning", () => {
     return { saved, attachment: saved.attachment };
   };
 
+  it("delivers a prerequisite in the receiving workspace without consuming the parent's receipt", async () => {
+    const { files, parent, child } = assigned(setup());
+    const { attachment: table, saved } = await attachment("table.csv");
+    files.attached(child.id, table, saved.bytes, saved.sha256);
+    child.status = "completed";
+    child.receipt = { assignmentId: child.id, revision: 1, attempt: 1, digest: "first" };
+    const chart = node("c1", "cy", "t-cy", { parentId: parent.id, inputs: [child.receipt] });
+    expect((await files.forTurn(chart, false, "first")).text).toContain("content of table.csv");
+    const resumed = setup();
+    expect((await resumed.forTurn(parent, true, "resume")).text).toContain("table.csv");
+    expect((await resumed.forTurn(parent, true, "resume")).text).toBe("");
+    expect((await resumed.forTurn({ ...parent, restart: "rerun" }, true, "resume")).text).toContain("content of table.csv");
+    child.invalidatedBy = "new";
+    await expect(resumed.forTurn(chart, false, "rerun")).rejects.toThrow(/obsolete/);
+  });
+
   it("returns what the teammate attached while it worked, once, to the requester it resumes", async () => {
     const { files, parent, child } = assigned(setup());
     const { attachment: table, saved } = await attachment("table.csv");

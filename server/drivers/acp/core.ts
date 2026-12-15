@@ -28,7 +28,7 @@ import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message
 import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs, type LogSignal, type QuietHints } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { AppliedConfig } from "./applied-config.ts"; import { modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf, watchStderrFailure, type StderrFailure } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
 import { acpMissingSession, retryTransient } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
 import { readSessionReport } from "./session-reports.ts";
-import { promptTokenUsage } from "./prompt-usage.ts";
+import { addPromptUsage, promptTokenUsage } from "./prompt-usage.ts";
 import { advertisedCommands, turnAnswers, turnSteering, type AcpSteerSupport } from "./steer.ts";
 import { pickSessionModel, SessionModelControls, type AcpModelSelection } from "./session-model-controls.ts"; import { currentModeUpdateId, readSessionModes, withSessionMode, type AcpSessionModes } from "./session-modes.ts";
 import { probeAcpVersion } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
@@ -76,7 +76,7 @@ import { startupFailureRecoverable } from "./startup-recovery.ts";
 import { engineFailure, engineFailureKind } from "../engine-errors.ts";
 import { acpRuntimeFailure, acpStopFailure } from "./failure-words.ts";
 import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts"; import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../../shared/tool-scope-support.ts";
-import { acpMcpServers, type AcpMcpServer } from "../turn-mcp.ts"; import { sessionBearers } from "./session-bearers.ts"; import { acpOwnMcpTransport, acpSessionMcpServers, loopbackUnproxied } from "../own-mcp-http.ts"; import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
+import { acpMcpServers, traceAcpMounts, type AcpMcpServer } from "../turn-mcp.ts"; import { sessionBearers } from "./session-bearers.ts"; import { acpOwnMcpTransport, acpSessionMcpServers, loopbackUnproxied } from "../own-mcp-http.ts"; import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
 import { learnedToolCountLimit, mcpToolBudget, retryUnderToolLimit } from "../../tool-count-limit.ts"; import { instanceEnvNames, spawnAllowEnv } from "../../bot-box/env.ts"; import { withEngineTelemetryChoice } from "../../privacy.ts";
 import { learnedTextOnlyTools, learnTextOnlyTools, TEXT_ONLY_PROMPT_NOTE } from "../../mcp-text-only.ts"; import { isHermesReasoningReplay } from "./hermes-replay.ts";
 
@@ -105,6 +105,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   toolScopeCacheKey?(context: { config: AcpConfig; env: Record<string, string | undefined>; cwd: string }): string;
   driverKind: string;
   displayName: string; /** What this CLI's own `--version` looks like: any other answer is another program behind the CLI path. */ cliVersion?: RegExp;
+  runtimeVersion?(version: unknown): string;
   /** The oldest Node.js the CLI runs on: an exit before its reply on an older one names both versions. */ minNodeVersion?: string;
   /** Omit for subscription CLIs. Custom-only CLIs have no first-party cloud catalog. */
   access?: "subscription" | "custom";
@@ -500,7 +501,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         active.delete(threadId); if (current.state.stopped) endBackground(threadId, session);
         const end = endTurn(current, ok, stopReason, support.displayName, support.signInLost && (() => support.signInLost!(session.env)));
         if (end.error) emit({ ...base(threadId, current.turnId), type: "runtime.error", ...end.error });
-        emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null, ...(end.stopReason === "auth_required" && !current.state.promptSent ? { unsent: true as const } : {}) });
+        emit({ ...base(threadId, current.turnId), type: "turn.completed", ok: end.ok, stopReason: end.stopReason, cost: null,
+          ...(current.state.usage ? { usage: current.state.usage } : {}),
+          ...(end.stopReason === "auth_required" && !current.state.promptSent ? { unsent: true as const } : {}) });
         if (session.child.exitCode === null && !session.closing && !session.dead) {
           armIdle(threadId);
           recycleWhenIdle(session.host);
@@ -775,7 +778,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             case "session_info_update":
             case "plan": {
               const report = readSessionReport(u, p._meta, current.state, session);
-              if (report.context) emit({ ...base(threadId, current.turnId), type: "thread.token-usage.updated", input: 0, output: 0, ...report.context });
+              if (report.context) emit({ ...base(threadId, current.turnId), type: "thread.token-usage.updated", contextOnly: true, input: 0, output: 0, ...report.context });
               if (!report.step) break;
               current.flushAssistantText();
               const itemId = `plan-${newId()}`;
@@ -868,6 +871,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           throw new Error("local computer control requires interactive provider approvals");
         }
         const turnId = retryOf ?? newId();
+        const trace = turn.inputTrace?.start();
         const clock = (retryOf !== undefined ? clocks.get(turnId) : undefined) ?? turnStartClock(DRIVER_KIND, startedAt);
         if (clocks.has(turnId)) clock.retried(); else clocks.set(turnId, clock);
         clock.waited("models", modelsWaitedMs);
@@ -942,9 +946,14 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const opened = openSession(threadId, launch, [...(launch.args ?? []), ...spawnArgs], launchEnv, cwd, contractKey, hostKey);
           opened.launchModel = launchModel; opened.effort = cliTurn.effort;
           launchedThisTurn = true; if (opened.host.opened === 1) clock.spawned(Date.now());
+          if (trace) trace.attempt.process = opened.host.opened === 1 ? "cold" : "warm";
           return opened;
         };
         const sessionKey = JSON.stringify([mcpServers, turn.toolScope ?? null, inheritedScopeFingerprint]);
+        if (trace) {
+          trace.attempt.native = { skillFiles: turn.skillFiles?.length };
+          for (const { name } of mcpServers) trace.mcp(name).configured = true;
+        }
 
         if (turn.sessionReset) {
           closeSession(threadId, "reset");
@@ -957,6 +966,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           stopIdleClose(`${instanceId}\0${threadId}`, pooled.idleTimer); // busy again: no longer idle
           pooled.idleTimer = null;
           session = pooled;
+          if (trace) trace.attempt.process = "warm";
         } else {
           if (pooled) {
             if (pooled.dead) sessions.delete(threadId);
@@ -979,8 +989,30 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           receive?: (result: any) => void,
           idleMs?: number,
           idleMessage?: string | (() => string),
-        ): Promise<any> =>
-          timed(clock, method, signIn.refused(session.host) ?? session.acp.request(method, params, timeoutMs, receive, idleMs, idleMessage));
+        ): Promise<any> => {
+          const setup = method === "session/new" || method === "session/load" || method === "session/resume";
+          const started = Date.now();
+          if (trace && setup) {
+            const fields = params as { mcpServers: AcpMcpServer[]; _meta?: { antigravity?: { systemPrompt?: { append?: string }; disabledTools?: string[] } } };
+            trace.attempt.session = method === "session/new" ? "new" : "resume";
+            traceAcpMounts(trace, fields.mcpServers);
+            const agy = fields._meta?.antigravity;
+            if (agy?.disabledTools) trace.attempt.native!.disabledTools = agy.disabledTools.length;
+            trace.send("setup", [{ source: "instructions", text: agy?.systemPrompt?.append ?? "" }]);
+          }
+          if (trace && method === "session/prompt") {
+            const blocks = (params as { prompt: Array<{ type: string; text?: string }> }).prompt;
+            const text = blocks.filter((item) => item.type === "text");
+            trace.send(trace.attempt.promptMs === undefined ? "prompt" : "steer",
+              text.map((item) => ({ source: "prompt", text: item.text ?? "" })), { attachments: blocks.length - text.length });
+          }
+          const result = timed(clock, method, signIn.refused(session.host) ?? session.acp.request(method, params, timeoutMs, receive, idleMs, idleMessage));
+          if (!trace || !(setup || method === "initialize")) return result;
+          return result.finally(() => {
+            const key = setup ? "sessionMs" : "initMs";
+            trace.attempt[key] = (trace.attempt[key] ?? 0) + (Date.now() - started);
+          });
+        };
 
         const state: AcpTurn["state"] = { settled: false, promptSent: false, text: "", textMessageId: null, producedItem: false, repliedText: false, startupActivity: false, stopped: false, toolsSinceShown: false, thoughtSinceTool: false, usagePeak: null, usageLast: null, usageCompacted: false, failedChunk: null, cancelling: false };
         let acknowledge = () => {};
@@ -1132,8 +1164,17 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             let promptTurn = turn;
             let rebuiltFromReplay = false; const staleBearer = bearers.changed(threadId, cursor, mcpServers);
             for (;;) {
+              if (trace) {
+                const version = init?.agentInfo?.version;
+                trace.cli(support.runtimeVersion?.(version) ?? version);
+                trace.attempt.native!.toolBudgetBytes = support.sessionToolBudget?.(init);
+              }
               const liveSessionId = session.sessionId;
               if (liveSessionId !== null && session.sessionKey === liveSessionKey(sessionKey, heldSystem()) && (cursor === null || cursor === liveSessionId)) {
+                if (trace) {
+                  trace.attempt.session = "reuse";
+                  traceAcpMounts(trace, acpSessionMcpServers(mcpServers, ownMcp, init, support.takesUnadvertisedHttpMcp, support.sessionToolBudget));
+                }
                 break;
               }
               const selectionParams = narrowsNativeTools(turn.toolScope)
@@ -1196,6 +1237,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               break;
             }
             const sessionId = session.sessionId;
+            if (trace && rebuiltFromReplay) trace.attempt.session = "replay";
             if (sessionId === null) throw new Error("session/new returned no sessionId"); bearers.opened(threadId, sessionId, mcpServers);
             let selectedModel: string | null = null;
             let sessionStarted = false;
@@ -1318,11 +1360,21 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             for (const [index, answer] of answers.entries()) {
               const run = runOf(answer);
               if (run !== undefined && answers.slice(index + 1).some((later) => runOf(later) === run)) continue;
-              const tokens = promptTokenUsage(answer);
-              if (tokens) emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...tokens });
+              const tokens = promptTokenUsage(answer, DRIVER_KIND.toLowerCase().startsWith("opencode"));
+              if (tokens) {
+                state.usage = addPromptUsage(state.usage, tokens);
+                trace?.received(state.usage);
+                emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...tokens });
+              }
             }
             // Recorded tokens land last before the turn settles: a later context-only usage_update would zero them.
-            const final = answers.at(-1), reason = final?.stopReason, reported = await promptOutcome?.(final), recorded = await promptTokens?.(final); if (recorded && !state.settled) emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...recorded, ...(state.usageLast === null ? {} : { contextTokens: undefined }) }); if (reported) throw reported;
+            const final = answers.at(-1), reason = final?.stopReason, reported = await promptOutcome?.(final), recorded = await promptTokens?.(final);
+            if (recorded && !state.settled) {
+              state.usage = { input: recorded.input, output: recorded.output, ...(recorded.cachedInput === undefined ? {} : { cachedInput: recorded.cachedInput }) };
+              trace?.received(state.usage);
+              emit({ ...base(threadId, turnId), type: "thread.token-usage.updated", ...recorded, ...(state.usageLast === null ? {} : { contextTokens: undefined }) });
+            }
+            if (reported) throw reported;
             if (failure && reason === "end_turn") { flushAssistantText(); throw new Error(failure); }
             if (reason === "end_turn") settle(threadId, session, true, null);
             else if (reason === "cancelled" || state.stopped) settle(threadId, session, true, "cancelled");

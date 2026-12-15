@@ -128,6 +128,7 @@ export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
 const QUIET_ITEMS = new Set(["agent_message", "reasoning", "todo_list", "error"]);
 
 export interface CodexOneShotInput {
+  timing?: import("../professional-task.ts").ProfessionalTiming;
   spawn: typeof spawnCli;
   kill: typeof killCliTree;
   cli: string;
@@ -152,7 +153,12 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
     if (schemaPath) writeFileSync(schemaPath, JSON.stringify(input.responseSchema), { mode: 0o600 });
     return await new Promise<string>((resolve, reject) => {
       const argv = codexBackgroundArgs({ model: input.model, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd, schemaPath, reasoningEffort: input.reasoningEffort });
+      const { timing } = input;
+      const timeout = Math.min(input.timeoutMs ?? input.options?.timeoutMs ?? CODEX_BACKGROUND_TIMEOUT_MS,
+        (timing?.deadlineAt ?? Infinity) - Date.now());
+      if (timeout <= 0) return reject(new Error("Codex background deadline exceeded"));
       const child = input.spawn(input.cli, argv, { cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"], botWork: true });
+      if (timing) timing.spawnedAt = Date.now();
       const describe = input.describeError ?? ((message: string) => message.slice(0, 400));
       let settled = false;
       let closed = false;
@@ -184,11 +190,16 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
         else resolve(answer.trim());
       };
       const abort = () => void finish(new Error("Codex background call aborted"));
-      const timer = setTimeout(() => void finish(new Error(`Codex background call timed out${fatal ? `: ${describe(fatal)}` : ""}`)), input.timeoutMs ?? input.options?.timeoutMs ?? CODEX_BACKGROUND_TIMEOUT_MS);
+      const timer = setTimeout(() => void finish(new Error(`Codex background call timed out${fatal ? `: ${describe(fatal)}` : ""}`)), timeout);
       timer.unref?.();
 
       const onEvent = (event: any) => {
         const type = event?.type;
+        if (timing) {
+          timing.firstEventAt ??= Date.now();
+          if (type === "error" && /^Reconnecting/i.test(event.message)) timing.reconnects = (timing.reconnects ?? 0) + 1;
+          if (event?.item?.type === "agent_message") timing.firstResponseAt ??= Date.now();
+        }
         if (type === "item.started" || type === "item.updated" || type === "item.completed") {
           const item = event.item ?? {};
           if (!QUIET_ITEMS.has(item.type)) {

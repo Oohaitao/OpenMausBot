@@ -21,7 +21,8 @@ from .account_market_profile import cycle_profiles,project_market,profile_extras
 from .role_memory import market_fingerprint, memory_usage, recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
-from .recorded_agent import recorded_agent
+from .recorded_agent import recorded_agent, CycleAgentFailure
+from .cycle_evidence import classify_cycle, window_already_recorded
 from .shadow_plan_creation import create_entry, save_thesis
 from .shadow_portfolio import plans_for_account, portfolio
 
@@ -129,9 +130,11 @@ def _claim_cycle(owner,account,symbol,source):
         width=TIMEFRAMES[config.execution_timeframe]
         bucket=int(time.time())//width*width
         key=f'shadow-cycle:{account}:{source}:{symbol}:{bucket}'
+        if window_already_recorded(connection, key, bucket, width):
+            return None
         identity=str(uuid5(NAMESPACE_URL,key))
         if not _event(connection,owner,account,symbol,key,'SHADOW_CYCLE_STARTED',identity,
-            {'market_source':source,'bucket':bucket,'configuration_revision':scope['revision'],'orders_submitted':0}):
+            {'market_source':source,'bucket':bucket,'width':width,'configuration_revision':scope['revision'],'orders_submitted':0}):
             return None
         return identity,key,bucket,scope['revision']
 
@@ -263,6 +266,9 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         return result
     except ValueError as error:
         result.pop('plan_id',None)
+        if isinstance(error, CycleAgentFailure):
+            ids.append(error.run_id)
+            result['agent_error'] = error.reason
         result.update(status='BLOCKED',reason=str(error)[:160])
         return result
     except SQLAlchemyError:
@@ -270,6 +276,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         result.update(status='ERROR',reason='CYCLE_DATABASE_ERROR')
         raise
     finally:
+        result['agent_run_ids'] = ids
+        result['assessment'] = classify_cycle(result)
         with trading_write_engine().begin() as connection:
-            _event(connection,owner,account,symbol,claim[1]+':complete','SHADOW_CYCLE_COMPLETED',claim[0],
-                   {**result,'agent_run_ids':ids})
+            _event(connection,owner,account,symbol,claim[1]+':complete','SHADOW_CYCLE_COMPLETED',claim[0],result)

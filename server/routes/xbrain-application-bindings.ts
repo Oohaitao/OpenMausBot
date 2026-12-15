@@ -37,7 +37,7 @@ export function createXBrainBindingRoutes(available: () => boolean): RouteHandle
       if (token.length < 32) throw Error("token_unavailable");
       const response = await fetch(new URL("/api/v1/applications/source-bindings", origin), {
         method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-        body, redirect: "error", signal: AbortSignal.timeout(45_000),
+        ...(method === "POST" ? { body } : {}), redirect: "error", signal: AbortSignal.timeout(45_000),
       });
       const result = await response.json() as { items?: unknown[]; observedAt?: string; error?: string };
       if (!response.ok) return json(res, response.status, { error: result.error ?? "application_binding_failed" });

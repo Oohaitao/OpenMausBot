@@ -115,7 +115,7 @@ export function createSkillBurgerRuns(deps: {
   const scriptTurn = (turn: BurgerTurn, signal: AbortSignal): ScriptTurn => ({ botId: turn.botId, threadId: turn.threadId, exec: runDeps(turn, signal).exec, publish: (event) => turn.publish(event), signal });
   const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope, sha256?: string, startedAt?: number, args?: Record<string, unknown>) => {
     if (envelope.status !== "needs_input") open.delete(envelope.run);
-    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256, startedAt,
+    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256, startedAt, args,
       inputFields: args ? Object.keys(args).filter(key => /^[a-zA-Z_][a-zA-Z0-9_-]{0,39}$/.test(key)).sort() : undefined,
       memoryRefs: turn.memoryRefs?.() }, envelope);
     return { ...envelope, name, ...(sha256 ? { revision: sha256 } : {}) };
@@ -201,7 +201,8 @@ export function createSkillBurgerRuns(deps: {
       const old=findWorkflowSkill(turn.botId,name,deps.root);
       if(!failed||failed.status!=="failed"||failed.threadId!==turn.threadId||failed.sha256!==version||old?.sha256!==version||!failed.failed?.step)
         return json(res,409,{error:"Repair needs an actual failed run of this task and current revision."});
-      if (failed.failureType && !["step_failed","runtime_error"].includes(failed.failureType))
+      if ((failed.failureType && !["step_failed","runtime_error"].includes(failed.failureType)) ||
+          /\b(?:EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|HTTP\s+(?:429|502|503|504)|rate limit|quota exceeded|workspace routing discovery timed out)\b/i.test(failed.failed.error))
         return json(res,409,{error:"Restore the missing connection, runtime or budget before rerunning the original version."});
       const result=turn.repairWorkflow(parsed.data);
       if("error" in result)return json(res,result.status,{error:result.error});

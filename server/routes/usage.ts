@@ -144,7 +144,7 @@ const MAX_TOOL_MS = 24 * 60 * 60_000;
 const MAX_SKEW_MS = 24 * 60 * 60_000;
 
 /** A receipt from the agents tools for one call this turn's capability made: OMB's own timing of the tools it serves. */
-export function createToolTimingRoute(recorder: Pick<TraceRecorder, "receipt">, threadId: string): RouteHandler {
+export function createToolTimingRoute(recorder: Pick<TraceRecorder, "receipt"> & Partial<Pick<TraceRecorder, "agentsMount">>, threadId: string): RouteHandler {
   return async ({ req, res, path, method, json, readBody }) => {
     if (!(method === "POST" && path === "/api/internal/tool-timing")) return PASS;
     let body: unknown;
@@ -152,12 +152,18 @@ export function createToolTimingRoute(recorder: Pick<TraceRecorder, "receipt">, 
     const value = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
     const { name, startedAt, endedAt, ok } = value;
     const near = (time: unknown): time is number => typeof time === "number" && Number.isFinite(time) && Math.abs(time - Date.now()) <= MAX_SKEW_MS;
+    const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+    if ((value.stage === "initialize" || value.stage === "tools/list") && near(endedAt)) {
+      recorder.agentsMount?.(threadId, value.stage, endedAt, count(value.tools), count(value.bytes));
+      return json(res, 200, { ok: true });
+    }
     if (typeof name !== "string" || !name || name.length > MAX_TOOL_NAME || typeof ok !== "boolean" ||
         !near(startedAt) || !near(endedAt) || !(endedAt >= startedAt) || endedAt - startedAt > MAX_TOOL_MS) {
       return json(res, 400, { error: "name, startedAt, endedAt and ok are required" });
     }
     const text = (field: unknown, max: number) => typeof field === "string" && field.trim() ? redactSecretsInText(field.slice(0, max)) : undefined;
     const receipt: ToolReceipt = { name, startedAt, endedAt, ok };
+    if (count(value.resultBytes) !== undefined) receipt.resultBytes = count(value.resultBytes);
     const detail = text(value.detail, DETAIL_MAX);
     const error = text(value.error, ERROR_MAX);
     if (detail) receipt.detail = detail;

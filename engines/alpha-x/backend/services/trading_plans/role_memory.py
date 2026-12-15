@@ -45,6 +45,7 @@ def memory_usage(memory, output, role):
     for key, item in shown.items():
         entry = claims.get(key)
         items.append({'role': role, 'memory_id': key, 'content_hash': item.get('content_hash'),
+                      'memory_layer': item.get('memory_layer'), 'knowledge_available_at': item.get('knowledge_available_at'),
                       'evidence_ref': item.get('evidence_ref'),
                       'use': 'cited' if key in refs else 'seen',
                       **(entry.model_dump() if entry else {})})

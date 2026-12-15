@@ -688,7 +688,8 @@ const nativeCliDriver = () => {
       const enabled = JSON.parse(env.GROK_ENABLED_MODELS || "[]") as string[];
       const options = [...new Map(rows.flatMap(row => {
         const id = typeof row.id === "string" ? row.id : "";
-        return id && id.length <= 200 && !/\s|[\x00-\x1f]/.test(id) ? [[id, { id, label: typeof row.name === "string" ? row.name : id, custom: true }] as const] : [];
+        return id && id.length <= 200 && !/\s/.test(id) && !Array.from(id).some(ch => ch.charCodeAt(0) < 32)
+          ? [[id, { id, label: typeof row.name === "string" ? row.name : id, custom: true }] as const] : [];
       })).values()].filter(option => !enabled.length || enabled.includes(option.id));
       if (!options.some(option => option.id === model)) throw new Error("The configured default model is not listed by this API provider.");
       const home = grokHome(env);

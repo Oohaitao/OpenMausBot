@@ -6,7 +6,7 @@ import time
 from sqlalchemy import text
 
 from services.evidence_hash import canonical_json, digest
-from services.professional_quant import run_professional
+from services.professional_quant import ResearchTerminalFailure, run_professional
 from services.research_budget import deadline
 from services.quant_memory import _permission
 from services.trading_settings import trading_write_engine
@@ -85,9 +85,11 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
         status,error='completed',None
         metadata.update(result=parsed.model_dump(),professional_receipt=receipt)
     except (ValueError,KeyError,TypeError) as exc:
+        if isinstance(exc, ResearchTerminalFailure):
+            metadata['professional_receipt'] = exc.receipt
         status,error='failed',str(exc)[:100]
         metadata['error_code']=error
-        raise ValueError('CYCLE_AGENT_FAILED') from exc
+        raise CycleAgentFailure(run_id, error) from exc
     finally:
         deadline.reset(clock)
         # Keep the original role/run identifier; the Bot receipt contains the real
@@ -100,3 +102,10 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
             """),{**args,'status':status,'error':error,'finished':datetime.now(timezone.utc),
                     'latency':int((time.monotonic()-started)*1000),'metadata':canonical_json(metadata)})
     return parsed,run_id
+
+
+class CycleAgentFailure(ValueError):
+    def __init__(self, run_id, reason):
+        super().__init__('CYCLE_AGENT_FAILED')
+        self.run_id = run_id
+        self.reason = reason if reason.isascii() and reason.replace('_','').isalnum() else 'CYCLE_INVALID_RESPONSE'

@@ -21,6 +21,7 @@ import { acpVendorMessage } from "./acp/rpc-error.ts";
 import { classifyError } from "./retry.ts";
 import {
   antigravityCliSessionMode,
+  runtimeVersion,
   antigravityCliTakesHttpMcp,
   antigravityCliToolBudget,
   antigravityLaunchArgs,
@@ -191,6 +192,7 @@ function nativeDiscoveryError(instanceId: string, error: unknown): unknown {
 
 const support: AcpSupport = {
   driverKind: "antigravityAgent",
+  runtimeVersion,
   // Named for what people look for: Google moved personal Gemini subscriptions (free, AI Pro, AI Ultra) from Gemini CLI to Antigravity on 2026-06-18.
   displayName: "Google Gemini (Antigravity)",
   get models() { return currentEngineCatalog("antigravity"); },

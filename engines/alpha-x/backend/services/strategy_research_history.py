@@ -1,9 +1,12 @@
 """Research history from Alpha-X's durable jobs, steps and experiments."""
+import time
+
 from fastapi import HTTPException
 from sqlalchemy import text
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
+from services.trading_plans.cycle_evidence import classify_cycle, missing_shadow_receipts
 
 
 JOB_FIELDS = """
@@ -80,6 +83,8 @@ def _lab_context(connection, owner, account):
         SELECT id, symbol, available_at, payload->>'status' AS status, payload->>'reason' AS reason,
                payload->>'market_source' AS source, payload->>'pool_hash' AS pool_hash,
                payload->'candidate_counts' AS counts, payload->'candidates' AS candidates,
+               payload->'agent_run_ids' AS agent_run_ids, payload->>'agent_error' AS agent_error,
+               payload->>'plan_id' AS plan_id,
                payload->'memory_usage' AS memory_usage, payload->'memory_status' AS memory_status
         FROM adaptive_engine_events
         WHERE account_id=:account AND owner_id=:owner
@@ -111,6 +116,7 @@ def _lab_context(connection, owner, account):
     """),params).mappings().first()
     context = {'schedule': dict(schedule) if schedule else None, 'execution': execution_outcome(execution),
                'observation': dict(observation) if observation else None, 'cycle': None}
+    context['missing_receipts'] = missing_shadow_receipts(connection, owner, account, int(time.time()))
     if cycle:
         summary = dict(cycle)
         candidates = summary.pop('candidates') or []
@@ -132,6 +138,10 @@ def _lab_context(connection, owner, account):
         summary['missing'] = sorted(' · '.join(str(v) for v in entry if v) for entry in missing)[:10]
         if missing and cycle.source:
             summary['refresh'] = later_candidate_pool(connection, owner, account, cycle, candidates)
+        summary['assessment'] = classify_cycle(summary)
+        summary.pop('agent_run_ids')
+        summary.pop('agent_error')
+        summary.pop('plan_id')
         context['cycle'] = summary
     return context
 

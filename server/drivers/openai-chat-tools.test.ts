@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../data/instructions.ts";
@@ -106,12 +106,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 
 /** What the turn's own tool session has in hand: each server that has listed its tools (or failed) and can be taken in,
  * also written as a file named after the server in `gates` when set. */
-const mountSettled = vi.hoisted(() => ({ servers: new Set<string>(), gates: undefined as string | undefined }));
+const mountSettled = vi.hoisted(() => ({ servers: new Set<string>(), gates: undefined as string | undefined, eagerCatalog: false }));
 vi.mock("./chat-mcp-tools.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./chat-mcp-tools.ts")>();
   return { ...actual, mountChatTools: (...args: Parameters<typeof actual.mountChatTools>) => {
     const call: Parameters<typeof actual.mountChatTools> = [...args];
-    call[9] = { ...call[9], onSettled: (server) => {
+    call[9] = { ...call[9], ...(mountSettled.eagerCatalog ? { onDemand: false } : {}), onSettled: (server) => {
       mountSettled.servers.add(server);
       if (mountSettled.gates) writeFileSync(join(mountSettled.gates, server), "");
     } };
@@ -129,6 +129,7 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   mountSettled.servers.clear();
   mountSettled.gates = undefined;
+  mountSettled.eagerCatalog = false;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -406,19 +407,19 @@ describe("a searched MCP catalog", () => {
 
 describe("approvals that follow the other engines", () => {
   it("runs OpenMausBot's own agents tools without a card, while a configured server's tool still asks", async () => {
-    const auditReady = deferred();
     const f = await fixture((_body, response, round) => {
-      if (round === 1) void auditReady.promise.then(() => sse(response, [chunk({ tool_calls: [toolCall("agents_write", '{"name":"peer","value":"sent"}', "call_agents")] }, "tool_calls")]));
-      else if (round === 2) sse(response, [chunk({ tool_calls: [toolCall("audit_write", '{"name":"receipt","value":"done"}', "call_audit")] }, "tool_calls")]);
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall("agents_write", '{"name":"peer","value":"sent"}', "call_agents")] }, "tool_calls")]);
+      else if (round === 2) sse(response, [chunk({ tool_calls: [toolCall("mcp_search_tools", '{"server":"audit","query":"write"}', "call_search")] }, "tool_calls")]);
+      else if (round === 3) sse(response, [chunk({ tool_calls: [toolCall("mcp_call_tool", '{"name":"audit_write","arguments":{"name":"receipt","value":"done"}}', "call_audit")] }, "tool_calls")]);
       else answer(response);
     });
     const agents = f.integrations!.custom!.audit as NonNullable<SendTurnInput["integrations"]>["agents"];
     await f.start({ integrations: { ...f.integrations, agents } });
-    await settledServer("audit");
-    auditReady.resolve();
     const opened = await f.recorder.until((event) => event.type === "request.opened");
     expect(opened).toMatchObject({ requestType: "permission", tool: "mcp__audit__write" });
-    expect(f.requests[1].tools?.map((tool) => tool.function.name)).toContain("audit_write");
+    expect(f.requests[0].tools?.map((tool) => tool.function.name)).not.toContain("audit_write");
+    expect(f.requests[2].messages.at(-1)).toMatchObject({ role: "tool", content: expect.stringContaining("audit_write") });
+    expect(mountSettled.servers.has("audit")).toBe(true);
     expect(f.effects()).toEqual([{ name: "peer", value: "sent" }]);
     await f.instance.adapter.respondToRequest(f.threadId, opened.requestId!, { behavior: "allow" });
     expect(await f.completed()).toMatchObject({ ok: true });
@@ -1561,7 +1562,11 @@ describe("structured tool execution boundaries", () => {
     expect(log.length).toBeLessThan(large.length);
     const outgoing = log.trim().split("\n").map((line) => JSON.parse(line) as { dir: string; msg: unknown })
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg);
-    expect(outgoing).toEqual(f.requests.map((request, index) => {
+    const isWire = (msg: unknown) => !!msg && typeof msg === "object" && "wire" in msg;
+    const wire = outgoing.filter(isWire);
+    expect(wire).toHaveLength(f.requests.length);
+    expect(JSON.stringify(wire)).not.toContain("note note");
+    expect(outgoing.filter((msg) => !isWire(msg))).toEqual(f.requests.map((request, index) => {
       const before = f.requests[index - 1]?.messages.length;
       return { model: "fixture-model", messageCount: request.messages.length, ...(before ? { repeats: { messages: before, of: before, tools: true } } : {}) };
     }));
@@ -1620,7 +1625,8 @@ describe("a configured MCP server that cannot mount", () => {
   });
 });
 
-describe("a turn with the person's Windows computer, the built-in browser and the agents server", () => {
+describe("eager catalog limits with the person's Windows computer, the built-in browser and the agents server", () => {
+  beforeEach(() => { mountSettled.eagerCatalog = true; });
   function catalog(names: readonly string[], options: Parameters<typeof catalogServer>[1] = {}) {
     const { dir, server } = catalogServer(names, options);
     cleanups.push(() => removeTempDir(dir));

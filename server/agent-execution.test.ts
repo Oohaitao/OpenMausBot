@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
-import { deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, resolveStartupFallback, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { continueCliExecution, deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, resolveStartupFallback, verifiedWorkflowCapability } from "./agent-execution.ts";
 import { createRunHistory } from "./skill-burger/history.ts";
 import { saveWorkflowSkill, replaceWorkflowSkill } from "./skill-burger/store.ts";
 import { createExecutors } from "./skill-burger/executors.ts";
@@ -32,6 +32,17 @@ const fixture = () => {
   ]);
   return { config, instances, snapshots, instance: (id: string) => instances.get(id), snapshot: (id: string) => snapshots.get(id) };
 };
+
+it("continues a CLI task on an available explicit thread selection without rewriting the startup snapshot", () => {
+  const deps = fixture();
+  const original = resolveExecutionPlan(gpt, { needsCode: true, difficulty: "complex" }, deps);
+  const next = continueCliExecution(original, agy, deps)!;
+  expect(next).toMatchObject({ engine: "agy", selection: agy, allowFallback: false });
+  expect(continueCliExecution(next, codex, deps)).toMatchObject({ engine: "codex", selection: codex });
+  deps.snapshots.delete("agy");
+  expect(continueCliExecution(original, agy, deps)).toBeUndefined();
+  expect(original).toMatchObject({ engine: "codex", selection: codex });
+});
 
 it("routes independently of difficulty, prioritizing a verified reusable capability and preserving L1 selection", () => {
   const deps = fixture();

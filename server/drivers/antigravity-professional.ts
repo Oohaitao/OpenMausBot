@@ -39,7 +39,11 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
     writeFileSync(settingsFile,JSON.stringify(antigravityProfessionalSettings()),{mode:0o600});
     const argv=antigravityProfessionalArgs(input.request.model,schemaFile,settingsFile,input.request.reasoningEffort);
     return await new Promise<ProfessionalInferenceResult>((resolve)=>{
+      const { timing } = input.request;
+      const timeout = Math.min(input.timeoutMs ?? 125000, (timing?.deadlineAt ?? Infinity) - Date.now());
+      if (timeout <= 0) return resolve({ text: "", error: "professional_deadline_exceeded" });
       const child=input.spawn(input.cli,argv,{cwd,env:input.env,stdio:["pipe","pipe","pipe"],botWork:true});
+      if (timing) timing.spawnedAt = Date.now();
       input.onProcess?.(child);
       let done=false, closed=false, buffer="", bytes=0, seenInit=false, invalid: string|undefined;
       let terminal: ProfessionalInferenceResult|undefined;
@@ -50,12 +54,17 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
         if(!closed)await input.kill(child).catch(()=>false);
         resolve(result);
       };
-      const timer=setTimeout(()=>void finish({text:"",error:"professional_native_timeout"}),input.timeoutMs??125000);
+      const timer=setTimeout(()=>void finish({text:"",error:Date.now() >= (timing?.deadlineAt ?? Infinity)
+        ? "professional_deadline_exceeded" : "professional_native_timeout"}),timeout);
       timer.unref?.();
       const event=(line:string)=>{
         if(!line.trim())return;
         let e: any;
         try { e=JSON.parse(line); }catch{invalid??="professional_native_invalid_stream";return;}
+        if (timing) {
+          timing.firstEventAt ??= Date.now();
+          if (e.step_update?.step_type === "agent_response" || e.event === "result") timing.firstResponseAt ??= Date.now();
+        }
         if(e.event==="init"){
           if(seenInit||e.init?.permission_mode!=="strict"||
               e.init?.model!==input.request.model)invalid??="professional_native_config_mismatch";

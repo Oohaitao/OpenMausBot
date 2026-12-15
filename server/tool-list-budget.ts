@@ -57,7 +57,7 @@ export const PROTECTED_TOOLS: readonly string[] = [
 export const TOOL_DESCRIPTION_FLOOR = 120;
 
 /** A tool description is never cut below this many characters while fitting; past it the list is over its share. */
-export const TOOL_DESCRIPTION_MIN = 40;
+export const TOOL_DESCRIPTION_MIN = 32;
 
 /** `text` cut to at most `max` characters: at the last sentence end that fits, else at a word with an ellipsis; undefined
  * when nothing is left. The kept length never shrinks as `max` grows, so a search over `max` is sound. */

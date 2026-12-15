@@ -23,7 +23,8 @@ from services.trading_engines.live_mandate import scope,verify
 from services.trading_engines.live_journal import capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,_balance
 from services.trading_plans.decision_contract import PlanDecision,PoolSelection
-from services.trading_plans.recorded_agent import recorded_agent
+from services.trading_plans.recorded_agent import recorded_agent, CycleAgentFailure
+from services.trading_plans.cycle_evidence import classify_cycle, window_already_recorded
 from services.trading_plans.role_memory import market_fingerprint, memory_usage, recall_role_memory
 from services.trading_plans.account_market_profile import project_market
 from services.trading_plans.shadow_cycle import _market,_quality,_event,_version
@@ -64,6 +65,8 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         width=TIMEFRAMES[settings.execution_timeframe]
         bucket=int(time.time())//width*width
         key=f'live-cycle:{account}:{source}:{symbol}:{bucket}'
+        if window_already_recorded(connection, key, bucket, width):
+            return {'status':'WAIT','reason':'CYCLE_ALREADY_RECORDED'}
         cycle_id=str(uuid5(NAMESPACE_URL,key))
         if not _event(connection,owner,account,symbol,key,'LIVE_CYCLE_STARTED',cycle_id,
                       {'market_source':source,'bucket':bucket,'orders_submitted':0}):
@@ -224,9 +227,13 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                 capital_lease.release()
         return result
     except ValueError as error:
+        if isinstance(error, CycleAgentFailure):
+            ids.append(error.run_id)
+            result['agent_error'] = error.reason
         result.update(status='BLOCKED',reason=str(error)[:160])
         return result
     finally:
+        result['agent_run_ids'] = ids
+        result['assessment'] = classify_cycle(result)
         with engine.begin() as connection:
-            _event(connection,owner,account,symbol,key+':complete','LIVE_CYCLE_COMPLETED',cycle_id,
-                   {**result,'agent_run_ids':ids})
+            _event(connection,owner,account,symbol,key+':complete','LIVE_CYCLE_COMPLETED',cycle_id,result)

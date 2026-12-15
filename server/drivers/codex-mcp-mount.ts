@@ -30,10 +30,10 @@ export function mountMcpServer(
   written: Set<string> = new Set(),
   /** More names Codex hands the server from its own environment; a name it does not have is skipped. */
   forward: readonly string[] = [],
-): void {
+): "http" | "stdio" {
   const prefix = `mcp_servers.${name}`;
   const set = configSetter(target);
-  if (mountOwnOverHttp(set, env, prefix, server, approval, written)) return;
+  if (mountOwnOverHttp(set, env, prefix, server, approval, written)) return "http";
   Object.assign(env, server.env);
   for (const name of Object.keys(server.env)) written.add(name);
   set(`${prefix}.command`, server.command);
@@ -42,6 +42,7 @@ export function mountMcpServer(
   set(`${prefix}.env_vars`, [...new Set([...Object.keys(server.env), ...forward])]);
   if (Object.keys(literalEnv).length) set(`${prefix}.env`, literalEnv);
   if (approval !== "prompt") set(`${prefix}.default_tools_approval_mode`, approval);
+  return "stdio";
 }
 
 /** In the bot box the network is reached only through the box's proxy (bot-box/box.ts), and Codex starts an MCP server with

@@ -1,5 +1,5 @@
 // "Update the burger with this fix", a burger's run history, and the line that sends a resumed turn back into its run.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -68,6 +68,22 @@ describe("a burger's run history", () => {
     expect(reboot.list("convert").some(run => run.verifiedRevision)).toBe(false);
     reboot.record({ ...current, threadId: "second" }, envelope("independent", { status: "ok" }));
     expect(reboot.list("convert")[0].verifiedRevision).toBe("v2");
+  });
+
+  it("requires a new input when a repair has recorded arguments, without exposing them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "burger-inputs-"));
+    const history = createRunHistory(dir);
+    const ctx = { name: "convert", botId: "owner", threadId: "old", sha256: "v1", args: { source: "private-argument", count: 4 } };
+    history.record(ctx, envelope("broken", { ok: false, error: { step: "s1", type: "step_failed", message: "invalid method" } }));
+    history.linkRevision(ctx.name, "broken", "v2", wf([{ id: "s1", kind: "shell", label: "Convert", run: "echo ok" }]));
+    const reboot = createRunHistory(dir);
+    const retry = { ...ctx, sha256: "v2", threadId: "next" };
+    reboot.record({ ...retry, args: { count: 4, source: "private-argument" } }, envelope("same", { status: "ok" }));
+    expect(reboot.list(ctx.name)[0].verifiedRevision).toBeUndefined();
+    reboot.record({ ...retry, args: { count: 5, source: "different" } }, envelope("new", { status: "ok" }));
+    expect(reboot.list(ctx.name)[0].verifiedRevision).toBe("v2");
+    expect(JSON.stringify(reboot.list(ctx.name))).not.toContain("inputDigest");
+    expect(readFileSync(join(dir, "history.json"), "utf8")).not.toContain("private-argument");
   });
 
   it("keeps each run once, newest first, with where a failed one stopped and the saved inputs it reused", () => {

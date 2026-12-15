@@ -15,6 +15,7 @@ type Job = {
   out_of_sample?: boolean; independence?: { independent?: boolean; selection_consumed?: boolean };
 };
 type Cycle = {
+  assessment?: { kind: string; judgment: boolean };
   id: string; symbol: string; status: string; reason?: string; source?: string; available_at: number;
   counts?: Record<string, number>; missing: string[]; pool_hash?: string;
   refresh?: { available_at: number; counts: Record<string, number>; total: number; arrived: string[] };
@@ -24,6 +25,7 @@ type Overview = {
   items: Job[];
   lab: {
     cycle?: Cycle;
+    missing_receipts?: number[];
     execution?: { state: string; symbol?: string; source?: string; updated_at: string; settlement?: string;
       realized_net_pnl?: string; unit?: string; fees?: string; slippage?: string; funding?: string; receipt_status?: string };
     schedule?: { enabled: boolean; status: string; next_run_at?: number };
@@ -81,11 +83,35 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
   const usage: Record<string, string> = { adopted: qtr("Adopted", "采用"), rejected: qtr("Rejected", "拒绝"),
     cited: qtr("Cited", "引用"), seen: qtr("Seen", "已读") };
   const refresh = cycle.refresh;
+  const kind = cycle.assessment?.kind ?? "";
+  const states: Record<string, [string, string]> = {
+    AGENT_FAILURE: [qtr("No decision returned", "未完成判断"), qtr("Check the model service. This cycle is excluded from learning.", "检查模型服务。本轮已排除在判断质量评价之外。")],
+    MODEL_TIMEOUT: [qtr("Model timed out", "模型调用超时"), qtr("Wait for fresh data. Late replies will not be used.", "等下一轮新数据，过期回执不参与决策。")],
+    RECEIPT_UNKNOWN: [qtr("Awaiting confirmation", "模型回执待核对"), qtr("Check the original task before retrying.", "先核对原任务，避免重复派发。")],
+    INTERRUPTED: [qtr("Cycle interrupted", "本轮中断"), qtr("Check the execution log.", "请查看执行日志，核对未完成的步骤。")],
+    RISK_REJECTED: [qtr("Risk limit reached", "风控已拦截"), cycle.reason === "stop_loss_boundary"
+      ? qtr("The stop price is outside the permitted range.", "止损价超出允许范围，保留现有风控限制。") : qtr("Review risk conditions.", "查看本轮风控依据。")],
+    UNSUPPORTED: [qtr("Unsupported entry", "暂不支持该入场方式"), qtr("No substitute order was submitted.", "本轮未改用其他方式提交订单。")],
+    DATA_GAP: [qtr("Incomplete data", "数据未齐"), refresh
+      ? qtr("Review the later refresh below.", "下方可查看随后到达的数据。") : qtr("Recheck after the next refresh.", "等候选池刷新后重新判断。")],
+    NO_CANDIDATE: [reasons.NO_READY_OPPORTUNITY!, qtr("Wait for a qualifying signal.", "等待新的合格信号。")],
+    NO_SELECTION: [reasons.NO_SELECTION!, qtr("Check the next candidate pool.", "下轮继续比较候选策略。")],
+    DECISION_WAIT: [reasons.DECISION_WAIT!, cycle.reason && !reasons[cycle.reason] ? cycle.reason : qtr("Wait for the next signal.", "等待下一轮信号。")],
+    UNKNOWN: [qtr("Insufficient evidence", "判断依据不完整"), qtr("The original record is available below.", "可在下方核对原始记录。")],
+  };
+  const state = states[kind];
   const counts = Object.entries(cycle.counts ?? {}).filter(([, count]) => count > 0);
   const max = Math.max(1, ...counts.map(([, count]) => count));
   return <>
-    <p className="mt-1 text-sm font-medium text-ink">{cycle.symbol} · {reasons[cycle.reason ?? ""] ?? formatQuantState(cycle.status)}</p>
-    <p className={meta}>{[cycle.source, timing(cycle.available_at)].filter(Boolean).join(" · ")}</p>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <p className="text-base font-semibold [overflow-wrap:anywhere]">{state?.[0] ?? reasons[cycle.reason ?? ""] ?? formatQuantState(cycle.status)}</p>
+      <p className={meta + " tabular-nums"}>{[cycle.symbol, cycle.source, timing(cycle.available_at)].filter(Boolean).join(" · ")}</p>
+    </div>
+    {state && <p className="mt-1 text-sm leading-6 text-ink-secondary [overflow-wrap:anywhere]">{state[1]}</p>}
+    <details className="mt-3 border-t border-hairline text-xs leading-5">
+      <summary className="cursor-pointer py-3 font-medium text-ink-secondary focus-visible:outline-2 focus-visible:outline-focus">
+        {qtr("Candidates, evidence and memory", "候选、依据与记忆")}
+      </summary>
     {counts.length > 0 && <div className="my-3 space-y-2">
       {counts.map(([key, count]) => <div key={key} className="grid grid-cols-[minmax(6rem,auto)_1fr_2rem] items-center gap-3 text-xs">
         <span>{labels[key] ?? key}</span>
@@ -101,10 +127,8 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
         {refresh.counts.DATA_GAP ? qtr(`, ${refresh.counts.DATA_GAP} missing data`, `，${refresh.counts.DATA_GAP} 个仍缺数据`) : qtr(", data complete", "，数据已齐")}</p>
       {refresh.arrived.length > 0 && <p className={meta}>{qtr(`${refresh.arrived.length} factors arrived after the decision.`, `${refresh.arrived.length} 项因子在本轮判断后到达。`)}</p>}
     </div>}
-    <details className="mt-2 text-xs leading-5">
-      <summary className="cursor-pointer py-2 text-ink-secondary">{qtr("Evidence and memory", "判断依据与记忆使用")}</summary>
       <div className="space-y-2 [overflow-wrap:anywhere]">
-        {cycle.reason && !reasons[cycle.reason] && <p>{cycle.reason}</p>}
+        {cycle.reason && !reasons[cycle.reason] && cycle.reason !== state?.[1] && <p>{cycle.reason}</p>}
         {cycle.missing.map((item) => <p key={item}>{item.replace("MISSING_REQUIRED_FACTOR", qtr("Missing at decision time", "判断时缺失"))}</p>)}
         {!!refresh?.arrived.length && <p>{qtr("Arrived later", "后续补齐")} · {refresh.arrived.join(", ")}</p>}
         {cycle.memory_usage?.map((entry) => <div key={entry.role + entry.memory_id}>
@@ -144,6 +168,17 @@ export function ResearchOverview({ account, revision, open, market }: {
     {query.error && <p role="alert" className="mb-3 text-sm text-danger">{qtr("Last known data", "以下为上次读取的数据")} · {query.error}</p>}
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(18rem,1fr)]">
       <div className="grid min-w-0 gap-4">
+        <section className={panel}>
+          <h2 className={meta + " mb-2"}>{qtr("Latest decision", "最近一次判断")}</h2>
+          {cycle ? <CycleEvidence cycle={cycle} market={market} account={account.id} /> : <p className={meta}>{qtr("No decisions recorded in this account.", "此账户暂无判断记录。")}</p>}
+          {!!lab.missing_receipts?.length && <details className="mt-3 text-sm text-ink-secondary">
+            <summary className="cursor-pointer text-ink">
+              {qtr("Entry proposals missing a cycle receipt in 24 hours", "近 24 小时缺少周期回执的入场提议")} · {lab.missing_receipts.length}
+            </summary>
+            <p className="mt-2">{qtr("Check the execution log. These proposals are excluded from decision scoring.", "请核对执行记录。这些提议的结果尚未确认，已排除在判断质量评价之外。")}</p>
+            <p className={meta}>{lab.missing_receipts.map(timing).join(" · ")}</p>
+          </details>}
+        </section>
         <section className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className={meta}>{active ? qtr("In progress", "当前研究") : qtr("Latest result", "最近一次研究")}</span>
@@ -194,18 +229,16 @@ export function ResearchOverview({ account, revision, open, market }: {
         </section>
       </div>
       <div className="grid min-w-0 gap-4">
-        <section className={panel}>
-          <h2 className="mb-3 text-base font-semibold">{qtr("Latest decision", "最近一次判断")}</h2>
-          {execution && <details className="mb-3 text-sm">
+        {execution && <section className={panel}>
+          <details className="text-sm">
             <summary className="cursor-pointer py-1">{qtr("Latest execution receipt", "最近的执行回执")} · {formatQuantState(execution.state)}</summary>
             <p className={meta}>{[execution.source, execution.symbol, timing(execution.updated_at), execution.receipt_status].filter(Boolean).join(" · ")}</p>
             <p className="my-1">{execution.realized_net_pnl != null && execution.unit
               ? qtr("Settled net result", "已结算净额") + " · " + execution.realized_net_pnl + " " + execution.unit
               : qtr("Net result not confirmed", "净额待核对")}</p>
             <p className={meta}>{qtr("Fees", "费用")} · {execution.fees ?? "—"}　{qtr("Slippage", "滑点")} · {execution.slippage ?? "—"}　{qtr("Funding", "资金费")} · {execution.funding ?? "—"}</p>
-          </details>}
-          {cycle ? <CycleEvidence cycle={cycle} market={market} account={account.id} /> : <p className={meta}>{qtr("No decisions recorded in this account.", "此账户暂无判断记录。")}</p>}
-        </section>
+          </details>
+        </section>}
         <section className={panel}>
           <h2 className="mb-3 text-base font-semibold">{qtr("Latest reflection", "最近一次复盘")}</h2>
           {observation ? <div className="space-y-2 text-sm leading-6 [overflow-wrap:anywhere]">

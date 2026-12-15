@@ -84,7 +84,7 @@ it("executes exactly one direct request per professional task and persists actua
     expect(bodies).toHaveLength(2);
     for (const body of bodies) {
       expect(body).not.toHaveProperty("tools");
-      expect(body).not.toHaveProperty("max_tokens");
+      expect(body).toHaveProperty("max_tokens", 128);
       expect(body).not.toHaveProperty("max_completion_tokens");
       expect(body).toMatchObject({ stream: false, response_format: { type: "json_schema" } });
     }

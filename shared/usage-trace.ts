@@ -25,6 +25,82 @@ export interface TraceTokens {
   reasoning?: number;
 }
 
+/** Byte sizes are UTF-8. Equal digests identify equal text within one thread and server process. */
+export interface TraceInputPart {
+  source: string;
+  digest: string;
+  bytes: number;
+  estimatedTokens?: number;
+}
+
+/** An absent timestamp or count is unobserved. A list reply alone says nothing about model exposure. */
+export interface TraceMcp {
+  server: string;
+  configured?: true;
+  mounted?: "http" | "stdio" | "native";
+  connectedMs?: number;
+  initializedMs?: number;
+  listedMs?: number;
+  readyMs?: number;
+  lists?: number;
+  tools?: number;
+  definitionBytes?: number;
+  modelTools?: number;
+  calls?: number;
+  resultBytes?: number;
+  failures?: number;
+  reconnects?: number;
+}
+
+export interface TraceProviderUsage {
+  input: number;
+  output: number;
+  /** Included in input after driver normalization. */
+  cachedInput?: number;
+}
+
+export interface TraceInputAttempt {
+  attempt: number;
+  startMs: number;
+  process?: "cold" | "warm" | "prestarted";
+  version?: string;
+  session?: "new" | "resume" | "reuse" | "replay";
+  initMs?: number;
+  sessionMs?: number;
+  mcpWaitMs?: number;
+  promptMs?: number;
+  firstTextMs?: number;
+  endMs?: number;
+  outcome?: TraceStatus | "retried";
+  /** Indices into parts for each send. Setup and prompts are separate from provider calls. */
+  sends: Array<{ kind: "setup" | "prompt" | "steer" | "http"; atMs: number; parts: number[]; bytes: number; attachments?: number; tools?: number; failed?: true; usageStatus?: TraceUsageStatus; opaqueReasoning?: true }>;
+  mcp: TraceMcp[];
+  native?: { shell?: boolean; plugins?: boolean; search?: boolean; disabledTools?: number; skillFiles?: number; toolBudgetBytes?: number };
+  reportedModel?: string;
+  usage?: TraceProviderUsage;
+  /** Only individual model receipts or corroborated deltas. A CLI prompt may span many model calls. */
+  calls?: Array<TraceProviderUsage & { atMs: number; send?: number; estimatedGap?: number }>;
+}
+
+export interface TraceInput {
+  version: 1;
+  estimator: "textTokens-v1";
+  parts: TraceInputPart[];
+  /** References into parts, largest first. An extra occurrence is an extra injection. */
+  assembled: number[];
+  driver: number[];
+  savedBytes: Record<string, number>;
+  transcriptBytes?: number;
+  attachmentBytes?: number;
+  attempts: TraceInputAttempt[];
+  firstTextMs?: number;
+  elapsedMs?: number;
+  usageStatus?: TraceUsageStatus;
+  usage?: TraceProviderUsage;
+  reportedModel?: string;
+  upstreamEnvelope: "unknown";
+}
+
 export type TraceToolIcon =
   | "search" | "web" | "browser" | "computer" | "phone" | "files" | "terminal" | "memory" | "routine"
   | "page" | "widget" | "bots" | "plan" | "image" | "data" | "app" | "mcp" | "tool";
@@ -51,6 +127,7 @@ export interface TraceTool {
 }
 
 export interface TraceStep {
+  inputTrace?: TraceInput;
   requests?: import("../packages/phone-protocol/src/runtime-events.ts").TurnRequests;
   kind: "step";
   id: string;

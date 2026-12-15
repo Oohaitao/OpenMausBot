@@ -7,10 +7,17 @@ import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
-import { replyHabitsPrompt } from "./reply-habits.ts";
+import { PUBLISH_HABIT, replyHabitsPrompt } from "./reply-habits.ts";
 import { EMAIL_SLUG } from "../shared/email.ts";
 
-export type PromptPart = { id: string; label: string; text: string };
+export type PromptPart = { id: string; label: string; text: string; layers?: ReadonlyArray<{ source: string; text: string }> };
+
+export function layeredMemoryPart(personal: string, thread: string, shared: string): PromptPart {
+  const layers = [
+    { source: "memory-personal", text: personal }, { source: "memory-thread", text: thread }, { source: "memory-shared", text: shared },
+  ].filter(({ text }) => text.length > 0);
+  return { id: "memory", label: "Memory", text: personal + thread + shared, layers };
+}
 export type PromptSection = PromptPart & { bytes: number };
 
 /** `person`: on a Team Cloud, the name of the member whose conversation this is (a team has no one "user"). */
@@ -96,8 +103,9 @@ export function buildSystemPrompt(
   parts: PromptPart[],
   agents?: { env?: Record<string, string | undefined> },
   /** `pagesOff`: the person turned off this bot's Pages and apps tools, so it has no publish_page. */
-  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean },
-): { text: string; sections: PromptSection[]; stable: string; volatile: string; roster: string } {
+  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean; lean?: boolean },
+): { text: string; sections: PromptSection[]; stable: string; volatile: string; roster: string; savedBytes: Record<string, number> } {
+  const publish = Boolean(agents) && opts?.pagesOff !== true;
   const ordered: PromptPart[] = [
     { id: "persona", label: "Identity", text: persona },
     { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules) },
@@ -107,20 +115,41 @@ export function buildSystemPrompt(
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
     ...parts,
     // Only a turn with the agents tools, Pages and apps on, has publish_page.
-    { id: "reply-habits", label: "How to reply", text: replyHabitsPrompt(Boolean(agents) && opts?.pagesOff !== true) },
+    { id: "reply-habits", label: "How to reply", text: replyHabitsPrompt(publish) },
   ];
   const seen = new Set<string>();
-  const sections = ordered
-    .filter(({ text }) => {
-      if (!text.length || seen.has(text)) return false;
-      seen.add(text);
-      return true;
-    })
-    .map((part) => ({ ...part, bytes: Buffer.byteLength(part.text, "utf8") }));
+  const savedBytes: Record<string, number> = {};
+  const sections: PromptSection[] = [];
+  for (const part of ordered) {
+    if (!part.text) continue;
+    const compact = opts?.lean ? personalGuidance(part, publish) : part.text;
+    const text = seen.has(compact) ? "" : compact;
+    const bytes = Buffer.byteLength(text);
+    const saved = Buffer.byteLength(part.text) - bytes;
+    if (saved > 0) savedBytes[part.id] = (savedBytes[part.id] ?? 0) + saved;
+    if (!text) continue;
+    seen.add(text);
+    sections.push({ ...part, text, bytes });
+  }
   const halves = (volatile: boolean) =>
     sections.filter((section) => VOLATILE_SECTIONS.has(section.id) === volatile).map((section) => section.text).join("");
   const roster = sections.find((section) => section.id === ROSTER_SECTION)?.text ?? "";
-  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), volatile: halves(true), roster };
+  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), volatile: halves(true), roster, savedBytes };
+}
+
+function personalGuidance({ id, text }: PromptPart, publish: boolean): string {
+  if (id === "reply-habits") return "\n\nAnswer first in the person's language, briefly unless the task or skill requires detail. Follow their corrections, units and time zone. For longer work, first say what you will deliver. Check available sources before asking. Give sources, dates, assumptions and any failures with a practical next step. Keep internal tools and settings private. For real-world commitments explain prices, fees and cancellation terms first and wait for their explicit choice. Never ask for passwords, codes or card details in chat." + (publish ? PUBLISH_HABIT : "");
+  if (id === "credential" && text.startsWith(CREDENTIAL_PROMPT) && text.endsWith(THREADS_PROMPT + WIDGET_PROMPT)) {
+    const saved = text.slice(CREDENTIAL_PROMPT.length, -(THREADS_PROMPT + WIDGET_PROMPT).length);
+    return " Use request_credential securely for missing secrets, never chat. Check select_computer before requesting provider keys. Add or change mcp_server only on request or agreement. Confirm only successful actions."
+      + saved + " Use list_threads to check work, start_thread for separate work, burst for parallel items after Run. Use show_widget for choices, prefilled edits or charts when useful.";
+  }
+  if (id === "shell" && text.startsWith(LONG_COMMANDS_TEXT)) {
+    return ` Run long commands in foreground with timeout in ms (max ${BASH_MAX_TIMEOUT_TEXT}). Verify fresh output and exit status. Avoid whole-disk scans, unchanged retries, sleep loops and polling. For later checks on the user's own request use check_back or wait_until, then end this turn. Answer interruptions first.` + text.slice(LONG_COMMANDS_TEXT.length);
+  }
+  if (id === "profile" && text === PROFILE_PROMPT) return " Use propose_profile for your settings. Only Chiefs set up teams, others ask a reachable Chief. Never click through the app to bypass access. Continue after applied changes, wait on pending ones and report failures.";
+  if (id === "just-do-it" && text === JUST_DO_IT_PROMPT) return " Full access: proceed with reasonable defaults unless asked to check first. Ask together only for decisions or actions that need the person, including sign-in, payments and secrets.";
+  return text;
 }
 
 // "box" is Boat's persisted kind literal.

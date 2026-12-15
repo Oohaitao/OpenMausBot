@@ -114,6 +114,17 @@ describe("listTriggers", () => {
       .toContain("No trigger with that id belongs to this bot");
   });
 
+  it("reconciles distinct in-app messages against the time of the correction, ignoring manual and quiet runs", () => {
+    const base = run("one", "r1", "bot-a");
+    const post = (messageId: string) => ({ ...base, report: { state: "posted" as const, threadId: "t", messageId } });
+    const one = listTriggers({ botId: "bot-a", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], timeZone: "UTC", now: now + 100,
+      occurrences: () => [{ routineId: "r1", dueAt: now, state: "ran", madeAt: now, attempts: 1, runIds: ["one"], resolution: "completed", resolvedAt: now + 10 }],
+      postedAt: (_, id) => id === "early" ? now : now + 20,
+      runs: [post("early"), post("early"), post("late"), { ...post("manual"), manual: true },
+        { ...base, scheduledFor: now - 1, status: "missed" }, { ...base, scheduledFor: now - 2, report: { state: "quiet" } }] });
+    expect(one.trigger!.inAppReminders).toEqual({ occurrences: 3, posted: 1, duplicates: 1, postedAfterCorrection: 1, missed: 1, unconfirmed: 0 });
+  });
+
   it("does not show a moved routine's runs from its previous bot", () => {
     const runs = [run("x1", "r1", "bot-a", "new bot output"), run("x0", "r1", "bot-b", "old bot output")];
     const one = listTriggers({ botId: "bot-a", triggerId: "r1", routines: [routine("r1", "bot-a")], webhooks: [], runs, timeZone: "UTC", now });

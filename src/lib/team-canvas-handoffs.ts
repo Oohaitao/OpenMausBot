@@ -6,6 +6,8 @@ export interface CardBox extends Point { width: number; height: number }
 
 export interface HandoffLine {
   key: string;
+  phase?: string;
+  dependency?: boolean;
   state: TeamMapEdge["state"];
   path: string;
   /** A filled arrow at the receiving bot, for running and queued hand-offs. */
@@ -132,7 +134,9 @@ export function handoffLines(edges: TeamMapEdge[], boxes: Map<string, CardBox>):
       key: `${edge.sourceBotId}:${edge.targetBotId}`,
       state: edge.state,
       path: `M ${start.x} ${start.y} C ${first.x} ${first.y} ${second.x} ${second.y} ${end.x} ${end.y}`,
-      ...(edge.state === "connected" ? {} : { arrow: arrowHead(curve) }),
+      ...(edge.phase ? { phase: edge.phase } : {}),
+      ...(edge.dependency ? { dependency: true } : {}),
+      ...(edge.state === "connected" && !edge.dependency ? {} : { arrow: arrowHead(curve) }),
       label: curvePoint(curve, 0.5),
     }];
   });

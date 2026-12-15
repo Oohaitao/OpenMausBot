@@ -166,7 +166,7 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
     expect(after.systemPrompt).toContain(rule);
     expect(after.systemPromptFile).not.toContain(rule);
     // the rest of the prompt still names its tools as it did; the one rule covers them
-    for (const prompt of [before.systemPrompt, after.systemPrompt]) expect(prompt).toContain("set it up with trigger action=create in this turn");
+    for (const prompt of [before.systemPrompt, after.systemPrompt]) expect(prompt).toContain("trigger action=create in this turn");
     // said once
     expect(after.systemPrompt.split(rule)).toHaveLength(2);
     // a fixture bot is not a Chief of Staff, so create_bot is not one of its tools
@@ -179,14 +179,19 @@ it("keeps a turn on the whole catalog until the switch is on, then mounts the br
       // exactly what the bridge makes of this turn's own unbridged list
       expect(JSON.stringify(list.result!.tools)).toBe(JSON.stringify(createToolBridge(whole).listed));
       expect(namesOf(list).slice(-2)).toEqual(["find_tool", "use_tool"]);
-      expect(namesOf(list)).toEqual(expect.arrayContaining(["coordinate_bots", "post_to_room", "memory_update", "request_sign_in"]));
+      expect(namesOf(list)).toEqual(expect.arrayContaining(["tool_result_read", "post_to_room", "share"]));
+      for (const name of ["coordinate_bots", "memory_update", "request_sign_in"]) {
+        const exact = JSON.parse(textOf(await call(ask, "find_tool", { query: name }))).matches;
+        expect(exact[0].inputSchema).toEqual(whole.find((tool) => tool.name === name)!.inputSchema);
+      }
       expect(namesOf(list)).not.toEqual(expect.arrayContaining(["trigger"]));
       expect(JSON.stringify(list.result!.tools).length).toBeLessThan(JSON.stringify(whole).length / 2);
 
       // found from how a person would ask, with the schema the whole catalog lists
       const found = (JSON.parse(textOf(await call(ask, "find_tool", { query: "what routines do I have" }))) as { matches: BridgeTool[] }).matches;
       expect(found[0]!.name).toBe("trigger_info");
-      expect(found[0]!.inputSchema).toEqual(whole.find((tool) => tool.name === "trigger_info")!.inputSchema);
+      const details = JSON.parse(textOf(await call(ask, "find_tool", { query: found[0]!.name }))).matches;
+      expect(details[0].inputSchema).toEqual(whole.find((tool) => tool.name === "trigger_info")!.inputSchema);
       // then run: the harness itself answered, with this turn's capability,
       // what it answers the same tool called by its own name
       const routines = await use(ask, "list_triggers");

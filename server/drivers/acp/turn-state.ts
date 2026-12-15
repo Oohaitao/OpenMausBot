@@ -31,6 +31,7 @@ export interface AcpTurn {
     /** Reasoning streamed in that wordless window, and no reply followed it: the model was answering and never landed it. */
     thoughtSinceTool: boolean;
     usagePeak: number | null;
+    usage?: import("./prompt-usage.ts").PromptTokenUsage;
     usageLast: number | null;
     usageCompacted: boolean;
     /** A chunk the driver read as a failed model call, kept out of `text` while it is the agent's last words. */

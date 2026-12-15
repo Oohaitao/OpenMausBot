@@ -30,9 +30,10 @@ describe("how a turn's engine got to its first token", () => {
     clock += 200;
     emit({ type: "content.delta", streamKind: "reasoning_text", delta: "…" });
     clock += 300;
+    emit({ type: "content.delta", streamKind: "assistant_text", delta: "hello" });
     emit({ type: "turn.completed", ok: true });
     const [turn] = timings.recent();
-    expect(turn!.start).toEqual({ how: "cold", driver: 60, init: 880, firstToken: 2_100, sendToFirstToken: 2_200, mcpSlowest: 700, mcp: { agents: 300, custom: 700 } });
+    expect(turn!.start).toEqual({ how: "cold", driver: 60, init: 880, firstToken: 2_100, sendToFirstToken: 2_200, sendToFirstText: 2_500, mcpSlowest: 700, mcp: { agents: 300, custom: 700 } });
     expect(turn!.ms.ttft).toBe(1_900);
     expect(timings.window().start).toMatchObject({ init: { p50: 880, n: 1 }, sendToFirstToken: { p50: 2_200 }, how: { cold: 1 }, mcp: { agents: { p50: 300 } } });
     expect(turnLine(turn!)).toContain("cold start: driver 60ms, init 880ms");

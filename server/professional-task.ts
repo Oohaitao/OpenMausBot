@@ -160,7 +160,34 @@ export function shadowAnalysisRequest(botId: string, body: unknown) {
   return { request, deadline };
 }
 
+export function professionalDeadline(request: ProfessionalRequest, caller?: string): number | undefined {
+  const ms = Number(caller);
+  const limit = Number.isSafeInteger(ms) && ms > 0 ? ms : undefined;
+  if (request.role !== "analysis" && request.role !== "decision") return limit;
+  const message = request.messages.findLast(m => m.role === "user");
+  if (!message?.content.trimStart().startsWith("{")) return limit;
+  try {
+    const facts = JSON.parse(message.content);
+    const deadline = (facts?.context ?? facts)?.cycle_envelope?.deadline;
+    if (Number.isSafeInteger(deadline) && Number.isSafeInteger(deadline * 1000))
+      return Math.min(limit ?? Infinity, deadline * 1000);
+  } catch { /* Unstructured prompts have no cycle envelope. */ }
+  return limit;
+}
+
+export type ProfessionalTiming = {
+  receivedAt: number;
+  dispatchedAt?: number;
+  deadlineAt?: number;
+  spawnedAt?: number;
+  firstEventAt?: number;
+  firstResponseAt?: number;
+  finishedAt?: number;
+  reconnects?: number;
+};
+
 export interface ProfessionalInferenceInput {
+  timing?: ProfessionalTiming;
   model: string;
   messages: ProfessionalRequest["messages"];
   responseSchema: ProfessionalRequest["response_schema"];
@@ -181,6 +208,8 @@ export interface ProfessionalInferenceResult {
 }
 
 export interface ProfessionalTaskRecord {
+  requestSha256?: string;
+  timing?: ProfessionalTiming;
   taskId: string;
   digest: string;
   role: ProfessionalRequest["role"];
@@ -249,7 +278,7 @@ function promptJson(request: ProfessionalRequest): string {
   // Preserve values that the outside-message marker sanitiser would otherwise
   // rewrite. Escape only inside JSON strings; keep the document parseable.
   return JSON.stringify(request).replace(/"(?:\\.|[^"\\])*"/g, literal =>
-    literal.replace(/[<\[\u007f-\u009f\u00ad\u034f\u061c\u115f\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\ufe00-\ufe0f［【〔〖〘〚⟦⁅⦋]/g,
+    literal.replace(/\u034f|[\ufe00-\ufe0f]|[<[\u007f-\u009f\u00ad\u061c\u115f\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff［【〔〖〘〚⟦⁅⦋]/g,
       ch => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0")).replace(/[\u{e0000}-\u{e007f}]/gu,
       ch => ch.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join("")));
 }
@@ -345,6 +374,9 @@ export function professionalTitle(request: ProfessionalRequest): string {
 /** Chat shows a short business projection. The verified JSON remains available through the original receipt. */
 export function professionalSummary(record: ProfessionalTaskRecord): string {
   const name = taskNames[record.role];
+  if (record.error === "professional_native_route_timeout") return name + "未完成 · 模型服务路由连接超时，未取得判断。";
+  if (record.error === "professional_deadline_exceeded") return name + "未完成 · 已超过本轮截止时间，不采用迟到结果。";
+  if (record.error === "professional_native_timeout") return name + "未完成 · 模型调用超时，未取得有效结果。";
   if (record.error) return name + "未完成 · " + (record.errorDetail || record.error);
   const fields: Record<string, string> = { summary: "", lesson: "经验", conclusion: "结论", finding: "发现", rationale: "依据", reason: "原因",
     thesis: "判断", plan_action: "动作", decision: "决策", risk_outlook: "风险展望", counter_evidence: "反证",
@@ -372,6 +404,7 @@ export function professionalSummary(record: ProfessionalTaskRecord): string {
 export function professionalReceipt(record: ProfessionalTaskRecord, threadId: string, state: string = record.state) {
   return {
     protocol: PROFESSIONAL_TASK_PROTOCOL, task_id: record.taskId, thread: threadId,
+    ...(record.timing ? { timing: record.timing } : {}),
     role: record.role, complexity: record.complexity, state,
     ...(record.businessRef ? { business_ref: record.businessRef } : {}),
     ...(record.scope ? { scope: record.scope } : {}),

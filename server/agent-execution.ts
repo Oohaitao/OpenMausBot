@@ -136,6 +136,14 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
   return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
 }
 
+export function continueCliExecution(previous: ExecutionPlan, selected: ModelSelection, deps: RouterDeps): ExecutionPlan | undefined {
+  const instance = deps.instance(selected.instanceId);
+  const engine = instance && cliEngineForDriver(instance.driverKind);
+  if (previous.level !== "L2" || !engine || cliUnavailable(engine, selected, deps)) return undefined;
+  return { level: previous.level, difficulty: previous.difficulty, agentSelection: previous.agentSelection,
+    reason: "thread_model_handoff", engine, selection: structuredClone(selected), allowFallback: false };
+}
+
 /** A driver-proven unsent ordinary CLI task can use its configured backup once.
  * The caller retains the same thread, workspace, request and coordination callback. */
 export function resolveStartupFallback(previous: ExecutionPlan, deps: RouterDeps): ExecutionPlan | undefined {

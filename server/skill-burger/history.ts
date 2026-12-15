@@ -1,8 +1,9 @@
 // Each saved Skill Burger's recent runs, so its card can say how the last ones went: when, in which chat, which step
 // stopped a failed one, which saved values a run reused. One small JSON file; at most RUNS_KEPT runs a burger and
 // NAMES_KEPT burgers, newest first. A run that pauses (for the bot, for teammates) is updated in place as it goes on.
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { canonicalJson } from "../../shared/package-format.ts";
 import { join } from "node:path";
 
 import type { Workflow } from "../../shared/skill-burger/format.ts";
@@ -41,11 +42,22 @@ export interface RunRecord {
 }
 
 // Never return the saved workflow or its argument defaults from list().
-type StoredRun = RunRecord & { rollback?: { id: string; previous: Workflow } };
+type StoredRun = RunRecord & { inputDigest?: string; rollback?: { id: string; previous: Workflow } };
 type Ledger = Record<string, StoredRun[]>;
 
 export function createRunHistory(dir: string, now: () => number = Date.now) {
   const file = join(dir, "history.json");
+  let inputKey: Buffer | undefined;
+  const fingerprint = (args: Record<string, unknown>) => {
+    if (!inputKey) {
+      const path = join(dir, ".input-key");
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try { writeFileSync(path, randomBytes(32), { flag: "wx", mode: 0o600 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      inputKey = readFileSync(path);
+    }
+    return createHmac("sha256", inputKey).update(canonicalJson(args)).digest("hex");
+  };
   const read = (): Ledger => {
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
@@ -61,7 +73,7 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
   };
   return {
     /** Notes where the run `envelope` stands. */
-    record(context: { name: string; botId: string; threadId: string; sha256?: string; inputFields?: string[]; startedAt?: number; memoryRefs?: readonly string[] }, envelope: RunEnvelope): void {
+    record(context: { name: string; botId: string; threadId: string; sha256?: string; args?: Record<string, unknown>; inputFields?: string[]; startedAt?: number; memoryRefs?: readonly string[] }, envelope: RunEnvelope): void {
       try {
         const ledger = read();
         const runs = ledger[context.name] ?? [];
@@ -74,13 +86,17 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
         const ended = now();
         const startedAt = before?.startedAt ?? context.startedAt ?? ended;
         const fields = context.inputFields ?? before?.inputFields;
+        const inputDigest = before?.inputDigest ?? (context.args && Object.keys(context.args).length ? fingerprint(context.args) : undefined);
         const corrected = runs.find(run => run.revisedTo && run.revisedTo === context.sha256 && run.botId === context.botId);
+        const independentInput = !corrected?.inputDigest || (inputDigest && inputDigest !== corrected.inputDigest);
         const record: StoredRun = {
           run: envelope.run, name: context.name, ...(context.sha256 || before?.sha256 ? { sha256: context.sha256 ?? before?.sha256 } : {}), botId: context.botId, threadId: context.threadId, startedAt, at: ended, status, steps,
           ...(fields ? { inputFields: fields } : {}),
+          ...(inputDigest ? { inputDigest } : {}),
           ...(context.startedAt !== undefined || before?.elapsedMs !== undefined ? { elapsedMs: Math.max(0, ended - startedAt) } : {}),
           ...(envelope.error ? { failureType: envelope.error.type } : {}),
-          ...(corrected && corrected.threadId !== context.threadId && status === "ok" ? { verifiedRevision: context.sha256 } : {}),
+          ...(corrected && independentInput && corrected.threadId !== context.threadId && status === "ok" &&
+            steps.some(s => s.state === "done") ? { verifiedRevision: context.sha256 } : {}),
           ...(status === "failed" && envelope.error ? { failed: { step: envelope.error.step ?? "", label: failedStep?.label ?? "", error: redactSecretsInText(envelope.error.message).slice(0, 300) } } : {}),
           ...(envelope.defaults?.length ? { defaults: envelope.defaults.map((one) => one.name) } : before?.defaults ? { defaults: before.defaults } : {}),
           ...(before?.fixedBy ? { fixedBy: before.fixedBy } : {}),
@@ -140,7 +156,7 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
     list(name: string, botIds?: ReadonlySet<string>): RunRecord[] {
       // A run still waiting after its pause can no longer be resumed (a day) never finished: it shows as stopped.
       return (read()[name] ?? []).filter((one) => !botIds || botIds.has(one.botId))
-        .map(({ rollback: _private, ...one }) => (one.status === "waiting" && now() - one.at > RUN_STATE_TTL_MS ? { ...one, status: "cancelled" as const } : one));
+        .map(({ rollback: _private, inputDigest: _input, ...one }) => (one.status === "waiting" && now() - one.at > RUN_STATE_TTL_MS ? { ...one, status: "cancelled" as const } : one));
     },
   };
 }

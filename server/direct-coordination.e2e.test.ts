@@ -231,7 +231,7 @@ it("coordinates a lead and its specialist from ordinary chat, returns to Clive, 
   for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools).not.toContain(alias);
   const chiefTools = f.evidence()[0].evidence[0].result.tools;
   const selfThread = chiefTools.find((tool: any) => tool.name === "start_thread");
-  expect(selfThread.description).toContain("Opens a job on yourself");
+  expect(selfThread.description).toContain("Start a separate job on yourself");
   expect(selfThread.inputSchema.properties.bot_id).toBeUndefined();
   expect(bots.find((bot: any) => bot.id === f.lead.id).tasks.find((task: any) => task.threadId === receipt.threadRef.threadId).openedBy)
     .toMatchObject({ botId: f.chief.id, name: "Clive" });
@@ -1123,7 +1123,7 @@ it("stops a waiting source and the teammate already working for it, with no late
   expect(rows.some((message: any) => message.text === "The requested CSV export is implemented and verified")).toBe(false);
 }), 60_000);
 
-it("deleting the waiting source cancels its tree and never recreates the deleted conversation", () => fixture(async f => {
+it("protects a running child, then deletes the stopped source without recreating it", () => fixture(async f => {
   // The teammate holds its reply until the source is gone, however slowly the runner settles the Chief's own turn.
   const childGate = join(f.session.info.dataDir, "child-ready");
   f.plan[f.lead.id] = { gateFile: childGate, reply: "Must not return to a deleted task" };
@@ -1134,7 +1134,11 @@ it("deleting the waiting source cancels its tree and never recreates the deleted
     const waiting = (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === f.chief.id);
     return !waiting.busy && waiting.tasks.find((task: any) => task.threadId === f.chief.activeTaskId)?.waitingForTeammates;
   }, { timeout: 30_000 }).toBe(true);
-  await f.api(`/api/bots/${f.chief.id}/tasks/${f.chief.activeTaskId}`, {}, "DELETE");
+  const sourcePath = `/api/bots/${f.chief.id}/tasks/${f.chief.activeTaskId}`;
+  await expect(f.api(sourcePath, {}, "DELETE")).rejects.toThrow(/409/);
+  await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.chief.activeTaskId });
+  await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === f.lead.id).busy, { timeout: 15_000 }).toBe(false);
+  await f.api(sourcePath, {}, "DELETE");
   await expect.poll(() => f.nodes().every((node: any) => node.status === "cancelled")).toBe(true);
   writeFileSync(childGate, "finish after the source was deleted");
   await expect.poll(async () => (await f.api("/api/bots?messages=0")).bots.find((bot: any) => bot.id === f.lead.id).busy, { timeout: 15_000 }).toBe(false);

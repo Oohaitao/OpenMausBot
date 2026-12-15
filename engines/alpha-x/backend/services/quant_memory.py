@@ -208,12 +208,20 @@ def distinct_observations(rows):
 def current_findings(rows):
     """At the requested time, a newer failed holdout supersedes earlier support for this definition."""
     rejected = {}
+    def scope(row):
+        return (row.get('account_id'), row.get('market_source'), row.get('symbol'), row.payload.get('strategy_hash'))
+    def window(row):
+        pair = (row.payload.get('windows') or {}).get('oos')
+        if isinstance(pair,list) and len(pair)==2 and all(type(v) is int for v in pair) and pair[0]<pair[1]:
+            return pair
+        return [0, row.created_at]
     for row in rows:
-        key = row.payload.get('strategy_hash')
-        if key and row.payload.get('outcome') == 'REJECTED':
-            rejected[key] = max(rejected.get(key, 0), row.created_at)
+        key = scope(row)
+        if key[-1] and row.payload.get('outcome') == 'REJECTED':
+            rejected[key] = max(rejected.get(key, 0), window(row)[1])
     return [row for row in rows if row.payload.get('outcome') == 'REJECTED'
-            or row.created_at > rejected.get(row.payload.get('strategy_hash'), -1)]
+            or scope(row) not in rejected or (window(row)[0] >= rejected[scope(row)]
+                and research_memory_layer(row) == 'LONG_TERM')]
 
 
 def _proof(row, as_of, cutoff):
@@ -1279,6 +1287,10 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
         if row is None or row.report.get('interpretation') not in (
                 'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT', 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'):
             return {'status': 'UNAVAILABLE', 'reason': 'OUTCOME_PROOF_MISSING'}
+        if row.source_type == 'SHADOW_CYCLE_COMPLETED':
+            from services.trading_plans.cycle_evidence import reviewable_cycle
+            if not reviewable_cycle(row.decision or {}):
+                return {'status': 'UNAVAILABLE', 'reason': 'NO_MARKET_JUDGMENT'}
         payload = {'finding': '成熟影子任务的市场观察，仅供研究复盘。', 'outcome_id': str(outcome_id),
                    'target_id': row.target_id, 'matured_at': row.cutoff, 'horizon_seconds': row.horizon_seconds,
                    'interpretation': row.report['interpretation'], 'outcome_hash': digest(row.report),

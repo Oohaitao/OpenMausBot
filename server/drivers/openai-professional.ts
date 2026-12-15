@@ -17,11 +17,16 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
       ],
       response_format: { type: "json_schema", json_schema: { name: "professional_result", schema: input.responseSchema, strict: true } },
     };
+    const remaining = Math.min(timeoutMs, (input.timing?.deadlineAt ?? Infinity) - Date.now());
+    if (remaining <= 0) return { text: "", error: "professional_deadline_exceeded" };
+    const signal = AbortSignal.timeout(remaining);
     const response = await fetch(apiUrl + "/chat/completions", {
       method: "POST", redirect: "error",
       headers: { authorization: "Bearer " + apiKey, "content-type": "application/json" },
-      body: JSON.stringify(request), signal: AbortSignal.timeout(timeoutMs),
-    });
+      body: JSON.stringify(request), signal,
+    }).catch(error => { if (!signal.aborted) throw error; });
+    if (!response) return { text: "", error: remaining < timeoutMs ? "professional_deadline_exceeded" : "professional_provider_timeout" };
+    if (input.timing) input.timing.firstEventAt = Date.now();
     if (!response.ok) {
       const detail = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
       const message = detail?.error?.message;

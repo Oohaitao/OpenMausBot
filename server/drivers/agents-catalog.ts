@@ -200,6 +200,8 @@ const TOOL_DEFINITIONS = [
       message: { type: "string", minLength: 1, maxLength: MESSAGE_MAX, description: `Task or question, up to ${MESSAGE_MAX} characters. One per responsibility.` },
       reason: { type: "string", maxLength: HANDOFF_REASON_MAX, description: `One-line reason shown as a chip, up to ${HANDOFF_REASON_MAX} characters.` },
       rework: { type: "boolean", description: "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task." },
+      needs: { type: "array", items: { type: "string" }, maxItems: 10, uniqueItems: true, description: "Required requestIds from earlier receipts in this request. Queue each dependent now. It receives those results and files after all finish. Omit for independent work." },
+      revises: { type: "string", description: "With rework=true, the exact previous requestId to correct in this chat. Pass replacement files if needed. Dependent work is refreshed automatically." },
       thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads." },
       title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },

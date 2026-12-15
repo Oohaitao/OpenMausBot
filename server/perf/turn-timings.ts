@@ -48,6 +48,7 @@ interface Live {
   how?: EngineStartKind;
   startup?: { initMs: number; mcp: StartMs["mcp"] };
   firstTokenAt: number | null;
+  firstTextAt?: number;
   sessionAt: number | null;
   firstOutputAt: number | null;
   state: LiveState;
@@ -116,6 +117,7 @@ export function createTurnTimings(options: TurnTimingsOptions = {}) {
       start.firstToken = Math.max(0, turn.firstTokenAt - turn.startedAt);
       if (turn.arrivedAt !== undefined) start.sendToFirstToken = Math.max(0, turn.firstTokenAt - turn.arrivedAt);
     }
+    if (turn.firstTextAt !== undefined && turn.arrivedAt !== undefined) start.sendToFirstText = Math.max(0, turn.firstTextAt - turn.arrivedAt);
     return Object.keys(start).length ? start : undefined;
   };
   let savedAt = -Infinity, saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -243,6 +245,9 @@ export function createTurnTimings(options: TurnTimingsOptions = {}) {
       const turn = live.get(event.threadId);
       if (!turn || (event.turnId && turn.turnId && event.turnId !== turn.turnId)) return;
       if (turn.retrying && event.type !== "turn.retrying") turn.retrying = false;
+      if (turn.firstTextAt === undefined && !event.synthetic &&
+          ((event.type === "content.delta" && event.streamKind === "assistant_text" && event.delta?.trim()) ||
+           (event.type === "item.completed" && event.itemType === "assistant_text" && event.text?.trim()))) turn.firstTextAt = at;
       switch (event.type) {
         case "session.started":
           turn.sessionAt ??= at;

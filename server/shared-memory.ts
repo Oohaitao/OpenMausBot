@@ -330,7 +330,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const slug=documentSlug(input.requestId,input.layer);
       // Models may quote page links as [[slug]]. Normalize the same native reference before counting parents.
       const refs=[...new Set((input.evidenceRefs ?? []).map(ref => {
-        const linked = /^\[\[([^\[\]]+)\]\]$/.exec(ref)?.[1];
+        const linked = /^\[\[([^[\]]+)\]\]$/.exec(ref)?.[1];
         return linked && memorySlug.safeParse(linked).success && layerOf(linked) ? linked : ref;
       }))];
       if(input.layer && !refs.length)throw new Error("layered_memory_requires_evidence");

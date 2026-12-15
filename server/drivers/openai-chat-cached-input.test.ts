@@ -71,13 +71,19 @@ it.each(cases)("books $name through runtime events into the ledger and caps", as
   const events = recordEvents(instance.adapter), trace = createTraceRecorder({ dataDir });
   const threadId = randomUUID(), unobserve = instance.adapter.onEvent(trace.observe);
   cleanups.push(() => { events.stop(); unobserve(); trace.settle(threadId); });
-  await instance.adapter.sendTurn({ threadId, model: MODEL, text: "Read my notes.", approvalMode: "full",
-    integrations: { custom: { notes: { type: "http", url: remote.url, headers: {} } } } });
+  await instance.adapter.sendTurn(trace.measure({ threadId, model: MODEL, text: "Read my notes.", approvalMode: "full",
+    integrations: { custom: { notes: { type: "http", url: remote.url, headers: {} } } } },
+    { sections: [], savedBytes: {}, current: "Read my notes.", context: "Read my notes." }));
   const completed = await events.until((event) => event.type === "turn.completed");
   expect(completed).toMatchObject({ ok: true });
   if (completed.type !== "turn.completed" || !completed.usage) throw new Error("turn did not report usage");
   expect(rounds).toBe(2);
   expect(remote.calls).toHaveLength(1);
+  const input = trace.liveTurns()[0]!.spans.find((item) => item.kind === "step")?.inputTrace;
+  const mounted = input?.attempts[0]?.mcp.find((server) => server.server.startsWith("mcp-"));
+  expect(mounted).toMatchObject({ configured: true, mounted: "stdio", calls: 1, lists: 1 });
+  expect(mounted?.definitionBytes).toBeGreaterThan(0);
+  expect(input?.attempts[0]?.calls?.map((call) => call.send)).toEqual([1, 2]);
 
   const now = new Date();
   const row = { at: now.toISOString(), botId: "bot", botName: "Bot", threadId, instanceId: instance.instanceId,
@@ -87,7 +93,8 @@ it.each(cases)("books $name through runtime events into the ledger and caps", as
   const booked = readUsage(dataDir, { from: new Date(now.getTime() - 1), to: new Date(now.getTime() + 1) });
   expect(booked).toHaveLength(1);
   expect(booked[0]!.costUsd).toBeCloseTo(cost, 10);
-  expect(booked[0]).toMatchObject({ input: 2_000, output: 200, usageStatus: expected === undefined ? "partial" : "complete" });
+  expect(booked[0]).toMatchObject({ input: 2_000, output: 200,
+    usageStatus: cached.every((value) => typeof value === "number" && value >= 0) ? "complete" : "partial" });
   if (expected === undefined) expect(booked[0]).not.toHaveProperty("cachedInput");
   else expect(booked[0]!.cachedInput).toBe(expected);
   expect(usageTotals(dataDir, now).server.day).toEqual({ usd: cost, tokens });

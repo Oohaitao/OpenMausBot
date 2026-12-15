@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import type { TraceStatus, TraceTokens } from "../../shared/usage-trace.ts";
 
 export interface StepSpan {
+  inputTrace?: import("../../shared/usage-trace.ts").TraceInput;
   requests?: import("../../shared/usage-trace.ts").TraceStep["requests"];
   kind: "step";
   id: string;

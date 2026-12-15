@@ -217,7 +217,7 @@ it("tells the model nothing about the person or their work, works in no folder o
   expect(JSON.stringify(next.prompt)).not.toContain("api-call-marker");
 }, hostTimeout(120_000));
 
-it("a failed call reports to no Chief, whose turn has tools, while a person's own failed turn still does", async () => {
+it("keeps a failed API call isolated and a direct failure on the person's own thread without a paid Chief turn", async () => {
   fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_VERSION: "2.1.284", FAKE_CLAUDE_MODE: "api-error", FAKE_CLAUDE_API_ERROR: "This request is not valid" });
   const { url } = fixture.info;
   const api = appApi(url);
@@ -233,11 +233,14 @@ it("a failed call reports to no Chief, whose turn has tools, while a person's ow
   await new Promise((resolve) => setTimeout(resolve, 1_500));
   expect(await reports()).toEqual([]);
 
-  // The control: the same failure from a person reaches the Chief, so the silence above means something.
+  // A direct request reports its own failure. It must not expose the API caller or dispatch another turn.
   await api("POST", `/api/bots/${bot.id}/messages`, { text: "persons-own-words" });
-  await expect.poll(async () => (await reports()).length, { timeout: hostTimeout(45_000) }).toBeGreaterThan(0);
-  const lines = (await api("GET", `/api/threads/${(await reports())[0].threadId}/messages`)).messages;
+  const own = async () => (await api("GET", `/api/threads/${bot.activeTaskId}/messages`)).messages;
+  await expect.poll(async () => (await own()).some((line: any) => line.kind === "activity" && line.tool?.ok === false), { timeout: hostTimeout(20_000) }).toBe(true);
+  const lines = await own();
+  expect(JSON.stringify(lines)).toContain("persons-own-words");
   expect(JSON.stringify(lines)).not.toContain("caller-words-marker");
+  expect(await reports()).toEqual([]);
 }, hostTimeout(120_000));
 
 it("gives a caller fixed words and a person the Bot API's reason when the engine is too old to confine the call", async () => {
@@ -343,7 +346,9 @@ it("runs a structured professional task in an isolated server and persists the v
   expect(JSON.stringify(launch.prompt)).toContain("END-OF-EVIDENCE");
   expect(JSON.stringify(launch.prompt)).toContain("START");
   expect(launch.argv).toContain("--restricted");
-  expect(Object.keys(launch.mcpConfig.mcpServers)).toEqual(["ogb"]);
+  expect(Object.keys(launch.mcpConfig?.mcpServers ?? {})).toEqual([]);
+  const changed = await fetch(endpoint + "?task_id=isolated-research-1", { headers: { authorization: `Bearer ${on.key}`, "x-omb-request-sha256": "0".repeat(64) } });
+  expect(changed.status).toBe(409);
   expect((await call(endpoint, on.key, request)).body).toEqual(receipt);
   const persisted = () => {
     try { return JSON.parse(readFileSync(join(dataDir, "bots.json"), "utf8")); } catch { return null; }

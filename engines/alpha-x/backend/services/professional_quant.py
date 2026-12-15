@@ -1,4 +1,5 @@
 """Use the Bot's existing role-bound structured task and receipt protocol."""
+import hashlib
 import json
 import os
 import re
@@ -132,10 +133,13 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
         if research_input:
             session.headers.update(research_service_headers(url))
 
+        end = deadline.get()
+        if end is None:
+            end = time.monotonic() + 120
+
         def exchange(method, **values):
             check_budget()
-            end = deadline.get()
-            remaining = end - time.monotonic() if end is not None else 120
+            remaining = end - time.monotonic()
             if remaining <= 0:
                 raise ValueError('RESEARCH_RUNTIME_BUDGET_EXCEEDED')
             try:
@@ -206,14 +210,33 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 except RequestException:
                     pass
 
+        def read_receipt():
+            return exchange('GET', params={'task_id': task_id},
+                            headers={'X-OMB-Request-SHA256': hashlib.sha256(data).hexdigest()})
+
+        uncertain = {'QUANT_PROFESSIONAL_TRANSPORT_UNCERTAIN', 'QUANT_PROFESSIONAL_HTTP_502',
+                     'QUANT_PROFESSIONAL_HTTP_503', 'QUANT_PROFESSIONAL_HTTP_504'}
         try:
-            receipt = exchange('POST', data=data, headers={'Content-Type': 'application/json'})
+            receipt = exchange('POST', data=data, headers={'Content-Type': 'application/json',
+                'X-OMB-Deadline-Ms': str(int((time.time() + end - time.monotonic()) * 1000))})
         except ValueError as error:
             if str(error) in ('RESEARCH_CANCELLED','RESEARCH_RUNTIME_BUDGET_EXCEEDED'):
                 cancel_native()
-            raise
+            if str(error) not in uncertain:
+                raise
+            # A lost POST response is not evidence that a second inference is safe.
+            try:
+                receipt = read_receipt()
+            except ValueError as lookup:
+                if str(lookup) == 'QUANT_PROFESSIONAL_HTTP_404':
+                    raise error from None
+                raise
+        retries = 0
         thread = receipt.get('thread')
         while True:
+            if time.monotonic() >= end:
+                cancel_native()
+                raise ValueError('RESEARCH_RUNTIME_BUDGET_EXCEEDED')
             if (receipt.get('task_id') != task_id or receipt.get('thread') != thread
                     or not isinstance(thread, str) or not thread or receipt.get('role') != role
                     or receipt.get('complexity') != tier or receipt.get('selected_model') != model['model']
@@ -231,7 +254,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 raise ValueError('QUANT_PROFESSIONAL_BUSINESS_REFERENCE_MISMATCH')
             state = receipt.get('state')
             # The journal owns settlement for both structured planning and native source turns.
-            if (research_input or (role == 'research' and business_ref and business_ref.get('kind') == 'research_job'
+            if (research_input or (role == 'research' and task_id.startswith('role-replay-'))
+                    or (role == 'research' and business_ref and business_ref.get('kind') == 'research_job'
                                    and (on_dispatch is not None or output_cap is not None))) and state in ('completed','failed'):
                 result = research_terminal_receipt(receipt)
                 if result['charged_tokens'] > token_budget:
@@ -245,6 +269,7 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
                 return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
+                    'timing': receipt.get('timing'), 'receipt_retries': retries,
                     'usage_scope': receipt.get('usage_scope'), 'execution_mode': receipt.get('execution_mode'),
                     'provider_turn_count': receipt.get('provider_turn_count'), **({'usage': usage} if usage else {}),
                     **({'scope': scope} if scope else {}),
@@ -252,19 +277,23 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
             if state != 'running':
                 error = receipt.get('error')
                 if state == 'failed' and isinstance(error, str) and re.fullmatch(r'professional_[a-z0-9_]{1,80}', error):
-                    if role == 'news':
+                    if role in ('news', 'analysis', 'decision', 'reflection'):
                         # Persist the same verified task and thread reference as on success. The full
                         # provider diagnostic stays in the original, access-controlled chat.
                         raise ResearchTerminalFailure(error.upper(), {
                             'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                             'execution_mode': receipt.get('execution_mode'), 'error_code': error.upper(),
-                            'state': 'failed'})
+                            'timing': receipt.get('timing'), 'usage': receipt.get('usage'), 'state': 'failed'})
                     raise ValueError(error.upper())
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
-            time.sleep(.5)
+            time.sleep(min(.5, max(0, end - time.monotonic())))
             try:
                 receipt = exchange('GET', params={'task_id': task_id})
             except ValueError as error:
+                if str(error) in uncertain and retries < 2 and end - time.monotonic() > 1:
+                    retries += 1
+                    time.sleep(.25 * 2 ** retries)
+                    continue
                 if str(error) in ('RESEARCH_CANCELLED','RESEARCH_RUNTIME_BUDGET_EXCEEDED'):
                     cancel_native()
                 raise

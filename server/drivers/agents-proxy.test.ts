@@ -718,7 +718,7 @@ describe("agents-proxy MCP surface", () => {
     expect(coordinate.description).toContain("Never target whoever assigned you this work or anyone above it");
     expect(coordinate.inputSchema.properties.reply.description).toContain("one-way notice");
     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
-    expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
+    expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "needs", "revises", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
     expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new (its own history and run)") });
     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);
     expect(coordinate.inputSchema.properties.consult.type).toBe("boolean");
@@ -816,7 +816,8 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     const create = list.result.tools.find((t: { name: string }) => t.name === "trigger");
     expect(create.inputSchema.required).toEqual(["action"]);
-    expect(create.inputSchema.properties.action.enum).toEqual(["create", "update", "pause", "resume", "run_now"]);
+    expect(create.inputSchema.properties.action.enum).toEqual(["create", "update", "pause", "resume", "run_now", "complete_once", "reopen_once"]);
+    expect(create.inputSchema.properties.scheduled_for).toMatchObject({ type: "string" });
     expect(Object.keys(create.inputSchema.properties)).not.toContain("changes");
     expect(create.inputSchema.properties.when.enum).toEqual(["schedule", "app_event", "webhook", "limit_reset"]);
     expect(create.inputSchema.properties.repeat.enum).toEqual(["once", "every_reset"]);
@@ -1011,10 +1012,10 @@ describe("agents-proxy MCP surface", () => {
     const list = await rpc("tools/list");
     const start = list.result.tools.find((tool: { name: string }) => tool.name === "start_thread");
     expect(start.inputSchema.required).toEqual(["title", "message"]);
-    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "report_back"]);
-    expect(start.description).toMatch(/^Use for separate jobs asked for, or a second model's opinion\. Opens a job on yourself/);
-    expect(start.description).toContain('use coordinate_bots for teammates (thread "new" opens a fresh thread on them)');
-    expect(start.description).toContain("do not retry it");
+    expect(Object.keys(start.inputSchema.properties)).toEqual(["title", "message", "folder", "model_selection", "execution_intent", "report_back"]);
+    expect(start.description).toContain("Start a separate job on yourself");
+    expect(start.description).toContain("Use coordinate_bots for teammates");
+    expect(start.description).toContain("do not retry");
     expect(start.description).not.toMatch(/\b(delegate_bot|ask_bot)\b/);
   });
 
@@ -1581,8 +1582,8 @@ describe("agents-proxy MCP surface", () => {
   it("memory_log appends to today's log through the harness and says so, never loading it anywhere", async () => {
     const tools = await rpc("tools/list");
     const tool = tools.result.tools.find((t: { name: string }) => t.name === "memory_log");
-    expect(tool.description).toContain("what happened, not what is true");
-    expect(tool.description).toContain("Logs are never loaded into your prompt");
+    expect(tool.description).toContain("Record events");
+    expect(tool.description).toContain("stay out of prompts");
     expect(tool.inputSchema.required).toEqual(["text"]);
     expect(tool.inputSchema.properties.text).not.toHaveProperty("pattern");
     const logged = await callTool("memory_log", { text: "shipped 0.1.70", fromBotId: "spoofed" });
@@ -1600,7 +1601,7 @@ describe("agents-proxy MCP surface", () => {
     const tool = list.result.tools.find((t: { name: string }) => t.name === "session_search");
     expect(tool.inputSchema.required).toBeUndefined();
     expect(Object.keys(tool.inputSchema.properties)).toEqual(["query", "since", "until", "limit", "scope", "thread_id", "message_id"]);
-    expect(tool.description).toContain("OWN earlier conversations");
+    expect(tool.description).toContain("your own earlier conversations");
 
     const res = await callTool("session_search", { query: "audit broken links", limit: 5 });
     expect(lastSessionSearchUrl).toContain("fromBotId=bot-asker");
@@ -2686,7 +2687,7 @@ describe("tool bridge", () => {
   /** The main child's switches: a Chief with skills and shared computers. */
   const CHIEF = { OMB_SKILL_AUTHORING_ENABLED: "1", OMB_SHARED_COMPUTERS_ENABLED: "1", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1" };
   const CHIEF_ONLY = ["create_bot", "list_team_setup", "propose_team_setup", "propose_bot_deletion", "manage_room", "retry_thread"];
-  const HOT = ["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "react", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update", "skill_manage"];
+  const HOT = ["tool_result_read", "publish_page", "post_to_room", "post_to_thread", "share"];
   let chief: Rpc;
   let plain: Rpc;
   let off: Rpc;
@@ -2730,8 +2731,7 @@ describe("tool bridge", () => {
     const unbridged = new Map((await listed(rpc)).map((tool) => [tool.name, tool]));
     for (const proxy of [chief, plain]) {
       const tools = await listed(proxy);
-      // skill_manage only where skill authoring is on, as the Chief's is here
-      const hot = HOT.filter((tool) => proxy === chief || tool !== "skill_manage");
+      const hot = HOT;
       expect(tools.map((tool) => tool.name)).toEqual([...hot, "find_tool", "use_tool"]);
       // unchanged schemas: each hot tool is what the unbridged turn lists
       for (const tool of tools.slice(0, hot.length)) expect(JSON.stringify(tool), tool.name).toBe(JSON.stringify(unbridged.get(tool.name)));
@@ -2771,7 +2771,11 @@ describe("tool bridge", () => {
     const matches = matchesOf(await find(chief, "schedule a recurring task every morning"));
     expect(matches.length).toBeLessThanOrEqual(3);
     const { name, description, inputSchema } = unbridged.get("trigger");
-    expect(matches[0]).toEqual({ name, description, inputSchema });
+    expect(matches[0]!.name).toBe(name);
+    if (matches.length > 1) {
+      expect(matches[0]).toEqual({ name, description: description.slice(0, 220) });
+    }
+    expect(matchesOf(await find(chief, name))).toEqual([{ name, description, inputSchema }]);
     expect(matchesOf(await find(chief, "create a new specialist bot"))[0]!.name).toBe("create_bot");
     // a search that could not be made is a failed call, told how to search
     expect(refusalOf(await find(chief, "   "))).toContain('find_tool needs { "query": ');

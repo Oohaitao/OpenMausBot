@@ -8,10 +8,20 @@ import type { ToolCallContext } from "./agents-call.ts";
 const RECEIPT_TIMEOUT_MS = 2_000;
 
 /** Resolves once the harness has the receipt, or once it could not be delivered; never rejects. */
-export async function sendToolReceipt(context: Pick<ToolCallContext, "client">, name: string, args: Json, startedAt: number, outcome: { ok: boolean; error?: string }): Promise<void> {
+export async function sendToolReceipt(context: Pick<ToolCallContext, "client">, name: string, args: Json, startedAt: number, outcome: { ok: boolean; error?: string; resultBytes?: number }): Promise<void> {
   const detail = toolDetail(name, args);
   const error = outcome.ok ? undefined : errorLine(outcome.error);
-  const body = JSON.stringify({ name, startedAt, endedAt: Date.now(), ok: outcome.ok, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
+  const body = JSON.stringify({ name, startedAt, endedAt: Date.now(), ok: outcome.ok, resultBytes: outcome.resultBytes, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
+  return sendReceipt(context, body);
+}
+
+export function noteAgentsMount(context: Pick<ToolCallContext, "client">, tools?: unknown[]): void {
+  const body = JSON.stringify({ stage: tools ? "tools/list" : "initialize", endedAt: Date.now(),
+    ...(tools ? { tools: tools.length, bytes: Buffer.byteLength(JSON.stringify(tools)) } : {}) });
+  void sendReceipt(context, body);
+}
+
+async function sendReceipt(context: Pick<ToolCallContext, "client">, body: string): Promise<void> {
   try {
     await context.client.apiResponse("/api/internal/tool-timing", { method: "POST", body, signal: AbortSignal.timeout(RECEIPT_TIMEOUT_MS) });
   } catch {

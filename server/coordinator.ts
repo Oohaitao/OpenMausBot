@@ -8,7 +8,7 @@ import type { PassedFile } from "./host/handoff-files.ts";
 import type { NewThreadLevel } from "./task-record.ts";
 
 /** One coordinate_bots call, as the internal route hands it to the server. */
-export type CoordinateBotsCall = {
+export type CoordinateBotsCall = Pick<Assignment, "needs" | "revises"> & {
   groupId?: string;
   botIds: string[];
   message: string;
@@ -39,7 +39,7 @@ export type { LegacyThreadResolver };
 
 export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
-export interface HandoffView {
+export interface HandoffView extends Pick<Assignment, "needs" | "revision" | "revises" | "inputs" | "receipt" | "blockedBy" | "supersededBy" | "invalidatedBy"> {
   id: string;
   rootId: string;
   parentId?: string;
@@ -116,7 +116,7 @@ export interface HandoffOpener {
   origin: Origin;
 }
 
-export interface HandoffOptions {
+export interface HandoffOptions extends Pick<Assignment, "needs" | "revises"> {
   mode?: Mode;
   reply?: Reply;
   thread?: "standing" | "new";
@@ -204,12 +204,17 @@ export interface Coordinator {
   mapEvents?(since: number): Array<LiveHandoffEdge & {
     assignmentId: string; parentId: string; phase: string; changedAt: number; attempts: number;
     plannedModel?: string; actualModel?: string; outcome?: string; sourceThreadId: string;
+    needs?: string[]; blockedBy?: string[]; revision?: number; returnedFiles?: number; delivered?: boolean;
+    digest?: string; inputVersions?: Array<{ assignmentId: string; revision: number }>;
+    continuity?: TurnEvidence["continuity"];
   }>;
   /** Live thread facts for a list page, including the first queued handoff per bot and thread. */
   threadActivity(threads: ReadonlyMap<string, ReadonlySet<string>>): {
     awaitingAnswer: Set<string>; activeDirect: Set<string>; queued: Map<string, Map<string, HandoffView>>;
   };
   children(id: string): HandoffView[];
+  /** Immediate and transitive consumers of this corrected input, before their replacements are enqueued. */
+  invalidatedBy?(id: string): Assignment[];
   /** A generation with no root is refused; throws an Error whose message is the typed refusal shown to the model. */
   enqueue(source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
     options?: HandoffOptions): { node: HandoffView; duplicate: boolean };

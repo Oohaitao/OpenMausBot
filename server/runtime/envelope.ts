@@ -175,6 +175,10 @@ export function composeReport(a: Assignment, names: EnvelopeNames): string {
   const assignee = `@${label(names.assignee, a.assignee.botId)}`;
   const id = label(a.id, "unknown");
   const lines = [fromNote(botWho(label(names.assignee, a.assignee.botId)), `report on assignment ${id}: ${outcomeLabel(a)}`, AUTHORITY.info), evidenceLine(a.evidence)];
+  if (a.receipt && (a.needs?.length || a.revises || a.receipt.files?.length)) {
+    lines.push(`Revision ${a.receipt.revision}, attempt ${a.receipt.attempt}, ${a.receipt.files?.length ?? 0} returned files. For a correction use rework=true and revises="${id}".`);
+  }
+  if (a.outcome === "blocked") lines.push("A required input failed or was cancelled. This assignment did not produce a usable result. Respect cancellations.");
   if (a.outcome === "needs_input") {
     const question = quote(a.question, QUOTE_MAX);
     lines.push(`It ended on a question the person has not answered${question ? `: "${question}"` : ""}.`);

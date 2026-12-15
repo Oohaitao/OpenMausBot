@@ -108,6 +108,10 @@ function envelope(path: string, attachmentsDir: string, budget: { left: number }
   }
 }
 
+export function returnedText(path: string, attachmentsDir: string, budget: { left: number }): string {
+  return READERS[extname(path)] === textFile ? envelope(path, attachmentsDir, budget) : "";
+}
+
 /**
  * For a turn whose engine cannot open files (an API-only engine, or a confined guest turn), puts what the
  * server can read of each uploaded zip or text file right after its `<attached-file>` tag. The payload is JSON with

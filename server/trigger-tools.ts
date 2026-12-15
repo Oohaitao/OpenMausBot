@@ -6,6 +6,8 @@ import type { AppTrigger } from "../shared/app-triggers.ts";
 import { appWhenText } from "./app-trigger-requests.ts";
 import { canManage, type RosterMember } from "./peer-roster.ts";
 import { redactSecretsInText } from "./redact.ts";
+import type { Occurrence } from "./routine-ledger.ts";
+import { isOccurrenceRun } from "./routine-occurrences.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import type { WebhookTrigger } from "./webhooks.ts";
 
@@ -165,11 +167,47 @@ export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, bot
 }
 
 type AgentTrigger = ReturnType<typeof agentRoutine> | ReturnType<typeof agentWebhook> | ReturnType<typeof agentAppTrigger>;
+type PostedAt = (threadId: string, messageId: string) => number | undefined;
+
+/** Reconcile retained in-app receipts only. A quiet report or an unfinished delivery is not a missed reminder. */
+function reminderReceipts(runs: readonly RoutineRun[], records: readonly Occurrence[], now: number, postedAt?: PostedAt) {
+  const corrected = new Map(records.filter(row => row.resolution === "completed").map(row => [row.dueAt, row.resolvedAt]));
+  const groups = new Map<string, RoutineRun[]>();
+  for (const run of runs) {
+    if (!isOccurrenceRun(run) || run.skipped || run.scheduledFor > now) continue;
+    const key = JSON.stringify([run.laneId ?? run.botId, run.scheduledFor]);
+    const group = groups.get(key) ?? [];
+    group.push(run);
+    groups.set(key, group);
+  }
+  const result = { occurrences: groups.size, posted: 0, duplicates: 0, postedAfterCorrection: 0, missed: 0, unconfirmed: 0 };
+  for (const group of groups.values()) {
+    const due = group[0]!.scheduledFor;
+    const messages = new Set<string>();
+    for (const { report } of group) {
+      if (report?.state !== "posted") continue;
+      const id = JSON.stringify([report.threadId, report.messageId]);
+      if (messages.has(id)) continue;
+      messages.add(id);
+      if (!corrected.has(due)) continue;
+      const resolved = corrected.get(due), at = postedAt?.(report.threadId, report.messageId);
+      if (at === undefined || resolved === undefined || at === resolved) result.unconfirmed++;
+      else if (at > resolved) result.postedAfterCorrection++;
+    }
+    if (messages.size) {
+      result.posted++;
+      result.duplicates += messages.size - 1;
+    } else if (!corrected.has(due) && group.every(run => run.status === "missed")) result.missed++;
+    else if (group.some(run => run.report?.state === "pending" || (run.status === "completed" && !run.report))) result.unconfirmed++;
+  }
+  return result;
+}
+
 export interface TriggerListing {
   now: string;
   timeZone: string;
   triggers?: AgentTrigger[];
-  trigger?: AgentTrigger & { recentFires: Array<ReturnType<typeof agentRun>> };
+  trigger?: AgentTrigger & { recentFires: Array<ReturnType<typeof agentRun>>; inAppReminders?: ReturnType<typeof reminderReceipts> };
   error?: string;
   /** The id asked for is not this bot's: a plain answer, not a failed call. */
   missing?: boolean;
@@ -180,7 +218,8 @@ export function listTriggers(input: {
   botId: string;
   triggerId?: string;
   routines: readonly Routine[];
-  occurrences?: (id: string) => readonly import("./routine-ledger.ts").Occurrence[];
+  occurrences?: (id: string) => readonly Occurrence[];
+  postedAt?: PostedAt;
   webhooks: readonly WebhookTrigger[];
   appTriggers?: readonly AppTrigger[];
   runs: readonly RoutineRun[];
@@ -200,13 +239,16 @@ export function listTriggers(input: {
     const webhook = webhooks.find((candidate) => candidate.id === input.triggerId);
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
-    const fires = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
+    const runs = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId);
+    const fires = runs.slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
     const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
-    const resolutions = routine ? input.occurrences?.(routine.id).filter(row => row.resolution)
+    const records = routine ? input.occurrences?.(routine.id) ?? [] : [];
+    const resolutions = records.filter(row => row.resolution)
       .slice(0, FIRES_SHOWN).map(row => ({ scheduledFor: timestamp(row.dueAt), resolution: row.resolution,
-        resolvedAt: timestamp(row.resolvedAt) })) : undefined;
+        resolvedAt: timestamp(row.resolvedAt) }));
     return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires,
+      ...(routine ? { inAppReminders: reminderReceipts(runs, records, input.now, input.postedAt) } : {}),
       ...(resolutions?.length ? { resolutions } : {}) } };
   }
   return {

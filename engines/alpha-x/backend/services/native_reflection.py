@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import operator
+from services.trading_plans.cycle_evidence import classify_cycle, reviewable_cycle
 from collections import Counter
 from pydantic import BaseModel,ConfigDict
 from clickhouse_connect.driver.exceptions import ClickHouseError
@@ -208,7 +209,7 @@ def run_reflection_once():
               account.user_id AS owner_id,maturity.symbol,
               COALESCE(plan.origin_strategy_version_id,source.payload->>'selected_version_id') AS origin_strategy_version_id,
               plan.match_run_id,COALESCE(plan.payload,source.payload) AS payload,
-              source.available_at AS cycle_at, maturity.event_type AS maturity_type
+              source.available_at AS cycle_at, source.event_type AS source_type, maturity.event_type AS maturity_type
             FROM adaptive_outcome_evaluations AS outcome
             JOIN accounts AS account ON account.id=outcome.account_id AND account.is_deleted IS FALSE
             JOIN users AS member ON member.id=account.user_id AND member.is_active='true'
@@ -242,6 +243,15 @@ def run_reflection_once():
         record = {'id': str(uuid4()), 'owner': owner, 'account': account, 'symbol': outcome['symbol'],
                   'target': outcome['id'], 'key': 'outcome-reflection:' + outcome['id'], 'now': int(time.time())}
         if outcome['maturity_type'] == 'COUNTERFACTUAL_OUTCOME_MATURED':
+            if outcome['source_type'] == 'SHADOW_CYCLE_COMPLETED' and not reviewable_cycle(outcome['payload']):
+                connection.execute(text("""
+                    INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,
+                        event_key,occurred_at,available_at,payload)
+                    VALUES (:id,:owner,:account,:symbol,'REFLECTION_UNAVAILABLE','outcome',:target,:key,
+                            :now,:now,CAST(:payload AS json)) ON CONFLICT (event_key) DO NOTHING
+                """), {**record, 'payload': canonical_json({'reason': 'NO_MARKET_JUDGMENT',
+                    'assessment': classify_cycle(outcome['payload'])})})
+                return True
             from services.entry_candidate_service import with_wait_evidence
             outcome = dict(outcome)
             outcome['payload'] = with_wait_evidence(connection, owner, account, outcome['symbol'],
@@ -262,11 +272,15 @@ def run_reflection_once():
              'symbol': outcome['symbol'], 'target_id': outcome['target_id'], 'maturity_type':outcome['maturity_type'], 'match_run_id': outcome['match_run_id'],
              'strategy_version_id': outcome['origin_strategy_version_id'],
              'plan': {key: outcome['payload'].get(key) for key in ('market_source','realized_pnl','closed_at','performance_eligible')}}
+    if outcome['source_type'] == 'SHADOW_CYCLE_COMPLETED':
+        facts['decision']['assessment'] = classify_cycle(outcome['payload'])
     clock = deadline.set(time.monotonic() + 120)
     try:
         output, receipt = run_professional('reflection', 'quant-reflection-' + outcome['id'],
             'Review the observed shadow outcome and state counter-evidence and research hypotheses. '
-            'Use SHADOW as evidence_origin. Market movement alone does not establish executable profit.',
+            'Use SHADOW as evidence_origin. Market movement alone does not establish executable profit. '
+            'If assessment.judgment is false, review data availability or selection coverage only. '
+            'Do not attribute a market move to a decision that did not occur.',
             facts, AdaptiveReflection.model_json_schema(), 12000,
             business_ref={'module': 'quant', 'kind': 'shadow_outcome', 'id': outcome['id']})
         outcome_reflection = AdaptiveReflection.model_validate(output).model_dump()

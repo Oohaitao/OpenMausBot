@@ -50,6 +50,16 @@
           "rework": {
             "type": "boolean"
           },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10
+          },
+          "revises": {
+            "type": "string"
+          },
           "thread": {
             "type": "string"
           },

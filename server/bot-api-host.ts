@@ -27,8 +27,9 @@ import { parseJson, schemaIssue, type JsonValue } from "./schema.ts";
 import type { Message, Store, TaskRecord } from "./store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PROFESSIONAL_TASK_MAX_BODY_BYTES, professionalTaskSchema, prepareProfessionalTask,
-  professionalDigest, shadowAnalysisRequest, professionalReceipt, professionalTitle, professionalSummary, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
+  professionalDigest, professionalDeadline, shadowAnalysisRequest, professionalReceipt, professionalTitle, professionalSummary, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult, type ProfessionalTiming } from "./professional-task.ts";
 import type { ModelSelection } from "./contracts.ts";
+import { createHash } from "node:crypto";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
 import { sniffRaster } from "./generated-image.ts";
@@ -370,6 +371,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   }
 
   async function professionalCall(botId: string, req: IncomingMessage, res: ServerResponse, url: URL, shadow: boolean) {
+    const receivedAt = Date.now();
     const find = (id: string) => deps.store.tasks(botId).find(task => task.professionalTask?.taskId === id);
     const local = !isProxied(req) && !networkPeer(req) && !ipcPeer(req);
     const serviceResearch = local && deps.professional?.researchService?.(req) === true;
@@ -380,6 +382,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const task = find(url.searchParams.get("task_id") ?? "");
       if (!task) return json(res, 404, { error: "professional_task_not_found" });
       if (task.professionalTask!.researchInput && !ownerResearch()) return json(res, 403, { error: "professional_research_owner_required" });
+      const expected = header(req, "x-omb-request-sha256");
+      if (expected && task.professionalTask!.requestSha256 !== expected) return json(res, 409, { error: "professional_task_conflict" });
       const receipt = professionalState(botId, task);
       return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
     }
@@ -442,9 +446,11 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
     let request: ReturnType<typeof professionalTaskSchema.parse>;
     let shadowDeadline: number | undefined;
+    let requestSha256: string;
     try {
       if (!header(req, "content-type")?.toLowerCase().includes("json")) return json(res, 415, { error: "professional_json_required" });
       const raw = await readRawBody(req, PROFESSIONAL_TASK_MAX_BODY_BYTES);
+      requestSha256 = createHash("sha256").update(raw).digest("hex");
       if (shadow) {
         if (binding.role !== "analysis" || binding.market_type === "US_EQUITY" ||
             !["native", "direct"].includes(binding.normal.execution_mode ?? ""))
@@ -506,7 +512,12 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return json(res, code.success ? statusOf(error) : 400, { error: code.success ? code.data.professionalCode : "professional_invalid_request" });
     }
     const mode = prepared.record.executionMode;
+    prepared.record.requestSha256 = requestSha256;
     const direct = mode === "direct" || mode === "native";
+    const deadlineAt = shadowDeadline ?? professionalDeadline(request, header(req, "x-omb-deadline-ms") ?? undefined);
+    const timing: ProfessionalTiming = { receivedAt, deadlineAt };
+    if (direct && deadlineAt !== undefined && deadlineAt <= Date.now()) return json(res, 409, { error: "professional_deadline_exceeded" });
+    if (direct) prepared.record.timing = { ...timing };
     const available = plan ? true : direct ? deps.professional!.runDirect && deps.professional!.canDirect?.(prepared.record.selection, mode) : deps.professional!.checkSelection(prepared.record.selection);
     if (!available) return json(res, 409, { error: "professional_model_unavailable" });
     if (!deps.canStart(botId, "") || pendingFor(botId) >= BOT_API_MAX_PENDING) return json(res, 409, { error: "professional_bot_busy" });
@@ -540,6 +551,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const next = { ...current, state: "failed" as ProfessionalTaskRecord["state"] };
       if (!ok) {
         next.error = "professional_execution_failed";
+        if (direct) next.timing = { ...timing, finishedAt: Date.now() };
         if (failure instanceof Error) next.errorDetail = redactSecretsInText(failure.message).slice(0, 360);
       }
       else if (current.routedModel && current.routedModel !== current.selection.model) next.error = "professional_routed_model_mismatch";
@@ -562,7 +574,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       try {
         deps.store.appendMessage(thread, { role: "user", kind: "text", text: professionalTitle(request), professionalLine: "request", via: "api" });
         const tier = binding[request.complexity];
+        timing.dispatchedAt = Date.now();
         void deps.professional!.runDirect!(botId, thread, prepared.record.selection, {
+          timing,
           model: request.expected_model,
           messages: request.scope
             ? [{ role: "system", content: "Authorized quant scope: " + JSON.stringify(request.scope) }, ...request.messages]
@@ -578,11 +592,14 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           // provider receipt. Transcript materialization is secondary.
           const next: ProfessionalTaskRecord = {
             ...current, routedModel: request.expected_model, actualModel: result.actualModel,
+            timing: { ...timing, finishedAt: Date.now() },
             finishReason: result.finishReason, terminalUsage: result.usage,
             usageScope: result.usageScope, providerTurnCount: result.providerTurnCount,
             state: "failed",
           };
-          if (result.error) {
+          if (!result.error && deadlineAt !== undefined && Date.now() >= deadlineAt) {
+            next.error = "professional_deadline_exceeded";
+          } else if (result.error) {
             next.error = result.error;
             if (result.errorDetail) next.errorDetail = redactSecretsInText(result.errorDetail).slice(0, 360);
           }

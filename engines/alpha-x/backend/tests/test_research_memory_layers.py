@@ -2,6 +2,26 @@ from unittest import TestCase
 from services.quant_memory import research_memory_layer
 
 class ResearchMemoryLayerTest(TestCase):
+    def test_rejection_blocks_stale_and_unconfirmed_support_in_its_own_scope(self):
+        from services.quant_memory import current_findings
+        class Row(dict):
+            __getattr__ = dict.__getitem__
+        def example(at, outcome, source='one', proven=False):
+            return Row(account_id=1, market_source=source, symbol='BTC', created_at=at,
+                       payload={'strategy_hash':'v', 'outcome':outcome,'windows':{'oos':[10*at,10*at+9]}}, verification_status='SUPPORTED',
+                       evaluation_state='SUPPORTED', evaluation_report={'out_of_sample':proven,
+                           'validation_independence':{'independent':proven,'selection_consumed':False}})
+        old = example(1,'SUPPORTED',proven=True)
+        other = example(1,'SUPPORTED','two')
+        rejection = example(2,'REJECTED')
+        new = example(3,'SUPPORTED')
+        confirmed = example(4,'SUPPORTED',proven=True)
+        delayed = example(1,'SUPPORTED',proven=True)
+        delayed['created_at'] = 9
+        self.assertEqual(current_findings([rejection, delayed]),[rejection])
+        self.assertEqual(current_findings([old,other]),[old,other])
+        self.assertEqual(current_findings([old,other,rejection,new,confirmed]),[other,rejection,confirmed])
+
     def test_training_or_reflection_not_promoted_to_independent_knowledge(self):
         self.assertEqual(research_memory_layer({'verification_status':'PROVISIONAL'}),'MEDIUM_TERM')
         self.assertEqual(research_memory_layer({'verification_status':'SUPPORTED'}),'MEDIUM_TERM')

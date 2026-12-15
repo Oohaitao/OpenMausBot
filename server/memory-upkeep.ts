@@ -528,7 +528,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         !isForgotten(candidate.text) && statedInTaskConversation(candidate,conversation.turns));
       const known=new Set(conversation.turns.flatMap(turn=>turn.longTermSources??[]));
       const knownRefs=(candidate:Candidate)=>[...new Set((candidate.references??[]).map(ref=>{
-        const linked=/^\[\[([^\[\]]+)\]\]$/.exec(ref)?.[1];
+        const linked=/^\[\[([^[\]]+)\]\]$/.exec(ref)?.[1];
         return linked && known.has(linked) ? linked : ref;
       }).filter(ref=>known.has(ref)))];
       const saved:Candidate[]=[];
@@ -550,7 +550,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       const taskKnowledge:NonNullable<CaptureReport["taskKnowledge"]>=[];
       const pendingKnowledge: NonNullable<UpkeepState["bots"][string]["pendingKnowledge"]> = [];
       if (share && deps.publishTask && !cancelled(started) && deps.mayPublishTask?.(id,threadId)) {
-        const published={...(loaded().bots[id]?.publishedKnowledge??{})};
+        const published={...loaded().bots[id]?.publishedKnowledge};
         const key=(value:string)=>threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
         for(const candidate of saved) {
           if(!candidate.publication || candidate.until || candidate.aboutUser || redactSecretsInText(candidate.text)!==candidate.text)continue;
@@ -1003,7 +1003,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
               if(last?.taskKnowledge)record(bot.id,{lastCapture:{...last,taskKnowledge:last.taskKnowledge.map(row=>row.requestId===item.requestId?{...row,state:receipt.state,slug:receipt.slug}:row)}});
               if(receipt.state==="pending")remaining.push(item);
               else if(receipt.state==="committed" && item.knowledgeKey && receipt.slug) {
-                record(bot.id,{publishedKnowledge:{...(loaded().bots[bot.id]?.publishedKnowledge??{}),[item.knowledgeKey]:receipt.slug}});
+                record(bot.id,{publishedKnowledge:{...loaded().bots[bot.id]?.publishedKnowledge,[item.knowledgeKey]:receipt.slug}});
               }
             }catch{remaining.push(item);}
           }

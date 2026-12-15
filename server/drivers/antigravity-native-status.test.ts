@@ -74,7 +74,7 @@ describe("the native CLI's sign-in state, asked of the CLI", () => {
         scratch.push(keyring);
         const { fixture, runtime, profile } = await setup({ FAKE_AGY_KEYRING: keyring, FAKE_AGY_LOGOUT: logout });
         const { SSH_CONNECTION: _ssh, ...environment } = profile.environment;
-        await loginAt(fixture, profile.directory, "fixture-code", { FAKE_AGY_KEYRING: keyring });
+        await loginAt(fixture, profile.directory, "fixture-code", { FAKE_AGY_KEYRING: keyring, SSH_CONNECTION: "" });
         await expect(signOutAntigravityCli(runtime, { ...profile, environment })).rejects.toThrow("still reports a Google sign-in");
       }
     }, 60_000);

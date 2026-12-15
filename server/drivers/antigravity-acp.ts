@@ -778,7 +778,7 @@ export async function probeAntigravityModels(input: {
   }
 }
 
-const runtimeVersion = (value: unknown) => typeof value === "string" ? value.replace(/^agy_acp_server_/u, "").trim() : "";
+export const runtimeVersion = (value: unknown) => typeof value === "string" ? value.replace(/^agy_acp_server_/u, "").trim() : "";
 
 /** agy_acp_server 1.4.2 to 1.4.5 create or overwrite skills/system/run-workflow/SKILL.md in the session's folder unless
  * the session turns its `run_workflow` tool off. Sent with session/new, session/load and session/resume. */

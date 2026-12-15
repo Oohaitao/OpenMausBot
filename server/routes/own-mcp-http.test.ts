@@ -95,13 +95,18 @@ describe("OpenMausBot's own MCP servers over HTTP", () => {
     const chief = await list({ OMB_BOT_ID: "chief", OMB_THREAD_ID: "t1", OMB_CHIEF_OF_STAFF: "1" });
     expect(worker).toContain("coordinate_bots");
     expect(chief.length).toBeGreaterThan(worker.length);
+    await expect.poll(() => internalCalls.filter(call => (call.body as { stage?: string })?.stage === "tools/list").length).toBe(2);
+    expect(internalCalls.slice(-2)).toEqual([worker, chief].map(() => expect.objectContaining({
+      path: "/api/internal/tool-timing", authorization: "Bearer turn-capability",
+      body: expect.objectContaining({ stage: "tools/list", tools: expect.any(Number), bytes: expect.any(Number) }),
+    })));
     internalCalls.length = 0;
     const call = await read(await post("agents", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_bots", arguments: {} } },
       agentsHeaders({ OMB_BOT_ID: "chief", OMB_THREAD_ID: "t1", OMB_HARNESS_URL: "http://203.0.113.9:1" })));
     expect(call).toMatchObject({ id: 2, result: { content: [{ type: "text", text: expect.stringContaining("W1") }] } });
     expect(internalCalls).toEqual([
       expect.objectContaining({ path: "/api/internal/agents?self=chief", authorization: "Bearer turn-capability" }),
-      expect.objectContaining({ path: "/api/internal/tool-timing", authorization: "Bearer turn-capability", body: expect.objectContaining({ name: "list_bots", ok: true }) }),
+      expect.objectContaining({ path: "/api/internal/tool-timing", authorization: "Bearer turn-capability", body: expect.objectContaining({ name: "list_bots", ok: true, resultBytes: expect.any(Number) }) }),
     ]);
   });
 

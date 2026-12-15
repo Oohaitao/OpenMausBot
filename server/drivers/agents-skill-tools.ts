@@ -19,7 +19,7 @@ function jsonRecord(value: unknown): value is Json {
 /** The enabled skills that best fit `query`, with what each does and where to read it, then the best fits among the skills
  * the bot's MCP servers offer and it has not added. Disabled ones stay out: a person switched them off for this bot, or has
  * not read a flagged one yet. */
-function skillSearchResult(query: string, rows: unknown[], offered: OfferedSkill[]): { text: string } {
+function skillSearchResult(query: string, rows: unknown[], offered: OfferedSkill[], hasWorkflow = false): { text: string } {
   const enabled = rows.filter(jsonRecord).filter((row) => row.enabled === true && typeof row.name === "string").map((row) => ({
     name: String(row.name),
     description: typeof row.description === "string" ? row.description.replace(/\s+/g, " ").slice(0, 300) : "",
@@ -27,7 +27,7 @@ function skillSearchResult(query: string, rows: unknown[], offered: OfferedSkill
   }));
   const hits = rankSkills(enabled, query).slice(0, SKILL_SEARCH_HITS);
   const offers = offeredSection(rankSkills(offered, query).slice(0, SKILL_SEARCH_HITS));
-  if (!hits.length) return { text: `No enabled skill matches ${JSON.stringify(query)}.${offers || " Try other words, or call skills_list without query for every name."}` };
+  if (!hits.length) return { text: hasWorkflow ? offers : `No enabled skill matches ${JSON.stringify(query)}.${offers || " Try other words, or call skills_list without query for every name."}` };
   const lines = hits.map((hit) => `- ${hit.name}: ${hit.description}${hit.file ? ` Read ${JSON.stringify(hit.file)}.` : ""}`);
   return {
     text: `Skills that fit ${JSON.stringify(query)}, best first:\n${lines.join("\n")}\n\nBefore starting a task one of them covers, read its ` +
@@ -165,7 +165,7 @@ export async function callSkillTool(name: string, args: Json, context: ToolCallC
       matching.map(row=>`- ${row.name}: ${row.description} | version ${row.version} | args ${JSON.stringify(row.args)}`).join("\n") +
       "\nUse run_workflow with the exact name, version and current inputs; no need to develop it again." : "";
     if (words) {
-      const ordinary = skillSearchResult(words, skills.filter(row=>!jsonRecord(row)||!matching.some(workflow=>workflow.name===row.name)), offeredSkills(r.offered));
+      const ordinary = skillSearchResult(words, skills.filter(row=>!jsonRecord(row)||!matching.some(workflow=>workflow.name===row.name)), offeredSkills(r.offered), matching.length > 0);
       return {text:[workflows,ordinary.text].filter(Boolean).join("\n\n")};
     }
     if (workflows) return {text:[workflows,skillsListing(skills,staged)].join("\n\n")};

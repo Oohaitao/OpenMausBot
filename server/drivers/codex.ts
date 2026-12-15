@@ -1,7 +1,7 @@
 import { decodeRoutedCodexConfig, managedCodexArgs, endpointCodexArgs, type CodexEndpointConfig } from "./codex-endpoint-config.ts";
 export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts";
 import { codexActionFailure } from "./codex-action-notice.ts";
-import { codexContextReading } from "./codex-usage.ts";
+import { codexCallUsage, codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, teamToolsFailed } from "./team-tools.ts";
@@ -431,6 +431,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         return null;
       };
       const launchAttempt = async (attempt: number): Promise<void> => {
+        const trace = turn.inputTrace?.start();
+        const transports = new Map<string, "http" | "stdio">();
         const env = childEnv();
         const launchedLogin = chatgptTurn ? storedCodexLogin(env) : null; if (ownLogin) keepChatsOutOfCodexHistory(env, instanceId);
         if (authBridge) Object.assign(env, authBridge.env); else if (planToken) env.OPENMAUSBOT_CHATGPT_TOKEN = planToken;
@@ -440,6 +442,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
           ...turnConfigArgs];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
+        if (trace) {
+          trace.attempt.native = { shell: !shellOff(turn), plugins: false, skillFiles: turn.skillFiles?.length };
+          for (const name of declaredInCodexConfig) trace.mcp(name).configured = true;
+        }
         if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
@@ -472,11 +478,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           return { command: proxy.command, args: proxy.args ?? [], env: shared };
         };
         const mountSelected = (name: string, mountName: string, server: McpServerSpec, approval: McpApprovalMode = "auto", forward: readonly string[] = [], target: McpConfigTarget = appServerArgs) => {
+          if (trace) trace.mcp(mountName).configured = true;
           const selected = scopedServer(name, mountName, server);
           if (selected) {
             selectedMcp.set(mountName, selected); if (ownScreenMounts([mountName]).size) ownScreen.add(mountName);
             selectedApprovals.set(mountName, approval);
-            mountMcpServer(target, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward);
+            transports.set(mountName, mountMcpServer(target, env, mountName, selected, approval, literalEnvs.get(mountName), mountedNames, forward));
             if (turn.toolScope !== undefined && approval === "prompt") appServerArgs.push("-c", `mcp_servers.${mountName}.default_tools_approval_mode="prompt"`);
           }
         };
@@ -545,6 +552,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const contract = plan ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
           login: codexOwnLogin(ownLogin, env), thread: { model: turn.model ?? null, approvalMode, ...threadConfig } });
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
+        if (trace) {
+          trace.attempt.process = reused ? "warm" : "cold";
+          if (reused) trace.attempt.session = "reuse";
+          trace.attempt.native!.search = directoryMounts.size > 0;
+        }
         const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot(attempt);
         if (!releaseSlot) return;
         const connection = reused?.connection ?? new CodexConnection(spawnHoldingSlot(releaseSlot, () => spawnCli(...codexLaunch(config.cli, appServerArgs), {
@@ -591,6 +603,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
       const request = (method: string, params: unknown, timeoutMs = codexRpcTimeoutMs(method)) =>
         new Promise<any>((resolve, reject) => {
+          const started = Date.now();
+          const setup = method === "thread/start" || method === "thread/resume";
+          const fields = params as { developerInstructions?: string; input?: Array<{ type: string; text?: string }>; items?: Array<{ content: Array<{ text?: string }> }> };
+          const measured = trace && (setup || method === "thread/inject_items")
+            ? trace.send("setup", [{ source: "instructions", text: fields.developerInstructions ?? fields.items?.[0]?.content[0]?.text ?? "" }])
+            : trace && (method === "turn/start" || method === "turn/steer")
+              ? trace.send(method === "turn/start" ? "prompt" : "steer",
+                (fields.input ?? []).map((item) => ({ source: "prompt", text: item.text ?? "" })),
+                { attachments: fields.input?.filter((item) => item.type !== "text").length }) : undefined;
           const id = connection.nextId++;
           if (method === "config/read") connection.sensitiveResponseIds.add(id);
           // A wedged app-server can accept stdin and never reply.
@@ -601,6 +622,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           rpcPending.set(id, {
             resolve: (v) => {
               clearTimeout(timer);
+              if (trace && method === "initialize") trace.attempt.initMs = Date.now() - started;
+              if (trace && setup) {
+                trace.attempt.session = method === "thread/resume" ? "resume" : "new";
+                trace.attempt.sessionMs = (trace.attempt.sessionMs ?? 0) + (Date.now() - started);
+              }
               if (method === "thread/start" || method === "thread/resume") {
                 // Notifications can follow the thread response in one stdout chunk.
                 const returnedId = v?.thread?.id;
@@ -627,6 +653,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             },
             reject: (e) => {
               clearTimeout(timer);
+              if (measured) measured.failed = true;
               reject(e);
             },
           });
@@ -906,6 +933,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const p = msg.params ?? {};
         // MCP servers start with the thread, before it has an id; this process serves this turn alone.
         if (msg.method === "mcpServer/startupStatus/updated") {
+          if (typeof p.name === "string" && typeof p.status === "string") trace?.status(p.name, p.status);
           mcpStartup?.record(p); mcpFailed ||= p.status === "failed" || p.status === "cancelled";
           if (!teamToolsNoticed && teamToolsFailed(p)) {
             teamToolsNoticed = true;
@@ -1026,6 +1054,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 });
               }
             } else if (["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(item.type)) {
+              if (trace && item.type === "mcpToolCall" && typeof item.server === "string" &&
+                  !["agents", "browser", "computer", "device", "data", "email"].includes(item.server)) {
+                trace.status(item.server, "tools/call", {
+                  failed: item.status === "failed" || item.status === "declined",
+                  bytes: item.result === undefined ? undefined : Buffer.byteLength(JSON.stringify(item.result)),
+                });
+              }
               emit({
                 ...base(threadId, turnId),
                 type: "item.completed",
@@ -1052,6 +1087,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             const shape = (u: { inputTokens?: number; outputTokens?: number; cachedInputTokens?: number }) => ({
               input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cachedInput: u.cachedInputTokens ?? 0,
             });
+            const previous = state.usage;
             if (t) {
               const b = state.usageBaseline ?? { input: 0, output: 0, cachedInput: 0 };
               const now = connection.usageTotal = shape(t);
@@ -1062,6 +1098,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               };
             } else if (last) {
               state.usage = { input: last.inputTokens ?? 0, output: last.outputTokens ?? 0, ...(typeof last.cachedInputTokens === "number" ? { cachedInput: last.cachedInputTokens } : {}) };
+            }
+            if (trace && state.usage) {
+              const call = t && codexCallUsage(previous, state.usage, last);
+              if (call) trace.received(call, "delta");
+              trace.received(state.usage);
             }
             if (t) {
               const window = p.tokenUsage?.modelContextWindow;
@@ -1176,6 +1217,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Named permission profiles are an experimental app-server field in Codex 0.151.
           capabilities: { experimentalApi: true },
         });
+        trace?.cli(initialized?.userAgent);
         if (!reused) send({ jsonrpc: "2.0", method: "initialized", params: {} });
         // developerInstructions replaces, rather than appends to, native config.
         let effectiveConfig: unknown;
@@ -1196,6 +1238,14 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         // config/read reads the files again (codex-cli 0.160.1); the loaded thread keeps what it started with.
         const configDigest = codexConfigDigest(effectiveConfig);
+        if (trace) {
+          const native = (effectiveConfig as { mcp_servers?: Record<string, { enabled?: boolean }> } | null)?.mcp_servers;
+          for (const [name, settings] of Object.entries(native ?? {})) {
+            const item = trace.mcp(name);
+            item.configured = true;
+            if (settings?.enabled !== false && !transports.has(name)) item.mounted = "native";
+          }
+        }
         if (reused && reused.configDigest !== configDigest) { appendNative(threadId, { dir: "out", source: "codex.session", msg: { close: "configuration changed", contractChanged: codexContractDiff(reused.configDigest, configDigest) } }); return relaunch("", "Codex configuration changed", "rpc_error", true); }
         if (!reused) await warm.retired();
         if (privateEnv.length || authBridge) {
@@ -1341,8 +1391,19 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             ...(turn.effort ? { effort: turn.effort } : {}), ...(selection.serviceTier ? { serviceTierForTurn: selection.serviceTier } : {}),
           });
         };
-        const waitNames = supportsMcpStartup(initialized?.userAgent) ? enabledMcpMounts([...selectedMcp.keys(), ...directMounts], effectiveConfig, turn.toolScope !== undefined) : [];
+        const mounted = enabledMcpMounts([...selectedMcp.keys(), ...directMounts], effectiveConfig, turn.toolScope !== undefined);
+        if (trace) {
+          if (busySession || rebuiltFromReplay) trace.attempt.session = "replay";
+          for (const name of mounted) {
+            const item = trace.mcp(name);
+            item.configured = true;
+            item.mounted = transports.get(name) ?? "native";
+          }
+        }
+        const waitNames = supportsMcpStartup(initialized?.userAgent) ? mounted : [];
+        const waitStarted = Date.now();
         const mcpReady = !mcpStartup || await mcpStartup.settled(waitNames, stopSignal.signal);
+        if (trace) trace.attempt.mcpWaitMs = Date.now() - waitStarted;
         if (!mcpReady || stopRequested || state.settled) return releaseSlot();
         try {
           await startTurn();
@@ -1453,7 +1514,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const selection = planAuth || routed ? { model: id, modelProvider: null } : decodeCodexSelection(id);
       return runCodexOneShot({
         spawn: spawnCli, kill: killCliTree, cli: config.cli, env, prompt, options,
-        ...(professional ? { responseSchema: professional.responseSchema, reasoningEffort: professional.reasoningEffort } : {}),
+        ...(professional ? { responseSchema: professional.responseSchema, reasoningEffort: professional.reasoningEffort, timing: professional.timing } : {}),
         model: selection.model ?? id,
         modelProvider: selection.modelProvider,
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
@@ -1496,7 +1557,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (!usage) return { text: "", error: "professional_provider_usage_unreported" };
         return { text, usage, finishReason: "stop" };
       } catch (error) {
-        return { text: "", usage, error: "professional_native_execution_failed", errorDetail: error instanceof Error ? error.message : undefined };
+        const detail = error instanceof Error ? error.message : "";
+        const code = /workspace routing discovery timed out/i.test(detail) ? "professional_native_route_timeout"
+          : Date.now() >= (request.timing?.deadlineAt ?? Infinity) ? "professional_deadline_exceeded"
+          : /timed out/i.test(detail) ? "professional_native_timeout" : "professional_native_execution_failed";
+        return { text: "", usage, error: code, errorDetail: detail };
       }
     },
     ...(plan ? { authenticationMethod: "browser-pkce" as const } : {}),

@@ -5,6 +5,8 @@ import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { TOOL_NAMESPACE } from "../../shared/tool-surface.ts";
 import type { TraceParent, TraceStatus, TraceTokens, TraceUsageStatus } from "../../shared/usage-trace.ts";
 import { onJsonBody, parsedBodyOf } from "../harness/http.ts";
+import type { SendTurnInput } from "../contracts.ts";
+import { traceInput, finishInput, mcpEvent, type PromptSources } from "./input.ts";
 import { errorLine, pageTitle, toolDetail } from "./detail.ts";
 import { appendSpans, type SpanRecord, type StepSpan, type ToolSpan } from "./spans.ts";
 
@@ -27,6 +29,7 @@ export interface TurnTraceFields {
 
 /** A tool call OMB itself served, timed on the server whatever engine made it. */
 export interface ToolReceipt {
+  resultBytes?: number;
   name: string;
   startedAt: number;
   endedAt: number;
@@ -52,6 +55,7 @@ interface Tool extends ToolSpan {
 }
 
 interface Turn {
+  measuredAt?: number;
   threadId: string;
   turnId: string;
   provider: string;
@@ -70,6 +74,7 @@ interface Turn {
   openTools: Set<string>;
   receipts: Tool[];
   usage?: { cachedInput?: number };
+  usageStatus?: TraceUsageStatus;
   sawTokens: boolean;
   turnTotals?: TraceTokens;
   contextTokens?: number;
@@ -131,6 +136,7 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
   const live = new Map<string, Turn>();
   const ended = new Map<string, { turn: Turn; timer: ReturnType<typeof setTimeout> }>();
   const expected = new Map<string, { expectation: Expectation; at: number }>();
+  const pending = new Map<string, Omit<ReturnType<typeof traceInput>, "driver">>();
   const nodeParents = new Map<string, TraceParent>();
   const nodeTurns = new Map<string, TraceParent>();
   const threadTotals = new Map<string, TraceTokens>();
@@ -171,7 +177,13 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     if (replaced) close(replaced, replaced.lastEventAt, "interrupted");
     const parent = parentFor(event.threadId, turnId);
     if (parent && !(parent.threadId === turn.threadId && parent.turnId === turnId)) turn.parent = parent;
-    openStep(turn, startedAt);
+    const step = openStep(turn, startedAt);
+    const input = pending.get(event.threadId);
+    pending.delete(event.threadId);
+    if (input && startedAt - input.startedAt <= EXPECT_TTL_MS) {
+      step.inputTrace = input.data;
+      turn.measuredAt = input.startedAt;
+    }
     live.set(event.threadId, turn);
     return turn;
   }
@@ -248,6 +260,7 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     }
     if (event.contextTokens !== undefined) step.contextTokens = event.contextTokens;
     if (event.contextWindow !== undefined) step.contextWindow = event.contextWindow;
+    if (event.contextOnly) return;
     if (event.input > 0 || event.output > 0) turn.sawTokens = true;
     if (PER_CALL.has(turn.provider)) {
       if (event.input <= 0 && event.output <= 0) return;
@@ -284,6 +297,8 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     turn.openTools.clear();
     turn.endedAt = endedAt;
     turn.status = status;
+    const input = turn.steps[0]?.inputTrace;
+    if (input && input.elapsedMs === undefined) finishInput(input, status, Math.max(0, endedAt - (turn.measuredAt ?? turn.startedAt)));
     flush(turn);
     remember(finished, `${turn.threadId}:${turn.turnId}`, true);
     if (live.get(turn.threadId) === turn) live.delete(turn.threadId);
@@ -295,7 +310,18 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     if (event.requests && turn.steps[0]) turn.steps[0].requests = event.requests;
     if (!event.ok) turn.reason = turn.lastError ?? (event.stopReason ? errorLine(event.stopReason.replace(/_/g, " ")) : undefined);
     if (event.usage) turn.usage = typeof event.usage.cachedInput === "number" ? { cachedInput: event.usage.cachedInput } : {};
-    close(turn, at(event), event.ok ? "ok" : STOPPED.test(`${event.stopReason ?? ""} ${turn.lastError ?? ""}`) ? "interrupted" : "error");
+    const status = event.ok ? "ok" : STOPPED.test(`${event.stopReason ?? ""} ${turn.lastError ?? ""}`) ? "interrupted" : "error";
+    const input = turn.steps[0]?.inputTrace;
+    turn.usageStatus = event.requests?.usageStatus;
+    if (input && turn.usageStatus) input.usageStatus = turn.usageStatus;
+    if (event.usage && turn.steps.length === 1 && !turn.steps[0]!.tokens) {
+      turn.steps[0]!.tokens = { ...event.usage, cachedInput: event.usage.cachedInput ?? 0 };
+    }
+    if (input) {
+      finishInput(input, status, Math.max(0, at(event) - (turn.measuredAt ?? turn.startedAt)), event.usage, event.reportedModel);
+      if (input.usage) turn.usageStatus ??= input.usageStatus;
+    }
+    close(turn, at(event), status);
     const previous = ended.get(turn.threadId);
     if (previous) clearTimeout(previous.timer);
     const timer = setTimeout(() => { if (ended.get(turn.threadId)?.turn === turn) ended.delete(turn.threadId); }, ENDED_GRACE_MS);
@@ -313,6 +339,14 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     const turn = turnFor(event);
     if (!turn) return;
     turn.lastEventAt = at(event);
+    const input = turn.steps[0]?.inputTrace;
+    if (input && !event.synthetic && ((event.type === "content.delta" && event.streamKind === "assistant_text" && event.delta?.trim()) ||
+        (event.type === "item.completed" && event.itemType === "assistant_text" && event.text?.trim()))) {
+      const ms = Math.max(0, turn.lastEventAt - (turn.measuredAt ?? turn.startedAt));
+      input.firstTextMs ??= ms;
+      const attempt = input.attempts.at(-1);
+      if (attempt) attempt.firstTextMs ??= ms;
+    }
     switch (event.type) {
       case "item.started":
         if (event.itemType === "tool") toolStarted(turn, event);
@@ -334,7 +368,12 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
 
   /** OMB's own record of a tool it served: its timing replaces the engine's, or it stands alone when the engine reported none. */
   function receipt(threadId: string, served: ToolReceipt): void {
-    receiptFor(live.get(threadId) ?? ended.get(threadId)?.turn, served);
+    const turn = live.get(threadId) ?? ended.get(threadId)?.turn;
+    const attempt = turn?.steps[0]?.inputTrace?.attempts.at(-1);
+    if (turn && attempt && turn.measuredAt !== undefined && served.startedAt >= turn.measuredAt) {
+      mcpEvent(attempt, "agents", served.endedAt - turn.measuredAt, "tools/call", { bytes: served.resultBytes, failed: !served.ok });
+    }
+    receiptFor(turn, served);
   }
 
   function receiptFor(turn: Turn | undefined, served: ToolReceipt): void {
@@ -396,12 +435,12 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
       ...(reasoning ? { reasoning } : {}),
       ...(turn.contextTokens !== undefined ? { contextTokens: turn.contextTokens } : {}),
       ...(turn.contextWindow !== undefined ? { contextWindow: turn.contextWindow } : {}),
-      usageStatus: turn.usage ? (turn.usage.cachedInput !== undefined ? "complete" : "partial") : turn.sawTokens ? "partial" : "unavailable",
+      usageStatus: turn.usageStatus ?? (turn.usage ? (turn.usage.cachedInput !== undefined ? "complete" : "partial") : turn.sawTokens ? "partial" : "unavailable"),
     };
   }
 
   /** Times one MCP request OMB serves itself (browser, computer, data, connected apps): a receipt once its answer is sent. */
-  function timeServed(req: IncomingMessage, res: ServerResponse, threadId: string): void {
+  function timeServed(req: IncomingMessage, res: ServerResponse, threadId: string, server?: string): void {
     const startedAt = now();
     // A response can arrive after this turn settled or another one began.
     // Keep its original owner, including when settle has removed it from ended.
@@ -409,9 +448,18 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
     onJsonBody(res, (body) => {
       const request = parsedBodyOf(req) as { method?: unknown; params?: { name?: unknown; arguments?: unknown } } | undefined;
       const name = request?.method === "tools/call" ? request.params?.name : undefined;
-      if (typeof name !== "string" || !name) return body;
-      const answer = (body ?? {}) as { error?: unknown; result?: { isError?: unknown; content?: Array<{ text?: unknown }> } };
+      const answer = (body ?? {}) as { error?: unknown; result?: { isError?: unknown; tools?: unknown[]; content?: Array<{ text?: unknown }> } };
       const failed = answer.error !== undefined || answer.result?.isError === true;
+      const attempt = turn?.steps[0]?.inputTrace?.attempts.at(-1);
+      if (attempt && server && (request?.method === "tools/list" || request?.method === "tools/call")) {
+        const tools = answer.result?.tools;
+        const content = tools ?? answer.result;
+        mcpEvent(attempt, server, now() - (turn?.measuredAt ?? startedAt), request.method, {
+          failed, tools: Array.isArray(tools) ? tools.length : undefined,
+          bytes: content === undefined ? undefined : Buffer.byteLength(JSON.stringify(content)),
+        });
+      }
+      if (typeof name !== "string" || !name) return body;
       const detail = toolDetail(name, request?.params?.arguments);
       const error = failed ? errorLine(typeof answer.error === "string" ? answer.error : answer.result?.content?.find((part) => typeof part.text === "string")?.text) : undefined;
       receiptFor(turn, { name, startedAt, endedAt: now(), ok: !failed, ...(detail ? { detail } : {}), ...(error ? { error } : {}) });
@@ -436,7 +484,20 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
   }
 
   return {
+    measure(input: SendTurnInput, sources: PromptSources): SendTurnInput {
+      const { data, startedAt, driver } = traceInput(input, sources, now);
+      pending.set(input.threadId, { data, startedAt });
+      if (pending.size > 256) pending.delete(pending.keys().next().value!);
+      return { ...input, inputTrace: driver };
+    },
     observe,
+    agentsMount(threadId: string, stage: "initialize" | "tools/list", at: number, tools?: number, bytes?: number) {
+      const turn = live.get(threadId);
+      const attempt = turn?.steps[0]?.inputTrace?.attempts.at(-1);
+      if (turn && attempt && turn.measuredAt !== undefined && at >= turn.measuredAt + attempt.startMs) {
+        mcpEvent(attempt, "agents", at - turn.measuredAt, stage, { tools, bytes });
+      }
+    },
     receipt,
     timeServed,
     settle,

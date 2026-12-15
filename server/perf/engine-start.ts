@@ -8,7 +8,7 @@ import { exactQuantile, type PhaseStats } from "./phases.ts";
  * the turn starting to the model's first text or thinking. `sendToFirstToken`: from the person's message arriving to
  * that first token, all of it. `mcpSlowest`: the slowest tool server's start, from the engine's process starting.
  */
-export const START_STEPS = ["driver", "init", "firstToken", "sendToFirstToken", "mcpSlowest"] as const;
+export const START_STEPS = ["driver", "init", "firstToken", "sendToFirstToken", "sendToFirstText", "mcpSlowest"] as const;
 export type StartStep = (typeof START_STEPS)[number];
 
 /** `cold`: a new engine process for this turn. `warm`: the conversation's process kept from its last turn.

@@ -8,7 +8,13 @@ import { APPROVAL_MODES } from "../../shared/approval-mode.ts";
 import { timeBlocking } from "../perf/loop-stalls.ts";
 import { TERMINAL, type Assignment, type AssignmentEvent, type EventKind, type InboxItem, type Owner } from "./types.ts";
 
+const returnedFiles = z.array(z.object({ ref: z.string(), digest: z.string(), bytes: z.number() }));
+const receiptSchema = z.object({
+  assignmentId: z.string(), revision: z.number(), attempt: z.number(), digest: z.string(), files: returnedFiles.optional(),
+});
 const evidenceSchema = z.object({
+  returnedFiles: returnedFiles.optional(),
+  continuity: z.enum(["new", "native", "replay", "recovered"]).optional(),
   plannedModel: z.string().optional(),
   actualModel: z.string().optional(),
   commands: z.number().int().nonnegative().optional(),
@@ -51,10 +57,18 @@ const assignmentSchema = z.object({
   reply: z.enum(["resume", "poll", "none"]),
   brief: z.string(),
   doneWhen: z.string().optional(),
+  needs: z.array(z.string()).optional(),
+  revises: z.string().optional(),
+  revision: z.number().optional(),
+  supersededBy: z.string().optional(),
+  invalidatedBy: z.string().optional(),
+  blockedBy: z.array(z.string()).optional(),
+  inputs: z.array(receiptSchema).optional(),
+  receipt: receiptSchema.optional(),
   goalRunId: z.string().optional(),
   status: z.enum(["queued", "running", "needs_input", "waiting", "resume", "completed", "failed", "cancelled"]),
   outcome: z.enum(["done", "needs_input", "cap_continued", "stalled", "interrupted", "budget", "provider_error", "denied",
-    "expired", "stopped", "refused", "duplicate"]).optional(),
+    "expired", "stopped", "refused", "duplicate", "blocked"]).optional(),
   outcomeDetail: z.string().optional(),
   fault: z.enum(["process_start", "out_of_room", "disk_full", "tool_server", "signed_out", "bot_memory"]).optional(),
   usageLimit: z.object({ resetsAt: z.number().optional(), engine: z.string().optional() }).optional(),

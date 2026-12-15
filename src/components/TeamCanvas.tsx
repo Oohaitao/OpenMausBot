@@ -558,18 +558,19 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
         <svg className="absolute left-0 top-0 overflow-visible" width={1} height={1}>
           {handoffs.map((line) => <path key={line.key} data-handoff-line data-state={line.state} d={line.path} fill="none" strokeLinecap="round"
             strokeWidth={line.state === "connected" ? 1.5 : 2.25} strokeDasharray={line.state === "connected" ? undefined : "7 5"}
-            className={line.state === "running" ? "animate-link-flow stroke-success/80" : line.state === "queued" ? "stroke-warning/80" : "stroke-ink-secondary/35"} />)}
-          {handoffs.map((line) => line.arrow && <path key={`${line.key}:arrow`} data-handoff-arrow d={line.arrow} className={line.state === "running" ? "fill-success/80" : "fill-warning/80"} />)}
+            className={line.phase === "blocked" || line.phase === "failed" ? "stroke-danger/80" : line.state === "running" ? "motion-safe:animate-link-flow stroke-success/80" : line.state === "queued" ? "stroke-warning/80" : "stroke-ink-secondary/35"} />)}
+          {handoffs.map((line) => line.arrow && <path key={`${line.key}:arrow`} data-handoff-arrow d={line.arrow} className={line.phase === "blocked" || line.phase === "failed" ? "fill-danger/80" : line.dependency ? "fill-ink-secondary" : line.state === "running" ? "fill-success/80" : "fill-warning/80"} />)}
         </svg>
-        {handoffs.filter((line) => line.state !== "connected").map((line) => {
+        {handoffs.filter((line) => line.state !== "connected" || line.dependency).map((line) => {
           const [sourceBotId = "", targetBotId = ""] = line.key.split(":");
           const cross = crossDepartmentEdge({ sourceBotId, targetBotId, state: line.state }, botById);
           if (cross && linkedPairs.has(departmentPairKey(cross.from, cross.to))) return null;
-          const phase = edges.find(edge => edge.sourceBotId === sourceBotId && edge.targetBotId === targetBotId)?.phase;
+          const { phase } = line;
           const status = phase ? assignmentStatus(phase) : t(line.state === "running" ? "canvas.edge.working" : "canvas.edge.queued");
           return <span key={line.key} data-handoff-label data-cross-department={cross ? "true" : undefined} style={{ left: line.label.x, top: line.label.y }}
             className={cn("absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-panel px-2 py-0.5 text-[11px] font-medium shadow-sm ring-1",
-              line.state === "running" ? "text-success ring-success/30" : "text-warning ring-warning/30")}>{cross ? `${cross.from} → ${cross.to} · ${status}` : status}</span>;
+              phase === "blocked" || phase === "failed" ? "text-danger ring-danger/30" :
+              line.state === "running" || phase === "completed" ? "text-success ring-success/30" : "text-warning ring-warning/30")}>{cross ? `${cross.from} → ${cross.to} · ${status}` : status}</span>;
         })}
       </div>}
       <TeamCanvasDeptLinkLabels lines={placedDeptLinks} live={liveDeptLinks} />

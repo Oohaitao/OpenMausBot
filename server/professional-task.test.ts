@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withoutAttachmentTags } from "./bot-api.ts";
-import { loadProfessionalBindings, resolveProfessionalBinding, prepareProfessionalTask, professionalDigest, professionalReceipt, professionalTaskSchema } from "./professional-task.ts";
+import { loadProfessionalBindings, resolveProfessionalBinding, prepareProfessionalTask, professionalDigest, professionalReceipt, professionalTaskSchema, professionalDeadline, professionalSummary } from "./professional-task.ts";
 
 const model = { instance_id: "codex", model: "normal-model", context_limit_tokens: 100000,
   max_output_tokens: 4096, context_overhead_tokens: 4096 };
@@ -14,6 +14,26 @@ const request = professionalTaskSchema.parse({
 });
 
 describe("professional task contract", () => {
+  it("uses the earlier cycle or caller deadline without changing the task identity", () => {
+    const cycle = { ...request, role: "decision" as const, messages: [{ role: "user" as const,
+      content: JSON.stringify({ context: { cycle_envelope: { deadline: 1680000010 } } }) }] };
+    expect(professionalDeadline(cycle)).toBe(1680000010000);
+    expect(professionalDeadline(cycle, "1680000009500")).toBe(1680000009500);
+    expect(professionalDeadline(cycle, "1680000011000")).toBe(1680000010000);
+    expect(professionalDeadline(request)).toBeUndefined();
+    expect(professionalDeadline(request, "Infinity")).toBeUndefined();
+  });
+
+  it("keeps a routing failure distinct from a business decision", () => {
+    const { record } = prepareProfessionalTask(request, binding);
+    record.state = "failed";
+    record.error = "professional_native_route_timeout";
+    record.timing = { receivedAt: 1000, dispatchedAt: 1010, finishedAt: 2500, reconnects: 2 };
+    const receipt = professionalReceipt(record, "thread1");
+    expect(receipt.timing).toEqual(record.timing);
+    expect(professionalSummary(record)).toContain("路由");
+    expect(receipt).not.toHaveProperty("result");
+  });
   it("preserves caller JSON through the outside message sanitizer", () => {
     const prepared = prepareProfessionalTask(request, binding);
     expect(JSON.parse(withoutAttachmentTags(prepared.prompt).split("\n")[1]!)).toEqual(request);

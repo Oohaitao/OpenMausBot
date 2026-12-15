@@ -90,6 +90,64 @@ type EnqueueResult = ReturnType<Runtime["enqueue"]>;
 const invariants = (w: World) => expect(checkInvariants(w.store, w.runner.live())).toEqual([]);
 
 describe("Runtime: one tree, one lane", () => {
+  it("carries only required receipts, reuses the independent branch after restart and rejects stale revisions", async () => {
+    const w = world(a => a.assignee.botId === "b" ? "hold" : undefined);
+    const root = w.runtime.begin(beginReq());
+    const a = ok(w.runtime.enqueue(toBot("a", root.id)));
+    const b = ok(w.runtime.enqueue(toBot("b", root.id)));
+    const c = ok(w.runtime.enqueue(toBot("c", root.id, "chart", { needs: [a.id] })));
+    const d = ok(w.runtime.enqueue(toBot("d", root.id, "combine", { needs: [b.id, c.id] })));
+    expect(w.runtime.enqueue(toBot("c", root.id, "chart", { needs: [a.id] }))).toMatchObject({ duplicate: true });
+    w.runtime.end(root.id, { ok: true, text: "" });
+    w.runtime.tick();
+    await flush();
+    w.runtime.tick();
+    await flush();
+    expect(w.runner.runs.map(row => row.a.id)).toEqual([a.id, b.id, c.id]);
+    expect(w.store.get(c.id)?.inputs).toEqual([w.store.get(a.id)?.receipt]);
+    w.runtime.close();
+    const restarted = world(undefined, {}, w.store);
+    for (let i = 0; i < 4; i++) { restarted.runtime.tick(); await flush(); }
+    expect(restarted.runner.runs.map(row => row.a.id)).toEqual([b.id, d.id, root.id]);
+    expect(w.store.get(d.id)?.inputs).toEqual([w.store.get(b.id)?.receipt, w.store.get(c.id)?.receipt]);
+    expect(w.store.get(b.id)?.receipt?.attempt).toBe(2);
+    await w.runner.release(b.id, { kind: "completed", text: "old callback" });
+    expect(w.store.get(b.id)?.result).toBe("b done");
+    const next = restarted.runtime.begin(beginReq());
+    const revision = { rework: true, revises: a.id };
+    expect(restarted.runtime.enqueue(toBot("a", next.id, "self", { ...revision, needs: [a.id] })).ok).toBe(false);
+    expect(restarted.runtime.enqueue(toBot("a", next.id, "cycle", { ...revision, needs: [d.id] })).ok).toBe(false);
+    const a2 = ok(restarted.runtime.enqueue(toBot("a", next.id, "corrected", revision)));
+    expect([c.id, d.id].map(id => w.store.get(id)?.invalidatedBy)).toEqual([a2.id, a2.id]);
+    expect(w.store.get(b.id)?.invalidatedBy).toBeUndefined();
+    const c2 = ok(restarted.runtime.enqueue(toBot("c", next.id, "chart", { rework: true, revises: c.id })));
+    const d2 = ok(restarted.runtime.enqueue(toBot("d", next.id, "combine", { rework: true, revises: d.id })));
+    restarted.runtime.end(next.id, { ok: true, text: "" });
+    for (let i = 0; i < 5; i++) { restarted.runtime.tick(); await flush(); }
+    expect(restarted.runner.runs.slice(3).map(row => row.a.id)).toEqual([a2.id, c2.id, d2.id, next.id]);
+    expect(w.store.get(d2.id)?.inputs?.map(input => [input.assignmentId, input.revision])).toEqual([[b.id, 1], [c2.id, 2]]);
+    expect(w.store.get(c2.id)?.inputs).toEqual([w.store.get(a2.id)?.receipt]);
+  });
+
+  it("blocks successors of cancelled work across restart and preserves independent output", async () => {
+    const w = world();
+    const root = w.runtime.begin(beginReq());
+    const a = ok(w.runtime.enqueue(toBot("a", root.id)));
+    const b = ok(w.runtime.enqueue(toBot("b", root.id)));
+    const c = ok(w.runtime.enqueue(toBot("c", root.id, "chart", { needs: [a.id] })));
+    const d = ok(w.runtime.enqueue(toBot("d", root.id, "combine", { needs: [b.id, c.id] })));
+    w.runtime.cancel(a.id, "stopped", "stopped");
+    w.runtime.end(root.id, { ok: true, text: "" });
+    w.runtime.close();
+    const restarted = world(undefined, {}, w.store);
+    for (let i = 0; i < 4; i++) { restarted.runtime.tick(); await flush(); }
+    expect(restarted.runner.runs.map(row => row.a.id)).toEqual([b.id, root.id]);
+    expect(w.store.get(a.id)?.status).toBe("cancelled");
+    expect(w.store.get(c.id)).toMatchObject({ outcome: "blocked", blockedBy: [a.id], executions: 0 });
+    expect(w.store.get(d.id)).toMatchObject({ outcome: "blocked", blockedBy: [c.id], executions: 0 });
+    expect(w.store.get(b.id)?.status).toBe("completed");
+  });
+
   it("runs a child, reports it once, then wakes the root with the settled children in one resume turn", async () => {
     const w = world();
     const root = w.runtime.begin(beginReq());

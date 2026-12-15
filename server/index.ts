@@ -402,6 +402,7 @@ import { checkSoulDrift } from "./bot-folder.ts";
 import {
   botPersona,
   buildSystemPrompt,
+  layeredMemoryPart,
   userProfileSystemPrompt,
   cloudHomePrompt, cloudComputersNowPart, syncedFolders,
   computerPrompt,
@@ -506,7 +507,7 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { resolveStartupFallback, resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
+import { continueCliExecution, resolveStartupFallback, resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { normalizeCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { agentsToolBridged } from "./drivers/agents-bridge.ts";
@@ -2033,10 +2034,11 @@ function hostTurnResult(node: HandoffView | undefined, generation: string, outco
   const seat = computerParks.get(generation);
   computerParks.delete(generation);
   if (!node) return outcome;
-  const plannedModel = directTurnBots.get(node.threadId)?.modelSelection.model;
+  const route = turnModelRoute.get(node.threadId);
+  const plannedModel = route?.plannedModel ?? directTurnBots.get(node.threadId)?.modelSelection.model;
   const actualModel = confirmedModelByThread.get(node.threadId);
   const result: DirectTurnOutcome = { ...outcome, evidence: { ...outcome.evidence, ...turnEvidence(turnRows(node)),
-    ...(plannedModel ? { plannedModel } : {}), ...(actualModel ? { actualModel } : {}) } };
+    ...(route ? { continuity: route.continuity } : {}), ...(plannedModel ? { plannedModel } : {}), ...(actualModel ? { actualModel } : {}) } };
   if (outcome.ok && !node.groupId) signInSettle.verified(node.botId, node.threadId);
   const cards = resumableCards(node.threadId, node.createdAt, node.groupId ? node.botId : undefined).filter((card) => !coordinator.active().some((other) => other.id !== node.id && other.threadId === node.threadId && other.status === "waiting" && other.cards?.includes(card.id)));
   if (result.stalled) stopCards(node.threadId, new Set(cards.map((card) => card.id)));
@@ -4964,6 +4966,7 @@ const liveTurns = new LiveTurns((threadId) => { const owner = store.botByThread(
 const settlingTurns = new Set<string>();
 const sessionModelByThread = threadMaps.track(new Map<string, string>());
 const confirmedModelByThread = threadMaps.track(new Map<string, string>());
+const turnModelRoute = threadMaps.track(new Map<string, { plannedModel: string; continuity: "new" | "native" | "replay" | "recovered" }>());
 const nativeReviewNoticed = threadMaps.track(new Set<string>());
 const providerLabel = (provider: string): string => {
   const bare = provider.replace(/Agent$/, "");
@@ -6494,6 +6497,10 @@ bus.subscribe((event: RuntimeEvent) => {
       stoppedTurns.delete(event.threadId); personStops.turnStarted(event.threadId, event.turnId);
       break;
     case "session.started":
+      if (event.rebuilt) {
+        const route = turnModelRoute.get(event.threadId);
+        if (route) route.continuity = "recovered";
+      }
       if (bot && event.sessionId && event.providerInstanceId) {
         store.setResumeCursor(bot.id, event.providerInstanceId, event.sessionId, event.threadId);
       }
@@ -6746,16 +6753,13 @@ bus.subscribe((event: RuntimeEvent) => {
       if (event.setup && bot) { store.setTaskActivity(bot.id, event.threadId, "dead"); setupRecovery.failed(bot.id, event.threadId); }
       break;
     case "thread.token-usage.updated":
-      turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput });
+      if (!event.contextOnly) turnUsage.set(event.threadId, { input: event.input, output: event.output, cachedInput: event.cachedInput });
       if (event.contextTokens !== undefined || event.contextWindow !== undefined) {
         turnContext.set(event.threadId, { tokens: event.contextTokens, window: event.contextWindow });
       }
       break;
     case "turn.completed": {
       if (event.reportedModel) confirmedModelByThread.set(event.threadId, event.reportedModel);
-      else if (!event.requests && sessionModelByThread.has(event.threadId)) {
-        confirmedModelByThread.set(event.threadId, sessionModelByThread.get(event.threadId)!);
-      }
       askCards.settleWaitingOnPersonChips(event.threadId);
       const internal = isInternalTurn(event.threadId);
       clearInternalTurn(event.threadId);
@@ -7607,11 +7611,16 @@ async function beginTurn(
   }
   const executionTask = store.taskByThread(botId, threadId);
   const professional = executionTask?.professionalTask?.state === "running" ? executionTask.professionalTask : undefined;
-  const planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
+  let planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
   const lockedExecution = Boolean(planned || professional);
   if (planned) {
     // Planned execution uses the stored selection, not ordinary chat model healing or quota failover.
     const selected = executionTask?.modelSelection ?? profile.modelSelection;
+    if (!sameModelSelection(selected, planned.selection) && executionTask && !professional && !executionTask.botApi &&
+      !opts?.unattended && !opts?.automationSource && executionTask.lastInstanceId &&
+      coordinator.inThread(threadId).some(row => row.status === "completed" && row.botId === botId)) {
+      planned = continueCliExecution(planned, selected, executionRouterDeps(profile)) ?? planned;
+    }
     if (!sameModelSelection(selected, planned.selection) || threadModelGivingWay(botId, threadId))
       throw Object.assign(new Error("The planned execution model changed or is unavailable. Create a new execution plan."), { status: 409, code: "execution_selection_changed" });
   } else if (professional) {
@@ -7788,6 +7797,7 @@ async function beginTurn(
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" }); liveTurns.dispatchStarted(threadId);
   sessionModelByThread.delete(threadId);
   confirmedModelByThread.delete(threadId);
+  turnModelRoute.delete(threadId);
   directTurnBots.set(threadId, bot);
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
   if (!opts?.coordination && !opts?.compactOnly && (!opts?.cardContinuation || opts.goalRunId || opts.ownRoot)) {
@@ -8414,7 +8424,7 @@ async function beginTurn(
           mounted: Boolean(integrations.device), offered: instance.adapter.capabilities.deviceMcp === true, turn: { botId: bot.id, threadId, generation: dispatchClaimId },
           place: phones.place(threadId, !(commsDepth > 0 || opts?.automationSource !== undefined || opts?.unattended || opts?.peerAsk || opts?.coordination)),
         }),
-        { id: "coordination", label: "Team and who is speaking", text: PROVENANCE_PROMPT + (lean ? " Answer the current request directly. Apply one-time constraints only to this task. Use list_bots and coordinate_bots only for independent deliverables. Check actual returned files and resume only missing work. For scheduling questions read the latest result and trigger_info. A lookup must not trigger a new run." : coordinationPrompt && !apiFenced ? ` ${coordinationPrompt} Use an existing program or skill directly for simple work. Delegate only separable deliverables. For a file, specify attach_file in doneWhen. Resume only missing steps from receipts.` : "") }, teamRosterPart(!lean && coordinationPrompt && !apiFenced ? teamPrompt.roster : ""),
+        { id: "coordination", label: "Team and who is speaking", text: PROVENANCE_PROMPT + (lean ? " Answer the current request directly. Apply one-time constraints only to this task. Use list_bots and coordinate_bots only for independent deliverables. Check actual returned files and resume only missing work. Create requested reminders with trigger action=create in this turn. For scheduling questions read the latest result and trigger_info. A lookup must not trigger a new run." : coordinationPrompt && !apiFenced ? ` ${coordinationPrompt} Use an existing program or skill directly for simple work. Delegate only separable deliverables. For a file, specify attach_file in doneWhen. Resume only missing steps from receipts.` : "") }, teamRosterPart(!lean && coordinationPrompt && !apiFenced ? teamPrompt.roster : ""),
         { id: "assignment", label: "Teammate task", text: coordinationNode?.parentId ? `\n${[coordinationSystemInstructions(), roomJobs.laneBulletin(coordinationNode)].filter(Boolean).join("\n")}` : "" },
         { id: "outstanding", label: "Outstanding teammate work", text: teammatePrompts.outstanding(threadId) },
         { id: "teammate-questions", label: "Teammates' questions to the person", text: teammatePrompts.questions(liveBot ?? bot, threadId) },
@@ -8436,7 +8446,9 @@ async function beginTurn(
         // Volatile, so a teammate starting or finishing never changes the stable half.
         teamAvailabilityPart(!lean && coordinationPrompt ? sectionPeers : []),
         { id: "recent", label: "Recent work", text: lean ? "" : recentWorkPrompt(recentWork(recentWorkSources(bot), bot, { userName: CLOUD_TEAM ? teamHost.personName(teamConversationPerson(threadId)) ?? "the team" : cfg.profile?.name?.trim() || "User", currentThreadId: threadId, ...recentWorkFilter(threadId) })) },
-        { id: "memory-rules", label: "How memory works", text: lean ? "" : memoryRulesPrompt(teamHost.layer(bot.id, threadId), memoryOpts) }, { id: "memory", label: "Memory", text: memoryNotesPrompt(teamHost.layer(bot.id, threadId), { ...memoryOpts, compact: lean }) + threadNotesPrompt(bot.id, threadId, { ...memoryOpts, scoped: threadScoped(bot.id, threadId) }) + teamHost.sharedNotesPrompt(bot.id, threadId) },
+        { id: "memory-rules", label: "How memory works", text: lean ? "" : memoryRulesPrompt(teamHost.layer(bot.id, threadId), memoryOpts) },
+        layeredMemoryPart(memoryNotesPrompt(teamHost.layer(bot.id, threadId), { ...memoryOpts, compact: lean }),
+          threadNotesPrompt(bot.id, threadId, { ...memoryOpts, scoped: threadScoped(bot.id, threadId) }), teamHost.sharedNotesPrompt(bot.id, threadId)),
         // liveBot predates awaited setup work; an assignment PUT in that window must still reach this prompt.
         { id: "skills", label: "Skills index", text: lean && !skillInstructions ? "" : privateWorkspace ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance, cwd ?? null)
           : skillsHost.vmProjectIndex(store.bot(bot.id) ?? bot, threadId, instance, !CLOUD_HOME && !guestConfined && !linkLimited && !confined && computerKind === "vm" && integrations.agents?.env?.OMB_LOCAL_VM === "1" ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined) },
@@ -8446,7 +8458,7 @@ async function beginTurn(
         { id: "automation-reply", label: "Automation reply", text: opts?.automationSource && automationReports.reportsElsewhere(threadId) ? AUTOMATION_REPLY_PROMPT : "" },
         { id: "mentions", label: "Mentions", text: (tagged.length ? `The user named these existing teammates: ${tagged.map(b => `${peerName(b.name)} (${b.id})`).join(", ")}. Use coordinate_bots when their contribution is needed; do not substitute native helper agents for these bots.${commsDepth === 0 && !store.groupByThread(threadId) ? TAGGED_ANSWER_PROMPT : ""}` : "") + placesElsewhere.mentioned(providerText, store.bots, botLink.reaches) },
       ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))
-        && (!nativeResearch || part.id === "webhook")), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages") }); setup.lap("prompt");
+        && (!nativeResearch || part.id === "webhook")), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages"), lean }); setup.lap("prompt");
       turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile),
         sections: Object.fromEntries(prompt.sections.map(({ id, bytes }) => [id, bytes])) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
@@ -8466,6 +8478,8 @@ async function beginTurn(
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
+      turnModelRoute.set(threadId, { plannedModel: model, continuity: dispatchContext.resumeCursor !== undefined ? "native" :
+        replay.transcript.length ? "replay" : "new" });
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
       const startupRecovery = lockedExecution
@@ -8500,7 +8514,10 @@ async function beginTurn(
         ...skillsHost.turnSettings(bot, threadId, instance, managedPolicy.restrictsMcp(), cwd),
         cwd, ...(worksInWorkspace || guestConfined || cloudGuestOpened(threadId) ? {} : { toolResultFolder: messageFileRootsForThread(bot.id, threadId).find((root) => root !== ATTACHMENTS_DIR) }),
         botSettingsFile: botSettingsFile(bot),
-      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, input, personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
+      }), (input) => quickFallback.sendTurn(instance, enginePrestart.note(instance.instanceId, usageTrace.measure(input, {
+        sections: prompt.sections, savedBytes: prompt.savedBytes, current: userTurnText,
+        context: dispatchContext.turnText, summary: record?.summary, clock, currentSource: professional ? "task-snapshot" : "current",
+      }), personLine && !automated), quickModel ? { model, own: bot.modelSelection, onFallback: () => store.patchMessage(threadId, userMessage.id, { quickModel: undefined }) } : undefined))), () => companyShutdown || !directTurnClaimExists(bot.id, dispatchClaimId, threadId), async () => {
         await (runningTurnEngines.get(threadId) ?? instance).adapter.interruptTurn(threadId).catch(() => {});
       });
       if (dispatch.cancelled) {
@@ -13098,7 +13115,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (internalCapability.kind !== requiredCapabilityKind) {
         return json(res, 403, { error: "this internal capability cannot access that service" });
       }
-      if (requiredCapabilityKind !== "agents" && requiredCapabilityKind !== "hooks") usageTrace.timeServed(req, res, internalCapability.threadId);
+      if (requiredCapabilityKind !== "agents" && requiredCapabilityKind !== "hooks") usageTrace.timeServed(req, res, internalCapability.threadId, requiredCapabilityKind);
       // The opaque bearer is the authority: refuse disagreeing sender ids, so a Full bot cannot reuse its token to impersonate a peer.
       for (const key of ["self", "fromBotId", "botId"] as const) {
         const claimed = url.searchParams.get(key);
@@ -13514,7 +13531,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               connectorThread(from.id, threadId) !== null && outsideReach.holds(),
             publish: (saved) => { if (saved.fresh === undefined && mediaCards.shows(threadId, liveTurnByThread.get(threadId), saved.attachment.kind === "audio" ? undefined : saved.attachment.source)) return deleteAttachment(saved.attachment.path); store.appendMessage(threadId, attachedFileLine(saved.attachment, liveTurnByThread.get(threadId),
               source.group ? { botId: from.id, name: from.name, color: from.color } : undefined));
-              if (internalCapability.roomHandoffId) queuedForReturn = handoffFiles.attached(internalCapability.roomHandoffId, saved.attachment, saved.bytes);
+              if (internalCapability.roomHandoffId) queuedForReturn = handoffFiles.attached(internalCapability.roomHandoffId, saved.attachment, saved.bytes, saved.sha256);
             },
             discard: (saved) => saved.fresh === undefined ? deleteAttachment(saved.attachment.path) : handoffFiles.drop(saved.fresh ? [saved.attachment.path] : []),
           });
@@ -14035,11 +14052,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             // Work a person's request hands on opens in the receiving bot's chat with them when it may use their own apps.
             const bridged = personalReach.bridgeOnly(internalSender, recipient), folder = inMyFolderCwd(call.inMyFolder, { outsideRoom: !room, bridged }, store.taskByThread(internalSender.id, address.threadId)?.cwd, DATA_DIR), opener = personalReach.opener(internalSender, recipient, (room ? null : handOnFor) ?? openerFrom(address.threadId)); if (!room) personalReach.checkHandOn(internalSender, recipient, address.threadId, opener, call.answers ? { threadId: coordinator.node(call.answers)?.threadId } : undefined);
             // A Chief answers, for the person, the question a teammate it manages waits on in a thread the Chief did not open.
-            if (CLOUD_HOME && !bridged && mode === "work") await lendingMemory?.prime(internalCapability.botId); let lends = !bridged && mode === "work" && (CLOUD_HOME ? handsOnLending(internalCapability) : !store.groupByThread(internalCapability.threadId) && sharedComputerPrincipal(internalCapability) === OWN_SERVER_LENDER); const forPerson = EXTERNAL || room || fresh || post || call.answers || linkLimits.held(internalCapability.threadId) || mode !== "work" || call.thread === "standing" || !teammatePrompts.actsForPerson(internalSender, internalCapability.threadId) || !canManage(internalSender, recipient) || !threadReadableFrom(internalCapability.threadId)(call.thread) || !asksActingPerson(internalCapability.threadId, store.groupByThread(internalCapability.threadId) ? internalCapability.generation : undefined)(call.thread, recipient.id) ? undefined : await questionRouting.answerForPerson({ lends, sender: internalSender, senderThreadId: address.threadId, target: recipient, threadId: call.thread, message: call.message });
+            if (CLOUD_HOME && !bridged && mode === "work") await lendingMemory?.prime(internalCapability.botId); let lends = !bridged && mode === "work" && (CLOUD_HOME ? handsOnLending(internalCapability) : !store.groupByThread(internalCapability.threadId) && sharedComputerPrincipal(internalCapability) === OWN_SERVER_LENDER); const forPerson = call.revises || call.needs?.length || EXTERNAL || room || fresh || post || call.answers || linkLimits.held(internalCapability.threadId) || mode !== "work" || call.thread === "standing" || !teammatePrompts.actsForPerson(internalSender, internalCapability.threadId) || !canManage(internalSender, recipient) || !threadReadableFrom(internalCapability.threadId)(call.thread) || !asksActingPerson(internalCapability.threadId, store.groupByThread(internalCapability.threadId) ? internalCapability.generation : undefined)(call.thread, recipient.id) ? undefined : await questionRouting.answerForPerson({ lends, sender: internalSender, senderThreadId: address.threadId, target: recipient, threadId: call.thread, message: call.message });
             if (forPerson) { if (forPerson.outcome === "failed") refused.push(forPerson.detail); else answeredForPerson.add(forPerson); receipts.push(forPerson); continue; }
             const startedHere = (task: TaskRecord) => !CLOUD_TEAM || threadStarters.get(task.threadId) === opener, reachable = (task: TaskRecord) => outsideLineage.mayReach(address.threadId, task.threadId), standing = room || fresh ? undefined : workThreadFor(store, { botId: target.botId, botName: recipient.name, fromBotId: internalSender.id, fromThreadId: address.threadId, thread: call.thread, notice: mode === "notify", any: Boolean(post),
               answering: coordinator.answersTo(internalCapability.roomHandoffId ?? generation), also: startedHere, reach: reachable });
-            const continued = standing && !post && !call.answers && !call.rework && call.thread === "standing" ? besideBusy(store, standing, { botId: target.botId, fromBotId: internalSender.id, fromThreadId: address.threadId, fits: (task) => startedHere(task) && reachable(task), busy: (threadId) => threadBusy(target.botId, threadId), idle: (threadId) => !threadBusy(target.botId, threadId) && !coordinator.active().some((node) => node.botId === target.botId && node.threadId === threadId), full: botAtThreadCapacity(target.botId, undefined, true) || Boolean(activeGroupTurnForBot(target.botId)), keeps: (threadId) => [...internalCapability.delegatedThisTurn ?? []].some((id) => coordinator.node(id)?.threadId === threadId) || coordinator.outstandingDirect(address.threadId).some((node) => node.botId === target.botId && node.threadId === threadId) }) : standing; const relayed = EXTERNAL || post || (!call.answers && (room || fresh || mode === "consult")) ? undefined : await questionRouting.relay({ lends, sender: internalSender, senderThreadId: address.threadId,
+            const continued = standing && !post && !call.answers && !call.rework && call.thread === "standing" ? besideBusy(store, standing, { botId: target.botId, fromBotId: internalSender.id, fromThreadId: address.threadId, fits: (task) => startedHere(task) && reachable(task), busy: (threadId) => threadBusy(target.botId, threadId), idle: (threadId) => !threadBusy(target.botId, threadId) && !coordinator.active().some((node) => node.botId === target.botId && node.threadId === threadId), full: botAtThreadCapacity(target.botId, undefined, true) || Boolean(activeGroupTurnForBot(target.botId)), keeps: (threadId) => [...internalCapability.delegatedThisTurn ?? []].some((id) => coordinator.node(id)?.threadId === threadId) || coordinator.outstandingDirect(address.threadId).some((node) => node.botId === target.botId && node.threadId === threadId) }) : standing; const relayed = call.revises || call.needs?.length || EXTERNAL || post || (!call.answers && (room || fresh || mode === "consult")) ? undefined : await questionRouting.relay({ lends, sender: internalSender, senderThreadId: address.threadId,
               senderNode: coordinator.node(internalCapability.roomHandoffId ?? generation), target: recipient, message: call.message, ...(call.answers ? { answers: call.answers } : {}), ...(standing ? { threadId: (continued ?? standing).threadId, ...(steersOwn ? { selected: true } : {}) } : {}),
               ...(internalCapability.delegatedThisTurn ? { sentThisTurn: internalCapability.delegatedThisTurn } : {}) });
             if (relayed) { if (relayed.outcome === "failed") refused.push(relayed.detail); receipts.push(relayed); continue; } if (post && !post.wake && standing) { receipts.push(leaveThreadPost(store, { from: internalSender, fromThreadId: address.threadId, deliveryId: post.deliveryId, text: call.message, to: recipient, task: standing, label: serverLine(threadLanguage(standing.threadId), "server.threads.posted", { bot: internalSender.name }) })); continue; } // no turn starts: its next run reads it
@@ -14064,9 +14081,11 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             const { node, duplicate } = coordinator.enqueue(address, generation, internalCapability.roomHandoffId, routed, call.message, {
               mode, reply, thread: lane || fresh || steersOwn || postsOwn ? "new" : "standing", rework: call.rework, ...(lane ? {} : { requestBatchKey }), ...(fanOut ? { fanOut } : {}), ...(call.ownThread || steersOwn || postsOwn ? { ownThread: true } : {}),
               ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}),
+              ...(call.needs?.length ? { needs: call.needs } : {}), ...(call.revises ? { revises: call.revises } : {}),
             });
             usageTrace.link(node.id, node.parentId, { threadId: internalCapability.threadId, turnId: liveTurnByThread.get(internalCapability.threadId) ?? "" }); if (!duplicate) { actingPeople.handOn(internalCapability, node, lends, CLOUD_HOME ? undefined : OWN_SERVER_LENDER, bridged); if (!lends && !room && !lane) handedInUnproven(routed.threadId); }
-            if (!duplicate && call.files?.length) handoffFiles.sent(node.id, { botId: internalSender.id, name: internalSender.name }, call.files);
+            const sentFiles = call.files ?? (node.revises ? handoffFiles.carried(node.revises, "sent") : undefined);
+            if (!duplicate && sentFiles?.length) handoffFiles.sent(node.id, { botId: internalSender.id, name: internalSender.name }, sentFiles);
             if (!duplicate && continued) reopenHandedThread(store, target.botId, continued); if (duplicate && createdThread) store.deleteTask(target.botId, createdThread);
             else if (createdThread) {
               threadStarters.set(createdThread, opener); if (via === "direct" && !(fresh && call.title)) titleHandedThread(target.botId, createdThread, call.message, fresh ? "" : `@${internalSender.name} · `);
@@ -14125,8 +14144,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const queuedWaiting = (id: string) => { const node = coordinator.node(id); return node?.status === "queued" ? { waiting: queuedStatus(node) } : {}; };
         const shape = (a: Row) => ({
           id: a.id, botId: a.assignee.botId, botName: store.bot(a.assignee.botId)?.name ?? a.assignee.botId, status: a.status,
+          needs: a.needs, blockedBy: a.blockedBy, inputs: a.inputs, revision: a.revision ?? 1, attempt: a.executions,
+          supersededBy: a.supersededBy, invalidatedBy: a.invalidatedBy, reportedAt: a.reportedAt,
+          receipt: a.receipt, plannedModel: a.evidence?.plannedModel, actualModel: a.evidence?.actualModel ?? null,
+          continuity: a.evidence?.continuity,
           ...(a.outcome !== undefined ? { outcome: a.outcome } : {}), ...(a.outcomeDetail !== undefined ? { outcomeDetail: a.outcomeDetail } : {}),
-          result: a.result, ...(a.question !== undefined ? { question: a.question } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
+          result: a.invalidatedBy || a.supersededBy ? "Obsolete: a newer input replaced this result." : a.result,
+          ...(a.question !== undefined ? { question: a.question } : {}), mode: a.mode, reply: a.reply, ...queuedWaiting(a.id),
           createdAt: a.createdAt, ...(a.startedAt !== undefined ? { startedAt: a.startedAt } : {}), ...(a.finishedAt !== undefined ? { finishedAt: a.finishedAt } : {}),
         });
         const readRefusal = (a: Row) => assignmentReadRefusal(fromThreadId, coordinator.node(a.rootId)?.threadId, { ownChat: (threadId) => directChatOf(internalSender.id, threadId), guest: cloudGuestDriven, audienceOf: teamHost.audienceOf });
@@ -14174,6 +14198,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           message: z.string().trim().min(1).max(coordinateMessageMax),
           reason: z.string().trim().max(200).optional(),
           rework: z.boolean().default(false),
+          needs: z.array(z.string().trim().min(1).max(128)).max(10).optional(),
+          revises: z.string().trim().min(1).max(128).optional(),
           thread: z.string().trim().min(1).max(128).default("standing"), title: z.string().trim().max(80).refine(fitsOnOneLine).optional(),
           reply: z.enum(["resume", "none"]).default("resume"),
           consult: z.boolean().default(false),
@@ -14181,9 +14207,30 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(), files: handoffFilesSchema,
         }).safeParse(await readInternalBody());
         if (!parsed.success) return json(res, 400, { error: coordinateTooLong(parsed.error.issues) ?? `Provide 1-4 distinct botIds and a message of 1-${coordinateMessageMax} characters; thread is standing, new or the id of a thread you opened on that teammate, title one line of at most 80 characters, reply is resume or none, consult is a boolean, done_when at most 1000 characters, files at most 5 paths.` });
-        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths } = parsed.data;
+        const { groupId, botIds, message, reason, rework, thread, title, reply, consult, inMyFolder, done_when: doneWhen, answers, files: paths, needs, revises } = parsed.data;
+        if ((needs?.length || revises) && (answers || reply === "none" || EXTERNAL || revises && (!rework || botIds.length !== 1))) {
+          return json(res, 400, { error: "Dependencies require an awaited assignment. Correct one assignment at a time with rework=true." });
+        }
         const callRun = activeRoutineRunForThread(internalCapability.threadId) ?? undefined, result = await handoffFiles.coordinate({ paths, answers, senderId: internalSender.id, recipients: botIds.length, saveOne: async (path) => saveTurnFile(internalCapability, internalSender.id, await attachmentVmForTurn(internalCapability), path, undefined, true),
-          send: (files) => coordinateBots({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
+          send: (files) => (needs?.length || revises ? coordinateHere : coordinateBots)({ groupId, botIds, message, reason: reason || undefined, rework, thread, title: title || undefined, reply, consult, inMyFolder, doneWhen: doneWhen || undefined, needs, revises, ...(answers ? { answers } : {}), ...(files ? { files } : {}), ...(thread === "new" ? { oneShot: true as const } : {}) }) }); refusedHandoffs.settled(internalCapability.threadId, internalSender, botIds, result.status, callRun);
+        if (revises && result.status === 200) {
+          const replacement = (result.body.receipts as PeerDeliveryReceipt[])[0]?.requestId;
+          if (replacement) {
+            const refreshed: PeerDeliveryReceipt[] = [];
+            for (const old of coordinator.invalidatedBy?.(replacement) ?? []) {
+              const { botId, destination } = old.assignee;
+              if (old.evidence?.outward?.length || old.status === "cancelled" || old.outcome === "stopped") {
+                refreshed.push({ botId, outcome: "failed", detail: "Input changed. Check the previous action without repeating it." });
+                continue;
+              }
+              const next = await coordinateHere({ botIds: [botId], groupId: destination.groupId, message: old.brief, doneWhen: old.doneWhen,
+                rework: true, revises: old.id, reply: "resume", consult: old.mode === "consult", thread: destination.groupId ? "standing" : destination.threadId });
+              if (Array.isArray(next.body.receipts)) refreshed.push(...next.body.receipts);
+              else refreshed.push({ botId, outcome: "failed", detail: String(next.body.error) });
+            }
+            if (refreshed.length) result.body.dependents = refreshed;
+          }
+        }
         return json(res, result.status, result.body);
       } if (method === "POST" && path === "/api/internal/post-to-thread") { const fromRun = personDriven(directRequestOwners.get(internalCapability.threadId)) ? null : activeRoutineRunForThread(internalCapability.threadId), posted = await postToThread(await readInternalBody(), { senderId: internalSender.id, fromThreadId: internalCapability.threadId, store, coordinateBots, prepared: preparedThreads.hidden, kept: (botId, threadId) => keepHandedThread(store, botId, threadId), waitsOn: (threadId) => threadWaitsOn(coordinator, internalCapability.roomHandoffId ?? internalCapability.generation, threadId) }); if (posted.status === 200) automationReports.postedElsewhere(fromRun); return json(res, posted.status, posted.body); }
       if (method === "GET" && path === "/api/internal/room-targets") {
@@ -14851,18 +14898,34 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           lastAt: lastRowAt(group.threadId) ?? group.createdAt,
         }))
         .sort((a, b) => b.lastAt - a.lastAt);
-      const assignments = (coordinator.mapEvents?.(Date.now() - 86_400_000) ?? [])
+      const visibleAssignments = (coordinator.mapEvents?.(Date.now() - 86_400_000) ?? [])
         .filter(edge => mapped.has(edge.sourceBotId) && mapped.has(edge.targetBotId)
-          && (!edge.groupId || visible.group(edge.groupId)) && visible.thread(edge.threadId) && visible.thread(edge.sourceThreadId))
-        .slice(0, 100);
+          && (!edge.groupId || visible.group(edge.groupId)) && visible.thread(edge.threadId) && visible.thread(edge.sourceThreadId));
+      const byAssignment = new Map(visibleAssignments.map(row => [row.assignmentId, row]));
+      const assignments = visibleAssignments.slice(0, 100).map(row => ({ ...row,
+        needs: row.needs?.filter(id => byAssignment.has(id)), blockedBy: row.blockedBy?.filter(id => byAssignment.has(id)),
+        inputVersions: row.inputVersions?.filter(input => byAssignment.has(input.assignmentId)),
+      }));
       const visibleItems = teamBoard.board.list().filter(item => visible.group(item.groupId) && visible.thread(item.threadId));
       const byThread = new Map(visibleItems.map(item => [item.threadId, item]));
       const dependencies = visibleItems.flatMap(item => item.needs.flatMap(id => {
         const before = byThread.get(id);
-        if (!before || !before.holder || !item.holder || !mapped.has(item.holder.botId) || !mapped.has(before.holder.botId)) return [];
-        return [{ sourceBotId: before.holder.botId, targetBotId: item.holder.botId, sourceThreadId: before.threadId,
-          threadId: item.threadId, groupId: item.groupId, phase: item.state, dependency: true }];
+        const sourceBotId = before?.holder?.botId ?? store.botByThread(id)?.id;
+        const targetBotId = item.holder?.botId ?? store.botByThread(item.threadId)?.id;
+        if (!before || !sourceBotId || !targetBotId || !mapped.has(targetBotId) || !mapped.has(sourceBotId)) return [];
+        const blocked = before.state === "cancelled" || before.state === "failed";
+        return [{ sourceBotId, targetBotId, sourceThreadId: before.threadId,
+          threadId: item.threadId, groupId: item.groupId, phase: blocked ? "blocked" : item.state, dependency: true }];
       }));
+      for (const row of assignments) {
+        if (row.phase === "obsolete") continue;
+        for (const id of row.needs ?? []) {
+          const source = byAssignment.get(id);
+          if (!source) continue;
+          dependencies.push({ sourceBotId: source.targetBotId, sourceThreadId: source.threadId, targetBotId: row.targetBotId,
+            threadId: row.threadId, groupId: row.groupId ?? "", phase: row.phase, dependency: true });
+        }
+      }
       const handoffs = coordinator.liveEdges()
         .filter((edge) =>
           mapped.has(edge.sourceBotId)
@@ -14871,7 +14934,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           && (!edge.groupId || visible.group(edge.groupId)))
         .map(edge => {
           const event = assignments.find(row => row.threadId === edge.threadId && row.sourceBotId === edge.sourceBotId &&
-            row.targetBotId === edge.targetBotId && !["completed", "failed", "cancelled"].includes(row.phase));
+            row.targetBotId === edge.targetBotId && !["completed", "failed", "cancelled", "obsolete", "blocked"].includes(row.phase));
           return event ? { ...edge, state: event.state } : edge;
         });
       const links = (state: "queued" | "running") =>

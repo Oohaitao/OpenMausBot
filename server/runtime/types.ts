@@ -84,6 +84,7 @@ export type Outcome =
   | "denied"           // a permission the level did not cover was refused
   | "expired"          // a wait on the person ran out: not run, not refused
   | "stopped"          // the person stopped it
+  | "blocked"
   | "refused"          // validation refused it at dispatch
   | "duplicate";
 
@@ -93,7 +94,20 @@ export type LevelSource = "own" | "chief" | "engine_cap";
 /** A turn refused by its AI's usage limit: when the limit resets, when the engine said, and the engine instance it was on. */
 export interface UsageLimitStop { resetsAt?: number; engine?: string }
 
-export interface Assignment {
+export interface AssignmentReceipt {
+  assignmentId: string;
+  revision: number;
+  attempt: number;
+  digest: string;
+  files?: Array<{ ref: string; digest: string; bytes: number }>;
+}
+
+export interface AssignmentDependencies {
+  needs?: string[];
+  revises?: string;
+}
+
+export interface Assignment extends AssignmentDependencies {
   id: string;
   rootId: string;
   parentId?: string;
@@ -108,6 +122,12 @@ export interface Assignment {
   brief: string;
   /** The requester's own completion criterion, if it gave one. */
   doneWhen?: string;
+  revision?: number;
+  supersededBy?: string;
+  invalidatedBy?: string;
+  blockedBy?: string[];
+  inputs?: AssignmentReceipt[];
+  receipt?: AssignmentReceipt;
   /** A root that is one step of a room goal run (the run's id): it neither parks nor continues in
    * place and is not run again after a restart. Never changed after begin. */
   goalRunId?: string;
@@ -186,6 +206,8 @@ export interface Assignment {
 export type Answerer = { kind: "bot"; botId: string } | { kind: "default" };
 
 export interface TurnEvidence {
+  returnedFiles?: AssignmentReceipt["files"];
+  continuity?: "new" | "native" | "replay" | "recovered";
   plannedModel?: string;
   actualModel?: string;
   commands?: number;
@@ -229,7 +251,7 @@ export interface InboxItem {
   deliveredAt?: number;
 }
 
-export interface EnqueueRequest {
+export interface EnqueueRequest extends AssignmentDependencies {
   /** The requesting conversation's own running assignment; absent when a new root opens. */
   parentId?: string;
   origin: Origin;
@@ -266,6 +288,7 @@ export interface RunInput {
   restartNote: string;
   /** The harness-written envelope that opens the turn. */
   envelope: string;
+  prerequisites?: Assignment[];
   /** The person's answer to the question this assignment was parked on. */
   answer?: string;
   /** The settled children whose results this (resume) turn returns. */

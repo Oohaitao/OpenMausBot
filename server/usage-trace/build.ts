@@ -118,6 +118,12 @@ function nodeFromLive(turn: LiveTurnView, bot: LiveBot | null): TurnNode {
     if (finite(step.tokens?.cacheWrite)) tokens.cacheWrite = (tokens.cacheWrite ?? 0) + step.tokens.cacheWrite;
     if (finite(step.tokens?.reasoning)) tokens.reasoning = (tokens.reasoning ?? 0) + step.tokens.reasoning;
   }
+  const usage = steps[0]?.inputTrace?.usage;
+  if (usage) {
+    tokens.input = usage.input;
+    tokens.cachedInput = usage.cachedInput ?? 0;
+    tokens.output = usage.output;
+  }
   return {
     key: turnKey(turn.threadId, turn.turnId),
     threadId: turn.threadId,
@@ -133,7 +139,7 @@ function nodeFromLive(turn: LiveTurnView, bot: LiveBot | null): TurnNode {
     status: turn.status ?? "ok",
     costUsd: null,
     tokens,
-    usageStatus: tokens.input || tokens.output ? "partial" : "unavailable",
+    usageStatus: steps[0]?.inputTrace?.usageStatus ?? (usage?.cachedInput !== undefined ? "complete" : usage || tokens.input || tokens.output ? "partial" : "unavailable"),
     steps: steps.length,
     tools: tools.length,
     toolErrors: tools.filter((tool) => tool.status === "error").length,
@@ -251,6 +257,7 @@ function stepsOf(node: TurnNode, spans: readonly (SpanRecord & { running?: boole
       ...(span.endedAt !== undefined ? { endedAt: span.endedAt } : {}),
       ...(span.tokens ? { tokens: span.tokens } : {}),
       ...(span.requests ? { requests: span.requests } : {}),
+      ...(span.inputTrace ? { inputTrace: span.inputTrace } : {}),
       ...(span.contextTokens !== undefined ? { contextTokens: span.contextTokens } : {}),
       ...(span.contextWindow !== undefined ? { contextWindow: span.contextWindow } : {}),
       ...(span.running ? { running: true } : {}),

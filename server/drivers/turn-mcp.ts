@@ -1,6 +1,7 @@
 // The stdio MCP servers a turn hands an agent (harness proxies and the person's own), shared by the ACP
 // family and Muse Code so the owner's tool selection applies alike.
 import type { SendTurnInput } from "../contracts.ts";
+import type { InputAttempt } from "../usage-trace/input.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { harnessMcpTokenEnv } from "../harness-mcp-token.ts";
 import { TEXT_ONLY_TOOLS_ENV } from "../mcp-text-only.ts";
@@ -90,6 +91,11 @@ function withToolShares(servers: TurnStdioMcpServer[], turn: SendTurnInput, budg
 type NameValue = Array<{ name: string; value: string }>;
 export type AcpMcpServer = { name: string; command: string; args: string[]; env: NameValue }
   | { type: "http"; name: string; url: string; headers: NameValue };
+
+/** Keep only mount names and transports. The ACP parameters also contain bearer headers and child env. */
+export function traceAcpMounts(trace: InputAttempt, servers: readonly AcpMcpServer[]): void {
+  for (const server of servers) trace.mcp(server.name).mounted = "command" in server ? "stdio" : "http";
+}
 
 /** The bearer the turn's "agents" server carries (stdio env or HTTP header); null when the turn mounts none. Behind a
  * tool-selection gate (mcp-gate-config.ts) it rides in the gate's upstream, kept as JSON in the gate's own env. */

@@ -61,12 +61,37 @@ def _timestamp(value):
     return int(value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp()) if value else None
 
 
+def _pending_classifications(connection, owner, now):
+    # A keyword fallback may mark an article classified after an AI job failed.
+    # Include at most one follow-up, and never replay an intentional omission.
+    return connection.execute(text("""
+        WITH attempts AS (
+            SELECT fact->>'id' AS article, count(*) AS attempts,
+                   bool_or(j.state='COMPLETED') AS reviewed
+            FROM ecosystem_agent_jobs j CROSS JOIN LATERAL json_array_elements(j.payload->'facts') fact
+            WHERE j.agent_key='news' AND j.owner_id=:owner AND j.payload->>'kind'='classification'
+              AND j.idempotency_key LIKE :prefix AND j.state IN ('COMPLETED','FAILED')
+              AND j.created_at::timestamptz >= to_timestamp(:start)
+            GROUP BY fact->>'id'
+        )
+        SELECT a.id FROM news_articles a LEFT JOIN attempts t ON t.article=a.id::text
+        WHERE a.fetched_at >= (to_timestamp(:start) AT TIME ZONE 'UTC')
+          AND a.fetched_at <= (to_timestamp(:now) AT TIME ZONE 'UTC')
+          AND (a.classified IS NOT TRUE OR (t.attempts=1 AND a.sentiment_source='keyword' AND a.ai_summary IS NULL))
+          AND NOT COALESCE(t.reviewed,false) AND COALESCE(t.attempts,0) < 2
+        ORDER BY t.attempts DESC NULLS LAST, a.fetched_at, a.id LIMIT 30
+    """), {'owner':owner, 'start':now-168*3600, 'now':now, 'prefix':CLASSIFIER_NAMESPACE+'%'}).scalars().all()
+
+
 def _freeze_facts(connection, owner, hours, now, *, unclassified=False):
     domains = None if unclassified else connection.execute(text('''
         SELECT values -> 'source_domains' FROM macro_agent_schedules WHERE owner_id = :owner
     '''), {'owner': owner}).scalar_one_or_none()
     domain_filter = ' AND source_domain = ANY(:domains)' if domains else ''
-    pending_filter = ' AND classified IS NOT TRUE' if unclassified else ''
+    pending = _pending_classifications(connection, owner, now) if unclassified else None
+    if unclassified and not pending:
+        return []
+    pending_filter = ' AND id = ANY(:pending)' if unclassified else ''
     articles = connection.execute(text(f'''
         SELECT id, source_domain, source_url, title, summary, published_at, fetched_at, symbols,
                sentiment, classified
@@ -74,7 +99,7 @@ def _freeze_facts(connection, owner, hours, now, *, unclassified=False):
             AND fetched_at <= to_timestamp(:end) AT TIME ZONE 'UTC'{domain_filter}{pending_filter}
         ORDER BY fetched_at DESC, id DESC LIMIT :limit
     '''), {'start': now - hours * 3600, 'end': now, 'domains': domains,
-           'limit': 30 if unclassified else 35}).mappings().all()
+           'pending':pending, 'limit': 30 if unclassified else 35}).mappings().all()
     return [
         {'id': str(row['id']), 'title': row['title'], 'summary': (row['summary'] or '')[:450],
          'url': row['source_url'], 'published_at': _timestamp(row['published_at']),
@@ -325,16 +350,19 @@ def _publish(job, output, receipt):
     _mirror_classifications(classifications)
 
 
-def _save_classifications(connection, facts, items):
+def _save_classifications(connection, facts, items, *, recover_keywords=False):
     rows = []
+    if len({item['id'] for item in items}) != len(items):
+        raise ValueError('NEWS_CLASSIFICATION_REFERENCE_DUPLICATE')
     for item in items:
         if item['id'] not in facts:
             raise ValueError('NEWS_CLASSIFICATION_REFERENCE_INVALID')
         row = connection.execute(text(f'''
             UPDATE news_articles SET symbols = :symbols, sentiment = :sentiment, sentiment_source = 'ai',
                 ai_summary = :summary, classified = true
-            WHERE id = :id AND NOT classified RETURNING {NEWS_FIELDS}
-        '''), {**item, 'id': int(item['id']), 'symbols': canonical_json(item['symbols'])}).mappings().one_or_none()
+            WHERE id = :id AND (classified IS NOT TRUE OR
+                (:recover AND sentiment_source='keyword' AND ai_summary IS NULL)) RETURNING {NEWS_FIELDS}
+        '''), {**item, 'recover':recover_keywords, 'id': int(item['id']), 'symbols': canonical_json(item['symbols'])}).mappings().one_or_none()
         if row is not None:
             rows.append(row)
     return rows
@@ -430,6 +458,11 @@ def _classify(job, facts):
         output_cap=min(8192, 512 + 160 * len(facts)))
     with write_engine().begin() as connection:
         require_owned_account(job['account_id'], job['owner_id'], connection=connection, market_type=None)
-        rows = _save_classifications(connection, {fact['id'] for fact in facts}, output['classifications'])
-        _complete_job(connection, job['id'], {'classified_count': len(rows), 'professional': receipt})
+        ids = {fact['id'] for fact in facts}
+        items = output['classifications']
+        rows = _save_classifications(connection, ids, items, recover_keywords=True)
+        classified = {str(row['id']) for row in rows}
+        proposed = {item['id'] for item in items}
+        _complete_job(connection, job['id'], {'classified_count': len(rows), 'classified_ids': sorted(classified),
+            'omitted_ids': sorted(ids - proposed), 'unchanged_ids': sorted(proposed - classified), 'professional': receipt})
     _mirror_classifications(rows)

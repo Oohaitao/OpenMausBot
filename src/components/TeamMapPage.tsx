@@ -63,7 +63,8 @@ export function EdgeRow({ edge, bots }: { edge: TeamMapEdge; bots: Bot[] }) {
       <span
         className={cn(
           "rounded-full px-2 py-0.5 text-[11px] font-medium",
-          edge.state === "running"
+          edge.phase === "blocked" || edge.phase === "failed" ? "bg-danger/15 text-danger" :
+          edge.state === "running" || edge.phase === "delivered" || edge.phase === "completed"
             ? "bg-success/15 text-success"
             : edge.state === "queued"
               ? "bg-warning/15 text-warning"
@@ -322,6 +323,7 @@ export function TeamMapPage() {
   }, [bots, state.sections, state.groups]);
   const edges = useMemo(() => buildTeamMapEdges(bots, snapshot), [bots, snapshot]);
   const events = [...(snapshot.assignments ?? []), ...(snapshot.dependencies ?? [])];
+  const sourceNames = new Map(snapshot.assignments?.map(row => [row.assignmentId, bots.find(bot => bot.id === row.targetBotId)?.name]));
   const zh = intlLocale().startsWith("zh");
   const anyComputer = bots.some((bot) => bot.computer === "cloud" && bot.cloudBackend !== "vps") || computers.some((computer) => computer.section !== null);
   const { show: showComputers, loaded: computersChoiceLoaded, choose: setShowComputers } = useShowComputers(anyComputer);
@@ -340,21 +342,35 @@ export function TeamMapPage() {
   const composerTeams = useMemo(() => sections.map((section) => ({ key: section.key, name: section.name, count: section.chiefs.length + section.members.length })), [sections]);
 
   // `background`: the 3-second poll, which never wakes a Cloud home that went to sleep.
+  const requested = useRef(0);
+  const applied = useRef(0);
   const refresh = useCallback(async (background = false) => {
+    const sequence = ++requested.current;
     try {
-      setSnapshot(await api("/api/team-map", background ? { background } : undefined));
+      const current = await api<TeamMapSnapshot>("/api/team-map", background ? { background } : undefined);
+      if (sequence < applied.current) return;
+      applied.current = sequence;
+      setSnapshot(current);
       setRefreshError(null);
     } catch (requestError) {
+      if (sequence < applied.current) return;
       setRefreshError(requestError instanceof Error ? requestError.message : String(requestError));
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+    const reconnect = () => { if (document.visibilityState === "visible") void refresh(); };
+    window.addEventListener("online", reconnect);
+    document.addEventListener("visibilitychange", reconnect);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh(true);
     }, 3_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", reconnect);
+      document.removeEventListener("visibilitychange", reconnect);
+    };
   }, [refresh]);
 
   const moveBot = async (bot: Bot, destination: string) => {
@@ -449,14 +465,20 @@ export function TeamMapPage() {
       {events.length > 0 && <details className="shrink-0 border-t border-hairline bg-panel px-6 py-2">
         <summary className="cursor-pointer py-1 text-sm text-ink">{zh ? "协作记录" : "Assignments"} · {events.length}</summary>
         <div className="max-h-48 divide-y divide-hairline overflow-y-auto">
-          {events.map(row => <div key={row.assignmentId ?? (row.sourceThreadId + ":" + row.threadId)} className="py-1">
-            <EdgeRow bots={bots} edge={{ ...row, state: row.phase === "running" ? "running" : "queued" }} />
+          {events.map((row, index) => <div key={row.assignmentId ?? [row.sourceThreadId, row.threadId, row.sourceBotId, row.targetBotId, index].join(":")} className="py-1">
+            <EdgeRow bots={bots} edge={{ ...row, phase: row.delivered ? "delivered" : row.phase, state: row.phase === "running" ? "running" : "queued" }} />
             <div className="flex flex-wrap gap-x-4 px-3 py-1 text-xs text-ink-secondary">
               {row.changedAt && <time dateTime={new Date(row.changedAt).toISOString()}>{formatTime(row.changedAt)}</time>}
               {row.dependency ? <span>{zh ? "依赖关系" : "Dependency"}</span> : <>
                 <span>{zh ? "执行次数" : "Executions"} {row.attempts ?? 0}</span>
                 <span>{zh ? "计划模型" : "Planned model"} {row.plannedModel || "—"}</span>
-                <span>{zh ? "实际模型" : "Reported model"} {row.actualModel || "—"}</span>
+                <span>{zh ? "实际模型" : "Reported model"} {row.actualModel || (zh ? "未知" : "Unknown")}</span>
+                {row.continuity && row.continuity !== "new" && <span>{row.continuity === "native" ? (zh ? "沿用会话" : "Session resumed") :
+                  row.continuity === "recovered" ? (zh ? "会话已恢复" : "Session recovered") : (zh ? "历史接续" : "History replayed")}</span>}
+                {row.revision && <span>{zh ? "版本" : "Revision"} {row.revision}</span>}
+                {row.returnedFiles !== undefined && <span>{zh ? "附件" : "Files"} {row.returnedFiles}</span>}
+                {!!row.blockedBy?.length && <span className="break-words">{row.phase === "blocked" ? (zh ? "受阻于" : "Blocked by") : (zh ? "等待" : "Waiting for")} {row.blockedBy.map(id => sourceNames.get(id) ?? id.slice(0, 8)).join(", ")}</span>}
+                {!!row.inputVersions?.length && <span className="break-words">{zh ? "引用" : "Inputs"} {row.inputVersions.map(input => `${sourceNames.get(input.assignmentId) ?? input.assignmentId.slice(0, 8)} v${input.revision}`).join(", ")}</span>}
                 {row.outcome && row.phase === "failed" && <span className="text-danger">{row.outcome}</span>}
               </>}
             </div>
