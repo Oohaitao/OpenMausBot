@@ -22,7 +22,7 @@ from .role_memory import market_fingerprint, memory_usage, recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
 from .recorded_agent import recorded_agent, CycleAgentFailure
-from .cycle_evidence import classify_cycle, window_already_recorded
+from .cycle_evidence import classify_cycle, decision_capital, window_already_recorded
 from .shadow_plan_creation import create_entry, save_thesis
 from .shadow_portfolio import plans_for_account, portfolio
 
@@ -248,7 +248,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
                     'data_quality':_quality(market['market_context'],fresh)}
             thesis=save_thesis(connection,owner,account,symbol,selected,analysis)
             if decision.plan_action in ('WAIT','KEEP_POSITION'):
-                result.update(reason=decision.reason)
+                result.update(reason=decision.reason, capital_status=decision_capital(assets, symbol, decision.plan_action))
             elif plan:
                 current_pool=_pool(connection,owner,account,symbol,source,plan)
                 updated=apply_management(connection,owner,account,plan,version,decision,limits,

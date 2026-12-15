@@ -24,7 +24,7 @@ from services.trading_engines.live_journal import capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,_balance
 from services.trading_plans.decision_contract import PlanDecision,PoolSelection
 from services.trading_plans.recorded_agent import recorded_agent, CycleAgentFailure
-from services.trading_plans.cycle_evidence import classify_cycle, window_already_recorded
+from services.trading_plans.cycle_evidence import classify_cycle, decision_capital, window_already_recorded
 from services.trading_plans.role_memory import market_fingerprint, memory_usage, recall_role_memory
 from services.trading_plans.account_market_profile import project_market
 from services.trading_plans.shadow_cycle import _market,_quality,_event,_version
@@ -168,7 +168,7 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         if decision.strategy_version_id!=selected:
             raise ValueError('LIVE_DECISION_STRATEGY_MISMATCH')
         if decision.plan_action in ('WAIT','KEEP_POSITION'):
-            result.update(status='WAIT',reason=decision.reason)
+            result.update(status='WAIT',reason=decision.reason, capital_status=decision_capital(assets, symbol, decision.plan_action))
             return result
         actions={'PROPOSE_ENTRY':'OPEN','ADD_POSITION':'ADD','REDUCE_POSITION':'REDUCE','EXIT_POSITION':'CLOSE'}
         management=decision.plan_action in ('MOVE_STOP','ADJUST_TAKE_PROFIT')

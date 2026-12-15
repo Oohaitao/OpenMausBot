@@ -4,7 +4,6 @@ Run from the backend with python -m services.research_role_replay ACCOUNT EVENT.
 Use --budget for an existing analysis snapshot to compare the three prompts.
 """
 import argparse
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -20,6 +19,7 @@ from services.professional_quant import run_professional, ResearchTerminalFailur
 from services.quant_memory import (independent_research_report, _evidence_rows, _permission,
                                   _proof, current_findings, research_memory_layer)
 from services.trading_plans.decision_contract import PoolSelection, WithMemoryUse
+from services.trading_plans.cycle_evidence import decision_capital, paired_requests
 
 
 class MarketView(WithMemoryUse):
@@ -65,44 +65,11 @@ def expand_legacy_pool(raw):
     return pool
 
 
-def _legacy_context(row):
-    requests = row.prompt_metadata.get('provider_requests') or []
-    if len(requests) != 1 or not requests[0].get('sent'):
-        raise ValueError('REPLAY_LEGACY_REQUEST_AMBIGUOUS')
-    request = requests[0]
-    payload = request['payload']
-    if row.agent_key == 'decision':
-        # The old client hashed the exact, unsorted POST body before dispatch.
-        body = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
-        receipt = request.get('receipt') or {}
-        if (hashlib.sha256(body).hexdigest() != request.get('payload_sha256')
-                or payload['role'] != 'decision' or receipt.get('state') != 'completed'
-                or receipt.get('task_id') != payload['task_id'] or not payload['task_id']):
-            raise ValueError('REPLAY_LEGACY_RECEIPT_INVALID')
-    messages = [m['content'] for m in payload['messages'] if m['role'] == 'user']
-    if len(messages) != 1:
-        raise ValueError('REPLAY_LEGACY_REQUEST_AMBIGUOUS')
-    return json.loads(messages[0])['context']
-
-
 def _legacy_cycle(db, account, event):
-    ids = event.payload.get('agent_run_ids')
-    if (event.event_type != 'SHADOW_CYCLE_COMPLETED' or not isinstance(ids, list)
-            or len(ids) != 2 or ids[0] == ids[1]):
+    if event.event_type != 'SHADOW_CYCLE_COMPLETED':
         raise ValueError('REPLAY_UNFROZEN_HISTORY')
-    runs = db.execute(text("""
-        SELECT run_id,agent_key,prompt_metadata,snapshot_id,started_at,finished_at FROM agent_runs
-        WHERE account_id=:account AND run_id=ANY(:ids) AND status='completed'
-          AND prompt_metadata->>'execution_mode'='SHADOW'
-          AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
-          AND started_at<=finished_at AND finished_at<to_timestamp(:at + 1) AT TIME ZONE 'UTC'
-        ORDER BY agent_key
-    """), {'account':account, 'ids':ids, 'at':event.available_at}).all()
-    if ([r.run_id for r in runs] != ids or [r.agent_key for r in runs] != ['analysis','decision']
-            or runs[0].finished_at > runs[1].started_at):
-        raise ValueError('REPLAY_LEGACY_REQUEST_AMBIGUOUS')
-    analysis, decision = map(_legacy_context, runs)
-    for key in ('cycle_envelope','market','snapshot_id','symbol','account_risk_constraints','entry_candidate_pool'):
+    runs, analysis, decision = paired_requests(db, account, event.payload.get('agent_run_ids'), event.available_at, 'SHADOW')
+    for key in ('market','symbol','account_risk_constraints','entry_candidate_pool'):
         if analysis[key] != decision[key]:
             raise ValueError('REPLAY_SNAPSHOT_CHANGED')
     pool = expand_legacy_pool(analysis['entry_candidate_pool'])
@@ -115,7 +82,7 @@ def _legacy_cycle(db, account, event):
             or env['configuration_revision']!=pool['configuration_revision']
             or not (env['symbol']==pool['symbol']==market['symbol']==analysis['symbol']==event.symbol)
             or not (env['execution_exchange']==market['market_source']==pool['market_source']==source)
-            or not (runs[0].snapshot_id==runs[1].snapshot_id==analysis['snapshot_id']==env['snapshot_id']==market['snapshot_id'])
+            or env['snapshot_id'] != market['snapshot_id']
             or not (0 < stamp <= env['market_asof'] <= event.available_at <= env['deadline'])):
         raise ValueError('REPLAY_SNAPSHOT_CHANGED')
     ready = pool['ready_ids']
@@ -145,6 +112,8 @@ def _legacy_cycle(db, account, event):
         raise ValueError('REPLAY_LEGACY_POSITION_UNCONFIRMED')
     counts = pool_diagnostics(pool)['candidate_counts']
     facts = {key:decision[key] for key in ('market','account_risk_constraints','cycle_envelope','symbol','snapshot_id')}
+    if 'portfolio' in decision:
+        facts['portfolio'] = _legacy_records(decision['portfolio'])
     references = sorted(set(analysis.get('allowed_evidence_refs', [])) & set(decision.get('allowed_evidence_refs', [])))
     facts.update(entry_candidate_pool=pool, account_risk_constraints=constraints, allowed_evidence_refs=references,
                  memory={'items':_legacy_records(analysis.get('memory') or [])},
@@ -208,7 +177,8 @@ def freeze_cycle(account, event_id):
         decision = decisions[0].get('request_facts') or {}
         if (len(decisions)!=1 or digest(decision)!=decisions[0]['snapshot_hash']
                 or decision.get('cycle_envelope')!=facts.get('cycle_envelope')
-                or not decision.get('cycle_envelope') or decision.get('entry_candidate_pool')!=original):
+                or not decision.get('cycle_envelope') or decision.get('entry_candidate_pool')!=original
+                or decision.get('portfolio') != facts.get('portfolio')):
             raise ValueError('REPLAY_SNAPSHOT_CHANGED')
         facts = {**facts, 'decision_memory':decision.get('memory') or {}}
         frame['decision_snapshot_hash'] = decisions[0]['snapshot_hash']
@@ -305,6 +275,7 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
         return result
     if not facts or not frame.get('input_hash') or digest(facts) != frame['input_hash']:
         raise ValueError('REPLAY_UNFROZEN_HISTORY')
+    result['capital_status'] = decision_capital(facts.get('portfolio'), frame['symbol'], 'WAIT')
     if exclude_layer and (not use_memory or exclude_layer not in LAYERS):
         raise ValueError('REPLAY_MEMORY_MODE_INVALID')
     role_items = {}
@@ -336,8 +307,10 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
         'metrics':['missed_positive_return','wait_avoided_loss','net_return','drawdown','tokens','elapsed_ms'],
         'eligibility':'subsequent_unconsumed_same_cost_dataset_window',
         'minimum_complete_windows_for_comparison':1, 'automatic_promotion':False,
-        'reject':['scope_changed','incomplete_comparison','invalid_evidence','unconfirmed_model'],
+        'reject':['scope_changed','incomplete_comparison','invalid_evidence','unconfirmed_model','incomplete_capital'],
     }
+    if result['capital_status'] == 'CAPITAL_GAP' or (not frame['has_position'] and result['capital_status'] != 'AVAILABLE'):
+        return {**result, 'state': result['capital_status']}
     if token_budget <= 0:
         return {**result, 'state': 'FROZEN'}
     # Use one configured research model for all roles and arms. No CLI workspaces or trading actions.
@@ -453,6 +426,8 @@ def score(result, rows):
     frame = result['frame']
     if frame['has_position'] or not frame['ready_ids'] or result['state'] != 'AWAIT_INDEPENDENT_OUTCOMES':
         return result
+    if result.get('capital_status') != 'AVAILABLE':
+        return {**result, 'state': result.get('capital_status') or 'CAPITAL_UNCONFIRMED'}
     by_window = {}
     for row in rows:
         version, report = row['strategy_version_id'], row['report']
@@ -489,11 +464,14 @@ def score(result, rows):
     return result
 
 
-def score_saved(frame, path):
+def score_saved(frame, path, facts):
     result = json.loads(path.read_text(encoding='utf-8-sig'))
     if result.get('frame') != frame or result.get('digest') != digest({k: v for k, v in result.items() if k != 'digest'}):
         raise ValueError('REPLAY_SOURCE_CHANGED')
     result.pop('digest')
+    result['capital_status'] = decision_capital(facts.get('portfolio'), frame['symbol'], 'WAIT')
+    if result['capital_status'] != 'AVAILABLE' or result['state'] != 'AWAIT_INDEPENDENT_OUTCOMES':
+        return score(result, [])
     with read_engine().connect() as db:
         rows = db.execute(text("""
             SELECT v.id,v.strategy_version_id,v.report,j.request
@@ -520,6 +498,6 @@ if __name__ == '__main__':
     args.add_argument('--score', type=Path, help='previous comparison JSON, reads later evidence without calling models')
     params = args.parse_args()
     frame, facts = freeze_cycle(params.account, params.event_id)
-    result = score_saved(frame, params.score) if params.score else compare(frame, facts, params.budget,
+    result = score_saved(frame, params.score, facts) if params.score else compare(frame, facts, params.budget,
         use_memory=not params.without_memory, exclude_layer=params.exclude_layer)
     print(canonical_json({**result, 'digest': digest(result)}))

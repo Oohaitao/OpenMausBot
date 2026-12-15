@@ -97,6 +97,9 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
       ? qtr("Review the later refresh below.", "下方可查看随后到达的数据。") : qtr("Recheck after the next refresh.", "等候选池刷新后重新判断。")],
     NO_CANDIDATE: [reasons.NO_READY_OPPORTUNITY!, qtr("Wait for a qualifying signal.", "等待新的合格信号。")],
     NO_SELECTION: [reasons.NO_SELECTION!, qtr("Check the next candidate pool.", "下轮继续比较候选策略。")],
+    CAPITAL_GAP: [qtr("Missing balance snapshot", "缺少决策时的资金快照"), qtr("Check the balance inputs for the next cycle. This wait is excluded from performance reviews.", "下轮需提供当时的余额和保证金。本轮不计入观望表现。")],
+    NO_FREE_CAPITAL: [qtr("No available balance", "本轮无可用资金"), qtr("Recheck after the balance changes. This wait is excluded from performance reviews.", "可用资金变化后再判断。本轮不计入观望表现。")],
+    POSITION_HELD: [qtr("Keeping the position", "继续持仓"), cycle.reason || qtr("Review the position next cycle.", "下轮继续检查持仓。")],
     DECISION_WAIT: [reasons.DECISION_WAIT!, cycle.reason && !reasons[cycle.reason] ? cycle.reason : qtr("Wait for the next signal.", "等待下一轮信号。")],
     UNKNOWN: [qtr("Insufficient evidence", "判断依据不完整"), qtr("The original record is available below.", "可在下方核对原始记录。")],
   };

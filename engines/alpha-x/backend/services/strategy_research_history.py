@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
-from services.trading_plans.cycle_evidence import classify_cycle, missing_shadow_receipts
+from services.trading_plans.cycle_evidence import classify_cycle, missing_shadow_receipts, with_decision_capital
 
 
 JOB_FIELDS = """
@@ -84,7 +84,7 @@ def _lab_context(connection, owner, account):
                payload->>'market_source' AS source, payload->>'pool_hash' AS pool_hash,
                payload->'candidate_counts' AS counts, payload->'candidates' AS candidates,
                payload->'agent_run_ids' AS agent_run_ids, payload->>'agent_error' AS agent_error,
-               payload->>'plan_id' AS plan_id,
+               payload->>'plan_id' AS plan_id, payload->>'capital_status' AS capital_status, event_type,
                payload->'memory_usage' AS memory_usage, payload->'memory_status' AS memory_status
         FROM adaptive_engine_events
         WHERE account_id=:account AND owner_id=:owner
@@ -138,7 +138,11 @@ def _lab_context(connection, owner, account):
         summary['missing'] = sorted(' · '.join(str(v) for v in entry if v) for entry in missing)[:10]
         if missing and cycle.source:
             summary['refresh'] = later_candidate_pool(connection, owner, account, cycle, candidates)
-        summary['assessment'] = classify_cycle(summary)
+        mode = 'LIVE' if summary.pop('event_type') == 'LIVE_CYCLE_COMPLETED' else 'SHADOW'
+        evidence = with_decision_capital(connection, owner, account, cycle.symbol, cycle.available_at,
+                                         {**summary, 'market_source': summary['source']}, mode)
+        summary['assessment'] = classify_cycle(evidence)
+        summary.pop('capital_status')
         summary.pop('agent_run_ids')
         summary.pop('agent_error')
         summary.pop('plan_id')

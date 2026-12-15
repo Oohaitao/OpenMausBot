@@ -1,7 +1,12 @@
+import hashlib
+import json
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock
 
-from services.trading_plans.cycle_evidence import classify_cycle, window_already_recorded
+from services.evidence_hash import digest
+from services.trading_plans.cycle_evidence import (classify_cycle, decision_capital, reviewable_cycle,
+                                                  window_already_recorded, with_decision_capital)
 
 
 class CycleEvidenceTest(TestCase):
@@ -16,8 +21,50 @@ class CycleEvidenceTest(TestCase):
         limited = classify_cycle({**failed, 'agent_error': 'PROFESSIONAL_USAGE_LIMIT'})
         self.assertEqual(limited, {'kind': 'USAGE_LIMIT', 'judgment': False})
         self.assertFalse(classify_cycle({'status': 'WAIT', 'reason': 'missing evidence'})['judgment'])
-        self.assertEqual(classify_cycle({'status': 'WAIT', 'reason': 'wait', 'agent_run_ids': ['a', 'b']}),
-                         {'kind': 'DECISION_WAIT', 'judgment': True})
+        wait = {'status': 'WAIT', 'reason': 'wait', 'agent_run_ids': ['a', 'b']}
+        self.assertEqual(classify_cycle(wait), {'kind': 'UNKNOWN', 'judgment': False})
+        self.assertFalse(reviewable_cycle(wait))
+        for ids in (['a', 'a'], ['a', 'b', 'c'], [None, 'b']):
+            self.assertFalse(reviewable_cycle({**wait, 'agent_run_ids': ids, 'capital_status': 'AVAILABLE'}))
+
+    def test_only_an_informed_wait_or_confirmed_hold_can_be_scored(self):
+        wait = {'status': 'WAIT', 'agent_run_ids': ['a', 'b']}
+        assets = {'cash': 20, 'total_assets': 25, 'frozen_cash': 5, 'positions': {}}
+        for portfolio, action, kind, valid in (
+                (None, 'WAIT', 'CAPITAL_GAP', False),
+                ({**assets, 'budget_complete': False}, 'WAIT', 'CAPITAL_GAP', False),
+                ({**assets, 'cash': None}, 'WAIT', 'CAPITAL_GAP', False),
+                ({**assets, 'cash': 0}, 'WAIT', 'NO_FREE_CAPITAL', False),
+                (assets, 'WAIT', 'DECISION_WAIT', True),
+                (assets, 'KEEP_POSITION', 'UNKNOWN', False),
+                ({**assets, 'cash': 0, 'positions': {'BTC': {'quantity': 1}}}, 'KEEP_POSITION', 'POSITION_HELD', True)):
+            report = {'capital_status': decision_capital(portfolio, 'BTC', action)}
+            self.assertEqual(classify_cycle(wait, report), {'kind': kind, 'judgment': valid})
+            self.assertEqual(reviewable_cycle({**wait, **report}), valid)
+
+    def test_legacy_wait_checks_original_request_hash_and_preserves_reason(self):
+        db = Mock()
+        cycle = {'status': 'WAIT', 'market_source': 'binance', 'reason': 'range', 'agent_run_ids': ['a', 'b']}
+        env = {'snapshot_id': 's', 'execution_mode': 'SHADOW', 'execution_exchange': 'binance', 'symbol': 'BTC',
+               'capital_identity': 'SHADOW:9', 'account_id': 9, 'market_asof': 10, 'deadline': 30}
+        env['cycle_id'] = digest(env)
+        facts = {'cycle_envelope': env, 'symbol': 'BTC', 'snapshot_id': 's'}
+        message = {'role': 'user', 'content': json.dumps({'context': facts})}
+        payload = {'role': 'decision', 'task_id': 'd', 'messages': [message]}
+        request = {'sent': True, 'payload': payload, 'receipt': {'state': 'completed', 'task_id': 'd'},
+                   'payload_sha256': hashlib.sha256(json.dumps(payload, separators=(',', ':')).encode()).hexdigest()}
+        db.execute.return_value.all.return_value = [
+            SimpleNamespace(run_id='a', agent_key='analysis', snapshot_id='s', finished_at=12,
+                            prompt_metadata={'provider_requests': [{'sent': True, 'payload': {'messages': [message]}}]}),
+            SimpleNamespace(run_id='b', agent_key='decision', snapshot_id='s', started_at=13,
+                            prompt_metadata={'provider_requests': [request], 'result': {'reason': 'range', 'plan_action': 'WAIT'}})]
+        def assessment(symbol='BTC'):
+            return classify_cycle(with_decision_capital(db, 1, 9, symbol, 20, cycle, 'SHADOW'))
+        self.assertEqual(assessment(), {'kind': 'CAPITAL_GAP', 'judgment': False})
+        self.assertNotIn('capital_status', cycle)
+        self.assertEqual(assessment('ETH')['kind'], 'UNKNOWN')
+        request['payload_sha256'] = 'changed'
+        self.assertEqual(assessment()['kind'], 'UNKNOWN')
 
     def test_distinct_missing_data_and_selection(self):
         empty = {'status': 'WAIT', 'reason': 'NO_READY_OPPORTUNITY', 'candidate_counts': {'DATA_GAP': 1}}

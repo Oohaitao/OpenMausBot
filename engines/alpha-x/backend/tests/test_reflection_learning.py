@@ -26,7 +26,7 @@ class ReflectionLearningTest(TestCase):
 
     def test_future_costed_window_never_counts_as_realized_profit(self):
         from services.research_role_replay import score
-        result = {'state': 'AWAIT_INDEPENDENT_OUTCOMES', 'frozen_at': 90,
+        result = {'state': 'AWAIT_INDEPENDENT_OUTCOMES', 'frozen_at': 90, 'capital_status': 'AVAILABLE',
                   'frame': {'has_position': False, 'observed_at': 80, 'ready_ids': ['v'], 'symbol': 'BTC',
                             'source': 'binance', 'definitions': {'v': 'd'}},
                   'arms': {'A': {'action': 'WAIT'}, 'B': {'action': 'CONSIDER_ENTRY', 'selected_strategy_version_id': 'v'},
@@ -38,6 +38,9 @@ class ReflectionLearningTest(TestCase):
         rows = [{'id': 'r', 'strategy_version_id': 'v', 'report': report, 'cost_parameters_hash': 'params'}]
         self.assertEqual(score(result, rows)['state'], 'AWAIT_INDEPENDENT_OUTCOMES')
         report['validation_independence']['selection_consumed'] = False
+        missing = score({**result, 'capital_status': 'CAPITAL_GAP'}, rows)
+        self.assertEqual(missing['state'], 'CAPITAL_GAP')
+        self.assertNotIn('wait_avoided_loss', missing['arms']['A'])
         scored = score(result, rows)
         self.assertTrue(scored['arms']['A']['wait_avoided_loss'])
         self.assertEqual(scored['arms']['B']['strategy_window']['net_return'], -.02)

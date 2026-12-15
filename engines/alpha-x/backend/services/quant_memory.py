@@ -1289,7 +1289,7 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
             return {'status': 'UNAVAILABLE', 'reason': 'OUTCOME_PROOF_MISSING'}
         if row.source_type == 'SHADOW_CYCLE_COMPLETED':
             from services.trading_plans.cycle_evidence import reviewable_cycle
-            if not reviewable_cycle(row.decision or {}):
+            if not reviewable_cycle(row.decision or {}, row.report):
                 return {'status': 'UNAVAILABLE', 'reason': 'NO_MARKET_JUDGMENT'}
         payload = {'finding': '成熟影子任务的市场观察，仅供研究复盘。', 'outcome_id': str(outcome_id),
                    'target_id': row.target_id, 'matured_at': row.cutoff, 'horizon_seconds': row.horizon_seconds,
@@ -2650,6 +2650,9 @@ def recover_outcome_memory():
             LEFT JOIN adaptive_trading_plans plan ON e.event_type='OUTCOME_MATURED' AND plan.id=o.target_id AND plan.account_id=o.account_id
             LEFT JOIN adaptive_engine_events origin ON e.event_type='COUNTERFACTUAL_OUTCOME_MATURED' AND origin.id=o.target_id AND origin.account_id=o.account_id
             WHERE o.state='MATURED' AND o.cutoff<=:now AND o.report->>'evidence_origin'='SHADOW'
+              AND NOT EXISTS (SELECT 1 FROM adaptive_engine_events r
+                WHERE r.event_key='outcome-reflection:'||o.id AND r.account_id=o.account_id
+                  AND r.event_type='REFLECTION_UNAVAILABLE' AND r.payload->>'reason'='NO_MARKET_JUDGMENT')
               AND (COALESCE(plan.origin_strategy_version_id,origin.payload->>'selected_version_id') IS NOT NULL
                    OR (origin.event_type='SHADOW_CYCLE_COMPLETED' AND origin.payload->>'reason' IN ('NO_SELECTION','NO_READY_OPPORTUNITY')
                        AND origin.payload->>'status'='WAIT' AND EXISTS (

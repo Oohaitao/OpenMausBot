@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import operator
-from services.trading_plans.cycle_evidence import classify_cycle, reviewable_cycle
+from services.trading_plans.cycle_evidence import classify_cycle, reviewable_cycle, with_decision_capital
 from collections import Counter
 from pydantic import BaseModel,ConfigDict
 from clickhouse_connect.driver.exceptions import ClickHouseError
@@ -243,14 +243,14 @@ def run_reflection_once():
         record = {'id': str(uuid4()), 'owner': owner, 'account': account, 'symbol': outcome['symbol'],
                   'target': outcome['id'], 'key': 'outcome-reflection:' + outcome['id'], 'now': int(time.time())}
         if outcome['maturity_type'] == 'COUNTERFACTUAL_OUTCOME_MATURED':
-            if outcome['source_type'] == 'SHADOW_CYCLE_COMPLETED' and not reviewable_cycle(outcome['payload']):
+            if outcome['source_type'] == 'SHADOW_CYCLE_COMPLETED' and not reviewable_cycle(outcome['payload'], outcome['report']):
                 connection.execute(text("""
                     INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,
                         event_key,occurred_at,available_at,payload)
                     VALUES (:id,:owner,:account,:symbol,'REFLECTION_UNAVAILABLE','outcome',:target,:key,
                             :now,:now,CAST(:payload AS json)) ON CONFLICT (event_key) DO NOTHING
                 """), {**record, 'payload': canonical_json({'reason': 'NO_MARKET_JUDGMENT',
-                    'assessment': classify_cycle(outcome['payload'])})})
+                    'assessment': classify_cycle(outcome['payload'], outcome['report'])})})
                 return True
             from services.entry_candidate_service import with_wait_evidence
             outcome = dict(outcome)
@@ -273,7 +273,7 @@ def run_reflection_once():
              'strategy_version_id': outcome['origin_strategy_version_id'],
              'plan': {key: outcome['payload'].get(key) for key in ('market_source','realized_pnl','closed_at','performance_eligible')}}
     if outcome['source_type'] == 'SHADOW_CYCLE_COMPLETED':
-        facts['decision']['assessment'] = classify_cycle(outcome['payload'])
+        facts['decision']['assessment'] = classify_cycle(outcome['payload'], outcome['report'])
     clock = deadline.set(time.monotonic() + 120)
     try:
         output, receipt = run_professional('reflection', 'quant-reflection-' + outcome['id'],
@@ -982,7 +982,7 @@ def mature_shadow_once():
             ORDER BY (p.payload->>'created_at_epoch')::bigint+h.horizon,p.id LIMIT 40
         """),{'now':now}).mappings().all()
         events=connection.execute(text("""
-            SELECT e.id,e.account_id,e.symbol,e.payload,e.owner_id AS owner,
+            SELECT e.id,e.account_id,e.symbol,e.payload,e.owner_id AS owner,e.available_at,
               e.payload->>'selected_version_id' AS origin_strategy_version_id,e.event_type,
               86400 AS horizon,((e.available_at+59)/60)*60 AS begin,'event' AS kind
             FROM adaptive_engine_events e JOIN accounts a ON a.id=e.account_id AND a.user_id=e.owner_id
@@ -1021,6 +1021,12 @@ def mature_shadow_once():
                 'interpretation':'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT' if event else 'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT',
                 'evidence_origin':'SHADOW','market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars)}
             if event:
+                if target['event_type'] == 'SHADOW_CYCLE_COMPLETED':
+                    with read_engine().connect() as connection:
+                        payload = with_decision_capital(connection, target['owner'], target['account_id'],
+                                                        target['symbol'], target['available_at'], payload, 'SHADOW')
+                    report['capital_status'] = payload.get('capital_status')
+                    report['assessment'] = classify_cycle(payload)
                 report.update(event_type=target['event_type'],event_id=target['id'],symbol=target['symbol'],
                               decision_status=payload.get('status'),candidates=payload.get('candidates',[]),
                               reason=payload.get('reason'),pool_hash=payload.get('pool_hash'),
