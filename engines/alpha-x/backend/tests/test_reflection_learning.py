@@ -53,8 +53,25 @@ class ReflectionLearningTest(TestCase):
         self.assertTrue(first)
         cycle['risk_policy_hash'] = 'updated'
         self.assertNotEqual(first, reflection_group(outcome))
+        cycle['candidates'][0]['eligibility_reasons'] = ['ADMISSION_REQUIRED']
+        self.assertIsNone(reflection_group(outcome))
+        cycle['candidates'][0]['eligibility_reasons'] = []
         cycle['counter_evidence'] = ['new']
         self.assertIsNone(reflection_group(outcome))
+
+    def test_wait_review_keeps_original_time_and_price_boundaries_on_recall(self):
+        from services.quant_memory import distinct_observations, same_wait_window
+        self.assertFalse(same_wait_window(1000, 0, 999, 0, 3600))
+        self.assertFalse(same_wait_window(1000, 0, 1900, 0, 3600))
+        self.assertFalse(same_wait_window(1000, 0, 1899, .0025, 3600))
+        class Observation(dict):
+            payload = {'observation_kind': 'NO_SELECTION', 'horizon_seconds': 3600}
+        def sample(t, group='first'):
+            row = Observation(outcome_report={'price_change': -.004}, outcome_reflection={'review_group': group})
+            row.outcome_cutoff = t
+            return row
+        source = [sample(2000), sample(1300), sample(1200, 'different'), sample(1000)]
+        self.assertEqual([r.outcome_cutoff for r in distinct_observations(source)], [2000, 1200, 1000])
 
     def test_unconfirmed_settlement_does_not_create_zero_cost_or_realized_return(self):
         from services.strategy_research_history import execution_outcome

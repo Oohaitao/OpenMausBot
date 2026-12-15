@@ -48,6 +48,32 @@ def execution_outcome(row):
         'realized_net_pnl': net, 'unit': 'USD' if settlement.get('net_pnl_usd') is not None else ledger.get('currency')}
 
 
+def later_candidate_pool(connection, owner, account, cycle, candidates):
+    """Describe a later refresh separately. Credit only identical definitions and closed bars."""
+    from services.entry_candidate_service import pool_diagnostics
+    pool = connection.execute(text("""
+        SELECT available_at, payload FROM adaptive_engine_events
+        WHERE owner_id=:owner AND account_id=:account AND symbol=:symbol AND event_type='ENTRY_POOL_REFRESHED'
+          AND payload->>'market_source'=:source AND available_at > :after
+          AND available_at <= extract(epoch from now())
+        ORDER BY available_at DESC, id DESC LIMIT 1
+    """), {'owner':owner, 'account':account, 'symbol':cycle.symbol, 'source':cycle.source,
+           'after':cycle.available_at}).mappings().first()
+    if not pool or not pool.payload.get('candidates') or 'ready_ids' not in pool.payload:
+        return None
+    diagnostics = pool_diagnostics(pool.payload)
+    def identity(candidate, factor):
+        return (candidate['strategy_version_id'], candidate.get('definition_hash'),
+                candidate.get('signal_closed_at'), factor.get('period'), factor.get('name'))
+    missing = {identity(c, f) for c in candidates if c.get('definition_hash') and c.get('signal_closed_at')
+               for f in c.get('missing', [])}
+    recovered = {identity(c, f) for c in diagnostics['candidates'] for f in c['factors']
+                 if f.get('available_at') and cycle.available_at < f['available_at'] <= pool.available_at}
+    return {'available_at': pool.available_at, 'counts': diagnostics['candidate_counts'],
+            'total': len(diagnostics['candidates']),
+            'arrived': sorted({' · '.join(key[-2:]) for key in missing & recovered})}
+
+
 def _lab_context(connection, owner, account):
     params = {'owner':owner, 'account':account}
     cycle = connection.execute(text("""
@@ -104,6 +130,8 @@ def _lab_context(connection, owner, account):
                 row['strategy_version_id'] for row in rows if row.get('eligibility') and row.get('readiness')
             ]})['candidate_counts']
         summary['missing'] = sorted(' · '.join(str(v) for v in entry if v) for entry in missing)[:10]
+        if missing and cycle.source:
+            summary['refresh'] = later_candidate_pool(connection, owner, account, cycle, candidates)
         context['cycle'] = summary
     return context
 

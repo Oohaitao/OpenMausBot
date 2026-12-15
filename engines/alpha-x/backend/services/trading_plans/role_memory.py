@@ -7,7 +7,7 @@ from database.connection import read_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json
 from services.gbrain_client import SOURCE
-from services.quant_memory import (MEMORY_TYPES, _evidence_rows, _permission, _proof, current_findings, evidence_context,
+from services.quant_memory import (MEMORY_TYPES, _evidence_rows, _permission, _proof, current_findings, distinct_observations, evidence_context,
                                    recall_linked_evidence, research_memory_layer)
 from .account_market_profile import project_market
 
@@ -90,7 +90,7 @@ def recall_role_memory(owner, account, role, symbol, source, versions, *, as_of,
     if contrary is not None and ranked[0].id != contrary.id:
         ranked.insert(1, contrary)
     items, seen = [], set()
-    for row in ranked:
+    for row in distinct_observations(ranked):
         if row.evidence_ref in seen:
             continue
         seen.add(row.evidence_ref)

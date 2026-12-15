@@ -182,6 +182,29 @@ def crypto_holdout_memory(result, request):
             'outcome': report['state'], 'counter_evidence': [] if supported else [summary]}
 
 
+def same_wait_window(first, first_move, cutoff, move, horizon):
+    """Keep the original reference point so consecutive short overlaps cannot extend it."""
+    return 0 <= cutoff - first < horizon // 4 and abs(first_move - move) < .0025
+
+
+def distinct_observations(rows):
+    """Rank one example per overlapping WAIT. Do not edit receipts or collapse independent evidence."""
+    seen = {}
+    for row in rows:
+        if row.payload.get('observation_kind') == 'NO_SELECTION':
+            group = (row.get('outcome_reflection') or {}).get('review_group')
+            move = (row.get('outcome_report') or {}).get('price_change')
+            horizon = row.payload.get('horizon_seconds')
+            if group and move is not None and horizon and not (row.payload.get('candidate_counts') or {}).get('ADMISSION_OR_RISK'):
+                cutoff = row.outcome_cutoff
+                previous = seen.setdefault((group, horizon), [])
+                if any(same_wait_window(min(start, cutoff), change, max(start, cutoff), move, horizon)
+                       for start, change in previous):
+                    continue
+                previous.append((cutoff, move))
+        yield row
+
+
 def current_findings(rows):
     """At the requested time, a newer failed holdout supersedes earlier support for this definition."""
     rejected = {}
@@ -483,7 +506,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
                 -row.created_at, row.id)
     items = []
     identities = set()
-    for row in sorted(proof, key=rank):
+    for row in distinct_observations(sorted(proof, key=rank)):
         failure = row.payload.get('execution_failure') or {}
         identity = (('execution_failure',failure.get('kind'),failure.get('error_code')) if failure
                     else (row.content_hash, row.evidence_ref))
@@ -1264,7 +1287,7 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
             receipt, decision = row.receipt or {}, row.decision or {}
             reflection = receipt.get('reflection') or {}
             if not (row.source_type == 'SHADOW_CYCLE_COMPLETED'
-                    and decision.get('reason') == 'NO_SELECTION' and decision.get('status') == 'WAIT'
+                    and decision.get('reason') in ('NO_SELECTION', 'NO_READY_OPPORTUNITY') and decision.get('status') == 'WAIT'
                     and row.report.get('event_id') == row.target_id and row.report.get('symbol') == row.symbol
                     and row.report.get('window_end') == row.cutoff and row.report.get('market_source') == row.market_source
                     and row.report.get('interpretation') == 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'
@@ -1274,6 +1297,7 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
                 return {'status': 'UNAVAILABLE', 'reason': 'OBSERVATION_PROOF_MISSING'}
             payload.update(finding=reflection['lesson'], observation_kind='NO_SELECTION',
                            reflection_hash=digest(reflection), available_at=row.reflected_at,
+                           review_group=receipt.get('review_group'),
                            counter_evidence=reflection.get('counter_evidence', []),
                            proposed_research=reflection.get('proposed_research'),
                            fingerprint=decision.get('market_fingerprint'), pool_hash=decision.get('pool_hash'),
@@ -2615,7 +2639,7 @@ def recover_outcome_memory():
             LEFT JOIN adaptive_engine_events origin ON e.event_type='COUNTERFACTUAL_OUTCOME_MATURED' AND origin.id=o.target_id AND origin.account_id=o.account_id
             WHERE o.state='MATURED' AND o.cutoff<=:now AND o.report->>'evidence_origin'='SHADOW'
               AND (COALESCE(plan.origin_strategy_version_id,origin.payload->>'selected_version_id') IS NOT NULL
-                   OR (origin.event_type='SHADOW_CYCLE_COMPLETED' AND origin.payload->>'reason'='NO_SELECTION'
+                   OR (origin.event_type='SHADOW_CYCLE_COMPLETED' AND origin.payload->>'reason' IN ('NO_SELECTION','NO_READY_OPPORTUNITY')
                        AND origin.payload->>'status'='WAIT' AND EXISTS (
                        SELECT 1 FROM adaptive_engine_events r WHERE r.event_key='outcome-reflection:'||o.id
                          AND r.owner_id=a.user_id AND r.account_id=o.account_id AND r.event_type='REFLECTION_COMPLETED'

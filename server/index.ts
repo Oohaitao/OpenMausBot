@@ -489,7 +489,7 @@ import { WebhookManager } from "./webhooks.ts";
 import { tieAutomationsToBots } from "./bot-automations.ts"; import { WaitManager } from "./waits.ts"; import { cancelWaitFromCard, createWaitHost, waitContinuationCheck, waitLineFields, waitRunChat, waitSetBy, waitTurnRunId } from "./wait-host.ts"; import { continuedConversation, previousEventThread } from "./routine-same-conversation.ts"; import { createWaitRoutes, findWaitPeer, handedAssignment, hostWaitRefusal, waitSourceRefusal, type WaitRouteContext } from "./routes/waits.ts";
 import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
-import { agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts"; import { serverTurnedOff } from "./drivers/agents-tool-groups.ts"; import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts"; import { toolCues } from "./drivers/agents-tool-cues.ts"; import { availableToolGroups, toolsOffPart } from "./tool-groups.ts"; import { agentsServerEnv, botDrivenConversation, COMPUTER_OFF_REFUSAL, computerPickRefusal, directTurnKind, handRoomSkills, roomSkillsRefusal, roomSkillsTurn, takeRoomSkills, type RoomSkillsClaim, type TurnKind } from "./agents-turn.ts";
+import { agentsProxyLaunch, agentsToolBridgeEnabled, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts"; import { serverTurnedOff } from "./drivers/agents-tool-groups.ts"; import { availableTools, catalogProfileFromEnv } from "./drivers/agents-catalog.ts"; import { toolCues } from "./drivers/agents-tool-cues.ts"; import { availableToolGroups, toolsOffPart } from "./tool-groups.ts"; import { agentsServerEnv, botDrivenConversation, COMPUTER_OFF_REFUSAL, computerPickRefusal, directTurnKind, handRoomSkills, roomSkillsRefusal, roomSkillsTurn, takeRoomSkills, type RoomSkillsClaim, type TurnKind } from "./agents-turn.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { vpsComputerTools, vpsComputerTurn } from "./vps-computer-rpc.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex, recoverLibrarySkillRename, skillsLibraryRoot, librarySkillFilePath } from "./skill-library.ts"; import { skillRenameRecoveryPending } from "./skill-rename-recovery.ts"; import { restoreChatGptPlanSignIn } from "./chatgpt-plan-migration.ts";
@@ -8380,14 +8380,18 @@ async function beginTurn(
         throw new DirectTurnSetupCancelled("Coordination access changed before dispatch");
       } else if (accountRefusal) throw new DirectTurnSetupCancelled(accountRefusal);
       // The tool bridge is decided here: the folder the turn is launched in is known, and the prompt is not built yet.
-      applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
+      const engine = turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd);
+      applyAgentsBridge(threadId, integrations, cfg, bot, engine);
       const confined = proactive.fence.confines(threadId), apiFenced = botApiThread(threadId); if (professional?.researchInput) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) { if (!BOT_API_TOOLS.has(key)) delete integrations[key]; }
       if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
       const selectionRulesStable = Boolean(integrations.agents) && bot.computer !== "off" && !inheritedTeamComputer(bot), memoryOpts = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
       const nativeResearch = Boolean(professional?.researchInput);
+      // Native providers keep their own tool names and permissions. They can still omit unrelated
+      // history and team details on personal turns without enabling the name-changing bridge.
+      const compactNative = integrations.agents && toolScope === undefined && agentsToolBridgeEnabled(cfg) &&
+        (engine.driverKind === "antigravityAgent" || engine.driverKind === "codex");
       const lean = !CLOUD_TEAM && !CLOUD_HOME && !HOSTED_WORKSPACE && !automated && !apiFenced && !confined &&
-        !coordinationNode && !professional && !opts?.peerAsk && !opts?.cardContinuation && !opts?.unattended && commsDepth === 0 &&
-        !tagged.length && agentsToolBridged(integrations.agents);
+        !coordinationNode && !professional && !tagged.length && (Boolean(compactNative) || agentsToolBridged(integrations.agents));
       setup.lap("sync"); const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
@@ -8410,7 +8414,7 @@ async function beginTurn(
           mounted: Boolean(integrations.device), offered: instance.adapter.capabilities.deviceMcp === true, turn: { botId: bot.id, threadId, generation: dispatchClaimId },
           place: phones.place(threadId, !(commsDepth > 0 || opts?.automationSource !== undefined || opts?.unattended || opts?.peerAsk || opts?.coordination)),
         }),
-        { id: "coordination", label: "Team and who is speaking", text: PROVENANCE_PROMPT + (lean ? " Answer the current request directly. Apply one-time constraints only to this task. Discover list_bots and coordinate_bots only for independent deliverables. Check actual returned files and resume only missing work." : coordinationPrompt && !apiFenced ? ` ${coordinationPrompt} Use an existing program or skill directly for simple work. Delegate only separable deliverables. For a file, specify attach_file in doneWhen. Resume only missing steps from receipts.` : "") }, teamRosterPart(!lean && coordinationPrompt && !apiFenced ? teamPrompt.roster : ""),
+        { id: "coordination", label: "Team and who is speaking", text: PROVENANCE_PROMPT + (lean ? " Answer the current request directly. Apply one-time constraints only to this task. Use list_bots and coordinate_bots only for independent deliverables. Check actual returned files and resume only missing work. For scheduling questions read the latest result and trigger_info. A lookup must not trigger a new run." : coordinationPrompt && !apiFenced ? ` ${coordinationPrompt} Use an existing program or skill directly for simple work. Delegate only separable deliverables. For a file, specify attach_file in doneWhen. Resume only missing steps from receipts.` : "") }, teamRosterPart(!lean && coordinationPrompt && !apiFenced ? teamPrompt.roster : ""),
         { id: "assignment", label: "Teammate task", text: coordinationNode?.parentId ? `\n${[coordinationSystemInstructions(), roomJobs.laneBulletin(coordinationNode)].filter(Boolean).join("\n")}` : "" },
         { id: "outstanding", label: "Outstanding teammate work", text: teammatePrompts.outstanding(threadId) },
         { id: "teammate-questions", label: "Teammates' questions to the person", text: teammatePrompts.questions(liveBot ?? bot, threadId) },

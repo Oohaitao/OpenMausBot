@@ -24,7 +24,7 @@ from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.news_publication import owns_ecosystem_dispatch
 from services.professional_quant import run_professional
-from services.quant_memory import publish_outcome_memory,publish_reflection_memory
+from services.quant_memory import publish_outcome_memory, publish_reflection_memory, same_wait_window
 from services.reflection_evidence import current_equity_reflection_report
 from services.research_budget import deadline
 from services.strategy_schema import Strict
@@ -136,7 +136,8 @@ def reflection_group(outcome):
     if (outcome['maturity_type'] != 'COUNTERFACTUAL_OUTCOME_MATURED'
             or cycle.get('status') != 'WAIT' or cycle.get('reason') not in ('NO_SELECTION','NO_READY_OPPORTUNITY')
             or cycle.get('has_position') or cycle.get('orders_submitted') or cycle.get('journal_id')
-            or cycle.get('proposed_research') or cycle.get('counter_evidence')
+            or cycle.get('proposed_research') or cycle.get('counter_evidence') or cycle.get('selected_version_id')
+            or (cycle.get('candidate_counts') or {}).get('ADMISSION_OR_RISK')
             or any(entry.get('use') in ('rejected','adopted') for entry in cycle.get('memory_usage', []))):
         return None
     move = report.get('price_change')
@@ -144,6 +145,8 @@ def reflection_group(outcome):
         return None
     candidates = []
     for item in cycle.get('candidates') or []:
+        if item.get('eligibility_reasons') or 'ADMISSION_OR_RISK' in item.get('groups', []):
+            return None
         candidates.append({k: item.get(k) for k in ('strategy_version_id','definition_hash','direction',
             'eligibility_reasons','readiness_reasons','missing','signal_closed_at','signal_timeframe',
             'factor_evidence_hash')})
@@ -160,18 +163,20 @@ def link_wait_review(connection, record, outcome, group):
         return False
     # Compare to the representative, never roll a chain of short overlaps past the original window.
     last = connection.execute(text("""
-        SELECT id,target_id,payload FROM adaptive_engine_events
-        WHERE account_id=:account AND owner_id=:owner AND symbol=:symbol
-          AND event_type='REFLECTION_COMPLETED' AND target_type='outcome'
-          AND payload->>'review_group' IS NOT NULL
-        ORDER BY available_at DESC,id DESC LIMIT 1 FOR UPDATE
-    """),record).mappings().one_or_none()
+        SELECT e.id,e.target_id,e.payload FROM adaptive_engine_events e
+        JOIN adaptive_outcome_evaluations o ON o.id=e.target_id AND o.account_id=e.account_id
+        WHERE e.account_id=:account AND e.owner_id=:owner AND e.symbol=:symbol
+          AND e.event_type='REFLECTION_COMPLETED' AND e.target_type='outcome'
+          AND e.payload->>'representative_id' IS NULL AND e.available_at <= :now
+          AND o.cutoff BETWEEN :earliest AND :cutoff
+        ORDER BY o.cutoff DESC,e.available_at DESC,e.id DESC LIMIT 1 FOR UPDATE OF e
+    """), {**record, 'cutoff': outcome['cutoff'],
+           'earliest': outcome['cutoff'] - outcome['horizon_seconds'] // 4}).mappings().one_or_none()
     if not last or last.payload.get('review_group') != group:
         return False
     series = last.payload['review_windows']
     move = outcome['report']['price_change']
-    if (not 0 <= outcome['cutoff'] - series['first'] < outcome['horizon_seconds'] // 4
-            or abs(move - series['price_change']) >= .0025):
+    if not same_wait_window(series['first'], series['price_change'], outcome['cutoff'], move, outcome['horizon_seconds']):
         return False
     link = {'representative_id':last.target_id,'representative_event':last.id,'review_kind':'REPEATED_WAIT',
             'outcome_hash':digest(outcome['report']),'observed_at':outcome['cutoff']}
@@ -939,10 +944,18 @@ def reflection_review(owner,account,symbol=None):
         for r in records]
     return review
 
+# A missing candle must not occupy an oldest-first batch indefinitely. Only skip it in this
+# worker until the feed can catch up. No failed observation is marked as processed.
+_event_retry_at = {}
+
+
 def mature_shadow_once():
     if not owns_ecosystem_dispatch():
         return False
     now=int(time.time())//60*60
+    for identifier, retry_at in list(_event_retry_at.items()):
+        if retry_at <= now:
+            del _event_retry_at[identifier]
     with read_engine().connect() as connection:
         plans=connection.execute(text("""
             SELECT p.id,p.account_id,p.symbol,p.origin_strategy_version_id,p.payload,a.user_id AS owner,
@@ -966,8 +979,9 @@ def mature_shadow_once():
               AND e.symbol IS NOT NULL AND ((e.available_at+59)/60)*60+86400<=:now
               AND e.payload->>'market_source' IN ('binance','hyperliquid')
               AND NOT EXISTS(SELECT 1 FROM adaptive_outcome_evaluations o WHERE o.target_id=e.id AND o.horizon_seconds=86400)
-            ORDER BY e.available_at DESC,e.id LIMIT 40
-        """),{'now':now}).mappings().all()
+              AND e.id <> ALL(CAST(:deferred AS text[]))
+            ORDER BY e.available_at,e.id LIMIT 40
+        """),{'now':now, 'deferred':list(_event_retry_at)}).mappings().all()
     # Alternate kinds so one old backlog cannot starve the other.
     from itertools import zip_longest
     for pair in zip_longest(events,plans):
@@ -985,6 +999,8 @@ def mature_shadow_once():
                 bars=validate_canonical_bars(MarketDataRepository(source=source).read_1m(target['symbol'],start,end),
                                             target['symbol'],start,end,datetime.fromtimestamp(now,timezone.utc))
             except (ValueError,ClickHouseError):
+                if target['kind'] == 'event':
+                    _event_retry_at[target['id']] = now + 900
                 continue
             event=target['kind']=='event'
             report={'price_change':bars[-1]['close']/bars[0]['open']-1,

@@ -17,6 +17,7 @@ type Job = {
 type Cycle = {
   id: string; symbol: string; status: string; reason?: string; source?: string; available_at: number;
   counts?: Record<string, number>; missing: string[]; pool_hash?: string;
+  refresh?: { available_at: number; counts: Record<string, number>; total: number; arrived: string[] };
   memory_usage?: { memory_id: string; role: string; use: string; content_hash?: string; reason?: string; affected?: string }[];
 };
 type Overview = {
@@ -79,6 +80,7 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
   };
   const usage: Record<string, string> = { adopted: qtr("Adopted", "采用"), rejected: qtr("Rejected", "拒绝"),
     cited: qtr("Cited", "引用"), seen: qtr("Seen", "已读") };
+  const refresh = cycle.refresh;
   const counts = Object.entries(cycle.counts ?? {}).filter(([, count]) => count > 0);
   const max = Math.max(1, ...counts.map(([, count]) => count));
   return <>
@@ -93,11 +95,18 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
       </div>)}
       <p className={meta}>{qtr("A candidate can have more than one reason.", "按候选计数，同一个候选可能有多个原因。")}</p>
     </div>}
+    {refresh && <div className="my-2 rounded-lg bg-inset px-3 py-2 text-sm">
+      <p className={meta}>{qtr("Later pool refresh", "后续候选池刷新")} · {timing(refresh.available_at)}</p>
+      <p className="mt-1 font-medium tabular-nums">{refresh.counts.READY ?? 0} / {refresh.total} {qtr("meet entry conditions", "个候选满足条件")}
+        {refresh.counts.DATA_GAP ? qtr(`, ${refresh.counts.DATA_GAP} missing data`, `，${refresh.counts.DATA_GAP} 个仍缺数据`) : qtr(", data complete", "，数据已齐")}</p>
+      {refresh.arrived.length > 0 && <p className={meta}>{qtr(`${refresh.arrived.length} factors arrived after the decision.`, `${refresh.arrived.length} 项因子在本轮判断后到达。`)}</p>}
+    </div>}
     <details className="mt-2 text-xs leading-5">
       <summary className="cursor-pointer py-2 text-ink-secondary">{qtr("Evidence and memory", "判断依据与记忆使用")}</summary>
       <div className="space-y-2 [overflow-wrap:anywhere]">
         {cycle.reason && !reasons[cycle.reason] && <p>{cycle.reason}</p>}
-        {cycle.missing.map((item) => <p key={item}>{item}</p>)}
+        {cycle.missing.map((item) => <p key={item}>{item.replace("MISSING_REQUIRED_FACTOR", qtr("Missing at decision time", "判断时缺失"))}</p>)}
+        {!!refresh?.arrived.length && <p>{qtr("Arrived later", "后续补齐")} · {refresh.arrived.join(", ")}</p>}
         {cycle.memory_usage?.map((entry) => <div key={entry.role + entry.memory_id}>
           <strong>{usage[entry.use] ?? entry.use} · {entry.role === "analysis" ? qtr("Analysis", "分析") : qtr("Decision", "决策")}</strong>
           <p>{entry.affected} {entry.reason}</p><p className={meta}>{entry.memory_id} · {entry.content_hash?.slice(0, 12) ?? "—"}</p>
@@ -106,7 +115,7 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
         {cycle.pool_hash && <p className={meta}>{qtr("Pool", "候选池")} · {cycle.pool_hash}</p>}
       </div>
     </details>
-    {!!cycle.counts?.DATA_GAP && <a className={action} href={quantHref("collection", account, market)}>{qtr("Check data", "检查行情数据")} <ArrowRight size={14} aria-hidden /></a>}
+    {!!(refresh ? refresh.counts.DATA_GAP : cycle.counts?.DATA_GAP) && <a className={action} href={quantHref("collection", account, market)}>{qtr("Check data", "检查行情数据")} <ArrowRight size={14} aria-hidden /></a>}
   </>;
 }
 
