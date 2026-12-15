@@ -103,6 +103,63 @@ export const professionalTaskSchema = z.strictObject({
 });
 export type ProfessionalRequest = z.infer<typeof professionalTaskSchema>;
 
+// Alpha-X still runs its original SHADOW scheduler. Its OpenAI client sends a
+// schema and frozen cycle, but no task id. Translate only that analysis call.
+const shadowAnalysisSchema = z.strictObject({
+  model: z.string().min(1), max_tokens: z.number().int().positive(),
+  reasoning_effort: z.literal("low").optional(), // Legacy default. The Agent selects its own variant.
+  messages: z.tuple([
+    z.strictObject({ role: z.literal("system"), content: z.string() }),
+    z.strictObject({ role: z.literal("user"), content: z.string() }),
+  ]),
+  response_format: z.strictObject({
+    type: z.literal("json_schema"), json_schema: z.strictObject({
+      name: z.enum(["PoolSelection", "ThesisUpdate"]), strict: z.literal(true),
+      schema: professionalTaskSchema.shape.response_schema,
+    }),
+  }),
+});
+const shadowContext = z.object({
+  adaptive_contract_version: z.literal("research_execution_v21"),
+  execution_mode: z.literal("SHADOW").optional(),
+  snapshot_id: z.string().min(1), symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
+  entry_candidate_pool: z.object({ account_id: z.number().int().positive() }),
+  cycle_envelope: z.object({
+    account_id: z.number().int().positive(), execution_mode: z.literal("SHADOW"), capital_identity: z.string(),
+    symbol: z.string(), snapshot_id: z.string(), execution_exchange: z.enum(["binance", "hyperliquid"]),
+    deadline: z.number().int().positive(),
+  }),
+});
+
+// UUIDv5 URL namespace, identical to the imported Alpha-X account/role id.
+// The usual Bot API bearer check already ran before this scope comparison.
+function importedAnalysisBot(account: number): string {
+  const bytes = createHash("sha1").update(Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex"))
+    .update("https://github.com/Oohaitao/Alpha-X/account/" + account + "/analysis").digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 15) | 80;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+}
+
+export function shadowAnalysisRequest(botId: string, body: unknown) {
+  const input = shadowAnalysisSchema.parse(body);
+  const context = shadowContext.parse(JSON.parse(input.messages[1].content).context);
+  const cycle = context.cycle_envelope;
+  if (cycle.account_id !== context.entry_candidate_pool.account_id || botId !== importedAnalysisBot(cycle.account_id) ||
+      cycle.capital_identity !== "SHADOW:" + cycle.account_id || cycle.snapshot_id !== context.snapshot_id ||
+      cycle.symbol !== context.symbol) refusal("professional_shadow_scope_mismatch", 403);
+  const deadline = cycle.deadline * 1000;
+  if (deadline <= Date.now() || deadline > Date.now() + 3600_000) refusal("professional_shadow_deadline_invalid", 409);
+  // A changed snapshot in the same window must conflict, never reuse an old result or bill another turn.
+  const task_id = ["shadow", cycle.execution_exchange, cycle.symbol, cycle.deadline].join("-");
+  const request = professionalTaskSchema.parse({
+    protocol: PROFESSIONAL_TASK_PROTOCOL, task_id, role: "analysis", complexity: "normal",
+    expected_model: input.model, messages: input.messages, response_schema: input.response_format.json_schema.schema,
+    output_reserve_tokens: input.max_tokens,
+  });
+  return { request, deadline };
+}
+
 export interface ProfessionalInferenceInput {
   model: string;
   messages: ProfessionalRequest["messages"];

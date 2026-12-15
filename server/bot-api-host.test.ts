@@ -795,6 +795,49 @@ describe("professional task door", () => {
     response_schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
   };
   const init = { professional: true };
+  it("adapts the existing Alpha-X SHADOW analysis contract once per window, retaining the role and real usage", async () => {
+    const id = "37d02ce8-aa72-5aab-b157-f4231fe667b6"; // Imported analysis bot for fixture account 77.
+    const model = { ...binding, execution_mode: "native" as const };
+    let count = 0;
+    const h = await harness(replies("must not run"), {
+      professional: { [id]: { role: "analysis", normal: model, complex: model } },
+      direct: async () => {
+        count++;
+        return { text: '{"ok":true}', usage: { input: 240, output: 17 }, finishReason: "stop" };
+      },
+    });
+    h.fake.bots.set(id, { id, name: "Analysis", tasks: [] });
+    const key = (await h.app("POST", "/api/bots/" + id + "/bot-api", { enabled: true })).body.key as string;
+    const path = { ...init, query: "/v1/chat/completions" };
+    const deadline = Math.floor(Date.now() / 1000) + 90;
+    const envelope = { account_id: 77, capital_identity: "SHADOW:77", execution_mode: "SHADOW",
+      execution_exchange: "binance", symbol: "BTC", snapshot_id: "snap-1", deadline };
+    const payload = (fields = {}) => ({
+      model: binding.model, max_tokens: 4096, reasoning_effort: "low",
+      messages: [{ role: "system", content: "analysis" }, { role: "user", content: JSON.stringify({ context: {
+        adaptive_contract_version: "research_execution_v21", symbol: "BTC", snapshot_id: "snap-1",
+        cycle_envelope: { ...envelope, ...fields }, entry_candidate_pool: { account_id: 77 },
+      } }) }],
+      response_format: { type: "json_schema", json_schema: { name: "PoolSelection", strict: true, schema: request.response_schema } },
+    });
+    expect((await h.call(id, "wrong", payload(), path)).status).toBe(401);
+    for (const body of [payload({ execution_mode: "LIVE" }), payload({ account_id: 78 }), payload({ deadline: 1 }),
+      { ...payload(), model: "unavailable" }, { ...payload(), tools: [{}] }]) {
+      expect((await h.call(id, key, body, path)).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(h.fake.bots.get(id)!.tasks).toHaveLength(0);
+    const result = await h.call(id, key, payload(), path);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ model: binding.model, actual_model: null,
+      choices: [{ message: { content: '{"ok":true}' } }], usage: { prompt_tokens: 240, completion_tokens: 17 } });
+    expect((await h.call(id, key, payload(), path)).body).toEqual(result.body);
+    const changed = payload();
+    changed.messages[0]!.content = "different";
+    expect((await h.call(id, key, changed, path)).status).toBe(409);
+    expect(count).toBe(1);
+    expect(h.turns).toHaveLength(0);
+    expect(h.fake.bots.get(id)!.tasks).toHaveLength(1);
+  });
   it("accepts structured long work, pins the tier, validates output and deduplicates", async () => {
     const h = await harness(replies('{"ok":true}'), { professional });
     const key = (await h.app("POST", "/api/bots/b1/bot-api", { enabled: true })).body.key as string;
@@ -845,9 +888,12 @@ describe("professional task door", () => {
     const get = () => h.call("b1", key, null, { ...init, method: "GET", query: "?task_id=research-1" });
     await expect.poll(async () => (await get()).body.state).toBe("completed");
     const result = await get();
+    const caps = await h.call("b1", key, null, { ...init, method: "GET", query: "?capabilities=1" });
+    expect(caps.body).toMatchObject({ normal: { provider_output_limit_requested: false },
+      complex: { provider_output_limit_requested: true }, provider_output_limit_enforced: false });
     expect(result.body).toMatchObject({ actual_model: "complex-model", execution_mode: "direct",
       usage: { input_tokens: 267, output_tokens: 1500 }, result: { ok: true },
-      budget: { provider_output_limit_requested: false, provider_output_limit_enforced: false } });
+      budget: { provider_output_limit_requested: true, provider_output_limit_enforced: false } });
     expect(result.body).not.toHaveProperty("error");
     expect((await h.call("b1", key, request, init)).body).toEqual(result.body);
     expect(count).toBe(1);

@@ -27,7 +27,7 @@ import { parseJson, schemaIssue, type JsonValue } from "./schema.ts";
 import type { Message, Store, TaskRecord } from "./store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PROFESSIONAL_TASK_MAX_BODY_BYTES, professionalTaskSchema, prepareProfessionalTask,
-  professionalDigest, professionalReceipt, professionalTitle, professionalSummary, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
+  professionalDigest, shadowAnalysisRequest, professionalReceipt, professionalTitle, professionalSummary, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
@@ -40,7 +40,7 @@ export const BOT_API_DEFAULT_WAIT_MS = 50_000;
 const BOT_API_MAX_WAIT_MS = 5 * 60_000;
 const POLL_MS = 250;
 const BOT_API_IMAGE_LIMIT = 5 * 1024 * 1024;
-const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/(messages|professional-tasks)$/;
+const PUBLIC_PATH = /^\/hooks\/api\/bots\/([\w-]{1,128})\/(messages|professional-tasks)(\/v1\/chat\/completions)?$/;
 const APP_PATH = /^\/api\/bots\/([\w-]{1,128})\/bot-api(?:\/(new-key|acts-as-owner))?$/;
 
 const callSchema = z.object({
@@ -342,7 +342,34 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     return professionalReceipt(interrupted, task.threadId);
   }
 
-  async function professionalCall(botId: string, req: IncomingMessage, res: ServerResponse, url: URL) {
+  async function shadowReply(botId: string, res: ServerResponse, thread: string, deadline: number) {
+    // The old client expects one synchronous response. The stored professional
+    // receipt remains authoritative even if the connection drops.
+    const until = Math.min(deadline, Date.now() + BOT_API_MAX_WAIT_MS);
+    while (!res.destroyed && Date.now() < until) {
+      const task = deps.store.taskByThread(botId, thread);
+      if (!task?.professionalTask) return json(res, 404, { error: "professional_task_not_found" });
+      const receipt = professionalState(botId, task);
+      if (receipt.state === "running") {
+        await new Promise(resolve => setTimeout(resolve, POLL_MS));
+        continue;
+      }
+      const usage = receipt.usage;
+      if (receipt.state !== "completed" || !usage || receipt.routed_model !== receipt.selected_model ||
+          (receipt.actual_model !== null && receipt.actual_model !== receipt.selected_model))
+        return json(res, 502, { error: receipt.error ?? "professional_shadow_unconfirmed" });
+      return json(res, 200, {
+        id: receipt.task_id, model: receipt.routed_model, actual_model: receipt.actual_model,
+        choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(receipt.result) },
+          finish_reason: receipt.finish_reason }],
+        usage: { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens,
+          total_tokens: usage.input_tokens + usage.output_tokens },
+      });
+    }
+    if (!res.destroyed) return json(res, 504, { error: "professional_shadow_deadline" });
+  }
+
+  async function professionalCall(botId: string, req: IncomingMessage, res: ServerResponse, url: URL, shadow: boolean) {
     const find = (id: string) => deps.store.tasks(botId).find(task => task.professionalTask?.taskId === id);
     const local = !isProxied(req) && !networkPeer(req) && !ipcPeer(req);
     const serviceResearch = local && deps.professional?.researchService?.(req) === true;
@@ -401,7 +428,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         const tier = (model: ProfessionalBindings[string]["normal"]) => ({
           ...model, available: (model.execution_mode && model.execution_mode !== "bot_turn" ? deps.professional!.canDirect?.(professionalModelSelection(model), model.execution_mode) : deps.professional!.checkSelection(professionalModelSelection(model))) === true,
           provider_native_schema_requested: model.execution_mode === "direct" || model.execution_mode === "native",
-          provider_output_limit_requested: false,
+          provider_output_limit_requested: model.execution_mode === "direct",
           provider_model_identity_required: model.execution_mode === "direct",
           provider_usage_required: model.execution_mode === "direct" || model.execution_mode === "native",
         });
@@ -414,17 +441,28 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       return json(res, 400, { error: "professional_invalid_request" });
     }
     let request: ReturnType<typeof professionalTaskSchema.parse>;
+    let shadowDeadline: number | undefined;
     try {
       if (!header(req, "content-type")?.toLowerCase().includes("json")) return json(res, 415, { error: "professional_json_required" });
       const raw = await readRawBody(req, PROFESSIONAL_TASK_MAX_BODY_BYTES);
-      request = professionalTaskSchema.parse(parseJson(raw));
+      if (shadow) {
+        if (binding.role !== "analysis" || binding.market_type === "US_EQUITY" ||
+            !["native", "direct"].includes(binding.normal.execution_mode ?? ""))
+          return json(res, 403, { error: "professional_shadow_unavailable" });
+        const parsed = shadowAnalysisRequest(botId, parseJson(raw));
+        request = parsed.request;
+        shadowDeadline = parsed.deadline;
+      } else request = professionalTaskSchema.parse(parseJson(raw));
     } catch (error) {
+      const code = z.object({ professionalCode: z.string() }).safeParse(error);
+      if (code.success) return json(res, statusOf(error), { error: code.data.professionalCode });
       return json(res, statusOf(error) === 413 ? 413 : 400, { error: "professional_invalid_request" });
     }
     const existing = find(request.task_id);
     if (existing) {
       if (existing.professionalTask!.researchInput && !ownerResearch()) return json(res, 403, { error: "professional_research_owner_required" });
       if (existing.professionalTask!.digest !== professionalDigest(request)) return json(res, 409, { error: "professional_task_conflict" });
+      if (shadowDeadline) return shadowReply(botId, res, existing.threadId, shadowDeadline);
       const receipt = professionalState(botId, existing);
       return json(res, receipt.state === "running" || receipt.state === "needs_approval" ? 202 : 200, receipt);
     }
@@ -567,6 +605,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const receipt = professionalState(botId, deps.store.taskByThread(botId, thread) ?? task);
       manager.record(botId, { outcome: "accepted", statusCode: receipt.state === "running" ? 202 : 200,
         threadId: thread, reason: "Professional direct task", preview: request.role + " " + request.task_id });
+      if (shadowDeadline) return shadowReply(botId, res, thread, shadowDeadline);
       return json(res, receipt.state === "running" ? 202 : 200, receipt);
     }
     try {
@@ -593,7 +632,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
 
   const door: IngressDoor = async (req, res, url) => {
     const match = PUBLIC_PATH.exec(url.pathname);
-    if (!match) return false;
+    if (!match || (match[3] && (match[2] !== "professional-tasks" || req.method !== "POST" || url.search))) return false;
     const botId = match[1]!;
     if (req.method !== "POST" && req.method !== "GET") { json(res, 405, { error: "The Bot API takes POST and GET" }); return true; }
     let claim: (() => void) | undefined;
@@ -622,7 +661,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         return true;
       }
       if (match[2] === "professional-tasks") {
-        try { await professionalCall(botId, req, res, url); }
+        try { await professionalCall(botId, req, res, url, Boolean(match[3])); }
         catch { if (!res.headersSent) json(res, 502, { error: "professional_execution_unconfirmed" }); }
         return true;
       }
