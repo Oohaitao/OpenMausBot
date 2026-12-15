@@ -24,6 +24,10 @@
 - 本节覆盖所有与八条铁律冲突的旧研发、测试、交付条款；既有机器人设计、产品范围和真实资金安全要求继续有效。其他文档仅引用此处，不复制建立第二套准则。
 
 
+## P0 Telegram-first 产品交互方向
+
+用户明确后续主要使用 Telegram 操作 OpenMausBot。新增和整改日常 Agent 功能时，优先打通 Telegram 自然语言交互、任务指挥、协作、状态、通知和成果交付，Web 保留完整会话、专业业务工作台及配置管理。两端复用同一 Agent、会话、执行与记忆；不因 Telegram 新建独立执行系统，不取消现有 Web 功能或必要权限。执行与验收以 [Telegram 接入开发计划](docs/TELEGRAM_INTEGRATION_DEVELOPMENT_PLAN.md) 为准；原生接入尚未完成前不得宣称可用。
+
 ## P0 mandatory agent and robot interaction design
 
 Every newly added agent or bot, and new or changed trading-bot avatar surfaces, MUST follow [Agent Robot Interaction Standard](docs/design/AGENT_ROBOT_INTERACTION_STANDARD.md) before implementation. It is the highest-priority project design rule for robot identity, avatar, state expressions and related interactions. Use the ALPHA-X flat mascot, status ring and centered role logo in compact and full variants; share the renderer across chat, list, notifications and detail views. Follow the standard's P0 acceptance checklist; incomplete compliance is not a completed design. No lower-level design note may waive this requirement without explicit owner approval. Existing non-trading bots are not subject to an unrelated bulk restyle; other UI and engineering rules continue to apply.

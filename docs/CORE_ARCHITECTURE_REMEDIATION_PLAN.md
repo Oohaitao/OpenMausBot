@@ -207,7 +207,7 @@ flowchart TD
 
 能力发现与执行复用现有系统。简单对话不启动外部业务工具，不强制记忆检索、MCP、CLI 或多 Agent 协作；复杂任务根据实际需要获取能力。禁止为了实现本清单额外建设一套意图分类、工具注册、审批或任务调度框架。
 
-> Telegram 作为统一交互入口的原生接入和 Web 双向实时同步，见 [Telegram 原生接入与 Web 双向实时同步开发计划](TELEGRAM_INTEGRATION_DEVELOPMENT_PLAN.md)。这是补充开发范围，独立维护 TG01–TG14，不改变原58项整改统计。
+> 产品交互方向：Telegram-first，日常对话、任务指挥、协作及通知优先在 Telegram 完成；Web 保留完整专业业务、可视化、配置及同一会话双向同步。Telegram 原生接入开发见 [Telegram 原生接入与 Web 双向实时同步开发计划](TELEGRAM_INTEGRATION_DEVELOPMENT_PLAN.md)。这是补充开发范围，独立维护 TG01–TG14，不改变原58项整改统计。
 
 ## 十二、开发前历史基线与维护方式
 
