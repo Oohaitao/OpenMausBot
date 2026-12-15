@@ -300,8 +300,20 @@
               "add_case",
               "remove_case",
               "set_when",
-              "undo"
+              "undo",
+              "learn",
+              "repair"
             ]
+          },
+          "version": {
+            "type": "string"
+          },
+          "failedRun": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 160
           },
           "decide": {},
           "case": {
@@ -414,7 +426,8 @@
                 "type": "string",
                 "enum": [
                   "codex",
-                  "agy"
+                  "agy",
+                  "grokBuild"
                 ]
               },
               "capability": {

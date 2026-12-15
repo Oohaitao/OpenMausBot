@@ -189,7 +189,7 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
       chars += size;
     }
     return { text: JSON.stringify(matches.length
-      ? { matches, next: matches[0]?.inputSchema ? HOW_TO_RUN : `Ask ${FIND_TOOL} again with one exact name to get its input schema.` }
+      ? { matches, next: matches[0]?.inputSchema ? HOW_TO_RUN : `Ask ${FIND_TOOL} again with one exact name to get its input schema. ${HOW_TO_RUN}` }
       : { matches, next: `Nothing matched. Try other words, or one of these names: ${namesList(hidden.map((tool) => tool.name), BRIDGE_NAMES_MAX_CHARS)} A tool in your tool list is called directly.` }) };
   }
 

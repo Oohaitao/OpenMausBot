@@ -290,8 +290,8 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     if (deps.assignerOf(threadId)) return;
     const group = store.groupByThread(threadId);
     // The driver owns direct replies. A provider error must not launch a paid Chief turn.
-    if (!group && input.kind !== "routine-failed" && !task?.openedBy && !task?.professionalTask &&
-        !store.activePath(threadId).findLast((line) => line.role === "user")?.peerAsk) return;
+    const direct = !group && input.kind !== "routine-failed" && !task?.openedBy && !task?.professionalTask &&
+      !store.activePath(threadId).findLast((line) => line.role === "user")?.peerAsk;
     const incident: Incident = {
       kind: input.kind,
       bot,
@@ -304,7 +304,7 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     };
     const count = incidentLedger.note(threadId);
     if (count.muted) return;
-    const chief = chiefForBot(store.bots, bot);
+    const chief = direct ? null : chiefForBot(store.bots, bot);
     const report = (retry?: IncidentRetry): void => void deliver({
       chief, title: INCIDENTS_THREAD_TITLE, bot, threadId,
       chip: incidentChip(incident, deps.threadLanguage?.(threadId)), text: incidentText(incident, count, retry),

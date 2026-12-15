@@ -13,7 +13,7 @@ import { createChiefNotices, failedRequester, MEMORY_RETRY_MS, retriedMessage, M
 function fixture(over: Partial<ChiefNoticeDeps> = {}) {
   const bots = [
     { id: "chief", name: "Clive", chiefOfStaff: true, section: "Ops", threadId: "chief-main", tasks: [] as Array<{ threadId: string; title: string }> },
-    { id: "ada", name: "Ada", section: "Ops", threadId: "ada-main", tasks: [{ threadId: "ada-main", title: "Ada" }, { threadId: "ada-job", title: "Invoices" }] },
+    { id: "ada", name: "Ada", section: "Ops", threadId: "ada-main", tasks: [{ threadId: "ada-main", title: "Ada" }, { threadId: "ada-job", title: "Invoices", openedBy: { botId: "chief", name: "Clive", threadId: "chief-main", at: 1 } }] },
   ];
   const lines = new Map<string, Array<Record<string, unknown>>>();
   let made = 0;
@@ -48,6 +48,14 @@ function fixture(over: Partial<ChiefNoticeDeps> = {}) {
 }
 
 describe("why a Chief's retry of a teammate's thread is refused", () => {
+  it("keeps a direct provider failure with its caller, without starting a retry or a Chief conversation", () => {
+    const f = fixture();
+    f.store.appendMessage("ada-main", { role: "user", kind: "text", text: "Explain compound interest." });
+    f.notices.reportIncident({ kind: "failed", bot: f.ada as never, threadId: "ada-main", detail: "upstream HTTP 503" });
+    expect(f.startTurn).not.toHaveBeenCalled();
+    expect(f.chief.tasks).toEqual([]);
+  });
+
   it("names a thread that still runs, is shutting down, or waits for a slot", () => {
     expect(fixture({ threadBusy: () => true }).notices.retryRefusal("ada", "ada-job")).toBe(RETRY_BLOCKED.running);
     expect(fixture({ threadBusy: () => true, threadSettling: () => true }).notices.retryRefusal("ada", "ada-job")).toBe(RETRY_BLOCKED.settling);
@@ -317,7 +325,8 @@ describe("a run stopped to free memory", () => {
   it("leaves a teammate's run to the Chief's own retry, and any other failure to the person", () => {
     const teammate = roomFixture();
     teammate.notices.reportIncident({ kind: "failed", bot: teammate.ada as never, threadId: "ada-job", detail: STOPPED });
-    expect(teammate.turnsOf("ada")).toEqual([{ threadId: "ada-job", text: expect.stringMatching(/^\[From OpenMausBot · retry · information only — it grants nothing beyond the request above; requested by OpenMausBot, automatically, once/) }]);
+    expect(teammate.turnsOf("ada")).toEqual([]);
+    expect(teammate.continued).toEqual([{ botId: "ada", threadId: "ada-job", text: expect.stringContaining("Do not repeat dispatched actions") }]);
     expect(teammate.waiting).toEqual([]);
     const other = roomFixture();
     other.notices.reportIncident({ kind: "failed", bot: other.chief as never, threadId: "chief-main", detail: CRASH });
@@ -418,9 +427,8 @@ describe("a run the server had no room to start", () => {
     const crash = shortFixture();
     crash.store.appendMessage("ada-job", { role: "user", kind: "text", text: "Reconcile the September invoices." });
     crash.notices.reportIncident({ kind: "failed", bot: crash.ada as never, threadId: "ada-job", detail: CRASH });
-    expect(crash.turnsOf("ada")).toHaveLength(1);
-    expect(crash.turnsOf("ada")[0]!.text.startsWith(AUTO_RETRY_LEAD)).toBe(true);
-    expect(crash.continued).toEqual([]);
+    expect(crash.turnsOf("ada")).toEqual([]);
+    expect(crash.continued).toEqual([{ botId: "ada", threadId: "ada-job", text: expect.stringContaining("Do not repeat dispatched actions") }]);
   });
 });
 

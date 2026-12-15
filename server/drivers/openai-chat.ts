@@ -227,6 +227,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     const release = options.localModel ? await localServerTurn(options.apiUrl, signal, options.localConcurrency) : undefined;
     const timeoutController = new AbortController();
     let idleTimer: NodeJS.Timeout | null = null;
+    // A retry shares the original deadline, even when the provider keeps sending keep-alive frames.
+    const retryTimer = budget?.sent ? setTimeout(() => {
+      timeoutController.abort(new DOMException("Streaming idle timeout or shared retry deadline elapsed", "TimeoutError"));
+    }, Math.max(1, budget.deadline - Date.now())) : undefined;
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
@@ -239,7 +243,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
 
     try {
       const activeSignal = signal
-        ? AbortSignal.any([signal, timeoutController.signal, ...(budget && budget.sent ? [AbortSignal.timeout(Math.max(1, budget.deadline - Date.now()))] : [])])
+        ? AbortSignal.any([signal, timeoutController.signal])
         : timeoutController.signal;
 
       const served = options.servedModel ? await prepareChatModel(() => options.servedModel!(model), activeSignal) : model;
@@ -462,10 +466,11 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       if (!sawChoice) throw new ChatProtocolError("provider returned no streaming completion choice");
       return { text, reasoning, usage, ...(reportedModel ? { reportedModel } : {}), toolCalls: options.localModel && finishReason === "length" ? [] : calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
     } catch (error) {
-      if (timeoutController.signal.reason instanceof RuntimeNoticeError) throw timeoutController.signal.reason;
+      if (!signal?.aborted && timeoutController.signal.aborted) throw timeoutController.signal.reason;
       throw error;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
+      if (retryTimer) clearTimeout(retryTimer);
       if (liveness) clearInterval(liveness);
       release?.();
     }
@@ -488,7 +493,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           onDelta(text, kind);
         }), tools, variant, threadId, extras);
       } catch (error) {
-        if (!(error instanceof ModelRouteRefused) || replied || signal?.aborted || (extras.budget && (extras.budget.sent >= RETRY_MAX_ATTEMPTS || Date.now() >= extras.budget.deadline))) throw error;
+        if (!(error instanceof ModelRouteRefused) || replied || signal?.aborted) throw error;
+        if (extras.budget && (extras.budget.sent >= RETRY_MAX_ATTEMPTS || Date.now() >= extras.budget.deadline)) {
+          throw new ChatProtocolError(noRouteLeft(error.message));
+        }
         if (routes.routeFor(model, tools.length > 0) === attemptedRoute && !routes.advance(model, error.refusal)) throw new ChatProtocolError(noRouteLeft(error.message));
         console.warn(`${options.driverKind}: ${model} answered ${error.refusal}; now on ${routes.routeFor(model, true)}`);
       }
@@ -709,8 +717,16 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               const verdict = classifyError(error, { openAi: isOpenAIAddress(options.apiUrl) });
               const attempt = budget.sent;
               native("in", { failedAttempt: attempt, category: verdict.reason, streamed, dispatchedTools: seenCalls.size });
-              if (!attempt || streamed || abort.signal.aborted || attempt >= RETRY_MAX_ATTEMPTS || Date.now() >= budget.deadline ||
-                  ["auth", "quota", "unknown_model", "provider_pool_unavailable", "interrupted"].includes(verdict.reason)) throw error;
+              const canResend = attempt > 0 && attempt < RETRY_MAX_ATTEMPTS && !abort.signal.aborted && Date.now() < budget.deadline &&
+                !["auth", "quota", "unknown_model", "provider_pool_unavailable", "interrupted"].includes(verdict.reason);
+              // A rejected call never executed. A reasoning frame is not a visible answer.
+              if (error instanceof RejectedToolCallError && !abort.signal.aborted) {
+                native("in", { refused: "tool_use_failed", attempt, error: error.refusal });
+                if (!canResend || answerStreamed) throw new ChatProtocolError(refusedToolCallFailure(error, seenCalls.size > 0));
+                emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs: 0, reason: "tool_use_failed" });
+                continue;
+              }
+              if (!canResend || streamed) throw error;
               // Refused for too many tools, nothing ran: learn the limit and list fewer (after a call only when servers just joined).
               const listedBefore = tools.definitions.length, refit = streamed || (seenCalls.size && !joined) || abort.signal.aborted ? undefined : await refitChatTools(tools, error, chatToolLimitKey(options.apiUrl, model), [ASK_USER_TOOL_DEFINITION]);
               if (refit && tools.definitions.length < listedBefore) {
@@ -746,15 +762,6 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;
                 abort.signal.throwIfAborted();
                 continue;
-              }
-              // A refused tool call ran nothing, so the request goes again, but not once answer text streamed.
-              if (error instanceof RejectedToolCallError) {
-                native("in", { refused: "tool_use_failed", attempt, error: error.refusal });
-                if (!answerStreamed && !abort.signal.aborted) {
-                  emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs: 0, reason: "tool_use_failed" });
-                  continue;
-                }
-                if (!abort.signal.aborted) throw new ChatProtocolError(refusedToolCallFailure(error, seenCalls.size > 0));
               }
               // A structured parameter rejection executed nothing; never downgrade mounted tools or a handled call.
               if (questionAllowed && round === 0 && tools.definitions.length && tools.definitions.every((definition) => definition === ASK_USER_TOOL_DEFINITION) && !streamed && !seenCalls.size && !abort.signal.aborted &&

@@ -148,7 +148,8 @@ describe("personal conversation deletion", () => {
     const base = await serve(store);
     const res = await fetch(`${base}/api/bots/${parent.id}/tasks/${root}`, { method: "DELETE" });
     expect(res.status).toBe(200);
-    expect(new Set((await res.json()).deleted)).toEqual(new Set([root, child.threadId, grandchild.threadId]));
+    const { deleted } = await res.json() as { deleted: string[] };
+    expect(new Set(deleted)).toEqual(new Set([root, child.threadId, grandchild.threadId]));
     const persisted = new Store(() => selection);
     for (const [botId, threadId] of [[parent.id, root], [worker.id, child.threadId], [parent.id, grandchild.threadId]]) {
       expect(persisted.taskByThread(botId!, threadId!)).toBeFalsy();

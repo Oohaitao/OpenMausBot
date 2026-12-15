@@ -267,14 +267,14 @@ function statedIn(said: string, evidence: string): boolean {
 /** A preference or fact is kept only when what was said to the bot states it in so many words; for About me
  * (`aboutMe`), only the Person's own words count. Decisions and outcomes may rest on the bot's verified words. */
 export function statedInConversation(candidate: Candidate, turns: readonly CaptureTurn[], aboutMe: boolean): boolean {
-  if (candidate.kind !== "preference" && candidate.kind !== "fact") {
-    return !aboutMe && statedInTaskConversation(candidate, turns);
-  }
   if (!candidate.evidence) return false;
+  const conclusion = candidate.kind === "decision" || candidate.kind === "outcome";
+  if (conclusion && aboutMe) return false;
   const said = turns.flatMap((turn) => turn.room
     ? turn.room.filter((line) => line.by === "person" || (!aboutMe && line.by === "other")).map((line) => line.text)
     : [turn.person]);
-  return said.some((text) => statedIn(text, candidate.evidence!));
+  return said.some((text) => statedIn(text, candidate.evidence!)) ||
+    (candidate.kind === "outcome" && statedInTaskConversation(candidate, turns));
 }
 
 /** Scoped task lessons must quote their source; a bare assertion from a bot is not an observed result. */
