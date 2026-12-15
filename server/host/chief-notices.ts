@@ -163,6 +163,10 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
       if (sent.status !== 200 || !receipt || receipt.outcome === "failed") throw new Error(String(receipt?.detail ?? sent.body.error ?? "Not delivered."));
       return "request";
     }
+    if (input.automatic && deps.continueRequest) {
+      await deps.continueRequest(input.bot.id, input.threadId, "Resume only the interrupted step using its existing results. Do not repeat dispatched actions.");
+      return "turn";
+    }
     const chief = peerName(input.chief.name);
     const lead = input.automatic
       ? `${AUTO_RETRY_LEAD}, once, before telling ${chief}, your Chief of Staff, that this thread's last run failed.`
@@ -285,6 +289,9 @@ export function createChiefNotices(deps: ChiefNoticeDeps) {
     const task = store.taskByThread(bot.id, threadId);
     if (deps.assignerOf(threadId)) return;
     const group = store.groupByThread(threadId);
+    // The driver owns direct replies. A provider error must not launch a paid Chief turn.
+    if (!group && input.kind !== "routine-failed" && !task?.openedBy && !task?.professionalTask &&
+        !store.activePath(threadId).findLast((line) => line.role === "user")?.peerAsk) return;
     const incident: Incident = {
       kind: input.kind,
       bot,

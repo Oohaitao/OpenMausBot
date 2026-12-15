@@ -7,6 +7,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { PythonLaboratory } from "./PythonLaboratory";
+import { formatQuantState, QuantPagination } from "./quant-ui";
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
 
@@ -241,16 +242,16 @@ function toEpochSeconds(dateValue: string, endOfDay = false): number {
   return Number.isFinite(parsed) ? Math.floor(parsed / 1_000) : Math.floor(Date.now() / 1_000);
 }
 
-function useEquityScope(revision: number) {
+function useEquityScope(revision: number, fixedAccount?: QuantAccount) {
   const [accountId, setAccountId] = useState("");
   const [instrumentId, setInstrumentId] = useState("");
   const accountsQuery = useQuantQuery<{ market_type?: string; accounts: QuantAccount[] }>(
-    "/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS,
+    fixedAccount ? null : "/api/quant/accounts?market_type=US_EQUITY", revision, ACCOUNTS,
   );
   const catalogQuery = useQuantQuery<QuantInstrumentCatalog>(
     "/api/quant/market/instruments?market_type=US_EQUITY", revision, INSTRUMENTS,
   );
-  const accounts = accountsQuery?.data?.accounts ?? [];
+  const accounts = fixedAccount ? [fixedAccount] : accountsQuery?.data?.accounts ?? [];
   const instruments = catalogQuery?.data?.instruments ?? [];
   const researchPool = catalogQuery?.data?.research_pool;
   const account = accounts.find((item) => String(item.id) === accountId) ?? accounts[0];
@@ -261,7 +262,7 @@ function useEquityScope(revision: number) {
   const instrument = instruments.find((item) => item.instrument_id === instrumentId) ?? defaultInstrument;
   return {
     accountsQuery, catalogQuery, accounts, instruments, researchPool, account, instrument,
-    setAccountId, setInstrumentId,
+    setAccountId, setInstrumentId, fixedAccount,
   };
 }
 
@@ -271,14 +272,14 @@ function EquityScopeBar({ scope, onRefresh }: {
 }) {
   const { tr } = useTr();
   return <div className="flex flex-wrap items-end gap-3">
-    <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
+    {!scope.fixedAccount && <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
       {t("quant.account")}
       <select className={CONTROL} value={scope.account?.id ?? ""} disabled={!scope.account}
         onChange={(event) => scope.setAccountId(event.target.value)}>
         {!scope.account && <option value="">—</option>}
         {scope.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
-    </label>
+    </label>}
     <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">
       {t("quant.symbol")}
       <select className={CONTROL} value={scope.instrument?.instrument_id ?? ""} disabled={!scope.instrument}
@@ -639,10 +640,11 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
   </div>;
 }
 
-export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history" } = {}) {
+export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId, outerRevision = 0 }: { fixedAccount?: QuantAccount; initialJobId?: string; outerRevision?: number; section?: "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history" } = {}) {
   const { tr, fmtTime, chinese } = useTr();
-  const [revision, refresh] = useState(0);
-  const scope = useEquityScope(revision);
+  const [localRevision, refresh] = useState(0);
+  const revision = localRevision + outerRevision;
+  const scope = useEquityScope(revision, fixedAccount);
   const [topicKey, setTopicKey] = useState<TopicKey>("ES01");
   const [researchMode, setResearchMode] = useState<"AI_DSL" | "AI_PYTHON">(section === "python" ? "AI_PYTHON" : "AI_DSL");
   const [rosterId, setRosterId] = useState("");
@@ -653,13 +655,20 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
   const [startDate, setStartDate] = useState(() => isoDateDaysAgo(5));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
   const [factorNames, setFactorNames] = useState("BASIS_PCT,SESSION_REGULAR");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const study = !section || section === "python";
+  const needsHistory = study || section === "history" || section === "autonomous";
+  const needsVersions = !section || section === "candidates" || section === "backtest" || section === "approval" || section === "pool";
+  const review = !section || section === "approval";
+  const holdout = !section || section === "backtest";
   const sharedCosts = useQuantQuery<{ groups: { resources: { research_fee_rate: number | null; research_slippage: number | null } } }>(
-    scope.account ? `/api/quant/strategy/research-configuration?account_id=${scope.account.id}&market_type=US_EQUITY` : null,
+    study && scope.account ? `/api/quant/strategy/research-configuration?account_id=${scope.account.id}&market_type=US_EQUITY` : null,
     revision, NO_LISTS);
   const costs = sharedCosts?.data?.groups.resources;
   const costsReady = costs?.research_fee_rate != null && costs?.research_slippage != null;
   const [goal, setGoal] = useState("");
-  const [jobId, setJobId] = useState("");
+  const [jobId, setJobId] = useState(initialJobId ?? "");
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [reviewId, setReviewId] = useState("");
   const [holdoutStart, setHoldoutStart] = useState(() => isoDateDaysAgo(-1));
@@ -669,44 +678,45 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const topicsPath = scope.account
+  const topicsPath = (study || section === "pool") && scope.account
     ? "/api/quant/strategy/research-topics?" + new URLSearchParams({
       account_id: String(scope.account.id), market_type: "US_EQUITY",
       ...(scope.instrument ? { instrument_id: scope.instrument.instrument_id } : {}),
     })
     : null;
   const topicsQuery = useQuantQuery<{ topics: EquityTopic[]; baseline?: QuantEquityBaseline | null }>(topicsPath, revision, TOPICS);
-  const versionsPath = scope.account
+  const versionsPath = needsVersions && scope.account
     ? "/api/quant/strategy/equity-versions?" + new URLSearchParams({
       account_id: String(scope.account.id),
       ...(scope.instrument ? { instrument_id: scope.instrument.instrument_id } : {}),
-      offset: "0", limit: "50",
+      offset: String(page * pageSize), limit: String(pageSize),
     })
     : null;
   const versionsQuery = useQuantQuery<{ items: EquityVersionItem[]; total?: number }>(versionsPath, revision, ITEMS);
   const versions = versionsQuery?.data?.items ?? [];
   const activeVersion = versions.find((item) => item.id === selectedVersionId) ?? versions[0];
-  const readinessPath = scope.account && activeVersion
+  const readinessPath = section !== "candidates" && scope.account && activeVersion
     ? "/api/quant/strategy/equity-review-readiness?" + new URLSearchParams({
       account_id: String(scope.account.id), strategy_version_id: activeVersion.id,
     })
     : null;
   const readinessQuery = useQuantQuery<EquityReadiness>(readinessPath, revision, NO_LISTS);
-  const accountPath = scope.account ? new URLSearchParams({ account_id: String(scope.account.id) }) : null;
+  const accountPath = needsHistory && scope.account ? new URLSearchParams({ account_id: String(scope.account.id) }) : null;
   const jobs = useQuantQuery<{ items: Array<{ id: string; state: string; report_state?: string | null; symbol: string; topic_key: string; created_at: string }> }>(
     accountPath ? "/api/quant/strategy/equity-research?" + accountPath : null, revision, ITEMS, 10_000,
   );
-  const activeJob = jobs?.data?.items.find((job) => job.id === jobId) ?? jobs?.data?.items[0];
+  const activeJob = jobId ? jobs?.data?.items.find((job) => job.id === jobId) : jobs?.data?.items[0];
+  const activeJobId = jobId || activeJob?.id;
   const validReviewId = UUID_RE.test(reviewId) ? reviewId : "";
   const jobQuery = useQuantQuery<Record<string, unknown>>(
-    accountPath && activeJob
-      ? "/api/quant/strategy/equity-research?" + accountPath + "&job_id=" + activeJob.id
+    accountPath && activeJobId
+      ? "/api/quant/strategy/equity-research?" + accountPath + "&job_id=" + encodeURIComponent(activeJobId)
       : null,
     revision, NO_LISTS, 10_000,
   );
   const holdoutQuery = useQuantQuery<{ items: Array<{ id: string; start: number; end: number; state: string; can_run: boolean; can_retry: boolean }> }>(
-    accountPath && activeVersion
-      ? "/api/quant/strategy/equity-holdout?" + accountPath + "&strategy_version_id=" + activeVersion.id
+    holdout && scope.account && activeVersion
+      ? "/api/quant/strategy/equity-holdout?account_id=" + scope.account.id + "&strategy_version_id=" + activeVersion.id
       : null,
     revision, ITEMS, 10_000,
   );
@@ -892,6 +902,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
     </section>
     <section className={SECTION}>
       <h3 className="font-semibold">{tr("Research report", "研究报告")}</h3>
+      {jobQuery?.error && <p role="alert" className="text-danger">{researchError(jobQuery.error, chinese)}</p>}
       {jobQuery?.data ? <EquityResearchReport data={jobQuery.data}/> : <p className="text-sm text-ink-secondary">{tr("Select a research run to view its evidence.", "选择研究记录，查看研究进度、因子及回测结果。")}</p>}
     </section>
   </div>;
@@ -899,14 +910,15 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
   const readiness = readinessQuery?.data;
   const topics = topicsQuery?.data?.topics ?? [];
   const showTopics = !section || section === "pool";
-  const showResearchForm = !section || section === "python";
-  const showVersionsPool = !section || section === "candidates" || section === "backtest" || section === "approval" || section === "pool";
+  const showResearchForm = study;
+  const versionTitle = section === "pool" ? tr("Strategy pool", "策略池") : section === "backtest" ? tr("Backtest and holdout", "回测与独立验证")
+    : section === "candidates" ? tr("Candidate strategies", "候选策略") : tr("Strategy review", "策略审批");
 
   return <div className="space-y-4">
     <div className="qx-card flex flex-wrap items-center justify-between gap-3 p-3.5">
-      <EquityScopeBar scope={scope} onRefresh={() => refresh((n) => n + 1)} />
+      <EquityScopeBar scope={{ ...scope, setInstrumentId: value => { scope.setInstrumentId(value); setPage(0); setSelectedVersionId(""); setReviewId(""); setHoldoutId(""); } }} onRefresh={() => refresh((n) => n + 1)} />
     </div>
-    <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />
+    {study && <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />}
     {(error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error) && (
       <p role="alert" className="rounded-lg border border-danger/30 bg-card px-3 py-2 text-sm text-danger">
         {error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error}
@@ -1003,28 +1015,32 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
       <PythonLaboratory key={scope.account.id} accountId={scope.account.id} revision={revision} />
     </section>}
 
-    {showVersionsPool && <section className={SECTION}>
+    {needsVersions && <section className={SECTION}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-ink">{tr("Strategy Pool, Approval & OOS Holdout", "策略池、策略审批与未来留出 OOS", "策略池、策略審批與未來留出 OOS")}</h3>
+        <h3 className="font-semibold text-ink">{versionTitle}</h3>
         <div className="flex flex-wrap gap-2 text-xs text-ink-secondary tabular-nums">
-          <span>{tr("Total", "版本总数", "版本總數")}: <strong className="text-ink">{versionsQuery?.data ? versions.length : "—"}</strong></span>
-          <span>{tr("Approved", "已通过", "已通過")}: <strong className="text-ink">{versionsQuery?.data ? versions.filter((v) => v.state === "APPROVED").length : "—"}</strong></span>
-          <span>{tr("Draft", "草稿", "草稿")}: <strong className="text-ink">{versionsQuery?.data ? versions.filter((v) => v.state === "DRAFT").length : "—"}</strong></span>
+          <span>{tr("Total", "版本总数", "版本總數")}: <strong className="text-ink">{versionsQuery?.data ? versionsQuery.data.total ?? versions.length : "—"}</strong></span>
+          <span>{tr("Approved on page", "本页通过", "本頁通過")}: <strong className="text-ink">{versionsQuery?.data ? versions.filter((v) => v.state === "APPROVED").length : "—"}</strong></span>
+          <span>{tr("Drafts on page", "本页草稿", "本頁草稿")}: <strong className="text-ink">{versionsQuery?.data ? versions.filter((v) => v.state === "DRAFT").length : "—"}</strong></span>
         </div>
       </div>
       {versions.length ? <ul className="divide-y divide-hairline text-sm">
         {versions.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <button type="button" className={CONTROL} aria-pressed={activeVersion?.id === item.id}
-            onClick={() => setSelectedVersionId(item.id)}>
+            onClick={() => { setSelectedVersionId(item.id); setReviewId(""); setHoldoutId(""); }}>
             {item.definition?.name ?? item.id.slice(0, 8)} · v{item.version}
           </button>
-          <span className="text-xs text-ink-secondary" translate="no">{item.state} · {topicName(item.definition?.topic_key, chinese)} · {fmtTime(item.created_at)}</span>
+          <span className="text-xs text-ink-secondary" translate="no">{formatQuantState(item.state)} · {topicName(item.definition?.topic_key, chinese)} · {fmtTime(item.created_at)}</span>
         </li>)}
       </ul> : <p className="text-sm text-ink-secondary">{tr("No US_EQUITY strategy versions for this account yet.", "当前账户暂无美股策略版本。", "目前帳戶暫無美股策略版本。")}</p>}
 
+      {versionsQuery?.data?.total != null && versionsQuery.data.total > 10 && <QuantPagination
+        page={page} total={versionsQuery.data.total} pageSize={pageSize}
+        onPageChange={(i) => { setPage(i); setSelectedVersionId(""); setHoldoutId(""); setReviewId(""); }}
+        onPageSizeChange={(n) => { setPageSize(n); setPage(0); setSelectedVersionId(""); setHoldoutId(""); setReviewId(""); }} />}
       {readiness && <div className="space-y-3 rounded-lg border border-hairline p-3 text-sm">
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{readiness.version_state}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{formatQuantState(readiness.version_state)}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Pool Admission", "策略池准入", "策略池准入")}</dt><dd translate="no">{readiness.live_admission?.state ?? (readiness.version_state === "APPROVED" ? "ADMITTED" : "—")}</dd></div>
           <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample == null ? "—" : readiness.replay.out_of_sample ? "true" : "false"}</dd></div>
@@ -1061,7 +1077,7 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
         {readiness.live_admission && readiness.live_admission.blockers.length > 0 && <p className="text-xs text-ink-secondary" translate="no">
           {tr("Execution admission blockers", "执行准入阻断项", "執行准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
         </p>}
-        <div className="flex flex-wrap items-center gap-2">
+        {review && <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>
             {tr("Submit Strategy Approval", "提交策略审批", "提交策略審批")}
           </button>
@@ -1070,28 +1086,31 @@ export function UsEquityStrategyWorkspace({ section }: { section?: "autonomous" 
               onClick={() => void submitReview(true)}>
               {tr("Submit Formal Admission Review", "提交正式准入评审", "提交正式准入評審")}
             </button>}
-        </div>
-        {discussionQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(discussionQuery.data, null, 2)}</pre>}
+        </div>}
+        {review && discussionQuery?.data && <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-hairline p-2 text-xs">{JSON.stringify(discussionQuery.data, null, 2)}</pre>}
 
-        <form onSubmit={(event) => void reserveHoldout(event)} className="flex flex-wrap items-end gap-2 border-t border-hairline pt-3">
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Future Holdout Start", "未来留出起始", "未來留出起始")}
+        {holdout && activeHoldout?.state === "PENDING" && <p className="text-sm text-ink-secondary">
+          {tr("Next verification after", "最早可验证时间")} · {fmtTime(activeHoldout.end)}
+        </p>}
+        {holdout && <form onSubmit={(event) => void reserveHoldout(event)} className="flex flex-wrap items-end gap-2 border-t border-hairline pt-3">
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Holdout start (UTC)", "留出起始日（UTC）", "留出起始日（UTC）")}
             <input type="date" className={CONTROL} value={holdoutStart} onChange={(event) => setHoldoutStart(event.target.value)} required />
           </label>
-          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Future Holdout End", "未来留出结束", "未來留出結束")}
+          <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Holdout end (UTC)", "留出结束日（UTC）", "留出結束日（UTC）")}
             <input type="date" className={CONTROL} value={holdoutEnd} onChange={(event) => setHoldoutEnd(event.target.value)} required />
           </label>
           <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{tr("Reserve Future OOS", "预约未来 OOS 留出", "預約未來 OOS 留出")}</button>
           {activeHoldout && <label className="flex flex-col gap-1 text-xs text-ink-secondary">{tr("Reserved windows", "已预约窗口", "已預約視窗")}
             <select className={CONTROL} value={activeHoldout.id} onChange={(event) => setHoldoutId(event.target.value)}>
               {windows.map((item) => <option key={item.id} value={item.id}>
-                {fmtTime(item.start)} – {fmtTime(item.end)} · {item.state}
+                {fmtTime(item.start)} – {fmtTime(item.end)} · {formatQuantState(item.state)}
               </option>)}
             </select>
           </label>}
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !(activeHoldout?.can_run || activeHoldout?.can_retry)} onClick={() => void runHoldout()}>
             {activeHoldout?.can_retry ? tr("Retry Unavailable Holdout", "重试不可用留出回放", "重試不可用留出回放") : tr("Run Mature Holdout", "执行到期留出回放", "執行到期留出回放")}
           </button>
-        </form>
+        </form>}
         {holdoutQuery?.error && <p role="alert" className="text-sm text-danger">{holdoutQuery.error}</p>}
       </div>}
     </section>}

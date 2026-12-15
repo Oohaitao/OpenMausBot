@@ -33,27 +33,11 @@ export type BridgeRoute = { name: string; arguments: Json } | { answer: BridgeAn
 /** The tools that stay listed: ones most turns need, or must reach without a detour to stay inside the
  * rules. Every tool the host counts as outbound is listed as well (calledByItsOwnName). */
 export const BRIDGE_HOT_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "create_options_card",
   "tool_result_read",
-  "list_room_targets",
-  "coordinate_bots",
-  "list_bots",
-  "list_rooms",
-  "select_computer",
-  "attach_file",
-  "post_to_room",
-  "post_to_thread",
-  "react",
-  "request_credential",
-  "request_sign_in",
-  "fill_login",
-  "message_person",
-  "send_voice_note",
-  "memory_update",
-  "skill_manage",
+  "create_options_card",
 ]);
 
-/** Matches per search; each carries its full input schema. */
+/** Matches per search. An exact name or a single match includes its schema. */
 export const FIND_MATCHES_MAX = 3;
 /** Under the proxy's 24,000-character result cut, so no schema is cut in half; the first match is always whole. */
 const FIND_CHARS_MAX = 20_000;
@@ -157,7 +141,7 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
     ...hot,
     {
       name: FIND_TOOL,
-      description: `Find an OpenMausBot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. Each match comes back with its description and exact input schema; run one with ${USE_TOOL}. Tools reached this way: ${namesList(hidden.map((tool) => tool.name), BRIDGE_NAMES_MAX_CHARS)}`,
+      description: `Find an OpenMausBot tool that is not in your tool list. Say what you want to do in a few words, or give the tool's name. For a short list, ask again with the exact name to get its input schema. Run it with ${USE_TOOL}. Tools reached this way: ${namesList(hidden.map((tool) => tool.name), BRIDGE_NAMES_MAX_CHARS)}`,
       inputSchema: {
         type: "object",
         additionalProperties: false,
@@ -189,21 +173,23 @@ export function createToolBridge(tools: readonly BridgeTool[]): ToolBridge {
     if (!query || query.length > QUERY_CHARS) return { text: FIND_USAGE, isError: true };
     const named = Object.hasOwn(AGENTS_TOOL_ALIASES, query) ? AGENTS_TOOL_ALIASES[query]!.tools[0]! : query;
     if (listedNames.has(named)) return { text: `${named} is in your tool list: call it directly.` };
-    const ranked = await bm25Ranker(named, hidden, FIND_MATCHES_MAX);
-    const matches: Array<Pick<BridgeTool, "name" | "description" | "inputSchema">> = [];
+    const exact = hidden.find((entry) => entry.name === named);
+    const ranked = exact ? [exact] : await bm25Ranker(named, hidden, FIND_MATCHES_MAX);
+    const matches: Array<{ name: string; description: string; inputSchema?: Json }> = [];
     let chars = 0;
     for (const candidate of ranked.slice(0, FIND_MATCHES_MAX)) {
       // Security: only ever a tool of this turn's profile, whatever the ranker returns.
       const tool = hidden.find((entry) => entry.name === candidate.name);
       if (!tool) continue;
-      const match = { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+      const match = ranked.length === 1 ? { name: tool.name, description: tool.description, inputSchema: tool.inputSchema }
+        : { name: tool.name, description: tool.description.slice(0, 220) };
       const size = JSON.stringify(match).length;
       if (matches.length && chars + size > FIND_CHARS_MAX) break;
       matches.push(match);
       chars += size;
     }
     return { text: JSON.stringify(matches.length
-      ? { matches, next: HOW_TO_RUN }
+      ? { matches, next: matches[0]?.inputSchema ? HOW_TO_RUN : `Ask ${FIND_TOOL} again with one exact name to get its input schema.` }
       : { matches, next: `Nothing matched. Try other words, or one of these names: ${namesList(hidden.map((tool) => tool.name), BRIDGE_NAMES_MAX_CHARS)} A tool in your tool list is called directly.` }) };
   }
 

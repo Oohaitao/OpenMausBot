@@ -8,6 +8,7 @@ import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import {
   EMPTY_TEAM_MAP_SNAPSHOT,
+  assignmentStatus,
   buildTeamMapEdges,
   buildTeamMapSections,
   teamMapBotCount,
@@ -69,7 +70,7 @@ export function EdgeRow({ edge, bots }: { edge: TeamMapEdge; bots: Bot[] }) {
               : "bg-control text-ink-secondary",
         )}
       >
-      {edge.state === "running" ? t("canvas.edge.working") : edge.state === "queued" ? t("canvas.edge.queued") : edge.lastAt ? formatTime(edge.lastAt) : t("canvas.edge.connected")}
+      {edge.phase ? assignmentStatus(edge.phase) : edge.state === "running" ? t("canvas.edge.working") : edge.state === "queued" ? t("canvas.edge.queued") : edge.lastAt ? formatTime(edge.lastAt) : t("canvas.edge.connected")}
       </span>
     </button>
   );
@@ -320,6 +321,8 @@ export function TeamMapPage() {
     return buildTeamMapSections(bots, names).sort((a, b) => order(a.key) - order(b.key));
   }, [bots, state.sections, state.groups]);
   const edges = useMemo(() => buildTeamMapEdges(bots, snapshot), [bots, snapshot]);
+  const events = [...(snapshot.assignments ?? []), ...(snapshot.dependencies ?? [])];
+  const zh = intlLocale().startsWith("zh");
   const anyComputer = bots.some((bot) => bot.computer === "cloud" && bot.cloudBackend !== "vps") || computers.some((computer) => computer.section !== null);
   const { show: showComputers, loaded: computersChoiceLoaded, choose: setShowComputers } = useShowComputers(anyComputer);
   const mapComputers = useMapComputers(!remoteClient && computersChoiceLoaded && showComputers);
@@ -443,6 +446,23 @@ export function TeamMapPage() {
       {!remoteClient && <CanvasComputers open={computersOpen} createRequest={createComputerRequest} drop={computerDrop} sections={sections}
         onClose={() => setComputersOpen(false)} onDropHandled={clearComputerDrop} onChange={setComputers} />}
       </div>
+      {events.length > 0 && <details className="shrink-0 border-t border-hairline bg-panel px-6 py-2">
+        <summary className="cursor-pointer py-1 text-sm text-ink">{zh ? "协作记录" : "Assignments"} · {events.length}</summary>
+        <div className="max-h-48 divide-y divide-hairline overflow-y-auto">
+          {events.map(row => <div key={row.assignmentId ?? (row.sourceThreadId + ":" + row.threadId)} className="py-1">
+            <EdgeRow bots={bots} edge={{ ...row, state: row.phase === "running" ? "running" : "queued" }} />
+            <div className="flex flex-wrap gap-x-4 px-3 py-1 text-xs text-ink-secondary">
+              {row.changedAt && <time dateTime={new Date(row.changedAt).toISOString()}>{formatTime(row.changedAt)}</time>}
+              {row.dependency ? <span>{zh ? "依赖关系" : "Dependency"}</span> : <>
+                <span>{zh ? "执行次数" : "Executions"} {row.attempts ?? 0}</span>
+                <span>{zh ? "计划模型" : "Planned model"} {row.plannedModel || "—"}</span>
+                <span>{zh ? "实际模型" : "Reported model"} {row.actualModel || "—"}</span>
+                {row.outcome && row.phase === "failed" && <span className="text-danger">{row.outcome}</span>}
+              </>}
+            </div>
+          </div>)}
+        </div>
+      </details>}
       {edges.length > 0 && <details className="shrink-0 border-t border-hairline/40 bg-panel px-6 py-3">
         <summary className="cursor-pointer text-[12px] text-ink-secondary">{t("canvas.whoHandsOn")} · {edges.length}</summary>
         <div className="mt-3 max-h-48 space-y-2 overflow-y-auto">{edges.slice(0, 12).map((edge) => <EdgeRow key={`${edge.sourceBotId}:${edge.targetBotId}`} edge={edge} bots={bots} />)}</div>

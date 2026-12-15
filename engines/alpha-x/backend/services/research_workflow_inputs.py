@@ -394,7 +394,7 @@ def build_context(connection, store, job, request, snapshot, dataset, inputs):
                'request': request.model_dump(), 'account_risk':snapshot['trader_risk_constraints'],
                'resources':snapshot['effective_budget'], 'current_research_job_id':job['id'],
                'origin': {k:saved[k] for k in ('campaign_id','campaign_topic','initialization_exploration','trigger',
-                       'review_feedback','review_revision_of','bot_origin') if k in saved}}
+                       'review_feedback','review_revision_of','bot_origin','reflection_input') if k in saved}}
     from services.research_market_context import build_research_market_context,model_market_context
     from services.strategy_backtester import aggregate
     from services.strategy_schema import MatchSettings

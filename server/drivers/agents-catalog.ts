@@ -567,7 +567,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         action: { type: "string", enum: ["append", "replace", "remove", "supersede", "forget", "prefer"] },
         text: { type: "string", minLength: 1, maxLength: 1000, description: "Non-blank new text for append, replace, supersede, or prefer: the fact itself, without a date or bullet. Omit for remove and forget; use remove to delete a passage. At most 1000 characters." },
-        old_text: { type: "string", minLength: 1, description: "Exact unique existing passage for replace, supersede, or remove; for forget, words naming it. Omit for append." },
+        old_text: { type: "string", minLength: 1, description: "Exact current profile line for a correction with prefer, or unique existing passage for replace, supersede, or remove; for forget, words naming it. Omit for append." },
         until: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Optional, for append or supersede: YYYY-MM-DD, the last day a temporary fact holds (an exam this weekend, a trip next week). After that day the entry is hidden from your memory." },
         scope: { type: "string", enum: ["thread", "everywhere"] },
       },
@@ -656,7 +656,8 @@ const TOOL_DEFINITIONS = [
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "pause", "resume", "run_now"] },
+        action: { type: "string", enum: ["create", "update", "pause", "resume", "run_now", "complete_once", "reopen_once"] },
+        scheduled_for: { type: "string", description: "For complete_once/reopen_once, copy the exact ISO scheduledFor or nextRunAt from trigger_info. Only this occurrence changes. If names collide, resolve by id and date or ask once. Pause ends all future reminders." },
         trigger_id: { type: "string", description: "Not for create: from trigger_info." },
         when: { type: "string", enum: ["schedule", "app_event", "webhook", "limit_reset"] },
         ...TRIGGER_FIELDS_SCHEMA,

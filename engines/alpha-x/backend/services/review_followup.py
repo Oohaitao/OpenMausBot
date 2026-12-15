@@ -16,6 +16,74 @@ log = logging.getLogger(__name__)
 TERMINAL = {'REVIEW_REQUESTED', 'NO_QUALIFIED_CANDIDATE', 'CANCELLED'}
 
 
+def reflection_question(outcome, reflection, event_id):
+    """A question can use one existing research slot. It never requests a strategy review."""
+    cycle = outcome['payload']
+    source = outcome['report'].get('market_source')
+    question = ' '.join(reflection['proposed_research'].split())
+    candidates = [{k: i.get(k) for k in ('strategy_version_id','definition_hash','signal_timeframe','direction')}
+                  for i in cycle.get('candidates', [])]
+    identity = {'account': outcome['account_id'], 'market_source': source, 'symbol': outcome['symbol'],
+                'question': question, 'candidates': candidates, 'cutoff': outcome['cutoff'],
+                'evidence_hash': digest(outcome['report'])}
+    return {**identity, 'question_id': digest(identity), 'event_id': event_id, 'outcome_id': outcome['id'],
+            'pool_hash': cycle.get('pool_hash'), 'timeframe': cycle.get('matching_timeframe'),
+            'counter_evidence': [str(value)[:180] for value in reflection['counter_evidence'][:3]],
+            'status': 'AWAITING_ELIGIBLE_SCHEDULE', 'authority': 'RESEARCH_ONLY'}
+
+
+def next_reflection_input(connection, owner, request, snapshot):
+    from services.quant_memory import _permission
+    if not (request.use_ai or request.research_mode in ('AI_DSL','AI_PYTHON')):
+        return None
+    if not _permission(connection, request.account_id, 'research', 'read'):
+        return None
+    params = {'account': request.account_id, 'owner': owner, 'source': request.market_source,
+              'symbol': request.symbol, 'cutoff': request.end, 'timeframe': request.matching_timeframe}
+    records = connection.execute(text("""
+        SELECT r.id AS event_id, r.payload AS receipt, r.available_at, r.symbol, r.account_id,
+               m.content_hash, m.id AS memory_id, m.payload AS memory, m.created_at,
+               o.report, o.cutoff, o.id, source.payload
+        FROM adaptive_engine_events r
+        JOIN adaptive_outcome_evaluations o ON o.id=r.target_id AND o.account_id=r.account_id
+        JOIN adaptive_memory_records m ON m.account_id=r.account_id AND m.evidence_ref='outcome:'||o.id
+        LEFT JOIN adaptive_engine_events source ON source.id=o.target_id AND source.account_id=:account
+             AND source.owner_id=:owner AND source.symbol=r.symbol AND source.available_at<o.cutoff
+        WHERE r.owner_id=:owner AND r.account_id=:account AND r.symbol=:symbol
+          AND r.event_type='REFLECTION_COMPLETED' AND r.target_type='outcome'
+          AND r.available_at BETWEEN o.cutoff AND :cutoff AND o.cutoff<=:cutoff AND o.state='MATURED'
+          AND m.market_source=:source AND m.symbol=:symbol AND m.scope='ACCOUNT_PRIVATE'
+          AND m.created_at<=:cutoff AND m.revoked_at IS NULL
+          AND (m.expires_at IS NULL OR m.expires_at>EXTRACT(EPOCH FROM now()))
+          AND o.report->>'market_source'=:source
+          AND NULLIF(trim(r.payload->'reflection'->>'proposed_research'),'') IS NOT NULL
+          AND COALESCE(r.payload->'research_question'->>'timeframe',source.payload->>'matching_timeframe',:timeframe)=:timeframe
+          AND NOT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs j
+             WHERE j.account_id=:account AND j.owner_id=:owner
+             AND j.result->'reflection_input'->>'event_id'=r.id)
+        ORDER BY r.available_at DESC,r.id LIMIT 32
+    """), params).mappings()
+    costs = {k: getattr(request,k,None) for k in ('fee_rate','slippage','funding_rate','training_costs','execution_exchange')}
+    for record in records:
+        receipt = record.receipt
+        evidence_hash = digest(record.report)
+        if (record.content_hash != digest(record.memory) or receipt.get('outcome_hash') != evidence_hash
+                or record.memory.get('outcome_hash') != evidence_hash
+                or receipt['reflection'].get('evidence_origin') != 'SHADOW'):
+            continue
+        # Recover a historical question only from a proven receipt. Never backdate memory availability.
+        question = receipt.get('research_question') or reflection_question(
+            {**record, 'payload':record.payload or {}}, receipt['reflection'], record.event_id)
+        if question['evidence_hash'] != evidence_hash or question['event_id'] != record.event_id:
+            continue
+        freeze = {'question_id': question['question_id'], 'costs': costs, 'training_cutoff': request.end,
+                  'factor_catalog_hash': digest(snapshot['factor_definitions']), 'topic': request.topic_key}
+        return {**question, **freeze, 'experiment_key': digest(freeze), 'memory_id': record.memory_id,
+                'content_hash': record.content_hash, 'available_at': max(record.created_at,record.available_at),
+                'status':'BOUND_TO_RESEARCH'}
+    return None
+
+
 def _save(connection, parent, followup):
     connection.execute(text("""
         UPDATE adaptive_strategy_research_jobs SET result=CAST(:result AS json)

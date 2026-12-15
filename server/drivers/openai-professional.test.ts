@@ -23,8 +23,7 @@ describe("direct professional inference", () => {
     expect(payload).toMatchObject({ model: input.model, stream: false,
       response_format: { type: "json_schema", json_schema: { schema: input.responseSchema, strict: true } } });
     expect(payload).not.toHaveProperty("tools");
-    expect(payload).not.toHaveProperty("max_tokens");
-    expect(payload).not.toHaveProperty("max_completion_tokens");
+    expect(payload[input.outputTokenParameter]).toBe(input.outputReserveTokens);
     expect(payload.messages.at(-1)).toEqual(input.messages[0]);
   });
   it("uses the provider's existing reasoning mapping and refuses unsupported selections", async () => {

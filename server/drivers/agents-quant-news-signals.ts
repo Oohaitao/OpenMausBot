@@ -6,12 +6,12 @@ export const QUANT_NEWS_SIGNAL_TOOL = "quant_news_signals_read";
 
 export const QUANT_NEWS_SIGNAL_TOOL_DEFINITION = {
   name: QUANT_NEWS_SIGNAL_TOOL,
-  description: "Read published news, account-scoped macro evidence, hourly news and market activity, signal definitions, current conditions or persisted trigger history. Use equity_events with account_id, instrument_id, start and end for point-in-time US equity disclosures and shared macro facts. Cannot change rules or trigger trades.",
+  description: "Use macro_status for the latest published report, next scheduled run and recent jobs (宏观报告、下次调度). Read published news, account-scoped macro evidence, hourly news and market activity, signal definitions, current conditions or persisted trigger history. Use equity_events with account_id, instrument_id, start and end for point-in-time US equity disclosures and shared macro facts. Cannot change rules or trigger trades.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
-      action: { type: "string", enum: ["equity_events", "articles", "macro", "market_context", "catalog", "states", "history"] },
+      action: { type: "string", enum: ["equity_events", "articles", "macro", "macro_status", "market_context", "catalog", "states", "history"] },
       instrument_id: { type: "string", maxLength: 512 },
       start: { type: "integer", minimum: 1 },
       end: { type: "integer", minimum: 1 },

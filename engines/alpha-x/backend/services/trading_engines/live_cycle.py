@@ -14,7 +14,7 @@ from sqlalchemy import text
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis
 from services.evidence_hash import digest
-from services.entry_candidate_service import build_entry_pool,validate_selection,persist_pool_evidence
+from services.entry_candidate_service import build_entry_pool,validate_selection,persist_pool_evidence,pool_diagnostics
 from services.strategy_schema import MatchSettings,TIMEFRAMES
 from services.trading_engines.live_execution_gate import dispatch_enabled
 from services.trading_engines.live_executor import execute_intent
@@ -24,7 +24,7 @@ from services.trading_engines.live_journal import capital_execution_fingerprint
 from services.trading_engines.live_risk_observation import frozen_context,_balance
 from services.trading_plans.decision_contract import PlanDecision,PoolSelection
 from services.trading_plans.recorded_agent import recorded_agent
-from services.trading_plans.role_memory import recall_role_memory
+from services.trading_plans.role_memory import market_fingerprint, memory_usage, recall_role_memory
 from services.trading_plans.account_market_profile import project_market
 from services.trading_plans.shadow_cycle import _market,_quality,_event,_version
 from services.trading_plans.cycle_guard import runtime_identity
@@ -96,6 +96,9 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                       'configuration_revision':str(context['settings']['revision']),'candidates':[],
                       'ready_ids':[],'pool_hash':digest([cycle_id,'REDUCE_ONLY'])}
             trader=configured_limits(connection,account,binding['exchange'],context['settings']['max_leverage'])
+        fingerprint=market_fingerprint(market)
+        result.update(pool_diagnostics(pool), market_fingerprint=fingerprint, snapshot_id=market['snapshot_id'],
+                      risk_policy_hash=digest(trader.model_dump()), has_position=bool(prior))
         if not prior and not pool['ready_ids']:
             result.update(status='WAIT',reason='NO_READY_OPPORTUNITY')
             return result
@@ -129,11 +132,13 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                'cycle_envelope':envelope,'position':position,'prior_plan':prior['payload'] if prior else None,
                'account_risk_constraints':trader.model_dump(),'allowed_evidence_refs':sorted(refs)}
         analysis_memory=recall_role_memory(owner,account,'analysis',symbol,source,
-            [prior['strategy_version_id']] if prior else pool['ready_ids'],as_of=envelope['market_asof'])
+            [prior['strategy_version_id']] if prior else pool['ready_ids'],as_of=envelope['market_asof'],fingerprint=fingerprint)
         analysis_refs=refs|{item['memory_id'] for item in analysis_memory['items']}
         analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,
             {**facts,'memory':analysis_memory,'allowed_evidence_refs':sorted(analysis_refs)},PoolSelection,token_budget=token_budget)
         ids.append(analysis_id)
+        result['memory_usage']=memory_usage(analysis_memory,analysis,'analysis')
+        result['memory_status']={'analysis':analysis_memory['status']}
         if not set(analysis.supporting_evidence)<=analysis_refs:
             raise ValueError('LIVE_ANALYSIS_EVIDENCE_INVALID')
         coverage=validate_selection(pool,analysis.model_dump())
@@ -145,14 +150,18 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
             if _identity(connection,owner,account,symbol)[2]!=identity:
                 raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
             version=_version(connection,owner,selected)
+        result['selected_version_id']=selected
         decision_memory=recall_role_memory(owner,account,'decision',symbol,source,[selected],
-                                           as_of=envelope['market_asof'])
+                                           as_of=envelope['market_asof'],fingerprint=fingerprint)
         memory_ids={item['memory_id'] for item in decision_memory['items']}
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,
             'market':project_market(market,'decision'),'memory':decision_memory,'allowed_evidence_refs':sorted(refs|memory_ids),
             'analysis':analysis.model_dump(),'strategy':version['definition'],'strategy_version_id':selected},
             PlanDecision,token_budget=token_budget)
         ids.append(decision_id)
+        result['memory_status']['decision']=decision_memory['status']
+        result['memory_usage'].extend(memory_usage(decision_memory,decision,'decision'))
+        result['plan_action']=decision.plan_action
         if decision.strategy_version_id!=selected:
             raise ValueError('LIVE_DECISION_STRATEGY_MISMATCH')
         if decision.plan_action in ('WAIT','KEEP_POSITION'):

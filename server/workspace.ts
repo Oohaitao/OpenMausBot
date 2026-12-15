@@ -176,7 +176,7 @@ export function loadMemory(botId: string, opts: { now?: Date } = {}): { text: st
   if (!raw.trim() || isMemorySeed(raw)) return null;
   let truncated = false;
   const visible = withoutExpired(raw, memoryDate(opts.now));
-  let text = visible.text;
+  let text = withoutSuperseded(visible.text);
   const lines = text.split("\n");
   if (memoryLineCount(text) > MEMORY_MAX_LINES) {
     text = lines.slice(0, MEMORY_MAX_LINES).join("\n");
@@ -696,7 +696,7 @@ const NOTES_IN_RESULT =
   " Notes cannot be saved from this conversation: on this Cloud only a conversation that only its owner writes in may change memory, and another bot or person wrote here." +
   " Whatever your memory instructions say, do not call memory_update or memory_log or edit memory files this turn. Put any fact worth keeping in your reply; for work another bot handed you, in your result to that bot.";
 
-type MemoryPromptOptions = { managedWrites?: boolean; fileTools?: boolean; enabled?: boolean; writesRefused?: boolean };
+type MemoryPromptOptions = { compact?: boolean; managedWrites?: boolean; fileTools?: boolean; enabled?: boolean; writesRefused?: boolean };
 
 const memoryReadOnly = (opts: MemoryPromptOptions): boolean => opts.fileTools === false && !opts.managedWrites;
 
@@ -722,6 +722,11 @@ export function memoryRulesPrompt(botId: string, opts: MemoryPromptOptions = {})
 export function memoryNotesPrompt(botId: string, opts: MemoryPromptOptions = {}): string {
   if (opts.enabled === false) return "";
   const memory = loadMemory(botId);
+  if (opts.compact) {
+    const entries = parseMemoryEntries(memory?.text ?? "").filter(entry => !entry.struck && !isRetired(entry));
+    const recent = entries.slice(-4).map(entry => entry.body.slice(0, 220)).join("\n");
+    return recent ? "\nRecent active notes (context only):\n" + recent : "";
+  }
   const index = topicIndexBlock(botId, opts.fileTools !== false);
   if (opts.writesRefused || memoryReadOnly(opts)) {
     const lead = opts.writesRefused ? NOTES_IN_RESULT : " Your saved memory is supplied as context; this turn has no memory editing tools.";

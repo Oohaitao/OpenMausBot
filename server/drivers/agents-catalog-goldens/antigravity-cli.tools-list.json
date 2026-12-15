@@ -1389,8 +1389,13 @@
               "update",
               "pause",
               "resume",
-              "run_now"
+              "run_now",
+              "complete_once",
+              "reopen_once"
             ]
+          },
+          "scheduled_for": {
+            "type": "string"
           },
           "trigger_id": {
             "type": "string"

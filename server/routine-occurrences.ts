@@ -93,6 +93,7 @@ function recordOf(run: Row, before: Occurrence | undefined, now: number, holder:
   const lease = !held ? undefined : before?.lease?.boot === holder.boot ? before.lease : { ...holder, until: now + LEASE_MS };
   const record: Occurrence = {
     routineId: run.routineId, dueAt: before?.dueAt ?? run.skipped?.firstAt ?? run.scheduledFor, state, ...(reason ? { reason } : {}), ...started,
+    ...(before?.resolution ? { resolution: before.resolution, resolvedAt: before.resolvedAt } : {}),
     madeAt: before?.madeAt ?? run.createdAt, ...(ACTIVE.has(run.status) ? {} : { endedAt: run.finishedAt ?? now }),
     ...(run.skipped && run.skipped.count > 1 ? { count: run.skipped.count, lastAt: run.skipped.lastAt } : {}),
     runIds: before?.runIds.includes(run.id) ? before.runIds : [run.id], ...(lease ? { lease } : {}),
@@ -219,6 +220,7 @@ export class Occurrences {
     this.trim(routineId, dueAt);
     const record = this.standing(routineId, dueAt);
     if (!record || this.unclaimed(record, this.rowIds)) return false;
+    if (record.resolution === "completed") return true;
     this.duplicates += 1;
     console.warn("routines: a scheduled occurrence that already has its record was not made again");
     return true;
@@ -290,7 +292,7 @@ export class Occurrences {
   private trim(routineId?: string, due?: number): void {
     const now = this.now(), end = Math.min(now, (due ?? Infinity) - 1), put: Occurrence[] = [];
     for (const record of routineId === undefined ? this.ledger.all() : this.ledger.ofRoutine(routineId)) {
-      if (!occurrenceEnded(record) || record.void) continue;
+      if (!occurrenceEnded(record) || record.void || record.resolution === "completed") continue;
       const last = occurrenceLastAt(record), ahead = last > now || (record.cut !== undefined && last > end);
       if (record.attempts === 0 && ahead) put.push(cutAt(record, end));
       else if (record.attempts > 0 && (record.endedAt ?? 0) > now) put.push({ ...record, endedAt: now });

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from services.strategy_schema import ExecutionTimeframe, MatchingTimeframe
-from services.trading_account_views import attribution, classic_decision_evidence, connection_probe, connections, risk, trader, plan_evidence
+from services.trading_account_views import read_role_settings, attribution, classic_decision_evidence, connection_probe, connections, risk, trader, plan_evidence
 from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
@@ -319,6 +319,11 @@ def write_market_profile(x_quant_user_id:OwnerId,draft:TraderProfileWrite):
     return save_profile(x_quant_user_id,draft.account_id,draft.expected_revision,
         {tf:values.model_dump() for tf,values in draft.timeframes.items()},draft.data_points,draft.role,draft.record_limits,
         draft.top_factors.model_dump() if draft.top_factors else None,draft.evidence.model_dump() if draft.evidence else None)
+
+
+@router.get('/role-settings')
+def get_role_settings(x_quant_user_id:OwnerId, account_id:AccountId, market_type:Literal['CRYPTO','US_EQUITY']):
+    return read_role_settings(x_quant_user_id, account_id, market_type)
 
 
 @router.post('/role-settings')

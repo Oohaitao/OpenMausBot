@@ -70,70 +70,28 @@ const reportedAs = (name: string) => [name, `mcp__agents__${name}`, `agents__${n
 
 describe("what a bridged turn is listed", () => {
   it("keeps the hot tools, in catalog order, then find_tool and use_tool", () => {
-    // A bot that is not a Chief, with nothing optional on: the smallest turn.
-    expect(names(bridgeFor().listed)).toEqual([
-      "tool_result_read",
-      "list_room_targets",
-      "coordinate_bots",
-      "list_bots",
-      "list_rooms",
-      "select_computer",
-      "attach_file",
-      "publish_page",
-      "post_to_room",
-      "react",
-      "post_to_thread",
-      "request_credential",
-      "request_sign_in",
-      "fill_login",
-      "message_person",
-      "share",
-      "memory_update",
-      FIND_TOOL,
-      USE_TOOL,
-    ]);
-    // and the fullest: a Watcher with a voice, whatever its role and features
+    const direct = ["tool_result_read", "publish_page", "post_to_room", "post_to_thread", "share"];
+    expect(names(bridgeFor().listed)).toEqual([...direct, FIND_TOOL, USE_TOOL]);
     expect(names(bridgeFor({ ...FULL_CHIEF, botId: WATCHER_OPTIONS_CARD_BOT_ID }).listed)).toEqual([
-      "create_options_card",
-      "tool_result_read",
-      "list_room_targets",
-      "coordinate_bots",
-      "list_bots",
-      "list_rooms",
-      "select_computer",
-      "attach_file",
-      "publish_page",
-      "post_to_room",
-      "react",
-      "post_to_thread",
-      "request_credential",
-      "request_sign_in",
-      "fill_login",
-      "send_voice_note",
-      "message_person",
-      "share",
-      "memory_update",
-      "skill_manage",
-      FIND_TOOL,
-      USE_TOOL,
+      "create_options_card", ...direct.slice(0,-1), "send_voice_note", "share", FIND_TOOL, USE_TOOL,
     ]);
   });
 
   it("names every hot tool the catalog really has, so a renamed tool cannot fall out of the list unnoticed", () => {
     const everyName = new Set(everyProfile().flatMap(({ profile: turn }) => names(availableTools(turn))));
     for (const hot of BRIDGE_HOT_TOOL_NAMES) expect(everyName.has(hot), hot).toBe(true);
-    // 12 to 18 of them on any one turn, always fewer than the turn has
+    // Only the bridge protocol and tools whose outward effects must remain visible.
     for (const { name, profile: turn } of everyProfile()) {
       const tools = availableTools(turn);
       const hot = createToolBridge(tools as BridgeTool[]).listed.length - 2;
-      expect(hot, name).toBeGreaterThanOrEqual(12);
-      expect(hot, name).toBeLessThanOrEqual(19);
+      expect(hot, name).toBeGreaterThanOrEqual(1);
+      expect(hot, name).toBeLessThanOrEqual(8);
       expect(hot, name).toBeLessThan(tools.length / 2);
     }
   });
 
   it("adds a hot tool only where the profile has it: a voice, the Watcher's card, memory, skills", () => {
-    expect(names(bridgeFor({ skills: true }).listed)).toContain("skill_manage");
+    expect(names(bridgeFor({ skills: true }).hidden)).toContain("skill_manage");
     expect(names(bridgeFor().listed)).not.toContain("skill_manage");
     expect(names(bridgeFor({ voice: true }).listed)).toContain("send_voice_note");
     expect(names(bridgeFor().listed)).not.toContain("send_voice_note");
@@ -141,7 +99,7 @@ describe("what a bridged turn is listed", () => {
     expect(names(bridgeFor().listed)).not.toContain("create_options_card");
     expect(names(bridgeFor({ memory: false }).listed)).not.toContain("memory_update");
     // A changed instruction replaces the older note instead of sitting beside it.
-    expect(bridgeFor().listed.find((tool) => tool.name === "memory_update")!.description)
+    expect(bridgeFor().hidden.find((tool) => tool.name === "memory_update")!.description)
       .toContain("supersede, not append, a changed fact or instruction");
     // A role and the other features change only what sits behind use_tool.
     for (const options of [{ chief: true }, { skills: true }, { shared: true }, { cloudHome: true }]) {
@@ -363,8 +321,18 @@ describe("find_tool", () => {
     expect(names((await found(bridgeFor(), "run a shell command in the VM")).matches)).toContain("vm_exec");
   });
 
+  it("keeps an ambiguous search compact and retrieves the exact definition on demand", async () => {
+    const bridge = bridgeFor(FULL_CHIEF);
+    const { matches } = await found(bridge, "schedule routine");
+    expect(matches.length).toBeGreaterThan(1);
+    for (const match of matches) {
+      expect(match.inputSchema).toBeUndefined();
+      expect((await found(bridge, match.name)).matches[0]?.inputSchema).toBeDefined();
+    }
+  });
+
   it("points at the tool list for a tool that is already in it", async () => {
-    for (const listed of ["post_to_room", "list_bots", "select_computer"]) {
+    for (const listed of ["post_to_room", "tool_result_read", "share"]) {
       const answer = await bridgeFor().find({ query: listed });
       expect(answer.isError).toBeFalsy();
       expect(answer.text).toBe(`${listed} is in your tool list: call it directly.`);

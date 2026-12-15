@@ -415,13 +415,18 @@ export interface DirectoryContext {
 }
 
 export interface DirectoryOptions {
+  /** Turn-scoped, filtered by the caller before a connection can be requested. */
+  deferred?: ReadonlyMap<string, () => Promise<CatalogTool[]>>;
   ranker?: ToolRanker;
   withheld?: Iterable<string>;
   check?: (tool: CatalogTool, args: Json) => readonly string[] | undefined;
 }
 
 export class ToolDirectory {
-  readonly tools: readonly CatalogTool[];
+  get tools(): readonly CatalogTool[] { return this.entries; }
+  private readonly entries: CatalogTool[];
+  private readonly deferred: DirectoryOptions["deferred"];
+  private readonly connected = new Map<string, Promise<CatalogTool[]>>();
   private readonly index = new Map<string, CatalogTool>();
   private readonly ranker: ToolRanker;
   private readonly withheld: ReadonlySet<string>;
@@ -429,7 +434,8 @@ export class ToolDirectory {
 
   constructor(tools: readonly CatalogTool[], options: DirectoryOptions = {}) {
     for (const tool of tools) if (!this.index.has(tool.name)) this.index.set(tool.name, tool);
-    this.tools = [...this.index.values()];
+    this.entries = [...this.index.values()];
+    this.deferred = options.deferred;
     this.ranker = options.ranker ?? bm25Ranker;
     this.withheld = new Set([...(options.withheld ?? [])].filter((name) => !this.index.has(name)));
     this.check = options.check;
@@ -443,18 +449,22 @@ export class ToolDirectory {
     const who = context.servers?.length ? `the MCP servers ${context.servers.map((server) => `"${server}"`).join(", ")}`
       : `the "${context.server}" MCP server${context.title && context.title !== context.server ? ` (${oneLine(context.title, 80)})` : ""}`;
     const about = oneLine(context.instructions, ABOUT_CHARS);
+    const available = [...(this.deferred?.keys() ?? [])];
     const nameField = { type: "string", description: `The tool's exact name, as ${SEARCH_TOOL} gave it.` };
     return [
       {
         name: SEARCH_TOOL,
         description: [
+          available.length ? `Search a listed service by passing server and query. Only that service connects. Use ${DESCRIBE_TOOL} for the selected tool and ${CALL_TOOL} to run it.` :
           `Search the ${this.tools.length} tools of ${who}. There are too many to list, so find the one you need here: say what you want to do in a few words. Each match comes with what it does and its input fields. Run a match with ${CALL_TOOL}.`,
-          `Areas (tools in each): ${areaSummary(this.tools)}.`,
+          ...(this.tools.length ? [`Areas (tools in each): ${areaSummary(this.tools)}.`] : []),
+          ...(available.length ? [`Select server to connect on demand: ${available.join(", ")}.`] : []),
           ...(about ? [`About this server: ${about}`] : []),
         ].join("\n"),
         inputSchema: {
           type: "object",
           properties: {
+            ...(available.length ? { server: { type: "string", enum: available } } : {}),
             query: { type: "string", description: "What you want to do, in a few words." },
             limit: { type: "integer", minimum: 1, maximum: SEARCH_LIMIT_MAX, description: `How many matches to return. Default ${SEARCH_LIMIT_DEFAULT}.` },
           },
@@ -492,7 +502,30 @@ export class ToolDirectory {
       return guidance(`${SEARCH_TOOL} needs { "query": "a few words", "limit"?: a number from 1 to ${SEARCH_LIMIT_MAX} }. Say what you want to do, for example "list payments".`);
     }
     const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor((rawLimit as number | undefined) ?? SEARCH_LIMIT_DEFAULT)));
-    const found = await this.ranker(query, this.tools, limit);
+    const requested = isRecord(args) ? args.server : undefined;
+    let pool = this.tools;
+    if (this.deferred?.size && requested !== undefined) {
+      const load = typeof requested === "string" ? this.deferred.get(requested) : undefined;
+      if (!load || typeof requested !== "string") return guidance("Select one of the listed servers.");
+      let connection = this.connected.get(requested);
+      if (!connection) {
+        connection = load().then((items) => {
+          for (const item of items) if (!this.index.has(item.name)) {
+            this.index.set(item.name, item);
+            this.entries.push(item);
+          }
+          return items;
+        });
+        this.connected.set(requested, connection);
+      }
+      try { pool = await connection; }
+      catch {
+        this.connected.delete(requested);
+        return guidance("The selected service did not start. No tool was run.");
+      }
+    }
+    if (!pool.length && this.deferred?.size) return guidance("Select a server to search: " + [...this.deferred.keys()].join(", "));
+    const found = await this.ranker(query, pool, limit);
     const matches = found.slice(0, limit).filter((tool) => this.index.get(tool.name) === tool).map((tool) => {
       const annotations = isRecord(tool.annotations) ? tool.annotations : {};
       return {

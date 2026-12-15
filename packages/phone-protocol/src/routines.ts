@@ -265,6 +265,7 @@ export interface RoutineRun {
   /** The routine's opt-in as it stood when the run started; absent means this run lends nothing. */
   useLentComputer?: true;
   scheduledFor: number;
+  resolution?: "completed" | "reopened";
   status: RoutineRunStatus;
   manual: boolean;
   triggerSource?: RoutineRunTrigger;

@@ -1096,7 +1096,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               editingId={editingId}
               lastBotTextId={lastBotTextId}
               emergingId={popping}
-              canRetryLast={!bot.busy && Boolean(lastUserMessage) && sharedRun.mayAct(lastUserMessage?.sender)}
+              canRetryLast={!bot.busy && Boolean(lastUserMessage) && !lastUserMessage?.professionalLine && sharedRun.mayAct(lastUserMessage?.sender)}
               engine={state.instances.find((i) => i.instanceId === bot.modelSelection.instanceId)}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}

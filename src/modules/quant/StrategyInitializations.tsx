@@ -4,23 +4,18 @@ import type { QuantStrategyInitialization, QuantStrategyInitializationDetail } f
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import { quantAccountId } from "./location";
 
-const ACCOUNTS = ["accounts"] as const;
 const ITEMS = ["items"] as const;
 const BATCHES = ["batches"] as const;
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
-export function StrategyInitializations({ revision }: { revision: number }) {
-  const [accountId, setAccountId] = useState(quantAccountId);
+export function StrategyInitializations({ revision, account }: { revision: number; account?: QuantAccount }) {
   const [selectedId, setSelectedId] = useState("");
   const [target, setTarget] = useState("1");
   const [action, setAction] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionRevision, refresh] = useState(0);
   const lastRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
-  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const scope = account ? new URLSearchParams({ account_id: String(account.id) }) : null;
   const initializations = useQuantQuery<{ items: QuantStrategyInitialization[] }>(
     scope ? "/api/quant/strategy/initializations?" + scope : null, revision + actionRevision, ITEMS, 5_000);
@@ -33,7 +28,7 @@ export function StrategyInitializations({ revision }: { revision: number }) {
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
   const counts = new Intl.NumberFormat(intlLocale());
   const time = (value: string) => Number.isFinite(Date.parse(value)) ? dates.format(Date.parse(value)) : "—";
-  const error = accounts?.error ?? initializations?.error ?? detail?.error;
+  const error = initializations?.error ?? detail?.error;
   const receipt = detail?.data ?? selected;
   const canCancel = receipt?.native && ["REQUESTED", "RUNNING", "WAITING_NEXT_BATCH"].includes(receipt.status);
 
@@ -64,13 +59,6 @@ export function StrategyInitializations({ revision }: { revision: number }) {
 
   return <div className="space-y-3 text-sm">
     <div className="flex flex-wrap gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
-        <select className={CONTROL} disabled={!account} value={account?.id ?? ""}
-          onChange={(event) => { setAccountId(event.target.value); setSelectedId(""); }}>
-          {!account && <option value="">—</option>}
-          {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("strategy.initializationRun")}
         <select className={CONTROL} disabled={!selected} value={selected?.id ?? ""}
           onChange={(event) => setSelectedId(event.target.value)}>
@@ -80,9 +68,9 @@ export function StrategyInitializations({ revision }: { revision: number }) {
       </label>
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {!error && (!accounts || (account && !initializations) || (selected && !detail)) &&
+    {!error && ((account && !initializations) || (selected && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
-    {!error && accounts?.data?.accounts.length === 0 && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
+    {!error && !account && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
     {!error && records?.length === 0 && <p className="text-ink-secondary">{t("strategy.noInitializations")}</p>}
     {account && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void change(false); }}>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.initializationTarget")}

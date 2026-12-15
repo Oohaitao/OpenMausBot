@@ -69,6 +69,10 @@ export interface QuantStrategyResearchJob {
 }
 
 export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
+  reflection?: { question: string; counter_evidence?: string[]; event_id: string; training_cutoff: number;
+    source_hash: string; experiment_key: string; next?: string; independent_validation?: boolean;
+    holdout?: { end?: number; state: string; job_id?: string; reason?: string } | null;
+    evidence: { job_id: string; evaluation_id: string; window: [number, number]; state: string; strategy_version_id: string }[] } | null;
   training_comparisons?: Array<{ combination_id: string; kind: string | null; state: string | null;
     gate_state: string | null; error_code: string | null; math_evidence?: QuantStrategyResearchDetail["math_evidence"] }>;
   research_quality?: { scope: string; attempted: number; completed: number; failed: number; multiple_testing_adjusted: boolean;

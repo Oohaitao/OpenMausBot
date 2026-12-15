@@ -39,6 +39,23 @@ export interface RuntimeEventBase {
   synthetic?: boolean;
 }
 
+/** Counts, not request contents. Timing starts at driver entry. */
+export interface TurnRequests {
+  sends: number;
+  retries: number;
+  bytes: number;
+  firstBytes: number;
+  firstTools: number;
+  toolBytes: number;
+  system: number;
+  history: number;
+  current: number;
+  toolResults: number;
+  prepareMs?: number;
+  upstreamMs?: number;
+  visibleMs?: number;
+}
+
 export type RuntimeEvent = RuntimeEventBase &
   (
     | {
@@ -68,6 +85,9 @@ export type RuntimeEvent = RuntimeEventBase &
       }
     | {
         type: "turn.completed";
+        requests?: TurnRequests;
+        /** The upstream response named this model. Absence means unreported. */
+        reportedModel?: string;
         ok: boolean;
         stopReason?: string | null;
         /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it

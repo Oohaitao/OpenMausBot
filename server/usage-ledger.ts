@@ -32,7 +32,7 @@ export interface UsageRow {
   input: number;
   output: number;
   cachedInput?: number;
-  promptBytes?: { stable: number; volatile: number; recall?: number; quantToolResponses?: number };
+  promptBytes?: { stable: number; volatile: number; recall?: number; quantToolResponses?: number; sections?: Record<string, number> };
   costUsd: number | null;
   costSource?: CostSource;
   /** Whether this turn ran under a flat subscription or metered billing when booked. */
@@ -98,9 +98,11 @@ const finiteOrNull = (value: unknown): number | null =>
 
 const promptBytesOf = (value: unknown): NonNullable<UsageRow["promptBytes"]> | null => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as { stable?: unknown; volatile?: unknown; recall?:unknown; quantToolResponses?:unknown };
+  const record = value as { stable?: unknown; volatile?: unknown; recall?:unknown; quantToolResponses?:unknown; sections?: Record<string, unknown> };
   return typeof record.stable === "number" && typeof record.volatile === "number"
     ? { stable: clean(record.stable), volatile: clean(record.volatile),
+        ...(record.sections && typeof record.sections === "object" ? { sections: Object.fromEntries(
+          Object.entries(record.sections).filter(([, size]) => typeof size === "number").map(([id, size]) => [id, clean(size as number)])) } : {}),
         ...(typeof record.recall==="number"?{recall:clean(record.recall)}:{}),
         ...(typeof record.quantToolResponses==="number"?{quantToolResponses:clean(record.quantToolResponses)}:{}) }
     : null;

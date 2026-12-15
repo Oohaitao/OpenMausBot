@@ -135,16 +135,16 @@ def save_dashboard_visibility(owner, account, visible):
 
 
 def save_role(owner,draft):
+    from services.quant_memory import role_memory_access
     with trading_write_engine().begin() as connection:
         require_owned_account(draft.account_id,owner,connection=connection,market_type=draft.market_type)
-        engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account FOR UPDATE'),
-            {'account':draft.account_id}).scalar_one()
-        if draft.role in ('research','approval') and engine!='FACTOR_DRIVEN':
+        account = connection.execute(text("""
+            SELECT a.engine_type, s.values->>'memory_enabled' AS account_memory
+            FROM accounts a LEFT JOIN adaptive_account_settings s ON s.account_id=a.id
+            WHERE a.id=:account FOR UPDATE OF a
+        """), {'account': draft.account_id}).mappings().one()
+        if draft.role in ('research','approval') and account.engine_type!='FACTOR_DRIVEN':
             raise HTTPException(422,'RESEARCH_SCOPE_INVALID')
-        if draft.role=='analysis' and (draft.memory_read_enabled or draft.memory_write_enabled):
-            raise HTTPException(422,'ANALYSIS_MEMORY_NOT_ALLOWED')
-        if draft.role=='decision' and draft.memory_write_enabled:
-            raise HTTPException(422,'DECISION_MEMORY_WRITE_NOT_ALLOWED')
         values=draft.model_dump()
         connection.execute(text("""
             INSERT INTO account_agent_configs(account_id,agent_key,enabled,prompt_version,prompt_source_mode,
@@ -154,7 +154,9 @@ def save_role(owner,draft):
               timeout_seconds=EXCLUDED.timeout_seconds,memory_read_enabled=EXCLUDED.memory_read_enabled,
               memory_write_enabled=EXCLUDED.memory_write_enabled,updated_at=CURRENT_TIMESTAMP
         """),values)
-    return {'account_id':draft.account_id,'role':draft.role,'saved':True}
+    return {'account_id': draft.account_id, 'role': draft.role, 'saved': True,
+            'memory_read_enabled': draft.memory_read_enabled, 'memory_write_enabled': draft.memory_write_enabled,
+            'memory_access': role_memory_access({**account, **values, 'agent_key': draft.role}, draft.market_type)}
 
 def save_classic_settings(owner,draft):
     """Edit existing Classic settings while the original executor retains ownership."""

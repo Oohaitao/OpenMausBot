@@ -30,6 +30,11 @@ function agentRun(run: RoutineRun, botId?: string) {
     output: run.output ? redactSecretsInText(run.output, botId).slice(0, 1_000) : null,
     error: run.error ? redactSecretsInText(run.error, botId).slice(0, 500) : null,
     executionThreadId: run.threadId ?? null,
+    delivery: run.status === "waiting" ? "needs_decision" : run.report?.state === "posted" ? "posted_in_app"
+      : run.report?.state === "quiet" ? "quiet" : run.report?.state === "pending" ? "pending"
+      : run.status === "completed" && run.output ? "draft" : "unconfirmed",
+    // A posted report is a local message. Only the connector can confirm an external action.
+    ...(run.report?.state === "posted" ? { reportMessageId: run.report.messageId } : {}),
   };
 }
 
@@ -175,6 +180,7 @@ export function listTriggers(input: {
   botId: string;
   triggerId?: string;
   routines: readonly Routine[];
+  occurrences?: (id: string) => readonly import("./routine-ledger.ts").Occurrence[];
   webhooks: readonly WebhookTrigger[];
   appTriggers?: readonly AppTrigger[];
   runs: readonly RoutineRun[];
@@ -197,7 +203,11 @@ export function listTriggers(input: {
     const fires = input.runs.filter((run) => run.botId === input.botId && run.routineId === input.triggerId).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
     const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
-    return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires } };
+    const resolutions = routine ? input.occurrences?.(routine.id).filter(row => row.resolution)
+      .slice(0, FIRES_SHOWN).map(row => ({ scheduledFor: timestamp(row.dueAt), resolution: row.resolution,
+        resolvedAt: timestamp(row.resolvedAt) })) : undefined;
+    return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires,
+      ...(resolutions?.length ? { resolutions } : {}) } };
   }
   return {
     ...header,
@@ -215,6 +225,7 @@ const triggerRequestSchema = z.union([
   z.object({ ...source, action: z.literal("create"), kind: z.literal("webhook"), webhook: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("create"), kind: z.literal("app"), trigger: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("update"), triggerId: z.string().min(1).max(200), changes: z.record(z.string(), z.unknown()) }).strict(),
+  z.object({ ...source, action: z.enum(["complete_once", "reopen_once"]), triggerId: z.string().min(1).max(200), scheduledFor: z.iso.datetime({ offset: true }) }).strict(),
   z.object({ ...source, action: z.enum(["pause", "resume", "run_now", "delete"]), triggerId: z.string().min(1).max(200) }).strict(),
 ]);
 
@@ -223,7 +234,7 @@ const APP_FIELDS = new Set(["name", "instructions", "runOn", "filter", "config",
 
 export type ParsedTriggerRequest =
   | { ok: false; error: string }
-  | { ok: true; kind: "schedule"; forBotId: unknown; proposal: { action: string; routine?: unknown; routineId?: string; changes?: unknown } }
+  | { ok: true; kind: "schedule"; forBotId: unknown; proposal: { action: string; scheduledFor?: string; routine?: unknown; routineId?: string; changes?: unknown } }
   | { ok: true; kind: "webhook"; forBotId: unknown; operation: { action: string; webhook?: unknown; webhookId?: string; changes?: unknown } }
   | { ok: true; kind: "app"; forBotId: unknown; operation: { action: string; trigger?: unknown; triggerId?: string; changes?: unknown } };
 
@@ -239,6 +250,11 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
       : { ok: true, kind: "webhook", forBotId: request.forBotId, operation: { action: "create", webhook: request.webhook } };
   }
   const kind = kindOf(request.triggerId);
+  if ("scheduledFor" in request) {
+    if (kind !== "schedule") return { ok: false, error: "This action only applies to a scheduled reminder." };
+    return { ok: true, kind, forBotId: request.forBotId,
+      proposal: { action: request.action, routineId: request.triggerId, scheduledFor: request.scheduledFor } };
+  }
   const asked = request.action === "update" ? request.changes : undefined;
   // A null payload filter clears a webhook's; on another kind it changes nothing.
   const { payloadFilter, ...rest } = asked ?? {};

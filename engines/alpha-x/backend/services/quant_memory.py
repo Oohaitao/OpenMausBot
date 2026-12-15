@@ -76,31 +76,32 @@ def _memory_write_engine():
                          **source_pool_options())
 
 
+def role_memory_access(agent, market_type):
+    classic = agent['engine_type'] == 'CONFIG_DRIVEN'
+    flag = 'GBRAIN_ENABLED' if classic else 'ADAPTIVE_MEMORY_ENABLED'
+    reason = None
+    if classic and agent['agent_key'] != 'reflection':
+        reason = 'unsupported'
+    elif not agent['enabled']:
+        reason = 'role_off'
+    elif os.getenv(flag, '').strip().lower() not in {'1', 'true', 'yes', 'on'}:
+        reason = 'service_off'
+    elif not classic and market_type == 'CRYPTO' and agent.get('account_memory') != 'true':
+        reason = 'account_off'
+    return {'reason': reason, 'read': not reason and bool(agent['memory_read_enabled']),
+            'write': not reason and bool(agent['memory_write_enabled'])}
+
+
 def _permission(connection, account_id, agent_key, capability, *, market_type="CRYPTO"):
-    engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account'),
-                              {'account':account_id}).scalar_one_or_none()
-    if engine=='CONFIG_DRIVEN':
-        if agent_key!='reflection' or os.getenv('GBRAIN_ENABLED','').lower() not in {'1','true','yes','on'}:
-            return False
-        return connection.execute(text(f"""
-            SELECT EXISTS(SELECT 1 FROM account_agent_configs
-              WHERE account_id=:account AND agent_key=:agent AND enabled AND memory_{capability}_enabled)
-        """),{'account':account_id,'agent':agent_key}).scalar_one()
-    if os.getenv('ADAPTIVE_MEMORY_ENABLED', '').strip().lower() not in {'1', 'true', 'yes', 'on'}:
-        return False
-    if market_type == 'US_EQUITY':
-        return connection.execute(text(f"""
-            SELECT EXISTS(SELECT 1 FROM account_agent_configs
-                WHERE account_id=:account AND agent_key=:agent AND enabled AND memory_{capability}_enabled)
-        """), {'account': account_id, 'agent': agent_key}).scalar_one()
-    return connection.execute(text(f'''
-        SELECT EXISTS (
-            SELECT 1 FROM adaptive_account_settings AS settings
-            JOIN account_agent_configs AS agent ON agent.account_id = settings.account_id
-            WHERE settings.account_id = :account_id AND settings.values ->> 'memory_enabled' = 'true'
-              AND agent.agent_key = :agent AND agent.enabled AND agent.memory_{capability}_enabled
-        )
-    '''), {'account_id': account_id, 'agent': agent_key}).scalar_one()
+    agent = connection.execute(text("""
+        SELECT a.engine_type, c.agent_key, c.enabled, c.memory_read_enabled, c.memory_write_enabled,
+               s.values->>'memory_enabled' AS account_memory
+        FROM account_agent_configs c JOIN accounts a ON a.id=c.account_id
+        LEFT JOIN adaptive_account_settings s ON s.account_id=a.id
+        WHERE c.account_id=:account AND c.agent_key=:agent AND a.market_type=:market
+    """), {'account': account_id, 'agent': agent_key, 'market': market_type}).mappings().one_or_none()
+    return bool(agent and role_memory_access(agent, market_type).get(capability))
+
 
 
 def _epoch(value):
@@ -156,14 +157,82 @@ def equity_holdout_memory_proof(result, request):
             'training_cutoff':window[1]}
 
 
+def crypto_holdout_memory(result, request):
+    proof = result.get('holdout') or {}
+    report = result.get('report') or {}
+    if (proof.get('exposure_reason') != 'CRYPTO_REFLECTION_HOLDOUT' or not independent_research_report(report)
+            or report.get('state') not in ('SUPPORTED', 'REJECTED') or not report.get('evaluation_id')
+            or report.get('validation_independence') != {**proof, 'state': 'EVALUATED', 'independent': True}
+            or report.get('windows', {}).get('oos') != [request.get('start'), request.get('end')]
+            or not proof.get('strategy_version_id') or not proof.get('validation_plan_hash')
+            or proof.get('definition_hash') != report.get('strategy_hash')
+            or proof.get('cost_model_hash') != report.get('cost_model_hash')
+            or proof.get('training_dataset_hash') == report.get('dataset_hash')
+            or any(report.get(key) != request.get(key) for key in ('symbol', 'market_source'))):
+        return None
+    metrics = report['segments']['oos']['metrics']
+    supported = report['state'] == 'SUPPORTED'
+    summary = (f"{request['symbol']} {report['state']}: {metrics['trade_count']} independent replay trades, "
+               f"net return {metrics['net_return']:.2%}, drawdown {metrics['max_drawdown']:.2%}, "
+               f"funding {report['funding_status']}. Simulated result only.")
+    return {'finding': summary, 'memory_layer': 'LONG_TERM' if supported else 'MEDIUM_TERM',
+            'strategy_hash': report['strategy_hash'], 'windows': report['windows'],
+            'cost_model_hash': report['cost_model_hash'], 'dataset_hash': report['dataset_hash'],
+            'evaluation_id': report['evaluation_id'], 'training_cutoff': request['end'],
+            'outcome': report['state'], 'counter_evidence': [] if supported else [summary]}
+
+
+def current_findings(rows):
+    """At the requested time, a newer failed holdout supersedes earlier support for this definition."""
+    rejected = {}
+    for row in rows:
+        key = row.payload.get('strategy_hash')
+        if key and row.payload.get('outcome') == 'REJECTED':
+            rejected[key] = max(rejected.get(key, 0), row.created_at)
+    return [row for row in rows if row.payload.get('outcome') == 'REJECTED'
+            or row.created_at > rejected.get(row.payload.get('strategy_hash'), -1)]
+
+
 def _proof(row, as_of, cutoff):
     payload = row.payload
     if not isinstance(payload, dict) or digest(payload) != row.content_hash or not _compact_finding(payload):
         return False
+    if payload.get('observation_kind') == 'ROLE_HYPOTHESIS':
+        finished = _epoch(row.get('cycle_finished'))
+        return (row.verification_status == 'PROVISIONAL' and row.strategy_version_id is None
+                and row.get('cycle_candidate') == payload and row.get('cycle_role') == payload.get('role')
+                and row.get('cycle_snapshot') == payload.get('snapshot_id')
+                and row.evidence_ref == 'cycle:' + str(payload.get('run_id'))
+                and row.market_source == payload.get('source') and row.symbol == payload.get('symbol')
+                and type(payload.get('market_asof')) is int and finished is not None
+                and payload['market_asof'] <= finished <= min(as_of, cutoff) and row.created_at <= cutoff
+                and payload.get('limitation') == 'NOT_INDEPENDENT_VALIDATION')
+    if payload.get('observation_kind') == 'NO_SELECTION':
+        report = row.get('outcome_report') or {}
+        receipt = row.get('outcome_reflection') or {}
+        reflection = receipt.get('reflection') or {}
+        return (row.verification_status == 'PROVISIONAL' and row.strategy_version_id is None
+                and row.get('outcome_cutoff') is not None and row.outcome_cutoff <= cutoff
+                and row.get('reflected_at') is not None and row.outcome_cutoff <= row.reflected_at <= as_of
+                and report.get('market_source') == row.market_source and report.get('symbol') == row.symbol
+                and report.get('event_id') == payload.get('target_id') and report.get('window_end') == row.outcome_cutoff
+                and receipt.get('outcome_hash') == payload.get('outcome_hash') == digest(report)
+                and reflection.get('evidence_origin') == 'SHADOW' and reflection.get('lesson') == payload.get('finding')
+                and digest(reflection) == payload.get('reflection_hash'))
     if row.research_state:
         dataset = (row.research_result or {}).get('dataset') or (row.research_result or {}).get('python_dataset') or {}
         closed = _epoch(row.research_finished)
         request = row.research_request or {}
+        if payload.get('observation_kind') == 'CRYPTO_HOLDOUT':
+            evidence = crypto_holdout_memory(row.research_result, request)
+            return (row.research_state == 'COMPLETED' and closed is not None and closed <= as_of
+                    and request.get('market_source') == row.market_source and request.get('symbol') == row.symbol
+                    and evidence is not None and evidence['training_cutoff'] <= cutoff
+                    and all(payload.get(key) == value for key, value in evidence.items())
+                    and row.strategy_version_id == row.research_result['holdout']['strategy_version_id']
+                    and ((evidence['outcome'] == 'REJECTED' and row.verification_status == 'PROVISIONAL')
+                         or (evidence['outcome'] == 'SUPPORTED' and row.verification_status == 'SUPPORTED'
+                             and row.verified_at is not None and row.verified_at <= as_of)))
         if payload.get('memory_layer') == 'LONG_TERM' and payload.get('market_type') == 'US_EQUITY':
             evidence = equity_holdout_memory_proof(row.research_result or {},request)
             return (row.research_state == 'COMPLETED' and closed is not None and closed <= as_of
@@ -197,6 +266,9 @@ def research_memory_layer(row):
     """Only an independently supported validation record can enter long-term research memory."""
     if row.get('verification_status') == 'SUPPORTED':
         if row.get('evaluation_state') == 'SUPPORTED' and independent_research_report(row.get('evaluation_report') or {}):
+            return 'LONG_TERM'
+        crypto = crypto_holdout_memory(row.get('research_result') or {}, row.get('research_request') or {})
+        if crypto and crypto['outcome'] == 'SUPPORTED':
             return 'LONG_TERM'
         if equity_holdout_memory_proof(row.get('research_result') or {},row.get('research_request') or {}):
             return 'LONG_TERM'
@@ -337,6 +409,53 @@ def bounded_recall(result, proof, budget_tokens=7000):
     return output
 
 
+def _evidence_rows(connection, params, versions=None):
+    """One point-in-time scope for research and trading role recall."""
+    return connection.execute(text('''
+            SELECT memory.*, cycle.agent_key AS cycle_role, cycle.finished_at AS cycle_finished,
+                   cycle.prompt_metadata->'memory_candidate' AS cycle_candidate, cycle.snapshot_id AS cycle_snapshot,
+                   outcome.report AS outcome_report, outcome.cutoff AS outcome_cutoff,
+                   reflection.payload AS outcome_reflection, reflection.available_at AS reflected_at, job.state AS research_state, job.finished_at AS research_finished,
+                   job.request AS research_request, job.result AS research_result,
+                   evaluation.state AS evaluation_state, evaluation.created_at AS evaluation_created, evaluation.report AS evaluation_report,
+                   evaluation.strategy_hash, evaluation.dataset_hash, evaluation.cost_model_hash
+            FROM adaptive_memory_records AS memory
+            LEFT JOIN adaptive_strategy_research_jobs AS job
+                ON memory.evidence_ref = 'research:' || job.id AND job.owner_id = :owner AND job.account_id = :account
+            LEFT JOIN adaptive_strategy_validation_runs AS evaluation
+                ON memory.evidence_ref = 'evaluation:' || evaluation.id AND evaluation.owner_id = :owner
+                   AND evaluation.strategy_version_id = memory.strategy_version_id
+            LEFT JOIN agent_runs cycle ON memory.evidence_ref LIKE 'cycle:%'
+                AND cycle.run_id=substr(memory.evidence_ref,7) AND cycle.account_id=memory.account_id
+                AND cycle.status='completed' AND cycle.prompt_metadata->>'memory_write_enabled'='true'
+            LEFT JOIN adaptive_outcome_evaluations outcome ON memory.evidence_ref='outcome:'||outcome.id
+                AND outcome.account_id=:account AND outcome.state='MATURED'
+            LEFT JOIN adaptive_engine_events reflection ON reflection.event_key='outcome-reflection:'||outcome.id
+                AND reflection.account_id=:account AND reflection.owner_id=:owner AND reflection.target_id=outcome.id
+                AND reflection.event_type='REFLECTION_COMPLETED' AND reflection.symbol=memory.symbol
+            WHERE memory.account_id = :account AND memory.engine_type = 'FACTOR_DRIVEN'
+                AND memory.scope = 'ACCOUNT_PRIVATE' AND memory.symbol = :symbol AND memory.market_source = :source
+                AND memory.created_at <= :as_of AND (memory.revoked_at IS NULL OR memory.revoked_at > :as_of)
+                AND (memory.expires_at IS NULL OR memory.expires_at > :as_of)
+                AND memory.entity=:entity AND memory.evidence_ref <> :exclude
+                AND (:research OR memory.strategy_version_id=ANY(:versions)
+                     OR (memory.strategy_version_id IS NULL AND (outcome.id IS NOT NULL OR job.id IS NOT NULL)))
+            ORDER BY memory.created_at DESC, memory.id
+        '''), dict(params, research=versions is None, versions=list(versions or ()),
+                      entity=_adaptive_entity(params['account']))).mappings().all()
+
+def evidence_context(row):
+    report = row.get('evaluation_report') or (row.get('research_result') or {}).get('report') or {}
+    independence = report.get('validation_independence') or {}
+    return {'origin': row.get('evidence_origin'), 'out_of_sample': report.get('out_of_sample'),
+            'independent': independence.get('independent'), 'selection_consumed': independence.get('selection_consumed'),
+            'scope': row.get('scope'), 'available_at': max(row.created_at, row.verified_at or 0),
+            'counter_evidence': [str(value)[:180] for value in (row.payload.get('counter_evidence') or [])[:3]],
+            'review_condition': (row.payload.get('proposed_research') or row.payload.get('invalidation') or '')[:300],
+            **({'usage': 'RESEARCH_HYPOTHESIS_ONLY', 'independent': False, 'role': row.payload.get('role'),
+                'source_decision': row.payload.get('memory_usage', [])} if row.evidence_ref.startswith('cycle:') else {})}
+
+
 def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, training_cutoff,
                            exclude_job_id=None, limit=5, topic=None, factors=(), question=None, budget_tokens=7000):
     as_of = min(as_of, int(time.time()))
@@ -349,25 +468,8 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         require_owned_account(account_id, owner_id, connection=connection)
         if not _permission(connection, account_id, 'research', 'read'):
             return {**empty, 'status': 'DISABLED'}
-        rows = connection.execute(text('''
-            SELECT memory.*, job.state AS research_state, job.finished_at AS research_finished,
-                   job.request AS research_request, job.result AS research_result,
-                   evaluation.state AS evaluation_state, evaluation.created_at AS evaluation_created, evaluation.report AS evaluation_report,
-                   evaluation.strategy_hash, evaluation.dataset_hash, evaluation.cost_model_hash
-            FROM adaptive_memory_records AS memory
-            LEFT JOIN adaptive_strategy_research_jobs AS job
-                ON memory.evidence_ref = 'research:' || job.id AND job.owner_id = :owner AND job.account_id = :account
-            LEFT JOIN adaptive_strategy_validation_runs AS evaluation
-                ON memory.evidence_ref = 'evaluation:' || evaluation.id AND evaluation.owner_id = :owner
-                   AND evaluation.strategy_version_id = memory.strategy_version_id
-            WHERE memory.account_id = :account AND memory.engine_type = 'FACTOR_DRIVEN'
-                AND memory.scope = 'ACCOUNT_PRIVATE' AND memory.symbol = :symbol AND memory.market_source = :source
-                AND memory.created_at <= :as_of AND memory.revoked_at IS NULL
-                AND (memory.expires_at IS NULL OR memory.expires_at > :as_of)
-                AND memory.evidence_ref <> :exclude
-            ORDER BY memory.created_at DESC, memory.id
-        '''), params).mappings().all()
-    proof = [row for row in rows if row.memory_type in MEMORY_TYPES and _proof(row, as_of, training_cutoff)]
+        rows = _evidence_rows(connection, params)
+    proof = current_findings([row for row in rows if row.memory_type in MEMORY_TYPES and _proof(row, as_of, training_cutoff)])
     if not proof:
         return {**empty, 'remote': 'LOCAL_PROOF_REQUIRED', 'status': 'EMPTY'}
     question = ' '.join(filter(None, (symbol, source, topic or '', *tuple(factors), question or '', 'research evidence findings')))
@@ -390,7 +492,7 @@ def recall_research_memory(owner_id, account_id, symbol, source, *, as_of, train
         identities.add(identity)
         items.append({'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
                       'finding': _compact_finding(row.payload), 'verification_status': row.verification_status,
-                      'memory_layer': research_memory_layer(row),
+                      'memory_layer': research_memory_layer(row), 'evidence': evidence_context(row),
                       'evidence_ref': row.evidence_ref, 'content_hash': row.content_hash,
                       'knowledge_available_at': row.created_at,
                       **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs','research_quality','execution_failure') if row.payload.get(key)})})
@@ -408,8 +510,11 @@ def _equity_memory_entity(owner_id, account_id, role, instrument_id):
 def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, training_cutoff, limit=5, question=None, budget_tokens=7000):
     as_of = min(as_of, int(time.time()))
     training_cutoff = min(training_cutoff, as_of)
-    entity = _equity_memory_entity(owner_id, account_id, role, instrument_id)
-    args = {'owner': owner_id, 'account': account_id, 'entity': entity, 'asof': as_of,
+    roles = ['research', 'reflection'] if role in ('analysis', 'decision') else [role]
+    if role == 'research':
+        roles.extend(['analysis', 'decision'])
+    entities = [_equity_memory_entity(owner_id, account_id, key, instrument_id) for key in roles]
+    args = {'owner': owner_id, 'account': account_id, 'roles': roles, 'entities': entities, 'asof': as_of,
             'instrument': instrument_id, 'role': role}
     empty = {'market_type': 'US_EQUITY', 'account_id': account_id, 'role': role, 'instrument_id': instrument_id,
              'knowledge_asof': as_of, 'training_cutoff': training_cutoff, 'items': [], 'shared_macro': []}
@@ -419,11 +524,16 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
         if not _permission(connection, account_id, role, 'read', market_type='US_EQUITY'):
             return {**empty, 'status': 'DISABLED'}
         rows = connection.execute(text("""
-            SELECT m.*, j.state AS research_state, j.finished_at AS research_finished,
+            SELECT m.*, cycle.agent_key AS cycle_role, cycle.finished_at AS cycle_finished,
+                   cycle.prompt_metadata->'memory_candidate' AS cycle_candidate, cycle.snapshot_id AS cycle_snapshot,
+                   j.state AS research_state, j.finished_at AS research_finished,
                    j.request AS research_request, j.result AS research_result, NULL AS evaluation_state,
                    e.payload AS reflection_evidence, e.available_at AS reflection_available_at,
                    row_to_json(p) AS reflection_plan
             FROM adaptive_memory_records m
+            LEFT JOIN agent_runs cycle ON m.evidence_ref LIKE 'cycle:%'
+                AND cycle.run_id=substr(m.evidence_ref,7) AND cycle.account_id=m.account_id
+                AND cycle.status='completed' AND cycle.prompt_metadata->>'memory_write_enabled'='true'
             LEFT JOIN adaptive_strategy_research_jobs j ON m.evidence_ref = 'research:' || j.id
                 AND j.account_id = :account AND j.owner_id = :owner
             LEFT JOIN adaptive_engine_events e ON m.evidence_ref = 'equity-reflection:' || e.id
@@ -432,10 +542,10 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
                 AND e.target_type = 'plan'
             LEFT JOIN adaptive_trading_plans p ON p.id = e.target_id AND p.account_id = e.account_id
                 AND p.market_type = 'US_EQUITY' AND p.execution_mode = 'SHADOW' AND p.state = 'CLOSED'
-            WHERE m.account_id = :account AND m.entity = :entity AND m.scope = 'ACCOUNT_PRIVATE'
+            WHERE m.account_id = :account AND m.entity = ANY(:entities) AND m.scope = 'ACCOUNT_PRIVATE'
                 AND m.payload->>'instrument_id' = :instrument AND m.payload->>'market_type' = 'US_EQUITY'
-                AND m.payload->>'role' = :role AND (j.id IS NOT NULL OR e.id IS NOT NULL)
-                AND m.created_at <= :asof AND m.revoked_at IS NULL
+                AND m.payload->>'role' = ANY(:roles) AND (j.id IS NOT NULL OR e.id IS NOT NULL OR cycle.run_id IS NOT NULL)
+                AND m.created_at <= :asof AND (m.revoked_at IS NULL OR m.revoked_at > :asof)
                 AND (m.expires_at IS NULL OR m.expires_at > :asof)
             ORDER BY m.created_at DESC, m.id
         """), args).mappings().all()
@@ -449,16 +559,18 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
                                  if fact.get('symbols') == ['_MACRO']
                                  and fact.get('available_at') is not None and fact['available_at'] <= as_of]
     proof = [row for row in rows if
-             (role == 'research' and (row.research_request or {}).get('instrument_id') == instrument_id
+             (row.payload.get('role') == 'research' and (row.research_request or {}).get('instrument_id') == instrument_id
               and _proof(row, as_of, training_cutoff))
-             or (role == 'reflection' and row.reflection_available_at is not None
+             or (role == 'research' and row.evidence_ref.startswith('cycle:') and _proof(row, as_of, training_cutoff))
+             or (row.payload.get('role') == 'reflection' and row.reflection_available_at is not None
                  and row.reflection_available_at <= training_cutoff
                  and _equity_reflection_proof(row.payload, row.reflection_evidence, instrument_id, row.reflection_plan)
                  and digest(row.payload) == row.content_hash)]
     ranks, remote, visibility = recall_linked_evidence(proof,question or 'Prior evidence for this equity instrument')
     ordered = sorted(proof, key=lambda row: (ranks.get(str(row.gbrain_id), len(ranks)), -row.created_at, row.id))
     items = [{'memory_id': row.id, 'gbrain_id': row.gbrain_id, 'type': row.memory_type,
-              'finding': row.payload['finding'], 'evidence_ref': row.evidence_ref,
+              'finding': row.payload['finding'][:600], 'evidence_ref': row.evidence_ref,
+              'content_hash': row.content_hash, 'evidence': evidence_context(row),
               'verification_status': row.verification_status, 'knowledge_available_at': row.created_at,
               'memory_layer': research_memory_layer(row),
               **({key:row.payload[key] for key in ('script_versions','source_failures','capability_refs') if row.payload.get(key)})}
@@ -769,7 +881,7 @@ def history_memory_classification(row, now):
         return None, 'EXPIRED'
     if row.created_at > now:
         return None, 'NOT_YET_AVAILABLE'
-    if row.research_state or row.evaluation_state:
+    if row.research_state or row.evaluation_state or (row.payload or {}).get('observation_kind') in ('NO_SELECTION', 'ROLE_HYPOTHESIS'):
         if row.memory_type in MEMORY_TYPES and _proof(row, now, now):
             return research_memory_layer(row), 'CURRENT'
         return None, 'EVIDENCE_UNCONFIRMED'
@@ -784,7 +896,11 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60,
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         market = require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         records = connection.execute(text('''
-            SELECT memory.id, memory.entity, memory.scope, memory.engine_type, memory.memory_type, memory.symbol, memory.market_source,
+            SELECT memory.id, memory.entity, memory.scope, memory.strategy_version_id, cycle.agent_key AS cycle_role, cycle.finished_at AS cycle_finished,
+                   cycle.prompt_metadata->'memory_candidate' AS cycle_candidate, cycle.snapshot_id AS cycle_snapshot,
+                   outcome.report AS outcome_report, outcome.cutoff AS outcome_cutoff,
+                   reflection.payload AS outcome_reflection, reflection.available_at AS reflected_at,
+                   memory.engine_type, memory.memory_type, memory.symbol, memory.market_source,
                    memory.evidence_ref, memory.evidence_origin, memory.verification_status, memory.content_hash,
                    memory.created_at, memory.verified_at, memory.revoked_at, memory.expires_at, memory.gbrain_id,
                    memory.payload ->> 'finding' AS finding, receipt.id AS receipt_id,
@@ -795,6 +911,14 @@ def read_quant_memory_history(owner_id, account_id, *, memory_id=None, limit=60,
                    receipt.status AS receipt_status, receipt.error_code AS receipt_error,receipt.operation AS receipt_operation,
                    receipt.payload -> 'delivery_receipt' ->> 'received_at' AS receipt_delivered_at
             FROM adaptive_memory_records AS memory
+            LEFT JOIN agent_runs cycle ON memory.evidence_ref LIKE 'cycle:%'
+                AND cycle.run_id=substr(memory.evidence_ref,7) AND cycle.account_id=memory.account_id
+                AND cycle.status='completed' AND cycle.prompt_metadata->>'memory_write_enabled'='true'
+            LEFT JOIN adaptive_outcome_evaluations outcome ON memory.evidence_ref='outcome:'||outcome.id
+                AND outcome.account_id=:account AND outcome.state='MATURED'
+            LEFT JOIN adaptive_engine_events reflection ON reflection.event_key='outcome-reflection:'||outcome.id
+                AND reflection.account_id=:account AND reflection.owner_id=:owner AND reflection.target_id=outcome.id
+                AND reflection.event_type='REFLECTION_COMPLETED' AND reflection.symbol=memory.symbol
             LEFT JOIN adaptive_strategy_research_jobs job ON memory.evidence_ref='research:'||job.id
                 AND job.account_id=:account AND job.owner_id=:owner
             LEFT JOIN adaptive_strategy_validation_runs evaluation ON memory.evidence_ref='evaluation:'||evaluation.id
@@ -925,6 +1049,14 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         if row is None or row.state not in RESEARCH_STATES or row.finished_at is None:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_NOT_MATURE'}
         result, request = row.result or {}, row.request or {}
+        if market == 'CRYPTO' and row.state == 'COMPLETED' and (evidence := crypto_holdout_memory(result, request)):
+            supported = evidence['outcome'] == 'SUPPORTED'
+            return _stage_memory(connection, owner_id, account_id, 'research:' + str(job_id),
+                'strategy_research_finding' if supported else 'strategy_failure_pattern', 'RESEARCH_EXPERIMENT',
+                request['symbol'], request['market_source'], {**evidence, 'research_job_id': str(job_id),
+                'observation_kind': 'CRYPTO_HOLDOUT', 'scope': 'ACCOUNT_PRIVATE', 'topic_key': request.get('topic_key')},
+                strategy_version_id=result['holdout']['strategy_version_id'],
+                verification_status='SUPPORTED' if supported else 'PROVISIONAL')
         dataset, conclusion = result.get('dataset') or result.get('python_dataset') or {}, result.get('conclusion')
         dataset_hash, cutoff = dataset.get('data_hash'), dataset.get('training_cutoff')
         summary = (conclusion.get('summary') or conclusion.get('conclusion')) if isinstance(conclusion, dict) else conclusion
@@ -1097,6 +1229,8 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
                            {'operation': f'openmausbot:outcome-memory:{account_id}:{outcome_id}'})
         row = connection.execute(text('''
             SELECT outcome.target_id, outcome.cutoff, outcome.horizon_seconds, outcome.report, e.symbol,
+                   source_event.event_type AS source_type, source_event.payload AS decision,
+                   reflection.payload AS receipt, reflection.available_at AS reflected_at,
                    COALESCE(plan.payload->>'market_source', source_event.payload->>'market_source') AS market_source,
                    COALESCE(plan.origin_strategy_version_id, source_event.payload->>'selected_version_id') AS version_id
             FROM adaptive_outcome_evaluations AS outcome
@@ -1111,17 +1245,43 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
                 AND source_event.id = outcome.target_id AND source_event.account_id = outcome.account_id
                 AND source_event.owner_id = :owner AND source_event.symbol = e.symbol
                 AND source_event.available_at < outcome.cutoff
+            LEFT JOIN adaptive_engine_events reflection ON reflection.event_key='outcome-reflection:'||outcome.id
+                AND reflection.owner_id=:owner AND reflection.account_id=:account AND reflection.symbol=e.symbol
+                AND reflection.target_id=outcome.id AND reflection.event_type='REFLECTION_COMPLETED'
+                AND reflection.available_at BETWEEN e.available_at AND :now
             WHERE outcome.id = :outcome AND outcome.account_id = :account AND outcome.state = 'MATURED'
                 AND outcome.horizon_seconds > 0 AND outcome.report->>'evidence_origin' = 'SHADOW'
             ORDER BY e.available_at, e.id LIMIT 1
         '''), params).mappings().one_or_none()
-        if row is None or row.version_id is None or row.report.get('interpretation') not in (
+        if row is None or row.report.get('interpretation') not in (
                 'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT', 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'):
             return {'status': 'UNAVAILABLE', 'reason': 'OUTCOME_PROOF_MISSING'}
         payload = {'finding': '成熟影子任务的市场观察，仅供研究复盘。', 'outcome_id': str(outcome_id),
                    'target_id': row.target_id, 'matured_at': row.cutoff, 'horizon_seconds': row.horizon_seconds,
                    'interpretation': row.report['interpretation'], 'outcome_hash': digest(row.report),
                    'scope': 'ACCOUNT_PRIVATE'}
+        if row.version_id is None:
+            receipt, decision = row.receipt or {}, row.decision or {}
+            reflection = receipt.get('reflection') or {}
+            if not (row.source_type == 'SHADOW_CYCLE_COMPLETED'
+                    and decision.get('reason') == 'NO_SELECTION' and decision.get('status') == 'WAIT'
+                    and row.report.get('event_id') == row.target_id and row.report.get('symbol') == row.symbol
+                    and row.report.get('window_end') == row.cutoff and row.report.get('market_source') == row.market_source
+                    and row.report.get('interpretation') == 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'
+                    and receipt.get('verification_status') == 'PROVISIONAL'
+                    and receipt.get('outcome_hash') == payload['outcome_hash']
+                    and reflection.get('evidence_origin') == 'SHADOW' and reflection.get('lesson')):
+                return {'status': 'UNAVAILABLE', 'reason': 'OBSERVATION_PROOF_MISSING'}
+            payload.update(finding=reflection['lesson'], observation_kind='NO_SELECTION',
+                           reflection_hash=digest(reflection), available_at=row.reflected_at,
+                           counter_evidence=reflection.get('counter_evidence', []),
+                           proposed_research=reflection.get('proposed_research'),
+                           fingerprint=decision.get('market_fingerprint'), pool_hash=decision.get('pool_hash'),
+                           market_type='CRYPTO', timeframe=decision.get('matching_timeframe'),
+                           window=[row.report.get('window_start'), row.cutoff], unit='return_ratio',
+                           limitation='NO_FILL_NOT_EXECUTABLE_PROFIT', memory_layer='MEDIUM_TERM')
+            return _stage_memory(connection, owner_id, account_id, 'outcome:' + str(outcome_id),
+                                 'factor_regime_insight', 'SHADOW', row.symbol, row.market_source, payload, ttl=2592000)
         return _stage_memory(connection, owner_id, account_id, 'outcome:' + str(outcome_id),
                              'strategy_lifecycle_lesson', 'SHADOW', row.symbol, row.market_source, payload,
                              strategy_version_id=row.version_id)
@@ -2282,6 +2442,8 @@ def deliver_pending_memory():
         remote_id = item.gbrain_id
         native = None
         agent = 'reflection' if item.evidence_ref.startswith(('outcome:', 'reflection:', 'equity-reflection:')) else 'research'
+        if item.evidence_ref.startswith('cycle:'):
+            agent = item.payload['role']
         if item.account_deleted or item.owner_active != 'true' or receipt_payload.get('owner_id') != item.current_owner_id:
             status, error = 'cancelled', 'MEMORY_OWNER_CHANGED'
         elif item.revoked_at is not None or item.expires_at is not None and item.expires_at <= int(time.time()):
@@ -2320,6 +2482,43 @@ def deliver_pending_memory():
             receipt_payload=_delivery_receipt(receipt_payload,remote_id,native=native)
         _finish_receipt(connection,item,status,error,receipt_payload)
     return True
+
+def recover_cycle_memory():
+    """Consume opt-in observations after the agent run commits, outside the order transaction."""
+    if os.getenv('ADAPTIVE_MEMORY_ENABLED','').lower() not in ('1','true','yes','on'):
+        return False
+    with _memory_write_engine().begin() as connection:
+        rows = connection.execute(text("""
+            SELECT a.id AS account_id, a.user_id AS owner, a.market_type, r.agent_key, r.run_id,
+                   r.prompt_metadata->'memory_candidate' AS candidate
+            FROM agent_runs r JOIN accounts a ON a.id=r.account_id AND NOT a.is_deleted
+            JOIN users u ON u.id=a.user_id AND u.is_active='true'
+            JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key=r.agent_key
+                 AND c.enabled AND c.memory_write_enabled
+            WHERE r.status='completed' AND r.agent_key IN ('analysis','decision')
+              AND r.finished_at BETWEEN timezone('UTC',now()) - interval '7 days' AND timezone('UTC',now())
+              AND r.prompt_metadata->>'memory_write_enabled'='true'
+              AND r.prompt_metadata->'memory_candidate'->>'execution_mode' IN ('LIVE','SHADOW')
+              AND r.prompt_metadata->'memory_candidate'->>'source' IS NOT NULL
+              AND r.prompt_metadata->'memory_candidate'->>'symbol' IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM adaptive_memory_records m
+                 WHERE m.account_id=r.account_id AND m.evidence_ref='cycle:'||r.run_id)
+            ORDER BY r.finished_at DESC LIMIT 12
+        """)).mappings().all()
+        for row in rows:
+            candidate = row.candidate
+            if (candidate.get('role') != row.agent_key or candidate.get('market_type') != row.market_type
+                    or not _permission(connection,row.account_id,row.agent_key,'write',market_type=row.market_type)):
+                continue
+            entity = (_equity_memory_entity(row.owner,row.account_id,row.agent_key,candidate['instrument_id'])
+                      if row.market_type == 'US_EQUITY' else None)
+            result = _stage_memory(connection,row.owner,row.account_id,'cycle:'+row.run_id,
+                'factor_regime_insight' if row.agent_key == 'analysis' else 'strategy_lifecycle_lesson',
+                candidate['execution_mode'],candidate['symbol'],candidate['source'],candidate,ttl=604800,entity=entity)
+            if result.get('status') == 'QUEUED':
+                return True
+    return False
+
 
 def recover_research_memory():
     """Recover the commit-to-memory gap without rerunning a research job or reviving revoked records."""
@@ -2411,9 +2610,14 @@ def recover_outcome_memory():
             LEFT JOIN adaptive_trading_plans plan ON e.event_type='OUTCOME_MATURED' AND plan.id=o.target_id AND plan.account_id=o.account_id
             LEFT JOIN adaptive_engine_events origin ON e.event_type='COUNTERFACTUAL_OUTCOME_MATURED' AND origin.id=o.target_id AND origin.account_id=o.account_id
             WHERE o.state='MATURED' AND o.cutoff<=:now AND o.report->>'evidence_origin'='SHADOW'
-              AND COALESCE(plan.origin_strategy_version_id,origin.payload->>'selected_version_id') IS NOT NULL
+              AND (COALESCE(plan.origin_strategy_version_id,origin.payload->>'selected_version_id') IS NOT NULL
+                   OR (origin.event_type='SHADOW_CYCLE_COMPLETED' AND origin.payload->>'reason'='NO_SELECTION'
+                       AND origin.payload->>'status'='WAIT' AND EXISTS (
+                       SELECT 1 FROM adaptive_engine_events r WHERE r.event_key='outcome-reflection:'||o.id
+                         AND r.owner_id=a.user_id AND r.account_id=o.account_id AND r.event_type='REFLECTION_COMPLETED'
+                         AND r.payload->'reflection'->>'lesson' IS NOT NULL)))
               AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=o.account_id AND m.evidence_ref='outcome:'||o.id)
-            ORDER BY o.cutoff,o.id LIMIT 20
+            ORDER BY o.cutoff DESC,o.id LIMIT 20
         """),{'now':int(time.time())}).mappings().all()
     for row in rows:
         if publish_outcome_memory(row['owner'],row['account_id'],row['id']).get('status')=='QUEUED':

@@ -568,6 +568,10 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** the message this one follows; null = thread root. */
   parentId?: string | null;
   /** Optional flat reply reference for an inline quote. */
+  /** Source of an explicit same-content retry. No authority is inherited. */
+  retryOf?: string;
+  /** A professional task projection. The original protocol is retained with its receipt. */
+  professionalLine?: "request" | "result";
   replyToId?: string;
   /** Stable client identity for at-most-once chat POST retries. */
   sendId?: string;

@@ -1,3 +1,4 @@
+import { formatQuantState, qtr } from "./quant-ui";
 import { ResearchEvidence } from "./ResearchEvidence";
 import { useRef, useState } from "react";
 import type { QuantAccount } from "../../../shared/quant-market";
@@ -5,12 +6,10 @@ import type { QuantStrategyResearchDetail, QuantStrategyResearchJob, QuantStrate
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import { quantAccountId } from "./location";
 import { PythonLaboratory } from "./PythonLaboratory";
 import { QuantCampaignPanel } from "./QuantCampaignPanel";
 import { ClassicBacktestPanel } from "./ClassicBacktestPanel";
 
-const ACCOUNTS = ["accounts"] as const;
 const ITEMS = ["items"] as const;
 const DETAILS = ["steps", "experiments", "candidates"] as const;
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
@@ -30,29 +29,29 @@ type ResearchSchedule = {
   };
 };
 
-export function StrategyResearchHistory({ revision }: { revision: number }) {
-  const [accountId, setAccountId] = useState(quantAccountId);
-  const [jobId, setJobId] = useState("");
+export function StrategyResearchHistory({ revision, account, initialJobId }: { revision: number; account?: QuantAccount; initialJobId?: string }) {
+  const [jobId, setJobId] = useState(initialJobId ?? "");
+  const [offset, setOffset] = useState(0);
   const [localRevision, refresh] = useState(0);
   const [jobAction, setJobAction] = useState("");
   const [sendingJobAction, setSendingJobAction] = useState(false);
   const [showPython, setShowPython] = useState(false);
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [showClassic, setShowClassic] = useState(false);
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
-  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const scope = account ? { account_id: String(account.id) } : null;
-  const jobs = useQuantQuery<{ items: QuantStrategyResearchJob[] }>(
-    scope ? "/api/quant/strategy/research-jobs?" + new URLSearchParams(scope) : null, revision + localRevision, ITEMS, 5_000);
+  const jobs = useQuantQuery<{ items: QuantStrategyResearchJob[]; has_more: boolean }>(
+    scope ? "/api/quant/strategy/research-jobs?" + new URLSearchParams({ ...scope, offset: String(offset), limit: "30" }) : null, revision + localRevision, ITEMS, 5_000);
   const scheduleQuery = useQuantQuery<{ items: ResearchSchedule[] }>(
     scope ? "/api/quant/strategy/research-schedule?" + new URLSearchParams(scope) : null, revision + localRevision, ITEMS, 15_000);
   const schedule = scheduleQuery?.data?.items[0];
-  const selected = jobs?.data?.items.find((item) => item.id === jobId) ?? jobs?.data?.items[0];
+  const listed = jobId ? jobs?.data?.items.find((item) => item.id === jobId) : jobs?.data?.items[0];
+  const currentId = jobId || listed?.id;
   const detail = useQuantQuery<QuantStrategyResearchDetail>(
-    scope && selected ? "/api/quant/strategy/research-job?" + new URLSearchParams({ ...scope, job_id: selected.id }) : null,
+    scope && currentId ? "/api/quant/strategy/research-job?" + new URLSearchParams({ ...scope, job_id: currentId }) : null,
     revision + localRevision, DETAILS, 5_000);
   const data = detail?.data;
-  const error = accounts?.error ?? jobs?.error ?? detail?.error;
+  const selected = listed ?? data;
+  const error = jobs?.error ?? detail?.error;
   const format = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
   const numbers = new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: 4 });
   const percent = new Intl.NumberFormat(intlLocale(), { style: "percent", maximumFractionDigits: 3 });
@@ -76,24 +75,27 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
 
   return <div className="space-y-3 text-sm">
     <div className="flex flex-wrap gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("quant.account")}
-        <select className={CONTROL} value={account?.id ?? ""} disabled={!account}
-          onChange={(event) => { setAccountId(event.target.value); setJobId(""); }}>
-          {!account && <option value="">—</option>}
-          {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("strategy.researchJob")}
         <select className={CONTROL + " max-w-full"} value={selected?.id ?? ""} disabled={!selected}
           onChange={(event) => setJobId(event.target.value)}>
           {!selected && <option value="">—</option>}
+          {data && !listed && <option value={data.id}>{date(data.created_at)} · {data.symbol ?? data.kind} · {formatQuantState(data.state)}</option>}
           {jobs?.data?.items.map((item) => <option key={item.id} value={item.id}>
-            {date(item.created_at)} · {item.symbol ?? item.kind} · {item.state}
+            {date(item.created_at)} · {item.symbol ?? item.kind} · {formatQuantState(item.state)}
           </option>)}
         </select>
       </label>
     </div>
+    {(!!offset || jobs?.data?.has_more) && <nav className="flex items-center gap-2" aria-label={t("strategy.researchHistory")}>
+      <button className={CONTROL} type="button" disabled={!offset} onClick={() => { setOffset(offset - 30); setJobId(""); }}>{qtr("Newer", "较新")}</button>
+      <span>{offset + 1}–{offset + (jobs?.data?.items.length ?? 0)}</span>
+      <button className={CONTROL} type="button" disabled={!jobs?.data?.has_more} onClick={() => { setOffset(offset + 30); setJobId(""); }}>{qtr("Older", "更早")}</button>
+    </nav>}
+    {jobId && jobs?.data && !selected && <button type="button" className={CONTROL} onClick={() => setJobId("")}> {t("strategy.researchHistory")} · {t("quant.refresh")}</button>}
     {error && <p role="alert" className="text-danger">{error}</p>}
+    <details className="rounded-lg border border-hairline p-3">
+      <summary className="cursor-pointer py-1 font-medium">{t("strategy.schedule")} · {schedule?.enabled ? t("strategy.scheduleEnabled") : schedule ? t("strategy.schedulePaused") : qtr("Configure", "设置")}</summary>
+      <div className="mt-3 space-y-3">
     {scheduleQuery?.error && <p role="alert" className="text-danger">{scheduleQuery.error}</p>}
     {schedule && <div className="rounded-lg border border-hairline p-3">
       <h4 className="font-medium">{t("strategy.schedule")}</h4>
@@ -126,9 +128,11 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
       <summary className="cursor-pointer font-medium">{t("classic.title")}</summary>
       {showClassic && <ClassicBacktestPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
     </details>}
-    {!error && (!accounts || (account && !jobs) || (selected && !detail)) &&
+      </div>
+    </details>
+    {!error && ((account && !jobs) || (currentId && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
-    {!error && accounts?.data?.accounts.length === 0 && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
+    {!error && !account && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
     {!error && jobs?.data?.items.length === 0 && <p className="text-ink-secondary">{t("strategy.noResearchJobs")}</p>}
     {account && <ResearchWindowPreview key={account.id} accountId={account.id} submitted={(id) => {
       setJobId(id);
@@ -141,9 +145,34 @@ export function StrategyResearchHistory({ revision }: { revision: number }) {
       onClick={() => void updateJob("resume")}>{t("strategy.resumeJob")}</button>}
     {jobAction && <p role="status">{jobAction}</p>}
     {data && <>
-      <p className="break-words" translate="no">
-        {[data.symbol, data.market_source, data.research_mode, data.state, data.phase, data.conclusion, data.error_code].filter(Boolean).join(" · ")}
-      </p>
+      <div className="space-y-1">
+        <h4 className="font-semibold">{data.symbol} · {formatQuantState(data.state)} · {date(data.created_at)}</h4>
+        <p className="text-ink-secondary">{[data.market_source, data.research_mode, data.phase, data.conclusion].filter(Boolean).map(v => formatQuantState(v)).join(" · ")}</p>
+        {data.error_code && <p role="alert" className="break-words text-danger">{formatQuantState(data.error_code)}</p>}
+      </div>
+      {data.reflection && <section className="space-y-2 rounded-lg border border-hairline p-3">
+        <h4 className="font-semibold">{qtr("Question from reflection", "复盘提出的问题")}</h4>
+        <p>{data.reflection.question}</p>
+        <p className="text-xs text-ink-secondary">{qtr("Training cutoff", "训练截止")} · {format.format(data.reflection.training_cutoff * 1000)} · {data.reflection.experiment_key.slice(0, 12)}</p>
+        {data.reflection.counter_evidence?.map((line, i) => <p key={i}>{qtr("Counter-evidence", "反证")} · {line}</p>)}
+        {!data.reflection.evidence.length && <p>{data.reflection.next === "KEEP_NEGATIVE_RESULT" ? qtr("Negative result retained", "已保留未通过的结果") :
+          data.reflection.next === "CHECK_INPUT_OR_RESUME" ? qtr("Review the failed step", "检查失败步骤和输入") : qtr("Independent evidence pending", "尚无独立验证证据")}</p>}
+        {data.reflection.holdout && !data.reflection.evidence.length && <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+          {data.reflection.holdout.end && <span>{qtr("Earliest review", "最早可复核")} · {format.format(data.reflection.holdout.end * 1000)}</span>}
+          <span>{({
+            WINDOW_ALREADY_RESERVED: qtr("Another study reserved this period", "该时段已被其他研究预留"),
+            COST_OR_BASELINE_UNAVAILABLE: qtr("Check cost and baseline data", "需补齐成本或基线资料"),
+            WINDOW_USED_FOR_SELECTION: qtr("Period used for selection", "该时段已参与筛选"),
+            INCOMPLETE_COSTS: qtr("Funding data incomplete", "资金费数据不完整"),
+            NO_OBSERVED_TRADES: qtr("No simulated fills", "回放无成交样本"),
+            PENDING: qtr("Waiting for new data", "等待新数据"),
+          } as Record<string, string>)[data.reflection.holdout.reason ?? data.reflection.holdout.state] ?? data.reflection.holdout.reason ?? data.reflection.holdout.state}</span>
+          {data.reflection.holdout.job_id && <button type="button" className={CONTROL} onClick={() => setJobId(data.reflection!.holdout!.job_id!)}>{qtr("View validation", "查看验证任务")}</button>}
+        </div>}
+        {data.reflection.evidence.map(row => <button key={row.evaluation_id} type="button" className={CONTROL} onClick={() => setJobId(row.job_id)}>
+          {formatQuantState(row.state)} · {row.window.map(value => format.format(value * 1000)).join(" – ")}
+        </button>)}
+      </section>}
       {data.bot_origin&&<p className="break-all text-xs text-ink-secondary">{t("quant.taskOrigin")} · {data.bot_origin.bot_id} / {data.bot_origin.thread_id}</p>}
       {data.usage && <p className="tabular-nums">
         {t("strategy.chargedTokens")} · {numbers.format(data.usage.budget_tokens_charged)}

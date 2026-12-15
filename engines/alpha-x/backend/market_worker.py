@@ -17,6 +17,7 @@ from services.collection_jobs import (
     collection_controls,
     configured_symbols,
     process_backfill,
+    repair_closed_minutes,
 )
 
 
@@ -46,11 +47,13 @@ def collect_recent(source, symbols, collector):
     write_cache(f'market:collector:mainnet:{source}', {'observed_at': int(time.time()), 'symbols': outcomes}, 180)
 
 
-def process_collection_jobs(source):
+def process_collection_jobs(source, repair=False):
     for venue in SOURCES:
         if venue != source:
             process_backfill(venue, retention_only=True)
     process_backfill(source)
+    if repair:
+        repair_closed_minutes(source, int(time.time()))
 
 
 def main():
@@ -75,6 +78,7 @@ def main():
         configuration = (None, ())
         collector = None
         last_minute = None
+        last_repair = None
         controls = {"CRYPTO": True, "US_EQUITY": True}
         try:
             while not stopped.is_set():
@@ -132,7 +136,11 @@ def main():
                 try:
                     source = get_primary_source()
                     if active_backfill is None:
-                        active_backfill = executor.submit(process_collection_jobs, source)
+                        window = (source, int(time.time()) // 900)
+                        repair = crypto_automatic and window != last_repair
+                        active_backfill = executor.submit(process_collection_jobs, source, repair)
+                        if repair:
+                            last_repair = window
                     minute = int(time.time()) // 60
                     if crypto_automatic and (source, minute) != last_minute and not (
                             stream_stop.is_set() and stream is not None and not stream.done()):

@@ -596,6 +596,25 @@ export class RuntimeCoordinator implements Coordinator {
     return threads;
   }
 
+  mapEvents(since: number) {
+    this.ready();
+    const events: ReturnType<NonNullable<Coordinator["mapEvents"]>> = [];
+    for (const row of this.store.all({ openSince: since })) {
+      if (!row.parentId) continue;
+      const parent = this.store.get(row.parentId);
+      if (!parent) continue;
+      const destination = row.assignee.destination;
+      events.push({
+        sourceBotId: parent.assignee.botId, sourceThreadId: parent.assignee.destination.threadId,
+        targetBotId: row.assignee.botId, threadId: destination.threadId, groupId: destination.groupId,
+        assignmentId: row.id, parentId: row.parentId, phase: row.status, changedAt: row.finishedAt ?? row.lastActivityAt,
+        attempts: row.executions, outcome: row.outcome, state: row.status === "running" ? "running" : "queued",
+        plannedModel: row.evidence?.plannedModel, actualModel: row.evidence?.actualModel,
+      });
+    }
+    return events.sort((a,b) => b.changedAt - a.changedAt);
+  }
+
   liveEdges(): LiveHandoffEdge[] {
     this.ready();
     return this.runtime.liveEdges().map(edge => ({

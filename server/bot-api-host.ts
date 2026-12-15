@@ -27,7 +27,7 @@ import { parseJson, schemaIssue, type JsonValue } from "./schema.ts";
 import type { Message, Store, TaskRecord } from "./store.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PROFESSIONAL_TASK_MAX_BODY_BYTES, professionalTaskSchema, prepareProfessionalTask,
-  professionalDigest, professionalReceipt, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
+  professionalDigest, professionalReceipt, professionalTitle, professionalSummary, professionalModelSelection, type ProfessionalBindings, type ProfessionalTaskRecord, type ProfessionalInferenceInput, type ProfessionalInferenceResult } from "./professional-task.ts";
 import type { ModelSelection } from "./contracts.ts";
 import { bearerSecret, header, json, readRawBody, type IngressDoor } from "./webhook-ingress.ts";
 import { ATTACHMENTS_DIR, deleteAttachment, saveImageUpload } from "./attachments.ts";
@@ -67,7 +67,7 @@ export interface BotApiTurnOptions {
 }
 
 export interface BotApiHostDeps {
-  store: Pick<Store, "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf">;
+  store: Pick<Store, "bot" | "tasks" | "taskByThread" | "createTask" | "patchTask" | "appendMessage" | "messagesFor" | "onChange" | "branchMessage" | "activeLeaf" | "setActiveLeaf"> & Partial<Pick<Store, "patchMessage">>;
   startTurn(botId: string, text: string, opts: BotApiTurnOptions): Promise<unknown>;
   threadBusy(botId: string, threadId: string): boolean;
   /** Whether a new turn would start now, before anything is written. */
@@ -460,7 +460,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
     let prepared: ReturnType<typeof prepareProfessionalTask>;
     try {
-      prepared = prepareProfessionalTask(request, binding);
+      const history = binding?.[request.complexity].execution_mode === "direct"
+        ? deps.store.tasks(botId).flatMap(task => task.professionalTask ? [task.professionalTask] : []) : [];
+      prepared = prepareProfessionalTask(request, binding, history);
     } catch (error) {
       const code = z.object({ professionalCode: z.string() }).safeParse(error);
       return json(res, code.success ? statusOf(error) : 400, { error: code.success ? code.data.professionalCode : "professional_invalid_request" });
@@ -472,7 +474,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (!deps.canStart(botId, "") || pendingFor(botId) >= BOT_API_MAX_PENDING) return json(res, 409, { error: "professional_bot_busy" });
     if (!manager.admit(botId)) return json(res, 429, { error: "professional_rate_limited" });
 
-    const task = deps.store.createTask(botId, request.role + " " + request.task_id, false, undefined, undefined,
+    const task = deps.store.createTask(botId, professionalTitle(request), false, undefined, undefined,
       plan && !serviceResearch && plan.agentSelection.instanceId === plan.selection?.instanceId ? undefined : "ask", prepared.record.selection, undefined, created => deps.opened?.(created.threadId));
     if (!task) return json(res, 404, { error: "professional_bot_not_found" });
     const thread = task.threadId;
@@ -492,13 +494,16 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       modelSelection: prepared.record.selection, professionalTask: prepared.record });
     professionalStarting.add(thread);
     markRunning(botId, thread, true);
-    const settle = (ok: boolean, text: string) => {
+    const settle = (ok: boolean, text: string, failure?: unknown) => {
       professionalStarting.delete(thread);
       markRunning(botId, thread, false);
       const current = deps.store.taskByThread(botId, thread)?.professionalTask;
       if (!current || current.state !== "running" || pendingCard(deps.store.messagesFor(thread))) return;
       const next = { ...current, state: "failed" as ProfessionalTaskRecord["state"] };
-      if (!ok) next.error = "professional_execution_failed";
+      if (!ok) {
+        next.error = "professional_execution_failed";
+        if (failure instanceof Error) next.errorDetail = redactSecretsInText(failure.message).slice(0, 360);
+      }
       else if (current.routedModel && current.routedModel !== current.selection.model) next.error = "professional_routed_model_mismatch";
       else {
         try {
@@ -510,10 +515,14 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         }
       }
       deps.store.patchTask(botId, thread, { professionalTask: next });
+      const result = deps.store.messagesFor(thread).findLast(m => m.role === "bot" && m.kind === "text" && m.text?.trim() === text.trim());
+      const summary = { professionalLine: "result" as const, text: withoutAttachmentTags(professionalSummary(next)) };
+      if (result && deps.store.patchMessage) deps.store.patchMessage(thread, result.id, summary);
+      else deps.store.appendMessage(thread, { role: "bot", kind: "text", ...summary });
     };
     if (direct) {
       try {
-        deps.store.appendMessage(thread, { role: "user", kind: "text", text: withoutAttachmentTags(prepared.prompt), via: "api" });
+        deps.store.appendMessage(thread, { role: "user", kind: "text", text: professionalTitle(request), professionalLine: "request", via: "api" });
         const tier = binding[request.complexity];
         void deps.professional!.runDirect!(botId, thread, prepared.record.selection, {
           model: request.expected_model,
@@ -521,7 +530,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
             ? [{ role: "system", content: "Authorized quant scope: " + JSON.stringify(request.scope) }, ...request.messages]
             : request.messages,
           responseSchema: request.response_schema,
-          outputReserveTokens: request.output_reserve_tokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
+          outputReserveTokens: prepared.record.budget.outputReserveTokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
           reasoningEffort: tier.variant ?? tier.reasoning_effort,
         }).then(result => {
           const current = deps.store.taskByThread(botId, thread)?.professionalTask;
@@ -535,7 +544,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
             usageScope: result.usageScope, providerTurnCount: result.providerTurnCount,
             state: "failed",
           };
-          if (result.error) next.error = result.error;
+          if (result.error) {
+            next.error = result.error;
+            if (result.errorDetail) next.errorDetail = redactSecretsInText(result.errorDetail).slice(0, 360);
+          }
           else {
             try {
               next.result = prepared.validateReply(redactSecretsInText(result.text));
@@ -546,10 +558,8 @@ export function createBotApiHost(deps: BotApiHostDeps) {
             }
           }
           deps.store.patchTask(botId, thread, { professionalTask: next });
-          if (next.state === "completed") {
-            deps.store.appendMessage(thread, { role: "bot", kind: "text", text: redactSecretsInText(result.text) });
-          }
-        }).catch(() => settle(false, "")).finally(() => {
+          deps.store.appendMessage(thread, { role: "bot", kind: "text", professionalLine: "result", text: withoutAttachmentTags(professionalSummary(next)) });
+        }).catch((error) => settle(false, "", error)).finally(() => {
           professionalStarting.delete(thread);
           markRunning(botId, thread, false);
         });
@@ -564,7 +574,7 @@ export function createBotApiHost(deps: BotApiHostDeps) {
         ...(previousCode !== undefined ? ["The verified prior source is already present as research.py. Correct or extend it using the supplied experiment failure evidence; do not overwrite the frozen dataset."] : []),
         prepared.prompt,
       ].join("\n") : prepared.prompt);
-      const userMessage = deps.store.appendMessage(thread, { role: "user", kind: "text", text: message, via: "api", ...(plan && !serviceResearch ? { apiAsOwner: true as const } : {}) });
+      const userMessage = deps.store.appendMessage(thread, { role: "user", kind: "text", text: professionalTitle(request), professionalLine: "request", via: "api", ...(plan && !serviceResearch ? { apiAsOwner: true as const } : {}) });
       await deps.startTurn(botId, plan ? serviceResearch ? message : botApiOwnerPrompt(message) : botApiPrompt(message, Date.now()), {
         threadId: thread, automationSource: "api", unattended: true, userMessage,
         onSettled: outcome => queueMicrotask(() => settle(outcome.ok, outcome.text)),

@@ -110,7 +110,7 @@ type Waiting =
 
 export interface AutomationReportDeps {
   store: Pick<Store, "activePath" | "appendMessage" | "bot" | "botByThread" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
-  routines(): Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> | null;
+  routines(): (Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> & Partial<Pick<RoutineManager, "reportSuppressed">>) | null;
   /** A turn runs or settles in this conversation. */
   busy(botId: string, threadId: string): boolean;
   /** After a line this conversation's session did not write: it reaches the next turn. The chat is marked unread here. */
@@ -272,6 +272,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
   /** False while the chat it goes to is busy. */
   const write = (line: Waiting): boolean => {
     const { run } = line;
+    if (deps.routines()?.reportSuppressed?.(run)) {
+      if (line.kind !== "card") deps.routines()?.noteReport(run.id, { state: "quiet" });
+      return true;
+    }
     const target = destination(run);
     if (!target) {
       if (line.kind !== "card") deps.routines()?.noteReport(run.id, undefined);

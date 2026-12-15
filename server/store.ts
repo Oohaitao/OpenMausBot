@@ -1208,6 +1208,10 @@ export class Store {
       text,
       parentId: source.parentId ?? null,
       replyToId: source.replyToId,
+      ...(source.text?.trim() === text.trim() ? {
+        retryOf: source.id,
+        ...(source.via !== "api" && source.attachments?.length ? { attachments: source.attachments } : {}),
+      } : {}),
       ...(source.reaction && source.text === text ? { reaction: source.reaction } : {}),
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
       ...(source.automated === true && source.text?.trim() === text.trim() ? { automated: true, ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),

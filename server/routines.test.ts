@@ -135,6 +135,27 @@ describe("bounded scheduled overlap and run health", () => {
     eventId: "done", provider: "fake", threadId, createdAt: new Date().toISOString(), type: "turn.completed", ok, ...(ok ? {} : { stopReason: "refusal" }),
   });
 
+  it("keeps a correction across lanes and reboot without cancelling next week's reminder", async () => {
+    const h = harness(start);
+    const routine = h.manager.create({ ...input(), botIds: ["maus-1", "maus-2"] });
+    const due = routine.nextRunAt!;
+    await h.manager.resolveOccurrence(routine.id, routine.botId, due, "completed");
+    const restarted = new RoutineManager(h.options);
+    h.setNow(due);
+    await restarted.tick();
+    expect(h.started).toHaveLength(0);
+    const next = restarted.listRoutines()[0].nextRunAt!;
+    expect(next).toBeGreaterThan(due);
+    h.setNow(next);
+    await restarted.tick();
+    expect(h.started.map(turn => turn.botId).sort()).toEqual(["maus-1", "maus-2"]);
+    await restarted.resolveOccurrence(routine.id, routine.botId, next, "completed");
+    expect(restarted.listRuns().every(run => restarted.reportSuppressed(run))).toBe(true);
+    await restarted.resolveOccurrence(routine.id, routine.botId, next, "reopened");
+    expect(new RoutineManager(h.options).listRuns()[0]).toMatchObject({ resolution: "reopened" });
+    expect(h.started).toHaveLength(2);
+  });
+
   it.each<RoutineSchedule>([
     input().schedule,
     { type: "cron", expression: "*/5 * * * *", timeZone: "UTC" },

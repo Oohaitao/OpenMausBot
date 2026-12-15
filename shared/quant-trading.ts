@@ -173,6 +173,7 @@ export interface TradingTrader {
   agents: {
     id: number; agent_key: string; enabled: boolean; timeout_seconds: number; max_retries: number;
     memory_read_enabled?:boolean;memory_write_enabled?:boolean;
+    memory_access?: { read:boolean; write:boolean; reason: 'unsupported' | 'role_off' | 'service_off' | 'account_off' | null };
     model_bindings: { model_key: string; display_name: string | null; enabled: boolean }[];
   }[];
   bindings: TradingBinding[];

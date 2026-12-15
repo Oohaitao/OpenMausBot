@@ -22,7 +22,27 @@ class TradeIntentOutput(RecordedIntent):
     memory_refs: list[Annotated[str, Field(max_length=160)]] = Field(default_factory=list, max_length=8)
 
 
-class ThesisUpdate(Strict):
+class MemoryUse(Strict):
+    memory_id: str = Field(min_length=1, max_length=160)
+    use: Literal['cited', 'adopted', 'rejected']
+    affected: str = Field(min_length=1, max_length=180)
+    reason: str = Field(min_length=1, max_length=240)
+    counter_evidence: list[Annotated[str, Field(max_length=180)]] = Field(default_factory=list, max_length=3)
+    review_after: StrictInt | None = None
+
+
+class MarketObservation(Strict):
+    finding: str = Field(min_length=1, max_length=360)
+    counter_evidence: list[Annotated[str, Field(max_length=180)]] = Field(min_length=1, max_length=3)
+    invalidation: str = Field(min_length=1, max_length=180)
+
+
+class WithMemoryUse(Strict):
+    memory_usage: list[MemoryUse] = Field(default_factory=list, max_length=6)
+
+
+class ThesisUpdate(WithMemoryUse):
+    observation: MarketObservation | None = None
     action: Literal['CREATE', 'KEEP', 'REINFORCE', 'WEAKEN', 'REVISE', 'INVALIDATE']
     summary: str = Field(min_length=1, max_length=1200)
     supporting_evidence: list[str] = Field(default_factory=list, max_length=12)
@@ -40,7 +60,7 @@ class PoolBatchComparison(ThesisUpdate):
     ranked_strategy_version_ids: list[str]
 
 
-class PlanDecision(Strict):
+class PlanDecision(WithMemoryUse):
     strategy_version_id: str
     plan_action: Literal['PROPOSE_ENTRY', 'ADD_POSITION', 'REDUCE_POSITION', 'KEEP_POSITION',
         'MOVE_STOP', 'ADJUST_TAKE_PROFIT', 'CANCEL_PENDING_ENTRY', 'EXIT_POSITION', 'WAIT']
@@ -205,6 +225,7 @@ class CandidateActionOutput(CandidateAction):
 
 
 class DecisionEnvelopeOutput(DecisionEnvelope):
+    memory_usage: list[MemoryUse] = Field(default_factory=list, max_length=6)
     intent: TradeIntentOutput
     candidate_actions: list[CandidateActionOutput] = Field(min_length=2, max_length=4)
 

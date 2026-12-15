@@ -93,42 +93,42 @@ const FULL = "skills+shared+voice+x+team+images+hosting+video";
  * either: lock a saving in by lowering the number. A Chief's list is longer
  * than another bot's only by the Chief-only names in find_tool's description. */
 const BUDGET_BASELINE: Record<string, number> = {
-  "default": 18977,
-  "voice": 19383,
-  "shared": 19017,
-  "shared+voice": 19423,
-  "skills": 22981,
-  "skills+voice": 23736,
-  "skills+shared": 23021,
-  "skills+shared+voice": 23776,
-  "non-chief": 18860,
-  "voice+non-chief": 19266,
-  "shared+non-chief": 18900,
-  "shared+voice+non-chief": 19306,
-  "skills+non-chief": 22476,
-  "skills+voice+non-chief": 23231,
-  "skills+shared+non-chief": 22516,
-  "skills+shared+voice+non-chief": 23271,
-  "skills+shared+voice+cloud-home": 23792,
-  "skills+shared+voice+non-chief+cloud-home": 23287,
-  "skills+shared+voice+x": 23837,
-  "skills+shared+voice+x+team": 23837,
-  "default+legacy-switches": 18977,
-  "default+mausbot": 19029,
-  "skills+shared+voice+mausbot": 23828,
-  "default+no-computer-pick": 17765,
-  "default+room": 17663,
-  "non-chief+room": 17546,
-  "skills+shared+voice+x+team+images": 23865,
-  "default+images": 19005,
-  "skills+shared+voice+x+team+images+hosting": 25184,
-  "default+hosting": 19865,
-  "skills+shared+voice+x+team+images+hosting+video": 25200,
-  "default+video": 18937,
-  "default+tools-off": 17103,
-  "skills+shared+voice+x+team+board": 23874,
-  "default+room+board": 17700,
-  "skills+teammates-off": 22593,
+  "default": 6764,
+  "voice": 7519,
+  "shared": 6804,
+  "shared+voice": 7559,
+  "skills": 6791,
+  "skills+voice": 7546,
+  "skills+shared": 6831,
+  "skills+shared+voice": 7586,
+  "non-chief": 6647,
+  "voice+non-chief": 7402,
+  "shared+non-chief": 6687,
+  "shared+voice+non-chief": 7442,
+  "skills+non-chief": 6674,
+  "skills+voice+non-chief": 7429,
+  "skills+shared+non-chief": 6714,
+  "skills+shared+voice+non-chief": 7469,
+  "skills+shared+voice+cloud-home": 7595,
+  "skills+shared+voice+non-chief+cloud-home": 7478,
+  "skills+shared+voice+x": 7647,
+  "skills+shared+voice+x+team": 7647,
+  "default+legacy-switches": 6764,
+  "default+mausbot": 6816,
+  "skills+shared+voice+mausbot": 7638,
+  "default+no-computer-pick": 6747,
+  "default+room": 6645,
+  "non-chief+room": 6528,
+  "skills+shared+voice+x+team+images": 7675,
+  "default+images": 6792,
+  "skills+shared+voice+x+team+images+hosting": 8938,
+  "default+hosting": 8027,
+  "skills+shared+voice+x+team+images+hosting+video": 8954,
+  "default+video": 6780,
+  "default+tools-off": 4946,
+  "skills+shared+voice+x+team+board": 7684,
+  "default+room+board": 6682,
+  "skills+teammates-off": 6791,
 };
 
 type RpcAnswer = { id: number; result?: { tools?: unknown[]; content?: Array<{ text: string }>; isError?: boolean }; error?: { code: number; message: string } };
@@ -272,7 +272,7 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
       for (const tool of hot) expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(twin.get(tool.name));
       // in the twin's order, and a real saving: fewer than half of its tools
       expect(hot.map((tool) => tool.name), name).toEqual([...twin.keys()].filter((tool) => hot.some((listed) => listed.name === tool)));
-      expect(hot.length, name).toBeGreaterThanOrEqual(6);
+      expect(hot.length, name).toBeGreaterThanOrEqual(1);
       expect(hot.length, name).toBeLessThan(twin.size / 2);
       expect(twin.has(FIND_TOOL) || twin.has(USE_TOOL), name).toBe(false);
     }
@@ -297,13 +297,12 @@ describe("agents proxy tools/list golden with the tool bridge on", () => {
   it("keeps the same hot tools whatever the role and features, except the ones a profile does not have", () => {
     const hotOf = (name: string) => toolsOf(wires[name]!).slice(0, -2).map((tool) => tool.name);
     const base = hotOf("default");
-    expect(base).toEqual(["tool_result_read", "list_room_targets", "coordinate_bots", "list_bots", "list_rooms", "select_computer", "attach_file", "publish_page", "post_to_room", "react", "post_to_thread", "request_credential", "request_sign_in", "fill_login", "message_person", "share", "memory_update"]);
+    expect(base).toEqual(["tool_result_read", "publish_page", "post_to_room", "post_to_thread", "share"]);
     for (const name of Object.keys(PROFILES)) {
-      const selects = PROFILES[name]!.OMB_COMPUTER_SELECTION === "1";
       const off = toolsOffNames(toolsOffFromEnv(PROFILES[name]!.OMB_TOOLS_OFF));
       // publish_app puts an app on the public web, so the host counts it as outbound and it is never behind use_tool.
-      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "publish_app" && tool !== "skill_manage"), name).toEqual(base.filter((tool) => (selects || tool !== "select_computer") && !off.has(tool)));
-      expect(hotOf(name).includes("skill_manage"), name).toBe(PROFILES[name]!.OMB_SKILL_AUTHORING_ENABLED === "1" && !off.has("skill_manage"));
+      expect(hotOf(name).filter((tool) => tool !== "send_voice_note" && tool !== "publish_app"), name).toEqual(base.filter((tool) => !off.has(tool)));
+      expect(hotOf(name).includes("skill_manage"), name).toBe(false);
       expect(hotOf(name).includes("publish_app"), name).toBe(PROFILES[name]!.OMB_APP_HOSTING === "1");
       expect(hotOf(name).includes("send_voice_note"), name).toBe(PROFILES[name]!.OMB_VOICE_NOTES === "1");
     }

@@ -231,6 +231,19 @@ export function QuantPageBanner({
 export function formatQuantState(value: string | null | undefined): string {
   if (!value) return "—";
   const upper = value.toUpperCase();
+  if (intlLocale().toLowerCase().startsWith("zh")) {
+    const states: Record<string, string> = {
+      REQUESTED: "待执行", RUNNING: "进行中", QUEUED: "排队中", COMPLETED: "已完成", CANCELLED: "已停止", FAILED: "执行失败",
+      DRAFT: "草稿", BACKTESTED: "已回测", APPROVED: "审批通过", SUPPORTED: "证据支持", REJECTED: "未通过", PENDING: "待处理",
+      SUSPENDED: "已暂停", REVISION_REQUIRED: "待修订", ACTIVE: "生效中", READY: "已就绪", PAUSED: "已暂停", DUE: "已到期",
+      NO_SELECTION: "未选择策略", NO_READY_OPPORTUNITY: "暂无合格机会", CANDIDATES_READY: "已产生候选", NO_SUPPORTED_CANDIDATES: "无合格候选",
+      AI_DSL: "策略规则研究", AI_PYTHON: "Python 研究", VALIDATED: "已验证", INVALID: "已失效", EXPIRED: "已过期",
+      WAIT: "等待", BLOCKED: "已拦截", MATCHED: "已匹配", KEPT: "维持原策略", NO_ELIGIBLE_STRATEGY: "暂无符合条件的策略",
+      READY_FOR_LIVE_REVIEW: "可评审实盘准入", LIVE_ELIGIBLE: "符合实盘准入条件", REPLAYED: "已完成回放",
+      WAITING_FOR_DATA: "等待数据补齐", WAITING_FOR_NEW_DATA: "等待新数据", SCHEDULED: "已安排", QUEUED_NEXT_TOPIC: "等待下一课题",
+    };
+    if (states[upper]) return states[upper];
+  }
   if (upper === "SHADOW_VALIDATED" || upper === "SHADOW_GATE_PASSED") return qtr("Validated", "验证通过", "驗證通過");
   if (upper === "SHADOW_PROBATION") return qtr("Validating", "验证观察中", "驗證觀察中");
   if (upper === "SHADOW_CYCLE_COMPLETED") return qtr("Cycle Completed", "周期评估完成", "週期評估完成");

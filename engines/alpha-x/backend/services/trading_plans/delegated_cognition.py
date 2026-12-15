@@ -26,7 +26,7 @@ from services.trading_risk_policy import configured_limits
 from services.trading_portfolio import rows
 from .account_market_profile import project_market
 from .decision_contract import AnalysisOutput, TradeIntentOutput, DecisionEnvelopeOutput, AnalysisTurnOutput, AnalysisResult, VolatilityReference
-from .role_memory import recall_role_memory
+from .role_memory import market_fingerprint as _fingerprint, memory_usage, recall_role_memory
 from .shadow_cycle import _market
 from .shadow_portfolio import plans_for_account, portfolio
 
@@ -208,25 +208,7 @@ def _resolve_evidence(market, requests):
     return responses
 
 
-def _fingerprint(market):
-    from services.market_snapshot_factors import finite
-    data=project_market(market,'analysis')['market_context']
-    regime=data.get('regime') or {}
-    tf=regime.get('timeframe')
-    if tf not in ('3m','15m','1h','4h'):tf=None
-    allowed={'ema20_deviation','ema50_deviation','rsi14','atr14','macd_histogram',
-             'price_atr','price_range_atr','volume_ratio_20','return_10','cvd_ratio','oi_delta'}
-    factors={key:value for key,value in data.get('factors',{}).get(tf,{}).items() if key in allowed and finite(value)}
-    label=regime.get('regime') if regime.get('status')=='available' else None
-    if not isinstance(label,str) or not 0<len(label)<=80:label=None
-    if regime.get('status')=='unavailable' or not data.get('technical',{}).get(tf):
-        factors={};label=None
-    result={'version':'market_fingerprint_v1','symbol':market['symbol'],'timeframe':tf,
-            'regime':label,'factors':factors,'status':'available' if label or factors else 'unavailable',
-            'reason':None if label or factors else 'original_factors_and_regime_unavailable'}
-    if len(canonical_json(result).encode())>1600:
-        result.update(factors={},status='unavailable',reason='fingerprint_size_limit')
-    return result
+
 
 
 def _ground_analysis(analysis,market,responses):
@@ -458,6 +440,7 @@ def _run(job):
         raise ValueError('DECISION_SNAPSHOT_EXPIRED')
     if not set(decision.memory_refs)<={item['memory_id'] for item in memory['items']}:
         raise ValueError('DELEGATED_MEMORY_REFERENCE_MISMATCH')
+    result['memory_usage']=memory_usage(memory,output,'decision')
     review=RiskEngine().validate_and_normalize(decision,
         SimpleNamespace(snapshot_id=market['snapshot_id'],symbol=symbol,data=market),
         assets,limits.max_leverage,risk_state)

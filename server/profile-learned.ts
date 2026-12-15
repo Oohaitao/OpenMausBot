@@ -83,9 +83,16 @@ export function planLearned(from: { botId: string; botName: string }, texts: rea
   return out;
 }
 
-export function commitLearned(facts: readonly LearnedFact[]): void {
+export function commitLearned(facts: readonly LearnedFact[], superseded?: string): void {
   if (!facts.length) return;
   const file = load();
+  if (superseded) {
+    const old = factIdentity(superseded);
+    if (old && !facts.some(fact => factIdentity(fact.text) === old)) {
+      file.removed = [...file.removed.filter(key => key !== old), old].slice(-MAX_REMOVED);
+      file.learned = file.learned.filter(fact => factIdentity(fact.text) !== old);
+    }
+  }
   file.learned = [...file.learned, ...facts].slice(-MAX_KEPT);
   save(file);
 }
@@ -103,7 +110,8 @@ function forgottenIn(file: LearnedFile): (text: string) => boolean {
 }
 
 export function isForgotten(text: string): boolean {
-  return forgottenIn(load())(text);
+  const file = load();
+  return file.removed.includes(factIdentity(text)) || forgottenIn(file)(text);
 }
 
 /** Learned facts that mention it are dropped and never added again, and so is any fact that mentions it later. */
@@ -121,8 +129,9 @@ export function rememberForgotten(passage: string, mentions: (text: string) => b
 export function clearForgotten(text: string): void {
   const file = load();
   const kept = (file.forgotten ?? []).filter((passage) => !passageMatcher(passage)?.(text));
-  if (kept.length === (file.forgotten ?? []).length) return;
-  save({ ...file, forgotten: kept, removed: file.removed.filter((identity) => identity !== factIdentity(text)) });
+  const removed = file.removed.filter(identity => identity !== factIdentity(text));
+  if (kept.length === (file.forgotten ?? []).length && removed.length === file.removed.length) return;
+  save({ ...file, forgotten: kept, removed });
 }
 
 /** Save About me before committing removal, so a failed profile save leaves the fact retryable. */

@@ -162,6 +162,87 @@ def reserve_equity_holdout(owner, account_id, version_id, start, end, request_id
     return _holdout_receipt(payload, False)
 
 
+REFLECTION_RESERVATION = 'CRYPTO_REFLECTION_HOLDOUT'
+
+
+def reserve_reflection_holdout(connection, job, candidates):
+    """Freeze the first supported definition before the next unseen window. Never rank on that window."""
+    request = job['request']
+    candidate = next((row for row in candidates if row.get('strategy_version_id') and row['state'] == 'SUPPORTED'), None)
+    if not candidate or not job['result'].get('reflection_input'):
+        return None
+    report = candidate['report']
+    if (request.get('fee_rate') is None or request.get('slippage') is None or
+            report.get('evaluator_version') != EVALUATOR_VERSION or not report.get('dataset_hash')):
+        return {'state': 'COST_OR_BASELINE_UNAVAILABLE'}
+    now = int(time.time())
+    start = (max(now, request['end']) // 60 + 1) * 60
+    end = start + request['end'] - request['start']
+    values = {'owner': job['owner_id'], 'account': job['account_id'], 'source': request['market_source'],
+              'symbol': request['symbol'], 'start': start, 'end': end, 'version': candidate['strategy_version_id'],
+              'id': str(uuid5(NAMESPACE_URL, 'openmausbot:future-reflection:' + job['id']))}
+    connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), values)
+    if connection.execute(text("""
+        SELECT 1 FROM adaptive_validation_exposures WHERE owner_id=:owner
+          AND symbol=:symbol AND market_source=:source AND window_start<:end AND window_end>:start
+          AND COALESCE(payload->>'market_type','CRYPTO')='CRYPTO' LIMIT 1
+    """), values).scalar():
+        return {'state': 'WINDOW_ALREADY_RESERVED'}
+    proof = {'holdout_id': values['id'], 'account_id': job['account_id'], 'market_type': 'CRYPTO',
+             'exposure_reason': REFLECTION_RESERVATION, 'reserved_at': now, 'training_cutoff': request['end'],
+             'training_job_id': job['id'], 'training_dataset_hash': report['dataset_hash'],
+             'strategy_version_id': candidate['strategy_version_id'], 'definition_hash': candidate['definition_hash'],
+             'training_evaluation_id': candidate['evaluation_id'], 'cost_model_hash': report['cost_model_hash'],
+             'evaluator_version': EVALUATOR_VERSION, 'start': start, 'end': end,
+             'validation_plan_hash': digest([request, job['result']['configuration_snapshot'], candidate['definition_hash'], start, end]),
+             'independent': False, 'selection_consumed': False, 'state': 'PENDING'}
+    connection.execute(text("""
+        INSERT INTO adaptive_validation_exposures
+            (id,owner_id,strategy_version_id,symbol,market_source,window_start,window_end,family_hash,payload,created_at)
+        VALUES (:id,:owner,:version,:symbol,:source,:start,:end,:family,CAST(:payload AS json),:created)
+    """), {**values, 'family': proof['definition_hash'], 'payload': canonical_json(proof),
+           'created': datetime.now(timezone.utc).isoformat()})
+    return proof
+
+
+def reflection_holdout_report(connection, job, report):
+    """Run the same configured evaluator once. A previously used period stays exploratory."""
+    proof = job['result']['holdout']
+    request = job['request']
+    start, end = proof['start'], proof['end']
+    if (not proof['training_cutoff'] <= proof['reserved_at'] < start < end <= time.time()
+            or [start, end] != report['windows']['rolling_replay']
+            or [start, end] != [request['start'], request['end']]
+            or proof['training_dataset_hash'] == report['dataset_hash']
+            or proof['definition_hash'] != report['strategy_hash']
+            or any(proof[k] != report[k] for k in ('cost_model_hash', 'evaluator_version'))):
+        raise ValueError('REFLECTION_HOLDOUT_BINDING_CHANGED')
+    connection.execute(text('SELECT pg_advisory_xact_lock(:owner,263)'), {'owner': job['owner_id']})
+    overlap = connection.execute(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM adaptive_validation_exposures e WHERE owner_id=:owner AND id<>:holdout
+            AND symbol=:symbol AND market_source=:source AND window_start<:end AND window_end>:start
+            AND COALESCE(payload->>'market_type','CRYPTO')='CRYPTO'
+            UNION ALL
+            SELECT 1 FROM adaptive_strategy_research_jobs j WHERE owner_id=:owner AND id<>:job
+            AND request->>'symbol'=:symbol AND request->>'market_source'=:source
+            AND COALESCE(request->>'market_type','CRYPTO')='CRYPTO'
+            AND CAST(request->>'start' AS bigint)<:end AND CAST(request->>'end' AS bigint)>:start
+            AND state IN ('COMPLETED','RUNNING','FAILED')
+        )
+    """), {'owner': job['owner_id'], 'holdout': proof['holdout_id'], 'job': job['id'],
+           'symbol': request['symbol'], 'source': request['market_source'], 'start': start, 'end': end}).scalar()
+    segment = report['segments']['rolling_replay']
+    reason = ('WINDOW_USED_FOR_SELECTION' if overlap else
+              'INCOMPLETE_COSTS' if report.get('funding_status') not in ('OFFICIAL_SETTLEMENT_HISTORY', 'CONFIGURED_RATE_APPLIED') else
+              'NO_OBSERVED_TRADES' if not segment['metrics'].get('trade_count') else None)
+    if reason:
+        return {**report, 'holdout_unavailable': reason}
+    return {**report, 'windows': {'oos': [start, end]}, 'segments': {'oos': segment},
+            'out_of_sample': True, 'evidence_kind': 'FUTURE_HOLDOUT_REPLAY',
+            'validation_independence': {**proof, 'state': 'EVALUATED', 'independent': True, 'selection_consumed': False}}
+
+
 def register(job, request, version):
     owner = job['owner_id']
     # Stable identity for a repeated invocation of this job and frozen definition.

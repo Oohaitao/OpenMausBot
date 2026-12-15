@@ -19,6 +19,7 @@ import type { RobotVisualRole } from "../../../packages/phone-protocol/src/robot
 import { AgentRobotAvatar } from "@/components/AgentRobotAvatar";
 import type { MausState } from "@/lib/mascot";
 import { intlLocale, t } from "@/lib/i18n";
+import { RoleMemoryFields } from "./RoleMemoryFields";
 import { api, ApiError } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
 import { QuantThemeContext } from "./location";
@@ -90,6 +91,7 @@ interface EquityPortfolioLite {
   }>;
 }
 
+const ROLE_AGENT_LISTS = ["agents"] as const;
 const ROLE_LISTS = ["roles"] as const;
 const RISK_LISTS = ["accounts", "shared_collateral"] as const;
 const INSTRUMENT_LISTS = ["instruments"] as const;
@@ -440,12 +442,19 @@ export function QuantAgentHall({
 
   // US_EQUITY Role Settings form state (preserved from previous Trading Center)
   const [savingRole, setSavingRole] = useState(false);
+  const equityRoles = useQuantQuery<Pick<TradingTrader, "agents"> & {account_id:number}>(
+    market === "US_EQUITY" && activeAccount && drawerOpen
+      ? `/api/quant/trading/role-settings?account_id=${activeAccount.id}&market_type=US_EQUITY` : null,
+    revision, ROLE_AGENT_LISTS, 30_000,
+  );
+  const savedRoles = equityRoles?.data?.account_id === activeAccount?.id ? equityRoles?.data?.agents : undefined;
+  const savedRole = savedRoles?.find((row) => row.agent_key === selectedRole);
   const [roleFeedback, setRoleFeedback] = useState("");
   const [roleError, setRoleError] = useState("");
 
   async function saveEquityRoleSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeAccount) return;
+    if (!activeAccount || !savedRoles) return;
     const fields = new FormData(event.currentTarget);
     setSavingRole(true);
     setRoleError("");
@@ -1822,21 +1831,21 @@ export function QuantAgentHall({
 
               {market === "US_EQUITY" && activeAccount && (
                 <form
-                  key={`${activeAccount.id}:${selectedRole}`}
+                  key={`${activeAccount.id}:${selectedRole}:${JSON.stringify(savedRole)}`}
                   onSubmit={(event) => void saveEquityRoleSettings(event)}
                   className="space-y-2 rounded-lg border border-sky-400/20 p-2.5 text-xs"
                 >
                   <p className="text-[11px] font-semibold" style={{ color: "var(--nh-cyan)" }}>
                     {tr("US_EQUITY Role & GBrain Memory", "美股角色与 GBrain 记忆开关")}
                   </p>
-                  <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked />{t("trading.enabled")}</label>
+                  <label className="flex items-center gap-2"><input type="checkbox" name="enabled" defaultChecked={savedRole?.enabled ?? false} />{t("trading.enabled")}</label>
                   <label className="flex items-center justify-between gap-2">
                     {t("trading.timeout")}
-                    <input name="timeout" type="number" min={1} max={3600} defaultValue={60} required className={`${DRAWER_CONTROL} w-20`} />
+                    <input name="timeout" type="number" min={1} max={3600} defaultValue={savedRole?.timeout_seconds ?? 60} required className={`${DRAWER_CONTROL} w-20`} />
                   </label>
-                  <label className="flex items-center gap-2"><input type="checkbox" name="read" defaultChecked={selectedRole !== "analysis"} />{t("trading.memoryRead")}</label>
-                  <label className="flex items-center gap-2"><input type="checkbox" name="write" defaultChecked={selectedRole === "reflection"} />{t("trading.memoryWrite")}</label>
-                  <button type="submit" className={`${DRAWER_CONTROL} w-full hover:bg-raised`} disabled={savingRole}>{t("trading.saveRole")}</button>
+                  <RoleMemoryFields stored={savedRole} zh={zh} readLabel={t("trading.memoryRead")} writeLabel={t("trading.memoryWrite")} />
+                  {!savedRoles && <p role="status">{equityRoles?.error ? t("quant.unavailable") : tr("Loading…", "读取配置中…")}</p>}
+                  <button type="submit" className={`${DRAWER_CONTROL} w-full hover:bg-raised`} disabled={savingRole || !savedRoles}>{t("trading.saveRole")}</button>
                   {roleFeedback && <p role="status" className="text-xs text-ink">{roleFeedback}</p>}
                   {roleError && <p role="alert" className="text-xs text-danger">{roleError}</p>}
                 </form>

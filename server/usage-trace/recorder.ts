@@ -291,6 +291,8 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
   }
 
   function complete(turn: Turn, event: Extract<RuntimeEvent, { type: "turn.completed" }>): void {
+    // Once per turn, including failures without provider token counts.
+    if (event.requests && turn.steps[0]) turn.steps[0].requests = event.requests;
     if (!event.ok) turn.reason = turn.lastError ?? (event.stopReason ? errorLine(event.stopReason.replace(/_/g, " ")) : undefined);
     if (event.usage) turn.usage = typeof event.usage.cachedInput === "number" ? { cachedInput: event.usage.cachedInput } : {};
     close(turn, at(event), event.ok ? "ok" : STOPPED.test(`${event.stopReason ?? ""} ${turn.lastError ?? ""}`) ? "interrupted" : "error");

@@ -28,7 +28,8 @@ from services.research_configuration_contract import ResearchConfig
 from services.research_python_contract import deployment_enabled
 from services.research_window import resolve
 from services.validation_exposure import register as register_validation_exposure
-from services.validation_exposure import equity_holdout_overlaps, read_equity_holdout
+from services.validation_exposure import (equity_holdout_overlaps, read_equity_holdout, REFLECTION_RESERVATION,
+                                          reserve_reflection_holdout, reflection_holdout_report)
 from services.quant_memory import publish_research_memory
 from services.research_capabilities import step_receipts_for_job
 
@@ -423,21 +424,59 @@ def equity_job(owner, account, job_id=None):
     return {**dict(job), 'math_evidence': summary((job['result'] or {}).get('report') or {})}
 
 
+def _dispatch_reflection_holdout(owner, account, holdout_id):
+    with strategy_write_engine().begin() as connection:
+        require_owned_account(account, owner, connection=connection)
+        if account_research_fenced(connection, account):
+            return
+        row = connection.execute(text("""
+            SELECT e.payload, j.request, j.result->'configuration_snapshot' AS snapshot,
+                   s.definition, s.definition_hash, s.state, s.evaluation_id
+            FROM adaptive_validation_exposures e
+            JOIN adaptive_strategy_research_jobs j ON j.owner_id=e.owner_id AND j.account_id=:account
+                AND j.id=e.payload->>'training_job_id' AND j.state='COMPLETED'
+            JOIN adaptive_strategy_versions s ON s.id=e.strategy_version_id AND s.owner_id=e.owner_id
+                AND s.deleted_at IS NULL AND s.definition_hash=e.payload->>'definition_hash'
+            JOIN adaptive_research_schedules a ON a.owner_id=e.owner_id AND a.account_id=:account AND a.enabled
+            WHERE e.id=:id AND e.owner_id=:owner AND e.window_end<=EXTRACT(EPOCH FROM now())
+                AND e.payload->>'exposure_reason'=:reason
+            FOR UPDATE OF e
+        """), {'account': account, 'id': holdout_id, 'owner': owner, 'reason': REFLECTION_RESERVATION}).mappings().one_or_none()
+        if not row:
+            return
+        key = 'omb:reflection-holdout:' + holdout_id
+        if connection.execute(text("""
+            SELECT id FROM adaptive_strategy_research_jobs WHERE owner_id=:owner AND idempotency_key=:key
+        """), {'owner': owner, 'key': key}).scalar():
+            return
+        proof = row.payload
+        if digest([row.request, row.snapshot, row.definition_hash, proof['start'], proof['end']]) != proof['validation_plan_hash']:
+            raise ValueError('REFLECTION_HOLDOUT_PLAN_CHANGED')
+        request = ResearchRequest.model_validate({**row.request, 'start': proof['start'], 'end': proof['end'],
+            'window_mode': 'EXPLICIT', 'recent_hours': None, 'recent_days': None})
+        strategy = {k: row[k] for k in ('definition', 'definition_hash', 'state', 'evaluation_id')}
+        result = {'dispatcher': DISPATCHER, 'operation': 'CONFIGURED_REPLAY', 'phase': 'QUEUED',
+                  'holdout': proof, 'strategy': {**strategy, 'id': proof['strategy_version_id']},
+                  'configuration_snapshot': row.snapshot, 'formal_validation': False}
+        return insert_job(connection, owner, account, 'VALIDATION', request.model_dump(), result, key)
+
+
 def dispatch_reserved_holdouts():
     """Only continue explicitly reserved windows with no existing attempt."""
     from services.validation_exposure import EQUITY_RESERVATION
     with read_engine().connect() as connection:
         due = connection.execute(text("""
-            SELECT e.owner_id, e.payload->>'account_id' AS account, e.id
+            SELECT e.owner_id, e.payload->>'account_id' AS account, e.id, e.payload->>'exposure_reason' AS reason
             FROM adaptive_validation_exposures e
-            WHERE e.payload->>'exposure_reason'=:reason AND e.window_end <= EXTRACT(EPOCH FROM now())
+            WHERE e.payload->>'exposure_reason' IN (:reason,:reflection) AND e.window_end <= EXTRACT(EPOCH FROM now())
               AND NOT EXISTS (SELECT 1 FROM adaptive_strategy_research_jobs j
                   WHERE j.owner_id=e.owner_id AND j.result->'holdout'->>'holdout_id'=e.id)
             ORDER BY e.window_end
-        """), {'reason': EQUITY_RESERVATION}).all()
-    for owner, account, holdout in due:
+        """), {'reason': EQUITY_RESERVATION, 'reflection': REFLECTION_RESERVATION}).all()
+    for owner, account, holdout, reason in due:
         try:
-            submit_equity_holdout_run(owner, int(account), holdout)
+            dispatch = _dispatch_reflection_holdout if reason == REFLECTION_RESERVATION else submit_equity_holdout_run
+            dispatch(owner, int(account), holdout)
         except (ValueError, HTTPException) as error:
             log.warning('Reserved research window %s unavailable: %s', holdout, error)
 
@@ -790,9 +829,13 @@ def run_once():
 
             classic_summary = persist_classic(connection, job, classic)
             result.update(classic_backtest=classic_summary, conclusion='COMPLETED')
-        if report is not None and result.get('formal_validation'):
+        holdout = (result.get('holdout') or {}).get('exposure_reason') == REFLECTION_RESERVATION
+        if report is not None and (result.get('formal_validation') or holdout):
             try:
-                report = _persist_validation(connection, job, report)
+                if holdout:
+                    report = reflection_holdout_report(connection, job, report)
+                if not report.get('holdout_unavailable'):
+                    report = _persist_validation(connection, job, report, evidence_only=holdout)
             except ValueError as exc:
                 state, error, report = 'FAILED', str(exc), None
         if report is not None and result.get('operation') == 'EQUITY_RESEARCH' and report['state'] == 'REPLAYED':
@@ -844,6 +887,16 @@ def run_once():
                 result['professional_receipt'] = receipt
             if reports and 'dataset' not in result:
                 result['dataset'] = {'data_hash': digest(reports), 'training_cutoff': job['request']['end']}
+        if result.get('reflection_input'):
+            result['reflection_result'] = {
+                'question_id': result['reflection_input']['question_id'], 'job_id': job['id'],
+                'state': state, 'conclusion': result.get('conclusion'), 'error_code': error,
+                'dataset_hash': (result.get('dataset') or result.get('python_dataset') or {}).get('data_hash'),
+                'independent_validation': False,
+                'next': ('CHECK_INPUT_OR_RESUME' if state != 'COMPLETED' else
+                         'AWAIT_INDEPENDENT_VALIDATION' if result.get('qualified_count') else 'KEEP_NEGATIVE_RESULT')}
+            if state == 'COMPLETED' and result.get('qualified_count'):
+                result['reflection_result']['holdout'] = reserve_reflection_holdout(connection, job, candidates)
         if state == 'FAILED':
             _record_continuation(connection, job, result, error)
         step_receipts = step_receipts_for_job(result, market_type=job['request'].get('market_type', 'CRYPTO'))
@@ -861,7 +914,7 @@ def run_once():
     return True
 
 
-def _persist_validation(connection, job, report):
+def _persist_validation(connection, job, report, *, evidence_only=False):
     account = job['account_id']
     owner = job['owner_id']
     frozen = job['result']['strategy']
@@ -880,6 +933,8 @@ def _persist_validation(connection, job, report):
     next_state = (
         ('APPROVED' if frozen['state'] == 'APPROVED' else 'SHADOW_VALIDATED') if report['state'] == 'SUPPORTED' else 'SUSPENDED'
     ) if revalidate else ('SHADOW_VALIDATED' if report['state'] == 'SUPPORTED' else 'BACKTESTED')
+    if evidence_only:
+        next_state = frozen['state']
     result = {**report, 'research_job_id': job['id'], 'evaluation_id': evaluation, 'version_state': next_state}
     values.update(evaluation=evaluation, dataset=report['dataset_hash'], costs=report['cost_model_hash'],
                   evaluator=report['evaluator_version'], state=report['state'], next_state=next_state,
@@ -889,6 +944,8 @@ def _persist_validation(connection, job, report):
              cost_model_hash,evaluator_version,state,report,created_at)
         VALUES (:evaluation,:owner,:version,:hash,:dataset,:costs,:evaluator,:state,CAST(:report AS json),:created)
     '''), values)
+    if evidence_only:
+        return result
     connection.execute(text('''
         UPDATE adaptive_strategy_versions SET evaluation_id=:evaluation, state=:next_state
         WHERE id=:version AND owner_id=:owner

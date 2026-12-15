@@ -10,7 +10,7 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
     if (input.reasoningEffort !== undefined && !Object.keys(effort).length) return { text: "", error: "professional_effort_unavailable" };
     const request = {
       ...effort,
-      model: input.model, stream: false,
+      model: input.model, stream: false, [input.outputTokenParameter]: input.outputReserveTokens,
       messages: [
         { role: "system", content: "Return only JSON matching the supplied response schema. Return typed business actions as data; do not execute tools." },
         ...input.messages,
@@ -22,7 +22,12 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
       headers: { authorization: "Bearer " + apiKey, "content-type": "application/json" },
       body: JSON.stringify(request), signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) return { text: "", error: "professional_provider_http_" + response.status };
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null) as { error?: { message?: unknown } } | null;
+      const message = detail?.error?.message;
+      return { text: "", error: "professional_provider_http_" + response.status,
+        errorDetail: "HTTP " + response.status + (typeof message === "string" ? " · " + message.slice(0, 280) : "") };
+    }
     const body = await response.json() as {
       model?: unknown;
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; prompt_tokens_details?: { cached_tokens?: unknown } };

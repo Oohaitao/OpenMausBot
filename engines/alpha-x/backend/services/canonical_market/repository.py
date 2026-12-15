@@ -89,7 +89,12 @@ class MarketDataRepository:
     def missing_ranges(self, symbol, start_ts, end_ts):
         start_ts = (int(start_ts) + 59) // 60 * 60
         end_ts = min(int(end_ts), int(time.time()) // 60 * 60)
-        present = {int(r["timestamp"]) for r in self.read_1m(symbol, start_ts, end_ts)}
+        # Gap scans need only the timestamp column. Keep the same closed-minute filter as read_1m.
+        rows = self.client.query("""SELECT toUnixTimestamp(ts) FROM market_klines_1m FINAL
+            WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})""",
+            parameters={"source":self.source,"symbol":symbol,"start":start_ts,"end":end_ts}).result_rows
+        present = {int(row[0]) for row in rows}
         ranges, beginning = [], None
         for ts in range(start_ts, end_ts, 60):
             if ts not in present and beginning is None:

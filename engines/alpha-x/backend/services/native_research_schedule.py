@@ -221,8 +221,11 @@ def _advance(connection, row, account, current):
     '''), {'owner': row['owner_id'], 'key': key}).scalar_one_or_none()
     status = 'WAITING_FOR_NEW_DATA'
     if job is None:
+        from services.review_followup import next_reflection_input
+        question = next_reflection_input(connection, row['owner_id'], request, snapshot)
         job = insert_job(connection, row['owner_id'], row['account_id'], 'RESEARCH', request.model_dump(), {
             'dispatcher': DISPATCHER, 'operation': 'CANDIDATE_RESEARCH', 'phase': 'QUEUED',
+            **({'reflection_input':question} if question else {}),
             'trigger': 'AUTONOMOUS_PLAN', 'knowledge_asof': current, 'configuration_snapshot': snapshot,
             'window_resolution': window, 'topic_selection': audit, 'schedule_revision': row['revision'],
         }, key)

@@ -394,6 +394,7 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
     const error = typeof r.error === "string" ? r.error : `HTTP ${status}`;
     return { text: `The trigger change did not apply: ${error}\n\nDo not claim it was applied. Fix what the error says, or tell the person plainly what is missing.`, isError: true };
   }
+  if (r.resolution) return { text: JSON.stringify(r) };
   return r.state === "pending" ? pendingText(r) : appliedText(r, done, String(body.action ?? ""));
 }
 
@@ -414,6 +415,10 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
     return createTrigger(args, forBotId, context);
   }
   const triggerId = typeof args.trigger_id === "string" ? args.trigger_id.trim() : "";
+  if (name === "trigger" && (args.action === "complete_once" || args.action === "reopen_once")) {
+    if (!triggerId || typeof args.scheduled_for !== "string") return { text: "Use the exact trigger_id and scheduled_for from trigger_info.", isError: true };
+    return request({ action: args.action, triggerId, scheduledFor: args.scheduled_for, ...(forBotId ? { forBotId } : {}) }, context, "Occurrence updated");
+  }
   // Deleting is its own tool, so an engine's remembered allow for trigger never covers it.
   if (name === "trigger" && args.action === "delete") return { text: "trigger does not delete: call delete_trigger with the trigger_id.", isError: true };
   const action = name === "delete_trigger" ? "delete" : routineAction(args.action);

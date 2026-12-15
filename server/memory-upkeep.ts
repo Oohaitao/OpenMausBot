@@ -65,7 +65,7 @@ export interface UpkeepDeps {
   bot: (id: string) => UpkeepBot | undefined;
   engine: (botId: string) => UpkeepEngine | null;
   busy: (botId: string) => boolean;
-  addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[]) => number;
+  addToAboutMe: (from: { botId: string; botName: string }, texts: readonly string[], oldText?: string) => number;
   sourceLabel: (botId: string, threadId: string) => string;
   /** Asked again at capture, so a turn queued before a visibility change is dropped. */
   mayCapture?: (botId: string, threadId: string) => boolean;
@@ -390,6 +390,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     let added = 0;
     const byTopic = new Map<string, Candidate[]>();
     for (const candidate of fresh) {
+      if (candidate.supersedes) {
+        const active = parseMemoryEntries(readRaw(botId, "MEMORY.md") ?? "").filter(entry =>
+          !entry.struck && entry.body === candidate.supersedes && !isExpired(entry, memoryDate()));
+        if (active.length === 1 && updateMemory(botId, { action: "supersede", oldText: active[0]!.body,
+            text: candidate.text, ...(candidate.until ? { until: candidate.until } : {}) }, { source, now: now() }).ok) {
+          added++;
+          kept.push({ text: candidate.text, where: "MEMORY.md" });
+        }
+        continue;
+      }
       if (candidate.topic) {
         byTopic.set(candidate.topic, [...(byTopic.get(candidate.topic) ?? []), candidate]);
         continue;
@@ -593,8 +603,14 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       });
       return { added, topics };
     });
-    const learned = filed.filter((item) => item.aboutMe).map((item) => item.candidate.text);
-    const aboutMe = learned.length && learnsAboutMe(bot) ? deps.addToAboutMe({ botId: id, botName: bot.name }, learned) : 0;
+    const learned = filed.filter(item => item.aboutMe && !item.candidate.until).map(item => item.candidate);
+    let aboutMe = 0;
+    if (learned.length && learnsAboutMe(bot)) {
+      const from = { botId: id, botName: bot.name };
+      const newFacts = learned.filter(item => !item.supersedes).map(item => item.text);
+      if (newFacts.length) aboutMe += deps.addToAboutMe(from, newFacts);
+      for (const item of learned) if (item.supersedes) aboutMe += deps.addToAboutMe(from, [item.text], item.supersedes);
+    }
     const organized = await organize(id);
     const report: CaptureReport = { at, added, topics, aboutMe, organized };
     if (cancelled(started)) return report;

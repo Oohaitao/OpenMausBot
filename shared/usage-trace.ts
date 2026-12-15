@@ -51,6 +51,7 @@ export interface TraceTool {
 }
 
 export interface TraceStep {
+  requests?: import("../packages/phone-protocol/src/runtime-events.ts").TurnRequests;
   kind: "step";
   id: string;
   startedAt: number;

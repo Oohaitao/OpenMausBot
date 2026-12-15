@@ -148,10 +148,9 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
     if not segments or segments[-1][-1]['timestamp'] + width != bar_end:
         return [], [{'reason': 'missing_closed_bucket'}]
     bars = segments[-1]
-    if len(bars) < 20:
-        return [], [{'reason': 'insufficient_closed_bars', 'available_bars': len(bars)}]
-
-    indicators = calculate_indicators(bars, _indicator_keys(FACTOR_REGISTRY))
+    # Each formula has its own warmup. A long EMA must not block shorter complete inputs.
+    ready = [d for d in FACTOR_REGISTRY if len(bars) >= warmup_bars(d)]
+    indicators = calculate_indicators(bars, _indicator_keys(ready))
     evidence = HistoricalMarketEvidenceService(repository)
     rows, missing = [], []
     for definition in FACTOR_REGISTRY:
@@ -166,13 +165,18 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
             if values:
                 value = values[-1]
         if value is None or not math.isfinite(float(value)):
-            missing.append({'name': name, 'reason': 'source_or_history_unavailable'})
+            required = warmup_bars(definition)
+            missing.append({'name':name, 'reason':'insufficient_closed_bars' if len(bars)<required
+                            else 'source_or_history_unavailable', 'available_bars':len(bars), 'required_bars':required})
             continue
         rows.append(dict(exchange=repository.source, symbol=symbol, period=period, factor_name=name,
                          factor_category=definition['category'], timestamp=bar_end - width, value=float(value)))
     for definition in custom_factors:
         name = definition['name']
         if name in FACTOR_BY_NAME or len(name) > 80:
+            continue
+        if len(bars) < 10:
+            missing.append({'name':name,'reason':'insufficient_closed_bars','available_bars':len(bars),'required_bars':10})
             continue
         values, failure = factor_expression_engine.execute(definition['expression'], bars)
         last = values.iloc[-1] if values is not None and len(values) == len(bars) else None

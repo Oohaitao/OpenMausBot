@@ -631,6 +631,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   const directoryTools = new Map<string, string>();
   let enforcementFailed = false;
   const clients: PiMcpClient[] = [];
+  let shutdown = false;
   const serverEntries = Object.entries(config.mcpServers ?? {}).filter(([name]) => scope === undefined || canUseMcpServer(scope, name));
   const searchTools = new Set<string>();
   const allowed = (name: string) => scope === undefined || searchTools.has(name) || (directoryTools.has(name)
@@ -707,8 +708,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     }
   }
 
-  const mounts = await Promise.all(
-    serverEntries.map(async ([serverName, def]) => {
+  const connect = async ([serverName, def]: [string, McpServerDef]) => {
       if (!def || typeof def.command !== "string" || !def.command.trim()) return { serverName };
       let client: PiMcpClient | undefined;
       try {
@@ -721,8 +721,9 @@ export default async function (pi: PiExtensionApi): Promise<void> {
         client?.dispose();
         return { serverName };
       }
-    }),
-  );
+  };
+  const deferred = new Map(serverEntries.filter(([, def]) => scope === undefined && config.menu && def?.scope === "custom"));
+  const mounts = await Promise.all(serverEntries.filter(([name]) => !deferred.has(name)).map(connect));
 
   type Mounted = { serverName: string; def: McpServerDef; client: PiMcpClient };
   const run = async (mount: Mounted, toolName: string, params: unknown, target: string | undefined, input: unknown, signal: AbortSignal | undefined, ctx: PiToolContext) => {
@@ -804,7 +805,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
       }
     }
   }
-  if (searched.length) registerToolSearch(searched);
+  if (searched.length || deferred.size) registerToolSearch(searched);
   for (const { mount } of offered) {
     if (kept.has(mount.client)) clients.push(mount.client);
     else mount.client.dispose();
@@ -814,12 +815,21 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   function registerToolSearch(entries: Array<{ mount: Mounted; tool: McpTool }>): void {
     const catalog = new Map<string, { mount: Mounted; tool: McpTool }>();
     const catalogNames = new Set<string>();
-    const directory = new ToolDirectory(entries.map((entry) => {
+    const add = (entry: { mount: Mounted; tool: McpTool }) => {
       const name = allocateToolName(entry.mount.serverName, entry.tool.name, catalogNames);
       catalogNames.add(name);
       catalog.set(name, entry);
       return { ...entry.tool, name };
-    }));
+    };
+    const pending = new Map([...deferred].map(([serverName, def]) => [serverName, async () => {
+      const { client, tools } = await connect([serverName, def]);
+      if (!client || !tools) throw new Error("MCP server unavailable");
+      if (shutdown) { client.dispose(); throw new Error("MCP session closed"); }
+      clients.push(client);
+      const mount = { serverName, def, client };
+      return tools.filter((tool) => tool?.name?.trim() && modelVisible(tool)).map((tool) => add({ mount, tool }));
+    }] as const));
+    const directory = new ToolDirectory(entries.map(add), { deferred: pending });
     const answer = (result: DirectoryResult) => {
       const text = result.content.map((part) => part.text).join("\n");
       if (result.isError) throw new Error(text);
@@ -848,6 +858,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
   }
 
   pi.on("session_shutdown", () => {
+    shutdown = true;
     for (const c of clients) c.dispose();
     clients.length = 0;
   });

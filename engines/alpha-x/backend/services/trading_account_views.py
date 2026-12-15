@@ -44,6 +44,36 @@ def _worker_heartbeat(execution_mode):
         return None
 
 
+def role_settings(connection, account_id, market_type):
+    from services.quant_memory import role_memory_access
+    agents = rows(connection, '''
+        SELECT a.engine_type, s.values->>'memory_enabled' AS account_memory, agent.id, agent.agent_key, agent.enabled, agent.timeout_seconds, agent.max_retries,
+            agent.memory_read_enabled, agent.memory_write_enabled,
+            COALESCE((
+                SELECT json_agg(json_build_object('model_key', model.model_key,
+                    'display_name', model.display_name, 'enabled', binding.enabled AND model.enabled)
+                    ORDER BY binding.priority)
+                FROM account_agent_model_bindings AS binding
+                JOIN llm_models AS model ON model.id = binding.model_id
+                WHERE binding.agent_config_id = agent.id
+            ), '[]'::json) AS model_bindings
+        FROM account_agent_configs AS agent
+        JOIN accounts a ON a.id=agent.account_id
+        LEFT JOIN adaptive_account_settings s ON s.account_id=a.id
+        WHERE agent.account_id = :account ORDER BY agent.agent_key
+    ''', {'account':account_id})
+    for agent in agents:
+        agent['memory_access'] = role_memory_access(agent, market_type)
+    return agents
+
+
+def read_role_settings(owner, account_id, market_type):
+    with read_engine().connect() as connection:
+        require_owned_account(account_id, owner, connection=connection, market_type=market_type)
+        return {'account_id': account_id, 'market_type': market_type,
+                'agents': role_settings(connection, account_id, market_type)}
+
+
 def trader(owner, account_id):
     scope = {'account': account_id, 'owner': owner}
     with read_engine().connect() as connection:
@@ -80,19 +110,7 @@ def trader(owner, account_id):
                 values->'min_improvement' AS min_improvement, values->'cooldown_seconds' AS cooldown_seconds
             FROM adaptive_account_settings WHERE account_id = :account
         ''', scope)
-        agents = rows(connection, '''
-            SELECT agent.id, agent.agent_key, agent.enabled, agent.timeout_seconds, agent.max_retries,
-                agent.memory_read_enabled, agent.memory_write_enabled,
-                COALESCE((
-                    SELECT json_agg(json_build_object('model_key', model.model_key,
-                        'display_name', model.display_name, 'enabled', binding.enabled AND model.enabled)
-                        ORDER BY binding.priority)
-                    FROM account_agent_model_bindings AS binding
-                    JOIN llm_models AS model ON model.id = binding.model_id
-                    WHERE binding.agent_config_id = agent.id
-                ), '[]'::json) AS model_bindings
-            FROM account_agent_configs AS agent WHERE agent.account_id = :account ORDER BY agent.agent_key
-        ''', scope)
+        agents = role_settings(connection, account_id, 'CRYPTO')
         bindings = _execution_bindings(connection, scope)
         strategies = rows(connection, '''
             SELECT active.id, active.symbol, active.market_source, active.revision, active.activated_at,

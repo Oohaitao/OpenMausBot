@@ -29,7 +29,7 @@ import { openAsk, settleAsk, waitingFor, type RoutineRunAsk } from "./routine-wa
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
 import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
-import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
+import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE, isOccurrenceRun } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { CATCH_UP_MS, planOccurrence, settleRestored, staggered } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
 import { attachmentPathsOf } from "./routine-attachments.ts"; import { cloneRoutine, cloneRun, routinesWithHealth, routineWithHealth, runHeldById } from "./routine-list.ts";
@@ -117,6 +117,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   botId: string; /** Its lane's occurrence id when its routine ran for several bots (routine-lanes.ts); kept when the bots change. */ laneId?: string;
   runOn: RoutineRunOn; /** The routine's opt-in as it stood when the run started; absent means it lends nothing. */ useLentComputer?: true;
   scheduledFor: number;
+  resolution?: "completed" | "reopened";
   status: RoutineRunStatus;
   manual: boolean;
   deferredAt?: number;
@@ -399,7 +400,62 @@ export class RoutineManager {
   }
   /** A routine's scheduled occurrences as the ledger holds them, newest first: ids, times, counts and fixed words. */
   occurrences(routineId: string): Occurrence[] { return this.ledger.ledger.ofRoutine(routineId).sort((a, b) => b.dueAt - a.dueAt).map((record) => structuredClone(record)); }
-  /** Routines an earlier version had switched off that this start turned back on, handed over once, for a line to their bots. */
+  /** Re-read the persisted occurrence even when a report was queued before a correction. */
+  reportSuppressed(run: RoutineRun): boolean {
+    const routine = this.routines.find(item => item.id === run.routineId);
+    if (!isOccurrenceRun(run)) return false;
+    this.ledger.ledger.sync();
+    const row = this.runs.find(item => item.id === run.id);
+    if (!routine || row?.status === "cancelled") return true;
+    const occurrence = this.ledger.ledger.get(occurrenceRow(run).routineId, run.scheduledFor);
+    return occurrence?.resolution === "completed" ||
+      (!routine.enabled && !runsOnce(routine.schedule) && routine.updatedAt >= run.createdAt);
+  }
+
+  async resolveOccurrence(id: string, botId: string, scheduledFor: number, resolution: "completed" | "reopened") {
+    this.assertWritable();
+    const routine = this.routines.find(item => item.id === id && item.botId === botId);
+    if (!routine || codeFirst(routine) || routine.schedule.type === "limit_reset") throw new Error("Schedule not found");
+    this.ledger.ledger.sync();
+    const affected = this.runs.filter(run => run.routineId === id && run.scheduledFor === scheduledFor && isOccurrenceRun(run));
+    const lanes = new Set([id, ...routineBots(routine).map(bot => occurrenceRoutineId(routine, id, bot)),
+      ...affected.map(run => occurrenceRow(run).routineId)]);
+    const before = this.ledger.ledger.get(id, scheduledFor);
+    if (!before && scheduledFor !== routine.nextRunAt) {
+      throw new Error("Choose one occurrence from trigger_info using the exact scheduledFor or nextRunAt.");
+    }
+    if (resolution === "reopened" && !before?.resolution) throw new Error("This occurrence is not completed.");
+    const now = this.now(), put: Occurrence[] = [], remove: Occurrence[] = [];
+    for (const lane of lanes) {
+      const previous = this.ledger.ledger.covering(lane, scheduledFor);
+      if (previous && (previous.count || previous.void || previous.dueAt !== scheduledFor)) {
+        throw new Error("Choose a single occurrence, not a range of missed reminders.");
+      }
+      if (previous?.resolution === resolution) continue;
+      if (resolution === "reopened" && !previous) continue;
+      if (resolution === "reopened" && previous && !previous.runIds.length && routine.nextRunAt === scheduledFor) {
+        remove.push(previous);
+      } else {
+        const record: Occurrence = previous ?? { routineId: lane, dueAt: scheduledFor, madeAt: now, attempts: 0,
+          state: "skipped", endedAt: now, runIds: [] };
+        put.push({ ...record, resolution, resolvedAt: now });
+      }
+    }
+    if (put.length || remove.length) this.ledger.ledger.write(put, remove);
+    if (resolution === "completed") {
+      for (const run of affected) {
+        if (run.report?.state === "pending") this.noteReport(run.id, { state: "quiet" });
+        if (run.status === "queued" || run.status === "waiting" || run.status === "running") await this.cancelRun(run.id);
+      }
+      this.save();
+    }
+    for (const run of affected) this.options.emit?.({ kind: "routine.run", run: this.runView(run) });
+    this.emitRoutine(routine);
+    return { routineId: id, scheduledFor: new Date(scheduledFor).toISOString(), resolution,
+      previouslyPosted: affected.some(run => run.report?.state === "posted"), recurringScheduleUnchanged: true };
+  }
+
+  /** Routines restored after startup. */
   takeTurnedBackOn(): Routine[] { return this.turnedBackOn.splice(0).map(cloneRoutine); }
   /** Each routine with the next run it will really make: one whose runs are spaced out is not due for the occurrences it skips. */
   private planned(routines: readonly Routine[], paused?: (botId: string) => unknown): Routine[] { return routines.map((routine) => codeFirst(routine) || runsOnce(routine.schedule) ? routine : earliestLanePlan(routine, this.runs, (runs) => afterRunSpacing(routine, runs, this.now(), nextOccurrence), routine.target === "room-goal" ? undefined : paused)); }
@@ -408,14 +464,19 @@ export class RoutineManager {
   hasActiveRuns(): boolean { return activeRunsOf(this.runs, this.now()); }
   nextDueAt(): number | null { return nextDueOf(this.planned(this.routines.filter((routine) => routine.target === "room-goal" || !lanesPaused(routine, this.options.pausedText)), this.options.pausedText), this.runs, this.now(), (routine) => this.options.checks?.sleepReads?.(routine) ?? "connected"); }
 
+  private runView(run: RoutineRun): RoutineRun {
+    const resolution = isOccurrenceRun(run) && this.ledger.ledger.get(occurrenceRow(run).routineId, run.scheduledFor)?.resolution;
+    return resolution ? { ...cloneRun(run), resolution } : cloneRun(run);
+  }
+
   listRuns(from?: number, to?: number): RoutineRun[] {
     return this.runs
       .filter((r) => (from == null || r.scheduledFor >= from) && (to == null || r.scheduledFor <= to))
       .sort((a, b) => b.scheduledFor - a.scheduledFor)
-      .map(cloneRun);
+      .map(run => this.runView(run));
   }
   /** The run `listRuns()` lists first under this id, a copy as it gives, without every run sorted and copied to find it. */
-  runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && cloneRun(run); }
+  runById(id: string): RoutineRun | undefined { const run = runHeldById(this.runs, id); return run && this.runView(run); }
 
   activeRunForBot(botId: string): RoutineRun | null {
     const run = this.runs.find(
@@ -1106,6 +1167,10 @@ export class RoutineManager {
         }
         if (state === "missing") { this.failRun(run, this.missingTargetMessage(run.target)); continue; }
         const paused = run.target === "room-goal" ? null : this.options.pausedText?.(run.botId, run);
+        if (isOccurrenceRun(run) && this.ledger.ledger.get(occurrenceRow(run).routineId, run.scheduledFor)?.resolution === "completed") {
+          void this.cancelRun(run.id);
+          continue;
+        }
         if (!this.ledger.ready(run)) continue; if (this.ledger.startedElsewhere(occurrenceRow(run))) { const line = codedLine("error", "routines.server.duplicate"); Object.assign(run, line.codes); void this.cancelRun(run.id, line.text); continue; }
         if (paused) { if (triggerSource !== "manual" && this.options.held?.(run.botId)) void this.cancelRun(run.id, paused); else this.failRun(run, paused); continue; } const startedBy = run.byPerson ? "manual" : triggerSource, capped = this.options.capText?.(run.botId, startedBy); if (capped) { if (startedBy === "manual") this.failRun(run, capped); else void this.cancelRun(run.id, capped); continue; } const gated = triggerSource === "manual" ? false : this.gate.hold(run); if (gated === true) { if (this.options.preparing && run.attention !== this.options.preparing) { run.attention = this.options.preparing; this.emitRun(run); } continue; } if (gated) { const again = wakeRetry(run, gated, definition, this.now()); if (again === true) { this.save(); this.emitRun(run); } else this.failRun(run, again); continue; }
         const startedAt = this.now();
@@ -1456,7 +1521,7 @@ export class RoutineManager {
   }
 
   private emitRun(run: RoutineRun) {
-    this.timer?.poke(); this.options.emit?.({ kind: "routine.run", run: cloneRun(run) });
+    this.timer?.poke(); this.options.emit?.({ kind: "routine.run", run: this.runView(run) });
     this.notifyRunChanged(run);
     if (run.checkKey && !["queued", "running", "waiting"].includes(run.status)) this.options.checks?.settled(cloneRun(run));
     if (run.status === "completed" || run.status === "failed") {
@@ -1479,7 +1544,7 @@ export class RoutineManager {
   /** The row of a run whose stop did not finish in time says so, until the stop is confirmed. */
   private stopChanged(threadId: string, state: StopState) {
     const run = this.runs.findLast((candidate) => candidate.threadId === threadId);
-    if (run && markStop(run, state)) { this.saveLater(); this.timer?.poke(); this.options.emit?.({ kind: "routine.run", run: cloneRun(run) }); }
+    if (run && markStop(run, state)) { this.saveLater(); this.timer?.poke(); this.options.emit?.({ kind: "routine.run", run: this.runView(run) }); }
   }
 
   private assertWritable(): void {

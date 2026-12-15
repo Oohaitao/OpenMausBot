@@ -41,7 +41,7 @@ export interface SkillBurgerRouteDeps {
   /** A teammate a run handed work to, by the id or name it used: its name and role now. */
   teammate?(idOrName: string): { id?: string; name: string; role?: string } | undefined;
   /** Each burger's recent runs. */
-  history?: Pick<RunHistory, "list">;
+  history?: Pick<RunHistory, "list"> & Partial<Pick<RunHistory, "rollback" | "rollbackId" | "clearRollback">>;
   /** The desktop calls of the thread's last finished request, as the computer saw them. */
   desk?(threadId: string): DeskSnapshot | null;
   root?: string;
@@ -182,7 +182,13 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
           const runs = deps.history?.list(skill.name, visible).filter(run => run.sha256 === skill.sha256) ?? [];
           const verifiedBotIds = deps.history ? [...new Set(runs.filter(run => run.status === "ok").map(run => run.botId))]
             .filter(botId => verifiedWorkflowCapability(botId, { name: skill.name, version: skill.sha256, inputsComplete: true }, deps.history!, deps.root)) : [];
-          return { ...skill, canChange: mayChange(auth, skill.name), executionEvidence: {
+          const canChange = mayChange(auth, skill.name);
+          const undo = canChange ? deps.history?.rollbackId?.(skill.name, skill.sha256, visible) : undefined;
+          const timed = runs.filter(run => run.elapsedMs !== undefined && run.status !== "waiting");
+          return { ...skill, canChange, executionEvidence: {
+            ...(undo ? { undo } : {}),
+            failedRuns: runs.filter(run => run.status === "failed").length,
+            ...(timed.length ? { averageMs: Math.round(timed.reduce((total, run) => total + run.elapsedMs!, 0) / timed.length) } : {}),
             recentRuns: runs.length, successfulRuns: runs.filter(run => run.status === "ok").length, verifiedBotIds,
             memoryEvidence: runs.filter(run => deps.sees(auth,run.threadId) && run.memoryRefs?.length).map(run=>({
               run:run.run, revision:run.sha256, threadId:run.threadId, status:run.status, memoryRefs:run.memoryRefs!,
@@ -282,11 +288,13 @@ export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandle
       if (!body.success) return json(res, 400, { error: "Send rename or undo." });
       if (!mayChange(auth, name)) return json(res, 403, { error: NOT_YOURS });
       if ("undo" in body.data) {
-        const kept = editUndo.take(body.data.undo);
+        const kept = deps.history?.rollback?.(body.data.undo) ?? editUndo.take(body.data.undo);
         if (!kept || kept.name !== name) return json(res, 404, { error: "There is nothing to undo." });
         const restored = replaceWorkflowSkill({ name, workflow: kept.previous, sha256: kept.sha256, root: deps.root });
         if ("stale" in restored) return stale();
-        return "error" in restored ? json(res, 422, { error: restored.error }) : json(res, 200, { skill: restored });
+        if ("error" in restored) return json(res, 422, { error: restored.error });
+        deps.history?.clearRollback?.(name, body.data.undo);
+        return json(res, 200, { skill: restored });
       }
       const result = renameWorkflowSkill({ name, to: body.data.rename, botIds, sha256: body.data.sha256, root: deps.root });
       if ("stale" in result) return stale();

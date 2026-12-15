@@ -31,11 +31,88 @@ def failure_hint(code):
     return None
 
 
-def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False):
+def execution_outcome(row):
+    """Expose the reconciler's result without re-pricing fills or assuming missing costs."""
+    if not row:
+        return None
+    ledger = row['ledger'] or {}
+    settlement = row['settlement'] or ledger.get('native_settlement') or {}
+    complete = settlement.get('status') == 'COMPLETE'
+    net = settlement.get('realized_net_pnl') if complete else None
+    if complete and net is None:
+        net = settlement.get('net_pnl_usd')
+    return {k: row[k] for k in ('id','symbol','state','updated_at','strategy_version_id','source')} | {
+        'fill_count': ledger.get('fill_count'), 'receipt_status': ledger.get('status'),
+        'settlement': settlement.get('status'), 'fees': ledger.get('fees'),
+        'slippage': ledger.get('slippage'), 'funding': settlement.get('funding_coverage') or ledger.get('funding_coverage'),
+        'realized_net_pnl': net, 'unit': 'USD' if settlement.get('net_pnl_usd') is not None else ledger.get('currency')}
+
+
+def _lab_context(connection, owner, account):
+    params = {'owner':owner, 'account':account}
+    cycle = connection.execute(text("""
+        SELECT id, symbol, available_at, payload->>'status' AS status, payload->>'reason' AS reason,
+               payload->>'market_source' AS source, payload->>'pool_hash' AS pool_hash,
+               payload->'candidate_counts' AS counts, payload->'candidates' AS candidates,
+               payload->'memory_usage' AS memory_usage, payload->'memory_status' AS memory_status
+        FROM adaptive_engine_events
+        WHERE account_id=:account AND owner_id=:owner
+          AND event_type IN ('SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED','SHADOW_CYCLE_FINISHED')
+        ORDER BY available_at DESC,id DESC LIMIT 1
+    """),params).mappings().first()
+    schedule = connection.execute(text("""
+        SELECT enabled,next_run_at,values->>'status' AS status FROM adaptive_research_schedules
+        WHERE account_id=:account AND owner_id=:owner
+    """),params).mappings().first()
+    observation = connection.execute(text("""
+        SELECT r.symbol, r.available_at, r.payload->'review_windows'->'count' AS windows,
+               r.payload->'reflection'->>'lesson' AS lesson, r.payload->'reflection'->>'proposed_research' AS question,
+               j.id AS job_id, j.state AS job_state, j.result->'reflection_result'->>'next' AS next_step
+        FROM adaptive_engine_events r
+        LEFT JOIN adaptive_strategy_research_jobs j ON j.account_id=:account AND j.owner_id=:owner
+            AND j.result->'reflection_input'->>'event_id'=r.id
+        WHERE r.account_id=:account AND r.owner_id=:owner AND r.event_type='REFLECTION_COMPLETED'
+          AND r.payload->'reflection'->>'lesson' IS NOT NULL
+        ORDER BY r.available_at DESC,r.id DESC LIMIT 1
+    """),params).mappings().first()
+    execution = connection.execute(text("""
+        SELECT j.id,j.strategy_version_id,j.state,j.updated_at,j.payload->'intent'->>'symbol' AS symbol,
+               j.payload->>'exchange' AS source,j.payload->'native_closed_result' AS settlement,
+               j.payload->'native_fill_ledger' AS ledger
+        FROM adaptive_execution_journal j JOIN accounts a ON a.id=j.account_id AND a.user_id=:owner
+        WHERE j.account_id=:account AND j.payload->>'parent_id' IS NULL
+        ORDER BY j.updated_at DESC,j.id DESC LIMIT 1
+    """),params).mappings().first()
+    context = {'schedule': dict(schedule) if schedule else None, 'execution': execution_outcome(execution),
+               'observation': dict(observation) if observation else None, 'cycle': None}
+    if cycle:
+        summary = dict(cycle)
+        candidates = summary.pop('candidates') or []
+        missing = {(f.get('period'), f.get('name'), f.get('reason')) for candidate in candidates
+                   for f in candidate.get('missing', [])}
+        if summary['counts'] is None and candidates:
+            from services.entry_candidate_service import pool_diagnostics
+            rows = [row for row in candidates if row.get('strategy_version_id')]
+            summary['counts'] = pool_diagnostics({'candidates':rows,'ready_ids':[
+                row['strategy_version_id'] for row in rows if row.get('eligibility') and row.get('readiness')
+            ]})['candidate_counts']
+        summary['missing'] = sorted(' · '.join(str(v) for v in entry if v) for entry in missing)[:10]
+        context['cycle'] = summary
+    return context
+
+
+def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False, overview=False):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=None)
+        context = _lab_context(connection,owner_id,account_id) if overview else None
+        extra = """ ,request->>'topic_key' AS topic, request->>'instrument_id' AS instrument_id,
+            result->'qualified_count' AS qualified_count, result->'continuation_available' AS resumable,
+            request->>'training_costs' AS training_costs, result->'report'->'out_of_sample' AS out_of_sample,
+            result->'report'->'validation_independence' AS independence,
+            result->'report'->'funding_status' AS funding_status,
+            result->'reflection_input'->>'question' AS question""" if overview else ''
         rows = connection.execute(text(f'''
-            SELECT {JOB_FIELDS} FROM adaptive_strategy_research_jobs
+            SELECT {JOB_FIELDS} {extra} FROM adaptive_strategy_research_jobs
             WHERE owner_id = :owner AND account_id = :account
             ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
         '''), {'owner': owner_id, 'account': account_id, 'limit': limit + 1, 'offset': offset}).mappings().all()
@@ -48,7 +125,7 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             conclusion = item.get('conclusion') or ''
             item['conclusion'] = conclusion[:320]
             item['conclusion_truncated'] = len(conclusion) > 320
-    return {'items': items, 'offset': offset, 'limit': limit, 'has_more': len(rows) > limit,
+    return {**({'lab':context} if overview else {}), 'items': items, 'offset': offset, 'limit': limit, 'has_more': len(rows) > limit,
             'next_offset': offset + limit if len(rows) > limit else None}
 
 
@@ -133,13 +210,69 @@ def research_job_status(owner_id, account_id, job_id):
             'detail': 'Use view=full once when original evidence is required; status is not acceptance proof.'}
 
 
+def reflection_evidence(connection, job):
+    """Link later evaluations when reading the original question. Preserve the original training receipt."""
+    from services.quant_memory import independent_research_report
+    saved = job['result'] or {}
+    question = saved.get('reflection_input')
+    if not question:
+        return None
+    result = {**(saved.get('reflection_result') or {}), 'question': question['question'],
+              'counter_evidence': question.get('counter_evidence'), 'event_id': question['event_id'],
+              'training_cutoff': question['training_cutoff'], 'source_hash': question['evidence_hash'],
+              'experiment_key': question['experiment_key'], 'evidence': []}
+    holdout = result.get('holdout') or {}
+    if holdout.get('holdout_id'):
+        attempt = connection.execute(text("""
+            SELECT id AS job_id, state, COALESCE(error_code,result->'report'->>'holdout_unavailable') AS reason
+            FROM adaptive_strategy_research_jobs WHERE owner_id=:owner AND account_id=:account
+                AND result->'holdout'->>'holdout_id'=:id ORDER BY created_at DESC LIMIT 1
+        """), {'owner': job['owner_id'], 'account': job['account_id'], 'id': holdout['holdout_id']}).mappings().first()
+        if attempt:
+            result['holdout'] = {**holdout, **attempt}
+    versions = [c['strategy_version_id'] for c in saved.get('candidates') or [] if c.get('strategy_version_id')]
+    if not versions:
+        return result
+    rows = connection.execute(text("""
+        SELECT v.id,v.strategy_version_id,v.state,v.report,v.dataset_hash,v.cost_model_hash,
+               later.id AS job_id,later.finished_at
+        FROM adaptive_strategy_validation_runs v
+        JOIN adaptive_strategy_versions s ON s.owner_id=v.owner_id AND s.id=v.strategy_version_id
+             AND s.definition_hash=v.strategy_hash
+        JOIN adaptive_strategy_research_jobs later ON later.owner_id=v.owner_id AND later.account_id=:account
+             AND later.id=v.report->>'research_job_id' AND later.state='COMPLETED'
+        JOIN adaptive_strategy_validation_runs original ON original.owner_id=v.owner_id
+             AND original.strategy_version_id=v.strategy_version_id AND original.strategy_hash=v.strategy_hash
+             AND original.report->>'research_job_id'=:job AND original.created_at<v.created_at
+             AND original.cost_model_hash=v.cost_model_hash AND original.dataset_hash<>v.dataset_hash
+        WHERE v.owner_id=:owner AND v.strategy_version_id=ANY(:versions)
+          AND later.id<>:job AND later.finished_at<=timezone('UTC',now())
+        ORDER BY v.created_at DESC,v.id
+    """), {'account': job['account_id'], 'owner': job['owner_id'], 'job': job['id'], 'versions':versions}).mappings()
+    for row in rows:
+        report = row.report or {}
+        window = (report.get('windows') or {}).get('oos')
+        if not (independent_research_report(report) and isinstance(window,list) and len(window)==2
+                and all(type(v) is int for v in window) and question['training_cutoff'] <= window[0] < window[1]
+                and row.state in ('SUPPORTED','REJECTED')):
+            continue
+        result['evidence'].append({'job_id': row.job_id, 'evaluation_id': row.id, 'window': window,
+                                   'strategy_version_id':row.strategy_version_id, 'state':row.state,
+                                   'dataset_hash':row.dataset_hash,'cost_model_hash':row.cost_model_hash})
+    if result['evidence']:
+        result.update(independent_validation=True, next='REVIEW_COUNTER_EVIDENCE' if
+                      any(item['state']=='REJECTED' for item in result['evidence']) else 'REVIEW_SUPPORTED_EVIDENCE')
+    return result
+
+
 def research_job_detail(owner_id, account_id, job_id):
     parameters = {'owner': owner_id, 'account': account_id, 'job': job_id}
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         job = connection.execute(text(f'''
             SELECT {JOB_FIELDS}, owner_id, request, result, result -> 'candidates' AS candidates,
-                   result -> 'report' -> 'segments' -> 'rolling_replay' -> 'metrics' AS metrics,
+                   COALESCE(result -> 'report' -> 'segments' -> 'oos' -> 'metrics',
+                            result -> 'report' -> 'segments' -> 'rolling_replay' -> 'metrics') AS metrics,
                    result -> 'report' -> 'train_gate' -> 'reasons' AS gate_reasons,
                    result -> 'report' -> 'windows' AS evaluation_windows,
                    result -> 'report' -> 'out_of_sample' AS out_of_sample,
@@ -157,6 +290,7 @@ def research_job_detail(owner_id, account_id, job_id):
         '''), parameters).mappings().one_or_none()
         if job is None:
             raise HTTPException(404, 'Research job not found')
+        followup = reflection_evidence(connection, job)
         refs = [r['evaluation_id'] for r in job['candidates'] or [] if r.get('evaluation_id') and not r.get('report')]
         prior = dict(connection.execute(text("""
             SELECT id, report FROM adaptive_strategy_validation_runs
@@ -224,5 +358,5 @@ def research_job_detail(owner_id, account_id, job_id):
     completed = [row for row in experiments if row['state']=='COMPLETED']
     item['research_efficiency'] = research_efficiency(item.get('usage'), len(completed), len({row['capability_id'] for row in completed if row['capability_id']}))
     from services.research_training_statistics import observed_comparisons
-    return {**item, 'research_quality': observed_comparisons(saved.get('combination_matrix') or []), 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
+    return {**item, 'reflection': followup, 'research_quality': observed_comparisons(saved.get('combination_matrix') or []), 'resume': resume, 'candidates': records, 'steps': [dict(row) for row in steps],
             'experiments': projected}

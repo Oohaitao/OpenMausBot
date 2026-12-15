@@ -120,6 +120,7 @@ export interface ProfessionalInferenceResult {
   usageScope?: "provider_reported_request" | "provider_reported_terminal_turn";
   providerTurnCount?: number;
   error?: string;
+  errorDetail?: string;
 }
 
 export interface ProfessionalTaskRecord {
@@ -135,8 +136,12 @@ export interface ProfessionalTaskRecord {
     contextLimitTokens: number;
     contextOverheadTokens: number;
     outputReserveTokens: number;
+    schemaHash?: string;
+    historySamples?: number;
+    requestedOutputTokens?: number;
   };
   error?: string;
+  errorDetail?: string;
   result?: JsonValue;
   routedModel?: string;
   actualModel?: string;
@@ -192,7 +197,27 @@ function promptJson(request: ProfessionalRequest): string {
       ch => ch.split("").map(unit => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0")).join("")));
 }
 
-export function prepareProfessionalTask(request: ProfessionalRequest, binding: ProfessionalBindings[string] | undefined) {
+function directOutputBudget(request: ProfessionalRequest, selection: ModelSelection, inputBytes: number,
+  history: readonly ProfessionalTaskRecord[]) {
+  const schemaHash = createHash("sha256").update(JSON.stringify(request.response_schema)).digest("hex");
+  const requestedOutputTokens = request.output_reserve_tokens;
+  const recent = history.filter(row => row.role === request.role && row.complexity === request.complexity &&
+    row.budget.schemaHash === schemaHash && row.executionMode === "direct" &&
+    row.selection.instanceId === selection.instanceId && row.selection.model === selection.model &&
+    row.selection.effort === selection.effort && row.selection.variant === selection.variant &&
+    row.scope?.market_type === request.scope?.market_type && row.scope?.account_id === request.scope?.account_id &&
+    row.budget.inputBytes >= inputBytes / 2 && row.budget.inputBytes <= inputBytes * 2).slice(0, 24);
+  const lengths = recent.flatMap(row => row.state === "completed" && row.finishReason === "stop" && row.terminalUsage?.output
+    ? [row.terminalUsage.output] : []).sort((a, b) => a - b);
+  const truncated = recent.some(row => row.finishReason === "length" || row.finishReason === "max_tokens");
+  const p95 = lengths[Math.ceil(lengths.length * 0.95) - 1];
+  const outputReserveTokens = !truncated && p95 && lengths.length >= 8
+    ? Math.min(requestedOutputTokens, Math.ceil(p95 * 1.5) + 256) : requestedOutputTokens;
+  return { schemaHash, historySamples: lengths.length, requestedOutputTokens, outputReserveTokens };
+}
+
+export function prepareProfessionalTask(request: ProfessionalRequest, binding: ProfessionalBindings[string] | undefined,
+  history: readonly ProfessionalTaskRecord[] = []) {
   if (!binding || binding.role !== request.role) refusal("professional_role_not_bound", 403);
   if ((binding.market_type ?? "CRYPTO") !== (request.scope?.market_type ?? "CRYPTO")) {
     refusal("professional_market_mismatch", 403);
@@ -218,7 +243,11 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   // Byte count is a conservative estimate for caller-supplied text, not a provider tokenizer.
   // The operator's explicit overhead reserve covers the host's own context.
   const estimatedInputTokens = inputBytes;
-  if (estimatedInputTokens + model.context_overhead_tokens + request.output_reserve_tokens > model.context_limit_tokens) {
+  const selection = professionalModelSelection(model);
+  const output = model.execution_mode === "direct" && !request.research_input
+    ? directOutputBudget(request, selection, inputBytes, history)
+    : { outputReserveTokens: request.output_reserve_tokens };
+  if (estimatedInputTokens + model.context_overhead_tokens + output.outputReserveTokens > model.context_limit_tokens) {
     refusal("professional_context_budget_exceeded", 413);
   }
   let validate: ReturnType<Ajv["compile"]>;
@@ -227,7 +256,6 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   } catch {
     refusal("professional_invalid_response_schema");
   }
-  const selection = professionalModelSelection(model);
   if (request.expected_selection && (request.expected_selection.instance_id !== selection.instanceId ||
       request.expected_selection.effort !== (selection.effort ?? null) ||
       request.expected_selection.variant !== (selection.variant ?? null)))
@@ -239,7 +267,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     ...(request.scope ? { scope: request.scope } : {}),
     ...(request.research_input ? { researchInput: request.research_input } : {}),
     budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
-      contextOverheadTokens: model.context_overhead_tokens, outputReserveTokens: request.output_reserve_tokens },
+      contextOverheadTokens: model.context_overhead_tokens, ...output },
   };
   return { prompt, record, validateReply(text: string): JsonValue {
     let value: JsonValue;
@@ -247,6 +275,41 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     if (!validate(value)) refusal("professional_schema_mismatch", 502);
     return value;
   } };
+}
+
+const taskNames: Record<ProfessionalRequest["role"], string> = {
+  analysis: "市场分析", decision: "交易判断", news: "新闻分析", reflection: "复盘", approval: "策略评审", research: "因子策略研究",
+};
+
+export function professionalTitle(request: ProfessionalRequest): string {
+  return [taskNames[request.role], request.scope?.instrument_id, request.scope?.market_type === "US_EQUITY" ? "美股代币" : ""].filter(Boolean).join(" · ");
+}
+
+/** Chat shows a short business projection. The verified JSON remains available through the original receipt. */
+export function professionalSummary(record: ProfessionalTaskRecord): string {
+  const name = taskNames[record.role];
+  if (record.error) return name + "未完成 · " + (record.errorDetail || record.error);
+  const fields: Record<string, string> = { summary: "", lesson: "经验", conclusion: "结论", finding: "发现", rationale: "依据", reason: "原因",
+    thesis: "判断", plan_action: "动作", decision: "决策", risk_outlook: "风险展望", counter_evidence: "反证",
+    proposed_research: "后续研究", invalidation: "失效条件", wait_conditions: "等待条件", review: "评审" };
+  const lines = new Set<string>();
+  const collect = (value: unknown, depth = 0): void => {
+    if (depth > 3 || !value || typeof value !== "object" || Array.isArray(value)) return;
+    const row = value as Record<string, unknown>;
+    for (const [key, label] of Object.entries(fields)) {
+      const item = row[key];
+      const result = typeof item === "string" ? item.trim() : Array.isArray(item) ? item.filter(v => typeof v === "string").slice(0, 5).join("、") : "";
+      if (result) lines.add(label ? label + " · " + result : result);
+      else if (item) collect(item, depth + 1);
+    }
+    for (const key of ["digest", "reflection", "analysis", "intent", "report", "macro"]) collect(row[key], depth + 1);
+    for (const [key, label] of [["classifications", "条新闻分类"], ["events", "个主题事件"], ["factors", "项因子"]] as const) {
+      const items = row[key];
+      if (Array.isArray(items) && items.length) lines.add(String(items.length) + " " + label);
+    }
+  };
+  collect(record.result);
+  return [...lines].join("\n\n").slice(0, 4000) || name + "已完成，详细结果请查看对应业务记录。";
 }
 
 export function professionalReceipt(record: ProfessionalTaskRecord, threadId: string, state: string = record.state) {
@@ -272,10 +335,13 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
     budget: { input_bytes: record.budget.inputBytes, estimated_input_tokens: record.budget.estimatedInputTokens,
       estimate_method: "utf8_bytes_upper_estimate", context_limit_tokens: record.budget.contextLimitTokens,
       context_overhead_tokens: record.budget.contextOverheadTokens, output_reserve_tokens: record.budget.outputReserveTokens,
+      ...(record.budget.historySamples !== undefined ? { output_history_samples: record.budget.historySamples,
+        requested_output_tokens: record.budget.requestedOutputTokens } : {}),
       provider_output_limit_enforced: false, provider_native_schema: false,
       provider_native_schema_requested: record.executionMode === "direct" || record.executionMode === "native",
-      provider_output_limit_requested: false },
+      provider_output_limit_requested: record.executionMode === "direct" },
     ...(record.state === "completed" ? { result: record.result ?? null } : {}),
     ...(record.error ? { error: record.error } : {}),
+    ...(record.errorDetail ? { error_detail: record.errorDetail } : {}),
   };
 }

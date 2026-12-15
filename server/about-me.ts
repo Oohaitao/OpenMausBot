@@ -31,9 +31,14 @@ export interface AboutMeDeps {
 export type AboutMe = ReturnType<typeof createAboutMe>;
 
 export function createAboutMe(deps: AboutMeDeps) {
-  const learnPlan = (from: { botId: string; botName: string }, texts: readonly string[]) => {
+  const learnPlan = (from: { botId: string; botName: string }, texts: readonly string[], oldText?: string) => {
     let facts: ReturnType<typeof planLearned> = [];
     const plan: Plan = (current) => {
+      if (oldText) {
+        const previous = withoutMentionedLines(current, line => line === oldText);
+        if (previous.removed.length !== 1) return null;
+        current = previous.text;
+      }
       facts = planLearned(from, texts, current, deps.today());
       const next = appendAboutMe(current, facts.map((fact) => fact.line));
       return facts.length && next !== null ? { next, count: facts.length } : null;
@@ -41,13 +46,13 @@ export function createAboutMe(deps: AboutMeDeps) {
     return { plan, facts: () => facts };
   };
   return {
-    learn(from: { botId: string; botName: string }, texts: readonly string[]): number {
-      const { plan, facts } = learnPlan(from, texts);
+    learn(from: { botId: string; botName: string }, texts: readonly string[], oldText?: string): number {
+      const { plan, facts } = learnPlan(from, texts, oldText);
       if (deps.person) return deps.person(from.botId, plan);
       const planned = plan(deps.read());
       if (!planned) return 0;
       deps.write(planned.next);
-      commitLearned(facts());
+      commitLearned(facts(), oldText);
       deps.changed();
       return planned.count;
     },

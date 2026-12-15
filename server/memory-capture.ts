@@ -112,7 +112,8 @@ export function capturePrompt(input: { botName: string; turns?: readonly Capture
     "- Never one-off task status or handoff summaries (\"drafted that doc\", \"sent the email\", \"fixed this bug\") — only lasting facts or durable decisions that matter in future conversations.",
     "- Never duplicate standing operating rules, assistant behavior instructions, or identity principles (those belong in SOUL.md).",
     "- Write each as one self-contained sentence of fact in the third person (\"The person lives in Pune\"), keeping numbers, signs and names exactly as said.",
-    "- Give every preference and fact its evidence: the words it rests on, copied exactly from what was said to the assistant. With no such words, leave the item out.",
+    "- For an explicit correction, set supersedes to the exact previous active fact body from the notebook. Do not append both versions. A temporary exception never replaces a lasting preference.",
+    "- Give every item its evidence: the words it rests on, copied exactly from what was said to the assistant. With no such words, leave the item out.",
     "- A fact that is only true until a known day (an appointment on Friday, exams this weekend, a trip next week) IS worth keeping: give it that day as until, computed from today, and it is forgotten automatically after. A date that comes back every year (a birthday, an anniversary) or a lasting fact never gets until.",
     ...(room ? [
       many
@@ -266,7 +267,9 @@ function statedIn(said: string, evidence: string): boolean {
 /** A preference or fact is kept only when what was said to the bot states it in so many words; for About me
  * (`aboutMe`), only the Person's own words count. Decisions and outcomes may rest on the bot's verified words. */
 export function statedInConversation(candidate: Candidate, turns: readonly CaptureTurn[], aboutMe: boolean): boolean {
-  if (candidate.kind !== "preference" && candidate.kind !== "fact") return true;
+  if (candidate.kind !== "preference" && candidate.kind !== "fact") {
+    return !aboutMe && statedInTaskConversation(candidate, turns);
+  }
   if (!candidate.evidence) return false;
   const said = turns.flatMap((turn) => turn.room
     ? turn.room.filter((line) => line.by === "person" || (!aboutMe && line.by === "other")).map((line) => line.text)

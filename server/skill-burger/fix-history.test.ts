@@ -52,6 +52,24 @@ describe("keeping a fix", () => {
 describe("a burger's run history", () => {
   const envelope = (run: string, extra: Partial<RunEnvelope>): RunEnvelope => ({ protocolVersion: 1, ok: true, run, steps: [{ id: "s1", label: "Convert", state: "done" }], ...extra });
 
+  it("keeps a private recovery copy until a different task verifies the repair", () => {
+    const dir = mkdtempSync(join(tmpdir(), "burger-revision-"));
+    const history = createRunHistory(dir);
+    const context = { name: "convert", botId: "owner", threadId: "original", sha256: "v1" };
+    history.record(context, envelope("broken", { ok: false, error: { step: "s1", type: "step_failed", message: "missing" } }));
+    const previous = wf([{ id: "s1", kind: "shell", label: "Convert", run: "echo private-fixture" }]);
+    const undo = history.linkRevision("convert", "broken", "v2", previous);
+    const current = { ...context, sha256: "v2" };
+    for (let i = 0; i < 15; i++) history.record(current, envelope("retry" + i, { status: "ok" }));
+    const reboot = createRunHistory(dir);
+    expect(reboot.rollback(undo, "owner")?.previous).toEqual(previous);
+    expect(reboot.rollback(undo, "other")).toBeNull();
+    expect(JSON.stringify(reboot.list("convert"))).not.toContain("private-fixture");
+    expect(reboot.list("convert").some(run => run.verifiedRevision)).toBe(false);
+    reboot.record({ ...current, threadId: "second" }, envelope("independent", { status: "ok" }));
+    expect(reboot.list("convert")[0].verifiedRevision).toBe("v2");
+  });
+
   it("keeps each run once, newest first, with where a failed one stopped and the saved inputs it reused", () => {
     let now = 1_000;
     const history = createRunHistory(mkdtempSync(join(tmpdir(), "burger-history-")), () => now);

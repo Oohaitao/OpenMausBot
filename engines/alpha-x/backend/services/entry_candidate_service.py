@@ -130,6 +130,39 @@ def preview(owner,account,symbol,source,execution_mode="SHADOW"):
         return build_entry_pool(connection,owner,account,symbol,source,execution_mode=execution_mode)
 
 
+def pool_diagnostics(pool):
+    """Count each reason group once per candidate, keeping mixed causes visible."""
+    counts = {}
+    candidates = []
+    for item in pool['candidates']:
+        evidence = item.get('factor_evidence') or {}
+        missing = evidence.get('missing', [])
+        readiness = set(item.get('readiness_reasons', []))
+        groups = set()
+        if missing or 'MISSING_REQUIRED_FACTOR' in readiness:
+            groups.add('DATA_GAP')
+        if readiness & {'FACTOR_CONDITION_FAILED', 'REGIME_NOT_ALLOWED'}:
+            groups.add('CONDITION_WAIT')
+        if readiness - READINESS_REASONS:
+            groups.add('SIGNAL_WAIT')
+        if item.get('eligibility_reasons'):
+            groups.add('ADMISSION_OR_RISK')
+        if item['strategy_version_id'] in pool['ready_ids']:
+            groups.add('READY')
+        for group in groups:
+            counts[group] = counts.get(group, 0) + 1
+        summary = {key: item.get(key) for key in (
+            'strategy_version_id', 'definition_hash', 'evaluation_id', 'signal_timeframe', 'signal_closed_at',
+            'factor_evidence_hash', 'eligibility', 'readiness', 'eligibility_reasons', 'readiness_reasons')}
+        summary.update(direction=(item.get('definition') or {}).get('direction'), missing=missing,
+                       groups=sorted(groups), factors=[{key: fact.get(key) for key in (
+                           'name', 'period', 'unit', 'source_bar_closed_at', 'available_at', 'factor_value_id',
+                           'definition_hash')} for fact in evidence.get('factors', [])])
+        candidates.append(summary)
+    return {**{key: pool.get(key) for key in ('pool_hash', 'ready_ids', 'matching_timeframe',
+            'configuration_revision', 'market_asof')}, 'candidates': candidates, 'candidate_counts': counts}
+
+
 def validate_selection(pool,selection):
     expected=set(pool['ready_ids'])
     compared=selection['compared_strategy_version_ids']

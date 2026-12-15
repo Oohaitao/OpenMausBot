@@ -46,6 +46,9 @@ export interface Occurrence {
   /** The run rows it produced. */
   runIds: string[];
   lease?: OccurrenceLease;
+  /** The user's work and the scheduler's delivery are separate facts. */
+  resolution?: "completed" | "reopened";
+  resolvedAt?: number;
 }
 
 /** Records that have ended are kept this long whatever their number, so the last day's counts are whole. */
@@ -81,6 +84,8 @@ export function loadOccurrence(value: unknown): Occurrence | null {
   return {
     routineId: saved.routineId, dueAt: saved.dueAt, state: saved.state!, attempts: saved.attempts!, madeAt: saved.madeAt, runIds: [...saved.runIds],
     ...(OCCURRENCE_REASONS.includes(saved.reason as OccurrenceReason) ? { reason: saved.reason } : {}),
+    ...((saved.resolution === "completed" || saved.resolution === "reopened") && time(saved.resolvedAt)
+      ? { resolution: saved.resolution, resolvedAt: saved.resolvedAt } : {}),
     ...(optionalTime(saved.startedAt) === undefined ? {} : { startedAt: saved.startedAt }),
     ...(optionalTime(saved.lastStartAt) === undefined ? {} : { lastStartAt: saved.lastStartAt }),
     ...(optionalTime(saved.endedAt) === undefined ? {} : { endedAt: saved.endedAt }),

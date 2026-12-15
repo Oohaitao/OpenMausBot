@@ -94,12 +94,12 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
         }
       });
       child.stderr.resume(); // never persist provider/profile/credential diagnostics
-      child.on("error",()=>void finish({text:"",error:"professional_native_execution_failed"}));
-      child.on("close",code=>{
+      child.on("error",error=>void finish({text:"",error:"professional_native_execution_failed",errorDetail:error.message}));
+      child.on("close",(code,signal)=>{
         closed=true;if(done)return;
         if(buffer.trim())event(buffer);
         const result=terminal??{text:"",error:"professional_native_execution_failed"};
-        if(invalid||code!==0)return void finish({...result,text:"",error:invalid??"professional_native_execution_failed"});
+        if(invalid||code!==0)return void finish({...result,text:"",error:invalid??"professional_native_execution_failed",errorDetail:invalid??"AGY exit "+String(signal??code)});
         void finish(result);
       });
       child.stdin.on("error",()=>{});

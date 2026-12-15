@@ -509,9 +509,10 @@ import { sameModelSelection } from "../shared/thread-model.ts";
 import { resolveStartupFallback, resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { normalizeCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
-import { macroNewsContext, quantRoleContext } from "./quant-role-context.ts";
+import { agentsToolBridged } from "./drivers/agents-bridge.ts";
+import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
-import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantAccountForIdentity, quantEngineConnection } from "./routes/quant.ts";
+import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
 import { createSharedMemory } from "./shared-memory.ts";
 import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
@@ -2032,7 +2033,10 @@ function hostTurnResult(node: HandoffView | undefined, generation: string, outco
   const seat = computerParks.get(generation);
   computerParks.delete(generation);
   if (!node) return outcome;
-  const result: DirectTurnOutcome = { ...outcome, evidence: { ...outcome.evidence, ...turnEvidence(turnRows(node)) } };
+  const plannedModel = directTurnBots.get(node.threadId)?.modelSelection.model;
+  const actualModel = confirmedModelByThread.get(node.threadId);
+  const result: DirectTurnOutcome = { ...outcome, evidence: { ...outcome.evidence, ...turnEvidence(turnRows(node)),
+    ...(plannedModel ? { plannedModel } : {}), ...(actualModel ? { actualModel } : {}) } };
   if (outcome.ok && !node.groupId) signInSettle.verified(node.botId, node.threadId);
   const cards = resumableCards(node.threadId, node.createdAt, node.groupId ? node.botId : undefined).filter((card) => !coordinator.active().some((other) => other.id !== node.id && other.threadId === node.threadId && other.status === "waiting" && other.cards?.includes(card.id)));
   if (result.stalled) stopCards(node.threadId, new Set(cards.map((card) => card.id)));
@@ -4959,6 +4963,7 @@ const stoppedTurns = new Map<string, string | undefined>(), personStops = new Pe
 const liveTurns = new LiveTurns((threadId) => { const owner = store.botByThread(threadId); return owner ? threadBusy(owner.id, threadId) : groupSpeakers.has(threadId); });
 const settlingTurns = new Set<string>();
 const sessionModelByThread = threadMaps.track(new Map<string, string>());
+const confirmedModelByThread = threadMaps.track(new Map<string, string>());
 const nativeReviewNoticed = threadMaps.track(new Set<string>());
 const providerLabel = (provider: string): string => {
   const bare = provider.replace(/Agent$/, "");
@@ -5145,7 +5150,7 @@ const memoryUpkeep = createMemoryUpkeep({
   bot: (id) => store.bot(teamHost.baseBotId(id)) ?? undefined,
   engine: (botId) => sideJobs.text("memory", teamHost.baseBotId(botId)),
   busy: (botId) => botHasActiveTurn(teamHost.baseBotId(botId)),
-  addToAboutMe: (from, texts) => aboutMeFacts.learn(from, texts),
+  addToAboutMe: (from, texts, old) => aboutMeFacts.learn(from, texts, old),
   sourceLabel: (botId, threadId) => memorySourceLabel({ room: store.groupByThread(threadId), task: store.taskByThread(teamHost.baseBotId(botId), threadId), threadId }),
   mayCapture: (botId, threadId) => {
     const room = store.groupByThread(threadId);
@@ -6747,6 +6752,10 @@ bus.subscribe((event: RuntimeEvent) => {
       }
       break;
     case "turn.completed": {
+      if (event.reportedModel) confirmedModelByThread.set(event.threadId, event.reportedModel);
+      else if (!event.requests && sessionModelByThread.has(event.threadId)) {
+        confirmedModelByThread.set(event.threadId, sessionModelByThread.get(event.threadId)!);
+      }
       askCards.settleWaitingOnPersonChips(event.threadId);
       const internal = isInternalTurn(event.threadId);
       clearInternalTurn(event.threadId);
@@ -7777,6 +7786,8 @@ async function beginTurn(
   if (settleOutcome) directCoordinationSettlers.set(dispatchClaimId, { nodeId: opts?.coordination?.id ?? dispatchClaimId, settle: settleOutcome });
   directFollowupSettlers.set(dispatchClaimId, { threadId, settle: opts?.onTurnSettled }); if (!lockedExecution) peerLimitResend.track({ generation: dispatchClaimId, botId: bot.id, threadId, text, opts: opts ?? {}, userMessage, latestUser: recoveryUserMessageId });
   directTurnDispatchClaims.set(threadId, { id: dispatchClaimId, botId, threadId, phase: "setup" }); liveTurns.dispatchStarted(threadId);
+  sessionModelByThread.delete(threadId);
+  confirmedModelByThread.delete(threadId);
   directTurnBots.set(threadId, bot);
   beginInternalCapabilityGeneration(threadId, dispatchClaimId);
   if (!opts?.coordination && !opts?.compactOnly && (!opts?.cardContinuation || opts.goalRunId || opts.ownRoot)) {
@@ -8374,12 +8385,9 @@ async function beginTurn(
       if (confined || apiFenced) for (const key of Object.keys(integrations) as Array<keyof typeof integrations>) if (!(apiFenced ? BOT_API_TOOLS : READ_AND_DRAFT_TOOLS).has(key)) delete integrations[key];
       const selectionRulesStable = Boolean(integrations.agents) && bot.computer !== "off" && !inheritedTeamComputer(bot), memoryOpts = { managedWrites: Boolean(integrations.agents), fileTools: worksInWorkspace && !apiFenced, enabled: bot.memoryEnabled !== false, writesRefused: notesRefused };
       const nativeResearch = Boolean(professional?.researchInput);
-      const newsIdentity = !CLOUD_HOME && !CLOUD_TEAM && !HOSTED_WORKSPACE && !automated && !userMessage.via && !userMessage.peerAsk && !userMessage.relayed && quantMarketForBot(bot) && quantProfessionalRole(bot.id) === "news"
-        ? opts?.trigger?.kind === "owner" && LOOPBACK.trust === "owner" ? "local"
-          : opts?.trigger?.kind === "user" && opts.trigger.email && sessions.list().some(session => session.email === opts.trigger!.email && session.scopes.includes("admin")) ? opts.trigger.email : undefined
-        : undefined;
-      const newsOwner = quantAccountForIdentity(newsIdentity, process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
-      const newsStatus = newsOwner !== undefined ? await macroNewsContext(newsOwner) : "";
+      const lean = !CLOUD_TEAM && !CLOUD_HOME && !HOSTED_WORKSPACE && !automated && !apiFenced && !confined &&
+        !coordinationNode && !professional && !opts?.peerAsk && !opts?.cardContinuation && !opts?.unattended && commsDepth === 0 &&
+        !tagged.length && agentsToolBridged(integrations.agents);
       setup.lap("sync"); const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
         { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) }, { id: "people", label: "People", text: teamMessages.prompt(bot.id, threadId, Boolean(integrations.agents)) }, { id: "long-waits", label: "Waiting on the person", text: teammatePrompts.personBehind(bot.id, threadId) ? teamMessages.longWaits(threadId) : "" },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
@@ -8402,43 +8410,43 @@ async function beginTurn(
           mounted: Boolean(integrations.device), offered: instance.adapter.capabilities.deviceMcp === true, turn: { botId: bot.id, threadId, generation: dispatchClaimId },
           place: phones.place(threadId, !(commsDepth > 0 || opts?.automationSource !== undefined || opts?.unattended || opts?.peerAsk || opts?.coordination)),
         }),
-        { id: "coordination", label: "Team and who is speaking", text: PROVENANCE_PROMPT + (coordinationPrompt && !apiFenced ? ` ${coordinationPrompt} Use an existing program or skill directly for simple work. Delegate only separable deliverables. For a file, specify attach_file in doneWhen. Resume only missing steps from receipts.` : "") }, teamRosterPart(coordinationPrompt && !apiFenced ? teamPrompt.roster : ""),
+        { id: "coordination", label: "Team and who is speaking", text: PROVENANCE_PROMPT + (lean ? " Answer the current request directly. Apply one-time constraints only to this task. Discover list_bots and coordinate_bots only for independent deliverables. Check actual returned files and resume only missing work." : coordinationPrompt && !apiFenced ? ` ${coordinationPrompt} Use an existing program or skill directly for simple work. Delegate only separable deliverables. For a file, specify attach_file in doneWhen. Resume only missing steps from receipts.` : "") }, teamRosterPart(!lean && coordinationPrompt && !apiFenced ? teamPrompt.roster : ""),
         { id: "assignment", label: "Teammate task", text: coordinationNode?.parentId ? `\n${[coordinationSystemInstructions(), roomJobs.laneBulletin(coordinationNode)].filter(Boolean).join("\n")}` : "" },
         { id: "outstanding", label: "Outstanding teammate work", text: teammatePrompts.outstanding(threadId) },
         { id: "teammate-questions", label: "Teammates' questions to the person", text: teammatePrompts.questions(liveBot ?? bot, threadId) },
         { id: "credential", label: "Credentials", text: credentialPrompt }, { id: "just-do-it", label: "Full access", text: approvalModeForTurn(bot, commsDepth > 0, threadId) === "full" && !isUnattended(bot.id, threadId) && coordinationNode?.origin?.kind !== "outside" ? JUST_DO_IT_PROMPT : "" },
-        { id: "recall", label: "Recall", text: recallPrompt }, { id: "tool-cues", label: "When to use tools", text: integrations.agents ? toolCues(availableTools(catalogProfileFromEnv(integrations.agents.env))) : "" },
-        { id: "routine", label: "Routines", text: routinePrompt },
-        { id: "active-routines", label: "Active automations", text: integrations.agents && !confined && (!CLOUD_HOME || cloudOwnerOnlyThread(threadId)) ? activeRoutinesContext({
+        { id: "recall", label: "Recall", text: lean && bot.memoryEnabled !== false ? " Use session_search on demand. Save an explicit durable personal preference via memory_update prefer with old_text for a correction, supersede a notebook fact by exact body. One-off instructions expire with the task. For a reminder, resolve the id and occurrence with trigger_info, then trigger complete_once or reopen_once. Pause only for the whole series. Update existing board items in place. Ask once if ambiguous." : recallPrompt }, { id: "tool-cues", label: "When to use tools", text: integrations.agents && !lean ? toolCues(availableTools(catalogProfileFromEnv(integrations.agents.env))) : "" },
+        { id: "routine", label: "Routines", text: lean ? "" : routinePrompt },
+        { id: "active-routines", label: "Active automations", text: !lean && integrations.agents && !confined && (!CLOUD_HOME || cloudOwnerOnlyThread(threadId)) ? activeRoutinesContext({
           botId: bot.id, routines: routines?.listRoutines() ?? [], appTriggers: appTriggers.manager.list(), webhooks: webhooks.list(),
           include: (CLOUD_TEAM || CLOUD_HOME) ? (id) => Boolean(threadOwner(id)) && (recentWorkFilter(threadId).include?.(id) ?? false) : undefined,
           title: (id) => store.taskByThread(bot.id, id)?.title ?? store.groupByThread(id)?.name,
         }) : "" },
         { id: "routine-execution", label: "Routine execution", text: opts?.automationSource === "schedule" || opts?.automationSource === "manual" || opts?.automationSource === "startup" ? (confined ? READ_ONLY_ROUTINE_EXECUTION_PROMPT : ROUTINE_EXECUTION_PROMPT) : "" },
         { id: "profile", label: "Profile changes", text: profilePrompt },
-        { id: "learn", label: "Skill authoring", text: learnPrompt },
+        { id: "learn", label: "Skill authoring", text: lean ? " Use skills_list with a relevant query before starting a recurring task. Load only the chosen skill." : learnPrompt },
         { id: "section-context", label: "Section context", text: sectionContextSystemPrompt(bot.section) },
-        { id: "quant-news-status", label: "Current macro news status", text: newsStatus },
         { id: "quant-context", label: "Quant workspace", text: integrations.agents?.env?.OMB_QUANT_MARKET === "1"
           ? quantContextForBot(liveBot ?? bot) : "" },
-        { id: "team-memory", label: "Team memory", text: teamMemory.systemPrompt(bot.section) + (integrations.agents ? TEAM_MEMORY_PROMPT : "") },
+        { id: "team-memory", label: "Team memory", text: lean ? "" : teamMemory.systemPrompt(bot.section) + (integrations.agents ? TEAM_MEMORY_PROMPT : "") },
         // Volatile, so a teammate starting or finishing never changes the stable half.
-        teamAvailabilityPart(coordinationPrompt ? sectionPeers : []),
-        { id: "recent", label: "Recent work", text: recentWorkPrompt(recentWork(recentWorkSources(bot), bot, { userName: CLOUD_TEAM ? teamHost.personName(teamConversationPerson(threadId)) ?? "the team" : cfg.profile?.name?.trim() || "User", currentThreadId: threadId, ...recentWorkFilter(threadId) })) },
-        { id: "memory-rules", label: "How memory works", text: memoryRulesPrompt(teamHost.layer(bot.id, threadId), memoryOpts) }, { id: "memory", label: "Memory", text: memoryNotesPrompt(teamHost.layer(bot.id, threadId), memoryOpts) + threadNotesPrompt(bot.id, threadId, { ...memoryOpts, scoped: threadScoped(bot.id, threadId) }) + teamHost.sharedNotesPrompt(bot.id, threadId) },
+        teamAvailabilityPart(!lean && coordinationPrompt ? sectionPeers : []),
+        { id: "recent", label: "Recent work", text: lean ? "" : recentWorkPrompt(recentWork(recentWorkSources(bot), bot, { userName: CLOUD_TEAM ? teamHost.personName(teamConversationPerson(threadId)) ?? "the team" : cfg.profile?.name?.trim() || "User", currentThreadId: threadId, ...recentWorkFilter(threadId) })) },
+        { id: "memory-rules", label: "How memory works", text: lean ? "" : memoryRulesPrompt(teamHost.layer(bot.id, threadId), memoryOpts) }, { id: "memory", label: "Memory", text: memoryNotesPrompt(teamHost.layer(bot.id, threadId), { ...memoryOpts, compact: lean }) + threadNotesPrompt(bot.id, threadId, { ...memoryOpts, scoped: threadScoped(bot.id, threadId) }) + teamHost.sharedNotesPrompt(bot.id, threadId) },
         // liveBot predates awaited setup work; an assignment PUT in that window must still reach this prompt.
-        { id: "skills", label: "Skills index", text: privateWorkspace ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance, cwd ?? null)
+        { id: "skills", label: "Skills index", text: lean && !skillInstructions ? "" : privateWorkspace ? skillsHost.skillsIndex(store.bot(bot.id) ?? bot, threadId, instance, cwd ?? null)
           : skillsHost.vmProjectIndex(store.bot(bot.id) ?? bot, threadId, instance, !CLOUD_HOME && !guestConfined && !linkLimited && !confined && computerKind === "vm" && integrations.agents?.env?.OMB_LOCAL_VM === "1" ? localVmTargetForStatus(bot.id, threadId).workspaceDir : undefined) },
         { id: "skill-instructions", label: "Skill instructions", text: skillInstructions },
         { id: "playbooks", label: "Playbooks", text: packagePlaybooks },
         { id: "webhook", label: "Webhook provenance", text: professional?.researchInput ? "This is an internal research code task, not a request to act on the owner's behalf. Work only on the frozen input and research.py in the task directory." : opts?.automationSource === "webhook" ? WEBHOOK_PROMPT : opts?.automationSource === "api" ? (botApiThread(threadId) ? BOT_API_PROMPT : BOT_API_OWNER_PROMPT) : "" },
         { id: "automation-reply", label: "Automation reply", text: opts?.automationSource && automationReports.reportsElsewhere(threadId) ? AUTOMATION_REPLY_PROMPT : "" },
         { id: "mentions", label: "Mentions", text: (tagged.length ? `The user named these existing teammates: ${tagged.map(b => `${peerName(b.name)} (${b.id})`).join(", ")}. Use coordinate_bots when their contribution is needed; do not substitute native helper agents for these bots.${commsDepth === 0 && !store.groupByThread(threadId) ? TAGGED_ANSWER_PROMPT : ""}` : "") + placesElsewhere.mentioned(providerText, store.bots, botLink.reaches) },
-      ].filter((part) => (part.id === "quant-news-status" && Boolean(newsStatus) || (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id)))
+      ].filter((part) => (apiFenced ? BOT_API_PARTS.has(part.id) : !confined || READ_AND_DRAFT_PARTS.has(part.id))
         && (!nativeResearch || part.id === "webhook")), integrations.agents, { replyStyle: liveBot?.replyStyle ?? bot.replyStyle, rules: cfg.everyBotRules, pagesOff: (liveBot ?? bot).toolsOff?.includes("pages") }); setup.lap("prompt");
-      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile) });
+      turnPromptBytes.set(threadId, { stable: Buffer.byteLength(prompt.stable), volatile: Buffer.byteLength(prompt.volatile),
+        sections: Object.fromEntries(prompt.sections.map(({ id, bytes }) => [id, bytes])) });
       // Recall rides in front of this turn's message, never the system prompt, whose volatile half is re-sent whole on any change.
-      const recalled = nativeResearch ? "" : autoRecallPrompt(bot, threadId, resolvedImages.text, {
+      const recalled = nativeResearch || lean ? "" : autoRecallPrompt(bot, threadId, resolvedImages.text, {
         // A routine run starts fresh, and a webhook is untrusted: neither pulls earlier conversations in.
         conversations: commsDepth === 0 && !coordinationNode && !opts?.automationSource && !opts?.unattended && !apiFenced,
         userName: userNameFor(threadId),
@@ -12357,6 +12365,7 @@ function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
   return resolveExecutionPlan(bot.modelSelection, intent, executionRouterDeps(bot));
 }
 const taskRoutes = createTaskRoutes({
+  deletedAt: threadPages.deletedAt, canRead: (auth, id) => visibleTo(viewerFor(auth)).thread(id),
   store, sideConversations, threadRead: teamMessages.seen, modelSwitched: noTerminal.modelSwitched,
   cloudHome: Boolean(CLOUD_HOME),
   desktopManaged: DESKTOP_MANAGED,
@@ -13617,6 +13626,18 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const ownersTurn = !outside && !othersWait && (cloudOwnerOnlyThread(fromThreadId) || cloudRoutineRunIsOwners(run, from.id, fromThreadId));
         const ownersLevel = !outside && !othersWait && CLOUD_HOME && !cloudGuestDriven(fromThreadId) && (proposedInput.action === "create" ||
           cloudRoutineAuthors?.writer(String(proposedInput.routineId)) === CLOUD_OWNER_KEY) && (run?.threadId === fromThreadId || ownerSpokeOnly(store.messagesFor(fromThreadId), cloudThreadStarters(fromThreadId), cloudProvenOwnerPerson, cloudCardAnswerer));
+        if (proposedInput.scheduledFor) {
+          if (!internalCapabilityIsActive(internalCapability) || outside || cloudGuestDriven(fromThreadId) || othersWait)
+            return json(res, 403, { error: OUTSIDE_STAYS_HERE });
+          try {
+            const receipt = await routines!.resolveOccurrence(String(proposedInput.routineId), forBot?.botId ?? from.id,
+              Date.parse(proposedInput.scheduledFor), proposedInput.action === "complete_once" ? "completed" : "reopened");
+            automationReports.flush();
+            return json(res, 200, receipt);
+          } catch (error) {
+            return json(res, 400, { error: error instanceof Error ? error.message : "Reminder update failed" });
+          }
+        }
         const proposed = await routineRequests.submit({
           botId: from.id,
           threadId: fromThreadId,
@@ -14826,15 +14847,33 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           lastAt: lastRowAt(group.threadId) ?? group.createdAt,
         }))
         .sort((a, b) => b.lastAt - a.lastAt);
+      const assignments = (coordinator.mapEvents?.(Date.now() - 86_400_000) ?? [])
+        .filter(edge => mapped.has(edge.sourceBotId) && mapped.has(edge.targetBotId)
+          && (!edge.groupId || visible.group(edge.groupId)) && visible.thread(edge.threadId) && visible.thread(edge.sourceThreadId))
+        .slice(0, 100);
+      const visibleItems = teamBoard.board.list().filter(item => visible.group(item.groupId) && visible.thread(item.threadId));
+      const byThread = new Map(visibleItems.map(item => [item.threadId, item]));
+      const dependencies = visibleItems.flatMap(item => item.needs.flatMap(id => {
+        const before = byThread.get(id);
+        if (!before || !before.holder || !item.holder || !mapped.has(item.holder.botId) || !mapped.has(before.holder.botId)) return [];
+        return [{ sourceBotId: before.holder.botId, targetBotId: item.holder.botId, sourceThreadId: before.threadId,
+          threadId: item.threadId, groupId: item.groupId, phase: item.state, dependency: true }];
+      }));
       const handoffs = coordinator.liveEdges()
         .filter((edge) =>
           mapped.has(edge.sourceBotId)
           && mapped.has(edge.targetBotId)
-          && (!edge.groupId || visible.group(edge.groupId)));
+          && (!edge.threadId || visible.thread(edge.threadId))
+          && (!edge.groupId || visible.group(edge.groupId)))
+        .map(edge => {
+          const event = assignments.find(row => row.threadId === edge.threadId && row.sourceBotId === edge.sourceBotId &&
+            row.targetBotId === edge.targetBotId && !["completed", "failed", "cancelled"].includes(row.phase));
+          return event ? { ...edge, state: event.state } : edge;
+        });
       const links = (state: "queued" | "running") =>
         handoffs.flatMap(({ state: edgeState, ...link }) => edgeState === state ? [link] : []);
       return json(res, 200, {
-        collaborations,
+        collaborations, assignments, dependencies,
         queued: links("queued"),
         running: links("running"),
       });

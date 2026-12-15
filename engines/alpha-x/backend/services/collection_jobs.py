@@ -211,6 +211,37 @@ def _update(source, job_id, receipt, status, progress):
         '''), {'id': job_id, 'status': status, 'progress': progress, 'data': _encode(receipt)})
 
 
+def repair_closed_minutes(source, now):
+    """Repair one recent hole per symbol without competing with requested imports."""
+    with collection_lock(source) as have_lock:
+        if not have_lock or get_primary_source() != source:
+            return
+        with collection_write_engine().connect() as connection:
+            if not collection_enabled(connection, 'CRYPTO'):
+                return
+            symbols = configured_symbols(connection, source)
+            retention = int(_config_value(connection, f'{source}_retention_days') or 7)
+            collector = collector_for(connection, source)
+        # Respect both venue availability and the user's retention. Let the minute job finish first.
+        end = now // 60 * 60 - 300
+        depth = min(retention * 1440 - 5, 4990 if source == 'hyperliquid' else 1440 * 30)
+        for symbol in symbols:
+            if get_primary_source() != source:
+                break
+            try:
+                gaps = collector.repository.missing_ranges(symbol, end-depth*60, end)
+                if not gaps:
+                    continue
+                first, until = gaps[-1]
+                start = max(first, until-1000*60)
+                collector.backfill(symbol, start, until)
+                remaining = collector.repository.missing_ranges(symbol, start, until)
+                log.info('Minute repair source=%s symbol=%s start=%s end=%s fetched_at=%s missing=%d',
+                         source, symbol, start, until, int(time.time()), sum((b-a)//60 for a,b in remaining))
+            except EXPECTED_COLLECTOR_ERRORS as error:
+                log.warning('Minute repair unavailable %s/%s (%s)', source, symbol, type(error).__name__)
+
+
 def process_backfill(source, retention_only=False):
     with collection_lock(source) as have_lock:
         if not have_lock:

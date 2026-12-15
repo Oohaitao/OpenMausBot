@@ -198,7 +198,9 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
       think(partsText(item.summary, "text"), `${String(item.id)}:0`);
     }
   };
+  let reportedModel: string | undefined;
   const finish = (response: Record<string, unknown> | undefined) => {
+    if (typeof response?.model === "string" && response.model.trim()) reportedModel = response.model.trim();
     if (Array.isArray(response?.output)) {
       // Items the stream never finished (a cut message) join from the final output; one without an id only when nothing
       // finished, so a call already finished under another position can never run twice.
@@ -281,7 +283,7 @@ export async function readResponsesStream(body: ReadableStream<Uint8Array> | nul
     await reader.cancel().catch(() => {});
   }
   return {
-    text, reasoning, usage, finishReason,
+    text, reasoning, usage, finishReason, ...(reportedModel ? { reportedModel } : {}),
     toolCalls: calls.finish(finishReason, false),
     protocolReasoning: "",
     protocolReasoningDetails: [],

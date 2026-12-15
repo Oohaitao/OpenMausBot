@@ -37,6 +37,8 @@ export interface TaskRouteDeps {
     | "bot" | "bots" | "taskByThread" | "project" | "projectBotForTask" | "patchTask" | "patchProject" | "tasks"
     | "switchTaskModel" | "switchTask" | "retitleTask" | "taskTitleChanges" | "reorderProjects" | "refreshTaskPermissions" | "messagesTail"
     | "deleteTasks" | "deleteProject" | "createTask" | "forkTask" | "createProject" | "appendMessage">;
+  deletedAt?(botId: string, threadId: string): number | undefined;
+  canRead?(auth: RequestAuth, threadId: string): boolean;
   sideConversations: Pick<SideConversations, "get" | "drop">;
   /** On a Cloud home only the owner changes how a bot asks for approval. */
   cloudHome: boolean;
@@ -132,6 +134,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     }
     return result;
   };
+  const parentOf = (task: TaskRecord) => {
+    const opened = task.openedBy;
+    if (opened?.kind === "pair" || opened?.roomLane || (task.origin && !task.sideOf)) return;
+    return opened?.parentThreadId ?? opened?.threadId ?? task.sideOf;
+  };
   // Explicit personal deletion owns the entire delegated conversation tree, not independent forks or standing pair chats.
   const deletionTree = (auth: RequestAuth, botId: string, threadId: string) => {
     const nodes = [{ botId, threadId }];
@@ -139,8 +146,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     const seen = new Set([threadId]);
     const children = new Map<string, typeof nodes>();
     for (const bot of store.bots) for (const task of bot.tasks ?? []) {
-      const opened = task.openedBy;
-      const parent = opened?.kind !== "pair" ? opened?.parentThreadId ?? opened?.threadId ?? task.sideOf : undefined;
+      const parent = parentOf(task);
       if (!parent) continue;
       const list = children.get(parent) ?? [];
       list.push({ botId: bot.id, threadId: task.threadId });
@@ -161,18 +167,53 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
     return null;
   };
   const deleteTrees = (nodes: ReturnType<typeof deletionTree>) => {
+    // Keep the child-first order even when a grandchild and its root share a bot.
+    const pending = new Map(nodes.map(node => [node.threadId, node.botId]));
     const deleted: string[] = [];
-    const byBot = new Map<string, string[]>();
-    for (const { botId, threadId } of nodes) {
-      const ids = byBot.get(botId) ?? [];
-      ids.push(threadId);
-      byBot.set(botId, ids);
+    const batches: { botId: string; ids: string[] }[] = [];
+    for (const [id, botId] of pending) {
+      const last = batches.at(-1);
+      if (last?.botId === botId) last.ids.push(id);
+      else batches.push({ botId, ids: [id] });
     }
-    for (const [botId, ids] of byBot) deleted.push(...(deleteTasks(botId, ids)?.deleted ?? []));
-    return deleted;
+    for (const { botId, ids } of batches) {
+      try {
+        const result = deleteTasks(botId, ids);
+        for (const id of result?.deleted ?? []) { pending.delete(id); deleted.push(id); }
+        if (!result || result.missing.length) break;
+      } catch {
+        // Store cleanup can fail after a durable delete. Reconcile before reporting.
+        for (const id of ids) if (!store.taskByThread(botId, id)) { pending.delete(id); deleted.push(id); }
+        break;
+      }
+    }
+    return { deleted, remaining: [...pending.keys()] };
   };
   return Object.assign(async ({ req, res, url, path, method, auth, json, readBody }: Parameters<RouteHandler>[0]) => {
     let m: RegExpMatchArray | null = null;
+
+    // A missing row is not proof of deletion. This personal diagnostic never retargets or deletes a thread.
+    m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/missing-parents$/);
+    if (m && method === "GET") {
+      if (CLOUD_HOME || HOSTED_WORKSPACE || !ownerOrAdmin(auth)) return json(res, 403, { error: "personal owner only" });
+      const bot = store.bot(m[1]!);
+      if (!bot) return json(res, 404, { error: "no such bot" });
+      const parents = new Map(store.bots.flatMap(b => (b.tasks ?? []).map(t => [t.threadId, b.id] as const)));
+      const rows = [];
+      for (const task of store.tasks(bot.id)) {
+        const parent = parentOf(task);
+        if (!parent || !deps.canRead?.(auth, task.threadId)) continue;
+        const owner = task.openedBy?.botId ?? bot.id;
+        const actual = parents.get(parent);
+        if (actual && !deps.canRead(auth, parent)) {
+          rows.push({ threadId: task.threadId, reason: "not_visible" });
+        } else if (actual !== owner) {
+          const deletedAt = actual ? undefined : deps.deletedAt?.(owner, parent);
+          rows.push({ threadId: task.threadId, parent, reason: actual ? "owner_changed" : deletedAt ? "deleted" : "unknown", deletedAt });
+        }
+      }
+      return json(res, 200, { rows });
+    }
 
     // Folders never own settings, transcripts or working directories; the "project" wire names stay.
     m = path.match(/^\/api\/bots\/([\w-]+)\/projects\/order$/);
@@ -349,7 +390,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         else if (parsed.scope === "closed" && outsideClosedScope(store.taskByThread(bot.id, threadId))) refused.push({ threadId, reason: "not-closed" });
         else allowed.push(...tree);
       }
-      const deleted = deleteTrees(allowed);
+      const { deleted, remaining } = deleteTrees(allowed);
+      if (remaining.length) return json(res, 409, { error: "partial_delete", deleted, remaining, refused });
       return json(res, 200, { bot: publicBot(store.bot(bot.id)!), deleted, refused });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/([\w-]+)$/);
@@ -532,7 +574,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const tree = deletionTree(auth, bot.id, m[2]);
       const refusal = treeRefusal(auth, tree);
       if (refusal) return json(res, refusal.status, { error: refusal.error });
-      const deleted = deleteTrees(tree);
+      const { deleted, remaining } = deleteTrees(tree);
+      if (remaining.length) return json(res, 409, { error: "partial_delete", deleted, remaining });
       if (!deleted.includes(m[2])) return json(res, 404, { error: "no such task" });
       return json(res, 200, { bot: publicBot(store.bot(bot.id)!), deleted });
     }

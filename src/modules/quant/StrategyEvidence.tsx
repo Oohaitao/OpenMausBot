@@ -9,7 +9,8 @@ import { StrategyRankings } from "./StrategyRankings";
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
 import { QuantMemoryHistory } from "../memory/QuantMemoryHistory";
-import { quantAccountId,quantHref } from "./location";
+import { quantHref } from "./location";
+import { formatQuantState, qtr } from "./quant-ui";
 
 interface Evidence {
   seats: Array<{ topic_key: string; topic_name: string; seat: {
@@ -28,31 +29,59 @@ interface Evidence {
     created_at: string; decision: Record<string, unknown>; math_evidence?: QuantStrategyResearchDetail["math_evidence"] }>;
 }
 
-const ACCOUNTS = ["accounts"] as const;
 const SECTIONS = ["seats", "matches", "active", "reviews"] as const;
 const NO_LISTS = [] as const;
 
-export function StrategyEvidence({ revision, versionId }: { revision: number; versionId?: string }) {
-  const [accountId, setAccountId] = useState(quantAccountId);
+export function StrategyEvidence({ revision, versionId, account, pool = false }: { revision: number; versionId?: string; account?: QuantAccount; pool?: boolean }) {
   const [refresh, setRefresh] = useState(0);
   const [rankings,setRankings]=useState(false);
   const [memory,setMemory]=useState(false);
-  const accounts = useQuantQuery<{ accounts: QuantAccount[] }>("/api/quant/accounts", revision, ACCOUNTS);
-  const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const evidence = useQuantQuery<Evidence>(
     account ? "/api/quant/strategy/evidence?account_id=" + account.id : null, revision + refresh, SECTIONS, 10_000);
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
-  const failure = accounts?.error ?? evidence?.error;
+  const failure = evidence?.error;
   const data = evidence?.data;
 
+  if (pool) return <div className="space-y-4">
+    {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+    {!evidence && <p role="status">{t("factor.loading")}</p>}
+    {data && <>
+      <div className="flex flex-wrap gap-3 text-sm tabular-nums text-ink-secondary">
+        <span>{qtr("Occupied seats", "已占席位")} {data.seats.filter(row => row.seat).length} / {data.seats.length}</span>
+        <span>{t("strategy.activeVersions")} {data.active.length}</span>
+      </div>
+      <EvidenceList title="strategy.poolSeats" count={data.seats.length}>
+        {data.seats.map(({ topic_key, topic_name, seat }) => <li key={topic_key} className="min-w-0 space-y-1 p-3">
+          <p>{topic_name}</p>
+          <p className="break-words text-ink-secondary">{seat?.definition?.name ?? qtr("Vacant", "暂无入选版本")}
+            {seat?.version != null && " · " + t("strategy.version", { number: seat.version })}</p>
+          {seat && <p className="text-xs">{[seat.version_state, seat.admission_state].filter(Boolean).map(v => formatQuantState(v)).join(" · ")}</p>}
+          {seat?.admission_evidence && <details><summary className="cursor-pointer text-xs">{t("strategy.evidence")}</summary>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(seat.admission_evidence,null,2)}</pre>
+          </details>}
+        </li>)}
+      </EvidenceList>
+      <EvidenceList title="strategy.matchRuns" count={data.matches.length}>
+        {data.matches.map((match) => <li key={match.id} className="space-y-1 p-3">
+          <p translate="no">{match.symbol} · {match.market_source} · {match.matching_timeframe} · {formatQuantState(match.state)}</p>
+          <p className="text-ink-secondary">{dates.format(match.bar_closed_at * 1000)}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{data.seats.find(row => row.seat?.id === match.selected_version_id)?.seat?.definition?.name ?? match.selected_version_id ?? qtr("No selection", "未选择策略")}</p>
+          <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(match, null, 2)}</pre>
+          </details>
+        </li>)}
+      </EvidenceList>
+      <EvidenceList title="strategy.activeVersions" count={data.active.length}>
+        {data.active.map((item) => <li key={item.id} className="space-y-1 p-3">
+          <p translate="no">{item.symbol} · {item.market_source}</p>
+          <p className="text-ink-secondary">{dates.format(item.activated_at * 1000)}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{item.strategy_version_id ?? "—"}</p>
+        </li>)}
+      </EvidenceList>
+    </>}
+  </div>;
+
   return <div className="space-y-4 pt-3">
-    {account && <label className="flex w-fit flex-col gap-1 text-xs text-ink-secondary">
-      {t("quant.account")}
-      <select value={account.id} onChange={(event) => setAccountId(event.currentTarget.value)}
-        className="min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus">
-        {accounts?.data?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </label>}
     {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
     {account && <a className="inline-flex min-h-10 items-center rounded-lg border border-hairline px-3 text-sm hover:bg-raised" href={quantHref("settings", account.id, undefined, "risk")}>{t("trading.admissions")}</a>}
     {account && <details className="rounded-lg border border-hairline p-3" onToggle={event=>setRankings(event.currentTarget.open)}>
@@ -67,40 +96,12 @@ export function StrategyEvidence({ revision, versionId }: { revision: number; ve
       version={versionId} onSubmitted={() => setRefresh((value) => value + 1)} />}
     {account && <MatchControls key={account.id} account={account.id}
       onPublished={() => setRefresh((value) => value + 1)} />}
-    {(!accounts || (account && !evidence)) && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
-    {!account && accounts?.data && <p className="text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
+    {account && !evidence && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
+    {!account && <p className="text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
     {data && <>
-      <EvidenceList title="strategy.poolSeats" count={data.seats.length}>
-        {data.seats.map(({ topic_key, topic_name, seat }) => <li key={topic_key} className="min-w-0 space-y-1 p-3">
-          <p>{topic_name}</p>
-          <p className="break-words text-ink-secondary">{seat?.definition?.name ?? "—"}
-            {seat?.version != null && " · " + t("strategy.version", { number: seat.version })}</p>
-          {seat?.admission_state && <p translate="no">{seat.admission_state}</p>}
-          {seat?.admission_evidence && <details><summary className="cursor-pointer text-xs">{t("strategy.evidence")}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(seat.admission_evidence,null,2)}</pre>
-          </details>}
-        </li>)}
-      </EvidenceList>
-      <EvidenceList title="strategy.matchRuns" count={data.matches.length}>
-        {data.matches.map((match) => <li key={match.id} className="space-y-1 p-3">
-          <p translate="no">{match.symbol} · {match.market_source} · {match.matching_timeframe} · {match.state}</p>
-          <p className="text-ink-secondary">{dates.format(match.bar_closed_at * 1000)}</p>
-          <p className="break-all text-xs text-ink-secondary" translate="no">{match.selected_version_id ?? "—"}</p>
-          <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(match, null, 2)}</pre>
-          </details>
-        </li>)}
-      </EvidenceList>
-      <EvidenceList title="strategy.activeVersions" count={data.active.length}>
-        {data.active.map((item) => <li key={item.id} className="space-y-1 p-3">
-          <p translate="no">{item.symbol} · {item.market_source}</p>
-          <p className="text-ink-secondary">{dates.format(item.activated_at * 1000)}</p>
-          <p className="break-all text-xs text-ink-secondary" translate="no">{item.strategy_version_id ?? "—"}</p>
-        </li>)}
-      </EvidenceList>
       <EvidenceList title="strategy.approvalEvidence" count={data.reviews.length}>
         {data.reviews.map((review) => <li key={review.id} className="space-y-1 p-3">
-          <p translate="no">{review.state}{review.admission_state ? " · " + review.admission_state : ""}</p>
+          <p translate="no">{formatQuantState(review.state)}{review.admission_state ? " · " + formatQuantState(review.admission_state) : ""}</p>
           <p className="break-all text-xs text-ink-secondary" translate="no">{review.strategy_version_id}</p>
           {review.math_evidence && <ResearchEvidence evidence={review.math_evidence} />}
           {account && review.state === "REVISION_REQUIRED" &&

@@ -250,6 +250,7 @@ function stepsOf(node: TurnNode, spans: readonly (SpanRecord & { running?: boole
       kind: "step", id: span.id, startedAt: span.startedAt,
       ...(span.endedAt !== undefined ? { endedAt: span.endedAt } : {}),
       ...(span.tokens ? { tokens: span.tokens } : {}),
+      ...(span.requests ? { requests: span.requests } : {}),
       ...(span.contextTokens !== undefined ? { contextTokens: span.contextTokens } : {}),
       ...(span.contextWindow !== undefined ? { contextWindow: span.contextWindow } : {}),
       ...(span.running ? { running: true } : {}),

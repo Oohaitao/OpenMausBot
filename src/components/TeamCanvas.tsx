@@ -6,7 +6,7 @@ import { teamBotName, useTeamPeople } from "@/state/team-people";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { teamMapStatus, type TeamMapEdge, type TeamMapSection } from "@/lib/team-map";
+import { assignmentStatus, teamMapStatus, type TeamMapEdge, type TeamMapSection } from "@/lib/team-map";
 import { COMPUTER_DRAG_TYPE, fitTeams, layoutTeams, orderBots, parseBotOrders, parsePositions, reorderBot, teamSize, zoomAt, type Point, type View } from "@/lib/team-canvas";
 import { bestColumns, polylinePath, teamGeometry, type TeamGeometry } from "@/lib/team-canvas-computers";
 import { botCardBoxes, handoffLines } from "@/lib/team-canvas-handoffs";
@@ -565,7 +565,8 @@ export function TeamCanvas({ sections, canManage, onMove, onInstructions, onMemo
           const [sourceBotId = "", targetBotId = ""] = line.key.split(":");
           const cross = crossDepartmentEdge({ sourceBotId, targetBotId, state: line.state }, botById);
           if (cross && linkedPairs.has(departmentPairKey(cross.from, cross.to))) return null;
-          const status = t(line.state === "running" ? "canvas.edge.working" : "canvas.edge.queued");
+          const phase = edges.find(edge => edge.sourceBotId === sourceBotId && edge.targetBotId === targetBotId)?.phase;
+          const status = phase ? assignmentStatus(phase) : t(line.state === "running" ? "canvas.edge.working" : "canvas.edge.queued");
           return <span key={line.key} data-handoff-label data-cross-department={cross ? "true" : undefined} style={{ left: line.label.x, top: line.label.y }}
             className={cn("absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-panel px-2 py-0.5 text-[11px] font-medium shadow-sm ring-1",
               line.state === "running" ? "text-success ring-success/30" : "text-warning ring-warning/30")}>{cross ? `${cross.from} → ${cross.to} · ${status}` : status}</span>;

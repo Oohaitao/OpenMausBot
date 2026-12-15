@@ -1949,7 +1949,7 @@
           },
           "old_text": {
             "type": "string",
-            "description": "Exact unique existing passage for replace, supersede, or remove; for forget, words naming it. Omit for append."
+            "description": "Exact current profile line for a correction with prefer, or unique existing passage for replace, supersede, or remove; for forget, words naming it. Omit for append."
           },
           "until": {
             "type": "string",
@@ -2124,8 +2124,14 @@
               "update",
               "pause",
               "resume",
-              "run_now"
+              "run_now",
+              "complete_once",
+              "reopen_once"
             ]
+          },
+          "scheduled_for": {
+            "type": "string",
+            "description": "For complete_once/reopen_once, copy the exact ISO scheduledFor or nextRunAt from trigger_info. Only this occurrence changes. If names collide, resolve by id and date or ask once. Pause ends all future reminders."
           },
           "trigger_id": {
             "type": "string",

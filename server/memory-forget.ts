@@ -83,7 +83,7 @@ export interface PreferenceTarget {
   /** Their name on a Team Cloud, for the bot's words; none for the one person of a desktop or My Cloud. */
   person?: string;
   /** Adds the line; 0 when it was there already or the person removed it before. */
-  save(text: string): number;
+  save(text: string, oldText?: string): number;
 }
 
 /** memory_update from a bot's turn. forget takes the passage in oldText; `aboutMe` is null when this conversation may not
@@ -104,7 +104,15 @@ export function botMemoryUpdate(
     }
     // Said again now, it holds again, even after the person had it forgotten.
     clearForgotten(text);
-    return { ok: true, preference: opts.prefer.save(text) > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
+    const previous = typeof body.oldText === "string" ? body.oldText.trim() : "";
+    const saved = previous ? opts.prefer.save(text, previous) : opts.prefer.save(text);
+    if (previous && !saved && previous !== text) return { ok: false, code: "invalid",
+      error: "No unique current profile line was replaced. Read the current preference before correcting it." };
+    if (previous && saved) {
+      // An older per-bot copy must not override the corrected user profile.
+      updateMemory(layer, { action: "supersede", oldText: previous, text }, { source: opts.source });
+    }
+    return { ok: true, preference: saved > 0 ? "saved" : "known", ...(opts.prefer.person ? { person: opts.prefer.person } : {}) };
   }
   if (body.action === "forget") {
     const passage = typeof body.oldText === "string" ? body.oldText : "";

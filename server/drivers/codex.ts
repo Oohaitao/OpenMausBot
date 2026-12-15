@@ -1495,8 +1495,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         // upstream model identity. The output reserve is for accounting only.
         if (!usage) return { text: "", error: "professional_provider_usage_unreported" };
         return { text, usage, finishReason: "stop" };
-      } catch {
-        return { text: "", usage, error: "professional_native_execution_failed" };
+      } catch (error) {
+        return { text: "", usage, error: "professional_native_execution_failed", errorDetail: error instanceof Error ? error.message : undefined };
       }
     },
     ...(plan ? { authenticationMethod: "browser-pkce" as const } : {}),

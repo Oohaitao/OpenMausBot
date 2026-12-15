@@ -130,6 +130,64 @@ def run_equity_reflection_once():
     return True
 
 
+def reflection_group(outcome):
+    """Only ordinary overlapping counterfactual waits may share a model review."""
+    report, cycle = outcome['report'], outcome['payload']
+    if (outcome['maturity_type'] != 'COUNTERFACTUAL_OUTCOME_MATURED'
+            or cycle.get('status') != 'WAIT' or cycle.get('reason') not in ('NO_SELECTION','NO_READY_OPPORTUNITY')
+            or cycle.get('has_position') or cycle.get('orders_submitted') or cycle.get('journal_id')
+            or cycle.get('proposed_research') or cycle.get('counter_evidence')
+            or any(entry.get('use') in ('rejected','adopted') for entry in cycle.get('memory_usage', []))):
+        return None
+    move = report.get('price_change')
+    if not isinstance(move, (int,float)) or not math.isfinite(move):
+        return None
+    candidates = []
+    for item in cycle.get('candidates') or []:
+        candidates.append({k: item.get(k) for k in ('strategy_version_id','definition_hash','direction',
+            'eligibility_reasons','readiness_reasons','missing','signal_closed_at','signal_timeframe',
+            'factor_evidence_hash')})
+    if not candidates:
+        return None
+    return digest({'source': cycle.get('market_source'), 'reason': cycle['reason'], 'candidates': candidates,
+        'timeframe': cycle.get('matching_timeframe'), 'risk': cycle.get('risk_policy_hash'),
+        'revision': cycle.get('configuration_revision'), 'regime': (cycle.get('market_fingerprint') or {}).get('regime'),
+        'direction': (move > 0) - (move < 0), 'horizon': outcome['horizon_seconds']})
+
+
+def link_wait_review(connection, record, outcome, group):
+    if not group:
+        return False
+    # Compare to the representative, never roll a chain of short overlaps past the original window.
+    last = connection.execute(text("""
+        SELECT id,target_id,payload FROM adaptive_engine_events
+        WHERE account_id=:account AND owner_id=:owner AND symbol=:symbol
+          AND event_type='REFLECTION_COMPLETED' AND target_type='outcome'
+          AND payload->>'review_group' IS NOT NULL
+        ORDER BY available_at DESC,id DESC LIMIT 1 FOR UPDATE
+    """),record).mappings().one_or_none()
+    if not last or last.payload.get('review_group') != group:
+        return False
+    series = last.payload['review_windows']
+    move = outcome['report']['price_change']
+    if (not 0 <= outcome['cutoff'] - series['first'] < outcome['horizon_seconds'] // 4
+            or abs(move - series['price_change']) >= .0025):
+        return False
+    link = {'representative_id':last.target_id,'representative_event':last.id,'review_kind':'REPEATED_WAIT',
+            'outcome_hash':digest(outcome['report']),'observed_at':outcome['cutoff']}
+    inserted = connection.execute(text("""
+        INSERT INTO adaptive_engine_events(id,owner_id,account_id,symbol,event_type,target_type,target_id,
+            event_key,occurred_at,available_at,payload)
+        VALUES (:id,:owner,:account,:symbol,'REFLECTION_COMPLETED','outcome',:target,:key,:now,:now,CAST(:data AS json))
+        ON CONFLICT (event_key) DO NOTHING
+    """),{**record,'data':canonical_json(link)}).rowcount
+    if inserted:
+        series.update(count=series['count']+1,last=max(series['last'],outcome['cutoff']))
+        connection.execute(text("UPDATE adaptive_engine_events SET payload=CAST(:data AS json) WHERE id=:id"),
+                           {'id':last.id,'data':canonical_json(last.payload)})
+    return True
+
+
 def run_reflection_once():
     if not owns_ecosystem_dispatch():
         return False
@@ -141,7 +199,7 @@ def run_reflection_once():
               AND payload ->> 'dispatcher'='openmausbot' AND occurred_at < :now - 150
         '''), {'now': int(time.time())})
         outcome = connection.execute(text('''
-            SELECT outcome.id,outcome.account_id,outcome.target_id,outcome.cutoff,outcome.report,
+            SELECT outcome.id,outcome.account_id,outcome.target_id,outcome.cutoff,outcome.horizon_seconds,outcome.report,
               account.user_id AS owner_id,maturity.symbol,
               COALESCE(plan.origin_strategy_version_id,source.payload->>'selected_version_id') AS origin_strategy_version_id,
               plan.match_run_id,COALESCE(plan.payload,source.payload) AS payload,
@@ -178,6 +236,9 @@ def run_reflection_once():
             return False
         record = {'id': str(uuid4()), 'owner': owner, 'account': account, 'symbol': outcome['symbol'],
                   'target': outcome['id'], 'key': 'outcome-reflection:' + outcome['id'], 'now': int(time.time())}
+        group = reflection_group(outcome)
+        if link_wait_review(connection, record, outcome, group):
+            return True
         claimed = connection.execute(text('''
             INSERT INTO adaptive_engine_events (id,owner_id,account_id,symbol,event_type,target_type,target_id,event_key,
                 occurred_at,available_at,payload)
@@ -186,7 +247,8 @@ def run_reflection_once():
         '''), record).rowcount
     if not claimed:
         return False
-    facts = {'outcome_id': outcome['id'], 'observed_at': outcome['cutoff'], 'outcome': outcome['report'],
+    facts = {'decision': {k:outcome['payload'].get(k) for k in ('reason','candidate_counts','pool_hash',
+             'risk_policy_hash','market_fingerprint','memory_usage')}, 'outcome_id': outcome['id'], 'observed_at': outcome['cutoff'], 'outcome': outcome['report'],
              'symbol': outcome['symbol'], 'target_id': outcome['target_id'], 'maturity_type':outcome['maturity_type'], 'match_run_id': outcome['match_run_id'],
              'strategy_version_id': outcome['origin_strategy_version_id'],
              'plan': {key: outcome['payload'].get(key) for key in ('market_source','realized_pnl','closed_at','performance_eligible')}}
@@ -202,6 +264,12 @@ def run_reflection_once():
             raise ValueError('REFLECTION_EVIDENCE_ORIGIN_INVALID')
         result = {'reflection': outcome_reflection, 'professional_receipt': receipt,
                   'outcome_hash': digest(outcome['report']), 'verification_status': 'PROVISIONAL'}
+        if group:
+            result.update(review_group=group,review_windows={'count':1,'first':outcome['cutoff'],
+                          'last':outcome['cutoff'],'price_change':outcome['report']['price_change']})
+        if outcome_reflection['proposed_research'].strip():
+            from services.review_followup import reflection_question
+            result['research_question'] = reflection_question(outcome, outcome_reflection, record['id'])
         state = 'REFLECTION_COMPLETED'
     except (ValueError, TypeError, KeyError) as error:
         code = str(error) if isinstance(error, ValueError) and str(error).replace('_', '').isalnum() else type(error).__name__
@@ -918,7 +986,10 @@ def mature_shadow_once():
                 'evidence_origin':'SHADOW','market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars)}
             if event:
                 report.update(event_type=target['event_type'],event_id=target['id'],symbol=target['symbol'],
-                              decision_status=payload.get('status'),candidates=payload.get('candidates',[]))
+                              decision_status=payload.get('status'),candidates=payload.get('candidates',[]),
+                              reason=payload.get('reason'),pool_hash=payload.get('pool_hash'),
+                              outcome_kind='RISK_OR_ADMISSION' if payload.get('status')=='BLOCKED' else 'COUNTERFACTUAL',
+                              unit='return_ratio',fetched_at=now,realized_pnl=None,execution_cost=None)
             else:
                 report.update(plan_id=target['id'],strategy_version_id=target['origin_strategy_version_id'])
             identifier=str(uuid5(NAMESPACE_URL,f"openmausbot:shadow-outcome:{target['id']}:{horizon}"))

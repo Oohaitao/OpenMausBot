@@ -43,7 +43,7 @@ export function createThreadPagesHost(deps: ThreadPagesHostDeps) {
     };
   };
   return {
-    guardsFor,
+    guardsFor, deletedAt,
     routes: createThreadPageRoutes({ store: deps.store, visibleFor: deps.visibleFor, wireBot: deps.wireBot, guardsFor, deletedAt }),
     /** The store's "thread.deleted" change. */
     noted: deletions.noted,

@@ -839,8 +839,8 @@ def strategy_initialization_cancel(payload: StrategyInitializationCancel, x_quan
 @app.get('/strategy/research-jobs')
 def strategy_research_jobs(account_id: AccountId, x_quant_user_id: QuantUserId,
                            limit: Annotated[int, Query(ge=1, le=100)] = 30,
-                           offset: Annotated[int, Query(ge=0, le=2147483647)] = 0, summary: bool = False):
-    return list_research_jobs(x_quant_user_id, account_id, limit=limit, offset=offset, summary=summary)
+                           offset: Annotated[int, Query(ge=0, le=2147483647)] = 0, summary: bool = False, overview: bool = False):
+    return list_research_jobs(x_quant_user_id, account_id, limit=limit, offset=offset, summary=summary, overview=overview)
 
 
 @app.get('/strategy/research-campaigns')

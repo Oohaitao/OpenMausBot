@@ -1,3 +1,4 @@
+import { macroNewsStatus } from "../quant-role-context.ts";
 import { z } from "zod";
 import { QUANT_SOURCES, type QuantMarketType } from "../../shared/quant-market.ts";
 import { PASS, type RouteHandler } from "./pass.ts";
@@ -9,6 +10,7 @@ const source = z.enum(QUANT_SOURCES);
 const limit = z.number().int().min(1).max(20).optional();
 const epoch = z.number().int().min(1).max(253_402_300_799);
 const request = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("macro_status") }),
   z.strictObject({ action: z.literal("equity_events"), account_id: z.number().int().positive().max(2_147_483_647),
     instrument_id: z.string().startsWith("US_EQUITY/").max(512), start: epoch, end: epoch, as_of: epoch.optional(), limit }),
   z.object({ action: z.literal("articles"), symbol, limit, hours: z.number().int().min(1).max(168).optional() }).strict(),
@@ -43,8 +45,14 @@ export function createQuantNewsSignalToolRoute(deps: {
     } else if (deps.market === "US_EQUITY") {
       return json(res, 409, { error: "This news action is unavailable for the US_EQUITY market." });
     }
-    const accountScoped = action === "macro" || action === "equity_events";
+    const accountScoped = action === "macro_status" || action === "macro" || action === "equity_events";
     const owner = accountScoped ? quantAccountForIdentity(deps.identity(), process.env.QUANT_ENGINE_ACCOUNT_BINDINGS) : undefined;
+    if (action === "macro_status") {
+      if (owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
+      const status = await macroNewsStatus(owner, deps.signal, deps.accountId);
+      deps.active();
+      return json(res, 200, status);
+    }
     if (accountScoped && owner === undefined) return json(res, 403, { error: "No quant account is linked to your sign-in." });
     const query = Object.fromEntries(Object.entries(options)
       .filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)]));

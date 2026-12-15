@@ -1,4 +1,4 @@
-import { t } from "./i18n";
+import { intlLocale, t } from "./i18n";
 
 export interface TeamMapBot {
   id: string;
@@ -10,7 +10,15 @@ export interface TeamMapBot {
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
 }
 
+export interface MapAssignment {
+  sourceBotId: string; targetBotId: string; threadId: string; groupId?: string; phase: string;
+  assignmentId?: string; sourceThreadId?: string; parentId?: string; changedAt?: number; attempts?: number;
+  outcome?: string; plannedModel?: string; actualModel?: string; dependency?: boolean;
+}
+
 export interface TeamMapSnapshot {
+  assignments?: MapAssignment[];
+  dependencies?: MapAssignment[];
   collaborations: Array<{ groupId: string; botIds: [string, string]; lastAt: number }>;
   queued: Array<{ sourceBotId: string; targetBotId: string; reason?: string; threadId?: string; groupId?: string }>;
   running: Array<{ sourceBotId: string; targetBotId: string; threadId: string; groupId?: string }>;
@@ -28,10 +36,21 @@ export type TeamMapEdge = {
   targetBotId: string;
   state: "running" | "queued" | "connected";
   reason?: string;
+  phase?: string;
   groupId?: string;
   threadId?: string;
   lastAt?: number;
 };
+
+export function assignmentStatus(phase: string) {
+  const labels: Record<string, [string, string]> = {
+    queued: ["Queued", "排队中"], running: ["Running", "执行中"], waiting: ["Waiting", "等待协作"],
+    needs_input: ["Needs input", "等待补充"], needs_person: ["Needs input", "等待确认"], resume: ["Resuming", "准备接续"],
+    completed: ["Completed", "已完成"], done: ["Done", "已完成"], failed: ["Failed", "失败"],
+    cancelled: ["Cancelled", "已取消"], ready: ["Ready", "可开始"], blocked: ["Blocked", "等待前置任务"],
+  };
+  return labels[phase]?.[intlLocale().startsWith("zh") ? 1 : 0] ?? phase;
+}
 
 export interface TeamMapStatus {
   label: string;
@@ -100,6 +119,16 @@ export function buildTeamMapEdges(bots: TeamMapBot[], snapshot: TeamMapSnapshot)
       groupId: delegation.groupId,
       threadId: delegation.threadId,
     });
+  }
+  for (const row of snapshot.dependencies ?? []) {
+    if (row.sourceBotId === row.targetBotId || !visible.has(row.sourceBotId) || !visible.has(row.targetBotId)) continue;
+    const pair = key(row.sourceBotId, row.targetBotId);
+    if (!edges.has(pair)) edges.set(pair, { ...row, state: "connected" });
+  }
+  for (const edge of edges.values()) {
+    const active = snapshot.assignments?.find(row => row.threadId === edge.threadId && row.sourceBotId === edge.sourceBotId &&
+      row.targetBotId === edge.targetBotId && !["completed","failed","cancelled"].includes(row.phase));
+    if (active) edge.phase = active.phase;
   }
   return [...edges.values()].sort((a, b) => {
     const priority = { running: 0, queued: 1, connected: 2 } as const;

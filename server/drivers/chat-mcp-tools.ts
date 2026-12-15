@@ -137,6 +137,7 @@ export interface ChatToolMountOptions {
   conversation?: string;
   notice?: (line: { message: string; text: ServerText }) => void;
   background?: boolean;
+  onDemand?: boolean;
   /** Started before the first request even with `background`: servers the conversation listed before, since a tool list
    * that changes mid-conversation makes the model read the whole prompt again. */
   waitFor?: ReadonlySet<string>;
@@ -658,6 +659,8 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   };
   const offeredTools: Array<{ origin: ToolOrigin; tools: CheckedTool[] }> = [];
   let configured: Array<{ origin: ToolOrigin; tools: CheckedTool[] }> = [];
+  const deferred = new Map<string, () => Promise<{ origin: ToolOrigin; tools: CheckedTool[] }>>();
+  const connected = new Map<string, { origin: ToolOrigin; tools: CheckedTool[] }>();
   const coreRank = (origin: ToolOrigin, builtIn: boolean) => origin.agents ? 0 : origin.required ? 1 : builtIn && CORE_BUILT_INS.has(origin.server) ? 2 : undefined;
   /** Every server's tools in the model's list, or behind the tool search once they would pass the limit or the context
    * share (planToolMenu): core built-ins first, then what the bot uses. */
@@ -695,18 +698,24 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       }
       budget.servers.push({ name: server.origin.server, tools: server.tools.length, direct });
     }
-    if (searched.length) {
-      const entries: CatalogTool[] = [];
-      for (const { origin, tools } of searched) {
-        for (const { tool, schema } of tools) {
+    if (searched.length || deferred.size) {
+      const add = ({ origin, tools }: { origin: ToolOrigin; tools: CheckedTool[] }): CatalogTool[] =>
+        tools.map(({ tool, schema }) => {
           const name = searchedAs.get(origin.client)?.get(tool.name) ?? uniqueName(chatToolName(origin.server, tool.name), (candidate) => catalogReserved.has(candidate) || catalog.has(candidate));
           keepName(searchedAs, origin.client, tool.name, name);
           catalogReserved.add(name);
           catalog.set(name, { ...origin, name: tool.name, schema });
-          entries.push({ ...tool, name });
-        }
-      }
-      directory = new ToolDirectory(entries, { check: (tool, args) => {
+          return { ...tool, name };
+        });
+      const loaded = new Map([...connected].map(([name, mount]) => [name, add(mount)] as const));
+      const pending = new Map([...deferred].map(([name, connect]) => [name, async () => {
+        const ready = loaded.get(name);
+        if (ready) return ready;
+        const mount = await connect();
+        connected.set(name, mount);
+        return add(mount);
+      }] as const));
+      directory = new ToolDirectory([...searched.flatMap(add), ...[...loaded.values()].flat()], { deferred: pending, check: (tool, args) => {
         const validate = catalog.get(tool.name)!.schema;
         return validate(args) ? undefined : schemaProblems(validate.errors);
       } });
@@ -814,7 +823,25 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
         hostComputer, required: index < builtIns && mustHave(descriptor), searched: searchable.has(name), ...(host?.state === "pending" ? { ready: host.ready } : {}) };
       return { origin, tools, host };
     };
+    const delayed = new Set<number>();
+    if (options.onDemand && scope === undefined && agentsServer) {
+      for (const [index, [name, descriptor]] of servers.entries()) {
+        if (mustHave(descriptor) || descriptor === integrations?.localComputer || servers.some(([other], i) => i !== index && name === other)) continue;
+        delayed.add(index);
+        let loading: ReturnType<typeof connect> | undefined;
+        const connect = async () => {
+          const mount = await slot(() => start(index));
+          if (signal.aborted || closed) throw aborted();
+          return { origin: mount.origin, tools: checkedTools(mount.tools, name) };
+        };
+        deferred.set(name, () => loading ??= connect().catch(error => {
+          loading = undefined;
+          throw error;
+        }));
+      }
+    }
     for (const first of [true, false]) for (const index of servers.keys()) {
+      if (delayed.has(index)) continue;
       if (mounts[index] === undefined && (index < builtIns || waitAll || waited(index)) === first) mounts[index] = index < builtIns ? start(index) : slot(() => start(index));
     }
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },

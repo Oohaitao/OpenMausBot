@@ -113,9 +113,11 @@ export function createSkillBurgerRuns(deps: {
     signal,
   });
   const scriptTurn = (turn: BurgerTurn, signal: AbortSignal): ScriptTurn => ({ botId: turn.botId, threadId: turn.threadId, exec: runDeps(turn, signal).exec, publish: (event) => turn.publish(event), signal });
-  const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope, sha256?: string) => {
+  const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope, sha256?: string, startedAt?: number, args?: Record<string, unknown>) => {
     if (envelope.status !== "needs_input") open.delete(envelope.run);
-    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256, memoryRefs: turn.memoryRefs?.() }, envelope);
+    if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId, sha256, startedAt,
+      inputFields: args ? Object.keys(args).filter(key => /^[a-zA-Z_][a-zA-Z0-9_-]{0,39}$/.test(key)).sort() : undefined,
+      memoryRefs: turn.memoryRefs?.() }, envelope);
     return { ...envelope, name, ...(sha256 ? { revision: sha256 } : {}) };
   };
 
@@ -126,6 +128,7 @@ export function createSkillBurgerRuns(deps: {
     if (res.destroyed) controller.abort();
     const body = await readBody(req);
     if (path === RUN_PATH) {
+      const startedAt = Date.now();
       const parsed = runBody.safeParse(body);
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
@@ -138,12 +141,12 @@ export function createSkillBurgerRuns(deps: {
         if (parsed.data.version !== undefined && parsed.data.version !== script.sha256) return json(res, 409, { error: "The selected script version changed; current registered revision: " + script.sha256 });
         deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
         const envelope = await scripts.start({ name: parsed.data.name, source: script.source, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, scriptTurn(turn, controller.signal));
-        return json(res, 200, finished(turn, parsed.data.name, envelope, script.sha256));
+        return json(res, 200, finished(turn, parsed.data.name, envelope, script.sha256, startedAt, parsed.data.args));
       }
       if (parsed.data.version !== undefined && parsed.data.version !== found.sha256) return json(res, 409, { error: "The selected workflow version changed; current registered revision: " + found.sha256 });
       deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
       const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
-      return json(res, 200, finished(turn, parsed.data.name, envelope, found.sha256));
+      return json(res, 200, finished(turn, parsed.data.name, envelope, found.sha256, startedAt, parsed.data.args));
     }
     if (path === RESUME_PATH) {
       const parsed = resumeBody.safeParse(body);
@@ -175,14 +178,17 @@ export function createSkillBurgerRuns(deps: {
     }
     if (path === UNDO_PATH) {
       const parsed = undoBody.safeParse(body);
-      const kept = parsed.success ? editUndo.take(parsed.data.undo) : null;
+      if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
+      if (!parsed.success) return json(res, 400, { error: "Undo needs the edit id." });
+      const kept = history.rollback(parsed.data.undo, turn.botId) ?? editUndo.take(parsed.data.undo);
       if (!kept) return json(res, 404, { error: "There is nothing to undo with that id." });
       const found = findWorkflowSkill(turn.botId, kept.name, deps.root);
-      if (!found) return json(res, 404, { error: "That Skill Burger is gone." });
-      if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
+      if (!found || (deps.workflowAllowed && !deps.workflowAllowed(turn.botId, kept.name))) return json(res, 404, { error: "That Skill Burger is gone." });
       const restored = replaceWorkflowSkill({ name: kept.name, workflow: kept.previous, sha256: kept.sha256, root: deps.root });
       if ("stale" in restored) return json(res, 409, { error: "The Skill Burger changed since; undo isn't safe now." });
-      return "error" in restored ? json(res, 422, restored) : json(res, 200, { skill: restored });
+      if ("error" in restored) return json(res, 422, restored);
+      history.clearRollback(kept.name, parsed.data.undo);
+      return json(res, 200, { skill: restored });
     }
     const raw = body && typeof body === "object" ? body as Record<string, unknown> : {};
     if(raw.action==="repair"){
@@ -195,10 +201,18 @@ export function createSkillBurgerRuns(deps: {
       const old=findWorkflowSkill(turn.botId,name,deps.root);
       if(!failed||failed.status!=="failed"||failed.threadId!==turn.threadId||failed.sha256!==version||old?.sha256!==version||!failed.failed?.step)
         return json(res,409,{error:"Repair needs an actual failed run of this task and current revision."});
+      if (failed.failureType && !["step_failed","runtime_error"].includes(failed.failureType))
+        return json(res,409,{error:"Restore the missing connection, runtime or budget before rerunning the original version."});
       const result=turn.repairWorkflow(parsed.data);
       if("error" in result)return json(res,result.status,{error:result.error});
-      history.linkRevision(name,failedRun,result.skill.sha256);
-      return json(res,200,{skill:result.skill,state:"candidate",undo:editUndo.keep(name,old.workflow,result.skill.sha256)});
+      try {
+        const undo = history.linkRevision(name, failedRun, result.skill.sha256, old.workflow);
+        return json(res, 200, { skill: result.skill, state: "candidate", undo });
+      } catch {
+        const restored = replaceWorkflowSkill({ name, workflow: old.workflow, sha256: result.skill.sha256, root: deps.root });
+        const error = "sha256" in restored ? "Could not save revision history. Previous version restored." : "Could not save revision history or restore the previous version.";
+        return json(res, 500, { error });
+      }
     }
     if(raw.action==="learn"){
       const parsed=learnBody.safeParse(raw);

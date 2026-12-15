@@ -3,7 +3,7 @@ import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { renameBurger, runBurgerIn, useSavedBurgers, type SavedWorkflow } from "@/lib/skill-burger";
+import { renameBurger, runBurgerIn, undoBurgerEdit, useSavedBurgers, type SavedWorkflow } from "@/lib/skill-burger";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SidebarPopoverMenu } from "../SidebarPopoverMenu";
 import { TOOL_PAGE_TITLE, ToolPage, ToolPageHeader } from "../ToolPageShell";
@@ -30,6 +30,16 @@ function BurgerCard({ skill, onRemove }: { skill: SavedWorkflow; onRemove: () =>
       await renameBurger(skill, to);
     } catch (cause) {
       setProblem(cause instanceof Error && cause.message ? cause.message : t("skillBurger.renameFailed"));
+    }
+  };
+  const undo = skill.executionEvidence?.undo;
+  const restore = async () => {
+    if (!undo) return;
+    setProblem("");
+    try {
+      await undoBurgerEdit({ name: skill.name, undo });
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : t("skillBurger.renameFailed"));
     }
   };
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -84,7 +94,10 @@ function BurgerCard({ skill, onRemove }: { skill: SavedWorkflow; onRemove: () =>
           <span className="font-mono" title={skill.sha256}>{skill.sha256.slice(0, 12)}</span>
           <span>{t("execution.recentRuns", { successful: skill.executionEvidence.successfulRuns, total: skill.executionEvidence.recentRuns })}</span>
           <span>{runner && skill.executionEvidence.verifiedBotIds.includes(runner.id) ? t("execution.verifiedL0") : t("execution.notVerifiedL0")}</span>
+          {skill.executionEvidence.averageMs !== undefined && <span>{t("execution.averageDuration", { ms: skill.executionEvidence.averageMs })}</span>}
+          {!!skill.executionEvidence.failedRuns && <span>{t("execution.failedRuns", { count: skill.executionEvidence.failedRuns })}</span>}
         </p>}
+        {undo && <button type="button" className="ui-button ui-button-sm self-start" onClick={() => void restore()}>{t("execution.restoreWorkflow")}</button>}
         {runner && (
           <RunWithInputs skill={skill} onRun={(inputs) => runBurgerIn(dispatch, runner, skill.name, inputs)} className="ui-button ui-button-md self-start" />
         )}

@@ -82,10 +82,19 @@ function rowFailed(node: TraceNode): boolean {
 
 function tokenLine(node: TraceNode): string | null {
   const tokens = node.kind === "turn" || node.kind === "step" ? node.tokens : undefined;
-  if (!tokens) return node.kind === "step" ? t("trace.partialHint") : null;
-  const lines = [t("trace.tokensHover", { input: formatTokens(tokens.input), cached: formatTokens(tokens.cachedInput), output: formatTokens(tokens.output) })];
-  if (tokens.cacheWrite) lines.push(t("trace.cacheWrite", { tokens: formatTokens(tokens.cacheWrite) }));
-  if (tokens.reasoning) lines.push(t("trace.reasoning", { tokens: formatTokens(tokens.reasoning) }));
+  const requests = node.kind === "step" ? node.requests : undefined;
+  if (!tokens && !requests) return node.kind === "step" ? t("trace.partialHint") : null;
+  const lines = [tokens ? t("trace.tokensHover", { input: formatTokens(tokens.input), cached: formatTokens(tokens.cachedInput), output: formatTokens(tokens.output) }) : t("trace.partialHint")];
+  if (requests) {
+    const r = requests;
+    const ms = (value?: number) => value == null ? "—" : value + " ms";
+    lines.push(`整轮发送 ${r.sends} 次 · 重试 ${r.retries} 次 · 共 ${r.bytes.toLocaleString()} B`,
+      `首次 ${r.firstBytes.toLocaleString()} B · ${r.firstTools} 个工具定义`,
+      `累计字节 · 系统 ${r.system} / 工具定义 ${r.toolBytes} / 历史 ${r.history} / 当前输入 ${r.current} / 工具结果 ${r.toolResults}`,
+      `驱动准备 ${ms(r.prepareMs)} · 上游首字 ${ms(r.upstreamMs)} · 可见首字 ${ms(r.visibleMs)}`);
+  }
+  if (tokens?.cacheWrite) lines.push(t("trace.cacheWrite", { tokens: formatTokens(tokens.cacheWrite) }));
+  if (tokens?.reasoning) lines.push(t("trace.reasoning", { tokens: formatTokens(tokens.reasoning) }));
   const context = node.kind === "turn" || node.kind === "step" ? node : null;
   if (context?.contextTokens && context.contextWindow) {
     lines.push(t("trace.context", { tokens: formatTokens(context.contextTokens), window: formatTokens(context.contextWindow) }));

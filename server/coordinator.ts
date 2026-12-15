@@ -200,6 +200,11 @@ export interface Coordinator {
    * finished before that time. Reads only that thread's rows. */
   inThread(threadId: string, filter?: { open?: boolean; since?: number }): HandoffView[];
   active(): HandoffView[];
+  /** Compact, persisted timeline, without prompts or replies. */
+  mapEvents?(since: number): Array<LiveHandoffEdge & {
+    assignmentId: string; parentId: string; phase: string; changedAt: number; attempts: number;
+    plannedModel?: string; actualModel?: string; outcome?: string; sourceThreadId: string;
+  }>;
   /** Live thread facts for a list page, including the first queued handoff per bot and thread. */
   threadActivity(threads: ReadonlyMap<string, ReadonlySet<string>>): {
     awaitingAnswer: Set<string>; activeDirect: Set<string>; queued: Map<string, Map<string, HandoffView>>;

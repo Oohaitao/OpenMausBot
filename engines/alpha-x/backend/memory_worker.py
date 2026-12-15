@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from services.canonical_market.realtime_cache import write_cache
 from services.quant_memory import (
-    MemoryUnavailable, deliver_pending_memory, recover_equity_reflection_memory, recover_outcome_memory, recover_reflection_memory, recover_research_memory,
+    MemoryUnavailable, deliver_pending_memory, recover_cycle_memory, recover_equity_reflection_memory, recover_outcome_memory, recover_reflection_memory, recover_research_memory,
 )
 
 
@@ -24,6 +24,7 @@ def main():
         raise SystemExit('The memory writer database is not configured')
     while not stopped.is_set():
         try:
+            cycle_recovered = recover_cycle_memory()
             recovered = recover_reflection_memory()
             outcome_recovered = recover_outcome_memory()
             equity_recovered = recover_equity_reflection_memory()
@@ -32,7 +33,7 @@ def main():
                 log.info("Recovered missing private research memory from a terminal research job")
             count = deliver_pending_memory()
             write_cache('quant:worker:memory', {'observed_at': int(time.time())}, 180)
-            if count or recovered or outcome_recovered or equity_recovered or research_recovered:
+            if count or cycle_recovered or recovered or outcome_recovered or equity_recovered or research_recovered:
                 continue
         except (MemoryUnavailable, SQLAlchemyError) as error:
             log.warning('GBrain memory delivery cycle unavailable (%s)', type(error).__name__)

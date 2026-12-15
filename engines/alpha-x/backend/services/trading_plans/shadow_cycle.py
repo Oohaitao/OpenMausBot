@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine
 from services.canonical_market.repository import MarketDataRepository
 from services.evidence_hash import canonical_json, digest
-from services.entry_candidate_service import build_entry_pool, validate_selection,persist_pool_evidence
+from services.entry_candidate_service import build_entry_pool, validate_selection,persist_pool_evidence,pool_diagnostics
 from services.live_market import live_market, orderbook_samples
 from services.market_context import build_factual_market
 from services.strategy_schema import MatchSettings, TIMEFRAMES
@@ -18,7 +18,7 @@ from services.trading_risk_policy import configured_limits
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
 from .account_market_profile import cycle_profiles,project_market,profile_extras,default_profile
-from .role_memory import recall_role_memory
+from .role_memory import market_fingerprint, memory_usage, recall_role_memory
 from .decision_contract import PlanDecision, PoolSelection, ThesisUpdate
 from .position_management import apply_management, management_context
 from .recorded_agent import recorded_agent
@@ -172,7 +172,9 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
             scope,plan,market,pool,envelope,limits,refs=_facts(connection,owner,account,symbol,source,claim)
             assets=portfolio(plans_for_account(connection,account),scope['initial_capital'])
             owned=_version(connection,owner,plan['origin_strategy_version_id']) if plan else None
-        result['candidates']=[{key:item.get(key) for key in ('strategy_version_id','eligibility','readiness','eligibility_reasons','readiness_reasons')} for item in pool['candidates']]
+        fingerprint=market_fingerprint(market)
+        result.update(pool_diagnostics(pool), market_fingerprint=fingerprint, snapshot_id=market['snapshot_id'],
+                      risk_policy_hash=digest(limits.model_dump()), has_position=bool(plan))
         if not plan and not pool['ready_ids']:
             result['reason']='NO_READY_OPPORTUNITY'
             return result
@@ -187,12 +189,14 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         if owned:
             common['position_management_context']=management_context(owned,plan)
         analysis_memory=recall_role_memory(owner,account,'analysis',symbol,source,
-            [owned['id']] if owned else pool['ready_ids'],as_of=envelope['market_asof'])
+            [owned['id']] if owned else pool['ready_ids'],as_of=envelope['market_asof'],fingerprint=fingerprint)
         analysis_refs=set(refs)|{item['memory_id'] for item in analysis_memory['items']}
         analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,
             {**common,'memory':analysis_memory,'allowed_evidence_refs':sorted(analysis_refs)},
             ThesisUpdate if owned else PoolSelection,token_budget=token_budget)
         ids.append(analysis_id)
+        result['memory_usage']=memory_usage(analysis_memory,analysis,'analysis')
+        result['memory_status']={'analysis':analysis_memory['status']}
         if not set(analysis.supporting_evidence)<=analysis_refs:
             raise ValueError('ANALYSIS_EVIDENCE_REFERENCE_NOT_FROZEN')
         if not owned:
@@ -213,13 +217,16 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
                 SELECT payload FROM adaptive_trading_theses WHERE account_id=:account AND symbol=:symbol
                   AND strategy_version_id=:version ORDER BY created_at DESC,id DESC LIMIT 1
             """),{'account':account,'symbol':symbol,'version':selected}).scalar_one_or_none()
-        memory=recall_role_memory(owner,account,'decision',symbol,source,[selected],as_of=envelope['market_asof'])
+        memory=recall_role_memory(owner,account,'decision',symbol,source,[selected],as_of=envelope['market_asof'],fingerprint=fingerprint)
         memory_ids={item['memory_id'] for item in memory['items']}
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,
             {**common,'market':project_market(market,'decision'),'memory':memory,'allowed_evidence_refs':sorted(set(refs)|memory_ids),'analysis':analysis.model_dump(),'strategy':version['definition'],
              'strategy_version_id':selected,'previous_thesis':prior,'position':plan['payload'] if plan else None,
              'entry_allowed':selected in pool['ready_ids']},PlanDecision,token_budget=token_budget)
         ids.append(decision_id)
+        result['memory_status']['decision']=memory['status']
+        result['memory_usage'].extend(memory_usage(memory,decision,'decision'))
+        result['plan_action']=decision.plan_action
         if decision.strategy_version_id!=selected:
             raise ValueError('DECISION_STRATEGY_MISMATCH')
         if decision.intent and (decision.intent.snapshot_id,decision.intent.symbol)!=(market['snapshot_id'],symbol):

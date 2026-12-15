@@ -11,6 +11,7 @@ import type {
   TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun, TradingOverview,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
+import { RoleMemoryFields } from "./RoleMemoryFields";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery, useQuantStream } from "./query";
 import { AssistantReports } from "./AssistantReports";
@@ -1386,8 +1387,7 @@ function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;
     <fieldset disabled={pending} className="space-y-2">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="enabled" defaultChecked={stored?.enabled??false}/>{t("trading.enabled")}</label>
       <label className="grid gap-1 text-sm">{t("trading.timeout")}<input className={CONTROL} type="number" name="timeout" min={1} max={3600} required defaultValue={stored?.timeout_seconds??60}/></label>
-      {role!=="analysis" && <label className="flex gap-2 items-center text-sm"><input type="checkbox" name="read" defaultChecked={stored?.memory_read_enabled??false}/>{t("trading.memoryRead")}</label>}
-      {!["analysis","decision"].includes(role) && <label className="flex gap-2 items-center text-sm"><input type="checkbox" name="write" defaultChecked={stored?.memory_write_enabled??false}/>{t("trading.memoryWrite")}</label>}
+      <RoleMemoryFields stored={stored} readLabel={t("trading.memoryRead")} writeLabel={t("trading.memoryWrite")} zh={intlLocale().toLowerCase().startsWith("zh")} />
     </fieldset>
     <button className={CONTROL} disabled={pending} type="submit">{t("trading.saveRole")}</button>
     {error&&<p role="alert" className="text-sm text-danger">{error}</p>}
