@@ -15,7 +15,7 @@ from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
 from services.news_collection import NEWS_FIELDS, article_symbols, mirror_news, write_engine
 from services.news_factor_evidence import factor_evidence_key
-from services.professional_quant import run_professional
+from services.professional_quant import ResearchTerminalFailure, run_professional
 from services.research_budget import deadline
 
 
@@ -407,11 +407,14 @@ def _run_next_digest():
         reason = ('MACRO_ACCOUNT_UNAVAILABLE' if isinstance(error, HTTPException) else
                   str(error) if isinstance(error, ValueError) and str(error).replace('_', '').isalnum()
                   else 'MACRO_OUTPUT_INVALID')
+        failure = {'professional': error.receipt} if isinstance(error, ResearchTerminalFailure) else {}
         with write_engine().begin() as connection:
             connection.execute(text('''
-                UPDATE ecosystem_agent_jobs SET state = 'FAILED', error_code = :reason, finished_at = :now
+                UPDATE ecosystem_agent_jobs SET state = 'FAILED', error_code = :reason,
+                    result = CAST(:failure AS json), finished_at = :now
                 WHERE id = :id AND state <> 'COMPLETED'
-            '''), {'id': job['id'], 'reason': reason[:100], 'now': datetime.now(timezone.utc).isoformat()})
+            '''), {'id': job['id'], 'reason': reason[:100], 'failure': canonical_json(failure),
+                   'now': datetime.now(timezone.utc).isoformat()})
     finally:
         deadline.reset(timeout)
 

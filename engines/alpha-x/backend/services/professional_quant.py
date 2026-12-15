@@ -245,12 +245,20 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                     raise ValueError('RESEARCH_TOKEN_BUDGET_EXCEEDED')
                 return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
-                    'usage_scope': receipt.get('usage_scope'), **({'usage': usage} if usage else {}),
+                    'usage_scope': receipt.get('usage_scope'), 'execution_mode': receipt.get('execution_mode'),
+                    'provider_turn_count': receipt.get('provider_turn_count'), **({'usage': usage} if usage else {}),
                     **({'scope': scope} if scope else {}),
                     **({'research_input':research_input,'execution_plan':receipt['execution_plan']} if research_input else {})}
             if state != 'running':
                 error = receipt.get('error')
                 if state == 'failed' and isinstance(error, str) and re.fullmatch(r'professional_[a-z0-9_]{1,80}', error):
+                    if role == 'news':
+                        # Persist the same verified task and thread reference as on success. The full
+                        # provider diagnostic stays in the original, access-controlled chat.
+                        raise ResearchTerminalFailure(error.upper(), {
+                            'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
+                            'execution_mode': receipt.get('execution_mode'), 'error_code': error.upper(),
+                            'state': 'failed'})
                     raise ValueError(error.upper())
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
             time.sleep(.5)

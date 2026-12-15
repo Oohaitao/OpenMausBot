@@ -58,6 +58,20 @@ type MacroJob = {
 };
 type Translate = (en: string, zh: string, tw?: string) => string;
 
+function macroJobStatus(job: MacroJob, tr: Translate) {
+  const reason = job.reason || job.error_code;
+  if (reason === "PROFESSIONAL_NATIVE_TOOL_OR_UNKNOWN_STEP") {
+    return tr("Unexpected model step. Review the news task before retrying.", "模型返回额外步骤，请先查看新闻助手的失败记录。");
+  }
+  if (reason === "PROFESSIONAL_PROVIDER_HTTP_503") {
+    return tr("Model service unavailable (503). Retry when it recovers.", "模型服务暂时不可用（503），恢复后可重试。");
+  }
+  if (reason === "PROFESSIONAL_NATIVE_EXECUTION_FAILED") {
+    return tr("Model did not finish. Check the news task.", "模型没有完成推理，请查看新闻助手记录。");
+  }
+  return formatQuantState(reason || (job.state === "COMPLETED" ? tr("Digest published", "摘要已发布", "摘要已發佈") : job.state));
+}
+
 type TimelineCardItem = {
   id: string;
   severity: "HIGH" | "MEDIUM" | "LOW" | "";
@@ -1482,7 +1496,7 @@ export function MacroWorkspace() {
                         {job.created_at ? date.format(new Date(job.created_at)) : "—"}
                       </span>
                       <span className="truncate text-ink-secondary" title={job.reason || job.error_code || ""}>
-                        {formatQuantState(job.reason || job.error_code || (isOk ? tr("Digest published", "摘要已发布", "摘要已發佈") : job.state))}
+                        {macroJobStatus(job, tr)}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">

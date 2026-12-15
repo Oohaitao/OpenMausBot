@@ -43,6 +43,7 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
       input.onProcess?.(child);
       let done=false, closed=false, buffer="", bytes=0, seenInit=false, invalid: string|undefined;
       let terminal: ProfessionalInferenceResult|undefined;
+      let stepFailure: string | undefined;
       const finish=async (result: ProfessionalInferenceResult)=>{
         if(done)return;
         done=true;clearTimeout(timer);
@@ -63,7 +64,18 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
           const step=e.step_update;
           if(!step||step.tool_name||step.tool_info||step.subagent_info||
               !["user_input","agent_response","checkpoint","reasoning","thinking","finish"].includes(step.step_type))
+          {
             invalid??="professional_native_tool_or_unknown_step";
+            // Step payloads may carry prompts, command arguments or an entire upstream response.
+            // Expose only a fixed reason. An unfamiliar event still invalidates this turn.
+            if (step?.subagent_info || step?.step_type === "subagent")
+              stepFailure = "结构化推理出现子任务请求，已停止。";
+            else if (step?.tool_name || step?.tool_info || step?.step_type === "tool_call")
+              stepFailure = "结构化推理出现工具请求，已停止。";
+            else if (step?.step_type === "error" || step?.step_type === "failure")
+              stepFailure = "上游在结构化结果返回前报告执行失败。";
+            else stepFailure = "模型返回未知步骤，无法核验结构化结果。";
+          }
         }else if(e.event==="result"){
           if(terminal){invalid??="professional_native_multiple_results";return;}
           const r=e.result, u=r?.usage;
@@ -90,7 +102,7 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
         let n:number;
         while((n=buffer.indexOf("\n"))!==-1){
           event(buffer.slice(0,n));buffer=buffer.slice(n+1);
-          if(invalid)return void finish({...terminal,text:"",error:invalid});
+          if(invalid)return void finish({...terminal,text:"",error:invalid,errorDetail:stepFailure});
         }
       });
       child.stderr.resume(); // never persist provider/profile/credential diagnostics
@@ -99,11 +111,11 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
         closed=true;if(done)return;
         if(buffer.trim())event(buffer);
         const result=terminal??{text:"",error:"professional_native_execution_failed"};
-        if(invalid||code!==0)return void finish({...result,text:"",error:invalid??"professional_native_execution_failed",errorDetail:invalid??"AGY exit "+String(signal??code)});
+        if(invalid||code!==0)return void finish({...result,text:"",error:invalid??"professional_native_execution_failed",errorDetail:stepFailure??invalid??"AGY exit "+String(signal??code)});
         void finish(result);
       });
       child.stdin.on("error",()=>{});
-      child.stdin.end(JSON.stringify({event:"user",message:{content:"Return only schema-conforming JSON. No tools or subagents. Return business actions as data.\n"+JSON.stringify(input.request.messages)}})+"\n");
+      child.stdin.end(JSON.stringify({event:"user",message:{content:"Return one schema-conforming JSON object based only on the supplied facts. Do not browse, read files, use tools or delegate. Represent business actions as data. Leave unsupported optional facts null or empty where the schema permits.\n"+JSON.stringify(input.request.messages)}})+"\n");
     });
   }finally{try{rmSync(cwd,{recursive:true,force:true,maxRetries:5,retryDelay:100});}catch{}}
 }

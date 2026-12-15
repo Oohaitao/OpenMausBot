@@ -64,6 +64,14 @@ describe("Antigravity experimental native inference",()=>{
     expect(reply.error).toBe(error);
     expect(reply.text).toBe("");
   });
+  it("distinguishes rejected tools from unknown events without disclosing stream data",async()=>{
+    const tool = await run([init,{event:"step_update",step_update:{step_type:"tool_call",tool_name:"secret_command"}},result]);
+    const other = await run([init,{event:"step_update",step_update:{step_type:"private_content"}},result]);
+    expect(tool.errorDetail).toContain("工具");
+    expect(other.errorDetail).toContain("未知");
+    expect(JSON.stringify([tool,other])).not.toMatch(/secret_command|private_content/);
+    expect([tool.text,other.text]).toEqual(["",""]);
+  });
   it("accepts an actual 1.5.20 two-turn tool-free structured receipt",async()=>{
     const response=await run([init,...["user_input","agent_response","agent_response","agent_response","user_input","agent_response","finish"].map(step_type=>({event:"step_update",step_update:{step_type}})),
       {...result,result:{...result.result,num_turns:2,usage:{input_tokens:11515,output_tokens:26,thinking_tokens:0,cache_read_tokens:7320,total_tokens:11541}}}]);
