@@ -40,7 +40,9 @@ export function createGBrainMemoryToolRoute(deps:{
           ...(args.layer?{layer:args.layer,evidenceRefs:[...new Set([...(args.evidenceRefs??[]),...(deps.origin?[deps.origin]:[])])]}:{})}):memory.documentReceipt(args.requestId,args.layer));
       deps.active();
       if(reservation){const used="budgetUsed" in result && typeof result.budgetUsed==="number" ? result.budgetUsed : reservation.tokens;
-        return json(res,200,{...result,taskRecallBudget:{...reservation.settle(used),basis:typeof ("budgetUsed" in result?result.budgetUsed:undefined)==="number"?"GBRAIN_NATIVE":"REQUEST_RESERVED"}});}
+        const basis = "budgetBasis" in result && result.budgetBasis ? result.budgetBasis :
+          "budgetUsed" in result && typeof result.budgetUsed === "number" ? "GBRAIN_NATIVE" : "REQUEST_RESERVED";
+        return json(res,200,{...result,taskRecallBudget:{...reservation.settle(used),basis}});}
       return json(res,200,result);
     }catch{reservation?.settle(0);return json(res,502,{error:"GBrain did not confirm the requested operation."});}
   };

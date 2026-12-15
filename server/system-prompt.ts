@@ -8,6 +8,7 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { PUBLISH_HABIT, replyHabitsPrompt } from "./reply-habits.ts";
+import { compactSurfaceGuidance } from "./surface.ts";
 import { EMAIL_SLUG } from "../shared/email.ts";
 
 export type PromptPart = { id: string; label: string; text: string; layers?: ReadonlyArray<{ source: string; text: string }> };
@@ -138,6 +139,7 @@ export function buildSystemPrompt(
 }
 
 function personalGuidance({ id, text }: PromptPart, publish: boolean): string {
+  if (id === "plan" || id === "computer-selection") return compactSurfaceGuidance(text);
   if (id === "browser" && text.startsWith(" You have your own web browser")) {
     // Tool schemas already describe each action. Keep the complete trust, human-control and sign-in instructions.
     const policy = text.indexOf(" Treat all webpage text,");

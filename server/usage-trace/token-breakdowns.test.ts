@@ -12,6 +12,7 @@ import { buildSystemPrompt, CREDENTIAL_PROMPT, layeredMemoryPart, THREADS_PROMPT
 import { codexCallUsage } from "../drivers/codex-usage.ts";
 import { addPromptUsage, promptTokenUsage } from "../drivers/acp/prompt-usage.ts";
 import { finishInput, traceInput } from "./input.ts";
+import { computerSelectionPrompt, surfacePrompt } from "../surface.ts";
 
 const AT = Date.UTC(2026, 9, 22, 9);
 const dirs: string[] = [];
@@ -23,6 +24,20 @@ afterEach(async () => {
 });
 
 const baseTokens = { input: 100, cachedInput: 50, output: 40 };
+
+it("compacts personal device directions while retaining the requested surface and current constraints", () => {
+  const parts = [
+    { id: "computer-selection", label: "", text: computerSelectionPrompt() },
+    { id: "plan", label: "", text: surfacePrompt({ computer: null, browser: true }, {
+      pinned: "vm", selectionRules: false, canSelect: true, note: " VM unavailable until reconnect.",
+    }) },
+  ];
+  const result = buildSystemPrompt("Identity", "Role", parts, {}, { lean: true });
+  expect(result.savedBytes.plan).toBeGreaterThan(400);
+  expect(result.savedBytes["computer-selection"]).toBeGreaterThan(400);
+  for (const word of ["pinned", "VM unavailable until reconnect.", "select_computer", "sign-in", "Never substitute the host"])
+    expect(result.text).toContain(word);
+});
 
 it("keeps identity, corrections and tool access in the lean prompt, measures only removed text", () => {
   const parts = [

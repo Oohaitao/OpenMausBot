@@ -297,6 +297,24 @@ export function computerSelectionPrompt(opts: { cloudHome?: boolean } = {}): str
   return text;
 }
 
+/** Preserve the current place, host paths, pinned target, availability and any turn-specific notes. */
+export function compactSurfaceGuidance(text: string): string {
+  if (text === computerSelectionPrompt()) {
+    return " Only when this turn allows select_computer, list targets with no args and choose before acting. Prefer the requested place or auto, existing tools first. Keep web work in Browser. Use a Local VM when desktop access is needed. Never substitute the host for a requested VM. Provision only for actual computer work on a configured provider. On a pending switch, end this turn and continue automatically without repeating actions. Ask only for missing setup, sign-in or approval.";
+  }
+  const selectable = SURFACE_AUTHORITY.replace(ASK_TO_SWITCH, SELECT_PLACE);
+  if (!text.includes(selectable) && !text.includes(SURFACE_AUTHORITY)) return text;
+  const instruction = " Name the surface before acting. Discover mounted tools by server/name. Inspect, act and verify there only. Never substitute a provider desktop, shell browser or other automation. Host, Local VM, cloud computer and built-in browser are separate. If the requested target differs, ";
+  return text.replace(RESTATE_SENTENCE, "")
+    .replace(selectable, instruction + "use select_computer and stop on a pending switch.")
+    .replace(SURFACE_AUTHORITY, instruction + ASK_TO_SWITCH + ".")
+    .replace(CONNECTED_APP_FIRST, " Prefer connected apps. On failure explain the fix and ask before switching to screen tools.")
+    .replace(SEARCH_GUIDANCE, " If search fails, try the selected browser. Verify the page after navigating and report actual redirects, sign-in needs or errors.");
+}
+
+const SELECT_PLACE = "inspect connected choices with select_computer and select the requested available place; on a pending result end this turn so OpenMausBot can reconnect the correct tools and continue the original request";
+const SEARCH_GUIDANCE = " For online research, use the selected OpenMausBot browser when a search service is unavailable. A failed tool proves only that this attempt failed, not that every browser is unavailable. Inspect the current page after navigation; report a sign-in page, redirect or error as such. A completed model turn is not proof that the user's task succeeded.";
+
 /** Built from what was actually mounted, never from the setting, so the model is only told about tools it can call.
  * `ownComputer`: on a Cloud home, the person's lent computers (newest first) when this turn has the shared-computer tools.
  * `lentToServer`: the same on any other server, for a person who lends it a computer. */
@@ -331,7 +349,7 @@ export function surfacePrompt(
       " Everything you do on screen happens in the built-in browser tab; there is no desktop computer this turn, but your own shell and file tools still work for ordinary code and file tasks, if you have them. If you need the user to sign in, tell them it is in the Browser tab of the Screen panel.";
   }
   if (text) text += RESTATE_SENTENCE + (opts.canSelect
-    ? SURFACE_AUTHORITY.replace(ASK_TO_SWITCH, "inspect connected choices with select_computer and select the requested available place; on a pending result end this turn so OpenMausBot can reconnect the correct tools and continue the original request")
+    ? SURFACE_AUTHORITY.replace(ASK_TO_SWITCH, SELECT_PLACE)
     : reportBack ? SURFACE_AUTHORITY.replace(ASK_TO_SWITCH, REPORT_BACK) : SURFACE_AUTHORITY);
   else if (!opts.note && !opts.canSelect) {
     text = ` No computer or built-in browser tools are mounted this turn. You cannot open apps, click, or inspect a screen through OpenMausBot. If asked for screen work, ${reportBack ? REPORT_BACK : "explain this and ask the user to choose where this conversation works in the Screen panel"}; do not claim to have opened or checked it.`;
@@ -342,7 +360,7 @@ export function surfacePrompt(
   if (opts.canSelect) text += opts.selectionRules === false ? SELECTION_HERE : SELECTION_RULES;
   if (opts.canSelect && !computer && !mounted.browser) text += " No computer or browser tools are mounted yet; select_computer is the way to connect them before screen work, not a reason to claim you already performed it.";
   if (computer || mounted.browser) text += CONNECTED_APP_FIRST;
-  if (computer || mounted.browser) text += " For online research, use the selected OpenMausBot browser when a search service is unavailable. A failed tool proves only that this attempt failed, not that every browser is unavailable. Inspect the current page after navigation; report a sign-in page, redirect or error as such. A completed model turn is not proof that the user's task succeeded.";
+  if (computer || mounted.browser) text += SEARCH_GUIDANCE;
   if (opts.cloudHome) for (const [desktop, cloudHome] of CLOUD_HOME_WORDING) text = text.replace(desktop, cloudHome);
   if (opts.cloudHome && opts.ownComputer) {
     // What this turn's places reach, never every screen: their own computer is reachable too, through shared_computer.

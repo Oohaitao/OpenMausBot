@@ -32,6 +32,7 @@ export interface SharedMemorySearch {
   accessRelaxation?: string;
   budgetTokens?: number;
   budgetUsed?: number;
+  budgetBasis?: "TEXT_TOKENS_ESTIMATE";
   droppedCount?: number;
   degraded?: boolean;
   delivery?: unknown;

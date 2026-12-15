@@ -483,8 +483,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onClick={openDrawer}
         className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
       >
-        <Menu size={18} className="max-md:hidden" />
-        <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />
+        {activeView === "quant" ? <Menu size={18} aria-hidden="true" /> :
+          <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />}
       </button>}
       {drawerOpen && !calendarFocus && (
         <div

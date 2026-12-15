@@ -31,6 +31,24 @@ function fixture(reply: (name: string, args: Record<string, unknown>) => unknown
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("GBrain native long memory contract", () => {
+  it("keeps an entity lookup to its current facts, without spending the budget on global document matches", async () => {
+    const { memory, calls } = fixture(() => ({ structuredContent: {
+      facts: [
+        { source_id: "default", id: 1, entity_slug: "format", fact: "before", superseded_by: 2 },
+        { source_id: "default", id: 2, entity_slug: "format", fact: "current" },
+        { source_id: "default", id: 3, entity_slug: "different", fact: "unrelated" },
+        { source_id: "default", id: 4, entity_slug: "format", fact: "withdrawn", expired_at: "2026-12-15" },
+        { source_id: "default", id: 5, entity_slug: "format", fact: longText },
+      ], results: [{ source_id: "default", slug, chunk: "another project" }], budget_used: 6100,
+    } }));
+    const result = await memory.search("format", "format", 500);
+    expect(calls[0].args).not.toHaveProperty("query");
+    expect(result.items.map(item => item.text)).toEqual(["current"]);
+    expect(result).toMatchObject({ droppedCount: 1, budgetBasis: "TEXT_TOKENS_ESTIMATE" });
+    expect(result.budgetUsed).toBeLessThan(500);
+    expect((await memory.search("current", "format", 500)).items).toEqual(result.items);
+    expect(calls[1].args.query).toBe("current");
+  });
   it("expires only the requested fact using the native forget arguments", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: { state: "committed", expired: true, request_id: requestId, id: 42 } }));
     const input = { requestId, id: "42", reason: "obsolete" };

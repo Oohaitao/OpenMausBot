@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
+import { textTokens } from "./drivers/chat-context-room.ts";
 import type {
   SharedMemoryCapabilities,
   SharedMemoryDocumentReceipt,
@@ -291,11 +292,30 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       return { source: SOURCE, pages };
     },
     async search(query: string, entity?:string, budgetTokens:number=WINDOW_RECALL.budget_tokens): Promise<SharedMemorySearch> {
-      const result = await call("recall", { query, ...(entity ? {entity} : {}), limit: 20, ...WINDOW_RECALL, budget_tokens:budgetTokens, include_meta:true });
+      // GBrain applies entity to facts only. A semantic query also returns unrelated document windows.
+      const result = await call("recall", entity && query.trim() === entity
+        ? { entity, limit: 20, include_meta: true }
+        : { query, ...(entity ? {entity} : {}), limit: 20, ...WINDOW_RECALL, budget_tokens:budgetTokens, include_meta:true });
       const answer = z.object({ facts: z.array(z.unknown()), results: z.array(z.unknown()).default([]),
         budget_tokens:z.number().optional(),budget_used:z.number().optional(),dropped_count:z.number().optional(),
         search_degraded:z.unknown().optional(),facts_degraded:z.unknown().optional(),delivery:z.unknown().optional(),
         _meta:z.object({access:z.object({relaxation:z.string().optional()}).optional()}).optional() }).parse(result);
+      if (entity) {
+        const items: SharedMemoryHit[] = [];
+        let budgetUsed = 0, droppedCount = answer.dropped_count ?? 0;
+        for (const value of answer.facts) {
+          const row = record.parse(value);
+          if (row.entity_slug !== entity || row.expired_at != null || row.superseded_by != null) continue;
+          const item = hit(row, "fact");
+          if (!item) continue;
+          const size = textTokens(JSON.stringify(item));
+          if (budgetUsed + size > budgetTokens) { droppedCount++; continue; }
+          items.push(item);
+          budgetUsed += size;
+        }
+        return { source: SOURCE, items, budgetTokens, budgetUsed, droppedCount, budgetBasis: "TEXT_TOKENS_ESTIMATE",
+          degraded: Boolean(answer.facts_degraded) };
+      }
       const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))].filter(item=>item!==null);
       return { source: SOURCE, items, ...(answer._meta?.access?.relaxation ? {accessRelaxation:answer._meta.access.relaxation} : {}), budgetTokens:answer.budget_tokens??budgetTokens,
         budgetUsed:answer.budget_used,droppedCount:answer.dropped_count,
