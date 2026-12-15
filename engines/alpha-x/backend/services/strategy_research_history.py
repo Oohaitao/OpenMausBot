@@ -88,6 +88,13 @@ def _lab_context(connection, owner, account):
     if cycle:
         summary = dict(cycle)
         candidates = summary.pop('candidates') or []
+        if not candidates and summary['pool_hash']:
+            from services.entry_candidate_service import with_wait_evidence
+            enriched = with_wait_evidence(connection, owner, account, cycle.symbol, cycle.available_at,
+                                          {**summary, 'market_source': summary['source']})
+            candidates = enriched.get('candidates') or []
+            if 'candidate_counts' in enriched:
+                summary['counts'] = enriched['candidate_counts']
         missing = {(f.get('period'), f.get('name'), f.get('reason')) for candidate in candidates
                    for f in candidate.get('missing', [])}
         if summary['counts'] is None and candidates:

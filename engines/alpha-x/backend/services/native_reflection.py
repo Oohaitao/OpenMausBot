@@ -203,7 +203,7 @@ def run_reflection_once():
               account.user_id AS owner_id,maturity.symbol,
               COALESCE(plan.origin_strategy_version_id,source.payload->>'selected_version_id') AS origin_strategy_version_id,
               plan.match_run_id,COALESCE(plan.payload,source.payload) AS payload,
-              maturity.event_type AS maturity_type
+              source.available_at AS cycle_at, maturity.event_type AS maturity_type
             FROM adaptive_outcome_evaluations AS outcome
             JOIN accounts AS account ON account.id=outcome.account_id AND account.is_deleted IS FALSE
             JOIN users AS member ON member.id=account.user_id AND member.is_active='true'
@@ -236,6 +236,11 @@ def run_reflection_once():
             return False
         record = {'id': str(uuid4()), 'owner': owner, 'account': account, 'symbol': outcome['symbol'],
                   'target': outcome['id'], 'key': 'outcome-reflection:' + outcome['id'], 'now': int(time.time())}
+        if outcome['maturity_type'] == 'COUNTERFACTUAL_OUTCOME_MATURED':
+            from services.entry_candidate_service import with_wait_evidence
+            outcome = dict(outcome)
+            outcome['payload'] = with_wait_evidence(connection, owner, account, outcome['symbol'],
+                                                    outcome['cycle_at'], outcome['payload'])
         group = reflection_group(outcome)
         if link_wait_review(connection, record, outcome, group):
             return True
@@ -265,7 +270,8 @@ def run_reflection_once():
         result = {'reflection': outcome_reflection, 'professional_receipt': receipt,
                   'outcome_hash': digest(outcome['report']), 'verification_status': 'PROVISIONAL'}
         if group:
-            result.update(review_group=group,review_windows={'count':1,'first':outcome['cutoff'],
+            result.update(review_timeframe=outcome['payload'].get('matching_timeframe'),
+                          candidate_counts=outcome['payload'].get('candidate_counts'), review_group=group,review_windows={'count':1,'first':outcome['cutoff'],
                           'last':outcome['cutoff'],'price_change':outcome['report']['price_change']})
         if outcome_reflection['proposed_research'].strip():
             from services.review_followup import reflection_question

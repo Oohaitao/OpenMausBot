@@ -130,6 +130,24 @@ def preview(owner,account,symbol,source,execution_mode="SHADOW"):
         return build_entry_pool(connection,owner,account,symbol,source,execution_mode=execution_mode)
 
 
+def with_wait_evidence(connection, owner, account, symbol, observed_at, cycle):
+    """Older WAIT events only retain the hash. Never substitute today's candidate pool."""
+    if (cycle.get('status') != 'WAIT' or cycle.get('reason') not in ('NO_SELECTION', 'NO_READY_OPPORTUNITY')
+            or cycle.get('candidates') or not cycle.get('pool_hash') or not cycle.get('market_source')):
+        return cycle
+    pool = connection.execute(text("""
+        SELECT payload FROM adaptive_engine_events
+        WHERE event_type='POOL_NO_READY_OPPORTUNITY' AND owner_id=:owner AND account_id=:account
+            AND symbol=:symbol AND available_at <= :observed
+            AND payload->>'pool_hash'=:hash AND payload->>'market_source'=:source
+        ORDER BY available_at DESC,id DESC LIMIT 1
+    """), {'owner': owner, 'account': account, 'symbol': symbol, 'observed': observed_at,
+           'hash': cycle['pool_hash'], 'source': cycle['market_source']}).scalar_one_or_none()
+    if not pool or pool.get('ready_ids') != [] or not pool.get('candidates'):
+        return cycle
+    return {**cycle, **pool_diagnostics(pool)}
+
+
 def pool_diagnostics(pool):
     """Count each reason group once per candidate, keeping mixed causes visible."""
     counts = {}

@@ -14,7 +14,7 @@ from database.connection import read_engine, source_pool_options
 from services.account_scope import require_owned_account
 from services.canonical_market.source import require_market_instrument
 from services.evidence_hash import canonical_json, digest
-from services.gbrain_client import SOURCE, MemoryUnavailable, call_memory_tool, native_account_inventory, committed_fact_receipt
+from services.gbrain_client import SOURCE, MemoryRateLimited, MemoryUnavailable, call_memory_tool, native_account_inventory, committed_fact_receipt
 from services.reflection_evidence import candidate_payload, current_equity_reflection_report
 
 
@@ -1277,7 +1277,8 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
                            counter_evidence=reflection.get('counter_evidence', []),
                            proposed_research=reflection.get('proposed_research'),
                            fingerprint=decision.get('market_fingerprint'), pool_hash=decision.get('pool_hash'),
-                           market_type='CRYPTO', timeframe=decision.get('matching_timeframe'),
+                           market_type='CRYPTO', timeframe=decision.get('matching_timeframe') or receipt.get('review_timeframe'),
+                           candidate_counts=decision.get('candidate_counts') or receipt.get('candidate_counts'),
                            window=[row.report.get('window_start'), row.cutoff], unit='return_ratio',
                            limitation='NO_FILL_NOT_EXECUTABLE_PROFIT', memory_layer='MEDIUM_TERM')
             return _stage_memory(connection, owner_id, account_id, 'outcome:' + str(outcome_id),
@@ -2472,6 +2473,9 @@ def deliver_pending_memory():
                 remote_id=native['memory_id']
                 connection.execute(text('UPDATE adaptive_memory_records SET gbrain_id = :id WHERE id = :memory_id'),
                                    {'id': remote_id, 'memory_id': item.memory_id})
+            except MemoryRateLimited:
+                # Leave this receipt in its original state. The worker observes Retry-After before another claim.
+                raise
             except MemoryUnavailable as failure:
                 error = str(failure)
                 permanent = error in ('GBRAIN_ENTITY_NOT_ENTITY','GBRAIN_PERMISSION_DENIED','GBRAIN_SCOPE_DENIED','GBRAIN_INVALID_PARAMS')
@@ -2615,7 +2619,9 @@ def recover_outcome_memory():
                        AND origin.payload->>'status'='WAIT' AND EXISTS (
                        SELECT 1 FROM adaptive_engine_events r WHERE r.event_key='outcome-reflection:'||o.id
                          AND r.owner_id=a.user_id AND r.account_id=o.account_id AND r.event_type='REFLECTION_COMPLETED'
-                         AND r.payload->'reflection'->>'lesson' IS NOT NULL)))
+                         AND r.payload->'reflection'->>'lesson' IS NOT NULL
+                       AND r.payload->>'review_group' IS NOT NULL
+                       AND r.available_at BETWEEN :now - 2592000 AND :now)))
               AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=o.account_id AND m.evidence_ref='outcome:'||o.id)
             ORDER BY o.cutoff DESC,o.id LIMIT 20
         """),{'now':int(time.time())}).mappings().all()

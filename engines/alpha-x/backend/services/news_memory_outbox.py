@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json
-from services.gbrain_client import MemoryUnavailable, call_memory_tool, committed_fact_receipt
+from services.gbrain_client import MemoryRateLimited, MemoryUnavailable, call_memory_tool, committed_fact_receipt
 from services.news_collection import write_engine
 from services.news_publication import owns_ecosystem_dispatch
 
@@ -44,6 +44,12 @@ def deliver_macro_memory():
             })
             receipt = {**committed_fact_receipt(result), 'entity': entity, 'producer': 'OpenMausBot'}
             state = 'DELIVERED'
+        except MemoryRateLimited as error:
+            connection.execute(text("""
+                UPDATE ecosystem_memory_outbox SET next_attempt_at=:due, receipt=CAST(:receipt AS json)
+                WHERE id=:id
+            """), {'due': int(time.time()) + error.retry_after, 'receipt': canonical_json({'error_code': str(error)}), 'id': row['id']})
+            return
         except MemoryUnavailable as error:
             receipt = {'error_code': str(error)}
         except HTTPException as error:

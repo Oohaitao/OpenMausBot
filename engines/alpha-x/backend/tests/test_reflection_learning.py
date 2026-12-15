@@ -65,3 +65,29 @@ class ReflectionLearningTest(TestCase):
         self.assertIsNone(execution_outcome(row)['fees'])
         row['settlement']['status'] = 'COMPLETE'
         self.assertEqual(execution_outcome(row)['realized_net_pnl'], '4')
+
+class MemoryDeliveryTest(TestCase):
+    def test_limited_grants_are_not_refetched_for_every_record(self):
+        from services import gbrain_client as client
+        from unittest.mock import MagicMock
+        session = MagicMock()
+        reply = session.post.return_value.__enter__.return_value
+        reply.status_code = 200
+        key = ('api','oauth','id','digest','read','source')
+        def access(current):
+            return client._access_token(session, current, 'oauth', 'id', 'secret', 'read', 5, client.time.monotonic()+5)
+        with patch.object(client, '_grant', None), patch.object(client, '_cooldown', None), patch.object(
+                client, '_read', return_value=b'{"access_token":"short_lived","expires_in":90}'):
+            self.assertEqual(access(key), access(key))
+            self.assertEqual(session.post.call_count, 1)
+            other = (*key[:-1], 'other')
+            access(other)
+            self.assertEqual(session.post.call_count, 2)
+            client._invalidate_grant(other, 'short_lived')
+            reply.status_code = 429
+            reply.headers = {'Retry-After':'180'}
+            for _ in range(2):
+                with self.assertRaises(client.MemoryRateLimited) as error:
+                    access(other)
+                self.assertGreaterEqual(error.exception.retry_after, 179)
+            self.assertEqual(session.post.call_count, 3)

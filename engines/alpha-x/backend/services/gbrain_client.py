@@ -1,5 +1,8 @@
 """GBrain native memory verbs on a source-scoped Streamable HTTP MCP session."""
 import json
+import hashlib
+from threading import Lock
+from email.utils import parsedate_to_datetime
 import os
 import time
 from pathlib import Path
@@ -30,6 +33,66 @@ def recall_arguments(arguments):
 
 class MemoryUnavailable(ValueError):
     pass
+
+
+class MemoryRateLimited(MemoryUnavailable):
+    def __init__(self, retry_after):
+        super().__init__('GBRAIN_RATE_LIMITED')
+        self.retry_after = retry_after
+
+
+# One short-lived grant per process. Changing a credential, endpoint or scope invalidates reuse.
+_grant_lock = Lock()
+_grant = None
+_cooldown = None
+
+
+def _rate_limit(response, key):
+    global _cooldown
+    if response.status_code != 429:
+        return
+    hint = response.headers.get('Retry-After', '').strip()
+    try:
+        seconds = int(hint) if hint.isdecimal() else int(parsedate_to_datetime(hint).timestamp() - time.time()) + 1
+    except (ValueError, TypeError, OverflowError):
+        seconds = 60
+    seconds = max(1, seconds)
+    _cooldown = (key, time.monotonic() + seconds)
+    raise MemoryRateLimited(seconds)
+
+
+def _access_token(session, key, token_url, client_id, secret, scope, timeout, deadline):
+    global _grant
+    with _grant_lock:
+        now = time.monotonic()
+        if _cooldown and _cooldown[0] == key and _cooldown[1] > now:
+            raise MemoryRateLimited(int(_cooldown[1] - now) + 1)
+        if _grant and _grant[0] == key and now < _grant[1]:
+            return _grant[2]
+        remaining = min(timeout, deadline - now)
+        if remaining <= 0:
+            raise MemoryUnavailable('GBRAIN_RESPONSE_TIMED_OUT')
+        with session.post(token_url, data={'grant_type': 'client_credentials', 'scope': scope},
+                          auth=(client_id, secret), timeout=(min(4, remaining), min(8, remaining)), stream=True,
+                          allow_redirects=False) as response:
+            _rate_limit(response, key)
+            if not 200 <= response.status_code < 300:
+                raise MemoryUnavailable('GBRAIN_OAUTH_UNAVAILABLE')
+            data = json.loads(_read(response, deadline))
+        token = data.get('access_token') if isinstance(data, dict) else None
+        if not isinstance(token, str) or not token or any(char.isspace() for char in token):
+            raise MemoryUnavailable('GBRAIN_OAUTH_INVALID')
+        ttl = str(data.get('expires_in', ''))
+        if ttl.isdecimal() and int(ttl) > 30:
+            _grant = (key, now + min(600, int(ttl) - 30), token)
+        return token
+
+
+def _invalidate_grant(key, token):
+    global _grant
+    with _grant_lock:
+        if _grant and _grant[0] == key and _grant[2] == token:
+            _grant = None
 
 
 def committed_fact_receipt(result):
@@ -181,15 +244,8 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
             raise MemoryUnavailable('GBRAIN_INVALID_TIMEOUT')
         deadline = time.monotonic() + timeout
         with requests.Session() as session:
-            with session.post(token_url, data={'grant_type': 'client_credentials', 'scope': scope},
-                              auth=(client_id, secret), timeout=(min(4, timeout), min(8, timeout)), stream=True,
-                              allow_redirects=False) as response:
-                if not 200 <= response.status_code < 300:
-                    raise MemoryUnavailable('GBRAIN_OAUTH_UNAVAILABLE')
-                authorization = json.loads(_read(response, deadline))
-            token = authorization.get('access_token') if isinstance(authorization, dict) else None
-            if not isinstance(token, str) or not token or any(char.isspace() for char in token):
-                raise MemoryUnavailable('GBRAIN_OAUTH_INVALID')
+            key = (endpoint, token_url, client_id, hashlib.sha256(secret.encode()).digest(), scope, source_id)
+            token = _access_token(session, key, token_url, client_id, secret, scope, timeout, deadline)
             headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json, text/event-stream',
                        'MCP-Protocol-Version': PROTOCOL}
 
@@ -203,6 +259,9 @@ def call_memory_tool(name, arguments, *, configuration=None, source_id=SOURCE):
                     payload['id'] = request_id
                 with session.post(endpoint, json=payload, headers=headers, timeout=(min(4, remaining), remaining),
                                   stream=True, allow_redirects=False) as response:
+                    _rate_limit(response, key)
+                    if response.status_code == 401:
+                        _invalidate_grant(key, token)
                     if not 200 <= response.status_code < 300:
                         raise MemoryUnavailable('GBRAIN_MCP_UNAVAILABLE')
                     if response.headers.get('Mcp-Session-Id'):
