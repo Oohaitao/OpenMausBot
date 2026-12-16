@@ -1,9 +1,9 @@
 # OpenMausBot Telegram 原生接入与 Web 双向实时同步开发计划
 
-版本：V1.1
-状态：待开发与真实业务联调
-源码基线：0618bc5f74b33833c43a416e102d5412d1a0d68d
-部署目标：home-intel，/agent/OpenMausBot，既有 OpenMausBot 服务。
+版本 V1.2
+状态 首版已部署，等待绑定真实 Bot 并进行 TV01–TV12 联调
+开发基线 `9bc01ca92`，部署代码 `f165306fe`
+部署目标为 `server-intel-remote` 上的 `/agent/OpenMausBot`，沿用既有 OpenMausBot 服务。
 
 ## 1. 目标与范围
 
@@ -11,7 +11,7 @@ Telegram 是 OpenMausBot 后续日常使用的主要交互终端（Telegram-firs
 
 本次集中完成 Bot Token 配置、连接管理、私聊与群组话题绑定、双向消息、流式回复、图片文件、任务进度、通知、多 Agent 协作、断线恢复和正式部署。遵循 [AGENTS.md](../AGENTS.md) 与 [核心架构整改清单](CORE_ARCHITECTURE_REMEDIATION_PLAN.md)，不引入第二套模型路由、对话库、记忆系统、任务调度器、权限系统或 CLI。
 
-当前基线没有 Telegram 原生通道或 Token 配置。Slack 有相似设计，但其现有接收与报告路由只面向 Cloud，不能直接在家庭服务器当作可用的 Telegram 接口。以下均为待实施方案，不是现存功能。
+首版原生通道已接入家庭服务。第 7 节列出各项实施状态，第 8.1 节区分部署、隔离检查和真实 Telegram 验收。
 
 ### 1.1 产品交互方向：Telegram-first
 
@@ -31,6 +31,23 @@ Telegram 是 OpenMausBot 后续日常使用的主要交互终端（Telegram-firs
 Telegram 优先不等于删除 Web 功能、把所有专业图表搬进聊天或降低必要权限。初次配置仍使用现有 Web 设置；之后常规使用无需依赖 Web 在线或频繁跳回 Web。优先采用自然语言，必要时使用 Telegram 原生命令、内联按钮、回复引用、话题及附件，不另建复杂指令体系。按钮与自然语言操作复用既有任务入口、状态和权限；涉及凭据或现有必须由 Web 完成的敏感操作时提供原会话深链接，不重复设计审批流程。Telegram 用户的模型切换与 Web 共享既有默认值/临时覆盖语义，不增设 Telegram 专属模型配置。
 
 全部新增日常 Agent 能力应先明确 Telegram 可用路径和结果回传方式。必须依赖可视化的复杂操作保留 Web，并由 Telegram 提供简明结果及原业务页面入口。普通聊天、任务执行及消息同步不新增模型调用、CLI、工具预加载或独立调度。保持原 14 项开发任务，在相应任务内落实上述体验。
+
+### 1.2 家庭用户首次连接
+
+1. 在 Web 设置中搜索 `Telegram`。浏览器端入口显示为「这个浏览器 → Telegram」，桌面端位于应用页。连接保存在家庭服务器上。
+2. 在 [BotFather](https://t.me/BotFather) 中用 `/newbot` 创建 Bot。仅在设置页粘贴 Token，选择默认助手，点击「验证并连接」。不知道自己的数字 ID 时留空。
+3. 私聊刚连接的 Bot，发送 `/start`。在 Web 确认待绑定用户的名称和数字 ID。确认前不调用助手。若配置时已经填好数字 ID，发送 `/start` 即可开启会话。
+4. 直接发消息开始交流。在 Web 的同步条目中打开原会话，可选择已有线程或新建线程。首次绑定不广播旧历史。
+5. 需要群组协作时，邀请 Bot 进入群组，在目标话题发送 `/start@用户名`。回到 Web 选择明确可共享的助手或房间会话。开启 Telegram 群组隐私模式时，请用指向这个 Bot 的命令或回复它的消息，普通群消息可能不会送到 Bot。
+6. 通知默认关闭。私聊可接收所选助手的日程和业务提醒，群组只接收所绑定线程的通知。更换身份会移除该 Bot 的旧绑定。
+
+| 常用操作 | 方式 |
+|---|---|
+| 查询与接续 | `/help`、`/status`、`/new`、`/threads`、`/thread 编号`、`/unlink` |
+| 切换助手 | 私聊使用 `/agents`、`/agent 名称` 或以 `@助手名` 开头。切回时优先接续上次选中的会话 |
+| 任务操作 | `/stop` 停止当前任务，`/retry` 仅处理已确认失败或停止的原请求。投递失败使用 Web 的单条补发，避免再次调用模型 |
+| 查询及切换模型 | `/model` 查询，`/models` 读取现有目录，`/model 实例/模型 [强度]` 更新默认，`/once 实例/模型 [强度]` 仅覆盖当前会话 |
+| 文字更正 | 编辑 Telegram 消息后原任务保持不变。私聊回复最近一条已编辑的纯文字请求并发 `/apply` 可明确重跑。群组或带附件的请求请另发更正 |
 
 ## 2. 架构与现有能力复用
 
@@ -56,10 +73,10 @@ flowchart TD
 | server/coordinator.ts、server/runtime-coordinator.ts | 群组中的 Agent 委派、依赖、结果回传及取消保持内部执行 |
 | server/attachments.ts、server/host/handoff-files.ts | 同一附件存储、读取权限与任务交付 |
 | server/notify.ts、server/routines.ts | 已授权业务事件与定时任务通知 |
-| server/routes/config.ts、src/components/settings/pages/AppPages.tsx | 复用现有配置保存与设置 → 应用页面，增加 Telegram 配置区 |
-| src/components/ChatView.tsx、现有 thread-link | 显示通道来源、绑定状态、同步失败和原会话链接 |
+| server/host/telegram-host.ts、src/components/settings/pages/AppPages.tsx | 复用现有配置保存与设置 → 应用页面，增加 Telegram 配置区 |
+| src/components/RichMessageRow.tsx、TelegramSettings.tsx、原有线程链接 | 显示通道来源、绑定状态、同步失败和原会话链接 |
 
-拟将 Telegram 专属网络调用、更新解析、同步映射及投递管理收敛为一个通道模块（建议 server/host/telegram-channel.ts，必要时独立协议文件与配置路由）。在现有服务中启动，不新增 Docker、数据库、消息队列或外部公网回调服务。先检查现有存储与事件契约；文件名可按实现调整，不强制拆分。
+Telegram 在现有服务中启动，网络协议、入站路由、附件和投递管理分别由 telegram-api、telegram-inbox、telegram-media 和 telegram-outbox 实现。配置和回执由 telegram-store 使用现有加密及原子写入机制持久化，未新增 Docker、数据库或公网回调服务。
 
 ## 3. Telegram 配置与身份绑定
 
@@ -129,20 +146,20 @@ Telegram 文本上限按官方接口分段，保留 Markdown 或安全降级纯�
 
 | 编号 | 任务 | 交付标准 | 优先级 | 状态 |
 |---|---|---|---|---|
-| TG01 | 配置与 Token 管理 | 设置页面保存、验证、替换、断开；无密钥回显 | P0 | TODO |
-| TG02 | Bot 连接运行时 | 长轮询、实际状态、单消费者、自动恢复 | P0 | TODO |
-| TG03 | 身份与授权绑定 | 复用现有所有者/成员权限，未经绑定的人不能调用 Agent | P0 | TODO |
-| TG04 | Agent/房间/话题路由 | 私聊、群组、话题、@指定 Agent、原线程接续 | P0 | TODO |
-| TG05 | Telegram 入站同步 | 真实消息经现有入口入库并 Web 推送，只执行一次 | P0 | TODO |
-| TG06 | Web 出站同步 | 已绑定 Web 用户消息与 Agent 回复主动同步，不需 Telegram 先发消息 | P0 | TODO |
-| TG07 | 流式回复与状态 | Telegram 优先展示节流实时更新、可读进度及结果，终态一致、失败停止可见 | P0 | TODO |
-| TG08 | 双向附件 | 图片、普通文件、语音及生成成果走既有附件管理 | P0 | TODO |
-| TG09 | 多 Agent 协作 | 单入口及多 Bot 绑定，复用房间、协调器、真实成果回传 | P0 | TODO |
-| TG10 | 定时通知 | 现有计划与业务事件推送到已选目标 | P0 | TODO |
-| TG11 | 幂等、断线及恢复 | 更新去重、持久游标、投递回执、重启恢复、平台限流 | P0 | TODO |
-| TG12 | 会话管理 | Telegram 新建/接续/停止/重试、模型查询切换、任务状态及原 Web 链接，解绑与级联删除清理 | P0 | TODO |
-| TG13 | 编辑与历史边界 | 已映射消息编辑、重新生成、删除策略及不可同步状态 | P1 | TODO |
-| TG14 | 真实双端联合验收 | 完成 TV01–TV12，提交源码、正式部署、记录证据 | P0 | TODO |
+| TG01 | 配置与 Token 管理 | 设置页面保存、验证、替换、断开；无密钥回显 | P0 | 已部署，设置页已实看，真实 Token 待验 |
+| TG02 | Bot 连接运行时 | 长轮询、实际状态、单消费者、自动恢复 | P0 | 已部署，长轮询及 webhook 冲突待实测 |
+| TG03 | 身份与授权绑定 | 复用现有所有者/成员权限，未经绑定的人不能调用 Agent | P0 | 已部署，所有者配对及拒绝陌生人已隔离验证 |
+| TG04 | Agent/房间/话题路由 | 私聊、群组、话题、@指定 Agent、原线程接续 | P0 | 已部署，双 Bot 话题路由已隔离验证 |
+| TG05 | Telegram 入站同步 | 真实消息经现有入口入库并 Web 推送，只执行一次 | P0 | 已部署，重复更新和单次入库已隔离验证 |
+| TG06 | Web 出站同步 | 已绑定 Web 用户消息与 Agent 回复主动同步，不需 Telegram 先发消息 | P0 | 已部署，Web 主动发送和防回环已隔离验证 |
+| TG07 | 流式回复与状态 | Telegram 优先展示节流实时更新、可读进度及结果，终态一致、失败停止可见 | P0 | 已部署，真实流式进度与失败待验 |
+| TG08 | 双向附件 | 图片、普通文件、语音及生成成果走既有附件管理 | P0 | 已部署，文档字节往返已隔离验证，图片语音待验 |
+| TG09 | 多 Agent 协作 | 单入口及多 Bot 绑定，复用房间、协调器、真实成果回传 | P0 | 已部署，单入口去重已隔离验证，实际委派待验 |
+| TG10 | 定时通知 | 现有计划与业务事件推送到已选目标 | P0 | 已部署，真实计划通知待验 |
+| TG11 | 幂等、断线及恢复 | 更新去重、持久游标、投递回执、重启恢复、平台限流 | P0 | 已部署，游标、未知结果和单条补发已隔离验证 |
+| TG12 | 会话管理 | Telegram 新建/接续/停止/重试、模型查询切换、任务状态及原 Web 链接，解绑与级联删除清理 | P0 | 已部署，真实模型切换与任务控制待验 |
+| TG13 | 编辑与历史边界 | 已映射消息编辑、重新生成、删除策略及不可同步状态 | P1 | 已部署，受平台限制，真实编辑删除待验 |
+| TG14 | 真实双端联合验收 | 完成 TV01–TV12，提交源码、正式部署、记录证据 | P0 | 进行中，Home 已部署，真实双端联调未完成 |
 
 合计 14 项（13 P0、1 P1）。不改变原 58 项核心架构整改编号及统计。
 
@@ -169,9 +186,22 @@ Telegram 文本上限按官方接口分段，保留 Markdown 或安全降级纯�
 
 验收使用用户明确授权的真实 Bot、私聊/群组和可丢弃的验收线程，不往正常历史塞测试指令，不执行实盘交易。没有 Token 或真实 Telegram 身份时，完成代码、必要隔离验证与部署范围内的工作，但真实 Telegram 验收保持未完成。不能用模拟 getUpdates、HTTP 200 或单元测试冒充真实双向通路。
 
+### 8.1 本次部署和证据范围
+
+OpenMausBot 是个人使用的生活交易助手，简单易用是唯一设计原则。首版只接受 Web 所有者确认的 Telegram 数字身份，每个 Bot 绑定一人。群成员无法凭入群获得调用权限。沿用现有 Agent、模型、执行队列、消息库、协作和风控，没有新增独立服务、模型调用或交易授权。
+
+- 家庭服务器通过 Codex 连接 `server-intel-remote` 进入 `/agent/OpenMausBot`。运行版本采用代码提交 `4f86b8fa2` 和 `f165306fe`。Node.js 24.22.3、pnpm 10.33.0。服务器的 `pnpm build:server`、`pnpm build` 均通过。
+- 配置和消息入口见 [telegram-host.ts](../server/host/telegram-host.ts)、[telegram-inbox.ts](../server/host/telegram-inbox.ts)、[channels.ts](../server/routes/channels.ts)。[telegram-outbox.ts](../server/telegram-outbox.ts) 处理投递、草稿、用户可见的协作状态和回执。[TelegramSettings.tsx](../src/components/TelegramSettings.tsx) 复用应用设置、会话打开与原有请求鉴权。
+- 隔离验证使用家庭服务器临时数据目录和项目 Store。真实执行了 [一项 Telegram 回归](../server/telegram.test.ts) 和原有 28 项群组队列检查。覆盖配对、忽略陌生人、重复更新只入库一次、连接重启游标、发送结果未知不自动重发、手工重投不重复执行助手，以及 Web 主动发送。Bot API 和助手响应在此检查中由隔离输入提供。
+- 另在隔离目录对两个接收器投递同一条话题输入，核实目标成员、派发一次、原路不回发，并用真实附件存储读回相同文件字节。验证使用隔离传输，未连接真实 Bot。
+- 浏览器打开家庭服务器上的隔离页面，搜索 `Telegram`、展开配置，看到 Token 密码框、默认助手和可选用户 ID。正式部署前确认活跃任务数为零，备份既有产物和配置，再切换 `native/release/dist` 与 `native/release/dist-server`，只重启 `openmausbot.service`。两个目录与构建结果一致，正式 Web 入口脚本 `AppPages-DjrtC9xr.js` 的 SHA-256 前 16 位为 `84c4b6f785bc7eea`，与家庭服务器产物一致。
+- 正式服务健康检查正常。以现有所有者入口读取 `/api/telegram`，返回 14 个可选目标、0 个已连接 Bot，未回显 Token。旧版产物和配置的备份位于 `/var/backups/openmausbot/tg-4f86b8fa2-20261216T060921Z`，本次最后一次切换前的备份位于 `/var/backups/openmausbot/tg-f165306fe-20261216T062048Z`。回退只替换对应产物，保留新会话和业务数据。
+- **真实 TV01–TV12 均未完整验收。** TV12 的服务部署和资源一致性已验证。尚缺用户在 Web 绑定的真实 Bot、Telegram 身份和指定验收话题，无法确认 Telegram 收发、模型速度、编辑权限、平台限流或真实任务交付。未向联系人发送消息，未执行交易。
+- 语音按原附件机制保存 OGG，能否理解音频由当前助手工具和模型决定。本次未增加语音转写供应商。Web 编辑及分支变化尽力同步 Bot 自己发送的镜像，Telegram 删除历史的通知、可编辑时限和其他人发送的消息均受平台限制。入口按 Bot 长轮询，若发现 webhook 或消费者冲突，先保留现状并在设置页提示。
+
 ## 9. 部署及维护
 
-在 home-intel 同步最新 origin/main，读取 AGENTS.md、DESIGN.md 与本计划。先查现有消息与配置入口，集中完成前后端、必要回归和真实业务联调。沿现有 pnpm build:server 与 Web 构建流程部署；修改前备份既有产物和相关配置，只恢复对应改动，不覆盖新增会话。启用通道需有效绑定与 Token；用户未配置时主服务照常运行。将源码、状态与真实验收证据提交 main。不要新增独立 Telegram 服务部署体系、审批流程或重复台账。
+在 `server-intel-remote` 同步最新 origin/main，读取 AGENTS.md、DESIGN.md 与本计划。先查现有消息与配置入口，集中完成前后端、必要回归和真实业务联调。沿现有 pnpm build:server 与 Web 构建流程部署；修改前备份既有产物和相关配置，只恢复对应改动，不覆盖新增会话。启用通道需有效绑定与 Token；用户未配置时主服务照常运行。将源码、状态与真实验收证据提交 main。不要新增独立 Telegram 服务部署体系、审批流程或重复台账。
 
 默认实施选择：家庭服务器长轮询、统一会话映射、单入口 Bot 支持多 Agent 路由并兼容多 Bot 身份、现有设置 → 应用入口。上述为实现建议；不要求用户为每个内部工程决策重复确认。
 
