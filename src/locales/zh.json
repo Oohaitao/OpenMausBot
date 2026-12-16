@@ -12671,6 +12671,7 @@
   "servers.homeTag": "主场所",
   "settings.welcome.replayShort": "重播",
   "settings.welcome.appTourLine": "简短浏览主窗口。",
+  "settings.app.telegram": "Telegram",
   "settings.app.computersLine": "切换场所不会移动你的机器人或对话。",
   "settings.general.talkOff": "关",
   "settings.ai.moreProviders": "更多提供方",

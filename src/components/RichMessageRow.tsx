@@ -67,6 +67,9 @@ export function UserLineNote({ message }: { message: Message }) {
       </span>
     );
   }
+  if (message.sendId?.startsWith("tg_") && message.sender?.name.startsWith("Telegram · ")) {
+    return <span data-telegram="" className="mt-1 text-[11px] text-ink-tertiary">{message.sender.name}</span>;
+  }
   if (message.fromApp?.title) {
     const label = t("app.sentFrom", { title: message.fromApp.title });
     return (

@@ -1,0 +1,93 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import type { TelegramStatus } from "../shared/telegram.ts";
+import type { RouteContext } from "./routes/pass.ts";
+
+it("keeps one thread after replay, ignores strangers and retries a delivery without running the assistant again", async () => {
+  const home = mkdtempSync(join(tmpdir(), "omb-telegram-"));
+  vi.resetModules();
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  vi.stubEnv("OMB_DATA_DIR", home);
+  const { Store } = await import("./store.ts");
+  const { createTelegramHost } = await import("./host/telegram-host.ts");
+  const { telegramStore } = await import("./telegram-store.ts");
+  const { closeMessageDb } = await import("./message-db.ts");
+  const store = new Store(() => ({ instanceId: "fixture", model: "local" }));
+  const bot = store.createBot();
+  const token = "1234567:" + "a".repeat(35);
+  const sent: string[] = [];
+  const offsets: number[] = [];
+  let accepted = 0, lost = true, paired = false;
+  const item = (id: number, user: number, text: string) => ({
+    update_id: id, message: { message_id: id, date: Math.floor(Date.now() / 1000),
+      from: { id: user, first_name: "Test", is_bot: false }, chat: { id: user, type: "private" }, text },
+  });
+  const host = createTelegramHost({
+    dataDir: home, store, available: () => true, owner: () => true, claim: () => () => {}, userName: () => "me",
+    busy: () => false, stop: vi.fn(), model: vi.fn(), retry: vi.fn(), room: { send: vi.fn(), stop: vi.fn() },
+    async send({ threadId, text, sendId, sender }) {
+      accepted++;
+      const message = store.appendMessage(threadId, { kind: "text", role: "user", text, sendId, sender });
+      store.appendMessage(threadId, { kind: "text", role: "bot", text: "reply", turnTerminal: true });
+      return { ok: true, threadId, message };
+    },
+    async request(url, init) {
+      const method = String(url).split("/").pop();
+      const ok = (result: unknown) => Response.json({ ok: true, result });
+      const body = JSON.parse(String(init?.body));
+      if (method === "getMe") return ok({ id: 1234567, is_bot: true, username: "fixtureBot", first_name: "fixture" });
+      if (method === "getWebhookInfo") return ok({ url: "" });
+      if (method === "getUpdates") {
+        offsets.push(body.offset);
+        if (!body.offset) return ok([item(1, 42, "/start")]);
+        if (body.offset === 2 && paired) return ok([item(2, 98, "ignored"), item(3, 42, "hi"), item(3, 42, "hi")]);
+        return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("stop"))));
+      }
+      if (method !== "sendMessage") throw new Error("unexpected");
+      sent.push(body.text);
+      if (lost) { lost = false; throw new Error("outcome unknown"); }
+      return ok({ message_id: 10 + sent.length });
+    },
+  });
+  async function config(body?: object) {
+    let result!: TelegramStatus;
+    await host.route({ path: "/api/telegram", method: body ? "POST" : "GET", res: { setHeader() {} }, readBody: async () => body,
+      json: (_: unknown, code: number, data: TelegramStatus) => { expect(code).toBe(200); result = data; } } as unknown as RouteContext);
+    expect(JSON.stringify(result)).not.toContain(token);
+    return result.connections[0]!;
+  }
+  const settings = { web: "https://fixture.invalid", agentId: bot.id };
+  try {
+    host.start();
+    await config({ action: "connect", token, ...settings });
+    await vi.waitFor(async () => expect((await config()).candidate?.id).toBe(42));
+    paired = true;
+    const active = await config({ action: "settings", id: 1234567, ownerId: 42, enabled: true, ...settings });
+    const threadId = active.chats[0]!.target!.threadId;
+    await vi.waitFor(async () => expect((await config()).issues[0]?.unknown).toBe(true));
+    expect(accepted).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain("reply");
+    expect(readFileSync(join(home, "telegram.json.enc")).includes(token)).toBe(false);
+    host.stop();
+    expect(telegramStore(home).load()[0]!.offset).toBe(4);
+    host.start();
+    await vi.waitFor(() => expect(offsets.at(-1)).toBe(4));
+    expect(sent).toHaveLength(1);
+    await config({ action: "retry", id: 1234567, key: (await config()).issues[0]!.key });
+    store.appendMessage(threadId, { role: "user", kind: "text", text: "web question" });
+    await vi.waitFor(() => expect(sent).toHaveLength(3), { timeout: 4500 });
+    expect(sent[2]).toBe("Web · me\nweb question");
+    expect(accepted).toBe(1);
+    expect(store.activePath(threadId).filter(m => m.text === "hi")).toHaveLength(1);
+    expect((await config()).chats[0]?.target?.threadId).toBe(threadId);
+  } finally {
+    host.stop();
+    closeMessageDb();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 15000);

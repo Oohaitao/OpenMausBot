@@ -46,7 +46,13 @@ import { readThreadNotifications, type NotificationListed } from "./notification
 
 export type MessagePage = { messages: Array<Message | Record<string, unknown>>; hasMore?: boolean; activeLeafId: string | null };
 
+export interface RoomMessages {
+  send(input: { groupId: string; threadId: string; text: string; sendId: string; replyToId?: string; sender: ResolvedSender; mentions?: string[] }): Promise<{ message?: Message; queued?: boolean }>;
+  stop(groupId: string, threadId: string): Promise<void>;
+}
+
 export interface ChannelRouteDeps {
+  roomMessages?(messages: RoomMessages): void;
   /** Whoever asked owns the run, where several people write. */
   runOwners?: RouteRunOwners;
   runActor?(auth: RequestAuth): Actor;
@@ -169,6 +175,127 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
     const sender = messageSender(auth);
     return { kind: "person", id: sender?.id ?? "owner", name: sender?.name ?? personOf(deps.userName(threadId), {}) };
   };
+  async function submit({ groupId, threadId, text, sendId, replyTo, channelMode, mentions, pick, via, trigger, sender, machine, mayStop }: {
+    groupId: string; threadId: string; text: string; sendId?: string; replyTo?: Message; channelMode: "chat" | "goal";
+    mentions?: string[]; pick?: RoomPick; via?: "api"; trigger: UsageTrigger; sender?: ResolvedSender; machine: boolean; mayStop(): boolean;
+  }) {
+    return sendSequencer.run(
+      sendId ? `group:${groupId}:${threadId}:${sendId}` : undefined,
+      sendFingerprint(text, replyTo?.id, channelMode),
+      async () => {
+        if (sendId) {
+          if (cancelledChatFollowup("channel", groupId, threadId, sendId)) {
+            throw Object.assign(new Error("this queued sendId was cancelled; send a new message to try again"), { status: 409 });
+          }
+          let accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode);
+          const addressed = accepted.kind === "conflict" ? deps.boardAddressed?.(groupId, threadId, text) : null;
+          if (addressed) accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, addressed, replyTo?.id, channelMode);
+          if (accepted.kind === "conflict") {
+            throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
+          }
+          if (accepted.kind === "match") {
+            return { ok: true as const, threadId, message: accepted.message };
+          }
+          const queued = queuedChannelMessage(groupId, threadId, sendId);
+          if (queued) {
+            if (
+              (queued.text !== text && queued.text !== deps.boardAddressed?.(groupId, threadId, text)) ||
+              queued.replyToId !== replyTo?.id ||
+              queued.mode !== channelMode
+            ) {
+              throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
+            }
+            return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
+          }
+        }
+        const current = store.group(groupId);
+        if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
+        const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
+        if (!ownsTarget) {
+          throw Object.assign(new Error("no such thread in channel"), {
+            status: 404,
+          });
+        }
+        const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
+        // A new pick only (a retry above keeps its receipt): every page bot must still be here and free to answer.
+        const pageBotIds = roomPickBots(pick);
+        if (!pageBotIds.every((id) => current.memberIds.includes(id) && store.bot(id))) {
+          throw Object.assign(new Error("the bot that made this page is no longer in this room"), { status: 409 });
+        }
+        if (!current.dm && pageBotIds.some((id) => current.holds?.[id])) {
+          throw Object.assign(new Error("the bot that made this page is on hold in this room; let it answer again first"), { status: 409 });
+        }
+        // A program on this machine (a bot's shell, a script) reads the ids it can send again with; a person never sees them.
+        const sameName = machine
+          ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
+          : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
+        if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
+        if (channelMode === "chat" && mayStop()) applyRoomHoldsFromMessage(current.id, text, mentions);
+        const board = channelMode === "chat" && !via && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
+        const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
+        const threadWorking = groupThreadIsWorking(current.id, threadId);
+        const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
+        if (decision.action === "queue") {
+          const queued = queueChannelMessage(current.id, threadId, lineText, {
+            replyToId: replyTo?.id,
+            sendId,
+            mode: channelMode,
+            via,
+            sender,
+            trigger,
+            mentions: lineMentions,
+            ...(pick ? { pointed: pick } : {}),
+          });
+          board?.resume();
+          return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
+        }
+        const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender, trigger, threadId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
+        board?.resume();
+        return { ok: true as const, threadId, message };
+      },
+    );
+  }
+
+  async function stop(group: NonNullable<ReturnType<typeof store.group>>, targetThreadIds: string[]) {
+    const interruptTargets = targetThreadIds.map((threadId) => {
+      const speaker = groupSpeakers.get(threadId);
+      const busy = speaker
+        ? store.bot(speaker.botId)
+        : threadId === group.threadId && group.busyBotId
+          ? store.bot(group.busyBotId)
+          : undefined;
+      return {
+        threadId,
+        instance: busy ? runningTurnInstance(busy, threadId) : undefined,
+      };
+    });
+    // Abort every queued operation before the first provider round trip, so none begins while Stop awaits.
+    for (const { threadId } of interruptTargets) cancelGroupTurnOperations(group.id, threadId);
+    for (const { threadId, instance } of interruptTargets) {
+      revokeInternalCapabilitiesForThread(threadId);
+      await instance?.adapter.interruptTurn(threadId).catch(() => {});
+      closeOpenApprovals(threadId);
+    }
+  }
+
+  deps.roomMessages?.({
+    async send(input) {
+      const refusal = messageTextRefusal(input.text);
+      if (refusal) throw new Error(refusal);
+      assertWithinBudget(cfg, DATA_DIR);
+      return submit({ ...input, channelMode: "chat", machine: false, trigger: { kind: "owner" },
+        replyTo: resolveReplyTarget(input.threadId, input.replyToId),
+        mayStop: () => !deps.runOwners?.stopRefusal(input.threadId, { admin: false }) });
+    },
+    async stop(groupId, threadId) {
+      const group = store.group(groupId);
+      if (!group || !store.groupTaskByThread(groupId, threadId) || deps.runOwners?.stopRefusal(threadId, { admin: false })) {
+        throw new Error("Cannot stop this room task");
+      }
+      await stop(group, [threadId]);
+    },
+  });
+
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     const own = (group: WireGroup) => deps.groupFor?.(auth, group) ?? group;
     let m: RegExpMatchArray | null = null;
@@ -499,81 +626,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
       if (via) {
         console.warn(`room message from ${requestSource(req)} through the local API (no session, no browser origin) into "${group.name}"`);
       }
-      const receipt = await sendSequencer.run(
-        sendId ? `group:${group.id}:${threadId}:${sendId}` : undefined,
-        sendFingerprint(text, replyTo?.id, channelMode),
-        async () => {
-          if (sendId) {
-            if (cancelledChatFollowup("channel", group.id, threadId, sendId)) {
-              throw Object.assign(new Error("this queued sendId was cancelled; send a new message to try again"), { status: 409 });
-            }
-            let accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id, channelMode);
-            const addressed = accepted.kind === "conflict" ? deps.boardAddressed?.(group.id, threadId, text) : null;
-            if (addressed) accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, addressed, replyTo?.id, channelMode);
-            if (accepted.kind === "conflict") {
-              throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
-            }
-            if (accepted.kind === "match") {
-              return { ok: true as const, threadId, message: accepted.message };
-            }
-            const queued = queuedChannelMessage(group.id, threadId, sendId);
-            if (queued) {
-              if (
-                (queued.text !== text && queued.text !== deps.boardAddressed?.(group.id, threadId, text)) ||
-                queued.replyToId !== replyTo?.id ||
-                queued.mode !== channelMode
-              ) {
-                throw Object.assign(new Error("sendId already belongs to another message"), { status: 409 });
-              }
-              return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
-            }
-          }
-          const current = store.group(group.id);
-          if (!current) throw Object.assign(new Error("no such group"), { status: 404 });
-          const ownsTarget = current.threadId === threadId || store.groupTasks(current.id).some((task) => task.threadId === threadId);
-          if (!ownsTarget) {
-            throw Object.assign(new Error("no such thread in channel"), {
-              status: 404,
-            });
-          }
-          const members = current.memberIds.map((id) => store.bot(id)).filter((bot): bot is BotRecord => Boolean(bot));
-          // A new pick only (a retry above keeps its receipt): every page bot must still be here and free to answer.
-          const pageBotIds = roomPickBots(pick);
-          if (!pageBotIds.every((id) => current.memberIds.includes(id) && store.bot(id))) {
-            throw Object.assign(new Error("the bot that made this page is no longer in this room"), { status: 409 });
-          }
-          if (!current.dm && pageBotIds.some((id) => current.holds?.[id])) {
-            throw Object.assign(new Error("the bot that made this page is on hold in this room; let it answer again first"), { status: 409 });
-          }
-          // A program on this machine (a bot's shell, a script) reads the ids it can send again with; a person never sees them.
-          const sameName = auth.kind === "loopback" && !browserOrigin
-            ? sameNameRefusalForBots(text, members, mentions, current.name, "sent")
-            : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
-          if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
-          if (channelMode === "chat" && !owners.stopRefusal(auth, threadId)) applyRoomHoldsFromMessage(current.id, text, mentions);
-          const board = channelMode === "chat" && !via && (trigger.kind === "user" || trigger.kind === "owner") ? deps.boardReply?.(current.id, threadId, text) ?? null : null;
-          const lineText = board?.text ?? text, lineMentions = board ? [...new Set([...(mentions ?? []), board.botId])] : mentions;
-          const threadWorking = groupThreadIsWorking(current.id, threadId);
-          const decision = admit("room", {}, { roomWorking: threadWorking, threadWorking });
-          if (decision.action === "queue") {
-            const queued = queueChannelMessage(current.id, threadId, lineText, {
-              replyToId: replyTo?.id,
-              sendId,
-              mode: channelMode,
-              via,
-              sender: messageSender(auth),
-              trigger,
-              mentions: lineMentions,
-              ...(pick ? { pointed: pick } : {}),
-            });
-            board?.resume();
-            return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt };
-          }
-          const message = startGroupTurn(current.id, lineText, replyTo, sendId, channelMode, undefined, { via, sender: messageSender(auth), trigger, threadId, mentions: lineMentions, ...(pick ? { pointed: pick } : {}) });
-          board?.resume();
-          return { ok: true as const, threadId, message };
-        },
-      );
+      const receipt = await submit({
+        groupId: group.id, threadId, text, sendId, replyTo, channelMode, mentions, pick, via, trigger,
+        sender: messageSender(auth), machine: auth.kind === "loopback" && !browserOrigin,
+        mayStop: () => !owners.stopRefusal(auth, threadId),
+      });
       return json(res, 202, receipt);
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/queue\/([\w-]+)$/);
@@ -765,27 +822,9 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           : activeOperations.length > 0
             ? [...new Set(activeOperations.map((operation) => operation.threadId))]
             : [group.threadId];
-        const interruptTargets = targetThreadIds.map((threadId) => {
-          const speaker = groupSpeakers.get(threadId);
-          const busy = speaker
-            ? store.bot(speaker.botId)
-            : threadId === group.threadId && group.busyBotId
-              ? store.bot(group.busyBotId)
-              : undefined;
-          return {
-            threadId,
-            instance: busy ? runningTurnInstance(busy, threadId) : undefined,
-          };
-        });
         const refusal = targetThreadIds.map((threadId) => owners.stopRefusal(auth, threadId)).find(Boolean);
         if (refusal) return { status: 403, body: { error: refusal, code: "stop_not_yours" } };
-        // Abort every queued operation before the first provider round trip, so none begins while Stop awaits.
-        for (const { threadId } of interruptTargets) cancelGroupTurnOperations(group.id, threadId);
-        for (const { threadId, instance } of interruptTargets) {
-          revokeInternalCapabilitiesForThread(threadId);
-          await instance?.adapter.interruptTurn(threadId).catch(() => {});
-          closeOpenApprovals(threadId);
-        }
+        await stop(group, targetThreadIds);
         return { status: 200, body: { ok: true } };
       });
       return json(res, answer.status, answer.body);

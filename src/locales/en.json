@@ -13320,6 +13320,7 @@
   "servers.homeTag": "Home",
   "settings.welcome.replayShort": "Replay",
   "settings.welcome.appTourLine": "A short walk through the main window.",
+  "settings.app.telegram": "Telegram",
   "settings.app.computersLine": "Switching places doesn't move your bots or conversations.",
   "settings.general.talkOff": "Off",
   "settings.ai.moreProviders": "More providers",

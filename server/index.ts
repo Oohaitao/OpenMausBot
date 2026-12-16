@@ -620,7 +620,9 @@ import { createSignInCardRoutes } from "./routes/sign-in-cards.ts";
 import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts"; import { createInternalModelRoutes } from "./routes/internal-models.ts"; import { createOwnThreads } from "./host/own-threads.ts"; import { createEngineHints } from "./host/engine-hints.ts"; import { burstDefaultModel, burstProposalRefusal, createBurstHost } from "./host/burst-host.ts"; import { expandBurstTurnText } from "./burst/command.ts"; import { createBurstProposalRoutes, createBurstRoutes } from "./routes/burst.ts"; import { createCheckBacks } from "./host/check-backs.ts"; import { createTeamBoard } from "./board/wiring.ts"; import { writeCheckBackLine } from "./host/check-back-host.ts"; import { checkBackRefusal, createCheckBackRoutes, createCheckBackToolRoutes } from "./routes/check-backs.ts"; import { createHandoffStatus } from "./host/handoff-status.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts";
 import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
-import { createChannelRoutes } from "./routes/channels.ts";
+import { createChannelRoutes, type RoomMessages } from "./routes/channels.ts";
+import { createTelegramHost } from "./host/telegram-host.ts";
+import { TelegramError } from "./telegram-api.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
 import { createTeamRoutes } from "./routes/teams.ts";
 import { createThreadModelRoutes } from "./routes/thread-models.ts";
@@ -687,6 +689,7 @@ if (existsSync(join(DATA_DIR, ".backups"))) {
   if (workspaceRestore.restored) restoredAtStart = workspaceRestore.id;
   if (!workspaceRestore.restored && !workspaceRestore.rolledBack) workspaceRestore = readLastWorkspaceRestore(DATA_DIR) ?? workspaceRestore;
 } dataFormatAtStart("stamp", DATA_DIR, serverVersion()); doctorAtStart(DATA_DIR, serverVersion(), { listening: whenListening }); // the first start of a version: safe repairs, before anything reads the data; SQLite's check of messages.db once it listens
+let telegram: ReturnType<typeof createTelegramHost> | undefined;
 const workspaceMaintenance = new WorkspaceBackupMaintenance(), moveFreeze = createMoveFreeze({ dataDir: DATA_DIR, exportOnly: (process.env.OMB_CLOUD_ROLE === "home" || process.env.OMB_CLOUD_ROLE === "team") && process.env.OMB_CLOUD_EXPORT_ONLY === "1" }), restartHold = createRestartHold({ busy: () => Math.max(liveTurnByThread.size, store.bots.filter((bot) => botHasActiveTurn(bot.id)).length + store.groups.filter(groupIsWorking).length + (routines?.hasActiveRuns() ? 1 : 0)) });
 // Only after ensureDirs(), whose one-time legacy data-dir rename must not find ~/.openmausbot already there.
 const ENVIRONMENT_ID = loadEnvironmentId(DATA_DIR);
@@ -4984,6 +4987,7 @@ function notify(notification: Notification | null, how?: { routine?: boolean; su
     const role = source && robotVisualIdentity(source).robotVisualRole;
     if (role) notification = { ...notification, robotVisualRole: role };
   }
+  if (notification) telegram?.notify(notification, !!how?.routine);
   const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }); teamAway.notified(notification, routed, how);
 }
 
@@ -6436,6 +6440,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (!privateImageEvent) {
     // Exact executable input is internal; the bus's persistence redactor does not scrub the live event.
     const publicEvent = event.type === "request.opened" ? { ...event, command: undefined, commandLine: undefined, reads: undefined } : publicReplyEvent(event, groupSpeakers.get(event.threadId)?.botId, eventBotId);
+    telegram?.runtime(publicEvent, eventBotId);
     broadcast({ kind: "runtime", event: publicEvent });
   }
   if (event.type === "turn.completed") { const note = runComputers.turnEnded(event.threadId, event.ok); if (note) store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${note}`, ok: true } }); } const routineRun = privateImageEvent ? null : (routines?.handleRuntimeEvent(withHeldReason(event)) ?? null);
@@ -12343,7 +12348,9 @@ ROUTES.push(createGroupRoutes({
   publicGroupState,
   groupFor: personRooms.groupForAuth, ...(CLOUD_TEAM ? { mayOpenDepartment: mayOpenDepartmentGroup } : {}), ensureDefaultGroup: (target) => target.kind === "team" ? ensureTeamDefaultGroup(defaultGroupsDeps) : ensureDepartmentDefaultGroup(defaultGroupsDeps, target.section), createCrossDepartmentGroup: (input) => createCrossDepartmentGroup(defaultGroupsDeps, input),
 }));
+let roomMessages!: RoomMessages;
 ROUTES.push(createChannelRoutes({
+  roomMessages: messages => { roomMessages = messages; },
   store, threadRead: teamMessages.seen, runOwners, runActor, boardReply: teamBoard.reply, boardAddressed: teamBoard.addressed,
   personMarkRoom: personRooms.personMarkRoom, restarting: () => restartHold.refusal(),
   groupFor: personRooms.groupForAuth, threadShown: (auth: RequestAuth, threadId: string) => visibleTo(viewerFor(auth)).thread(threadId),
@@ -12403,6 +12410,55 @@ function executionRouterDeps(bot: BotRecord) {
 function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
   return resolveExecutionPlan(bot.modelSelection, intent, executionRouterDeps(bot));
 }
+telegram = createTelegramHost({
+  dataDir: DATA_DIR, store, room: roomMessages, send: acceptDirectSend,
+  available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
+  owner: auth => ownerOrAdmin(auth) && auth.scopes.includes("admin"),
+  userName: () => cfg.profile?.name ?? "",
+  claim() { moveFreeze.assertTurns(); return workspaceMaintenance.request(); },
+  busy: t => t.roomId ? groupThreadIsWorking(t.roomId, t.threadId) : threadBusy(t.agentId!, t.threadId) || directRootPending(t.threadId),
+  async stop(botId, threadId, sender) {
+    if (runOwners.stopRefusal(threadId, { admin: false })) throw new TelegramError("无法停止其他人的任务。");
+    await stopThreadForPerson(botId, threadId, sender);
+  },
+  async retry(botId, threadId, source, text, sendId, sender) {
+    const current = requestedTaskBot(botId, threadId);
+    const existing = store.messagesFor(threadId).find(row => row.sendId === sendId);
+    if (existing) return existing;
+    const instance = registry.get((turnSelection(botId, threadId) ?? current.modelSelection).instanceId);
+    if (!instance || policyModelRefusal(instance) || phoneSecretSubmissions.hasThread(threadId) ||
+      directSendRefusal(botId, threadId) || threadBusy(botId, threadId) || runOwners.retryRefusal(threadId, source.sender, { admin: false })) {
+      throw new TelegramError("无法重试，请检查原任务和当前模型。");
+    }
+    return startTurn(botId, text, { threadId, editedMessageId: source.id, sendId, sender, trigger: { kind: "owner" },
+      replyTo: source.replyToId ? resolveReplyTarget(threadId, source.replyToId) : undefined,
+      dataContext: text === source.text ? source.dataContext : undefined });
+  },
+  async model(botId, threadId, command, args) {
+    const bot = requestedTaskBot(botId, threadId);
+    const show = (s: ModelSelection) => s.instanceId + "/" + s.model + (s.effort ? " " + s.effort : "");
+    if (!args.length && command !== "models") return "当前会话 " + show(bot.modelSelection) + "\n助手默认 " +
+      show(store.bot(botId)!.modelSelection) + "\n/models 查看可用模型。";
+    const choices = (await describeInstances()).filter(engine => engine.snapshot.state === "available" && engine.snapshot.authenticated !== false)
+      .flatMap(engine => engine.models.options.map(option => ({ instanceId: engine.instanceId, model: option.id, levels: option.effortLevels })));
+    if (command === "models") return ["/model 实例/模型 [强度] 修改助手默认值", "/once 实例/模型 [强度] 仅当前会话",
+      ...choices.map(c => show(c) + (c.levels?.length ? "  " + c.levels.join(" · ") : ""))].join("\n");
+    const choice = choices.find(c => show(c) === args[0]);
+    if (!choice) return "未找到该模型，请用 /models 查看可用列表。";
+    const updateDefault = command === "model";
+    const current = requestedTaskBot(botId, threadId);
+    const checked = checkedTaskModelSwitch(current, { instanceId: choice.instanceId, model: choice.model, effort: args[1] }, updateDefault, false, true);
+    if (!checked.ok) return "暂时无法切换，请检查运行中的任务、模型强度或 Web 中的原有权限。";
+    const selected = checked.selection;
+    const task = store.switchTaskModel(botId, threadId, selected, updateDefault, false, { modelSelection: selected }, updateDefault);
+    if (!task) throw new TelegramError("会话已不可用。");
+    noTerminal.modelSwitched(botId, threadId, current.modelSelection, selected, updateDefault);
+    return (updateDefault ? "助手默认模型已切换为 " : "当前会话临时使用 ") + show(selected);
+  },
+});
+ROUTES.push(telegram.route);
+addHeldSecretScrubber(telegram.scrub);
+
 const taskRoutes = createTaskRoutes({
   deletedAt: threadPages.deletedAt, canRead: (auth, id) => visibleTo(viewerFor(auth)).thread(id),
   store, sideConversations, threadRead: teamMessages.seen, modelSwitched: noTerminal.modelSwitched,
@@ -15156,6 +15212,7 @@ server.listen(PORT, listenHost(server), async () => {
   // Only once every registry is initialized and the endpoint listens: earlier dispatch can hit uninitialized bindings.
   moveFreeze.hold(() => { routines!.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); proactive.start(); }, () => { routines!.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); });
   limitClock.start(); burst.recover(); handoffStatus.changed();
+  moveFreeze.hold(() => telegram?.start(), () => telegram?.stop());
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });
 
@@ -15203,6 +15260,7 @@ const gracefulShutdown = createGracefulShutdown({
     () => {
       followupsReady = false;
       companyShutdown = true;
+      telegram?.stop();
       // Before any provider is torn down, so what the teardown fails stays cut for the next start.
       coordinator.close(); botLink.close(); checkpointSeeds.stop(); checkpoints.stopCollections();
       noteTurnsCutByShutdown(); signInTrace?.stopping();
