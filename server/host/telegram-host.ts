@@ -45,7 +45,7 @@ export function createTelegramHost(deps: TelegramTasks & {
     store: deps.store, accounts, save, userName: deps.userName,
     api(a) {
       const live = running.get(a);
-      return live && live.state !== "error" && live.state !== "conflict" ? live.api : undefined;
+      return live && (live.state === "online" || live.state === "retrying") ? live.api : undefined;
     },
     valid(chat) {
       const t = chat.target;
@@ -131,7 +131,8 @@ export function createTelegramHost(deps: TelegramTasks & {
         return {
           id: a.id, username: a.username, ownerId: a.ownerId, candidate: a.candidate,
           agentId: a.agentId, enabled: a.enabled, receivedAt: a.receivedAt, deliveredAt: a.deliveredAt,
-          state: live?.state ?? "off", error: live?.error, chats: a.chats,
+          state: live?.state ?? "off", error: live?.error,
+          chats: a.chats.map(({ chatId, topicId, title, group, target, notify }) => ({ chatId, topicId, title, group, target, notify })),
           issues: a.deliveries.filter(r => r.status === "failed" || r.status === "unknown").map(r => ({
             key: r.key, chat: a.chats.find(c => sameTelegramChat(c, r))?.title ?? "会话已解除",
             detail: r.error ?? "投递未完成", unknown: r.status === "unknown", retry: r.kind !== "progress",

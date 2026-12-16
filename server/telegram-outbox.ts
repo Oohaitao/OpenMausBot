@@ -62,7 +62,7 @@ export function telegramOutbox(deps: {
   }
 
   function remove(row: Delivery) {
-    if (row.kind === "inbound" || row.kind === "remove") return;
+    if (row.kind === "inbound" || row.kind === "remove" || row.status === "unknown") return;
     row.kind = "remove";
     row.version = "removed";
     if (row.status !== "sending") row.status = row.telegramId ? "pending" : "sent";
@@ -119,18 +119,31 @@ export function telegramOutbox(deps: {
     if (event.type === "message" || event.type === "message.patch") {
       if (accounts.some(a => a.chats.some(c => c.target?.threadId === event.threadId))) mirror(event.threadId, event.message);
     } else if (event.type === "thread") {
-      for (const { account, chat } of recipients(event.threadId)) {
-        const path = store.activePath(event.threadId);
-        const visible = new Set(path.map(m => m.id));
+      const affected = accounts.filter(account => account.chats.some(chat => chat.target?.threadId === event.threadId));
+      if (!affected.length) return;
+      const path = store.activePath(event.threadId);
+      const visible = new Map(path.map(m => [m.id, m]));
+      const restore = new Set<Message>();
+      for (const account of affected) {
         for (const row of account.deliveries) {
-          if (deliveredTo(chat, row) && (row.kind === "text" || row.kind === "file") && !visible.has(row.messageId)) remove(row);
+          if (row.threadId !== event.threadId) continue;
+          const message = visible.get(row.messageId);
+          if (message && row.kind === "remove") restore.add(message);
+          if (!message && (row.kind === "text" || row.kind === "file")) remove(row);
         }
-        save();
         wake(account);
       }
+      for (const message of restore) mirror(event.threadId, message);
+      save();
     } else if (event.type === "thread.deleted" || event.type === "group.deleted" || event.type === "bot.deleted") {
       for (const account of accounts) {
         for (const chat of account.chats) {
+          if (chat.lastThread) {
+            for (const [agent, thread] of Object.entries(chat.lastThread)) {
+              if ((event.type === "thread.deleted" && thread === event.threadId) ||
+                (event.type === "bot.deleted" && agent === event.botId)) delete chat.lastThread[agent];
+            }
+          }
           const target = chat.target;
           if (target && (event.type === "thread.deleted" ? event.threadId === target.threadId :
             event.type === "group.deleted" ? event.groupId === target.roomId : event.botId === target.agentId)) {
@@ -149,9 +162,10 @@ export function telegramOutbox(deps: {
     const { threadId, turnId } = event;
     if (event.type !== "turn.started" && event.type !== "turn.completed" && event.type !== "request.opened" &&
         !(event.type === "content.delta" && event.streamKind === "assistant_text")) return;
+    const key = threadId + ":" + turnId;
+    if (event.type === "turn.completed") draft.delete(key);
     const ends = recipients(threadId, speaker);
     if (!ends.length) return;
-    const key = threadId + ":" + turnId;
     let line = "正在处理…";
     if (event.type === "content.delta") {
       const value = draft.get(key) ?? { text: "", updated: 0, item: event.itemId };
@@ -162,7 +176,6 @@ export function telegramOutbox(deps: {
       value.updated = Date.now();
       line = "正在回复…";
     } else if (event.type === "turn.completed") {
-      draft.delete(key);
       line = event.ok ? "处理完成" : "任务停止或执行失败，请查看原会话。";
     } else if (event.type === "request.opened") line = "等待你的确认，请在 Web 原会话处理。";
     for (const end of ends) {
@@ -283,8 +296,14 @@ export function telegramOutbox(deps: {
     for (const chat of account.chats) {
       if (!chat.target || !deps.valid(chat)) continue;
       const { threadId } = chat.target;
-      for (const msg of store.activePath(threadId)) {
-        if (msg.at >= (chat.latestAt ?? chat.since) && !account.deliveries.some(r => deliveredTo(chat, r) && r.messageId === msg.id)) mirror(threadId, msg);
+      const path = store.activePath(threadId);
+      const visible = new Set(path.map(m => m.id));
+      for (const row of account.deliveries) {
+        if (deliveredTo(chat, row) && (row.kind === "text" || row.kind === "file") && !visible.has(row.messageId)) remove(row);
+      }
+      const observed = chat.latestAt ?? chat.since;
+      for (const msg of path) {
+        if (msg.at >= observed && !account.deliveries.some(r => deliveredTo(chat, r) && r.messageId === msg.id)) mirror(threadId, msg);
       }
     }
     save();

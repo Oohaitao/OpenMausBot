@@ -73,6 +73,10 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       chat.since = Date.now();
       delete chat.latestAt;
     }
+    if (!chat.group && target?.agentId) {
+      chat.lastThread ??= {};
+      chat.lastThread[target.agentId] = target.threadId;
+    } else delete chat.lastThread;
     chat.target = target;
     chat.notify = !!target && notify;
     save();
@@ -118,10 +122,12 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const source = path.findLast(m => m.role === "user" && m.kind === "text" && !m.automated && !m.from && !m.aside && !m.peerAsk);
       if (!source || source.via || source.at < chat.since || !source.text) return "没有可重试的当前请求。";
       const quoted = message.reply_to_message;
+      if (cmd === "apply" && source.text.includes("<attached-")) return "带附件的消息请重新发送，原文件保留在会话中。";
       if (cmd === "apply" && (chat.group || !agentId || !quoted?.text || quoted.from?.id !== account.ownerId ||
         !account.deliveries.some(row => row.kind === "inbound" && deliveredTo(chat, row) && row.telegramId === quoted.message_id && row.messageId === source.id))) {
         return "请回复本会话最近一条由你发送的私聊文字消息。房间消息请直接更正。";
       }
+      if (cmd === "retry" && source.requestPending && !source.requestCancelled) return "请求仍在等待处理，请先查询 /status。";
       if (cmd === "retry" && !source.requestCancelled && source.turnSucceeded !== false &&
         !path.slice(path.indexOf(source) + 1).some(m => m.turnSucceeded === false || m.stoppedBy)) {
         return "未确认上次请求失败或停止，未重复执行。";
@@ -151,8 +157,10 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const matches = agents.filter(t => t.name === args.join(" ") || t.id === args[0]);
       if (cmd === "agents" || matches.length !== 1) return "用 /agent 名称 切换\n" + agents.map(t => t.name).join(" · ");
       const agent = matches[0]!;
-      bind(account, chat, { agentId: agent.id, threadId: "" }, false, sendId);
-      return "已切换到 " + agent.name + "。使用 /threads 接续已有会话。";
+      if (agentId === agent.id) return current();
+      const previous = agent.threads.find(t => t.id === chat.lastThread?.[agent.id]);
+      bind(account, chat, { agentId: agent.id, threadId: previous?.id ?? "" }, false, sendId);
+      return "已切换到 " + agent.name + " · " + (previous?.title ?? "新会话") + "。使用 /threads 选择会话。";
     }
     if (cmd === "threads" || cmd === "thread") {
       const threads = entry.threads.slice(0, 20);
@@ -191,11 +199,11 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       account.chats.push(chat);
     }
     const peers = accounts.filter(a => a.enabled && a.ownerId === account.ownerId && a.chats.some(c => c.target && sameTelegramChat(c, addr)));
-    const named = accounts.find(a => a.enabled && new RegExp("(?:^|\\s|/)@" + a.username + "(?=\\s|$|[，,。:：])", "i").test(text));
+    const named = accounts.find(a => a.enabled && a.ownerId === account.ownerId && new RegExp("(?:^|\\s|/)@" + a.username + "(?=\\s|$|[，,。:：])", "i").test(text));
     if (group && !match?.[2]) {
       const picked = resolveMentions(text, store.bots).bots[0];
-      const addressed = named ?? peers.find(a => a.id === message.reply_to_message?.from?.id)
-        ?? peers.find(a => a.agentId === picked?.id) ?? peers[0];
+      const addressed = named ?? peers.find(a => a.agentId === picked?.id)
+        ?? peers.find(a => a.id === message.reply_to_message?.from?.id) ?? peers[0];
       if (addressed && addressed !== account) return;
     }
     const sendId = "tg_" + fingerprint([addr.chatId, addr.topicId, message.message_id, group ? "room" : account.id].join(":"));
@@ -211,13 +219,24 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         if (cmd !== "start") { say("发送 /start 开启新会话，或在 Web 设置中选择原会话。"); return; }
         bind(account, chat, { agentId: account.agentId, threadId: "" }, false, sendId);
       }
+      if (!group && !cmd && !update.edited_message && chat.target?.agentId && text.startsWith("@")) {
+        const addressed = resolveMentions(text, store.bots);
+        const agent = addressed.bots[0];
+        if (agent && !addressed.ambiguous.length && addressed.bots.length === 1 &&
+          text.slice(1, agent.name.length + 1).toLowerCase() === agent.name.toLowerCase() && agent.id !== chat.target.agentId) {
+          const entry = targets().find(t => !t.room && t.id === agent.id);
+          if (!entry) throw new TelegramError("该助手当前不可用。");
+          const previous = entry.threads.find(t => t.id === chat!.lastThread?.[agent.id]);
+          bind(account, chat, { agentId: entry.id, threadId: previous?.id ?? "" }, false, sendId);
+        }
+      }
       const target = chat.target!;
       const { agentId, roomId, threadId } = target;
       if (!targets().some(t => t.id === (agentId ?? roomId) && t.threads.some(th => th.id === threadId))) {
         throw new TelegramError("原会话已不可用，请在 Web 重新绑定。");
       }
       const rows = (group ? accounts.flatMap(a => a.deliveries) : account.deliveries).filter(row => deliveredTo(chat!, row));
-      const original = rows.find(row => row.kind === "inbound" && row.version === sendId);
+      const original = rows.find(row => row.kind === "inbound" && row.telegramId === message.message_id);
       if (group && !original && accounts.some(a => a.deliveries.some(r => r.kind === "inbound" && r.version === sendId))) return;
       if (update.edited_message) {
         if (original) say(roomId || group ? "原任务保留不变，请直接发送更正。" :
@@ -241,7 +260,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const quoted = message.reply_to_message?.message_id;
       const reference = quoted && rows.find(row => row.telegramId === quoted && ["inbound", "text", "file"].includes(row.kind));
       const replyTo = reference ? store.messagesFor(threadId).find(m => m.id === reference.messageId) : undefined;
-      if (named) text = text.replace(new RegExp("@" + named.username + "\\b", "i"), "").trim();
+      if (named && (group || named === account)) text = text.replace(new RegExp("@" + named.username + "\\b", "i"), "").trim();
       let mentions: string[] | undefined;
       const members = store.bots.filter(b => roomId ? store.group(roomId)?.memberIds.includes(b.id) : b.id === agentId);
       const selected = resolveMentions(text, members);
@@ -250,7 +269,8 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       }
       if (roomId) {
         const direct = named && members.find(b => b.id === named.agentId);
-        const chosen = selected.bots[0] ?? direct;
+        const replied = replyTo?.role === "bot" && replyTo.from ? members.find(b => b.id === replyTo.from!.botId) : undefined;
+        const chosen = selected.bots[0] ?? direct ?? replied;
         if (chosen) {
           if (!selected.bots.length) text = "@" + chosen.name + " " + text;
           mentions = [chosen.id];
@@ -258,7 +278,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       }
       if (!text && !message.photo?.length && !message.document && !message.voice && !message.audio && !message.video) return;
       const input = await telegramInput(api, message, text);
-      if (!account.chats.includes(chat) || chat.target !== target || !account.enabled) {
+      if (!accounts.includes(account) || !account.chats.includes(chat) || chat.target !== target || !account.enabled) {
         if (input.path) deleteAttachment(input.path);
         return;
       }

@@ -164,15 +164,15 @@ export function TelegramSettings() {
       const id = ++version.current;
       try {
         const result = await api<TelegramStatus>(path, { background: true });
-        if (id === version.current) setStatus(result);
+        if (id === version.current) { setStatus(result); setError(current => current === "暂时无法读取 Telegram 状态。" ? "" : current); }
       } catch (cause) {
         if (id === version.current && !(cause instanceof ApiError && cause.status === 403)) setError("暂时无法读取 Telegram 状态。");
       }
     };
     void read();
-    const timer = window.setInterval(() => { if (!document.hidden && status?.connections.length) void read(); }, 5000);
+    const timer = window.setInterval(() => { if (!document.hidden && status?.available && status.connections.length) void read(); }, 5000);
     return () => { version.current++; window.clearInterval(timer); };
-  }, [busy, status?.connections.length]);
+  }, [busy, status?.available, status?.connections?.length]);
   if (!status?.available) return error ? <p role="alert" className={hint}>{error}</p> : null;
   const controls: Controls = { targets: status.targets, busy, async submit(action) {
     setBusy(true);

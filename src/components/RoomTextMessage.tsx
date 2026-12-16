@@ -188,7 +188,7 @@ export const RoomTextMessage = memo(function RoomTextMessage({
                 data-citation-thread={threadId}
               >
                 <ThreadRefText text={display} peers={peers} everyone={!dm} />
-              </div>{m.bugReport ? <BugReportNote report={m.bugReport} /> : m.pointed?.length ? <UserLineNote message={m} /> : null}
+              </div>{m.bugReport ? <BugReportNote report={m.bugReport} /> : m.pointed?.length || m.sendId?.startsWith("tg_") ? <UserLineNote message={m} /> : null}
               {cited && <SentCitations
                 citations={cited.citations}
                 onNavigate={async (citation: CitationAttachment) => {

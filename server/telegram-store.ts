@@ -30,7 +30,7 @@ export interface Account extends Omit<TelegramConnection, "state" | "error" | "i
   offset: number;
   since: number;
   web: string;
-  chats: (TelegramChat & { since: number; latestAt?: number })[];
+  chats: (TelegramChat & { since: number; latestAt?: number; lastThread?: Record<string, string> })[];
   deliveries: Delivery[];
   lastCommand?: number;
   limitedUntil?: number;
