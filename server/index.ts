@@ -4980,14 +4980,14 @@ const providerLabel = (provider: string): string => {
 const quietTurnThreads = new Set<string>(); const doneNotice = createDoneNotice({ awaitingTeammates: (threadId) => coordinator.awaitingTeammateThreads().has(threadId) || checkWork.holds(threadId), queuedFollowUp: hasQueuedPersonMessage }); const personWaits = createPersonWaits({ store, notify, threadsWithCards: threadsWithCardsSince, waitingElsewhere: askCards.showWaitingOnCardChip, waitSettled: askCards.settleWaitingOnCardChip, waitResumed: askCards.reopenWaitingOnCardChip, heldElsewhere: (threadId) => signInResume.holds(threadId) });
 const QUIET_TURN_NEWS: ReadonlySet<Notification["kind"]> = new Set(["done", "turn-failed", "incident"]);
 
-function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }) {
+function notify(notification: Notification | null, how?: { routine?: boolean; summary?: boolean }, posted = false) {
   if (notification && QUIET_TURN_NEWS.has(notification.kind) && quietTurnThreads.has(notification.threadId)) return;
   if (notification && notification.robotVisualRole === undefined) {
     const source = store.bot(notification.botId);
     const role = source && robotVisualIdentity(source).robotVisualRole;
     if (role) notification = { ...notification, robotVisualRole: role };
   }
-  if (notification) telegram?.notify(notification, !!how?.routine);
+  if (notification) telegram?.notify(notification, !!how?.routine, posted);
   const routed = notification && teamMessages.route(notification, how); if (routed) broadcast({ kind: "notify", notification: logNotification(routed) }); teamAway.notified(notification, routed, how);
 }
 
@@ -5687,7 +5687,7 @@ const activityNotice = (threadId: string, text: string) => { store.appendMessage
 const placeMoves = createPlaceMoves({ home: CLOUD_PERSONAL ? "my-cloud" : CLOUD_HOME ? "team-cloud" : null, folder: (botId, threadId) => messageFileRootsForThread(botId, threadId)[0], vps: (botId) => store.bot(botId)?.cloudBackend === "vps", language: threadLanguage, notice: activityNotice });
 let routines: RoutineManager | null = null;
 const automationReports = createAutomationReports({ store, routines: () => routines, busy: threadBusy, wrote: markTaskContextExternallyUpdated, brief: (run, turnId) => proactive.runSettled(run, turnId), threadLanguage, notes: { has: (id) => refusedLending.notes.has(id) || noTerminal.notes.has(id), take: (id, language) => [refusedLending.notes.take(id, language), noTerminal.notes.take(id, language)].filter(Boolean).join("\n\n") || null },
-  notify: (kind, bot, threadId, detail, run) => notify(buildNotification(kind, bot, threadId, detail, { avatarUrl: bot.avatarUrl, routine: isScheduledRun(run), pushLine: run.pushLine }), { routine: true }) });
+  notify: (kind, bot, threadId, detail, run, posted) => notify(buildNotification(kind, bot, threadId, detail, { avatarUrl: bot.avatarUrl, routine: isScheduledRun(run), pushLine: run.pushLine }), { routine: true }, posted) });
 const proactive = createProactive({ store, cfg, composio, registry, dataDir: DATA_DIR, ideas: (botId) => memoryUpkeep.ideas(botId), ...firstHourHooks.proactive, team: Boolean(HOSTED_WORKSPACE || CLOUD_TEAM), frozen: moveFreeze.frozen, routines: () => routines, routineModel: (routine) => routineRunModel(routine, { ...routineModelChecks, threadModel: turnSelection, givesWay: modelGivesWay, continued: (r) => { const thread = previousEventThread(routines?.listRuns() ?? [], { id: "", routineId: r.id, botId: r.botId }); return thread && store.taskByThread(r.botId, thread) ? thread : null; } }), mainThread: botMainThread, threadBusy, notify, helpers: { decider, extractor }, cloud: Boolean(CLOUD_HOME || HOSTED_WORKSPACE || CLOUD_TEAM),
   engineName: (instanceId) => engineName(instanceId), hostTimeZone: () => (CLOUD_HOME ? undefined : hostTimeZone()), decide: (row) => appendDecision(DATA_DIR, row), stale: shouldIgnoreProviderEvent, release: (threadId) => watchdog.setWaitingOnHuman(threadId, false),
   owned: (routine) => { (cloudRoutineAuthors ?? phones.routineAuthors)?.record(routine.id, routine); if (CLOUD_OWNER_KEY) cloudRoutineAuthors?.wrote(routine.id, CLOUD_OWNER_KEY); }, needsYou: () => needsYouNow({ bots: store.bots, groups: store.groups, routines, parked: coordinator.active(), webhooks, engines: registry.instances().map((instance) => ({ instanceId: instance.instanceId, snapshot: registry.lastSnapshot(instance.instanceId) })), activePath: (threadId) => store.activePath(threadId) }, { admin: true, thread: () => true, routine: () => true }) });
@@ -6440,7 +6440,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (!privateImageEvent) {
     // Exact executable input is internal; the bus's persistence redactor does not scrub the live event.
     const publicEvent = event.type === "request.opened" ? { ...event, command: undefined, commandLine: undefined, reads: undefined } : publicReplyEvent(event, groupSpeakers.get(event.threadId)?.botId, eventBotId);
-    telegram?.runtime(publicEvent, eventBotId);
+    if (publicEvent.type !== "request.opened" && publicEvent.type !== "turn.completed") telegram?.runtime(publicEvent, eventBotId);
     broadcast({ kind: "runtime", event: publicEvent });
   }
   if (event.type === "turn.completed") { const note = runComputers.turnEnded(event.threadId, event.ok); if (note) store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${note}`, ok: true } }); } const routineRun = privateImageEvent ? null : (routines?.handleRuntimeEvent(withHeldReason(event)) ?? null);
@@ -6705,6 +6705,8 @@ bus.subscribe((event: RuntimeEvent) => {
       if (asker) {
         const card = store.messagesFor(event.threadId).find((candidate) => candidate.id === message.id)?.card;
         if (card && !card.answered) {
+          // 自动放行的工具请求没有待处理卡片，不应让 Telegram 用户回到 Web 等待。
+          telegram?.runtime(event, eventBotId);
           if (bot) store.setTaskActivity(bot.id, event.threadId, "waiting-on-you");
           else if (store.roomActivities.of(asker.id, event.threadId).busy) store.setActivity(asker.id, "waiting-on-you", event.threadId);
           if (event.requestId) askCards.showWaitingOnPersonChip(event.threadId, event.requestId, asker, permission ? "approval" : "answer");
@@ -6773,6 +6775,8 @@ bus.subscribe((event: RuntimeEvent) => {
       const clientStopped = personStops.stopped(event.threadId, completedTurnId) || (stoppedTurns.has(event.threadId)
         && (stoppedTurnId === undefined || completedTurnId === undefined || stoppedTurnId === completedTurnId));
       const stopped = event.stopReason === "interrupted" || clientStopped;
+      // 部分执行器中断后仍返回 ok，Telegram 与 Web 共用最终的停止判定。
+      if (!privateImageEvent) telegram?.runtime({ ...event, turnId: completedTurnId }, eventBotId, stopped);
       landParkedFiles();
       if (completedTurnId) {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
@@ -8905,7 +8909,14 @@ routines = new RoutineManager({
   joinConversation: runConversation, createGoalTask: (groupId, title) => store.createGroupTask(groupId, title, false),
   rememberReportedThread: !CLOUD_TEAM, rememberEventReport: (run, threadId) => rememberEventReport?.(run, threadId),
   isResultsThread: automationDestinations.isAvailable,
-  resolveResultsThread: (routine, forceNew) => automationDestinations.routine(routine, forceNew || teamRoutines.reportsElsewhere(routine)),
+  resolveResultsThread: (routine, forceNew) => {
+    const separate = forceNew || teamRoutines.reportsElsewhere(routine);
+    const source = routine.sourceThreadId;
+    // 仅在原会话订阅了提醒且没有另选结果位置时，沿用它。不能把已有会话当作新分配的结果页回收。
+    if (!separate && !routine.resultsThreadId && source && telegram?.subscribed(source) &&
+        automationDestinations.isAvailable(routine.botId, source)) return { threadId: source, previous: true };
+    return automationDestinations.routine(routine, separate);
+  },
   eventResultsThread: (event) => automationDestinations.event(event),
   frozenResultsThread: (botId, threadId) => wasOldestThread(store.tasks(botId), threadId) && !cloudGuestOpened(threadId),
   discardResultsThread: (botId, threadId) => {
@@ -12436,18 +12447,25 @@ telegram = createTelegramHost({
   },
   async model(botId, threadId, command, args) {
     const bot = requestedTaskBot(botId, threadId);
-    const show = (s: ModelSelection) => s.instanceId + "/" + s.model + (s.effort ? " " + s.effort : "");
+    const show = (s: ModelSelection) => [s.instanceId + "/" + s.model, s.variant ?? s.effort].filter(Boolean).join(" ");
     if (!args.length && command !== "models") return "当前会话 " + show(bot.modelSelection) + "\n助手默认 " +
       show(store.bot(botId)!.modelSelection) + "\n/models 查看可用模型。";
     const choices = (await describeInstances()).filter(engine => engine.snapshot.state === "available" && engine.snapshot.authenticated !== false)
-      .flatMap(engine => engine.models.options.map(option => ({ instanceId: engine.instanceId, model: option.id, levels: option.effortLevels })));
+      .flatMap(engine => engine.models.options.map(option => ({
+        instanceId: engine.instanceId, model: option.id,
+        variants: option.variants?.map(v => v.id) ?? [],
+        levels: offeredEffortLevels(engine, option.id),
+      })));
     if (command === "models") return ["/model 实例/模型 [强度] 修改助手默认值", "/once 实例/模型 [强度] 仅当前会话",
-      ...choices.map(c => show(c) + (c.levels?.length ? "  " + c.levels.join(" · ") : ""))].join("\n");
+      ...choices.map(c => [show(c), (c.variants.length ? c.variants : c.levels).join(" · ")].filter(Boolean).join("  "))].join("\n");
     const choice = choices.find(c => show(c) === args[0]);
     if (!choice) return "未找到该模型，请用 /models 查看可用列表。";
     const updateDefault = command === "model";
     const current = requestedTaskBot(botId, threadId);
-    const checked = checkedTaskModelSwitch(current, { instanceId: choice.instanceId, model: choice.model, effort: args[1] }, updateDefault, false, true);
+    const level = args[1];
+    if (level && choice.variants.length && !choice.variants.includes(level)) return "该模型可用的推理强度为 " + choice.variants.join(" · ");
+    const strength = choice.variants.length ? { variant: level } : { effort: level };
+    const checked = checkedTaskModelSwitch(current, { instanceId: choice.instanceId, model: choice.model, ...strength }, updateDefault, false, true);
     if (!checked.ok) return "暂时无法切换，请检查运行中的任务、模型强度或 Web 中的原有权限。";
     const selected = checked.selection;
     const task = store.switchTaskModel(botId, threadId, selected, updateDefault, false, { modelSelection: selected }, updateDefault);

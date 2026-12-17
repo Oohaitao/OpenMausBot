@@ -132,7 +132,7 @@ export function createTelegramHost(deps: TelegramTasks & {
           id: a.id, username: a.username, ownerId: a.ownerId, candidate: a.candidate,
           agentId: a.agentId, enabled: a.enabled, receivedAt: a.receivedAt, deliveredAt: a.deliveredAt,
           state: live?.state ?? "off", error: live?.error,
-          chats: a.chats.map(({ chatId, topicId, title, group, target, notify }) => ({ chatId, topicId, title, group, target, notify })),
+          chats: a.chats.map(({ chatId, topicId, title, group, forum, target, notify }) => ({ chatId, topicId, title, group, forum, target, notify })),
           issues: a.deliveries.filter(r => r.status === "failed" || r.status === "unknown").map(r => ({
             key: r.key, chat: a.chats.find(c => sameTelegramChat(c, r))?.title ?? "会话已解除",
             detail: r.error ?? "投递未完成", unknown: r.status === "unknown", retry: r.kind !== "progress",
@@ -188,9 +188,24 @@ export function createTelegramHost(deps: TelegramTasks & {
     if (action.action === "disconnect") {
       pause(account);
       accounts.splice(accounts.indexOf(account), 1);
+    } else if (action.action === "topic") {
+      const group = account.chats.find(c => c.chatId === action.chatId && c.group && c.forum && !c.topicId);
+      const target = inbox.targets().find(t => t.id === action.targetId);
+      const live = running.get(account);
+      if (!group || !target || !account.ownerId || live?.state !== "online") throw new TelegramError("先在已连接的话题群的 General 发送 /start。");
+      if (account.chats.some(c => c.chatId === group.chatId && c.topicId && (c.target?.agentId ?? c.target?.roomId) === target.id)) {
+        throw new TelegramError("该助手或房间已经有话题。");
+      }
+      const topicId = await live.api.createTopic(group.chatId, target.name);
+      const chat = { chatId: group.chatId, topicId, group: true, title: group.title + " · " + target.name, since: Date.now() };
+      account.chats.push(chat);
+      inbox.bind(account, chat, { ...(target.room ? { roomId: target.id } : { agentId: target.id }), threadId: "" });
+      return;
     } else if (action.action === "bind") {
       const chat = account.chats.find(c => sameTelegramChat(c, action));
       if (!chat || !account.ownerId) throw new TelegramError("请先完成身份绑定并在 Telegram 发送 /start。");
+      // Web 显式改绑时取消旧线程的共享，群内 /new 才保留本话题可接续的历史。
+      if (chat.group && action.target?.threadId !== chat.target?.threadId) delete chat.sharedThreads;
       inbox.bind(account, chat, action.target, action.notify);
       return;
     } else if (action.action === "retry") {
@@ -221,5 +236,9 @@ export function createTelegramHost(deps: TelegramTasks & {
     for (const account of accounts) text = text.replaceAll(account.token, "[Telegram Token]");
     return text;
   }
-  return { start, stop, route, scrub, runtime: out.runtime, notify: out.notify };
+  function subscribed(threadId: string) {
+    return deps.available() && accounts.some(a => a.enabled && a.ownerId &&
+      a.chats.some(c => c.notify && c.target?.threadId === threadId));
+  }
+  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify };
 }

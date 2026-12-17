@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { openChatLink } from "@/components/ThreadRefs";
 import { useShowThreads } from "@/lib/thread-preferences";
-import { takeThreadLinkFromLocation } from "@/lib/thread-refs";
+import { parseThreadRefUrl, takeThreadLinkFromLocation } from "@/lib/thread-refs";
 import { openThread, type Action, type AppState, type ThreadTarget } from "@/state/store";
 
 type ExternalLinkSource = AppState | { hydrated?: boolean; read: () => AppState };
@@ -12,9 +12,25 @@ export function useExternalChatLinks(source: ExternalLinkSource, dispatch: (acti
   const showThreads = useShowThreads();
   const hydrated = source.hydrated === true;
   useEffect(() => {
-    const fromAddress = takeThreadLinkFromLocation();
-    if (fromAddress) setLink(fromAddress);
-    return window.ogb?.onChatLink?.(setLink);
+    const address = takeThreadLinkFromLocation();
+    const key = "mausbot.openThread";
+    const navigation = window.performance?.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    const link = address ?? (navigation?.type === "reload" ? window.sessionStorage?.getItem(key) : null);
+    const target = link && parseThreadRefUrl(link);
+    if (!target) window.sessionStorage?.removeItem(key);
+    if (target) setLink(link);
+    const unsubscribe = window.ogb?.onChatLink?.(setLink);
+    if (!target || !link || !window.sessionStorage) return unsubscribe;
+    // 只为本标签页仍打开的外部会话保留刷新位置，跳到别的对话后不再拉回。
+    const remember = () => {
+      const state = readState(source);
+      const chat = [...state.bots, ...state.groups].find(item => item.id === state.selectedId);
+      const shown = state.forkPanel?.threadId ?? chat?.threadId;
+      if (state.activeView === "chat" && shown === target.threadId) window.sessionStorage.setItem(key, link);
+      else window.sessionStorage.removeItem(key);
+    };
+    window.addEventListener("pagehide", remember);
+    return () => { window.removeEventListener("pagehide", remember); unsubscribe?.(); };
   }, []);
   useEffect(() => {
     if (!link || !hydrated) return;

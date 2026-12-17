@@ -5,7 +5,7 @@ import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import type { TelegramChat, TelegramConnection } from "../shared/telegram.ts";
-import { telegramToken } from "./telegram-api.ts";
+import { telegramToken, type TelegramButtons } from "./telegram-api.ts";
 
 export interface Delivery {
   key: string;
@@ -23,6 +23,7 @@ export interface Delivery {
   nextAt?: number;
   // Only transient status and notification lines lack a stored message to reconstruct them from.
   note?: string;
+  buttons?: TelegramButtons;
 }
 
 export interface Account extends Omit<TelegramConnection, "state" | "error" | "issues" | "chats"> {
@@ -30,7 +31,7 @@ export interface Account extends Omit<TelegramConnection, "state" | "error" | "i
   offset: number;
   since: number;
   web: string;
-  chats: (TelegramChat & { since: number; latestAt?: number; lastThread?: Record<string, string> })[];
+  chats: (TelegramChat & { since: number; latestAt?: number; lastThread?: Record<string, string>; sharedThreads?: string[] })[];
   deliveries: Delivery[];
   lastCommand?: number;
   limitedUntil?: number;

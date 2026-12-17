@@ -14,13 +14,14 @@ it("keeps one thread after replay, ignores strangers and retries a delivery with
   const { Store } = await import("./store.ts");
   const { createTelegramHost } = await import("./host/telegram-host.ts");
   const { telegramStore } = await import("./telegram-store.ts");
+  const { telegramApi } = await import("./telegram-api.ts");
   const { closeMessageDb } = await import("./message-db.ts");
   const store = new Store(() => ({ instanceId: "fixture", model: "local" }));
   const bot = store.createBot();
   const token = "1234567:" + "a".repeat(35);
   const sent: string[] = [];
   const offsets: number[] = [];
-  let accepted = 0, lost = true, paired = false;
+  let accepted = 0, lost = true, paired = false, forum = false;
   const item = (id: number, user: number, text: string) => ({
     update_id: id, message: { message_id: id, date: Math.floor(Date.now() / 1000),
       from: { id: user, first_name: "Test", is_bot: false }, chat: { id: user, type: "private" }, text },
@@ -40,10 +41,15 @@ it("keeps one thread after replay, ignores strangers and retries a delivery with
       const body = JSON.parse(String(init?.body));
       if (method === "getMe") return ok({ id: 1234567, is_bot: true, username: "fixtureBot", first_name: "fixture" });
       if (method === "getWebhookInfo") return ok({ url: "" });
+      if (method === "createForumTopic") return ok({ message_thread_id: 77 });
       if (method === "getUpdates") {
         offsets.push(body.offset);
         if (!body.offset) return ok([item(1, 42, "/start")]);
         if (body.offset === 2 && paired) return ok([item(2, 98, "ignored"), item(3, 42, "hi"), item(3, 42, "hi")]);
+        if (body.offset === 4 && forum) {
+          const start = item(4, 42, "/start@fixtureBot");
+          return ok([{ ...start, message: { ...start.message, chat: { id: -100888, type: "supergroup", is_forum: true, title: "Workspace" } } }]);
+        }
         return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("stop"))));
       }
       if (method !== "sendMessage") throw new Error("unexpected");
@@ -84,6 +90,31 @@ it("keeps one thread after replay, ignores strangers and retries a delivery with
     expect(accepted).toBe(1);
     expect(store.activePath(threadId).filter(m => m.text === "hi")).toHaveLength(1);
     expect((await config()).chats[0]?.target?.threadId).toBe(threadId);
+    host.stop();
+    forum = true;
+    host.start();
+    await vi.waitFor(async () => expect((await config()).chats[1]?.forum).toBe(true));
+    expect((await config()).chats[1]?.target).toBeUndefined();
+    const topic = (await config({ action: "topic", id: 1234567, chatId: -100888, targetId: bot.id })).chats[2]!;
+    expect(topic.topicId).toBe(77);
+    expect(topic.target?.agentId).toBe(bot.id);
+    expect(topic.target?.threadId).not.toBe(threadId);
+    expect(topic.notify).toBe(false);
+    expect(host.subscribed(topic.target!.threadId)).toBe(false);
+    await config({ action: "bind", id: 1234567, chatId: topic.chatId, topicId: topic.topicId, target: topic.target, notify: true });
+    expect(host.subscribed(topic.target!.threadId)).toBe(true);
+    expect(host.subscribed(threadId)).toBe(false);
+    expect(accepted).toBe(1);
+
+    const edits: number[] = [];
+    const peer = telegramApi(token, new AbortController().signal, async (url, init) => {
+      expect(String(url).endsWith("/editMessageText")).toBe(true);
+      edits.push(JSON.parse(String(init?.body)).message_id);
+      if (edits.length === 1) throw new Error("connection lost");
+      return Response.json({ ok: false, error_code: 400, description: "message is not modified" }, { status: 400 });
+    });
+    expect(await peer.send(topic.chatId, topic.topicId, "finished", 51)).toBe(51);
+    expect(edits).toEqual([51, 51]);
   } finally {
     host.stop();
     closeMessageDb();

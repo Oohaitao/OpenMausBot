@@ -11,6 +11,7 @@ export interface TelegramChat {
   topicId?: number;
   title: string;
   group: boolean;
+  forum?: boolean;
   target?: TelegramTarget;
   notify?: boolean;
 }
@@ -34,7 +35,7 @@ export interface TelegramStatus {
   available: boolean;
   error?: string;
   connections: TelegramConnection[];
-  targets: { id: string; name: string; room: boolean; threads: { id: string; title: string }[] }[];
+  targets: { id: string; name: string; room: boolean; section?: string; threads: { id: string; title: string }[] }[];
 }
 
 export type TelegramAction =
@@ -42,6 +43,7 @@ export type TelegramAction =
   | { action: "settings"; id: number; enabled: boolean; agentId: string; ownerId?: number; web: string }
   | { action: "disconnect"; id: number }
   | { action: "retry"; id: number; key: string }
+  | { action: "topic"; id: number; chatId: number; targetId: string }
   | { action: "bind"; id: number; chatId: number; topicId?: number; target?: TelegramTarget; notify?: boolean };
 
 export function sameTelegramChat(a: Pick<TelegramChat, "chatId" | "topicId">, b: Pick<TelegramChat, "chatId" | "topicId">) {

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { sameTelegramChat, type TelegramChat } from "../shared/telegram.ts";
+import { sameTelegramChat, type TelegramChat, type TelegramTarget } from "../shared/telegram.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { Notification } from "./notify.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { Store, Message, StoreChange } from "./store.ts";
-import { telegramChunks, TelegramError, telegramProblem, type TelegramApi } from "./telegram-api.ts";
+import { telegramChunks, TelegramError, telegramProblem, type TelegramButtons, type TelegramApi } from "./telegram-api.ts";
 import { deliverFile, telegramContent } from "./telegram-media.ts";
 import type { Account, Delivery } from "./telegram-store.ts";
 
@@ -13,6 +13,13 @@ export const destination = (chat: Pick<TelegramChat, "chatId" | "topicId">) => c
 export const deliveredTo = (chat: TelegramChat, item: Delivery) => sameTelegramChat(chat, item) && item.threadId === chat.target?.threadId;
 type Chat = Account["chats"][number];
 type End = { account: Account; chat: Chat };
+
+export function telegramThreadLink(account: Account, target: TelegramTarget) {
+  const url = new URL(account.web);
+  url.searchParams.set("thread", target.threadId);
+  url.searchParams.set("bot", target.agentId ?? target.roomId!);
+  return url.href;
+}
 
 export function telegramOutbox(deps: {
   store: Store;
@@ -42,13 +49,13 @@ export function telegramOutbox(deps: {
   }
 
   function put({ account, chat }: End, id: string, kind: Delivery["kind"], version: string,
-    part = 0, speaker?: string, note?: string, previous?: Delivery) {
+    part = 0, speaker?: string, note?: string, previous?: Delivery, buttons?: TelegramButtons) {
     const threadId = chat.target?.threadId ?? "";
     const key = [destination(chat), threadId, id, kind, part].join(":");
     const old = previous ?? account.deliveries.find(row => row.key === key);
     if (old && (old.version === version || old.status === "unknown")) return;
     const next: Delivery = { key, threadId, messageId: id, kind, part, version, chatId: chat.chatId, topicId: chat.topicId,
-      speaker, note, status: "pending", telegramId: old?.telegramId };
+      speaker, note, buttons, status: "pending", telegramId: old?.telegramId };
     if (old) {
       if (old.status === "sending") next.status = "sending";
       Object.assign(old, next);
@@ -56,9 +63,10 @@ export function telegramOutbox(deps: {
     wake(account);
   }
 
-  function note(account: Account, chat: Chat, id: string, line: string) {
-    telegramChunks(redactSecretsInText(line)).forEach((part, index) =>
-      put({ account, chat }, id, "notice", fingerprint(part), index, undefined, part));
+  function note(account: Account, chat: Chat, id: string, line: string, buttons?: TelegramButtons) {
+    telegramChunks(redactSecretsInText(line)).forEach((part, index, parts) =>
+      put({ account, chat }, id, "notice", fingerprint(part), index, undefined, part, undefined,
+        index === parts.length - 1 ? buttons : undefined));
   }
 
   function remove(row: Delivery) {
@@ -78,13 +86,13 @@ export function telegramOutbox(deps: {
     }
     const { text, files } = telegramContent(message, speaker);
     const who = message.role === "user" ? "Web · " + (message.sender?.name || deps.userName() || "我")
-      : message.from?.name || (speaker && store.bot(speaker)?.name) || "助手";
+      : message.automation?.name || message.from?.name || (speaker && store.bot(speaker)?.name) || "助手";
     return { parts: text ? telegramChunks(who + "\n" + text) : [], files, who };
   }
 
   function mirror(thread: string, msg: Message) {
     if ((msg.kind !== "text" && !msg.handoff) || msg.handoff?.forPerson?.private || msg.card || msg.aside || msg.peerAsk || msg.roomRequest || msg.automated ||
-      msg.threadPost || msg.professionalLine === "request" || msg.setupRequest || msg.via === "api" ||
+      msg.automation?.copyOf || msg.automation?.failed || msg.threadPost || msg.professionalLine === "request" || msg.setupRequest || msg.via === "api" ||
       (msg.role === "user" && (msg.from || msg.relayed))) return;
     const speaker = msg.from?.botId ?? msg.threadRef?.botId ?? store.botByThread(thread)?.id;
     const ends = recipients(thread, speaker);
@@ -92,7 +100,7 @@ export function telegramOutbox(deps: {
     const { parts, files } = present(msg, speaker);
     for (const end of ends) {
       const { account, chat } = end;
-      if (msg.at < chat.since) continue;
+      if (msg.at < chat.since || (msg.automation && !chat.notify)) continue;
       chat.latestAt = Math.max(msg.at, chat.latestAt ?? 0);
       if (msg.role === "user" && msg.sendId?.startsWith("tg_")) {
         const origin = (chat.group ? accounts.flatMap(a => a.deliveries) : account.deliveries).find(row => row.kind === "inbound" &&
@@ -150,6 +158,7 @@ export function telegramOutbox(deps: {
             account.deliveries = account.deliveries.filter(row => !deliveredTo(chat, row));
             delete chat.target;
             delete chat.notify;
+            delete chat.sharedThreads;
           }
         }
       }
@@ -157,7 +166,7 @@ export function telegramOutbox(deps: {
     }
   }
 
-  function runtime(event: RuntimeEvent, speaker?: string) {
+  function runtime(event: RuntimeEvent, speaker?: string, stopped = false) {
     if (!accounts.length || !event.turnId) return;
     const { threadId, turnId } = event;
     if (event.type !== "turn.started" && event.type !== "turn.completed" && event.type !== "request.opened" &&
@@ -176,17 +185,19 @@ export function telegramOutbox(deps: {
       value.updated = Date.now();
       line = "正在回复…";
     } else if (event.type === "turn.completed") {
-      line = event.ok ? "处理完成" : "任务停止或执行失败，请查看原会话。";
+      line = stopped ? "已停止" : event.ok ? "处理完成" : "执行失败，请查看原会话。";
     } else if (event.type === "request.opened") line = "等待你的确认，请在 Web 原会话处理。";
     for (const end of ends) {
       const previous = end.account.deliveries.find(row => deliveredTo(end.chat, row) && row.kind === "progress" && row.messageId === turnId);
       if (event.type === "turn.completed" && !previous && event.ok) continue;
-      put(end, turnId, "progress", fingerprint(line + (draft.get(key)?.text ?? "")), 0, speaker, line);
+      const action = event.type === "request.opened" || (event.type === "turn.completed" && !event.ok && !stopped);
+      const buttons = action ? [[{ text: "查看原会话", url: telegramThreadLink(end.account, end.chat.target!) }]] : undefined;
+      put(end, turnId, "progress", fingerprint(line + (draft.get(key)?.text ?? "")), 0, speaker, line, undefined, buttons);
     }
     save();
   }
 
-  function notify(n: Notification, routine: boolean) {
+  function notify(n: Notification, routine: boolean, posted = false) {
     if (!routine && !["routine-failed", "routine-deferred", "notice", "incident", "delegation-settled", "wait"].includes(n.kind)) return;
     const sent = new Set<string>();
     for (const account of accounts) {
@@ -195,6 +206,8 @@ export function telegramOutbox(deps: {
         if (!chat.notify || !chat.target || !deps.valid(chat) || (chat.group && sent.has(destination(chat)))) continue;
         // 群组只看明确绑定的线程。私聊可选择接收该 Agent 的其他日程结果。
         if (chat.target.threadId !== n.threadId && (chat.group || chat.target.agentId !== n.botId)) continue;
+        // 原会话已同步完整日程结果和附件，不再发第二份截断摘要。
+        if (posted && chat.target.threadId === n.threadId) continue;
         sent.add(destination(chat));
         note(account, chat, "notification-" + n.threadId + "-" + Date.now(), [n.title, n.body].filter(Boolean).join("\n"));
       }
@@ -208,12 +221,12 @@ export function telegramOutbox(deps: {
       if (telegramId) await api.remove(chatId, telegramId);
       return;
     }
-    if (item.kind === "notice") return api.send(chatId, topicId, item.note!, telegramId);
+    if (item.kind === "notice") return api.send(chatId, topicId, item.note!, telegramId, undefined, item.buttons);
     if (item.kind === "progress") {
       const stream = draft.get(threadId + ":" + messageId)?.text;
       const name = item.speaker && store.bot(item.speaker)?.name;
       const body = stream && item.note === "正在回复…" ? redactSecretsInText(stream, item.speaker) : item.note;
-      return api.send(chatId, topicId, [name, body].filter(Boolean).join("\n"), telegramId);
+      return api.send(chatId, topicId, [name, body].filter(Boolean).join("\n"), telegramId, undefined, item.buttons);
     }
     const msg = store.messagesFor(threadId).find(m => m.id === messageId);
     if (!msg) throw new TelegramError("原消息已删除。");
@@ -265,7 +278,7 @@ export function telegramOutbox(deps: {
         row.status = row.version === snapshot.version ? "sent" : "pending";
         row.error = undefined;
         row.nextAt = undefined;
-        if (row.status === "sent") delete row.note;
+        if (row.status === "sent") { delete row.note; delete row.buttons; }
         account.deliveredAt = Date.now();
       } catch (error) {
         if (error instanceof TelegramError && error.retryMs) {

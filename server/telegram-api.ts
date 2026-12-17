@@ -6,13 +6,15 @@ const media = z.object({ file_id: z.string(), file_size: z.number().optional(), 
 const message = z.object({
   message_id: z.number(), date: z.number(), edit_date: z.number().optional(), from: person.optional(),
   sender_chat: z.unknown().optional(), is_topic_message: z.boolean().optional(), message_thread_id: z.number().optional(),
-  chat: z.object({ id: z.number().int(), type: z.string(), title: z.string().optional() }),
+  chat: z.object({ id: z.number().int(), type: z.string(), is_forum: z.boolean().optional(), title: z.string().optional() }),
   reply_to_message: z.object({ message_id: z.number(), text: z.string().optional(), from: person.optional(), forum_topic_created: z.object({ name: z.string() }).optional() }).optional(),
   text: z.string().optional(), caption: z.string().optional(), photo: media.array().optional(),
   voice: media.optional(), audio: media.optional(), document: media.optional(), video: media.optional(),
 });
 export type TelegramMessage = z.infer<typeof message>;
-const update = z.object({ update_id: z.number().int(), message: message.optional().catch(undefined), edited_message: message.optional().catch(undefined) });
+export type TelegramButtons = ({ text: string; callback_data: string } | { text: string; url: string })[][];
+const callback = z.object({ id: z.string(), from: person, data: z.string(), message });
+const update = z.object({ callback_query: callback.optional().catch(undefined), update_id: z.number().int(), message: message.optional().catch(undefined), edited_message: message.optional().catch(undefined) });
 export type TelegramUpdate = z.infer<typeof update>;
 export class TelegramError extends Error {
   readonly code: number;
@@ -38,6 +40,20 @@ export function telegramChunks(text: string) {
     start = end;
   }
   return parts;
+}
+
+// Bot API 的实体偏移量和 JS 字符串一样按 UTF-16 计数。只标记成对的格式，不解析任意 HTML。
+function telegramText(text: string) {
+  const entities: { type: string; offset: number; length: number }[] = [];
+  let result = "", start = 0;
+  for (const m of text.matchAll(/```[^\n]*\n([\s\S]+?)```|`([^`\n]+)`|\*\*([^*\n]+)\*\*/g)) {
+    result += text.slice(start, m.index);
+    const content = m[1] ?? m[2] ?? m[3]!;
+    entities.push({ type: m[1] ? "pre" : m[2] ? "code" : "bold", offset: result.length, length: content.length });
+    result += content;
+    start = m.index + m[0].length;
+  }
+  return { text: result + text.slice(start), entities };
 }
 
 export function telegramApi(token: string, signal: AbortSignal, request = fetch) {
@@ -75,8 +91,15 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
     },
     async poll(offset: number) {
       return z.array(update).parse(await call("getUpdates", {
-        offset, timeout: 30, limit: 20, allowed_updates: ["message", "edited_message"],
+        offset, timeout: 30, limit: 20, allowed_updates: ["message", "edited_message", "callback_query"],
       }, 45_000));
+    },
+    async answer(id: string, text?: string) {
+      await call("answerCallbackQuery", { callback_query_id: id, text });
+    },
+    async createTopic(chatId: number, name: string) {
+      const result = await call("createForumTopic", { chat_id: chatId, name });
+      return z.object({ message_thread_id: z.number().int().positive() }).parse(result).message_thread_id;
     },
     async download(id: string, limit: number) {
       const file = z.object({ file_path: z.string().regex(/^(?:[\w-]+\/)*[\w.-]+$/), file_size: z.number().optional() })
@@ -99,12 +122,20 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
         throw error instanceof TelegramError ? error : new TelegramError("附件下载中断。", 0);
       }
     },
-    async send(chatId: number, topicId: number | undefined, text: string, edit?: number, reply?: number) {
-      const result = await call(edit ? "editMessageText" : "sendMessage", {
-        chat_id: chatId, text, link_preview_options: { is_disabled: true },
+    async send(chatId: number, topicId: number | undefined, text: string, edit?: number, reply?: number, buttons?: TelegramButtons) {
+      const body = {
+        chat_id: chatId, ...telegramText(text), reply_markup: buttons ? { inline_keyboard: buttons } : undefined, link_preview_options: { is_disabled: true },
         ...(edit ? { message_id: edit } : { message_thread_id: topicId, reply_parameters: reply ? { message_id: reply, allow_sending_without_reply: true } : undefined }),
-      });
-      return edit ?? messageId(result);
+      };
+      if (!edit) return messageId(await call("sendMessage", body));
+      // 只重试同一消息的原位更新。首次发送无平台消息 ID，网络中断后仍交给用户核对。
+      try {
+        await call("editMessageText", body);
+      } catch (error) {
+        if (signal.aborted || !(error instanceof TelegramError) || error.code !== 0) throw error;
+        await call("editMessageText", body);
+      }
+      return edit;
     },
     async remove(chatId: number, id: number) {
       await call("deleteMessage", { chat_id: chatId, message_id: id });

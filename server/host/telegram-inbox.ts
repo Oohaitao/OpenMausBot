@@ -5,13 +5,14 @@ import { withoutAttachmentTags } from "../bot-api.ts";
 import { deleteAttachment } from "../attachments.ts";
 import { queuedChannelMessage } from "../channel-queue.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
+import { redactSecretsInText } from "../redact.ts";
 import { messageTextRefusal } from "../message-text.ts";
 import type { RoomMessages } from "../routes/channels.ts";
 import { queuedSteeredMessage } from "../steer-queue.ts";
 import type { Store, Message } from "../store.ts";
-import { TelegramError, telegramProblem, type TelegramApi, type TelegramMessage, type TelegramUpdate } from "../telegram-api.ts";
+import { TelegramError, telegramProblem, type TelegramApi, type TelegramButtons, type TelegramMessage, type TelegramUpdate } from "../telegram-api.ts";
 import { telegramInput } from "../telegram-media.ts";
-import { deliveredTo, fingerprint, type telegramOutbox } from "../telegram-outbox.ts";
+import { deliveredTo, fingerprint, telegramThreadLink, type telegramOutbox } from "../telegram-outbox.ts";
 import type { Account, Delivery } from "../telegram-store.ts";
 
 type Chat = Account["chats"][number];
@@ -27,10 +28,11 @@ export interface TelegramTasks {
 }
 
 function help(group: boolean) {
-  return ["直接发消息、图片或文件即可继续。", "/status 进度和原会话 · /stop 停止 · /retry 重试失败任务", "/new 新会话 · /unlink 解绑",
-    group ? "用 @成员 或回复指定收件人。更换共享会话请在 Web 设置中选择。" :
-      "/agents 列出助手 · /agent 名称 切换\n/threads 最近会话 · /thread 编号 接续\n/models 模型列表 · /model 切换默认模型 · /once 仅当前会话",
-    group ? "如需更正，请发送新消息。" : "如需应用已编辑的文字，请回复该消息并发送 /apply。"].join("\n");
+  return ["直接发消息、图片或文件，回复消息可接着聊。",
+    "/status 进度 · /stop 停止 · /retry 重试 · /notify 通知",
+    "/threads 接续会话 · /new 新会话 · /unlink 解绑",
+    "/model 当前模型 · /models 选择模型 · /once 仅当前会话",
+    group ? "/agents 话题目录 · 在团队话题用 @成员 指定助手" : "/agents 选择助手 · 回复编辑后的文字发 /apply 重跑"].join("\n");
 }
 
 export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: ReturnType<typeof telegramOutbox>, save: () => void) {
@@ -38,12 +40,12 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
   function targets(): TelegramStatus["targets"] {
     return [
       ...store.bots.filter(b => !b.hidden && !b.movedTo && !b.home).map(b => ({
-        id: b.id, name: b.name, room: false,
+        id: b.id, name: b.name, room: false, section: b.section,
         threads: store.tasks(b.id).filter(t => !t.archivedAt && !t.outside && !t.professionalTask)
           .map(t => ({ id: t.threadId, title: t.title || "未命名会话" })),
       })),
       ...store.groups.filter(g => !g.dm).map(g => ({
-        id: g.id, name: g.name, room: true,
+        id: g.id, name: g.name, room: true, section: g.section,
         threads: store.groupTasks(g.id).filter(t => !t.archivedAt && !t.closedAt)
           .map(t => ({ id: t.threadId, title: t.title || "未命名话题" })),
       })),
@@ -73,6 +75,10 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       chat.since = Date.now();
       delete chat.latestAt;
     }
+    if (chat.group && target) {
+      if (target.agentId !== chat.target?.agentId || target.roomId !== chat.target?.roomId) delete chat.sharedThreads;
+      chat.sharedThreads = [target.threadId, ...(chat.sharedThreads ?? []).filter(id => id !== target.threadId)].slice(0, 50);
+    } else if (!target) delete chat.sharedThreads;
     if (!chat.group && target?.agentId) {
       chat.lastThread ??= {};
       chat.lastThread[target.agentId] = target.threadId;
@@ -82,14 +88,18 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     save();
   }
 
-  function link(account: Account, target: TelegramTarget) {
-    const url = new URL(account.web);
-    url.searchParams.set("thread", target.threadId);
-    url.searchParams.set("bot", target.agentId ?? target.roomId!);
-    return url.href;
+  // 按钮只能操作发出它的绑定。换会话后，旧菜单不再控制新的任务。
+  const menuKey = (chat: Chat) => fingerprint([chat.chatId, chat.topicId, chat.target?.threadId, chat.since].join(":")).slice(0, 12);
+  function button(chat: Chat, text: string, action: string) {
+    return { text: redactSecretsInText(text), callback_data: menuKey(chat) + ":" + action };
+  }
+  function menu(chat: Chat): TelegramButtons {
+    return [[button(chat, "进度", "status"), button(chat, "会话", "threads"), button(chat, chat.group ? "话题" : "助手", "agents")],
+      [...(chat.target?.agentId ? [button(chat, "当前模型", "model")] : []),
+        button(chat, chat.notify ? "关闭通知" : "开启通知", "notify " + (chat.notify ? "off" : "on"))]];
   }
 
-  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string) {
+  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons) {
     const target = chat.target!;
     const { agentId, roomId, threadId } = target;
     const entry = targets().find(t => t.id === (agentId ?? roomId))!;
@@ -101,7 +111,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const waiting = after.some(m => m.card?.requestId && !m.card.answered && !m.card.expired && !m.card.dismissed);
       const state = waiting ? "等待你确认" : deps.busy(target) ? "正在执行" : latest?.requestCancelled ? "已停止"
         : after.some(m => m.turnSucceeded === false) ? "上次任务失败" : latest?.requestPending ? "等待接续" : "当前空闲";
-      return [entry.name + " · " + title, state, link(account, target)].join("\n");
+      return [entry.name + " · " + title, state].join("\n");
     };
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group);
     if (cmd === "status") return current();
@@ -113,8 +123,9 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       return "已请求停止当前任务。";
     }
     if (cmd === "new") {
+      if (deps.busy(target)) return "当前任务仍在运行，请完成后新建或先 /stop。";
       bind(account, chat, { agentId, roomId, threadId: "" }, chat.notify, sendId);
-      return "已新建会话。\n" + link(account, chat.target!);
+      return "已新建会话。";
     }
     if (cmd === "apply" || cmd === "retry") {
       if (deps.busy(target)) return "请等待当前任务结束，或先使用 /stop。";
@@ -151,39 +162,81 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       }
       return "已在原会话重新执行。";
     }
-    if (chat.group) return help(true);
+    if (cmd === "notify") {
+      if (args[0] === "on" || args[0] === "off") {
+        chat.notify = args[0] === "on";
+        save();
+      }
+      return (chat.notify ? "已开启" : "已关闭") + (chat.group ? "当前会话通知" : "助手通知");
+    }
     if (cmd === "agents" || cmd === "agent") {
+      if (chat.group) {
+        for (const t of targets()) {
+          const topic = account.chats.find(c => c.chatId === chat.chatId && c.topicId && (c.target?.agentId ?? c.target?.roomId) === t.id);
+          if (topic) buttons.push([{ text: t.name, url: "https://t.me/c/" + String(chat.chatId).slice(4) + "/" + topic.topicId }]);
+        }
+        return buttons.length ? "点选话题，继续对应的 Web 会话。" : "在团队话题用 @成员 指定助手。";
+      }
       const agents = targets().filter(t => !t.room);
       const matches = agents.filter(t => t.name === args.join(" ") || t.id === args[0]);
-      if (cmd === "agents" || matches.length !== 1) return "用 /agent 名称 切换\n" + agents.map(t => t.name).join(" · ");
+      if (cmd === "agents" || matches.length !== 1) {
+        for (let i = 0; i < agents.length; i += 2) {
+          buttons.push(agents.slice(i, i + 2).map(t => button(chat, t.name, "agent " + t.id)));
+        }
+        return "点选助手，或发送 /agent 名称。";
+      }
       const agent = matches[0]!;
       if (agentId === agent.id) return current();
+      if (deps.busy(target)) return "当前任务仍在运行，请完成后切换或先 /stop。";
       const previous = agent.threads.find(t => t.id === chat.lastThread?.[agent.id]);
       bind(account, chat, { agentId: agent.id, threadId: previous?.id ?? "" }, false, sendId);
       return "已切换到 " + agent.name + " · " + (previous?.title ?? "新会话") + "。使用 /threads 选择会话。";
     }
     if (cmd === "threads" || cmd === "thread") {
-      const threads = entry.threads.slice(0, 20);
-      const match = threads.find(t => t.id.slice(0, 8) === args[0]);
-      if (!match || cmd === "threads") return "用 /thread 编号 接续\n" + threads.map(t => t.id.slice(0, 8) + "  " + t.title.slice(0, 80)).join("\n");
+      const threads = entry.threads.filter(t => !chat.group || t.id === threadId || chat.sharedThreads?.includes(t.id));
+      const match = threads.find(t => t.id === args[0] || t.id.slice(0, 8) === args[0]);
+      if (!match || cmd === "threads") {
+        const page = Math.min(Math.max(0, Math.ceil(threads.length / 8) - 1), Math.max(0, parseInt(args[0] ?? "", 10) || 0));
+        const pageThreads = threads.slice(page * 8, page * 8 + 8);
+        for (const t of pageThreads) {
+          buttons.push([button(chat, (t.id === threadId ? "✓ " : "") + t.title.slice(0, 40) + " · " + t.id.slice(0, 6), "thread " + t.id)]);
+        }
+        const nav = [];
+        if (page) nav.push(button(chat, "上一页", "threads " + (page - 1)));
+        if ((page + 1) * 8 < threads.length) nav.push(button(chat, "下一页", "threads " + (page + 1)));
+        if (nav.length) buttons.push(nav);
+        return entry.name + (chat.group ? " · 仅显示本话题共享的会话" : " · 点击接续原会话") + "\n/new 新建会话";
+      }
+      if (match.id === threadId) return current();
+      if (deps.busy(target)) return "当前任务仍在运行，请完成后切换或先 /stop。";
       bind(account, chat, { agentId, roomId, threadId: match.id }, chat.notify);
-      return "已接续 " + match.title + "\n" + link(account, chat.target!);
+      return "已接续 " + match.title;
     }
-    if (["models", "model", "once"].includes(cmd)) {
-      if (!agentId) return "请先用 /agent 切换到单个助手。";
+    if (cmd === "models" || cmd === "once" || cmd === "model") {
+      if (!agentId) return "请在助手的独立话题或私聊中选择模型。";
       return deps.model(agentId, threadId, cmd, args);
     }
     return help(chat.group);
   }
 
   async function receive(account: Account, api: TelegramApi, update: TelegramUpdate) {
-    const message = update.message ?? update.edited_message;
+    const query = update.callback_query;
+    const message = query ? { ...query.message, from: query.from } : update.message ?? update.edited_message;
     if (!message?.from || message.from.is_bot || message.sender_chat ||
       !["private", "supergroup", "group"].includes(message.chat.type) || (message.edit_date ?? message.date) < account.since) return;
     const group = message.chat.type !== "private";
-    let text = (message.text ?? message.caption ?? "").trim();
+    if (query) {
+      const chat = account.chats.find(c => c.chatId === message.chat.id &&
+        c.topicId === (message.is_topic_message ? message.message_thread_id : undefined));
+      const action = query.data.slice(13);
+      const valid = query.from.id === account.ownerId && query.message.from?.id === account.id && chat?.target &&
+        query.data.startsWith(menuKey(chat) + ":") && /^(status|agents|agent [\w-]+|model|notify (on|off)|threads( \d+)?|thread [\w-]+)$/.test(action);
+      await api.answer(query.id, valid ? undefined : "菜单已失效，请重新发送 /help。").catch(() => {});
+      if (!valid) return;
+    }
+    let text = query ? "/" + query.data.slice(13) : (message.text ?? message.caption ?? "").trim();
     const match = text.match(/^\/(\w+)(?:@(\w+))?(?:\s|$)/);
-    const cmd = match?.[1]?.toLowerCase();
+    let cmd = match?.[1]?.toLowerCase();
     if (match?.[2] && match[2].toLowerCase() !== account.username.toLowerCase()) return;
     if (!account.ownerId) {
       if (!group && cmd === "start") account.candidate = { id: message.from.id, name: message.from.first_name };
@@ -192,32 +245,40 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     if (account.ownerId !== message.from.id) return;
     const addr = { chatId: message.chat.id, topicId: message.is_topic_message ? message.message_thread_id : undefined };
     let chat = account.chats.find(c => sameTelegramChat(c, addr));
+    if (chat && message.chat.is_forum) chat.forum = true;
     if (!chat) {
+      if (group && (cmd !== "start" || update.edited_message)) return;
       const topic = message.reply_to_message?.forum_topic_created?.name;
       const title = (message.chat.title ?? message.from.first_name) + (addr.topicId ? " · " + (topic || "#" + addr.topicId) : "");
-      chat = { ...addr, group, title, since: Date.now() };
+      chat = { ...addr, group, forum: message.chat.is_forum, title, since: Date.now() };
       account.chats.push(chat);
     }
     const peers = accounts.filter(a => a.enabled && a.ownerId === account.ownerId && a.chats.some(c => c.target && sameTelegramChat(c, addr)));
     const named = accounts.find(a => a.enabled && a.ownerId === account.ownerId && new RegExp("(?:^|\\s|/)@" + a.username + "(?=\\s|$|[，,。:：])", "i").test(text));
-    if (group && !match?.[2]) {
+    if (group && !query && !match?.[2]) {
       const picked = resolveMentions(text, store.bots).bots[0];
       const addressed = named ?? peers.find(a => a.agentId === picked?.id)
         ?? peers.find(a => a.id === message.reply_to_message?.from?.id) ?? peers[0];
       if (addressed && addressed !== account) return;
     }
     const sendId = "tg_" + fingerprint([addr.chatId, addr.topicId, message.message_id, group ? "room" : account.id].join(":"));
-    const say = (line: string) => out.note(account, chat!, "update-" + update.update_id, line);
+    const say = (line: string, buttons?: TelegramButtons) => out.note(account, chat!, "update-" + update.update_id, line, buttons);
     const sender = { name: "Telegram · " + message.from.first_name };
     const release = deps.claim();
     try {
       if (!chat.target) {
         if (group) {
-          if (cmd === "start" || match?.[2]) say("请在 Web 设置 → 应用 → Telegram 选择该群组或话题可共享的会话。");
+          if (cmd === "start" || match?.[2]) say("已识别话题。首次共享请在 Web 设置 → Telegram 选择助手或房间。");
           return;
         }
-        if (cmd !== "start") { say("发送 /start 开启新会话，或在 Web 设置中选择原会话。"); return; }
-        bind(account, chat, { agentId: account.agentId, threadId: "" }, false, sendId);
+        if (cmd !== "start" || update.edited_message) {
+          say("发送 /start 开启会话，可在后面加助手名称。");
+          return;
+        }
+        const name = text.slice(match![0].length).trim();
+        const agentId = name ? targets().find(t => !t.room && t.name === name)?.id : account.agentId;
+        if (!agentId) throw new TelegramError("没有找到该助手，请用 /start 加完整助手名称。");
+        bind(account, chat, { agentId, threadId: "" }, false, sendId);
       }
       if (!group && !cmd && !update.edited_message && chat.target?.agentId && text.startsWith("@")) {
         const addressed = resolveMentions(text, store.bots);
@@ -227,6 +288,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           const entry = targets().find(t => !t.room && t.id === agent.id);
           if (!entry) throw new TelegramError("该助手当前不可用。");
           const previous = entry.threads.find(t => t.id === chat!.lastThread?.[agent.id]);
+          if (deps.busy(chat.target)) throw new TelegramError("当前任务仍在运行，请完成后切换或先 /stop。");
           bind(account, chat, { agentId: entry.id, threadId: previous?.id ?? "" }, false, sendId);
         }
       }
@@ -243,13 +305,22 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           "编辑不会重跑任务。如需更正最近一条文字请求，请在任务结束后回复该消息并发送 /apply。");
         return;
       }
+      if (cmd === "ask") {
+        text = text.slice(match![0].length).trim();
+        cmd = undefined;
+      }
       if (cmd) {
         if (account.lastCommand === update.update_id) return;
         const args = text.split(/\s+/).slice(1);
-        const response = await command(account, chat, message, cmd, args, sender, sendId);
+        const buttons: TelegramButtons = [];
+        const response = await command(account, chat, message, cmd, args, sender, sendId, buttons);
         if (!account.chats.includes(chat)) return;
         account.lastCommand = update.update_id;
-        say(response);
+        if (!buttons.length && chat.target) {
+          buttons.push(...menu(chat));
+          buttons.push([{ text: "打开 Web 原会话", url: telegramThreadLink(account, chat.target) }]);
+        }
+        say(response, buttons.length ? buttons : undefined);
         return;
       }
       if (original) {

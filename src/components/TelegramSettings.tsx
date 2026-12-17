@@ -21,6 +21,9 @@ function ChatBinding({ chat, bot, targets, submit, busy }: Controls & { chat: Te
   const store = useStoreRef();
   const showThreads = useShowThreads();
   const target = chat.target;
+  const [newTopic, setNewTopic] = useState("");
+  const available = chat.forum && !chat.topicId ? targets.filter(t => !bot.chats.some(c =>
+    c.chatId === chat.chatId && c.topicId && (c.target?.agentId ?? c.target?.roomId) === t.id)) : [];
   const [owner, setOwner] = useState(target?.roomId ?? target?.agentId ?? bot.agentId);
   const [thread, setThread] = useState(target?.threadId ?? "");
   const [notify, setNotify] = useState(!!chat.notify);
@@ -32,10 +35,11 @@ function ChatBinding({ chat, bot, targets, submit, busy }: Controls & { chat: Te
   return <div className="flex min-w-0 flex-col gap-2 border-t border-(--settings-edge) pt-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
-        <p className="truncate text-[13px] font-medium text-ink">{chat.group ? "群组" : "私聊"} · {chat.title}</p>
+        <p className="break-words text-[13px] font-medium text-ink">{chat.group ? "群组" : "私聊"} · {chat.title}</p>
         <p className={hint}>{target ? topic ? saved!.name + " / " + topic.title : "原会话已不可用" : "尚未同步"}</p>
       </div>
-      {target && !edit && <div className="flex gap-1">
+      {target && !edit && <div className="flex flex-wrap gap-1">
+        {chat.topicId && <a className={subtle} href={"https://t.me/c/" + String(chat.chatId).slice(4) + "/" + chat.topicId} target="_blank" rel="noreferrer">打开话题</a>}
         {topic && <button className={subtle} type="button" onClick={() => {
           store.dispatch({ type: "toggleAppSettings", open: false });
           openThread(store.dispatch, { botId: saved!.id, threadId: target.threadId }, store.state(), showThreads);
@@ -43,10 +47,21 @@ function ChatBinding({ chat, bot, targets, submit, busy }: Controls & { chat: Te
         <button type="button" className={button} onClick={() => setEdit(true)}>管理</button>
       </div>}
     </div>
+    {available.length > 0 && <div className="flex flex-wrap items-center gap-2">
+      <select className={EMAIL_FIELD + " min-w-0 flex-1"} aria-label="为助手或房间新建话题" value={newTopic}
+        onChange={e => setNewTopic(e.target.value)}>
+        <option value="">选择要加入群组的助手或房间</option>
+        {available.map(t => <option key={t.id} value={t.id}>{t.room ? "房间 · " : t.section ? t.section + " · " : ""}{t.name}</option>)}
+      </select>
+      <button className={button} type="button" disabled={!newTopic || busy || bot.state !== "online"}
+        onClick={async () => {
+          if (await submit({ action: "topic", id: bot.id, chatId: chat.chatId, targetId: newTopic })) setNewTopic("");
+        }}>新建话题并共享新会话</button>
+    </div>}
     {edit && <>
       <div className="grid gap-2 sm:grid-cols-2">
         <select className={EMAIL_FIELD} aria-label="助手或房间" value={owner} onChange={e => { setOwner(e.target.value); setThread(""); }}>
-          {targets.map(t => <option value={t.id} key={t.id}>{t.room ? "房间 · " : ""}{t.name}</option>)}
+          {targets.map(t => <option value={t.id} key={t.id}>{t.room ? "房间 · " : t.section ? t.section + " · " : ""}{t.name}</option>)}
         </select>
         <select className={EMAIL_FIELD} aria-label="要同步的会话" value={thread} onChange={e => setThread(e.target.value)}>
           <option value="">新建会话</option>
@@ -139,7 +154,7 @@ function BotSettings({ bot, ...controls }: Controls & { bot: TelegramConnection 
         onClick={() => void update(true, bot.candidate!.id)}>确认是我 · {bot.candidate.name} ({bot.candidate.id})</button>}
     </div>}
     {bot.ownerId && <p className={hint}>我的 ID {bot.ownerId} · 最近接收 {stamp(bot.receivedAt)} · 投递 {stamp(bot.deliveredAt)}</p>}
-    {bot.ownerId && bot.enabled && <p className={hint}>{bot.chats.some(c => !c.group && c.target) ? "私聊可直接交流，发送 /help 查看命令。" : "在私聊发送 /start 开始。"}群组或话题中发送 /start@{bot.username} 后，在下方选择共享会话。</p>}
+    {bot.ownerId && bot.enabled && <p className={hint}>{bot.chats.some(c => !c.group && c.target) ? "私聊可直接交流，发送 /help 查看命令。" : "在私聊发送 /start 开始。"}群组发 /start@{bot.username} 后，在这里选择共享会话。在 General 发送后还可创建独立话题。</p>}
     {bot.chats.map(chat => <ChatBinding key={[chat.chatId, chat.topicId, chat.target?.threadId, chat.notify].join(":")} bot={bot} chat={chat} {...controls} />)}
     {bot.issues.map(issue => <div key={issue.key} className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
       <p className="text-danger">{issue.chat} · {issue.unknown ? "结果未知，请先在 Telegram 核实。" : ""}{issue.detail}</p>

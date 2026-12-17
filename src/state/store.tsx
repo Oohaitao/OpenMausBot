@@ -2812,6 +2812,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!state.hydrated || !state.config || launched.current) return;
     launched.current = true;
+    // 配置可能晚于外部链接加载。用户已选定会话时，启动逻辑不能再切回默认线程。
+    if (selectionRevision.current > 0) return;
     const bot = state.bots.find((candidate) => candidate.id === state.selectedId);
     if (bot && state.activeView === "chat" && botOpensTo(bot, showThreads) !== bot.threadId) launchNavigation(() => openBot(dispatch, bot, showThreads));
   }, [state.hydrated, state.config, state.bots, state.selectedId, state.activeView, showThreads, dispatch]);

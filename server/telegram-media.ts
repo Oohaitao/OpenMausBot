@@ -41,7 +41,9 @@ export function telegramContent(message: Message, speaker?: string) {
   for (const file of [...(parsed?.images ?? []), ...(parsed?.files ?? [])]) {
     files.set(file.path, { path: file.path, name: file.name || basename(file.path) });
   }
-  return { text: redactSecretsInText((parsed?.display ?? body).trim(), speaker), files: [...files.values()] };
+  // 生成文件走附件投递，Telegram 不显示仅服务器可用的本地链接。
+  const text = user ? parsed?.display ?? body : body.replace(/\[([^\]\n]+)\]\(file:\/\/[^)\n]*\)/g, "$1");
+  return { text: redactSecretsInText(text.trim(), speaker), files: [...files.values()] };
 }
 
 export async function deliverFile(api: TelegramApi, chatId: number, topic: number | undefined,
