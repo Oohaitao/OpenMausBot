@@ -4,6 +4,25 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { TelegramStatus } from "../shared/telegram.ts";
 import type { RouteContext } from "./routes/pass.ts";
+import type { Message } from "./store.ts";
+
+it("recognizes a turn that failed before its first word, without retrying a failed step or a later success", async () => {
+  const { telegramRequest, telegramFailure } = await import("./telegram-outbox.ts");
+  const { failedTurnTool } = await import("../shared/failed-turn.ts");
+  const path: Message[] = [
+    { id: "q", role: "user", kind: "text", text: "question", at: 1 },
+    { id: "step", role: "bot", kind: "activity", tool: { name: "read", ok: false }, at: 2 },
+  ];
+  expect(telegramRequest(path).failed).toBe(false);
+  const tool = failedTurnTool("private provider message", { limitResetsAt: Date.now() + 3600000 });
+  path.push({ id: "error", role: "bot", kind: "activity", tool, at: 3 }, { id: "receipt", role: "bot", kind: "digest", at: 4 });
+  const request = telegramRequest(path);
+  expect(request.failed).toBe(true);
+  expect(telegramFailure(request.error)).toContain("/retry");
+  expect(telegramFailure(request.error)).not.toContain("private provider message");
+  path.push({ id: "answer", role: "bot", kind: "text", text: "done", turnSucceeded: true, at: 5 });
+  expect(telegramRequest(path).failed).toBe(false);
+});
 
 it("keeps one thread after replay, ignores strangers and retries a delivery without running the assistant again", async () => {
   const home = mkdtempSync(join(tmpdir(), "omb-telegram-"));

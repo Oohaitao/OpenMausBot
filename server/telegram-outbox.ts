@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { isCancelledTranscriptRow } from "../shared/client-cancel.ts";
+import { failedTurnCause } from "../shared/failed-turn.ts";
+import { lastNonReceipt } from "../src/lib/receipts.ts";
 import { sameTelegramChat, type TelegramChat, type TelegramTarget } from "../shared/telegram.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { Notification } from "./notify.ts";
@@ -13,6 +16,32 @@ export const destination = (chat: Pick<TelegramChat, "chatId" | "topicId">) => c
 export const deliveredTo = (chat: TelegramChat, item: Delivery) => sameTelegramChat(chat, item) && item.threadId === chat.target?.threadId;
 type Chat = Account["chats"][number];
 type End = { account: Account; chat: Chat };
+
+// 模型在首个字之前失败时，Web 只会留下失败活动和回执，不会有 turnSucceeded 文本。
+export function telegramRequest(path: Message[]) {
+  const source = path.findLast(m => m.role === "user" && m.kind === "text" && !m.automated && !m.from && !m.aside && !m.peerAsk);
+  const after = source ? path.slice(path.indexOf(source) + 1) : [];
+  const waiting = after.some(m => m.card?.requestId && !m.card.answered && !m.card.expired && !m.card.dismissed);
+  const last = lastNonReceipt(after);
+  const error = last?.kind === "activity" && last.tool?.ok === false && failedTurnCause(last.tool.name) !== null ? last.tool : undefined;
+  const stopped = source?.requestCancelled || last?.stoppedBy || (last && isCancelledTranscriptRow(last));
+  const failed = !!error || (last?.turnSucceeded ?? source?.turnSucceeded) === false;
+  return { source, waiting, stopped, failed, error };
+}
+
+// 群内只展示可操作的提示，原始执行器错误留在 Web 会话中。
+export function telegramFailure(error?: Message["tool"]) {
+  if (error?.limitResetsAt) {
+    if (error.limitResetsAt <= Date.now()) return "上次任务因模型额度用尽而中断。已到预计恢复时间，可发送 /retry 重试。";
+    const at = new Date(error.limitResetsAt).toLocaleString("zh-CN", {
+      timeZone: "Asia/Singapore", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    return "模型额度已用尽，预计 " + at + "（UTC+8）恢复。之后发送 /retry 重试原请求。";
+  }
+  if (error?.setup) return "助手需要重新配置，请查看 Web 原会话。";
+  if (error?.partial) return "任务部分完成，请在 Web 原会话查看未完成的步骤。";
+  return "上次任务失败，请查看原会话。可发送 /retry 重试。";
+}
 
 export function telegramThreadLink(account: Account, target: TelegramTarget) {
   const url = new URL(account.web);
@@ -94,7 +123,7 @@ export function telegramOutbox(deps: {
     if ((msg.kind !== "text" && !msg.handoff) || msg.handoff?.forPerson?.private || msg.card || msg.aside || msg.peerAsk || msg.roomRequest || msg.automated ||
       msg.automation?.copyOf || msg.automation?.failed || msg.threadPost || msg.professionalLine === "request" || msg.setupRequest || msg.via === "api" ||
       (msg.role === "user" && (msg.from || msg.relayed))) return;
-    const speaker = msg.from?.botId ?? msg.threadRef?.botId ?? store.botByThread(thread)?.id;
+    const speaker = msg.role === "user" ? undefined : msg.from?.botId ?? msg.threadRef?.botId ?? store.botByThread(thread)?.id;
     const ends = recipients(thread, speaker);
     if (!ends.length) return;
     const { parts, files } = present(msg, speaker);
@@ -185,7 +214,7 @@ export function telegramOutbox(deps: {
       value.updated = Date.now();
       line = "正在回复…";
     } else if (event.type === "turn.completed") {
-      line = stopped ? "已停止" : event.ok ? "处理完成" : "执行失败，请查看原会话。";
+      line = stopped ? "已停止" : event.ok ? "处理完成" : telegramFailure(telegramRequest(store.activePath(threadId)).error);
     } else if (event.type === "request.opened") line = "等待你的确认，请在 Web 原会话处理。";
     for (const end of ends) {
       const previous = end.account.deliveries.find(row => deliveredTo(end.chat, row) && row.kind === "progress" && row.messageId === turnId);
@@ -215,6 +244,23 @@ export function telegramOutbox(deps: {
     if (sent.size) save();
   }
 
+  // Telegram 只允许原发送者原位编辑。进度变成最终答复后也沿用同一身份。
+  function senderApi(account: Account, row: Delivery, api: TelegramApi) {
+    if (row.chatId >= 0 || row.kind === "notice") return api;
+    if (row.telegramId) {
+      if (!row.sentBy || row.sentBy === account.id) return api;
+      const original = accounts.find(a => a.id === row.sentBy && a.ownerId === account.ownerId);
+      const active = original && deps.api(original);
+      if (!active) throw new TelegramError("原发言助手已离线，恢复连接后可重试。");
+      return active;
+    }
+    const child = row.speaker && accounts.find(a => a.managedBy === account.id && a.agentId === row.speaker &&
+      a.ownerId === account.ownerId && a.memberChats?.includes(row.chatId));
+    const client = child && deps.api(child);
+    row.sentBy = child && client ? child.id : account.id;
+    return client || api;
+  }
+
   async function deliver(account: Account, item: Delivery, api: TelegramApi) {
     const { chatId, topicId, telegramId, threadId, messageId } = item;
     if (item.kind === "remove") {
@@ -222,9 +268,11 @@ export function telegramOutbox(deps: {
       return;
     }
     if (item.kind === "notice") return api.send(chatId, topicId, item.note!, telegramId, undefined, item.buttons);
+    const namedSpeaker = item.sentBy && item.sentBy !== account.id && item.speaker
+      && accounts.some(a => a.id === item.sentBy && a.agentId === item.speaker);
     if (item.kind === "progress") {
       const stream = draft.get(threadId + ":" + messageId)?.text;
-      const name = item.speaker && store.bot(item.speaker)?.name;
+      const name = !namedSpeaker && item.speaker && store.bot(item.speaker)?.name;
       const body = stream && item.note === "正在回复…" ? redactSecretsInText(stream, item.speaker) : item.note;
       return api.send(chatId, topicId, [name, body].filter(Boolean).join("\n"), telegramId, undefined, item.buttons);
     }
@@ -234,8 +282,11 @@ export function telegramOutbox(deps: {
     if (item.kind === "file") return deliverFile(api, chatId, topicId, files[item.part]!, who);
     const replyTo = msg.replyToId && (chatId < 0 ? accounts.flatMap(a => a.deliveries) : account.deliveries).find(row => row.messageId === msg.replyToId &&
       row.threadId === threadId && sameTelegramChat(row, item) && row.telegramId);
-    if (!parts[item.part]) throw new TelegramError("原消息内容已变更。");
-    return api.send(chatId, topicId, parts[item.part]!, telegramId, replyTo ? replyTo.telegramId : undefined);
+    const part = parts[item.part];
+    if (!part) throw new TelegramError("原消息内容已变更。");
+    const heading = who + "\n";
+    const text = namedSpeaker && !item.part && part.startsWith(heading) ? part.slice(heading.length) : part;
+    return api.send(chatId, topicId, text, telegramId, replyTo ? replyTo.telegramId : undefined);
   }
 
   function nextDelivery(account: Account, row: Delivery) {
@@ -267,13 +318,14 @@ export function telegramOutbox(deps: {
       return wake(account);
     }
     if (nextDelivery(account, row) > Date.now()) return wake(account);
-    const snapshot = { ...row };
     writing.add(account);
     try {
-      row.status = "sending";
-      save();
       try {
-        const result = await deliver(account, snapshot, api);
+        const sender = senderApi(account, row, api);
+        const snapshot = { ...row };
+        row.status = "sending";
+        save();
+        const result = await deliver(account, snapshot, sender);
         row.telegramId = result;
         row.status = row.version === snapshot.version ? "sent" : "pending";
         row.error = undefined;

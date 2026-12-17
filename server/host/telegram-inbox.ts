@@ -1,4 +1,4 @@
-import { sameTelegramChat, type TelegramTarget, type TelegramStatus } from "../../shared/telegram.ts";
+import { sameTelegramChat, telegramChatLink, telegramThreadTitle, type TelegramTarget, type TelegramStatus } from "../../shared/telegram.ts";
 import { resolveMentions } from "../../shared/room-mentions.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { withoutAttachmentTags } from "../bot-api.ts";
@@ -12,7 +12,7 @@ import { queuedSteeredMessage } from "../steer-queue.ts";
 import type { Store, Message } from "../store.ts";
 import { TelegramError, telegramProblem, type TelegramApi, type TelegramButtons, type TelegramMessage, type TelegramUpdate } from "../telegram-api.ts";
 import { telegramInput } from "../telegram-media.ts";
-import { deliveredTo, fingerprint, telegramThreadLink, type telegramOutbox } from "../telegram-outbox.ts";
+import { deliveredTo, fingerprint, telegramFailure, telegramRequest, telegramThreadLink, type telegramOutbox } from "../telegram-outbox.ts";
 import type { Account, Delivery } from "../telegram-store.ts";
 
 type Chat = Account["chats"][number];
@@ -45,7 +45,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           .map(t => ({ id: t.threadId, title: t.title || "未命名会话" })),
       })),
       ...store.groups.filter(g => !g.dm).map(g => ({
-        id: g.id, name: g.name, room: true, section: g.section,
+        id: g.id, name: g.name, room: true, section: g.section, memberIds: g.memberIds,
         threads: store.groupTasks(g.id).filter(t => !t.archivedAt && !t.closedAt)
           .map(t => ({ id: t.threadId, title: t.title || "未命名话题" })),
       })),
@@ -69,6 +69,9 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         threadId = task.threadId;
       } else if (!entry.threads.some(t => t.id === threadId)) throw new TelegramError("会话不存在或已归档。");
       target = { agentId, roomId, threadId };
+    }
+    if (chat.group && !chat.topicId && !chat.entryId) {
+      chat.entryId = account.deliveries.find(r => sameTelegramChat(chat, r) && r.kind === "notice" && r.telegramId)?.telegramId;
     }
     if (!target || target.threadId !== chat.target?.threadId) {
       account.deliveries = account.deliveries.filter(row => !sameTelegramChat(chat, row));
@@ -99,19 +102,45 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         button(chat, chat.notify ? "关闭通知" : "开启通知", "notify " + (chat.notify ? "off" : "on"))]];
   }
 
+  // 普通发送和房间重试都先登记 Telegram 来源，避免 Web 把问题及附件再发回原群。
+  async function submit(account: Account, chat: Chat, input: {
+    telegramId: number; sendId: string; sender: ResolvedSender; text: string; path?: string;
+    replyTo?: Message; mentions?: string[]; original?: Delivery;
+  }) {
+    const { agentId, roomId, threadId } = chat.target!;
+    const { telegramId, sendId, sender, replyTo, mentions, original } = input;
+    const row: Delivery = original ?? { chatId: chat.chatId, topicId: chat.topicId, key: sendId, threadId, messageId: sendId, version: sendId,
+      part: 0, kind: "inbound", status: "sent", telegramId };
+    if (!original) account.deliveries.push(row);
+    save();
+    try {
+      if (messageTextRefusal(input.text)) throw new TelegramError("消息过长，请分段发送。");
+      const common = { text: input.text, threadId, sendId, sender, mentions };
+      const receipt = roomId
+        ? await deps.room.send({ ...common, groupId: roomId, replyToId: replyTo?.id })
+        : await deps.send({ ...common, botId: agentId!, replyTo, personPresent: true, trigger: { kind: "owner" }, followUp: "queue" });
+      if ("message" in receipt && receipt.message) row.messageId = receipt.message.id;
+      return "queued" in receipt && receipt.queued;
+    } catch (error) {
+      if (!store.messagesFor(threadId).some(m => m.sendId === sendId)) {
+        if (input.path) deleteAttachment(input.path);
+        account.deliveries = account.deliveries.filter(r => r !== row);
+      }
+      throw error;
+    }
+  }
+
   async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons) {
     const target = chat.target!;
     const { agentId, roomId, threadId } = target;
     const entry = targets().find(t => t.id === (agentId ?? roomId))!;
-    const title = entry.threads.find(t => t.id === threadId)?.title ?? "";
+    const title = telegramThreadTitle(entry.name, entry.threads.find(t => t.id === threadId)?.title ?? "");
     const current = () => {
-      const path = store.activePath(threadId);
-      const latest = path.findLast(m => m.role === "user" && m.kind === "text" && !m.automated);
-      const after = latest ? path.slice(path.indexOf(latest) + 1) : [];
-      const waiting = after.some(m => m.card?.requestId && !m.card.answered && !m.card.expired && !m.card.dismissed);
-      const state = waiting ? "等待你确认" : deps.busy(target) ? "正在执行" : latest?.requestCancelled ? "已停止"
-        : after.some(m => m.turnSucceeded === false) ? "上次任务失败" : latest?.requestPending ? "等待接续" : "当前空闲";
-      return [entry.name + " · " + title, state].join("\n");
+      const { source, waiting, stopped, failed, error } = telegramRequest(store.activePath(threadId));
+      const state = waiting ? "等待你确认" : deps.busy(target) ? "正在执行" : stopped ? "已停止"
+        : failed ? telegramFailure(error) : source?.requestPending ? "等待接续" : "当前空闲";
+      const label = title === entry.name ? entry.name : entry.name + " · " + title;
+      return [label, state].join("\n");
     };
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group);
     if (cmd === "status") return current();
@@ -130,7 +159,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     if (cmd === "apply" || cmd === "retry") {
       if (deps.busy(target)) return "请等待当前任务结束，或先使用 /stop。";
       const path = store.activePath(threadId);
-      const source = path.findLast(m => m.role === "user" && m.kind === "text" && !m.automated && !m.from && !m.aside && !m.peerAsk);
+      const { source, waiting, stopped, failed } = telegramRequest(path);
       if (!source || source.via || source.at < chat.since || !source.text) return "没有可重试的当前请求。";
       const quoted = message.reply_to_message;
       if (cmd === "apply" && source.text.includes("<attached-")) return "带附件的消息请重新发送，原文件保留在会话中。";
@@ -138,13 +167,14 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         !account.deliveries.some(row => row.kind === "inbound" && deliveredTo(chat, row) && row.telegramId === quoted.message_id && row.messageId === source.id))) {
         return "请回复本会话最近一条由你发送的私聊文字消息。房间消息请直接更正。";
       }
-      if (cmd === "retry" && source.requestPending && !source.requestCancelled) return "请求仍在等待处理，请先查询 /status。";
-      if (cmd === "retry" && !source.requestCancelled && source.turnSucceeded !== false &&
-        !path.slice(path.indexOf(source) + 1).some(m => m.turnSucceeded === false || m.stoppedBy)) {
+      if (cmd === "retry" && (waiting || (source.requestPending && !stopped))) return "请求仍在等待处理，请先查询 /status。";
+      if (cmd === "retry" && !stopped && !failed) {
         return "未确认上次请求失败或停止，未重复执行。";
       }
       if (roomId) {
-        await deps.room.send({ groupId: roomId, threadId, sender, text: source.text, sendId, replyToId: source.replyToId });
+        const replyTo = source.replyToId ? path.find(m => m.id === source.replyToId) : undefined;
+        const queued = await submit(account, chat, { telegramId: message.message_id, sendId, sender, text: source.text, replyTo });
+        if (queued) return "重试已加入原会话队列。";
       } else {
         const text = cmd === "apply" ? withoutAttachmentTags(quoted!.text!) : source.text;
         const original = account.deliveries.find(row => row.kind === "inbound" && row.messageId === source.id && deliveredTo(chat, row));
@@ -170,20 +200,52 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       return (chat.notify ? "已开启" : "已关闭") + (chat.group ? "当前会话通知" : "助手通知");
     }
     if (cmd === "agents" || cmd === "agent") {
+      const all = targets();
       if (chat.group) {
-        for (const t of targets()) {
-          const topic = account.chats.find(c => c.chatId === chat.chatId && c.topicId && (c.target?.agentId ?? c.target?.roomId) === t.id);
-          if (topic) buttons.push([{ text: t.name, url: "https://t.me/c/" + String(chat.chatId).slice(4) + "/" + topic.topicId }]);
+        for (const c of account.chats) {
+          if (c.chatId !== chat.chatId || !c.target) continue;
+          const url = telegramChatLink(c);
+          const t = all.find(t => t.id === (c.target?.agentId ?? c.target?.roomId));
+          if (url && t) buttons.push([{ text: t.room ? t.name + " · 讨论" : t.name, url }]);
         }
-        return buttons.length ? "点选话题，继续对应的 Web 会话。" : "在团队话题用 @成员 指定助手。";
+        const room = account.chats.find(c => c.chatId === chat.chatId && !c.topicId)?.target?.roomId;
+        const members = all.find(t => t.id === room)?.memberIds ?? [];
+        const names = members.flatMap(id => all.find(t => t.id === id)?.name ?? []);
+        if (names.length && buttons.length <= 1) {
+          return "本群可点名 " + names.length + " 位成员，输入 @成员名 和问题，或直接回复成员的消息。\n" + names.join("、");
+        }
+        return buttons.length ? "选择当前团队的讨论或助手话题。" : "在团队讨论中用 @成员 指定助手。";
       }
-      const agents = targets().filter(t => !t.room);
+      const agents = all.filter(t => !t.room);
       const matches = agents.filter(t => t.name === args.join(" ") || t.id === args[0]);
       if (cmd === "agents" || matches.length !== 1) {
-        for (let i = 0; i < agents.length; i += 2) {
-          buttons.push(agents.slice(i, i + 2).map(t => button(chat, t.name, "agent " + t.id)));
+        const manager = accounts.find(a => a.id === account.managedBy && a.ownerId === account.ownerId) ?? account;
+        const sections = [...new Set(agents.flatMap(t => t.section ? [t.section] : []))];
+        const key = (name: string) => fingerprint(name).slice(0, 12);
+        const selected = cmd === "agents" && sections.find(name => key(name) === args[0]);
+        const rooms = manager.chats.filter(c => c.target?.roomId && !c.topicId &&
+          all.some(t => t.id === c.target?.roomId && (t.section || "") === (selected || "")));
+        for (const t of agents.filter(t => (t.section || "") === (selected || ""))) {
+          const topic = selected && manager.chats.find(c => c.topicId && c.target?.agentId === t.id && rooms.some(r => r.chatId === c.chatId));
+          const url = topic && telegramChatLink(topic);
+          if (url) {
+            buttons.push([{ text: t.name + " · 话题", url }]);
+            continue;
+          }
+          const member = accounts.find(a => a.enabled && a.ownerId === account.ownerId && a.agentId === t.id &&
+            (a === manager || a.managedBy === manager.id));
+          buttons.push([member && member !== account ? { text: t.name, url: "https://t.me/" + member.username } : button(chat, t.name, "agent " + t.id)]);
         }
-        return "点选助手，或发送 /agent 名称。";
+        if (!selected) {
+          for (const name of sections) buttons.push([button(chat, name, "agents " + key(name))]);
+        }
+        for (const c of rooms) {
+          const url = telegramChatLink(c);
+          const room = all.find(t => t.id === c.target?.roomId);
+          if (url && room) buttons.push([{ text: "进入 " + room.name + " 讨论", url }]);
+        }
+        if (selected) buttons.push([button(chat, "返回团队目录", "agents")]);
+        return selected ? selected + " · 选择成员话题或团队讨论。如需私聊，发送 /agent 名称。" : "选择助手或团队，也可发送 /agent 名称。";
       }
       const agent = matches[0]!;
       if (agentId === agent.id) return current();
@@ -199,7 +261,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         const page = Math.min(Math.max(0, Math.ceil(threads.length / 8) - 1), Math.max(0, parseInt(args[0] ?? "", 10) || 0));
         const pageThreads = threads.slice(page * 8, page * 8 + 8);
         for (const t of pageThreads) {
-          buttons.push([button(chat, (t.id === threadId ? "✓ " : "") + t.title.slice(0, 40) + " · " + t.id.slice(0, 6), "thread " + t.id)]);
+          buttons.push([button(chat, (t.id === threadId ? "✓ " : "") + telegramThreadTitle(entry.name, t.title).slice(0, 40) + " · " + t.id.slice(0, 6), "thread " + t.id)]);
         }
         const nav = [];
         if (page) nav.push(button(chat, "上一页", "threads " + (page - 1)));
@@ -225,19 +287,25 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     if (!message?.from || message.from.is_bot || message.sender_chat ||
       !["private", "supergroup", "group"].includes(message.chat.type) || (message.edit_date ?? message.date) < account.since) return;
     const group = message.chat.type !== "private";
+    // 群中只有主 Bot 接收指令，成员 Bot 负责自己的私聊和团队内发言。
+    if (group && account.managedBy) return;
     if (query) {
       const chat = account.chats.find(c => c.chatId === message.chat.id &&
         c.topicId === (message.is_topic_message ? message.message_thread_id : undefined));
       const action = query.data.slice(13);
       const valid = query.from.id === account.ownerId && query.message.from?.id === account.id && chat?.target &&
-        query.data.startsWith(menuKey(chat) + ":") && /^(status|agents|agent [\w-]+|model|notify (on|off)|threads( \d+)?|thread [\w-]+)$/.test(action);
+        query.data.startsWith(menuKey(chat) + ":") && /^(status|agents( [a-f0-9]{12})?|agent [\w-]+|model|notify (on|off)|threads( \d+)?|thread [\w-]+)$/.test(action);
       await api.answer(query.id, valid ? undefined : "菜单已失效，请重新发送 /help。").catch(() => {});
       if (!valid) return;
     }
     let text = query ? "/" + query.data.slice(13) : (message.text ?? message.caption ?? "").trim();
     const match = text.match(/^\/(\w+)(?:@(\w+))?(?:\s|$)/);
     let cmd = match?.[1]?.toLowerCase();
-    if (match?.[2] && match[2].toLowerCase() !== account.username.toLowerCase()) return;
+    const childHere = (a: Account) => group && a.managedBy === account.id && a.ownerId === account.ownerId &&
+      a.enabled && a.memberChats?.includes(message.chat.id);
+    const addressedTo = match?.[2]?.toLowerCase();
+    const memberBot = addressedTo && accounts.find(a => childHere(a) && a.username.toLowerCase() === addressedTo);
+    if (addressedTo && addressedTo !== account.username.toLowerCase() && !memberBot) return;
     if (!account.ownerId) {
       if (!group && cmd === "start") account.candidate = { id: message.from.id, name: message.from.first_name };
       return;
@@ -254,10 +322,12 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       account.chats.push(chat);
     }
     const peers = accounts.filter(a => a.enabled && a.ownerId === account.ownerId && a.chats.some(c => c.target && sameTelegramChat(c, addr)));
-    const named = accounts.find(a => a.enabled && a.ownerId === account.ownerId && new RegExp("(?:^|\\s|/)@" + a.username + "(?=\\s|$|[，,。:：])", "i").test(text));
+    // /ask@成员Bot 的收件人写在命令里，去掉命令后仍要保留点名。
+    const named = (cmd === "ask" && memberBot) || accounts.find(a => a.enabled && a.ownerId === account.ownerId &&
+      new RegExp("(?:^|\\s|/)@" + a.username + "(?=\\s|$|[，,。:：])", "i").test(text));
     if (group && !query && !match?.[2]) {
       const picked = resolveMentions(text, store.bots).bots[0];
-      const addressed = named ?? peers.find(a => a.agentId === picked?.id)
+      const addressed = (named?.managedBy === account.id ? account : named) ?? peers.find(a => a.agentId === picked?.id)
         ?? peers.find(a => a.id === message.reply_to_message?.from?.id) ?? peers[0];
       if (addressed && addressed !== account) return;
     }
@@ -334,10 +404,14 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       if (named && (group || named === account)) text = text.replace(new RegExp("@" + named.username + "\\b", "i"), "").trim();
       let mentions: string[] | undefined;
       const members = store.bots.filter(b => roomId ? store.group(roomId)?.memberIds.includes(b.id) : b.id === agentId);
+      if (group && named?.managedBy && (!childHere(named) || !members.some(b => b.id === named.agentId))) {
+        throw new TelegramError("该助手不在当前会话，请从 /agents 选择对应话题。");
+      }
       const selected = resolveMentions(text, members);
       if (selected.ambiguous.length || (/^@\S+/.test(text) && !selected.bots.length)) {
         throw new TelegramError("请选择可用助手：" + members.map(b => b.name).join("、"));
       }
+      if (!text && !message.photo?.length && !message.document && !message.voice && !message.audio && !message.video) return;
       if (roomId) {
         const direct = named && members.find(b => b.id === named.agentId);
         const replied = replyTo?.role === "bot" && replyTo.from ? members.find(b => b.id === replyTo.from!.botId) : undefined;
@@ -347,30 +421,13 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           mentions = [chosen.id];
         }
       }
-      if (!text && !message.photo?.length && !message.document && !message.voice && !message.audio && !message.video) return;
       const input = await telegramInput(api, message, text);
       if (!accounts.includes(account) || !account.chats.includes(chat) || chat.target !== target || !account.enabled) {
         if (input.path) deleteAttachment(input.path);
         return;
       }
-      const row: Delivery = original ?? { ...addr, key: sendId, threadId, messageId: sendId, version: sendId,
-        part: 0, kind: "inbound", status: "sent", telegramId: message.message_id };
-      if (!original) account.deliveries.push(row);
-      save();
-      try {
-        if (messageTextRefusal(input.text)) throw new TelegramError("消息过长，请分段发送。");
-        const common = { text: input.text, threadId, sendId, sender, mentions };
-        const receipt = roomId
-          ? await deps.room.send({ ...common, groupId: roomId, replyToId: replyTo?.id })
-          : await deps.send({ ...common, botId: agentId!, replyTo, personPresent: true, trigger: { kind: "owner" }, followUp: "queue" });
-        if ("message" in receipt && receipt.message) row.messageId = receipt.message.id;
-        if ("queued" in receipt && receipt.queued) say("已加入原会话队列。");
-      } catch (error) {
-        if (!store.messagesFor(threadId).some(m => m.sendId === sendId)) {
-          if (input.path) deleteAttachment(input.path);
-          account.deliveries = account.deliveries.filter(r => r !== row);
-        }
-        throw error;
+      if (await submit(account, chat, { telegramId: message.message_id, sendId, sender, ...input, replyTo, mentions, original })) {
+        say("已加入原会话队列。");
       }
     } catch (error) {
       if (error instanceof TelegramError && (error.retryMs || error.code === 0)) throw error;

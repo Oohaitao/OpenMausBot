@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { sameTelegramChat, type TelegramAction, type TelegramState, type TelegramStatus } from "../../shared/telegram.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
-import { telegramApi, TelegramError, telegramProblem, telegramToken, type TelegramApi } from "../telegram-api.ts";
+import { telegramApi, TelegramError, telegramProblem, telegramToken, type TelegramApi, type TelegramUpdate } from "../telegram-api.ts";
 import { telegramOutbox } from "../telegram-outbox.ts";
 import { telegramStore, type Account } from "../telegram-store.ts";
 import { telegramInbox, type TelegramTasks } from "./telegram-inbox.ts";
@@ -67,6 +67,25 @@ export function createTelegramHost(deps: TelegramTasks & {
     out.stop(account);
   }
 
+  async function managedBot(manager: Account, api: TelegramApi, { user, bot }: NonNullable<TelegramUpdate["managed_bot"]>) {
+    if (!manager.ownerId || manager.managedBy || !bot.is_bot || bot.id === manager.id) return;
+    const child = accounts.find(a => a.id === bot.id);
+    if (child && child.managedBy !== manager.id) return;
+    if (user.is_bot || manager.ownerId !== user.id) {
+      if (child) {
+        pause(child);
+        child.enabled = false;
+      }
+      return;
+    }
+    const matches = inbox.targets().filter(t => !t.room && t.name === bot.first_name);
+    const agentId = child?.agentId ?? (matches.length === 1 && matches[0]!.id);
+    if (!agentId || agentId === manager.agentId || accounts.some(a => a !== child && a.managedBy === manager.id && a.agentId === agentId)) return;
+    const token = await api.managedToken(bot.id);
+    if (token === child?.token || running.get(manager)?.api !== api) return;
+    await change({ action: "connect", id: child?.id, token, ownerId: manager.ownerId, agentId, web: manager.web }, manager.id);
+  }
+
   async function listen(account: Account) {
     if (!started || !account.enabled || running.has(account) || storageError || !deps.available()) return;
     const abort = new AbortController();
@@ -92,7 +111,22 @@ export function createTelegramHost(deps: TelegramTasks & {
         for (const update of updates) {
           if (update.update_id < account.offset) continue;
           if (abort.signal.aborted || !deps.available()) return;
-          await inbox.receive(account, api, update);
+          if (update.managed_bot) {
+            try {
+              await managedBot(account, api, update.managed_bot);
+            } catch (error) {
+              if (!(error instanceof TelegramError) || error.retryMs || error.code === 0) throw error;
+              const owner = account.chats.find(c => !c.group && c.chatId === account.ownerId);
+              if (owner) out.note(account, owner, "managed-" + update.update_id, "成员账号连接失败。" + telegramProblem(error));
+            }
+          } else if (update.my_chat_member && account.managedBy) {
+            const { chat, new_chat_member: member } = update.my_chat_member;
+            const joined = ["member", "administrator", "creator"].includes(member.status) || member.is_member;
+            if (chat.id < 0) {
+              account.memberChats = (account.memberChats ?? []).filter(id => id !== chat.id);
+              if (joined) account.memberChats.push(chat.id);
+            }
+          } else await inbox.receive(account, api, update);
           if (abort.signal.aborted) break;
           account.offset = update.update_id + 1;
           account.receivedAt = Date.now();
@@ -129,10 +163,10 @@ export function createTelegramHost(deps: TelegramTasks & {
       connections: accounts.map(a => {
         const live = running.get(a);
         return {
-          id: a.id, username: a.username, ownerId: a.ownerId, candidate: a.candidate,
+          id: a.id, username: a.username, managedBy: a.managedBy, ownerId: a.ownerId, candidate: a.candidate,
           agentId: a.agentId, enabled: a.enabled, receivedAt: a.receivedAt, deliveredAt: a.deliveredAt,
           state: live?.state ?? "off", error: live?.error,
-          chats: a.chats.map(({ chatId, topicId, title, group, forum, target, notify }) => ({ chatId, topicId, title, group, forum, target, notify })),
+          chats: a.chats.map(({ chatId, topicId, title, group, forum, entryId, target, notify }) => ({ chatId, topicId, title, group, forum, entryId, target, notify })),
           issues: a.deliveries.filter(r => r.status === "failed" || r.status === "unknown").map(r => ({
             key: r.key, chat: a.chats.find(c => sameTelegramChat(c, r))?.title ?? "会话已解除",
             detail: r.error ?? "投递未完成", unknown: r.status === "unknown", retry: r.kind !== "progress",
@@ -142,7 +176,7 @@ export function createTelegramHost(deps: TelegramTasks & {
     };
   }
 
-  async function change(action: TelegramAction) {
+  async function change(action: TelegramAction, managedBy?: number) {
     if (storageError) throw new TelegramError(storageError);
     let account = accounts.find(a => a.id === action.id);
     if (action.action === "connect" || action.action === "settings") {
@@ -158,7 +192,7 @@ export function createTelegramHost(deps: TelegramTasks & {
         if (action.id && (!account || account.id !== me.id)) throw new TelegramError("替换 Token 必须属于原 Bot。其他 Bot 请单独添加。");
         if (!account && accounts.some(a => a.id === me.id)) throw new TelegramError("这个 Bot 已连接，请在原连接中替换 Token。");
         if (!account) {
-          account = { id: me.id, username: me.username, token: token.data, agentId: action.agentId, web,
+          account = { id: me.id, username: me.username, managedBy, token: token.data, agentId: action.agentId, web,
             offset: 0, since: Math.floor(Date.now() / 1000), enabled: true, chats: [], deliveries: [] };
           accounts.push(account);
         } else account.token = token.data;
@@ -196,10 +230,11 @@ export function createTelegramHost(deps: TelegramTasks & {
       if (account.chats.some(c => c.chatId === group.chatId && c.topicId && (c.target?.agentId ?? c.target?.roomId) === target.id)) {
         throw new TelegramError("该助手或房间已经有话题。");
       }
+      if (action.threadId && !target.threads.some(t => t.id === action.threadId)) throw new TelegramError("会话不存在或已归档。");
       const topicId = await live.api.createTopic(group.chatId, target.name);
       const chat = { chatId: group.chatId, topicId, group: true, title: group.title + " · " + target.name, since: Date.now() };
       account.chats.push(chat);
-      inbox.bind(account, chat, { ...(target.room ? { roomId: target.id } : { agentId: target.id }), threadId: "" });
+      inbox.bind(account, chat, { ...(target.room ? { roomId: target.id } : { agentId: target.id }), threadId: action.threadId ?? "" });
       return;
     } else if (action.action === "bind") {
       const chat = account.chats.find(c => sameTelegramChat(c, action));

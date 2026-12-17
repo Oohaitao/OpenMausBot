@@ -19,6 +19,7 @@ export interface Delivery {
   kind: "text" | "file" | "remove" | "inbound" | "progress" | "notice";
   status: "pending" | "sending" | "sent" | "failed" | "unknown";
   telegramId?: number;
+  sentBy?: number;
   error?: string;
   nextAt?: number;
   // Only transient status and notification lines lack a stored message to reconstruct them from.
@@ -33,6 +34,7 @@ export interface Account extends Omit<TelegramConnection, "state" | "error" | "i
   web: string;
   chats: (TelegramChat & { since: number; latestAt?: number; lastThread?: Record<string, string>; sharedThreads?: string[] })[];
   deliveries: Delivery[];
+  memberChats?: number[];
   lastCommand?: number;
   limitedUntil?: number;
 }

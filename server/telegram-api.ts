@@ -14,7 +14,17 @@ const message = z.object({
 export type TelegramMessage = z.infer<typeof message>;
 export type TelegramButtons = ({ text: string; callback_data: string } | { text: string; url: string })[][];
 const callback = z.object({ id: z.string(), from: person, data: z.string(), message });
-const update = z.object({ callback_query: callback.optional().catch(undefined), update_id: z.number().int(), message: message.optional().catch(undefined), edited_message: message.optional().catch(undefined) });
+const update = z.object({
+  managed_bot: z.object({ user: person, bot: person }).optional().catch(undefined),
+  my_chat_member: z.object({
+    chat: z.object({ id: z.number().int() }),
+    new_chat_member: z.object({ status: z.string(), is_member: z.boolean().optional() }),
+  }).optional().catch(undefined),
+  update_id: z.number().int(),
+  callback_query: callback.optional().catch(undefined),
+  message: message.optional().catch(undefined),
+  edited_message: message.optional().catch(undefined),
+});
 export type TelegramUpdate = z.infer<typeof update>;
 export class TelegramError extends Error {
   readonly code: number;
@@ -89,9 +99,12 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
       }
       return bot;
     },
+    async managedToken(userId: number) {
+      return telegramToken.parse(await call("getManagedBotToken", { user_id: userId }));
+    },
     async poll(offset: number) {
       return z.array(update).parse(await call("getUpdates", {
-        offset, timeout: 30, limit: 20, allowed_updates: ["message", "edited_message", "callback_query"],
+        offset, timeout: 30, limit: 20, allowed_updates: ["message", "edited_message", "callback_query", "managed_bot", "my_chat_member"],
       }, 45_000));
     },
     async answer(id: string, text?: string) {
