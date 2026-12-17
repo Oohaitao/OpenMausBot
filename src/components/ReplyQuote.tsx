@@ -6,6 +6,14 @@ import { replyAuthor, replySnippet } from "@/lib/replies";
 import { t } from "@/lib/i18n";
 import type { Message } from "@/state/store";
 
+function quotePreview(message: Message) {
+  const words = replySnippet(peerLine(message)?.body ?? message.text ?? "");
+  if (words) return words;
+  return message.attachments?.map(file =>
+    file.kind === "file" ? file.name : file.kind === "image" ? t("chat.reply.image") : t("chat.reply.file")
+  ).join(", ");
+}
+
 export function ReplyQuote({
   message,
   fallbackName,
@@ -25,7 +33,7 @@ export function ReplyQuote({
       <Reply size={compact ? 14 : 15} aria-hidden="true" className="shrink-0 rtl:-scale-x-100" />
       <span className="sr-only">{t("chat.reply.replyingTo", { name })}: </span>
       <span aria-hidden="true" className="shrink-0 font-medium text-ink">{name}</span>
-      <span dir="auto" className="min-w-0 flex-1 truncate">{replySnippet(peerLine(message)?.body ?? message.text ?? "")}</span>
+      <span dir="auto" className="min-w-0 flex-1 truncate">{quotePreview(message)}</span>
     </>
   );
   return (
@@ -59,7 +67,7 @@ export function ComposerReplyStrip({
   onClear?: () => void;
 }) {
   const who = t("chat.reply.replyingTo", { name: replyAuthor(message, fallbackName) });
-  const excerpt = replySnippet(peerLine(message)?.body ?? message.text ?? "");
+  const excerpt = quotePreview(message);
   return (
     <div
       role="group"

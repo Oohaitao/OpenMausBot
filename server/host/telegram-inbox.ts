@@ -46,7 +46,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       })),
       ...store.groups.filter(g => !g.dm).map(g => ({
         id: g.id, name: g.name, room: true, section: g.section, memberIds: g.memberIds,
-        threads: store.groupTasks(g.id).filter(t => !t.archivedAt && !t.closedAt)
+        threads: store.groupTasks(g.id).filter(t => !t.archivedAt)
           .map(t => ({ id: t.threadId, title: t.title || "未命名话题" })),
       })),
     ];

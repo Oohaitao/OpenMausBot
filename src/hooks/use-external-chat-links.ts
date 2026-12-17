@@ -35,6 +35,11 @@ export function useExternalChatLinks(source: ExternalLinkSource, dispatch: (acti
   useEffect(() => {
     if (!link || !hydrated) return;
     const state = readState(source);
+    // 会话列表和显示配置并行加载。房间链接要等配置确定该打开讨论面板还是单线程视图。
+    if (!state.config) {
+      const owner = parseThreadRefUrl(link)?.botId;
+      if (owner && state.groups.some(group => !group.dm && group.id === owner)) return;
+    }
     setLink(null);
     if (state.appSettingsOpen) dispatch({ type: "toggleAppSettings", open: false });
     if (state.shortcutsOpen) dispatch({ type: "toggleShortcuts", open: false });

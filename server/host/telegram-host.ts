@@ -52,7 +52,7 @@ export function createTelegramHost(deps: TelegramTasks & {
       if (!t) return false;
       if (t.roomId) {
         const task = deps.store.groupTaskByThread(t.roomId, t.threadId);
-        return !!task && !task.archivedAt && !task.closedAt && !deps.store.group(t.roomId)?.dm;
+        return !!task && !task.archivedAt && !deps.store.group(t.roomId)?.dm;
       }
       const bot = t.agentId && deps.store.bot(t.agentId);
       const task = bot && deps.store.taskByThread(bot.id, t.threadId);

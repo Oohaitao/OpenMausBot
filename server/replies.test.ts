@@ -76,6 +76,17 @@ describe("flat replies", () => {
     expect(prompt).toContain("Current message:\nPlease clarify");
   });
 
+  it("keeps an attachment-only reply linked to its message and quotes the file name without the server path", () => {
+    const file = message({ text: "", attachments: [{ kind: "file", name: "checklist.md", mime: "text/markdown", path: "/private/a.md" }] });
+    const target = replyTargetIn([file], file.id);
+    expect(target?.id).toBe(file.id);
+    const prompt = promptWithReply("Which items?", target);
+    expect(prompt).toContain("checklist.md");
+    expect(prompt).not.toContain("/private/");
+    const question = message({ id: "m2", role: "user", text: "Which items?", replyToId: file.id });
+    expect(transcriptText(question, new Map([[file.id, file]]))).toContain("checklist.md");
+  });
+
   it("serializes the relationship without changing branch ancestry", () => {
     const target = message();
     const reply = message({ id: "m2", role: "user", text: "Why?", replyToId: target.id });
