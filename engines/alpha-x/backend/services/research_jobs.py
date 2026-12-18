@@ -401,11 +401,11 @@ def submit_equity_autonomous(owner, account, request_key):
 
 
 def equity_job(owner, account, job_id=None, **filters):
+    if job_id is None:
+        from services.strategy_research_history import list_research_jobs
+        return list_research_jobs(owner, account, equity=True, **filters)
     with read_engine().connect() as connection:
         require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
-        if job_id is None:
-            from services.strategy_research_history import list_research_jobs
-            return list_research_jobs(owner, account, equity=True, **filters)
         job = connection.execute(text("""
             SELECT id, state, request, result, error_code, created_at, finished_at
             FROM adaptive_strategy_research_jobs
@@ -414,7 +414,9 @@ def equity_job(owner, account, job_id=None, **filters):
     if job is None:
         raise HTTPException(404, 'Equity research job not found')
     from services.research_math import summary
-    return {**dict(job), 'math_evidence': summary((job['result'] or {}).get('report') or {})}
+    from services.strategy_research_history import failure_hint
+    return {**dict(job), 'next_action':failure_hint(job['error_code']),
+            'math_evidence': summary((job['result'] or {}).get('report') or {})}
 
 
 def _dispatch_reflection_holdout(owner, account, holdout_id):

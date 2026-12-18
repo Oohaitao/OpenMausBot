@@ -153,6 +153,7 @@ def market_risk_overview(owner, market_type=None, account_id=None):
     from services.canonical_market.realtime_cache import instrument_cache_key,read_cache
     from services.canonical_market.source import instrument_catalog
     from services.trading_plans.position_kernel import decimal
+    from services.trading_engines.live_journal import UNRESOLVED
 
     now=int(time.time())
     with read_engine().connect() as connection:
@@ -189,6 +190,15 @@ def market_risk_overview(owner, market_type=None, account_id=None):
             SELECT account_id,id,symbol,instrument_id,quantity,avg_cost
             FROM positions WHERE account_id=ANY(:ids) AND quantity<>0 ORDER BY account_id,id
         """),{'ids':ids}).mappings()]
+        outstanding = {r.account_id:r for r in connection.execute(text("""
+            SELECT account_id, count(*) AS unresolved,
+                count(*) FILTER (WHERE payload->>'parent_id' IS NULL
+                    AND coalesce(payload#>>'{reconciliation,protected}',payload#>>'{exchange_result,protected}','') <> 'true'
+                    AND CAST(coalesce(payload#>>'{reconciliation,filled_quantity}',
+                        payload#>>'{exchange_result,filled_quantity}') AS numeric)>0) AS protection_to_check
+            FROM adaptive_execution_journal
+            WHERE account_id=ANY(:ids) AND state=ANY(:states) GROUP BY account_id
+        """),{'ids':ids,'states':sorted(UNRESOLVED)}).mappings()}
     by_id={a['id']:a for a in accounts}
     identities={}
     for b in bindings:
@@ -224,12 +234,15 @@ def market_risk_overview(owner, market_type=None, account_id=None):
                         usd=str(abs(decimal(p['quantity']))*decimal(price)*decimal(fx))
             facts.append({'instrument_id':p['instrument_id'],'symbol':p['symbol'],
                           'quantity':str(p['quantity']),'gross_notional_usd':usd})
+        pending = outstanding.get(a['id'])
         result={'account_id':a['id'],'name':a['name'],'market_type':a['market_type'],
+                'unresolved_intents':pending.unresolved if pending else 0,
+                'protection_to_check':pending.protection_to_check if pending else 0,
                 'execution_mode':a['execution_mode'],'ledger_currency':a['ledger_currency'],
                 'ledger_cash':str(a['current_cash']) if a['market_type']=='CRYPTO' and a['current_cash'] is not None else None,
                 'ledger_frozen_cash':str(a['frozen_cash']) if a['market_type']=='CRYPTO' and a['frozen_cash'] is not None else None,
                 'ledger_equity':str(a['total_assets']) if a['market_type']=='CRYPTO' and a['total_assets'] is not None else None,
-                'ledger_observed_at':ts,'ledger_stale':ts is None or now-ts>120,
+                'ledger_observed_at':ts,'ledger_stale':ts is None or not 0<=now-ts<=120,
                 'ledger_positions':facts,
                 'ledger_position_notional_usd':str(sum((decimal(f['gross_notional_usd']) for f in facts),decimal(0))) if facts and all(f['gross_notional_usd'] is not None for f in facts) else None,
                 'shared_collateral':any(a['id'] in g['account_ids'] for g in groups),

@@ -1,4 +1,4 @@
-import { HistoryPane, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
+import { HistoryPane, ResearchNextAction, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
 import { useRecordPage } from "./record-navigation";
 import { useState, type FormEvent } from "react";
 import { RotateCw } from "lucide-react";
@@ -582,7 +582,7 @@ function researchError(value: string, chinese: boolean) {
     RESEARCH_WINDOW_EVIDENCE_REQUIRED: "等待研究窗口的真实数据。",
     EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT: "研究时间与已保留的样本外窗口重叠。",
   };
-  return Object.entries(messages).find(([key]) => value.includes(key))?.[1] ?? value;
+  return Object.entries(messages).find(([key]) => value.includes(key))?.[1] ?? formatQuantState(value);
 }
 
 function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
@@ -638,7 +638,9 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
     {shown.length > 0 && <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">{shown.map(([key, value]) => <div key={key} className="rounded-md border border-hairline p-2 text-xs"><dt className="text-ink-secondary">{chinese ? metricLabels[key] : key}</dt><dd className="mt-1 font-semibold tabular-nums">{Number(value).toLocaleString(undefined, {maximumFractionDigits: 4})}</dd></div>)}</dl>}
     {mathEvidence && <ResearchEvidence evidence={mathEvidence} />}
     {typeof request.research_goal === "string" && <p className="text-sm">{request.research_goal}</p>}
-    {Boolean(data.error_code || report.reason) && <p role="alert" className="text-sm text-danger">{researchError(String(data.error_code ?? report.reason), chinese)}</p>}
+    {Boolean(data.error_code || report.reason) && <p role="alert" className="text-sm text-danger">{researchError(String(data.error_code ?? report.reason), chinese)}
+      {data.error_code && chinese ? <small className="block break-all text-ink-secondary" translate="no">{String(data.error_code)}</small> : null}</p>}
+    <ResearchNextAction code={String(data.error_code??"")} hint={String(data.next_action??"")}/>
   </div>;
 }
 

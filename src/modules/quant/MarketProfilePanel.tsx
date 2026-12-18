@@ -44,7 +44,7 @@ type Recent = Partial<Record<ProfileRole,{at:number;status:string;origin:string;
     factor?:{exchange:string;symbol:string;period:string;timestamp:number}};
 };
 
-const selectionSource=(source?:string)=>({default:"系统默认",inherited:"继承账户",saved:"角色设置"}[source??""]??"来源未记录");
+export const selectionSource=(source?:string)=>({default:"系统默认",inherited:"继承账户",saved:"角色设置",legacy_default:"与旧版默认配置一致"}[source??""]??"来源未记录");
 const periodText=(values?:Record<string,number>)=>Object.entries(values??{}).map(([tf,n])=>tf+" × "+n).join("，")||"未记录";
 const selectionRevision=(selection:CurrentSelection)=>selection.account_revision??selection.revision;
 
@@ -124,6 +124,7 @@ export function MarketProfilePanel({account,snapshot}:{account:number;snapshot?:
         <p>{dispatch.mode==="SHADOW"?"独立风险检查 · "+(dispatch.risk_native?"本机":"原调度端")+" · "+
           (dispatch.risk_ready===true?"已有有效回执":dispatch.risk_ready===false?"未就绪或已过期":"未见有效回执")+" · "+observed(dispatch.risk_at):"实盘风险状态请查看系统设置。"}</p>
       </details>}
+      {!latest && <p role="status">正在核对最近请求与调度记录…</p>}
       {latest?.error && <p role="alert">{latest.error}</p>}
       {latest?.data && (role?[role]:["analysis","decision"] as const).map(r=>
         <ProfileStatus key={r} role={r} latest={latest.data!}/>)}

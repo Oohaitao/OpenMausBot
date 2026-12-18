@@ -19,7 +19,7 @@ type Chat = Account["chats"][number];
 export interface TelegramTasks {
   store: Store;
   claim(): () => void;
-  workspace?(target: TelegramTarget, group: boolean, symbol?: string): Promise<{ text: string; href?: string } | undefined>;
+  workspace?(target: TelegramTarget, group: boolean, symbol?: string, recordRef?: string): Promise<{ text: string; href?: string; risk?: boolean } | undefined>;
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
   room: RoomMessages;
   busy(target: TelegramTarget): boolean;
@@ -133,7 +133,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     }
   }
 
-  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons) {
+  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons, recordRef?: string) {
     const target = chat.target!;
     const { agentId, roomId, threadId } = target;
     const entry = targets().find(t => t.id === (agentId ?? roomId))!;
@@ -147,7 +147,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     };
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group);
     if (cmd === "records") {
-      const result = await deps.workspace?.(target, chat.group, args.join(" "));
+      const result = await deps.workspace?.(target, chat.group, args.join(" "), recordRef);
       if (!result) return "请在已绑定的交易团队、交易助手或总管私聊中查询。";
       if (result.href) {
         const link = new URL(result.href, account.web);
@@ -178,6 +178,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       }
       const pending = results.filter(row => row.status === "pending" || row.status === "sending").length;
       const summary = await deps.workspace?.(target, chat.group);
+      if (summary?.risk) buttons.push([{ text: "核对资金与风控", url: new URL("#quant/settings?section=risk",account.web).href }]);
       if (summary?.href) {
         buttons.push([{ text: "查看系统日志", url: new URL(summary.href, account.web).href },
           { text: "打开 Web 原会话", url: telegramThreadLink(account, target) }]);
@@ -416,10 +417,23 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           "编辑不会重跑任务。如需更正最近一条文字请求，请在任务结束后回复该消息并发送 /apply。");
         return;
       }
+      let recordRef: string | undefined;
+      if (!cmd && !original && !message.caption && /^(?:(?:这次|当时|刚才)?(?:两个|两位)?智能体(?:分别)?看了什么|上次更新是什么时候|(?:这次)?(?:输入|输出|一共)?用了多少\s*Tokens?)[？?。]?$/i.test(text)) {
+        const replyId = message.reply_to_message?.message_id;
+        const prior = rows.findLast(row => replyId ? row.telegramId === replyId : row.kind !== "progress");
+        if (prior?.recordRef && prior.status === "sent") {
+          recordRef = prior.recordRef;
+          cmd = "records";
+        }
+      }
       if (!cmd && !original && !message.caption && !message.reply_to_message) {
-        const query = text.match(/^(?:刚才|刚刚|今天|最近)?\s*([a-z0-9][a-z0-9:._/-]{0,47})\s*(?:今天|刚才|最近)?\s*(?:为什么|为何|怎么)(?:没|没有)(?:开仓|买入|下单|行动|交易)[？?。]?$/i);
-        if (query) { cmd = "records"; text = "/records " + query[1] + (text.includes("今天") ? " 今天" : ""); }
-        if (/^(?:今天|现在|目前)?(?:有)?哪些任务(?:卡住|阻塞|失败)(?:了)?[？?。]?$/.test(text)) cmd = "status";
+        const query = text.match(/^(?:刚才|刚刚|今天|昨天|最近)?\s*([a-z0-9][a-z0-9:._/-]{0,47})\s*(?:今天|昨天|刚刚|刚才|最近)?\s*(?:为什么|为何|怎么)(?:没|没有)(?:开仓|买入|下单|行动|交易)[？?。]?$/i);
+        if (query) {
+          cmd = "records";
+          const when = text.includes("今天") ? " 今天" : text.includes("昨天") ? " 昨天" : /刚才|刚刚/.test(text) ? " 刚才" : "";
+          text = "/records " + query[1] + when;
+        }
+        if (/^(?:(?:今天|现在|目前)?有?哪些任务(?:卡住|阻塞|失败)了?|今天(?:只告诉我|有)?(?:哪些|什么)?需要(?:我)?处理的事(?:情)?)[？?。]?$/.test(text)) cmd = "status";
       }
       if (cmd === "ask") {
         text = text.slice(match![0].length).trim();
@@ -429,14 +443,19 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         if (account.lastCommand === update.update_id) return;
         const args = text.split(/\s+/).slice(1);
         const buttons: TelegramButtons = [];
-        const response = await command(account, chat, message, cmd, args, sender, sendId, buttons);
+        const response = await command(account, chat, message, cmd, args, sender, sendId, buttons, recordRef);
         if (!account.chats.includes(chat) || (["records", "status"].includes(cmd) && chat.target !== target)) return;
         account.lastCommand = update.update_id;
         if (!buttons.length && chat.target) {
           buttons.push(...menu(chat));
           buttons.push([{ text: "打开 Web 原会话", url: telegramThreadLink(account, chat.target) }]);
         }
-        say(response, buttons.length ? buttons : undefined);
+        const notice = say(response, buttons.length ? buttons : undefined);
+        const link = buttons[0]?.[0];
+        if (notice && cmd === "records" && link && "url" in link) {
+          const hash = new URL(link.url).hash;
+          if (hash.includes("trade_id=")) notice.recordRef = hash;
+        }
         return;
       }
       if (original) {

@@ -164,8 +164,7 @@ export function portfolioHref(tab: PortfolioTab, market: QuantMarketType = readQ
   const query = location.hash.startsWith("#quant/portfolio")
     ? hashQuery()
     : new URLSearchParams();
-  if (market === DEFAULT_QUANT_MARKET) query.delete("market");
-  else query.set("market", market);
+  query.set("market", market);
   if (tab === "overview") query.delete("section");
   else query.set("section", tab);
   return "#quant/portfolio" + (query.size ? "?" + query.toString() : "");
@@ -178,7 +177,7 @@ export function quantHref(
   section?: string,
 ): string {
   const query = new URLSearchParams();
-  if (!SHARED_QUANT_PAGES.has(page) && market !== DEFAULT_QUANT_MARKET) query.set("market", market);
+  if (!SHARED_QUANT_PAGES.has(page)) query.set("market", market);
   if (accountId) query.set("account_id", String(accountId));
   if (section) query.set("section", section);
   return `#quant/${page}` + (query.size ? "?" + query.toString() : "");
@@ -263,9 +262,15 @@ export function useQuantMarketState(page: QuantPageId): {
     persistQuantMarket(target, next);
     const current = hashQuery();
     const query = target === "trader" || target === "strategy" ? new URLSearchParams() : current;
-    if (target === "trader" && current.get("section") === "records") query.set("section", "records");
-    if (next !== DEFAULT_QUANT_MARKET) query.set("market", next);
-    else query.delete("market");
+    if (target === "trader" && current.get("section") === "records") {
+      query.set("section", "records");
+      for (const key of ["start","end","trade_size"]) if (current.has(key)) query.set(key,current.get(key)!);
+    }
+    if (target === "strategy" && current.get("section")==="history") {
+      query.set("section","history");
+      for (const key of ["job_size","job_state"]) if (current.has(key)) query.set(key,current.get(key)!);
+    }
+    query.set("market", next);
     query.delete("account_id");
     const nextHash = `#quant/${target}` + (query.size ? "?" + query.toString() : "");
     if (location.hash !== nextHash) history.replaceState(history.state, "", nextHash);

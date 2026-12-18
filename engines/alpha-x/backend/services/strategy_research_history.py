@@ -155,12 +155,13 @@ def _lab_context(connection, owner, account):
 def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False, overview=False,
                        state=None, mode=None, symbol=None, keyword=None, since=None, until=None, equity=False):
     with read_engine().connect() as connection:
-        require_owned_account(account_id, owner_id, connection=connection, market_type=None)
+        require_owned_account(account_id, owner_id, connection=connection, market_type='US_EQUITY' if equity else None)
         context = _lab_context(connection,owner_id,account_id) if overview else None
         condition = 'owner_id=:owner AND account_id=:account'
         params = dict(owner=owner_id, account=account_id, limit=limit, offset=offset)
         if equity:
             condition += " AND request->>'market_type'='US_EQUITY'"
+        scope = condition
         if state=='active':
             condition += " AND state IN ('REQUESTED','RUNNING','QUEUED')"
         elif state:
@@ -182,9 +183,12 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             condition += ' AND created_at<to_timestamp(:until)'
             params['until']=until
         stats = connection.execute(text(f'''
-            SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE state='FAILED') AS failed,
-                   array_agg(DISTINCT COALESCE(request->>'research_mode',kind)) AS modes
-            FROM adaptive_strategy_research_jobs WHERE {condition}
+            SELECT COUNT(*) FILTER (WHERE {condition}) AS total,
+                   COUNT(*) FILTER (WHERE state='FAILED' AND {condition}) AS failed,
+                   array_agg(DISTINCT COALESCE(request->>'research_mode',kind)) AS modes,
+                   array_agg(DISTINCT error_code ORDER BY error_code)
+                       FILTER (WHERE state='FAILED' AND error_code IS NOT NULL) AS errors
+            FROM adaptive_strategy_research_jobs WHERE {scope}
         '''),params).mappings().one()
         extra = """ ,request->>'topic_key' AS topic, request->>'instrument_id' AS instrument_id,
             result->'qualified_count' AS qualified_count, result->'continuation_available' AS resumable,
@@ -208,7 +212,7 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             item['conclusion'] = conclusion[:320]
             item['conclusion_truncated'] = len(conclusion) > 320
     return {**({'lab':context} if overview else {}), 'items': items, 'offset': offset, 'limit': limit, 'has_more': has_more,
-            'total':stats.total, 'failed':stats.failed, 'modes':stats.modes or [],
+            'total':stats.total, 'failed':stats.failed, 'modes':stats.modes or [], 'errors':stats.errors or [],
             'next_offset': offset + limit if has_more else None}
 
 
@@ -410,6 +414,7 @@ def research_job_detail(owner_id, account_id, job_id):
     executed = {row['experiment_id']:row for row in (saved.get('experiments') or []) if isinstance(row,dict) and row.get('experiment_id')}
     for record, candidate in zip(records, (row for row in (candidates or []) if isinstance(row, dict))):
         record['math_evidence'] = summary(candidate.get('report') or prior.get(candidate.get('evaluation_id')) or {})
+    item['next_action'] = failure_hint(item.get('error_code'))
     item['math_evidence'] = summary(report)
     item['training_comparisons'] = [
         {'combination_id': row.get('combination_id'), 'kind': row.get('kind'),

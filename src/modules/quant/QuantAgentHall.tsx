@@ -536,7 +536,8 @@ export function QuantAgentHall({
     [rolesQuery?.data?.roles],
   );
   const risk = riskQuery?.data;
-  const hasSharedCollateral = (risk?.shared_collateral.length ?? 0) > 0;
+  const riskAccount = risk?.accounts.find(a => a.account_id === activeAccount?.id);
+  const hasSharedCollateral = !!riskAccount?.shared_collateral;
   const boundCount = ROLE_ORDER.filter((role) => (roleMap.get(role)?.length ?? 0) > 0).length;
 
   const analysisInstances = roleMap.get("analysis") ?? [];
@@ -696,7 +697,6 @@ export function QuantAgentHall({
   const signalCaption = comparisons.length ? comparisons.filter(Boolean).length + "/" + comparisons.length : "—";
 
   // Unified Account Equity, Cash & Positions
-  const riskAccount = risk?.accounts.find((a) => activeAccount && a.account_id === activeAccount.id) ?? risk?.accounts[0];
   const equityCapital = equityCapitalQuery?.data;
   const equityPortfolio = equityPortfolioQuery?.data;
 
@@ -1508,7 +1508,7 @@ export function QuantAgentHall({
                 </div>
                 <div className="rounded-lg border border-sky-400/20 p-2">
                   <div className="text-[10px]" style={{ color: "var(--nh-text-dim)" }}>{tr("Gate", "风控门禁")}</div>
-                  <div className="text-sm font-bold" style={{ color: hasSharedCollateral ? "var(--nh-warn)" : "var(--nh-up)" }}>
+                  <div className="text-sm font-bold" style={{ color: anchor?.risk_approved==null ? "var(--nh-text-dim)" : anchor.risk_approved ? "var(--nh-up)" : "var(--nh-warn)" }}>
                     {verdict}
                   </div>
                 </div>

@@ -25,6 +25,7 @@ export interface Delivery {
   // Only transient status and notification lines lack a stored message to reconstruct them from.
   note?: string;
   buttons?: TelegramButtons;
+  recordRef?: string;
 }
 
 export interface Account extends Omit<TelegramConnection, "state" | "error" | "issues" | "chats"> {

@@ -69,6 +69,7 @@ export interface QuantStrategyResearchJob {
 }
 
 export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
+  next_action?: string | null;
   reflection?: { question: string; counter_evidence?: string[]; event_id: string; training_cutoff: number;
     source_hash: string; experiment_key: string; next?: string; independent_validation?: boolean;
     holdout?: { end?: number; state: string; job_id?: string; reason?: string } | null;

@@ -237,6 +237,24 @@ export function formatQuantState(value: string | null | undefined): string {
       DRAFT: "草稿", BACKTESTED: "已回测", APPROVED: "审批通过", SUPPORTED: "证据支持", REJECTED: "未通过", PENDING: "待处理",
       SUSPENDED: "已暂停", REVISION_REQUIRED: "待修订", ACTIVE: "生效中", READY: "已就绪", PAUSED: "已暂停", DUE: "已到期",
       NO_SELECTION: "未选择策略", NO_READY_OPPORTUNITY: "暂无合格机会", CANDIDATES_READY: "已产生候选", NO_SUPPORTED_CANDIDATES: "无合格候选",
+      RESEARCH_TOKEN_BUDGET_EXCEEDED:"本次研究已超出 Token 预算", RESEARCH_BUDGET_EXHAUSTED:"研究预算已用完",
+      RESEARCH_NO_PROGRESS:"没有产生新的可用结果", RESEARCH_MODEL_FAILED:"研究模型执行失败",
+      QUANT_PROFESSIONAL_FAILED:"研究智能体调用失败", PROFESSIONAL_NATIVE_EXECUTION_FAILED:"模型执行工具运行失败",
+      PROFESSIONAL_RESEARCH_SOURCE_MISSING:"未收到研究源码", RESEARCH_CAPABILITY_INPUT_MISMATCH:"研究能力与输入不匹配",
+      RESEARCH_CANCELLED:"研究已取消", RESEARCH_MODEL_TIMEOUT:"研究模型响应超时",
+      QUANT_PROFESSIONAL_HTTP_413:"模型请求内容过大", PROFESSIONAL_USAGE_LIMIT:"模型额度已用完",
+      DATA_FREEZE:"冻结数据", HYPOTHESIS:"提出假设", INTERPRET:"解读结果", DISTILL:"提炼结论", SCREEN:"筛选候选",
+      MEMORY:"核对记忆", PYTHON_RESEARCH:"Python 研究", PYTHON:"执行 Python", REPLAY:"历史回放",
+      MODEL_DISPATCH:"派发模型任务", MODEL_RECEIPT:"收到模型回执", MODEL_TERMINAL_FAILURE:"记录模型失败",
+      SCRIPT_SELECTION:"选择脚本", SCRIPT_SOURCE_READY:"脚本已就绪", CAPABILITY_REUSE:"复用已有能力",
+      EXPERIMENT_DISPATCH:"派发实验", EXPERIMENT_RECEIPT:"收到实验回执", ACTION_REJECTED:"操作未获接受",
+      COMPARE_COMBINATION:"对比组合", COMPARE_BATCH_COMPLETE:"批量对比结束", RESEARCH_FINISHED:"研究结束",
+      RESEARCH_FINISH_REQUESTED:"请求结束研究", PYTHON_INVALID_RESULT:"Python 结果格式不符", PYTHON_PROCESS_FAILED:"Python 进程执行失败",
+      TRAINING_REVISION_EVIDENCE_REQUIRED:"修订前需提供训练依据", TRAINING_REVISION_EVIDENCE_INVALID:"训练修订依据无效",
+      COMBINATION_BASELINE_REQUIRED:"缺少组合对照基准", TRAIN_COMBINATION_LIMIT_REACHED:"已达到训练组合上限",
+      RESEARCH_EVALUATION_CLAIMS_REQUIRED:"缺少待验证的研究结论", QUANT_PROFESSIONAL_NEEDS_APPROVAL:"原模型任务待确认",
+      RESEARCH_TOOL_INVALID_INPUT:"研究工具输入不符", RESEARCH_MODEL_INVALID_OUTPUT:"模型输出格式不符",
+      RESEARCH_DIRECTION_UNKNOWN:"研究方向不明确", COMBINATION_ID_CONFLICT:"组合编号冲突",
       AI_DSL: "策略规则研究", AI_PYTHON: "Python 研究", VALIDATED: "已验证", INVALID: "已失效", EXPIRED: "已过期",
       WAIT: "等待", BLOCKED: "已拦截", MATCHED: "已匹配", KEPT: "维持原策略", NO_ELIGIBLE_STRATEGY: "暂无符合条件的策略",
       READY_FOR_LIVE_REVIEW: "可评审实盘准入", LIVE_ELIGIBLE: "符合实盘准入条件", REPLAYED: "已完成回放",
@@ -247,8 +265,8 @@ export function formatQuantState(value: string | null | undefined): string {
   if (upper === "SHADOW_VALIDATED" || upper === "SHADOW_GATE_PASSED") return qtr("Validated", "验证通过", "驗證通過");
   if (upper === "SHADOW_PROBATION") return qtr("Validating", "验证观察中", "驗證觀察中");
   if (upper === "SHADOW_CYCLE_COMPLETED") return qtr("Cycle Completed", "周期评估完成", "週期評估完成");
-  if (upper === "SHADOW" || upper === "SHADOW_ONLY" || upper === "NATIVE_SHADOW") return qtr("Guarded", "风控保护", "風控保護");
-  if (upper.includes("SHADOW")) return value.replace(/SHADOW_?/gi, "").replace(/_/g, " ").trim() || qtr("Guarded", "风控保护");
+  if (upper === "SHADOW" || upper === "SHADOW_ONLY" || upper === "NATIVE_SHADOW") return qtr("Observation", "内部观察", "內部觀察");
+  if (upper.includes("SHADOW")) return value.replace(/SHADOW_?/gi, "").replace(/_/g, " ").trim() || qtr("Observation", "内部观察");
   return value;
 }
 
@@ -288,7 +306,7 @@ export function QuantPagination({
   const canNext = knownTotal ? (page + 1) * pageSize < total : Boolean(hasMore);
 
   return (
-    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel/40 px-3 py-2 text-xs text-ink-secondary tabular-nums">
+    <div className="qx-pagination shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-panel/40 px-3 py-2 text-xs text-ink-secondary tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
         <span>
           {knownTotal

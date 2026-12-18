@@ -54,6 +54,7 @@ export function QuantPage() {
   const { market, marketsByPage, selectMarket } = useQuantMarketState(page);
   const themeState = useQuantThemeState();
   const isShared = SHARED_QUANT_PAGES.has(page);
+  const hrefFor = (item:QuantPageId) => quantHref(item, undefined, SHARED_QUANT_PAGES.has(item) ? DEFAULT_QUANT_MARKET : marketsByPage[item]);
 
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 
@@ -67,10 +68,15 @@ export function QuantPage() {
           <QuantMarketContext.Provider value={market}>
             <QuantMarketControlContext.Provider value={{ market, setMarket: selectMarket }}>
               <nav aria-label={t("quant.title")} className="qx-nav shrink-0 flex flex-wrap items-center gap-1.5 px-3 py-1.5 sm:px-4">
+                <select aria-label={qtr("Trading sections","交易菜单")} className="qr-menu" value={page}
+                  onChange={event=>{location.hash=hrefFor(event.target.value as QuantPageId);}}>
+                  {QUANT_PAGES.map(item=><option key={item} value={item}>{pageLabel(item)}</option>)}
+                </select>
                 {QUANT_PAGES.map((item) => (
                   <a
                     key={item}
-                    href={quantHref(item, undefined, SHARED_QUANT_PAGES.has(item) ? DEFAULT_QUANT_MARKET : marketsByPage[item])}
+                    data-quick={item!==page && (item==="trader" || item==="strategy")}
+                    href={hrefFor(item)}
                     aria-current={page === item ? "page" : undefined}
                     className="qx-nav-link inline-flex min-h-8 items-center rounded-lg px-2.5 text-xs sm:text-sm focus-visible:outline-2 focus-visible:outline-focus"
                   >

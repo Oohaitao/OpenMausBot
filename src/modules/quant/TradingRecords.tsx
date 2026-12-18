@@ -65,7 +65,7 @@ export function TradingRecords({market}:{market:QuantMarketType}) {
   const [params,update] = useQuantParams();
   const accounts = useQuantQuery<{accounts:QuantAccount[]}>("/api/quant/accounts?market_type="+market,0,accountsList);
   const options = accounts?.data?.accounts ?? [];
-  const account = options.find(a=>String(a.id)===params.get("account_id")) ?? options[0];
+  const account = params.has("account_id") ? options.find(a=>String(a.id)===params.get("account_id")) : options[0];
   return <section className="qr-root" aria-label="交易记录">
     <header className="qr-head">
       <div className="qr-tools">
@@ -74,13 +74,14 @@ export function TradingRecords({market}:{market:QuantMarketType}) {
       </div>
       <div className="qr-tools">
         <QuantMarketToggle compact/>
-        {account && <select value={account.id} aria-label="账户" onChange={e=>update({account_id:e.target.value,trade_id:null,trade_page:1,reference:null,view:null,filters:null,symbol:null,source:null,keyword:null})}>
+        {options.length>0 && <select value={account?.id??""} aria-label="账户" onChange={e=>update({account_id:e.target.value,trade_id:null,trade_page:1,reference:null,view:null,filters:null,symbol:null,source:null,keyword:null})}>
+          {!account && <option value="" disabled>选择账户</option>}
           {options.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
         </select>}
       </div>
     </header>
     {accounts?.error ? <p role="alert">{accounts.error}</p> : account ?
-      <Timeline key={account.id} account={account} market={market}/> : <p role="status">{accounts?.data?"该市场暂无账户":"正在读取账户…"}</p>}
+      <Timeline key={account.id} account={account} market={market}/> : <p role="status">{options.length?"原账户不在此市场，请重新选择账户。":accounts?.data?"该市场暂无账户":"正在读取账户…"}</p>}
   </section>;
 }
 
@@ -88,8 +89,10 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
   const [params,update] = useQuantParams();
   const [now,setNow] = useState(()=>Math.floor(Date.now()/60000)*60);
   const [revision,refresh] = useState(0);
+  const [rangeOpen,setRangeOpen] = useState(false);
   const start = Number(params.get("start")) || (Number(params.get("end")) || now)-86400;
   const end = Number(params.get("end")) || start+86400;
+  const span = end-start;
   const pager = useRecordPage("trade");
   const [profile,showProfile] = useState<ProfileSnapshot|true>();
   const listRef = useRef<HTMLDivElement>(null);
@@ -123,31 +126,36 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
   useEffect(()=>{listRef.current?.scrollTo(0,0);},[query.toString()]);
   function select(id:string,at?:number) {
     setReturnTo(id);
-    if (at!=null && (at<start || at>=end)) {
-      const next=start+(at<start?-86400:86400);
-      update({start:next,end:next+86400,trade_id:id,trade_page:1,reference:null},true);
-    } else pager.select(id,!pager.id);
+    if (at!=null && !rows.some(row=>row.key===id)) {
+      const next = at - Math.floor(span/120)*60;
+      update({start:next,end:next+span,trade_id:id,trade_page:1,reference:null,
+        filters:null,keyword:null,source:null,symbol:null},true);
+    } else pager.select(id,at!=null || !pager.id);
     detailRef.current?.focus({preventScroll:true});
   }
   const nav = page && <QuantPagination {...pager.pager} total={page.total}/>;
-  const adjust = (at:number)=>pager.change({start:at,end:at+86400,reference:null});
+  const adjust = (at:number,duration=span)=>pager.change({start:at,end:at+duration,reference:null,view:null});
   return <>
-    <div className="qr-tools qr-range">
+    <button type="button" className="qr-range-toggle qr-link" aria-expanded={rangeOpen} onClick={()=>setRangeOpen(v=>!v)}>
+      <span>{clock(start).slice(0,-3)} – {clock(end).slice(0,-3)}</span>
+      <span>{rangeOpen?"收起设置":"时间与配置"} <Settings2 size={14}/></span>
+    </button>
+    <div className="qr-tools qr-range" data-open={rangeOpen}>
       {params.has("reference") && <button onClick={()=>pager.change({reference:null})}>仅看原记录 ×</button>}
       <button onClick={()=>adjust(start-86400)} aria-label="前一天"><ChevronLeft size={16}/></button>
       <label>起点 <input type="datetime-local" value={stamp(start)} max={stamp(Math.floor(Date.now()/1000))}
         onChange={e=>{if(e.target.value) adjust(Math.floor(new Date(e.target.value).getTime()/1000));}}/></label>
       <span className="qr-muted">至 {clock(end)} · 本地时间</span>
-      <button disabled={end>=now} onClick={()=>adjust(start+86400)} aria-label="后一天"><ChevronRight size={16}/></button>
-      <button onClick={()=>{const value=Math.floor(Date.now()/1000);setNow(value);adjust(value-86400);}}>最近 24 小时</button>
+      <button disabled={start+86400>now} onClick={()=>adjust(start+86400)} aria-label="后一天"><ChevronRight size={16}/></button>
+      <button onClick={()=>{const value=Math.floor(Date.now()/1000);setNow(value);adjust(value-86400,86400);}}>最近 24 小时</button>
       <button onClick={()=>refresh(v=>v+1)} aria-label="刷新当前范围"><RotateCw size={14}/></button>
       {market==="CRYPTO" && <button onClick={()=>showProfile(true)}><Settings2 size={15}/>市场上下文</button>}
     </div>
     <div className="qr-split" data-selected={!!pager.id || !!(params.has("reference") && rowId)}>
-      <div className="qr-master">
+      <div className="qr-master" data-calls={flags.includes("unmatched")}>
         <div className="qr-tools qr-flags">
           {Object.entries(filters).slice(0,4).map(([key,text])=><button key={key} aria-pressed={flags.includes(key)}
-            onClick={()=>pager.change({filters:flags.includes(key)?flags.filter(f=>f!==key).join(","):[...flags.filter(f=>f!=="unmatched"),key].join(",")})}>
+            onClick={()=>pager.change({filters:flags.includes(key)?flags.filter(f=>f!==key).join(","):[...flags.filter(f=>f!=="unmatched" && f!=="observed"),key].join(",")})}>
             {text} <b>{page ? page.counts[key]??0 : "…"}</b></button>)}
         </div>
         <details className="qr-more">
@@ -167,19 +175,19 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
         </details>
         {page && <p className="qr-muted qr-count" role="status">{page.attempts_only ? page.total+" 次调用，未计入时段" :
           page.window_count+" 个时段 · "+page.completion_count+" 个完成键 · 筛选可重叠"}
-          {page.unobserved>0 && <> · {page.unobserved} 个仅按配置推算
+          {!page.attempts_only && page.unobserved>0 && <> · {page.unobserved} 个仅按配置推算
             {page.last_observed_at && <> · 最近运行 {clock(page.last_observed_at)}</>}
-            <button type="button" className="qr-link" onClick={()=>pager.change({filters:flags.includes("observed")?null:"observed"})}>
+            <button type="button" className="qr-link" onClick={()=>pager.change({filters:(flags.includes("observed")?flags.filter(f=>f!=="observed"):[...flags,"observed"]).join(",")})}>
               {flags.includes("observed")?"显示全部时段":"仅看有运行记录的时段"}</button>
           </>}
           {page.previous_completed_at && <button type="button" className="qr-link"
             onClick={()=>{const end=page.previous_completed_at!+1;pager.change({start:end-86400,end,filters:"observed"},true);}}>
             查看此前最近一次完成记录 · {clock(page.previous_completed_at)}</button>}
-          {page.unmatched_attempts>0 && <> · 本账户有 {page.unmatched_attempts} 次尝试无法归窗
-            （分析 {page.unmatched_roles?.analysis??0}，决策 {page.unmatched_roles?.decision??0}）
-            <button type="button" className="qr-link" onClick={()=>pager.change({filters:flags.includes("unmatched")?null:"unmatched",
+          {page.unmatched_attempts>0 && <>
+            {!page.attempts_only && <> · {page.unmatched_attempts} 次调用未归窗</>}（分析 {page.unmatched_roles?.analysis??0}，决策 {page.unmatched_roles?.decision??0}）
+            <button type="button" className="qr-link" onClick={()=>pager.change({filters:page.attempts_only?null:"unmatched",
               keyword:null,source:null,symbol:null,reference:null,view:null},true)}>
-              {flags.includes("unmatched")?"返回全部时段":"查看未归窗调用"}</button></>}</p>}
+              {page.attempts_only?"返回全部时段":"查看未归窗调用"}</button></>}</p>}
         {nav}
         <div className="qr-scroll" ref={listRef}>
           {history?.error?<p role="alert">{history.error}</p>:!page?<p role="status">正在核对原始记录…</p>:!rows.length?<p role="status">此范围内没有符合条件的记录。</p>:
@@ -195,7 +203,7 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
       </div>
       <div className="qr-detail" ref={detailRef} tabIndex={-1}>
         {rowId && <div className="qr-head qr-sticky">
-          <button type="button" onClick={()=>{setReturnTo(rowId);update({trade_id:null,reference:null,view:null});}} className="qr-back"><ArrowLeft size={14}/>返回列表</button>
+          <button type="button" onClick={()=>{setReturnTo(rowId);update({trade_id:null,reference:null,view:null});}} className="qr-back" data-reference={params.has("reference")}><ArrowLeft size={14}/>返回列表</button>
           <span>{index>=0?"本页第 "+(index+1)+" 条":"原记录"}</span>
           <div className="qr-tools"><button disabled={index<=0} onClick={()=>select(rows[index-1].key)}>上一条</button>
             <button disabled={index<0||index>=rows.length-1} onClick={()=>select(rows[index+1].key)}>下一条</button></div>

@@ -369,6 +369,8 @@ def _points(selection):
 def _selection(source):
     selection = source.get('context_selection') or {}
     result = {**selection, 'data_points': _points(selection)}
+    if not result.get('source') and selection.get('hash') == LEGACY_DEFAULT:
+        result['source'] = 'legacy_default'
     if 'timeframes' not in result and selection.get('hash') in (LEGACY_DEFAULT, digest(default_profile())):
         result['timeframes'] = {period: cfg['kline_count'] for period,cfg in default_profile()['timeframes'].items()
                                 if cfg['enabled']}
@@ -661,9 +663,11 @@ def latest_inputs(owner,account):
             SELECT k.role,r.run_id,r.status,r.started_at,r.prompt_metadata
             FROM (VALUES ('analysis'),('decision')) k(role)
             CROSS JOIN LATERAL (
-                SELECT run_id,status,started_at,prompt_metadata FROM agent_runs WHERE account_id=:account
-                AND agent_key=k.role AND prompt_metadata->>'engine_type'='FACTOR_DRIVEN'
-                ORDER BY started_at DESC,run_id DESC LIMIT 1
+                WITH recent AS MATERIALIZED (
+                    SELECT run_id,status,started_at,prompt_metadata FROM agent_runs
+                    WHERE account_id=:account AND agent_key=k.role ORDER BY started_at DESC,run_id DESC
+                )
+                SELECT * FROM recent WHERE prompt_metadata->>'engine_type'='FACTOR_DRIVEN' LIMIT 1
             ) r
         """),{'account':account}).mappings()
         from services.canonical_market.realtime_cache import read_cache

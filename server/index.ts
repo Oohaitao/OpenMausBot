@@ -621,7 +621,7 @@ import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts";
 import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
 import { createChannelRoutes, type RoomMessages } from "./routes/channels.ts";
-import { taskIssues, telegramRecords } from "./host/telegram-quant.ts";
+import { routineAttention, taskIssues, telegramRecords, tradingAttention } from "./host/telegram-quant.ts";
 import { createTelegramHost } from "./host/telegram-host.ts";
 import { TelegramError } from "./telegram-api.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
@@ -12456,10 +12456,13 @@ telegram = createTelegramHost({
   available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
   owner: auth => ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   userName: () => cfg.profile?.name ?? "",
-  async workspace(target, group, symbol) {
+  async workspace(target, group, symbol, recordRef) {
     if (!ownHome.ownServer() || LOOPBACK.trust !== "owner") return;
     const activity: string[] = [];
+    const agent = target.agentId ? store.bot(target.agentId) : undefined;
+    const privateChief = !group && agent && chiefLevel(agent);
     if (symbol === undefined) {
+      if (privateChief) activity.push(...routineAttention(routines?.listRoutines() ?? []));
       const assignments = coordinator.mapEvents?.(Date.now() - 86_400_000)
         .filter(row => row.sourceThreadId === target.threadId && row.phase !== "obsolete") ?? [];
       for (const row of assignments.slice(0, 5)) {
@@ -12473,23 +12476,23 @@ telegram = createTelegramHost({
     }
     const local = activity.length ? { text: activity.join("\n") } : undefined;
     if (!quantEngineConnection()) return local;
-    const agent = target.agentId ? store.bot(target.agentId) : undefined;
-    const chief = !group && agent && chiefLevel(agent) && quantMarketForBot(agent);
+    const chief = privateChief && quantMarketForBot(agent ?? undefined);
     const members = target.roomId ? store.group(target.roomId)?.memberIds ?? [] : agent ? [agent.id] : [];
     const bindings = Object.entries(readProfessionalBindings(DATA_DIR)).filter(([id, binding]) =>
       (chief || members.includes(id)) && binding.role !== "news" && quantMarketForBot(store.bot(id) ?? undefined));
     if (!bindings.length || (target.roomId && !bindings.some(([, b]) => b.role === "analysis" || b.role === "decision"))) return local;
+    const markets = new Set(bindings.map(([, binding]) => binding.market_type ?? "CRYPTO"));
     if (symbol !== undefined) {
-      const markets = new Set(bindings.map(([, binding]) => binding.market_type ?? "CRYPTO"));
       if (!chief && markets.size !== 1) return;
-      const equity = chief && /^(美股|US_EQUITY)\s+/i.test(symbol);
+      const equity = chief && (recordRef ? recordRef.includes("market=US_EQUITY") : /^(美股|US_EQUITY)\s+/i.test(symbol));
       return telegramRecords(chief ? equity ? "US_EQUITY" : "CRYPTO" : bindings[0]![1].market_type ?? "CRYPTO",
-        equity ? symbol.replace(/^\S+\s+/,"") : symbol);
+        equity ? symbol.replace(/^\S+\s+/,"") : symbol, recordRef, enrichTradingRecord);
     }
     const lines = bindings.map(([id]) => taskIssues(store.bot(id)!.name,
       store.tasks(id).flatMap(task => task.professionalTask ? [task.professionalTask] : []))).filter(Boolean);
-    return { text: [...activity, lines.length ? "专业任务（UTC+8）\n" + lines.join("\n") : "未见今日专业任务失败或在途记录。"].join("\n"),
-      href: "#quant/diagnostics" };
+    const attention = chief || target.roomId ? await tradingAttention(markets) : [];
+    return { text: [...attention, ...activity, lines.length ? "专业任务（UTC+8）\n" + lines.join("\n") : "未见今日专业任务失败或在途记录。"].join("\n"),
+      href: "#quant/diagnostics", risk: !!attention.length };
   },
   claim() { moveFreeze.assertTurns(); return workspaceMaintenance.request(); },
   busy: t => t.roomId ? groupThreadIsWorking(t.roomId, t.threadId) : threadBusy(t.agentId!, t.threadId) || directRootPending(t.threadId),

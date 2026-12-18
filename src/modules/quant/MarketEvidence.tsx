@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { pointLabel, roleLabel, type ProfileSnapshot } from "./MarketProfilePanel";
+import { pointLabel, roleLabel, selectionSource, type ProfileSnapshot } from "./MarketProfilePanel";
 
 type Fields = Record<string,unknown>;
 type FieldTable = {columns?: string[];data?:unknown[][]};
@@ -170,7 +170,7 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
     </div>
     <p className="qr-muted">行情截止 {display("market_asof",attempt.envelope.market_asof??market.cutoff_timestamp??market.as_of)}
       {" · "}配置 {selection.hash?.slice(0,10)??"未记录"}{selection.revision!=null && " · 版本 "+(selection.account_revision??selection.revision)}
-      {" · "}{selection.source==="inherited"?"继承账户":selection.source==="saved"?"角色设置":selection.source==="default"?"使用默认配置":"配置来源未记录"}</p>
+      {" · "}{selectionSource(selection.source)}</p>
     <p className="qr-muted">来源 {String(market.market_source??"未记录")} · 生成 {display("generated_at",market.generated_at)}
       {" · "}获取 {display("captured_at",market.fetched_at??market.ingested_at??market.captured_at??market.received_at)}
       {" · "}产品 {String(market.instrument_type??"未记录")} · 报价币 {String(market.quote_currency??"未记录")}</p>
@@ -178,7 +178,7 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
       {roleLabel(peer.role)}收到 {Object.entries(peer.counts).map(([tf,n])=>tf+" × "+n).join("，")||"未记录周期"}</p>}
     {snapshot.stale && <p className="qr-warn">清算已过期 · 已过 {elapsed==null?"未知":Math.floor(elapsed).toLocaleString()} 秒 · 有效期 {freshness?.threshold_seconds??"未知"} 秒。
       {attempt.receipt.omitted_stale_liquidation?"发送给模型前已移除数值。":market.liquidation?.available===false?"本次没有提供数值。":"历史请求带有过期值，不可用作当前依据。"}</p>}
-    <div className="qr-facts">{Object.entries(market.market??{}).map(([k,v])=><div key={k}>{names[k]??k}<strong>{display(k,v)}</strong></div>)}</div>
+    <div className="qr-facts qr-quotes">{Object.entries(market.market??{}).map(([k,v])=><div key={k}>{names[k]??k}<strong>{display(k,v)}</strong></div>)}</div>
     {market.price!=null && <p>行情价 {String(market.price)} · 观测 {display("observed_at",market.observed_at)} · {String(market.price_kind??"报价类型未记录")}</p>}
     {Array.isArray(market.klines) && <Bars period="1m" frame={{candles:market.klines}}/>}
     <EvidenceFields data={market.session} title="交易时段"/>

@@ -1,6 +1,6 @@
 import { quantHref } from "./location";
 import { useQuantParams, useRecordPage } from "./record-navigation";
-import { HistoryPane, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
+import { HistoryPane, ResearchNextAction, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
 import { formatQuantState, qtr, QuantPagination } from "./quant-ui";
 import { ResearchEvidence } from "./ResearchEvidence";
 import { useRef, useState } from "react";
@@ -84,7 +84,7 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
       list={<>{jobs?.error && <p role="alert">{jobs.error}</p>}<ResearchRows data={jobs?.data} nav={nav}/></>}>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {!error && ((account && !jobs) || (currentId && !detail)) &&
-      <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
+      <p role="status" className="text-ink-secondary">{qtr("Loading research…","正在读取研究记录…")}</p>}
     {!error && !account && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
     {!error && jobs?.data?.items.length === 0 && <p className="text-ink-secondary">{t("strategy.noResearchJobs")}</p>}
     {selected?.native && (selected.state === "REQUESTED" || selected.state === "RUNNING") &&
@@ -97,7 +97,9 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
       <div className="space-y-1">
         <h4 className="font-semibold">{data.symbol} · {formatQuantState(data.state)} · {date(data.created_at)}</h4>
         <p className="text-ink-secondary">{[data.market_source, data.research_mode, data.phase, data.conclusion].filter(Boolean).map(v => formatQuantState(v)).join(" · ")}</p>
-        {data.error_code && <p role="alert" className="break-words text-danger">{formatQuantState(data.error_code)}</p>}
+        {data.error_code && <p role="alert" className="break-words text-danger">{formatQuantState(data.error_code)}
+          {formatQuantState(data.error_code)!==data.error_code && <small className="block text-ink-secondary" translate="no">{data.error_code}</small>}</p>}
+        <ResearchNextAction code={data.error_code} hint={data.next_action}/>
       </div>
       {data.reflection && <section className="space-y-2 rounded-lg border border-hairline p-3">
         <h4 className="font-semibold">{qtr("Question from reflection", "复盘提出的问题")}</h4>
@@ -184,9 +186,18 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
         {failedStep>=0 && <button type="button" className="qr-link" onClick={()=>step.pager.onPageChange(Math.floor(failedStep/step.pageSize))}>跳到失败步骤 {failedStep+1}</button>}
         <QuantPagination {...step.pager} total={data.steps.length}/>
         <ol className="divide-y divide-hairline">
-          {data.steps.slice(step.offset,step.offset+step.pageSize).map((item) => <li key={item.id} className="break-all py-2" translate="no">
-            {[item.seq, item.step_type, item.status, item.error_code, item.task_id, item.selected_model,
-              item.experiment_id, item.charged_tokens].filter((part) => part != null).join(" · ")}
+          {data.steps.slice(step.offset,step.offset+step.pageSize).map((item) => <li key={item.id} className="break-words py-2">
+            <strong>{item.seq} · {formatQuantState(item.step_type)}</strong>
+            <span className={item.status==="FAILED"?"text-danger":"text-ink-secondary"}> · {formatQuantState(item.status)}</span>
+            {item.error_code && <p className="text-danger">{formatQuantState(item.error_code)}</p>}
+            {(item.selected_model || item.charged_tokens!=null) && <p className="text-xs text-ink-secondary" translate="no">
+              {[item.selected_model,item.charged_tokens!=null ? item.charged_tokens+" tokens" : null].filter(Boolean).join(" · ")}</p>}
+            <details className="text-xs text-ink-secondary">
+              <summary className="cursor-pointer py-1">查看调用与原始编号</summary>
+              <p className="break-all" translate="no">{[item.step_type, item.id, item.error_code].filter(Boolean).join(" · ")}</p>
+              {item.task_id && <p className="break-all">调用 · {item.task_id}</p>}
+              {item.experiment_id && <p className="break-all">实验 · {item.experiment_id}</p>}
+            </details>
           </li>)}
         </ol>
       </details>}
@@ -194,13 +205,20 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
         <summary className="cursor-pointer">{t("strategy.researchExperiments")} · {data.experiments.length}</summary>
         <QuantPagination {...experiment.pager} total={data.experiments.length}/>
         <ul className="divide-y divide-hairline">
-          {data.experiments.slice(experiment.offset,experiment.offset+experiment.pageSize).map((item) => <li key={item.id} className="break-all py-2" translate="no">
-            {[item.id, item.state, item.strategy_version_id, item.error_code].filter(Boolean).join(" · ")}
+          {data.experiments.slice(experiment.offset,experiment.offset+experiment.pageSize).map((item,i) => <li key={item.id} className="break-all py-2">
+            <strong>实验 {experiment.offset+i+1} · </strong>
+            {[formatQuantState(item.state), item.error_code && formatQuantState(item.error_code)].filter(Boolean).join(" · ")}
+            {item.strategy_version_id && account && <a className="qr-link" href={quantHref("strategy",account.id,account.market_type,"approval")+"&version_id="+encodeURIComponent(item.strategy_version_id)}>
+              {qtr("Version & review","查看版本与审批")}</a>}
             <p className="text-xs text-ink-secondary">{[item.execution_level,item.source_mode,item.capability_version,item.source_execution?.engine,
               item.source_execution?.difficulty,item.source_execution?.actual_model ?? item.source_execution?.selected_model,item.source_execution?.effort,
               item.source_execution?.charged_tokens != null ? item.source_execution.charged_tokens + " tokens" : null,
               item.source_execution?.usage_accounting].filter(Boolean).join(" · ")}</p>
-            {(item.source_experiment_id || item.parent_experiment_id) && <p className="text-xs text-ink-secondary">{t("execution.sourceVersion")} · {item.source_experiment_id ?? item.parent_experiment_id}</p>}
+            <details className="text-xs text-ink-secondary">
+              <summary className="cursor-pointer py-1">实验编号与来源</summary>
+              <p translate="no">{[item.id, item.strategy_version_id, item.error_code].filter(Boolean).join(" · ")}</p>
+              {(item.source_experiment_id || item.parent_experiment_id) && <p>{t("execution.sourceVersion")} · {item.source_experiment_id ?? item.parent_experiment_id}</p>}
+            </details>
 
           </li>)}
         </ul>
@@ -214,7 +232,11 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
         <summary className="cursor-pointer">{t("strategy.researchCandidates")}</summary>
         <ul className="divide-y divide-hairline">
           {data.candidates.map((item, index) => <li key={index} className="break-all py-2" translate="no">
-            {[item.strategy_version_id, item.evaluation_id, item.status ?? item.state].filter(Boolean).join(" · ") || "—"}
+            <strong>候选 {index+1} · {formatQuantState(item.status ?? item.state)}</strong>
+            <details className="text-xs text-ink-secondary">
+              <summary className="cursor-pointer py-1">策略与评价编号</summary>
+              <p translate="no">{[item.strategy_version_id, item.evaluation_id].filter(Boolean).join(" · ") || "未记录"}</p>
+            </details>
             {item.strategy_version_id && account && <a className="qr-link" href={quantHref("strategy",account.id,account.market_type,"approval")+"&version_id="+encodeURIComponent(item.strategy_version_id)}>
               {qtr("Version & review","查看版本与审批")}</a>}
             {item.math_evidence && <ResearchEvidence evidence={item.math_evidence} independent={false} />}

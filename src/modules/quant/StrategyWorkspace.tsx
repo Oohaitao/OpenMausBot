@@ -120,7 +120,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
   }
 
   return (
-    <section className="qx-page qx-page-fit">
+    <section className="qx-page qx-page-fit qr-lab-page" data-section={tab}>
       <QuantPageBanner
         icon={<FlaskConical size={18} aria-hidden="true" />}
         title={qtr("Factor Strategy Lab", "因子策略实验室", "因子策略實驗室")}
@@ -148,7 +148,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
         </select>
         {tabs.map((item) => (
           <button
-            key={item.id} data-quick={item.id==="overview"||item.id==="history"}
+            key={item.id} data-quick={item.id!==tab && (item.id==="overview"||item.id==="history")}
             type="button"
             aria-current={tab === item.id ? "page" : undefined}
             onClick={() => setTab(item.id)}

@@ -90,12 +90,13 @@ export function telegramOutbox(deps: {
       Object.assign(old, next);
     } else account.deliveries.push(next);
     wake(account);
+    return old ?? next;
   }
 
   function note(account: Account, chat: Chat, id: string, line: string, buttons?: TelegramButtons) {
-    telegramChunks(redactSecretsInText(line)).forEach((part, index, parts) =>
+    return telegramChunks(redactSecretsInText(line)).map((part, index, parts) =>
       put({ account, chat }, id, "notice", fingerprint(part), index, undefined, part, undefined,
-        index === parts.length - 1 ? buttons : undefined));
+        index === parts.length - 1 ? buttons : undefined)).at(-1);
   }
 
   function remove(row: Delivery) {

@@ -325,6 +325,7 @@ export interface QuantMarketRisk {
     ledger_observed_at: number | null; ledger_stale: boolean;
     ledger_position_notional_usd: Money;
     pending_reserved_usd?: Money; ledger_blockers?: string[];
+    unresolved_intents?: number; protection_to_check?: number;
     ledger_positions: {instrument_id: string | null; symbol: string; quantity: Money; gross_notional_usd: Money}[];
     shared_collateral: boolean; unverified_collateral: boolean; orders_authorized: false;
   }[];

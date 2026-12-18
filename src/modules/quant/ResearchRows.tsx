@@ -1,13 +1,13 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
-import { formatQuantState, QuantPagination } from "./quant-ui";
+import { formatQuantState, qtr, QuantPagination } from "./quant-ui";
 import { useQuantParams, useRecordPage } from "./record-navigation";
 
 type Job = {
   id:string; state:string; created_at:string; kind?:string; research_mode?:string|null; symbol?:string|null;
   topic_key?:string|null; report_state?:string|null; error_code?:string|null; conclusion?:string|null;
 };
-export type ResearchPage<T=Job> = {items:T[]; total:number; modes:string[]; has_more:boolean};
+export type ResearchPage<T=Job> = {items:T[]; total:number; modes:string[]; errors?:string[]; has_more:boolean};
 const keys=["state","keyword","symbol","mode","since","until"];
 export function useResearchPage(initialId?:string) {
   const [params,update] = useQuantParams();
@@ -26,14 +26,32 @@ export function useResearchPage(initialId?:string) {
 }
 type ResearchNavigation = ReturnType<typeof useResearchPage>;
 
+export function ResearchNextAction({code,hint}:{code?:string|null;hint?:string|null}) {
+  if (!code || !hint) return null;
+  let text=hint;
+  switch(code) {
+    case "RESEARCH_TOKEN_BUDGET_EXCEEDED": case "RESEARCH_BUDGET_EXHAUSTED": case "QUANT_PROFESSIONAL_HTTP_413":
+      text="缩小输入范围或复用已验证脚本，保留原预算。"; break;
+    case "RESEARCH_NO_PROGRESS": text="换一个假设或结束研究，避免重复同一实验。"; break;
+    case "PROFESSIONAL_RESEARCH_SOURCE_MISSING": case "PROFESSIONAL_NATIVE_EXECUTION_FAILED":
+      text="查看原调用回执，在原工作目录修复脚本后再复用。"; break;
+    case "RESEARCH_CAPABILITY_INPUT_MISMATCH": text="按当前市场、因子和输入格式重新选择研究能力。"; break;
+    case "RESEARCH_MODEL_TIMEOUT": case "RESEARCH_MODEL_FAILED": case "QUANT_PROFESSIONAL_FAILED":
+      text="先查看原模型回执。调用失败无法证明策略无效。"; break;
+  }
+  return <p className="text-sm text-ink-secondary">{qtr(hint,text)}</p>;
+}
+
 export function ResearchRows({data,nav}:{data?:ResearchPage;nav:ResearchNavigation}) {
   const {params,change}=nav;
   const state=params.get("job_state")??"";
+  const selectedReason=data?.errors?.includes(params.get("job_keyword")??"");
   const mode=params.get("job_mode")??"";
+  const keyword=params.get("job_keyword")??"";
   const pages=data && <QuantPagination {...nav.pager} total={data.total}/>;
   return <>
     <div className="qr-tools qr-lab-filter">
-      <select aria-label="研究状态" value={state} onChange={e=>change({job_state:e.currentTarget.value})}>
+      <select aria-label="研究状态" value={state} onChange={e=>change({job_state:e.currentTarget.value,...(selectedReason?{job_keyword:null}:{})})}>
         <option value="">全部状态</option><option value="active">进行中</option>
         <option value="FAILED">执行失败</option><option value="COMPLETED">已完成</option><option value="CANCELLED">已取消</option>
       </select>
@@ -44,7 +62,14 @@ export function ResearchRows({data,nav}:{data?:ResearchPage;nav:ResearchNavigati
       <button type="button" onClick={()=>change(Object.fromEntries(keys.map(k=>["job_"+k,null])))}>重置</button>
     </div>
     <details className="qr-more">
-      <summary>方式、标的与日期 {[mode,params.get("job_symbol"),params.get("job_since"),params.get("job_until")].filter(Boolean).join(" · ")}</summary>
+      <summary>失败原因、方式与日期 {[mode,params.get("job_symbol"),params.get("job_since"),params.get("job_until")].filter(Boolean).join(" · ")}</summary>
+      {data?.errors?.length ? <div className="qr-tools">
+        <select aria-label="失败原因" value={data.errors.includes(keyword)?keyword:""}
+          onChange={e=>change({job_state:"FAILED",job_keyword:e.target.value})}>
+          <option value="">全部失败原因</option>
+          {data.errors.map(code=><option key={code} value={code}>{formatQuantState(code)}</option>)}
+        </select>
+      </div> : null}
       <form key={nav.query.toString()} className="qr-tools" onSubmit={e=>{
         e.preventDefault();
         const input=new FormData(e.currentTarget);
@@ -60,11 +85,11 @@ export function ResearchRows({data,nav}:{data?:ResearchPage;nav:ResearchNavigati
       </form>
     </details>
     {pages}
-    {data?.items.map(item=><button type="button" key={item.id} className="qr-row" data-row={item.id} aria-current={item.id===nav.id} onClick={()=>nav.select(item.id)}>
+    {data?.items.map(item=><button type="button" key={item.id} className="qr-row" data-row={item.id} aria-current={item.id===(nav.id || data.items[0]?.id)} onClick={()=>nav.select(item.id)}>
       <span><strong>{item.symbol || item.kind} · {formatQuantState(item.research_mode || item.kind || item.topic_key || "—")}</strong>
         <b data-alert={item.state==="FAILED"}>{formatQuantState(item.state)}</b></span>
       <time>{new Date(item.created_at).toLocaleString(undefined,{hour12:false})}</time>
-      <small>{formatQuantState(item.error_code||item.report_state||item.conclusion||item.topic_key||"查看步骤与证据")}</small>
+      <small title={item.error_code??undefined}>{formatQuantState(item.error_code||item.report_state||item.conclusion||item.topic_key||"查看步骤与证据")}</small>
     </button>)}
     {data && !data.items.length && <p className="p-3">没有符合条件的研究记录。</p>}
     {data && data.total>nav.pageSize && pages}

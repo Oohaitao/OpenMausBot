@@ -1739,10 +1739,11 @@ export function QuantSettingsWorkspace() {
                 </div>
                 <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
                   <span className="block text-[10px] text-ink-tertiary">{qtr("Shared Collateral", "共享抵押品状态")}</span>
-                  <strong className="mt-0.5 block text-xs font-semibold text-success">
-                    {(marketRiskQuery?.data?.shared_collateral.length ?? 0) > 0
-                      ? qtr(`Deduped · ${marketRiskQuery?.data?.shared_collateral.length} group(s)`, `已去重 · ${marketRiskQuery?.data?.shared_collateral.length} 组共享`)
-                      : qtr("No Overlap · Normal", "独立隔离 · 正常")}
+                  <strong className="mt-0.5 block text-xs font-semibold text-ink">
+                    {!marketRiskQuery?.data?.accounts.length ? qtr("Unavailable","未取得记录")
+                      : marketRiskQuery.data.shared_collateral.length ? marketRiskQuery.data.shared_collateral.length + qtr(" shared group(s)"," 组共享")
+                      : marketRiskQuery.data.unverified_collateral?.length ? qtr("Unverified","抵押关系待核实")
+                      : qtr("No overlap recorded","未见共享记录")}
                   </strong>
                 </div>
                 <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
@@ -1750,7 +1751,7 @@ export function QuantSettingsWorkspace() {
                   <strong className="mt-0.5 block text-xs font-semibold text-ink">
                     {cryptoRiskQuery?.data?.heartbeat
                       ? `${cryptoRiskQuery.data.heartbeat.reported_ready ? qtr("Ready", "正常") : qtr("Pending", "待就绪")} ${cryptoRiskQuery.data.heartbeat.age_seconds}s · ${qtr("Observe Only", "仅观察")}`
-                      : qtr("Observe Only", "仅观察")}
+                      : qtr("No verified heartbeat · observe only", "心跳未确认 · 人工单仅观察")}
                   </strong>
                 </div>
               </div>
@@ -1758,8 +1759,8 @@ export function QuantSettingsWorkspace() {
               {(marketRiskQuery?.data?.shared_collateral.length ?? 0) > 0 && (
                 <div className="rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
                   {qtr(
-                    "Shared collateral detected across Crypto & US Equity accounts; physical equity is deduplicated and never double-counted.",
-                    "共享抵押品提示：检测到加密与美股账户共享交易所抵押品，系统自动去重计算真实总权益，不重复计入。",
+                    "Accounts share collateral. Check the physical wallet once before combining exposures.",
+                    "有账户共用抵押品，请按实际钱包核对敞口，避免重复计入。",
                   )}
                 </div>
               )}
@@ -1784,9 +1785,13 @@ export function QuantSettingsWorkspace() {
                           <td className="px-2.5 py-1.5 text-end font-mono text-ink">{fmtMoney(acc.ledger_equity, acc.ledger_currency)}</td>
                           <td className="px-2.5 py-1.5 text-end font-mono text-ink">{fmtMoney(acc.ledger_position_notional_usd)}</td>
                           <td className="px-2.5 py-1.5 text-end">
-                            <span className={acc.shared_collateral ? "text-warning font-medium" : "text-success font-medium"}>
-                              {acc.shared_collateral ? qtr("Shared", "共享抵押") : qtr("Normal", "正常")}
+                            <span className={acc.shared_collateral || acc.unverified_collateral ? "text-warning" : "text-ink-secondary"}>
+                              {acc.shared_collateral ? qtr("Shared", "共享抵押") : acc.unverified_collateral ? qtr("Unverified", "抵押关系待核实") : qtr("No overlap recorded", "未见共享记录")}
                             </span>
+                            {!!acc.unresolved_intents && <span className="block text-warning">待核委托意图 {acc.unresolved_intents}</span>}
+                            {!!acc.protection_to_check && <span className="block text-danger">其中成交后保护待核 {acc.protection_to_check}</span>}
+                            {acc.market_type==="CRYPTO" && acc.ledger_stale && <span className="block text-ink-secondary">
+                              {acc.ledger_observed_at ? "账本快照已过期" : "缺账本快照"}</span>}
                           </td>
                         </tr>
                       ))
