@@ -123,17 +123,24 @@ def trader(owner, account_id):
         ''', scope)
         runs=rows(connection, """
             SELECT r.run_id,r.agent_key,r.status,r.started_at,r.finished_at,r.latency_ms,r.error_code,
-                COALESCE(r.prompt_metadata->'professional_receipt'->>'actual_model',model.model_key) AS actual_model,
+                COALESCE(r.prompt_metadata->'professional_receipt'->>'actual_model',
+                         r.prompt_metadata #>> '{provider_requests,0,receipt,actual_model}') AS actual_model,
                 r.prompt_metadata->'professional_receipt'->>'task_id' AS task_id,
                 r.prompt_metadata->'result' AS result
-            FROM agent_runs r LEFT JOIN llm_models model ON model.id=r.model_id
+            FROM agent_runs r
             WHERE r.account_id=:account ORDER BY r.started_at DESC NULLS LAST,r.run_id LIMIT 100
         """,scope)
         cycles = rows(connection, '''
             SELECT id, symbol, occurred_at, event_type, payload->>'status' AS status,
-                payload->>'reason' AS reason, payload->>'market_source' AS market_source
-            FROM adaptive_engine_events WHERE account_id = :account AND owner_id = :owner
-                AND event_type IN ('LIVE_CYCLE_COMPLETED', 'SHADOW_CYCLE_COMPLETED')
+                payload->>'reason' AS reason, payload->>'market_source' AS market_source,
+                COALESCE((cycle.payload#>>'{risk,approved}')::boolean,
+                (SELECT (risk.payload->>'approved')::boolean FROM adaptive_engine_events risk
+                 WHERE risk.account_id=:account AND risk.owner_id=:owner AND risk.event_type='RISK_EVALUATED'
+                   AND risk.target_id=(cycle.payload->'agent_run_ids'->>1)
+                   AND risk.available_at<=cycle.available_at
+                 ORDER BY risk.available_at DESC,risk.id DESC LIMIT 1)) AS risk_approved
+            FROM adaptive_engine_events cycle WHERE account_id = :account AND owner_id = :owner
+                AND event_type IN ('LIVE_CYCLE_COMPLETED', 'SHADOW_CYCLE_COMPLETED', 'SHADOW_CYCLE_FINISHED')
             ORDER BY occurred_at DESC, id DESC LIMIT 40
         ''', scope)
     return {'account': account, 'classic_strategy': legacy, 'adaptive_settings': adaptive,
@@ -345,6 +352,23 @@ def _protection_observations(mandate, wallet, journals):
             'checked_at':checked_at,'position_coverage':positions['status']}
 
 
+def risk_heartbeat(account_id, policy, adaptive, native_shadow):
+    heartbeat = read_cache(f'{os.environ.get("ADAPTIVE_NAMESPACE", "alpha:adaptive")}:risk:heartbeat:{account_id}') if policy else {}
+    if native_shadow:
+        heartbeat = read_cache(shadow_heartbeat_key(account_id))
+    completed = heartbeat.get('completed_at')
+    if policy and isinstance(completed, (int, float)) and math.isfinite(completed):
+        age = time.time() - completed
+        verified = (heartbeat.get('ready') is True and heartbeat.get('policy_hash') == digest(policy.model_dump())
+                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds
+                    and (not native_shadow or (adaptive is not None and heartbeat.get('scope') == 'NATIVE_SHADOW'
+                         and heartbeat.get('account_id') == account_id
+                         and heartbeat.get('configuration_revision') == str(adaptive['revision']))))
+        return {'reported_ready': verified, 'completed_at': completed, 'age_seconds': age,
+                  'policy_hash': heartbeat.get('policy_hash')}
+    return None
+
+
 def risk(owner, account_id):
     scope = {'account': account_id, 'owner': owner}
     with read_engine().connect() as connection:
@@ -492,20 +516,7 @@ def risk(owner, account_id):
     for journal in journals:
         journal.pop('protection_client_id', None)
     policy = runtime_policy(runtime_limits, account['max_leverage']) if account['engine_type'] == 'FACTOR_DRIVEN' else None
-    heartbeat = read_cache(f'{os.environ.get("ADAPTIVE_NAMESPACE", "alpha:adaptive")}:risk:heartbeat:{account_id}') if policy else {}
-    if native_shadow:
-        heartbeat = read_cache(shadow_heartbeat_key(account_id))
-    completed = heartbeat.get('completed_at')
-    report = None
-    if policy and isinstance(completed, (int, float)) and math.isfinite(completed):
-        age = time.time() - completed
-        verified = (heartbeat.get('ready') is True and heartbeat.get('policy_hash') == digest(policy.model_dump())
-                    and 0 <= age <= policy.risk_heartbeat_timeout_seconds
-                    and (not native_shadow or (adaptive is not None and heartbeat.get('scope') == 'NATIVE_SHADOW'
-                         and heartbeat.get('account_id') == account_id
-                         and heartbeat.get('configuration_revision') == str(adaptive['revision']))))
-        report = {'reported_ready': verified, 'completed_at': completed, 'age_seconds': age,
-                  'policy_hash': heartbeat.get('policy_hash')}
+    report = risk_heartbeat(account_id, policy, adaptive, native_shadow)
     return {'engine_type': account['engine_type'], 'execution_mode':account['execution_mode'], 'limits': limits.model_dump(), 'mandate': mandate, 'capital': capital,
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
             'review_snapshots': review_snapshots,'local_authorization':local_authorization,

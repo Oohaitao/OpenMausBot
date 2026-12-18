@@ -1,3 +1,4 @@
+import { occurrenceSuppressed } from "./routine-ledger.ts";
 // Keeps the occurrence ledger (routine-ledger.ts) in step with the run rows. Every save of routines.json hands its rows
 // here, and each scheduled row's record is made again from the row and the record before it: the row says what
 // happened, the record remembers how often the occurrence started and when it first did. An occurrence's key is what
@@ -220,7 +221,7 @@ export class Occurrences {
     this.trim(routineId, dueAt);
     const record = this.standing(routineId, dueAt);
     if (!record || this.unclaimed(record, this.rowIds)) return false;
-    if (record.resolution === "completed") return true;
+    if (occurrenceSuppressed(record)) return true;
     this.duplicates += 1;
     console.warn("routines: a scheduled occurrence that already has its record was not made again");
     return true;
@@ -292,7 +293,7 @@ export class Occurrences {
   private trim(routineId?: string, due?: number): void {
     const now = this.now(), end = Math.min(now, (due ?? Infinity) - 1), put: Occurrence[] = [];
     for (const record of routineId === undefined ? this.ledger.all() : this.ledger.ofRoutine(routineId)) {
-      if (!occurrenceEnded(record) || record.void || record.resolution === "completed") continue;
+      if (!occurrenceEnded(record) || record.void || occurrenceSuppressed(record)) continue;
       const last = occurrenceLastAt(record), ahead = last > now || (record.cut !== undefined && last > end);
       if (record.attempts === 0 && ahead) put.push(cutAt(record, end));
       else if (record.attempts > 0 && (record.endedAt ?? 0) > now) put.push({ ...record, endedAt: now });

@@ -37,6 +37,8 @@ export interface RunRecord {
   elapsedMs?: number;
   failureType?: NonNullable<RunEnvelope["error"]>["type"];
   verifiedRevision?: string;
+  checkedSteps?: number;
+  reusedWithNewInput?: boolean;
   /** Shared engineering source pages actually read in this run’s conversation. */
   memoryRefs?: string[];
 }
@@ -89,7 +91,13 @@ export function createRunHistory(dir: string, now: () => number = Date.now) {
         const inputDigest = before?.inputDigest ?? (context.args && Object.keys(context.args).length ? fingerprint(context.args) : undefined);
         const corrected = runs.find(run => run.revisedTo && run.revisedTo === context.sha256 && run.botId === context.botId);
         const independentInput = !corrected?.inputDigest || (inputDigest && inputDigest !== corrected.inputDigest);
+        const checkedSteps = envelope.steps.filter(step => step.checked && step.state === "done").length;
+        const reusedWithNewInput = status === "ok" && inputDigest && context.sha256 && runs.some(prior =>
+          prior.botId === context.botId && prior.sha256 === context.sha256 && prior.status === "ok" &&
+          prior.threadId !== context.threadId && prior.inputDigest && prior.inputDigest !== inputDigest);
         const record: StoredRun = {
+          ...(checkedSteps ? { checkedSteps } : {}),
+          ...(reusedWithNewInput ? { reusedWithNewInput: true } : {}),
           run: envelope.run, name: context.name, ...(context.sha256 || before?.sha256 ? { sha256: context.sha256 ?? before?.sha256 } : {}), botId: context.botId, threadId: context.threadId, startedAt, at: ended, status, steps,
           ...(fields ? { inputFields: fields } : {}),
           ...(inputDigest ? { inputDigest } : {}),

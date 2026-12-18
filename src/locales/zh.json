@@ -13311,6 +13311,7 @@
   "execution.state.failed": "失败",
   "execution.fallback": "备用切换自",
   "execution.escalated": "升档自",
+  "automations.run.skippedOnce": "仅跳过本次",
   "automations.run.completedOnce": "本期已完成",
   "automations.run.reopened": "本期已重新打开，待办",
   "automations.run.pendingDelivery": "待投递",

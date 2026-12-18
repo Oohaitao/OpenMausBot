@@ -1,3 +1,4 @@
+import { occurrenceSuppressed } from "./routine-ledger.ts";
 // The harness side of the bot trigger tools (trigger_info, trigger): what a bot is shown about
 // its schedules, webhooks and app events, and how a trigger request is read before it reaches its service.
 import { z } from "zod";
@@ -24,6 +25,7 @@ function agentRun(run: RoutineRun, botId?: string) {
   return {
     id: run.id,
     status: run.status,
+    ...(run.resolution ? { resolution: run.resolution } : {}),
     triggerSource: run.triggerSource ?? (run.manual ? "manual" : "schedule"),
     scheduledFor: timestamp(run.scheduledFor),
     startedAt: timestamp(run.startedAt),
@@ -171,7 +173,7 @@ type PostedAt = (threadId: string, messageId: string) => number | undefined;
 
 /** Reconcile retained in-app receipts only. A quiet report or an unfinished delivery is not a missed reminder. */
 function reminderReceipts(runs: readonly RoutineRun[], records: readonly Occurrence[], now: number, postedAt?: PostedAt) {
-  const corrected = new Map(records.filter(row => row.resolution === "completed").map(row => [row.dueAt, row.resolvedAt]));
+  const corrected = new Map(records.filter(row => occurrenceSuppressed(row)).map(row => [row.dueAt, row.resolvedAt]));
   const groups = new Map<string, RoutineRun[]>();
   for (const run of runs) {
     if (!isOccurrenceRun(run) || run.skipped || run.scheduledFor > now) continue;
@@ -267,7 +269,7 @@ const triggerRequestSchema = z.union([
   z.object({ ...source, action: z.literal("create"), kind: z.literal("webhook"), webhook: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("create"), kind: z.literal("app"), trigger: z.unknown() }).strict(),
   z.object({ ...source, action: z.literal("update"), triggerId: z.string().min(1).max(200), changes: z.record(z.string(), z.unknown()) }).strict(),
-  z.object({ ...source, action: z.enum(["complete_once", "reopen_once"]), triggerId: z.string().min(1).max(200), scheduledFor: z.iso.datetime({ offset: true }) }).strict(),
+  z.object({ ...source, action: z.enum(["complete_once", "skip_once", "reopen_once"]), triggerId: z.string().min(1).max(200), scheduledFor: z.iso.datetime({ offset: true }) }).strict(),
   z.object({ ...source, action: z.enum(["pause", "resume", "run_now", "delete"]), triggerId: z.string().min(1).max(200) }).strict(),
 ]);
 

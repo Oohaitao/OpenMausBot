@@ -415,7 +415,7 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
     return createTrigger(args, forBotId, context);
   }
   const triggerId = typeof args.trigger_id === "string" ? args.trigger_id.trim() : "";
-  if (name === "trigger" && (args.action === "complete_once" || args.action === "reopen_once")) {
+  if (name === "trigger" && (args.action === "complete_once" || args.action === "skip_once" || args.action === "reopen_once")) {
     if (!triggerId || typeof args.scheduled_for !== "string") return { text: "Use the exact trigger_id and scheduled_for from trigger_info.", isError: true };
     return request({ action: args.action, triggerId, scheduledFor: args.scheduled_for, ...(forBotId ? { forBotId } : {}) }, context, "Occurrence updated");
   }

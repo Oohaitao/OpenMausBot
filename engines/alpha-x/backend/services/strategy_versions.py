@@ -24,7 +24,7 @@ def list_templates():
 
 
 def list_versions(owner_id, offset, limit, template_id=None, *, market_type='CRYPTO', account_id=None,
-                  instrument_id=None):
+                  instrument_id=None,version_id=None,keyword=None):
     if market_type not in MARKET_TYPES or (market_type == 'CRYPTO' and instrument_id is not None):
         raise ValueError('INVALID_STRATEGY_MARKET_SCOPE')
     if market_type == 'US_EQUITY' and account_id is None:
@@ -36,6 +36,12 @@ def list_versions(owner_id, offset, limit, template_id=None, *, market_type='CRY
     if market_type == 'US_EQUITY':
         condition += " AND definition ->> 'account_id' = :account"
         parameters['account'] = str(account_id)
+    if version_id:
+        condition += ' AND id=:version_id'
+        parameters['version_id']=str(version_id)
+    if keyword:
+        condition += " AND concat_ws(' ',id,definition->>'name',definition->>'symbol',definition->>'instrument_id') ILIKE :keyword"
+        parameters['keyword']='%'+keyword+'%'
     if template_id is not None:
         condition += ' AND template_id = :template'
         parameters['template'] = template_id

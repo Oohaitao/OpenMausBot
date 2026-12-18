@@ -38,6 +38,7 @@ import {
   type SettingsSection,
 } from "./location";
 import { ConnectionEditor } from "./TradingWorkspaces";
+import { MarketProfileDialog } from "./MarketProfilePanel";
 import {
   QuantPagination,
   QuantThemeAppearanceCard,
@@ -64,6 +65,7 @@ type EquityRiskSettings = {
 };
 
 type RuntimeLite = {
+  owners?: Record<string, string>;
   environment?: string;
   market_source?: string;
   memory_source?: string;
@@ -440,6 +442,7 @@ export function QuantSettingsWorkspace() {
   const [section, setSection] = useState<SettingsSection>(readSettingsSection);
   const [revision, setRevision] = useState(0);
   const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [profileAccount, setProfileAccount] = useState<QuantAccount>();
   const [selectedConnKey, setSelectedConnKey] = useState("");
   const [connPage, setConnPage] = useState(0);
   const [connPageSize, setConnPageSize] = useState(4);
@@ -809,7 +812,7 @@ export function QuantSettingsWorkspace() {
       for (const conn of activeConns) {
         await probeConnection(conn.id);
       }
-      const okSvc = services?.services?.filter((s) => /ok|up|healthy|active|connected/i.test(s.status)).length ?? 0;
+      const okSvc = services?.services?.filter((s) => /^(ok|up|healthy|active|connected|available)$/i.test(s.status)).length ?? 0;
       const totalSvc = services?.services?.length ?? 0;
       const totalWkr = services?.workers?.length ?? 0;
       setHealthNotice(
@@ -1314,6 +1317,10 @@ export function QuantSettingsWorkspace() {
                               </span>
                             </td>
                             <td className="px-3 py-2 text-end">
+                              <button type="button" className="me-3 min-h-8 text-xs font-medium text-accent-text hover:underline"
+                                onClick={event => { event.stopPropagation(); setProfileAccount(acc); }}>
+                                {qtr("Market context", "市场上下文")}
+                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -2232,12 +2239,20 @@ export function QuantSettingsWorkspace() {
                   {qtr("Core Worker Daemon Heartbeats", "核心 Worker 守护进程心跳")}
                 </h3>
                 <div className="space-y-1.5 text-xs">
+                  {Object.entries({QUANT_MATCHING_DISPATCH_OWNER:"策略匹配",QUANT_SHADOW_DISPATCH_OWNER:"观察周期",
+                    QUANT_SHADOW_RISK_DISPATCH_OWNER:"独立风控",QUANT_LIVE_EXECUTION_OWNER:"实盘执行",
+                    QUANT_LIVE_RISK_OBSERVATION_OWNER:"实盘风险观测"}).map(([key,name])=>{
+                      const owner=runtimeQuery?.data?.owners?.[key];
+                      return <p key={key} className="flex justify-between gap-2"><span>{name}</span>
+                        <span>{owner==="openmausbot"?"配置由本机负责":owner==="external"?"配置由外部负责":owner?"本机未接管":"归属未知"}</span></p>;
+                    })}
+                  <p className="py-1 text-ink-secondary">心跳只说明进程上报过状态。实际判断和回执请到交易中心查看。</p>
                   {workersList.length > 0 ? (
                     workersList.map((w) => (
                       <div key={w.id} className="flex items-center justify-between rounded-lg border border-hairline bg-inset/70 px-3 py-2">
                         <span className="truncate font-medium text-ink">{w.id}</span>
-                        <span className={`shrink-0 font-mono text-[11px] ${/ok|up|run|active|healthy/i.test(w.status) ? "text-success" : "text-ink-secondary"}`}>
-                          ● {w.status}
+                        <span className={`shrink-0 font-mono text-[11px] ${/^(ok|up|running|active|healthy|available)$/i.test(w.status) ? "text-success" : "text-ink-secondary"}`}>
+                          ● {({available:"有心跳",unknown:"未见心跳",unavailable:"报告异常",notConfigured:"未配置"} as Record<string,string>)[w.status]??w.status}
                           {w.observedAt ? ` · ${new Date(w.observedAt * 1000).toLocaleTimeString(intlLocale())}` : ""}
                         </span>
                       </div>
@@ -2264,6 +2279,7 @@ export function QuantSettingsWorkspace() {
         </div>
       )}
 
+      {profileAccount && <MarketProfileDialog account={profileAccount} onClose={()=>setProfileAccount(undefined)}/>}
       {/* Credentials & Account Binding Modal */}
       {modalTarget && (
         <ConnectionBindModal

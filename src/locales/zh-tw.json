@@ -11234,6 +11234,7 @@
   "execution.state.failed": "失敗",
   "execution.fallback": "備用切換自",
   "execution.escalated": "升級自",
+  "automations.run.skippedOnce": "僅略過本次",
   "automations.run.completedOnce": "本期已完成",
   "automations.run.reopened": "本期已重新開啟，待辦",
   "automations.run.pendingDelivery": "待傳送",

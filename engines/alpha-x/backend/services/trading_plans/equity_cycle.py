@@ -21,7 +21,7 @@ from services.trading_settings import trading_write_engine
 from . import equity_shadow as shadow
 from .position_kernel import decimal, authorize_action
 from .portfolio_risk import available_entry_margin
-from .recorded_agent import recorded_agent
+from .recorded_agent import CycleAgentFailure, recorded_agent
 from .decision_contract import MarketObservation, WithMemoryUse
 from .role_memory import memory_usage
 from services.quant_memory import recall_equity_memory
@@ -162,13 +162,18 @@ def run(owner,account,version,instrument,*,token_budget):
             return {'status':'POSITION_EXISTS'}
         if dsl.signal_timeframe!='1m' or dsl.execution_timeframe!='1m' or any(r.period!='1m' for r in dsl.factor_requirements):
             return {'status':'UNAVAILABLE','reason':'EQUITY_AUTO_TIMEFRAME_UNSUPPORTED'}
-        if not record(connection,owner,account,item,identity,'SHADOW_CYCLE_STARTED',{'cutoff':cutoff,'strategy_version_id':version}):
+        if not record(connection,owner,account,item,identity,'SHADOW_CYCLE_STARTED',{'cutoff':cutoff,'market_source':item['venue'],'strategy_version_id':version}):
             return {'status':'ALREADY_RECORDED'}
         now=int(time.time())
         assets=equity_shadow_assets(plans,account_row['initial_capital'],equity_marks(connection,plans,now),as_of=now)
         limits=configured_limits(connection,account,item['venue'],account_row['max_leverage'])
+        portfolio = {k:assets[k] for k in ('currency','equity','cash','frozen_cash','positions','reservations',
+                                           'position_margin_usd','pending_reserved_usd','status','blockers')}
+        portfolio['observed_at'] = now
+        capital = ('CAPITAL_GAP' if assets['status']!='available' else
+                   'NO_FREE_CAPITAL' if decimal(assets['cash'])<=0 or decimal(assets['equity'])<=0 else 'AVAILABLE')
     outcome={'status':'WAIT'}
-    usage, memory_status = [], {}
+    usage, memory_status, run_ids = [], {}, []
     try:
         refs={k:cost[k] for k in ('reference_instrument_id','benchmark_instrument_id','crypto_reference_source','crypto_reference_symbol','roster_id') if cost.get(k)}
         baselines={k:evidence['report'].get(k) for k in ('baseline','benchmark_baseline')}
@@ -207,7 +212,7 @@ def run(owner,account,version,instrument,*,token_budget):
             raise ValueError('EQUITY_AUTO_MARKET_EVIDENCE_UNAVAILABLE')
         if operation!='REDUCE':
             shadow.strategy_basis_status(evidence['definition'],baseline,repo,now,cost.get('reference_instrument_id'))
-        fx,spread,_=shadow.market_cost(item,repo,now)
+        fx,spread,book=shadow.market_cost(item,repo,now)
         if operation=='REDUCE':
             fraction=dsl.management_rules.reduction_fraction
             qty=shadow.reduction_quantity(item,held['payload']['fill_ledger'],fraction)
@@ -218,14 +223,23 @@ def run(owner,account,version,instrument,*,token_budget):
             candidate={**intent.model_dump(mode='json'),'action':operation}
         envelope={'cycle_id':str(identity),'snapshot_id':str(identity),'execution_mode':'SHADOW',
                   'market_type':'US_EQUITY','instrument_id':instrument,'deadline':cutoff+60,
-                  'market_asof':now,'source':item['venue'],'symbol':item['venue_symbol']}
+                  'market_asof':now,'source':item['venue'],'symbol':item['venue_symbol'],
+                  'strategy_evidence':{version:{'definition_hash':evidence['definition_hash'],'evaluation_id':evidence['evaluation_id']}}}
+        action={'OPEN':'PROPOSE_ENTRY','REDUCE':'PROPOSE_REDUCE','ADD':'PROPOSE_ADD'}[operation]
         facts={'snapshot_id':str(identity),'market_type':'US_EQUITY','instrument_id':instrument,
                'execution_mode':'SHADOW','strategy_version_id':version,'signal':signal,
-               'market':{k:market[k] for k in ('as_of','price','session','basis','klines','metrics','orderbook','baseline','baseline_price','baseline_session')},
+               'portfolio':portfolio,'capital_status':capital,'account_risk_constraints':limits.model_dump(),
+               'allowed_actions':['WAIT',action],
+               'cost_basis':{'fee_rate':cost['fee_rate'],'slippage':cost['slippage'],'source':cost.get('cost_source'),
+                             'half_spread':str(spread),'observed_at':book['observed_at'],'price_to_usd':str(fx)},
+               'market':{'market_source':item['venue'],'instrument_type':item['instrument_type'],
+                         'quote_currency':item['quote_currency'],'contract_multiplier':item['contract_multiplier'],
+                         **{k:market.get(k) for k in ('as_of','observed_at','received_at','price','price_kind','session','basis','klines','metrics','orderbook','baseline','baseline_price','baseline_session')}},
                'candidate':candidate,'authority':'SHADOW_ONLY_CONFIRM_OR_WAIT'}
         analysis_memory=recall_equity_memory(owner,account,'analysis',instrument,as_of=now,training_cutoff=cutoff,limit=3)
         analysis,analysis_id=recorded_agent(owner,account,'analysis',envelope,{**facts,'memory':analysis_memory},
                                            EquityAnalysis,token_budget=token_budget//2)
+        run_ids.append(analysis_id)
         usage.extend(memory_usage(analysis_memory,analysis,'analysis'))
         memory_status['analysis']=analysis_memory['status']
         if analysis.snapshot_id!=envelope['snapshot_id'] or analysis.assessment!='SUPPORT':
@@ -234,9 +248,10 @@ def run(owner,account,version,instrument,*,token_budget):
         memory=recall_equity_memory(owner,account,'decision',instrument,as_of=now,training_cutoff=cutoff,limit=3)
         decision,decision_id=recorded_agent(owner,account,'decision',envelope,{**facts,'analysis':analysis.model_dump(),'memory':memory},
                                            EquityDecision,token_budget=token_budget//2)
+        run_ids.append(decision_id)
         usage.extend(memory_usage(memory,decision,'decision'))
         memory_status['decision']=memory['status']
-        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!={'OPEN':'PROPOSE_ENTRY','REDUCE':'PROPOSE_REDUCE','ADD':'PROPOSE_ADD'}[operation]:
+        if decision.snapshot_id!=envelope['snapshot_id'] or decision.action!=action:
             outcome={'status':'WAIT','reason':'DECISION_WAIT','decision_run_id':decision_id}
             return outcome
         cycle={'cycle_id':str(identity),'deadline':envelope['deadline'],'evaluation_id':evidence['evaluation_id'],
@@ -252,8 +267,13 @@ def run(owner,account,version,instrument,*,token_budget):
         return outcome
     except (ValueError,HTTPException,SQLAlchemyError,ClickHouseError,RedisError,KeyError,OSError) as error:
         outcome={'status':'UNAVAILABLE','reason':str(error) if isinstance(error,ValueError) else type(error).__name__}
+        if isinstance(error, CycleAgentFailure):
+            run_ids.append(error.run_id)
+            outcome['agent_error'] = error.reason
         return outcome
     finally:
-        outcome.update(memory_usage=usage,memory_status=memory_status,strategy_version_id=version)
+        outcome.update(memory_usage=usage,memory_status=memory_status,strategy_version_id=version,cutoff=cutoff,
+                       market_source=item['venue'], agent_run_ids=run_ids, portfolio_hash=digest(portfolio),
+                       risk_policy_hash=digest(limits.model_dump()), capital_status=capital, orders_submitted=0)
         with trading_write_engine().begin() as connection:
             record(connection,owner,account,item,identity,'SHADOW_CYCLE_FINISHED',outcome)

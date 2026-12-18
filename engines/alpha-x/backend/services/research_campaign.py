@@ -413,15 +413,15 @@ def dispatch_campaigns():
             LOG.warning('Research campaign %s stopped (%s)', identity['campaign_id'], reason)
 
 
-def list_campaigns(owner, account):
+def list_campaigns(owner, account, limit=30, offset=0):
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account, owner, connection=connection)
         stored = connection.execute(text("""
             SELECT value FROM system_configs WHERE key LIKE :prefix AND CAST(value AS json)->>'owner_id'=:owner
-              AND CAST(value AS json)->>'account_id'=:account ORDER BY created_at DESC,key DESC LIMIT 30
-        """), {'prefix': PREFIX + '%', 'owner': str(owner), 'account': str(account)}).scalars()
+              AND CAST(value AS json)->>'account_id'=:account ORDER BY created_at DESC,key DESC LIMIT :limit OFFSET :offset
+        """), {'prefix': PREFIX + '%', 'owner': str(owner), 'account': str(account),'limit':limit+1,'offset':offset}).scalars().all()
         items = []
-        for raw in stored:
+        for raw in stored[:limit]:
             value = json.loads(raw)
             freeze = value.get('freeze') or {}
             reviews = {}
@@ -449,4 +449,4 @@ def list_campaigns(owner, account):
                 'freeze_hash': freeze.get('hash'),
                 'frozen_count': len(freeze.get('candidates', [])), 'excluded': freeze.get('rejected', []),
                 'evaluations': outcomes, 'ranking_claim': value.get('ranking_claim'), 'independent': False})
-    return {'items': items}
+    return {'items': items, 'has_more': len(stored)>limit}

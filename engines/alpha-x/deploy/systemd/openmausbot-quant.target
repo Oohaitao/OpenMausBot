@@ -1,3 +1,6 @@
 [Unit]
 Description=OpenMausBot native quant module
 Wants=openmausbot-quant-api.service
+
+[Install]
+WantedBy=multi-user.target

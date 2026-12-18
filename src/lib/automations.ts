@@ -344,6 +344,7 @@ export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark
   const short = (text: string) => (text.length > 110 ? `${text.slice(0, 109).trimEnd()}…` : text);
   const when = capital(lastWhen(runTime(run), now));
   if (run.resolution === "completed") return { when, mark: "✓", text: t("automations.run.completedOnce") };
+  if (run.resolution === "skipped") return { when, mark: "!", text: t("automations.run.skippedOnce") };
   if (run.resolution === "reopened") return { when, mark: "!", text: t("automations.run.reopened") };
   if (run.status === "completed") {
     if (partlyDone(run)) {

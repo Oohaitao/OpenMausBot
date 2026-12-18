@@ -85,6 +85,19 @@ export function SignalWorkspace() {
   const activePoolSignals = activePool
     ? definitions.filter((d) => activePool.signal_ids.includes(d.id))
     : [];
+  const writerLabel = {
+    ready: tr("Write access ready", "写入权限就绪", "寫入權限就緒"),
+    read_only: tr("Write access missing", "写入权限不足", "寫入權限不足"),
+    unconfigured: tr("Writer not configured", "未配置写入连接", "未設定寫入連線"),
+    unknown: tr("Writer unknown", "写入状态未知", "寫入狀態未知"),
+  }[catalog?.data?.writer ?? "unknown"];
+  const states = Object.values(snapshot?.data?.states ?? {});
+  const monitorStatus = !catalog?.data || catalog.error ? tr("Unknown", "状态未知", "狀態未知")
+    : !definitions.some(item => item.enabled) ? tr("Market rules not enabled", "行情规则尚未启用", "行情規則尚未啟用")
+    : !snapshot?.data || snapshot.error ? tr("Observation unknown", "观测状态未知", "觀測狀態未知")
+    : states.some(item => item.status === "ACTIVE" || item.status === "INACTIVE")
+      ? tr("Fresh observations", "有有效观测", "有有效觀測")
+      : states.some(item => item.status === "STALE") ? conditionLabels.STALE : conditionLabels.UNKNOWN;
   const historyItems = history?.data?.items ?? [];
   const selectedEvent = historyItems.find((e) => e.id === selectedEventId) ?? historyItems[0];
 
@@ -98,14 +111,18 @@ export function SignalWorkspace() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-ink">{tr("Signal System", "信号系统", "信號系統")}</h2>
-            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-[11px] font-medium text-accent-text">{tr("Mainnet Real-Time", "主网实时计算", "主網即時計算")}</span>
+            <span className="rounded-md border border-accent-border/40 bg-raised px-2 py-0.5 text-[11px] font-medium text-accent-text">{monitorStatus} · {writerLabel}</span>
           </div>
-          <p className="truncate text-[11px] text-ink-secondary">{tr("Multi-condition signal pools, live trigger stream & K-line replay.", "多条件信号池编排、实时触发监控与历史 K 线回放验证。", "多條件信號池編排、即時觸發監控與歷史 K 線回放驗證。")}</p>
+          <p className="text-[11px] text-ink-secondary">
+            {tr("Last check", "最近检查", "最近檢查")} {snapshot?.data?.observed_at ? dates.format(snapshot.data.observed_at * 1000) : "—"}
+            {" · "}{tr("Last matching trigger", "最近匹配触发", "最近符合觸發")} {page === 0 && historyItems[0]?.triggered_at
+              ? dates.format(new Date(historyItems[0].triggered_at)) : page ? tr("See first page", "见首页", "見首頁") : "—"}
+          </p>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
-        <div className="border-s border-hairline ps-3"><span className="block text-[10px] text-ink-tertiary">{tr("Active Pools", "活跃信号池", "活躍信號池")}</span><strong className="text-xs text-success sm:text-sm">{enabledPools} / {pools.length}</strong></div>
+        <div className="border-s border-hairline ps-3"><span className="block text-[10px] text-ink-tertiary">{tr("Enabled pools", "已启用信号池", "已啟用信號池")}</span><strong className="text-xs text-success sm:text-sm">{enabledPools} / {pools.length}</strong></div>
         <div className="border-s border-hairline ps-3"><span className="block text-[10px] text-ink-tertiary">{tr("7d Triggers", "近7日触发", "近7日觸發")}</span><strong className="text-xs text-accent-text sm:text-sm">{stats?.data?.total ?? "—"}</strong></div>
         <div className="border-s border-hairline ps-3"><span className="block text-[10px] text-ink-tertiary">{tr("Confidence", "平均置信度", "平均信心度")}</span><strong className="text-xs text-ink sm:text-sm">{stats?.data?.average_confidence == null ? "—" : `${stats.data.average_confidence.toFixed(1)}%`}</strong></div>
       </div>
@@ -265,7 +282,7 @@ export function SignalWorkspace() {
       <aside className="qx-card flex min-h-0 flex-col gap-2.5 overflow-hidden p-3.5">
         <div className="shrink-0 flex items-center justify-between border-b border-hairline pb-2">
           <h3 className="truncate text-sm font-semibold text-ink">{activePool?.pool_name ?? tr("Pool Detail & Replay", "信号池详情与回放", "信號池詳情與回放")}</h3>
-          {activePool && <span className={`shrink-0 text-xs font-medium ${activePool.enabled ? "text-success" : "text-ink-tertiary"}`}>{activePool.enabled ? tr("Running", "运行中", "執行中") : tr("Paused", "已暂停", "已暫停")}</span>}
+          {activePool && <span className={`shrink-0 text-xs font-medium ${activePool.enabled ? "text-success" : "text-ink-tertiary"}`}>{activePool.enabled ? tr("Enabled", "已启用", "已啟用") : tr("Paused", "已暂停", "已暫停")}</span>}
         </div>
 
         <div className="shrink-0 grid grid-cols-3 gap-1 border-b border-hairline pb-2 text-xs">

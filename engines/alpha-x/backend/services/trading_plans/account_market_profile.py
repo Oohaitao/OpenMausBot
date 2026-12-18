@@ -45,8 +45,13 @@ def account_profile(connection,account,role=None):
         if role not in ROLES:
             raise ValueError('CYCLE_MARKET_PROFILE_ROLE_INVALID')
         key+=f'.role.{role}'
-    value=connection.execute(text("SELECT value FROM system_configs WHERE key=:key"),{'key':key}).scalar_one_or_none()
-    return decode_profile(value) if value is not None else None
+    row=connection.execute(text("""
+        SELECT value,extract(epoch FROM coalesce(updated_at,created_at))*1000 AS changed
+        FROM system_configs WHERE key=:key AND value IS NOT NULL
+    """),{'key':key}).first()
+    if not row:
+        return None
+    return {**decode_profile(row.value),'saved_at':int(row.changed) if row.changed else None}
 
 
 def decode_profile(value):
@@ -69,22 +74,27 @@ def decode_profile(value):
     return {'revision':revision,'config':profile,'hash':digest(profile),'source':'saved'}
 
 
+def effective_profile(saved, common=None):
+    if saved:
+        return saved
+    if common:
+        return {**common, 'revision': 0, 'source': 'inherited', 'account_revision': common['revision']}
+    config = default_profile()
+    return {'config': config, 'hash': digest(config), 'revision': 0, 'source': 'default'}
+
+
 def cycle_profiles(connection,account):
-    common=account_profile(connection,account)
-    roles={role:account_profile(connection,account,role) for role in ROLES}
-    if not any(roles.values()):
-        return common,roles
-    profiles=[(roles[role] or common or {'config':default_profile()})['config'] for role in ROLES]
-    merged=deepcopy(common['config'] if common else default_profile())
-    merged['timeframes']={tf:{
-        'enabled':any(p['timeframes'][tf]['enabled'] for p in profiles),
-        'kline_count':max(p['timeframes'][tf]['kline_count'] for p in profiles if p['timeframes'][tf]['enabled'])
-            if any(p['timeframes'][tf]['enabled'] for p in profiles) else 1
-        } for tf in TIMEFRAMES}
-    merged['data_points']=sorted({point for p in profiles for point in p['data_points']})
-    return {'config':merged,'hash':digest(merged),'revision':common['revision'] if common else 0},{
-        role:roles[role] or common or {'config':default_profile(),'hash':digest(default_profile()),'revision':0}
-        for role in ROLES}
+    common = account_profile(connection, account)
+    roles = {role: effective_profile(account_profile(connection, account, role), common) for role in ROLES}
+    if roles['analysis']['hash'] == roles['decision']['hash']:
+        return roles['analysis'], roles
+    merged = deepcopy(roles['analysis']['config'])
+    for tf in TIMEFRAMES:
+        windows = [p['config']['timeframes'][tf] for p in roles.values()]
+        counts = [window['kline_count'] for window in windows if window['enabled']]
+        merged['timeframes'][tf] = {'enabled': bool(counts), 'kline_count': max(counts, default=1)}
+    merged['data_points'] = sorted({point for p in roles.values() for point in p['config']['data_points']})
+    return {'config': merged, 'hash': digest(merged), 'source': 'union', 'revision': 0}, roles
 
 
 def profile_extras(connection,market,role,symbol,source,cutoff,samples,repository,cache):
@@ -123,7 +133,10 @@ def profile_extras(connection,market,role,symbol,source,cutoff,samples,repositor
         count=limits.get(domain,1)
         end=int(cutoff)//60*60 if domain in ('flow','orderbook') else cutoff
         try:
-            rows=repository.recent_records(table,symbol,end_ts=end,limit=count)
+            key=(table,end,count)
+            if key not in cache:
+                cache[key]=repository.recent_records(table,symbol,end_ts=end,limit=count)
+            rows=cache[key][:count]
         except ClickHouseError:
             rows=[]
         result[domain]=[{'ts':utc_seconds(row['ts']),**{key:row.get(key) if row.get(key) is None or finite(row.get(key)) else None for key in sorted(fields)}}
@@ -229,7 +242,7 @@ def profile_extras(connection,market,role,symbol,source,cutoff,samples,repositor
 def project_market(market,role=None):
     selection=(market.get('role_profiles') or {}).get(role) or market.get('context_selection')
     if not selection:
-        return {key:value for key,value in market.items() if key!="frozen_evidence"}
+        selection=effective_profile(None)
     config=selection['config']
     points=set(config['data_points'])
     data=deepcopy(market['market_context'])
@@ -283,7 +296,10 @@ def project_market(market,role=None):
     return {'snapshot_id':market['snapshot_id'],'symbol':market['symbol'],
             'market_source':market['market_source'],'environment':market['environment'],
             'market_context':data,'data_quality':market['data_quality'],
-            'context_selection':{'revision':selection['revision'],'hash':selection['hash'],'source':selection.get('source','saved'),'role':role}}
+            'context_selection':{'revision':selection['revision'],'hash':selection['hash'],'source':selection.get('source','saved'),
+                'role':role,'data_points':sorted(points),
+                'timeframes':{key:window['kline_count'] for key,window in config['timeframes'].items() if window['enabled']},
+                **({'account_revision':selection['account_revision']} if 'account_revision' in selection else {})}}
 
 def default_profile():
     counts={'3m':3,'1h':1,'4h':6,'1d':7,'15m':2,'1m':3}
@@ -309,8 +325,7 @@ def read_profile(owner,account,role=None):
             WHERE c.key LIKE :pattern ORDER BY m.model_key,m.id
         """),{'prefix':f'market_context.{account}.FACTOR_DRIVEN.',
               'pattern':f'market_context.{account}.FACTOR_DRIVEN.%'}).mappings().all() if role else []
-    config=common['config'] if common else default_profile()
-    return {**(saved or {'revision':0,'config':config,'hash':digest(config),'source':'inherited' if common else 'default'}),
+    return {**effective_profile(saved, common),
             'supported_points':sorted(SUPPORTED),'counts':sorted(COUNTS),'record_presets':RECORD_PRESETS,
             'top_periods':TOP_PERIODS,'top_forwards':TOP_FORWARDS,'top_counts':TOP_COUNTS,'legacy_models':[dict(row) for row in legacy]}
 
@@ -366,7 +381,7 @@ def import_model_profile(owner,account,role,model_id,expected_revision):
             raise HTTPException(409,'CYCLE_MARKET_PROFILE_REVISION_CONFLICT')
         key=f'market_context.{account}.FACTOR_DRIVEN'
         if model_id is None:
-            connection.execute(text("DELETE FROM system_configs WHERE key=:key"),{'key':key+f'.role.{role}'})
+            connection.execute(text("UPDATE system_configs SET value=NULL,updated_at=CURRENT_TIMESTAMP WHERE key=:key"),{'key':key+f'.role.{role}'})
             return {'revision':0,'source':'inherited'}
         original=connection.execute(text("SELECT value FROM system_configs WHERE key=:key"),{'key':key+f'.{model_id}'}).scalar_one_or_none()
         if original is None:

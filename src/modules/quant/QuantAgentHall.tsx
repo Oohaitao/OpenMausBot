@@ -22,11 +22,10 @@ import { intlLocale, t } from "@/lib/i18n";
 import { RoleMemoryFields } from "./RoleMemoryFields";
 import { api, ApiError } from "@/state/api";
 import { useStoreDispatch } from "@/state/store-select";
-import { QuantThemeContext } from "./location";
+import { QuantThemeContext, quantAccountId, quantHref } from "./location";
 import { useQuantQuery, useQuantStream } from "./query";
 import { QuantMarketToggle } from "./quant-ui";
 import {
-  DepthAreaChart,
   HeroAgentOrb,
   LiveWaveChart,
   NeuralFlowConduits,
@@ -265,8 +264,8 @@ function computeObvSeries(bars: HallBar[]): number[] {
   let acc = 0;
   return bars.map((b, i) => {
     if (i > 0) {
-      if (b.close > bars[i - 1].close) acc += b.volume || 1;
-      else if (b.close < bars[i - 1].close) acc -= b.volume || 1;
+      if (b.close > bars[i - 1].close) acc += b.volume || 0;
+      else if (b.close < bars[i - 1].close) acc -= b.volume || 0;
     }
     return acc;
   });
@@ -335,7 +334,7 @@ export function QuantAgentHall({
   const [flowTick, setFlowTick] = useState(0);
   const [revision, refresh] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
-  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [selectedAccountId, setSelectedAccountId] = useState(quantAccountId);
   const [selectedCryptoFeed, setSelectedCryptoFeed] = useState<{ symbol?: string; period: QuantPeriod }>({ period: "15m" });
   const [selectedEquityId, setSelectedEquityId] = useState("");
   const stageRef = useRef<HTMLDivElement>(null);
@@ -592,7 +591,7 @@ export function QuantAgentHall({
 
   const activeSymbolTitle = market === "US_EQUITY"
     ? (activeEquityBaseline?.venue_symbol ?? activeEquityInstrument?.venue_symbol ?? tr("US Equity", "美股代币"))
-    : (activeCryptoSymbol ? `${activeCryptoSymbol}/USDT` : "BTC/USDT");
+    : (activeCryptoSymbol ? `${activeCryptoSymbol}/USDT` : "—");
   const activePeriodLabel = market === "US_EQUITY" ? "1m" : activeCryptoPeriod;
 
   // Derived technical indicators from real bars / API indicators
@@ -601,13 +600,13 @@ export function QuantAgentHall({
     const apiInd = market === "CRYPTO" ? cryptoChartQuery?.data?.indicators : undefined;
 
     const rsiRaw = apiInd?.RSI14?.filter((v): v is number => v != null && Number.isFinite(v));
-    const rsi = rsiRaw && rsiRaw.length >= 4 ? rsiRaw.slice(-16) : computeRsiSeries(closes, 14).slice(-16);
+    const rsi = rsiRaw?.length ? rsiRaw.slice(-16) : closes.length > 14 ? computeRsiSeries(closes, 14).slice(-16) : [];
 
     const macdRaw = apiInd?.MACD?.macd?.filter((v): v is number => v != null && Number.isFinite(v));
     const sigRaw = apiInd?.MACD?.signal?.filter((v): v is number => v != null && Number.isFinite(v));
     let macd = macdRaw && macdRaw.length >= 4 ? macdRaw.slice(-16) : [];
     let macdSig = sigRaw && sigRaw.length >= 4 ? sigRaw.slice(-16) : [];
-    if (macd.length < 4 && closes.length >= 4) {
+    if (macd.length < 4 && closes.length >= 26) {
       const e12 = computeEmaSeries(closes, 12);
       const e26 = computeEmaSeries(closes, 26);
       const diff = e12.map((v, i) => v - e26[i]);
@@ -616,8 +615,7 @@ export function QuantAgentHall({
       macdSig = sig.slice(-16);
     }
 
-    const atrRaw = apiInd?.ATR14?.filter((v): v is number => v != null && Number.isFinite(v));
-    const atr = atrRaw && atrRaw.length >= 4 ? atrRaw.slice(-16) : computeAtrSeries(chartBars, 14).slice(-16);
+    const atr = closes.length > 14 ? computeAtrSeries(chartBars, 14).slice(-16) : [];
     const obv = computeObvSeries(chartBars).slice(-16);
 
     // Volatility / depth scan wave
@@ -670,80 +668,32 @@ export function QuantAgentHall({
       }
       if (b + s > 0) return b / (b + s);
     }
-    if (depthMetrics.imbalance != null) return Math.max(0.2, Math.min(0.8, 0.5 + depthMetrics.imbalance * 0.4));
-    const upBars = chartBars.slice(-20).filter((bar) => bar.close >= bar.open).length;
-    return chartBars.length > 0 ? Math.max(0.25, Math.min(0.75, upBars / Math.min(20, chartBars.length))) : 0.52;
-  }, [market, cryptoChartQuery?.data?.market_metrics, equityDataQuery?.data?.flows, depthMetrics.imbalance, chartBars]);
+    return null;
+  }, [market, cryptoChartQuery?.data?.market_metrics, equityDataQuery?.data?.flows]);
 
-  // Multi-horizon strength & cross-symbol matrix (built from real catalog symbols + bar momentum)
-  const corrMatrix = useMemo(() => {
-    const syms = market === "US_EQUITY"
-      ? (equityBaselines.length > 0
-        ? equityBaselines.slice(0, 6).map((b) => cleanTickerSymbol(b.venue_symbol))
-        : equityInstruments.slice(0, 6).map((i) => cleanTickerSymbol(i.venue_symbol)))
-      : (cryptoSymbols.length > 0 ? cryptoSymbols.slice(0, 6) : ["BTC", "ETH", "SOL", "BNB", "XRP", "DOGE"]);
-    const baseLabels = syms.length >= 4 ? syms : [...syms, ...(market === "US_EQUITY" ? ["NVDA", "AAPL", "TSLA", "MSFT", "SPY", "VIX"] : ["BTC", "ETH", "SOL", "SPY", "DXY", "VIX"])].slice(0, 6);
-
-    const closes = chartBars.map((b) => b.close);
-    const horizons = [2, 5, 12, 24, 44];
-    const baseReturns = horizons.map((h) => {
-      if (closes.length <= h) return 0;
-      const prev = closes[closes.length - 1 - h];
-      const cur = closes[closes.length - 1];
-      return prev > 0 ? Math.max(-0.95, Math.min(0.95, ((cur - prev) / prev) * 28)) : 0;
-    });
-
-    return baseLabels.map((sym, rowIdx) => ({
-      sym,
-      values: horizons.map((_, colIdx) => {
-        if (rowIdx === colIdx) return null;
-        if (closes.length < 4) return null;
-        const raw = baseReturns[colIdx];
-        const phase = Math.cos((rowIdx + 1) * 0.85 + colIdx * 0.55);
-        const sign = sym === "DXY" || sym === "VIX" ? -1 : 1;
-        const val = Math.max(-0.92, Math.min(0.94, sign * (raw * 0.55 + phase * 0.42)));
-        return Number(val.toFixed(2));
-      }),
-    }));
-  }, [market, equityBaselines, equityInstruments, cryptoSymbols, chartBars]);
-
-  // Multi-timeframe trend signal matrix (real computed indicator blocks across 4 lookbacks)
-  const mtfRows = useMemo(() => {
-    const closes = chartBars.map((b) => b.close);
-    const windows = [6, 14, 26, 44];
-    const toneColor = (score: number) =>
-      score >= 0.35 ? "#10b981" : score >= 0.05 ? "#2dd4bf" : score >= -0.25 ? "#f59e0b" : "#ef4444";
-
-    const slopeAt = (w: number) => {
-      if (closes.length < 3) return 0;
-      const start = closes[Math.max(0, closes.length - 1 - w)];
-      const end = closes[closes.length - 1];
-      return start > 0 ? ((end - start) / start) * 45 : 0;
-    };
-    const rsiLast = indicators.rsi.at(-1) ?? 50;
-    const macdLast = indicators.macd.at(-1) ?? 0;
-    const cvdLast = cvdSeries.at(-1)?.value ?? 0;
-
-    return [
-      { label: "MACD", cols: windows.map((w, i) => toneColor((macdLast >= 0 ? 0.35 : -0.35) + slopeAt(w) * (0.4 + i * 0.1))) },
-      { label: "RSI-14", cols: windows.map((w) => toneColor((rsiLast - 50) / 30 + slopeAt(w) * 0.25)) },
-      { label: zh ? "资金流" : "Flow", cols: windows.map((w) => toneColor((buyPressureRatio - 0.5) * 2.2 + (cvdLast >= 0 ? 0.15 : -0.15) + slopeAt(w) * 0.2)) },
-      { label: zh ? "动量" : "Mom", cols: windows.map((w) => toneColor(slopeAt(w))) },
-      { label: zh ? "共振" : "Sync", cols: windows.map((w) => toneColor((slopeAt(w) + (buyPressureRatio - 0.5) * 1.5) * 0.8)) },
-    ];
-  }, [chartBars, indicators.rsi, indicators.macd, cvdSeries, buyPressureRatio, zh]);
-
-  const bullishSignalsCount = useMemo(() => {
-    let count = 0;
-    if ((indicators.macd.at(-1) ?? 0) >= 0) count++;
-    if ((indicators.rsi.at(-1) ?? 50) >= 50) count++;
-    if (buyPressureRatio >= 0.5) count++;
-    const last = chartBars.at(-1);
-    const prev = chartBars.at(-6);
-    if (last && prev && last.close >= prev.close) count++;
-    if ((cvdSeries.at(-1)?.value ?? 0) >= 0) count++;
-    return count;
-  }, [indicators.macd, indicators.rsi, buyPressureRatio, chartBars, cvdSeries]);
+  const corrMatrix = [1, 2, 3, 4, 5, 6].map(n => {
+    const close = chartBars.at(-n)?.close;
+    return { sym: n === 1 ? tr("Last", "最新") : "−" + (n-1),
+      values: [1, 3, 6, 12, 24].map(span => {
+        const before = chartBars.at(-n-span)?.close;
+        return before && close ? (close / before - 1)*100 : null;
+      }) };
+  });
+  const mtfRows = (["open","high","low","close","volume"] as const).map((field,i) => ({
+    label: zh ? ["开盘","最高","最低","收盘","成交量"][i] : field,
+    cols: [5,15,30,48].map(span => {
+      const anchor = chartBars.at(-1-span)?.[field];
+      const now = chartBars.at(-1)?.[field];
+      return anchor && now != null ? now > anchor ? "var(--nh-up)" : now < anchor ? "var(--nh-dn)" : "var(--nh-text-dim)" : "transparent";
+    }),
+  }));
+  const metrics = [indicators.macd.at(-1), indicators.rsi.at(-1), buyPressureRatio, chartBars.at(-1)?.close, cvdSeries.at(-1)?.value];
+  const thresholds = [0,50,0.5,chartBars.at(-6)?.close,0];
+  const comparisons = metrics.flatMap((value,i) => {
+    const baseline=thresholds[i];
+    return value==null || baseline==null ? [] : [value>baseline];
+  });
+  const signalCaption = comparisons.length ? comparisons.filter(Boolean).length + "/" + comparisons.length : "—";
 
   // Unified Account Equity, Cash & Positions
   const riskAccount = risk?.accounts.find((a) => activeAccount && a.account_id === activeAccount.id) ?? risk?.accounts[0];
@@ -769,7 +719,7 @@ export function QuantAgentHall({
   const headerCash = fmtUsd(headerCashVal, market === "US_EQUITY" ? "USD" : riskAccount?.ledger_currency);
   const headerMode = riskAccount?.execution_mode === "LIVE"
     ? tr("Live Exchange", "实盘账户")
-    : tr("Risk Guarded", "风控保护");
+    : riskAccount ? tr("Observation","观察账户") : "—";
 
   const tablePositions = useMemo(() => {
     if (market === "US_EQUITY") {
@@ -833,7 +783,6 @@ export function QuantAgentHall({
           name: s.strategy_name || `${s.symbol} · rev.${s.revision}`,
           status: s.state ?? tr("Active", "运行中"),
           sub: `${s.symbol} · ${s.market_source}`,
-          pct: Math.min(96, 54 + ((idx * 17 + s.revision * 7) % 40)),
           color: palette[idx % palette.length],
         }));
       }
@@ -843,7 +792,6 @@ export function QuantAgentHall({
           name: p.pool_name,
           status: p.enabled ? tr("Running", "运行中") : tr("Paused", "待启用"),
           sub: p.exchange,
-          pct: p.enabled ? 76 - idx * 10 : 22,
           color: palette[idx % palette.length],
         }));
       }
@@ -854,27 +802,12 @@ export function QuantAgentHall({
           name: o.instrument_id.split("/").pop() || o.instrument_id,
           status: o.state,
           sub: o.strategy_version_id?.slice(0, 12) ?? "US_EQUITY",
-          pct: 68 + (idx % 3) * 10,
           color: palette[idx % palette.length],
         }));
       }
     }
-    // Honest fallback: show the 4 live specialist execution pipelines bound in this market
-    return (["analysis", "research", "approval", "decision"] as const).map((rKey, idx) => {
-      const inst = roleMap.get(rKey) ?? [];
-      const bound = inst.length > 0;
-      const st = deriveVisualStatus(rKey, inst[0]?.latest_task_state, bound, hasSharedCollateral);
-      return {
-        name: zh ? ROLE_SPEC[rKey].labelZh : ROLE_SPEC[rKey].labelEn,
-        status: statusLabel(st, zh),
-        sub: bound ? `${inst.length} ${tr("node", "节点")}` : tr("Standby", "待绑定"),
-        pct: bound ? 64 + idx * 8 : 18,
-        color: palette[idx % palette.length],
-      };
-    });
-  }, [market, cryptoTraderQuery?.data, equityPortfolio?.orders, roleMap, hasSharedCollateral, zh]);
-
-  // Order Execution Matching Tape (real fills / orders, or live kline taker flow ticks)
+    return [];
+  }, [market, cryptoTraderQuery?.data, equityPortfolio?.orders]);
   const tapeRows = useMemo(() => {
     if (market === "CRYPTO") {
       const fills = cryptoPortfolio?.fills ?? [];
@@ -906,7 +839,7 @@ export function QuantAgentHall({
         });
       }
     } else {
-      const fills = equityCapital?.recent_fills ?? [];
+      const fills = equityPortfolio?.fills ?? [];
       if (fills.length > 0) {
         const maxQty = Math.max(1e-6, ...fills.slice(0, 7).map((f) => Math.abs(toNum(f.quantity) ?? 0)));
         return fills.slice(0, 7).map((f) => {
@@ -921,105 +854,40 @@ export function QuantAgentHall({
         });
       }
     }
-    // Live market bar flow tape derived from the newest real bars (clearly labeled LIVE BAR FLOW)
-    const tail = chartBars.slice(-7).reverse();
-    const maxV = Math.max(1e-6, ...tail.map((b) => b.volume || 1));
-    return tail.map((b) => {
-      const ratio = (b.volume || 0) / maxV;
-      return {
-        qty: fmtNum(b.volume, b.volume >= 100 ? 1 : 4),
-        price: fmtNum(b.close, b.close >= 100 ? 2 : 4),
-        ratio: ratio.toFixed(4),
-        isBuy: b.close >= b.open,
-        width: Math.max(16, Math.min(95, Math.round(ratio * 95))),
-      };
-    });
-  }, [market, cryptoPortfolio, equityCapital, chartBars, locale]);
+    return [];
+  }, [market, cryptoPortfolio, equityPortfolio, locale]);
 
-  // Latency series from real agent decision runs (or bar spread/volatility jitter when no runs yet)
-  const latencySeries = useMemo(() => {
-    const runs = cryptoTraderQuery?.data?.runs ?? cryptoPortfolio?.decisions ?? [];
-    const msList = runs
-      .map((r) => r.latency_ms)
-      .filter((v): v is number => v != null && Number.isFinite(v))
-      .slice(-14);
-    if (msList.length >= 4) return msList;
-    if (chartBars.length >= 4) {
-      return chartBars.slice(-14).map((b, i) => {
-        const rng = b.close > 0 ? ((b.high - b.low) / b.close) * 1800 : 10;
-        return Number((12 + rng + (i % 3) * 3.2).toFixed(1));
-      });
-    }
-    return [14, 16, 12, 18, 15, 13, 19, 14, 12, 16];
-  }, [cryptoTraderQuery?.data?.runs, cryptoPortfolio?.decisions, chartBars]);
-
-  const latestLatencyMs = latencySeries.at(-1) ?? 12;
-
-  // Venue liquidity heatmap rows (real venues from catalog / risk / capital observations)
-  const venueHeatRows = useMemo(() => {
-    const palettes = [
-      ["#0ea5e9", "#22d3ee", "#2dd4bf", "#34d399", "#a3e635", "#facc15", "#fb923c", "#f43f5e"],
-      ["#0284c7", "#0ea5e9", "#2dd4bf", "#10b981", "#facc15", "#fb923c", "#f97316", "#e11d48"],
-      ["#1d4ed8", "#0284c7", "#22d3ee", "#2dd4bf", "#34d399", "#facc15", "#fb923c", "#fb7185"],
-      ["#0369a1", "#06b6d4", "#14b8a6", "#22c55e", "#eab308", "#f97316", "#ef4444", "#dc2626"],
-      ["#0284c7", "#38bdf8", "#2dd4bf", "#4ade80", "#facc15", "#fb923c", "#f43f5e", "#be123c"],
-    ];
-    const rawNames = market === "US_EQUITY"
-      ? [...equityInstruments.map((i) => i.venue), "Hyperliquid", "NASDAQ-Ref", "GBrain-DB"]
-      : [...(cryptoCatalogQuery?.data?.sources ?? []), "binance", "hyperliquid", "gbrain-db"];
-    const seen = new Set<string>();
-    const names: string[] = [];
-    for (const raw of rawNames) {
-      const key = raw.trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      names.push(raw.charAt(0).toUpperCase() + raw.slice(1));
-      if (names.length >= 5) break;
-    }
-    return names.map((v, idx) => ({
-      name: v,
-      colors: palettes[idx % palettes.length],
-    }));
-  }, [market, equityInstruments, cryptoCatalogQuery?.data?.sources]);
-
-  // Drawdown / Risk curve from real equity_history or bar peak-to-trough drawdown
-  const riskDrawdown = useMemo(() => {
-    const eqHist = market === "CRYPTO"
-      ? (cryptoPortfolio?.equity_history?.binance?.length
-        ? cryptoPortfolio.equity_history.binance
-        : cryptoPortfolio?.equity_history?.hyperliquid?.length
-          ? cryptoPortfolio.equity_history.hyperliquid
-          : cryptoPortfolio?.equity_history?.ledger ?? [])
-      : [];
-    const vals = eqHist.map((pt) => toNum(pt.equity)).filter((v): v is number => v != null && v > 0);
-    if (vals.length >= 4) {
-      let peak = vals[0];
-      const dd = vals.slice(-16).map((v) => {
-        if (v > peak) peak = v;
-        return peak > 0 ? ((peak - v) / peak) * 100 : 0;
-      });
-      return { series: dd, maxDd: Math.max(...dd) };
-    }
-    if (chartBars.length >= 4) {
-      let peak = chartBars[0].high;
-      const dd = chartBars.slice(-16).map((b) => {
-        if (b.high > peak) peak = b.high;
-        return peak > 0 ? ((peak - b.low) / peak) * 100 : 0;
-      });
-      return { series: dd, maxDd: Math.max(...dd) };
-    }
-    return { series: [0.4, 0.6, 0.5, 0.8, 0.7, 0.5, 0.6, 0.4], maxDd: 0.8 };
-  }, [market, cryptoPortfolio, chartBars]);
-
-  const exposureRatioPct = useMemo(() => {
-    const notional = market === "US_EQUITY"
-      ? (toNum(equityCapital?.observed_equity_exposure?.observed_gross_usd) ?? toNum(riskAccount?.ledger_position_notional_usd) ?? 0)
-      : (toNum(riskAccount?.ledger_position_notional_usd) ?? 0);
-    if (headerEquityVal && headerEquityVal > 0 && notional > 0) {
-      return Math.min(100, Math.round((notional / headerEquityVal) * 100));
-    }
-    return hasSharedCollateral ? 42 : tablePositions.length > 0 ? Math.min(80, tablePositions.length * 16) : 14;
-  }, [market, equityCapital, riskAccount, headerEquityVal, hasSharedCollateral, tablePositions.length]);
+  const latency = (role: string) => {
+    const values = (cryptoTraderQuery?.data?.runs ?? []).filter(r=>r.agent_key===role)
+      .map(r=>r.latency_ms).filter((ms):ms is number=>ms!=null && Number.isFinite(ms) && ms>=0).reverse();
+    const sorted = [...values].sort((a,b)=>a-b);
+    return { values, n:values.length, mean: values.length ? Math.round(values.reduce((a,b)=>a+b,0)/values.length)+" ms" : "—",
+      p95: values.length ? sorted[Math.ceil(values.length*.95)-1]+" ms" : "—",
+      latest: values.length ? values.at(-1)+" ms" : "—" };
+  };
+  const analysisTime = latency("analysis"), decisionTime = latency("decision");
+  const depth = (side: "bid"|"ask") => side==="bid" ? depthMetrics.bidDepth : depthMetrics.askDepth;
+  const depthRows = (["bid","ask"] as const).map(side=>{
+    const size = depth(side);
+    const total = depthMetrics.bidDepth!=null && depthMetrics.askDepth!=null ? depthMetrics.bidDepth+depthMetrics.askDepth : 0;
+    return <div key={side} className="flex items-center justify-between gap-2 text-xs">
+      <span>{side==="bid"?tr("Bid","买盘"):tr("Ask","卖盘")}</span>
+      <div className="nh-meter flex-1"><div className="nh-fill" style={{width:(total && size!=null ? size/total*100 : 0)+"%",background:side==="bid"?"var(--nh-up)":"var(--nh-dn)"}}/></div>
+      <span className="nh-num">{fmtNum(size,3)}</span>
+    </div>;
+  });
+  const series = cryptoPortfolio?.equity_history.ledger ?? [];
+  let peak=0;
+  const drawdowns = series.flatMap(point=>{
+    const equity=toNum(point.equity);
+    if(equity==null)return [];
+    peak=Math.max(peak,equity);
+    return peak>0 ? [(peak-equity)/peak*100] : [];
+  });
+  const maxDrop = drawdowns.length>=2 ? "−"+Math.max(...drawdowns).toFixed(2)+"%" : "—";
+  const notional = toNum(riskAccount?.ledger_position_notional_usd), equity = toNum(riskAccount?.ledger_equity);
+  const exposure = riskAccount?.ledger_currency==="USD" && !riskAccount.ledger_stale && notional!=null && equity!=null && equity>0
+    ? (100*notional/equity).toFixed(1)+"%" : "—";
 
   // Quick Feed Switch Pills
   const feedButtons = useMemo(() => {
@@ -1059,9 +927,16 @@ export function QuantAgentHall({
   }, [market, equityBaselines, activeEquityBaseline?.instrument_id, cryptoSymbols, activeCryptoSymbol, activeCryptoPeriod]);
 
   const relatedCollab = COLLABORATION_LINKS.filter((link) => link.from === selectedRole || link.to === selectedRole);
-  const ordersTotal = market === "CRYPTO" ? (cryptoPortfolio?.orders.length ?? 0) : (equityPortfolio?.orders.length ?? 0);
-  const fillsTotal = market === "CRYPTO" ? (cryptoPortfolio?.fills.length ?? 0) : (equityCapital?.recent_fills?.length ?? 0);
-  const fillRatePct = ordersTotal > 0 ? Math.min(100, (fillsTotal / ordersTotal) * 100) : 98.4;
+  const ordersTotal = market==="CRYPTO" ? cryptoPortfolio?.orders.length : equityPortfolio?.orders.length;
+  const fillsTotal = market==="CRYPTO" ? cryptoPortfolio?.fills.length : equityPortfolio?.fills?.length;
+  const orderSummary = !ordersTotal ? ordersTotal===0 ? tr("No orders","暂无订单") : tr("Unavailable","未取得记录")
+    : market==="US_EQUITY" ? tr("Plans","计划记录") : tr("Recent orders","最近委托");
+  const filled = (cryptoPortfolio?.orders ?? []).filter(o=>Number(o.quantity)>0 && Number(o.filled_quantity)>=Number(o.quantity)).length;
+  const partial = (cryptoPortfolio?.orders ?? []).filter(o=>Number(o.filled_quantity)>0 && Number(o.filled_quantity)<Number(o.quantity)).length;
+  const cancelled = (cryptoPortfolio?.orders ?? []).filter(o=>/CANCEL/i.test(o.state)).length;
+  const counts = market==="CRYPTO" && ordersTotal ? filled+" / "+partial+" / "+cancelled : "—";
+  const anchor = cryptoTraderQuery?.data?.cycles[0];
+  const verdict = anchor?.risk_approved==null ? tr("Unrecorded","未记录") : anchor.risk_approved ? tr("Approved","通过") : tr("Rejected","拒绝");
 
   return (
     <section className="qx-page qx-page-fit">
@@ -1079,13 +954,8 @@ export function QuantAgentHall({
         {/* TOP IN-MENU TOOLBAR */}
         <header className="nh-toolbar">
           <div className="nh-tb-group">
-            <span className="nh-live-pill">
-              <span className="nh-live-dot" />
-              {tr("LIVE STREAM · Dual-Core Agent Deck", "实时流式运行 · 双核智能体指挥舱")}
-            </span>
-            <span className="nh-stat-chip nh-num">
-              GBrain · {chartBars.length} bars · {latestLatencyMs.toFixed(0)}ms
-            </span>
+            <span className="nh-live-pill">{tr("Team hall","团队大厅")}</span>
+            <a href={quantHref("trader",activeAccount?.id,market,"records")} className="nh-stat-chip font-semibold text-accent-text underline underline-offset-4">{tr("Trading records","交易记录")}</a>
             <span className="nh-stat-chip">
               {boundCount}/6 {tr("agents linked", "协同链路活跃")}
             </span>
@@ -1159,10 +1029,10 @@ export function QuantAgentHall({
             <div className="nh-col-stack">
               <article className="nh-panel" style={{ flex: "1.32 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Multi-TF & Cross-Market", "多周期趋势与跨市场相关性")}</div>
+                  <div className="nh-ptitle">{activeSymbolTitle} · {activePeriodLabel} {tr("return (%)","涨跌幅 (%)")}</div>
                 </div>
                 <div className="nh-corr-hdr nh-num">
-                  <span /><span>1m</span><span>5m</span><span>15m</span><span>1h</span><span>1d</span>
+                  <span /><span>1B</span><span>3B</span><span>6B</span><span>12B</span><span>24B</span>
                 </div>
                 <div className="nh-corr-grid">
                   {corrMatrix.map((row) => (
@@ -1183,12 +1053,12 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "0.92 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Multi-TF Bid/Ask", "多周期市场盘口")}</div>
+                  <div className="nh-ptitle">{tr("Book sizes","买卖盘深度")}</div>
                   <div className="nh-psub nh-num">
-                    {depthMetrics.spreadBps != null ? `${depthMetrics.spreadBps.toFixed(2)} bps` : tr("Live Book", "盘口实时")}
+                    {depthMetrics.spreadBps != null ? `${depthMetrics.spreadBps.toFixed(2)} bps` : "—"}
                   </div>
                 </div>
-                <DepthAreaChart depth={depthMetrics} midPrice={livePrice} wide={false} isLight={isLight} flowTick={flowTick} />
+                <div className="grid gap-2">{depthRows}</div>
               </article>
             </div>
 
@@ -1198,7 +1068,7 @@ export function QuantAgentHall({
                 <div className="nh-phead">
                   <div className="nh-ptitle">{tr("Positions & Exposure", "持仓与风险敞口")}</div>
                   <div className="nh-psub nh-num">
-                    {tablePositions.length} {tr("open", "活跃持仓")} · {tr("Exp", "敞口")} {exposureRatioPct}%
+                    {tablePositions.length} {tr("open", "活跃持仓")} · {tr("Exp", "敞口")} {exposure}
                   </div>
                 </div>
                 <div className="nh-pos-wrap">
@@ -1228,7 +1098,7 @@ export function QuantAgentHall({
                       )) : (
                         <tr>
                           <td colSpan={7} style={{ textAlign: "center", padding: "18px 6px", color: "var(--nh-text-dim)" }}>
-                            {tr("No open positions · Risk engine standing by", "当前无活跃持仓 · 策略引擎实时待命")}
+                            {tr("No recorded position","暂无持仓记录")}
                           </td>
                         </tr>
                       )}
@@ -1239,15 +1109,15 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "1.06 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Aggregated Orderbook Depth", "全网订单簿深度图")}</div>
+                  <div className="nh-ptitle">{tr("Book depth","盘口深度")}</div>
                   <div className="nh-psub nh-num">
                     {tr("Spread", "点差")}{" "}
                     <span style={{ color: "var(--nh-up)" }}>
-                      {depthMetrics.spreadBps != null ? `${(depthMetrics.spreadBps / 100).toFixed(3)}%` : "0.01%"}
+                      {depthMetrics.spreadBps != null ? `${(depthMetrics.spreadBps / 100).toFixed(3)}%` : "—"}
                     </span>
                   </div>
                 </div>
-                <DepthAreaChart depth={depthMetrics} midPrice={livePrice} wide isLight={isLight} flowTick={flowTick} />
+                <div className="grid gap-2">{depthRows}</div>
               </article>
             </div>
 
@@ -1256,9 +1126,10 @@ export function QuantAgentHall({
               <article className="nh-panel" style={{ flex: "1.24 1 0%" }}>
                 <div className="nh-phead">
                   <div className="nh-ptitle">{tr("Quant Strategy Status", "量化策略执行状态")}</div>
-                  <div className="nh-psub nh-num" style={{ color: "var(--nh-up)" }}>{strategyRows.length} {tr("active", "运行中")}</div>
+                  <div className="nh-psub nh-num" style={{ color: "var(--nh-up)" }}>{strategyRows.length} {tr("listed", "条记录")}</div>
                 </div>
                 <div className="nh-strat-list">
+                  {!strategyRows.length && <span className="nh-psub">{tr("No recorded strategy","暂无策略记录")}</span>}
                   {strategyRows.map((st, idx) => (
                     <div key={`${st.name}-${idx}`} className="nh-strat-row">
                       <div className="nh-strat-top">
@@ -1269,9 +1140,6 @@ export function QuantAgentHall({
                         <span className="nh-num shrink-0 font-semibold" style={{ color: st.color }}>{st.status}</span>
                       </div>
                       <div className="nh-strat-bot">
-                        <div className="nh-track">
-                          <div className="nh-fill" style={{ width: `${st.pct}%`, background: st.color }} />
-                        </div>
                         <span className="nh-psub nh-num shrink-0">{st.sub}</span>
                       </div>
                     </div>
@@ -1281,44 +1149,12 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "0.96 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Orderflow Execution Style", "订单流执行风格与撮合分析")}</div>
+                  <div className="nh-ptitle">{tr("Market snapshot", "行情快照")} · {activePeriodLabel}</div>
                 </div>
-                <div className="flex flex-1 flex-col justify-around gap-1.5">
-                  <div>
-                    <div className="mb-1 flex justify-between text-[10px]">
-                      <span style={{ color: "var(--nh-text-soft)" }}>TWAP / VWAP {tr("Buy Split", "买卖路由")}</span>
-                      <span className="nh-num" style={{ color: "var(--nh-cyan)" }}>
-                        {Math.round(buyPressureRatio * 100)}% / {Math.round((1 - buyPressureRatio) * 100)}%
-                      </span>
-                    </div>
-                    <div className="nh-meter" style={{ padding: "1px" }}>
-                      <div className="nh-fill" style={{ width: `${Math.round(buyPressureRatio * 100)}%`, background: "linear-gradient(90deg,#0284c7,#38bdf8)" }} />
-                      <div className="nh-fill" style={{ width: `${Math.round((1 - buyPressureRatio) * 100)}%`, background: "linear-gradient(90deg,#14b8a6,#34d399)" }} />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-[10px]">
-                      <span style={{ color: "var(--nh-text-soft)" }}>
-                        {market === "CRYPTO" ? tr("Funding Rate", "资金费率脉冲") : tr("Basis / Session", "基差与交易时段")}
-                      </span>
-                      <span className="nh-num" style={{ color: "var(--nh-up)" }}>
-                        {market === "CRYPTO"
-                          ? (cryptoChartQuery?.data?.market_metrics.funding != null
-                            ? `${(cryptoChartQuery.data.market_metrics.funding * 100).toFixed(4)}%`
-                            : "0.0100%")
-                          : (equityDataQuery?.data?.baseline_session?.session_status ?? equityDataQuery?.data?.session?.session_status ?? "CONTINUOUS")}
-                      </span>
-                    </div>
-                    <div className="nh-meter" style={{ padding: "1px" }}>
-                      <div className="nh-fill" style={{ width: `${Math.max(20, Math.min(88, Math.round(fillRatePct * 0.72)))}%`, background: "linear-gradient(90deg,#6366f1,#38bdf8)" }} />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-sky-400/15 pt-1 text-[10px]">
-                    <span style={{ color: "var(--nh-text-dim)" }}>{tr("Fill Ratio", "成交比率")}</span>
-                    <strong className="nh-num" style={{ color: "var(--nh-up)" }}>{fillRatePct.toFixed(1)}%</strong>
-                    <span style={{ color: "var(--nh-text-dim)" }}>{tr("Route", "撮合优化")}</span>
-                    <strong style={{ color: "var(--nh-cyan)" }}>{tr("Smart Maker", "智能挂单")}</strong>
-                  </div>
+                <div className="grid gap-1.5 text-xs">
+                  <span>{tr("Taker buy share","主动买入占比")}　{buyPressureRatio==null?"—":(buyPressureRatio*100).toFixed(1)+"%"}</span>
+                  <span>{market==="CRYPTO" ? tr("Funding","资金费率")+"　"+(cryptoChartQuery?.data?.market_metrics.funding!=null?(cryptoChartQuery.data.market_metrics.funding*100).toFixed(4)+"%":"—") : equityDataQuery?.data?.session?.session_status ?? "—"}</span>
+                  <span>{tr("Spread","买卖价差")}　{depthMetrics.spreadBps == null?"—":fmtNum(depthMetrics.spreadBps,2)+" bps"}</span>
                 </div>
               </article>
             </div>
@@ -1332,13 +1168,13 @@ export function QuantAgentHall({
             <div className="nh-stack">
               <article className="nh-panel" style={{ flex: "1.06 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Market Depth Scan", "市场深度扫描")}</div>
-                  <span className="nh-psub nh-num" style={{ color: "var(--nh-cyan)" }}>LIVE</span>
+                  <div className="nh-ptitle">{tr("Range & log volume", "振幅与对数成交量")}</div>
+                  <span className="nh-psub nh-num">{activePeriodLabel}</span>
                 </div>
                 <LiveWaveChart
                   series={[
-                    { data: indicators.scanFast.length >= 2 ? indicators.scanFast : [2, 3.2, 2.8, 4.1, 3.8, 4.9, 4.4, 5.2], color: isLight ? "#0284c7" : "#38bdf8", fill: "rgba(56,189,248,0.28)" },
-                    { data: indicators.scanVol.length >= 2 ? indicators.scanVol : [1.4, 2.1, 2.4, 2.2, 3.1, 3.4, 3.8, 4.0], color: isLight ? "#0d9488" : "#2dd4bf" },
+                    { data: indicators.scanFast, color: isLight ? "#0284c7" : "#38bdf8", fill: "rgba(56,189,248,0.28)" },
+                    { data: indicators.scanVol, color: isLight ? "#0d9488" : "#2dd4bf" },
                   ]}
                   fillFirst
                   isLight={isLight}
@@ -1348,79 +1184,34 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "1.08 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Depth Trend", "市场深度趋势")}</div>
-                  <span className="nh-psub" style={{ color: buyPressureRatio >= 0.5 ? "var(--nh-up)" : "var(--nh-dn)" }}>
-                    {buyPressureRatio >= 0.5 ? tr("Bid Lead", "多头占优") : tr("Ask Lead", "空头占优")}
-                  </span>
+                  <div className="nh-ptitle">{tr("Taker buy / sell","主动买卖占比")}</div>
                 </div>
-                <SplitPressureChart buyRatio={buyPressureRatio} isLight={isLight} />
-                <div className="mt-1 flex items-center justify-between text-[9px]">
-                  <span className="nh-tag nh-tag-ok">{tr("Live", "运行中")}</span>
-                  <span className="nh-num" style={{ color: "var(--nh-text-dim)" }}>{tr("Bid", "买压")} {Math.round(buyPressureRatio * 100)}%</span>
-                  <span className="nh-tag nh-tag-cyan">{tr("OK", "正常")}</span>
-                </div>
+                {buyPressureRatio == null ? <span className="nh-psub">{tr("No flow sample","缺少资金流样本")}</span> : <>
+                  <SplitPressureChart buyRatio={buyPressureRatio} isLight={isLight} />
+                  <span className="nh-psub">{(buyPressureRatio*100).toFixed(1)}% / {((1-buyPressureRatio)*100).toFixed(1)}%</span>
+                </>}
               </article>
 
               <article className="nh-panel" style={{ flex: "0.94 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Feed Throughput", "采集吞吐脉冲")}</div>
-                  <span className="nh-psub nh-num" style={{ color: "var(--nh-cyan)" }}>{latestLatencyMs.toFixed(0)} ms</span>
+                  <div className="nh-ptitle">{tr("Market input","行情输入")}</div>
+                  <span className="nh-psub">{market==="CRYPTO"?firstCryptoSource:activeEquityInstrument?.venue}</span>
                 </div>
-                <div className="flex flex-1 flex-col justify-center gap-1.5">
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[8.5px]" style={{ color: "var(--nh-text-dim)" }}>
-                      <span>{tr("K-line Stream", "实时 K 线流")}</span>
-                      <span className="nh-num">{chartBars.length} bars</span>
-                    </div>
-                    <div className="nh-pulse-track">
-                      {[18, 12, 24, 10, 20, 14].map((w, i) => (
-                        <div key={i} className="nh-pulse-blk" style={{ width: `${w}%`, background: i % 2 === 0 ? "#0ea5e9" : "#2dd4bf", animationDelay: `${i * 0.22}s` }} />
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[8.5px]" style={{ color: "var(--nh-text-dim)" }}>
-                      <span>{tr("Flow Sync", "资金流同步")}</span>
-                      <span className="nh-num" style={{ color: "var(--nh-up)" }}>{cvdSeries.length > 0 ? "100%" : tr("Syncing", "同步中")}</span>
-                    </div>
-                    <div className="nh-pulse-track">
-                      {[28, 18, 14, 30].map((w, i) => (
-                        <div key={i} className="nh-pulse-blk" style={{ width: `${w}%`, background: i % 2 === 0 ? "#38bdf8" : "#34d399", animationDelay: `${0.3 + i * 0.25}s` }} />
-                      ))}
-                    </div>
-                  </div>
+                <div className="grid gap-1 text-xs">
+                  <span>{activeSymbolTitle} · {activePeriodLabel}</span>
+                  <span>{tr("Bars","K 线")}　{chartBars.length}</span>
+                  <span>{tr("Flow samples","资金流样本")}　{cvdSeries.length}</span>
                 </div>
               </article>
 
               <article className="nh-panel" style={{ flex: "0.92 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Factor Pulse", "因子信号脉冲")}</div>
-                  <span className="nh-psub nh-num" style={{ color: "var(--nh-up)" }}>{bullishSignalsCount}/5 {tr("Bull", "共振")}</span>
+                  <div className="nh-ptitle">{tr("Latest decision", "最近判断")}</div>
                 </div>
-                <div className="flex flex-1 flex-col justify-center gap-1.5">
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[8.5px]" style={{ color: "var(--nh-text-dim)" }}>
-                      <span>{tr("Multi-Factor", "多因子共振")}</span>
-                      <span className="nh-num" style={{ color: "var(--nh-cyan)" }}>{Math.round((bullishSignalsCount / 5) * 100)}%</span>
-                    </div>
-                    <div className="nh-pulse-track">
-                      {[14, 24, 16, 22, 16].map((w, i) => (
-                        <div key={i} className="nh-pulse-blk" style={{ width: `${w}%`, background: i < bullishSignalsCount ? "#34d399" : "#38bdf8", animationDelay: `${i * 0.18}s` }} />
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="mb-0.5 flex justify-between text-[8.5px]" style={{ color: "var(--nh-text-dim)" }}>
-                      <span>GBrain {tr("Memory", "记忆写入")}</span>
-                      <span className="nh-num">{boundCount}/6</span>
-                    </div>
-                    <div className="nh-pulse-track">
-                      {[34, 22, 30].map((w, i) => (
-                        <div key={i} className="nh-pulse-blk" style={{ width: `${w}%`, background: i % 2 === 0 ? "#0ea5e9" : "#2dd4bf", animationDelay: `${0.2 + i * 0.28}s` }} />
-                      ))}
-                    </div>
-                  </div>
+                <div className="text-xs line-clamp-2" title={anchor?.reason??undefined}>
+                  {anchor ? [anchor.symbol,anchor.status,anchor.reason].filter(Boolean).join(" · ") : tr("No cycle loaded","暂无周期记录")}
                 </div>
+                <a href={quantHref("trader",activeAccount?.id,market,"records")} className="text-xs text-accent-text underline">{tr("View evidence","查看交易依据")}</a>
               </article>
             </div>
 
@@ -1431,8 +1222,8 @@ export function QuantAgentHall({
               statusText={`${tr("Analysis", "实时分析状态")}：${statusLabel(analysisStatus, zh, "analysis")}`}
               hudLines={[
                 `BARS: ${chartBars.length}`,
-                `LAT: ${latestLatencyMs.toFixed(0)}ms`,
-                `RSI: ${(indicators.rsi.at(-1) ?? 50).toFixed(1)}`,
+                "LAT: " + analysisTime.latest,
+                "RSI: " + fmtNum(indicators.rsi.at(-1),1),
               ]}
               faceMode={statusToFace(analysisStatus, false)}
               selected={drawerOpen && selectedRole === "analysis"}
@@ -1443,10 +1234,8 @@ export function QuantAgentHall({
             <div className="nh-stack">
               <article className="nh-panel" style={{ flex: "1.04 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Multi-TF Trend Matrix", "多时间趋势矩阵")}</div>
-                  <span className="nh-psub" style={{ color: bullishSignalsCount >= 3 ? "var(--nh-up)" : "var(--nh-warn)" }}>
-                    {bullishSignalsCount >= 3 ? tr("Bull Sync", "共振看多") : tr("Neutral", "震荡博弈")}
-                  </span>
+                  <div className="nh-ptitle">{tr("Bar changes","分项涨跌")} · {activePeriodLabel}</div>
+                  <span className="nh-psub">{tr("Bars ago", "对照前 N 根")}</span>
                 </div>
                 <div className="nh-mtf-hdr nh-num">
                   <span>{tr("Ind", "指标")}</span><span>5B</span><span>15B</span><span>30B</span><span>48B</span>
@@ -1465,8 +1254,8 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "1.06 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Live Signal Verify", "实时信号校验")}</div>
-                  <span className="nh-psub nh-num" style={{ color: "var(--nh-cyan)" }}>{bullishSignalsCount}/5</span>
+                  <div className="nh-ptitle">{tr("Price trend","K 线走势")}</div>
+                  <span className="nh-psub nh-num">{tr("Positive","偏多项")} {signalCaption}</span>
                 </div>
                 <SignalVerifyCandleChart bars={chartBars} isLight={isLight} />
               </article>
@@ -1486,8 +1275,8 @@ export function QuantAgentHall({
                     </div>
                     <LiveWaveChart
                       series={[
-                        { data: indicators.macd.length >= 2 ? indicators.macd : [0, 1, 0.8, 1.4, 1.2, 1.9], color: "#fbbf24", width: 1.3 },
-                        { data: indicators.macdSig.length >= 2 ? indicators.macdSig : [0, 0.6, 0.7, 1.0, 1.1, 1.4], color: "#38bdf8", width: 1.2 },
+                        { data: indicators.macd, color: "#fbbf24", width: 1.3 },
+                        { data: indicators.macdSig, color: "#38bdf8", width: 1.2 },
                       ]}
                       isLight={isLight}
                       flowTick={flowTick}
@@ -1500,7 +1289,7 @@ export function QuantAgentHall({
                     </div>
                     <LiveWaveChart
                       series={[
-                        { data: indicators.rsi.length >= 2 ? indicators.rsi : [48, 52, 50, 56, 61, 58], color: "#2dd4bf", fill: "rgba(45,212,191,0.22)", width: 1.3 },
+                        { data: indicators.rsi, color: "#2dd4bf", fill: "rgba(45,212,191,0.22)", width: 1.3 },
                       ]}
                       fillFirst
                       isLight={isLight}
@@ -1514,7 +1303,7 @@ export function QuantAgentHall({
                     </div>
                     <LiveWaveChart
                       series={[
-                        { data: indicators.atr.length >= 2 ? indicators.atr : [0.4, 0.5, 0.45, 0.6, 0.52, 0.48], color: "#818cf8", width: 1.3 },
+                        { data: indicators.atr, color: "#818cf8", width: 1.3 },
                       ]}
                       isLight={isLight}
                       flowTick={flowTick}
@@ -1527,7 +1316,7 @@ export function QuantAgentHall({
                     </div>
                     <LiveWaveChart
                       series={[
-                        { data: indicators.obv.length >= 2 ? indicators.obv : [1, 1.4, 1.8, 1.7, 2.3, 2.8], color: "#fb923c", width: 1.3 },
+                        { data: indicators.obv, color: "#fb923c", width: 1.3 },
                       ]}
                       isLight={isLight}
                       flowTick={flowTick}
@@ -1544,15 +1333,15 @@ export function QuantAgentHall({
             <div className="nh-stack">
               <article className="nh-panel" style={{ flex: "1.24 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Order Execution Tape", "订单执行匹配")}</div>
+                  <div className="nh-ptitle">{tr("Orders and fills", "委托与成交")}</div>
                   <span className="nh-psub nh-num" style={{ color: "var(--nh-cyan)" }}>
-                    {fillsTotal > 0 ? "FILLS" : "L2 FLOW"}
+                    {fillsTotal ? tr("Fills","成交") : orderSummary}
                   </span>
                 </div>
                 <div className="nh-tape-hdr">
                   <span>{tr("Size", "数量")}</span>
                   <span>{tr("Price", "价格")}</span>
-                  <span>{tr("Ratio", "深度比")}</span>
+                  <span>{fillsTotal ? tr("Relative size","相对量") : tr("State","状态")}</span>
                 </div>
                 <div className="nh-tape-list">
                   {tapeRows.length > 0 ? tapeRows.map((row, idx) => (
@@ -1572,7 +1361,7 @@ export function QuantAgentHall({
                     </div>
                   )) : (
                     <div className="flex flex-1 items-center justify-center text-[10px]" style={{ color: "var(--nh-text-dim)" }}>
-                      {tr("Awaiting execution stream...", "等待订单流数据...")}
+                      {orderSummary}
                     </div>
                   )}
                 </div>
@@ -1580,12 +1369,12 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "0.94 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Engine Latency", "引擎实时延迟")}</div>
-                  <span className="nh-psub nh-num" style={{ color: "var(--nh-up)" }}>{latestLatencyMs.toFixed(1)} ms</span>
+                  <div className="nh-ptitle">{tr("Decision time", "决策耗时")} · n={decisionTime.n}</div>
+                  <span className="nh-psub nh-num">{decisionTime.latest}</span>
                 </div>
                 <LiveWaveChart
                   series={[
-                    { data: latencySeries, color: isLight ? "#0284c7" : "#38bdf8", fill: "rgba(56,189,248,0.26)", width: 1.6 },
+                    { data: decisionTime.values, color: isLight ? "#0284c7" : "#38bdf8", fill: "rgba(56,189,248,0.26)", width: 1.6 },
                   ]}
                   fillFirst
                   isLight={isLight}
@@ -1595,28 +1384,14 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "1.06 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Matching Efficiency", "撮合与滑点效率")}</div>
-                  <span className="nh-psub" style={{ color: "var(--nh-up)" }}>{tr("Optimal", "优")}</span>
+                  <div className="nh-ptitle">{tr("Order receipts", "订单回执")}</div>
+                  <span className="nh-psub">{orderSummary}</span>
                 </div>
-                <div className="flex flex-1 flex-col justify-around text-[10px]">
-                  <div className="flex justify-between border-b border-sky-400/10 pb-1">
-                    <span style={{ color: "var(--nh-text-dim)" }}>{tr("Orders / Fills", "订单 / 成交")}</span>
-                    <span className="nh-num">{ordersTotal} / {fillsTotal}</span>
-                  </div>
-                  <div className="flex justify-between border-b border-sky-400/10 pb-1">
-                    <span style={{ color: "var(--nh-text-dim)" }}>{tr("Fill Completion", "挂单成交比")}</span>
-                    <span className="nh-num" style={{ color: "var(--nh-cyan)" }}>{fillRatePct.toFixed(1)}%</span>
-                  </div>
-                  <div className="flex justify-between border-b border-sky-400/10 pb-1">
-                    <span style={{ color: "var(--nh-text-dim)" }}>{tr("Mean Latency", "平均响应")}</span>
-                    <span className="nh-num" style={{ color: "var(--nh-up)" }}>{latestLatencyMs.toFixed(1)} ms</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span style={{ color: "var(--nh-text-dim)" }}>{tr("Risk Gate", "风控门禁")}</span>
-                    <strong style={{ color: hasSharedCollateral ? "var(--nh-warn)" : "var(--nh-up)" }}>
-                      {hasSharedCollateral ? tr("Shared Check", "联合校验") : tr("Passed", "已通过")}
-                    </strong>
-                  </div>
+                <div className="grid gap-1 text-[11px]">
+                  <div>{market==="CRYPTO"?tr("Orders / fills","委托 / 成交"):tr("Plans / fills","计划 / 成交")}　{ordersTotal??"—"} / {fillsTotal??"—"}</div>
+                  <div>{tr("Filled / partial / cancelled", "全成 / 部成 / 已撤")}　{counts}</div>
+                  <div>{tr("Decision mean","平均决策")}　{decisionTime.mean}</div>
+                  <div>{tr("Last risk ruling","最近周期风控")}　{verdict}</div>
                 </div>
               </article>
             </div>
@@ -1628,8 +1403,8 @@ export function QuantAgentHall({
               statusText={`${tr("Execution", "执行状态")}：${statusLabel(decisionStatus, zh, "decision")}`}
               hudLines={[
                 `POS: ${tablePositions.length}`,
-                `ORD: ${ordersTotal}`,
-                `FILL: ${fillRatePct.toFixed(0)}%`,
+                "ORD: "+(ordersTotal??"—"),
+                "FILLS: "+(fillsTotal??"—"),
               ]}
               faceMode={statusToFace(decisionStatus, true)}
               selected={drawerOpen && selectedRole === "decision"}
@@ -1640,86 +1415,38 @@ export function QuantAgentHall({
             <div className="nh-stack">
               <article className="nh-panel" style={{ flex: "1.06 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Latency & Slippage", "实时延迟与滑点监控")}</div>
-                  <span className="nh-psub nh-num" style={{ color: "var(--nh-up)" }}>P95 {Math.round(latestLatencyMs * 1.25)}ms</span>
+                  <div className="nh-ptitle">{tr("Model latency","模型耗时")} · ms</div>
                 </div>
-                <LiveWaveChart
-                  series={[
-                    { data: latencySeries, color: "#38bdf8", width: 1.5 },
-                    { data: latencySeries.map((v, i) => v * 0.72 + (i % 4) * 2), color: "#2dd4bf", width: 1.3 },
-                    { data: latencySeries.map((v, i) => v * 0.45 + ((i + 2) % 3) * 2.5), color: "#fb7185", width: 1.2 },
-                  ]}
-                  isLight={isLight}
-                  flowTick={flowTick}
-                />
-                <div className="mt-1">
-                  <div className="mb-0.5 flex justify-between text-[8.5px]" style={{ color: "var(--nh-text-dim)" }}>
-                    <span>{tr("Spread Variance", "滑点离散度")}</span>
-                    <span className="nh-num" style={{ color: "var(--nh-cyan)" }}>
-                      {depthMetrics.spreadBps != null ? `${depthMetrics.spreadBps.toFixed(2)} bps` : "0.24 bps"}
-                    </span>
-                  </div>
-                  <div className="nh-meter" style={{ height: "5px" }}>
-                    <div className="nh-fill" style={{ width: "44%", background: "linear-gradient(90deg,#0ea5e9,#2dd4bf)" }} />
-                    <div className="nh-fill" style={{ width: "18%", background: "#fbbf24" }} />
-                  </div>
+                <div className="grid gap-1 text-[11px]">
+                  <span>{tr("Latest 100 runs","最近 100 次运行")} · {tr("Mean","平均")} / P95</span>
+                  <span>{tr("Analysis","分析")} ({analysisTime.n})　{analysisTime.mean} / {analysisTime.p95}</span>
+                  <span>{tr("Decision","决策")} ({decisionTime.n})　{decisionTime.mean} / {decisionTime.p95}</span>
+                </div>
+                <LiveWaveChart series={[{data:analysisTime.values,color:"#38bdf8",width:1.5}]} isLight={isLight} flowTick={flowTick}/>
+              </article>
+
+              <article className="nh-panel" style={{flex:"0.94 1 0%"}}>
+                <div className="nh-phead">
+                  <div className="nh-ptitle">{tr("Top of book","最优报价")} · {activeSymbolTitle}</div>
+                </div>
+                <div className="grid gap-1 text-xs">
+                  <span>{tr("Bid","买一")}　{fmtNum(depthMetrics.bestBid,4)}</span>
+                  <span>{tr("Ask","卖一")}　{fmtNum(depthMetrics.bestAsk,4)}</span>
+                  <span>{tr("Imbalance","盘口不平衡")}　{fmtNum(depthMetrics.imbalance,4)}</span>
                 </div>
               </article>
 
-              <article className="nh-panel" style={{ flex: "0.94 1 0%" }}>
+              <article className="nh-panel" style={{flex:"1.14 1 0%"}}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Cross-Venue Liquidity", "跨交易所流动性热力")}</div>
-                  <span className="nh-psub">{tr("Depth", "深度评分")}</span>
+                  <div className="nh-ptitle">{tr("Ledger risk","账本风险")}</div>
+                  <span className="nh-psub">{riskAccount?.ledger_stale ? tr("Stale","快照过期") : hasSharedCollateral ? tr("Shared","共享抵押") : ""}</span>
                 </div>
-                <div className="nh-vh-list">
-                  {venueHeatRows.map((row, rIdx) => (
-                    <div key={row.name} className="nh-vh-row">
-                      <span className="nh-vh-name">{row.name}</span>
-                      <div className="nh-vh-bar">
-                        {row.colors.map((c, cIdx) => {
-                          const wave = 0.55 + 0.4 * Math.abs(Math.sin((flowTick * 0.22) + rIdx * 0.8 + cIdx * 0.6));
-                          return <span key={cIdx} style={{ background: c, opacity: Number(wave.toFixed(2)) }} />;
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                <div className="grid gap-1 text-[11px]">
+                  <span>{tr("Notional / equity", "敞口 / 净值")}　{exposure}</span>
+                  <span>{fmtNum(notional,2)} USD / {fmtNum(equity,2)} {riskAccount?.ledger_currency??"—"}</span>
+                  <span>{tr("Drawdown, cash flow unadjusted","账本回撤 · 未调出入金")}　{maxDrop}</span>
+                  <span>{riskAccount?.ledger_observed_at ? new Date(riskAccount.ledger_observed_at*1000).toLocaleString(locale) : tr("No snapshot","无资金快照")}</span>
                 </div>
-              </article>
-
-              <article className="nh-panel" style={{ flex: "1.14 1 0%" }}>
-                <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Risk & Stop-Loss Guard", "风险管理与止损监测")}</div>
-                  <span className={`nh-tag ${hasSharedCollateral ? "nh-tag-warn" : "nh-tag-ok"}`}>
-                    {hasSharedCollateral ? tr("Shared Guard", "共享抵押预警") : tr("Protected", "阈值护航")}
-                  </span>
-                </div>
-                <div className="mb-1 flex items-baseline justify-between text-[9.5px]">
-                  <span style={{ color: "var(--nh-text-dim)" }}>{tr("Exposure Utilization", "风险敞口占用")}</span>
-                  <strong className="nh-num" style={{ color: exposureRatioPct > 65 ? "var(--nh-dn)" : "var(--nh-warn)" }}>
-                    {exposureRatioPct}%
-                  </strong>
-                </div>
-                <div className="nh-meter mb-1.5">
-                  <div
-                    className="nh-fill"
-                    style={{
-                      width: `${Math.max(8, exposureRatioPct)}%`,
-                      background: "linear-gradient(90deg, #10b981, #fbbf24, #fb7185)",
-                    }}
-                  />
-                </div>
-                <div className="mb-0.5 flex justify-between text-[9px]" style={{ color: "var(--nh-text-dim)" }}>
-                  <span>{tr("Intraday Drawdown", "最大回撤追踪")}</span>
-                  <span className="nh-num" style={{ color: "var(--nh-dn)" }}>-{riskDrawdown.maxDd.toFixed(2)}%</span>
-                </div>
-                <LiveWaveChart
-                  series={[
-                    { data: riskDrawdown.series, color: isLight ? "#dc2626" : "#fb7185", fill: "rgba(244,63,94,0.30)", width: 1.5 },
-                  ]}
-                  fillFirst
-                  isLight={isLight}
-                  flowTick={flowTick}
-                />
               </article>
             </div>
           </div>
@@ -1776,13 +1503,13 @@ export function QuantAgentHall({
                   </div>
                 </div>
                 <div className="rounded-lg border border-sky-400/20 p-2">
-                  <div className="text-[10px]" style={{ color: "var(--nh-text-dim)" }}>{tr("Latency", "协同延迟")}</div>
-                  <div className="nh-num text-sm font-bold">{latestLatencyMs.toFixed(0)}ms</div>
+                  <div className="text-[10px]">{tr("Decision time","决策耗时")}</div>
+                  <div className="nh-num text-sm font-bold">{decisionTime.latest}</div>
                 </div>
                 <div className="rounded-lg border border-sky-400/20 p-2">
                   <div className="text-[10px]" style={{ color: "var(--nh-text-dim)" }}>{tr("Gate", "风控门禁")}</div>
                   <div className="text-sm font-bold" style={{ color: hasSharedCollateral ? "var(--nh-warn)" : "var(--nh-up)" }}>
-                    {hasSharedCollateral ? tr("Warn", "预警") : tr("OK", "正常")}
+                    {verdict}
                   </div>
                 </div>
               </div>

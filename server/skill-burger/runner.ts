@@ -67,7 +67,7 @@ export interface RunEnvelope {
   status?: "ok" | "needs_input" | "cancelled";
   run: string;
   /** Each step's state, in order, for the bot and the card. */
-  steps: Array<{ id: string; label: string; state: StepResult["state"]; case?: string }>;
+  steps: Array<{ id: string; label: string; state: StepResult["state"]; case?: string; checked?: boolean }>;
   output?: unknown;
   /** Inputs the request didn't give, so the run used the values the burger was saved with. */
   defaults?: Array<{ name: string; value: unknown }>;
@@ -245,7 +245,7 @@ export async function runFrom(state: Omit<RunState, "waiting" | "createdAt"> & {
   const started = now();
   const envelope = (extra: Partial<RunEnvelope>): RunEnvelope => ({
     protocolVersion: 1, ok: true, run: id,
-    steps: workflow.steps.filter((step) => results[step.id]).map((step) => ({ id: step.id, label: step.label, state: results[step.id]!.state, ...(results[step.id]!.case ? { case: results[step.id]!.case } : {}) })),
+    steps: workflow.steps.filter((step) => results[step.id]).map((step) => ({ id: step.id, label: step.label, state: results[step.id]!.state, ...(results[step.id]!.detail?.check?.passed ? {checked:true} : {}), ...(results[step.id]!.case ? { case: results[step.id]!.case } : {}) })),
     ...extra,
   });
   const end = (step: WorkflowStep, result: StepResult) => {

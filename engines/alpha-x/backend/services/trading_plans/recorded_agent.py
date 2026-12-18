@@ -11,12 +11,34 @@ from services.research_budget import deadline
 from services.quant_memory import _permission
 from services.trading_settings import trading_write_engine
 from .cycle_guard import remaining_deadline
+from .decision_contract import PoolSelection, SelectionTurn
 
 
-def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
+def analyze_pool(owner, account, envelope, facts, market, result, token_budget):
+    if not market.get('frozen_evidence'):
+        return recorded_agent(owner, account, 'analysis', envelope, facts, PoolSelection, token_budget=token_budget)
+    from .delegated_cognition import _resolve_evidence
+    budget = {'remaining': token_budget}
+    turn, first = recorded_agent(owner, account, 'analysis', envelope, {**facts, 'evidence_round_remaining': 1},
+                                 SelectionTurn, token_budget=token_budget, turn_budget=budget)
+    if turn.final_result:
+        return turn.final_result, first
+    result['evidence_request_run_id'] = first
+    responses = _resolve_evidence(market, turn.evidence_requests)
+    result['evidence_responses'] = [{k:v for k,v in item.items() if k != 'data'} for item in responses]
+    if time.monotonic() >= budget['end']:
+        raise ValueError('ANALYSIS_SNAPSHOT_EXPIRED')
+    return recorded_agent(owner, account, 'analysis', envelope, {
+        **facts, 'evidence_round_remaining': 0, 'previous_run_id': first,
+        'evidence_requests': [item.model_dump() for item in turn.evidence_requests], 'evidence_responses': responses,
+    }, PoolSelection, token_budget=budget['remaining'], turn_budget=budget)
+
+
+def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget,turn_budget=None):
     if role not in ('analysis','decision'):
         raise ValueError('CYCLE_ROLE_INVALID')
-    run_id=str(uuid5(NAMESPACE_URL,f"openmausbot:quant-cycle:{envelope['cycle_id']}:{role}"))
+    suffix = ':supplement' if facts.get('previous_run_id') else ''
+    run_id=str(uuid5(NAMESPACE_URL,f"openmausbot:quant-cycle:{envelope['cycle_id']}:{role}{suffix}"))
     mode=envelope['execution_mode']
     if mode not in ('SHADOW','LIVE'):
         raise ValueError('CYCLE_EXECUTION_MODE_INVALID')
@@ -24,6 +46,8 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
     metadata={'engine_type':'FACTOR_DRIVEN','execution_mode':mode,'cycle_id':envelope['cycle_id'],
               **({'market_type':'US_EQUITY','instrument_id':envelope['instrument_id']} if envelope.get('market_type')=='US_EQUITY' else {}),
               'snapshot_hash':digest(facts),'request_facts':facts}
+    if envelope.get('market_type')=='US_EQUITY':
+        metadata['cycle_envelope']=envelope
     started=time.monotonic()
     with trading_write_engine().begin() as connection:
         timeout=connection.execute(text("""
@@ -33,6 +57,9 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
         """),args).scalar_one_or_none()
         if timeout is None or timeout<=0:
             raise ValueError('CYCLE_AGENT_DISABLED')
+        end=min(remaining_deadline(envelope), started+timeout)
+        if turn_budget is not None:
+            end=turn_budget.setdefault('end', end)
         write = _permission(connection, account, role, 'write', market_type=envelope.get('market_type', 'CRYPTO'))
         metadata['memory_write_enabled'] = write
         inserted=connection.execute(text("""
@@ -47,10 +74,13 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
             """),args).mappings().one()
             saved=previous['prompt_metadata']
             if previous['status']=='completed' and saved['snapshot_hash']==metadata['snapshot_hash']:
-                return schema.model_validate(saved['result']),run_id
+                if turn_budget is not None:
+                    turn_budget['remaining'] -= saved['professional_receipt']['charged_tokens']
+                    turn_budget['end'] = min(end, remaining_deadline(envelope))
+                return schema.model_validate(saved.get('turn_output') or saved['result']),run_id
             raise ValueError('CYCLE_AGENT_RECEIPT_UNRESOLVED')
     status,error='failed','CYCLE_AGENT_INTERRUPTED'
-    clock=deadline.set(min(remaining_deadline(envelope),time.monotonic()+timeout))
+    clock=deadline.set(end)
     try:
         result,receipt=run_professional(role,f'quant-cycle-{run_id}',
             'Return the original adaptive structured contract. Use only supplied evidence and approved strategy rules. '
@@ -58,17 +88,27 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
             'Return WAIT or no selection when evidence is insufficient. For any material memory use, '
             'report memory_usage with the exact supplied memory_id, effect and reason including rejection. '
             'Provisional observations are hypotheses only. review_after is UTC epoch seconds. '
+            + ('Return final_result with no requests, or request up to 3 missing items from the same snapshot '
+               'with reasons and a null final_result. ' if schema is SelectionTurn else '')
+            + ('The evidence round is over. Choose no strategy if required data is still missing. ' if suffix else '')
+            + ('Respect allowed_actions. For new exposure use only market entry with an explicit stop. ' if role=='decision' else '')
             + ('Only propose a new observation if you can identify counter-evidence and invalidation.'
                if role == 'analysis' and write else 'Do not propose new observations.'),
             facts,schema.model_json_schema(),token_budget,
             business_ref={'module':'quant','kind':'trading_cycle','id':run_id},
             **({'owner_id':owner,'account_id':account,'instrument_id':envelope['instrument_id']}
                if envelope.get('market_type')=='US_EQUITY' else {}))
+        metadata['professional_receipt']=receipt
+        if turn_budget is not None:
+            turn_budget['remaining'] -= receipt['charged_tokens']
         parsed=schema.model_validate(result)
+        if schema is SelectionTurn:
+            metadata['turn_output']=parsed.model_dump()
+        answer=parsed.final_result if schema is SelectionTurn and parsed.final_result else parsed
         from .role_memory import memory_usage
-        metadata['memory_usage']=memory_usage(facts.get('memory') or {},parsed,role)
+        metadata['memory_usage']=memory_usage(facts.get('memory') or {},answer,role)
         if write:
-            observation = getattr(parsed, 'observation', None)
+            observation = getattr(answer, 'observation', None)
             used = [entry for entry in metadata['memory_usage'] if entry['use'] in ('adopted', 'rejected')]
             if observation or role == 'decision' and used:
                 pool = facts.get('entry_candidate_pool') or {}
@@ -83,7 +123,7 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget):
                     'observation_kind': 'ROLE_HYPOTHESIS', 'input_hash': metadata['snapshot_hash'],
                     'limitation': 'NOT_INDEPENDENT_VALIDATION', 'run_id': run_id}
         status,error='completed',None
-        metadata.update(result=parsed.model_dump(),professional_receipt=receipt)
+        metadata['result']=answer.model_dump()
     except (ValueError,KeyError,TypeError) as exc:
         if isinstance(exc, ResearchTerminalFailure):
             metadata['professional_receipt'] = exc.receipt

@@ -79,19 +79,45 @@ def selection_evidence(evidence, family, fingerprint):
     return summary
 
 
+def funding_evidence(report, segment):
+    checks = segment.get('funding_settlement_checks')
+    coverage = (report.get('cost_evidence') or {}).get('funding_coverage') or {}
+    if (report.get('funding_coverage_verified') is True and coverage.get('expected_events') == 0
+            and coverage.get('observed_events') == 0 and checks == []):
+        return 'NO_SETTLEMENT_DUE'
+    if not checks:
+        return 'CHECKS_NOT_RECORDED' if checks is None else 'COVERAGE_UNCONFIRMED'
+    states = {item.get('status') for item in checks}
+    if states == {'NO_POSITION'}:
+        return 'NO_POSITION'
+    if states <= {'SETTLED', 'NO_POSITION'}:
+        return 'SETTLED'
+    return 'COVERAGE_UNCONFIRMED'
+
+
 def summary(report):
     segments = report.get('segments') or {}
     segment = segments.get('rolling_replay') or segments.get('oos') or {}
     evidence = report.get('math_evidence') or segment.get('math_evidence') or {}
     checks = segment.get('funding_settlement_checks') or []
-    costs = (segment.get('capital_ledger') or {}).get('cost_availability')
+    ledger = segment.get('capital_ledger') or {}
+    costs = ledger.get('cost_availability')
+    metrics = segment.get('metrics') or {}
+    proof = report.get('validation_independence') or {}
     if not segment and not evidence:
         return None
     return {**{k: v for k, v in evidence.items() if k not in ('returns', 'closes', 'members')},
             'reason': evidence.get('reason') if evidence else 'LEGACY_REPORT',
+            'funding_evidence': funding_evidence(report, segment) if segment else None,
+            'funding_basis': report.get('funding_status') or ((report.get('cost_evidence') or {}).get('funding_coverage') or {}).get('status'),
+            'funding_valuation': segment.get('funding_valuation'),
+            'cost_model_hash': report.get('cost_model_hash'), 'cost_basis': ledger.get('cost_basis') or segment.get('cost_basis'),
+            'cash_flow': {k:ledger.get(k) for k in ('currency','initial_equity','gross_pnl','fees','slippage_cost','funding','net_pnl','ending_equity')} if ledger else None,
+            'metrics': {k:metrics.get(k) for k in ('trade_count','net_return','max_drawdown')},
             'funding_checks': dict(Counter(c['status'] for c in checks)), 'costs': costs,
             'window': (report.get('windows') or {}).get('rolling_replay') or (report.get('windows') or {}).get('oos') or evidence.get('window'),
-            'independent_oos': report.get('out_of_sample') is True and (report.get('validation_independence') or {}).get('independent') is True,
+            'independent_oos': report.get('out_of_sample') is True and proof.get('independent') is True
+                               and proof.get('selection_consumed') is False,
             'source': report.get('market_source') or report.get('execution_venue'), 'symbol': report.get('symbol') or report.get('instrument_id'),
             'dataset_hash': report.get('dataset_hash'), 'strategy_hash': report.get('strategy_hash')}
 

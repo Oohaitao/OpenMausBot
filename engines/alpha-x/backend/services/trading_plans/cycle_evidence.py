@@ -160,13 +160,19 @@ def classify_cycle(cycle, report=None):
         kind = 'USAGE_LIMIT'
     elif 'TIMEOUT' in failure or 'DEADLINE_EXCEEDED' in failure or 'RUNTIME_BUDGET_EXCEEDED' in failure:
         kind = 'MODEL_TIMEOUT'
-    elif 'UNCERTAIN' in failure or 'RECEIPT_UNRESOLVED' in failure:
+    elif any(code in failure for code in ('UNCERTAIN', 'RECEIPT_UNRESOLVED', 'EXECUTION_UNCONFIRMED')):
+        kind = 'RECEIPT_UNKNOWN'
+    elif reason == 'LIVE_UNRESOLVED_ORDER':
         kind = 'RECEIPT_UNKNOWN'
     elif reason in ('AGENT_FAILED_WAIT', 'CYCLE_AGENT_FAILED') or cycle.get('agent_error'):
         kind = 'AGENT_FAILURE'
     elif reason in ('UNSUPPORTED_LIMIT_ENTRY', 'UNSUPPORTED_ENTRY'):
         kind = 'UNSUPPORTED'
-    elif reason in ('stop_loss_boundary', 'RISK_REJECTED', 'RISK_LIMIT_EXCEEDED'):
+    elif reason in ('CAPITAL_GAP','NO_FREE_CAPITAL'):
+        kind = reason
+    elif reason == 'MARKET_DATA_QUALITY':
+        kind = 'DATA_GAP'
+    elif (cycle.get('risk') or {}).get('approved') is False or reason in ('stop_loss_boundary', 'RISK_REJECTED', 'RISK_LIMIT_EXCEEDED'):
         kind = 'RISK_REJECTED'
     elif failure.endswith('_INTERRUPTED') or status == 'ERROR':
         kind = 'INTERRUPTED'
@@ -180,6 +186,8 @@ def classify_cycle(cycle, report=None):
             kind = 'DECISION_WAIT'
         else:
             kind = capital if capital in ('CAPITAL_GAP', 'NO_FREE_CAPITAL', 'POSITION_HELD') else 'UNKNOWN'
+    elif cycle.get('journal_id'):
+        kind = 'EXECUTION_RECORDED'
     elif cycle.get('plan_id') and status not in ('BLOCKED', 'WAIT'):
         kind = 'PLAN'
     else:

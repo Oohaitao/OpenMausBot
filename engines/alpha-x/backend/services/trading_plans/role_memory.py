@@ -81,7 +81,7 @@ def recall_role_memory(owner, account, role, symbol, source, versions, *, as_of,
 
     records = current_findings([row for row in records if relevant(row)])
     if not records:
-        return {**empty, 'status': 'EMPTY'}
+        return {**empty, 'status': 'EMPTY', 'eligible_sources': 0}
     ranks, remote, visibility = recall_linked_evidence(records, f'{symbol} {source} lessons and counter-evidence', limit=8)
     ranked = sorted(records, key=lambda r: (not bool(r.strategy_version_id),
                     ranks.get(str(r.gbrain_id), len(ranks)), -r.created_at, r.id))
@@ -103,4 +103,5 @@ def recall_role_memory(owner, account, role, symbol, source, versions, *, as_of,
         if len(items) >= min(3, max(1, limit)):
             break
     return {**empty, 'status': 'AVAILABLE', 'remote': remote, 'items': items, 'knowledge_asof': at,
-            'remote_visibility': visibility, 'evidence_source': 'LOCAL_VERIFIED_EVIDENCE'}
+            'remote_visibility': visibility, 'eligible_sources': len({row.evidence_ref for row in records}),
+            'evidence_source': 'LOCAL_VERIFIED_EVIDENCE'}

@@ -26,7 +26,10 @@ import { AttributionWorkspace, PortfolioWorkspace } from "./TradingWorkspaces";
 import { QuantAgentHall } from "./QuantAgentHall";
 import { QuantSettingsWorkspace } from "./QuantSettingsWorkspace";
 import { qtr } from "./quant-ui";
+import { TradingRecords } from "./TradingRecords";
+import { useQuantParams } from "./record-navigation";
 import "./quant-theme.css";
+import "./records.css";
 
 function pageLabel(page: QuantPageId): string {
   switch (page) {
@@ -47,6 +50,7 @@ export function QuantPage() {
   const dispatch = useStoreDispatch();
   const back = useRef<HTMLButtonElement>(null);
   const page = useQuantPage();
+  const [params] = useQuantParams();
   const { market, marketsByPage, selectMarket } = useQuantMarketState(page);
   const themeState = useQuantThemeState();
   const isShared = SHARED_QUANT_PAGES.has(page);
@@ -76,7 +80,9 @@ export function QuantPage() {
               </nav>
               <div className="qx-stage overflow-auto lg:overflow-hidden px-3 py-2.5 sm:px-4">
                 <MessageBoundary key={isShared ? page : `${market}:${page}`} fallbackText={t("quant.unavailable")}>
-                  {page === "trader" && <QuantAgentHall market={market} onSelectMarket={selectMarket} />}
+                  {page === "trader" && (params.get("section")==="records"
+                    ? <TradingRecords key={market} market={market}/>
+                    : <QuantAgentHall market={market} onSelectMarket={selectMarket}/>)}
                   {page === "macro" && <MacroWorkspace />}
                   {page === "strategy" && <StrategyWorkspace />}
                   {page === "factors" && <FactorWorkspace />}

@@ -1,4 +1,7 @@
-import { formatQuantState, qtr } from "./quant-ui";
+import { quantHref } from "./location";
+import { useQuantParams, useRecordPage } from "./record-navigation";
+import { HistoryPane, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
+import { formatQuantState, qtr, QuantPagination } from "./quant-ui";
 import { ResearchEvidence } from "./ResearchEvidence";
 import { useRef, useState } from "react";
 import type { QuantAccount } from "../../../shared/quant-market";
@@ -30,8 +33,10 @@ type ResearchSchedule = {
 };
 
 export function StrategyResearchHistory({ revision, account, initialJobId }: { revision: number; account?: QuantAccount; initialJobId?: string }) {
-  const [jobId, setJobId] = useState(initialJobId ?? "");
-  const [offset, setOffset] = useState(0);
+  const nav = useResearchPage(initialJobId);
+  const {id:jobId,select:setJobId} = nav;
+  const step = useRecordPage("step");
+  const experiment = useRecordPage("exp");
   const [localRevision, refresh] = useState(0);
   const [jobAction, setJobAction] = useState("");
   const [sendingJobAction, setSendingJobAction] = useState(false);
@@ -39,18 +44,19 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
   const [showCampaigns, setShowCampaigns] = useState(false);
   const [showClassic, setShowClassic] = useState(false);
   const scope = account ? { account_id: String(account.id) } : null;
-  const jobs = useQuantQuery<{ items: QuantStrategyResearchJob[]; has_more: boolean }>(
-    scope ? "/api/quant/strategy/research-jobs?" + new URLSearchParams({ ...scope, offset: String(offset), limit: "30" }) : null, revision + localRevision, ITEMS, 5_000);
+  const jobs = useQuantQuery<ResearchPage<QuantStrategyResearchJob>>(
+    scope ? "/api/quant/strategy/research-jobs?account_id="+scope.account_id+"&"+nav.query : null, revision + localRevision, ITEMS);
   const scheduleQuery = useQuantQuery<{ items: ResearchSchedule[] }>(
     scope ? "/api/quant/strategy/research-schedule?" + new URLSearchParams(scope) : null, revision + localRevision, ITEMS, 15_000);
   const schedule = scheduleQuery?.data?.items[0];
   const listed = jobId ? jobs?.data?.items.find((item) => item.id === jobId) : jobs?.data?.items[0];
-  const currentId = jobId || listed?.id;
+  const currentId = jobId || (window.innerWidth>=900?listed?.id:undefined);
   const detail = useQuantQuery<QuantStrategyResearchDetail>(
     scope && currentId ? "/api/quant/strategy/research-job?" + new URLSearchParams({ ...scope, job_id: currentId }) : null,
-    revision + localRevision, DETAILS, 5_000);
+    revision + localRevision, DETAILS, listed && ["REQUESTED","RUNNING"].includes(listed.state) ? 10_000 : false);
   const data = detail?.data;
-  const selected = listed ?? data;
+  const selected = jobId || currentId ? listed ?? data : undefined;
+  const failedStep = data?.steps.findIndex(s=>s.status==="FAILED" || !!s.error_code) ?? -1;
   const error = jobs?.error ?? detail?.error;
   const format = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
   const numbers = new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: 4 });
@@ -74,70 +80,13 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
   }
 
   return <div className="space-y-3 text-sm">
-    <div className="flex flex-wrap gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("strategy.researchJob")}
-        <select className={CONTROL + " max-w-full"} value={selected?.id ?? ""} disabled={!selected}
-          onChange={(event) => setJobId(event.target.value)}>
-          {!selected && <option value="">—</option>}
-          {data && !listed && <option value={data.id}>{date(data.created_at)} · {data.symbol ?? data.kind} · {formatQuantState(data.state)}</option>}
-          {jobs?.data?.items.map((item) => <option key={item.id} value={item.id}>
-            {date(item.created_at)} · {item.symbol ?? item.kind} · {formatQuantState(item.state)}
-          </option>)}
-        </select>
-      </label>
-    </div>
-    {(!!offset || jobs?.data?.has_more) && <nav className="flex items-center gap-2" aria-label={t("strategy.researchHistory")}>
-      <button className={CONTROL} type="button" disabled={!offset} onClick={() => { setOffset(offset - 30); setJobId(""); }}>{qtr("Newer", "较新")}</button>
-      <span>{offset + 1}–{offset + (jobs?.data?.items.length ?? 0)}</span>
-      <button className={CONTROL} type="button" disabled={!jobs?.data?.has_more} onClick={() => { setOffset(offset + 30); setJobId(""); }}>{qtr("Older", "更早")}</button>
-    </nav>}
-    {jobId && jobs?.data && !selected && <button type="button" className={CONTROL} onClick={() => setJobId("")}> {t("strategy.researchHistory")} · {t("quant.refresh")}</button>}
+    <HistoryPane id={jobId} ids={jobs?.data?.items.map(item=>item.id)??[]} onSelect={setJobId}
+      list={<>{jobs?.error && <p role="alert">{jobs.error}</p>}<ResearchRows data={jobs?.data} nav={nav}/></>}>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    <details className="rounded-lg border border-hairline p-3">
-      <summary className="cursor-pointer py-1 font-medium">{t("strategy.schedule")} · {schedule?.enabled ? t("strategy.scheduleEnabled") : schedule ? t("strategy.schedulePaused") : qtr("Configure", "设置")}</summary>
-      <div className="mt-3 space-y-3">
-    {scheduleQuery?.error && <p role="alert" className="text-danger">{scheduleQuery.error}</p>}
-    {schedule && <div className="rounded-lg border border-hairline p-3">
-      <h4 className="font-medium">{t("strategy.schedule")}</h4>
-      <p>{t(schedule.enabled ? "strategy.scheduleEnabled" : "strategy.schedulePaused")}
-        {schedule.next_run_at ? " · " + format.format(schedule.next_run_at * 1000) : ""}</p>
-      {schedule.values.status && <p translate="no">{schedule.values.status}</p>}
-      {!!schedule.values.selected_topic_keys?.length &&
-        <p className="break-words text-ink-secondary" translate="no">{schedule.values.selected_topic_keys.join(" · ")}</p>}
-      {!!schedule.values.topic_queue?.length &&
-        <p className="break-words text-xs text-ink-secondary" translate="no">{t("strategy.scheduleQueue")} · {schedule.values.topic_queue.join(" · ")}</p>}
-      {schedule.last_job_id && <button type="button" className="min-h-11 break-all text-start text-ink-secondary underline" translate="no"
-        onClick={() => setJobId(schedule.last_job_id!)}>{schedule.last_job_id}</button>}
-      {schedule.values.last_completed_job && <p className="break-all text-xs text-ink-secondary" translate="no">
-        {t("strategy.scheduleLastCompleted")} · {[schedule.values.last_completed_job.state,
-          schedule.values.last_completed_job.conclusion, schedule.values.last_completed_job.error_code].filter(Boolean).join(" · ")}
-      </p>}
-    </div>}
-    {account && scheduleQuery?.data && <ResearchScheduleEditor
-      key={account.id + ":" + (schedule?.revision ?? 0)} accountId={account.id} schedule={schedule}
-      saved={() => refresh((value) => value + 1)} />}
-    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowPython(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{t("strategy.pythonLab")}</summary>
-      {showPython && <PythonLaboratory key={account.id} accountId={account.id} revision={revision + localRevision} />}
-    </details>}
-    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowCampaigns(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{t("campaign.title")}</summary>
-      {showCampaigns && <QuantCampaignPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
-    </details>}
-    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowClassic(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{t("classic.title")}</summary>
-      {showClassic && <ClassicBacktestPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
-    </details>}
-      </div>
-    </details>
     {!error && ((account && !jobs) || (currentId && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
     {!error && !account && <p className="text-ink-secondary">{t("quant.noAccounts")}</p>}
     {!error && jobs?.data?.items.length === 0 && <p className="text-ink-secondary">{t("strategy.noResearchJobs")}</p>}
-    {account && <ResearchWindowPreview key={account.id} accountId={account.id} submitted={(id) => {
-      setJobId(id);
-      refresh((value) => value + 1);
-    }} />}
     {selected?.native && (selected.state === "REQUESTED" || selected.state === "RUNNING") &&
       <button type="button" className={CONTROL + " hover:bg-raised"} disabled={sendingJobAction}
         onClick={() => void updateJob("cancel")}>{t("strategy.cancelJob")}</button>}
@@ -209,7 +158,7 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
         {data.funding_status && <div className="col-span-full break-all" translate="no">{data.funding_status}</div>}
         {!!data.gate_reasons?.length && <div className="col-span-full break-all text-danger" translate="no">{data.gate_reasons.join(", ")}</div>}
       </dl>}
-      {data.math_evidence && <ResearchEvidence evidence={data.math_evidence} independent={data.out_of_sample === true && data.validation_independence?.independent === true} />}
+      {data.math_evidence && <ResearchEvidence evidence={data.math_evidence} />}
       {data.research_quality && <details className="rounded-lg border border-hairline p-3">
         <summary className="cursor-pointer">{intlLocale().startsWith("zh") ? "历史实验质量与对照证据" : "Historical comparison evidence"}</summary>
         <p className="text-xs text-ink-secondary tabular-nums">{intlLocale().startsWith("zh") ? "实际实验 / 完成 / 失败" : "Attempted / completed / failed"} · {data.research_quality.attempted} / {data.research_quality.completed} / {data.research_quality.failed}</p>
@@ -231,18 +180,21 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
         <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(data.validation_independence, null, 2)}</pre>
       </details>}
       {data.steps.length > 0 && <details className="rounded-lg border border-hairline p-3">
-        <summary className="cursor-pointer">{t("strategy.researchSteps")}</summary>
+        <summary className="cursor-pointer">{t("strategy.researchSteps")} · {data.steps.length}</summary>
+        {failedStep>=0 && <button type="button" className="qr-link" onClick={()=>step.pager.onPageChange(Math.floor(failedStep/step.pageSize))}>跳到失败步骤 {failedStep+1}</button>}
+        <QuantPagination {...step.pager} total={data.steps.length}/>
         <ol className="divide-y divide-hairline">
-          {data.steps.map((item) => <li key={item.id} className="break-all py-2" translate="no">
+          {data.steps.slice(step.offset,step.offset+step.pageSize).map((item) => <li key={item.id} className="break-all py-2" translate="no">
             {[item.seq, item.step_type, item.status, item.error_code, item.task_id, item.selected_model,
               item.experiment_id, item.charged_tokens].filter((part) => part != null).join(" · ")}
           </li>)}
         </ol>
       </details>}
       {data.experiments.length > 0 && <details className="rounded-lg border border-hairline p-3">
-        <summary className="cursor-pointer">{t("strategy.researchExperiments")}</summary>
+        <summary className="cursor-pointer">{t("strategy.researchExperiments")} · {data.experiments.length}</summary>
+        <QuantPagination {...experiment.pager} total={data.experiments.length}/>
         <ul className="divide-y divide-hairline">
-          {data.experiments.map((item) => <li key={item.id} className="break-all py-2" translate="no">
+          {data.experiments.slice(experiment.offset,experiment.offset+experiment.pageSize).map((item) => <li key={item.id} className="break-all py-2" translate="no">
             {[item.id, item.state, item.strategy_version_id, item.error_code].filter(Boolean).join(" · ")}
             <p className="text-xs text-ink-secondary">{[item.execution_level,item.source_mode,item.capability_version,item.source_execution?.engine,
               item.source_execution?.difficulty,item.source_execution?.actual_model ?? item.source_execution?.selected_model,item.source_execution?.effort,
@@ -263,11 +215,55 @@ export function StrategyResearchHistory({ revision, account, initialJobId }: { r
         <ul className="divide-y divide-hairline">
           {data.candidates.map((item, index) => <li key={index} className="break-all py-2" translate="no">
             {[item.strategy_version_id, item.evaluation_id, item.status ?? item.state].filter(Boolean).join(" · ") || "—"}
+            {item.strategy_version_id && account && <a className="qr-link" href={quantHref("strategy",account.id,account.market_type,"approval")+"&version_id="+encodeURIComponent(item.strategy_version_id)}>
+              {qtr("Version & review","查看版本与审批")}</a>}
             {item.math_evidence && <ResearchEvidence evidence={item.math_evidence} independent={false} />}
           </li>)}
         </ul>
       </details>}
     </>}
+    </HistoryPane>
+    <details className="rounded-lg border border-hairline p-3">
+      <summary className="cursor-pointer py-1 font-medium">{t("strategy.schedule")} · {schedule?.enabled ? t("strategy.scheduleEnabled") : schedule ? t("strategy.schedulePaused") : qtr("Configure", "设置")}</summary>
+      <div className="mt-3 space-y-3">
+    {scheduleQuery?.error && <p role="alert" className="text-danger">{scheduleQuery.error}</p>}
+    {schedule && <div className="rounded-lg border border-hairline p-3">
+      <h4 className="font-medium">{t("strategy.schedule")}</h4>
+      <p>{t(schedule.enabled ? "strategy.scheduleEnabled" : "strategy.schedulePaused")}
+        {schedule.next_run_at ? " · " + format.format(schedule.next_run_at * 1000) : ""}</p>
+      {schedule.values.status && <p translate="no">{schedule.values.status}</p>}
+      {!!schedule.values.selected_topic_keys?.length &&
+        <p className="break-words text-ink-secondary" translate="no">{schedule.values.selected_topic_keys.join(" · ")}</p>}
+      {!!schedule.values.topic_queue?.length &&
+        <p className="break-words text-xs text-ink-secondary" translate="no">{t("strategy.scheduleQueue")} · {schedule.values.topic_queue.join(" · ")}</p>}
+      {schedule.last_job_id && <button type="button" className="min-h-11 break-all text-start text-ink-secondary underline" translate="no"
+        onClick={() => setJobId(schedule.last_job_id!)}>{schedule.last_job_id}</button>}
+      {schedule.values.last_completed_job && <p className="break-all text-xs text-ink-secondary" translate="no">
+        {t("strategy.scheduleLastCompleted")} · {[schedule.values.last_completed_job.state,
+          schedule.values.last_completed_job.conclusion, schedule.values.last_completed_job.error_code].filter(Boolean).join(" · ")}
+      </p>}
+    </div>}
+    {account && scheduleQuery?.data && <ResearchScheduleEditor
+      key={account.id + ":" + (schedule?.revision ?? 0)} accountId={account.id} schedule={schedule}
+      saved={() => refresh((value) => value + 1)} />}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowPython(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("strategy.pythonLab")}</summary>
+      {showPython && <PythonLaboratory key={account.id} accountId={account.id} revision={revision + localRevision} />}
+    </details>}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowCampaigns(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("campaign.title")}</summary>
+      {showCampaigns && <QuantCampaignPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
+    </details>}
+    {account && <details className="rounded-lg border border-hairline p-3" onToggle={(event) => setShowClassic(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{t("classic.title")}</summary>
+      {showClassic && <ClassicBacktestPanel key={account.id} accountId={account.id} onSelectJob={setJobId} />}
+    </details>}
+      </div>
+    </details>
+    {account && <ResearchWindowPreview key={account.id} accountId={account.id} submitted={(id) => {
+      setJobId(id);
+      refresh((value) => value + 1);
+    }} />}
   </div>;
 }
 
@@ -337,7 +333,12 @@ function ResearchWindowPreview({ accountId, submitted }: { accountId: number; su
   const [version, setVersion] = useState("");
   const [jobState, setJobState] = useState("");
   const request = useRef<{ signature: string; id: string } | undefined>(undefined);
-  const versions = useQuantQuery<{ items: QuantStrategyVersion[] }>("/api/quant/strategy/versions?limit=100", 0, ITEMS);
+  const [params] = useQuantParams();
+  const findVersion = useRecordPage("preview",()=>setVersion(""));
+  const [allGaps,setAllGaps] = useState(false);
+  const versions = useQuantQuery<{ items: QuantStrategyVersion[]; total:number }>("/api/quant/strategy/versions?"+new URLSearchParams({
+    limit:String(findVersion.pageSize),offset:String(findVersion.offset),keyword:params.get("preview_query")??"",
+  }), 0, ITEMS);
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "medium" });
   const time = (value: number) => dates.format(value * 1000);
   const chosenVersion = versions?.data?.items.find((item) => item.id === version);
@@ -398,6 +399,9 @@ function ResearchWindowPreview({ accountId, submitted }: { accountId: number; su
       <button type="submit" className={CONTROL + " hover:bg-raised disabled:opacity-60"} disabled={busy || !intent.trim()}>
         {t(busy ? "strategy.previewing" : "strategy.previewWindow")}
       </button>
+      <input type="search" className={CONTROL} aria-label="搜索策略版本" placeholder="按名称或标的查找策略" maxLength={128}
+        value={params.get("preview_query")??""} onChange={e=>findVersion.change({preview_query:e.target.value})}/>
+      {versions?.data && <QuantPagination {...findVersion.pager} total={versions.data.total}/>}
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.replayVersion")}
         <select className={CONTROL} value={version} disabled={busy} onChange={(event) => setVersion(event.target.value)}>
           <option value="">—</option>
@@ -418,7 +422,8 @@ function ResearchWindowPreview({ accountId, submitted }: { accountId: number; su
           {time(window.resolved_start)} – {time(window.resolved_end_exclusive)}</p>
         <p>{t("strategy.windowCoverage", { count: window.missing_ranges.length, lag: window.data_lag_seconds })}</p>
         {window.missing_ranges.length > 0 && <ul className="max-h-40 overflow-auto">
-          {window.missing_ranges.slice(0, 20).map(([start, end]) => <li key={start}>{time(start)} – {time(end)}</li>)}
+          {window.missing_ranges.length>20 && <li><button className="qr-link" type="button" onClick={()=>setAllGaps(!allGaps)}>{allGaps?"收起":"查看全部 "+window.missing_ranges.length+" 个缺口"}</button></li>}
+          {window.missing_ranges.slice(0, allGaps?undefined:20).map(([start, end]) => <li key={start}>{time(start)} – {time(end)}</li>)}
         </ul>}
       </div>}
     </form>

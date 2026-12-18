@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine, source_pool_options
 from services.canonical_market.repository import MarketDataRepository
@@ -159,6 +160,24 @@ def write_engine():
     if not url:
         raise HTTPException(503, 'Signal writer is not configured')
     return _write_engine(url)
+
+
+def signal_writer_status():
+    if not os.environ.get('QUANT_SIGNAL_WRITE_DATABASE_URL'):
+        return 'unconfigured'
+    try:
+        with write_engine().connect() as connection:
+            writable = connection.execute(text('''
+                SELECT current_setting('transaction_read_only') = 'off' AND bool_and(
+                    has_table_privilege(t, 'SELECT') AND has_table_privilege(t, 'INSERT')
+                    AND (t = 'signal_trigger_logs' OR has_table_privilege(t, 'UPDATE'))
+                    AND (t = 'system_configs' OR coalesce(
+                        has_sequence_privilege(pg_get_serial_sequence(t, 'id'), 'USAGE'), false)))
+                FROM unnest(ARRAY['signal_definitions', 'signal_pools', 'signal_trigger_logs', 'system_configs']) AS t
+            ''')).scalar_one()
+    except SQLAlchemyError:
+        return 'unknown'
+    return 'ready' if writable else 'read_only'
 
 
 def _lock_catalog(connection):
@@ -523,13 +542,14 @@ def replay_definitions(values, logic, definitions, *, limit=None):
     states = {}
     triggers = []
     for boundary, changed in sorted(timeline.items()):
-        if any(expiry <= boundary for expiry, _, _, _ in states.values()):
-            retained = [(metric, value) for expiry, metric, value, met in states.values() if expiry >= boundary and met]
-            active = active and (len(retained) == len(definitions) if logic == 'AND' else bool(retained))
         for signal_id, (metric, value, matched) in changed.items():
             states[signal_id] = (boundary + widths[signal_id], metric, value, matched)
         matched = [{'signal_id': signal_id, 'metric': metric, 'value': value}
                    for signal_id, (expiry, metric, value, met) in states.items() if expiry > boundary and met]
+        # Missing observations do not reset a live signal. Use the same edge on replay.
+        known = sum(expiry > boundary for expiry, *_ in states.values())
+        if known < len(definitions) and (logic == 'AND' or not matched):
+            continue
         current = len(matched) == len(definitions) if logic == 'AND' else bool(matched)
         if boundary >= values.start and current and not active:
             triggers.append({'time': boundary, 'matches': matched})

@@ -19,6 +19,15 @@ export function ResearchEvidence({ evidence: e, independent = e.independent_oos 
     UNSTABLE_MOMENTS: zh ? "高阶矩不稳定" : "Unstable return moments",
     INVALID_EQUITY: zh ? "净值不适用" : "Invalid equity",
   };
+  const funding: Record<string,string> = {
+    NO_SETTLEMENT_DUE: "官方记录确认，本窗口无应结算事件",
+    NO_POSITION: "结算时无持仓",
+    SETTLED: "有逐次结算记录",
+    CHECKS_NOT_RECORDED: "缺逐次记录，仅能核对账本汇总",
+    COVERAGE_UNCONFIRMED: "结算覆盖未确认",
+  };
+  const ledger = e.cash_flow;
+  const amount = (value?: number | null) => value == null ? "—" : Number(value).toLocaleString(intlLocale(), {maximumSignificantDigits: 7});
   const reason = e.reason ?? e.dsr_reason;
   const status = independent ? (zh ? "独立样本外" : "Independent holdout") : (zh ? "未确认独立样本外" : "Independent holdout unconfirmed");
   return <details className="rounded-lg border border-hairline p-3 text-sm tabular-nums">
@@ -37,6 +46,20 @@ export function ResearchEvidence({ evidence: e, independent = e.independent_oos 
         [zh ? "资金费计入" : "Funding applied", e.costs && (e.costs.funding_applied ? (zh ? "是" : "Yes") : e.costs.funding_available ? (zh ? "未应用" : "Not applied") : (zh ? "缺数据" : "Unavailable"))],
       ].map(([label, value]) => <div key={String(label)}><dt className="text-xs text-ink-secondary">{label}</dt><dd>{value ?? "—"}</dd></div>)}
     </dl>
+    {e.funding_evidence && <p className="mt-2 text-xs">{zh ? funding[e.funding_evidence] : e.funding_evidence}
+      {e.funding_basis === "CONFIGURED_RATE_APPLIED" && (zh ? " · 配置费率估算，非交易所实付" : " · Configured rate estimate")}</p>}
+    {ledger && <div className="mt-3 space-y-1 text-xs">
+      <p>{zh ? "回放账本" : "Replay ledger"} · {ledger.currency ?? (zh ? "币种未记录" : "Currency unknown")} · {e.cost_basis}
+        {" · "}{zh ? "成交" : "Trades"} {e.metrics?.trade_count ?? "—"}</p>
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[[zh?"期初权益":"Opening",ledger.initial_equity],[zh?"毛损益":"Gross P&L",ledger.gross_pnl],
+          [zh?"手续费":"Fees",ledger.fees],[zh?"滑点成本":"Slippage",ledger.slippage_cost],
+          [zh?"资金费":"Funding",ledger.funding],[zh?"净损益":"Net P&L",ledger.net_pnl],
+          [zh?"期末权益":"Closing",ledger.ending_equity],[zh?"最大回撤":"Drawdown",probability(e.metrics?.max_drawdown)]]
+          .map(([key,value])=><div key={key}><dt className="text-ink-secondary">{key}</dt><dd>{typeof value==="string"?value:amount(value)}</dd></div>)}
+      </dl>
+      <p className="break-all text-ink-secondary">{zh?"成本版本":"Cost version"} · {e.cost_model_hash ?? "—"}</p>
+    </div>}
     <p className="mt-2 break-words text-xs text-ink-secondary">{[e.source, e.symbol, e.period, e.window?.map(s => new Date(s * 1000).toISOString().slice(0, 16)).join(" – "), "UTC"].filter(Boolean).join(" · ")}</p>
     <p className="mt-1 text-xs text-ink-secondary">{zh ? "PSR 以零夏普为基准，DSR 只修正本计划内的筛选偏差。指标依赖样本假设，不能代替独立验证。" : "PSR uses a zero benchmark. DSR covers this plan only. Neither establishes independent performance."}</p>
     <p className="mt-1 break-all text-xs text-ink-secondary">{[e.library?.split("@")[0], e.dataset_hash && `${zh ? "数据" : "Data"} ${e.dataset_hash.slice(0, 12)}`, e.strategy_hash && `${zh ? "策略" : "Strategy"} ${e.strategy_hash.slice(0, 12)}`].filter(Boolean).join(" · ")}</p>

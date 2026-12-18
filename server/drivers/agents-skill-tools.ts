@@ -159,10 +159,13 @@ export async function callSkillTool(name: string, args: Json, context: ToolCallC
     const staged = Array.isArray(r.staged) ? r.staged : [];
     const verified = (Array.isArray(r.workflows) ? r.workflows : []).filter(jsonRecord).flatMap(row =>
       typeof row.name === "string" && typeof row.description === "string" && typeof row.version === "string"
-        ? [{name:row.name,description:row.description,version:row.version,args:Array.isArray(row.args)?row.args:[]}] : []);
+        ? [{name:row.name,description:row.description,version:row.version,args:Array.isArray(row.args)?row.args:[],
+            proof: typeof row.recentSuccesses === "number" ? " | recent successful runs " + row.recentSuccesses +
+              " | last output checks " + (row.checkedSteps ?? 0) +
+              (row.reusedWithNewInput ? " | reused with new inputs in another task" : "") : ""}] : []);
     const matching = (words ? rankSkills(verified,words) : verified).slice(0,SKILL_SEARCH_HITS);
     const workflows = matching.length ? "Verified executable workflows for this Agent (latest successful exact revision; only use when inputs and scope match):\n" +
-      matching.map(row=>`- ${row.name}: ${row.description} | version ${row.version} | args ${JSON.stringify(row.args)}`).join("\n") +
+      matching.map(row=>`- ${row.name}: ${row.description} | version ${row.version} | args ${JSON.stringify(row.args)}${row.proof}`).join("\n") +
       "\nUse run_workflow with the exact name, version and current inputs; no need to develop it again." : "";
     if (words) {
       const ordinary = skillSearchResult(words, skills.filter(row=>!jsonRecord(row)||!matching.some(workflow=>workflow.name===row.name)), offeredSkills(r.offered), matching.length > 0);

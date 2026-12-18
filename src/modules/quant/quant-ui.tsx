@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Palette, Moon, Sun, Sparkles } from "lucide-react";
 import { QUANT_MARKET_TYPES, type QuantMarketType } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
@@ -260,6 +260,7 @@ export function QuantPagination({
   onPageChange,
   onPageSizeChange,
   pageSizes = [10, 20, 50],
+  count,
   note,
 }: {
   page: number;
@@ -269,12 +270,20 @@ export function QuantPagination({
   onPageChange: (nextPage: number) => void;
   onPageSizeChange?: (nextSize: number) => void;
   pageSizes?: readonly number[];
+  count?: number;
   note?: string;
 }) {
   const knownTotal = typeof total === "number";
+  const pageField = useRef<HTMLInputElement>(null);
+  const go = () => {
+    const input = pageField.current;
+    if (input && input.reportValidity() && Number.isInteger(input.valueAsNumber)) {
+      onPageChange(input.valueAsNumber - 1);
+    }
+  };
   const totalPages = knownTotal ? Math.max(1, Math.ceil(total / pageSize)) : undefined;
   const start = knownTotal ? (total === 0 ? 0 : page * pageSize + 1) : (page * pageSize + 1);
-  const end = knownTotal ? Math.min((page + 1) * pageSize, total) : ((page + 1) * pageSize);
+  const end = knownTotal ? Math.min((page + 1) * pageSize, total) : page * pageSize + (count ?? pageSize);
   const canPrev = page > 0;
   const canNext = knownTotal ? (page + 1) * pageSize < total : Boolean(hasMore);
 
@@ -284,7 +293,8 @@ export function QuantPagination({
         <span>
           {knownTotal
             ? qtr(`Showing ${start}–${end} of ${total}`, `第 ${start}–${end} 条 / 共 ${total} 条`)
-            : qtr(`Page ${page + 1}`, `第 ${page + 1} 页`)}
+            : count == null || count === 0 ? qtr(`Page ${page + 1}`, `第 ${page + 1} 页`)
+            : qtr(`Showing ${start}–${end}`, `第 ${start}–${end} 条`)}
         </span>
         {note && <span className="hidden text-ink-tertiary sm:inline">· {note}</span>}
       </div>
@@ -309,9 +319,14 @@ export function QuantPagination({
         >
           {qtr("Prev", "上一页", "上一頁")}
         </button>
-        <span className="px-1.5 font-mono text-ink">
-          {page + 1}{totalPages != null ? ` / ${totalPages}` : ""}
-        </span>
+        {totalPages && totalPages > 1 ? <div className="flex items-center gap-1" key={page + ":" + totalPages}>
+          <input ref={pageField} className="w-12 min-h-7 rounded-md border border-hairline bg-control text-center text-ink"
+            type="number" inputMode="numeric" aria-label={qtr("Page number","页码")}
+            min={1} max={totalPages} defaultValue={page+1}
+            onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); go(); } }} />
+          <span>/ {totalPages}</span>
+          <button type="button" onClick={go} className="min-h-7 px-1.5 text-accent-text">{qtr("Go","跳转")}</button>
+        </div> : <span className="px-1.5 font-mono text-ink">{page + 1}</span>}
         <button
           type="button"
           disabled={!canNext}

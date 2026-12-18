@@ -1,3 +1,6 @@
+import { HistoryPane } from "./ResearchRows";
+import { useRecordPage, useQuantParams } from "./record-navigation";
+import { QuantPagination,formatQuantState } from "./quant-ui";
 import { useState } from "react";
 import type { QuantPythonDetail, QuantPythonHistory } from "../../../shared/quant-strategy";
 import { intlLocale, t } from "@/lib/i18n";
@@ -9,28 +12,27 @@ const NO_LISTS = [] as const;
 const STATES = ["ALL", "RUNNING", "COMPLETED", "FAILED"] as const;
 const STATE_LABELS = { ALL: "strategy.pythonState.ALL", RUNNING: "strategy.pythonState.RUNNING",
   COMPLETED: "strategy.pythonState.COMPLETED", FAILED: "strategy.pythonState.FAILED" } as const;
-const PAGE_SIZE = 40;
 const DOWNLOADABLE = new Set(["research.py", "manifest.json", "result.json", "stdout.log", "stderr.log", "done.json", "diagnostics.json"]);
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
 export function PythonLaboratory({ accountId, revision }: { accountId: number; revision: number }) {
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [state, setState] = useState<typeof STATES[number]>("ALL");
-  const [offset, setOffset] = useState(0);
-  const [experiment, setExperiment] = useState("");
+  const nav=useRecordPage("python");
+  const [params]=useQuantParams();
+  const search=params.get("python_search")??"";
+  const [query,setQuery]=useState(search);
+  const state=STATES.find(k=>k===params.get("python_state"))??"ALL";
+  const {id:experiment,select:setExperiment}=nav;
   const [localRevision, refresh] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   const scope = { account_id: String(accountId) };
   const history = useQuantQuery<QuantPythonHistory>("/api/quant/strategy/python-lab?" + new URLSearchParams({
-    ...scope, offset: String(offset), limit: String(PAGE_SIZE), query: search, state,
-  }), revision + localRevision, ITEMS, 15_000);
-  const data = history?.data;
-  const selected = data?.items.find((item) => item.id === experiment);
-  const detail = useQuantQuery<QuantPythonDetail>(selected ? "/api/quant/strategy/python-experiment?" + new URLSearchParams({
-    ...scope, experiment_id: selected.id,
-  }) : null, revision + localRevision, NO_LISTS);
+    ...scope, offset: String(nav.offset), limit: String(nav.pageSize), query: search, state,
+  }), revision + localRevision, ITEMS);
+  const data=history?.data;
+  const detail=useQuantQuery<QuantPythonDetail>(experiment ? "/api/quant/strategy/python-experiment?"+new URLSearchParams({
+    ...scope,experiment_id:experiment,
+  }) : null, revision+localRevision, NO_LISTS);
   const evidence = detail?.data;
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
   async function hide(experimentId: string) {
@@ -73,13 +75,13 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
   }
   return <div className="space-y-3 text-sm">
     <p className="text-xs text-ink-secondary">{t("strategy.pythonEvidenceOnly")}</p>
-    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setSearch(query); setOffset(0); setExperiment(""); }}>
+    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); nav.change({python_search:query}); }}>
       <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.pythonSearch")}
         <input value={query} maxLength={200} className={CONTROL} onChange={(event) => setQuery(event.target.value)} />
       </label>
       <button type="submit" className={CONTROL}>{t("strategy.pythonSearch")}</button>
       <select aria-label={t("strategy.pythonState")} className={CONTROL} value={state}
-        onChange={(event) => { setState(event.target.value as typeof state); setOffset(0); setExperiment(""); }}>
+        onChange={(event) => { nav.change({python_state:event.target.value}); }}>
         {STATES.map((item) => <option key={item} value={item}>{t(STATE_LABELS[item])} {data ? "(" + data.counts[item] + ")" : ""}</option>)}
       </select>
     </form>
@@ -88,19 +90,19 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
     {!data && !history?.error && <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
     {data && <>
       <p className="text-xs text-ink-secondary">{t("strategy.pythonPending", { count: data.pending_research_count })}</p>
-      {data.items.length ? <ul className="divide-y divide-hairline rounded-lg border border-hairline px-3">
-        {data.items.map((item) => <li className="py-2" key={item.id}>
-          <button className={CONTROL + " w-full text-start"} aria-pressed={experiment === item.id}
-            onClick={() => setExperiment(item.id)}>{item.title ?? item.symbol ?? item.id} · {item.state}</button>
-          <p className="mt-1 break-words text-xs text-ink-secondary">{dates.format(new Date(item.created_at))} · {item.description ?? ""} {item.error_code ?? ""}</p>
-        </li>)}
-      </ul> : <p className="text-ink-secondary">{t("strategy.pythonEmpty")}</p>}
-      <div className="flex flex-wrap gap-2">
-        <button className={CONTROL} disabled={offset === 0} onClick={() => { setOffset(Math.max(0, offset - PAGE_SIZE)); setExperiment(""); }}>{t("strategy.previous")}</button>
-        <button className={CONTROL} disabled={data.next_offset === null} onClick={() => { if (data.next_offset !== null) { setOffset(data.next_offset); setExperiment(""); } }}>{t("strategy.next")}</button>
-      </div>
-    </>}
-    {selected && !detail && <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}
+      <HistoryPane id={experiment} ids={data.items.map(item=>item.id)} onSelect={id=>setExperiment(id,!!id&&!experiment)} list={<>
+        <QuantPagination {...nav.pager} total={data.total}/>
+        {data.items.map(item=><button data-row={item.id} className="qr-row" type="button" key={item.id} aria-current={item.id===experiment}
+          onClick={()=>setExperiment(item.id,!experiment)}>
+          <span><strong>{item.title??item.symbol??item.id}</strong><b data-alert={item.state==="FAILED"}>{formatQuantState(item.state)}</b></span>
+          <time>{dates.format(new Date(item.created_at))}</time>
+          <small>{item.error_code?formatQuantState(item.error_code):item.description??"查看实验结果"}</small>
+        </button>)}
+        {!data.items.length && <p className="p-3">{t("strategy.pythonEmpty")}</p>}
+        {data.total>nav.pageSize && <QuantPagination {...nav.pager} total={data.total}/>}
+      </>}>
+    {!experiment && <p>选择一项实验查看执行结果和产物。</p>}
+    {experiment && !detail && <p role="status">{t("factor.loading")}</p>}
     {evidence && <section className="space-y-3 rounded-lg border border-hairline p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-medium">{t("strategy.pythonDetail")} · {evidence.state}</h4>
@@ -146,5 +148,7 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
         {downloadError && <p role="alert" className="text-danger">{downloadError}</p>}
       </details>
     </section>}
+      </HistoryPane>
+    </>}
   </div>;
 }

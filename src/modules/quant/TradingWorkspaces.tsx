@@ -4,6 +4,7 @@ import { RotateCw, Inbox, Wallet, Landmark, Shield, ChartNoAxesCombined, ArrowUp
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useColorScheme } from "@/lib/color-scheme";
 import type { QuantAccount, QuantSource } from "../../../shared/quant-market";
+import { tradingReferenceHref } from "../../../shared/quant-trading";
 import type {
   FillAttribution, FillShortfall, EquityRiskObservations, PortfolioSource, PositionCoverage, QuantEquityReview, QuantMarketCapitalObservation,
   TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
@@ -14,6 +15,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { RoleMemoryFields } from "./RoleMemoryFields";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery, useQuantStream } from "./query";
+import { MarketProfilePanel } from "./MarketProfilePanel";
 import { AssistantReports } from "./AssistantReports";
 import { CollectionTimeline } from "./CollectionTimeline";
 import { quantHref, quantAccountId, useQuantMarket, useQuantTheme, type PortfolioTab } from "./location";
@@ -531,7 +533,7 @@ function AllAccountOverview({revision,select}:{revision:number;select:(id:string
   </Panel>;
 }
 
-function DecisionFeedCards({ runs }: { runs: TradingRun[] }) {
+function DecisionFeedCards({ runs, account }: { runs: TradingRun[]; account?:number }) {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(4);
   const safePage = Math.min(page, Math.max(0, Math.ceil(runs.length / pageSize) - 1));
@@ -560,6 +562,9 @@ function DecisionFeedCards({ runs }: { runs: TradingRun[] }) {
                 <span className="truncate font-mono">{run.actual_model || "—"}</span>
                 <span className="shrink-0 font-mono">{formatTime(run.started_at)}</span>
               </div>
+              {account && run.started_at && <a className="mt-1 inline-block text-accent-text underline"
+                href={tradingReferenceHref("CRYPTO",account,run.run_id,Math.floor(Date.parse(run.started_at)/1000))}>
+                {qtr("Original inputs and receipts","查看当时输入与回执")}</a>}
               {(run.error_code || run.result != null) && (
                 <details className="mt-1">
                   <summary className="cursor-pointer truncate text-[11px] text-ink-secondary">{run.error_code ?? t("trading.executionEvidence")}</summary>
@@ -1008,30 +1013,17 @@ export function PortfolioWorkspace({ tab, setTab: _setTab }: { tab: PortfolioTab
                 </ul>
               ) : <p className="flex flex-1 items-center justify-center py-6 text-xs text-ink-tertiary">{qtr("No recent agent decisions recorded.", "暂无最新智能体决策记录。")}</p>
             ) : (
-              <DecisionFeedCards runs={data?.decisions ?? []} />
+              <DecisionFeedCards runs={data?.decisions ?? []} account={data?.account.id} />
             )}
           </section>
 
           <section className="qx-card shrink-0 space-y-2 p-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-ink sm:text-sm">{qtr("Agent Team Status", "智能体运行状态")}</h3>
+              <h3 className="text-xs font-semibold text-ink sm:text-sm">{qtr("Team overview", "团队与记录")}</h3>
+              <a href={quantHref("trader", equity?eqAccount?.id:data?.account.id, market, "records")} className="text-xs text-accent-text hover:underline">{qtr("Trading records →", "交易记录 →")}</a>
               <a href={quantHref("trader", undefined, market)} className="text-xs text-accent-text hover:underline">{qtr("Trading Hall →", "进入大厅 →")}</a>
             </div>
-            <div className="grid grid-cols-2 gap-1.5 text-xs">
-              {[
-                [qtr("Market Analysis", "行情分析"), "bg-accent"],
-                [qtr("Strategy Research", "策略研究"), "bg-accent"],
-                [qtr("Macro News", "新闻宏观"), "bg-success"],
-                [qtr("Risk Control", "风控审批"), "bg-warning"],
-                [qtr("Trade Decision", "交易决策"), "bg-success"],
-                [qtr("Memory Review", "复盘记忆"), "bg-accent"],
-              ].map(([roleName, dot]) => (
-                <a key={roleName} href={quantHref("trader", undefined, market)} className="flex items-center gap-1.5 rounded-lg border border-hairline bg-control px-2.5 py-1.5 text-ink hover:bg-raised">
-                  <span className={`inline-block size-2 shrink-0 rounded-full ${dot}`} />
-                  <span className="truncate">{roleName}</span>
-                </a>
-              ))}
-            </div>
+            <p className="text-xs text-ink-secondary">{qtr("Open a record for inputs, decisions and execution receipts.", "查看每次判断的行情、决策、风控与执行回执。")}</p>
           </section>
 
           <section className="qx-card shrink-0 space-y-1.5 p-3">
@@ -1206,13 +1198,6 @@ const TRADER_NUMBERS = [
   ["cooldown_seconds", "trading.cooldownSeconds", 3600, 86400, "1"],
 ] as const;
 
-type MarketProfile = {
-  revision:number; source:string; supported_points:string[]; counts:number[];
-  legacy_models?:Array<{id:number;model_key:string;key:string}>;
-  record_presets:Record<string,number[]>;top_periods:string[];top_forwards:string[];top_counts:number[];
-  config:{timeframes:Record<string,{enabled:boolean;kline_count:number}>;data_points:string[];record_limits:Record<string,number>;evidence?:{enabled:boolean;max_kline_count:number};top_factors:{enabled:boolean;period:string;forward_period:string;top_n:number}};
-};
-const PROFILE_LISTS=["supported_points","counts"] as const;
 
 function ClassicSettingsEditor({data,onSaved}:{data:TradingTrader;onSaved:()=>void}) {
   const stored=data.classic_strategy;
@@ -1263,108 +1248,6 @@ function ClassicSettingsEditor({data,onSaved}:{data:TradingTrader;onSaved:()=>vo
   </form>;
 }
 
-type ProfileRole="analysis"|"decision";
-function MarketProfilePanel({account}:{account:number}) {
-  const [revision,setRevision]=useState(0);
-  const [role,setRole]=useState<ProfileRole|"">("");
-  const query=useQuantQuery<MarketProfile>("/api/quant/trading/market-profile?"+new URLSearchParams({
-    account_id:String(account),...(role?{role}:{})}),revision,PROFILE_LISTS);
-  return <Panel title="trading.marketProfile">
-    <label className="grid gap-1 text-sm">{t("trading.profileScope")}
-      <select className={CONTROL} value={role} onChange={event=>setRole(event.target.value as ProfileRole|"")}>
-        <option value="">{t("trading.accountProfile")}</option>
-        <option value="analysis">{t("collection.timelineAnalysis")}</option>
-        <option value="decision">{t("collection.timelineDecision")}</option>
-      </select>
-    </label>
-    <p className="text-sm text-ink-secondary">{t("trading.roleProfileHelp")}</p>
-    <QueryStatus error={query?.error} loading={!query}/>
-    {query?.data && <MarketProfileEditor key={role+":"+query.data.revision} account={account} role={role||undefined} data={query.data}
-      onSaved={()=>setRevision(value=>value+1)}/>}
-  </Panel>;
-}
-
-function MarketProfileEditor({account,role,data,onSaved}:{account:number;role?:ProfileRole;data:MarketProfile;onSaved:()=>void}) {
-  const [timeframes,setTimeframes]=useState(data.config.timeframes);
-  const [points,setPoints]=useState(data.config.data_points);
-  const [recordLimits,setRecordLimits]=useState(data.config.record_limits);
-  const [top,setTop]=useState(data.config.top_factors);
-  const [evidence,setEvidence]=useState(data.config.evidence??{enabled:false,max_kline_count:100});
-  const [pending,setPending]=useState(false);
-  const [error,setError]=useState("");
-  async function save(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();setPending(true);setError("");
-    try {
-      await api("/api/quant/trading/market-profile",{method:"POST",body:JSON.stringify({
-        account_id:account,role,expected_revision:data.revision,timeframes,data_points:points,record_limits:recordLimits,evidence,top_factors:{period:top.period,forward_period:top.forward_period,top_n:top.top_n}})});
-      onSaved();
-    } catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
-    finally{setPending(false);}
-  }
-  async function importProfile(modelId:number|null) {
-    if(!role)return;
-    setPending(true);setError("");
-    try{
-      await api("/api/quant/trading/market-profile-import",{method:"POST",body:JSON.stringify({
-        account_id:account,role,model_id:modelId,expected_revision:data.revision})});
-      onSaved();
-    }catch(failure){setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));}
-    finally{setPending(false);}
-  }
-  return <form className="space-y-3" onSubmit={event=>void save(event)}>
-    {role && <div className="flex flex-wrap gap-2 items-end">
-      <label className="grid gap-1 text-sm">{t("trading.importLegacyProfile")}
-        <select className={CONTROL} disabled={pending} value="" onChange={event=>{
-          if(event.target.value)void importProfile(Number(event.target.value));
-        }}>
-          <option value="">—</option>
-          {(data.legacy_models??[]).map(model=><option value={model.id} key={model.id}>{model.model_key}</option>)}
-        </select>
-      </label>
-      <button className={CONTROL} type="button" disabled={pending||data.revision===0} onClick={()=>void importProfile(null)}>
-        {t("trading.inheritAccountProfile")}
-      </button>
-    </div>}
-    <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      {Object.entries(timeframes).map(([period,selection])=><div key={period} className="flex items-center gap-2">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={selection.enabled}
-          onChange={event=>setTimeframes(old=>({...old,[period]:{...selection,enabled:event.target.checked}}))}/>{period}</label>
-        <select aria-label={period+" "+t("trading.klineCount")} className={CONTROL} value={selection.kline_count}
-          onChange={event=>setTimeframes(old=>({...old,[period]:{...selection,kline_count:Number(event.target.value)}}))}>
-          {data.counts.map(count=><option key={count} value={count}>{count}</option>)}
-        </select>
-      </div>)}
-    </fieldset>
-    <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      {Array.from(new Set([...data.supported_points,...points])).sort().map(point=><label key={point} className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={points.includes(point)}
-          onChange={event=>setPoints(old=>event.target.checked?[...old,point]:old.filter(value=>value!==point))}/>
-        <span className="break-all">{point}{!data.supported_points.includes(point)&&" · "+t("trading.profileUnavailablePoint")}</span>
-      </label>)}
-    </fieldset>
-    <fieldset disabled={pending} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-      <legend className="font-medium text-sm">{t("trading.recordLimits")}</legend>
-      {Object.entries(data.record_presets).map(([key,choices])=><label key={key} className="grid gap-1 text-sm">
-        {t(({indicator_values:"trading.recordLimit.indicator_values",flow:"trading.recordLimit.flow",derivatives:"trading.recordLimit.derivatives",orderbook:"trading.recordLimit.orderbook",news:"trading.recordLimit.news"} as Record<string,Parameters<typeof t>[0]>)[key])}<select className={CONTROL} value={recordLimits[key]} onChange={event=>setRecordLimits(old=>({...old,[key]:Number(event.target.value)}))}>
-          {choices.map(count=><option key={count}>{count}</option>)}
-        </select></label>)}
-    </fieldset>
-    {role!=="decision"&&<fieldset disabled={pending} className="flex flex-wrap items-center gap-2">
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={evidence.enabled} onChange={e=>setEvidence({...evidence,enabled:e.target.checked})}/>{t("trading.cognitionEvidence")}</label>
-      <input className={CONTROL} aria-label={t("trading.klineCount")} type="number" min={1} max={100} required value={evidence.max_kline_count} onChange={e=>setEvidence({...evidence,max_kline_count:Number(e.target.value)})}/>
-    </fieldset>}
-    {points.includes("factors.top")&&<fieldset disabled={pending} className="grid gap-2 sm:grid-cols-3">
-      <legend className="font-medium text-sm">{t("trading.topFactorConfig")}</legend>
-      <label className="grid gap-1 text-sm">{t("quant.period")}<select className={CONTROL} value={top.period} onChange={event=>setTop(old=>({...old,period:event.target.value}))}>{data.top_periods.map(value=><option key={value}>{value}</option>)}</select></label>
-      <label className="grid gap-1 text-sm">{t("factor.forward")}<select className={CONTROL} value={top.forward_period} onChange={event=>setTop(old=>({...old,forward_period:event.target.value}))}>{data.top_forwards.map(value=><option key={value}>{value}</option>)}</select></label>
-      <label className="grid gap-1 text-sm">{t("trading.topFactorCount")}<select className={CONTROL} value={top.top_n} onChange={event=>setTop(old=>({...old,top_n:Number(event.target.value)}))}>{data.top_counts.map(value=><option key={value}>{value}</option>)}</select></label>
-    </fieldset>}
-    <button className={CONTROL} type="submit" disabled={pending||!points.length||!Object.values(timeframes).some(value=>value.enabled)}>
-      {t("trading.saveMarketProfile")}
-    </button>
-    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-  </form>;
-}
 
 function RoleSettings({account,role,stored,onSaved}:{account:number;role:string;stored?:TradingTrader["agents"][number];onSaved:()=>void}) {
   const [pending,setPending]=useState(false);

@@ -1,3 +1,4 @@
+import { tradingReferenceHref } from "../../../shared/quant-trading";
 import { useState } from "react";
 import { ScrollText, Download, RefreshCw, Activity } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
@@ -244,6 +245,13 @@ export function QuantDiagnostics() {
                           <td className="max-w-64 px-3 py-2">
                             <span className="font-medium text-ink">{formatQuantState(record.state)}</span>
                             {(record.error_code || record.reason) && <p className="truncate text-[11px] text-ink-secondary" title={record.error_code ?? record.reason ?? ""}>{formatQuantState(record.error_code ?? record.reason)}</p>}
+                            {account && ((record.source==="agent" && ["analysis","decision"].includes(record.target_type)) ||
+                              (record.source==="engine" && (record.target_type==="cycle" || record.target_type==="agent_run"))) &&
+                              <a className="me-2 text-xs text-accent-text underline" onClick={e=>e.stopPropagation()}
+                                href={tradingReferenceHref(account.market_type??"CRYPTO",account.id,
+                                  record.target_type==="agent_run"?record.target_id:record.id,record.observed_at)}>
+                                {qtr("Trading record","交易记录")}
+                              </a>}
                             {record.snapshot_id && account && (
                               <a className="mt-0.5 inline-block text-[11px] text-accent-text underline" onClick={(e) => e.stopPropagation()}
                                 href={quantHref("collection", account.id) + "&snapshot=" + encodeURIComponent(record.snapshot_id)}>

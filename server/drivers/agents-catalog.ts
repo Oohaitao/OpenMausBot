@@ -658,8 +658,8 @@ const TOOL_DEFINITIONS = [
       type: "object",
       additionalProperties: false,
       properties: {
-        action: { type: "string", enum: ["create", "update", "pause", "resume", "run_now", "complete_once", "reopen_once"] },
-        scheduled_for: { type: "string", description: "For complete_once/reopen_once, copy the exact ISO scheduledFor or nextRunAt from trigger_info. Only this occurrence changes. If names collide, resolve by id and date or ask once. Pause ends all future reminders." },
+        action: { type: "string", enum: ["create", "update", "pause", "resume", "run_now", "complete_once", "skip_once", "reopen_once"] },
+        scheduled_for: { type: "string", description: "For complete_once (done), skip_once (skip, not done) or reopen_once (undo), copy the exact ISO scheduledFor or nextRunAt from trigger_info. Only this occurrence changes. If names collide, resolve by id and date or ask once. Pause ends all future reminders." },
         trigger_id: { type: "string", description: "Not for create: from trigger_info." },
         when: { type: "string", enum: ["schedule", "app_event", "webhook", "limit_reset"] },
         ...TRIGGER_FIELDS_SCHEMA,
@@ -1007,15 +1007,15 @@ function quantPresentation<T extends {name:string;description:string;inputSchema
     const reflection=["experience_freeze","experience_evaluate","experience_publish"];
     allowed=allowed.filter(a=>(role==="research"||!research.includes(a))&&(role==="reflection"||!reflection.includes(a))&&(role==="chief"||a!=="cognition_submit")&&(["research","reflection","chief"].includes(role!)||a!=="research_capability_governance"));
     if(market==="US_EQUITY"){
-      allowed=allowed.filter(a=>["status","accounts","professional_roles","research_topics","research_capabilities","research_capability_governance"].includes(a));
-      const keep=new Set("action account_id market_type instrument_id topic_key include_deprecated limit experiment_id governance_action reason evidence_refs target_experiment_id".split(" "));
+      allowed=allowed.filter(a=>["status","accounts","professional_roles","trading_records","research_topics","research_capabilities","research_capability_governance"].includes(a));
+      const keep=new Set("action account_id market_type instrument_id topic_key include_deprecated limit offset start end symbol filters keyword record_key experiment_id governance_action reason evidence_refs target_experiment_id".split(" "));
       drop=Object.keys(props).filter(k=>!keep.has(k));
-      description="Read authorized US_EQUITY accounts, specialist roster, research topics and capability versions. accounts/professional_roles accept market_type; research_topics uses account_id, market_type and optional instrument_id; research_capabilities uses account_id and optional topic_key/include_deprecated/limit. Governance, when listed, requires experiment_id, governance_action, reason and evidence_refs as applicable.";
+      description="Use trading_records with account_id to inspect decisions and input by record_key. Read authorized US_EQUITY accounts, specialist roster, research topics and capability versions. accounts/professional_roles accept market_type; research_topics uses account_id, market_type and optional instrument_id; research_capabilities uses account_id and optional topic_key/include_deprecated/limit. Governance, when listed, requires experiment_id, governance_action, reason and evidence_refs as applicable.";
     }else{
       if(role!=="research")drop.push("request","validate","requirements","accept_interrupted","request_key","initial_balance","slippage_percent","fee_rate","start_time_ms","end_time_ms","expected_evaluation_id","expected_risk_policy_version","bar_end","names");
       if(role!=="reflection")drop.push("rule","source_episode_id");
       if(role!=="chief")drop.push("role");
-      description="Authorized quant records. accounts resolves account_id; professional_roles resolves specialists; research_topics uses account_id/market_type. research_jobs: account_id, limit (default5/max20), offset/next_offset; research_job: account_id/job_id, view=status (default) or full for evidence; no market_type for these. research_capabilities: account_id, optional topic_key/limit/include_deprecated/market_type. Read original saved evidence by IDs; python_artifacts lists manifest and python_artifact reads named verified preview. Keep historical replay distinct from independent validation. Do not scan all pages.";
+      description="Use trading_records with account_id, symbol and optional filters (entry, rejected, unknown, missing, gap, stale) for original trade decisions. Pass record_key and the same start/end to inspect one. Authorized quant records. accounts resolves account_id; professional_roles resolves specialists; research_topics uses account_id/market_type. research_jobs: account_id, limit (default5/max20), offset/next_offset; research_job: account_id/job_id, view=status (default) or full for evidence; no market_type for these. research_capabilities: account_id, optional topic_key/limit/include_deprecated/market_type. Read original saved evidence by IDs; python_artifacts lists manifest and python_artifact reads named verified preview. Keep historical replay distinct from independent validation. Do not scan all pages.";
       if(role==="chief")description+=" cognition_submit is a non-executing preview with account_id, role, symbol, request_id.";
       if(role==="research")description+=" Research writes: reuse request_id/key per intent; research_submit/backtest_submit use account_id inside request, backtest also strategy_version_id. Resume/cancel original job_id; campaign actions use campaign_id; classic backtest uses binding_id and window. factor_freeze uses account_id/source/symbol/period/bar_end/requirements/request_id; factor_materialize uses source/symbol/period/names/start/end; factor_recompute uses source/symbol/period/name.";
       if(role==="reflection")description+=" experience_freeze: account_id/rule/optional source_episode_id; evaluate/publish by original task_id, only evidence-backed outcomes.";

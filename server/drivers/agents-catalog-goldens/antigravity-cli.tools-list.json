@@ -1414,6 +1414,7 @@
               "resume",
               "run_now",
               "complete_once",
+              "skip_once",
               "reopen_once"
             ]
           },

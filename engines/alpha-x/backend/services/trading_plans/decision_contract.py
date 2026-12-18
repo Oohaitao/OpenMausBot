@@ -237,9 +237,20 @@ EvidenceType = Literal['kline_detail', 'technical_detail', 'flow_detail', 'deriv
 class EvidenceRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     type: EvidenceType
-    timeframe: Literal['3m', '15m', '1h', '4h']
+    timeframe: Literal['1m', '3m', '15m', '1h', '4h', '1d']
     limit: StrictInt = Field(default=20, ge=1, le=100)
     reason: str = Field(min_length=1, max_length=320)
+
+
+class SelectionTurn(Strict):
+    final_result: PoolSelection | None
+    evidence_requests: list[EvidenceRequest] = Field(max_length=3)
+
+    @model_validator(mode='after')
+    def exclusive_branch(self):
+        if bool(self.evidence_requests) == bool(self.final_result):
+            raise ValueError('FINAL_SELECTION_OR_EVIDENCE_REQUEST_REQUIRED')
+        return self
 
 
 class Observation(BaseModel):

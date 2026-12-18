@@ -184,6 +184,7 @@ export type ProfessionalTiming = {
   firstResponseAt?: number;
   limitResetsAt?: number;
   finishedAt?: number;
+  reconciledAt?: number;
   reconnects?: number;
 };
 
@@ -212,6 +213,8 @@ export interface ProfessionalInferenceResult {
 
 export interface ProfessionalTaskRecord {
   requestSha256?: string;
+  omittedStaleLiquidation?: boolean;
+  marketSnapshotId?: string;
   timing?: ProfessionalTiming;
   taskId: string;
   digest: string;
@@ -305,6 +308,47 @@ function directOutputBudget(request: ProfessionalRequest, selection: ModelSelect
   return { schemaHash, historySamples: lengths.length, requestedOutputTokens, outputReserveTokens };
 }
 
+// Legacy callers can send the original liquidation levels even when they mark them stale.
+// Keep the caller's digest for retry identity and use only the projected message for inference.
+function marketInput(request: ProfessionalRequest) {
+  if (!["analysis", "decision", "research"].includes(request.role)) return { messages: request.messages };
+  let marketSnapshotId: string | undefined;
+  let omittedStaleLiquidation = false;
+  const messages = request.messages.map(message => {
+    if (message.role !== "user" || !message.content.trimStart().startsWith("{")) return message;
+    try {
+      const input = JSON.parse(message.content);
+      const facts = input?.context ?? input;
+      const raw = facts?.market;
+      const market = raw?.market_context ?? raw;
+      const id = facts?.cycle_envelope?.snapshot_id ?? raw?.snapshot_id;
+      if (typeof id === "string" && id === facts?.snapshot_id) marketSnapshotId = id;
+      const item = market?.liquidation;
+      let changed = false;
+      if (item?.freshness?.status === "STALE") {
+        const { symbol, source, source_window, snapshot_time, created_at, snapshot_key, freshness } = item;
+        market.liquidation = { symbol, source, source_window, snapshot_time, created_at, snapshot_key, freshness,
+          available: false, reason: "liquidation_stale" };
+        changed = true;
+      }
+      if (Array.isArray(facts?.evidence_responses)) {
+        for (const response of facts.evidence_responses) {
+          if (response?.type !== "liquidation_detail" || !response.data || response.data.freshness?.status === "FRESH") continue;
+          response.data = null;
+          response.availability = "unavailable";
+          response.reason = "liquidation_not_fresh";
+          response.quality = { ...response.quality, returned_count: 0, missing_count: 1 };
+          changed = true;
+        }
+      }
+      if (!changed) return message;
+      omittedStaleLiquidation = true;
+      return { ...message, content: JSON.stringify(input) };
+    } catch { return message; }
+  });
+  return { messages, marketSnapshotId, omittedStaleLiquidation };
+}
+
 export function prepareProfessionalTask(request: ProfessionalRequest, binding: ProfessionalBindings[string] | undefined,
   history: readonly ProfessionalTaskRecord[] = []) {
   if (!binding || binding.role !== request.role) refusal("professional_role_not_bound", 403);
@@ -314,6 +358,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
   const model = binding[request.complexity];
   if (request.expected_model !== model.model) refusal("professional_model_mismatch", 409);
   if (request.output_reserve_tokens > model.max_output_tokens) refusal("professional_output_reserve_exceeded");
+  const { messages, marketSnapshotId, omittedStaleLiquidation } = marketInput(request);
   const prompt = [
     request.research_input
       ? [
@@ -326,7 +371,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
           "Use the frozen training window and honor approval or refusal. The task contract contains the fields needed for authoring. Keep the complete script compact and avoid extra discovery or test commands. Report completion or the blocker briefly.",
         ].join(" ")
       : "Execute the professional task from the JSON data below. Follow the business contract and return only a JSON value conforming to response_schema. Return typed business tool actions as data; do not execute business actions here.",
-    promptJson(request),
+    promptJson({ ...request, messages }),
   ].join("\n");
   const inputBytes = Buffer.byteLength(prompt, "utf8");
   // Byte count is a conservative estimate for caller-supplied text, not a provider tokenizer.
@@ -351,6 +396,8 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     refusal("professional_selection_changed", 409);
   const record: ProfessionalTaskRecord = {
     taskId: request.task_id, digest: professionalDigest(request), role: request.role,
+    ...(marketSnapshotId ? { marketSnapshotId } : {}),
+    ...(omittedStaleLiquidation ? { omittedStaleLiquidation } : {}),
     complexity: request.complexity, selection, state: "running", executionMode: model.execution_mode ?? "bot_turn",
     ...(request.business_ref ? { businessRef: request.business_ref } : {}),
     ...(request.scope ? { scope: request.scope } : {}),
@@ -358,7 +405,7 @@ export function prepareProfessionalTask(request: ProfessionalRequest, binding: P
     budget: { inputBytes, estimatedInputTokens, contextLimitTokens: model.context_limit_tokens,
       contextOverheadTokens: model.context_overhead_tokens, ...output },
   };
-  return { prompt, record, validateReply(text: string): JsonValue {
+  return { prompt, record, messages, validateReply(text: string): JsonValue {
     let value: JsonValue;
     try { value = JSON.parse(text); } catch { return refusal("professional_invalid_json", 502); }
     if (!validate(value)) refusal("professional_schema_mismatch", 502);
@@ -378,6 +425,7 @@ export function professionalTitle(request: ProfessionalRequest): string {
 export function professionalSummary(record: ProfessionalTaskRecord): string {
   const name = taskNames[record.role];
   if (record.error === "professional_usage_limit") return name + "未完成 · 模型额度已用尽，恢复后仅处理新任务。";
+  if (record.error === "professional_execution_unconfirmed") return name + "结果未确认 · 执行已中断，未重新派发。";
   if (record.error === "professional_native_route_timeout") return name + "未完成 · 模型服务路由连接超时，未取得判断。";
   if (record.error === "professional_deadline_exceeded") return name + "未完成 · 已超过本轮截止时间，不采用迟到结果。";
   if (record.error === "professional_native_timeout") return name + "未完成 · 模型调用超时，未取得有效结果。";
@@ -409,6 +457,7 @@ export function professionalReceipt(record: ProfessionalTaskRecord, threadId: st
   return {
     protocol: PROFESSIONAL_TASK_PROTOCOL, task_id: record.taskId, thread: threadId,
     ...(record.timing ? { timing: record.timing } : {}),
+    ...(record.omittedStaleLiquidation ? { omitted_stale_liquidation: true } : {}),
     role: record.role, complexity: record.complexity, state,
     ...(record.businessRef ? { business_ref: record.businessRef } : {}),
     ...(record.scope ? { scope: record.scope } : {}),

@@ -717,8 +717,9 @@ def strategy_templates():
 
 @app.get('/strategy/versions')
 def strategy_versions(x_quant_user_id: QuantUserId, offset: Annotated[int, Query(ge=0)] = 0,
-                      limit: Annotated[int, Query(ge=1, le=100)] = 50, template_id: UUID | None = None):
-    return list_versions(x_quant_user_id, offset, limit, str(template_id) if template_id else None)
+                      limit: Annotated[int, Query(ge=1, le=100)] = 50, template_id: UUID | None = None,
+                      version_id: UUID | None = None, keyword:str|None=None):
+    return list_versions(x_quant_user_id, offset, limit, str(template_id) if template_id else None,version_id=version_id,keyword=keyword)
 
 
 @app.post('/strategy/draft')
@@ -731,16 +732,24 @@ def strategy_draft(request: StrategyDraft, x_quant_user_id: QuantUserId):
 
 @app.get('/strategy/evidence')
 def read_strategy_evidence(account_id: AccountId, x_quant_user_id: QuantUserId,
-                           source: MarketSource | None = None, symbol: Symbol | None = None):
-    return strategy_evidence(x_quant_user_id, account_id, source, symbol)
+                           source: MarketSource | None = None, symbol: Symbol | None = None, version_id:UUID|None=None,
+                           match_offset:Annotated[int,Query(ge=0)]=0, match_limit:Annotated[int,Query(ge=1,le=100)]=20,
+                           active_offset:Annotated[int,Query(ge=0)]=0, active_limit:Annotated[int,Query(ge=1,le=100)]=50,
+                           review_offset:Annotated[int,Query(ge=0)]=0, review_limit:Annotated[int,Query(ge=1,le=100)]=30):
+    return strategy_evidence(x_quant_user_id, account_id, source, symbol,version_id=version_id,
+                             match_offset=match_offset,match_limit=match_limit,active_offset=active_offset,active_limit=active_limit,
+                             review_offset=review_offset,review_limit=review_limit)
 
 
 @app.get('/strategy/rankings')
 def read_rankings(account_id:AccountId,x_quant_user_id:QuantUserId,source:MarketSource,symbol:Symbol,
                   period:Literal['3m','15m','1h','4h']='1h',
                   forward_period:Literal['1h','4h','12h','24h']='4h',
-                  sort_by:Literal['icir','ic_mean','win_rate','sample_count']='icir'):
-    return research_rankings(x_quant_user_id,account_id,source,symbol.upper(),period,forward_period,sort_by)
+                  sort_by:Literal['icir','ic_mean','win_rate','sample_count']='icir',
+                  limit:Annotated[int,Query(ge=1,le=100)]=20, offset:Annotated[int,Query(ge=0)]=0,
+                  factor_limit:Annotated[int|None,Query(ge=1,le=100)]=None,factor_offset:Annotated[int,Query(ge=0)]=0):
+    return research_rankings(x_quant_user_id,account_id,source,symbol.upper(),period,forward_period,sort_by,
+                             limit,offset,factor_limit,factor_offset)
 
 
 @app.get('/strategy/entry-pool')
@@ -807,8 +816,8 @@ def strategy_review_research(payload: ReviewRevision, x_quant_user_id: QuantUser
 
 
 @app.get('/strategy/initializations')
-def strategy_initializations(account_id: AccountId, x_quant_user_id: QuantUserId):
-    return list_initializations(x_quant_user_id, account_id)
+def strategy_initializations(account_id: AccountId, x_quant_user_id: QuantUserId, limit:Annotated[int,Query(ge=1,le=100)]=20, offset:Annotated[int, Query(ge=0)]=0):
+    return list_initializations(x_quant_user_id, account_id,limit,offset)
 
 
 @app.get('/strategy/initialization')
@@ -837,15 +846,16 @@ def strategy_initialization_cancel(payload: StrategyInitializationCancel, x_quan
 
 
 @app.get('/strategy/research-jobs')
-def strategy_research_jobs(account_id: AccountId, x_quant_user_id: QuantUserId,
+def strategy_research_jobs(account_id: AccountId, x_quant_user_id: QuantUserId, state:str|None=None, mode:str|None=None, symbol:str|None=None,
+                           keyword:str|None=None, since:int|None=None, until:int|None=None,
                            limit: Annotated[int, Query(ge=1, le=100)] = 30,
                            offset: Annotated[int, Query(ge=0, le=2147483647)] = 0, summary: bool = False, overview: bool = False):
-    return list_research_jobs(x_quant_user_id, account_id, limit=limit, offset=offset, summary=summary, overview=overview)
+    return list_research_jobs(x_quant_user_id, account_id, limit=limit, offset=offset, summary=summary, overview=overview, state=state, mode=mode, symbol=symbol, keyword=keyword, since=since, until=until)
 
 
 @app.get('/strategy/research-campaigns')
-def strategy_research_campaigns(account_id: AccountId, x_quant_user_id: QuantUserId):
-    return list_campaigns(x_quant_user_id, account_id)
+def strategy_research_campaigns(account_id: AccountId, x_quant_user_id: QuantUserId, limit:Annotated[int,Query(ge=1,le=100)]=30, offset:Annotated[int, Query(ge=0)]=0):
+    return list_campaigns(x_quant_user_id, account_id,limit,offset)
 
 
 @app.post('/strategy/research-campaign-start')
@@ -928,8 +938,10 @@ def submit_equity_research(payload: EquityResearchSubmit | EquityAutonomousSubmi
 
 
 @app.get('/strategy/equity-research')
-def read_equity_research(account_id: AccountId, x_quant_user_id: QuantUserId, job_id: UUID | None = None):
-    return equity_job(x_quant_user_id, account_id, str(job_id) if job_id else None)
+def read_equity_research(account_id: AccountId, x_quant_user_id: QuantUserId, job_id: UUID | None = None,
+                         limit:Annotated[int,Query(ge=1,le=100)]=50, offset:Annotated[int, Query(ge=0)]=0, state:str|None=None, mode:str|None=None, symbol:str|None=None,
+                           keyword:str|None=None, since:int|None=None, until:int|None=None):
+    return equity_job(x_quant_user_id, account_id, str(job_id) if job_id else None,limit=limit,offset=offset,state=state, mode=mode, symbol=symbol, keyword=keyword, since=since, until=until)
 
 
 @app.post('/strategy/equity-holdout')
@@ -978,11 +990,11 @@ def equity_review_readiness(account_id: AccountId, strategy_version_id: UUID, x_
 
 
 @app.get('/strategy/equity-versions')
-def equity_versions(account_id: AccountId, x_quant_user_id: QuantUserId,
+def equity_versions(account_id: AccountId, x_quant_user_id: QuantUserId, version_id:UUID|None=None, keyword:str|None=None,
                     instrument_id: Annotated[str | None, Query(max_length=512)] = None,
                     offset: Annotated[int, Query(ge=0)] = 0, limit: Annotated[int, Query(ge=1, le=100)] = 50):
     try:
-        return list_versions(x_quant_user_id, offset, limit, market_type='US_EQUITY',
+        return list_versions(x_quant_user_id, offset, limit, market_type='US_EQUITY',version_id=version_id,keyword=keyword,
                              account_id=account_id, instrument_id=instrument_id)
     except ValueError as error:
         raise HTTPException(400, str(error)) from None

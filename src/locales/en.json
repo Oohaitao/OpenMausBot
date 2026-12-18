@@ -13985,6 +13985,7 @@
   "execution.state.failed": "Failed",
   "execution.fallback": "Fallback from",
   "execution.escalated": "Escalated from",
+  "automations.run.skippedOnce": "Skipped this occurrence",
   "automations.run.completedOnce": "Done for this occurrence",
   "automations.run.reopened": "Reopened · to do",
   "automations.run.pendingDelivery": "Delivery pending",

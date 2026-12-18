@@ -513,7 +513,7 @@ import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBindin
 import { agentsToolBridged } from "./drivers/agents-bridge.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
-import { createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
+import { createQuantRoutes, createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
 import { createSharedMemory } from "./shared-memory.ts";
 import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
@@ -621,6 +621,7 @@ import { createInternalChiefTeamRoutes } from "./routes/internal-chief-team.ts";
 import { createRoomHoldRoutes } from "./routes/room-holds.ts";
 import { checkedGroupResponder, createGroupRoutes } from "./routes/groups.ts";
 import { createChannelRoutes, type RoomMessages } from "./routes/channels.ts";
+import { taskIssues, telegramRecords } from "./host/telegram-quant.ts";
 import { createTelegramHost } from "./host/telegram-host.ts";
 import { TelegramError } from "./telegram-api.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
@@ -1830,6 +1831,35 @@ function quantProfessionalBinding(botId: string) {
 
 function quantProfessionalRole(botId: string) {
   return quantProfessionalBinding(botId)?.role;
+}
+
+function enrichTradingRecord(body: unknown) {
+  if (!body || typeof body !== "object" || !("attempts" in body) || !Array.isArray(body.attempts) || !("market_type" in body)) return;
+  const bindings = Object.entries(readProfessionalBindings(DATA_DIR));
+  for (const attempt of body.attempts) {
+    const id = attempt.receipt?.task_id;
+    if (!id) continue;
+    const matches = bindings.flatMap(([botId, binding]) => {
+      if (binding.role !== attempt.role || (binding.market_type ?? "CRYPTO") !== body.market_type) return [];
+      return store.tasks(botId).flatMap(task => {
+        const record = task.professionalTask;
+        if (!record || record.taskId !== id || record.role !== attempt.role) return [];
+        if (record.marketSnapshotId && record.marketSnapshotId !== attempt.snapshot) return [];
+        if (!record.marketSnapshotId && id.startsWith("shadow-") && attempt.status !== "completed") return [];
+        return [record];
+      });
+    });
+    if (matches.length !== 1) continue;
+    const record = matches[0]!;
+    const usage = record.terminalUsage;
+    if (record.error && !attempt.error && record.state === "failed") attempt.error = record.error;
+    attempt.receipt = { ...attempt.receipt, state: record.state, error: record.error,
+      selected_model: record.selection.model, routed_model: record.routedModel, actual_model: record.actualModel,
+      execution_mode: record.executionMode, timing: record.timing, provider_turn_count: record.providerTurnCount,
+      omitted_stale_liquidation: !!record.omittedStaleLiquidation, usage_scope: record.usageScope,
+      usage: usage && (usage.input || usage.output || record.providerTurnCount === 0)
+        ? { input_tokens: usage.input, output_tokens: usage.output, cached_input_tokens: usage.cachedInput } : attempt.receipt.usage };
+  }
 }
 
 function quantProfessionalRoster(market: "CRYPTO" | "US_EQUITY") {
@@ -8447,7 +8477,7 @@ async function beginTurn(
         { id: "outstanding", label: "Outstanding teammate work", text: teammatePrompts.outstanding(threadId) },
         { id: "teammate-questions", label: "Teammates' questions to the person", text: teammatePrompts.questions(liveBot ?? bot, threadId) },
         { id: "credential", label: "Credentials", text: credentialPrompt }, { id: "just-do-it", label: "Full access", text: approvalModeForTurn(bot, commsDepth > 0, threadId) === "full" && !isUnattended(bot.id, threadId) && coordinationNode?.origin?.kind !== "outside" ? JUST_DO_IT_PROMPT : "" },
-        { id: "recall", label: "Recall", text: lean && bot.memoryEnabled !== false ? " Use session_search on demand. Save an explicit durable personal preference via memory_update prefer with old_text for a correction, supersede a notebook fact by exact body. One-off instructions expire with the task. For a reminder, resolve the id and occurrence with trigger_info, then trigger complete_once or reopen_once. Pause only for the whole series. Update existing board items in place. Ask once if ambiguous." : recallPrompt }, { id: "tool-cues", label: "When to use tools", text: integrations.agents && !lean ? toolCues(availableTools(catalogProfileFromEnv(integrations.agents.env))) : "" },
+        { id: "recall", label: "Recall", text: lean && bot.memoryEnabled !== false ? " Use session_search on demand. Save an explicit durable personal preference via memory_update prefer with old_text for a correction, supersede a notebook fact by exact body. One-off instructions expire with the task. For a reminder, resolve the id and occurrence with trigger_info, then use complete_once for done, skip_once to skip just that occurrence, or reopen_once to undo. Report the next reminder from the receipt. Pause only for the whole series. Update existing board items in place. Ask once if ambiguous." : recallPrompt }, { id: "tool-cues", label: "When to use tools", text: integrations.agents && !lean ? toolCues(availableTools(catalogProfileFromEnv(integrations.agents.env))) : "" },
         { id: "routine", label: "Routines", text: lean ? "" : routinePrompt },
         { id: "active-routines", label: "Active automations", text: !lean && integrations.agents && !confined && (!CLOUD_HOME || cloudOwnerOnlyThread(threadId)) ? activeRoutinesContext({
           botId: bot.id, routines: routines?.listRoutines() ?? [], appTriggers: appTriggers.manager.list(), webhooks: webhooks.list(),
@@ -9629,7 +9659,7 @@ const appTriggers = createAppTriggerHost({ store, webhooks, canChooseEventThread
   audit: (row) => appendDecision(DATA_DIR, { ...row, decision: "auto-approved", source: "routine" }) });
 if (!CLOUD_HOME) rememberEventReport = (run, threadId) => (run.eventSource === "app" ? appTriggers.manager : webhooks).rememberReport(run.routineId, run.botId, threadId);
 tieAutomationsToBots(store, { routines: routines!, webhooks, apps: appTriggers.manager, waits: botWaits }); starterRoutineWake = createStarterRoutineWake({ awake: starterAwake, store, held: (botId) => botHolds.held(botId), routines: () => routines!.listRoutines(), triggers: () => [...webhooks.list(), ...appTriggers.manager.list()], busy: workInFlight({ conversations: (botId) => store.tasks(botId).map((task) => task.threadId), turnActive: (botId) => botHasActiveTurn(botId) || routines?.activeBotRunForBot(botId) != null, conversationBusy: (botId, threadId) => threadBusy(botId, threadId) || queuedThreadPosition(botId, threadId) !== null, coordinator, checkBacks: (botId, threadId) => checkBacks.list(botId, threadId).length, waits: (botId) => botWaits.list(botId).length }) });
-ROUTES.push(appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, automationsOff: () => switchAutomationsOff({ routines: () => routines, calls: () => calendarCalls, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
+ROUTES.push(createQuantRoutes(process.env, enrichTradingRecord), appTriggers.routes); ROUTES.unshift(createMoveFreezeRoutes({ freeze: moveFreeze, automationsOff: () => switchAutomationsOff({ routines: () => routines, calls: () => calendarCalls, webhooks: () => webhooks, appEvents: () => appTriggers.manager, waits: () => botWaits }), restart: () => { restartRequested = true; gracefulShutdown(); }, busy: createMoveWaits({ bots: () => store.bots, rooms: () => store.groups, answering: (id) => watchdog.answering(id), turn: botHasActiveTurn, runs: () => routines?.listRuns() ?? [], roomWorking: (id) => { const group = store.group(id); return Boolean(group && groupIsWorking(group)); }, handoffs: () => coordinator.active(), exists: (node) => !(!node.parentId && node.groupId ? roomRootProblem(node) : roomHandoffProblem(node)), signingIn: () => providerAuthSessions.active }) }));
 ROUTES.push(createPerfDiagnosticsRoutes({ text: perf.text, bots: perf.bots, storage: () => withCacheCounters(perf.storage(), cacheSweeper), serverId: ENVIRONMENT_ID, storageNow: perf.storageNow, storageMeasureInS: perf.storageMeasureInS, measureStorage: perf.measureStorage, launch: perf.noteLaunch })); ROUTES.push(createCachesRoutes(cacheSweeper)); limitResetDeps = { clock: limitClock, routines: routines!, requests: routineRequests, engineName, threadEngine: (botId, threadId) => turnSelection(botId, threadId)?.instanceId,
   threadTitle: (botId, threadId) => store.bot(botId) && !store.bot(botId)!.hidden ? store.taskByThread(botId, threadId)?.title ?? null : null,
   created: (id, auth) => cloudRoutineAuthors?.wrote(id, auth?.kind === "session" ? actorKey(auth) : CLOUD_NOBODY_KEY) }; ROUTES.push(createLimitResetRoutes(limitResetDeps));
@@ -12426,6 +12456,41 @@ telegram = createTelegramHost({
   available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
   owner: auth => ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   userName: () => cfg.profile?.name ?? "",
+  async workspace(target, group, symbol) {
+    if (!ownHome.ownServer() || LOOPBACK.trust !== "owner") return;
+    const activity: string[] = [];
+    if (symbol === undefined) {
+      const assignments = coordinator.mapEvents?.(Date.now() - 86_400_000)
+        .filter(row => row.sourceThreadId === target.threadId && row.phase !== "obsolete") ?? [];
+      for (const row of assignments.slice(0, 5)) {
+        const state = ({ waiting_inputs: "等待资料", blocked: "依赖未完成", failed: "未完成", waiting: "等待回复",
+          completed: "已完成", running: "处理中", queued: "排队中", resume: "待接续", cancelled: "已取消" } as Record<string,string>)[row.phase];
+        if (!state) continue;
+        const shown = handoffFiles.presentation(row.assignmentId, target.threadId);
+        const files = row.returnedFiles ? " · 返回文件 " + row.returnedFiles + "，父任务已接收 " + shown : "";
+        activity.push([store.bot(row.targetBotId)?.name ?? "协作助手",state + files].join(" · "));
+      }
+    }
+    const local = activity.length ? { text: activity.join("\n") } : undefined;
+    if (!quantEngineConnection()) return local;
+    const agent = target.agentId ? store.bot(target.agentId) : undefined;
+    const chief = !group && agent && chiefLevel(agent) && quantMarketForBot(agent);
+    const members = target.roomId ? store.group(target.roomId)?.memberIds ?? [] : agent ? [agent.id] : [];
+    const bindings = Object.entries(readProfessionalBindings(DATA_DIR)).filter(([id, binding]) =>
+      (chief || members.includes(id)) && binding.role !== "news" && quantMarketForBot(store.bot(id) ?? undefined));
+    if (!bindings.length || (target.roomId && !bindings.some(([, b]) => b.role === "analysis" || b.role === "decision"))) return local;
+    if (symbol !== undefined) {
+      const markets = new Set(bindings.map(([, binding]) => binding.market_type ?? "CRYPTO"));
+      if (!chief && markets.size !== 1) return;
+      const equity = chief && /^(美股|US_EQUITY)\s+/i.test(symbol);
+      return telegramRecords(chief ? equity ? "US_EQUITY" : "CRYPTO" : bindings[0]![1].market_type ?? "CRYPTO",
+        equity ? symbol.replace(/^\S+\s+/,"") : symbol);
+    }
+    const lines = bindings.map(([id]) => taskIssues(store.bot(id)!.name,
+      store.tasks(id).flatMap(task => task.professionalTask ? [task.professionalTask] : []))).filter(Boolean);
+    return { text: [...activity, lines.length ? "专业任务（UTC+8）\n" + lines.join("\n") : "未见今日专业任务失败或在途记录。"].join("\n"),
+      href: "#quant/diagnostics" };
+  },
   claim() { moveFreeze.assertTurns(); return workspaceMaintenance.request(); },
   busy: t => t.roomId ? groupThreadIsWorking(t.roomId, t.threadId) : threadBusy(t.agentId!, t.threadId) || directRootPending(t.threadId),
   async stop(botId, threadId, sender) {
@@ -13333,7 +13398,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           allowed: () => internalSender.memoryEnabled !== false && ownedQuantToolScope.allowed() }),
         createQuantNewsSignalToolRoute(ownedQuantToolScope),
         createQuantWorkbenchToolRoute({ ...ownedQuantToolScope,
-          professionalRoles: quantProfessionalRoster,
+          professionalRoles: quantProfessionalRoster, enrichRecord: enrichTradingRecord,
           canManageResearch: () => quantProfessionalRole(internalSender.id) === "research",
           canManageReflection: () => quantProfessionalRole(internalSender.id) === "reflection",
           canSubmitCognition: () => chiefLevel(internalSender) && !store.taskByThread(internalSender.id,internalCapability.threadId)?.professionalTask,
@@ -13744,7 +13809,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
             return json(res, 403, { error: OUTSIDE_STAYS_HERE });
           try {
             const receipt = await routines!.resolveOccurrence(String(proposedInput.routineId), forBot?.botId ?? from.id,
-              Date.parse(proposedInput.scheduledFor), proposedInput.action === "complete_once" ? "completed" : "reopened");
+              Date.parse(proposedInput.scheduledFor), proposedInput.action === "complete_once" ? "completed" : proposedInput.action === "skip_once" ? "skipped" : "reopened");
             automationReports.flush();
             return json(res, 200, receipt);
           } catch (error) {
@@ -13997,7 +14062,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         const skills = skillsHost.harnessListing(from.id, listBotSkills(from, fromThreadId, false));
         const staged = listStagedSkillWrites(from.id).map(stagedSkillListing);
-        return json(res, 200, { skills, staged, workflows: skillBurgerEnabled(cfg) ? listWorkflowSkills().filter(skill => verifiedWorkflowCapability(from.id,{name:skill.name,version:skill.sha256,inputsComplete:true},skillBurgerRuns.history)).map(skill=>({name:skill.name,description:skill.summary,version:skill.sha256,args:skill.args})) : [], ...(url.searchParams.get("query")?.trim() ? { offered: await mcpSkills.offered(from, new Set([...skills, ...staged].map((skill) => skill.name)), callSignal) } : {}) });
+        return json(res, 200, { skills, staged, workflows: skillBurgerEnabled(cfg) ? listWorkflowSkills().filter(skill => verifiedWorkflowCapability(from.id,{name:skill.name,version:skill.sha256,inputsComplete:true},skillBurgerRuns.history)).map(skill => {
+          const successes = skillBurgerRuns.history.list(skill.name, new Set([from.id]))
+            .filter(row => row.sha256 === skill.sha256 && row.status === "ok");
+          return { name: skill.name, description: skill.summary, version: skill.sha256, args: skill.args,
+            recentSuccesses: successes.length, checkedSteps: successes[0]?.checkedSteps ?? 0,
+            reusedWithNewInput: successes.some(row => row.reusedWithNewInput) };
+        }) : [], ...(url.searchParams.get("query")?.trim() ? { offered: await mcpSkills.offered(from, new Set([...skills, ...staged].map((skill) => skill.name)), callSignal) } : {}) });
       }
       if (method === "POST" && path === "/api/internal/skills/stage") {
         if (!skillAuthoringEnabled(cfg)) return json(res, 403, { error: "skill authoring is not enabled in Settings" });
@@ -15230,6 +15301,7 @@ server.listen(PORT, listenHost(server), async () => {
   // Only once every registry is initialized and the endpoint listens: earlier dispatch can hit uninitialized bindings.
   moveFreeze.hold(() => { routines!.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); proactive.start(); }, () => { routines!.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); });
   limitClock.start(); burst.recover(); handoffStatus.changed();
+  for (const bot of store.bots) botApi.recoverProfessionalTasks(bot.id);
   moveFreeze.hold(() => telegram?.start(), () => telegram?.stop());
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });

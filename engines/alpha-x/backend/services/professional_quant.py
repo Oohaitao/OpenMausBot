@@ -270,6 +270,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                 return receipt['result'], {'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                     'actual_model': receipt.get('actual_model'), 'charged_tokens': charged,
                     'timing': receipt.get('timing'), 'receipt_retries': retries,
+                    'state':state,'routed_model':receipt.get('routed_model'),
+                    'omitted_stale_liquidation':receipt.get('omitted_stale_liquidation',False),
                     'usage_scope': receipt.get('usage_scope'), 'execution_mode': receipt.get('execution_mode'),
                     'provider_turn_count': receipt.get('provider_turn_count'), **({'usage': usage} if usage else {}),
                     **({'scope': scope} if scope else {}),
@@ -283,7 +285,10 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
                         raise ResearchTerminalFailure(error.upper(), {
                             'task_id': task_id, 'thread': thread, 'selected_model': model['model'],
                             'execution_mode': receipt.get('execution_mode'), 'error_code': error.upper(),
-                            'timing': receipt.get('timing'), 'usage': receipt.get('usage'), 'state': 'failed'})
+                            'timing': receipt.get('timing'), 'usage': receipt.get('usage'), 'state': 'failed',
+                            'routed_model':receipt.get('routed_model'),'actual_model':receipt.get('actual_model'),
+                            'usage_scope':receipt.get('usage_scope'),'provider_turn_count':receipt.get('provider_turn_count'),
+                            'omitted_stale_liquidation':receipt.get('omitted_stale_liquidation',False)})
                     raise ValueError(error.upper())
                 raise ValueError('QUANT_PROFESSIONAL_' + ('NEEDS_APPROVAL' if state == 'needs_approval' else 'FAILED'))
             time.sleep(min(.5, max(0, end - time.monotonic())))

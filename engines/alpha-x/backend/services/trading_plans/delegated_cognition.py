@@ -172,6 +172,7 @@ def _resolve_evidence(market, requests):
         tf,kind,limit=request.timeframe,request.type,request.limit
         window=data['timeframes'].get(tf)
         value=None
+        reason='timeframe_disabled' if window is None else None
         if window is not None:
             if kind=='kline_detail' and any(key in bar for bar in window['candles'] for key in ('o','h','l','c','volume')):
                 value=[bar for bar in window['candles']
@@ -189,22 +190,36 @@ def _resolve_evidence(market, requests):
                         end=int(at)//TIMEFRAMES[tf]*TIMEFRAMES[tf]
                         value=[record for record in value if end-TIMEFRAMES[tf]<=record['ts']<end]
                     value=value[-limit:]
-                elif kind=='liquidation_detail' and not (value or {}).get('available'):
-                    value=None
+                elif kind=='liquidation_detail' and value:
+                    if value.get('freshness',{}).get('status')!='FRESH':
+                        reason='liquidation_stale' if value.get('freshness',{}).get('status')=='STALE' else 'liquidation_unavailable'
+                        value=None
+                    elif not value.get('available'):
+                        reason='liquidation_unavailable'
+                        value=None
+                elif domains[kind] not in data:
+                    reason='data_point_disabled'
+            elif kind=='kline_detail':
+                reason='data_point_disabled' if window['candles'] else 'no_closed_bars'
         size=len(canonical_json(value).encode())
-        reason=None
         if size>min(24000,remaining):
-            reason='evidence_budget_exceeded';value=None
+            reason='evidence_budget_exceeded'
+            value=None
         elif not value:
-            reason='source_disabled_or_frozen_evidence_unavailable'
+            reason=reason or 'frozen_evidence_unavailable'
         else:
             remaining-=size
+        count=len(value) if isinstance(value,list) else int(bool(value))
+        if kind=='technical_detail' and value:
+            count=max((len(series) for series in value.values() if isinstance(series,list)),default=count)
+        missing=max(0,limit-count) if kind!='liquidation_detail' else int(not value)
         responses.append({'request_id':'er_'+digest([market['snapshot_id'],index,request.model_dump()])[:20],
             'snapshot_id':market['snapshot_id'],'snapshot_hash':digest(capture),
             'cutoff_timestamp':datetime.fromtimestamp(at,timezone.utc).isoformat(),
             'type':kind,'timeframe':tf,'availability':'available' if value else 'unavailable',
             'source':'frozen_market_context','reason':reason,'data':value,
-            'quality':{'cutoff_enforced':True,'returned_count':len(value) if isinstance(value,list) else int(bool(value))}})
+            'quality':{'cutoff_enforced':True,'requested_count':limit if kind!='liquidation_detail' else 1,
+                       'returned_count':count,'missing_count':missing}})
     return responses
 
 
@@ -355,7 +370,8 @@ def _run(job):
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         state,configs=_account(connection,owner,account,role)
         observed_at=int(time.time())
-        evidence_enabled=os.getenv('ANALYSIS_EVIDENCE_LOOP_ENABLED','').lower() in {'1','true','yes','on'}
+        from .shadow_cycle import evidence_loop_enabled
+        evidence_enabled=evidence_loop_enabled()
         market=_market(connection,account,symbol,source,freeze_evidence=evidence_enabled,preview=True)
         observed_at=market['observed_at']
         if not market['data_quality']['analysis_allowed']:

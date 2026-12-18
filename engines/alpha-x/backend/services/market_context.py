@@ -292,7 +292,10 @@ class LiquidationContextLoader:
             for side in ('below','above'):
                 data[f'major_{side}']={k:data.pop(f'major_{side}_{k}') for k in ('price','value','distance_pct')}
             threshold=max(self.settings.stale_factor*parsed.capture_interval_seconds,self.settings.stale_min_seconds)
-            return {**data,'available':True,'freshness':{'age_seconds':age,
-                'status':'FRESH' if age<=threshold else 'STALE','threshold_seconds':threshold}}
+            freshness={'age_seconds':age,'status':'FRESH' if age<=threshold else 'STALE','threshold_seconds':threshold}
+            if age>threshold:
+                return {key:data[key] for key in ('symbol','source','source_window','snapshot_time','created_at','snapshot_key')} | {
+                    'available':False,'reason':'liquidation_stale','freshness':freshness}
+            return {**data,'available':True,'freshness':freshness}
         except (ValueError,TypeError,KeyError):
             return {'available':False,'reason':'invalid_liquidation_snapshot'}

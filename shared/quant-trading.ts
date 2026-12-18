@@ -1,4 +1,4 @@
-import type { QuantSource, QuantMarketType, QuantInstrumentType } from "./quant-market";
+import type { QuantSource, QuantMarketType, QuantInstrumentType } from "./quant-market.ts";
 
 type Money = string | number | null;
 export type SnapshotAvailability = "available" | "not_configured" | "unavailable";
@@ -158,7 +158,7 @@ export interface TradingTrader {
   legacy_profiles?:Array<{key:string;value:unknown}>;
   cycles: {
     id: string; symbol: string | null; occurred_at: number; event_type: string; status: string | null;
-    reason: string | null; market_source: QuantSource | null;
+    reason: string | null; market_source: QuantSource | null; risk_approved?: boolean | null;
   }[];
   classic_strategy: {
     exchange: QuantSource; enabled: boolean; trigger_interval: number; price_threshold?:number; scheduled_trigger_enabled: boolean;
@@ -436,4 +436,32 @@ export interface QuantEquityReview {
   fills:Record<string,unknown>[]; funding_receipts:Record<string,unknown>[];
   attribution:(Record<string,unknown> & {shortfall?:FillShortfall})|null; decision_evidence:Record<string,unknown>|null;
   events:{event_type:string;occurred_at:number;available_at:number;payload:Record<string,unknown>}[];
+}
+
+export const tradingRecordLabels: Record<string,string> = {
+  CAPITAL_GAP:"缺资金快照", NO_FREE_CAPITAL:"可用资金不足", POSITION_HELD:"已有持仓",
+  AGENT_FAILURE:"判断未完成", USAGE_LIMIT:"模型额度不足", MODEL_TIMEOUT:"模型超时",
+  INTERRUPTED:"处理中断", BLOCKED:"已阻止执行", NO_SELECTION:"未选择策略", NO_CANDIDATE:"没有就绪候选",
+  UNSUPPORTED:"不支持该入场方式", RISK_REJECTED:"风控拒绝", DATA_GAP:"行情不完整",
+  PLAN:"已有计划", EXECUTION_RECORDED:"已记录执行意图", DECISION_WAIT:"主动等待",
+  NOT_RECORDED:"未见运行记录", RECEIPT_UNKNOWN:"结果未确认", IN_PROGRESS:"处理中", OPEN_WINDOW:"窗口未结束",
+  UNMATCHED_ATTEMPT:"调用未能归窗", SHIFTED:"回执对应另一时段", UNKNOWN:"缺少判定依据", PROPOSE_ENTRY:"提出入场", WAIT:"等待",
+};
+export type TradingRecordRow = {
+  key:string; at:number; source?:string; symbol?:string; mode:string; width:number; kind:string; reason?:string;
+  action?:string; orders?:number; flags:string[]; attempt_count:number; failed_count:number; latest_error?:string;
+  linked_key?:string; linked_at?:number; completion_key?:string; origin?:string; plan_id?:string; terminal_id?:string;
+  risk?:{approved?:boolean;reason?:string;reference_price?:number;observed_at?:number};
+};
+
+export function tradingRecordHref(market: QuantMarketType, account: number, values: Record<string, string> = {}) {
+  return "#quant/trader?" + new URLSearchParams({
+    section: "records", market, account_id: String(account), ...values,
+  });
+}
+
+export function tradingReferenceHref(market: QuantMarketType, account: number, reference: string, at: number) {
+  return tradingRecordHref(market, account, {
+    reference, start: String(at - 3600), end: String(at + 3600),
+  });
 }

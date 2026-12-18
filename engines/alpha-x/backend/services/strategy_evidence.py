@@ -7,9 +7,15 @@ from services.account_scope import require_owned_account
 from services.research_topics import TOPICS
 
 
-def strategy_evidence(owner, account, source=None, symbol=None):
+def strategy_evidence(owner, account, source=None, symbol=None, *, version_id=None,
+                      match_offset=0, match_limit=20, active_offset=0, active_limit=50,
+                      review_offset=0, review_limit=30):
     from services.research_math import summary
     params = {'owner': owner, 'account': account, 'source': source, 'symbol': symbol.upper() if symbol else None}
+    params.update(version_id=str(version_id) if version_id else None,
+                  match_limit=match_limit, match_offset=match_offset,
+                  active_limit=active_limit, active_offset=active_offset,
+                  review_limit=review_limit, review_offset=review_offset)
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account, owner, connection=connection)
         seat_records = connection.execute(text('''
@@ -38,7 +44,7 @@ def strategy_evidence(owner, account, source=None, symbol=None):
             AND (CAST(:symbol AS text) IS NULL OR symbol=:symbol)
         '''
         matches = connection.execute(text(f'''
-            SELECT id, symbol, market_source, matching_timeframe, bar_closed_at, settings_revision,
+            SELECT count(*) OVER() AS match_count,id, symbol, market_source, matching_timeframe, bar_closed_at, settings_revision,
                 policy_version, pool_digest, factor_snapshot_id, selected_version_id, state, candidates, available_at
             FROM adaptive_strategy_match_runs WHERE {scope}
               AND NOT EXISTS (
@@ -46,20 +52,20 @@ def strategy_evidence(owner, account, source=None, symbol=None):
                   WHERE scoped.id=adaptive_strategy_match_runs.selected_version_id
                     AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
               )
-            ORDER BY bar_closed_at DESC, available_at DESC, id LIMIT 20
-        '''), params).mappings()
+            ORDER BY bar_closed_at DESC, available_at DESC, id LIMIT :match_limit OFFSET :match_offset
+        '''), params).mappings().all()
         active = connection.execute(text(f'''
-            SELECT id, symbol, market_source, strategy_version_id, match_run_id, revision, activated_at
+            SELECT count(*) OVER() AS active_count,id, symbol, market_source, strategy_version_id, match_run_id, revision, activated_at
             FROM adaptive_account_active_strategies WHERE {scope}
               AND NOT EXISTS (
                   SELECT 1 FROM adaptive_strategy_versions AS scoped
                   WHERE scoped.id=adaptive_account_active_strategies.strategy_version_id
                     AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
               )
-            ORDER BY activated_at DESC, id LIMIT 50
-        '''), params).mappings()
+            ORDER BY activated_at DESC, id LIMIT :active_limit OFFSET :active_offset
+        '''), params).mappings().all()
         reviews = connection.execute(text('''
-            SELECT review.id, review.strategy_version_id, review.definition_hash, review.evaluation_id,
+            SELECT count(*) OVER() AS review_count,version.definition->>'name' AS name,review.id, review.strategy_version_id, review.definition_hash, review.evaluation_id,
                 review.evaluation_hash, review.policy_version, review.state, review.decision, review.round_count, review.turns,
                 review.created_at, review.closed_at, version.state AS version_state,
                 version.evaluation_id AS current_evaluation_id, admission.state AS admission_state, evaluation.report AS frozen_report
@@ -72,14 +78,30 @@ def strategy_evidence(owner, account, source=None, symbol=None):
               AND evaluation.owner_id=review.owner_id AND evaluation.strategy_version_id=review.strategy_version_id
               AND evaluation.strategy_hash=review.definition_hash
             WHERE review.account_id=:account AND review.owner_id=:owner
+              AND (CAST(:version_id AS text) IS NULL OR review.strategy_version_id=:version_id)
               AND NOT EXISTS (
                   SELECT 1 FROM adaptive_strategy_versions AS scoped
                   WHERE scoped.id=review.strategy_version_id
                     AND COALESCE(scoped.definition ->> 'market_type', 'CRYPTO') <> 'CRYPTO'
               )
-            ORDER BY review.created_at DESC, review.id LIMIT 30
-        '''), params).mappings()
+            ORDER BY review.created_at DESC, review.id LIMIT :review_limit OFFSET :review_offset
+        '''), params).mappings().all()
+        decision = connection.execute(text('''
+            SELECT target_id AS reference,occurred_at FROM adaptive_engine_events
+            WHERE owner_id=:owner AND account_id=:account AND event_type='DECISION_COMPLETED'
+                AND target_type='agent_run' AND payload->>'strategy_version_id'=:version_id
+            UNION ALL
+            SELECT id AS reference,occurred_at FROM adaptive_engine_events
+            WHERE owner_id=:owner AND account_id=:account
+                AND event_type IN ('SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED')
+                AND payload->>'selected_version_id'=:version_id AND payload->>'plan_action' IS NOT NULL
+            ORDER BY occurred_at DESC,reference LIMIT 1
+        '''),params).mappings().first() if version_id else None
         return {
+            'last_decision':dict(decision) if decision else None,
+            'totals':{'matches':matches[0].match_count if matches else 0,
+                      'active':active[0].active_count if active else 0,
+                      'reviews':reviews[0].review_count if reviews else 0},
             'seats': [
                 {'topic_key': key, 'topic_name': name, 'seat': seats.get(key)}
                 for key, name, *_ in TOPICS
@@ -91,7 +113,7 @@ def strategy_evidence(owner, account, source=None, symbol=None):
         }
 
 
-def research_rankings(owner, account, source, symbol, period, forward_period, sort_by):
+def research_rankings(owner, account, source, symbol, period, forward_period, sort_by, limit=20, offset=0, factor_limit=None, factor_offset=0):
     """Original historical replay ranking, separate from live matcher fit."""
     import math
     from datetime import date, timedelta
@@ -107,7 +129,10 @@ def research_rankings(owner, account, source, symbol, period, forward_period, so
               ON e.id=v.evaluation_id AND e.owner_id=v.owner_id AND e.strategy_version_id=v.id
             WHERE v.owner_id=:owner AND v.deleted_at IS NULL AND e.strategy_hash=v.definition_hash
               AND COALESCE(v.definition ->> 'market_type', 'CRYPTO') = 'CRYPTO'
-            ORDER BY e.created_at DESC,e.id LIMIT 200
+            AND (v.definition->>'account_id' IS NULL OR v.definition->>'account_id'=CAST(:account AS text))
+              AND (e.report #>> '{validation_independence,account_id}' IS NULL OR
+                   e.report #>> '{validation_independence,account_id}'=CAST(:account AS text))
+            ORDER BY e.created_at DESC,e.id
         """),args).mappings().all()
         registered={item['name'] for item in factor_catalog(owner,connection=connection)['factors']}
         factors=connection.execute(text("""
@@ -149,6 +174,7 @@ def research_rankings(owner, account, source, symbol, period, forward_period, so
         value['direction_hit_rate']=None
         scores.append(value)
     scores.sort(key=lambda item:(item[sort_by] is None,-abs(item[sort_by] or 0),item['factor_name']))
-    return {'items':items[:20],'factors':scores,'ranking_metric':'CONFIGURED_WINDOW_REPLAY_NET_RETURN_AFTER_COSTS',
+    return {'items':items[offset:offset+limit], 'total':len(items), 'factor_total': len(scores),
+            'factors':scores[factor_offset:factor_offset+factor_limit] if factor_limit else scores,'ranking_metric':'CONFIGURED_WINDOW_REPLAY_NET_RETURN_AFTER_COSTS',
             'comparison_policy':'RESEARCH_WINDOWS_MAY_DIFFER_NOT_A_COMMON_WINDOW_COMPARISON',
-            'coverage':'LATEST_200_OWNED_EVALUATED_VERSIONS','win_rate_semantics':'RAW_FACTOR_SIGN_AGREEMENT_NOT_RULE_DIRECTION_HIT_RATE'}
+            'coverage':'ALL_ELIGIBLE_OWNED_EVALUATED_VERSIONS','win_rate_semantics':'RAW_FACTOR_SIGN_AGREEMENT_NOT_RULE_DIRECTION_HIT_RATE'}

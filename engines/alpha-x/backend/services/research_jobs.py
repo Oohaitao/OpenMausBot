@@ -400,19 +400,12 @@ def submit_equity_autonomous(owner, account, request_key):
     return submit_equity_job(owner, submission, request_key, autonomous=True)
 
 
-def equity_job(owner, account, job_id=None):
+def equity_job(owner, account, job_id=None, **filters):
     with read_engine().connect() as connection:
         require_owned_account(account, owner, connection=connection, market_type='US_EQUITY')
         if job_id is None:
-            rows = connection.execute(text("""
-                SELECT id, state, result->'report'->>'state' AS report_state,
-                    request->>'symbol' AS symbol, request->>'topic_key' AS topic_key,
-                    request->>'research_mode' AS research_mode, created_at, finished_at
-                FROM adaptive_strategy_research_jobs
-                WHERE owner_id=:owner AND account_id=:account AND request->>'market_type'='US_EQUITY'
-                ORDER BY created_at DESC, id DESC LIMIT 50
-            """), {'owner': owner, 'account': account}).mappings()
-            return {'items': [dict(row) for row in rows]}
+            from services.strategy_research_history import list_research_jobs
+            return list_research_jobs(owner, account, equity=True, **filters)
         job = connection.execute(text("""
             SELECT id, state, request, result, error_code, created_at, finished_at
             FROM adaptive_strategy_research_jobs

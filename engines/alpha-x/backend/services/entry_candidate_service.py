@@ -18,6 +18,21 @@ from services.strategy_schema import MatchSettings,StrategyDSL,TIMEFRAMES,regist
 READINESS_REASONS={'MISSING_REQUIRED_FACTOR','FACTOR_CONDITION_FAILED','REGIME_NOT_ALLOWED'}
 
 
+def _evaluation_sample(report):
+    """Keep only the already published out-of-sample evidence with the candidate."""
+    proof = report.get('validation_independence') or {}
+    segment = (report.get('segments') or {}).get('oos') or {}
+    metrics = segment.get('metrics') or {}
+    costs = (segment.get('capital_ledger') or {}).get('cost_availability') or {}
+    independent = (report.get('out_of_sample') is True and proof.get('independent') is True
+                   and proof.get('selection_consumed') is False)
+    return {'independent': independent, 'window': (report.get('windows') or {}).get('oos'),
+            'dataset_hash': report.get('dataset_hash'), 'cost_model_hash': report.get('cost_model_hash'),
+            'cost_parameters_hash': proof.get('cost_parameters_hash'), 'funding': report.get('funding_status'),
+            'costs_available': all(costs.get(k) is True for k in ('fee_available','slippage_available','funding_available')),
+            'trade_count': metrics.get('trade_count'), 'net_return': metrics.get('net_return')}
+
+
 def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,execution_mode="SHADOW"):
     at=int(time.time()) if observed_at is None else int(observed_at)
     require_owned_account(account,owner,connection=connection)
@@ -110,6 +125,7 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,e
             candidates.append({'strategy_version_id':version['id'],'definition_hash':version['definition_hash'],
                 'definition':definition,'evaluation_id':version['evaluation_id'],
                 'holding_policy':(version['report'] or {}).get('holding_policy'),
+                'evaluation_sample':_evaluation_sample(version['report'] or {}),
                 'factor_evidence':facts,'factor_evidence_hash':digest(facts),
                 'signal_id':signal_id,'signal_closed_at':bucket,'signal_timeframe':period,
                 'signal_valid_until':bucket+width,'eligibility':not eligibility,'readiness':not readiness,
@@ -170,7 +186,7 @@ def pool_diagnostics(pool):
         for group in groups:
             counts[group] = counts.get(group, 0) + 1
         summary = {key: item.get(key) for key in (
-            'strategy_version_id', 'definition_hash', 'evaluation_id', 'signal_timeframe', 'signal_closed_at',
+            'strategy_version_id', 'definition_hash', 'evaluation_id', 'signal_id', 'signal_timeframe', 'signal_closed_at', 'signal_valid_until',
             'factor_evidence_hash', 'eligibility', 'readiness', 'eligibility_reasons', 'readiness_reasons')}
         summary.update(direction=(item.get('definition') or {}).get('direction'), missing=missing,
                        groups=sorted(groups), factors=[{key: fact.get(key) for key in (

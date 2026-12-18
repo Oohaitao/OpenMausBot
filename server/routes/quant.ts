@@ -38,7 +38,7 @@ const liveMarketQuery = regimeQuery.omit({ end_time: true });
 const strategyVersions = z.object({
   offset: z.string().regex(/^\d{1,9}$/).optional(),
   limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(),
-  template_id: z.uuid().optional(),
+  template_id: z.uuid().optional(), version_id:z.uuid().optional(), keyword:z.string().max(128).optional(),
 }).strict();
 const strategyDraft = z.object({
   template_id: z.uuid().optional(), request_id: z.uuid(), definition: z.record(z.string(), z.unknown()),
@@ -338,7 +338,19 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/collection/symbols-refresh": { upstream: "/collection/symbols-refresh", body: collectionSource },
 };
 
+const pagedAccount = strategyAccount.extend({ limit: numericQuery.optional(), offset: numericQuery.optional() });
+const researchList = pagedAccount.extend({
+  state: z.string().max(48).optional(), mode: z.string().max(100).optional(), symbol: symbol.optional(),
+  keyword: z.string().max(128).optional(), since: numericQuery.optional(), until: numericQuery.optional(),
+});
+
 const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<string, unknown>>; account?: true | "ifLinked" }> = {
+  "/api/quant/trading/records": { upstream:"/trading/records", account:true, query:strategyAccount.extend({
+    market_type:marketType, source:z.string().max(48).optional(), symbol:symbol.optional(),
+    start:numericQuery, end:numericQuery, filters:z.string().max(120).optional(), keyword:z.string().max(128).optional(),
+    limit:numericQuery.optional(), offset:numericQuery.optional(), record_key:z.string().max(180).optional(), reference:z.string().max(180).optional(),
+  }) },
+  "/api/quant/trading/market-profile-inputs": {upstream:"/trading/market-profile-inputs",query:strategyAccount,account:true},
   "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount.extend({role:z.enum(["analysis","decision"]).optional()}),account:true },
   "/api/quant/trading/account-deletion-receipts": {upstream:"/trading/account-deletion-receipts",query:z.object({}).strict(),account:true},
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
@@ -366,10 +378,12 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/strategy/templates": { upstream: "/strategy/templates", query: emptyQuery },
   "/api/quant/strategy/versions": { upstream: "/strategy/versions", query: strategyVersions, account: true },
   "/api/quant/strategy/rankings": { upstream:"/strategy/rankings",account:true,
-    query:strategyAccount.extend({source,symbol,period:z.enum(["3m","15m","1h","4h"]),
+    query:pagedAccount.extend({source,symbol,factor_limit:numericQuery.optional(),factor_offset:numericQuery.optional(),period:z.enum(["3m","15m","1h","4h"]),
       forward_period:z.enum(["1h","4h","12h","24h"]),sort_by:z.enum(["icir","ic_mean","win_rate","sample_count"])}) },
   "/api/quant/strategy/evidence": { upstream: "/strategy/evidence",
-    query: strategyAccount.extend({ source: source.optional(), symbol: symbol.optional() }), account: true },
+    query: strategyAccount.extend({ source:source.optional(),symbol:symbol.optional(),version_id:z.uuid().optional(),
+      review_limit:numericQuery.optional(),review_offset:numericQuery.optional(),match_limit:numericQuery.optional(),
+      match_offset:numericQuery.optional(),active_limit:numericQuery.optional(),active_offset:numericQuery.optional() }), account: true },
   "/api/quant/strategy/entry-pool": { upstream: "/strategy/entry-pool",
     query: strategyAccount.extend({ source, symbol: z.string().regex(/^[A-Z0-9]{1,20}$/),
       execution_mode: z.enum(["SHADOW","LIVE"]).optional() }), account: true },
@@ -382,10 +396,10 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     query: strategyAccount.extend({ review_id: z.uuid(), market_type: marketType.optional() }), account: true },
   "/api/quant/strategy/review-readiness": { upstream: "/strategy/review-readiness", query: strategyReviewVersion, account: true },
   "/api/quant/strategy/revalidation": { upstream: "/strategy/revalidation", query: strategyReviewVersion, account: true },
-  "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: strategyAccount, account: true },
+  "/api/quant/strategy/initializations": { upstream: "/strategy/initializations", query: pagedAccount, account: true },
   "/api/quant/strategy/initialization": { upstream: "/strategy/initialization", query: strategyInitialization, account: true },
-  "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: strategyAccount.extend({ limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(), offset: numericQuery.optional(), summary: z.enum(["true", "false"]).optional(), overview: z.enum(["true", "false"]).optional() }), account: true },
-  "/api/quant/strategy/research-campaigns": { upstream: "/strategy/research-campaigns", query: strategyAccount, account: true },
+  "/api/quant/strategy/research-jobs": { upstream: "/strategy/research-jobs", query: researchList.extend({ summary: z.enum(["true", "false"]).optional(), overview: z.enum(["true", "false"]).optional() }), account: true },
+  "/api/quant/strategy/research-campaigns": { upstream: "/strategy/research-campaigns", query: pagedAccount, account: true },
   "/api/quant/strategy/classic-bindings": { upstream: "/strategy/classic-bindings", query: strategyAccount, account: true },
   "/api/quant/strategy/classic-backtests": { upstream: "/strategy/classic-backtests",
     query: strategyAccount.extend({ limit: z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional(), offset: numericQuery.optional() }), account: true },
@@ -443,13 +457,13 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/news/equity-corporate-actions": { upstream: "/news/equity-corporate-actions", account: true,
     query: strategyAccount.extend({ instrument_id: equityInstrument, start_date: evidenceDate, end_date: evidenceDate,
       as_of: epochQuery.optional(), offset: numericQuery.optional(), limit: numericQuery.optional() }) },
-  "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true, query: strategyAccount.extend({ job_id: z.uuid().optional() }) },
+  "/api/quant/strategy/equity-research": { upstream: "/strategy/equity-research", account: true, query: researchList.extend({ job_id: z.uuid().optional() }) },
   "/api/quant/strategy/equity-holdout": { upstream: "/strategy/equity-holdout", account: true,
     query: strategyAccount.extend({ holdout_id: z.uuid().optional(), strategy_version_id: z.uuid().optional() }) },
   "/api/quant/strategy/equity-review-readiness": { upstream: "/strategy/equity-review-readiness", account: true,
     query: strategyAccount.extend({ strategy_version_id: z.uuid() }) },
   "/api/quant/strategy/equity-versions": { upstream: "/strategy/equity-versions", account: true,
-    query: strategyAccount.extend({ instrument_id: equityInstrument.optional(), offset: numericQuery.optional(),
+    query: strategyAccount.extend({ instrument_id: equityInstrument.optional(), version_id:z.uuid().optional(), keyword:z.string().max(128).optional(), offset: numericQuery.optional(),
       limit: numericQuery.optional() }) },
   "/api/quant/news/equity-events": { upstream: "/news/equity-events", account: true,
     query: strategyAccount.extend({ instrument_id: equityInstrument, start: epochQuery, end: epochQuery,
@@ -562,7 +576,7 @@ export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, q
   return problem(status, "The quant engine could not read market data.", "unavailable");
 }
 
-export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHandler {
+export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env, enrichRecord?: (body:unknown) => void): RouteHandler {
   return async ({ path, method, auth, url, req, res, json, readBody }) => {
     const write = method === "POST" && Object.hasOwn(quantWrites, path) ? quantWrites[path] : undefined;
     if (!write && (method !== "GET" || !Object.hasOwn(quantPaths, path))) return PASS;
@@ -608,6 +622,7 @@ export function createQuantRoutes(env: NodeJS.ProcessEnv = process.env): RouteHa
       return;
     }
     const reply = await readQuantEngine(env, route.upstream, query.data, owner);
+    if (route.upstream === "/trading/records" && reply.status === 200 && url.searchParams.has("record_key")) enrichRecord?.(reply.body);
     return json(res, reply.status, reply.body);
   };
 }
@@ -639,6 +654,7 @@ type QuantToolScope = {
 const workbenchAction = z.object({ action: z.enum(QUANT_WORKBENCH_ACTIONS) }).loose();
 const submittedJob = z.object({ job_id: z.uuid() });
 const workbenchReads = {
+  trading_records: "/api/quant/trading/records",
   trader: "/api/quant/trading/trader",
   cognition_previews: "/api/quant/trading/cognition-previews",
   portfolio: "/api/quant/trading/portfolio",
@@ -688,6 +704,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
   canManageReflection?: () => boolean;
   canSubmitCognition?: () => boolean;
   professionalRoles?: (market: QuantMarketType) => unknown;
+  enrichRecord?: (body: unknown) => void;
   origin: { bot_id: string; thread_id: string };
   linkedResearch: (owner: number) => ReadonlyArray<{ account_id: number; job_id: string }>;
   linkResearch: (owner: number, accountId: number, jobId: string) => void;
@@ -785,7 +802,11 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       deps.active();
       return json(res, reply.status, reply.body);
     }
-    if (deps.market === "US_EQUITY") {
+    if (action === "trading_records" && ((deps.market && input.market_type && input.market_type !== deps.market) ||
+        (deps.accountId !== undefined && input.account_id !== deps.accountId))) {
+      return json(res, 403, { error: "Trading record differs from the specialist scope." });
+    }
+    if (deps.market === "US_EQUITY" && action !== "trading_records") {
       return json(res, 409, { error: "This action is unavailable for the US_EQUITY market." });
     }
     if (action === "cognition_submit") {
@@ -844,6 +865,13 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
       return json(res, reply.status, reply.body);
     }
     const route = quantPaths[workbenchReads[action as keyof typeof workbenchReads]]!;
+    if (action === "trading_records") {
+      const end = Number(input.end ?? Math.floor(Date.now()/1000));
+      input.market_type ??= deps.market ?? "CRYPTO";
+      input.end = String(end);
+      input.start = String(input.start ?? end - 86400);
+      input.limit = Math.min(20, Number(input.limit ?? 5));
+    }
     const query = {
       ...input,
       ...(typeof input.account_id === "number" ? { account_id: String(input.account_id) } : {}),
@@ -855,6 +883,7 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     const parsed = route.query.safeParse(action === "research_jobs" ? { ...query, limit: query.limit ?? "5", offset: query.offset ?? "0", summary: "true" } : action === "research_job" ? { ...query, view: input.view ?? "status" } : query);
     if (!parsed.success) return json(res, 400, invalidToolQuery(parsed.error, action === "research_jobs" ? "research_jobs: account_id, optional limit and offset; research_job: account_id, job_id, optional view=status/full" : undefined));
     const reply = await readQuantEngine(process.env, route.upstream, parsed.data, owner, deps.signal);
+    if (action === "trading_records" && input.record_key && reply.status === 200) deps.enrichRecord?.(reply.body);
     deps.active();
     return json(res, reply.status, reply.body);
   };

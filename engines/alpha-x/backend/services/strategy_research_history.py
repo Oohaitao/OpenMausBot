@@ -84,7 +84,7 @@ def _lab_context(connection, owner, account):
                payload->>'market_source' AS source, payload->>'pool_hash' AS pool_hash,
                payload->'candidate_counts' AS counts, payload->'candidates' AS candidates,
                payload->'agent_run_ids' AS agent_run_ids, payload->>'agent_error' AS agent_error,
-               payload->>'plan_id' AS plan_id, payload->>'capital_status' AS capital_status, event_type,
+               payload->>'journal_id' AS journal_id, payload->>'plan_id' AS plan_id, payload->>'capital_status' AS capital_status, event_type,
                payload->'memory_usage' AS memory_usage, payload->'memory_status' AS memory_status
         FROM adaptive_engine_events
         WHERE account_id=:account AND owner_id=:owner
@@ -143,17 +143,49 @@ def _lab_context(connection, owner, account):
                                          {**summary, 'market_source': summary['source']}, mode)
         summary['assessment'] = classify_cycle(evidence)
         summary.pop('capital_status')
-        summary.pop('agent_run_ids')
+        if summary.get('journal_id'):
+            summary['journal_state'] = connection.execute(text(
+                'SELECT state FROM adaptive_execution_journal WHERE account_id=:account AND id=:journal'
+            ),dict(account=account,journal=summary['journal_id'])).scalar_one_or_none()
         summary.pop('agent_error')
-        summary.pop('plan_id')
         context['cycle'] = summary
     return context
 
 
-def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False, overview=False):
+def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=False, overview=False,
+                       state=None, mode=None, symbol=None, keyword=None, since=None, until=None, equity=False):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection, market_type=None)
         context = _lab_context(connection,owner_id,account_id) if overview else None
+        condition = 'owner_id=:owner AND account_id=:account'
+        params = dict(owner=owner_id, account=account_id, limit=limit, offset=offset)
+        if equity:
+            condition += " AND request->>'market_type'='US_EQUITY'"
+        if state=='active':
+            condition += " AND state IN ('REQUESTED','RUNNING','QUEUED')"
+        elif state:
+            condition += ' AND state=:state'
+            params['state']=state
+        if mode:
+            condition += " AND (request->>'research_mode'=:mode OR kind=:mode)"
+            params['mode']=mode
+        if symbol:
+            condition += " AND upper(request->>'symbol')=:symbol"
+            params['symbol']=symbol.upper()
+        if keyword:
+            condition += " AND concat_ws(' ',id,kind,error_code,request->>'topic_key',request->>'symbol',result->>'conclusion') ILIKE :keyword"
+            params['keyword']='%'+keyword+'%'
+        if since:
+            condition += ' AND created_at>=to_timestamp(:since)'
+            params['since']=since
+        if until:
+            condition += ' AND created_at<to_timestamp(:until)'
+            params['until']=until
+        stats = connection.execute(text(f'''
+            SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE state='FAILED') AS failed,
+                   array_agg(DISTINCT COALESCE(request->>'research_mode',kind)) AS modes
+            FROM adaptive_strategy_research_jobs WHERE {condition}
+        '''),params).mappings().one()
         extra = """ ,request->>'topic_key' AS topic, request->>'instrument_id' AS instrument_id,
             result->'qualified_count' AS qualified_count, result->'continuation_available' AS resumable,
             request->>'training_costs' AS training_costs, result->'report'->'out_of_sample' AS out_of_sample,
@@ -161,11 +193,12 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             result->'report'->'funding_status' AS funding_status,
             result->'reflection_input'->>'question' AS question""" if overview else ''
         rows = connection.execute(text(f'''
-            SELECT {JOB_FIELDS} {extra} FROM adaptive_strategy_research_jobs
-            WHERE owner_id = :owner AND account_id = :account
+            SELECT {JOB_FIELDS} {extra}, request->>'topic_key' AS topic_key, result->'report'->>'state' AS report_state
+            FROM adaptive_strategy_research_jobs WHERE {condition}
             ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
-        '''), {'owner': owner_id, 'account': account_id, 'limit': limit + 1, 'offset': offset}).mappings().all()
-    items = [dict(row) for row in rows[:limit]]
+        '''), params).mappings().all()
+    items = [dict(row) for row in rows]
+    has_more = offset+len(items)<stats.total
     for item in items:
         if hint := failure_hint(item.get('error_code')):
             item['next_action'] = hint
@@ -174,8 +207,9 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             conclusion = item.get('conclusion') or ''
             item['conclusion'] = conclusion[:320]
             item['conclusion_truncated'] = len(conclusion) > 320
-    return {**({'lab':context} if overview else {}), 'items': items, 'offset': offset, 'limit': limit, 'has_more': len(rows) > limit,
-            'next_offset': offset + limit if len(rows) > limit else None}
+    return {**({'lab':context} if overview else {}), 'items': items, 'offset': offset, 'limit': limit, 'has_more': has_more,
+            'total':stats.total, 'failed':stats.failed, 'modes':stats.modes or [],
+            'next_offset': offset + limit if has_more else None}
 
 
 def research_efficiency(usage, completed, capabilities):

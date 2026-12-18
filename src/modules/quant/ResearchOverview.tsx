@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ArrowRight, ChevronRight, Clock3, ListFilter } from "lucide-react";
+import { tradingReferenceHref } from "../../../shared/quant-trading";
+import { ArrowRight, ChevronRight, Clock3 } from "lucide-react";
 import type { QuantAccount, QuantMarketType } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import { useQuantQuery } from "./query";
@@ -7,7 +7,7 @@ import { formatQuantState, qtr } from "./quant-ui";
 import { quantHref } from "./location";
 
 export type LabTab = "overview" | "autonomous" | "python" | "candidates" | "backtest" | "approval" | "pool" | "history" | "config";
-type OpenTab = (section: LabTab, job?: string, memory?: boolean) => void;
+type OpenTab = (section: LabTab, job?: string, memory?: boolean, state?:string) => void;
 type Job = {
   id: string; symbol?: string; instrument_id?: string; state: string; phase?: string; created_at: string;
   topic?: string; kind: string; research_mode?: string; conclusion?: string; qualified_count?: number;
@@ -22,6 +22,7 @@ type Cycle = {
   memory_usage?: { memory_id: string; role: string; use: string; content_hash?: string; reason?: string; affected?: string }[];
 };
 type Overview = {
+  total:number; failed:number;
   items: Job[];
   lab: {
     cycle?: Cycle;
@@ -143,6 +144,7 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
         {cycle.pool_hash && <p className={meta}>{qtr("Pool", "候选池")} · {cycle.pool_hash}</p>}
       </div>
     </details>
+    <a className={action} href={tradingReferenceHref(market,account,cycle.id,cycle.available_at)}>{qtr("Original decision","查看当时判断与行情")} <ArrowRight size={14} aria-hidden/></a>
     {!!(refresh ? refresh.counts.DATA_GAP : cycle.counts?.DATA_GAP) && <a className={action} href={quantHref("collection", account, market)}>{qtr("Check data", "检查行情数据")} <ArrowRight size={14} aria-hidden /></a>}
   </>;
 }
@@ -150,15 +152,13 @@ function CycleEvidence({ cycle, market, account }: { cycle: Cycle; market: Quant
 export function ResearchOverview({ account, revision, open, market }: {
   account: QuantAccount; revision: number; open: OpenTab; market: QuantMarketType;
 }) {
-  const [filter, setFilter] = useState("all");
   const query = useQuantQuery<Overview>("/api/quant/strategy/research-jobs?account_id=" + account.id
-    + "&limit=20&summary=true&overview=true", revision, ITEMS, 30_000);
+    + "&limit=8&summary=true&overview=true", revision, ITEMS, 30_000);
   if (!query?.data) return <p role={query?.error ? "alert" : "status"} className={meta}>{query?.error ?? t("factor.loading")}</p>;
   const { items, lab } = query.data;
   const { cycle, observation, schedule, execution } = lab;
   const active = items.find(isActive);
   const top = active ?? items[0];
-  const filtered = items.filter((job) => filter === "all" || (filter === "active" ? isActive(job) : job.state === filter));
   const hint = !top ? qtr("Choose a topic and confirm the data window to begin.", "先选研究方向，确认数据窗口和成本，再开始第一轮研究。")
     : active ? qtr("This run is in progress. Follow its latest steps here.", "当前任务正在处理，可查看最新进度，无需重复发起。")
     : top.state === "FAILED" ? top.resumable
@@ -202,18 +202,11 @@ export function ResearchOverview({ account, revision, open, market }: {
         </section>
         <section className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">{qtr("Recent studies", "近期研究")} <span className={meta}>{items.length}</span></h2>
-            <label className="flex items-center gap-1 text-xs text-ink-secondary">
-              <ListFilter size={16} aria-hidden />
-              <select className="min-h-9 rounded-lg border border-hairline bg-card px-2 text-sm text-ink" aria-label={qtr("Filter by state", "按任务状态筛选")} value={filter} onChange={(event) => setFilter(event.currentTarget.value)}>
-                <option value="all">{qtr("All", "全部状态")}</option><option value="active">{qtr("In progress", "进行中")}</option>
-                <option value="COMPLETED">{qtr("Completed", "已完成")}</option><option value="FAILED">{qtr("Failed", "执行失败")}</option>
-                <option value="CANCELLED">{qtr("Stopped", "已停止")}</option>
-              </select>
-            </label>
+            <h2 className="text-base font-semibold">最近 {items.length} 条 · 共 {query.data.total} 项研究</h2>
+            <button className="qr-link" type="button" onClick={()=>open("history",undefined,false,"FAILED")}>全部失败 ({query.data.failed})</button>
           </div>
           <ul className="mt-2 divide-y divide-hairline">
-            {filtered.slice(0, 8).map((job) => <li key={job.id}>
+            {items.map((job) => <li key={job.id}>
               <button type="button" className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-1 py-3 text-start hover:bg-raised focus-visible:outline-2 focus-visible:outline-focus" onClick={() => open("history", job.id)}>
                 <span className="min-w-0">
                   <strong className="block truncate text-sm font-medium">{jobName(job)}</strong>
@@ -228,7 +221,7 @@ export function ResearchOverview({ account, revision, open, market }: {
               </button>
             </li>)}
           </ul>
-          {!filtered.length && <p className="py-6 text-sm text-ink-secondary">{qtr("No recent runs for this filter.", "近期没有符合条件的任务。")}</p>}
+          {!items.length && <p className="py-6 text-sm text-ink-secondary">{qtr("No recent runs for this filter.", "暂无研究任务。")}</p>}
           <button type="button" className={action} onClick={() => open("history")}>{qtr("Research history", "全部研究记录")} <ArrowRight size={14} aria-hidden /></button>
         </section>
       </div>

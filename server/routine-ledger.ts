@@ -22,6 +22,9 @@ export type OccurrenceReason = typeof OCCURRENCE_REASONS[number];
 /** Who is running a started occurrence, renewed while its run lives: another machine holding the same data waits for it to lapse. */
 export interface OccurrenceLease { machine: string; boot: string; until: number }
 
+export const occurrenceSuppressed = (record?: Occurrence) =>
+  record?.resolution === "completed" || record?.resolution === "skipped";
+
 export interface Occurrence {
   routineId: string;
   /** Its scheduled-for time; on a record that stands for several occurrences, the first of them. */
@@ -47,7 +50,7 @@ export interface Occurrence {
   runIds: string[];
   lease?: OccurrenceLease;
   /** The user's work and the scheduler's delivery are separate facts. */
-  resolution?: "completed" | "reopened";
+  resolution?: "completed" | "skipped" | "reopened";
   resolvedAt?: number;
 }
 
@@ -84,7 +87,7 @@ export function loadOccurrence(value: unknown): Occurrence | null {
   return {
     routineId: saved.routineId, dueAt: saved.dueAt, state: saved.state!, attempts: saved.attempts!, madeAt: saved.madeAt, runIds: [...saved.runIds],
     ...(OCCURRENCE_REASONS.includes(saved.reason as OccurrenceReason) ? { reason: saved.reason } : {}),
-    ...((saved.resolution === "completed" || saved.resolution === "reopened") && time(saved.resolvedAt)
+    ...((saved.resolution === "completed" || saved.resolution === "skipped" || saved.resolution === "reopened") && time(saved.resolvedAt)
       ? { resolution: saved.resolution, resolvedAt: saved.resolvedAt } : {}),
     ...(optionalTime(saved.startedAt) === undefined ? {} : { startedAt: saved.startedAt }),
     ...(optionalTime(saved.lastStartAt) === undefined ? {} : { lastStartAt: saved.lastStartAt }),

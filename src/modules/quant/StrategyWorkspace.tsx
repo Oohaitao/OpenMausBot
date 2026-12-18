@@ -1,3 +1,4 @@
+import { useQuantParams, useRecordPage } from "./record-navigation";
 import { useRef, useState } from "react";
 import { FlaskConical, Cpu, ShieldCheck, Layers, History, FileCode2, Sparkles, Terminal, LineChart } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
@@ -30,14 +31,14 @@ export function StrategyWorkspace() {
 
 function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
   const equity = market === "US_EQUITY";
-  const [tab, setTab] = useState<LabTab>(() => (quantAccountId() ? "approval" : "overview"));
-  const [accountId, setAccountId] = useState(quantAccountId);
-  const [jobId, setJobId] = useState("");
+  const [params,update] = useQuantParams();
+  const accountId = quantAccountId();
+  const jobId = params.get("job_id")??"";
+  const versionNav = useRecordPage("version");
+  const {page,pageSize,id:selectedId,select:setSelectedId} = versionNav;
+  const setTab=(section:LabTab)=>update({section,account_id:account?.id},true);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
-  const [selectedId, setSelectedId] = useState("");
   const [template, setTemplate] = useState<string>();
   const [definition, setDefinition] = useState("");
   const [saving, setSaving] = useState(false);
@@ -46,12 +47,28 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
   const [issues, setIssues] = useState<Array<{ field: string; message: string }>>([]);
   const draftRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
 
+  const tabs: Array<{ id: LabTab; label: string }> = [
+    { id: "overview", label: qtr("Overview", "概览", "概覽") },
+    { id: "autonomous", label: qtr("Research", "自主研究", "自主研究") },
+    { id: "python", label: qtr("Python Lab", "Python 实验室", "Python 實驗室") },
+    { id: "candidates", label: qtr("Candidates", "候选策略", "候選策略") },
+    { id: "backtest", label: qtr("Backtest", "验证回测", "驗證回測") },
+    { id: "approval", label: qtr("Approval", "策略审批", "策略審批") },
+    { id: "pool", label: qtr("Strategy Pool", "策略池", "策略池") },
+    { id: "history", label: qtr("Research Log", "研究记录", "研究記錄") },
+    { id: "config", label: qtr("Research Config", "研究配置", "研究配置") },
+  ];
+
+  const tab = tabs.find(item=>item.id===params.get("section"))?.id ?? (accountId ? "approval" : "overview");
   const accounts = useQuantQuery<{ accounts: QuantAccount[] }>(`/api/quant/accounts?market_type=${market}`, revision, ACCOUNT_LIST);
   const account = accounts?.data?.accounts.find((item) => String(item.id) === accountId) ?? accounts?.data?.accounts[0];
   const templates = useQuantQuery<{ items: QuantStrategyTemplate[] }>(!equity && tab === "pool" ? "/api/quant/strategy/templates" : null, revision, LIST);
   const versions = useQuantQuery<{ items: QuantStrategyVersion[]; total: number }>(
     !equity && (tab === "candidates" || tab === "approval") ? "/api/quant/strategy/versions?offset=" + page * pageSize + "&limit=" + pageSize : null, revision, LIST);
-  const selected = versions?.data?.items.find((item) => item.id === selectedId);
+  const selectedQuery = useQuantQuery<{ items:QuantStrategyVersion[] }>(
+    !equity && selectedId && (tab==="approval" || tab==="candidates") ?
+      "/api/quant/strategy/versions?version_id="+encodeURIComponent(selectedId) : null, revision, LIST);
+  const selected = selectedQuery?.data?.items[0];
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" });
 
   function loadDraft(item: QuantStrategyVersion, derive: boolean) {
@@ -93,8 +110,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
       }
       draftRequest.current = undefined;
       setSaved(reply.item.version);
-      setSelectedId(reply.item.id);
-      setPage(0);
+      versionNav.change({version_id:reply.item.id});
       setRevision((value) => value + 1);
     } catch (error) {
       setFailure(error instanceof ApiError ? error.message : t("quant.unavailable"));
@@ -102,18 +118,6 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
       setSaving(false);
     }
   }
-
-  const tabs: Array<{ id: LabTab; label: string }> = [
-    { id: "overview", label: qtr("Overview", "概览", "概覽") },
-    { id: "autonomous", label: qtr("Research", "自主研究", "自主研究") },
-    { id: "python", label: qtr("Python Lab", "Python 实验室", "Python 實驗室") },
-    { id: "candidates", label: qtr("Candidates", "候选策略", "候選策略") },
-    { id: "backtest", label: qtr("Backtest", "验证回测", "驗證回測") },
-    { id: "approval", label: qtr("Approval", "策略审批", "策略審批") },
-    { id: "pool", label: qtr("Strategy Pool", "策略池", "策略池") },
-    { id: "history", label: qtr("Research Log", "研究记录", "研究記錄") },
-    { id: "config", label: qtr("Research Config", "研究配置", "研究配置") },
-  ];
 
   return (
     <section className="qx-page qx-page-fit">
@@ -124,7 +128,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
           <>
             <QuantMarketToggle compact />
             {accounts?.data?.accounts.length ? (
-              <select aria-label={t("quant.account")} disabled={saving} className={CONTROL + " max-w-48"} value={account?.id ?? ""} onChange={(e) => { setAccountId(e.target.value); setJobId(""); setSelectedId(""); setMemoryOpen(false); setPage(0); setTemplate(undefined); setDefinition(""); setIssues([]); setSaved(undefined); setFailure(""); }}>
+              <select aria-label={t("quant.account")} disabled={saving} className={CONTROL + " max-w-48"} value={account?.id ?? ""} onChange={(e) => { update({...Object.fromEntries([...params.keys()].filter(k=>k!=="market").map(k=>[k,null])),section:tab,account_id:e.target.value}); setMemoryOpen(false); setTemplate(undefined); setDefinition(""); setIssues([]); setSaved(undefined); setFailure(""); }}>
                 {accounts.data.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             ) : null}
@@ -138,10 +142,13 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
         }
       />
 
-      <nav aria-label={qtr("Strategy lab sections", "因子策略实验室分区")} className="flex shrink-0 gap-1 overflow-x-auto border-b border-hairline">
+      <nav aria-label={qtr("Strategy lab sections", "因子策略实验室分区")} className="qr-lab-tabs border-b border-hairline">
+        <select aria-label="实验室分区" value={tab} onChange={e=>setTab(e.target.value as LabTab)}>
+          {tabs.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
         {tabs.map((item) => (
           <button
-            key={item.id}
+            key={item.id} data-quick={item.id==="overview"||item.id==="history"}
             type="button"
             aria-current={tab === item.id ? "page" : undefined}
             onClick={() => setTab(item.id)}
@@ -159,7 +166,11 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
       {accounts?.data && !account && <p className="text-sm text-ink-secondary">{t("quant.noAccounts")}</p>}
       {tab === "overview" && account && (
         <ResearchOverview key={account.id} account={account} revision={revision} market={market}
-          open={(section, job, memory) => { setJobId(job ?? ""); setMemoryOpen(!!memory); setTab(section); }} />
+          open={(section, job, memory, state) => {
+            setMemoryOpen(!!memory);
+            update({account_id:account.id,section,job_id:job,job_page:1,job_state:state,job_mode:null,job_keyword:null,
+              job_symbol:null,job_since:null,job_until:null,step_page:null,exp_page:null},true);
+          }} />
       )}
 
       {tab === "config" && (
@@ -169,7 +180,8 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
       )}
 
       {account && tab !== "overview" && tab !== "config" && (
-        <div key={account.id} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-auto pb-4">
+        <div key={account.id+":"+tab} className="min-h-0 min-w-0 flex-1 space-y-3 overflow-auto pb-4">
+          {selectedQuery?.error && <p role="alert">{selectedQuery.error}</p>}
           {tab === "history" && account && (
             <details className={SECTION} open={memoryOpen} onToggle={(event) => setMemoryOpen(event.currentTarget.open)}>
               <summary className="cursor-pointer font-semibold text-ink">{qtr("GBrain Memory", "GBrain 记忆")}</summary>
@@ -202,7 +214,11 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
           {!equity && tab === "approval" && (
             <section className={SECTION}>
               <h3 className="flex items-center gap-2 font-semibold text-ink"><ShieldCheck size={16} />{t("strategy.evidence")}</h3>
-              <StrategyEvidence account={account} revision={revision} versionId={selected?.id} />
+              {selectedId && <div className="qr-tools">
+                <span>{selected ? selected.definition.name+" · 版本 "+selected.version : selectedQuery?.data?"该版本不可用":"正在读取版本…"}</span>
+                <button type="button" onClick={()=>update({version_id:null,review_page:1,review_id:null})}>查看全部审批</button>
+              </div>}
+              <StrategyEvidence account={account} revision={revision} versionId={selectedId || undefined} />
             </section>
           )}
 
@@ -245,7 +261,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
                         const timestamp = Date.parse(item.created_at);
                         return <li key={item.id} className="flex flex-wrap items-center gap-2 py-2 text-xs">
                           <button type="button" className={CONTROL + " min-w-0 break-all"} aria-pressed={item.id === selectedId}
-                            onClick={() => setSelectedId(item.id)}>{item.definition.name} · {t("strategy.version", { number: item.version })}</button>
+                            onClick={() => {setSelectedId(item.id);update({review_page:1,review_id:null});}}>{item.definition.name} · {t("strategy.version", { number: item.version })}</button>
                           <span className="rounded border border-hairline bg-raised px-2 py-0.5 text-[11px]">{formatQuantState(item.state)}</span>
                           {Number.isFinite(timestamp) && <time dateTime={item.created_at} className="text-xs text-ink-secondary">{dates.format(timestamp)}</time>}
                         </li>;
@@ -263,11 +279,7 @@ function MarketLab({ market }: { market: ReturnType<typeof useQuantMarket> }) {
                 </div>
                 {versions?.data && (
                   <QuantPagination
-                    page={page}
-                    pageSize={pageSize}
-                    total={versions.data.total}
-                    onPageChange={setPage}
-                    onPageSizeChange={(next) => { setPageSize(next); setPage(0); }}
+                    {...versionNav.pager} total={versions.data.total}
                   />
                 )}
               </section>

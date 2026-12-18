@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, promises as fsp, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // attachments.ts and workspace.ts read DATA_DIR at import time.
@@ -405,10 +405,18 @@ describe("returning", () => {
     expect(resumed.text).toContain(`- ${landed} (text/csv, 1 KB)`);
     expect(readFileSync(landed, "utf8")).toBe("content of table.csv");
     expect((await files.forTurn(parent, true, "resume")).text).toBe("");
-    expect((await setup().forTurn(parent, true, "resume")).text).toBe("");
-
-    resumed.undo();
-    expect((await files.forTurn(parent, true, "resume")).text).toBe(resumed.text);
+    const restarted = setup();
+    const retry = await restarted.forTurn(parent, true, "resume");
+    expect(retry.text).toBe(resumed.text);
+    expect(restarted.presentation(child.id, parent.threadId)).toBe(0);
+    retry.undo();
+    const accepted = await restarted.forTurn(parent, true, "resume");
+    expect(accepted.text).toBe(resumed.text);
+    accepted.confirm();
+    const after = setup();
+    expect(after.presentation(child.id, parent.threadId)).toBe(1);
+    expect((await after.forTurn(parent, true, "resume")).text).toBe("");
+    expect(readdirSync(dirname(landed))).toEqual(["table.csv"]);
   });
 
   it("starts a turn that has no files at once, as it would without this module", async () => {

@@ -338,9 +338,19 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     if (record.state !== "running") return professionalReceipt(record, task.threadId);
     if (pendingCard(deps.store.messagesFor(task.threadId))) return professionalReceipt(record, task.threadId, "needs_approval");
     if (professionalStarting.has(task.threadId) || deps.threadBusy(botId, task.threadId)) return professionalReceipt(record, task.threadId);
-    const interrupted = { ...record, state: "failed" as const, error: "professional_execution_unconfirmed" };
+    const interrupted: ProfessionalTaskRecord = {
+      ...record, state: "failed", error: "professional_execution_unconfirmed",
+      ...(record.timing ? { timing: { ...record.timing, reconciledAt: Date.now() } } : {}),
+    };
     deps.store.patchTask(botId, task.threadId, { professionalTask: interrupted });
+    markRunning(botId, task.threadId, false);
     return professionalReceipt(interrupted, task.threadId);
+  }
+
+  function recoverProfessionalTasks(botId: string) {
+    for (const task of deps.store.tasks(botId)) {
+      if (task.professionalTask?.state === "running") professionalState(botId, task);
+    }
   }
 
   async function shadowReply(botId: string, res: ServerResponse, thread: string, deadline: number) {
@@ -358,7 +368,10 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       const usage = receipt.usage;
       if (receipt.state !== "completed" || !usage || receipt.routed_model !== receipt.selected_model ||
           (receipt.actual_model !== null && receipt.actual_model !== receipt.selected_model))
-        return json(res, 502, { error: receipt.error ?? "professional_shadow_unconfirmed" });
+        return json(res, receipt.error === "professional_usage_limit" ? 429 : 502, {
+          error: receipt.error ?? "professional_shadow_unconfirmed", task_id: receipt.task_id,
+          ...(receipt.timing?.limitResetsAt ? { reset_at: receipt.timing.limitResetsAt } : {}),
+        });
       return json(res, 200, {
         id: receipt.task_id, model: receipt.routed_model, actual_model: receipt.actual_model,
         choices: [{ index: 0, message: { role: "assistant", content: JSON.stringify(receipt.result) },
@@ -516,13 +529,14 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     const direct = mode === "direct" || mode === "native";
     const deadlineAt = shadowDeadline ?? professionalDeadline(request, header(req, "x-omb-deadline-ms") ?? undefined);
     const timing: ProfessionalTiming = { receivedAt, deadlineAt };
-    if (direct && deadlineAt !== undefined && deadlineAt <= Date.now()) return json(res, 409, { error: "professional_deadline_exceeded" });
-    if (direct) prepared.record.timing = { ...timing };
+    if (deadlineAt !== undefined && deadlineAt <= Date.now()) return json(res, 409, { error: "professional_deadline_exceeded" });
     const available = plan ? true : direct ? deps.professional!.runDirect && deps.professional!.canDirect?.(prepared.record.selection, mode) : deps.professional!.checkSelection(prepared.record.selection);
     if (!available) return json(res, 409, { error: "professional_model_unavailable" });
     if (!deps.canStart(botId, "") || pendingFor(botId) >= BOT_API_MAX_PENDING) return json(res, 409, { error: "professional_bot_busy" });
     if (!manager.admit(botId)) return json(res, 429, { error: "professional_rate_limited" });
 
+    timing.dispatchedAt = Date.now();
+    prepared.record.timing = { ...timing };
     const task = deps.store.createTask(botId, professionalTitle(request), false, undefined, undefined,
       plan && !serviceResearch && plan.agentSelection.instanceId === plan.selection?.instanceId ? undefined : "ask", prepared.record.selection, undefined, created => deps.opened?.(created.threadId));
     if (!task) return json(res, 404, { error: "professional_bot_not_found" });
@@ -548,12 +562,12 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       markRunning(botId, thread, false);
       const current = deps.store.taskByThread(botId, thread)?.professionalTask;
       if (!current || current.state !== "running" || pendingCard(deps.store.messagesFor(thread))) return;
-      const next = { ...current, state: "failed" as ProfessionalTaskRecord["state"] };
+      const next: ProfessionalTaskRecord = { ...current, state: "failed", timing: { ...timing, finishedAt: Date.now() } };
       if (!ok) {
         next.error = "professional_execution_failed";
-        if (direct) next.timing = { ...timing, finishedAt: Date.now() };
         if (failure instanceof Error) next.errorDetail = redactSecretsInText(failure.message).slice(0, 360);
       }
+      else if (deadlineAt !== undefined && Date.now() >= deadlineAt) next.error = "professional_deadline_exceeded";
       else if (current.routedModel && current.routedModel !== current.selection.model) next.error = "professional_routed_model_mismatch";
       else {
         try {
@@ -574,13 +588,12 @@ export function createBotApiHost(deps: BotApiHostDeps) {
       try {
         deps.store.appendMessage(thread, { role: "user", kind: "text", text: professionalTitle(request), professionalLine: "request", via: "api" });
         const tier = binding[request.complexity];
-        timing.dispatchedAt = Date.now();
         void deps.professional!.runDirect!(botId, thread, prepared.record.selection, {
           timing,
           model: request.expected_model,
           messages: request.scope
-            ? [{ role: "system", content: "Authorized quant scope: " + JSON.stringify(request.scope) }, ...request.messages]
-            : request.messages,
+            ? [{ role: "system", content: "Authorized quant scope: " + JSON.stringify(request.scope) }, ...prepared.messages]
+            : prepared.messages,
           responseSchema: request.response_schema,
           outputReserveTokens: prepared.record.budget.outputReserveTokens, outputTokenParameter: tier.output_token_parameter ?? "max_tokens",
           reasoningEffort: tier.variant ?? tier.reasoning_effort,
@@ -829,5 +842,5 @@ export function createBotApiHost(deps: BotApiHostDeps) {
     }
   };
 
-  return { manager, door, routes, retry };
+  return { manager, door, routes, retry, recoverProfessionalTasks };
 }

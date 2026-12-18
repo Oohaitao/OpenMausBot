@@ -19,6 +19,7 @@ type Chat = Account["chats"][number];
 export interface TelegramTasks {
   store: Store;
   claim(): () => void;
+  workspace?(target: TelegramTarget, group: boolean, symbol?: string): Promise<{ text: string; href?: string } | undefined>;
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
   room: RoomMessages;
   busy(target: TelegramTarget): boolean;
@@ -30,6 +31,8 @@ export interface TelegramTasks {
 function help(group: boolean) {
   return ["直接发消息、图片或文件，回复消息可接着聊。",
     "/status 进度 · /stop 停止 · /retry 重试 · /notify 通知",
+    "/records BTC 交易记录，可加日期和时间（UTC+8）",
+    "/redeliver 补发上次投递失败的结果",
     "/threads 接续会话 · /new 新会话 · /unlink 解绑",
     "/model 当前模型 · /models 选择模型 · /once 仅当前会话",
     group ? "/agents 话题目录 · 在团队话题用 @成员 指定助手" : "/agents 选择助手 · 回复编辑后的文字发 /apply 重跑"].join("\n");
@@ -143,7 +146,45 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       return [label, state].join("\n");
     };
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group);
-    if (cmd === "status") return current();
+    if (cmd === "records") {
+      const result = await deps.workspace?.(target, chat.group, args.join(" "));
+      if (!result) return "请在已绑定的交易团队、交易助手或总管私聊中查询。";
+      if (result.href) {
+        const link = new URL(result.href, account.web);
+        buttons.push([{ text: "查看交易记录", url: link.href }]);
+        if (link.hash.includes("trade_id=")) {
+          const row = [{ text: "当时行情", url: link.href.replace("view=output","view=input") }];
+          if (!link.hash.includes("market=US_EQUITY")) row.push({ text: "市场上下文", url: link.href.replace("view=output","view=profile") });
+          buttons.push(row);
+        }
+      }
+      return result.text;
+    }
+    if (cmd === "status" || cmd === "redeliver") {
+      const results = account.deliveries.filter(row => deliveredTo(chat, row) && (row.kind === "text" || row.kind === "file"));
+      const failed = results.filter(row => row.status === "failed");
+      const unknown = results.filter(row => row.status === "unknown").length;
+      if (cmd === "redeliver") {
+        const last = failed.at(-1);
+        if (!last) return unknown ? "上次投递回执未知。请先核对原消息，未重复发送。" : "当前会话没有可补发的失败结果。";
+        for (const item of failed.filter(row => row.messageId === last.messageId)) {
+          item.status = "pending";
+          delete item.error;
+          delete item.nextAt;
+        }
+        save();
+        out.wake(account);
+        return "已排队补发最后一条失败结果，仅重送失败部分，不会重跑模型。";
+      }
+      const pending = results.filter(row => row.status === "pending" || row.status === "sending").length;
+      const summary = await deps.workspace?.(target, chat.group);
+      if (summary?.href) {
+        buttons.push([{ text: "查看系统日志", url: new URL(summary.href, account.web).href },
+          { text: "打开 Web 原会话", url: telegramThreadLink(account, target) }]);
+      }
+      return [current(), pending && "等待投递 " + pending, failed.length && "投递失败 " + failed.length + " 项，可发 /redeliver",
+        unknown && "投递回执未知 " + unknown + " 项，请先核对原消息。", summary?.text].filter(Boolean).join("\n");
+    }
     if (cmd === "unlink") { bind(account, chat); return "已解除同步。原会话保留在 Web。"; }
     if (cmd === "stop") {
       if (!deps.busy(target)) return "当前没有正在执行的任务。";
@@ -375,6 +416,11 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           "编辑不会重跑任务。如需更正最近一条文字请求，请在任务结束后回复该消息并发送 /apply。");
         return;
       }
+      if (!cmd && !original && !message.caption && !message.reply_to_message) {
+        const query = text.match(/^(?:刚才|刚刚|今天|最近)?\s*([a-z0-9][a-z0-9:._/-]{0,47})\s*(?:今天|刚才|最近)?\s*(?:为什么|为何|怎么)(?:没|没有)(?:开仓|买入|下单|行动|交易)[？?。]?$/i);
+        if (query) { cmd = "records"; text = "/records " + query[1] + (text.includes("今天") ? " 今天" : ""); }
+        if (/^(?:今天|现在|目前)?(?:有)?哪些任务(?:卡住|阻塞|失败)(?:了)?[？?。]?$/.test(text)) cmd = "status";
+      }
       if (cmd === "ask") {
         text = text.slice(match![0].length).trim();
         cmd = undefined;
@@ -384,7 +430,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         const args = text.split(/\s+/).slice(1);
         const buttons: TelegramButtons = [];
         const response = await command(account, chat, message, cmd, args, sender, sendId, buttons);
-        if (!account.chats.includes(chat)) return;
+        if (!account.chats.includes(chat) || (["records", "status"].includes(cmd) && chat.target !== target)) return;
         account.lastCommand = update.update_id;
         if (!buttons.length && chat.target) {
           buttons.push(...menu(chat));

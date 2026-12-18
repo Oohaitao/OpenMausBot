@@ -84,6 +84,11 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
     independent_oos?: boolean; period?: string; psr?: number | null; dsr?: number | null; mintrl?: number | null;
     observations?: number; reason?: string | null; trials?: number; effective_trials?: number; dsr_reason?: string | null;
     costs?: { funding_available: boolean; funding_applied: boolean; fee_applied: boolean; slippage_applied: boolean } | null;
+    funding_evidence?: string; funding_basis?: string; funding_valuation?: string;
+    cost_model_hash?: string; cost_basis?: string;
+    cash_flow?: { currency?: string; fees?: number; funding?: number; slippage_cost?: number; gross_pnl?: number;
+      net_pnl?: number; initial_equity?: number; ending_equity?: number };
+    metrics?: { trade_count?: number; net_return?: number; max_drawdown?: number };
     funding_checks: Record<string, number>; dataset_hash?: string; strategy_hash?: string; source?: string; symbol?: string;
     library?: string; window?: number[];
   } | null;

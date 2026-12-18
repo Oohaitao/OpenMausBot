@@ -20,6 +20,7 @@ from services.quant_memory import (independent_research_report, _evidence_rows, 
                                   _proof, current_findings, research_memory_layer)
 from services.trading_plans.decision_contract import PoolSelection, WithMemoryUse
 from services.trading_plans.cycle_evidence import decision_capital, paired_requests
+from services.trading_plans.portfolio_risk import rule_comparison
 
 
 class MarketView(WithMemoryUse):
@@ -139,7 +140,7 @@ def freeze_cycle(account, event_id):
         if not event:
             raise ValueError('REPLAY_SOURCE_UNAVAILABLE')
         cycle = event.payload
-        if not any(k in cycle for k in ('risk_policy_hash','ready_ids','snapshot_id','pool_hash')):
+        if not any(k in cycle for k in ('risk_policy_hash','ready_ids','snapshot_id')):
             try:
                 return _legacy_cycle(db, account, event)
             except (KeyError, IndexError, AttributeError, TypeError, json.JSONDecodeError) as exc:
@@ -181,6 +182,8 @@ def freeze_cycle(account, event_id):
                 or decision.get('portfolio') != facts.get('portfolio')):
             raise ValueError('REPLAY_SNAPSHOT_CHANGED')
         facts = {**facts, 'decision_memory':decision.get('memory') or {}}
+        if decision.get('market') and decision['market'] != facts.get('market'):
+            facts['decision_market'] = decision['market']
         frame['decision_snapshot_hash'] = decisions[0]['snapshot_hash']
     frame['analysis_snapshot_hash'] = rows[0]['snapshot_hash']
     frame['input_hash'] = rows[0]['snapshot_hash']
@@ -275,7 +278,10 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
         return result
     if not facts or not frame.get('input_hash') or digest(facts) != frame['input_hash']:
         raise ValueError('REPLAY_UNFROZEN_HISTORY')
+    result['rules'] = rule_comparison(facts)
     result['capital_status'] = decision_capital(facts.get('portfolio'), frame['symbol'], 'WAIT')
+    if result['capital_status']=='CAPITAL_GAP':
+        return {**result,'state':'CAPITAL_GAP'}
     if exclude_layer and (not use_memory or exclude_layer not in LAYERS):
         raise ValueError('REPLAY_MEMORY_MODE_INVALID')
     role_items = {}
@@ -309,7 +315,7 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
         'minimum_complete_windows_for_comparison':1, 'automatic_promotion':False,
         'reject':['scope_changed','incomplete_comparison','invalid_evidence','unconfirmed_model','incomplete_capital'],
     }
-    if result['capital_status'] == 'CAPITAL_GAP' or (not frame['has_position'] and result['capital_status'] != 'AVAILABLE'):
+    if not frame['has_position'] and result['capital_status'] != 'AVAILABLE':
         return {**result, 'state': result['capital_status']}
     if token_budget <= 0:
         return {**result, 'state': 'FROZEN'}
@@ -368,6 +374,8 @@ def compare(frame, facts, token_budget, *, use_memory=True, exclude_layer=None):
 
         try:
             decision = dict(base)
+            if 'decision_market' in facts:
+                decision['market'] = facts['decision_market']
             if arm == 'A' and not frame['has_position']:
                 thesis = ask('select', 'Compare every ready id. Select one or wait.', analysis_input, PoolSelection)
                 if not set(thesis.get('supporting_evidence',[])) <= set(analysis_input['allowed_evidence_refs']):
@@ -449,7 +457,10 @@ def score(result, rows):
         if set(evaluations) != set(frame['ready_ids']):
             continue
         best = max(value['net_return'] for value in evaluations.values())
-        for arm in result['arms'].values():
+        arms = list(result['arms'].values())
+        if (result.get('rules') or {}).get('action') in ('WAIT','CONSIDER_ENTRY'):
+            arms.append(result['rules'])
+        for arm in arms:
             version = arm.get('selected_strategy_version_id')
             if arm['action'] == 'WAIT':
                 arm.update(wait_avoided_loss=best < 0, missed_positive_return=max(0, best))

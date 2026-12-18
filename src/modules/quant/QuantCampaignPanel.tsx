@@ -1,3 +1,5 @@
+import { QuantPagination } from "./quant-ui";
+import { useRecordPage } from "./record-navigation";
 import { useRef, useState } from "react";
 import type { QuantCampaign } from "../../../shared/quant-campaign";
 import { intlLocale, t } from "@/lib/i18n";
@@ -12,9 +14,10 @@ export function QuantCampaignPanel({ accountId, onSelectJob }: { accountId: numb
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const requestKey = useRef("");
-  const [selectedId, select] = useState("");
-  const query = useQuantQuery<{ items: QuantCampaign[] }>(
-    "/api/quant/strategy/research-campaigns?" + new URLSearchParams({ account_id: String(accountId) }), revision, ITEMS, 15_000);
+  const nav=useRecordPage("campaign");
+  const selectedId=nav.id;
+  const query = useQuantQuery<{ items: QuantCampaign[];has_more:boolean }>(
+    "/api/quant/strategy/research-campaigns?" + new URLSearchParams({ account_id: String(accountId),limit:String(nav.pageSize),offset:String(nav.offset) }), revision, ITEMS);
   const items = query?.data?.items ?? [];
   const selected = items.find((item) => item.campaign_id === selectedId) ?? items[0];
   const date = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
@@ -32,7 +35,7 @@ export function QuantCampaignPanel({ accountId, onSelectJob }: { accountId: numb
         setMessage(result.reason);
       } else {
         if (operation === "start") requestKey.current = "";
-        select(result.campaign_id);
+        nav.change({campaign_id:result.campaign_id});
         setMessage(result.state);
         refresh((previous) => previous + 1);
       }
@@ -53,13 +56,13 @@ export function QuantCampaignPanel({ accountId, onSelectJob }: { accountId: numb
     {!query && <p role="status">{t("factor.loading")}</p>}
     {query?.data && !items.length && <p className="text-ink-secondary">{t("campaign.empty")}</p>}
     {message && <p role="status" className="break-words">{message}</p>}
+    {query?.data && <QuantPagination {...nav.pager} hasMore={query.data.has_more} count={items.length}/>}
     {selected && <>
-      <select className={BUTTON + " max-w-full bg-card"} aria-label={t("campaign.title")} value={selected.campaign_id}
-        onChange={(event) => select(event.target.value)}>
-        {items.map((item) => <option key={item.campaign_id} value={item.campaign_id}>
-          {item.created_at && Number.isFinite(Date.parse(item.created_at)) ? date.format(Date.parse(item.created_at)) : item.campaign_id} · {item.state}
-        </option>)}
-      </select>
+      <div className="qr-lab-list">{items.map(item=><button type="button" key={item.campaign_id} className="qr-row"
+        aria-current={selected.campaign_id===item.campaign_id} onClick={()=>nav.select(item.campaign_id)}>
+        <span><time>{item.created_at?date.format(Date.parse(item.created_at)):item.campaign_id}</time><strong>{item.state}</strong></span>
+        <small>{item.error_code || item.training_jobs.length+" 个训练作业"}</small>
+      </button>)}</div>
       {selected.error_code && <p role="alert" className="break-words text-danger">{selected.error_code}</p>}
       <p className="break-all font-mono text-xs text-ink-secondary" translate="no">{selected.campaign_id}</p>
       {selected.bot_origin&&<p className="break-all text-xs text-ink-secondary">{t("quant.taskOrigin")} · {selected.bot_origin.bot_id} / {selected.bot_origin.thread_id}</p>}

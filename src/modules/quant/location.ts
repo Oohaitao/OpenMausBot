@@ -51,7 +51,7 @@ export const PORTFOLIO_TABS = [
 ] as const;
 export type PortfolioTab = typeof PORTFOLIO_TABS[number][0];
 
-function hashQuery(): URLSearchParams {
+export function hashQuery(): URLSearchParams {
   return new URLSearchParams(location.hash.split("?")[1]);
 }
 
@@ -261,7 +261,9 @@ export function useQuantMarketState(page: QuantPageId): {
     const target = locationPage() ?? page;
     if (SHARED_QUANT_PAGES.has(target)) return;
     persistQuantMarket(target, next);
-    const query = hashQuery();
+    const current = hashQuery();
+    const query = target === "trader" || target === "strategy" ? new URLSearchParams() : current;
+    if (target === "trader" && current.get("section") === "records") query.set("section", "records");
     if (next !== DEFAULT_QUANT_MARKET) query.set("market", next);
     else query.delete("market");
     query.delete("account_id");

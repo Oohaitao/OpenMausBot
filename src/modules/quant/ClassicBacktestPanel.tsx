@@ -1,3 +1,5 @@
+import { QuantPagination } from "./quant-ui";
+import { useRecordPage, setQuantParams } from "./record-navigation";
 import { useRef, useState } from "react";
 import type { QuantClassicBacktestDetail, QuantClassicBacktestSummary, QuantClassicBinding } from "../../../shared/quant-classic";
 import { intlLocale, t } from "@/lib/i18n";
@@ -15,7 +17,9 @@ export function ClassicBacktestPanel({ accountId, onSelectJob }: { accountId: nu
   const [initialBalance, setInitialBalance] = useState("10000");
   const [slippagePercent, setSlippagePercent] = useState("0.05");
   const [feeRate, setFeeRate] = useState("0.04");
-  const [runId, setRunId] = useState("");
+  const runPage=useRecordPage("run",()=>setQuantParams({log_page:1}));
+  const logPage=useRecordPage("log");
+  const runId=runPage.id;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const lastRequest = useRef<{ signature: string; key: string } | undefined>(undefined);
@@ -23,14 +27,14 @@ export function ClassicBacktestPanel({ accountId, onSelectJob }: { accountId: nu
   const bindingsQuery = useQuantQuery<{ state: string; items: QuantClassicBinding[] }>(
     "/api/quant/strategy/classic-bindings?" + new URLSearchParams(scope), revision, ITEMS);
   const historyQuery = useQuantQuery<{ state: string; items: QuantClassicBacktestSummary[]; total: number }>(
-    "/api/quant/strategy/classic-backtests?" + new URLSearchParams({ ...scope, limit: "25", offset: "0" }), revision, ITEMS, 15_000);
+    "/api/quant/strategy/classic-backtests?" + new URLSearchParams({ ...scope, limit:String(runPage.pageSize), offset:String(runPage.offset) }), revision, ITEMS);
   const bindings = bindingsQuery?.data?.items ?? [];
   const selectedBinding = bindings.find((item) => String(item.id) === bindingId) ?? bindings[0];
   const runs = historyQuery?.data?.items ?? [];
   const selectedRun = runs.find((item) => String(item.id) === runId) ?? runs[0];
   const detailQuery = useQuantQuery<QuantClassicBacktestDetail>(
     selectedRun ? "/api/quant/strategy/classic-backtest?" + new URLSearchParams({
-      ...scope, run_id: String(selectedRun.id), limit: "50", offset: "0",
+      ...scope, run_id: String(selectedRun.id), limit:String(logPage.pageSize), offset:String(logPage.offset),
     }) : null, revision, ITEMS);
   const detail = detailQuery?.data;
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
@@ -121,10 +125,11 @@ export function ClassicBacktestPanel({ accountId, onSelectJob }: { accountId: nu
       </div>
     </form>}
     {message && <p role="status" className="break-words">{message}</p>}
+    {historyQuery?.data && <QuantPagination {...runPage.pager} total={historyQuery.data.total}/>}
     {historyQuery?.data && !runs.length && <p className="text-ink-secondary">{t("classic.empty")}</p>}
     {selectedRun && <>
       <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("classic.history")}
-        <select className={CONTROL + " max-w-full"} value={selectedRun.id} onChange={(event) => setRunId(event.target.value)}>
+        <select className={CONTROL + " max-w-full"} value={selectedRun.id} onChange={(event) => setQuantParams({run_id:event.target.value,log_page:1})}>
           {runs.map((item) => <option key={item.id} value={item.id}>
             #{item.id} · {formatDate(item.created_at)} · {item.exchange} · {item.status}
           </option>)}
@@ -134,16 +139,17 @@ export function ClassicBacktestPanel({ accountId, onSelectJob }: { accountId: nu
         <div><dt className="text-xs text-ink-secondary">{t("strategy.netPnL")}</dt><dd>{detail.item.total_pnl != null ? numbers.format(detail.item.total_pnl) : "—"}</dd></div>
         <div><dt className="text-xs text-ink-secondary">{t("strategy.netReturn")}</dt><dd>{detail.item.total_pnl_percent != null ? numbers.format(detail.item.total_pnl_percent) + "%" : "—"}</dd></div>
         <div><dt className="text-xs text-ink-secondary">{t("strategy.drawdown")}</dt><dd>{detail.item.max_drawdown_percent != null ? numbers.format(detail.item.max_drawdown_percent) + "%" : "—"}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("strategy.replayTrades")}</dt><dd>{detail.item.total_trades ?? 0}</dd></div>
-        <div><dt className="text-xs text-ink-secondary">{t("classic.triggers")}</dt><dd>{detail.item.total_triggers ?? 0}</dd></div>
+        <div><dt className="text-xs text-ink-secondary">{t("strategy.replayTrades")}</dt><dd>{detail.item.total_trades ?? "—"}</dd></div>
+        <div><dt className="text-xs text-ink-secondary">{t("classic.triggers")}</dt><dd>{detail.item.total_triggers ?? "—"}</dd></div>
         <div><dt className="text-xs text-ink-secondary">{t("classic.winRate")}</dt><dd>{detail.item.win_rate != null ? numbers.format(detail.item.win_rate) + "%" : "—"}</dd></div>
       </dl>}
-      {!!detail?.items.length && <details>
+      {detail && detail.total>0 && <details key={selectedRun.id} open>
         <summary className="cursor-pointer py-2 font-medium">{t("classic.logs")} ({detail.total})</summary>
-        <ul className="max-h-64 divide-y divide-hairline overflow-auto text-xs">
+        <QuantPagination {...logPage.pager} total={detail.total}/>
+        <ul className="divide-y divide-hairline text-xs">
           {detail.items.map((log) => <li key={log.id} className="break-words py-1" translate="no">
             #{log.trigger_index} · {formatDate(log.trigger_time)} · {log.symbol ?? "—"} · {log.trigger_type} · {log.decision_action ?? "hold"}
-            {log.realized_pnl ? " · pnl=" + numbers.format(log.realized_pnl) : ""}
+            {log.realized_pnl!=null ? " · pnl=" + numbers.format(log.realized_pnl) : ""}
             {log.execution_error ? " · " + log.execution_error : ""}
           </li>)}
         </ul>

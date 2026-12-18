@@ -42,7 +42,7 @@ def save_thesis(connection,owner,account,symbol,version_id,analysis):
     return {'id':args['id'],'state':state,'revision':args['revision']}
 
 
-def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,decision,limits,market,decision_id):
+def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,decision,limits,market,decision_id,*,cycle_result=None):
     symbol,source=envelope['symbol'],envelope['execution_exchange']
     intent=decision.intent
     if decision.plan_action!='PROPOSE_ENTRY' or thesis['state']=='INVALIDATED':
@@ -83,6 +83,9 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
         'position_portion_tolerance':limits.position_portion_tolerance}
     result=RiskEngine().validate_and_normalize(intent,SimpleNamespace(snapshot_id=envelope['snapshot_id'],
         symbol=symbol,data=market),assets,limits.max_leverage,risk_state,execution_price=price)
+    if cycle_result is not None:
+        cycle_result['risk']={'approved':result.approved,'reason':result.reason,'reference_price':price,
+                              'observed_at':(market['quote']['trade'] or {}).get('observed_at')}
     if not result.approved:
         raise ValueError(result.reason)
     if intent.take_profit.price is None or intent.stop_loss.price is None:

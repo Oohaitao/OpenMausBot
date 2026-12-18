@@ -1,3 +1,5 @@
+import { HistoryPane, ResearchRows, useResearchPage, type ResearchPage } from "./ResearchRows";
+import { useRecordPage } from "./record-navigation";
 import { useState, type FormEvent } from "react";
 import { RotateCw } from "lucide-react";
 import {
@@ -655,8 +657,7 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
   const [startDate, setStartDate] = useState(() => isoDateDaysAgo(5));
   const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
   const [factorNames, setFactorNames] = useState("BASIS_PCT,SESSION_REGULAR");
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
+
   const study = !section || section === "python";
   const needsHistory = study || section === "history" || section === "autonomous";
   const needsVersions = !section || section === "candidates" || section === "backtest" || section === "approval" || section === "pool";
@@ -668,8 +669,9 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
   const costs = sharedCosts?.data?.groups.resources;
   const costsReady = costs?.research_fee_rate != null && costs?.research_slippage != null;
   const [goal, setGoal] = useState("");
-  const [jobId, setJobId] = useState(initialJobId ?? "");
-  const [selectedVersionId, setSelectedVersionId] = useState("");
+  const nav = useResearchPage(initialJobId);
+  const {id:jobId,select:setJobId}=nav;
+  const {id:selectedVersionId,select:setSelectedVersionId,pager:versionsPager} = useRecordPage("version");
   const [reviewId, setReviewId] = useState("");
   const [holdoutStart, setHoldoutStart] = useState(() => isoDateDaysAgo(-1));
   const [holdoutEnd, setHoldoutEnd] = useState(() => isoDateDaysAgo(-6));
@@ -689,12 +691,14 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
     ? "/api/quant/strategy/equity-versions?" + new URLSearchParams({
       account_id: String(scope.account.id),
       ...(scope.instrument ? { instrument_id: scope.instrument.instrument_id } : {}),
-      offset: String(page * pageSize), limit: String(pageSize),
+      offset: String(versionsPager.page * versionsPager.pageSize), limit: String(versionsPager.pageSize),
     })
     : null;
   const versionsQuery = useQuantQuery<{ items: EquityVersionItem[]; total?: number }>(versionsPath, revision, ITEMS);
   const versions = versionsQuery?.data?.items ?? [];
-  const activeVersion = versions.find((item) => item.id === selectedVersionId) ?? versions[0];
+  const selectedQuery=useQuantQuery<{items:EquityVersionItem[]}>(needsVersions && selectedVersionId && scope.account ?
+    "/api/quant/strategy/equity-versions?account_id="+scope.account.id+"&version_id="+encodeURIComponent(selectedVersionId):null,revision,ITEMS);
+  const activeVersion = selectedVersionId ? selectedQuery?.data?.items[0] : versions[0];
   const readinessPath = section !== "candidates" && scope.account && activeVersion
     ? "/api/quant/strategy/equity-review-readiness?" + new URLSearchParams({
       account_id: String(scope.account.id), strategy_version_id: activeVersion.id,
@@ -702,9 +706,11 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
     : null;
   const readinessQuery = useQuantQuery<EquityReadiness>(readinessPath, revision, NO_LISTS);
   const accountPath = needsHistory && scope.account ? new URLSearchParams({ account_id: String(scope.account.id) }) : null;
-  const jobs = useQuantQuery<{ items: Array<{ id: string; state: string; report_state?: string | null; symbol: string; topic_key: string; created_at: string }> }>(
-    accountPath ? "/api/quant/strategy/equity-research?" + accountPath : null, revision, ITEMS, 10_000,
+  const jobs = useQuantQuery<ResearchPage>(
+    accountPath ? "/api/quant/strategy/equity-research?" + accountPath + "&" + nav.query : null, revision, ITEMS,
   );
+  const currentJob = useQuantQuery<ResearchPage>(section==="autonomous" && accountPath ?
+    "/api/quant/strategy/equity-research?"+accountPath+"&state=active&limit=1":null,revision,ITEMS,15_000);
   const activeJob = jobId ? jobs?.data?.items.find((job) => job.id === jobId) : jobs?.data?.items[0];
   const activeJobId = jobId || activeJob?.id;
   const validReviewId = UUID_RE.test(reviewId) ? reviewId : "";
@@ -851,7 +857,7 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
     }
   }
 
-  const runningJob = jobs?.data?.items.find(job => job.state === "REQUESTED" || job.state === "RUNNING");
+  const runningJob = currentJob?.data?.items[0];
   async function changeAutonomous(cancel = false) {
     if (!scope.account || busy || (cancel && !runningJob)) return;
     setBusy(true); setError(""); setNotice("");
@@ -874,7 +880,7 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
     } finally { setBusy(false); }
   }
 
-  if (section === "autonomous" || section === "history") return <div className="grid min-h-0 gap-3 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]">
+  if (section === "autonomous" || section === "history") return <div className="space-y-3">
     <section className={SECTION}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">{section === "history" ? tr("Research History", "研究记录") : tr("Autonomous Research", "AI 自主研究")}</h3>
@@ -891,20 +897,13 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
       </>}
       {(error || jobs?.error) && <p role="alert" className="text-sm text-danger">{researchError(error || jobs?.error || "", chinese)}</p>}
       {notice && <p role="status" className="text-sm">{notice}</p>}
-      <h4 className="text-sm font-semibold">{tr("Recent runs", "近期研究")}</h4>
-      <div className="max-h-[48vh] space-y-1 overflow-auto">
-        {(jobs?.data?.items ?? []).map(job => <button key={job.id} type="button" onClick={() => setJobId(job.id)} className={`w-full rounded-lg border p-2 text-start text-xs ${activeJob?.id === job.id ? "border-accent bg-raised" : "border-hairline"}`}>
-          <span className="block font-medium">{job.symbol} · {topicName(job.topic_key, chinese)}</span>
-          <span className="text-ink-secondary">{fmtTime(job.created_at)} · {researchState(job.state === "COMPLETED" ? job.report_state ?? job.state : job.state, chinese)}</span>
-        </button>)}
-        {jobs?.data?.items.length === 0 && <p className="text-sm text-ink-secondary">{tr("No research runs yet", "暂无研究记录")}</p>}
-      </div>
     </section>
-    <section className={SECTION}>
+    <HistoryPane id={jobId} ids={jobs?.data?.items.map(j=>j.id)??[]} onSelect={setJobId}
+      list={<ResearchRows data={jobs?.data} nav={nav}/>}>
       <h3 className="font-semibold">{tr("Research report", "研究报告")}</h3>
       {jobQuery?.error && <p role="alert" className="text-danger">{researchError(jobQuery.error, chinese)}</p>}
       {jobQuery?.data ? <EquityResearchReport data={jobQuery.data}/> : <p className="text-sm text-ink-secondary">{tr("Select a research run to view its evidence.", "选择研究记录，查看研究进度、因子及回测结果。")}</p>}
-    </section>
+    </HistoryPane>
   </div>;
 
   const readiness = readinessQuery?.data;
@@ -916,7 +915,7 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
 
   return <div className="space-y-4">
     <div className="qx-card flex flex-wrap items-center justify-between gap-3 p-3.5">
-      <EquityScopeBar scope={{ ...scope, setInstrumentId: value => { scope.setInstrumentId(value); setPage(0); setSelectedVersionId(""); setReviewId(""); setHoldoutId(""); } }} onRefresh={() => refresh((n) => n + 1)} />
+      <EquityScopeBar scope={{ ...scope, setInstrumentId: value => { scope.setInstrumentId(value); versionsPager.onPageChange(0); setReviewId(""); setHoldoutId(""); } }} onRefresh={() => refresh((n) => n + 1)} />
     </div>
     {study && <FrozenRosterPanel accountId={scope.account?.id} instruments={scope.instruments} researchPool={scope.researchPool} revision={revision} rosterId={rosterId} onSelect={setRosterId} />}
     {(error || topicsQuery?.error || versionsQuery?.error || readinessQuery?.error) && (
@@ -1034,10 +1033,10 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
         </li>)}
       </ul> : <p className="text-sm text-ink-secondary">{tr("No US_EQUITY strategy versions for this account yet.", "当前账户暂无美股策略版本。", "目前帳戶暫無美股策略版本。")}</p>}
 
-      {versionsQuery?.data?.total != null && versionsQuery.data.total > 10 && <QuantPagination
-        page={page} total={versionsQuery.data.total} pageSize={pageSize}
-        onPageChange={(i) => { setPage(i); setSelectedVersionId(""); setHoldoutId(""); setReviewId(""); }}
-        onPageSizeChange={(n) => { setPageSize(n); setPage(0); setSelectedVersionId(""); setHoldoutId(""); setReviewId(""); }} />}
+      {versionsQuery?.data?.total != null && <QuantPagination
+        {...versionsPager} total={versionsQuery.data.total}
+        onPageChange={i=>{versionsPager.onPageChange(i);setHoldoutId("");setReviewId("");}}
+        onPageSizeChange={n=>{versionsPager.onPageSizeChange(n);setHoldoutId("");setReviewId("");}} />}
       {readiness && <div className="space-y-3 rounded-lg border border-hairline p-3 text-sm">
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{formatQuantState(readiness.version_state)}</dd></div>

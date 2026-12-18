@@ -25,7 +25,7 @@ from services.news_publication import CLASSIFIER_NAMESPACE, DigestRequest, NAMES
 from services.news_schedules import MacroScheduleWrite, read_macro_schedule, save_macro_schedule
 from services.signal_runtime import read_states
 from services.signal_workbench import DeleteSignalRecord, Period, PoolWrite, ReplayRequest, SignalWrite
-from services.signal_workbench import MarketType, analyze, delete_record, equity_signal_baselines, replay, save_pool, save_signal, signal_exchange
+from services.signal_workbench import MarketType, analyze, delete_record, equity_signal_baselines, replay, save_pool, save_signal, signal_exchange, signal_writer_status
 from services.wallet_signal_runtime import wallet_status
 
 
@@ -450,6 +450,7 @@ def signal_catalog(market_type: MarketType = 'CRYPTO'):
             FROM signal_pools WHERE NOT is_deleted AND exchange=ANY(:exchanges) ORDER BY id DESC
         '''), {'exchanges': exchanges}).mappings().all()
     return {
+        'writer': signal_writer_status(),
         'signals': [decode_row({**row, 'exchange': row.exchange.removeprefix('equity:')},
                                objects=('trigger_condition',), timestamps=('updated_at',)) for row in definitions],
         'pools': [decode_row({**row, 'exchange': row.exchange.removeprefix('equity:')},

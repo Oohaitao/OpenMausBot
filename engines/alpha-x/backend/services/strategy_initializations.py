@@ -11,16 +11,16 @@ RECEIPT_FIELDS = '''id, account_id, status, target_template_count, completed_tem
     failure_code, created_at, updated_at, finished_at, cancel_requested_at'''
 
 
-def list_initializations(owner_id, account_id):
+def list_initializations(owner_id, account_id, limit=20, offset=0):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner_id, connection=connection)
         rows = connection.execute(text(f'''
                 SELECT {RECEIPT_FIELDS}, frozen_configuration ->> 'dispatcher' = 'openmausbot' AS native
                 FROM adaptive_strategy_initializations
             WHERE owner_id = :owner AND account_id = :account
-            ORDER BY created_at DESC, id DESC LIMIT 20
-        '''), {'owner': owner_id, 'account': account_id}).mappings().all()
-    return {'items': [dict(row) for row in rows]}
+            ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
+        '''), {'owner': owner_id, 'account': account_id, 'limit':limit+1, 'offset':offset}).mappings().all()
+    return {'items': [dict(row) for row in rows[:limit]],'has_more':len(rows)>limit}
 
 
 def initialization_detail(owner_id, account_id, initialization_id):

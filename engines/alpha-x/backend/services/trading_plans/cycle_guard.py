@@ -13,7 +13,7 @@ OPEN_STATES = ('ENTRY_PENDING','PARTIALLY_FILLED','POSITION_OPEN','POSITION_MANA
 def account_scope(connection, owner, account, *, lock=False):
     require_owned_account(account,owner,connection=connection)
     query = """
-        SELECT a.id,a.initial_capital,a.max_leverage,s.revision,s.values,s.effective_at
+        SELECT a.id,a.initial_capital,a.max_leverage,a.ledger_currency,s.revision,s.values,s.effective_at
         FROM accounts a JOIN adaptive_account_settings s ON s.account_id=a.id
         WHERE a.id=:account AND a.user_id=:owner AND a.is_deleted IS FALSE
           AND a.is_active='true' AND a.engine_type='FACTOR_DRIVEN' AND a.execution_mode='SHADOW'
@@ -66,12 +66,12 @@ def runtime_identity(connection, account, source, scope):
         'models':models,'settings':settings,'initial_capital':str(scope['initial_capital'])})
 
 
-def freeze(connection,owner,account,symbol,source,snapshot_id,pool,position=None):
+def freeze(connection,owner,account,symbol,source,snapshot_id,pool,position=None,*,as_of=None):
     scope=account_scope(connection,owner,account)
     config=MatchSettings.model_validate(scope['values'])
     if symbol not in config.symbols or source!=config.market_source:
         raise ValueError('CYCLE_CONFIGURATION_CHANGED')
-    at=int(time.time())
+    at=int(time.time() if as_of is None else as_of)
     width=TIMEFRAMES[config.execution_timeframe]
     evidence={candidate['strategy_version_id']:{
         'definition_hash':candidate['definition_hash'],'evaluation_id':candidate['evaluation_id']}
@@ -84,7 +84,7 @@ def freeze(connection,owner,account,symbol,source,snapshot_id,pool,position=None
         evidence[position['origin_strategy_version_id']]=dict(version)
     value={'account_id':account,'owner_id':owner,'symbol':symbol,'execution_exchange':source,
         'execution_mode':'SHADOW','capital_identity':f'SHADOW:{account}','snapshot_id':snapshot_id,
-        'market_asof':at,'deadline':(at//width+1)*width,'configuration_revision':str(scope['revision']),
+        'market_asof':at,'width':width,'deadline':(at//width+1)*width,'configuration_revision':str(scope['revision']),
         'runtime_identity':runtime_identity(connection,account,source,scope),
         'position_id':position['id'] if position else None,'position_revision':position['revision'] if position else 0,
         'position_hash':digest({k:v for k,v in position['payload'].items() if k!='last_reconciled_at'}) if position else None,'pool_hash':pool['pool_hash'],

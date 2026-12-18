@@ -1,3 +1,5 @@
+import { QuantPagination } from "./quant-ui";
+import { useRecordPage } from "./record-navigation";
 import { useRef, useState } from "react";
 import type { QuantAccount } from "../../../shared/quant-market";
 import type { QuantStrategyInitialization, QuantStrategyInitializationDetail } from "../../../shared/quant-strategy";
@@ -10,15 +12,16 @@ const BATCHES = ["batches"] as const;
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
 
 export function StrategyInitializations({ revision, account }: { revision: number; account?: QuantAccount }) {
-  const [selectedId, setSelectedId] = useState("");
+  const nav=useRecordPage("init");
+  const selectedId=nav.id;
   const [target, setTarget] = useState("1");
   const [action, setAction] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionRevision, refresh] = useState(0);
   const lastRequest = useRef<{ signature: string; id: string } | undefined>(undefined);
   const scope = account ? new URLSearchParams({ account_id: String(account.id) }) : null;
-  const initializations = useQuantQuery<{ items: QuantStrategyInitialization[] }>(
-    scope ? "/api/quant/strategy/initializations?" + scope : null, revision + actionRevision, ITEMS, 5_000);
+  const initializations = useQuantQuery<{ items: QuantStrategyInitialization[]; has_more:boolean }>(
+    scope ? "/api/quant/strategy/initializations?" + scope + "&limit="+nav.pageSize+"&offset="+nav.offset : null, revision + actionRevision, ITEMS);
   const records = initializations?.data?.items;
   const selected = records?.find((item) => item.id === selectedId) ?? records?.[0];
   const detail = useQuantQuery<QuantStrategyInitializationDetail>(
@@ -47,7 +50,7 @@ export function StrategyInitializations({ revision, account }: { revision: numbe
           { account_id: account.id, target_template_count: Number(target), request_id: attempt.id }), timeoutMs: 40_000 });
       setAction(reply.reason ?? reply.state);
       if (reply.initialization_id) {
-        setSelectedId(reply.initialization_id);
+        nav.change({init_id:reply.initialization_id});
         refresh((value) => value + 1);
       }
     } catch (failure) {
@@ -58,15 +61,11 @@ export function StrategyInitializations({ revision, account }: { revision: numbe
   }
 
   return <div className="space-y-3 text-sm">
-    <div className="flex flex-wrap gap-3">
-      <label className="flex min-w-0 flex-col gap-1 text-xs text-ink-secondary">{t("strategy.initializationRun")}
-        <select className={CONTROL} disabled={!selected} value={selected?.id ?? ""}
-          onChange={(event) => setSelectedId(event.target.value)}>
-          {!selected && <option value="">—</option>}
-          {records?.map((item) => <option key={item.id} value={item.id}>{time(item.created_at)} · {item.status}</option>)}
-        </select>
-      </label>
-    </div>
+    {records && <div className="qr-lab-list">
+      <QuantPagination {...nav.pager} count={records.length} hasMore={initializations?.data?.has_more}/>
+      {records.map(item=><button className="qr-row" key={item.id} type="button" aria-current={item.id===selected?.id}
+        onClick={()=>nav.select(item.id)}><span><time>{time(item.created_at)}</time><strong>{item.status}</strong></span></button>)}
+    </div>}
     {error && <p role="alert" className="text-danger">{error}</p>}
     {!error && ((account && !initializations) || (selected && !detail)) &&
       <p role="status" className="text-ink-secondary">{t("factor.loading")}</p>}

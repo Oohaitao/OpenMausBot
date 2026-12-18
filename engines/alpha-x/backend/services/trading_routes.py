@@ -16,6 +16,7 @@ from services.trading_engines.live_protection_management import UserProtectionCh
 from services.trading_order_review import review_order
 from services.trading_plans.delegated_cognition import CognitionRequest,submit as submit_cognition,history as cognition_history
 from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
+from services.trading_records import trading_records,latest_inputs
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
 from services.trading_risk_policy import RiskLimits, market_risk_overview
@@ -307,6 +308,21 @@ class TraderProfileWrite(BaseModel):
     record_limits:dict[str,int]|None=None
     top_factors:ProfileTopFactors|None=None
     evidence:ProfileEvidence|None=None
+
+
+@router.get('/records')
+def read_trading_records(x_quant_user_id:OwnerId, account_id:AccountId, market_type:Literal['CRYPTO','US_EQUITY'],
+                         start:Annotated[int,Query(gt=0)], end:Annotated[int,Query(gt=0)],
+                         symbol:Symbol|None=None, source:str|None=None, filters:str='', keyword:str='',
+                         limit:Annotated[int,Query(ge=1,le=100)]=20, offset:Annotated[int,Query(ge=0)]=0,
+                         record_key:str|None=None, reference:str|None=None):
+    return trading_records(x_quant_user_id,account_id,market_type,start,end,symbol=symbol,source=source,
+                           keyword=keyword,flags=filters.split(',') if filters else (),limit=limit,offset=offset,key=record_key,reference=reference)
+
+
+@router.get('/market-profile-inputs')
+def read_recent_inputs(x_quant_user_id:OwnerId,account_id:AccountId):
+    return latest_inputs(x_quant_user_id,account_id)
 
 
 @router.get('/market-profile')

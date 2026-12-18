@@ -55,6 +55,8 @@ interface Batch {
   /** Returned files the requester's turn has been told of. */
   listed?: number;
   listedFor?: string;
+  pendingListing?: { listed?: number; listedFor?: string };
+  presentedAt?: number;
   /** Where each copy landed, by the stored file it was copied from: a delivery already made is not made again. */
   placed?: Record<string, string>;
   /** The conversation the copies were made for, so they go when it does. */
@@ -125,11 +127,20 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
   const now = deps.now ?? Date.now;
   let ledger: Ledger | undefined;
 
+  function restoreListing(batch: Batch) {
+    const before = batch.pendingListing;
+    if (!before) return;
+    batch.listed = before.listed;
+    batch.listedFor = before.listedFor;
+    delete batch.pendingListing;
+  }
+
   function load(): Ledger {
     if (ledger) return ledger;
     try {
       const read = JSON.parse(readFileSync(file, "utf8")) as Partial<Ledger>;
       ledger = { batches: Array.isArray(read.batches) ? read.batches : [], days: read.days && typeof read.days === "object" ? read.days : {} };
+      for (const batch of ledger.batches) restoreListing(batch);
     } catch {
       ledger = { batches: [], days: {} };
     }
@@ -361,9 +372,9 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
   /** What the turn about to start for `node` is told about files, with the copies made. The brief's files ride every
    * turn that carries the brief; returned files are told once, to the turn their results resume. `undo` takes back
    * that "once" for a turn that did not run to its end. */
-  async function forTurn(node: Node, resumed: boolean, turn: ComposedTurn["turn"]): Promise<{ text: string; undo(): void }> {
+  async function forTurn(node: Node, resumed: boolean, turn: ComposedTurn["turn"]): Promise<{ text: string; undo(): void; confirm(): void }> {
     const to = { botId: node.botId, threadId: node.threadId }, shown = { images: 0, bytes: 0, left: 8 * 1024 };
-    const notes: string[] = [], told: Array<{ batch: Batch; before: number | undefined; listedFor?: string }> = [];
+    const notes: string[] = [], told: Batch[] = [];
     if (!resumed) {
       const batch = node.parentId ? batchOf(node.id, "sent") : undefined;
       if (batch) notes.push(note(batch, await deliver(batch, batch.files, to, shown), batch.files.length));
@@ -388,22 +399,27 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
         if (!batch) continue;
         const fresh = batch.files.slice(unlisted(child, node, turn, batch));
         if (!fresh.length) continue;
-        told.push({ batch, before: batch.listed, listedFor: batch.listedFor });
+        notes.push(note(batch, await deliver(batch, fresh, to, shown), fresh.length));
+        batch.pendingListing = { listed: batch.listed, listedFor: batch.listedFor };
+        told.push(batch);
         batch.listed = batch.files.length;
         batch.listedFor = node.id;
-        notes.push(note(batch, await deliver(batch, fresh, to, shown), fresh.length));
       }
     }
     if (notes.length) save();
     return {
       text: notes.join("\n\n"),
+      confirm: () => {
+        if (!told.length) return;
+        for (const batch of told) {
+          delete batch.pendingListing;
+          batch.presentedAt = now();
+        }
+        save();
+      },
       undo: () => {
         if (!told.length) return;
-        for (const { batch, before: listed, listedFor } of told) {
-          batch.listedFor = listedFor;
-          if (listed === undefined) delete batch.listed;
-          else batch.listed = listed;
-        }
+        told.forEach(restoreListing);
         save();
       },
     };
@@ -429,12 +445,21 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
         deps.log?.(`handoff files: ${node.id}: ${error instanceof Error ? error.message : String(error)}`);
         if (node.inputs?.length) return { ok: false, text: "Required input unavailable. Restore the missing assignment before continuing." };
       }
-      if (signal.aborted) return { ok: false, text: "Stopped before reading the handoff." };
+      if (signal.aborted) {
+        files?.undo();
+        return { ok: false, text: "Stopped before reading the handoff." };
+      }
       if (!files?.text) return run(node, resumed, signal, composed);
       const told = files, add = (text: string) => `${text}\n\n${told.text}`;
-      const result = await run(node, resumed, signal, { ...composed, text: add(composed.text), note: add(composed.note) });
-      if (!result.ok || result.cap) told.undo();
-      return result;
+      let accepted = false;
+      try {
+        const result = await run(node, resumed, signal, { ...composed, text: add(composed.text), note: add(composed.note) });
+        accepted = result.ok && !result.cap && !signal.aborted;
+        return result;
+      } finally {
+        if (accepted) told.confirm();
+        else told.undo();
+      }
     };
     return (node: HandoffView, resumed: boolean, signal: AbortSignal, composed: ComposedTurn): Promise<HostTurnResult> => {
       const request = [node.text, node.doneWhen].filter(Boolean).join("\n");
@@ -551,7 +576,13 @@ export function createHandoffFiles(deps: HandoffFilesDeps) {
     return batchOf(id, "returned")?.files.filter(file => stored(file.path)).length ?? 0;
   }
 
-  return { returnCount, stage, drop, reserveDay, releaseDay, sent, attached, sentWith, returnedWith, forTurn, around, coordinate, forget, crossed, carried: carriedOne };
+  function presentation(id: string, threadId: string) {
+    const batch = batchOf(id, "returned");
+    if (batch?.to?.threadId !== threadId || batch.pendingListing || !batch.presentedAt) return 0;
+    return batch.listed ?? 0;
+  }
+
+  return { returnCount, presentation, stage, drop, reserveDay, releaseDay, sent, attached, sentWith, returnedWith, forTurn, around, coordinate, forget, crossed, carried: carriedOne };
 }
 
 export type HandoffFiles = ReturnType<typeof createHandoffFiles>;

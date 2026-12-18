@@ -1,3 +1,4 @@
+import { occurrenceSuppressed } from "./routine-ledger.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -117,7 +118,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   botId: string; /** Its lane's occurrence id when its routine ran for several bots (routine-lanes.ts); kept when the bots change. */ laneId?: string;
   runOn: RoutineRunOn; /** The routine's opt-in as it stood when the run started; absent means it lends nothing. */ useLentComputer?: true;
   scheduledFor: number;
-  resolution?: "completed" | "reopened";
+  resolution?: "completed" | "skipped" | "reopened";
   status: RoutineRunStatus;
   manual: boolean;
   deferredAt?: number;
@@ -408,11 +409,11 @@ export class RoutineManager {
     const row = this.runs.find(item => item.id === run.id);
     if (!routine || row?.status === "cancelled") return true;
     const occurrence = this.ledger.ledger.get(occurrenceRow(run).routineId, run.scheduledFor);
-    return occurrence?.resolution === "completed" ||
+    return occurrenceSuppressed(occurrence) ||
       (!routine.enabled && !runsOnce(routine.schedule) && routine.updatedAt >= run.createdAt);
   }
 
-  async resolveOccurrence(id: string, botId: string, scheduledFor: number, resolution: "completed" | "reopened") {
+  async resolveOccurrence(id: string, botId: string, scheduledFor: number, resolution: "completed" | "skipped" | "reopened") {
     this.assertWritable();
     const routine = this.routines.find(item => item.id === id && item.botId === botId);
     if (!routine || codeFirst(routine) || routine.schedule.type === "limit_reset") throw new Error("Schedule not found");
@@ -442,7 +443,7 @@ export class RoutineManager {
       }
     }
     if (put.length || remove.length) this.ledger.ledger.write(put, remove);
-    if (resolution === "completed") {
+    if (resolution !== "reopened") {
       for (const run of affected) {
         if (run.report?.state === "pending") this.noteReport(run.id, { state: "quiet" });
         if (run.status === "queued" || run.status === "waiting" || run.status === "running") await this.cancelRun(run.id);
@@ -451,7 +452,10 @@ export class RoutineManager {
     }
     for (const run of affected) this.options.emit?.({ kind: "routine.run", run: this.runView(run) });
     this.emitRoutine(routine);
+    const next = !routine.enabled ? null : scheduledFor === routine.nextRunAt && resolution !== "reopened"
+      ? nextOccurrence(routine.schedule, Math.max(now, scheduledFor)) : routine.nextRunAt;
     return { routineId: id, scheduledFor: new Date(scheduledFor).toISOString(), resolution,
+      nextRunAt: next == null ? null : new Date(next).toISOString(),
       previouslyPosted: affected.some(run => run.report?.state === "posted"), recurringScheduleUnchanged: true };
   }
 
@@ -1167,7 +1171,7 @@ export class RoutineManager {
         }
         if (state === "missing") { this.failRun(run, this.missingTargetMessage(run.target)); continue; }
         const paused = run.target === "room-goal" ? null : this.options.pausedText?.(run.botId, run);
-        if (isOccurrenceRun(run) && this.ledger.ledger.get(occurrenceRow(run).routineId, run.scheduledFor)?.resolution === "completed") {
+        if (isOccurrenceRun(run) && occurrenceSuppressed(this.ledger.ledger.get(occurrenceRow(run).routineId, run.scheduledFor))) {
           void this.cancelRun(run.id);
           continue;
         }
