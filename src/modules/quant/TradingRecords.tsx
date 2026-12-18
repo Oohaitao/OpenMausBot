@@ -114,7 +114,7 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
   const detail = useQuantQuery<Detail>(rowId ? url+base : null,revision,details);
   const [returnTo,setReturnTo] = useState("");
   useEffect(()=>{
-    if (!params.get("start") || !params.get("account_id")) update({start,end,account_id:account.id,filters:flags.join(",")});
+    if (params.get("section")==="records" && (!params.get("start") || !params.get("account_id"))) update({start,end,account_id:account.id,filters:flags.join(",")});
   },[account.id,start,end,openLatest]);
   useEffect(()=>{
     if (rowId) detailRef.current?.scrollTo(0,0);
@@ -230,7 +230,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
     const decision = attempts.findLastIndex(a=>a.role==="decision" && a.status==="completed");
     return decision >= 0 ? decision : Math.max(0, attempts.length - 1);
   });
-  const [tab,show] = useState(params.get("view")==="profile"?"input":params.get("view") || "input");
+  const tab = params.get("view")==="profile" ? "input" : params.get("view") || "input";
   const attempt = attempts[index];
   const receipt = attempt?.receipt;
   const memory = attempt?.memory_trace;
@@ -242,8 +242,11 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
   const lastInput = decision?.input ?? analysis?.input;
   const state = row.mode==="LIVE"?"实盘路径":row.mode==="SHADOW"?"内部观察":"路径未记录";
   const sections = {input:"当时行情",output:"决策与用量",execution:"执行回执",review:"研究与复盘"};
-  const [dialog,setDialog] = useState(params.get("view")==="profile");
-  const openEditor = (snapshot:ProfileSnapshot) => {setDialog(false);openProfile(snapshot);};
+  const dialog = params.get("view")==="profile";
+  const openEditor = (snapshot:ProfileSnapshot) => {
+    if (dialog) update({view:"input"});
+    openProfile(snapshot);
+  };
   const lab = (section:string) => quantHref("strategy",account,market,section);
   return <div className="qr-content">
     <header>
@@ -260,8 +263,8 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
       {row.flags.length>0 && <p className="qr-muted">{row.flags.map(f=>f==="unmatched"?"未归窗":filters[f]).join(" · ")}</p>}
     </header>
     <nav aria-label="记录详情" className="qr-tools qr-tabs">{Object.entries(sections).map(([key,name])=>
-      <button key={key} aria-pressed={tab===key || (tab==="profile" && key==="input")} onClick={()=>{show(key);update({view:key});}}>{name}</button>)}</nav>
-    {["output","input","profile"].includes(tab) && (attempt ? <>
+      <button key={key} aria-pressed={tab===key} onClick={()=>update({view:key})}>{name}</button>)}</nav>
+    {["output","input"].includes(tab) && (attempt ? <>
       <div className="qr-tools">
         {(["analysis","decision"] as const).map(role=>{
           const n=attempts.findLastIndex(a=>a.role===role && a.status==="completed");

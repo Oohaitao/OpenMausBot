@@ -122,13 +122,17 @@ def trader(owner, account_id):
             WHERE active.account_id = :account ORDER BY active.symbol, active.market_source
         ''', scope)
         runs=rows(connection, """
+            WITH recent AS MATERIALIZED (
+                SELECT run_id,agent_key,status,started_at,finished_at,latency_ms,error_code,prompt_metadata
+                FROM agent_runs WHERE account_id=:account
+                ORDER BY started_at DESC NULLS LAST,run_id LIMIT 100
+            )
             SELECT r.run_id,r.agent_key,r.status,r.started_at,r.finished_at,r.latency_ms,r.error_code,
                 COALESCE(r.prompt_metadata->'professional_receipt'->>'actual_model',
                          r.prompt_metadata #>> '{provider_requests,0,receipt,actual_model}') AS actual_model,
                 r.prompt_metadata->'professional_receipt'->>'task_id' AS task_id,
                 r.prompt_metadata->'result' AS result
-            FROM agent_runs r
-            WHERE r.account_id=:account ORDER BY r.started_at DESC NULLS LAST,r.run_id LIMIT 100
+            FROM recent r ORDER BY r.started_at DESC NULLS LAST,r.run_id
         """,scope)
         cycles = rows(connection, '''
             SELECT id, symbol, occurred_at, event_type, payload->>'status' AS status,
@@ -370,6 +374,7 @@ def risk_heartbeat(account_id, policy, adaptive, native_shadow):
 
 
 def risk(owner, account_id):
+    from services.trading_engines.live_execution_gate import dispatch_enabled
     scope = {'account': account_id, 'owner': owner}
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection)
@@ -415,7 +420,10 @@ def risk(owner, account_id):
 
 
         native_shadow = account['execution_mode'] == 'SHADOW' and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER') == 'openmausbot'
-        adaptive = row(connection, "SELECT revision, values->>'market_source' AS source FROM adaptive_account_settings WHERE account_id = :account", scope) if account['engine_type']=='FACTOR_DRIVEN' else None
+        adaptive = row(connection, """
+            SELECT revision, values->>'market_source' AS source, values->'symbols' AS symbols
+            FROM adaptive_account_settings WHERE account_id = :account
+        """, scope) if account['engine_type']=='FACTOR_DRIVEN' else None
         classic = row(connection, 'SELECT exchange FROM account_strategy_configs WHERE account_id = :account', scope)
         venue = mandate['exchange'] if account['execution_mode']=='LIVE' and mandate else adaptive['source'] if adaptive else classic['exchange'] if classic else 'hyperliquid'
         limits = configured_limits(connection,account_id,venue,account['max_leverage'])
@@ -521,6 +529,7 @@ def risk(owner, account_id):
             'admissions': admissions, 'events': events, 'journals': journals, 'bindings': bindings, 'heartbeat': report,
             'review_snapshots': review_snapshots,'local_authorization':local_authorization,
             'native_live_observation':live_observation,'risk_source':venue,
+            'live_dispatch_enabled':dispatch_enabled(), 'configured_symbols':adaptive['symbols'] if adaptive else [],
             'runtime_policy':policy.model_dump() if policy else None}
 
 

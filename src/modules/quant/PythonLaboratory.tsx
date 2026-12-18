@@ -1,5 +1,6 @@
 import { HistoryPane } from "./ResearchRows";
 import { useRecordPage, useQuantParams } from "./record-navigation";
+import { quantHref, useQuantMarket } from "./location";
 import { QuantPagination,formatQuantState } from "./quant-ui";
 import { useState } from "react";
 import type { QuantPythonDetail, QuantPythonHistory } from "../../../shared/quant-strategy";
@@ -16,6 +17,7 @@ const DOWNLOADABLE = new Set(["research.py", "manifest.json", "result.json", "st
 const CONTROL = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
 export function PythonLaboratory({ accountId, revision }: { accountId: number; revision: number }) {
+  const market=useQuantMarket();
   const nav=useRecordPage("python");
   const [params]=useQuantParams();
   const search=params.get("python_search")??"";
@@ -34,6 +36,7 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
     ...scope,experiment_id:experiment,
   }) : null, revision+localRevision, NO_LISTS);
   const evidence = detail?.data;
+  const selected = data?.items.find(item=>item.id===experiment);
   const dates = new Intl.DateTimeFormat(intlLocale(), { dateStyle: "short", timeStyle: "short" });
   async function hide(experimentId: string) {
     setDownloading(true);
@@ -44,7 +47,8 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
       });
       if (reply.reason) setDownloadError(reply.reason);
       else {
-        setExperiment("");
+        if (data?.items.length===1 && nav.page>0) nav.pager.onPageChange(nav.page-1);
+        else setExperiment("");
         refresh((value) => value + 1);
       }
     } catch (error) {
@@ -94,9 +98,9 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
         <QuantPagination {...nav.pager} total={data.total}/>
         {data.items.map(item=><button data-row={item.id} className="qr-row" type="button" key={item.id} aria-current={item.id===experiment}
           onClick={()=>setExperiment(item.id,!experiment)}>
-          <span><strong>{item.title??item.symbol??item.id}</strong><b data-alert={item.state==="FAILED"}>{formatQuantState(item.state)}</b></span>
-          <time>{dates.format(new Date(item.created_at))}</time>
-          <small>{item.error_code?formatQuantState(item.error_code):item.description??"查看实验结果"}</small>
+          <span><strong>{item.symbol || "Python"}</strong><b data-alert={item.state==="FAILED"}>{formatQuantState(item.state)}</b></span>
+          <time>{dates.format(new Date(item.created_at))}{item.wall_seconds!=null && (Number(item.wall_seconds)<0.1 ? " · <0.1 s" : " · "+Number(item.wall_seconds).toFixed(1)+" s")}</time>
+          <small title={item.title??undefined}>{item.error_code?formatQuantState(item.error_code):item.description || item.title || "查看实验结果"}</small>
         </button>)}
         {!data.items.length && <p className="p-3">{t("strategy.pythonEmpty")}</p>}
         {data.total>nav.pageSize && <QuantPagination {...nav.pager} total={data.total}/>}
@@ -105,20 +109,27 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
     {experiment && !detail && <p role="status">{t("factor.loading")}</p>}
     {evidence && <section className="space-y-3 rounded-lg border border-hairline p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-medium">{t("strategy.pythonDetail")} · {evidence.state}</h4>
+        <h4 className="font-medium">{selected?.symbol || t("strategy.pythonDetail")} · {formatQuantState(evidence.state)}</h4>
         {!["QUEUED", "REQUESTED", "RUNNING"].includes(evidence.state) &&
           <button type="button" className={CONTROL} disabled={downloading} onClick={() => void hide(evidence.id)}>
             {t("strategy.pythonHide")}
           </button>}
       </div>
-      <dl className="grid gap-2 break-all text-xs sm:grid-cols-2">
+      {evidence.error_code && <p className="break-words text-danger">{formatQuantState(evidence.error_code)}</p>}
+      {selected?.title && selected.title!==selected.symbol && <p className="break-words">{selected.title}</p>}
+      {selected?.description && <p className="break-words text-ink-secondary">{selected.description}</p>}
+      <a className="qr-link" href={quantHref("strategy",accountId,market,"history")+"&job_id="+encodeURIComponent(evidence.job_id)}>查看原研究与步骤</a>
+      <details>
+        <summary className="cursor-pointer py-1">实验编号、运行环境与数据版本</summary>
+        <dl className="grid gap-2 break-all text-xs sm:grid-cols-2">
         {Object.entries({ experiment: evidence.id, job: evidence.job_id, parent: evidence.parent_experiment_id,
           code_sha256: evidence.code_sha256, dataset_sha256: evidence.dataset_sha256,
           python_runtime_hash: evidence.python_runtime_hash, exit_code: evidence.exit_code, wall_seconds: evidence.wall_seconds,
           error: evidence.error_code }).map(([name, value]) => <div key={name}>
           <dt className="text-ink-secondary" translate="no">{name}</dt><dd>{value ?? "—"}</dd>
         </div>)}
-      </dl>
+        </dl>
+      </details>
       {evidence.artifact_manifest_json.capability && <dl className="grid gap-2 rounded-lg border border-hairline p-3 break-all text-xs sm:grid-cols-2">
         <div>
           <dt className="text-ink-secondary">{t("execution.capabilityVersion")}</dt>
@@ -127,11 +138,13 @@ export function PythonLaboratory({ accountId, revision }: { accountId: number; r
         </div>
         <div><dt className="text-ink-secondary">{t("execution.inputSignature")}</dt><dd>{evidence.artifact_manifest_json.capability.input_signature}</dd></div>
       </dl>}
-      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">{JSON.stringify(evidence.result_summary_json, null, 2)}</pre>
+      <details><summary className="cursor-pointer">实验结果</summary>
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">{JSON.stringify(evidence.result_summary_json, null, 2)}</pre>
+      </details>
       <details><summary className="cursor-pointer">{t("strategy.pythonContext")}</summary>
         <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{JSON.stringify(evidence.context, null, 2)}</pre>
       </details>
-      {Object.entries(evidence.previews).map(([name, content]) => <details key={name} open={name === "research.py"}>
+      {Object.entries(evidence.previews).map(([name, content]) => <details key={name}>
         <summary className="cursor-pointer" translate="no">{name}</summary>
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words bg-raised p-3 text-xs">{content ?? t("strategy.pythonArtifactUnavailable")}</pre>
       </details>)}

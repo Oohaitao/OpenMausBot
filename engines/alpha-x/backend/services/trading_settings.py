@@ -23,12 +23,15 @@ def read_risk_settings(owner, account_id, market_type):
     with read_engine().connect() as connection:
         require_owned_account(account_id, owner, connection=connection, market_type=market_type)
         saved = connection.execute(text("""
-            SELECT a.max_leverage, m.exchange, m.revision, m.enabled, m.limits
+            SELECT a.max_leverage, a.engine_type, m.exchange, m.revision, m.enabled, m.limits,
+                   cfg.value::jsonb->>'venue' AS configured_venue
             FROM accounts a LEFT JOIN adaptive_live_mandates m ON m.account_id=a.id AND m.owner_id=a.user_id
+            LEFT JOIN system_configs cfg ON a.market_type='US_EQUITY' AND cfg.key='equity.shadow.' || a.id::text
             WHERE a.id=:account
         """), {'account': account_id}).mappings().one()
-        limits = configured_limits(connection, account_id, saved.exchange, saved.max_leverage)
-    return {'limits': limits.model_dump(),
+        venue = saved.exchange or saved.configured_venue
+        limits = configured_limits(connection, account_id, venue, saved.max_leverage)
+    return {'limits': limits.model_dump(), 'engine_type': saved.engine_type, 'risk_source': venue,
             'mandate': {key: saved[key] for key in ('exchange', 'revision', 'enabled', 'limits')} if saved.revision is not None else None}
 
 

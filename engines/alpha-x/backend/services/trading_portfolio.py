@@ -215,12 +215,16 @@ def portfolio(owner, account_id):
         wallets = _wallets(connection, account_id, ('hyperliquid', 'binance'))
         balance_wallets={source:_wallet(connection,source,parameters) for source in ('hyperliquid','binance')}
         decisions=rows(connection, '''
+            WITH recent AS MATERIALIZED (
+                SELECT run_id,agent_key,status,started_at,finished_at,error_code,prompt_metadata
+                FROM agent_runs WHERE account_id=:account AND agent_key IN ('analysis','decision')
+                ORDER BY started_at DESC NULLS LAST,run_id LIMIT 20
+            )
             SELECT run_id,agent_key,status,started_at,finished_at,error_code,
                 coalesce(prompt_metadata->'professional_receipt'->>'actual_model',
                          prompt_metadata #>> '{provider_requests,0,receipt,actual_model}') AS actual_model,
                 prompt_metadata->'result' AS result
-            FROM agent_runs WHERE account_id=:account AND agent_key IN ('analysis','decision')
-            ORDER BY started_at DESC NULLS LAST,run_id LIMIT 20
+            FROM recent ORDER BY started_at DESC NULLS LAST,run_id
         ''',parameters)
         orders = rows(connection, '''
             SELECT id, order_no, symbol, market, side, order_type, price, quantity, filled_quantity,

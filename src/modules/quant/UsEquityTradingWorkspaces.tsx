@@ -4,22 +4,18 @@ import {
   type QuantAccount, type QuantInstrumentCatalog, type QuantSource,
 } from "../../../shared/quant-market";
 import type {
-  QuantEquityReview, QuantMarketCapitalObservation, QuantMarketRisk, TradingConnection,
+  EquityRiskSettings, QuantEquityReview, QuantMarketCapitalObservation, QuantMarketRisk, TradingConnection,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
-import { ConnectionEditor } from "./TradingWorkspaces";
+import { ConnectionEditor, LiveMandateEditor } from "./TradingWorkspaces";
 import { QuantPagination } from "./quant-ui";
 
 const CONTROL = "min-h-10 rounded-lg border border-hairline bg-control px-3 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 const SECTION = "space-y-3 rounded-xl border border-hairline bg-control/60 p-4";
 const ACCOUNTS = ["accounts"] as const;
 const NO_LISTS = [] as const;
-type EquityRiskSettings = {
-  limits: Record<string, number>;
-  mandate: { exchange: QuantSource; revision: number; enabled: boolean; limits: Record<string, number> } | null;
-};
 const INSTRUMENTS = ["instruments"] as const;
 const HISTORY_LISTS = ["orders"] as const;
 const RISK_LISTS = ["accounts", "shared_collateral"] as const;
@@ -522,124 +518,10 @@ export function UsEquityRiskWorkspace() {
         </div>
         <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={busy}>{t("quant.settingsSave")}</button>
       </form>}
-    {account && settings?.data && <UsEquityLiveMandatePanel key={account.id + ":" + revision} accountId={account.id}
-      mandate={settings.data.mandate} onSaved={() => refresh((n) => n + 1)} />}
+    {account && settings?.data?.engine_type === "FACTOR_DRIVEN" && <LiveMandateEditor
+      key={account.id + ":" + (settings.data.mandate?.revision ?? 0)} accountId={account.id} equity
+      data={settings.data} onSaved={() => refresh((n) => n + 1)} />}
   </section>;
-}
-
-function UsEquityLiveMandatePanel({ accountId, mandate, onSaved }: { accountId: number; mandate: EquityRiskSettings["mandate"]; onSaved: () => void }) {
-  const { tr } = useFormatters();
-  const [exchange, setExchange] = useState<QuantSource>(mandate?.exchange ?? "hyperliquid");
-  const [enableLive, setEnableLive] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
-  async function submitMandate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    setPending(true); setError(""); setNotice("");
-    try {
-      await api("/api/quant/trading/live-mandate", {
-        method: "POST",
-        body: JSON.stringify({
-          account_id: accountId,
-          expected_revision: mandate?.revision ?? 0,
-          exchange,
-          enabled: enableLive,
-          authorization: enableLive ? "AUTO_LIVE" : "SHADOW_ONLY",
-          limits: {
-            max_trade_risk: Number(fields.get("max_trade_risk")),
-            max_daily_loss: Number(fields.get("max_daily_loss")),
-            max_drawdown: Number(fields.get("max_drawdown")),
-            max_slippage: Number(fields.get("max_slippage")),
-            max_positions: Number(fields.get("max_positions")),
-            max_orders_per_hour: Number(fields.get("max_orders_per_hour")),
-            max_consecutive_losses: Number(fields.get("max_consecutive_losses")),
-            cooldown_seconds: Number(fields.get("cooldown_seconds")),
-          },
-        }),
-      });
-      setEnableLive(false);
-      setNotice(t("quant.settingsSaved"));
-      onSaved();
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function emergencyStop() {
-    setPending(true); setError(""); setNotice("");
-    try {
-      await api("/api/quant/trading/emergency-stop", {
-        method: "POST", body: JSON.stringify({ account_id: accountId }),
-      });
-      setEnableLive(false);
-      setNotice(t("trading.emergencyStop"));
-      onSaved();
-    } catch (failure) {
-      setError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return <form onSubmit={(event) => void submitMandate(event)} className={SECTION}>
-    <div className="space-y-1">
-      <h3 className="font-semibold text-ink">{tr("Account Execution Config & Real Account Switch", "账户执行配置与真实账户启用开关", "帳戶執行設定與真實帳戶啟用開關")}</h3>
-      <p className="text-xs text-ink-secondary">
-        {tr("Reuses account-level risk limits without a separate symbol grant list (each approved strategy selects its native instrument). Live enablement remains subject to backend account checks.",
-          "复用账户级风控配置，不设独立品种授权清单（由已审批策略直接绑定原生品种）。真实账户启用受后端实盘风控门禁控制。",
-          "複用帳戶級風控設定，不設獨立品種授權清單（由已審批策略直接綁定原生品種）。真實帳戶啟用受後端實盤風控門禁控制。")}
-      </p>
-    </div>
-    <fieldset disabled={pending} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("quant.venue")}
-        <select className={CONTROL} value={exchange} onChange={(event) => setExchange(event.target.value as QuantSource)}>
-          <option value="hyperliquid">Hyperliquid</option>
-          <option value="binance">Binance</option>
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateTradeRisk")}
-        <input name="max_trade_risk" type="number" min="0.000001" max="0.05" step="any" defaultValue={mandate?.limits.max_trade_risk ?? 0.005} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.dailyLossLimit")}
-        <input name="max_daily_loss" type="number" min="0.000001" max="0.2" step="any" defaultValue={mandate?.limits.max_daily_loss ?? 0.02} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.drawdownLimit")}
-        <input name="max_drawdown" type="number" min="0.000001" max="0.5" step="any" defaultValue={mandate?.limits.max_drawdown ?? 0.1} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateSlippage")}
-        <input name="max_slippage" type="number" min="0.000001" max="0.02" step="any" defaultValue={mandate?.limits.max_slippage ?? 0.002} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandatePositions")}
-        <input name="max_positions" type="number" min="1" max="20" step="1" defaultValue={mandate?.limits.max_positions ?? 2} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateOrderRate")}
-        <input name="max_orders_per_hour" type="number" min="1" max="100" step="1" defaultValue={mandate?.limits.max_orders_per_hour ?? 4} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateLossStreak")}
-        <input name="max_consecutive_losses" type="number" min="1" max="20" step="1" defaultValue={mandate?.limits.max_consecutive_losses ?? 3} className={CONTROL} required />
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("trading.mandateCooldown")}
-        <input name="cooldown_seconds" type="number" min="0" max="86400" step="1" defaultValue={mandate?.limits.cooldown_seconds ?? 3600} className={CONTROL} required />
-      </label>
-    </fieldset>
-    <label className="flex items-center gap-2 text-sm text-ink">
-      <input type="checkbox" checked={enableLive} disabled={pending} onChange={(event) => setEnableLive(event.target.checked)} />
-      {tr("Enable real account live execution (subject to backend live gate)", "启用真实账户实盘执行开关（受后端实盘门禁控制）", "啟用真實帳戶實盤執行開關（受後端實盤門禁控制）")}
-    </label>
-    <div className="flex flex-wrap gap-2">
-      <button type="submit" className={`${CONTROL} hover:bg-raised`} disabled={pending}>{t("trading.saveMandate")}</button>
-      <button type="button" className={`${CONTROL} text-danger hover:bg-raised`} disabled={pending} onClick={() => void emergencyStop()}>
-        {t("trading.emergencyStop")}
-      </button>
-    </div>
-    {notice && <p role="status" className="text-sm text-ink">{notice}</p>}
-    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-  </form>;
 }
 
 function EquityReviewCard({ review, error, loading, onClose }: {

@@ -222,7 +222,7 @@ export function useQuantMarketState(page: QuantPageId): {
   selectMarket: (next: QuantMarketType) => void;
 } {
   const [marketsByPage, setMarketsByPage] = useState<Record<QuantPageId, QuantMarketType>>(initialMarketsByPage);
-  const market = SHARED_QUANT_PAGES.has(page) ? DEFAULT_QUANT_MARKET : marketsByPage[page];
+  const market = locationPage()===page ? readQuantMarket(page) : marketsByPage[page];
 
   useEffect(() => {
     const sync = () => {
@@ -232,29 +232,10 @@ export function useQuantMarketState(page: QuantPageId): {
       persistQuantMarket(target, resolved);
       setMarketsByPage((prev) => (prev[target] === resolved ? prev : { ...prev, [target]: resolved }));
     };
+    sync();
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
-
-  useEffect(() => {
-    const current = locationPage();
-    if (!current) return;
-    const query = hashQuery();
-    if (SHARED_QUANT_PAGES.has(current)) {
-      if (query.has("market")) {
-        query.delete("market");
-        const nextHash = `#quant/${current}` + (query.size ? "?" + query.toString() : "");
-        if (location.hash !== nextHash) history.replaceState(history.state, "", nextHash);
-      }
-      return;
-    }
-    const pageMarket = marketsByPage[current];
-    if (pageMarket !== DEFAULT_QUANT_MARKET && parseQuantMarket(query.get("market")) !== pageMarket) {
-      query.set("market", pageMarket);
-      const nextHash = `#quant/${current}?${query}`;
-      if (location.hash !== nextHash) history.replaceState(history.state, "", nextHash);
-    }
-  }, [page, marketsByPage]);
 
   function selectMarket(next: QuantMarketType): void {
     const target = locationPage() ?? page;
@@ -266,8 +247,8 @@ export function useQuantMarketState(page: QuantPageId): {
       query.set("section", "records");
       for (const key of ["start","end","trade_size"]) if (current.has(key)) query.set(key,current.get(key)!);
     }
-    if (target === "strategy" && current.get("section")==="history") {
-      query.set("section","history");
+    if (target === "strategy" && current.has("section")) {
+      query.set("section",current.get("section")!);
       for (const key of ["job_size","job_state"]) if (current.has(key)) query.set(key,current.get(key)!);
     }
     query.set("market", next);

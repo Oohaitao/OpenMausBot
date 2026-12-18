@@ -6,7 +6,7 @@ export interface HallBar {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | null;
 }
 
 export interface HallFlowPoint {
@@ -87,6 +87,7 @@ function computeMovingAverage(values: number[], period: number): number[] {
 export const OrderflowProfileChart = memo(function OrderflowProfileChart({
   bars,
   cvd,
+  flowLabel,
   ema7,
   ema25,
   livePrice,
@@ -96,6 +97,7 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
 }: {
   bars: HallBar[];
   cvd: HallFlowPoint[];
+  flowLabel: string;
   ema7?: Array<number | null>;
   ema25?: Array<number | null>;
   livePrice: number | null;
@@ -153,11 +155,9 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
 
       let minP = Infinity;
       let maxP = -Infinity;
-      let maxVol = 1;
       for (const b of sample) {
         if (b.low < minP) minP = b.low;
         if (b.high > maxP) maxP = b.high;
-        if (b.volume > maxVol) maxVol = b.volume;
       }
       const pad = (maxP - minP) * 0.08 || Math.abs(maxP) * 0.01 || 1;
       minP -= pad;
@@ -174,66 +174,35 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
         ctx.fillText(formatAxisPrice(pVal), chartR + 6, y + 3);
       }
 
-      // Compute real VPVR (Volume Profile Visible Range) from sample OHLCV bars
-      const bucketCount = 16;
-      const buckets = Array.from({ length: bucketCount }, () => ({ buy: 0, sell: 0 }));
+      const buckets = Array<number>(16).fill(0);
       for (const b of sample) {
-        const mid = (b.high + b.low + b.close) / 3;
-        const idx = Math.max(0, Math.min(bucketCount - 1, Math.floor(((maxP - mid) / span) * bucketCount)));
-        const vol = Math.max(0.0001, b.volume || Math.abs(b.close - b.open) + 0.001);
-        const up = b.close >= b.open;
-        if (up) {
-          buckets[idx].buy += vol * 0.68;
-          buckets[idx].sell += vol * 0.32;
-        } else {
-          buckets[idx].sell += vol * 0.68;
-          buckets[idx].buy += vol * 0.32;
-        }
+        if (b.volume==null || b.volume<=0) continue;
+        const typicalPrice = (b.high + b.low + b.close) / 3;
+        const idx = Math.min(buckets.length-1, Math.max(0, Math.floor((maxP-typicalPrice)/span*buckets.length)));
+        buckets[idx] += b.volume;
       }
-      const maxBucket = Math.max(1e-6, ...buckets.map((b) => b.buy + b.sell));
-      const maxProfileW = Math.min(92, chartR * 0.22);
-      const bucketH = (chartH - 20) / bucketCount;
-
-      let pocIdx = 0;
-      let pocVal = 0;
-      buckets.forEach((bk, idx) => {
-        const total = bk.buy + bk.sell;
-        if (total > pocVal) {
-          pocVal = total;
-          pocIdx = idx;
-        }
-        const totalW = (total / maxBucket) * maxProfileW;
-        const buyW = (bk.buy / maxBucket) * maxProfileW;
-        const sellW = Math.max(0, totalW - buyW);
-        const y = 10 + idx * bucketH;
-        const barH = Math.max(3, bucketH - 2.5);
-        ctx.fillStyle = isLight ? "rgba(217, 119, 6, 0.36)" : "rgba(245, 158, 11, 0.48)";
-        ctx.fillRect(chartR - totalW, y, sellW, barH);
-        ctx.fillStyle = isLight ? "rgba(2, 132, 199, 0.42)" : "rgba(14, 165, 233, 0.56)";
-        ctx.fillRect(chartR - buyW, y, buyW, barH);
-      });
-
-      // Highlight real high-volume POC / liquidity demand & supply bands
-      const pocY = 10 + pocIdx * bucketH;
-      ctx.fillStyle = isLight ? "rgba(14, 165, 233, 0.09)" : "rgba(45, 212, 191, 0.10)";
-      ctx.fillRect(8, pocY - 2, chartR - 14, Math.max(10, bucketH + 3));
-      ctx.strokeStyle = isLight ? "rgba(14, 165, 233, 0.28)" : "rgba(45, 212, 191, 0.32)";
-      ctx.strokeRect(8, pocY - 2, chartR - 14, Math.max(10, bucketH + 3));
-
-      ctx.fillStyle = isLight ? "rgba(2, 132, 199, 0.8)" : "rgba(125, 211, 252, 0.72)";
-      ctx.font = '9.5px system-ui, sans-serif';
-      ctx.fillText("VWAP / VPVR", 8, 18);
+      const peak = Math.max(...buckets);
+      if (peak>0) {
+        const bucketH = (chartH-20) / buckets.length;
+        ctx.fillStyle = isLight ? "rgba(2, 132, 199, 0.35)" : "rgba(14, 165, 233, 0.46)";
+        buckets.forEach((volume,idx) => {
+          const width = volume/peak * Math.min(92, chartR*0.22);
+          ctx.fillRect(chartR-width, 10+idx*bucketH, width, Math.max(1,bucketH-2));
+        });
+        ctx.fillStyle = axisText;
+        ctx.font = '9.5px system-ui, sans-serif';
+        ctx.fillText("VOL @ HLC3",8,18);
+      }
 
       // Draw Candlesticks + bottom CVD / volume delta histogram
       const plotW = chartR - 24;
       const step = plotW / sample.length;
       const bodyW = Math.max(2.5, Math.min(7, step * 0.62));
-      const cvdSample = cvd.slice(-sample.length);
-      const maxAbsCvd = Math.max(
-        1e-6,
-        ...cvdSample.map((c) => Math.abs(c.value)),
-        ...sample.map((b) => Math.max(0.001, b.volume)),
-      );
+      const flows = new Map(cvd.map(point=>[point.time,point.value]));
+      const samples = sample.map(bar=>flows.get(bar.timestamp));
+      const showFlow = samples.some(v=>v!=null);
+      const histogram = showFlow ? samples : sample.map(b=>b.volume);
+      const maxAbs = Math.max(...histogram.map(v=>v==null?0:Math.abs(v)));
 
       sample.forEach((b, i) => {
         const cx = 10 + i * step + step * 0.5;
@@ -251,37 +220,27 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
         ctx.fillStyle = col;
         ctx.fillRect(cx - bodyW / 2, Math.min(yO, yC), bodyW, Math.max(2, Math.abs(yC - yO)));
 
-        // CVD or signed volume bar at bottom
-        const cvdPt = cvdSample[i];
-        const mag = cvdPt ? Math.abs(cvdPt.value) / maxAbsCvd : Math.max(0.12, (b.volume || 0) / maxVol);
-        const bh = Math.max(3, Math.min(cvdH - 8, mag * (cvdH - 8)));
-        const cvdUp = cvdPt ? cvdPt.value >= 0 : up;
-        ctx.fillStyle = cvdUp
+        const value = histogram[i];
+        if (value==null || !maxAbs) return;
+        const bh = Math.abs(value)/maxAbs * (cvdH-8);
+        ctx.fillStyle = !showFlow ? "rgba(56, 155, 215, 0.65)" : value >= 0
           ? (isLight ? "rgba(5, 150, 105, 0.65)" : "rgba(45, 212, 191, 0.72)")
           : (isLight ? "rgba(220, 38, 38, 0.62)" : "rgba(244, 63, 94, 0.68)");
         ctx.fillRect(cx - bodyW / 2, cvdTop + cvdH - bh, bodyW, bh);
       });
 
-      // Rolling VWAP & EMA curves
-      const closes = sample.map((b) => b.close);
-      const fastSeries = ema7 && ema7.length >= sample.length
-        ? ema7.slice(-sample.length).map((v, i) => (v != null && Number.isFinite(v) ? v : closes[i]))
-        : computeMovingAverage(closes, 7);
-      const slowSeries = ema25 && ema25.length >= sample.length
-        ? ema25.slice(-sample.length).map((v, i) => (v != null && Number.isFinite(v) ? v : closes[i]))
-        : computeMovingAverage(closes, 18);
-
       let cumPV = 0;
       let cumV = 0;
       const vwapSeries = sample.map((b) => {
         const typical = (b.high + b.low + b.close) / 3;
-        const v = Math.max(1e-6, b.volume || 1);
+        if (b.volume==null || b.volume<0) return null;
+        const v = b.volume;
         cumPV += typical * v;
         cumV += v;
-        return cumPV / cumV;
+        return cumV ? cumPV / cumV : null;
       });
 
-      const drawCurve = (vals: number[], color: string, width: number) => {
+      const drawCurve = (vals: Array<number | null>, color: string, width: number) => {
         ctx.save();
         if (!isLight) {
           ctx.shadowColor = color;
@@ -290,18 +249,20 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
         ctx.strokeStyle = color;
         ctx.lineWidth = width;
         ctx.beginPath();
+        let gap = true;
         vals.forEach((val, i) => {
+          if (val == null || !Number.isFinite(val)) { gap = true; return; }
           const cx = 10 + i * step + step * 0.5;
           const cy = toY(val);
-          if (i === 0) ctx.moveTo(cx, cy);
+          if (gap) { ctx.moveTo(cx, cy); gap = false; }
           else ctx.lineTo(cx, cy);
         });
         ctx.stroke();
         ctx.restore();
       };
-      drawCurve(fastSeries, isLight ? "#0284c7" : "#38bdf8", 1.6);
+      if (ema7 && ema7.length >= sample.length) drawCurve(ema7.slice(-sample.length), isLight ? "#0284c7" : "#38bdf8", 1.6);
       drawCurve(vwapSeries, isLight ? "#d97706" : "#fbbf24", 1.4);
-      drawCurve(slowSeries, isLight ? "#7c3aed" : "#a78bfa", 1.3);
+      if (ema25 && ema25.length >= sample.length) drawCurve(ema25.slice(-sample.length), isLight ? "#7c3aed" : "#a78bfa", 1.3);
 
       // Subtle animated vertical scan shimmer across active chart
       const scanX = 10 + ((flowTick * 9) % Math.max(20, plotW));
@@ -334,7 +295,7 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
       // CVD label & time ticks
       ctx.fillStyle = axisText;
       ctx.font = '9px ui-monospace, Consolas, monospace';
-      ctx.fillText("CVD / VOL", 6, cvdTop + 9);
+      ctx.fillText(showFlow ? flowLabel : "VOL", 6, cvdTop + 9);
       const tickStep = Math.max(1, Math.floor(sample.length / 5));
       for (let i = 0; i < sample.length; i += tickStep) {
         const cx = 10 + i * step;
@@ -349,167 +310,7 @@ export const OrderflowProfileChart = memo(function OrderflowProfileChart({
     const ro = new ResizeObserver(draw);
     ro.observe(canvas);
     return () => ro.disconnect();
-  }, [bars, cvd, ema7, ema25, livePrice, isLight, flowTick, emptyText]);
-
-  return <canvas ref={canvasRef} className="block h-full w-full min-h-0 flex-1" />;
-});
-
-export const DepthAreaChart = memo(function DepthAreaChart({
-  depth,
-  midPrice,
-  wide = false,
-  isLight,
-  flowTick,
-}: {
-  depth: HallDepthMetrics;
-  midPrice: number | null;
-  wide?: boolean;
-  isLight: boolean;
-  flowTick: number;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const draw = () => {
-      const prep = prepareCanvas(canvas);
-      if (!prep) return;
-      const { ctx, w, h } = prep;
-      const mid = w * 0.5;
-      const base = h - 16;
-
-      ctx.strokeStyle = isLight ? "rgba(15, 76, 129, 0.10)" : "rgba(56, 189, 248, 0.08)";
-      ctx.lineWidth = 1;
-      for (let i = 1; i <= 3; i++) {
-        const y = (base * i) / 4;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
-
-      const bidWeight = depth.bidDepth && depth.askDepth
-        ? Math.max(0.35, Math.min(1.15, (depth.bidDepth / Math.max(1e-6, depth.bidDepth + depth.askDepth)) * 1.6))
-        : depth.imbalance != null
-          ? Math.max(0.4, Math.min(1.1, 0.8 + depth.imbalance * 0.4))
-          : 0.82;
-      const askWeight = depth.bidDepth && depth.askDepth
-        ? Math.max(0.35, Math.min(1.15, (depth.askDepth / Math.max(1e-6, depth.bidDepth + depth.askDepth)) * 1.6))
-        : depth.imbalance != null
-          ? Math.max(0.4, Math.min(1.1, 0.8 - depth.imbalance * 0.4))
-          : 0.78;
-
-      const steps = wide ? 16 : 9;
-      const pulse = Math.sin(flowTick * 0.35) * 0.03;
-
-      const bidPts: Array<[number, number]> = [];
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const x = mid - 5 - t * (mid - 10);
-        const stepJagged = i % 3 === 0 ? 3.5 : 0;
-        const y = Math.max(10, base - (Math.pow(t, 0.86) * (base - 16) * (bidWeight + pulse) + stepJagged));
-        bidPts.push([x, y]);
-      }
-
-      ctx.beginPath();
-      ctx.moveTo(mid - 5, base);
-      bidPts.forEach(([x, y]) => ctx.lineTo(x, y));
-      ctx.lineTo(6, base);
-      ctx.closePath();
-      const gB = ctx.createLinearGradient(0, 8, 0, base);
-      gB.addColorStop(0, wide ? "rgba(16, 185, 129, 0.46)" : "rgba(56, 189, 248, 0.44)");
-      gB.addColorStop(1, "rgba(16, 185, 129, 0.03)");
-      ctx.fillStyle = gB;
-      ctx.fill();
-
-      ctx.strokeStyle = wide ? (isLight ? "#059669" : "#34d399") : (isLight ? "#0284c7" : "#38bdf8");
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      bidPts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.stroke();
-
-      const askPts: Array<[number, number]> = [];
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const x = mid + 5 + t * (mid - 10);
-        const stepJagged = i % 4 === 0 ? 4 : 0;
-        const y = Math.max(10, base - (Math.pow(t, 0.90) * (base - 18) * (askWeight - pulse) + stepJagged));
-        askPts.push([x, y]);
-      }
-
-      ctx.beginPath();
-      ctx.moveTo(mid + 5, base);
-      askPts.forEach(([x, y]) => ctx.lineTo(x, y));
-      ctx.lineTo(w - 6, base);
-      ctx.closePath();
-      const gA = ctx.createLinearGradient(0, 8, 0, base);
-      gA.addColorStop(0, "rgba(244, 63, 94, 0.44)");
-      gA.addColorStop(1, "rgba(244, 63, 94, 0.03)");
-      ctx.fillStyle = gA;
-      ctx.fill();
-
-      ctx.strokeStyle = isLight ? "#dc2626" : "#fb7185";
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      askPts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.stroke();
-
-      const refMid = depth.bestBid && depth.bestAsk
-        ? (depth.bestBid + depth.bestAsk) / 2
-        : midPrice;
-      const bidWallPx = depth.bestBid ?? (refMid != null ? refMid * 0.996 : null);
-      const askWallPx = depth.bestAsk ?? (refMid != null ? refMid * 1.004 : null);
-
-      ctx.fillStyle = isLight ? "#4c6482" : "#7c96b8";
-      ctx.font = '9px ui-monospace, Consolas, monospace';
-
-      if (wide) {
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = "rgba(52, 211, 153, 0.52)";
-        ctx.beginPath();
-        ctx.moveTo(w * 0.28, 10);
-        ctx.lineTo(w * 0.28, base);
-        ctx.stroke();
-        ctx.strokeStyle = "rgba(251, 113, 133, 0.52)";
-        ctx.beginPath();
-        ctx.moveTo(w * 0.72, 10);
-        ctx.lineTo(w * 0.72, base);
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.font = 'bold 9.5px ui-monospace, Consolas, monospace';
-        ctx.fillStyle = isLight ? "#059669" : "#34d399";
-        ctx.fillText("Bid Wall", w * 0.28 + 4, 18);
-        ctx.fillStyle = isLight ? "#dc2626" : "#fb7185";
-        ctx.fillText("Ask Wall", w * 0.72 - 50, 18);
-
-        ctx.font = '9px ui-monospace, Consolas, monospace';
-        ctx.fillStyle = isLight ? "#4c6482" : "#7c96b8";
-        ctx.fillText(bidWallPx != null ? formatAxisPrice(bidWallPx) : "Bid", 6, h - 3);
-        ctx.textAlign = "center";
-        ctx.fillText(
-          depth.spreadBps != null ? `Spread ${depth.spreadBps.toFixed(2)} bps` : (refMid != null ? formatAxisPrice(refMid) : "Mid"),
-          mid,
-          h - 3,
-        );
-        ctx.textAlign = "right";
-        ctx.fillText(askWallPx != null ? formatAxisPrice(askWallPx) : "Ask", w - 6, h - 3);
-        ctx.textAlign = "left";
-      } else {
-        ctx.fillText(bidWallPx != null ? formatAxisPrice(bidWallPx) : "Bid", 4, h - 3);
-        ctx.textAlign = "right";
-        ctx.fillText(askWallPx != null ? formatAxisPrice(askWallPx) : "Ask", w - 4, h - 3);
-        ctx.textAlign = "left";
-      }
-    };
-
-    draw();
-    const ro = new ResizeObserver(draw);
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  }, [depth, midPrice, wide, isLight, flowTick]);
+  }, [bars, cvd, flowLabel, ema7, ema25, livePrice, isLight, flowTick, emptyText]);
 
   return <canvas ref={canvasRef} className="block h-full w-full min-h-0 flex-1" />;
 });
@@ -627,7 +428,7 @@ export const SplitPressureChart = memo(function SplitPressureChart({
       const prep = prepareCanvas(canvas);
       if (!prep) return;
       const { ctx, w, h } = prep;
-      const ratio = Math.max(0.22, Math.min(0.78, buyRatio));
+      const ratio = Math.max(0, Math.min(1, buyRatio));
       const mid = w * ratio;
 
       ctx.beginPath();
@@ -727,8 +528,8 @@ export const SignalVerifyCandleChart = memo(function SignalVerifyCandleChart({
       ctx.stroke();
 
       const closes = sample.map((b) => b.close);
-      const emaFast = computeMovingAverage(closes, 4);
-      const emaSlow = computeMovingAverage(closes, 9);
+      const maFast = computeMovingAverage(closes, 4);
+      const maSlow = computeMovingAverage(closes, 9);
 
       sample.forEach((b, i) => {
         const cx = 7 + i * step + step * 0.5;
@@ -745,10 +546,9 @@ export const SignalVerifyCandleChart = memo(function SignalVerifyCandleChart({
         const yC = toY(b.close);
         ctx.fillRect(cx - bw / 2, Math.min(yO, yC), bw, Math.max(2, Math.abs(yC - yO)));
 
-        // Mark real EMA cross signals
-        if (i > 2) {
-          const prevDiff = emaFast[i - 1] - emaSlow[i - 1];
-          const curDiff = emaFast[i] - emaSlow[i];
+        if (i >= 9) {
+          const prevDiff = maFast[i - 1] - maSlow[i - 1];
+          const curDiff = maFast[i] - maSlow[i];
           if (prevDiff <= 0 && curDiff > 0) {
             ctx.fillStyle = "#34d399";
             ctx.beginPath();
@@ -766,7 +566,7 @@ export const SignalVerifyCandleChart = memo(function SignalVerifyCandleChart({
       ctx.strokeStyle = isLight ? "#0284c7" : "#38bdf8";
       ctx.lineWidth = 1.3;
       ctx.beginPath();
-      emaFast.forEach((v, i) => {
+      maFast.forEach((v, i) => {
         const cx = 7 + i * step + step * 0.5;
         const cy = toY(v);
         if (i === 0) ctx.moveTo(cx, cy);

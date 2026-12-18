@@ -34,7 +34,7 @@ export function SignalWorkspace() {
   const [symbol, setSymbol] = useState("");
   const [revision, refresh] = useState(0);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(()=>window.innerWidth<700?5:10);
   const locale = intlLocale();
   const language = locale.toLowerCase();
   const tr: Language = (en, zh, tw) => language.startsWith("zh")
@@ -194,9 +194,7 @@ export function SignalWorkspace() {
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-ink">{tr("Live Signal Trigger Feed", "实时信号触发流", "即時信號觸發流")}</h3>
-            <span className="inline-flex items-center gap-1.5 text-xs text-success">
-              <span className="inline-block size-2 rounded-full bg-success" />{tr("Listening", "实时监听中", "即時監聽中")}
-            </span>
+            <span className="text-xs text-ink-secondary">{monitorStatus}</span>
           </div>
           {!equity && venue === "hyperliquid" && (
             <span className="text-[11px] text-ink-tertiary">
@@ -271,6 +269,8 @@ export function SignalWorkspace() {
         <QuantPagination
           page={page}
           pageSize={pageSize}
+          pageSizes={[5,10,20,50]}
+          count={historyItems.length}
           hasMore={Boolean(history?.data?.has_more)}
           onPageChange={setPage}
           onPageSizeChange={(n) => { setPageSize(n); setPage(0); }}

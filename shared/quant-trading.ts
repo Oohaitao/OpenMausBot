@@ -189,7 +189,16 @@ export interface LiveMandateLimits {
   max_consecutive_losses: number; cooldown_seconds: number;
 }
 
+export interface EquityRiskSettings {
+  engine_type: string;
+  risk_source?: QuantSource | null;
+  limits: TradingRisk["limits"];
+  mandate: Pick<NonNullable<TradingRisk["mandate"]>, "exchange" | "revision" | "enabled" | "limits"> | null;
+}
+
 export interface TradingRisk {
+  live_dispatch_enabled?: boolean;
+  configured_symbols?: string[];
   execution_mode?: string;
   engine_type: string;
   risk_source?: QuantSource;

@@ -9,7 +9,7 @@ import type {
   FillAttribution, FillShortfall, EquityRiskObservations, PortfolioSource, PositionCoverage, QuantEquityReview, QuantMarketCapitalObservation,
   TradingAttribution, TradingBinding, TradingConnection, TradingEquity,
   TradingConnectionObservation, TradingFill, TradingOrderReview, TradingPortfolio, TradingPosition, TradingRisk,
-  TradingRiskReview, TradingTrader, LiveMandateLimits, TradingRun, TradingOverview,
+  TradingRiskReview, TradingTrader, EquityRiskSettings, LiveMandateLimits, TradingRun, TradingOverview,
 } from "../../../shared/quant-trading";
 import { intlLocale, t } from "@/lib/i18n";
 import { RoleMemoryFields } from "./RoleMemoryFields";
@@ -1822,7 +1822,7 @@ function ConnectionLinks({ connection, revision, onChanged, onRemoved }: {
 }
 
 const MANDATE_DEFAULTS: LiveMandateLimits = {
-  symbols: ["BTC", "ETH"], max_trade_risk: .005, max_daily_loss: .02, max_drawdown: .1,
+  symbols: [], max_trade_risk: .005, max_daily_loss: .02, max_drawdown: .1,
   max_slippage: .002, max_positions: 2, max_orders_per_hour: 4, max_consecutive_losses: 3, cooldown_seconds: 3600,
 };
 const MANDATE_FIELDS = [
@@ -1836,11 +1836,16 @@ const MANDATE_FIELDS = [
   ["cooldown_seconds","trading.mandateCooldown",0,86400,1],
 ] as const;
 
-function LiveMandateEditor({accountId,data,onSaved}: {accountId:number;data:TradingRisk;onSaved:()=>void}) {
-  const [exchange,setExchange]=useState<QuantSource>(data.mandate?.exchange ?? "binance");
-  const [draft,setDraft]=useState<LiveMandateLimits>(data.mandate?.limits ?? MANDATE_DEFAULTS);
-  const [symbols,setSymbols]=useState(draft.symbols.join(", "));
-  const [enabled,setEnabled]=useState(false);
+export function LiveMandateEditor({accountId,data,equity=false,onSaved}: {
+  accountId:number;data:EquityRiskSettings | TradingRisk;equity?:boolean;onSaved:()=>void;
+}) {
+  const mandate = data.mandate;
+  const [exchange,setExchange]=useState<QuantSource>(mandate?.exchange ?? data.risk_source ?? "binance");
+  const [draft,setDraft]=useState<LiveMandateLimits>(mandate?.limits ?? MANDATE_DEFAULTS);
+  const [symbols,setSymbols]=useState(draft.symbols?.join(", ") ?? "");
+  const [enabled,setEnabled]=useState(mandate?.enabled === true);
+  const canEnable = !equity && "live_dispatch_enabled" in data && data.live_dispatch_enabled;
+  const configuredSymbols = "configured_symbols" in data ? data.configured_symbols : undefined;
   const [confirm,setConfirm]=useState<"save"|"stop"|null>(null);
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
@@ -1850,46 +1855,59 @@ function LiveMandateEditor({accountId,data,onSaved}: {accountId:number;data:Trad
       const body=action==="stop"?{account_id:accountId}:{
         account_id:accountId,expected_revision:data.mandate?.revision??0,exchange,enabled,
         authorization:enabled?"AUTO_LIVE":"SHADOW_ONLY",
-        limits:{...draft,symbols:symbols.split(",").map(value=>value.trim().toUpperCase()).filter(Boolean)},
+        limits:{...draft,symbols:equity ? [] : symbols.split(/[,，\s]+/).filter(Boolean).map(value=>value.toUpperCase())},
       };
       await api("/api/quant/trading/"+(action==="stop"?"emergency-stop":"live-mandate"),{
         method:"POST",body:JSON.stringify(body),
       });
-      setEnabled(false);onSaved();
+      onSaved();
     } catch (failure) {
       setError(failure instanceof ApiError?failure.message:t("quant.unavailable"));
     } finally {setPending(false);setConfirm(null);}
   }
   return <Panel title="trading.mandateSettings">
-    <p className="text-sm text-ink-secondary">{t("trading.mandateSettingsHelp")}</p>
+    <p className="text-xs text-ink-secondary">
+      {mandate?.enabled ? qtr("Account authorized", "当前账户已授权") : qtr("Account not authorized", "当前账户未授权")}
+      {" · "}{equity ? qtr("US equity live execution is unavailable. Instruments follow the approved strategy.", "美股暂不支持实盘，标的随审批通过的策略确定。")
+        : canEnable ? qtr("Execution is subject to strategy approval and risk checks.", "执行仍需策略准入和风控通过。")
+        : qtr("Live dispatch is off. Only disabled settings can be saved.", "服务器未启用实盘派发，只能保存关闭状态的配置。")}
+    </p>
     <form className="space-y-3" onSubmit={event=>{
       event.preventDefault();
       if(enabled || data.mandate?.enabled)setConfirm("save");else void submit("save");
     }}>
-      <fieldset disabled={pending} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <fieldset disabled={pending} className="grid grid-cols-2 gap-2 sm:grid-cols-3 [&_input]:min-w-0 [&_select]:min-w-0">
         <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.source")}
-          <select className={CONTROL} value={exchange} disabled={Boolean(data.mandate)}
+          <select className={CONTROL} value={exchange} disabled={Boolean(mandate || (equity && data.risk_source))}
             onChange={event=>setExchange(event.target.value as QuantSource)}>
             <option value="binance">Binance</option><option value="hyperliquid">Hyperliquid</option>
           </select>
         </label>
-        <label className="grid gap-1 text-xs text-ink-secondary">{t("trading.mandateSymbols")}
-          <input className={CONTROL} value={symbols} required onChange={event=>setSymbols(event.target.value)} />
-        </label>
-        {MANDATE_FIELDS.map(([key,label,min,max,step])=><label key={key} className="grid gap-1 text-xs text-ink-secondary">
-          {t(label)}
-          <input className={CONTROL} type="number" min={min} max={max} step={step} required
-            value={draft[key]} onChange={event=>setDraft(old=>({...old,[key]:Number(event.target.value)}))}/>
-        </label>)}
+        {!equity && <label className="col-span-2 grid gap-1 text-xs text-ink-secondary">{t("trading.mandateSymbols")}
+          <input className={CONTROL} value={symbols} required placeholder={configuredSymbols?.join(", ")}
+            onChange={event=>setSymbols(event.target.value)} />
+        </label>}
+        {MANDATE_FIELDS.map(([key,label,min,max,step])=>{
+          const scale = step < 1 ? 100 : 1;
+          return <label key={key} className="grid min-w-0 gap-1 text-xs text-ink-secondary">
+            {t(label)}{scale === 100 ? " %" : ""}
+            <input className={CONTROL} type="number" min={min * scale} max={max * scale} step={scale === 100 ? "any" : 1} required
+              defaultValue={Number((draft[key] * scale).toPrecision(12))}
+              onChange={event=>{const value = Number(event.target.value)/scale;setDraft(old=>({...old,[key]:value}));}}/>
+          </label>;
+        })}
       </fieldset>
-      <label className="flex gap-2 items-center text-sm">
-        <input type="checkbox" checked={enabled} disabled={pending}
+      {equity && !data.risk_source && <p className="text-xs text-ink-secondary">
+        {qtr("Configure the US equity venue first.", "请先配置美股账户的交易场所。")}
+      </p>}
+      {(canEnable || mandate?.enabled) && <label className="flex gap-2 items-center text-sm">
+        <input type="checkbox" checked={enabled} disabled={pending || !canEnable}
           onChange={event=>setEnabled(event.target.checked)}/>{t("trading.explicitLiveAuthorization")}
-      </label>
+      </label>}
       <div className="flex flex-wrap gap-2">
-        <button className={CONTROL} type="submit" disabled={pending}>{t("trading.saveMandate")}</button>
+        <button className={CONTROL} type="submit" disabled={pending || (enabled && !canEnable) || (equity && !data.risk_source)}>{t("trading.saveMandate")}</button>
         {data.mandate && <button className={CONTROL+" text-danger"} type="button" disabled={pending}
-          onClick={()=>setConfirm("stop")}>{t("trading.emergencyStop")}</button>}
+          onClick={()=>setConfirm("stop")}>{qtr("Stop new risk for this account", "停止当前账户新增风险")}</button>}
       </div>
     </form>
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}

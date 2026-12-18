@@ -157,7 +157,7 @@
 .qr-lab { display:grid; grid-template-columns:minmax(305px, .95fr) minmax(0, 1.55fr); gap:14px; align-items:start; }
 .qr-lab-list,.qr-lab-detail { min-width:0; max-height: clamp(380px, 62vh, 940px); overflow:auto; scrollbar-gutter:stable; }
 .qr-lab-list>.qr-row {padding:10px 13px;}
-.qr-lab-list .qr-row span strong {font-weight:550; max-width:75%;}
+.qr-lab-list .qr-row span strong {font-weight:550; max-width:75%;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;}
 .qr-lab-list>.qr-row>small {white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
 .qr-lab-detail .qr-sticky {top:-1px;}
 .qr-lab-filter {padding:10px 10px 4px;}

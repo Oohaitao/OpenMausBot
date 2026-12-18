@@ -10,6 +10,7 @@ import {
   type QuantPeriod,
 } from "../../../shared/quant-market";
 import type {
+  QuantEquityShadowPortfolio,
   QuantMarketCapitalObservation,
   QuantMarketRisk,
   TradingPortfolio,
@@ -21,6 +22,7 @@ import type { MausState } from "@/lib/mascot";
 import { intlLocale, t } from "@/lib/i18n";
 import { RoleMemoryFields } from "./RoleMemoryFields";
 import { api, ApiError } from "@/state/api";
+import { tradingReferenceHref } from "../../../shared/quant-trading";
 import { useStoreDispatch } from "@/state/store-select";
 import { QuantThemeContext, quantAccountId, quantHref } from "./location";
 import { useQuantQuery, useQuantStream } from "./query";
@@ -52,41 +54,6 @@ interface ProfessionalRolesResponse {
   roles: Array<{
     role: ProfessionalRoleKey;
     instances: ProfessionalRoleInstance[];
-  }>;
-}
-
-interface EquityPortfolioLite {
-  equity?: string | number | null;
-  cash?: string | number | null;
-  unrealized_pnl_usd?: string | number | null;
-  realized_pnl_usd?: string | number | null;
-  positions?: Array<{
-    instrument_id: string;
-    underlying_id: string;
-    quantity: string | number | null;
-    entry_price_usd: string | number | null;
-    mark_price_usd: string | number | null;
-    unrealized_pnl_usd: string | number | null;
-    margin_usd: string | number | null;
-    gross_notional_usd: string | number | null;
-    leverage: number;
-    stop_loss: string | number | null;
-    take_profit: string | number | null;
-  }>;
-  orders: Array<{
-    id: string;
-    state: string;
-    instrument_id: string;
-    strategy_version_id?: string;
-    created_at: number | null;
-  }>;
-  fills?: Array<{
-    fill_id: string;
-    instrument_id: string;
-    action: string;
-    quantity: string | number | null;
-    price: string | number | null;
-    at: number;
   }>;
 }
 
@@ -261,6 +228,7 @@ function computeAtrSeries(bars: HallBar[], period = 14): number[] {
 }
 
 function computeObvSeries(bars: HallBar[]): number[] {
+  if (bars.some(b=>b.volume==null)) return [];
   let acc = 0;
   return bars.map((b, i) => {
     if (i > 0) {
@@ -432,7 +400,7 @@ export function QuantAgentHall({
       : null,
     revision, CAPITAL_LISTS, 30_000,
   );
-  const equityPortfolioQuery = useQuantQuery<EquityPortfolioLite>(
+  const equityPortfolioQuery = useQuantQuery<QuantEquityShadowPortfolio>(
     market === "US_EQUITY" && activeAccount
       ? `/api/quant/trading/equity-portfolio?market_type=US_EQUITY&account_id=${activeAccount.id}`
       : null,
@@ -560,7 +528,7 @@ export function QuantAgentHall({
         high: b.high,
         low: b.low,
         close: b.close,
-        volume: b.volume ?? b.quote_volume ?? 0,
+        volume: b.volume,
       }));
     }
     return (cryptoChartQuery?.data?.klines ?? []).map((b) => ({
@@ -575,10 +543,8 @@ export function QuantAgentHall({
 
   const cvdSeries = useMemo<HallFlowPoint[]>(() => {
     if (market === "US_EQUITY") {
-      return (equityDataQuery?.data?.flows ?? []).map((f) => ({
-        time: f.timestamp,
-        value: f.cvd_delta ?? ((f.taker_buy_notional ?? 0) - (f.taker_sell_notional ?? 0)),
-      }));
+      return (equityDataQuery?.data?.flows ?? []).flatMap(f =>
+        f.cvd_delta == null ? [] : [{time:f.timestamp,value:f.cvd_delta}]);
     }
     return cryptoChartQuery?.data?.cvd ?? [];
   }, [market, equityDataQuery?.data?.flows, cryptoChartQuery?.data?.cvd]);
@@ -592,7 +558,7 @@ export function QuantAgentHall({
 
   const activeSymbolTitle = market === "US_EQUITY"
     ? (activeEquityBaseline?.venue_symbol ?? activeEquityInstrument?.venue_symbol ?? tr("US Equity", "美股代币"))
-    : (activeCryptoSymbol ? `${activeCryptoSymbol}/USDT` : "—");
+    : activeCryptoSymbol || "—";
   const activePeriodLabel = market === "US_EQUITY" ? "1m" : activeCryptoPeriod;
 
   // Derived technical indicators from real bars / API indicators
@@ -621,7 +587,8 @@ export function QuantAgentHall({
 
     // Volatility / depth scan wave
     const scanFast = chartBars.slice(-18).map((b) => (b.close > 0 ? ((b.high - b.low) / b.close) * 1000 : 0));
-    const scanVol = chartBars.slice(-18).map((b) => Math.log1p(Math.max(0, b.volume)));
+    const recentBars = chartBars.slice(-18);
+    const scanVol = recentBars.some(b=>b.volume==null) ? [] : recentBars.map(b=>Math.log1p(b.volume!));
 
     return { rsi, macd, macdSig, atr, obv, scanFast, scanVol };
   }, [chartBars, market, cryptoChartQuery?.data?.indicators]);
@@ -664,8 +631,9 @@ export function QuantAgentHall({
       let b = 0;
       let s = 0;
       for (const f of flows.slice(-24)) {
-        b += f.taker_buy_notional ?? f.taker_buy_volume ?? 0;
-        s += f.taker_sell_notional ?? f.taker_sell_volume ?? 0;
+        if (f.taker_buy_notional==null || f.taker_sell_notional==null) return null;
+        b += f.taker_buy_notional;
+        s += f.taker_sell_notional;
       }
       if (b + s > 0) return b / (b + s);
     }
@@ -700,23 +668,11 @@ export function QuantAgentHall({
   const equityCapital = equityCapitalQuery?.data;
   const equityPortfolio = equityPortfolioQuery?.data;
 
-  const headerEquityVal = market === "US_EQUITY"
-    ? (toNum(equityCapital?.observed_physical_capital?.observed_collateral_adjusted_equity_usd)
-      ?? toNum(equityPortfolio?.equity)
-      ?? toNum(riskAccount?.ledger_equity))
-    : (toNum(cryptoPortfolio?.equity_history?.binance?.at(-1)?.equity)
-      ?? toNum(cryptoPortfolio?.equity_history?.hyperliquid?.at(-1)?.equity)
-      ?? toNum(cryptoPortfolio?.equity_history?.ledger?.at(-1)?.equity)
-      ?? toNum(riskAccount?.ledger_equity));
-
-  const headerCashVal = market === "US_EQUITY"
-    ? (toNum(equityCapital?.observed_physical_capital?.observed_available_usd)
-      ?? toNum(equityPortfolio?.cash)
-      ?? toNum(riskAccount?.ledger_cash))
-    : (toNum(cryptoPortfolio?.account?.current_cash) ?? toNum(riskAccount?.ledger_cash));
-
-  const headerEquity = fmtUsd(headerEquityVal, market === "US_EQUITY" ? "USD" : riskAccount?.ledger_currency);
-  const headerCash = fmtUsd(headerCashVal, market === "US_EQUITY" ? "USD" : riskAccount?.ledger_currency);
+  const headerEquityVal = market === "US_EQUITY" ? toNum(equityPortfolio?.equity) : toNum(riskAccount?.ledger_equity);
+  const headerCashVal = market === "US_EQUITY" ? toNum(equityPortfolio?.cash) : toNum(riskAccount?.ledger_cash);
+  const currency = market==="US_EQUITY" ? equityPortfolio?.currency : riskAccount?.ledger_currency;
+  const headerEquity = currency ? fmtUsd(headerEquityVal,currency) : "—";
+  const headerCash = currency ? fmtUsd(headerCashVal,currency) : "—";
   const headerMode = riskAccount?.execution_mode === "LIVE"
     ? tr("Live Exchange", "实盘账户")
     : riskAccount ? tr("Observation","观察账户") : "—";
@@ -734,7 +690,7 @@ export function QuantAgentHall({
           pnl: fmtUsd(p.venue_reported_unrealized_pnl),
           pnlPositive: (toNum(p.venue_reported_unrealized_pnl) ?? 0) >= 0,
           notional: fmtUsd(p.gross_notional_usd),
-          guard: tr("Guarded", "保护中"),
+          guard: tr("Venue · protection unverified", "场所 · 保护待核"),
         }));
       }
       return (equityPortfolio?.positions ?? []).slice(0, 5).map((p) => ({
@@ -745,7 +701,7 @@ export function QuantAgentHall({
         pnl: fmtUsd(p.unrealized_pnl_usd),
         pnlPositive: (toNum(p.unrealized_pnl_usd) ?? 0) >= 0,
         notional: fmtUsd(p.gross_notional_usd),
-        guard: p.stop_loss ? tr("SL/TP", "止盈止损") : tr("Guarded", "保护中"),
+        guard: p.stop_loss!=null ? tr("Planned stop", "计划止损") : tr("No stop recorded","未记止损"),
       }));
     }
     const livePos = cryptoPortfolio?.positions ?? [];
@@ -754,11 +710,11 @@ export function QuantAgentHall({
         symbol: p.symbol,
         qty: fmtNum(p.quantity, 4),
         entry: fmtNum(p.entry_price, 2),
-        mark: fmtNum(p.mark_price ?? p.entry_price, 2),
+        mark: fmtNum(p.mark_price, 2),
         pnl: fmtUsd(p.unrealized_pnl),
         pnlPositive: (toNum(p.unrealized_pnl) ?? 0) >= 0,
-        notional: fmtUsd((toNum(p.quantity) ?? 0) * (toNum(p.mark_price ?? p.entry_price) ?? 0)),
-        guard: p.side === "short" ? tr("Short", "空头保护") : tr("Long", "多头保护"),
+        notional: p.quantity!=null && p.mark_price!=null ? fmtNum(Math.abs(Number(p.quantity)*Number(p.mark_price)),2) : "—",
+        guard: [p.source,p.basis==="account_ledger"?tr("Ledger","账本"):p.basis==="historical_snapshot"?tr("Snapshot","历史快照"):tr("Venue","场所观测")].filter(Boolean).join(" · "),
       }));
     }
     return (riskAccount?.ledger_positions ?? []).slice(0, 5).map((p) => ({
@@ -781,7 +737,7 @@ export function QuantAgentHall({
       if (list.length > 0) {
         return list.slice(0, 4).map((s, idx) => ({
           name: s.strategy_name || `${s.symbol} · rev.${s.revision}`,
-          status: s.state ?? tr("Active", "运行中"),
+          status: s.state ?? tr("No state", "状态未记录"),
           sub: `${s.symbol} · ${s.market_source}`,
           color: palette[idx % palette.length],
         }));
@@ -790,7 +746,7 @@ export function QuantAgentHall({
       if (pools.length > 0) {
         return pools.slice(0, 4).map((p, idx) => ({
           name: p.pool_name,
-          status: p.enabled ? tr("Running", "运行中") : tr("Paused", "待启用"),
+          status: p.enabled ? tr("Enabled", "已启用") : tr("Paused", "待启用"),
           sub: p.exchange,
           color: palette[idx % palette.length],
         }));
@@ -858,10 +814,10 @@ export function QuantAgentHall({
   }, [market, cryptoPortfolio, equityPortfolio, locale]);
 
   const latency = (role: string) => {
-    const values = (cryptoTraderQuery?.data?.runs ?? []).filter(r=>r.agent_key===role)
-      .map(r=>r.latency_ms).filter((ms):ms is number=>ms!=null && Number.isFinite(ms) && ms>=0).reverse();
+    const attempts = (cryptoTraderQuery?.data?.runs ?? []).filter(r=>r.agent_key===role && r.latency_ms!=null && Number.isFinite(r.latency_ms) && r.latency_ms>=0);
+    const values = attempts.map(r=>r.latency_ms!).reverse();
     const sorted = [...values].sort((a,b)=>a-b);
-    return { values, n:values.length, mean: values.length ? Math.round(values.reduce((a,b)=>a+b,0)/values.length)+" ms" : "—",
+    return { values, n:values.length, failures:attempts.filter(r=>r.status==="failed").length, mean: values.length ? Math.round(values.reduce((a,b)=>a+b,0)/values.length)+" ms" : "—",
       p95: values.length ? sorted[Math.ceil(values.length*.95)-1]+" ms" : "—",
       latest: values.length ? values.at(-1)+" ms" : "—" };
   };
@@ -957,7 +913,7 @@ export function QuantAgentHall({
             <span className="nh-live-pill">{tr("Team hall","团队大厅")}</span>
             <a href={quantHref("trader",activeAccount?.id,market,"records")} className="nh-stat-chip font-semibold text-accent-text underline underline-offset-4">{tr("Trading records","交易记录")}</a>
             <span className="nh-stat-chip">
-              {boundCount}/6 {tr("agents linked", "协同链路活跃")}
+              {boundCount}/{ROLE_ORDER.length} {tr("roles linked", "角色已绑定")}
             </span>
           </div>
 
@@ -1005,17 +961,16 @@ export function QuantAgentHall({
             <article className="nh-panel">
               <div className="nh-phead">
                 <div className="nh-ptitle">
-                  {activeSymbolTitle} <span className="nh-psub font-normal">{activePeriodLabel} · {tr("Orderflow & VPVR", "订单流与成交量密集区")}</span>
+                  {activeSymbolTitle} <span className="nh-psub font-normal">{activePeriodLabel} · {tr("K-line volume","K 线量价")}</span>
                 </div>
-                <div className="nh-psub nh-num flex items-center gap-2">
-                  <span style={{ color: "var(--nh-cyan)" }}>● VWAP</span>
-                  <span style={{ color: "var(--nh-up)" }}>● {tr("Buy", "买密集")}</span>
-                  <span style={{ color: "var(--nh-dn)" }}>● {tr("Sell", "卖压制")}</span>
+                <div className="nh-psub nh-num" title={tr("Estimated by typical price and observed volume","按各 K 线典型价和实际成交量分布估算")}>
+                  {tr("Estimated VWAP","估算均价")} · {market==="CRYPTO"?firstCryptoSource:activeEquityInstrument?.venue}
                 </div>
               </div>
               <OrderflowProfileChart
                 bars={chartBars}
                 cvd={cvdSeries}
+                flowLabel={market==="CRYPTO"?"CVD":"Δ VOL"}
                 ema7={market === "CRYPTO" ? cryptoChartQuery?.data?.indicators?.EMA7 : undefined}
                 ema25={market === "CRYPTO" ? cryptoChartQuery?.data?.indicators?.EMA25 : undefined}
                 livePrice={livePrice}
@@ -1068,7 +1023,7 @@ export function QuantAgentHall({
                 <div className="nh-phead">
                   <div className="nh-ptitle">{tr("Positions & Exposure", "持仓与风险敞口")}</div>
                   <div className="nh-psub nh-num">
-                    {tablePositions.length} {tr("open", "活跃持仓")} · {tr("Exp", "敞口")} {exposure}
+                    {tablePositions.length} {tr("shown", "条持仓记录")} · {tr("Exp", "敞口")} {exposure}
                   </div>
                 </div>
                 <div className="nh-pos-wrap">
@@ -1093,7 +1048,7 @@ export function QuantAgentHall({
                           <td className="nh-num">{p.mark}</td>
                           <td className="nh-num font-semibold" style={{ color: p.pnlPositive ? "var(--nh-up)" : "var(--nh-dn)" }}>{p.pnl}</td>
                           <td className="nh-num">{p.notional}</td>
-                          <td><span className="nh-tag nh-tag-ok">{p.guard}</span></td>
+                          <td><span className="nh-tag">{p.guard}</span></td>
                         </tr>
                       )) : (
                         <tr>
@@ -1211,7 +1166,10 @@ export function QuantAgentHall({
                 <div className="text-xs line-clamp-2" title={anchor?.reason??undefined}>
                   {anchor ? [anchor.symbol,anchor.status,anchor.reason].filter(Boolean).join(" · ") : tr("No cycle loaded","暂无周期记录")}
                 </div>
-                <a href={quantHref("trader",activeAccount?.id,market,"records")} className="text-xs text-accent-text underline">{tr("View evidence","查看交易依据")}</a>
+                <a href={anchor && activeAccount ? tradingReferenceHref(market,activeAccount.id,anchor.id,anchor.occurred_at)
+                  : quantHref("trader",activeAccount?.id,market,"records")} className="text-xs text-accent-text underline">
+                  {anchor ? new Date(anchor.occurred_at*1000).toLocaleString(locale,{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false})+" · " : ""}
+                  {tr("View evidence","查看交易依据")}</a>
               </article>
             </div>
 
@@ -1254,7 +1212,7 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{ flex: "1.06 1 0%" }}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Price trend","K 线走势")}</div>
+                  <div className="nh-ptitle">{tr("Price · MA 4/9","K 线 · 均线 4/9")}</div>
                   <span className="nh-psub nh-num">{tr("Positive","偏多项")} {signalCaption}</span>
                 </div>
                 <SignalVerifyCandleChart bars={chartBars} isLight={isLight} />
@@ -1263,7 +1221,7 @@ export function QuantAgentHall({
               <article className="nh-panel" style={{ flex: "1.14 1 0%" }}>
                 <div className="nh-phead">
                   <div className="nh-ptitle">{tr("Core Tech Indicators", "核心技术指标")}</div>
-                  <span className="nh-psub">{tr("Live", "实时特征")}</span>
+                  <span className="nh-psub">{activePeriodLabel}</span>
                 </div>
                 <div className="nh-ind-grid">
                   <div className="nh-ind-box">
@@ -1418,9 +1376,9 @@ export function QuantAgentHall({
                   <div className="nh-ptitle">{tr("Model latency","模型耗时")} · ms</div>
                 </div>
                 <div className="grid gap-1 text-[11px]">
-                  <span>{tr("Latest 100 runs","最近 100 次运行")} · {tr("Mean","平均")} / P95</span>
-                  <span>{tr("Analysis","分析")} ({analysisTime.n})　{analysisTime.mean} / {analysisTime.p95}</span>
-                  <span>{tr("Decision","决策")} ({decisionTime.n})　{decisionTime.mean} / {decisionTime.p95}</span>
+                  <span>{tr("Last","最近")} {cryptoTraderQuery?.data?.runs?.length ?? "—"} {tr("attempts","次尝试")} · {tr("Mean","平均")} / P95</span>
+                  <span>{tr("Analysis","分析")} ({analysisTime.n}{analysisTime.failures ? " · "+analysisTime.failures+tr(" failed"," 失败") : ""})　{analysisTime.mean} / {analysisTime.p95}</span>
+                  <span>{tr("Decision","决策")} ({decisionTime.n}{decisionTime.failures ? " · "+decisionTime.failures+tr(" failed"," 失败") : ""})　{decisionTime.mean} / {decisionTime.p95}</span>
                 </div>
                 <LiveWaveChart series={[{data:analysisTime.values,color:"#38bdf8",width:1.5}]} isLight={isLight} flowTick={flowTick}/>
               </article>
@@ -1524,7 +1482,7 @@ export function QuantAgentHall({
                     <div key={`${link.from}-${link.to}`} className="flex items-center justify-between gap-2 text-[11px]">
                       <span style={{ color: "var(--nh-text-soft)" }}>{zh ? link.labelZh : link.labelEn}</span>
                       <span className={`nh-tag ${liveLink ? "nh-tag-ok" : "nh-tag-cyan"}`}>
-                        {liveLink ? tr("Linked", "已连通") : tr("Standby", "待绑定")}
+                        {liveLink ? tr("Linked", "已绑定") : tr("Standby", "待绑定")}
                       </span>
                     </div>
                   );
@@ -1596,11 +1554,11 @@ export function QuantAgentHall({
         <footer className="nh-footbar">
           <div className="nh-tb-group nh-num">
             <span>
-              <span style={{ color: "var(--nh-text-dim)" }}>{tr("Equity", "账户权益")} </span>
+              <span style={{ color: "var(--nh-text-dim)" }}>{tr("Ledger equity", "账本权益")} </span>
               <strong>{headerEquity}</strong>
             </span>
             <span>
-              <span style={{ color: "var(--nh-text-dim)" }}>{tr("Cash", "可用余额")} </span>
+              <span style={{ color: "var(--nh-text-dim)" }}>{tr("Ledger cash", "账本余额")} </span>
               <strong style={{ color: "var(--nh-up)" }}>{headerCash}</strong>
             </span>
             <span className="nh-tag nh-tag-warn">{tr("Mode", "模式")} · {headerMode}</span>
