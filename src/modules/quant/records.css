@@ -19,7 +19,7 @@
   min-height: 34px; font-size: 13px; padding: 5px 10px; border-radius: 7px;
   background: var(--color-control); border: 1px solid var(--color-hairline);
 }
-.qr-tools :is(a,button):hover,.qr-link:hover,.qr-row:hover { background: var(--color-raised); }
+.qr-tools :where(a,button):hover, .qr-link:hover, .qr-row:hover { background: var(--color-raised); }
 .qr-tools [aria-pressed=true], .qr-tools .qr-primary { background: var(--color-accent); color: var(--color-app); border-color: var(--color-accent-border); font-weight: 600; }
 .qr-tools a,.qr-link { color: var(--color-accent-text); }
 :is(.qr-tools, .qr-period) :is(select,input:not([type=checkbox])) {
