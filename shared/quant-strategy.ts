@@ -82,6 +82,10 @@ export interface QuantStrategyResearchDetail extends QuantStrategyResearchJob {
   bot_origin?: {bot_id:string;thread_id:string}|null;
   metrics: { net_return: number; net_pnl: number; max_drawdown: number; trade_count: number; fees: number; funding: number } | null;
   math_evidence?: {
+    qualified?: boolean | null; qualification_blockers?: string[]; evaluator_version?: string | null;
+    validation_plan_hash?: string | null;
+    causal_coverage?: { decision_count: number; late_closes: number;
+      required_factors: Array<{ name: string; period: string; missing_decisions: number }> } | null;
     independent_oos?: boolean; period?: string; psr?: number | null; dsr?: number | null; mintrl?: number | null;
     observations?: number; reason?: string | null; trials?: number; effective_trials?: number; dsr_reason?: string | null;
     costs?: { funding_available: boolean; funding_applied: boolean; fee_applied: boolean; slippage_applied: boolean } | null;

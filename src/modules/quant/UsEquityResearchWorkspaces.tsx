@@ -78,7 +78,7 @@ type EquityReadiness = {
   metrics: Record<string, unknown> | null;
   math_evidence?: QuantStrategyResearchDetail["math_evidence"];
   holdout_math_evidence?: QuantStrategyResearchDetail["math_evidence"];
-  holdout: { state?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
+  holdout: { state?: string; reason?: string; out_of_sample?: boolean; qualified?: boolean; windows?: unknown } | null;
   live_admission?: {
     state: "LIVE_ELIGIBLE" | "READY_FOR_LIVE_REVIEW" | "BLOCKED";
     formal_review_evidence: {
@@ -579,6 +579,16 @@ function researchError(value: string, chinese: boolean) {
     EQUITY_RESEARCH_DATA_UNAVAILABLE: "历史行情尚不足，请检查数据采集。",
     QUANT_PROFESSIONAL_FAILED: "研究智能体调用失败，请检查模型运行状态。",
     FACTOR_EVIDENCE_UNAVAILABLE: "所需因子数据尚不完整。",
+    EQUITY_LIVE_OOS_REQUIRED: "还没有独立留出窗口",
+    EQUITY_LIVE_OOS_PENDING: "独立留出尚未到期",
+    EQUITY_LIVE_OOS_RUN_REQUIRED: "留出窗口已到期，等待回放",
+    EQUITY_LIVE_OOS_NOT_QUALIFIED: "留出证据不足",
+    EQUITY_LIVE_OOS_PERFORMANCE_INSUFFICIENT: "留出成交笔数或扣费收益未达标",
+    EQUITY_LIVE_OOS_BINDING_MISMATCH: "留出与冻结版本不一致",
+    EQUITY_LIVE_ACCOUNT_REQUIRED: "账户未满足实盘条件",
+    REVIEW_VALIDATION_REQUIRED: "策略尚未通过研究验证",
+    CONFIGURED_REPLAY_GATE_FAILED: "配置窗口回放未达标",
+    EQUITY_REPLAY_EVIDENCE_UNAVAILABLE: "缺少有效的回放依据",
     RESEARCH_WINDOW_EVIDENCE_REQUIRED: "等待研究窗口的真实数据。",
     EQUITY_RESEARCH_OVERLAPS_RESERVED_HOLDOUT: "研究时间与已保留的样本外窗口重叠。",
   };
@@ -610,7 +620,9 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
     [tr("Research method", "研究方法"), request.research_mode],
     [tr("Start", "开始时间"), fmtTime(request.start as number | undefined)],
     [tr("End", "结束时间"), fmtTime(request.end as number | undefined)],
-    [tr("Strategy", "候选策略"), strategy.name],
+    [tr("Strategy", "候选策略"), strategy.name ?? researchObject(request.strategy).name],
+    [tr("Fee rate", "手续费率"), typeof request.fee_rate === "number" ? (request.fee_rate * 100).toLocaleString(undefined, {maximumFractionDigits: 6}) + "%" : null],
+    [tr("Slippage", "滑点率"), typeof request.slippage === "number" ? (request.slippage * 100).toLocaleString(undefined, {maximumFractionDigits: 6}) + "%" : null],
     [tr("Model", "实际研究模型"), receipt.actual_model],
     [tr("Execution level", "执行级别"), experiment.execution_level ?? capability.execution_level ?? execution.level],
     [tr("CLI engine", "实际 CLI 引擎"), execution.engine],
@@ -621,7 +633,7 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
     [tr("Source version", "复用来源版本"), experiment.source_experiment_id ?? capability.source_experiment_id],
 
     [tr("Evaluation", "回测结论"), researchState(report.state, chinese)],
-    [tr("Research validation", "研究验证"), researchState(gate.state, chinese)],
+    [tr("Training verdict", "训练结论"), gate.state ? researchState(gate.state, chinese) : null],
   ];
   const metricLabels: Record<string, string> = { total_return_pct: "总收益率", total_return_percent: "总收益率",
     net_return_pct: "净收益率", net_return_percent: "净收益率", final_net_return_percent: "最终净收益率",
@@ -630,7 +642,7 @@ function EquityResearchReport({ data }: { data: Record<string, unknown> }) {
   const shown = Object.entries(metrics).filter(([key, value]) => key in metricLabels && typeof value === "number");
   return <div className="space-y-3">
     <dl className="grid grid-cols-2 gap-2 text-xs md:grid-cols-3">
-      {details.map(([label, value]) => <div className="rounded-md border border-hairline p-2" key={String(label)}>
+      {details.filter(([, value]) => value != null && value !== "").map(([label, value]) => <div className="rounded-md border border-hairline p-2" key={String(label)}>
         <dt className="text-ink-secondary">{label}</dt><dd className="mt-1 break-words text-ink">{typeof value === "string" || typeof value === "number" ? value : "—"}</dd>
       </div>)}
     </dl>
@@ -909,6 +921,19 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
   </div>;
 
   const readiness = readinessQuery?.data;
+  const replayMetrics = [
+    ["trade_count", tr("Trades", "成交笔数")], ["net_return", tr("Net return", "净收益率")],
+    ["max_drawdown", tr("Max drawdown", "最大回撤")], ["win_rate", tr("Win rate", "胜率")],
+    ["net_pnl", tr("Net P&L", "净损益")], ["fees", tr("Fees", "手续费")],
+    ["funding", tr("Funding", "资金费")], ["sharpe", tr("Sharpe", "夏普比率")],
+  ].flatMap(([key, label]) => {
+    const value = readiness?.metrics?.[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) return [];
+    const ratio = ["net_return", "max_drawdown", "win_rate"].includes(key);
+    const currency = ["net_pnl", "fees", "funding"].includes(key) ? readiness?.math_evidence?.cash_flow?.currency : null;
+    const formatted = value.toLocaleString(intlLocale(), {style: ratio ? "percent" : "decimal", maximumFractionDigits: 4});
+    return [{key, label, formatted: currency ? formatted + " " + currency : formatted}];
+  });
   const topics = topicsQuery?.data?.topics ?? [];
   const showTopics = !section || section === "pool";
   const showResearchForm = study;
@@ -1042,27 +1067,23 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
       {readiness && <div className="space-y-3 rounded-lg border border-hairline p-3 text-sm">
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div><dt className="text-xs text-ink-secondary">{t("trading.state")}</dt><dd translate="no">{formatQuantState(readiness.version_state)}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Pool Admission", "策略池准入", "策略池准入")}</dt><dd translate="no">{readiness.live_admission?.state ?? (readiness.version_state === "APPROVED" ? "ADMITTED" : "—")}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Configured Replay OOS", "配置窗口是否 OOS", "設定視窗是否 OOS")}</dt><dd>{readiness.replay?.out_of_sample == null ? "—" : readiness.replay.out_of_sample ? "true" : "false"}</dd></div>
-          <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified == null ? "—" : readiness.replay.funding_coverage_verified ? "verified" : "unverified"}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Approval Scope", "审批范围", "審批範圍")}</dt><dd translate="no">{readiness.approval_scope === "RESEARCH" ? tr("Research", "研究") : tr("Live", "实盘")}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Execution eligibility", "执行准入", "執行準入")}</dt><dd translate="no">{readiness.live_admission ? formatQuantState(readiness.live_admission.state) : "—"}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Replay sample", "配置窗口样本", "設定視窗樣本")}</dt><dd>{readiness.replay?.out_of_sample == null ? "—" : readiness.replay.out_of_sample ? tr("Out of sample", "样本外") : tr("Configured replay", "配置回放")}</dd></div>
+          <div><dt className="text-xs text-ink-secondary">{tr("Funding Coverage", "资金费覆盖核验", "資金費覆蓋核驗")}</dt><dd>{readiness.replay?.funding_coverage_verified == null ? "—" : readiness.replay.funding_coverage_verified ? tr("Verified", "已核实") : tr("Unverified", "未核实")}</dd></div>
         </dl>
-        {readiness.metrics && Object.keys(readiness.metrics).length > 0 && <dl className="grid grid-cols-2 gap-2 border-t border-hairline/60 pt-2 text-xs tabular-nums sm:grid-cols-4">
-          {Object.entries(readiness.metrics)
-            .filter(([key, val]) => !key.toLowerCase().includes("hash") && (typeof val === "number" || typeof val === "string" || typeof val === "boolean"))
-            .slice(0, 8)
-            .map(([key, val]) => <div key={key}>
-              <dt className="text-ink-secondary" translate="no">{key}</dt>
-              <dd className="font-medium text-ink" translate="no">{typeof val === "number" ? (Number.isFinite(val) ? Number(val.toFixed(6)) : "—") : String(val)}</dd>
-            </div>)}
+        {replayMetrics.length > 0 && <dl className="grid grid-cols-2 gap-2 border-t border-hairline/60 pt-2 text-xs tabular-nums sm:grid-cols-4">
+          {replayMetrics.map(({key, label, formatted}) => <div key={key}>
+            <dt className="text-ink-secondary">{label}</dt>
+            <dd className="break-words font-medium text-ink">{formatted}</dd>
+          </div>)}
         </dl>}
         {readiness.math_evidence && <ResearchEvidence evidence={readiness.math_evidence} label={tr("Approval replay evidence", "审批回放证据")} />}
-        {readiness.holdout_math_evidence && <ResearchEvidence evidence={readiness.holdout_math_evidence} label={tr("Holdout evidence", "独立留出证据")} />}
-        {readiness.holdout && <p className="text-xs text-ink-secondary" translate="no">
-          {tr("Future OOS Holdout", "未来留出 OOS 状态", "未來留出 OOS 狀態")}: {readiness.holdout.state ?? "—"}
-          {readiness.holdout.qualified != null ? ` · qualified=${String(readiness.holdout.qualified)}` : ""}
-          {readiness.holdout.out_of_sample != null ? ` · oos=${String(readiness.holdout.out_of_sample)}` : ""}
-        </p>}
+        {readiness.holdout_math_evidence ? <ResearchEvidence evidence={readiness.holdout_math_evidence} label={tr("Holdout replay", "留出回放")} />
+          : readiness.holdout && <p className="text-xs text-ink-secondary">
+            {tr("Future holdout", "未来留出")} · {researchState(readiness.holdout.state, chinese)}
+            {readiness.holdout.reason && " · " + researchError(readiness.holdout.reason, chinese)}
+          </p>}
         {(readiness.replay?.baseline || readiness.baseline || readiness.replay?.quote_conversion) && <p className="text-xs text-ink-secondary" translate="no">
           {(readiness.replay?.baseline ?? readiness.baseline) && <>
             baseline={(readiness.replay?.baseline ?? readiness.baseline)!.venue}:{(readiness.replay?.baseline ?? readiness.baseline)!.venue_symbol} (v{(readiness.replay?.baseline ?? readiness.baseline)!.version})
@@ -1073,10 +1094,10 @@ export function UsEquityStrategyWorkspace({ section, fixedAccount, initialJobId,
           </>}
         </p>}
         {readiness.gate_blockers.length > 0 && <p className="text-xs text-warning" translate="no">
-          {tr("Gate blockers", "审批阻断项", "審批阻斷項")}: {readiness.gate_blockers.join(", ")}
+          {tr("Gate blockers", "审批阻断项", "審批阻斷項")}: {readiness.gate_blockers.map(code => researchError(code, chinese)).join(" · ")}
         </p>}
         {readiness.live_admission && readiness.live_admission.blockers.length > 0 && <p className="text-xs text-ink-secondary" translate="no">
-          {tr("Execution admission blockers", "执行准入阻断项", "執行准入阻斷項")}: {readiness.live_admission.blockers.join(", ")}
+          {tr("Execution admission blockers", "执行准入阻断项", "執行准入阻斷項")}: {readiness.live_admission.blockers.map(code => researchError(code, chinese)).join(" · ")}
         </p>}
         {review && <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={`${CONTROL} hover:bg-raised`} disabled={busy || !readiness.can_submit} onClick={() => void submitReview()}>

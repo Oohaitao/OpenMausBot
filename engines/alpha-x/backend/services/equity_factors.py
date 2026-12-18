@@ -163,9 +163,17 @@ def list_equity_factor_rosters(owner_id, account_id, offset, limit):
             'items': [json.loads(value) for value in rows[:limit]], 'has_more': len(rows) > limit}
 
 
-def _market_rows(client, table, columns, instrument, start, end, reference=None, minutes=None, *, reference_kind=None):
+def _market_rows(client, table, columns, instrument, start, end, reference=None, minutes=None, *,
+                 reference_kind=None, known_at=None):
     conditions = []
     params = {'instrument': instrument, 'start': start, 'end': end}
+    order = 'ts'
+    if table == 'market_klines_1m':
+        # received_at 属于表的排序键。FINAL 后同一分钟仍可有修订，先限定当时可见的闭合版本。
+        params['cutoff'] = end if known_at is None else known_at
+        conditions.append('AND is_closed=1 AND observed_at<=fromUnixTimestamp({cutoff:Int64}) '
+                          'AND received_at<=fromUnixTimestamp({cutoff:Int64})')
+        order = 'ts, received_at DESC, version DESC LIMIT 1 BY ts'
     if reference is not None:
         params['reference'] = reference
         conditions.append('AND reference_instrument_id={reference:String}')
@@ -181,7 +189,7 @@ def _market_rows(client, table, columns, instrument, start, end, reference=None,
         WHERE instrument_id={{instrument:String}}
           AND ts>=fromUnixTimestamp({{start:Int64}}) AND ts<fromUnixTimestamp({{end:Int64}})
           {' '.join(conditions)}
-        ORDER BY ts
+        ORDER BY {order}
     """, parameters=params)
     return list(result.named_results())
 
@@ -227,20 +235,25 @@ def _technical_points(names, bars, add):
         selected = [name for name in names if (FACTOR_BY_NAME[name]['category'] == 'volume') == require_volume]
         if not selected:
             continue
-        indicator_keys = list(dict.fromkeys(FACTOR_BY_NAME[name]['indicator_key'] for name in selected
-                                            if FACTOR_BY_NAME[name]['compute_type'] == 'technical'))
-        if indicator_keys:
-            from services.technical_indicators import calculate_indicators
+        warmups = {name: warmup_bars(FACTOR_BY_NAME[name]) for name in selected}
         for segment in _segments(bars, require_volume):
-            indicators = calculate_indicators(segment, indicator_keys) if indicator_keys else {}
+            ready = [name for name, count in warmups.items() if len(segment) >= count]
+            if not ready:
+                continue
+            indicator_keys = list(dict.fromkeys(FACTOR_BY_NAME[name]['indicator_key'] for name in ready
+                                                if FACTOR_BY_NAME[name]['compute_type'] == 'technical'))
+            indicators = {}
+            if indicator_keys:
+                from services.technical_indicators import calculate_indicators
+                indicators = calculate_indicators(segment, indicator_keys)
             known = list(accumulate((_known_at(bar, 'observed_at', 'received_at') for bar in segment), max))
-            for name in selected:
+            for name in ready:
                 definition = FACTOR_BY_NAME[name]
                 if definition['compute_type'] == 'technical':
                     values = extract_technical_series(definition, indicators, segment, len(segment))
                 else:
                     values = extract_derived_series(definition, segment, len(segment))
-                warmup = warmup_bars(definition) - 1
+                warmup = warmups[name] - 1
                 if values:
                     for bar, value, available in zip(segment[warmup:], values[warmup:], known[warmup:]):
                         add(name, bar, value, available)
@@ -497,7 +510,8 @@ def _cross_section_points(client, roster, target, bars, names, start, end, add, 
         WHERE instrument_id IN {instruments:Array(String)}
           AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
           AND observed_at<=fromUnixTimestamp({end:Int64}) AND received_at<=fromUnixTimestamp({end:Int64})
-        ORDER BY instrument_id, ts, version DESC LIMIT 1 BY instrument_id, ts
+          AND is_closed=1
+        ORDER BY instrument_id, ts, received_at DESC, version DESC LIMIT 1 BY instrument_id, ts
     """, parameters={'instruments': identities, 'start': history_start, 'end': end}).named_results()
     by_minute = {}
     for quote in _closed_bars(source, end):
@@ -643,7 +657,8 @@ def _gap_points(client, instrument, bars, pairs, end, add):
                       if row['starts_at'] in regular and row['previous_end'] - PERIOD_SECONDS not in regular})
     if missing:
         previous = _closed_bars(_market_rows(client, 'market_klines_1m', BAR_COLUMNS, instrument,
-                                            missing[0], missing[-1] + PERIOD_SECONDS, minutes=missing), end)
+                                            missing[0], missing[-1] + PERIOD_SECONDS, minutes=missing,
+                                            known_at=end), end)
         regular.update({bar['timestamp']: bar for bar in previous if bar['session_status'] == 'REGULAR'})
     for row in pairs:
         opening = regular.get(row['starts_at'])

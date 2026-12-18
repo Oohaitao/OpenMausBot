@@ -40,6 +40,7 @@ type Detail = {record:Row; attempts:Attempt[]; events:{id:string;event_key:strin
     current_evaluation_id?:string;frozen?:{evaluation_id?:string;definition_hash?:string};review?:{state:string;closed_at:string};
     admission?:{state:string}; holdout?:{state:string;window_start:number;window_end:number;job_id?:string;report_state?:string;unavailable_reason?:string};
     math_evidence?:QuantStrategyResearchDetail["math_evidence"];
+    holdout_math_evidence?:QuantStrategyResearchDetail["math_evidence"];
     evidence?: Fields & {validation_independence?:{independent?:boolean;state?:string}}}};
 const clock = (seconds:number) => new Date(seconds*1000).toLocaleString(undefined,{hour12:false,month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 const stamp = (seconds:number) => {
@@ -351,17 +352,19 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
           {research.frozen?.evaluation_id && research.current_evaluation_id!==research.frozen.evaluation_id &&
             <p className="qr-warn">当前评价已变化。下方保留判断时的验证依据。</p>}
           <EvidenceFields data={research.signal} title="原信号、有效期与入选条件"/>
-          <p>{research.math_evidence?.independent_oos===true?"已标记独立验证":independence?.independent===false?"同窗或已暴露样本，不能作为独立验证。":"独立性未记录"}</p>
+          {independence?.independent===false && <p>同窗或已暴露样本，不能作为独立验证。</p>}
+          {research.math_evidence ? <ResearchEvidence evidence={research.math_evidence} label="当时的扣费结果与样本依据"/>
+            : <p>缺少当时的统计证据，无法判断扣费后表现。</p>}
           <div className="qr-tools">
             {research.job_id && <a href={lab("history")+"&job_id="+encodeURIComponent(research.job_id)}>查看研究作业</a>}
             <a href={lab("approval")+"&version_id="+encodeURIComponent(research.id)}>版本与审批</a>
           </div>
           <p>当前交易准入 · {research.admission?formatQuantState(research.admission.state):"未见准入记录"} · 账户实盘开关另计</p>
-          <p>{research.holdout ? "留出窗口 "+clock(research.holdout.window_start)+" – "+clock(research.holdout.window_end)+" · "+formatQuantState(research.holdout.state)
+          <p>{research.holdout ? "当前最近的留出窗口 "+clock(research.holdout.window_start)+" – "+clock(research.holdout.window_end)+" · "+formatQuantState(research.holdout.state)
             : "未见本版本的未来留出预约。"}</p>
           {research.holdout?.unavailable_reason && <p className="qr-warn">留出结果待证 · {research.holdout.unavailable_reason}</p>}
           {research.holdout?.job_id && <a className="qr-link" href={lab("history")+"&job_id="+encodeURIComponent(research.holdout.job_id)}>查看留出作业</a>}
-          {research.math_evidence && <ResearchEvidence evidence={research.math_evidence} label="扣费结果与样本依据"/>}
+          {research.holdout_math_evidence && <ResearchEvidence evidence={research.holdout_math_evidence} label="留出回放"/>}
           <EvidenceFields data={research.holdout} title="冻结与下次判定依据"/>
           <EvidenceFields data={research.experiments} title="关联实验"/>
           <EvidenceFields data={evidence} title="费用、样本窗口与验证报告"/>

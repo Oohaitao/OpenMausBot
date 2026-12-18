@@ -5,6 +5,7 @@ import { useQuantParams, useRecordPage } from "./record-navigation";
 
 type Job = {
   id:string; state:string; created_at:string; kind?:string; research_mode?:string|null; symbol?:string|null;
+  holdout_qualified?:boolean|null; training_state?:string|null;
   topic_key?:string|null; report_state?:string|null; error_code?:string|null; conclusion?:string|null;
 };
 export type ResearchPage<T=Job> = {items:T[]; total:number; modes:string[]; errors?:string[]; has_more:boolean};
@@ -40,6 +41,16 @@ export function ResearchNextAction({code,hint}:{code?:string|null;hint?:string|n
       text="先查看原模型回执。调用失败无法证明策略无效。"; break;
   }
   return <p className="text-sm text-ink-secondary">{qtr(hint,text)}</p>;
+}
+
+function jobOutcome(item:Job) {
+  if (item.error_code) return formatQuantState(item.error_code);
+  if (item.report_state === "UNAVAILABLE") return qtr("Evidence unavailable", "回放依据不足");
+  if (item.holdout_qualified === false) return qtr("Insufficient holdout evidence", "留出证据不足");
+  if (item.holdout_qualified === true) return qtr("Holdout coverage met", "留出数据覆盖达标");
+  if (item.training_state === "REJECTED") return qtr("Training rejected", "训练未通过");
+  if (item.training_state === "PASSED") return qtr("Training passed", "训练通过，独立验证另查");
+  return formatQuantState(item.report_state || item.conclusion || item.topic_key || "查看步骤与证据");
 }
 
 export function ResearchRows({data,nav}:{data?:ResearchPage;nav:ResearchNavigation}) {
@@ -89,7 +100,7 @@ export function ResearchRows({data,nav}:{data?:ResearchPage;nav:ResearchNavigati
       <span><strong>{item.symbol || item.kind} · {formatQuantState(item.research_mode || item.kind || item.topic_key || "—")}</strong>
         <b data-alert={item.state==="FAILED"}>{formatQuantState(item.state)}</b></span>
       <time>{new Date(item.created_at).toLocaleString(undefined,{hour12:false})}</time>
-      <small title={item.error_code??undefined}>{formatQuantState(item.error_code||item.report_state||item.conclusion||item.topic_key||"查看步骤与证据")}</small>
+      <small title={item.error_code??undefined}>{jobOutcome(item)}</small>
     </button>)}
     {data && !data.items.length && <p className="p-3">没有符合条件的研究记录。</p>}
     {data && data.total>nav.pageSize && pages}

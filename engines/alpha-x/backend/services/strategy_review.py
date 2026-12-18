@@ -390,7 +390,7 @@ def equity_readiness(owner, account, version_id):
             'approval_scope': 'RESEARCH', 'orders_authorized': False, 'metrics': evidence['metrics'],
             'live_admission': live,
             'math_evidence': summary(report or {}), 'holdout_math_evidence': summary(holdout or {}),
-            'holdout': {key: holdout.get(key) for key in ('state', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
+            'holdout': {key: holdout.get(key) for key in ('state', 'reason', 'out_of_sample', 'qualified', 'windows')} if holdout else None,
             'replay': {key: report.get(key) for key in ('state', 'dataset_hash', 'cost_model_hash', 'windows',
                        'out_of_sample', 'funding_coverage_verified', 'corporate_action_evidence',
                        'baseline', 'benchmark_baseline', 'quote_conversion')} if report else None}

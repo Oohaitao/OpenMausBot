@@ -108,6 +108,9 @@ def summary(report):
         return None
     return {**{k: v for k, v in evidence.items() if k not in ('returns', 'closes', 'members')},
             'reason': evidence.get('reason') if evidence else 'LEGACY_REPORT',
+            'qualified': report.get('qualified'), 'qualification_blockers': report.get('qualification_blockers') or [],
+            'causal_coverage': report.get('causal_coverage'), 'evaluator_version': report.get('evaluator_version'),
+            'validation_plan_hash': proof.get('validation_plan_hash'),
             'funding_evidence': funding_evidence(report, segment) if segment else None,
             'funding_basis': report.get('funding_status') or ((report.get('cost_evidence') or {}).get('funding_coverage') or {}).get('status'),
             'funding_valuation': segment.get('funding_valuation'),

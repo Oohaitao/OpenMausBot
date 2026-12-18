@@ -197,7 +197,9 @@ def list_research_jobs(owner_id, account_id, *, limit=30, offset=0, summary=Fals
             result->'report'->'funding_status' AS funding_status,
             result->'reflection_input'->>'question' AS question""" if overview else ''
         rows = connection.execute(text(f'''
-            SELECT {JOB_FIELDS} {extra}, request->>'topic_key' AS topic_key, result->'report'->>'state' AS report_state
+            SELECT {JOB_FIELDS} {extra}, request->>'topic_key' AS topic_key, result->'report'->>'state' AS report_state,
+                   result->'report'->'qualified' AS holdout_qualified,
+                   result->'report'->'train_gate'->>'state' AS training_state
             FROM adaptive_strategy_research_jobs WHERE {condition}
             ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset
         '''), params).mappings().all()

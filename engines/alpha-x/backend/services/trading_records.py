@@ -568,7 +568,7 @@ def _detail(conn,owner,account,market,row):
             next_check = conn.execute(text('''
                 SELECT x.id,x.window_start,x.window_end,
                        coalesce(j.state,CASE WHEN x.window_end<=extract(epoch from now()) THEN 'DUE' ELSE 'PENDING' END) AS state,
-                       j.id AS job_id, j.report_state, j.unavailable_reason,
+                       j.id AS job_id, j.report_state, j.unavailable_reason, j.holdout_report,
                        x.payload->>'training_dataset_hash' AS training_dataset_hash,
                        coalesce(x.payload->>'cost_model_hash',x.payload->>'training_cost_model_hash') AS cost_model_hash,
                        x.payload->>'training_cutoff' AS training_cutoff,
@@ -576,7 +576,7 @@ def _detail(conn,owner,account,market,row):
                        x.payload->>'reserved_at' AS reserved_at
                 FROM adaptive_validation_exposures x
                 LEFT JOIN LATERAL (
-                    SELECT id,state,result #>> '{report,state}' AS report_state,
+                    SELECT id,state,result #>> '{report,state}' AS report_state,result->'report' AS holdout_report,
                            coalesce(result #>> '{report,holdout_unavailable}',result #>> '{report,reason}',error_code) AS unavailable_reason
                     FROM adaptive_strategy_research_jobs WHERE owner_id=x.owner_id AND account_id=:account
                       AND result #>> '{holdout,holdout_id}'=x.id
@@ -587,7 +587,9 @@ def _detail(conn,owner,account,market,row):
                 ORDER BY x.window_start DESC,x.id DESC LIMIT 1
             '''),dict(owner=owner,version=strategy,account=account,
                        reasons=[EQUITY_RESERVATION,REFLECTION_RESERVATION])).mappings().first()
-            research['holdout']=dict(next_check) if next_check else None
+            research['holdout'] = dict(next_check) if next_check else None
+            if next_check:
+                research['holdout_math_evidence'] = research_summary(research['holdout'].pop('holdout_report') or {})
             admission = conn.execute(text('''
                 SELECT state,updated_at FROM adaptive_execution_admissions
                 WHERE account_id=:account AND strategy_version_id=:version ORDER BY updated_at DESC LIMIT 1
