@@ -206,9 +206,11 @@ def pool_diagnostics(pool):
         summary = {key: item.get(key) for key in (
             'strategy_version_id', 'definition_hash', 'evaluation_id', 'signal_id', 'signal_timeframe', 'signal_closed_at', 'signal_valid_until',
             'factor_evidence_hash', 'eligibility', 'readiness', 'eligibility_reasons', 'readiness_reasons')}
-        summary.update(direction=(item.get('definition') or {}).get('direction'), missing=missing,
+        definition = item.get('definition') or {}
+        summary.update(name=definition.get('name'), direction=definition.get('direction'),
+                       factor_requirements=definition.get('factor_requirements'), missing=missing,
                        groups=sorted(groups), factors=[{key: fact.get(key) for key in (
-                           'name', 'period', 'unit', 'source_bar_closed_at', 'available_at', 'factor_value_id',
+                           'name', 'period', 'value', 'unit', 'source_bar_closed_at', 'available_at', 'factor_value_id',
                            'definition_hash')} for fact in evidence.get('factors', [])])
         candidates.append(summary)
     return {**{key: pool.get(key) for key in ('pool_hash', 'ready_ids', 'matching_timeframe',

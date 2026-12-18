@@ -9,7 +9,7 @@ import { quantHref } from "./location";
 import { useQuantParams, useRecordPage } from "./record-navigation";
 import { QuantMarketToggle, QuantPagination, formatQuantState, qtr } from "./quant-ui";
 import { MarketProfileDialog, roleLabel, type ProfileSnapshot, type ProfileRole } from "./MarketProfilePanel";
-import { MarketEvidence, EvidenceFields, type MarketInput } from "./MarketEvidence";
+import { MarketEvidence, EvidenceFields, evidenceRows, type MarketInput } from "./MarketEvidence";
 
 const accountsList = ["accounts"] as const;
 const recordList = ["items"] as const;
@@ -29,11 +29,22 @@ type Attempt = MarketInput & {
     actual_model?:string; omitted_stale_liquidation?:boolean; timing?:{limitResetsAt?:number};
     usage?:{input_tokens?:number;output_tokens?:number;cached_input_tokens?:number}};
 };
+type FactorKey = {period:string;name:string};
+type FactorRule = FactorKey & {op:string;value?:number;upper?:number;required?:boolean};
+type CandidateDefinition = {name?:string;factor_requirements?:FactorRule[]};
+type EvidenceList<T> = T[] | {columns:string[];data:unknown[][]};
+type CandidateFactors = {
+  factors?:EvidenceList<FactorKey & {value?:number;unit?:string;source_bar_closed_at?:number;available_at?:number}>;
+  missing?:EvidenceList<FactorKey & {reason?:string}>;
+};
+type Candidate = CandidateDefinition & CandidateFactors & {
+  strategy_version_id:string; signal_timeframe?:string; eligibility_reasons?:string[];readiness_reasons?:string[];
+  eligibility?:boolean; readiness?:boolean; definition?:CandidateDefinition; factor_evidence?:CandidateFactors;
+};
+type Pool = {candidates?:EvidenceList<Candidate>;market_asof?:number};
 type Detail = {record:Row; attempts:Attempt[];
-  screening_evidence?:Fields & {
+  screening_evidence?:Fields & Pool & {
     market_check?:{coverage?:Record<string,{actual_count:number;requested_count:number}>;quality?:{block_new_trade?:boolean}};
-    candidates?:Array<{strategy_version_id:string; signal_timeframe?:string; missing?:Array<{name:string;period:string}>;
-      eligibility_reasons?:string[];readiness_reasons?:string[]}>;
   };
   events:{id:string;event_key:string;event_type:string;occurred_at:number;data:Fields}[];
   orders:Array<Fields & {state:string;direct:boolean;quantity?:string; native_fill_ledger?:{status?:string;funding_coverage?:string};
@@ -229,6 +240,45 @@ function EvidenceSection({title,children}:{title:string;children:ReactNode}) {
   return <section className="qr-section"><h3>{title}</h3>{children}</section>;
 }
 
+function factorCondition(rule:FactorRule) {
+  const operators:Record<string,string> = {gt:">",gte:"≥",lt:"<",lte:"≤"};
+  if (rule.op === "between") return "["+rule.value+", "+rule.upper+"]";
+  if (rule.op === "exists") return "需要有效值";
+  return (operators[rule.op]??rule.op)+" "+rule.value;
+}
+
+function CandidateInputs({pool,versionLink,fold=false}:{pool?:Pool;versionLink:string;fold?:boolean}) {
+  const candidates=evidenceRows(pool?.candidates);
+  if (!candidates.length) return null;
+  const items=candidates.map((item,i)=>{
+    const definition=item.definition??item;
+    const data=item.factor_evidence??item;
+    const reasons=[...(item.eligibility_reasons??[]),...(item.readiness_reasons??[])];
+    const ready=item.eligibility && item.readiness;
+    return <div key={item.strategy_version_id} className="qr-conclusion">
+      <p><b>{definition.name??"候选 "+(i+1)}</b></p>
+      <p>{reasons.length ? reasons.map(formatQuantState).join(" · ") : ready ? "通过候选筛选" : "未记录筛选原因"}</p>
+      {definition.factor_requirements?.map((rule,j)=><p key={j}>
+        {rule.required===false?"可选":"要求"} · {rule.period} {rule.name} {factorCondition(rule)}
+      </p>)}
+      {evidenceRows(data.factors).map((factor,j)=><div key={j}>
+        <p>当时 · {factor.period} {factor.name} {factor.value??"数值未记录"} {factor.unit||"单位未记录"}</p>
+        <p className="qr-muted">闭合 {factor.source_bar_closed_at?clock(factor.source_bar_closed_at):"未记录"}
+          {" · "}可用 {factor.available_at?clock(factor.available_at):"未记录"}</p>
+        {factor.available_at!=null && pool?.market_asof!=null && factor.available_at>pool.market_asof &&
+          <p className="qr-warn">晚于筛选时点，不能作为当时依据。</p>}
+      </div>)}
+      {evidenceRows(data.missing).map((m,j)=><p key={j} className="qr-warn">
+        缺少 {m.period} {m.name}{m.reason && m.reason!=="MISSING_REQUIRED_FACTOR" && " · "+formatQuantState(m.reason)}
+      </p>)}
+      <a className="qr-link" href={versionLink+"&version_id="+encodeURIComponent(item.strategy_version_id)}>
+        候选 {i+1} · {item.signal_timeframe??"信号周期未记录"} · 查看原策略版本
+      </a>
+    </div>;
+  });
+  return fold ? <details className="qr-evidence"><summary>候选条件与当时因子 · {items.length} 个</summary>{items}</details> : items;
+}
+
 function ScreeningEvidence({detail, versionLink}:{detail:Detail; versionLink:string}) {
   const {record, screening_evidence:evidence} = detail;
   const pool = record.screening;
@@ -243,16 +293,7 @@ function ScreeningEvidence({detail, versionLink}:{detail:Detail; versionLink:str
     {check?.quality?.block_new_trade && <p>当时的行情质量不支持新开仓。</p>}
     <p>{pool.capital_status === "AVAILABLE" ? "当时的账户账本有可用资金。" : pool.capital_status === "NO_FREE_CAPITAL"
       ? "当时可用资金不足。" : "当时的资金状态未核实。"}</p>
-    {evidence?.candidates?.map((item,i)=>{
-      const missing = item.missing?.map(f=>f.period+" "+f.name);
-      const reasons = [...(item.eligibility_reasons??[]),...(item.readiness_reasons??[])];
-      return <div key={item.strategy_version_id} className="qr-conclusion">
-        <a className="qr-link" href={versionLink+"&version_id="+encodeURIComponent(item.strategy_version_id)}>
-          候选 {i+1} · {item.signal_timeframe} · 查看原策略版本
-        </a>
-        <p>{missing?.length ? "缺少 " + missing.join("、") : reasons.length ? reasons.map(formatQuantState).join(" · ") : "未记录排除原因"}</p>
-      </div>;
-    })}
+    <CandidateInputs pool={evidence} versionLink={versionLink}/>
     <EvidenceFields data={evidence} title="筛选时间、信号、因子和候选池原始依据"/>
   </EvidenceSection>;
 }
@@ -328,7 +369,8 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
           <EvidenceFields data={attempt.input.evidence_requests} title="申请补充的证据"/>
           <EvidenceFields data={attempt.input.evidence_responses ?? attempt.input.supplement_summary} title="同一快照的补充结果与缺口"/>
           <EvidenceFields data={attempt.input.factor_evidence} title="因子证据与可用时间"/>
-          <EvidenceFields data={attempt.input.entry_candidate_pool} title="候选策略与排除原因"/>
+          <CandidateInputs key={attempt.id} pool={attempt.input.entry_candidate_pool as Pool|undefined} versionLink={lab("approval")} fold/>
+          <EvidenceFields data={attempt.input.entry_candidate_pool} title="候选池原始记录"/>
           <EvidenceFields data={attempt.input.signal} title="信号"/>
           <EvidenceFields data={attempt.input.candidate} title="候选动作"/>
           <EvidenceFields data={attempt.input.memory} title="本次提供的记忆"/>

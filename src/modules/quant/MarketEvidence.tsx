@@ -48,8 +48,9 @@ const labels: Record<string,string[]> = {
   "summary.timeframes":["timeframe_summary"],"summary.volatility":["volatility_summary"]
 };
 
-function rowsOf(frame:Frame):Fields[] {
-  return frame.candles ?? (frame.data??[]).map(row=>Object.fromEntries((frame.columns??[]).map((key,i)=>[key,row[i]])));
+export function evidenceRows<T = Fields>(data:T[]|FieldTable|undefined):T[] {
+  if (Array.isArray(data)) return data;
+  return (data?.data??[]).map(row=>Object.fromEntries((data?.columns??[]).map((key,i)=>[key,row[i]])) as T);
 }
 const display = (key:string,value:unknown) => {
   if (value==null||value==="") return "未记录";
@@ -91,11 +92,11 @@ export function EvidenceFields({title,data,open=false}:{title?:string;data:unkno
 const frameSeconds: Record<string,number> = {"1m":60,"3m":180,"15m":900,"1h":3600,"4h":14400,"1d":86400};
 
 function Bars({period,frame}:{period:string;frame:Frame}) {
-  const rows=rowsOf(frame);
+  const rows=frame.candles ?? evidenceRows(frame);
   const [count,setCount]=useState(10);
   const width=frameSeconds[period];
   const keys=frame.columns ?? Object.keys(rows[0]??{});
-  const gaps=Array.isArray(frame.gaps)?frame.gaps:rowsOf(frame.gaps??{});
+  const gaps=evidenceRows(frame.gaps);
   const columns=[...(width?["open_at","close_at"]:[]),...keys.filter(k=>!width || !["ts","timestamp"].includes(k)),
     ...(gaps.length?["missing_kline_minutes","missing_flow_minutes"]:[])];
   const visible=rows.slice(-count).reverse().map(row=>{
@@ -126,7 +127,7 @@ function summarize({role,market,selection}:MarketInput):ProfileSnapshot {
   extract(market);extract(market.market??{});extract(market.realtime??{});
   const counts:Record<string,number>={};
   for(const [period,frame] of Object.entries(market.timeframes??{})){
-    const rows=rowsOf(frame);
+    const rows=frame.candles ?? evidenceRows(frame);
     counts[period]=rows.length;
     rows.forEach(extract);
   }
@@ -160,7 +161,7 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
   useEffect(()=>{if(autoEdit && onEdit) onEdit(snapshot);},[autoEdit]);
   const pool=attempt.input.entry_candidate_pool as Fields|undefined;
   const factorSet=(attempt.input.factor_evidence??pool?.factor_evidence) as {factors?:Fields[]|FieldTable}|undefined;
-  const factors=Array.isArray(factorSet?.factors)?factorSet.factors:rowsOf(factorSet?.factors??{});
+  const factors=evidenceRows(factorSet?.factors);
   const references=new Set(Array.isArray(attempt.output?.supporting_evidence)?attempt.output.supporting_evidence:[]);
   const elapsed=freshness?.age_seconds;
   return <section className="qr-section">

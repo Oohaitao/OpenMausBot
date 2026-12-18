@@ -258,7 +258,7 @@ def _summary(row, risks, pools):
                                     'counts': counts, 'missing': missing, 'as_of': payload.get('market_asof'),
                                     'capital_status': payload.get('capital_status')}
                 row['screening_evidence'] = _pick(payload, 'pool_event_id pool_available_at pool_hash candidates '
-                    'matching_timeframe configuration_revision snapshot_id market_fingerprint market_check portfolio_hash')
+                    'market_asof matching_timeframe configuration_revision snapshot_id market_fingerprint market_check portfolio_hash')
     if any(a['status']=='failed' for a in attempts):
         flags.add('failed')
     decisions = [a for a in attempts if a['role']=='decision' and a['status']=='completed']
