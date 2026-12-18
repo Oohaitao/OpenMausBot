@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<title>交易记录与因子策略实验室 · OpenMausBot</title>
+<style>
+:root{color-scheme:light;--ink:#17181c;--sub:#54565e;--paper:#fff;--wash:#f7f7f8;--line:#dedee3;--strong:#a5a6ac;--blue:#002fa7;--bluewash:#eef2fe;--space:clamp(18px,3.5vw,68px);font-family:"Helvetica Neue",Helvetica,Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--paper);font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:rgba(0,47,167,.09)}
+*{box-sizing:border-box}
+body,ul,ol,p,h1,h2,h3,dl,dt,dd{margin:0;padding:0}
+body{font-size:.9375rem;line-height:1.55;padding-bottom:env(safe-area-inset-bottom)}
+a,button,select,summary{color:inherit;cursor:pointer;touch-action:manipulation;text-decoration:none}
+button,select,input{font:inherit;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:4px;min-width:0;min-height:44px;padding:0 12px}
+input::placeholder{color:#65666d}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px;z-index:2}
+:where(input,select):focus-visible{outline-offset:0}
+a:hover,summary:hover,button:hover:not(:disabled){color:var(--blue)}
+:where(a,button,select,summary):active{background:var(--bluewash)}
+button:disabled{color:var(--strong);cursor:default}
+a,span,div,li,article,section,main,header,nav,fieldset,aside,form,label{min-width:0}
+h1,h2,h3{line-height:1.3;text-wrap:balance;scroll-margin-top:12px}
+h1{font-size:clamp(1.625rem,2.3vw,2.25rem);letter-spacing:-.045em}
+h2{font-size:1.3rem;letter-spacing:-.03em}
+h3{font-size:.975rem}
+svg{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.shell{max-width:1680px;margin:0 auto;padding-inline:max(var(--space),env(safe-area-inset-left)) max(var(--space),env(safe-area-inset-right))}
+.skip{position:absolute;transform:translateY(-140%);padding:10px 24px;background:var(--paper);z-index:9}
+.skip:focus{transform:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mast{border-bottom:1px solid var(--line)}
+.top,.brand,.nav,.nav a,.flag,.flex,.pagebar,.pages,.subhead,.mini,.inline,.sidehead,.facts,.links,.jump,.provenance{display:flex;align-items:center;gap:8px}
+.top{min-height:64px;gap:clamp(24px,5vw,96px)}
+.brand{font-weight:700;font-size:1.22rem;letter-spacing:-.05em;white-space:nowrap}
+.brand svg{width:30px;height:30px;color:var(--blue)}
+.nav{gap:clamp(16px,2.6vw,42px);align-self:stretch}
+.nav a{position:relative;font-weight:500;white-space:nowrap;min-height:48px}
+.nav a[aria-current]{font-weight:650;color:var(--blue)}
+.nav a[aria-current]:after{content:"";height:3px;position:absolute;bottom:-1px;inset-inline:0;background:var(--blue)}
+.flag{margin-left:auto;color:var(--sub);font-size:.8125rem;white-space:nowrap}
+.flag svg,.mini svg,.inline svg,.jump svg,.pages svg,.subhead svg{width:16px;height:16px}
+.subhead{justify-content:space-between;flex-wrap:wrap;margin:20px 0 16px;gap:12px 24px}
+.subhead p{font-size:.875rem;color:var(--sub);margin-top:5px}
+.subhead .period{align-self:flex-end;margin-bottom:3px}
+.period{display:flex;align-items:center;flex-wrap:wrap;font-size:.875rem;gap:6px;color:var(--sub)}
+.period strong{font-weight:550;color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-block:1px solid var(--line);background:var(--wash)}
+.stat{min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;padding:13px clamp(14px,1.7vw,30px);position:relative}
+.stat+.stat{border-left:1px solid var(--line)}.stat:focus-visible{outline-offset:2px}.stat:hover[aria-current]{text-decoration:underline;text-underline-offset:4px}
+.stat span{font-size:.875rem;color:var(--sub)}
+.stat b{font-size:1.9rem;line-height:1.15;font-weight:600;letter-spacing:-.04em}
+.stat svg{position:absolute;right:13px;top:15px;width:16px;height:16px;color:var(--sub)}
+.stat:hover{background:var(--bluewash)}
+.stat[aria-current]{background:var(--blue);color:white}
+.stat[aria-current] :is(span,svg){color:white}
+.stat[aria-current] svg{top:auto;bottom:16px;right:16px;width:20px;height:20px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:16px 0 14px}
+.find{position:relative;flex:1 1 252px;max-width:430px}
+.find svg{position:absolute;left:12px;top:13px;color:var(--sub)}
+.find input{width:100%;padding-left:38px}
+.toolbar :is(input,select){font-size:.875rem}
+.toolbar select{width:100%;padding-right:6px}
+.toolbar label:not(.find){max-width:100%}.toggleFilters,.activeFilters{display:none}.filterFields{display:contents}.find input{padding-right:64px}.find button{position:absolute;right:0;top:0;border:0;background:transparent;color:var(--blue);border-left:1px solid var(--line);font-size:.875rem}.find button:hover{background:var(--bluewash)}
+.clear,.jump,.subtle,.inline{color:var(--blue);font-weight:550;font-size:.875rem}
+.clear,.jump,.inline{display:inline-flex;align-items:center;min-height:44px}
+.clear{padding-inline:7px}
+.clear:hover,.jump:hover,.links a:hover,.inline:hover{text-decoration:underline;text-underline-offset:4px}
+.mini{font-size:.8125rem;color:var(--sub);flex-wrap:wrap}
+.toolbar .mini{margin-left:auto;min-height:44px}
+.board{display:grid;grid-template-columns:minmax(0,1.34fr) minmax(400px,1fr);gap:clamp(18px,2vw,36px);align-items:start;border-top:2px solid var(--ink)}
+.heading,.item{display:grid;grid-template-columns:1.18fr .94fr 1.33fr .68fr 16px;column-gap:8px;align-items:center;padding-inline:14px}
+.lab .heading,.lab .item{grid-template-columns:1.3fr .95fr 1.22fr .9fr 16px}
+.heading{font-size:.8125rem;color:var(--sub);background:var(--wash);min-height:39px;border-bottom:1px solid var(--line)}
+.items{list-style:none}
+.item{min-height:51px;padding-block:6px;font-size:.905rem;border-bottom:1px solid var(--line);position:relative;overflow-wrap:anywhere}
+.item b{font-weight:580}
+.item:hover{background:var(--wash)}
+.item[aria-current]{background:var(--bluewash);color:var(--blue)}
+.item[aria-current]:before{content:"";background:var(--blue);width:3px;position:absolute;inset:0 auto 0 0}
+.item svg{width:16px;height:16px;color:var(--sub)}
+.item[aria-current] svg{color:var(--blue)}
+.item small{display:block;color:var(--sub);font-size:.775rem;line-height:1.4}
+.item .datum{font-weight:550}
+.tag{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.tag:before{content:"";display:block;width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor;flex-shrink:0}
+.tag.check{color:var(--blue);font-weight:650}
+.tag.check:before{background:currentColor;border-radius:1px}
+.tag.done:before{background:currentColor}
+.pagebar{justify-content:space-between;flex-wrap:wrap;padding:10px 0;font-size:.8125rem;color:var(--sub)}
+.pagebar label{display:inline-flex;align-items:center;gap:6px}
+.pagebar select{font-size:inherit;padding-inline:7px}
+.pages{gap:6px}
+.pages a,.pages button{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;border:1px solid var(--line);border-radius:4px;padding:0}
+.pages a:hover{background:var(--bluewash);border-color:var(--blue)}
+.pages label{color:var(--ink);padding:0 2px}
+.pages label input{padding:0 5px;width:3.1rem;min-width:44px;text-align:center;appearance:textfield}
+.pages input::-webkit-inner-spin-button,.pages input::-webkit-outer-spin-button{appearance:none}
+.side{border-left:1px solid var(--line);padding:10px 0 0 clamp(18px,1.9vw,32px);overflow-wrap:anywhere}
+.sidehead{min-height:44px;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px}
+.sidehead .mini a{color:var(--blue);font-weight:600;padding-inline:6px;display:inline-flex;gap:4px;align-items:center;min-height:44px}.sidehead .mini a:hover{text-decoration:underline}.sidehead .mini{font-size:.875rem;letter-spacing:.02em}.item,.sidehead{scroll-margin-top:12px}
+.sidehead .pages a,.sidehead .pages button{border:none;background:var(--wash)}
+.sidehead .pages a:hover{background:var(--bluewash)}
+.lead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.lead .tag{font-size:.875rem}
+.verdict{padding:12px 14px;background:var(--bluewash);border-left:3px solid var(--blue);font-size:.95rem;line-height:1.7;margin:12px 0 16px}
+.verdict strong{color:var(--blue);margin-right:6px}
+.summary{font-size:.91rem;line-height:1.65;margin:0 0 14px;text-wrap:pretty}.summary b{font-weight:600}.recall{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;font-size:.88rem;padding:6px 0}.morepage{justify-content:space-between;margin-block:8px;font-size:.85rem}.morepage a{gap:6px;min-height:44px;padding:0 12px;background:var(--wash);border-radius:4px}.morepage a:hover{background:var(--bluewash)}.block{padding:14px 0;border-top:1px solid var(--line)}
+.block p{font-size:.89rem;line-height:1.75}
+.block h3{margin-bottom:8px;display:flex;gap:8px;align-items:center}
+.block h3 em{color:var(--blue);font-style:normal;font-size:.8125rem;font-weight:700}
+.block>p+p{margin-top:8px}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 18px;font-size:.88rem;line-height:1.6}
+.kv dt,.muted,.provenance{color:var(--sub)}
+.kv dd{font-weight:480}
+.kv+p,.block p+.kv{margin-top:10px}
+.links{flex-wrap:wrap;gap:4px 10px}
+.links a{font-size:.85rem;color:var(--blue);min-height:44px;display:inline-flex;align-items:center;gap:5px;background:var(--wash);border-radius:4px;padding:6px 9px}
+.links a:hover{background:var(--bluewash)}
+.links svg{width:15px;height:15px}
+summary{min-height:44px;padding:9px 0;font-size:.88rem;font-weight:550}
+details p{font-size:.89rem;margin-bottom:8px}
+.steps{list-style:none}
+.steps li{padding:9px 0;border-bottom:1px solid var(--line);font-size:.86rem}
+.steps li .flex{flex-wrap:wrap;justify-content:space-between}
+.steps li small{font-size:.8rem;display:block;color:var(--sub);margin-top:4px}
+.provenance{font-size:.8rem;gap:8px;align-items:flex-start;padding:18px 0 28px;margin-top:20px;border-top:1px solid var(--line)}
+.provenance svg{margin-top:2px;width:16px;height:16px}
+.empty{padding:38px 18px;border-top:2px solid var(--ink);background:var(--wash)}
+.empty p{color:var(--sub);margin-top:8px}
+.back{display:none}
+@media(min-width:1180px){.board{grid-template-columns:minmax(0,1.36fr) minmax(420px,1fr)}.item{min-height:51px}}
+@media(max-width:1140px){.heading,.item,.lab .heading,.lab .item{padding-inline:10px;column-gap:6px;font-size:.83rem}.top{gap:32px}.toolbar .mini{margin-left:0}.stat svg{display:none}}
+@media(max-width:980px){
+ :root{--space:20px}.board{display:block}.side{display:none;border-left:0;padding:12px 0 0}
+ .hasDetail .side{display:block}.hasDetail :is(.listing,.toolbar,.stats,.subhead){display:none}.hasDetail .board{border:0}
+ .back{display:inline-flex;align-items:center;gap:3px;font-size:.9rem;color:var(--blue);min-height:44px}
+ .hasDetail .sidehead .mini{flex:1 0 100%;order:3}.top{gap:24px}.brand{font-size:1.15rem}.nav{gap:22px}
+ .item,.lab .item{font-size:.935rem}.subhead{margin-block:18px 14px}.stats .stat{padding:12px}.stat b{font-size:1.7rem}
+}
+@media(max-width:760px){
+ .top{flex-wrap:wrap;gap:0;padding-top:10px}.brand{font-size:1.1rem}.brand svg{width:25px;height:25px}.nav{order:3;width:100%;gap:22px}
+ .flag{font-size:.775rem}.nav a{font-size:.895rem}.subhead{gap:6px}.period{font-size:.81rem}.subhead p{margin-top:4px}
+ .toolbar{gap:8px;margin:12px 0}.find{flex:1 1 150px;max-width:none}
+ .toggleFilters{display:inline-flex;gap:5px;align-items:center;font-size:.89rem;padding-inline:10px;background:var(--wash)}
+ .toggleFilters svg{width:15px;height:15px}.toolbar .filterFields{display:none}.toolbar.open .filterFields{display:flex;flex-wrap:wrap;width:100%;gap:8px}
+ .activeFilters{display:flex;align-items:center;gap:8px;width:100%;font-size:.81rem;color:var(--blue);overflow-wrap:anywhere;justify-content:space-between}
+ .activeFilters a{flex-shrink:0}.toolbar .filterFields>.clear{display:none}
+ .pagebar{gap:6px;padding:7px 0}.pagebar>span{width:100%}.pagebar .pages{margin-left:auto}
+ .side .summary{font-size:.94rem}.lab .item span small{display:inline-flex;gap:6px;margin-left:6px}.lab .item .datum{font-weight:500}.toolbar>.inline{flex-basis:100%}.toolbar .find input,.toolbar select{font-size:1rem}
+ .toolbar label:not(.find){flex:1 1 36%}.toolbar .mini{display:none}.clear{font-size:.85rem;padding:0 4px}
+ .stat span{font-size:.8rem}.stats .stat{padding:10px 9px}.stat b{font-size:1.45rem}
+ .heading,.lab .heading{display:none}
+ .toolbar.open .toggleFilters{background:var(--bluewash);color:var(--blue)}
+ .toolbar.open .toggleFilters svg{transform:rotate(180deg)}
+ .item[aria-current]:before{display:none}.item[aria-current]{background:inherit;color:inherit}
+ .filters-text{font-size:.8rem}
+ .sidehead .mini{justify-content:space-between}.item,.lab .item{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 16px;gap:3px 10px;min-height:72px;padding:10px}
+ .item>:nth-child(3){grid-area:1/2;font-weight:600}.item>:nth-child(4){grid-area:2/2}.item>svg{grid-area:1/3/3/4}
+ .item>:nth-child(2),.item>:nth-child(4){font-size:.84rem;color:var(--sub)}
+ .item small{display:inline-block;margin-left:6px}
+ .pagebar{font-size:.8rem}.pagebar>span{width:auto;font-size:.78rem}.pagebar>span .hideSmall{display:none}.pagebar{gap:6px}.pagebar .pages{gap:4px}.pagebar .pages input{padding:0 2px;width:44px}.pagebar select{padding:0 4px}.toolbar .find input{padding-right:60px}
+ .sidehead{margin-bottom:6px}.pagebar label{gap:4px}
+}
+@media(max-width:570px){
+ :root{--space:15px}.stats{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .stats .stat{grid-column:span 2;gap:4px;padding:9px 10px}.stats .stat:nth-child(n+4){grid-column:span 3;border-top:1px solid var(--line);flex-direction:row;align-items:center;justify-content:space-between}
+ .stats .stat:nth-child(4){border-left:none}.stat:nth-child(n+4) b{font-size:1.18rem}.stat span{font-size:.8rem}
+ .toolbar label:not(.find){flex:1 1 32%}.flag svg{display:none}.kv{gap:6px 11px}.subhead p{font-size:.82rem}
+}
+@media(max-width:480px){.pagebar>span{width:100%}.pagebar .pages{margin-left:auto}}
+@media(max-width:380px){:root{--space:12px}.top .brand{font-size:1rem}.nav{gap:18px}.nav a{font-size:.86rem}.stat span{font-size:.77rem}.period{font-size:.775rem}.item small,.lab .item span small{margin-left:3px}.pagebar{gap:6px}.pagebar .pages{gap:4px}.item,.lab .item{font-size:.88rem}.toolbar label:not(.find){flex:1 1 40%}.toolbar .clear{min-height:44px}}
+@media(pointer:fine){html{overscroll-behavior:none}}
+@media(prefers-reduced-motion:no-preference){.item,.stat,.nav a,.links a{transition:background-color .13s,color .13s}}
+@media print{.nav,.toolbar,.pages,.pagebar,.back,.listing,.stats{display:none}.board,.side{display:block;border:0}.side{padding:0}.mast{margin-bottom:10px}.shell{padding:0}details{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main" id="skip">跳至内容</a>
+<header class="mast"><div class="shell top">
+  <div class="brand" translate="no"><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" stroke="none" d="M1 1h30v30H1z"/><path stroke="white" stroke-width="2.3" d="M7 23V10l9 10 9-10v13M7 8l9 10 9-10"/></svg>OpenMausBot</div>
+  <nav aria-label="业务视图" class="nav" id="nav"></nav>
+  <div class="flag" id="flag"></div>
+</div></header>
+<main id="main" class="shell" tabindex="-1"></main>
+<div class="sr" id="announce" aria-live="polite"></div>
+<script>
+'use strict';
+// 公开示例只演示交互。时间、编号和关联均为示意，未嵌入家庭环境的逐条记录。
+const isSnapshot=false;
+function examples(){
+ const out=[],start=Date.parse("2026-01-10T08:00:00+08:00")/1000;
+ const id=(p,i)=>p+String(i+1).padStart(3,'0');
+ const cases=['capital','risk','unconfirmed','failed','analysis','none','unsupported','capital','prior','shift','risk','capital'];
+ for(let i=0;i<60;i++){
+  const t=start+i*180,k=cases[(59-i)%cases.length],hasDecision=['capital','risk','unconfirmed','unsupported','shift'].includes(k),proposal=['risk','unconfirmed','unsupported'].includes(k);
+  const row={id:id('T',i),t,k,m:'C',sym:'BTC',links:[],tries:[]};
+  if(!['analysis','unconfirmed','shift'].includes(k)){row.ev=t+42;row.orders=0}
+  if(k==='prior'){row.peer=id('T',i+1);row.ev+=180}
+  else if(k==='shift'){row.peer=id('T',i-1);row.matched=t+42}
+  if(k!=='prior'&&k!=='analysis'){
+   Object.assign(row,{asof:t+2,pool:5,ready:2,summary:'示例分析比较了两个候选版本，保留可用证据交给决策步骤。',action:'CREATE',selected:k!=='none',compared:2,refs:2,snap:true,rules:true});
+   row.tries.push(['a',t+3,'ok',1100,null,null])
+  }
+  if(hasDecision){
+   Object.assign(row,{plan:proposal?'PROPOSE_ENTRY':'WAIT',capital:false,mem:1,fc:1,missing:0,allowed:true,f:['演示因子','3m','0.25','比值',t,t+1],links:[id('P',i%10)]});
+   row.tries.push(['d',t+20,'ok',1200,null,null]);
+   if(proposal)Object.assign(row,{kind:k==='unsupported'?'market_or_limit':'market',direction:'long'});
+   row.why=proposal?'示例中提出了入场意向，仍需独立检查风险。':'示例中缺少资金快照，暂时等待。';
+  }
+  if(k==='failed')row.tries.push(['d',t+10,'professional_usage_limit',null,null,null]);
+  if(k==='analysis')row.tries.push(['a',t+2,'http_409',null,null,null]);
+  out.push(row)
+ }
+ for(let i=0;i<32;i++){
+  const m=i%4===3?'U':'C',t=start-(32-i)*3600,fail=i%5===1;
+  const job={id:id('J',i),m,t,k:fail?'FAILED':'COMPLETED',sym:m==='U'?'NVDAUSDT':'BTC',mode:i%3?'AI_PYTHON':'AI_DSL',err:fail?'RESEARCH_NO_PROGRESS':null,a:t-7*86400,b:t-60,fee:true,slip:true,steps:[],links:[]};
+  for(let n=0;n<8;n++)job.steps.push([n+1,['DATA_FREEZE','HYPOTHESIS','SCREEN','MODEL_DISPATCH','MODEL_RECEIPT','PYTHON_RESEARCH','INTERPRET','DISTILL'][n],fail&&n===7?'FAILED':'COMPLETED',1,1]);
+  out.push(job);
+  if(i%3)out.push({id:id('X',i),t:t+10,m,k:job.k,dur:2+i/4,err:fail?'PYTHON_INVALID_RESULT':null,co:true,ds:true,links:[job.id]})
+ }
+ for(let i=0;i<14;i++){
+  const m=i<10?'C':'U',t=start-(14-i)*60,job=out.filter(r=>r.id[0]==='J'&&r.m===m&&r.k==='COMPLETED')[i<10?i:i-10];
+  job.links.push(id('P',i));
+  out.push({id:id('P',i),m,t,k:i%2?'APPROVED':'SHADOW_VALIDATED',num:i+1,links:[]},
+   {id:id('V',i),m,t:t+1,k:'SUPPORTED',ind:false,co:true,ds:true,h:true,links:[id('P',i),job.id]},
+   {id:id('R',i),m,t:t+2,k:i%2?'APPROVED':'REJECTED',rounds:2,links:[id('P',i),id('V',i)]})
+ }
+ return out
+}
+const rows=examples();
+
+const path={
+ list:'M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1',lab:'M8 3h8M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M8 14h8',
+ eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 0-6 0a3 3 0 1 0 6 0',
+ time:'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 6v6l4 2',
+ search:'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6',
+ down:'M5 9l7 7 7-7',right:'M9 5l7 7-7 7',left:'M15 5l-7 7 7 7',go:'M5 19L19 5M6 5h13v13',
+ info:'M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0M12 11v6M12 7v.5',
+ first:'M6 4v16M18 5l-7 7 7 7',last:'M18 4v16M6 5l7 7-7 7',tick:'M4 13l5 5L20 6'
+};
+const icon=name=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+path[name]+'"/></svg>';
+const E=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=x=>document.getElementById(x);
+const stamp=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Singapore',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Singapore',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+const time=(t,sec=false)=>t==null?'未记录':(sec?clock:stamp).format(new Date(t*1000));
+const nf=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3});
+const num=n=>n==null?'未知':nf.format(n);
+const yn=(v,y='有',n='无')=>v==null?'未记录':v?y:n;
+const labels={T:'交易记录',J:'研究作业',X:'Python 实验',P:'策略版本',V:'策略验证',R:'策略审批'};
+const names={T:'时段',J:'作业',X:'实验',P:'版本',V:'验证',R:'审批'};
+const stats={capital:'缺资金快照',risk:'风控拒绝',unconfirmed:'提议结果不明',none:'未选策略',unsupported:'方式不支持',failed:'智能体失败',analysis:'分析失败',prior:'记录错位',shift:'回执在上个时段',
+ COMPLETED:'已完成',FAILED:'失败',CANCELLED:'已停止',DRAFT:'草稿',SHADOW_VALIDATED:'观察已验证',APPROVED:'已批准',REJECTED:'已拒绝',REVIEWING:'审核中',SUPPORTED:'同窗支持'};
+const errors={RESEARCH_NO_PROGRESS:'研究未取得进展',RESEARCH_TOKEN_BUDGET_EXCEEDED:'用量超出预算',RESEARCH_MODEL_FAILED:'模型执行失败',RESEARCH_BUDGET_EXHAUSTED:'预算耗尽',QUANT_PROFESSIONAL_FAILED:'专业任务失败',PROFESSIONAL_RESEARCH_SOURCE_MISSING:'未取得研究来源',RESEARCH_CANCELLED:'研究已取消',RESEARCH_MODEL_TIMEOUT:'模型超时',PROFESSIONAL_NATIVE_EXECUTION_FAILED:'本地任务执行失败',QUANT_PROFESSIONAL_HTTP_413:'请求体过大',HIJACKED_BY_LEGACY_CONTAINER:'旧容器接管',RESEARCH_CAPABILITY_INPUT_MISMATCH:'输入与研究能力不匹配',PYTHON_INVALID_RESULT:'实验结果格式无效',PYTHON_PROCESS_FAILED:'实验进程失败',http_409:'请求冲突',http_502:'上游响应异常',network_error:'网络故障',timeout:'超时',circuit_open:'服务暂停',professional_usage_limit:'模型额度耗尽',mausbot_professional_transport_uncertain:'传输结果未确认',mausbot_deadline_exceeded:'超过截止时间',ok:'成功'};
+const stepLabels={DATA_FREEZE:'冻结数据',SCREEN:'筛选',DISTILL:'提炼结论',HYPOTHESIS:'提出假设',PYTHON:'运行代码',INTERPRET:'解释结果',CAPABILITY_REUSE:'复用研究能力',PYTHON_RESEARCH:'Python 研究',RESEARCH_FINISHED:'研究结束',SCRIPT_SOURCE_READY:'脚本就绪',MODEL_DISPATCH:'派发模型任务',SCRIPT_SELECTION:'选择脚本',MODEL_RECEIPT:'模型回执',MODEL_TERMINAL_FAILURE:'模型最终失败',EXPERIMENT_RECEIPT:'实验回执',EXPERIMENT_DISPATCH:'发起实验',REPLAY:'回放',MEMORY:'记忆',ACTION_REJECTED:'动作被拒',COMPARE_BATCH_COMPLETE:'批次比较结束',COMPARE_COMBINATION:'比较组合',RESEARCH_FINISH_REQUESTED:'申请结束研究'};
+const market={C:'加密',U:'美股'};
+const modes={AI_DSL:'规则研究',AI_PYTHON:'Python 研究'};
+const outcomes={capital:'决策返回等待。原请求缺少有效组合资金快照，这次等待不计入策略表现。',risk:'提议在止损边界检查时被拒绝。没有提交订单。',unsupported:'提议允许市价或限价，执行端不接受该入场类型。',none:'本轮没有选出策略，未形成可执行的入场提议。',failed:'完成事件记录智能体失败。不能认定模型主动选择了等待。',analysis:'只找到能核对到本时段的失败分析，没有成功判断或该时段的完成记录。',unconfirmed:'有入场提议，没找到本时段的完成记录。需核对原执行记录，不能据此判断已成交、已拒绝或可重发。',prior:'本时段的记录关联了下一时段的决策。保留原始记录，不把那次等待重复计入这里。',shift:'决策运行号指向上个时段的记录。该等待缺资金快照，按原判断时间展示。'};
+const special={all:'全部时段',entries:'入场提议',risk:'风控拒绝',unconfirmed:'提议结果不明',gaps:'缺完成记录'};
+const filters={entries:r=>r.plan==='PROPOSE_ENTRY',gaps:r=>r.ev==null};
+const index=new Map(rows.map(r=>[r.id,r])),neighbors=new Map(rows.map(r=>[r.id,new Set()]));
+for(const r of rows)for(const id of r.links){
+ if(!index.has(id))continue;
+ neighbors.get(r.id).add(id);neighbors.get(id).add(r.id)
+}
+const type=r=>r.id[0];
+const linked=(r,p)=>Array.from(neighbors.get(r.id)).filter(x=>!p||x[0]===p);
+const symbolOf=r=>r.sym||index.get(linked(r,'J')[0])?.sym||index.get(linked(r,'V').map(id=>index.get(id)).filter(Boolean).flatMap(v=>linked(v,'J'))[0])?.sym;
+const trade=rows.filter(r=>type(r)==='T').sort((a,b)=>b.t-a.t);
+const counts=Object.fromEntries(Object.keys(labels).map(key=>[key,rows.filter(r=>type(r)===key).length]));
+const status=r=>r.k==='SUPPORTED'&&r.ind!==false?'支持':stats[r.k]||r.k;
+const tradeAction=r=>r.plan==='PROPOSE_ENTRY'?(r.direction==='short'?'提议做空':r.direction==='long'?'提议做多':'提议入场'):r.plan==='WAIT'?'等待':r.k==='none'?'未选择':r.k==='prior'?'待核对':'无成功决策';
+const describe=r=>({J:modes[r.mode],X:errors[r.err]||(r.dur==null?'实验已记录':num(r.dur)+' 秒'),P:'版本 '+num(r.num),V:r.ind===false?'非独立样本':'查样本边界',R:num(r.rounds)+' 轮讨论'})[type(r)]||'未记录';
+const mark=r=>'<span class="tag '+(['risk','unconfirmed','failed','analysis','unsupported','shift','prior','FAILED','REJECTED'].includes(r.k)?'check':['COMPLETED','APPROVED','SUPPORTED'].includes(r.k)?'done':'')+'">'+E(status(r))+'</span>';
+const fmt=(r,sec)=>time(r.t,sec);
+const modeTitle=()=>isSnapshot?'本机快照 · 只读':'演示数据 · 只读';
+$('flag').innerHTML=icon('eye')+modeTitle();
+let showFilters=false;
+const narrow=matchMedia('(max-width:980px)');
+let state={},selection=null,viewRows=[],pageCount=1,currentPage=1,currentSize=10;
+function href(o={}){
+ const u=new URLSearchParams();
+ for(const [k,v] of Object.entries(o))if(v!==undefined&&v!==null&&v!=='')u.set(k,v);
+ return '#'+(u.toString()||'tab=T')
+}
+const patch=o=>href({...state,...o}), reset=o=>patch({p:null,id:null,step:null,...o});
+const select=(key,title,arr,val)=>'<label><span class="sr">'+title+'</span><select name="'+key+'" aria-label="'+title+'">'+arr.map(([k,v])=>'<option value="'+E(k)+'" '+(String(k)===String(val)?'selected':'')+'>'+E(v)+'</option>').join('')+'</select></label>';
+function filterRow(r,f){return !f||f==='all'||(Object.hasOwn(filters,f)?filters[f](r):r.k===f)}
+function shortlist(r){
+ const sym=symbolOf(r);
+ const what=(sym||'')+' '+(r.m==='U'?'美股':'加密')+(sym?' Binance ':' ');
+ return [what,r.id,labels[type(r)],status(r),r.k,r.plan,r.kind,r.action,r.err,errors[r.err],r.f?.[0],r.why,r.summary,r.mode,describe(r),type(r)==='T'?tradeAction(r):'',time(r.t),r.links.join(' '),...(r.tries??[]).map(x=>x[2]+' '+errors[x[2]])].join(' ').toLowerCase()
+}
+
+const windowDate=t=>time(t).replace('/','月').replace(' ','日 ');
+const statLink=(dest,title,value,on)=>'<a href="'+dest+'" class="stat"'+(on?' aria-current="true"':'')+'><span>'+title+'</span><b>'+num(value)+'</b>'+icon(on?'tick':'go')+'</a>';
+function header(tab,all){
+ const tradeView=tab==='T';
+ const navlink=(id,name,ico,active)=>'<a href="'+id+'"'+(active?' aria-current="page"':'')+'>'+icon(ico)+name+'</a>';
+ $('nav').innerHTML=navlink(href({tab:'T'}),labels.T,'list',tradeView)+navlink(href({tab:'J'}),'因子策略实验室','lab',!tradeView);
+ const title=tradeView?labels.T:'因子策略实验室';
+ document.title=title+' · '+modeTitle()+' · OpenMausBot';
+ const sub=tradeView?'Binance · BTC · 3 分钟　内部观察，不代表实盘成交':'按研究作业、实验、版本、验证和审批查看历史';
+ const since=tradeView?trade.at(-1).t:all.at(-1)?.t,until=tradeView?trade[0].t+180:all[0]?.t;
+ const year=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Singapore',year:'numeric'});
+ const date=since?'<div class="period">'+icon('time')+'<strong>'+year.format(since*1000)+windowDate(since)+' – '+windowDate(until)+'</strong> UTC+8</div>':'';
+ const nav=tradeView?Object.entries(special).map(([k,title])=>statLink(href({tab,size:state.size,k:k==='all'?null:k}),title,trade.filter(r=>filterRow(r,k)).length,(state.k||'all')===k)).join(''):
+ Object.keys(labels).slice(1).map(k=>statLink(href({tab:k,size:state.size,market:state.market}),labels[k],counts[k],k===tab)).join('');
+ return '<div class="subhead"><div><h1>'+title+'</h1><p>'+sub+'</p></div>'+date+'</div><nav class="stats" aria-label="'+(tradeView?'全时段快捷筛选，统计有重叠':'全部市场记录类别')+'">'+nav+'</nav>'
+}
+function tools(tab,all){
+ const isTrade=tab==='T',uids=new Set(all.map(r=>r.k)),opts=Array.from(uids).map(k=>[k,stats[k]||k]);
+ if(isTrade)opts.push(['entries',special.entries],['gaps',special.gaps]);
+ const days=new Map(all.map(r=>[Math.floor((r.t+28800)/86400),time(r.t).split(' ')[0]]));
+ const allDates=Array.from(days).map(([k,v])=>[k,v]);
+ const search='<label class="find"><span class="sr">搜索记录</span>'+icon('search')+'<input name="q" type="search" aria-label="搜索记录" spellcheck="false" autocomplete="off" value="'+E(state.q)+'" placeholder="'+(isTrade?'时间、因子或理由…':'标的、编号或原因…')+'"><button type="submit">搜索</button></label>';
+ const st=select('k',isTrade?'判断结果':'记录状态',[['',isTrade?'全部结果':'全部状态'],...opts],state.k||'');
+ const day=select('day','日期',[['','全部日期'],...allDates],state.day||'');
+ const scope=isTrade?'':select('market','市场',[['','全部市场'],['C','加密'],['U','美股']],state.market||'');
+ const mode=tab==='J'?select('mode','研究方式',[['','全部方式'],...Object.entries(modes)],state.mode||''):'';
+ const clear=state.q||state.k||state.day||state.mode||state.market||state.from?'<a class="clear" href="'+href({tab,size:state.size})+'">清空筛选</a>':'';
+ const from=state.from&&index.has(state.from)?'<a class="inline" href="'+showLink(index.get(state.from))+'">'+icon('left')+E(state.from)+'</a>':'';
+ const currentLabels=[state.market&&market[state.market],state.mode&&modes[state.mode],state.k&&!Object.hasOwn(special,state.k)&&stats[state.k],state.day&&days.get(+state.day),state.q].filter(Boolean);
+ const chips=clear?'<div class="activeFilters"><span>'+E(currentLabels.join(' · ')||'已选择 '+(Object.hasOwn(special,state.k)?special[state.k]:'相关记录'))+'</span>'+clear+'</div>':'';
+ const more='<button class="toggleFilters" aria-expanded="'+showFilters+'" aria-controls="filterFields" type="button" id="filterButton">筛选'+icon('down')+'</button>';
+ return '<form class="toolbar'+(showFilters?' open':'')+'" role="search" id="filters">'+from+search+more+'<div class="filterFields" id="filterFields">'+scope+st+day+mode+clear+'</div>'+chips+'<div class="mini" id="matches">'+(isTrade?'按时段倒序 · 筛选项可重叠':'按创建时间倒序 · 分类统计含全部市场')+'</div></form>'
+}
+function pageLink(dest,label,sym,enabled=true){
+ return enabled?'<a href="'+dest+'" aria-label="'+label+'" title="'+label+'">'+icon(sym)+'</a>':'<button type="button" disabled aria-label="'+label+'">'+icon(sym)+'</button>'
+}
+const setpage=p=>patch({p,id:null,step:null});
+function pager(begin,end){
+ const p=currentPage,last=pageCount;
+ return '<nav aria-label="记录分页" class="pagebar"><span>第 '+(begin+1)+'–'+end+' 条，共 '+num(viewRows.length)+' 条</span>'+
+ '<div class="flex">'+select('size','每页条数',[5,10,20,50].map(x=>[x,x+' 条 / 页']),currentSize)+'</div>'+
+ '<form class="pages" id="pageJump">'+pageLink(setpage(p-1),'上一页','left',p>1)+
+ '<label><span class="sr">跳到页码</span><input name="number" aria-label="跳到页码" type="number" inputmode="numeric" min="1" max="'+last+'" required value="'+p+'" autocomplete="off"> / '+last+'</label>'+
+ pageLink(setpage(p+1),'下一页','right',p<last)+'</form></nav>'
+}
+function showLink(r){
+ const tab=type(r);
+ const ordered=rows.filter(x=>type(x)===tab).sort(order);
+ const p=1+Math.floor(ordered.indexOf(r)/currentSize);
+ return href({tab,id:r.id,p,size:currentSize})
+}
+function rowLink(r){return patch({id:r.id,step:null,p:1+Math.floor(viewRows.indexOf(r)/currentSize)})}
+function listing(tab,begin,chunk){
+ const tr=tab==='T',head=tr?['判断时间','决策输出','时段结果','策略']:['记录时间','市场 / 编号','结果',tab==='J'?'研究方式':tab==='P'?'版本':'说明'];
+ const ls=chunk.map(r=>{
+  const info=tr?E(tradeAction(r)):market[r.m]+' · '+r.id;
+  const tail=tr?linked(r,'P')[0]||'未关联':E(describe(r));
+  const now=r===selection&&(!narrow.matches||state.id)?' aria-current="true"':'';
+  return '<li><a data-row="'+r.id+'" class="item" href="'+rowLink(r)+'"'+now+'>'+
+   '<span><b>'+E(fmt(r))+'</b><small translate="no">'+(tr?'BTC · '+r.id:(symbolOf(r)||names[type(r)]))+'</small></span>'+
+   '<span>'+info+'</span><span>'+mark(r)+'</span><span class="datum">'+tail+'</span>'+icon('right')+'</a></li>'
+ }).join('');
+ const tail=pageCount>1?'<nav class="flex morepage" aria-label="快速翻页">'+(currentPage>1?'<a class="flex" href="'+setpage(currentPage-1)+'">'+icon('left')+'上一页</a>':'<span></span>')+'<span>第 '+currentPage+' / '+pageCount+' 页</span>'+(currentPage<pageCount?'<a class="flex" href="'+setpage(currentPage+1)+'">下一页'+icon('right')+'</a>':'<span></span>')+'</nav>':'';
+ return '<section class="listing" aria-label="'+labels[tab]+'列表">'+pager(begin,begin+chunk.length)+'<div class="heading" aria-hidden="true">'+head.map(x=>'<span>'+x+'</span>').join('')+'<span></span></div><ul class="items">'+ls+'</ul>'+tail+'</section>'
+}
+function kv(values){return '<dl class="kv">'+values.filter(Boolean).map(([k,v])=>'<dt>'+k+'</dt><dd>'+E(v??'未记录')+'</dd>').join('')+'</dl>'}
+const block=(n,title,body)=>'<section class="block"><h3>'+(n?'<em>'+n+'</em>':'')+title+'</h3>'+body+'</section>';
+const fact=(name,txt)=>'<div class="verdict"><strong>'+name+'</strong>'+E(txt)+'</div>';
+function stepPager(r,items,kind){
+ const each=5,last=Math.ceil(items.length/each),p=Math.min(last,Math.max(1,parseInt(state.step)||1));
+ const nav=last>1?'<div class="pagebar"><span>第 '+p+' / '+last+' 页，共 '+items.length+' 条</span><div class="pages">'+pageLink(patch({step:p-1,id:r.id}),'上页'+kind,'left',p>1)+pageLink(patch({step:p+1,id:r.id}),'下页'+kind,'right',p<last)+'</div></div>':'';
+ return '<div id="steps"><ol class="steps">'+items.slice((p-1)*each,p*each).map(x=>'<li>'+x+'</li>').join('')+'</ol>'+nav+'</div>'
+}
+function linkGroup(list){
+ return '<div class="links">'+list.map(i=>'<a href="'+showLink(index.get(i))+'">'+names[i[0]]+' '+i+icon('go')+'</a>').join('')+'</div>'
+}
+function related(r){
+ const related=linked(r).filter(i=>i[0]!=='T'),peers=linked(r,'T');
+ const cross=r.peer?linkGroup([r.peer]):'';
+ const all=peers.length?'<a class="jump" href="'+href({tab:'T',from:r.id,size:currentSize})+'">查看引用此版本的 '+num(peers.length)+' 次判断'+icon('right')+'</a>':'';
+ let text='';
+ if(type(r)==='T'&&related[0]){
+  const p=index.get(related[0]);
+  const js=linked(p,'J'),vs=linked(p,'V'),rs=linked(p,'R');
+  related.push(...js,...vs,...rs);
+  text=vs.some(x=>index.get(x).ind===false)?'<p class="muted">该版本有验证记录，尚未证明样本独立。</p>':''
+ }
+ const allRelated=Array.from(new Set(related));
+ if(!allRelated.length&&!peers.length&&!r.peer)return '<p class="muted">未找到可靠关联，不按时间猜测。</p>';
+ return text+cross+linkGroup(allRelated)+all
+}
+function attemptsPanel(r){
+ if(!r.tries.length)return '<p>没有能核对到本时段的请求。</p>';
+ const items=r.tries.map(([role,t,s,ms,ti,to])=>{
+  const msg=errors[s]||s||'失败原因未记录';
+  return '<div class="flex"><b>'+time(t,true)+'　'+(role==='a'?'分析':'决策')+'</b><span>'+E(msg)+'</span></div><small>耗时 '+(ms==null?'未知':num(ms/1000)+' 秒')+' · 输入 '+num(ti)+' / 输出 '+num(to)+' 词元'+(s&&s!=='ok'?' · '+E(s):'')+'</small>'
+ });
+ return '<details id="attempts" '+(state.step?'open':'')+'><summary>查看 '+items.length+' 次调用与用量</summary>'+stepPager(r,items,'调用')+'</details>'
+}
+function tradePanel(r){
+ const proposal=r.plan==='PROPOSE_ENTRY';
+ const evidence=r.exact?'回执与原决策编号一致':r.peer?'原决策编号一致，记录跨时段':r.ev?'按时段核对，缺少成对任务编号':'按请求时间核对，未找到完成记录';
+ const outcome=r.k==='prior'?'下一时段有一条关联的等待。':r.k==='analysis'?'没有成功决策。':null;
+ const f=r.f;
+ const factor=f?kv([['因子',[f[0],f[1],f[2],f[3]||'快照未列单位'].filter(Boolean).join(' · ')],['数据收盘',time(f[4])],['数据可用',time(f[5],true)+(f[5]!=null&&r.asof!=null?(f[5]<=r.asof?' · 判断时已到达':' · 晚于判断时点'):'')]]):'';
+ const input=kv([
+  ['行情截止',r.asof?time(r.asof,true)+' · Binance BTC':'未收录成功请求快照'],
+  r.pool!=null&&['候选策略',num(r.pool)+' 个，'+num(r.ready)+' 个就绪'],
+  r.plan&&['模型可见资金',r.capital===false?'缺少有效组合快照':'未记录'],
+  r.plan&&['因子与记忆',num(r.fc)+' 个因子 · '+num(r.mem)+' 条记忆'],
+  r.rules&&['风险约束','请求已包含约束']
+ ]);
+ const analysis={CREATE:'形成观点',KEEP:'保留观点',INVALIDATE:'原观点失效'};
+ const agents=kv([
+  ['分析',r.action?(analysis[r.action]||r.action)+' · 比较 '+num(r.compared)+' 个版本':outcome||'未找到成功结果'],
+  r.action&&['证据',num(r.refs)+' 条支持依据 · '+yn(r.selected,'选出策略','未选择策略')],
+  ['决策',tradeAction(r)],
+  proposal&&['入场类型',r.kind==='market'?'市价':r.kind==='market_or_limit'?'市价或限价':r.kind]
+ ]);
+ const check=r.k==='risk'?'触及止损边界 · stop_loss_boundary':r.k==='unsupported'?'拒绝此入场类型':r.k==='unconfirmed'?'结果未确认':'未记录独立拒绝';
+ const ack=kv([['风控与执行',check],['提交订单',r.orders===0?'0 笔 · 内部观察':'未确认，缺当期完成记录'],['完成记录',r.ev?time(r.ev,true)+(r.peer?' · 关联下一窗':''):r.matched?'跨窗写入于 '+time(r.matched,true):'未找到'],['关联依据',evidence]]);
+ return fact('本轮结论',outcomes[r.k])+(r.why?'<p class="summary"><b>决策理由</b>　'+E(r.why)+'</p>':'')+block('01','判断时的输入',input+(factor?'<div style="margin-top:8px">'+factor+'</div>':''))+
+ block('02','分析与决策输出',agents+(r.action?'<details><summary>分析摘要</summary><p>'+E(r.summary||'本地文件未收录这段文字。')+'</p></details>':'')+attemptsPanel(r))+
+ block('03','风控与回执',ack)+block('04','关联记录',related(r))
+}
+
+function labPanel(r){
+ const typeKey=type(r);
+ let conclusion='',body='',extra='';
+ const period=r.a&&r.b?time(r.a)+' 至 '+time(r.b):'未收录';
+ const timing=[['创建时间',time(r.t)],r.end&&['结束时间',time(r.end)]];
+ if(typeKey==='J'){
+  conclusion=r.k==='COMPLETED'?'研究已完成。是否产生可用版本，需要继续查看关联验证。':r.k==='CANCELLED'?'任务已停止。已写入的步骤仍可查看。':'任务失败 · '+(errors[r.err]||'未分类原因')+'。不能据此认定策略无效。';
+  body=kv([['研究对象','Binance · '+r.sym+' · '+market[r.m]],['研究方式',modes[r.mode]],['请求区间',period],['成本参数',yn(r.fee,'有费率','未填费率')+' · '+yn(r.slip,'有滑点','未填滑点')],...timing,['关联产出',linked(r,'X').length+' 个实验 · '+linked(r,'P').length+' 个直接关联版本'],r.err&&['错误代码',r.err]]);
+  const steps=r.steps.map(([i,tp,st,inp,out])=>'<div class="flex"><b>'+i+'　'+E(stepLabels[tp]||tp)+'</b><span>'+E(stats[st]||st)+'</span></div><small>'+yn(inp,'有输入摘要值','无输入摘要值')+' · '+yn(out,'有输出引用','未记录输出引用')+'</small>');
+  extra=block('03','研究步骤 · '+num(steps.length),steps.length?stepPager(r,steps,'步骤'):'<p>未记录步骤。</p>')
+ }else if(typeKey==='X'){
+  conclusion=r.k==='COMPLETED'?'实验进程已完成。仍需检查研究结论、样本边界和成本。':'实验失败 · '+(errors[r.err]||'未分类原因')+'。';
+  body=kv([...timing,['耗时',r.dur==null?'未记录':num(r.dur)+' 秒'],['代码摘要值',yn(r.co)],['数据摘要值',yn(r.ds)],r.err&&['错误代码',r.err]]);
+ }else if(typeKey==='P'){
+  conclusion='当前保存的版本状态为“'+status(r)+'”。历史判断只引用版本，当前状态不能替代当时的准入记录。';
+  body=kv([...timing,['版本号',num(r.num)],['关联验证',num(linked(r,'V').length)+' 条'],['关联审批',num(linked(r,'R').length)+' 条'],['样本内引用',num(linked(r,'T').length)+' 次成功决策']])
+ }else if(typeKey==='V'){
+  conclusion=r.ind===false?'验证使用了非独立样本。'+(r.k==='SUPPORTED'?'同窗结果支持该版本，独立样本外表现仍待验证。':'结果未支持该版本，不能把它当作独立样本外检验。'):'本条验证的样本独立性需按原报告核对。';
+  body=kv([...timing,['验证结论',status(r)],['独立样本',yn(r.ind,'是','否')],['版本摘要匹配',yn(r.h,'一致','不同')],['成本模型摘要值',yn(r.co)],['数据集摘要值',yn(r.ds)]]);
+ }else if(typeKey==='R'){
+  conclusion='这是策略版本的审批记录。实盘授权、订单与成交回执需分别核对。';
+  body=kv([...timing,['审批状态',status(r)],['讨论轮数',num(r.rounds)],['关联版本',linked(r,'P').join('、')||'未记录']]);
+ }
+ return fact('结果',conclusion)+block('01','输入与输出',body)+block('02','关联记录',related(r))+extra
+}
+function panel(r){
+ const i=viewRows.indexOf(r),prev=viewRows[i-1],next=viewRows[i+1],tr=type(r)==='T';
+ const back='<a class="back" href="'+patch({id:null,step:null})+'">'+icon('left')+'返回列表</a>';
+ const arrows='<div class="pages">'+pageLink(prev?rowLink(prev):'','上一条','left',!!prev)+pageLink(next?rowLink(next):'','下一条','right',!!next)+'</div>';
+ const shortcut=tr&&linked(r,'P').length?index.get(linked(r,'P')[0]):null;
+ const shortcutLink=shortcut?'<a href="'+showLink(shortcut)+'">策略 '+shortcut.id+icon('go')+'</a>':'';
+ const meta=(tr?'Binance · BTC':'记录 · '+market[r.m])+'　/　'+r.id;
+ return '<article class="side" id="detail" tabindex="-1" aria-label="记录详情"><div class="sidehead">'+back+'<div class="mini" translate="no">'+meta+shortcutLink+'</div>'+arrows+'</div>'+
+ '<div class="lead"><h2>'+fmt(r)+(tr?' 的判断':' · '+labels[type(r)])+'</h2>'+mark(r)+'</div>'+(tr?tradePanel(r):labPanel(r))+'</article>'
+}
+const order=(a,b)=>b.t-a.t||b.id.localeCompare(a.id);
+function rerender(){
+ const old=state;
+ state=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+ const tab=Object.hasOwn(labels,state.tab)?state.tab:'T';
+ state.tab=tab;
+ if(tab!==old.tab||state.id)showFilters=false;
+ const all=rows.filter(r=>type(r)===tab).sort(order);
+ const kw=(state.q||'').trim().toLowerCase();
+ viewRows=all.filter(r=>filterRow(r,state.k)&&(!state.day||Number(state.day)===Math.floor((r.t+28800)/86400))&&
+  (!state.from||linked(r).includes(state.from))&&(!state.market||r.m===state.market)&&(!state.mode||r.mode===state.mode)&&(!kw||shortlist(r).includes(kw)));
+ currentSize=[5,10,20,50].includes(+state.size)?Number(state.size):narrow.matches?5:10;
+ pageCount=Math.max(1,Math.ceil(viewRows.length/currentSize));
+ const picked=viewRows.findIndex(r=>r.id===state.id);
+ currentPage=picked>=0?1+Math.floor(picked/currentSize):Math.min(pageCount,Math.max(1,parseInt(state.p)||1));
+ const begin=(currentPage-1)*currentSize,chunk=viewRows.slice(begin,begin+currentSize);
+ selection=picked>=0?viewRows[picked]:chunk[0];
+ const empty='<section class="empty"><h2>没有匹配的记录</h2><p>试试缩短关键词或选择其他日期。</p><a class="jump" href="'+href({tab,size:currentSize})+'">清空筛选并查看全部</a></section>';
+ const foot=isSnapshot?(tab==='T'?'仅含 2026 年这 24 小时的 Binance BTC 内部观察。快捷筛选可重叠。按原始时间键统计 453 条完成记录，有一条关联下一时段。6 次分析失败和 4 次决策失败无法可靠归窗，未摊入各时段。':'研究记录覆盖两个市场。分类数量按全部市场统计。版本状态取自导出时点，验证支持与样本独立性分开判断。')+' 所有编号仅供本机快照内跳转。':'本页只含人工编排的交互示例。示例时间、内容、数量和联系均不代表真实交易或业绩。快捷筛选可重叠。';
+ const main=$('main');
+ main.className='shell '+(tab==='T'?'trade':'lab')+(picked>=0?' hasDetail':'');
+ main.innerHTML=header(tab,all)+tools(tab,all)+(selection?'<div class="board" id="board">'+listing(tab,begin,chunk)+panel(selection)+'</div>':empty)+'<footer class="provenance">'+icon('info')+'<span>'+foot+'</span></footer>';
+ $('filterButton').onclick=()=>{
+  showFilters=!showFilters;
+  $('filters').classList.toggle('open',showFilters);
+  $('filterButton').setAttribute('aria-expanded',String(showFilters))
+ };
+ $('announce').textContent=labels[tab]+'，共 '+viewRows.length+' 条，当前第 '+currentPage+' 页。'+(selection?'已选中 '+selection.id:'');
+ if(state.step&&$('steps'))$('steps').scrollIntoView({block:'nearest'});
+ else if(state.id&&selection&&narrow.matches){scrollTo(0,0);$('detail').querySelector('.back').focus({preventScroll:true})}
+ else if(old.id&&!state.id&&old.tab===tab&&currentPage===Number(old.p||1)&&narrow.matches){const a=document.querySelector('[data-row="'+CSS.escape(old.id)+'"]');if(a){a.focus({preventScroll:true});a.scrollIntoView({block:'center'})}else scrollTo(0,0)}
+ else if(state.id&&selection){
+  if(window.scrollY>$('board').offsetTop) $('board').scrollIntoView({block:'start'});
+  if(old.tab)document.querySelector('[data-row="'+selection.id+'"]')?.focus({preventScroll:true})
+ }else if(old.tab===tab&&old.p!==state.p&&state.p&&$('board')){$('board').scrollIntoView({block:'start'});document.querySelector('[data-row]')?.focus({preventScroll:true})}
+ else scrollTo(0,0)
+}
+function go(url){if(location.hash!==url)location.hash=url}
+$('main').addEventListener('submit',e=>{
+ e.preventDefault();
+ if(e.target.id==='filters'){showFilters=false;go(reset({q:e.target.elements.q.value.trim()}))}
+ if(e.target.id==='pageJump')go(setpage(e.target.elements.number.value))
+});
+$('main').addEventListener('change',e=>{
+ const t=e.target;
+ if(t.tagName==='SELECT'){go(reset({[t.name]:t.value,q:$('filters').elements.q.value.trim()}))}
+ if(t.name==='number'&&t.validity.valid&&t.value!==String(currentPage))go(setpage(t.value))
+});
+$('main').addEventListener('input',e=>{
+ if(e.target.name==='q'&&!e.target.value&&state.q&&!e.isComposing){window.history.replaceState(null,'',reset({q:null}));rerender();$('filters').elements.q.focus({preventScroll:true})}
+});
+$('skip').onclick=e=>{e.preventDefault();$('main').focus()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.id&&narrow.matches)go(patch({id:null,step:null}))});
+window.addEventListener('hashchange',rerender);
+narrow.addEventListener('change',rerender);
+rerender();
+</script>
+</body>
+</html>

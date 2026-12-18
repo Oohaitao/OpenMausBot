@@ -2,6 +2,8 @@
 
 **我的判断是，现有系统适合做个人交易研究、只读观察和生活协作，暂不适合作为无人值守的实盘决策系统。** 研究、风控和订单回执已有可用基础。最值得改变的地方，是把“定时请两个模型作答”改成“有新机会才计算目标仓位，有风险变化就立即处理”。即使所有模型同时不可用，系统仍要知道自己持有什么、有哪些订单在途、保护是否有效。
 
+**用户现在无法在一处核对一次判断。** Home 上组合接口返回 0 笔订单、0 笔成交，大厅却显示 98.4% 的挂单成交比。加密研究 44 项失败，概览最多只展示 8 项。应优先纠正错误指标，增加按时段查询的交易记录，接通实验室全部历史。见[交易记录与实验室](#54-交易记录与因子策略实验室)和[离线交互原型](design/openmausbot-trading-records.html)。
+
 **建议从三个方面改变交易流程。**
 
 1. **交易事实必须一致。** 先统一时间窗口、冻结输入与回执。在一个 Binance BTC 的 24 小时观察样本里，37 个入场提议中 19 个被止损边界拦截，3 个提议与执行能力不符，15 个没有对应的周期完成记录。这些是内部观察记录，不代表实际委托或成交。应查提议与执行条件为何不一致，保留现有止损和风险限制。
@@ -10,13 +12,13 @@
 
 OpenMausBot 是个人自用的生活交易助手，**简单易用是唯一设计原则**。用户日常只需要问“持有什么、为什么没动、下一步是什么、是否需要我处理”。Web 保留研究证据、明细和设置。下文为设计评估，本次没有改动程序、配置、业务数据或交易授权。
 
-[源码版本](#1-本次审查的代码) · [交易异常](#2-交易异常与证据) · [建议的交易架构](#3-建议的交易架构) · [修复优先级](#4-先解决五件事) · [未完成功能](#5-未完成功能清单) · [工程取舍](#6-现有系统的工程取舍) · [实施与验收](#7-实施顺序和一次集中验收) · [原计划映射](#8-旧计划如何处理)
+[源码版本](#1-本次审查的代码) · [交易异常](#2-交易异常与证据) · [建议的交易架构](#3-建议的交易架构) · [修复优先级](#4-先解决六件事) · [未完成功能](#5-未完成功能清单) · [交易记录与实验室](#54-交易记录与因子策略实验室) · [工程取舍](#6-现有系统的工程取舍) · [实施与验收](#7-实施顺序和一次集中验收) · [原计划映射](#8-旧计划如何处理)
 
 ## 1. 本次审查的代码
 
 | 核对对象 | 结果及对评估的影响 |
 |---|---|
-| 个人项目 | Windows 当前工作区、GitHub `Oohaitao/OpenMausBot:main` 和 Home 源码均为 [`4c7dd750f2`](https://github.com/Oohaitao/OpenMausBot/tree/4c7dd750f26cc09b93939367d085685cbea8a193)。核对时本地无未提交业务改动。交易后端最后一次源码变更为 [`9745122c63`](https://github.com/Oohaitao/OpenMausBot/commit/9745122c63e000ed306cb2131e01f4a269bce937)。正文源码链接固定在评估提交。 |
+| 个人项目 | 首次审查时 Windows 工作区、GitHub `Oohaitao/OpenMausBot:main` 和 Home 源码均为 [`4c7dd750f2`](https://github.com/Oohaitao/OpenMausBot/tree/4c7dd750f26cc09b93939367d085685cbea8a193)。核对时本地无未提交业务改动。交易后端最后一次源码变更为 [`9745122c63`](https://github.com/Oohaitao/OpenMausBot/commit/9745122c63e000ed306cb2131e01f4a269bce937)。本轮界面复核时三处均已同步到 [`f8bde45e8b`](https://github.com/Oohaitao/OpenMausBot/commit/f8bde45e8b9a41a0d3a1c8d098d437aaf3c71545)，差异只有本评估文档，业务源码未变。正文源码链接固定在所审查的业务版本。 |
 | 本地更新的上游 | 本机在 12 月 18 日 13:21 拉取的 `upstream/main` 从 `7272536473` 到 [`bb2e2eed40`](https://github.com/milind-soni/OpenMausBot/compare/7272536473671d58babe5bc4b557d2dd73ef65c4...bb2e2eed403203a5ec3e2570ddb29f417307e3e0)，与查询时官方上游一致。该段更新涉及通用宿主、用量和驱动等 210 个文件。上游树不含本项目的 `engines/alpha-x/backend`、`src/modules/quant`。拉取上游引用不会替换个人版运行代码。合并时应复核任务中断、额度和重启兼容，不应期待上游直接解决下文的交易问题。 |
 | 实际运行产物 | 将个人版后端纳入 Git 的 203 个非测试 Python 文件按相对路径排序、统一换行，对比 Windows、Home 源码和 Home 部署目录，三份合并 SHA-256 都为 `3e70150248950cf651f108ea3a290d86fae13d472a000e109149aa7ec4262dbd`。这说明所比对的文件内容一致，不能证明外部旧进程也已切到新代码。 |
 | 旧调用方 | 仅用本地 Alpha-X `48e41c64` 的 `backend/services/trading_engines/adaptive_worker.py:90–98` 和 `trading_plans/plan_service.py:194–198,240–266` 解释历史窗口号与组合传递差异。没有取得所有外部进程的版本证明，不能仅凭键格式认定某台机器正在执行该提交。 |
@@ -173,7 +175,7 @@ flowchart TD
 
 **如何决定新流程是否更合理？** 先在同一批冻结输入上比较现行流程、纯规则基线、规则加按需 AI 三种结果。允许使用已有产物做离线回放，不启动第二个生产写入方。比较净收益、最大回撤、换手、成本偏差、超时率、有效决策覆盖、每个有效判断的模型成本和未受保护的仓位持续时间。锁定未见时间段后再评价增量。若 AI 只增加延迟和消耗，保留其研究与解释作用。当前样本没有独立优势证据，不能承诺升级会提高收益。
 
-## 4. 先解决五件事
+## 4. 先解决六件事
 
 下表是建议的处理顺序。P0 表示影响结果可信度、无人值守或当前功能能否使用，不代表已经发生资金损失。
 
@@ -183,9 +185,10 @@ flowchart TD
 | 2　P0 周期缺失与专业任务中断 | **需修复**。27 个理论窗口没有完成记录，其中 15 个能找到入场提议，11 个仅有可归属的失败分析，另 1 个存在时间桶错位。另有 4 个已过截止时间的专业任务仍记为运行中。 | 按原业务键核对开始、终态和迟到回执。启动恢复时复用现有任务状态判断，发布前检查在途。 | 每个到期窗口能解释为完成、跳过、失败或结果未确认。重启后不再遗留无法解释的运行状态，模型请求不重复派发，未确认的历史交易不自动补做。 |
 | 3　P0 信号写入 | **需修复**。信号 Worker 有新鲜心跳，实际写连接对规则、池和触发日志三表均无 INSERT，规则、池、触发均为 0。 | 核对现有写连接和业务实际需要的表、序列。修正配置或必要的既有角色授权，沿用现有开关，不自动启用信号。 | 在已有授权的非交易样例中，能保存、回读、回放，跨越阈值只生成一条触发，缺数恢复不重复。没有启用规则时明确显示“尚未启用”。 |
 | 4　P0 故障与用量归因 | **部分完成**。43 个决策专业任务因额度失败。旧角色表和专业任务登记的统计单位不同，直接相加会夸大失败。 | 关联原任务、尝试、响应和周期，复用额度恢复时间。普通聊天、后台研究和有时效的交易区别处理。 | 抽一笔失败能解释原因、消耗、是否还会继续。额度期间不重复启动同一请求，恢复后不补过期交易，未知消耗保留未知。 |
-| 5　P1 独立验证与记忆学习 | **待证**。20 份验证均未证明独立样本外效果。两种未来留出预约均为 0。 | 选一个有足够数据的研究问题，冻结策略、成本与未来窗口。先有可评分结果，再比较不同决策顺序和记忆贡献。 | 同一版本能追溯训练、筛选、首次未见窗口和净结果。支持、拒绝、样本不足均是有效结论。没有独立证据时不改变默认策略或记忆权重。 |
+| 5　P0 交易记录与界面可信度 | **需修复**。零订单时出现固定成交比，缺少可查全程的记录。实验室部分筛选只能看到最近一批。 | 修正指标来源，按时段关联输入、输出和回执。先接通全量查询与分页，再调整列表和详情。 | 用户从一次拒绝能追到原策略和验证。在手机上能查到更早的失败并返回原页。详见[交易记录与实验室](#54-交易记录与因子策略实验室)。 |
+| 6　P1 独立验证与记忆学习 | **待证**。20 份验证均未证明独立样本外效果。两种未来留出预约均为 0。 | 选一个有足够数据的研究问题，冻结策略、成本与未来窗口。先有可评分结果，再比较不同决策顺序和记忆贡献。 | 同一版本能追溯训练、筛选、首次未见窗口和净结果。支持、拒绝、样本不足均是有效结论。没有独立证据时不改变默认策略或记忆权重。 |
 
-**修复阶段优先做前四项。** 第五项可同时准备冻结输入，等真实窗口自然到期。无需等待 Telegram 增加独立 Bot，也无需开启实盘。
+**修复阶段优先做前五项。** 第六项可同时准备冻结输入，等真实窗口自然到期。无需等待 Telegram 增加独立 Bot，也无需开启实盘。
 
 ## 5. 未完成功能清单
 
@@ -221,9 +224,9 @@ flowchart TD
 
 | 现有入口 | 剩余工作与优先级 | 有效证据 |
 |---|---|---|
-| 交易中心 | P0 让已有团队和大厅区分等待、故障、未选策略、资金缺口及风险拒绝。P1 补双市场角色协作与实际资金状态的联动。 | 点一次能追到同账户原周期。无判断、无持仓和数值为零各有明确含义，保留现有大厅。 |
+| 交易中心 | P0 纠正错误成交比、延迟及缺证据的风险状态。保留大厅，在同一菜单下增加交易记录。P1 补双市场角色协作与实际资金状态的联动。 | 点一次能追到同账户原周期。无判断、无持仓和数值为零各有明确含义，保留现有大厅。 |
 | 宏观情报 | P1 沿用现有采集与发布责任。区分采集失败、分类降级、分析失败、发布和记忆送达。 | 固定窗口有 48 个完成、1 个失败的生态任务。对一次自然失败核对是否补齐，同窗口只发布一次，查询不重做报告。 |
-| 因子策略实验室 | P0 补 27 个窗口的去向。P1 验证从研究、消融、净成本、审批到未见样本的全链路。 | [研究概览](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ResearchOverview.tsx#L72-L113)能追到原候选、排除理由、下次检查和独立性，失败也有有效结论。 |
+| 因子策略实验室 | P0 从概览直达全量历史，接通研究、实验、回测分页与交易依据。P1 补双市场审批、匹配及批次历史，核对消融、净成本与样本独立性。 | [研究概览](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ResearchOverview.tsx#L72-L113)能追到原候选、排除理由、下次检查和独立性，失败也有有效结论。 |
 | 因子库 | P1 比较历史重建与原生闭合点位，标注可得时间、计算版本、缺数与晚到。 | 抽一项跨周期因子，以决策当时可见值重算。晚到数据不能倒灌进旧判断。 |
 | 系统日志 | P0 按原任务关联尝试与终态，提供简短中文原因。 | 同一查询能区分额度、超时、冲突、上游未知、风控和漏投递。用户不用手工拼多个 ID。 |
 | 归因分析 | P1 用现金流调整后的权益变化补充风险解释，保留原始观察。逐笔成交按冻结基准、方向、乘数、费用与资金费核算。 | [现有风险统计](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/research_math.py#L99-L154)明确未剔除出入金。只在样本时间对齐、单位可比后给相关性、VaR、ES。无成交不编造滑点。 |
@@ -233,6 +236,101 @@ flowchart TD
 | 数据看板 | P1 汇总真实净值、共享抵押品、跨市场敞口、未结算费用与保护覆盖。 | [账户资金观测](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/trading_market_capital.py#L78-L165)按来源去重，保留币种与观测时间。来源不足时显示覆盖缺口，无可靠汇率时不硬相加。 |
 
 **实盘能力单独判断。** [账户与策略准入](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_review.py#L312-L420)、[原生回执对账](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/trading_engines/live_reconciliation.py#L121-L260)和[恢复入口](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/live_reconciliation_worker.py#L23-L96)已有实现。双市场真实开仓或加仓、保护、部分成交、尾部结算、资金费归属、异常后恢复与全局敞口仍缺完整生产证据。本次不能确认实盘可以无人值守。仅用已有记录验证可验证部分，真实回执自然出现后再确认其余部分。研究和日常助手的验收不依赖实盘。
+
+### 5.4 交易记录与因子策略实验室
+
+**先解决一个实际问题。** 用户在 Telegram 问“BTC 为什么没有开仓”，点开回复里的记录就应该看到当时的数据、模型说了什么、提议停在哪一步，以及有没有订单需要核对。今天用户必须在大厅、数据看板、实验室和系统日志之间拼接信息。遇到缺失记录，即使把四处都看完也可能拼错。
+
+[下载离线交互原型](design/openmausbot-trading-records.html)后用浏览器打开。GitHub 文件页显示源码，可用 “Download raw file” 保存。先选“入场提议”，再点一条“风控拒绝”，从详情右上角的策略版本进入验证、研究和审批。实验室里可以切换市场、按失败原因查找、翻页、跳页、打开作业步骤和返回。**仓库原型使用虚构示例，图中数字仅演示操作。实测数量见下文。**
+
+![交易记录原型。左侧按时段选择，右侧对照当时输入与决策输出。使用演示数据。](design/assets/trade-desktop.png)
+
+#### 先改正会误导判断的数字
+
+**Home 复现了“0 笔订单、0 笔成交、挂单成交比 98.4%”同时出现。** 在组合查询成功返回空的订单和成交列表后，这张卡仍显示撮合效率“优”、风控“已通过”。下图只裁取该卡片。图中的毫秒数也不能当作经核算的平均耗时。
+
+![Home 当前交易大厅的局部截图。零笔订单和零笔成交同时显示 98.4%。](design/assets/hall-evidence.png)
+
+| 优先级与证据 | 用户可能读错什么 | 建议显示 |
+|---|---|---|
+| P0 [QuantAgentHall.tsx:1062–1064](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L1062-L1064)、[1598–1618](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L1598-L1618) | 无订单时固定显示 98.4%。有订单时，成交行数除以委托行数并截到 100%。一张部分成交的委托可以产生多条成交。评级固定为“优”，未出现共享抵押状态就写“已通过”。 | 无委托显示“暂无订单”，加载失败显示“未取得记录”。按同一市场、账户、场所、时间范围和订单号累计数量，区分完全成交、部分成交和撤销。风控只显示该意图最后一条有效裁决，未评估时直说。 |
+| P0 [trading_account_views.py:124–141](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/trading_account_views.py#L124-L141)、[QuantAgentHall.tsx:939–956](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L939-L956)、[1643–1660](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L1643-L1660) | 后端按开始时间倒序给最近 100 次运行。页面取有效样本的最后 14 个，再拿最后一个当最新值、平均值，并乘 1.25 显示 P95。样本不足时可用 K 线振幅或常量构造曲线。价差或固定值被标作滑点离散度。 | 按角色和同一时间范围分别统计有效耗时，显示样本数、均值和真实 P95。撮合耗时只取订单回执。滑点需有发单前基准、方向、成交量和成交价。缺任一项就标明缺什么。 |
+| P0 [QuantAgentHall.tsx:894–937](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L894-L937)、[1546–1558](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L1546-L1558)、[1671–1682](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L1671-L1682) | 无个人订单或成交时，市场 K 线也可能出现在“订单执行匹配”下并标为 L2 FLOW。深度色块随时间函数变化。三种数据的口径不同。 | 个人委托为空就留空。保留行情时另标“K 线量价”，注明交易所、品种、周期和可用时间。只有真实盘口快照才显示深度。 |
+| P0 [QuantAgentHall.tsx:985–1022](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L985-L1022)、[1691–1714](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L1691-L1714) | 账户净值样本不足时，回撤可来自价格高低点或固定 0.8%。敞口可能取预设比例或按持仓条数估算。 | 账户回撤基于同一币种、同一范围的净值序列，说明出入金处理。敞口列出分子、分母和观测时间。无资金快照不得显示“已保护”。 |
+
+前两项在当前组件和真实查询结果上核对过。14 个耗时样本直接计算的算术均值、按升序取第 `ceil(0.95 × n)` 个样本的 P95 均与展示口径不同。后两项包含源码可达的替代分支，未断言每个账户都触发了它们。这里发现的是展示与证据不符，没有证据说明交易引擎实际放行了被拒订单。
+
+#### 按一次交易判断查看完整记录
+
+| 现有入口 | 能查到 | 仍缺的关键一步 |
+|---|---|---|
+| [交易中心入口](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantPage.tsx#L77-L89)与[交易团队查询](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantAgentHall.tsx#L384-L400) | 当前团队、大厅、角色和状态。交易员查询已有最近 40 条完成事件与 100 条模型运行。 | 两个截断列表没有按时段翻页的共同索引。没有完成事件的时段从一开始就进不了完成列表。 |
+| [数据看板决策卡](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/TradingWorkspaces.tsx#L534-L581)、[看板入口](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/TradingWorkspaces.tsx#L996-L1011)与[组合查询](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/trading_portfolio.py#L217-L234) | 加密看板能展开部分模型输出、错误码，有本地分页。 | 分页只作用于最近 20 次分析和决策运行，不能当作 20 个完整判断。没有当时输入、全历史和执行核对。 |
+| [实验室概览](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ResearchOverview.tsx#L113-L140)与[服务端摘要](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_research_history.py#L80-L149) | 最近一次判断、缺失项和部分记忆。 | 最新周期、观察、执行分别取最新行。摘要裁掉运行号和计划号。不能把并排展示的三条最新记录认作同一笔交易。 |
+| [系统日志](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantDiagnostics.tsx#L47-L103)与[归因明细](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/TradingWorkspaces.tsx#L2838-L2864) | 技术事件可筛选，已结束的决策和成交可归因。 | 日志没有覆盖所有应发生时段的分母，归因也无法解释“没有下单”的全部原因。 |
+
+**入口与操作。** 维持十项一级菜单。交易中心保留“团队大厅”，同页增加“交易记录”。数据看板、策略版本、研究记录、系统日志和 Telegram 的“查看依据”都指向同一条详情。用户不必知道任务编号。列表默认最近一天，支持市场、账户、场所、标的、日期、结果和关键词。优先给“入场提议、风控拒绝、结果不明、缺完成记录”四个快捷筛选，标明统计范围及重叠关系。
+
+**先显示结论和下一步，再让人核对证据。** 例如一次入场提议只有成功决策，没有完成记录时，第一行应写“提出入场，尚未确认有没有委托。先核对原订单。”详情中展示实际保存的字段。没有回执时不出现重发按钮。
+
+| 详情顺序 | 用户能读到的内容 | 关联与缺失处理 |
+|---|---|---|
+| 1　输入 | 交易所、产品类型、标的、市场截止时间、快照、因子名 / 值 / 单位 / 周期 / 收盘与可用时间、候选及排除理由、可见持仓与资金、风险配置版本、实际引用的记忆 | 只取原请求或原快照。采集时间与行情发生时间分列，迟到值标明未参与判断。空字段写“未记录”，数值零照常显示。 |
+| 2　输出 | 分析结论、支持与反对依据、所选策略和版本、决策动作、方向、目标数量、价格类型、预期成本和失效条件 | 分析、决策、独立风控分行。模型业务结论可展开，另列每次请求的状态、耗时、用量和已知错误。不需要用户读整份请求或调试 JSON。 |
+| 3　执行 | 是否通过规则、拒绝原因、是否产生意图、提交、确认、部分成交、撤单、保护和结算 | 原计划或执行日志关联到原订单和每条成交。提议、内部观察、回测、已确认实盘分别标注。提交数为 0、结果未确认、无委托权限都要分开。 |
+| 4　复盘 | 原策略、研究作业、实验、验证独立性、审批、扣费后结果、后续复盘 | 只按保存的关联跳转。版本当前状态单列，不能覆盖判断时的状态。没有成交时，后续价格变化只能作为假设性观察。 |
+
+**用现有数据可以做到什么。** 按第 2.1 节的窗口复核，368 次成功决策都能找到结构化动作、决策理由、因子值、K 线收盘时间和因子可用时间。它们共引用 7 个可定位的版本，这些版本都能沿保存的标识关联到研究、验证和审批。模型需要的有效组合资金快照在这 368 次请求中均缺失。页面必须把“已有信号”和“缺资金输入”同时展示。453 条完成事件中 331 条带有两次运行的标识，其余 122 条不能声称已做逐次精确配对。453 条记录中的提交数都为零，这句话只适用于这些记录。
+
+**保留两种时间。** 12 月 18 日 12:21 的判断按原运行号找到写于 12:21:32、键落在 12:18 的回执。列表分别保留 12:18 和 12:21 两行并互相跳转。查询“缺完成记录”时按旧键仍有 27 个时段，查询“结果未确认的提议”是 15 个。不要把这两个数字相加，也不要把 12:21 计两次。新的事件驱动流程只检查已触发或明确应运行的窗口，绝不为休市、停用或没有触发条件的时间段生成故障。
+
+#### 逐项检查实验室的分页和布局
+
+**最影响使用的是筛选范围。** 加密市场共有 69 项研究，其中失败 44 项。概览先取最近 20 项，其中失败 16 项，再筛选和截取 8 项。单靠这个筛选框找不到更早的 28 项失败。另一个“研究记录”入口能翻到更早的数据，但要在每一页的下拉框中逐个寻找。
+
+![实验室原型。结果、分页和选中的研究证据同时可见。使用演示数据。](design/assets/lab-desktop.png)
+
+| 功能与源码位置 | 现在能看到什么 | 应改哪一层 |
+|---|---|---|
+| [概览 ResearchOverview.tsx:153–161](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ResearchOverview.tsx#L153-L161)、[205–231](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ResearchOverview.tsx#L205-L231) | 只在前 20 条中筛，最多渲染 8 条。标题数字取已取回数量。 | P0 概览保留少量最近项，标“最近 8 条”。点“全部失败”进入已按失败筛选的全量研究记录，计数与查询用相同条件。 |
+| [加密研究记录 StrategyResearchHistory.tsx:42–53](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyResearchHistory.tsx#L42-L53)、[78–94](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyResearchHistory.tsx#L78-L94) | 已有每次 30 条的“较新 / 更早”，有 `has_more`。Home 点击“更早”后偏移从 0 变 30，第二批仍为 30 条。 | P0 保留服务端分页，换成可扫读的行。补状态、研究方式、标的、时间和失败原因过滤。直接按作业号取详情，选中项不依赖当前页。 |
+| [PythonLaboratory.tsx:12–34](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/PythonLaboratory.tsx#L12-L34)、[89–111](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/PythonLaboratory.tsx#L89-L111) | 已支持关键词、状态和下一批，固定 40 条。详情在整个列表和翻页按钮之后，选中项从当前页查找。 | P0 沿用现有接口。让每页数量可调，桌面与手机分别默认 10 / 5，点行直接看到详情。切换页面后仍能返回原实验。 |
+| [验证回测 ClassicBacktestPanel.tsx:24–35](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ClassicBacktestPanel.tsx#L24-L35)、[127–150](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/ClassicBacktestPanel.tsx#L127-L150) | 运行固定 `25/0`，触发日志固定 `50/0`，均为条数 / 偏移。真实查询本次返回 0 次经典回测，尚不能证明历史有丢失。 | P0 两处独立翻页，切换运行只重置日志页。[接口](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/quant_api.py#L876-L888)与[查询](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/research_classic_backtest.py#L77-L102)都支持，改前端即可。不能用验证任务数量充当经典回测数。 |
+| [自主研究 StrategyInitializations.tsx:19–26](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyInitializations.tsx#L19-L26)、[研究批次面板](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/QuantCampaignPanel.tsx#L15-L23) | 两个下拉列表。[初始化](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_initializations.py#L14-L23)最多取 20 个，[研究批次](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/research_campaign.py#L416-L424)最多取 30 个。 | P1 让现有接口接受分页，保留发起与停止操作，历史列表独立于表单。 |
+| [候选策略 StrategyWorkspace.tsx:49–54](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyWorkspace.tsx#L49-L54)、[233–271](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyWorkspace.tsx#L233-L271) | 加密已有服务端分页，现场 15 个版本，首屏 10 个。审批使用当前页查到的选中版本。美股[版本分页](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/UsEquityResearchWorkspaces.tsx#L1022-L1040)也已存在。 | P1 保留两个分页入口。按版本标识单独取详情，回到列表保持筛选和位置，明确标注本页与全部的统计口径。 |
+| [策略审批与策略池 StrategyEvidence.tsx:39–77](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyEvidence.tsx#L39-L77)、[102–112](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyEvidence.tsx#L102-L112) | 共用证据响应。[服务端](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_evidence.py#L41-L81)分别限制匹配 20、激活 50、审批 30。审批历史与候选版本分页是两种不同对象。 | P1 按需分别查审批、匹配和激活历史。固定席位仍一次展示，不能用候选版本总数当审批总数。优先显示原因、条件和下一步，技术细节再展开。 |
+| [回放排名 StrategyRankings.tsx:25–56](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyRankings.tsx#L25-L56)、[服务端排名](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_evidence.py#L105-L152) | 在最近 200 条评估的候选范围中筛选和排序，只回传前 20 个策略结果。因子评分另行返回。 | P1 标明排名范围、排序依据和样本数。需要完整结果时先按全量合格集合排序再分页。两种排名分开看。 |
+| [美股自主研究与历史](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/UsEquityResearchWorkspaces.tsx#L704-L716)、[列表渲染](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/UsEquityResearchWorkspaces.tsx#L877-L907) | 单次查询，[服务端最多 50 条](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/research_jobs.py#L403-L414)。现场 14 项，手机的列表在约半屏高度内再滚动。 | P1 在 [Node 路由](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/server/routes/quant.ts#L446)、[FastAPI](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/quant_api.py#L930-L932)和业务查询一起传分页和条件。复用已有研究列表，保留美股专有证据与详情。 |
+| [研究步骤与实验](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyResearchHistory.tsx#L233-L252)、[完整详情查询](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_research_history.py#L354-L368) | 完整详情逐项渲染。83 个作业共有 773 步，最长 22 步。另一个状态摘要只取最近 3 步，两者不能混算。预览还会[取前 100 个版本](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyResearchHistory.tsx#L340)、[显示前 20 个缺口](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyResearchHistory.tsx#L419-L422)。 | P1 已完整返回的短明细按需本地分页，失败时提供“跳到失败步骤”。缺口给“查看全部”，版本选择器支持按名称查找。配置表单和固定选项不分页。 |
+
+#### 把列表改成人能读完的一屏
+
+[九个分区](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyWorkspace.tsx#L106-L116)在[同一条横向导航](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyWorkspace.tsx#L141-L155)上，研究记录还可再展开[调度、Python、研究批次、经典回测和窗口预览](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/StrategyResearchHistory.tsx#L116-L141)。同一个人既要从多个入口判断在哪个列表，又要在长列表末端找详情。
+
+| Home 浏览器中的页面 | 实际测量 | 改造目标 |
+|---|---|---|
+| 1460 × 940 桌面 | Python 实验室 34 条，可视区域 695 px，内容 3,057 px。策略审批 15 条，可视区域同为 695 px，内容 2,984 px。 | 每个页面只保留一个主要列表。列表上方固定位置放范围、每页条数、页码和前后页，底部保留快捷翻页。选中行旁展示详情和上下条。 |
+| 390 × 844 手机 | 分区导航可见宽度 366 px，实际内容宽度 753 px。Python 列表所在滚动区可视高度 662 px，内容高 5,972 px，约 9 屏。美股研究记录存在内外两层纵向滚动。 | 手机每行优先放时间、对象、结果和一句原因。点开整页详情，返回原列表。筛选可收起，关键入口无需横滑寻找。 |
+| 加密研究与审批 | 下拉框每次装 30 个作业。审批视图中同时生成 15 个证据块，用户需逐条展开。 | 按“找记录、看证据、做决定”安排内容。研究首页保留发起、运行中和异常。历史浏览集中到“研究记录”。版本、验证、审批、策略池和配置的现有操作继续保留在各自工作区。 |
+
+| 手机查看一次判断 | 手机翻阅实验记录 |
+|---|---|
+| ![手机判断详情，示例数据](design/assets/trade-mobile.png) | ![手机实验列表，示例数据](design/assets/lab-mobile.png) |
+
+#### 在现有系统中怎样实现
+
+1. **先让页面只显示真实业务结果。** 移除冒充指标的常量和动画计算。保留团队大厅、头像、交易决策与资金风控原样。每个数值有单位、样本范围、更新时间和数据来源，空数据和请求失败分开显示。
+2. **用同一套只读查询提供交易记录。** 建议在已有量化路由中增加 `GET /api/quant/trading/records` 和按记录键取详情的 `GET /api/quant/trading/record`。沿用既有账户与市场上下文、[量化路由](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/server/routes/quant.ts#L342-L376)和[页面定位](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/location.ts#L174-L187)。以调度或触发事实、周期事件及可核对到原请求的记录取并集，先确定一次判断，再关联分析、决策、尝试与回执。列表只取摘要，选中后再取详情。旧数据无法唯一定位就说明关联强度，新记录在原有事件里保存同一个判断标识。无需另一套日志平台。
+3. **一次查询只翻一种记录。** 研究作业、实验、版本、审批、回测运行和触发日志各用自己的键。沿用[现有分页控件](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/src/modules/quant/quant-ui.tsx#L255-L323)、[请求参数](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/server/routes/quant.ts#L385-L400)和[研究列表查询](https://github.com/Oohaitao/OpenMausBot/blob/4c7dd750f26cc09b93939367d085685cbea8a193/engines/alpha-x/backend/services/strategy_research_history.py#L153-L178)。先按市场、账户及筛选条件缩小全集，再按业务时间与唯一标识稳定排序，最后分页。能返回总数就显示总数与跳页，只有 `has_more` 时显示实际范围与前后页，末页按实际行数计算。详情步骤可用已完整取回的小列表。
+4. **把返回位置当成页面的一部分。** 链接保留市场、账户、筛选、所选项、页码和每页条数。新到记录只提示刷新，不把用户正在看的旧页顶走。切换账户、市场或条件回到首页并清空不再匹配的选中项。Telegram 只回结论、依据和原记录入口。Web 同一详情供查询及复盘，不加审批层、不扩交易权限。
+
+**一次集中验收的判定。** 在同一 Home 候选版本检查下列三个问题，复用原数据，不发单、不补单。
+
+- “那天为什么没开仓？” 能从 480 个时段筛出 37 个入场提议，分别核对 19 个风控拒绝、3 个类型不支持、15 个结果未确认。两处错位时间互相可查，缺资金不会显示为账户余额零。零订单时不显示成交比，没有风控裁决时不显示“已通过”。
+- “这个版本当时依据什么？” 从一次判断进入策略、验证、研究及审批，再返回原页。能区分当时的输入与后来补到的数据、同窗支持与独立验证、策略审批与实盘授权。
+- “更早的失败去哪了？” 同一快照的加密市场应有 44 项失败研究，每页 20 条时第三页正好 4 条。手机打开、返回和刷新仍保留上下文。美股切换后只出现本市场数据。经典回测没有足够记录时，保留跨页实测待证，不能用伪造回执充数。
+
+**本次核查范围。** 在 Home 隔离浏览器中直接挂载个人版 `QuantPage`，沿用运行版本的样式和家庭服务的真实只读 GET 结果。大厅按既有组合快照路径核对。浏览器未登录完整应用外壳，未测试实时推送、实际下单或任何写操作。另用同一浏览器走通本机离线快照的关联、翻页、搜索、空结果、手机返回和刷新。离线版在本机筛选完整样本，不能证明生产历史接口已经改好。仓库原型采用独立的浅色阅读布局展示信息层级，正式界面仍应复用现有主题。没有上传家庭交易明细、本地快照、模型上下文或账号标识。
 
 ## 6. 现有系统的工程取舍
 
@@ -286,11 +384,12 @@ flowchart TD
 | ① 任务和投递恢复 | 2–3 人日 | 合并中断、迟到、额度及查询状态判断。按已有任务号串起调用方和受理方。补发布标记，确保后续升级可以确认运行版本。 |
 | ② 信号与历史周期对账 | 1–2 人日 | 可与①并行。纠正实际写连接，核清 15 个缺终态提议和其余 12 个时段。保留无法证明的未知，不补历史订单。 |
 | ③ 调度归属与资金快照 | 3–5 人日 | 依赖①②。旧方仍在写时先修当前请求，记录最后游标和未完成项。交接前确认接收侧能读同一数据、有连续风控，交接后从下个未完成窗口开始。 |
-| ④ 独立研究、成本与记忆 | 3–5 人日 | 研究可提前准备。沿用已有冻结、预约和到期派发，补全资金费、现金流和模型证据。只用合格样本比较四层记忆和策略选择顺序。 |
-| ⑤ 日常交办与技能复用 | 2–4 人日 | 复用①的任务状态，让 Telegram 可解释跨任务阻塞，日程纠正能跨期，协作断点接续能核对收件和提取证据。沿相关改动清理旧入口。 |
-| ⑥ Home 集中核验和交接 | 1–2 人日 | 同一候选版本用下面的真实流程验收，核对正式产物与回退位置。只对实际发现的缺陷补针对性回归。 |
+| ④ 交易记录与实验室 | 4–7 人日 | 与②共用对账结果。先纠正大厅指标并接通交易记录和 Telegram 入口，约 2–4 人日。双市场实验室筛选、翻页、列表详情与返回定位约 2–3 人日。 |
+| ⑤ 独立研究、成本与记忆 | 3–5 人日 | 研究可提前准备。沿用已有冻结、预约和到期派发，补全资金费、现金流和模型证据。只用合格样本比较四层记忆和策略选择顺序。 |
+| ⑥ 日常交办与技能复用 | 2–4 人日 | 复用①的任务状态，让 Telegram 可解释跨任务阻塞，日程纠正能跨期，协作断点接续能核对收件和提取证据。沿相关改动清理旧入口。 |
+| ⑦ Home 集中核验和交接 | 1–2 人日 | 同一候选版本用下面的真实流程验收，核对正式产物与回退位置。只对实际发现的缺陷补针对性回归。 |
 
-按上述范围估算，**前 3 项约 6–10 人日，修复与原功能收尾约 12–21 人日**。最不确定的是旧调度方能否追溯每个窗口，以及历史资金流和成交证据是否存在。若旧端无法交接，先保留单写、明确缺数状态并继续其余工作，不能临时启动第二个生产调度器。
+按上述范围估算，**前 3 项约 6–10 人日，含记录查询和实验室改造的总投入约 16–28 人日**。最不确定的是旧调度方能否追溯每个窗口，以及历史资金流和成交证据是否存在。若旧端无法交接，先保留单写、明确缺数状态并继续其余工作，不能临时启动第二个生产调度器。
 
 ### 先建立对照，再决定哪些旧步骤可以退出
 
@@ -305,10 +404,11 @@ flowchart TD
 
 **建议保留已验证的策略定义、研究数据、交易所适配、账本、硬风控与双端会话。** 逐步退出按定时器无差别询问模型、用自由文本猜测资金状态、靠多角色一致意见代替独立验证、用单个 WAIT 解释所有结局的做法。先作为同一应用内的职责划分，实测有资源争抢时再考虑隔离进程。
 
-### 用五条真实流程验收
+### 用六条真实流程验收
 
 | 用生活语言交办 | 内部核对 | 通过依据 |
 |---|---|---|
+| “上个月失败的研究还能找到吗？” | 选市场、查失败、翻到末页、查看实验步骤，从关联版本查看验证，返回原列表。 | 同一快照 44 项失败每页 20 条时末页为 4 条。桌面和手机结果一致，原位置可恢复。 |
 | “为什么 BTC 今天没有行动？” | 关联业务窗口、分析与决策任务、当时组合、风控与最终回执。 | 总数对得上，能分清主动等待、数据不全、执行故障和风险拒绝。没有判断时明确不评分。 |
 | “这条信号上次为什么触发？” | 用已有非下单规则或隔离的原业务样例，核对定义、组合、闭合行情和触发记录。 | 满足条件时只触发一次，单次缺数后不重复。未启用时显示原因，不替用户开通知或实盘。 |
 | “这个策略扣完费用还有优势吗？” | 一个市场走完冻结、成本、回放、审批和新窗口。另一市场核对产品、时段与成本差异。 | 说明结果属于支持、否定还是证据不足，并给出下一次可判断时间。无独立窗口不得报通过。研究结论能被另一执行者复核。 |
@@ -335,4 +435,4 @@ flowchart TD
 - 复核固定窗口时，先按账户、场所、标的和 UTC 时间桶归并 `adaptive_engine_events`，再用 `cycle_evidence` 对原始成对请求分类。按 `adaptive_outcome_evaluations.report.fetched_at` 和 86,400 秒期限核对成熟结果。专业任务看 `professionalTask.timing.receivedAt`，缺失才取线程创建时间，按 `taskId` 去重。不同表的时钟不直接拼分母。
 - 对缺完成键的时段，取同账户的分析和决策请求，只在原请求的账户、BTC、Binance、三分钟截止时间和周期摘要一致时归窗。用原决策运行号检查是否挂到其他时段。失败分类取保存的尝试错误码，不依赖自由文本。另有 6 次分析失败、4 次决策失败无法从原请求验证所属窗口，仅计尝试数，不强配到 27 个缺口。
 - 研究按作业、实验、验证、窗口暴露四类分别汇总。记忆按记录、送达、实际展示和独立结果分开。快照反映当时可见的数据，不能推出以后持续可用、个人投资收益或生产实盘安全。本报告覆盖仓库中可识别的个人版承诺和本次发现，未逐项重跑所有客户端、所有历史版本或第三方平台。
-- **本次交付只新增这份评估。** 后续实现和实测结果应回写各领域原台账，避免再维护一套平行任务状态。
+- **本次交付包含评估、离线演示和界面证据。运行中的程序没有改动。** 后续实现和实测结果应回写各领域原台账，避免再维护一套平行任务状态。
