@@ -27,7 +27,7 @@ from services.trading_plans.recorded_agent import analyze_pool, recorded_agent, 
 from services.trading_plans.cycle_evidence import classify_cycle, decision_capital, window_already_recorded
 from services.trading_plans.role_memory import market_fingerprint, memory_usage, recall_role_memory
 from services.trading_plans.account_market_profile import project_market
-from services.trading_plans.shadow_cycle import _market,_quality,_event,_version,execution_context
+from services.trading_plans.shadow_cycle import _market,_quality,_event,_version,execution_context,market_check
 from services.trading_plans.cycle_guard import runtime_identity
 from services.trading_risk_engine import RiskEngine
 from services.trading_risk_policy import configured_limits
@@ -102,8 +102,20 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
         fingerprint=market_fingerprint(market)
         result.update(pool_diagnostics(pool), market_fingerprint=fingerprint, snapshot_id=market['snapshot_id'],
                       risk_policy_hash=digest(trader.model_dump()), has_position=bool(prior))
+        positions=[{key:str(value) if isinstance(value,Decimal) else value for key,value in item.items()}
+                   for item in observed['items']]
+        position=next((item for item in positions if item['symbol']==symbol),None)
+        assets={'total_assets':float(balance['equity']) if balance['equity'] is not None else None,
+                'cash':float(balance['available_balance']) if balance['available_balance'] is not None else None,
+                'frozen_cash':float(balance['used_margin']) if balance['used_margin'] is not None else None,
+                'budget_complete':balance.get('budget_complete',True),
+                'currency':balance.get('balance_currency'), 'observed_at':balance.get('observed_at'), 'source':binding['exchange'],
+                'positions':{p['symbol']:p for p in positions},
+                'pending_orders':[{'state':j['state'],'symbol':(j['payload'].get('intent') or {}).get('symbol')}
+                                  for j in context['journals'] if j['state'] in UNRESOLVED]}
         if not prior and not pool['ready_ids']:
-            result.update(status='WAIT',reason='NO_READY_OPPORTUNITY')
+            result.update(status='WAIT', reason='NO_READY_OPPORTUNITY', market_check=market_check(market),
+                          portfolio_hash=digest(assets), capital_status=decision_capital(assets, symbol, 'WAIT'))
             return result
         envelope={'cycle_id':cycle_id,'account_id':account,'symbol':symbol,
                   'market_source':source,'width':width,'execution_exchange':binding['exchange'],'snapshot_id':market['snapshot_id'],'execution_mode':'LIVE',
@@ -122,23 +134,13 @@ def run_live_cycle(owner,account,symbol,*,lease,token_budget):
                 raise ValueError('LIVE_CYCLE_CONTEXT_CHANGED')
             frozen_factors=persist_pool_evidence(connection,owner,account,pool)
         refs.update(frozen_factors.values())
-        positions=[{key:str(value) if isinstance(value,Decimal) else value for key,value in item.items()}
-                   for item in observed['items']]
-        position=next((item for item in positions if item['symbol']==symbol),None)
-        assets={'total_assets':float(balance['equity']) if balance['equity'] is not None else None,
-                'cash':float(balance['available_balance']) if balance['available_balance'] is not None else None,
-                'frozen_cash':float(balance['used_margin']) if balance['used_margin'] is not None else None,
-                'budget_complete':balance.get('budget_complete',True),
-                'currency':balance.get('balance_currency'), 'observed_at':balance.get('observed_at'), 'source':binding['exchange'],
-                'positions':{p['symbol']:p for p in positions},
-                'pending_orders':[{'state':j['state'],'symbol':(j['payload'].get('intent') or {}).get('symbol')}
-                                  for j in context['journals'] if j['state'] in UNRESOLVED]}
         execution=execution_context(assets, market, trader, owned=bool(prior),
                                     entry_ready=not assets['pending_orders'] and
                                     (not prior or prior['strategy_version_id'] in pool['ready_ids']))
         result.update(capital_status=execution['capital_status'], portfolio_hash=digest(assets))
         if not prior and 'PROPOSE_ENTRY' not in execution['allowed_actions']:
-            result.update(status='WAIT', reason='LIVE_UNRESOLVED_ORDER' if assets['pending_orders'] else
+            result.update(status='WAIT', market_check=market_check(market),
+                          reason='LIVE_UNRESOLVED_ORDER' if assets['pending_orders'] else
                           execution['capital_status'] if execution['capital_status']!='AVAILABLE' else 'MARKET_DATA_QUALITY')
             return result
         facts={**execution,'factor_snapshot_ids':frozen_factors,'account_id':account,'symbol':symbol,'execution_mode':'LIVE','market':project_market(market,'analysis'),

@@ -462,7 +462,21 @@ export type TradingRecordRow = {
   action?:string; orders?:number; flags:string[]; attempt_count:number; failed_count:number; latest_error?:string;
   linked_key?:string; linked_at?:number; completion_key?:string; origin?:string; plan_id?:string; terminal_id?:string;
   risk?:{approved?:boolean;reason?:string;reference_price?:number;observed_at?:number};
+  screening?:{total:number; ready:number; as_of?:number; counts:Record<string,number>; missing:string[]; capital_status?:string};
 };
+
+export function screeningSummary(row: TradingRecordRow) {
+  const pool = row.screening;
+  if (!pool) return "";
+  const counts = pool.counts;
+  return [
+    pool.total + " 个候选，就绪 " + pool.ready,
+    counts.DATA_GAP && counts.DATA_GAP + " 个缺少必需因子",
+    counts.CONDITION_WAIT && counts.CONDITION_WAIT + " 个条件未满足",
+    counts.ADMISSION_OR_RISK && counts.ADMISSION_OR_RISK + " 个未满足准入或风险要求",
+    counts.SIGNAL_WAIT && counts.SIGNAL_WAIT + " 个等待有效信号",
+  ].filter(Boolean).join(" · ");
+}
 
 export function tradingRecordHref(market: QuantMarketType, account: number, values: Record<string, string> = {}) {
   return "#quant/trader?" + new URLSearchParams({

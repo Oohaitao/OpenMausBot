@@ -19,12 +19,13 @@ from services.trading_plans.portfolio_risk import rule_comparison
 from services.strategy_research_history import execution_outcome
 from services.trading_plans.account_market_profile import default_profile, account_profile, effective_profile
 from services.evidence_hash import digest
+from services.entry_candidate_service import attach_wait_pool, wait_pool_hash, wait_pools
 
 # The original Alpha X default can be identified exactly even when no configuration was persisted.
 LEGACY_DEFAULT = '8a839341b6c0dd0582586744fe2cf3bbe97817482ac3886c056281fdb30ba429'
 EVENTS = ('SHADOW_CYCLE_STARTED','SHADOW_CYCLE_COMPLETED','SHADOW_CYCLE_FINISHED',
           'LIVE_CYCLE_STARTED','LIVE_CYCLE_COMPLETED','DECISION_COMPLETED','RISK_EVALUATED')
-FILTERS = ('observed','entry','rejected','unknown','missing','gap','stale','no_input','capital_gap','failed','shifted','unmatched')
+FILTERS = ('observed','entry','rejected','unknown','missing','gap','factor_gap','stale','no_input','capital_gap','failed','shifted','unmatched')
 
 
 def _utc(value):
@@ -73,7 +74,7 @@ def _index(conn, owner, account, market, start, end):
     # Keep a neighboring slot on either side for legacy completions filed under the previous key.
     params = dict(owner=owner,account=account,start=start-pad,end=end+pad,types=list(EVENTS))
     events = conn.execute(text("""
-        SELECT id,event_key,event_type,target_id,symbol,occurred_at,payload
+        SELECT id,event_key,event_type,target_id,symbol,occurred_at,available_at,payload
         FROM adaptive_engine_events WHERE account_id=:account AND owner_id=:owner
         AND occurred_at>=:start AND occurred_at<:end AND event_type=ANY(:types)
         ORDER BY occurred_at,id
@@ -214,10 +215,15 @@ def _index(conn, owner, account, market, start, end):
             for attempt in row['attempts']:
                 if attempt['id'] == event.target_id:
                     attempt['action'] = (event.payload.get('result') or {}).get('plan_action')
-    return [_summary(row,risks) for row in records.values() if start<=row['at']<end], unmatched
+    in_range = [row for row in records.values() if start <= row['at'] < end]
+    pools = wait_pools(conn, owner, account, (
+        wait_pool_hash(event.payload) for row in in_range if not row['attempts'] for event in row['events']
+        if event.event_type == 'SHADOW_CYCLE_COMPLETED'
+    ))
+    return [_summary(row, risks, pools) for row in in_range], unmatched
 
 
-def _summary(row, risks):
+def _summary(row, risks, pools):
     attempts = row['attempts']
     flags = set(row['flags'])
     events = row.pop('events')
@@ -239,6 +245,20 @@ def _summary(row, risks):
         flags.add('observed')
     if not attempts:
         flags.add('no_input')
+        if terminal:
+            payload = attach_wait_pool(payload, row['symbol'], terminal.available_at, pools)
+            candidates = payload.get('candidates')
+            if isinstance(candidates, list) and isinstance(payload.get('ready_ids'), list):
+                counts = payload.get('candidate_counts') or {}
+                missing = sorted({f"{item['period']} {item['name']}" for c in candidates for item in c.get('missing', [])
+                                  if item.get('period') and item.get('name')})
+                if counts.get('DATA_GAP'):
+                    flags.add('factor_gap')
+                row['screening'] = {'total': len(candidates), 'ready': len(payload['ready_ids']),
+                                    'counts': counts, 'missing': missing, 'as_of': payload.get('market_asof'),
+                                    'capital_status': payload.get('capital_status')}
+                row['screening_evidence'] = _pick(payload, 'pool_event_id pool_available_at pool_hash candidates '
+                    'matching_timeframe configuration_revision snapshot_id market_fingerprint market_check portfolio_hash')
     if any(a['status']=='failed' for a in attempts):
         flags.add('failed')
     decisions = [a for a in attempts if a['role']=='decision' and a['status']=='completed']
@@ -296,7 +316,7 @@ def _summary(row, risks):
 
 def _brief(row):
     attempts = row['attempts']
-    return {**{k:v for k,v in row.items() if k not in ('attempts','event_ids')},
+    return {**{k:v for k,v in row.items() if k not in ('attempts','event_ids','screening_evidence')},
             'attempt_count':len(attempts),'failed_count':sum(a['status']=='failed' for a in attempts),
             'latest_error':next((a['error'] for a in reversed(attempts) if a['error']), None)}
 
@@ -340,8 +360,8 @@ def trading_records(owner, account, market, start, end, *, source=None, symbol=N
                       AND event_type IN ('LIVE_CYCLE_COMPLETED','SHADOW_CYCLE_COMPLETED','SHADOW_CYCLE_FINISHED')
                 """),dict(owner=owner,account=account,start=start)).scalar()
         if keyword:
-            selected = [r for r in selected if keyword.casefold() in
-                        json.dumps(r,ensure_ascii=False,default=str).casefold()]
+            needle = keyword.casefold()
+            selected = [r for r in selected if needle in json.dumps(r, ensure_ascii=False, default=str).casefold()]
         counts = Counter(flag for row in selected for flag in row['flags'])
         matched = [r for r in selected if set(flags)<=set(r['flags'])]
         matched.sort(key=lambda row:(row['at'],row['key']),reverse=True)
@@ -655,7 +675,7 @@ def _detail(conn,owner,account,market,row):
         WHERE o.account_id=:account AND o.target_id=ANY(:targets) ORDER BY o.horizon_seconds,o.id
     """),dict(account=account,owner=owner,targets=targets)).mappings()]
     return dict(record=_brief(row), market_type=market, attempts=attempts, events=events, orders=orders,plan=plan,
-                research=research, rules=baseline, outcomes=outcomes, memory_usage=payload.get('memory_usage',[]))
+                screening_evidence=row.get('screening_evidence'), research=research, rules=baseline, outcomes=outcomes, memory_usage=payload.get('memory_usage',[]))
 
 
 def latest_inputs(owner,account):
@@ -701,10 +721,13 @@ def latest_inputs(owner,account):
             WHERE exchange=:source AND symbol=ANY(:symbols) AND period=:period AND value IS NOT NULL
             ORDER BY id DESC LIMIT 1
         '''),dict(source=source,symbols=settings.get('symbols',[]),period=settings.get('execution_timeframe'))).mappings().first() if source else None
+        factor_worker = read_cache('quant:worker:factor')
+        matching_worker = read_cache('quant:worker:matching')
         inputs = {'dispatch':{**dict(last), 'mode':mode, 'native': os.getenv(dispatch)=='openmausbot',
                               'active':settings.get('auto_match'), 'cycle_heartbeat': _worker_heartbeat(mode),
                               'factor':dict(latest_factor) if latest_factor else None,
-                              'factor_heartbeat':read_cache('quant:worker:factor').get('observed_at'),
+                              'factor_heartbeat':factor_worker.get('observed_at'), 'factor_error':bool(factor_worker.get('error')),
+                              'matching_heartbeat':matching_worker.get('observed_at'), 'matching_error':bool(matching_worker.get('error')),
                               'matching_native':os.getenv('QUANT_MATCHING_DISPATCH_OWNER')=='openmausbot',
                               'risk_native':risk_native, 'risk_at':risk.get('completed_at'),
                               'risk_ready': risk.get('reported_ready')}}

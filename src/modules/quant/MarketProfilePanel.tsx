@@ -40,7 +40,7 @@ type Recent = Partial<Record<ProfileRole,{at:number;status:string;origin:string;
   profiles:Record<ProfileRole,CurrentSelection>;
   evidence_loop_enabled:boolean;
   dispatch?:{mode:string;native:boolean;active?:boolean;pool_at?:number;completed_at?:number;started_at?:number;
-    cycle_heartbeat?:number;factor_heartbeat?:number;matching_native:boolean;risk_native:boolean;risk_at?:number;risk_ready?:boolean;
+    cycle_heartbeat?:number;factor_heartbeat?:number;factor_error?:boolean;matching_heartbeat?:number;matching_error?:boolean;matching_native:boolean;risk_native:boolean;risk_at?:number;risk_ready?:boolean;
     factor?:{exchange:string;symbol:string;period:string;timestamp:number}};
 };
 
@@ -117,10 +117,10 @@ export function MarketProfilePanel({account,snapshot}:{account:number;snapshot?:
       </div>
       {dispatch && <details className="qr-more">
         <summary>当前调度 · {dispatch.active===false?"自动匹配关闭":dispatch.native?"配置由本机负责":"本机未接管，外部进程未确认"} · 最近完成 {observed(dispatch.completed_at)}</summary>
-        <p>因子 · 本机心跳 {observed(dispatch.factor_heartbeat)}{dispatch.factor && <> · 最近写入的 {dispatch.factor.exchange} {dispatch.factor.symbol}
+        <p>因子 · 本机心跳 {observed(dispatch.factor_heartbeat)}{dispatch.factor_error && " · 进程报错"}{dispatch.factor && <> · 最近写入的 {dispatch.factor.exchange} {dispatch.factor.symbol}
           {" "}{dispatch.factor.period} 因子对应 {observed(dispatch.factor.timestamp)} 开盘</>}</p>
-        <p>策略匹配 · {dispatch.matching_native?"本机配置":"本机未接管"} · 最近候选池 {observed(dispatch.pool_at)}</p>
-        <p>周期心跳 {observed(dispatch.cycle_heartbeat)} · 最近本机周期开始 {observed(dispatch.started_at)}</p>
+        <p>策略匹配 · {dispatch.matching_native?"本机配置":"本机未接管"} · 本机心跳 {observed(dispatch.matching_heartbeat)}{dispatch.matching_error && " · 进程报错"} · 最近候选池 {observed(dispatch.pool_at)}</p>
+        <p>周期心跳 {observed(dispatch.cycle_heartbeat)} · 最近周期开始 {observed(dispatch.started_at)}</p>
         <p>{dispatch.mode==="SHADOW"?"独立风险检查 · "+(dispatch.risk_native?"本机":"原调度端")+" · "+
           (dispatch.risk_ready===true?"已有有效回执":dispatch.risk_ready===false?"未就绪或已过期":"未见有效回执")+" · "+observed(dispatch.risk_at):"实盘风险状态请查看系统设置。"}</p>
       </details>}

@@ -165,6 +165,14 @@ def _facts(connection,owner,account,symbol,source,claim):
     return scope,plan,market,pool,envelope,limits,sorted(refs)
 
 
+def market_check(market):
+    """未调用智能体时，保留筛选实际检查的行情范围。这里没有角色请求。"""
+    data = market['market_context']
+    trade = market['quote']['trade'] or {}
+    return {'cutoff': data.get('cutoff_timestamp'), 'coverage': data.get('_availability', {}),
+            'quality': market['data_quality'], 'price': trade.get('price'), 'observed_at': trade.get('observed_at')}
+
+
 def execution_context(assets, market, limits, *, owned, pending=False, entry_ready=True):
     capital = decision_capital(assets, market['symbol'], 'WAIT')
     margin = None
@@ -215,13 +223,15 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         result.update(pool_diagnostics(pool), market_fingerprint=fingerprint, snapshot_id=market['snapshot_id'],
                       risk_policy_hash=digest(limits.model_dump()), has_position=bool(plan))
         if not plan and not pool['ready_ids']:
-            result['reason']='NO_READY_OPPORTUNITY'
+            result.update(reason='NO_READY_OPPORTUNITY', market_check=market_check(market),
+                          portfolio_hash=digest(assets), capital_status=decision_capital(assets, symbol, 'WAIT'))
             return result
         execution=execution_context(assets, market, limits, owned=bool(plan),
                                     pending=bool(plan and plan['state']=='ENTRY_PENDING'),
                                     entry_ready=not plan or owned['id'] in pool['ready_ids'])
         result.update(capital_status=execution['capital_status'], portfolio_hash=digest(assets))
         if not plan and 'PROPOSE_ENTRY' not in execution['allowed_actions']:
+            result['market_check'] = market_check(market)
             result['reason']=execution['capital_status'] if execution['capital_status']!='AVAILABLE' else 'MARKET_DATA_QUALITY'
             return result
         with trading_write_engine().begin() as connection:

@@ -1,6 +1,6 @@
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
-import { tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
+import { screeningSummary, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RotateCw, Settings2 } from "lucide-react";
 import type { QuantAccount, QuantMarketType } from "../../../shared/quant-market";
@@ -16,7 +16,7 @@ const recordList = ["items"] as const;
 const details = ["attempts","events","orders","outcomes"] as const;
 const filters: Record<string,string> = {
   entry:"入场提议", rejected:"风控拒绝", unknown:"结果未确认", missing:"缺完成键",
-  capital_gap:"缺资金依据", stale:"清算过期", gap:"行情缺口", failed:"调用失败", shifted:"跨窗关联", no_input:"无请求记录", observed:"有实际运行",
+  capital_gap:"缺资金依据", stale:"清算过期", gap:"行情缺口", factor_gap:"因子缺口", failed:"调用失败", shifted:"跨窗关联", no_input:"无请求记录", observed:"有实际运行",
 };
 type Page = {items:Row[]; total:number; attempts_only:boolean; counts:Record<string,number>; window_count:number; unmatched_attempts:number;
   completion_count:number; previous_completed_at?:number; unobserved:number; last_observed_at?:number; unmatched_roles?:Partial<Record<ProfileRole,number>>};
@@ -29,7 +29,13 @@ type Attempt = MarketInput & {
     actual_model?:string; omitted_stale_liquidation?:boolean; timing?:{limitResetsAt?:number};
     usage?:{input_tokens?:number;output_tokens?:number;cached_input_tokens?:number}};
 };
-type Detail = {record:Row; attempts:Attempt[]; events:{id:string;event_key:string;event_type:string;occurred_at:number;data:Fields}[];
+type Detail = {record:Row; attempts:Attempt[];
+  screening_evidence?:Fields & {
+    market_check?:{coverage?:Record<string,{actual_count:number;requested_count:number}>;quality?:{block_new_trade?:boolean}};
+    candidates?:Array<{strategy_version_id:string; signal_timeframe?:string; missing?:Array<{name:string;period:string}>;
+      eligibility_reasons?:string[];readiness_reasons?:string[]}>;
+  };
+  events:{id:string;event_key:string;event_type:string;occurred_at:number;data:Fields}[];
   orders:Array<Fields & {state:string;direct:boolean;quantity?:string; native_fill_ledger?:{status?:string;funding_coverage?:string};
     progress:{filled?:string;terminal?:boolean;pending?:string;unfilled?:string;net_size?:string;covered?:string;uncovered?:string;last_reconciled_size?:string};
     outcome?:{settlement?:string;realized_net_pnl?:string;unit?:string};}>; plan?:Fields; outcomes:Fields[]; memory_usage?:Fields[];
@@ -54,6 +60,8 @@ function title(row:Row) {
 function guidance(row:Row) {
   if (row.kind==="UNMATCHED_ATTEMPT") return "仅能确认这次调用，缺原始时段依据，不计入交易判断。";
   if (row.flags.includes("unknown")) return "先核对原任务和委托回执，不重复提交。";
+  if (row.screening?.ready === 0) return screeningSummary(row);
+  if (row.reason==="MARKET_DATA_QUALITY") return "当时的行情质量未达到新开仓要求。";
   if (row.kind==="NOT_RECORDED") return "按当前有效配置推算，未见触发或请求，无法证明漏跑。";
   if (row.kind==="CAPITAL_GAP") return "本次决策缺少有效组合快照，无法据此评价择时。";
   if (row.kind==="RISK_REJECTED" && row.reason==="stop_loss_boundary") return "止损边界检查未通过。";
@@ -221,6 +229,34 @@ function EvidenceSection({title,children}:{title:string;children:ReactNode}) {
   return <section className="qr-section"><h3>{title}</h3>{children}</section>;
 }
 
+function ScreeningEvidence({detail, versionLink}:{detail:Detail; versionLink:string}) {
+  const {record, screening_evidence:evidence} = detail;
+  const pool = record.screening;
+  if (!pool) return <p>未找到可唯一关联的角色请求，无法还原当时输入输出。</p>;
+  const check = evidence?.market_check;
+  const coverage = Object.entries(check?.coverage ?? {});
+  return <EvidenceSection title="调用智能体前的筛选">
+    <p>{pool.as_of && clock(pool.as_of) + " · "}未见可关联的角色请求，没有可核对的模型输出或 Token 用量。</p>
+    {pool.ready > 0 && <p>{screeningSummary(record)}</p>}
+    {!!pool.missing.length && <p className="qr-warn">缺少的因子 · {pool.missing.join("、")}</p>}
+    {coverage.length > 0 && <p>筛选行情（取得 / 请求） · {coverage.map(([tf,w])=>tf + " " + w.actual_count + "/" + w.requested_count).join("，")}</p>}
+    {check?.quality?.block_new_trade && <p>当时的行情质量不支持新开仓。</p>}
+    <p>{pool.capital_status === "AVAILABLE" ? "当时的账户账本有可用资金。" : pool.capital_status === "NO_FREE_CAPITAL"
+      ? "当时可用资金不足。" : "当时的资金状态未核实。"}</p>
+    {evidence?.candidates?.map((item,i)=>{
+      const missing = item.missing?.map(f=>f.period+" "+f.name);
+      const reasons = [...(item.eligibility_reasons??[]),...(item.readiness_reasons??[])];
+      return <div key={item.strategy_version_id} className="qr-conclusion">
+        <a className="qr-link" href={versionLink+"&version_id="+encodeURIComponent(item.strategy_version_id)}>
+          候选 {i+1} · {item.signal_timeframe} · 查看原策略版本
+        </a>
+        <p>{missing?.length ? "缺少 " + missing.join("、") : reasons.length ? reasons.map(formatQuantState).join(" · ") : "未记录排除原因"}</p>
+      </div>;
+    })}
+    <EvidenceFields data={evidence} title="筛选时间、信号、因子和候选池原始依据"/>
+  </EvidenceSection>;
+}
+
 function RecordDetail({value,openProfile,market,account,link}:{value:Detail;market:QuantMarketType;account:number;
     openProfile:(snapshot:ProfileSnapshot)=>void;link:(key:string,at?:number)=>void}) {
   const {record:row,attempts,events,orders,plan,research,outcomes} = value;
@@ -320,7 +356,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
           <EvidenceFields data={{run_id:attempt.id,snapshot_id:attempt.snapshot,...receipt}} title="任务号、尝试与时序"/>
         </EvidenceSection>
       </>}
-    </>:<p>未找到可唯一关联的角色请求，无法还原当时输入输出。</p>)}
+    </>:<ScreeningEvidence detail={value} versionLink={lab("approval")}/>)}
     {tab==="execution" && <>
       <EvidenceSection title="独立风控与执行">
         <p>{risk?.reason || (risk?.approved==null?"没有可确认的风控裁决。":"见原始风险裁决。")}</p>

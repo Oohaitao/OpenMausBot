@@ -146,22 +146,40 @@ def preview(owner,account,symbol,source,execution_mode="SHADOW"):
         return build_entry_pool(connection,owner,account,symbol,source,execution_mode=execution_mode)
 
 
+def wait_pool_hash(cycle):
+    if (cycle.get('status') == 'WAIT' and cycle.get('reason') in ('NO_SELECTION', 'NO_READY_OPPORTUNITY')
+            and not cycle.get('candidates') and cycle.get('market_source')):
+        return cycle.get('pool_hash')
+
+
+def wait_pools(connection, owner, account, hashes):
+    """旧候选池用完整摘要作事件键。一次读取查询窗口所需的原记录，不为每次等待重查历史。"""
+    keys = ['POOL_NO_READY_OPPORTUNITY:' + value for value in set(hashes) if value]
+    if not keys:
+        return {}
+    rows = connection.execute(text("""
+        SELECT id, symbol, available_at, payload FROM adaptive_engine_events
+        WHERE owner_id=:owner AND account_id=:account AND event_type='POOL_NO_READY_OPPORTUNITY'
+          AND event_key=ANY(:keys) AND event_key='POOL_NO_READY_OPPORTUNITY:' || (payload->>'pool_hash')
+    """), {'owner':owner, 'account':account, 'keys':keys}).mappings()
+    return {row.payload['pool_hash']: row for row in rows}
+
+
+def attach_wait_pool(cycle, symbol, observed_at, pools):
+    row = pools.get(wait_pool_hash(cycle))
+    if not row or row.symbol != symbol or row.available_at > observed_at:
+        return cycle
+    pool = row.payload
+    if (pool.get('market_source') != cycle['market_source'] or not 0 < (pool.get('market_asof') or 0) <= observed_at
+            or pool.get('ready_ids') != [] or not pool.get('candidates')):
+        return cycle
+    return {**cycle, **pool_diagnostics(pool), 'pool_event_id': row.id, 'pool_available_at': row.available_at}
+
+
 def with_wait_evidence(connection, owner, account, symbol, observed_at, cycle):
     """Older WAIT events only retain the hash. Never substitute today's candidate pool."""
-    if (cycle.get('status') != 'WAIT' or cycle.get('reason') not in ('NO_SELECTION', 'NO_READY_OPPORTUNITY')
-            or cycle.get('candidates') or not cycle.get('pool_hash') or not cycle.get('market_source')):
-        return cycle
-    pool = connection.execute(text("""
-        SELECT payload FROM adaptive_engine_events
-        WHERE event_type='POOL_NO_READY_OPPORTUNITY' AND owner_id=:owner AND account_id=:account
-            AND symbol=:symbol AND available_at <= :observed
-            AND payload->>'pool_hash'=:hash AND payload->>'market_source'=:source
-        ORDER BY available_at DESC,id DESC LIMIT 1
-    """), {'owner': owner, 'account': account, 'symbol': symbol, 'observed': observed_at,
-           'hash': cycle['pool_hash'], 'source': cycle['market_source']}).scalar_one_or_none()
-    if not pool or pool.get('ready_ids') != [] or not pool.get('candidates'):
-        return cycle
-    return {**cycle, **pool_diagnostics(pool)}
+    pools = wait_pools(connection, owner, account, [wait_pool_hash(cycle)])
+    return attach_wait_pool(cycle, symbol, observed_at, pools)
 
 
 def pool_diagnostics(pool):

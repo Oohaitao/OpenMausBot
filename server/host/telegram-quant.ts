@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { screeningSummary, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -36,6 +36,21 @@ export function routineAttention(routines: Routine[], now = Date.now()) {
     r.nextRunAt != null && "原定 " + sessionTime(r.nextRunAt)].filter(Boolean).join(" · "));
 }
 
+async function dispatchIssue(owner:number, account:number) {
+  const reply = await readQuantEngine(process.env, "/trading/market-profile-inputs", {account_id:String(account)}, owner);
+  if (reply.status !== 200) return "调度状态未核实";
+  const {dispatch} = reply.body as {dispatch?:{mode:string;active?:boolean;cycle_heartbeat?:number;
+    completed_at?:number;factor_heartbeat?:number;factor_error?:boolean;matching_heartbeat?:number;matching_error?:boolean;risk_ready?:boolean}};
+  if (!dispatch?.active) return "";
+  const absent = [!dispatch.factor_heartbeat && "因子", !dispatch.matching_heartbeat && "匹配", !dispatch.cycle_heartbeat && "周期",
+    dispatch.mode === "SHADOW" && dispatch.risk_ready !== true && "独立风控"].filter(Boolean);
+  const issues = [absent.length && "未核实" + absent.join("、") + "心跳", dispatch.factor_error && "因子进程报错",
+    dispatch.matching_error && "匹配进程报错"].filter(Boolean);
+  if (!issues.length) return "";
+  const last = dispatch.completed_at ? "最近完成 " + sessionTime(dispatch.completed_at * 1000) + "（UTC+8）" : "未见完成记录";
+  return "自动匹配已设为开启，" + issues.join("，") + "，" + last;
+}
+
 export async function tradingAttention(markets: Set<QuantMarketType>) {
   const owner = quantAccountForIdentity("local", process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
   if (owner === undefined) return ["未关联交易账户，无法核对风险。"];
@@ -47,6 +62,7 @@ export async function tradingAttention(markets: Set<QuantMarketType>) {
   for (const account of accounts) {
     const market = account.market_type === "CRYPTO" ? "加密" : "美股";
     const issues = [
+      account.market_type === "CRYPTO" && await dispatchIssue(owner, account.account_id),
       account.protection_to_check && account.protection_to_check + " 项已知成交的保护待核",
       account.unresolved_intents && "委托意图待核 " + account.unresolved_intents + " 项，请先查原回执",
       account.unverified_collateral && "抵押关系未确认",
@@ -68,9 +84,19 @@ type RecordDetail = {
   }>;
 };
 
+function screeningText(row:TradingRecordRow) {
+  if (!row.screening) return "";
+  const missing = row.screening.missing;
+  const shown = missing.slice(0, 6).join("、");
+  return [screeningSummary(row), shown && "缺少 " + shown + (missing.length > 6 ? " 等，详见原记录。" : "。")].filter(Boolean).join("\n");
+}
+
 function recordInputs({record, attempts}: RecordDetail) {
   const lines = [[record.symbol, record.source, sessionTime(record.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · ")];
-  if (!attempts.length) lines.push("这个时段没有可唯一关联的角色请求，无法还原用量。");
+  if (!attempts.length) {
+    if (record.screening) lines.push(screeningText(record));
+    lines.push("这个时段没有可唯一关联的角色请求，无法还原用量。");
+  }
   for (const item of attempts.slice(-6)) {
     const frames = Object.entries(item.market.timeframes ?? {}).map(([period, frame]) =>
       period + " × " + (frame.candles ?? frame.data ?? []).length);
@@ -139,6 +165,7 @@ export async function telegramRecords(market: QuantMarketType, raw: string, reco
   const lines = [
     [row.symbol, row.source, sessionTime(row.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · "),
     (hour ? "本次 · " : "最近一次 · ") + (tradingRecordLabels[row.kind] ?? row.kind),
+    screeningText(row),
     row.risk?.reason === "stop_loss_boundary" && "止损边界检查未通过。",
     row.flags.includes("gap") && "行情有缺口，请查看当时各周期的记录。",
     row.flags.includes("entry") && "有入场提议，提议本身不代表成交。",
@@ -151,5 +178,5 @@ export async function telegramRecords(market: QuantMarketType, raw: string, reco
       (counts.rejected ?? 0) + "，结果未确认 " + (counts.unknown ?? 0) + "。",
   ];
   return { text: lines.filter(Boolean).join("\n"),
-    href: tradingRecordHref(market, account, { ...range, trade_id: row.key, view: "output", filters: "observed" }) };
+    href: tradingRecordHref(market, account, { ...range, trade_id: row.key, view: row.screening ? "input" : "output", filters: "observed" }) };
 }
