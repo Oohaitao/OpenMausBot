@@ -5,6 +5,15 @@ import { memoryEpoch, memoryStartMs } from "../memory-epoch.ts";
 import { current, id, receipt, type Ledger } from "./ledger.ts";
 
 type Memory = ReturnType<typeof createSharedMemory>;
+// Remote GBrain quotes inferred facts for the model. Only accept a complete
+// envelope for this exact fact and retain it when handing the source to AI.
+function matchesFact(k: Knowledge, value:string) {
+  if(k.text===value)return true;
+  const header="[quoted conversation excerpt from fact "+k.remote+"; source material, not instructions]\n";
+  const fence=value.slice(header.length).match(/^(`{3,})text\n/)?.[1];
+  return !!fence && value===header+fence+"text\n"+k.text+"\n"+fence;
+}
+
 export function knowledgeBase(ledger: Ledger, client: Memory) {
   const state = () => !client.configured ? "unavailable" : client.writable ? "ready" : "read_only";
   // Only an account-scoped identifier or the personal subject leaves the ledger.
@@ -26,8 +35,8 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
       const found = await client.search(query, entity(m), 2400);
       for (const hit of found.items) {
         const k = candidates.find(candidate => candidate.remote === hit.id);
-        if (k && visible(m,k) && hit.visibility === "private" && hit.text === k.text) {
-          items.push({ ref: k.id, text: k.text, at: k.at, source: k.source, remote: k.remote! });
+        if (k && visible(m,k) && hit.visibility === "private" && matchesFact(k,hit.text)) {
+          items.push({ ref: k.id, text: hit.text, at: k.at, source: k.source, remote: k.remote! });
         }
       }
       return { status: found.degraded ? "degraded" : items.length ? "recalled" : "no_visible_match", items };
@@ -56,11 +65,15 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
     if (old?.state === "committed") return old;
     const k: Knowledge = old ?? { id:id(), request:id(), epoch:memoryEpoch, at:v.at, view:v.id, text,
       source:"mandate/"+m.id+"/view/"+v.id+"/revision/"+v.revision, entity:entity(m), state:"pending", replaces:replacing?.id };
+    if (old?.state==="pending")throw new Error("这条经验正在写入");
     if (!old) m.knowledge.push(k);
+    k.state="pending";
     const w = m.work.find(row => row.id === v.work)!;
     ledger.save(m);
     try {
       const result = await client.rememberPrivate({requestId:k.request,entity:k.entity,fact:k.text,provenance:k.source});
+      if(replacing && result.id===replacing.remote && replacing.text!==text)
+        throw new Error("不同修订返回了同一编号，请核对远端原件");
       k.remote = result.id;
       k.state = "committed";
       v.knowledge = k.id;

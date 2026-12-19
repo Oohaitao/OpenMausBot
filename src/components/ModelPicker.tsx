@@ -1,3 +1,4 @@
+import { executionOnly } from "../../shared/agent-cli-config";
 import { GlmServer, GLM_SETUP_ID } from "./GlmServer";
 import { modelLabel, modelProvider } from "@/lib/model-label";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -292,7 +293,9 @@ export function ModelPicker({
 
   const selection = bot.modelSelection;
   const refocusAfterPick = useRefocusAfterPick(menuRef, open, selection, query);
-  const instances = withTypedModels(state.instances, selection, query);
+  const previousEngine = state.instances.find(i => i.instanceId === selection.instanceId);
+  const needsApi = previousEngine && executionOnly(previousEngine.driverKind);
+  const instances = withTypedModels(state.instances.filter(i => !executionOnly(i.driverKind)), selection, query);
   const active = instances.find((instance) => instance.instanceId === selection.instanceId);
   const remote = window.ogb?.remoteClient?.active === true;
   const pickerInstances = configuredModelInstances(instances, selection.instanceId);
@@ -934,7 +937,8 @@ export function ModelPicker({
       } : { width: popoverWidth }}
       className={cn("menu-surface z-[80] flex flex-col overflow-hidden", motion.className)}
     >
-      <UsageMenuRows engine={selection.instanceId} />
+      {needsApi ? <p className="px-3 py-2 text-sm" role="status">原选项现在仅用于执行任务。请在这里选择对话 API，执行设置保持不变。</p>
+        : <UsageMenuRows engine={selection.instanceId} />}
       {persistDefault && ownerOrAdmin === true && !bot.busy && <label className="flex shrink-0 items-center gap-2 border-b-[0.5px] border-ink/10 px-3 py-2 text-[12px] text-ink-secondary">
         <input type="checkbox" checked={temporary} onChange={event => setTemporary(event.target.checked)} />
         {t("model.temporaryThreadOnly")}

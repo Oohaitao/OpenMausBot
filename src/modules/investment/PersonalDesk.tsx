@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, ArrowLeft, BookOpen, ChevronRight, CircleAlert, ClipboardList, Clock3, Compass, Feather, FlaskConical, Plus, Settings2, Wallet, type LucideIcon } from "lucide-react";
 import type { Desk, Domain, Mandate, Summary } from "../../../shared/agency";
 import { disciplines } from "../../../shared/agency";
-import { get, domains, PageList, Sheet, stamp, state, verdicts } from "./common";
+import { get, domains, PageList, Sheet, stamp, state, subject, verdicts } from "./common";
 import { Defaults, Edit } from "./Edit";
 import { Details } from "./Details";
 import { Laboratory } from "./Laboratory";
@@ -28,7 +28,7 @@ function Item({m}:{m:Summary}) {
   return <a className="om-item" href={"#"+m.id}>
     <div className="om-title"><small><Icon/>{domains[m.domain]} · {m.status==="active"?m.active?state(m.active.state):v?verdicts[v.action]:"等待处理":state(m.status)}</small>
       <time>{stamp(m.updated)}</time></div>
-    <h3>{m.current.profile.goal}</h3>
+    <h3>{subject(m.current.profile.goal)}</h3>
     <p>{m.active?.problem||v?.claim||m.active?.task||"尚无结论"}</p>
     <div className="om-title"><small><Clock3/>{m.active?.wake?.reason||v?.next.reason||"查看接续情况"}</small><ArrowUpRight/></div>
   </a>;
@@ -58,7 +58,7 @@ function Home({desk,create}:{desk:Desk;create:()=>void}) {
       <aside className="om-agenda">
         <section className="om-paper"><h3><CircleAlert/>需要你处理 <small>{attention.length}</small></h3>
           {attention.length?<PageList items={attention} size={3} render={m=><a key={m.id} className="om-mini" href={"#"+m.id}>
-            <strong>{m.current.profile.goal}</strong><p>{m.active?.problem || m.active?.wake?.reason}</p></a>}/>:<p>暂时没有需要补充的材料。</p>}</section>
+            <strong>{subject(m.current.profile.goal)}</strong><p>{m.active?.problem || m.active?.wake?.reason}</p></a>}/>:<p>暂时没有需要补充的材料。</p>}</section>
         <section className="om-paper"><h3><Clock3/>接下来的检查</h3>
           {later.length?<PageList items={later} size={3} render={m=><a key={m.id} className="om-mini" href={"#"+m.id}>
             <small>{stamp(m.active?.wake?.at)}</small><strong>{m.active?.wake?.reason}</strong></a>}/>:<p>到达时间或满足条件后，负责人会继续跟进。</p>}</section>
@@ -69,12 +69,14 @@ function Home({desk,create}:{desk:Desk;create:()=>void}) {
 }
 
 export function PersonalDesk() {
+  useEffect(()=>{ document.title="我的委托 · OpenMausBot"; },[]);
   const [route,setRoute]=useState(location.hash.slice(1)||"home");
   const [desk,show]=useState<Desk>(),[m,display]=useState<Mandate>();
   const [error,fail]=useState(""),[busy,setBusy]=useState(false);
   const [sheet,open]=useState<"create"|"edit"|"once"|"settings">();
   const [refresh,update]=useState(0);
   const [key,view]=route.split("/");
+  useEffect(()=>{document.querySelector(".om-desk")?.scrollTo(0,0);},[key.split("?")[0],view]);
   const home=key==="home", lab=key.split("?")[0]==="lab";
   const record=m?.id===key?m:undefined;
   useEffect(()=>{
@@ -98,23 +100,23 @@ export function PersonalDesk() {
     if(busy)return;
     fail("");setBusy(true);
     try {
-      const data=await get<T>(url,{event:crypto.randomUUID(),...body});
+      const data=await get<T>(url,{event:crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-"),...body});
       update(n=>n+1);open(undefined);return data;
     } catch(e){fail(e instanceof Error?e.message:"未能提交，请稍后再试");}
     finally {setBusy(false);}
   }
   const act=(data:Record<string,unknown>)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version,...data});
   const errorBox=error && <div className="om-alert" role="alert">{error}<button onClick={()=>{fail("");update(n=>n+1);}}>重新读取</button></div>;
-  return <div className="om-desk" lang="zh-CN"><header className="om-mast"><div>
+  return <div className="om-desk" lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
     <a href="#home" className="om-brand"><Compass/>OpenMausBot</a>
     <nav aria-label="个人空间"><a href="#home" aria-current={!lab?"page":undefined}>我的委托</a><a href="#lab" aria-current={lab?"page":undefined}>研究室</a></nav>
     <button type="button" aria-label="委托设置" title="委托设置" onClick={()=>open("settings")}><Settings2/></button>
     <a href="/" className="om-back"><ArrowLeft/>回到对话</a>
   </div></header>
-  <main>{!sheet && errorBox}
+  <main id="desk-content" tabIndex={-1}>{!sheet && errorBox}
     {!desk && !error && <p role="status">读取你的委托…</p>}
     {desk && (home?<Home desk={desk} create={()=>open("create")}/>:lab?<Laboratory route={route}/>:
-      record?<Details key={record.id} m={record} viewId={view} busy={busy} edit={once=>open(once?"once":"edit")} act={act}/>:null)}
+      record?<Details key={record.id} m={record} desk={desk} viewId={view} busy={busy} edit={once=>open(once?"once":"edit")} act={act}/>:null)}
     <footer>OpenMausBot　·　个人投资与生活助手　 /　时间 UTC+8　 /　投资观察不下单</footer>
   </main>
   {sheet && desk && <Sheet title={{settings:"委托设置",create:"新委托",edit:"修订委托",once:"仅本次复核"}[sheet]} close={()=>{open(undefined);fail("");}}>

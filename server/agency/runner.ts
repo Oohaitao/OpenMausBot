@@ -70,6 +70,12 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     });
   }
 
+  function funds(m:Mandate,w:Work) {
+    const minimum=householdReserve(m,ledger.all(),Date.now());
+    if(w.scenario)minimum.reserve=Math.max(minimum.reserve,w.scenario.reserve);
+    return minimum;
+  }
+
   async function child(m: Mandate,w: Work) {
     const parent = m.work.find(row=>row.id===w.parent)!;
     const params = w.inputs!;
@@ -99,7 +105,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       w.artifact=ledger.artifact({...study,review:study.review?ledger.read(study.review):undefined});
     } else if (w.stage==="measure") {
       const observation=ledger.read<Observation>(w.snapshot!);
-      const risk = await tool<Risk>(m,w,"risk",{snapshot:observation,...params,...householdReserve(m,ledger.all(),Date.now())});
+      const risk = await tool<Risk>(m,w,"risk",{snapshot:observation,...params,...funds(m,parent)});
       w.artifact=ledger.artifact(risk);
     } else {
       const {action}=await infer(m,w,reviewGuide,params,true);
@@ -148,7 +154,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     if (decision.uses.some(item=>!known.has(item.ref))) throw new Error("答复引用了未提供的证据");
     if (decision.next.kind==="none" && ["wait","unresolved"].includes(action)) throw new Error("等待时需要下次核查条件");
     const view: Report = {
-      id:id(),previous:latest(m)?.id,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
+      id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
       uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,
     };
@@ -156,6 +162,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       if (["deliver","learn"].includes(action)) throw new Error("等待明确的投资判断");
       if (!decision.uses.length && action!=="unresolved") throw new Error("缺少可追溯的投资依据");
       if (action==="propose") {
+        if(w.revisit)throw new Error("历史样本只能用于复核，请用最新事实单独评估敞口");
         if (!decision.targets.length || !decision.expiresAt || decision.targets.some(t=>!obs.scope.products.includes(t.product)))
           throw new Error("目标、产品范围或意图期限不完整");
         const measured=m.work.some(a=>a.parent===w.id && a.stage==="measure" && a.state==="done" &&
@@ -167,7 +174,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
         view.intent={id:id(),pool:obs.scope.pool,targets:decision.targets,expiresAt:decision.expiresAt,
           accounts:obs.portfolio.accounts.map(a=>a.id)};
       }
-      const reserves=householdReserve(m,ledger.all(),Date.now());
+      const reserves=funds(m,w);
       view.risk=await tool<Risk>(m,w,"risk",{...reserves,snapshot:obs,targets:view.intent?.targets ?? [],
         expires_at:view.intent && Math.floor(view.intent.expiresAt/1000)});
       if (!ready(m,w)) return;
@@ -180,7 +187,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       throw new Error("个人事项没有投资授权");
     }
     m.views.push(view);
-    for (const q of m.questions.filter(q=>!q.disposition && q.at<=view.at)) {
+    for (const q of m.questions.filter(q=>!q.disposition && known.has(q.id))) {
       q.disposition=decision.disposition || decision.change || decision.claim;
       q.answer=view.id;
     }
@@ -190,14 +197,14 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     const p=current(m).profile;
     if (rejected(view.risk) && !w.event.startsWith("risk:")) {
       const retry=enqueue(m,"risk:"+view.id,"独立核算退回，请重新评估目标或明确等待条件。"+view.risk!.blockers.join("、"),
-        {original:view.id,override:w.override,reviewer:w.reviewer,context:w.context});
+        {original:view.id,override:w.override,reviewer:w.reviewer,context:w.context,scenario:w.scenario});
       question(m,retry,retry.task,view.id);
     } else {
-      if (view.next.kind!=="none") {
+      if (view.next.kind!=="none" && !w.scenario && !w.revisit) {
         const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id});
         if (view.next.kind==="input") next.task="等待补充 · "+next.task;
       }
-      if (p.delivery) m.delivery={view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel:p.delivery};
+      if (p.delivery && !w.scenario && !w.revisit) m.delivery={view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel:p.delivery};
     }
     ledger.save(m);
   }
@@ -231,7 +238,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       if (w.stage) return await child(m,w);
       const p=current(m).profile;
       const context=w.context ?? p.market;
-      const reserve=householdReserve(m,ledger.all(),Date.now());
+      const reserve=funds(m,w);
       let obs: Observation | undefined;
       if (context) {
         if (!w.snapshot) {

@@ -62,6 +62,8 @@ export type Risk = {
 export type Report = {
   id: string;
   previous?: string;
+  reviewed?: string;
+  scenario?: { reserve: number };
   work: string;
   revision: number;
   at: number;
@@ -121,6 +123,8 @@ export type Work = {
   question?: string;
   finished?: number;
   savedReport?: string;
+  revisit?: boolean;
+  scenario?: { reserve: number };
   context?: MarketContext;
   override?: ModelSelection;
   reviewer?: ModelSelection;

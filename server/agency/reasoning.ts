@@ -77,7 +77,9 @@ export function briefing(o: Observation, refs: Record<string, unknown>, expanded
     if (source === "bars" && Array.isArray(raw)) {
       // An explicit read expands the latest complete sample. Larger samples stay with the math tool.
       const count = expanded.includes(ref) ? 60 : 3;
-      shown[ref] = { count: raw.length, last:raw.slice(-count) };
+      const rows=raw.slice(-count).map(({t,close_at,available_at,...bar})=>({...bar,
+        close_at, closedUTC:new Date(close_at*1000).toISOString(), available_at}));
+      shown[ref] = { count: raw.length, last:rows };
     } else shown[ref] = raw;
   }
   return { available, shown };
@@ -85,15 +87,18 @@ export function briefing(o: Observation, refs: Record<string, unknown>, expanded
 
 export function workContext(m: Mandate, w: Work) {
   const p = current(m).profile, v = latest(m);
-  const pending = m.questions.filter(q=>!q.disposition || q.id===w.question);
+  const pending = m.questions.filter(q=>!q.disposition || q.id===w.question)
+    .map(({id,at,text,view})=>({id,at,text,view}));
   const original = w.original && m.views.find(x=>x.id===w.original);
   const related = m.work.filter(row => row.parent===w.id && row.artifact);
   return {
     now:new Date().toISOString(), timezone:p.timezone, domain:m.domain, goal:p.goal, limits:p.constraints,
     due:p.due && new Date(p.due).toISOString(), instruction:w.task, pending,
+    ...(w.revisit?{review:"冻结的历史样本，只复核当时判断，不能据此提出新敞口。"}:{}),
+    ...(w.scenario?{scenario:"只测算现金下限变化的影响，不改变长期授权与本人实际偏好。"}:{}),
     prior:v && { id:v.id, claim:v.claim, counter:v.counter, action:v.action, invalidation:v.invalidation,
-      outcome:v.outcome, next:v.next, risk:v.risk?.blockers },
-    cited: original && {id: original.id, at:original.at, claim:original.claim, counter:original.counter},
+      outcome:v.outcome, next:v.next, learning:v.learning, risk:v.risk?.blockers },
+    cited: original && original!==v && {id: original.id, at:original.at, claim:original.claim, counter:original.counter},
     files: m.attachments.map(({id,name,body,at})=>({id,name,at,body:body.slice(0,12000),partial:body.length>12000})),
     returned: related.map(row=>({id:row.id,kind:row.stage,task:row.task})),
   };
@@ -109,7 +114,7 @@ use 可为 adopt、reject、cite。next.kind 为 time(带 at)、input(等本人�
 export const investmentGuide = `
 投资采用观察模式。你决定研究方向、资产、目标敞口和是否行动。策略和因子是可选证据。账户事实以 capital 为准。不能给出交易指令。
 当前 available 只是目录，shown 才是提供给你的内容。先确认资金与产品类型，区分合约、现货及股票。币种不可自行等同。需要更多时用 {"kind":"read","refs":["0.book"],"reason":"用途"}。
-可提出自主研究 {"kind":"study","question":"可验证的问题","product":"完整产品 id","method":"drift","horizon":1,"review":true}。drift 比较持有收益，momentum 顺上一段方向，reversal 做相反方向，horizon 为正整数根。必要时 review=true 由看不到原观点的独立复核者评议。留出期和复核意见不等于独立未来证据。资金费结算缺失不能宣称净盈利。
+K 线收盘时间直接引用 closedUTC，不能凭数字猜测时间。引用历史收益优先用研究工具核对。经验仅是参考材料，明确说明采纳、拒绝或不适用的理由。\n可提出自主研究 {"kind":"study","question":"可验证的问题","product":"完整产品 id","method":"drift","horizon":1,"review":true}。drift 比较持有收益，momentum 顺上一段方向，reversal 做相反方向，horizon 为正整数根。必要时 review=true 由看不到原观点的独立复核者评议。留出期和复核意见不等于独立未来证据。资金费结算缺失不能宣称净盈利。
 若有目标，请先测算 {"kind":"measure","targets":[{"product":"完整产品 id","weight":0.05,"stop":价格,"max_risk":0.005,"exit":"退出条件"}],"expiresAt":"未来时间"}，weight 是有符号目标净值比例，0 为退出，缺失不是零。
 报告 action 选择 propose(明确目标并附同格式 targets 和 expiresAt)、hold(维持)、wait(主动等待)、unresolved(材料不足)。必须说明反证、取舍和复审条件，引用真实 refs 或返回任务 id，不用文件名、产品名或自己发明的标签。若风控退回，按冲突重议，不能静默截仓。
 可用 next.kind=bar(下一根完整线)、price(指定 product、price、direction=above/below) 或明确时间。followup 可提出下一项复盘问题，finding 可提供脱敏的待验证经验。不要输出余额、订单号或个人资料。`;

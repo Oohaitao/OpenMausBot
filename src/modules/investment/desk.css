@@ -172,3 +172,16 @@
   .om-desk .om-tabs {padding-block:14px}
 }
 @media(prefers-reduced-motion:reduce){.om-desk *{transition:none!important}}
+
+.om-desk .om-skip{position:absolute;top:-80px;left:18px;z-index:4}
+.om-desk .om-skip:focus-visible{top:12px}
+.om-desk a.om-mini:hover,.om-desk nav a:hover{background:#cddac6}
+.om-letter>p,.om-desk .om-mini p{text-wrap:pretty}
+.om-desk main{padding-bottom:max(40px,env(safe-area-inset-bottom))}
+.om-sheet :focus-visible{scroll-margin-block:92px 30px}
+@media(max-width:620px){
+  .om-desk .om-toolbar{margin-bottom:12px}
+  .om-desk .om-toolbar button{padding-inline:9px}
+  .om-desk .om-item h3{font-size:20px}
+  .om-desk main>h1{font-size:25px;margin-bottom:2px}
+}

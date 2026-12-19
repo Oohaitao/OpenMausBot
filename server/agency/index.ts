@@ -20,7 +20,8 @@ export type Incoming = {
 };
 const defaultsSchema=z.object({agent:z.string(),model:selection.optional(),reviewer:selection.optional()});
 const command=z.object({event:z.string().min(1),action:z.enum(["ask","revise","pause","resume","close","retry","recall","publish","withdraw","correct","notify"]),
-  replay:z.string().optional(),channel:topic.optional(),
+  replay:z.string().optional(),channel:topic.optional(),revisit:z.boolean().optional(),
+  scenario:z.object({reserve:z.number().min(0).max(1)}).optional(),
   version:z.number().int().optional(),text:z.string().default(""),view:z.string().optional(),work:z.string().optional(),knowledge:z.string().optional(),
   profile:profileSchema.optional(),context:market.optional(),override:selection.optional(),reviewer:selection.optional(),
   file:z.object({name:z.string().min(1),body:z.string().min(1)}).optional()});
@@ -86,8 +87,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   }
   async function change(m:Mandate,input:unknown,original?:string) {
     const cmd=command.parse(input);
-    const previous=m.work.find(w=>w.event===cmd.event);
-    if(previous)return {id:m.id,work:previous.id,version:previous.revision};
+    const previous=m.work.find(w=>w.event===cmd.event) ??
+      (cmd.action==="retry" && m.receipts.find(r=>r.ref===cmd.event && r.action==="本人要求续做"));
+    if(previous)return {id:m.id,work:"revision" in previous?previous.id:previous.work,version:"revision" in previous?previous.revision:current(m).version};
     const profile=current(m).profile;
     const view=cmd.view?m.views.find(v=>v.id===cmd.view):latest(m);
     if(cmd.view && !view)throw new Error("原观点已失效，请从历史重新选择");
@@ -115,7 +117,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(m.status==="closed")throw new Error("委托已结束，记录只读");
     if(cmd.action==="notify") {
       const channel=host.channels().find(c=>sameTopic(cmd.channel??profile.delivery,c));
-      if(!view || !channel)throw new Error("请先选择收件会话和结果");
+      if(!view || !channel || m.status!=="active")throw new Error("请先选择收件会话和结果");
       if(m.delivery && ["scheduled","pending","sending"].includes(m.delivery.state))
         throw new Error("已有投递正在进行，请先核对回执");
       if(m.receipts.some(r=>r.kind==="message" && r.ref===view.id && r.status!=="failed"))
@@ -152,6 +154,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       receipt(m,w,{kind:"event",action:"本人要求续做",status:"accepted",ref:cmd.event});
       return launch(m);
     }
+    if((cmd.scenario || cmd.revisit) && (cmd.action!=="ask" || !view?.snapshot || !profile.market))
+      throw new Error("请选择已有行情原件的投资判断");
+    if(cmd.revisit && (cmd.context || view?.revision!==current(m).version))
+      throw new Error("复核旧输入需保持原委托范围");
     if(cmd.context && cmd.context.pool!==profile.market?.pool)throw new Error("本次范围不能变更资金池");
     const options=picks(cmd.profile??profile,cmd.override,cmd.reviewer);
     if(cmd.action==="revise") {
@@ -162,7 +168,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       for(const w of m.work) if(w.state==="waiting" && w.wake)w.state="cancelled";
     }
     const w=enqueue(m,cmd.event,cmd.text || cmd.file?.name || "根据当前委托继续核查",
-      {...options,context:cmd.context,original:view?.id});
+      {...options,context:cmd.context,original:view?.id,scenario:cmd.scenario,
+        ...(cmd.revisit && view?{revisit:true,snapshot:view.snapshot,
+          expanded:m.work.find(t=>t.id===view.work)?.expanded}:{} )});
     if(cmd.file)attach(m,w,cmd.file.name,cmd.file.body,original);
     question(m,w,w.task,view?.id);
     const result=launch(m);
