@@ -83,7 +83,7 @@ def _windows(values, bars, period, width):
     return rows
 
 
-def _values(definition, evidence, symbol, period, bars, width, indicators,connection=None):
+def _values(definition, evidence, symbol, period, bars, width, indicators, connection=None, frame=None):
     kind = definition['compute_type']
     if kind == 'expression':
         error = historical_expression_error(definition['expression'])
@@ -109,7 +109,7 @@ def _values(definition, evidence, symbol, period, bars, width, indicators,connec
             if not known:
                 return None,'CAUSAL_EXPRESSION_HISTORY_REQUIRED'
             return np.asarray([known.get(bar['timestamp']) for bar in bars],dtype=float),None
-        series, failure = factor_expression_engine.execute(definition['expression'], bars)
+        series, failure = factor_expression_engine.execute(definition['expression'], frame if frame is not None else bars)
         if series is None:
             return None, failure
         if len(series) != len(bars):
@@ -144,7 +144,7 @@ _UPDATE = '''
 '''
 
 
-def refresh_effectiveness(repository, symbol, period, cutoff, *, force, name=None):
+def refresh_effectiveness(repository, symbol, period, cutoff, *, force, name=None, latest_only=False):
     with factor_write_engine().begin() as connection:
         lock_factor_catalog(connection)
         definitions = dict(FACTOR_BY_NAME)
@@ -159,6 +159,10 @@ def refresh_effectiveness(repository, symbol, period, cutoff, *, force, name=Non
         else:
             selected = list(definitions.values())
         rows, detail = _effectiveness_records(repository, symbol, period, cutoff, selected,connection)
+        if latest_only:
+            # Preserve the complete ICIR calculation but never backfill old days from the scheduler.
+            day = datetime.fromtimestamp(cutoff - 1, timezone.utc).date()
+            rows = [row for row in rows if row['calc_date'] == day]
         if not rows:
             return {'state': 'UNAVAILABLE', **detail, 'computed': 0, 'changed': 0}
         changed = connection.execute(text(_INSERT + (_UPDATE if force else ' DO NOTHING')), rows).rowcount
@@ -173,13 +177,14 @@ def _effectiveness_records(repository, symbol, period, cutoff, definitions,conne
     if len(bars) < minimum:
         return [], {'reason': 'INSUFFICIENT_CONSECUTIVE_CLOSED_BARS', 'available_bars': len(bars),
                     'required_bars': minimum}
+    frame = factor_expression_engine.prepare_frame(bars) if any(d['compute_type']=='expression' for d in definitions) else None
     indicator_keys = _indicator_keys(definitions)
     indicators = calculate_indicators(bars, indicator_keys) if indicator_keys else {}
     evidence = HistoricalMarketEvidenceService(repository)
     rows = []
     detail = {'reason': 'INSUFFICIENT_FORWARD_SAMPLES'}
     for definition in definitions:
-        values, error = _values(definition, evidence, symbol, period, bars, width, indicators,connection)
+        values, error = _values(definition, evidence, symbol, period, bars, width, indicators, connection, frame)
         if values is None:
             if len(definitions) == 1:
                 detail = {'reason': 'FACTOR_SERIES_UNAVAILABLE', 'detail': error}

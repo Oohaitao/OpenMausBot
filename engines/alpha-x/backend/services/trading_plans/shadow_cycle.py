@@ -14,7 +14,10 @@ from services.entry_candidate_service import build_entry_pool, validate_selectio
 from services.live_market import live_market, orderbook_samples
 from services.market_context import build_factual_market
 from services.strategy_schema import MatchSettings, TIMEFRAMES
-from services.trading_risk_policy import configured_limits
+from services.strategy_match_preview import current_match
+from services.trading_market_capital import cycle_venue_capital
+from services.trading_risk_policy import configured_limits, runtime_policy
+from .shadow_risk_evidence import risk_observation
 from services.trading_settings import trading_write_engine
 from . import cycle_guard
 from .account_market_profile import cycle_profiles,project_market,profile_extras
@@ -132,15 +135,22 @@ def _claim_cycle(owner,account,symbol,source):
         if not config.auto_match or symbol not in config.symbols or source!=config.market_source:
             raise ValueError('CYCLE_CONFIGURATION_CHANGED')
         width=TIMEFRAMES[config.execution_timeframe]
-        bucket=int(time.time())//width*width
+        now = int(time.time())
+        bucket = now // width * width
         key=f'shadow-cycle:{account}:{source}:{symbol}:{bucket}'
         if window_already_recorded(connection, key, bucket, width):
             return None
+        match = current_match(connection, account, source, symbol, config, scope['revision'], now)
+        # Let the matcher publish the closed bucket before claiming it. Never delay position protection.
+        if (os.getenv('QUANT_MATCHING_DISPATCH_OWNER') == 'openmausbot'
+                and (not match or match['state'] == 'PENDING') and now + 30 < bucket + width
+                and not cycle_guard.owned_plan(connection, account, symbol)):
+            return 'MATCH_PENDING'
         identity=str(uuid5(NAMESPACE_URL,key))
         if not _event(connection,owner,account,symbol,key,'SHADOW_CYCLE_STARTED',identity,
             {'market_source':source,'bucket':bucket,'width':width,'configuration_revision':scope['revision'],'orders_submitted':0}):
             return None
-        return identity,key,bucket,scope['revision'],width
+        return identity,key,bucket,scope['revision'],width,match
 
 
 def _facts(connection,owner,account,symbol,source,claim):
@@ -205,11 +215,15 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
     claim=_claim_cycle(owner,account,symbol,source)
     if not claim:
         return {'status':'WAIT','reason':'CYCLE_ALREADY_RECORDED','orders_submitted':0}
+    if claim == 'MATCH_PENDING':
+        return {'status':'WAIT','reason':'MATCH_PENDING','orders_submitted':0}
     ids=[]
+    match = claim[5]
     result={'status':'WAIT','reason':'CYCLE_INTERRUPTED','market_source':source,'orders_submitted':0,
-            'width':claim[4],'bucket':claim[2]}
+            'width':claim[4],'bucket':claim[2], 'strategy_match':match}
     try:
         with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
+            venue_capital = cycle_venue_capital(connection, owner, account, source)
             scope,plan,market,pool,envelope,limits,refs=_facts(connection,owner,account,symbol,source,claim)
             plans=plans_for_account(connection,account)
             assets=portfolio(plans,scope['initial_capital'])
@@ -219,6 +233,12 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
                                           for p in plans if p['state'] in ('ENTRY_PENDING','EXIT_PENDING',
                                               'PARTIALLY_FILLED','RECONCILIATION_REQUIRED')])
             owned=_version(connection,owner,plan['origin_strategy_version_id']) if plan else None
+        risk_check = risk_observation(account, runtime_policy(limits, scope['max_leverage']),
+                                      configuration_revision=scope['revision'])
+        result['risk_check'] = risk_check
+        if venue_capital:
+            result['venue_capital'] = {k: v for k, v in venue_capital.items()
+                                       if k not in ('equity', 'available', 'initial_margin')}
         fingerprint=market_fingerprint(market)
         result.update(pool_diagnostics(pool), market_fingerprint=fingerprint, snapshot_id=market['snapshot_id'],
                       risk_policy_hash=digest(limits.model_dump()), has_position=bool(plan))
@@ -226,13 +246,20 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
             result.update(reason='NO_READY_OPPORTUNITY', market_check=market_check(market),
                           portfolio_hash=digest(assets), capital_status=decision_capital(assets, symbol, 'WAIT'))
             return result
+        match_ready = bool(match and match['state'] in ('MATCHED', 'KEPT'))
+        entry_ready = match_ready and risk_check['ready'] and (not plan or owned['id'] in pool['ready_ids'])
         execution=execution_context(assets, market, limits, owned=bool(plan),
                                     pending=bool(plan and plan['state']=='ENTRY_PENDING'),
-                                    entry_ready=not plan or owned['id'] in pool['ready_ids'])
+                                    entry_ready=entry_ready)
         result.update(capital_status=execution['capital_status'], portfolio_hash=digest(assets))
         if not plan and 'PROPOSE_ENTRY' not in execution['allowed_actions']:
             result['market_check'] = market_check(market)
-            result['reason']=execution['capital_status'] if execution['capital_status']!='AVAILABLE' else 'MARKET_DATA_QUALITY'
+            if not match_ready:
+                result['reason'] = 'STRATEGY_MATCH_UNAVAILABLE' if not match or match['state']=='PENDING' else 'NO_ELIGIBLE_STRATEGY'
+            elif not risk_check['ready']:
+                result.update(status='BLOCKED', reason='RISK_RUNTIME_NOT_READY')
+            else:
+                result['reason']=execution['capital_status'] if execution['capital_status']!='AVAILABLE' else 'MARKET_DATA_QUALITY'
             return result
         with trading_write_engine().begin() as connection:
             cycle_guard.check(connection,envelope)
@@ -241,6 +268,7 @@ def run_shadow_cycle(owner,account,symbol,source,*,lease,token_budget):
         common={**execution,'factor_snapshot_ids':frozen_factors,'account_id':account,'symbol':symbol,'execution_mode':'SHADOW',
                 'snapshot_id':market['snapshot_id'],'market':project_market(market,'analysis'),'entry_candidate_pool':pool,
                 'cycle_envelope':envelope,'portfolio':assets,'account_risk_constraints':limits.model_dump(),
+                'venue_capital':venue_capital, 'risk_check':risk_check, 'strategy_match':match,
                 'allowed_evidence_refs':refs}
         if owned:
             common['position_management_context']=management_context(owned,plan)

@@ -154,6 +154,7 @@ def market_risk_overview(owner, market_type=None, account_id=None):
     from services.canonical_market.source import instrument_catalog
     from services.trading_plans.position_kernel import decimal
     from services.trading_engines.live_journal import UNRESOLVED
+    from services.trading_plans.shadow_risk_evidence import current_assessment
 
     now=int(time.time())
     with read_engine().connect() as connection:
@@ -162,8 +163,9 @@ def market_risk_overview(owner, market_type=None, account_id=None):
         accounts=[dict(r) for r in connection.execute(text("""
             SELECT a.id,a.name,a.market_type,a.execution_mode,a.ledger_currency,
                 a.current_cash,a.frozen_cash,a.initial_capital,a.max_leverage,a.is_active,
-                s.total_assets,s.event_time
+                s.total_assets,s.event_time, cfg.revision, cfg.values->>'market_source' AS source
             FROM accounts a JOIN users u ON u.id=a.user_id
+            LEFT JOIN adaptive_account_settings cfg ON cfg.account_id=a.id AND a.engine_type='FACTOR_DRIVEN'
             LEFT JOIN LATERAL (
                 SELECT total_assets,event_time FROM account_asset_snapshots
                 WHERE account_id=a.id ORDER BY event_time DESC,id DESC LIMIT 1
@@ -171,6 +173,12 @@ def market_risk_overview(owner, market_type=None, account_id=None):
             WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true'
             ORDER BY a.id
         """),{'owner':owner}).mappings()]
+        for a in accounts:
+            if (a['market_type']=='CRYPTO' and a['execution_mode']=='SHADOW' and a['source']
+                    and os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'):
+                limits = configured_limits(connection, a['id'], a['source'], a['max_leverage'])
+                a['assessment'] = current_assessment(a['id'], runtime_policy(limits, a['max_leverage']),
+                                                     configuration_revision=a['revision'])
         ids=[a['id'] for a in accounts]
         if not ids:
             return {'market_type':market_type,'as_of':now,'accounts':[],'shared_collateral':[],
@@ -248,6 +256,13 @@ def market_risk_overview(owner, market_type=None, account_id=None):
                 'shared_collateral':any(a['id'] in g['account_ids'] for g in groups),
                 'unverified_collateral':any(a['id']==w['account_id'] for w in unknown),
                 'orders_authorized':False}
+        proof = a.get('assessment') or {}
+        ledger = (proof.get('capital') or {}).get('ledger')
+        if ledger:
+            result.update(ledger_source='PLAN_LEDGER', ledger_observed_at=int(proof['completed_at']),
+                          ledger_stale=False, ledger_equity=ledger['total_assets'], ledger_cash=ledger['cash'],
+                          ledger_frozen_cash=ledger['frozen_cash'], ledger_positions=ledger['positions'],
+                          ledger_position_notional_usd=None)
         if (market_type is None or a['market_type']==market_type) and (account_id is None or a['id']==account_id):
             output.append(result)
     return {'market_type':market_type,'as_of':now,'accounts':output,'shared_collateral':groups,

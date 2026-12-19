@@ -18,7 +18,7 @@
 - 「设置 → 概览 → 项目监控」从私有量化引擎和 GBrain 健康接口读取服务状态。PostgreSQL 与 ClickHouse 使用 `SELECT 1`，Redis 使用 `PING`。量化 API、存储和采集 Worker 的状态独立呈现。缺少近期 Redis 心跳时，Worker 状态显示未知。
 - 「量化交易 → 因子中心」读取现有内置注册表、`custom_factors` 及已绑定用户的 `news_factor_definitions`。市场因子观测与有效性分别读取 `factor_values` 和 `factor_effectiveness`，显示原观测、历史重放值及可得时间。自定义表达式支持使用闭合行情预览、保存手动定义与查看函数目录。预览行使用相同闭合段和各点自己的可得前缀，供诊断表达式。
 - 内置因子和启用的自定义因子可按选定来源、标的、周期、窗口重建。计算读取 ClickHouse 闭合证据，K 线缺口断开窗口。`RANK` 与 `ZSCORE` 保留原全输入序列定义；历史物化在各闭合时点按完整前缀取最后值（含嵌套表达式），有效性使用已物化或当时实际可得的原观测。缺失历史不以事后分布补齐。长序列逐前缀计算成本较高，尚未进行运行性能验收。`QUANT_FACTOR_WRITE_DATABASE_URL` 指向同一 PostgreSQL 数据库，角色需要 `factor_values` 的读取和受限写入权限。回执区分计算点数和实际变化行数，冲突时保留既有原实时值及首次落库时间。
-- `backend/factor_worker.py` 读取已保存的主行情源、观察列表和启用的自定义表达式，每分钟检查 `3m`、`15m`、`1h`、`4h` 的闭合周期，在启动时及 UTC 01:00 刷新有效性。启用现有 `ADAPTIVE_ENGINE_ENABLED` 时同时检查 `1d`。该 Worker 独立运行，切换时由同一数据源的一个部署负责写入。
+- `backend/factor_worker.py` 读取已保存的主行情源、观察列表和启用的自定义表达式，每分钟检查 4h、1h、3m、15m、5m、1m 的闭合周期。相同数据只整理一次，保留完整连续历史。每日 UTC 01:00 后在同进程后台计算，保留完整 ICIR 回看，只登记上一个 UTC 日的有效性。日统计只读时，实时因子继续计算。启用现有 `ADAPTIVE_ENGINE_ENABLED` 时同时检查 `1d`。该 Worker 独立运行，切换时由同一数据源的一个部署负责写入。
 - 因子中心的已保存快照需要账户绑定。快照查询读取 `adaptive_factor_snapshots`，并按账户归属、行情来源、标的、周期与可得时点过滤。
 - 冻结写入使用同一账户归属检查。请求包含匹配周期、闭合时间、因子及各自周期和请求 UUID。重试相同输入返回同一快照。证据保留因子值 ID、定义哈希、可得时间和数据缺失原因。新闻因子按匹配决策时间选择当前账户当时可用的摘要和因子版本。
 - 表达式维护需要 `custom_factors` 的查询、插入、更新及删除权限，并查询策略依赖和历史记录。删除未被策略使用的自定义定义时一并清理对应的观测及有效性，因此需要两张表的删除权限。已有历史的定义可用新名称建立后续表达式。冻结需要 `adaptive_factor_snapshots` 的查询和插入权限、账户归属表的查询权限，以及读取 `macro_digest_versions`、`news_factor_definitions`、`news_factor_snapshots` 的只读权限。
@@ -66,7 +66,9 @@
 
 ### Native shadow cycle (source migration)
 
-The separate shadow_cycle_worker.py and shadow_risk_worker.py are opt-in source entrypoints. Their dispatch owner flags must remain unset until exclusive ownership is confirmed and migration validation is authorized. The cycle requires an explicit positive QUANT_SHADOW_CYCLE_TOKEN_BUDGET. Risk evidence has a native-only Redis scope and configuration revision; it is not live order authorization. Account-specific market profile projection, role memory recall, live execution and admission/revalidation remain incomplete. Do not deploy or start these workers during source-only migration.
+个人观察账户沿用现有的 factor、matching、shadow_risk 和 shadow_cycle 实例。先确认原调度已停、没有在途任务、历史窗口不重领，依次核实闭合因子、同配置同窗口匹配和独立风控，再设置 QUANT_SHADOW_DISPATCH_OWNER 并启动周期。量化 API 也需加载相同的归属设置。周期的 memory.conf 复用本机量化 GBrain 运行配置与系统凭据。QUANT_SHADOW_CYCLE_TOKEN_BUDGET 是每个角色的上限，补充请求与分析共用。保留每个角色原有的模型选择和记忆设置。
+
+交易记录可以查到同轮匹配、真实行情、计划账本、交易所只读资金状态和独立风控检查时间。绑定 Binance 主网统一账户时，两位角色使用同一次只读资金观测，金额只在角色输入详情中展示。旧账本币种未记录时不作换算。观察仓位使用计划账本，独立检查就绪和具体提议获批分别记录。匹配是本轮输入，随周期一起复盘。只有完整的后续行情到达后才能评价。实盘开关、交易所授权及历史记录均不随调度交接而变化。
 
 ### Native live receipt observation (source migration)
 

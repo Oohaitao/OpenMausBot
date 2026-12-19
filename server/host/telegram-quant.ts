@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { screeningSummary, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { cycleSummary, screeningSummary, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -93,6 +93,10 @@ function screeningText(row:TradingRecordRow) {
 
 function recordInputs({record, attempts}: RecordDetail) {
   const lines = [[record.symbol, record.source, sessionTime(record.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · ")];
+  const cycle = cycleSummary(record);
+  if (cycle) lines.push(cycle);
+  if (record.venue_capital?.observed_at) lines.push("只读余额时点 " + sessionTime(record.venue_capital.observed_at * 1000) +
+    "（UTC+8），内部观察使用计划账本。");
   if (!attempts.length) {
     if (record.screening) lines.push(screeningText(record));
     lines.push("这个时段没有可唯一关联的角色请求，无法还原用量。");
@@ -165,6 +169,7 @@ export async function telegramRecords(market: QuantMarketType, raw: string, reco
   const lines = [
     [row.symbol, row.source, sessionTime(row.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · "),
     (hour ? "本次 · " : "最近一次 · ") + (tradingRecordLabels[row.kind] ?? row.kind),
+    cycleSummary(row),
     screeningText(row),
     row.risk?.reason === "stop_loss_boundary" && "止损边界检查未通过。",
     row.flags.includes("gap") && "行情有缺口，请查看当时各周期的记录。",

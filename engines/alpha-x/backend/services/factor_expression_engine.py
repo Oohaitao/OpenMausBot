@@ -428,7 +428,15 @@ class FactorExpressionEngine:
             return False, str(error)
         return True, ""
 
-    def execute(self, expression: str, klines: List[Dict]) -> Tuple[Optional[pd.Series], str]:
+    @staticmethod
+    def prepare_frame(klines: List[Dict]) -> pd.DataFrame:
+        columns = ["open", "high", "low", "close", "volume"]
+        frame = pd.DataFrame(klines, columns=columns)
+        for column in columns:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        return frame
+
+    def execute(self, expression: str, klines: List[Dict] | pd.DataFrame) -> Tuple[Optional[pd.Series], str]:
         """
         Execute expression against K-line data.
         Returns (result_series, error_msg). result_series is None on error.
@@ -438,14 +446,10 @@ class FactorExpressionEngine:
         except (SyntaxError, ValueError, OverflowError) as error:
             return None, str(error)
 
-        if not klines or len(klines) < 10:
+        if klines is None or len(klines) < 10:
             return None, "Insufficient K-line data (need at least 10 bars)"
 
-        # Build DataFrame from klines
-        df = pd.DataFrame(klines)
-        for col in ["open", "high", "low", "close", "volume"]:
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors="coerce")
+        df = klines if isinstance(klines, pd.DataFrame) else self.prepare_frame(klines)
 
         # Create safe interpreter
         aeval = Interpreter(minimal=True, symtable={})

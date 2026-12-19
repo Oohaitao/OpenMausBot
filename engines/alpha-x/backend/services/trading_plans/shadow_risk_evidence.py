@@ -14,13 +14,25 @@ def heartbeat_key(account):
     return f"{os.getenv('ADAPTIVE_NAMESPACE','alpha:adaptive')}:omb:shadow:risk:{account}"
 
 
-def ready(account,rules,*,configuration_revision):
-    proof=read_cache(heartbeat_key(account))
-    return (os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'
+def current_assessment(account, rules, *, configuration_revision):
+    proof = read_cache(heartbeat_key(account))
+    current = (os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'
             and proof.get('scope')=='NATIVE_SHADOW' and proof.get('account_id')==account
             and proof.get('configuration_revision')==str(configuration_revision)
             and proof.get('ready') is True and proof.get('policy_hash')==digest(rules.model_dump())
             and 0<=time.time()-proof.get('completed_at',0)<=rules.risk_heartbeat_timeout_seconds)
+    return proof if current else None
+
+
+def risk_observation(account, rules, *, configuration_revision):
+    proof = current_assessment(account, rules, configuration_revision=configuration_revision)
+    if not proof:
+        return {'ready': False}
+    return {'ready': True, 'completed_at': proof['completed_at'], 'policy_hash': proof['policy_hash']}
+
+
+def ready(account, rules, *, configuration_revision):
+    return current_assessment(account, rules, configuration_revision=configuration_revision) is not None
 
 
 def assess(plans,initial_capital,rules):
@@ -71,5 +83,8 @@ def assess(plans,initial_capital,rules):
                                  'margin':str(used)})
     result=check_limits(rules,equity=equity,margin_used=margin,positions=positions,reservations=reservations,
         proposed={'symbol':'','quantity':0,'reference_price':0,'stop_loss':None,'margin':0})
+    ledger = {k: str(assets[k]) for k in ('cash', 'frozen_cash', 'total_assets')}
+    ledger['positions'] = [{'symbol': p['symbol'], 'quantity': p['quantity'],
+                            'gross_notional_usd': None, 'instrument_id': None} for p in positions]
     return {**result,'equity':str(equity),'positions':len(positions),'reservations':len(reservations),
-            'scope':'NATIVE_SHADOW'}
+            'ledger':ledger, 'scope':'NATIVE_SHADOW'}

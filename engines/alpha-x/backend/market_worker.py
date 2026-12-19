@@ -78,6 +78,7 @@ def main():
         configuration = (None, ())
         collector = None
         last_minute = None
+        last_book = None
         last_repair = None
         controls = {"CRYPTO": True, "US_EQUITY": True}
         try:
@@ -169,6 +170,16 @@ def main():
                                 configuration = source, symbols
                         collect_recent(source, symbols, collector)
                         last_minute = source, minute
+                        last_book = int(time.time()) // 10
+                    elif (crypto_automatic and source == 'binance' and configuration[0] == source
+                          and last_book != int(time.time()) // 10):
+                        # Decisions require L2 younger than 30 s. Keep the stored minute observation unchanged.
+                        for symbol in configuration[1]:
+                            try:
+                                collector.collect_orderbook(symbol, cache_only=True)
+                            except MARKET_WORKER_ERRORS as error:
+                                log.warning('Binance orderbook refresh failed for %s (%s)', symbol, type(error).__name__)
+                        last_book = int(time.time()) // 10
                 except MARKET_WORKER_ERRORS as error:
                     cycle_error = type(error).__name__
                     log.warning('Canonical collection cycle unavailable: %s', cycle_error)

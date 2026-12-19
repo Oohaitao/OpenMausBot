@@ -91,6 +91,12 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget,turn_
             + ('Return final_result with no requests, or request up to 3 missing items from the same snapshot '
                'with reasons and a null final_result. ' if schema is SelectionTurn else '')
             + ('The evidence round is over. Choose no strategy if required data is still missing. ' if suffix else '')
+            + ('The portfolio is the plan ledger. Venue capital is a separate read-only observation, never add it '
+               'to the ledger or treat it as order authority. Use the ledger for simulated sizing. '
+               if mode=='SHADOW' and facts.get('venue_capital') else '')
+            + ('Compare every ready_id once in compared_strategy_version_ids. Choose only from ready_ids. '
+               'Use exact allowed_evidence_refs for supporting_evidence. The matching rank is advisory. '
+               if schema in (PoolSelection, SelectionTurn) else '')
             + ('Respect allowed_actions. For new exposure use only market entry with an explicit stop. ' if role=='decision' else '')
             + ('Only propose a new observation if you can identify counter-evidence and invalidation.'
                if role == 'analysis' and write else 'Do not propose new observations.'),

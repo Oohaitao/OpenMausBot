@@ -58,6 +58,8 @@
 .qr-content header {display: grid; gap: 6px;}
 .qr-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; padding: 8px 0; }
 .qr-facts>div { border-left: 2px solid var(--color-hairline); padding-left: 10px; font-size: 12px; color: var(--color-ink-secondary); }
+.qr-facts.qr-balances { grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); font-variant-numeric: tabular-nums; }
+.qr-balances strong { overflow-wrap: anywhere; }
 .qr-facts strong { display: block; color: var(--color-ink); font-size: 15px; font-weight: 600; }
 .qr-section { border-top: 1px solid var(--color-hairline); padding-top: 10px; display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
 .qr-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }

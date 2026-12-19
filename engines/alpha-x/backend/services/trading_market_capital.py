@@ -75,6 +75,41 @@ def binance_account_summary(account,received):
             'balance_equity_semantics':'COLLATERAL_ADJUSTED_PORTFOLIO_EQUITY'}
 
 
+def cycle_venue_capital(connection, owner, account, source):
+    """Observe the bound Binance account once. The plan ledger alone sizes SHADOW positions."""
+    if source != 'binance':
+        return None
+    info = {'venue': source, 'environment': 'mainnet', 'scope': 'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
+            'orders_authorized': False, 'used_for_sizing': False}
+    credentials = connection.execute(text("""
+        SELECT e.credential_encrypted FROM trader_exchange_bindings b
+        JOIN exchange_connections e ON e.id=b.connection_id
+        WHERE b.account_id=:account AND b.role='execution' AND e.user_id=:owner
+          AND e.exchange=:source AND e.environment='mainnet' AND e.is_active
+    """), {'account': account, 'owner': owner, 'source': source}).scalar_one_or_none()
+    if not credentials:
+        return {**info, 'status': 'NOT_CONFIGURED'}
+    try:
+        wallet = json.loads(credentials)
+        get = _binance_reader({'api_key_encrypted': wallet['api_key'],
+                               'secret_key_encrypted': wallet['secret_key']}, synchronize=True)
+        report = get(BINANCE_PORTFOLIO_URL + '/papi/v1/account')
+        balance = binance_account_summary(report, int(time()))
+    except (RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError):
+        return {**info, 'status': 'UNAVAILABLE'}
+    at, received = balance['balance_observed_at'], balance['balance_received_at']
+    info.update(currency=balance['balance_currency'], observed_at=at, received_at=received)
+    if at is None or not 0 <= received - at <= 120:
+        return {**info, 'status': 'STALE' if at else 'INCOMPLETE'}
+    if balance['account_status'] != 'NORMAL':
+        return {**info, 'status': 'RESTRICTED'}
+    equity, available, margin = (balance['venue_reported_' + key] for key in ('equity', 'available', 'margin'))
+    if None in (equity, available, margin):
+        return {**info, 'status': 'INCOMPLETE'}
+    return {**info, 'status': 'AVAILABLE' if min(decimal(equity), decimal(available)) > 0 else 'NO_FREE_CAPITAL',
+            'equity': equity, 'available': available, 'initial_margin': margin}
+
+
 def hyperliquid_collateral_buckets(abstraction,dex_balances,spot):
     """Expose shared collateral once per token, without assuming a USD peg.
 

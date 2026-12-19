@@ -97,12 +97,7 @@ def create_entry(connection,owner,account,scope,envelope,pool,version,thesis,dec
     leverage=result.decision['leverage']
     exposure=check_new_risk(plans,scope['initial_capital'],rules,symbol=symbol,
         quantity=margin*leverage/price,price=price,stop=intent.stop_loss.price,leverage=leverage)
-    match_id=connection.execute(text("""
-        SELECT id FROM adaptive_strategy_match_runs
-        WHERE account_id=:account AND symbol=:symbol AND market_source=:source
-          AND settings_revision=:revision AND state<>'PENDING'
-        ORDER BY bar_closed_at DESC,available_at DESC LIMIT 1
-    """),{'account':account,'symbol':symbol,'source':source,'revision':scope['revision']}).scalar_one_or_none()
+    match_id = ((cycle_result or {}).get('strategy_match') or {}).get('id')
     if not match_id:
         raise ValueError('STRATEGY_MATCH_EVIDENCE_REQUIRED')
     costs_raw=connection.execute(text('SELECT value FROM system_configs WHERE key=:key'),

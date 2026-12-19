@@ -1,6 +1,6 @@
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
-import { screeningSummary, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
+import { cycleSummary, screeningSummary, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RotateCw, Settings2 } from "lucide-react";
 import type { QuantAccount, QuantMarketType } from "../../../shared/quant-market";
@@ -71,6 +71,9 @@ function title(row:Row) {
 function guidance(row:Row) {
   if (row.kind==="UNMATCHED_ATTEMPT") return "仅能确认这次调用，缺原始时段依据，不计入交易判断。";
   if (row.flags.includes("unknown")) return "先核对原任务和委托回执，不重复提交。";
+  if (row.reason==="STRATEGY_MATCH_UNAVAILABLE") return "本轮没有取得已完成的匹配结果，未沿用上轮策略。";
+  if (row.reason==="NO_ELIGIBLE_STRATEGY") return "没有策略达到本轮匹配条件。";
+  if (row.reason==="RISK_RUNTIME_NOT_READY") return "本轮独立风控未就绪，已暂停新增风险。";
   if (row.screening?.ready === 0) return screeningSummary(row);
   if (row.reason==="MARKET_DATA_QUALITY") return "当时的行情质量未达到新开仓要求。";
   if (row.kind==="NOT_RECORDED") return "按当前有效配置推算，未见触发或请求，无法证明漏跑。";
@@ -279,6 +282,26 @@ function CandidateInputs({pool,versionLink,fold=false}:{pool?:Pool;versionLink:s
   return fold ? <details className="qr-evidence"><summary>候选条件与当时因子 · {items.length} 个</summary>{items}</details> : items;
 }
 
+function VenueCapital({input}:{input:Fields}) {
+  const funds = input.venue_capital as (Row["venue_capital"] & {
+    equity?:string; available?:string; initial_margin?:string;
+  }) | undefined;
+  if (!funds) return null;
+  const amount = (value?:string) => value == null ? "未提供" :
+    Number(value).toLocaleString(undefined,{maximumFractionDigits:8}) + " " + funds.currency;
+  return <>
+    <p>Binance 主网 · 统一账户只读余额</p>
+    {funds.available != null && <div className="qr-facts qr-balances">
+      <div>抵押调整后权益<strong>{amount(funds.equity)}</strong></div>
+      <div>可用余额<strong>{amount(funds.available)}</strong></div>
+      <div>初始保证金<strong>{amount(funds.initial_margin)}</strong></div>
+    </div>}
+    <p className="qr-muted">交易所更新 {funds.observed_at ? clock(funds.observed_at) : "未记录"} · 接收 {funds.received_at ? clock(funds.received_at) : "未记录"}</p>
+    <p>内部观察按计划账本计算仓位，交易所余额单独展示。</p>
+    <EvidenceFields title="交易所资金原始依据" data={funds}/>
+  </>;
+}
+
 function ScreeningEvidence({detail, versionLink}:{detail:Detail; versionLink:string}) {
   const {record, screening_evidence:evidence} = detail;
   const pool = record.screening;
@@ -331,10 +354,11 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
       <p className="qr-muted">{clock(row.at)} · {row.symbol??"标的未记录"} · {row.source??"场所未记录"} · {state}</p>
       <h2>{title(row)}</h2>
       <p>{guidance(row)}</p>
+      {cycleSummary(row) && <p className="qr-muted">{cycleSummary(row)}</p>}
       {row.linked_key && <button className="qr-link" onClick={()=>link(row.linked_key!,row.linked_at)}>核对{row.completion_key?"实际请求":"原完成键"} · {clock(row.linked_at!)}</button>}
       <div className="qr-facts">
         <div>决策<strong>{row.action ? labels[row.action]??row.action:"未记录"}</strong></div>
-        <div>独立风控<strong>{risk?.approved==null?"无裁决记录":risk.approved?"通过":"拒绝"}</strong></div>
+        <div>风控裁决<strong>{risk?.approved==null?"无裁决记录":risk.approved?"通过":"拒绝"}</strong></div>
         <div>委托提交<strong>{row.orders==null?"未确认":row.orders+" 笔"}</strong></div>
         <div>调用尝试<strong>{row.attempt_count} 次</strong></div>
       </div>
@@ -358,13 +382,15 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
         <MarketEvidence key={attempt.id} attempt={attempt} onEdit={market==="CRYPTO"?openEditor:undefined} autoEdit={dialog}
           compare={attempt.role==="analysis"?decision:analysis}/>
         <EvidenceSection title="资金、持仓与风险">
+          <VenueCapital input={attempt.input}/>
           {attempt.input.portfolio==null ? <p className="qr-warn">这次请求未记录组合快照，余额和可用资金未知。</p>:
-            <EvidenceFields data={attempt.input.portfolio}/>}
+            <EvidenceFields data={attempt.input.portfolio} title={attempt.input.venue_capital?"内部计划账本与持仓":undefined}/>}
           <EvidenceFields title="仓位与风险约束" data={{position:attempt.input.position,limits:attempt.input.account_risk_constraints,
             actions:attempt.input.allowed_actions}}/>
         </EvidenceSection>
         {value.rules && <RuleComparison rules={value.rules}/>}
         <EvidenceSection title="候选、信号与记忆">
+          <EvidenceFields data={attempt.input.strategy_match} title="本轮策略匹配与因子快照"/>
           <EvidenceFields data={attempt.input.market_reference} title="执行参考价和观测时间"/>
           <EvidenceFields data={attempt.input.evidence_requests} title="申请补充的证据"/>
           <EvidenceFields data={attempt.input.evidence_responses ?? attempt.input.supplement_summary} title="同一快照的补充结果与缺口"/>
@@ -401,6 +427,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
     </>:<ScreeningEvidence detail={value} versionLink={lab("approval")}/>)}
     {tab==="execution" && <>
       <EvidenceSection title="独立风控与执行">
+        {row.risk_check && <p>独立检查 {row.risk_check.completed_at ? clock(row.risk_check.completed_at) : "时间未记录"} · {row.risk_check.ready?"已就绪":"未就绪"}</p>}
         <p>{risk?.reason || (risk?.approved==null?"没有可确认的风控裁决。":"见原始风险裁决。")}</p>
         {decision?.output?.intent!=null && <RiskEvidence attempt={decision} risk={risk}/>}
         {!orders.length && <p>{row.orders===0?"该完成事件记载提交 0 笔。":"没有关联到交易所回执，不能确认是否成交。"}</p>}
@@ -451,13 +478,20 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
         </>}
       </EvidenceSection>
       <EvidenceSection title="后续观察">
-        {!outcomes.length ? <p>没有关联到已保存的评价结果。</p>:<p>反事实行情变化仅供复盘，不能当作实际盈亏。</p>}
+        {row.review_due && !outcomes.some(o=>o.target_id===row.terminal_id) &&
+          <p>本轮 24 小时行情观察{row.review_due>Date.now()/1000?"将于 "+clock(row.review_due)+" 到期。":"已到期，尚未取得完整结果。"}</p>}
+        {!outcomes.length && !row.review_due && <p>没有关联到已保存的评价结果。</p>}
+        {!!outcomes.length && <p>反事实行情变化仅供复盘，不能当作实际盈亏。</p>}
         {outcomes.map(o=><div className="qr-conclusion" key={String(o.id)}>
           <strong>{Number(o.horizon_seconds)/3600} 小时 · {formatQuantState(String(o.state))}</strong>
           <p>观察截止 {o.window_end?clock(Number(o.window_end)):"未记录"} · 取得结果 {o.fetched_at?clock(Number(o.fetched_at)):"未记录"}</p>
           <p>样本 {String(o.sample_count??"未知")} · 行情变化 {o.price_change!=null&&o.unit==="return_ratio"?(100*Number(o.price_change)).toFixed(3)+"%":"缺数值或单位"}</p>
-          <p>{o.review_status==="REFLECTION_COMPLETED"?"已复盘":o.review_status==="REFLECTION_UNAVAILABLE"?"未能复盘":"没有对应复盘记录"}
-            {o.reason?" · "+String(o.reason):""}{o.observation_reason?" · "+String(o.observation_reason):""}</p>
+          <p>{o.reason==="NO_MARKET_JUDGMENT"?"没有可评分的市场判断，已跳过模型复盘。":
+            o.reason==="PROFESSIONAL_USAGE_LIMIT"?"模型额度不足，复盘未完成。":
+            o.review_status==="REFLECTION_COMPLETED"?(o.representative_id?"与同类等待共用复盘":"已复盘"):
+            o.review_status==="REFLECTION_UNAVAILABLE"?"未能复盘 · "+String(o.reason??"原因未记录"):"没有对应复盘记录"}</p>
+          {o.observation_reason!=null && <p>当时依据 · {String(o.observation_reason)}</p>}
+          {o.lesson!=null && <p>复盘结论 · {String(o.lesson)}</p>}
           <EvidenceFields title="评价依据、复盘与反证" data={o}/>
         </div>)}
         <EvidenceFields data={value.memory_usage} title="本轮记忆采用情况"/>

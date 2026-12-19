@@ -154,7 +154,7 @@ class BinanceMarketIngestion:
             funding_rate=float(premium['funding_rate']), mark_price=float(premium['mark_price']),
             oracle_price=float(premium['index_price']), version=time.time_ns())])
 
-    def collect_orderbook(self, symbol):
+    def collect_orderbook(self, symbol, *, cache_only=False):
         raw = self.client.fetch_orderbook(symbol)
         observed = utc_seconds(raw.get('T', raw.get('E', time.time())))
         book = {'levels': [[{'px': row[0], 'sz': row[1]} for row in raw[side]] for side in ('bids', 'asks')]}
@@ -166,6 +166,8 @@ class BinanceMarketIngestion:
         samples = [item for item in cached.get('samples', ()) if observed - 120 <= item['timestamp'] < observed]
         write_cache(key, {'source': 'binance', 'environment': 'mainnet', 'symbol': symbol,
                           'samples': (samples + [sample])[-120:]}, 180)
+        if cache_only:
+            return
         bid, ask = float(raw['bids'][0][0]), float(raw['asks'][0][0])
         bd, ad = sample['bid_depth'], sample['ask_depth']
         imbalance = (bd - ad) / (bd + ad) if bd + ad else 0.

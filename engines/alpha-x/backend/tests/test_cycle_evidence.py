@@ -70,6 +70,8 @@ class CycleEvidenceTest(TestCase):
         empty = {'status': 'WAIT', 'reason': 'NO_READY_OPPORTUNITY', 'candidate_counts': {'DATA_GAP': 1}}
         self.assertEqual(classify_cycle(empty)['kind'], 'DATA_GAP')
         self.assertEqual(classify_cycle({'status':'WAIT', 'reason':'NO_SELECTION'})['kind'], 'NO_SELECTION')
+        self.assertEqual(classify_cycle({'reason':'NO_ELIGIBLE_STRATEGY'})['kind'], 'NO_CANDIDATE')
+        self.assertEqual(classify_cycle({'reason':'STRATEGY_MATCH_UNAVAILABLE'})['kind'], 'DATA_GAP')
 
     def test_legacy_sequence_and_native_receipt_cover_the_same_window(self):
         db = Mock()

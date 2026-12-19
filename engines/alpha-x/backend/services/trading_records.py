@@ -232,6 +232,11 @@ def _summary(row, risks, pools):
         row['conflict'] = True
     terminal = completed[0] if len(completed)==1 and not row.get('conflict') else None
     payload = dict(terminal.payload) if terminal else {}
+    if terminal and terminal.event_type == 'SHADOW_CYCLE_COMPLETED':
+        row['review_due'] = (terminal.available_at + 59) // 60 * 60 + 86400
+        row.update(_pick(payload, 'strategy_match risk_check'))
+        if payload.get('venue_capital'):
+            row['venue_capital'] = _pick(payload['venue_capital'], 'venue scope status observed_at received_at currency')
     if payload.get('risk'):
         row['risk'] = _pick(payload['risk'], 'approved reason reference_price observed_at')
     if payload.get('capital_status') == 'CAPITAL_GAP':
@@ -476,7 +481,7 @@ def _attempt(run, output):
                          'task_id':task,'usage':usage,'sent':request.get('sent')},
                 selection=_selection(source),market=data,
                 envelope=_pick(env,'cycle_id market_asof configuration_revision deadline execution_exchange pool_hash snapshot_id position_revision strategy_evidence'),
-                input=_pick(facts,'symbol instrument_id position_management_context factor_snapshot_id previous_thesis prior_plan plan account_risk_constraints entry_candidate_pool allowed_evidence_refs cycle_envelope portfolio strategy_version_id strategy factor_evidence factor_snapshot_ids position memory analysis entry_allowed allowed_actions entry_types entry_margin_limit cost_basis capital_status risk_state market_reference signal candidate evidence_round_remaining evidence_requests evidence_responses previous_run_id supplement_summary'),
+                input=_pick(facts,'symbol instrument_id position_management_context factor_snapshot_id previous_thesis prior_plan plan account_risk_constraints entry_candidate_pool allowed_evidence_refs cycle_envelope portfolio venue_capital strategy_match risk_check strategy_version_id strategy factor_evidence factor_snapshot_ids position memory analysis entry_allowed allowed_actions entry_types entry_margin_limit cost_basis capital_status risk_state market_reference signal candidate evidence_round_remaining evidence_requests evidence_responses previous_run_id supplement_summary'),
                 output=result,memory_usage=meta.get('memory_usage'),
                 memory_trace=_memory_trace(facts,meta,result,run.status=='completed'))
 
@@ -530,7 +535,7 @@ def _detail(conn,owner,account,market,row):
         if data.get('result'):
             outputs[event.target_id] = data['result']
         events.append({**_pick(dict(event),'id event_type event_key occurred_at target_id'),
-                       'data':_pick(data,'status reason approved reference_price observed_at orders_submitted risk_policy_hash portfolio_hash capital_status risk evidence_request_run_id evidence_responses strategy_version_id match_run_id plan_id journal_id agent_error candidate_counts assessment trigger snapshot_id market_asof pool_hash ready_ids candidates signal')})
+                       'data':_pick(data,'status reason approved reference_price observed_at orders_submitted risk_policy_hash portfolio_hash capital_status venue_capital strategy_match risk_check risk evidence_request_run_id evidence_responses strategy_version_id match_run_id plan_id journal_id agent_error candidate_counts assessment trigger snapshot_id market_asof pool_hash ready_ids candidates signal')})
     attempts = [_attempt(run,outputs.get(run.run_id)) for run in conn.execute(text("""
         SELECT run_id,agent_key,status,snapshot_id,prompt_metadata,started_at,finished_at,error_code,latency_ms
         FROM agent_runs WHERE account_id=:account AND run_id=ANY(:ids) ORDER BY started_at,run_id
@@ -662,6 +667,7 @@ def _detail(conn,owner,account,market,row):
                o.report->>'unit' AS unit,o.report->'window_start' AS window_start,o.report->'window_end' AS window_end,
                o.report->>'reason' AS observation_reason,o.report->>'outcome_kind' AS outcome_kind,
                r.event_type AS review_status,r.occurred_at AS reviewed_at,r.payload->>'reason' AS reason,
+               r.payload->>'representative_id' AS representative_id,
                r.payload #>> '{reflection,lesson}' AS lesson,
                r.payload #> '{reflection,counter_evidence}' AS counter_evidence,
                r.payload->>'verification_status' AS verification_status

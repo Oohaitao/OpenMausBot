@@ -3,9 +3,9 @@ import json
 import logging
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 from redis.exceptions import RedisError
-from datetime import datetime, timezone
 
 from clickhouse_connect.driver.exceptions import ClickHouseError
 from sqlalchemy import text
@@ -42,8 +42,9 @@ def tick(completed, now, periods):
     source = get_primary_source()
     symbols = load_watchlist(source)
     if not symbols:
-        return
+        raise ValueError('FACTOR_WATCHLIST_EMPTY')
     repository = MarketDataRepository(source=source)
+    processed = failures = 0
     for period in periods:
         width = interval_minutes(period) * 60
         bar_end = now // width * width
@@ -60,11 +61,15 @@ def tick(completed, now, periods):
                 with factor_write_engine().begin() as connection:
                     lock_factor_catalog(connection)
                     if active_custom_factors(connection) != definitions:
+                        completed[('retry', *key)] = now + 15
                         continue
                     written = persist_latest(connection, rows)
             except (ClickHouseError, SQLAlchemyError, ValueError) as error:
+                failures += 1
+                completed[('retry', *key)] = now + 15
                 log.warning('Factor computation failed for %s/%s/%s (%s)', source, symbol, period, type(error).__name__)
                 continue
+            processed += int(bool(rows))
             gaps = {item['reason'] for item in missing}
             log.info('Factor observation %s/%s/%s closed_at=%d computed=%d stored=%d missing=%d reasons=%s',
                      source, symbol, period, bar_end, len(rows), written, len(missing), sorted(gaps))
@@ -75,27 +80,37 @@ def tick(completed, now, periods):
                 # The same closed bar may gain complete evidence after a repair. Never overwrite a known value.
                 completed[('retry', *key)] = min(bar_end + width, now + (300 if rows else 15))
 
+    return {'processed': processed, 'failures': failures,
+            'incomplete_families': sum(key[0] == 'retry' for key in completed),
+            'error': 'FACTOR_COMPUTATION_FAILED' if failures else None}
 
-def refresh_due_effectiveness(completed, now, periods, *, startup):
+
+def refresh_due_effectiveness(completed, now, periods):
+    if now < completed.get('retry_at', 0):
+        return
     source = get_primary_source()
     symbols = load_watchlist(source)
     if not symbols:
         return
     repository = MarketDataRepository(source=source)
-    # Rotate through the daily jobs without delaying the next closed-minute observation.
-    until = time.monotonic() + 10
     # Alpha-X uses a daily UTC 01:00 boundary rather than each chart interval.
     effective_day = (now - 3600) // 86400
-    cutoff = int(datetime.now(timezone.utc).timestamp())
+    if all(completed.get((source, symbol, period)) == effective_day for period in periods for symbol in symbols):
+        return
+    # Real-time observations can run even if the separate daily statistics table is read-only.
+    with factor_write_engine().connect() as connection:
+        if not connection.scalar(text("SELECT has_table_privilege('factor_effectiveness','INSERT')")):
+            completed['retry_at'] = now + 900
+            log.warning('Daily factor statistics are read-only. Continuing closed-bar observations.')
+            return
+    cutoff = effective_day * 86400
     for period in periods:
         for symbol in symbols:
             key = source, symbol, period
             if completed.get(key) == effective_day:
                 continue
-            if time.monotonic() >= until:
-                return
             try:
-                result = refresh_effectiveness(repository, symbol, period, cutoff, force=startup)
+                result = refresh_effectiveness(repository, symbol, period, cutoff, force=False, latest_only=True)
             except (ClickHouseError, SQLAlchemyError, ValueError) as error:
                 log.warning('Factor effectiveness unavailable for %s/%s/%s (%s)',
                             source, symbol, period, type(error).__name__)
@@ -197,30 +212,36 @@ def main():
     stopped = worker_stop_event()
     if not os.getenv('QUANT_FACTOR_WRITE_DATABASE_URL', '').strip():
         raise SystemExit('The factor writer database is not configured')
-    periods = ('1m', '3m', '5m', '15m', '1h', '4h')
+    periods = ('4h', '1h', '3m', '15m', '5m', '1m')
     if os.getenv('ADAPTIVE_ENGINE_ENABLED', '').lower() in {'1', 'true', 'yes', 'on'}:
         periods += ('1d',)
     completed = {}
     effectiveness_completed = {}
-    startup = True
+    # Daily IC/ICIR can take several minutes. Never queue another pass while one is running.
+    statistics = ThreadPoolExecutor(max_workers=1)
+    pending = None
     while not stopped.is_set():
-        started = time.monotonic()
+        now = int(time.time())
         try:
-            now = int(time.time())
-            tick(completed, now, periods)
-            write_cache('quant:worker:factor', {'observed_at': int(time.time())}, 180)
+            report = tick(completed, now, periods)
+            write_cache('quant:worker:factor', {'observed_at': int(time.time()), **report}, 180)
             process_batch()
-            if time.monotonic() - started < 45:
-                refresh_due_effectiveness(effectiveness_completed, now, periods, startup=startup)
+            if pending is not None and pending.done():
+                finished, pending = pending, None
+                finished.result()
+            if pending is None:
+                pending = statistics.submit(refresh_due_effectiveness, effectiveness_completed, now, periods)
         except (ClickHouseError, SQLAlchemyError, ValueError, RedisError) as error:
             log.warning('Factor cycle unavailable (%s)', type(error).__name__)
             write_cache('quant:worker:factor', {'observed_at': int(time.time()), 'error': type(error).__name__}, 180)
-        startup = False
         # Give the venue collector time to commit the just-closed candle. A late bar retries
         # before the next boundary instead of missing every 1m observation.
         pause = 60 - (time.time() - 8) % 60
+        if int(time.time() - 8) // 60 > now // 60:
+            pause = 1
         incomplete = any(key[0] == 'retry' and due <= now + 60 for key, due in completed.items())
         stopped.wait(max(1, min(20, pause) if incomplete else pause))
+    statistics.shutdown()
 
 
 if __name__ == '__main__':

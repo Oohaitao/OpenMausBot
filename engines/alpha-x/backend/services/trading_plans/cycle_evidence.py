@@ -170,7 +170,7 @@ def classify_cycle(cycle, report=None):
         kind = 'UNSUPPORTED'
     elif reason in ('CAPITAL_GAP','NO_FREE_CAPITAL'):
         kind = reason
-    elif reason == 'MARKET_DATA_QUALITY':
+    elif reason in ('MARKET_DATA_QUALITY','STRATEGY_MATCH_UNAVAILABLE'):
         kind = 'DATA_GAP'
     elif (cycle.get('risk') or {}).get('approved') is False or reason in ('stop_loss_boundary', 'RISK_REJECTED', 'RISK_LIMIT_EXCEEDED'):
         kind = 'RISK_REJECTED'
@@ -178,6 +178,8 @@ def classify_cycle(cycle, report=None):
         kind = 'INTERRUPTED'
     elif reason == 'NO_READY_OPPORTUNITY':
         kind = 'DATA_GAP' if counts.get('DATA_GAP') else 'NO_CANDIDATE'
+    elif reason == 'NO_ELIGIBLE_STRATEGY':
+        kind = 'NO_CANDIDATE'
     elif reason == 'NO_SELECTION':
         kind = 'NO_SELECTION'
     elif status == 'WAIT' and _paired(cycle.get('agent_run_ids')):

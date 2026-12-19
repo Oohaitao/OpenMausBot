@@ -671,8 +671,11 @@ export function QuantAgentHall({
   const headerEquityVal = market === "US_EQUITY" ? toNum(equityPortfolio?.equity) : toNum(riskAccount?.ledger_equity);
   const headerCashVal = market === "US_EQUITY" ? toNum(equityPortfolio?.cash) : toNum(riskAccount?.ledger_cash);
   const currency = market==="US_EQUITY" ? equityPortfolio?.currency : riskAccount?.ledger_currency;
-  const headerEquity = currency ? fmtUsd(headerEquityVal,currency) : "—";
-  const headerCash = currency ? fmtUsd(headerCashVal,currency) : "—";
+  const planLedger = market==="CRYPTO" && riskAccount?.ledger_source==="PLAN_LEDGER";
+  const ledgerValue = (value:number|null) => currency ? fmtUsd(value,currency) :
+    planLedger && value!=null ? fmtNum(value,2)+" "+tr("unit unknown","币种未记") : "—";
+  const headerEquity = ledgerValue(headerEquityVal);
+  const headerCash = ledgerValue(headerCashVal);
   const headerMode = riskAccount?.execution_mode === "LIVE"
     ? tr("Live Exchange", "实盘账户")
     : riskAccount ? tr("Observation","观察账户") : "—";
@@ -1396,7 +1399,7 @@ export function QuantAgentHall({
 
               <article className="nh-panel" style={{flex:"1.14 1 0%"}}>
                 <div className="nh-phead">
-                  <div className="nh-ptitle">{tr("Ledger risk","账本风险")}</div>
+                  <div className="nh-ptitle">{planLedger ? tr("Plan ledger", "内部计划账本") : tr("Ledger risk","账本风险")}</div>
                   <span className="nh-psub">{riskAccount?.ledger_stale ? tr("Stale","快照过期") : hasSharedCollateral ? tr("Shared","共享抵押") : ""}</span>
                 </div>
                 <div className="grid gap-1 text-[11px]">
@@ -1554,11 +1557,11 @@ export function QuantAgentHall({
         <footer className="nh-footbar">
           <div className="nh-tb-group nh-num">
             <span>
-              <span style={{ color: "var(--nh-text-dim)" }}>{tr("Ledger equity", "账本权益")} </span>
+              <span style={{ color: "var(--nh-text-dim)" }}>{planLedger ? tr("Plan equity","计划权益") : tr("Ledger equity", "账本权益")} </span>
               <strong>{headerEquity}</strong>
             </span>
             <span>
-              <span style={{ color: "var(--nh-text-dim)" }}>{tr("Ledger cash", "账本余额")} </span>
+              <span style={{ color: "var(--nh-text-dim)" }}>{planLedger ? tr("Plan cash","计划余额") : tr("Ledger cash", "账本余额")} </span>
               <strong style={{ color: "var(--nh-up)" }}>{headerCash}</strong>
             </span>
             <span className="nh-tag nh-tag-warn">{tr("Mode", "模式")} · {headerMode}</span>

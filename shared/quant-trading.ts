@@ -331,7 +331,7 @@ export interface QuantMarketRisk {
     account_id: number; name: string; market_type: QuantMarketType;
     execution_mode: string; ledger_currency: string | null;
     ledger_cash: Money; ledger_frozen_cash: Money; ledger_equity: Money;
-    ledger_observed_at: number | null; ledger_stale: boolean;
+    ledger_observed_at: number | null; ledger_stale: boolean; ledger_source?: 'PLAN_LEDGER';
     ledger_position_notional_usd: Money;
     pending_reserved_usd?: Money; ledger_blockers?: string[];
     unresolved_intents?: number; protection_to_check?: number;
@@ -462,8 +462,32 @@ export type TradingRecordRow = {
   action?:string; orders?:number; flags:string[]; attempt_count:number; failed_count:number; latest_error?:string;
   linked_key?:string; linked_at?:number; completion_key?:string; origin?:string; plan_id?:string; terminal_id?:string;
   risk?:{approved?:boolean;reason?:string;reference_price?:number;observed_at?:number};
+  strategy_match?:{id:string;state:string;matching_timeframe:string;bar_closed_at:number;available_at:number;
+    selected_version_id?:string;factor_snapshot_id?:string} | null;
+  venue_capital?:{venue:string;status:string;scope:string;currency?:string;observed_at?:number;received_at?:number};
+  risk_check?:{ready:boolean;completed_at?:number;policy_hash?:string};
+  review_due?:number;
   screening?:{total:number; ready:number; as_of?:number; counts:Record<string,number>; missing:string[]; capital_status?:string};
 };
+
+export function cycleSummary(row: TradingRecordRow) {
+  const match = row.strategy_match;
+  const funds = row.venue_capital;
+  const risk = row.risk_check;
+  const matchLabels: Record<string,string> = {
+    MATCHED:"已匹配", KEPT:"沿用策略", NO_ELIGIBLE_STRATEGY:"无合格策略", PENDING:"等待因子",
+  };
+  const fundsLabels: Record<string,string> = {
+    AVAILABLE:"已核实", NO_FREE_CAPITAL:"无可用余额", STALE:"已过期", INCOMPLETE:"数据不完整",
+    UNAVAILABLE:"读取失败", RESTRICTED:"账户状态待核实", NOT_CONFIGURED:"未绑定",
+  };
+  return [
+    match ? match.matching_timeframe + " " + (matchLabels[match.state] ?? match.state)
+      : match === null && "未取得本轮匹配",
+    funds && "交易所资金" + (fundsLabels[funds.status] ?? "未核实"),
+    risk && (risk.ready ? "独立风控就绪" : "独立风控未就绪"),
+  ].filter(Boolean).join(" · ");
+}
 
 export function screeningSummary(row: TradingRecordRow) {
   const pool = row.screening;

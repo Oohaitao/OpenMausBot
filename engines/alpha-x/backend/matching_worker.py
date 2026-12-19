@@ -48,13 +48,13 @@ def tick():
             sync_revalidation(account['user_id'],account['id'])
         except (ValueError,HTTPException,SQLAlchemyError,ClickHouseError) as error:
             failures+=1
-            log.warning('Revalidation unavailable for account %s (%s)',account['id'],str(error))
+            log.warning('Revalidation unavailable for account %s (%s)',account['id'],type(error).__name__)
         if account['execution_mode']!='SHADOW':
             continue
         for symbol in values.symbols:
             try:
-                publish_match(account['user_id'], account['id'], values.market_source, symbol)
-                published += 1
+                match = publish_match(account['user_id'], account['id'], values.market_source, symbol, skip_busy=True)
+                published += int(match is not None and not match.get('reused'))
             except (ValueError, SQLAlchemyError, ClickHouseError) as error:
                 failures += 1
                 log.warning('Matching unavailable for account %s/%s (%s)', account['id'], symbol, str(error) if isinstance(error, ValueError) else type(error).__name__)

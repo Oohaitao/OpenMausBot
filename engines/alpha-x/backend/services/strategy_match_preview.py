@@ -52,7 +52,7 @@ def match_preview(owner, account, source, symbol):
     return _match(owner, account, source, symbol)
 
 
-def publish_match(owner, account, source, symbol):
+def publish_match(owner, account, source, symbol, *, skip_busy=False):
     if os.getenv('QUANT_MATCHING_DISPATCH_OWNER') != 'openmausbot':
         raise ValueError('NATIVE_MATCHING_DISPATCH_DISABLED')
     redis = market_redis()
@@ -60,10 +60,31 @@ def publish_match(owner, account, source, symbol):
         raise ValueError('ADAPTIVE_LEASE_UNAVAILABLE')
     namespace = os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive')
     try:
-        with redis.lock(f'{namespace}:cycle:{account}', timeout=240, blocking_timeout=0) as lease:
+        lease = redis.lock(f'{namespace}:cycle:{account}', timeout=240, blocking_timeout=0)
+        if not lease.acquire(blocking=False):
+            if skip_busy:
+                return None
+            raise ValueError('ADAPTIVE_LEASE_UNAVAILABLE')
+        try:
             return _match(owner, account, source, symbol, lease=lease)
+        finally:
+            if lease.owned():
+                lease.release()
     except RedisError:
         raise ValueError('ADAPTIVE_LEASE_UNAVAILABLE') from None
+
+
+def current_match(connection, account, source, symbol, settings, revision, at):
+    timeframe = settings.symbol_overrides.get(symbol, settings.default_timeframe)
+    width = TIMEFRAMES[timeframe]
+    row = connection.execute(text("""
+        SELECT id, state, matching_timeframe, bar_closed_at, available_at, selected_version_id, factor_snapshot_id
+        FROM adaptive_strategy_match_runs WHERE account_id=:account AND market_source=:source AND symbol=:symbol
+          AND matching_timeframe=:timeframe AND bar_closed_at=:end AND settings_revision=:revision
+          AND available_at<=:at
+    """), dict(account=account, source=source, symbol=symbol, timeframe=timeframe,
+                end=at//width*width, revision=revision, at=at)).mappings().one_or_none()
+    return dict(row) if row else None
 
 
 def _match(owner, account, source, symbol, *, lease=None):
@@ -103,7 +124,7 @@ def _match(owner, account, source, symbol, *, lease=None):
         '''), identity).mappings().one_or_none() if lease else None
         if old and old['state'] != 'PENDING':
             return {**dict(old), 'matching_timeframe': timeframe, 'bar_closed_at': end,
-                    'preview': False, 'orders_submitted': 0}
+                    'preview': False, 'orders_submitted': 0, 'reused': True}
         lock_factor_catalog(connection)
         versions = connection.execute(text('''
             SELECT version.id,version.definition,version.definition_hash,version.state,version.approved_at,version.version,
@@ -166,6 +187,8 @@ def _persist(connection, identity, result, candidates, old, current):
     evidence = result['factor_evidence']
     proof = {'selected_version_id': selected, 'factor_snapshot_id': snapshot, 'candidates': result['candidates'],
              'state': state, 'market_source': identity['source'], 'bar_closed_at': identity['end'], 'orders_submitted': 0}
+    if os.getenv('QUANT_SHADOW_DISPATCH_OWNER') == 'openmausbot':
+        proof['review_scope'] = 'CYCLE_INPUT'
     data = {**identity, 'id': match_id, 'snapshot': snapshot, 'selected': selected, 'state': state,
             'hash': digest(evidence), 'evidence': canonical_json(evidence),
             'pool': digest(sorted((row['id'], row['definition_hash']) for row, _ in candidates)),

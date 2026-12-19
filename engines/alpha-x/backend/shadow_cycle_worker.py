@@ -52,7 +52,7 @@ def tick(token_budget):
                 try:
                     result = run_shadow_cycle(row['user_id'],account,symbol,settings.market_source,
                                               lease=lease,token_budget=token_budget)
-                    processed += int(result.get('reason')!='CYCLE_ALREADY_RECORDED')
+                    processed += int(result.get('reason') not in ('CYCLE_ALREADY_RECORDED','MATCH_PENDING'))
                     failures += int(result['status'] in ('BLOCKED','ERROR'))
                 finally:
                     if lease.owned():

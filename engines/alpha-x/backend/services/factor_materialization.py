@@ -171,6 +171,7 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
             continue
         rows.append(dict(exchange=repository.source, symbol=symbol, period=period, factor_name=name,
                          factor_category=definition['category'], timestamp=bar_end - width, value=float(value)))
+    frame = factor_expression_engine.prepare_frame(bars) if custom_factors else None
     for definition in custom_factors:
         name = definition['name']
         if name in FACTOR_BY_NAME or len(name) > 80:
@@ -178,7 +179,7 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
         if len(bars) < 10:
             missing.append({'name':name,'reason':'insufficient_closed_bars','available_bars':len(bars),'required_bars':10})
             continue
-        values, failure = factor_expression_engine.execute(definition['expression'], bars)
+        values, failure = factor_expression_engine.execute(definition['expression'], frame)
         last = values.iloc[-1] if values is not None and len(values) == len(bars) else None
         if last is None or not math.isfinite(float(last)):
             missing.append({'name': name, 'reason': 'expression_error' if failure else 'source_or_history_unavailable'})

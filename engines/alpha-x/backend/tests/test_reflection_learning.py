@@ -13,6 +13,16 @@ class ReflectionLearningTest(TestCase):
         self.assertEqual(result['candidate_counts'], {'DATA_GAP': 1, 'CONDITION_WAIT': 1, 'ADMISSION_OR_RISK': 1})
         self.assertEqual(result['candidates'][0]['missing'][0]['period'], '4h')
 
+    def test_review_projects_reasons_without_changing_original_factor_evidence(self):
+        from services.native_reflection import reflection_input
+        candidate = {'strategy_version_id':'v', 'readiness_reasons':['FACTOR_CONDITION_FAILED'],
+                     'factor_evidence_hash':'fact', 'factors':[{'value':7}]}
+        report = {'candidates':[candidate], 'event_id':'e', 'price_change':0}
+        review = reflection_input(report)
+        self.assertEqual(review['candidates'][0], {k:v for k,v in candidate.items() if k!='factors'})
+        self.assertEqual(report['candidates'][0]['factors'], [{'value':7}])
+        self.assertEqual(review['price_change'], 0)
+
     def test_no_eligible_selection_does_not_spend_budget_and_existing_positions_stay_scoped(self):
         from services.research_role_replay import compare, validate_choice
         frame = {'ready_ids': [], 'pool_hash': 'p', 'has_position': False}

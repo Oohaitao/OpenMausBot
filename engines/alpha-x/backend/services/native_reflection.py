@@ -194,6 +194,16 @@ def link_wait_review(connection, record, outcome, group):
     return True
 
 
+def reflection_input(report):
+    """Keep the original evidence in the outcome. Repeated per-candidate factor series exceed the review budget."""
+    if not report.get('candidates'):
+        return report
+    fields = ('strategy_version_id', 'direction', 'signal_timeframe', 'signal_closed_at', 'groups',
+              'eligibility_reasons', 'readiness_reasons', 'reject_reasons', 'score', 'factor_evidence_hash')
+    return {**report, 'candidates': [{key: item[key] for key in fields if key in item}
+                                    for item in report['candidates']]}
+
+
 def run_reflection_once():
     if not owns_ecosystem_dispatch():
         return False
@@ -208,7 +218,8 @@ def run_reflection_once():
             SELECT outcome.id,outcome.account_id,outcome.target_id,outcome.cutoff,outcome.horizon_seconds,outcome.report,
               account.user_id AS owner_id,maturity.symbol,
               COALESCE(plan.origin_strategy_version_id,source.payload->>'selected_version_id') AS origin_strategy_version_id,
-              plan.match_run_id,COALESCE(plan.payload,source.payload) AS payload,
+              COALESCE(plan.match_run_id,source.payload #>> '{strategy_match,id}') AS match_run_id,
+              COALESCE(plan.payload,source.payload) AS payload,
               source.available_at AS cycle_at, source.event_type AS source_type, maturity.event_type AS maturity_type
             FROM adaptive_outcome_evaluations AS outcome
             JOIN accounts AS account ON account.id=outcome.account_id AND account.is_deleted IS FALSE
@@ -268,7 +279,9 @@ def run_reflection_once():
     if not claimed:
         return False
     facts = {'decision': {k:outcome['payload'].get(k) for k in ('reason','candidate_counts','pool_hash',
-             'risk_policy_hash','market_fingerprint','memory_usage')}, 'outcome_id': outcome['id'], 'observed_at': outcome['cutoff'], 'outcome': outcome['report'],
+             'risk_policy_hash','market_fingerprint','memory_usage','plan_action','capital_status','venue_capital',
+             'risk_check','strategy_match')}, 'outcome_id': outcome['id'], 'observed_at': outcome['cutoff'],
+             'outcome': reflection_input(outcome['report']),
              'symbol': outcome['symbol'], 'target_id': outcome['target_id'], 'maturity_type':outcome['maturity_type'], 'match_run_id': outcome['match_run_id'],
              'strategy_version_id': outcome['origin_strategy_version_id'],
              'plan': {key: outcome['payload'].get(key) for key in ('market_source','realized_pnl','closed_at','performance_eligible')}}
@@ -990,6 +1003,7 @@ def mature_shadow_once():
             WHERE NOT a.is_deleted AND u.is_active='true' AND a.engine_type='FACTOR_DRIVEN'
               AND e.event_type IN ('SHADOW_CYCLE_COMPLETED','STRATEGY_MATCH_MATCHED',
                   'STRATEGY_MATCH_KEPT','STRATEGY_MATCH_NO_ELIGIBLE_STRATEGY')
+              AND e.payload->>'review_scope' IS DISTINCT FROM 'CYCLE_INPUT'
               AND e.symbol IS NOT NULL AND ((e.available_at+59)/60)*60+86400<=:now
               AND e.payload->>'market_source' IN ('binance','hyperliquid')
               AND NOT EXISTS(SELECT 1 FROM adaptive_outcome_evaluations o WHERE o.target_id=e.id AND o.horizon_seconds=86400)
