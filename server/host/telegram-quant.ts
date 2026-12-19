@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { cycleLimitLabel, type CycleUsageLimit, cycleSummary, reviewSummary, screeningSummary, selectionIssue, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { cycleLimitLabel, type CycleUsageLimit, cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -97,8 +97,8 @@ function screeningText(row:TradingRecordRow) {
 
 function recordInputs({record, attempts, outcomes}: RecordDetail) {
   const lines = [[record.symbol, record.source, sessionTime(record.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · ")];
-  const issue = selectionIssue(record);
-  if (issue) lines.push(issue);
+  const selection = selectionOutcome(record);
+  if (selection) lines.push(selection);
   const cycle = cycleSummary(record);
   if (cycle) lines.push(cycle);
   if (record.venue_capital?.observed_at) lines.push("只读余额时点 " + sessionTime(record.venue_capital.observed_at * 1000) +
@@ -185,7 +185,7 @@ export async function telegramRecords(market: QuantMarketType, raw: string, reco
   const lines = [
     [row.symbol, row.source, sessionTime(row.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · "),
     (hour ? "本次 · " : "最近一次 · ") + (tradingRecordLabels[row.kind] ?? row.kind),
-    selectionIssue(row),
+    selectionOutcome(row),
     cycleSummary(row),
     screeningText(row),
     row.risk?.reason === "stop_loss_boundary" && "止损边界检查未通过。",

@@ -482,7 +482,10 @@ export function cycleLimitLabel(limit?: CycleUsageLimit | null) {
   return role + "模型 " + limit.model + " 额度用尽，观察周期暂停" + reset;
 }
 
-export function selectionIssue(row: TradingRecordRow) {
+export function selectionOutcome(row: TradingRecordRow) {
+  if (row.flags.includes("unknown") || row.action) return "";
+  if (row.kind === "NO_SELECTION" && row.reason === "NO_SELECTION" && row.validation?.ready && row.attempt_count > 0 && !row.failed_count)
+    return "分析已比较全部就绪策略，本轮选择观望，未调用决策智能体。";
   if (row.reason === "ANALYSIS_EVIDENCE_REFERENCE_NOT_FROZEN" || row.reason === "LIVE_ANALYSIS_EVIDENCE_INVALID")
     return "分析引用了本轮快照以外的证据，未进入决策。";
   if (row.reason === "POOL_COMPARISON_SCOPE_INVALID") return "分析包含未就绪或重复的策略，未进入决策。";

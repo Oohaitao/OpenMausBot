@@ -1,6 +1,6 @@
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
-import { cycleSummary, reviewSummary, screeningSummary, selectionIssue, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
+import { cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RotateCw, Settings2 } from "lucide-react";
 import type { QuantAccount, QuantMarketType } from "../../../shared/quant-market";
@@ -82,7 +82,7 @@ function guidance(row:Row) {
   if (row.kind==="RISK_REJECTED" && row.reason==="stop_loss_boundary") return "止损边界检查未通过。";
   if (row.kind==="UNSUPPORTED") return "当前入口只接受即时成交意图。";
   if (row.kind==="USAGE_LIMIT") return "额度恢复后只处理仍然有效的新机会。";
-  return selectionIssue(row) || row.reason || row.latest_error || "仅展示本次留存的业务依据。";
+  return selectionOutcome(row) || row.reason || row.latest_error || "仅展示本次留存的业务依据。";
 }
 
 export function TradingRecords({market}:{market:QuantMarketType}) {
@@ -342,6 +342,8 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
   const risk = row.risk;
   const analysis = attempts.findLast(a=>a.role==="analysis" && a.status==="completed");
   const decision = attempts.findLast(a=>a.role==="decision" && a.status==="completed");
+  const stoppedAfterAnalysis = !!analysis && !attempts.some(a=>a.role==="decision") && !!selectionOutcome(row);
+  const noProposal = stoppedAfterAnalysis || (row.kind==="DECISION_WAIT" && decision?.status==="completed");
   const lastInput = decision?.input ?? analysis?.input;
   const state = row.mode==="LIVE"?"实盘路径":row.mode==="SHADOW"?"内部观察":"路径未记录";
   const sections = {input:"当时行情",output:"决策与用量",execution:"执行回执",review:"研究与复盘"};
@@ -359,8 +361,8 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
       {cycleSummary(row) && <p className="qr-muted">{cycleSummary(row)}</p>}
       {row.linked_key && <button className="qr-link" onClick={()=>link(row.linked_key!,row.linked_at)}>核对{row.completion_key?"实际请求":"原完成键"} · {clock(row.linked_at!)}</button>}
       <div className="qr-facts">
-        <div>决策<strong>{row.action ? labels[row.action]??row.action:"未记录"}</strong></div>
-        <div>风控裁决<strong>{risk?.approved==null?"无裁决记录":risk.approved?"通过":"拒绝"}</strong></div>
+        <div>决策<strong>{row.action ? labels[row.action]??row.action:stoppedAfterAnalysis?"未调用":"未记录"}</strong></div>
+        <div>风控裁决<strong>{risk?.approved==null?(noProposal?"无提案":"无裁决记录"):risk.approved?"通过":"拒绝"}</strong></div>
         <div>委托提交<strong>{row.orders==null?"未确认":row.orders+" 笔"}</strong></div>
         <div>调用尝试<strong>{row.attempt_count} 次</strong></div>
       </div>
@@ -409,7 +411,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
       </>:<>
         <EvidenceSection title="两位智能体的结论">
           {[analysis,decision].map((a,i)=><div key={i} className="qr-conclusion"><b>{i===0?"分析":"决策"}</b>
-            <p>{String(a?.output?.summary??a?.output?.reason??a?.output?.assessment??a?.output?.action??"没有已确认的结论")}</p></div>)}
+            <p>{String(a?.output?.summary??a?.output?.reason??a?.output?.assessment??a?.output?.action??(i===1 && stoppedAfterAnalysis?"本轮在分析阶段结束，未调用决策智能体。":"没有已确认的结论"))}</p></div>)}
           <EvidenceFields data={attempt.output} title="本次输出、支持与反对依据" open/>
           {memory && <div className="qr-conclusion">
             <b>记忆使用 · {roleLabel(attempt.role)}</b>
@@ -431,7 +433,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
     {tab==="execution" && <>
       <EvidenceSection title="独立风控与执行">
         {row.risk_check && <p>独立检查 {row.risk_check.completed_at ? clock(row.risk_check.completed_at) : "时间未记录"} · {row.risk_check.ready?"已就绪":"未就绪"}</p>}
-        <p>{risk?.reason || (risk?.approved==null?"没有可确认的风控裁决。":"见原始风险裁决。")}</p>
+        <p>{risk?.reason || (risk?.approved==null?(noProposal?"本轮没有交易提案，无需风控裁决。":"没有可确认的风控裁决。"):"见原始风险裁决。")}</p>
         {decision?.output?.intent!=null && <RiskEvidence attempt={decision} risk={risk}/>}
         {!orders.length && <p>{row.orders===0?"该完成事件记载提交 0 笔。":"没有关联到交易所回执，不能确认是否成交。"}</p>}
         {orders.map((order,i)=><div key={i}>
