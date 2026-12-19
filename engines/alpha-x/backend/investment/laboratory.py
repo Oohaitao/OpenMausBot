@@ -1,82 +1,102 @@
-"""Page at the source. Large result payloads are fetched only when a row is opened."""
-from sqlalchemy import text
-from database.connection import read_engine
+"""Market evidence only. Research, reviews and decision history live with the mandate."""
+from math import isfinite
+from time import time
 
-# table and join, visibility, title, state, event time, market, symbol, public detail
-JOB = " JOIN adaptive_strategy_research_jobs j ON j.id=r.job_id AND j.account_id=r.account_id"
-ACCOUNT = " JOIN accounts a ON r.account_id=a.id"
-OWN = "r.owner_id=:owner"
-JOB_MARKET = "coalesce(j.request->>'market_type','CRYPTO')"
-JOB_SYMBOL = "j.request->>'symbol'"
-KINDS = {
-    "definitions": ("custom_factors r", "true", "r.name", "CASE WHEN r.is_active THEN 'ACTIVE' ELSE 'INACTIVE' END",
-                    "r.created_at", "'COMMON'", "''", "to_jsonb(r)"),
-    "values": ("factor_values r", "true", "r.factor_name", "r.availability_basis", "to_timestamp(r.timestamp)",
-               "'CRYPTO'", "r.symbol", "to_jsonb(r)"),
-    "factors": ("adaptive_factor_snapshots r"+ACCOUNT, "a.user_id=:owner", "r.matching_timeframe",
-                "r.evidence->>'quality'", "to_timestamp(r.available_at)", "a.market_type", "r.symbol", "to_jsonb(r)"),
-    "strategies": ("adaptive_strategy_versions r", OWN, "concat(r.definition->>'name',' · v',r.version)",
-                   "r.state", "r.created_at", "coalesce(r.definition->>'market_type','CRYPTO')",
-                   "r.definition->>'symbols'", "to_jsonb(r)"),
-    "signals": ("signal_definitions r", "true", "r.signal_name",
-                "CASE WHEN r.is_deleted THEN 'DELETED' WHEN r.enabled THEN 'ACTIVE' ELSE 'INACTIVE' END",
-                "r.created_at", "'CRYPTO'", "''", "to_jsonb(r)"),
-    "triggers": ("signal_trigger_logs r JOIN signal_definitions s ON s.id=r.signal_id", "true",
-                 "s.signal_name", "'TRIGGERED'", "r.triggered_at", "'CRYPTO'", "r.symbol", "to_jsonb(r)"),
-    "jobs": ("adaptive_strategy_research_jobs r", OWN, "r.kind", "r.state", "r.created_at",
-             "coalesce(r.request->>'market_type','CRYPTO')", "r.request->>'symbol'",
-             "jsonb_build_object('request',r.request,'error',r.error_code,'state',r.state,'finished_at',r.finished_at,"
-             "'result',r.result::jsonb - 'messages' - 'prompt' - 'reasoning')"),
-    "steps": ("adaptive_research_steps r"+JOB, "j.owner_id=:owner", "concat(r.seq,' · ',r.step_type)",
-              "r.status","r.started_at", JOB_MARKET, JOB_SYMBOL, "to_jsonb(r)"),
-    "experiments": ("adaptive_research_experiments r"+JOB, "j.owner_id=:owner", "r.code_sha256", "r.state",
-                    "r.created_at", JOB_MARKET, JOB_SYMBOL, "to_jsonb(r)"),
-    "backtests": ("backtest_results r", "r.user_id=:owner", "r.backtest_type", "r.status", "r.created_at",
-                  "coalesce(r.config::jsonb->>'market_type','CRYPTO')", "r.config::jsonb->>'symbol'",
-                  "to_jsonb(r)-'config'-'error_message'"),
-    "validation": ("adaptive_strategy_validation_runs r JOIN adaptive_strategy_versions v ON v.id=r.strategy_version_id",
-                   OWN, "r.evaluator_version", "r.state", "r.created_at",
-                   "coalesce(v.definition->>'market_type','CRYPTO')", "v.definition->>'symbols'", "to_jsonb(r)"),
-    "approval": ("strategy_review_sessions r"+ACCOUNT, OWN, "r.strategy_version_id", "r.state", "r.created_at",
-                 "a.market_type", "''", "to_jsonb(r)-'turns'"),
-    "questions": ("adaptive_engine_events r"+ACCOUNT,
-                  OWN+" AND r.event_type='REFLECTION_COMPLETED' AND nullif(r.payload->'reflection'->>'proposed_research','') IS NOT NULL",
-                  "r.payload->'reflection'->>'proposed_research'", "r.event_type",
-                  "to_timestamp(r.available_at)", "a.market_type", "r.symbol", "to_jsonb(r)"),
-    "history": ("adaptive_engine_events r"+ACCOUNT, OWN, "r.event_type", "r.target_type",
-                "to_timestamp(r.available_at)", "a.market_type", "r.symbol", "to_jsonb(r)"),
-}
+from sqlalchemy import text
+
+from database.connection import read_engine
+from services.factor_reads import factor_catalog
+from services.research_request_timeframes import TIMEFRAMES
+
+
+def definitions(owner, query):
+    # The built-in registry is the main source of factors. SQL alone returns only custom formulas.
+    rows = []
+    for factor in factor_catalog(owner, include_inactive=True)["factors"]:
+        identity = factor["definition_hash"]
+        name = factor["name"]
+        status = "ACTIVE" if factor.get("is_active", True) else "INACTIVE"
+        title = factor.get("display_name_zh") or name
+        if title != name:
+            title += " · " + name
+        if query.row and query.row != identity:
+            continue
+        if query.status and query.status.upper() != status:
+            continue
+        if query.q.casefold() not in (title + " " + factor["category"] + " " + factor["source"]).casefold():
+            continue
+        rows.append(dict(id=identity, title=title, status=status, market="COMMON",
+                         detail=factor if query.row else None))
+    offset = (query.page - 1) * query.size
+    return dict(items=rows[offset:offset+query.size], hasMore=len(rows)>offset+query.size, page=query.page)
+
+
+# A database write records an online value. A reconstructed value carries its
+# own availability time and must remain distinguishable in the research list.
+_WIDTH = "CASE r.period " + " ".join(f"WHEN '{p}' THEN {width}" for p, width in TIMEFRAMES.items()) + " END"
+_CLOSED = f"(r.timestamp::bigint + ({_WIDTH}))"
+_OBSERVED = f"GREATEST({_CLOSED}, CEIL(EXTRACT(EPOCH FROM r.created_at AT TIME ZONE 'UTC'))::bigint)"
+_RECONSTRUCTED = f"GREATEST({_CLOSED}, r.available_at)"
+_ONLINE = "r.value IS NOT NULL AND r.created_at IS NOT NULL"
+_REPLAY = "r.historical_value IS NOT NULL AND r.available_at IS NOT NULL"
 
 
 def laboratory(owner, query):
-    if query.kind not in KINDS:
+    if query.kind == "definitions":
+        return definitions(owner, query)
+    params = dict(size=query.size+1, offset=(query.page-1)*query.size, cutoff=int(time()))
+    conditions = []
+    fields = ""
+    symbol = "r.symbol"
+    order = "at DESC NULLS LAST,r.id DESC"
+    if query.kind == "values":
+        table, title, venue = "factor_values r", "r.factor_name", "r.exchange"
+        market, stamp, order = "'CRYPTO'", _CLOSED, "r.id DESC"
+        conditions.extend([f"{_CLOSED} <= :cutoff",
+                           f"(({_ONLINE} AND {_OBSERVED} <= :cutoff) OR ({_REPLAY} AND {_RECONSTRUCTED} <= :cutoff))"])
+        online = f"({_ONLINE} AND {_OBSERVED} <= :cutoff)"
+        status = f"CASE WHEN {online} THEN 'OBSERVED_DATABASE_WRITE' ELSE COALESCE(r.availability_basis,'RECONSTRUCTED_CLOSED_BAR') END"
+        fields = f"""r.period, r.timestamp, CASE WHEN {online} THEN r.value ELSE r.historical_value END AS value,
+                     CASE WHEN {online} THEN {_OBSERVED} ELSE {_RECONSTRUCTED} END AS available_at,"""
+    elif query.kind in ("signals", "triggers"):
+        if query.kind == "signals":
+            table, title, venue = "signal_definitions r", "r.signal_name", "r.exchange"
+            symbol, event = "''", "r.created_at"
+            status = "CASE WHEN r.is_deleted THEN 'DELETED' WHEN coalesce(r.enabled,true) THEN 'ACTIVE' ELSE 'INACTIVE' END"
+        else:
+            table = """signal_trigger_logs r LEFT JOIN signal_definitions s ON s.id=r.signal_id
+                       LEFT JOIN signal_pools p ON p.id=r.pool_id"""
+            title, venue = "coalesce(s.signal_name,p.pool_name)", "coalesce(s.exchange,p.exchange)"
+            event, status = "r.triggered_at", "'TRIGGERED'"
+            conditions.append("coalesce(p.source_type,'market_signals')='market_signals'")
+        market = f"CASE WHEN {venue} LIKE 'equity:%' THEN 'US_EQUITY' ELSE 'CRYPTO' END"
+        stamp = f"FLOOR(EXTRACT(EPOCH FROM {event} AT TIME ZONE 'UTC'))::bigint"
+        conditions.append(f"{stamp} <= :cutoff")
+    else:
         raise ValueError("UNKNOWN_COLLECTION")
-    table, visibility, title, status, stamp, market, symbol, detail = KINDS[query.kind]
-    params = dict(owner=owner, size=query.size+1, offset=(query.page-1)*query.size, row=query.row)
-    conditions = [visibility]
     if query.row:
-        conditions.append("CAST(r.id AS text)=:row")
-    if query.job and query.kind in ("steps", "experiments"):
-        conditions.append("r.job_id=:job")
-        params["job"] = query.job
-    for field, expression in [("market", market), ("status", status), ("symbol",symbol), ("q", title)]:
-        value = getattr(query, field)
+        params["row"] = int(query.row)
+        conditions.append("r.id=:row")
+    for field, expression in [("market", market), ("status", status), ("symbol", symbol), ("q", title)]:
+        value = getattr(query, field).strip()
         if value:
-            conditions.append(f"CAST({expression} AS text) ILIKE :{field}")
+            conditions.append(f"({expression}) ILIKE :{field}")
             params[field] = f"%{value}%" if field in ("symbol", "q") else value
     for field, op in [("start", ">="), ("end", "<")]:
         if getattr(query, field) is not None:
-            conditions.append(f"CAST({stamp} AS timestamptz) {op} to_timestamp(:{field})")
+            conditions.append(f"{stamp} {op} :{field}")
             params[field] = getattr(query, field)
-    order = "r.id DESC" if query.kind == "values" else "at DESC NULLS LAST,r.id DESC"
-    payload = detail if query.row else "NULL"
-    result = "r.value" if query.kind == "values" else "NULL"
+    payload = "to_jsonb(r)" if query.row else "NULL"
     with read_engine().connect() as conn:
         rows = conn.execute(text(f"""
-            SELECT CAST(r.id AS text) AS id, {title} AS title, {status} AS status,
-                   {result} AS value, {market} AS market, {symbol} AS symbol,
-                   extract(epoch FROM CAST({stamp} AS timestamptz))::bigint AS at, {payload} AS detail
+            SELECT r.id::text AS id, {title} AS title, {status} AS status, {fields}
+                   {market} AS market, {symbol} AS symbol, replace({venue}, 'equity:', '') AS exchange,
+                   {stamp} AS at, {payload} AS detail
             FROM {table} WHERE {" AND ".join(conditions)}
             ORDER BY {order} LIMIT :size OFFSET :offset
         """), params).mappings().all()
-    return dict(items=[dict(row) for row in rows[:query.size]], hasMore=len(rows)>query.size, page=query.page)
+    items = [dict(row) for row in rows[:query.size]]
+    for item in items:
+        if item.get("value") is not None and not isfinite(item["value"]):
+            item["value"] = None
+    return dict(items=items, hasMore=len(rows)>query.size, page=query.page)

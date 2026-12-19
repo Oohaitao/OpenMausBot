@@ -167,7 +167,7 @@ export function createTelegramHost(deps: TelegramTasks & {
           id: a.id, username: a.username, managedBy: a.managedBy, ownerId: a.ownerId, candidate: a.candidate,
           agentId: a.agentId, enabled: a.enabled, receivedAt: a.receivedAt, deliveredAt: a.deliveredAt,
           state: live?.state ?? "off", error: live?.error,
-          chats: a.chats.map(({ chatId, topicId, title, group, forum, entryId, target, notify }) => ({ chatId, topicId, title, group, forum, entryId, target, notify })),
+          chats: a.chats.map(({ chatId, topicId, title, group, forum, trade, entryId, target, notify }) => ({ chatId, topicId, title, group, forum, trade, entryId, target, notify })),
           issues: a.deliveries.filter(r => r.status === "failed" || r.status === "unknown").map(r => ({
             key: r.key, chat: a.chats.find(c => sameTelegramChat(c, r))?.title ?? "会话已解除",
             detail: r.error ?? "投递未完成", unknown: r.status === "unknown", retry: r.kind !== "progress",
@@ -278,7 +278,8 @@ export function createTelegramHost(deps: TelegramTasks & {
   }
   function channels(): Topic[] {
     return accounts.filter(a=>a.enabled && a.ownerId && !a.managedBy).flatMap(a=>
-      a.chats.map(c=>({account:a.id,chat:c.chatId,topic:c.topicId,title:c.title})));
+      a.chats.filter(c=>c.trade || (!c.group && c.chatId===a.ownerId))
+        .map(c=>({account:a.id,chat:c.chatId,topic:c.topicId,title:c.title})));
   }
   function mandateNotice(topic:Topic,key:string,ref:string,line?:string) {
     const a=accounts.find(item=>item.id===topic.account && item.enabled && item.ownerId);
@@ -286,8 +287,7 @@ export function createTelegramHost(deps: TelegramTasks & {
     if(!a || !chat)return;
     let delivery=a.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
     if(!delivery && line) {
-      const link=new URL(a.web);
-      link.searchParams.set("mandates","1");
+      const link=new URL("/trade",a.web);
       link.hash=ref;
       delivery=out.note(a,chat,key,line,link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);
       if(delivery)delivery.recordRef="mandate/"+ref;

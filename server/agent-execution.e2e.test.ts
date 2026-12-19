@@ -22,7 +22,6 @@ it("creates and dispatches a task with the configured CLI selection, without cha
     const selection = { instanceId: "codex", model: codex.models.default, effort: "high" as const };
     const config = emptyCliExecutionConfig();
     config.engines.codex.medium = selection;
-    config.fallback = false;
     await api("PUT", "/api/config", { cliExecution: config });
     const bot = (await api("POST", "/api/bots", { name: "Native execution test", modelSelection: agent }, 201)).bot;
     const path = "/api/bots/" + bot.id + "/tasks";

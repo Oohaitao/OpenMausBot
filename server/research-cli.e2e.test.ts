@@ -28,7 +28,7 @@ it("uses the real professional HTTP entry and CLI driver for a frozen research a
     const config = emptyCliExecutionConfig();
     config.engines.codex.complex = selection;
     config.engines.codex.medium = { ...agent, effort:"medium" };
-    config.fallback = false;
+    config.defaultEngine = "codex";
     await api("PUT", "/api/config", { cliExecution: config });
     const bot = (await api("POST", "/api/bots", { name: "Research proof", modelSelection: agent })).bot;
     const budget = { context_limit_tokens: 100000, max_output_tokens: 4096, context_overhead_tokens: 4096 };

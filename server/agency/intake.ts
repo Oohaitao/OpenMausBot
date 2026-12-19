@@ -23,7 +23,7 @@ export async function understand(host:Host,ledger:Ledger,input:z.infer<typeof re
     available:Mandate[],channel?:Topic) {
   const d=host.defaults();
   if(!d)throw new Error("先在设置里选择个人助手和推理 API。");
-  const model=host.agents().find(a=>a.id===d.agent)?.model??d.model;
+  const model=d.model??host.agents().find(a=>a.id===d.agent)?.model;
   if(!model)throw new Error("请选择用于委托的推理 API");
   const goal=input.text;
   let info: Description;

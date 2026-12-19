@@ -94,6 +94,10 @@ export type Study = {
   product: Product;
   method: string;
   method_version: string;
+  horizon_bars: number;
+  interval: number;
+  fee_bps_per_side: number|null;
+  slippage_bps_per_side: number|null;
   library: string;
   input: string;
   training: Record<string, unknown>;
@@ -118,6 +122,7 @@ export type Work = {
   artifact?: string;
   dependency?: string;
   wake?: Condition;
+  wakeScope?: MarketContext;
   snapshot?: string;
   problem?: string;
   question?: string;

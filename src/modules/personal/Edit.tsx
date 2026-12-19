@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source } from "../../../shared/agency";
-import { disciplines, sources } from "../../../shared/agency";
+import { sources } from "../../../shared/agency";
 import type { ModelSelection } from "../../../shared/wire";
-import { domains, get, kind, labels } from "./common";
+import { get, kind, labels } from "./common";
 
 const localDate=(value?:number)=>value?new Date(value+8*3600000).toISOString().slice(0,16):"";
 const parseDate=(v:string)=>v?Date.parse(v+":00+08:00"):undefined;
@@ -19,9 +19,9 @@ export function Defaults({desk,save}:{desk:Desk;save:(v:object)=>Promise<void>})
   const [model,setModel]=useState(desk.defaults?.model);
   const [reviewer,setReview]=useState(desk.defaults?.reviewer);
   return <form onSubmit={e=>{e.preventDefault();void save({agent,model,reviewer});}}>
-    <label>默认接手人<select value={agent} onChange={e=>setAgent(e.target.value)}>{desk.agents.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
+    <label>投资负责人<select value={agent} onChange={e=>setAgent(e.target.value)}>{desk.agents.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
     <Model items={desk.models} value={model} set={setModel} label="新委托推理服务" empty="沿用负责人选择"/>
-    <p>优先用负责人的个人 API。仅当其尚未选择推理 API 时使用这里明确指定的服务。不会调用 CLI。</p>
+    <p>在此选择投资推理 API。执行工具和其他智能体的模型设置保持独立。</p>
     <Model items={desk.models} value={reviewer} set={setReview} label="独立复核服务" empty="同一服务，独立上下文"/>
     <button className="om-primary"><Check/>保存</button>
   </form>;
@@ -69,17 +69,17 @@ function Context({data,update,locked}:{data:MarketContext;update:(c:MarketContex
   </fieldset>;
 }
 
-export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
+export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain;market?:MarketContext};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
   save:(data:{profile:Profile;domain:Domain;override?:ModelSelection;text:string})=>Promise<void>}) {
   const prev=m?.revisions.at(-1)?.profile;
-  const [domain,choose]=useState<Domain>(m?.domain??draft?.domain??"life");
+  const [domain]=useState<Domain>(m?.domain??draft?.domain??"life");
   const [profile,set]=useState<Profile>(prev??{agent:desk.defaults?.agent??desk.agents[0]?.id,goal:draft?.goal??"",constraints:"",timezone:"Asia/Singapore",memory:false});
   const [text,note]=useState("");
   const [override,select]=useState<ModelSelection>();
-  const [market,update]=useState<MarketContext>(prev?.market??{pool:"",products:[],interval:3600,lookback:120,include:[...sources],required:["bars"]});
+  const [market,update]=useState<MarketContext>(prev?.market??draft?.market??{pool:"",products:[],interval:3600,lookback:120,include:[...sources],required:["bars"]});
   const patch=(v:Partial<Profile>)=>set({...profile,...v});
   const agent=desk.agents.find(a=>a.id===profile.agent);
-  const personal=agent?.model ?? (profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined);
+  const personal=(profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined) ?? agent?.model;
   const index=desk.channels.findIndex(c=>c.account===profile.delivery?.account && c.chat===profile.delivery.chat && c.topic===profile.delivery.topic);
   const household=domain==="life" || domain==="investment";
   return <form onSubmit={e=>{
@@ -88,10 +88,9 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       reserve:household?profile.reserve:undefined,reserveUsd:household?profile.reserveUsd:undefined},domain,override,text});
   }}>
     {!once && <>
-      {!m && <div className="om-switch">{disciplines.map(d=><button type="button" key={d} aria-pressed={domain===d} onClick={()=>choose(d)}>{domains[d]}</button>)}</div>}
       <label>希望完成什么<textarea required rows={3} autoFocus value={profile.goal} onChange={e=>patch({goal:e.target.value})}
         placeholder={domain==="investment"?"写下目标、关心的问题或需要复核的风险":"用平时说话的方式交代就好"}/></label>
-      <details><summary>负责人 · {profile.agent===desk.defaults?.agent?"个人助手":agent?.name}</summary><label>由谁跟进<select value={profile.agent} onChange={e=>patch({agent:e.target.value})}>
+      <details><summary>负责人 · {agent?.name}</summary><label>由谁跟进<select value={profile.agent} onChange={e=>patch({agent:e.target.value})}>
         {desk.agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></details>
     </>}
     <details open={!personal}><summary>本次推理 · {override?.model??personal?.model??"请选择服务"}</summary>

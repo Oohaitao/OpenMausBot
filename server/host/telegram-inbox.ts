@@ -31,9 +31,19 @@ export interface TelegramTasks {
   model(botId: string, thread: string, command: string, args: string[]): Promise<string>;
 }
 
+function tradeLinks(web:string,ref?:string):TelegramButtons|undefined {
+  const link=new URL("/trade",web);
+  if(link.protocol!=="https:")return;
+  if(ref){
+    link.hash=ref;
+    return [[{text:"查看本次记录",url:link.href}]];
+  }
+  return [[{text:"行情与资金",url:link.href},{text:"决策记录",url:link.href+"#records"},{text:"研究室",url:link.href+"#lab"}]];
+}
+
 function help(group: boolean) {
   return ["直接发消息、图片或文件，回复消息可接着聊。",
-    "/cases 我的委托 · 委托 生活、工作、学习或投资 + 目标 · 回复来信可纠正或补充",
+    group ? "回复来信可纠正或补充。" : "/trade 交易观察 · /cases 本会话投资委托 · 回复判断可追问或修订",
     "/status 进度 · /stop 停止 · /retry 重试 · /notify 通知",
     "/records BTC 交易记录，可加日期和时间（UTC+8）",
     "/redeliver 补发上次投递失败的结果",
@@ -380,15 +390,28 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     const sendId = "tg_" + fingerprint([addr.chatId, addr.topicId, message.message_id, group ? "room" : account.id].join(":"));
     const say = (line: string, buttons?: TelegramButtons) => out.note(account, chat!, "update-" + update.update_id, line, buttons);
     const sender = { name: "Telegram · " + message.from.first_name };
+    // 私聊保留大总管，只有明确的投资命令或交易回执接续进入交易系统。
+    const investmentCommand=cmd && ["trade","cases","case","mandates","follow","records"].includes(cmd);
+    const trade=!account.managedBy && (group ? chat.trade : investmentCommand || (chat.trade && !chat.target));
+    if(trade && (query || update.edited_message || (!text && !message.document)))return;
     const release = deps.claim();
     try {
       if (deps.mandate && !update.edited_message && !query) {
-        const quoted=message.reply_to_message?.message_id;
+        // Telegram 话题根消息属于导航，不能误作对旧判断的引用。
+        const reply=message.reply_to_message;
+        const quoted=reply?.message_id===chat.topicId || reply?.forum_topic_created ? undefined : reply?.message_id;
         const original=quoted && account.deliveries.findLast(d=>d.telegramId===quoted && sameTelegramChat(d,addr));
         const reference=original && original.recordRef?.startsWith("mandate/") ? original.recordRef.slice(8) : undefined;
-        const line=text.replace(/^@\w+\s+/,"");
-        const personalChannel=!account.managedBy && !chat.target && !cmd &&
-          (!group || account.deliveries.some(row=>row.recordRef?.startsWith("mandate/") && sameTelegramChat(row,addr)));
+        let line=text.replace(/^@\w+\s+/,"");
+        if(trade) {
+          if(cmd==="trade" || cmd==="ask")line=text.slice(match![0].length).trim();
+          if(cmd==="records" || cmd==="start" || cmd==="help" || cmd==="agents" || (!line && !quoted)){
+            say("交易观察 · 不下单\n发送「/trade 研究 BTCUSDT 的风险」或直接说明目标。\n/cases 查看本话题委托。回复原判断可追问、修订或暂停。",tradeLinks(account.web));
+            return;
+          }
+          if(!quoted && !/^\/|^我的委托$/.test(line))line="投资 "+line;
+        }
+        const personalChannel=trade || (!account.managedBy && !chat.target && !group && !cmd);
         if (personalChannel || reference || quoted || /^(?:\/(?:case|cases|mandate|mandates|follow)\b|我的委托|委托|请委托|交办|帮我跟进|请跟进|(?:生活|工作|投资|学习)(?:委托|任务|研究|安排)?[\s，,:：])/.test(line)) {
           let file: Incoming["file"];
           if((personalChannel || reference || /^\/(?:case|follow)\b/.test(line)) && message.document) {
@@ -402,12 +425,16 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           const result=await deps.mandate({event:sendId,reference,quoted,text:line,file,
             channel:{account:account.id,chat:chat.chatId,topic:chat.topicId,title:chat.title}});
           if(result) {
-            const notice=say(result.text);
+            const notice=say(result.text,trade || reference || result.reference ? tradeLinks(account.web,result.reference):undefined);
             if(notice && result.reference)notice.recordRef="mandate/"+result.reference;
             save();
             return;
           }
         }
+      }
+      if(trade){
+        say("请用 /cases 选择委托，或用 /trade 加研究目标。",tradeLinks(account.web));
+        return;
       }
       if (!chat.target) {
         if (group) {

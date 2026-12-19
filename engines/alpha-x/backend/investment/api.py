@@ -4,7 +4,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from .facts import catalog, changed, snapshot
+from .facts import catalog, changed, snapshot, capital, pools
+from database.connection import read_engine
 from .laboratory import laboratory
 from .research import study
 from .risk import assess
@@ -71,6 +72,28 @@ class Search(BaseModel):
 @router.get("/catalog")
 def available(x_quant_user_id: Owner):
     return catalog(x_quant_user_id)
+
+
+class BalanceRequest(BaseModel):
+    pool: str
+
+
+@router.post("/balance")
+def balance(x_quant_user_id: Owner, request: BalanceRequest):
+    with read_engine().connect() as conn:
+        for group in pools(conn, x_quant_user_id):
+            if group["id"] == request.pool:
+                return capital(conn, x_quant_user_id, group)
+    raise HTTPException(404, "Unknown pool")
+
+
+@router.post("/market")
+def preview(x_quant_user_id: Owner, request: Context):
+    # Browsing prices never queries the exchange account or starts a decision.
+    try:
+        return snapshot(x_quant_user_id, request, market_only=True)
+    except ValueError as error:
+        raise HTTPException(422, "Invalid market") from error
 
 
 @router.post("/snapshot")

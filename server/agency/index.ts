@@ -13,6 +13,7 @@ import { attach, cancelActive, creation, current, enqueue, id, latest, market, n
   profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
 import { request, understand, type StartReceipt } from "./intake.ts";
 import { runner } from "./runner.ts";
+import { searchInvestments } from "./records.ts";
 import { digest } from "../life/commitments.ts";
 
 export type Incoming = {
@@ -42,8 +43,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(!user)throw new Error("尚未连接投资账户");
     return host.tool<T>(user,name,data);
   };
-  const desk=()=>({agents:host.agents(),models:host.models(),channels:host.channels(),defaults:defaults(),
-    memory:knowledge.state(),mandates:list().map(ledger.summary)});
+  const investments=()=>list().filter(m=>m.domain==="investment");
+  const desk=(trading=false)=>({agents:host.agents().filter(a=>!trading || a.id===defaults()?.agent),models:host.models(),channels:host.channels(),defaults:defaults(),
+    memory:knowledge.state(),mandates:(trading?investments():list()).map(ledger.summary)});
   function validateSelection(pick?:ModelSelection) {
     if (pick && !host.models().some(x=>x.instanceId===pick.instanceId && x.model===pick.model))
       throw new Error("推理服务未配置此模型");
@@ -64,9 +66,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return {id:m.id,version:current(m).version};
   }
   function picks(p:Profile,override?:ModelSelection,reviewer?:ModelSelection) {
-    const selected=host.agents().find(a=>a.id===p.agent)?.model;
     const saved=defaults();
-    const explicit=override ?? (!selected && saved?.agent===p.agent ? saved.model : undefined);
+    const explicit=override ?? (saved?.agent===p.agent ? saved.model : undefined);
     validateSelection(explicit);validateSelection(reviewer);
     return {override:explicit,reviewer:reviewer ?? saved?.reviewer};
   }
@@ -226,7 +227,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const candidates=refs.filter(m=>m.id.startsWith(key || match[0] || "-"));
     const m=byReply || (candidates.length===1 ? candidates[0] : undefined);
     const listText=()=>refs.slice(0,10).map(m=>m.id.slice(0,8)+" · "+current(m).profile.goal.slice(0,32)).join("\n");
-    if (/^\/(?:cases|mandates)(?:@\w+)?$|^我的委托$/i.test(text)) return {text:listText() || "这里暂无委托。发送「委托 学习 目标」或「委托 工作 目标」即可开始。"};
+    if (/^\/(?:cases|mandates)(?:@\w+)?$|^我的委托$/i.test(text)) return {text:listText() || "此处尚无投资委托。发送「/trade 研究 BTCUSDT 的风险」即可开始。"};
     if (!m && (reference || key)) return {text:"找不到原记录，请从下列委托选择。\n"+listText()};
     if (!m) {
       const request=text.match(/^(?:\/(?:case|mandate)(?:@\w+)?\s+|(?:请)?(?:委托|交办|帮我跟进|请跟进)[\s，,：:]*)?(生活|学习|工作|投资)(?:委托|安排|任务|研究)?[\s，,：:]+(.+)$/s);
@@ -259,10 +260,20 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   const route:RouteHandler=async({req,res,path,method,auth,json,readBody})=>{
     if(!path.startsWith("/api/agency/"))return PASS;
     if(!allowed(auth))return json(res,403,{error:"请使用本人的助手会话"});
+    res.setHeader("Cache-Control","no-store");
     const [, , ,kind,key,sub,ref]=path.split("/");
     try {
       if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
+      if(kind==="trading" && method==="GET")return json(res,200,desk(true));
+      if(kind==="records" && method==="POST")return json(res,200,searchInvestments(investments(),await readBody(req)));
       if(kind==="home" && method==="GET")return json(res,200,desk());
+      if(kind==="balance" && method==="POST")
+        return json(res,200,await tool("balance",z.object({pool:z.string().min(1)}).parse(await readBody(req))));
+      if(kind==="market" && method==="POST"){
+        const scope=market.parse(await readBody(req));
+        if(scope.products.length!==1)throw new Error("请选择一个产品");
+        return json(res,200,await tool("market",scope));
+      }
       if(kind==="catalog" && method==="GET")return json(res,200,await tool("catalog"));
       if(kind==="lab" && method==="POST")return json(res,200,await tool("lab",z.record(z.string(),z.unknown()).parse(await readBody(req))));
       if(kind==="defaults" && method==="POST") {

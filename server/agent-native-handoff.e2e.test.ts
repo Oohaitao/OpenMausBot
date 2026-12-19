@@ -22,7 +22,6 @@ it("lets an Agent launch its configured CLI subtask and receive the result throu
     const selection = { instanceId: "codex", model: codex.models.default, effort: "high" as const };
     const cfg = emptyCliExecutionConfig();
     cfg.engines.codex.medium = selection;
-    cfg.fallback = false;
     await api("PUT", "/api/config", { cliExecution: cfg });
     const bot = (await api("POST", "/api/bots", { name: "Native handoff", modelSelection: agent }, 201)).bot;
     const planPath = join(dataDir, "room-plan.json");

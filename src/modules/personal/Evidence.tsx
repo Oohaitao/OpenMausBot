@@ -76,7 +76,14 @@ export function Research({study:s,id}:{study:Study;id:string}) {
     <h3>{s.question}</h3><p>{stamp(s.at)} · 同期尝试 {s.attempts} 次 · {s.overlapping?"样本重叠":"未发现前次样本重叠"}</p>
     <div className="om-numbers">{[s.training,s.holdout].map((sample,i)=><div key={i}><span>{i?"留出期":"探索期"} · {String(sample.n)} 组</span>
       <strong>{percent(sample.raw_mean)}</strong><small>平均变动 · 扣单次往返费用及滑点后 {percent(sample.after_fee_slippage)}</small></div>)}</div>
-    <p>这是历史样本研究。独立复核与未来样本验证分别记录。</p>
+    <p>{s.interval/60} 分钟线 · 持有 {s.horizon_bars} 根 · 单边费用 {s.fee_bps_per_side??"未知"} 基点 · 滑点 {s.slippage_bps_per_side??"未知"} 基点</p>
+    {s.unknowns.map(k=><p key={k} className="om-alert">{({
+      FEE_OR_SLIPPAGE_UNKNOWN:"手续费或滑点缺失，不能估算净收益。",
+      FUNDING_SETTLEMENT_NOT_INCLUDED:"未计入资金费结算，结果仅供历史比较。",
+      INCOMPLETE_WINDOW:"样本不全，跨缺口的时段未计入。",
+      SHORT_HOLDOUT:"留出期少于 10 组，证据不足。"
+    } as Record<string,string>)[k]??k}</p>)}
+    <p>按时间先后划分探索期和留出期。独立复核不等于未来样本验证。</p>
     {s.review && <Artifact mandate={id} hash={s.review} title="独立复核原件"/>}
     <Raw value={s} title="方法版本、样本和未知项"/></article>;
 }

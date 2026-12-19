@@ -43,10 +43,7 @@ const PAGES_WITHOUT_THE_APP = new Set(["/home", "/pair", "/desktop-viewer", "/lo
 // A chunk the server no longer serves (a redeploy mid-session) reloads the tab instead of leaving it on the error page.
 startStaleChunkGuard();
 const loadApp = () => import("./App").catch((error: unknown) => ({ default: (): never => { throw error; } }));
-const query = new URLSearchParams(location.search);
-const personalLink = /^#(?:home|investment|life|work|learning|activity|knowledge|lab(?:\?|$)|[a-f0-9-]{36}(?:\/|$))/.test(location.hash);
-const mandatePage = location.pathname === "/" && (query.has("mandates") ||
-  (query.size===0 && (!location.hash || personalLink)));
+const mandatePage = ["/", "/trade"].includes(location.pathname.replace(/\/$/, "") || "/");
 const withTheApp = !mandatePage && !PAGES_WITHOUT_THE_APP.has(location.pathname);
 // Asked before the app's scripts, so it isn't queued behind them on a browser's few connections per server.
 if (withTheApp) startFirstSnapshot();

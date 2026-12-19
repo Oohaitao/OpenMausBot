@@ -16,7 +16,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
   const row=m.work.findLast(x=>x.state==="running" || x.state==="blocked" || x.state==="ready")??m.work.findLast(x=>x.state==="waiting");
   const history=!!v && live?.id!==v.id;
   const children=m.work.filter(w=>w.parent===v?.work && !!w.parent);
-  const tabs:Record<string,string>={report:"当前记录",...(v?.snapshot?{evidence:"当时输入"}:{}),work:"工作与研究",log:"全过程回执",memory:"经验",versions:"历史版本"};
+  const tabs:Record<string,string>={report:"投资判断",...(v?.snapshot?{evidence:"当时输入"}:{}),work:"研究与复核",log:"全过程回执",memory:"经验",versions:"历史版本"};
   async function submit() {
     error("");
     if(file && file.size>1_500_000){error("请提供 1.5 MB 以内的文本材料。");return;}
@@ -28,7 +28,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
     }
   }
   return <>
-    <div className="om-toolbar"><a href="#home"><ArrowLeft/>全部委托</a>
+    <div className="om-toolbar"><a href="#records"><ArrowLeft/>决策记录</a>
       <div>{m.status==="active" && <button type="button" onClick={()=>edit(false)}><SlidersHorizontal/>修订委托</button>}
         {m.status!=="closed" && <button disabled={busy} onClick={()=>void act({action:m.status==="paused"?"resume":"pause"})}>{m.status==="paused"?"恢复":"暂停"}</button>}
         {m.status!=="closed" && <button className={confirm?"om-warn":""} disabled={busy}
@@ -82,7 +82,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
           {p.market && <button type="button" onClick={()=>edit(true)}>只调整本次市场上下文</button>}
         </form>}
         <div className="om-paper"><h3>当前约定</h3>
-          <p>{desk.defaults?.agent===p.agent?"个人助手":desk.agents.find(a=>a.id===p.agent)?.name??"原负责人"} · {m.receipts.findLast(r=>r.model && r.work===v?.work)?.actualModel??"等待推理回执"}</p>
+          <p>{desk.agents.find(a=>a.id===p.agent)?.name??"原负责人"} · {m.receipts.findLast(r=>r.model && r.work===v?.work)?.actualModel??"等待推理回执"}</p>
           <p>{p.market?p.market.products.map(k=>decodeURIComponent(k.split("/").at(-1)!)).join("、"):"独立个人事项"}</p>
           {p.reserve!=null && <p>最低现金比例 · {Number((p.reserve*100).toFixed(4))}%</p>}
           {p.reserveUsd!=null && <p>预留 · {p.reserveUsd} USD</p>}

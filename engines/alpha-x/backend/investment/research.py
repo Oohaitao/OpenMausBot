@@ -27,7 +27,8 @@ def series_stats(samples, costs):
     sr = (mean(changes) - (costs or 0)) / sigma
     sk = float(skew(changes, bias=False))
     k = float(kurtosis(changes, fisher=False, bias=False))
-    result.update(stdev=sigma, sharpe_per_sample=sr)
+    result.update(stdev=sigma, sharpe_per_sample=sr,
+                  diagnostic_basis="RAW" if costs is None else "AFTER_FEES_AND_SLIPPAGE")
     if not isfinite(sk + k) or 1-sk*sr+(k-1)*sr**2/4 <= 0:
         return dict(result, reason="UNSTABLE_MOMENTS")
     length = min_track_record_length(sr, 0, sk, k)
@@ -75,8 +76,12 @@ def study(snapshot, request):
     if len(holdout) < 10:
         missing.append("SHORT_HOLDOUT")
     return dict(product=item["product"], input=snapshot["id"], question=request.question,
-                method=request.method, method_version="returns/1", library=VERSION,
+                method=request.method, method_version="returns/2", library=VERSION,
                 horizon_bars=request.horizon, interval=period, unit="return_fraction", benchmark="unchanged cash (0)",
+                design=dict(split="chronological_70_30", split_at=bars[split]["t"] if bars else None,
+                            overlap_within_sample=False, price_basis="CLOSE_TO_CLOSE_DIAGNOSTIC",
+                            cost_basis="ROUNDTRIP_BPS_ON_ENTRY_NOTIONAL", currency=item["product"]["currency"],
+                            funding="UNVERIFIED" if item["product"]["kind"] == "PERPETUAL" else "NOT_APPLICABLE"),
                 sample_bounds=[bars[0]["t"], bars[-1]["close_at"]] if bars else None,
                 training=series_stats(train, costs), holdout=series_stats(holdout, costs),
                 holdout_ranges=[[x["start"], x["end"]] for x in holdout],

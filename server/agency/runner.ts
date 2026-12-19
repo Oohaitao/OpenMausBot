@@ -20,7 +20,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     if (!agent) throw new Error("请选择当前可用的负责人");
     const saved = host.defaults();
     // A one-off choice ends with this work and its children. Wakes use current settings.
-    const selected = w.override ?? agent.model ?? (saved?.agent===agent.id ? saved.model : undefined);
+    const selected = w.override ?? (saved?.agent===agent.id ? saved.model : undefined) ?? agent.model;
     const selection = review ? w.reviewer ?? saved?.reviewer ?? selected : selected;
     if (!selection) throw new Error("需要为负责人选择推理 API，执行工具不提供推理");
     return { agent, selection };
@@ -201,7 +201,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       question(m,retry,retry.task,view.id);
     } else {
       if (view.next.kind!=="none" && !w.scenario && (!w.revisit || view.next.kind==="input")) {
-        const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id});
+        const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id,wakeScope:w.context});
         if (view.next.kind==="input") next.task="等待补充 · "+next.task;
       }
       const channel=w.replyTo ?? p.delivery;
@@ -354,14 +354,14 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     }
     for (const w of m.work) {
       if (w.state!=="waiting" || !w.wake) continue;
-      const c=w.wake;
+      const c=w.wake,scope=w.wakeScope??p.market;
       let triggered=(c.kind==="time" && !!c.at && c.at<=now) || (!!c.deadline && c.deadline<=now);
-      if (!triggered && (c.kind==="bar" || c.kind==="price") && p.market && m.owner && (probes.get(w.id)??0)<=now) {
+      if (!triggered && (c.kind==="bar" || c.kind==="price") && scope && m.owner && (probes.get(w.id)??0)<=now) {
         const after=Math.floor(w.at/1000);
-        if (Math.floor(now/1000/p.market.interval)<=Math.floor(after/p.market.interval)) continue;
+        if (Math.floor(now/1000/scope.interval)<=Math.floor(after/scope.interval)) continue;
         probes.set(w.id,now+30_000);
         try {
-          const result=await host.tool<{changed:boolean}>(m.owner,"changed",{context:p.market,after,
+          const result=await host.tool<{changed:boolean}>(m.owner,"changed",{context:scope,after,
             threshold:c.kind==="price"?{product:c.product,direction:c.direction,price:c.price}:undefined});
           triggered=result.changed;
         } catch { continue; }

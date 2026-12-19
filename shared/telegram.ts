@@ -12,6 +12,7 @@ export interface TelegramChat {
   title: string;
   group: boolean;
   forum?: boolean;
+  trade?: boolean;
   entryId?: number;
   target?: TelegramTarget;
   notify?: boolean;
