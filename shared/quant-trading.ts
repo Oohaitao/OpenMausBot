@@ -471,6 +471,23 @@ export type TradingRecordRow = {
   screening?:{total:number; ready:number; as_of?:number; counts:Record<string,number>; missing:string[]; capital_status?:string};
 };
 
+export type CycleUsageLimit = {role: "analysis" | "decision"; model: string; reset_at?: number | null};
+export function cycleLimitLabel(limit?: CycleUsageLimit | null) {
+  if (!limit) return "";
+  const role = limit.role === "analysis" ? "分析" : "决策";
+  const reset = limit.reset_at && limit.reset_at * 1000 > Date.now() ? "，预计 " +
+    new Date(limit.reset_at * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Singapore", hour12: false }) +
+    "（UTC+8）重置" : "，等待额度恢复";
+  return role + "模型 " + limit.model + " 额度用尽，观察周期暂停" + reset;
+}
+
+export function selectionIssue(row: TradingRecordRow) {
+  if (row.reason === "POOL_COMPARISON_SCOPE_INVALID") return "分析包含未就绪或重复的策略，未进入决策。";
+  if (row.reason === "POOL_COMPARISON_INCOMPLETE") return "分析没有比较全部就绪策略，未进入决策。";
+  if (row.reason === "POOL_SELECTION_OUTSIDE_ELIGIBLE_SCOPE") return "分析所选策略不在本轮已比较的就绪范围内，未进入决策。";
+  return "";
+}
+
 export function cycleSummary(row: TradingRecordRow) {
   const match = row.strategy_match;
   const funds = row.venue_capital;

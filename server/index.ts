@@ -9618,6 +9618,12 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
     }
     return resolved;
   },
+  usageLimit: async (selection) => {
+    const held = runsOnOwnSubscription(selection.instanceId) ? null : limitTakeover.holdOn(selection);
+    if (held && held.scope !== "signed-out") return held;
+    const resetsAt = await registry.get(selection.instanceId)?.professionalLimitReset?.(selection.model);
+    return resetsAt && resetsAt > Date.now() ? { resetsAt } : null;
+  },
   canDirect: (selection, mode) => {
     const instance = registry.get(selection.instanceId);
     return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && instance.professionalExecutionMode === mode && !policyModelRefusal(instance)

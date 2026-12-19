@@ -1,4 +1,5 @@
 """Existing native cycle scheduler; LIVE lane is opt-in and shares the original account lease."""
+from functools import lru_cache
 import logging
 import os
 import time
@@ -10,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database.connection import read_engine
 from services.canonical_market.realtime_cache import market_redis, write_cache
+from services.professional_quant import cycle_usage_limit
 from services.strategy_schema import MatchSettings, TIMEFRAMES
 from services.trading_plans.shadow_cycle import require_dispatch, run_shadow_cycle
 from services.trading_engines.live_execution_gate import dispatch_enabled
@@ -17,6 +19,12 @@ from services.trading_engines.live_cycle import run_live_cycle
 
 log = logging.getLogger(__name__)
 HEARTBEAT = 'quant:worker:shadow-cycle'
+
+
+@lru_cache(maxsize=1)
+def _minute_limit(minute):
+    """One local capability check per minute across accounts and symbols."""
+    return cycle_usage_limit()
 
 
 def tick(token_budget):
@@ -35,6 +43,12 @@ def tick(token_budget):
                               WHERE m.account_id=a.id AND m.enabled IS TRUE)
             ORDER BY a.id
         """)).mappings().all()
+    # A paused model must not claim a window or replay it on recovery. Independent
+    # risk reconciliation and position protection have their own worker and lease.
+    if any(row['values'].get('auto_match') for row in accounts):
+        limit = _minute_limit(int(time.time()) // 60)
+        if limit:
+            return {'accounts': len(accounts), 'processed': 0, 'failures': 0, 'usage_limit': limit}
     processed = failures = 0
     namespace = os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive')
     for row in accounts:

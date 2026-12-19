@@ -1,6 +1,6 @@
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
-import { cycleSummary, reviewSummary, screeningSummary, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
+import { cycleSummary, reviewSummary, screeningSummary, selectionIssue, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RotateCw, Settings2 } from "lucide-react";
 import type { QuantAccount, QuantMarketType } from "../../../shared/quant-market";
@@ -82,7 +82,7 @@ function guidance(row:Row) {
   if (row.kind==="RISK_REJECTED" && row.reason==="stop_loss_boundary") return "止损边界检查未通过。";
   if (row.kind==="UNSUPPORTED") return "当前入口只接受即时成交意图。";
   if (row.kind==="USAGE_LIMIT") return "额度恢复后只处理仍然有效的新机会。";
-  return row.reason || row.latest_error || "仅展示本次留存的业务依据。";
+  return selectionIssue(row) || row.reason || row.latest_error || "仅展示本次留存的业务依据。";
 }
 
 export function TradingRecords({market}:{market:QuantMarketType}) {

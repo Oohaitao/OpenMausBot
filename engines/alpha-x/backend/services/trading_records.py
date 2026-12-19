@@ -744,8 +744,11 @@ def latest_inputs(owner,account):
         '''),dict(source=source,symbols=settings.get('symbols',[]),period=settings.get('execution_timeframe'))).mappings().first() if source else None
         factor_worker = read_cache('quant:worker:factor')
         matching_worker = read_cache('quant:worker:matching')
+        cycle = read_cache('quant:worker:shadow-cycle') if mode == 'SHADOW' and os.getenv(dispatch)=='openmausbot' else None
         inputs = {'dispatch':{**dict(last), 'mode':mode, 'native': os.getenv(dispatch)=='openmausbot',
-                              'active':settings.get('auto_match'), 'cycle_heartbeat': _worker_heartbeat(mode),
+                              'active':settings.get('auto_match'),
+                              'cycle_heartbeat': cycle.get('observed_at') if cycle is not None else _worker_heartbeat(mode),
+                              'usage_limit':cycle.get('usage_limit') if cycle and settings.get('auto_match') else None,
                               'factor':dict(latest_factor) if latest_factor else None,
                               'factor_heartbeat':factor_worker.get('observed_at'), 'factor_error':bool(factor_worker.get('error')),
                               'matching_heartbeat':matching_worker.get('observed_at'), 'matching_error':bool(matching_worker.get('error')),

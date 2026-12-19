@@ -9,6 +9,20 @@ import type { spawnCli, killCliTree } from "../procs.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import type { SendTurnInput } from "../contracts.ts";
 
+// Only the Gemini allowance belongs to this family. A disabled window is not a limit.
+export function geminiLimitReset(output: string, now = Date.now()): number | undefined {
+  const groups = JSON.parse(output).command?.data?.groups ?? [];
+  let reset = 0;
+  for (const group of groups) {
+    for (const bucket of group.buckets ?? []) {
+      if (bucket.disabled || bucket.remaining_fraction !== 0 || !["gemini-weekly", "gemini-5h"].includes(bucket.id)) continue;
+      const at = Date.parse(bucket.reset_time);
+      if (at > now && at > reset) reset = at;
+    }
+  }
+  return reset || undefined;
+}
+
 const DENY = ["read_file", "write_file", "read_url", "execute_url", "command", "unsandboxed", "mcp"].map(action => action + "(*)");
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 

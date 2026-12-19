@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { cycleSummary, reviewSummary, screeningSummary, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { cycleLimitLabel, type CycleUsageLimit, cycleSummary, reviewSummary, screeningSummary, selectionIssue, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -42,13 +42,13 @@ export function routineAttention(routines: Routine[], now = Date.now()) {
 async function dispatchIssue(owner:number, account:number) {
   const reply = await readQuantEngine(process.env, "/trading/market-profile-inputs", {account_id:String(account)}, owner);
   if (reply.status !== 200) return "调度状态未核实";
-  const {dispatch} = reply.body as {dispatch?:{mode:string;active?:boolean;cycle_heartbeat?:number;
+  const {dispatch} = reply.body as {dispatch?:{mode:string;active?:boolean;usage_limit?:CycleUsageLimit|null;cycle_heartbeat?:number;
     completed_at?:number;factor_heartbeat?:number;factor_error?:boolean;matching_heartbeat?:number;matching_error?:boolean;risk_ready?:boolean}};
   if (!dispatch?.active) return "";
   const absent = [!dispatch.factor_heartbeat && "因子", !dispatch.matching_heartbeat && "匹配", !dispatch.cycle_heartbeat && "周期",
     dispatch.mode === "SHADOW" && dispatch.risk_ready !== true && "独立风控"].filter(Boolean);
   const issues = [absent.length && "未核实" + absent.join("、") + "心跳", dispatch.factor_error && "因子进程报错",
-    dispatch.matching_error && "匹配进程报错"].filter(Boolean);
+    dispatch.matching_error && "匹配进程报错", cycleLimitLabel(dispatch.usage_limit)].filter(Boolean);
   if (!issues.length) return "";
   const last = dispatch.completed_at ? "最近完成 " + sessionTime(dispatch.completed_at * 1000) + "（UTC+8）" : "未见完成记录";
   return "自动匹配已设为开启，" + issues.join("，") + "，" + last;
@@ -97,6 +97,8 @@ function screeningText(row:TradingRecordRow) {
 
 function recordInputs({record, attempts, outcomes}: RecordDetail) {
   const lines = [[record.symbol, record.source, sessionTime(record.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · ")];
+  const issue = selectionIssue(record);
+  if (issue) lines.push(issue);
   const cycle = cycleSummary(record);
   if (cycle) lines.push(cycle);
   if (record.venue_capital?.observed_at) lines.push("只读余额时点 " + sessionTime(record.venue_capital.observed_at * 1000) +
@@ -183,6 +185,7 @@ export async function telegramRecords(market: QuantMarketType, raw: string, reco
   const lines = [
     [row.symbol, row.source, sessionTime(row.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · "),
     (hour ? "本次 · " : "最近一次 · ") + (tradingRecordLabels[row.kind] ?? row.kind),
+    selectionIssue(row),
     cycleSummary(row),
     screeningText(row),
     row.risk?.reason === "stop_loss_boundary" && "止损边界检查未通过。",

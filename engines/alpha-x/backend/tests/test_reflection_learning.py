@@ -4,6 +4,19 @@ from unittest.mock import patch
 
 
 class ReflectionLearningTest(TestCase):
+    def test_selection_output_is_limited_to_the_ready_subset(self):
+        from services.trading_plans.recorded_agent import PoolSelection, SelectionTurn, response_schema
+        ready = ['first', 'third']
+        for schema in (PoolSelection, SelectionTurn):
+            self.assertEqual(response_schema(schema, {'entry_candidate_pool': {'ready_ids': []}}),
+                             schema.model_json_schema())
+            spec = response_schema(schema, {'entry_candidate_pool': {'ready_ids': ready}})
+            choice = spec if schema is PoolSelection else spec['$defs']['PoolSelection']
+            compared = choice['properties']['compared_strategy_version_ids']
+            self.assertEqual(compared['items']['enum'], ready)
+            self.assertEqual((compared['minItems'], compared['maxItems']), (2, 2))
+            self.assertIn({'type': 'null'}, choice['properties']['selected_strategy_version_id']['anyOf'])
+
     def test_one_candidate_can_have_data_and_risk_problems(self):
         from services.entry_candidate_service import pool_diagnostics
         result = pool_diagnostics({'ready_ids': [], 'pool_hash': 'frozen', 'candidates': [{

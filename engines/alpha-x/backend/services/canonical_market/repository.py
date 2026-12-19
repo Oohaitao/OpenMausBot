@@ -158,13 +158,24 @@ class MarketDataRepository:
         """Read only observations at/before requested boundaries; bounded to 60 seconds."""
         if not boundaries: return []
         age = min(60, max(0, int(max_age_seconds)))
-        return list(self.client.query("""SELECT ts, open_interest, funding_rate FROM market_asset_metrics FINAL
+        times = sorted({int(b) for b in boundaries})
+        params = {'source': self.source, 'symbol': symbol, 'age': age,
+                  'start': times[0] - age, 'end': times[-1]}
+        step = times[1] - times[0] if len(times) > 1 else 0
+        # Full histories exceed ClickHouse's HTTP field limit. On a regular grid,
+        # distance to the next close is the remainder measured back from the last close.
+        if step and all(t == times[0] + i * step for i, t in enumerate(times)):
+            params['step'] = step
+            boundary = "modulo({end:Int64}*1000-toUnixTimestamp64Milli(ts), {step:Int64}*1000)<={age:Int64}*1000"
+        else:
+            params['boundaries'] = times
+            boundary = """arrayExists(b -> toUnixTimestamp64Milli(ts)<=b*1000
+                AND toUnixTimestamp64Milli(ts)>=(b-{age:Int64})*1000, {boundaries:Array(Int64)})"""
+        sql = """SELECT ts, open_interest, funding_rate FROM market_asset_metrics FINAL
             WHERE source={source:String} AND symbol={symbol:String}
-            AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
-            AND arrayExists(b -> toUnixTimestamp64Milli(ts)<=b*1000
-                AND toUnixTimestamp64Milli(ts)>=(b-{age:Int64})*1000, {boundaries:Array(Int64)})
-            ORDER BY ts""", parameters={'source': self.source, 'symbol':symbol,'boundaries':[int(b) for b in boundaries],
-                'start':int(min(boundaries))-age,'end':int(max(boundaries)),'age':age}).named_results())
+              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
+              AND """ + boundary + " ORDER BY ts"
+        return list(self.client.query(sql, parameters=params).named_results())
 
     def aggregate_range(self, symbol, interval, start_ts=0, end_ts=None, include_forming=False):
         """Aggregate in ClickHouse; incomplete buckets are exposed only for quality/UI."""

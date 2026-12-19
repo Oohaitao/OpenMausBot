@@ -56,6 +56,28 @@ def binding(role, market_type='CRYPTO'):
     return endpoint.geturl(), token
 
 
+def cycle_usage_limit():
+    """Check the same complex tier as recorded_agent, without starting model tasks."""
+    with Session() as session:
+        for role in ('analysis', 'decision'):
+            url, token = binding(role)
+            try:
+                response = session.get(url, params={'capabilities': '1'}, headers={'Authorization': 'Bearer ' + token},
+                                       allow_redirects=False, timeout=(3, 12))
+                response.raise_for_status()
+                result = response.json()
+            except RequestException:
+                # Transport failure is not evidence of exhausted quota.
+                continue
+            model = result.get('complex') or {}
+            if (result.get('protocol') == PROTOCOL and result.get('role') == role
+                    and result.get('market_type', 'CRYPTO') == 'CRYPTO'
+                    and model.get('error') == 'professional_usage_limit'):
+                reset = model.get('reset_at')
+                return {'role': role, 'model': model.get('model'),
+                        'reset_at': (reset + 999) // 1000 if reset else None}
+
+
 def research_service_headers(url):
     # The existing internal service credential is never forwarded to a remote endpoint.
     endpoint = urlsplit(url)
@@ -165,6 +187,8 @@ def run_professional(role, task_id, instructions, facts, schema, token_budget, *
         model = capabilities.get(tier, {})
         if (capabilities.get('role') != role or model.get('available') is not True
                 or capabilities.get('market_type', 'CRYPTO') != market_type):
+            if model.get('error') == 'professional_usage_limit':
+                raise ValueError('PROFESSIONAL_USAGE_LIMIT')
             reason = model.get('error') if research_input else None
             raise ValueError(reason.upper() if isinstance(reason,str) and re.fullmatch(r'cli_[a-z_]+',reason) else 'QUANT_PROFESSIONAL_ROLE_UNAVAILABLE')
         if model.get('execution_mode') == 'native' and model['instance_id'] == 'codex':

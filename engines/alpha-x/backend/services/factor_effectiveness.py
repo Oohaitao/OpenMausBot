@@ -52,7 +52,7 @@ def _decay(results, forwards):
     return half_life if 1 <= half_life <= 720 else -1
 
 
-def _windows(values, bars, period, width):
+def _windows(values, bars, period, width, *, latest_only=False):
     lookback = (180 if period == '1d' else 30) * 86400 // width
     forwards = ({'1d': 24, '3d': 72, '7d': 168} if period == '1d'
                 else {'1h': 1, '4h': 4, '12h': 12, '24h': 24})
@@ -62,7 +62,7 @@ def _windows(values, bars, period, width):
     ends = [len(bars)] if short_history else range(lookback, len(bars) + 1, 86400 // width)
     ic_history = {label: [] for label in forwards}
     rows = []
-    for end in ends:
+    for end in (ends[-1:] if latest_only else ends):
         start = max(0, end - lookback)
         day = datetime.fromtimestamp(bars[end - 1]['timestamp'], tz=timezone.utc).date()
         results = {}
@@ -74,6 +74,17 @@ def _windows(values, bars, period, width):
         for label, result in results.items():
             trailing = ic_history[label]
             trailing.append(result['ic_mean'])
+            if latest_only:
+                # Keep the original window alignment and count valid ICs, not calendar days.
+                step = 86400 // width
+                for prev in range(end - step, lookback - 1, -step):
+                    if len(trailing) == 30:
+                        break
+                    past = _rank_ic(values[prev-lookback:prev], closes[prev-lookback:prev],
+                                    forwards[label] * 3600 // width)
+                    if past is not None:
+                        trailing.append(past['ic_mean'])
+                trailing.reverse()
             del trailing[:-30]
             deviation = float(np.std(trailing)) if len(trailing) >= 3 else 0.0
             icir = float(np.mean(trailing)) / deviation if deviation > 1e-8 else 0.0
@@ -158,7 +169,8 @@ def refresh_effectiveness(repository, symbol, period, cutoff, *, force, name=Non
             selected = [definition]
         else:
             selected = list(definitions.values())
-        rows, detail = _effectiveness_records(repository, symbol, period, cutoff, selected,connection)
+        rows, detail = _effectiveness_records(repository, symbol, period, cutoff, selected, connection,
+                                              latest_only=latest_only)
         if latest_only:
             # Preserve the complete ICIR calculation but never backfill old days from the scheduler.
             day = datetime.fromtimestamp(cutoff - 1, timezone.utc).date()
@@ -169,7 +181,7 @@ def refresh_effectiveness(repository, symbol, period, cutoff, *, force, name=Non
     return {'state': 'RECORDED', 'computed': len(rows), 'changed': changed}
 
 
-def _effectiveness_records(repository, symbol, period, cutoff, definitions,connection):
+def _effectiveness_records(repository, symbol, period, cutoff, definitions, connection, *, latest_only=False):
     width = interval_minutes(period) * 60
     segments = _segments(repository.aggregate_range(symbol, period, 0, cutoff), width)
     bars = segments[-1] if segments else []
@@ -191,7 +203,7 @@ def _effectiveness_records(repository, symbol, period, cutoff, definitions,conne
             continue
         keys = {'exchange': repository.source, 'symbol': symbol, 'period': period,
                 'factor_name': definition['name'], 'factor_category': definition['category']}
-        rows.extend({**keys, **record} for record in _windows(values, bars, period, width))
+        rows.extend({**keys, **record} for record in _windows(values, bars, period, width, latest_only=latest_only))
     return rows, detail
 
 

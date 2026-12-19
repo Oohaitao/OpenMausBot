@@ -34,6 +34,21 @@ def analyze_pool(owner, account, envelope, facts, market, result, token_budget):
     }, PoolSelection, token_budget=budget['remaining'], turn_budget=budget)
 
 
+def response_schema(schema, facts):
+    spec = schema.model_json_schema()
+    if schema in (PoolSelection, SelectionTurn):
+        ready = (facts.get('entry_candidate_pool') or {}).get('ready_ids')
+        if not ready:
+            return spec
+        choice = spec if schema is PoolSelection else spec['$defs']['PoolSelection']
+        fields = choice['properties']
+        compared = fields['compared_strategy_version_ids']
+        compared.update(minItems=len(ready), maxItems=len(ready))
+        compared['items']['enum'] = ready
+        fields['selected_strategy_version_id']['anyOf'] = [{'type':'string','enum':ready}, {'type':'null'}]
+    return spec
+
+
 def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget,turn_budget=None):
     if role not in ('analysis','decision'):
         raise ValueError('CYCLE_ROLE_INVALID')
@@ -94,13 +109,15 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget,turn_
             + ('The portfolio is the plan ledger. Venue capital is a separate read-only observation, never add it '
                'to the ledger or treat it as order authority. Use the ledger for simulated sizing. '
                if mode=='SHADOW' and facts.get('venue_capital') else '')
-            + ('Compare every ready_id once in compared_strategy_version_ids. Choose only from ready_ids. '
+            + ('Compare only entry_candidate_pool.ready_ids. Return exactly those IDs once each in '
+               'compared_strategy_version_ids, even when selecting none. Exclude all non-ready candidates. '
+               'Select the strongest supported ready strategy or null if none is justified. '
                'Use exact allowed_evidence_refs for supporting_evidence. The matching rank is advisory. '
                if schema in (PoolSelection, SelectionTurn) else '')
             + ('Respect allowed_actions. For new exposure use only market entry with an explicit stop. ' if role=='decision' else '')
             + ('Only propose a new observation if you can identify counter-evidence and invalidation.'
                if role == 'analysis' and write else 'Do not propose new observations.'),
-            facts,schema.model_json_schema(),token_budget,
+            facts,response_schema(schema, facts),token_budget,
             business_ref={'module':'quant','kind':'trading_cycle','id':run_id},
             **({'owner_id':owner,'account_id':account,'instrument_id':envelope['instrument_id']}
                if envelope.get('market_type')=='US_EQUITY' else {}))

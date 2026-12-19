@@ -104,6 +104,7 @@ export interface BotApiHostDeps {
     stopResearch?(botId: string, threadId: string): Promise<void>;
     checkSelection(selection: ModelSelection): boolean;
     canDirect?(selection: ModelSelection, mode?: "direct" | "native"): boolean;
+    usageLimit?(selection: ModelSelection): Promise<{ resetsAt?: number } | null>;
     runDirect?(botId: string, threadId: string, selection: ModelSelection, input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult>;
 
   };
@@ -442,16 +443,26 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role, market_type: binding.market_type ?? "CRYPTO",
             normal: capability("normal"), complex: capability("complex"), max_body_bytes: PROFESSIONAL_TASK_MAX_BODY_BYTES });
         }
-        const tier = (model: ProfessionalBindings[string]["normal"]) => ({
-          ...model, available: (model.execution_mode && model.execution_mode !== "bot_turn" ? deps.professional!.canDirect?.(professionalModelSelection(model), model.execution_mode) : deps.professional!.checkSelection(professionalModelSelection(model))) === true,
-          provider_native_schema_requested: model.execution_mode === "direct" || model.execution_mode === "native",
-          provider_output_limit_requested: model.execution_mode === "direct",
-          provider_model_identity_required: model.execution_mode === "direct",
-          provider_usage_required: model.execution_mode === "direct" || model.execution_mode === "native",
-        });
+        const tier = async (model: ProfessionalBindings[string]["normal"]) => {
+          const selection = professionalModelSelection(model);
+          const mode = model.execution_mode;
+          const native = mode === "direct" || mode === "native";
+          const available = native ? deps.professional!.canDirect?.(selection, mode)
+            : deps.professional!.checkSelection(selection);
+          const limited = native && available && await deps.professional!.usageLimit?.(selection);
+          return {
+            ...model, available: available === true && !limited,
+            ...(limited ? { error: "professional_usage_limit", ...(limited.resetsAt ? { reset_at: limited.resetsAt } : {}) } : {}),
+            provider_native_schema_requested: native,
+            provider_output_limit_requested: model.execution_mode === "direct",
+            provider_model_identity_required: model.execution_mode === "direct",
+            provider_usage_required: native,
+          };
+        };
+        const [normal, complex] = await Promise.all([tier(binding.normal), tier(binding.complex)]);
         return json(res, 200, { protocol: "omb.professional-task.v1", role: binding.role,
           ...(binding.market_type === "US_EQUITY" ? { market_type: binding.market_type } : {}),
-          normal: tier(binding.normal), complex: tier(binding.complex),
+          normal, complex,
           max_body_bytes: PROFESSIONAL_TASK_MAX_BODY_BYTES, provider_native_schema: false,
           provider_output_limit_enforced: false, actual_model_reported: false });
       }

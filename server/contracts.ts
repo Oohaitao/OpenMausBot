@@ -700,6 +700,8 @@ export interface ProviderInstance {
   snapshot(): Promise<ProviderSnapshot>;
   /** Explicit tool-free professional inference. Never inferred from a generic text helper. */
   professionalExecutionMode?: "direct" | "native";
+  /** An exhausted model's provider-reported reset (Unix milliseconds), without a turn. */
+  professionalLimitReset?(model: string): Promise<number | undefined>;
   professionalInference?(input: import("./professional-task.ts").ProfessionalInferenceInput): Promise<import("./professional-task.ts").ProfessionalInferenceResult>;
   /** Cheap one-shot text call (titles, summaries); the signal is a best-effort cap. */
   generateText?(prompt: string, options?: TextGenerationOptions): Promise<string>;

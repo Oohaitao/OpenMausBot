@@ -41,7 +41,7 @@ import {
   validateAntigravityRuntime,
   verifyAntigravityBrowserHelper,
 } from "./antigravity-acp.ts";
-import { antigravityHarnessFailure, antigravityLimitFacts, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
+import { antigravityHarnessFailure, antigravityLimitFacts, antigravityQuotaFamily, watchAntigravityPromptOutcome } from "./antigravity-turn-outcome.ts";
 import { splitAntigravityThinking } from "./antigravity-models.ts";
 import { AntigravityAuthController } from "./antigravity-auth.ts";
 import { AntigravityCliLogin, type LoginProcesses } from "./antigravity-native-login.ts";
@@ -62,8 +62,8 @@ import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { AntigravityProcesses, stopOrphanedAntigravityRuntimesOnce } from "./antigravity-processes.ts";
 import { VERIFICATION_TEMP_KEY, scheduleAntigravityTempSweep } from "./antigravity-temp.ts";
 import { augmentedPath } from "../env-path.ts";
-import { killCliTree, spawnCli } from "../procs.ts";
-import { answerProfessionalQuestion, runAntigravityProfessional } from "./antigravity-professional.ts";
+import { execCli, killCliTree, spawnCli } from "../procs.ts";
+import { answerProfessionalQuestion, geminiLimitReset, runAntigravityProfessional } from "./antigravity-professional.ts";
 import { bundledEngineCatalog } from "../model-manifest/bundled.ts";
 import { currentEngineCatalog } from "../model-manifest/manifest.ts";
 
@@ -392,7 +392,9 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       scheduleAntigravityTempSweep(input.instanceId);
       scheduleAntigravityTempSweep(VERIFICATION_TEMP_KEY);
     });
+    let usage: { until: number; read: Promise<number | undefined> } | undefined;
     const auth = new AntigravityAuthController(() => {
+      usage = undefined;
       noteAntigravitySignedIn(antigravityTokenPath(input.instanceId));
       void base.refreshModels?.();
     });
@@ -415,6 +417,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     const login = new AntigravityCliLogin({
       signedIn: () => {
         nativeSignIn.forget(input.instanceId);
+        usage = undefined;
         void base.refreshModels?.();
       },
       confirm: async () => {
@@ -450,10 +453,33 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         await signOutAntigravityCli(runtime, profile, { onProcess: (child) => runtimeProcesses.track(input.instanceId, child) });
       } finally {
         nativeSignIn.forget(input.instanceId);
+        usage = undefined;
         nativeSigningOut.delete(input.instanceId);
         done();
       }
     };
+    async function readGeminiLimit() {
+      const { runtime, profile } = await runtimeAndProfile();
+      if (runtime.harnessPath !== null) return;
+      const output = await new Promise<string>((resolve, reject) =>
+        execCli(runtime.executablePath, ["usage", "--json"],
+          { cwd: profile.directory, env: profile.environment, timeout: 8_000, maxBuffer: 128 * 1024 },
+          (error, stdout) => error ? reject(error) : resolve(stdout)));
+      return geminiLimitReset(output);
+    }
+    async function professionalLimitReset(model: string) {
+      if (antigravityQuotaFamily(model) !== "gemini") return;
+      const now = Date.now();
+      // Both capability tiers use the same profile. Share the read, never a prompt.
+      if (!usage || usage.until <= now) {
+        const read = readGeminiLimit().catch(() => undefined);
+        usage = { read, until: now + 10 * 60_000 };
+        const reset = await read;
+        if (reset && usage?.read === read) usage.until = reset;
+        return reset;
+      }
+      return usage.read;
+    }
     async function professionalInference(request: import("../professional-task.ts").ProfessionalInferenceInput, signal?: AbortSignal):
       Promise<import("../professional-task.ts").ProfessionalInferenceResult> {
       try {
@@ -470,7 +496,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
     }
     return {
       ...base,
-      ...(professionalEnabled ? { professionalExecutionMode: "native" as const, professionalInference } : {}),
+      ...(professionalEnabled ? { professionalExecutionMode: "native" as const, professionalInference, professionalLimitReset } : {}),
       adapter: {
         ...base.adapter,
         sendTurn: async (turn) => base.adapter.sendTurn(turn.guestConfined ? turn :
@@ -524,7 +550,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
         auth.cancel();
         await login.cancel();
       },
-      forgetAuthentication: () => nativeSignIn.forget(input.instanceId),
+      forgetAuthentication: () => { usage = undefined; nativeSignIn.forget(input.instanceId); },
       // A runtime process keeps the account it started with, and can write the token file again as it exits: the
       // sign-in is removed at once, and once more when those processes are gone. A new sign-in waits for that.
       signOut: () => alone(async () => {
