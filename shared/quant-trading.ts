@@ -494,13 +494,20 @@ export function selectionOutcome(row: TradingRecordRow) {
   return "";
 }
 
+const matchLabels: Record<string,string> = {
+  MATCHED:"已匹配", KEPT:"沿用策略", NO_ELIGIBLE_STRATEGY:"无合格策略", PENDING:"等待因子",
+};
+export type RecentMatch = {market_source:string;symbol:string;matching_timeframe:string;state:string;
+  bar_closed_at:number;available_at:number};
+export function recentMatchLabel(match: RecentMatch, time: (at:number) => string) {
+  return [match.market_source, match.symbol, match.matching_timeframe, time(match.bar_closed_at) + " 收盘",
+    matchLabels[match.state] ?? match.state].join(" ");
+}
+
 export function cycleSummary(row: TradingRecordRow) {
   const match = row.strategy_match;
   const funds = row.venue_capital;
   const risk = row.risk_check;
-  const matchLabels: Record<string,string> = {
-    MATCHED:"已匹配", KEPT:"沿用策略", NO_ELIGIBLE_STRATEGY:"无合格策略", PENDING:"等待因子",
-  };
   const fundsLabels: Record<string,string> = {
     AVAILABLE:"已核实", NO_FREE_CAPITAL:"无可用余额", STALE:"已过期", INCOMPLETE:"数据不完整",
     UNAVAILABLE:"读取失败", RESTRICTED:"账户状态待核实", NOT_CONFIGURED:"未绑定",

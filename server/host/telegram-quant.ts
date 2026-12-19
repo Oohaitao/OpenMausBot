@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { cycleLimitLabel, type CycleUsageLimit, cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { cycleLimitLabel, recentMatchLabel, type RecentMatch, type CycleUsageLimit, cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -42,7 +42,7 @@ export function routineAttention(routines: Routine[], now = Date.now()) {
 async function dispatchIssue(owner:number, account:number) {
   const reply = await readQuantEngine(process.env, "/trading/market-profile-inputs", {account_id:String(account)}, owner);
   if (reply.status !== 200) return "调度状态未核实";
-  const {dispatch} = reply.body as {dispatch?:{mode:string;active?:boolean;usage_limit?:CycleUsageLimit|null;cycle_heartbeat?:number;
+  const {dispatch} = reply.body as {dispatch?:{mode:string;active?:boolean;usage_limit?:CycleUsageLimit|null;latest_match?:RecentMatch|null;pool_at?:number;cycle_heartbeat?:number;
     completed_at?:number;factor_heartbeat?:number;factor_error?:boolean;matching_heartbeat?:number;matching_error?:boolean;risk_ready?:boolean}};
   if (!dispatch?.active) return "";
   const absent = [!dispatch.factor_heartbeat && "因子", !dispatch.matching_heartbeat && "匹配", !dispatch.cycle_heartbeat && "周期",
@@ -51,7 +51,10 @@ async function dispatchIssue(owner:number, account:number) {
     dispatch.matching_error && "匹配进程报错", cycleLimitLabel(dispatch.usage_limit)].filter(Boolean);
   if (!issues.length) return "";
   const last = dispatch.completed_at ? "最近完成 " + sessionTime(dispatch.completed_at * 1000) + "（UTC+8）" : "未见完成记录";
-  return "自动匹配已设为开启，" + issues.join("，") + "，" + last;
+  const time = (at:number) => sessionTime(at * 1000);
+  return ["自动匹配已设为开启，" + issues.join("，"), dispatch.latest_match && "最近匹配 " +
+    recentMatchLabel(dispatch.latest_match, time), dispatch.pool_at && "候选筛选行情时点 " + time(dispatch.pool_at), last]
+    .filter(Boolean).join("，");
 }
 
 export async function tradingAttention(markets: Set<QuantMarketType>) {

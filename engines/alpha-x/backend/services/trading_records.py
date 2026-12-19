@@ -717,20 +717,43 @@ def latest_inputs(owner,account):
         from services.trading_account_views import risk_heartbeat, _worker_heartbeat
         from services.trading_risk_policy import configured_limits, runtime_policy
         scope = conn.execute(text('''
-            SELECT a.execution_mode,a.max_leverage,s.revision,s.values FROM accounts a
+            SELECT a.execution_mode,a.max_leverage,s.revision,s.values,s.effective_at FROM accounts a
             LEFT JOIN adaptive_account_settings s ON s.account_id=a.id WHERE a.id=:account
         '''),{'account':account}).mappings().one()
         mode = scope.execution_mode
         settings = scope['values'] or {}
         source = settings.get('market_source')
-        last = conn.execute(text('''
-            SELECT max(occurred_at) FILTER(WHERE event_type='ENTRY_POOL_REFRESHED') AS pool_at,
-                   max(occurred_at) FILTER(WHERE event_type IN ('SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED')) AS completed_at,
-                   max(occurred_at) FILTER(WHERE event_type IN ('SHADOW_CYCLE_STARTED','LIVE_CYCLE_STARTED')) AS started_at
-            FROM adaptive_engine_events WHERE owner_id=:owner AND account_id=:account
-              AND event_type IN ('ENTRY_POOL_REFRESHED','SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED',
-                                 'SHADOW_CYCLE_STARTED','LIVE_CYCLE_STARTED')
-        '''),{'account':account,'owner':owner}).mappings().one()
+        last = conn.execute(text("""
+            WITH recent AS MATERIALIZED (
+                SELECT event_type,occurred_at,payload FROM adaptive_engine_events
+                WHERE owner_id=:owner AND account_id=:account AND symbol=ANY(:symbols)
+                  AND occurred_at>=:effective
+                  AND event_type IN ('ENTRY_POOL_REFRESHED','SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED',
+                                     'SHADOW_CYCLE_STARTED','LIVE_CYCLE_STARTED')
+                ORDER BY occurred_at DESC
+            )
+            SELECT (SELECT (payload->>'market_asof')::bigint FROM recent
+                    WHERE event_type IN ('ENTRY_POOL_REFRESHED','SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED')
+                      AND payload->>'market_source'=:source
+                      AND payload->>'configuration_revision'=CAST(:revision AS text)
+                      AND payload->>'pool_hash' IS NOT NULL AND payload->>'market_asof' IS NOT NULL
+                    LIMIT 1) AS pool_at,
+                   (SELECT occurred_at FROM recent WHERE event_type IN ('SHADOW_CYCLE_COMPLETED','LIVE_CYCLE_COMPLETED')
+                    LIMIT 1) AS completed_at,
+                   (SELECT occurred_at FROM recent WHERE event_type IN ('SHADOW_CYCLE_STARTED','LIVE_CYCLE_STARTED')
+                    LIMIT 1) AS started_at
+        """),dict(account=account,owner=owner,source=source,revision=scope.revision,
+                  symbols=settings.get('symbols',[]),
+                  effective=int(datetime.fromisoformat(scope.effective_at).timestamp()) if scope.effective_at else 0)).mappings().one()
+        # Matching continues when the model is on hold. Its timestamp is not a pool refresh.
+        latest_match = conn.execute(text('''
+            SELECT market_source,symbol,matching_timeframe,state,bar_closed_at,available_at
+            FROM adaptive_strategy_match_runs
+            WHERE account_id=:account AND market_source=:source AND settings_revision=:revision
+              AND symbol=ANY(:symbols) AND available_at<=:now
+            ORDER BY available_at DESC,bar_closed_at DESC,symbol LIMIT 1
+        '''),dict(account=account,source=source,revision=scope.revision,symbols=settings.get('symbols',[]),
+                  now=int(time.time()))).mappings().first() if source else None
         dispatch = 'QUANT_SHADOW_DISPATCH_OWNER' if mode == 'SHADOW' else 'QUANT_LIVE_EXECUTION_OWNER'
         risk_native = os.getenv('QUANT_SHADOW_RISK_DISPATCH_OWNER')=='openmausbot'
         risk = {}
@@ -750,6 +773,7 @@ def latest_inputs(owner,account):
                               'cycle_heartbeat': cycle.get('observed_at') if cycle is not None else _worker_heartbeat(mode),
                               'usage_limit':cycle.get('usage_limit') if cycle and settings.get('auto_match') else None,
                               'factor':dict(latest_factor) if latest_factor else None,
+                              'latest_match':dict(latest_match) if latest_match else None,
                               'factor_heartbeat':factor_worker.get('observed_at'), 'factor_error':bool(factor_worker.get('error')),
                               'matching_heartbeat':matching_worker.get('observed_at'), 'matching_error':bool(matching_worker.get('error')),
                               'matching_native':os.getenv('QUANT_MATCHING_DISPATCH_OWNER')=='openmausbot',
