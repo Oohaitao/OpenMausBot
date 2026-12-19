@@ -1,3 +1,5 @@
+> **历史参考**　这里保留旧集成关系。个人助手只有 OpenMausBot 一个运行宿主，旧项目不参与新任务编排。 当前开发以[统一重构开发文档](../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # Alpha-X / OpenMausBot / X-Brain / GBrain integration development baseline
 
 Effective 2026-11-30. The source of truth for OpenMausBot integration development is the user's repository [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. The original repository [milind-soni/OpenMausBot](https://github.com/milind-soni/OpenMausBot) remains upstream only.

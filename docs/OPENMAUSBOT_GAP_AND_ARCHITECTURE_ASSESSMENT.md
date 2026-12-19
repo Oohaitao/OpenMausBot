@@ -1,3 +1,5 @@
+> **历史参考**　旧任务、强制措辞和部署状态仅供历史核查。 当前开发以[统一重构开发文档](AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # OpenMausBot 架构功能升级方案
 
 **执行与验收**　[Home 七条业务流程及部署版本](US_EQUITY_TOKEN_DEVELOPMENT_PLAN.md#home-集中验收与交接) · [个人助手和 Telegram 接续](AGENT_NATIVE_CLI_EXECUTION_DESIGN.md#home-助手接续核对)。下文保留制定方案时的审查快照。

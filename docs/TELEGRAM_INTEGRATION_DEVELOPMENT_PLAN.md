@@ -1,3 +1,5 @@
+> **历史参考**　可查既有接口和当时的验收记录。旧角色与分组不约束新交互。 当前开发以[统一重构开发文档](AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # OpenMausBot Telegram 原生接入与 Web 双向实时同步开发计划
 
 版本 V1.4

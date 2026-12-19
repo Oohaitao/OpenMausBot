@@ -1,83 +1,45 @@
-# OpenMausBot agent notes
+# OpenMausBot 开发约定
 
+OpenMausBot 是个人自用的 AI 原生投资与生活助手。**简单易用是唯一的产品原则。** 用户交代目标，智能体在委托范围内主动工作、跟进结果，只在有重要变化或需要用户决定时打扰。
 
-## P0 项目开发铁律（用户明确要求，每次任务开始前必读）
+以用户最新要求和已确认的决定为准。[统一重构开发文档](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)是本次改造唯一的开发计划，评审中的原型不代表已批准。历史计划、旧设计规范和子目录说明不得重新引入已取消的约束。
 
-**OpenMausBot 是个人自用 AI 智能体系统，目前处于开发阶段，不是企业级商业平台。以下八条为全项目最高优先级研发执行准则，适用于 ChatGPT、Codex、Antigravity 及所有其他开发智能体，不得以历史计划、任务分工、子目录规范或上游交付流程为由规避。**
+接手时先核对[实施清单](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s22)与对应源码，按[业务验收标准](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s23)判断进度。仅修改开发规则或文档不代表运行逻辑已切换。
 
-1. 禁止反复记录环境阻塞,直接整改运行环境
-2. 禁止层层增加授权和校验,复用现有必要权限机制
-3. 禁止大量防御性编程,保持源码简洁
-4. 禁止反复进行模拟测试,优先真实业务运行验证
-5. 禁止不断拆分开发批次,集中完成完整业务功能
-6. 禁止源码提交后迟迟不部署,完成必要验证后部署联调
-7. 禁止可以自行解决的问题等待确认,在已有授权范围内直接解决
-8. 基础能力按需复用。允许整体重做业务逻辑、智能体组织和交互，切换后移除被替代的实现
+## 共用的智能体体系
 
-**执行要求：**
+- **OpenMausBot** 负责智能体运行。投资、生活、工作、学习共用会话、工具、任务、协作、唤醒和成果交付。按问题决定独立完成或临时分工，不预设固定岗位。
+- **GBrain** 负责长期记忆与知识。保留来源、适用范围和纠正记录。账户、持仓与成交以原始账本和回执为准。GBrain 已清空并迁至专用 GPU，按[新库边界](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s09)接续。旧 ID 和投递回执不能证明当前可用，不自动回灌历史内容。
+- **Blueprint** 提供自主工作和能力复用的方法。任务拆解、成果交接与技能复用由 OpenMausBot 执行，避免重复建设运行系统。
+- **quant-trading-math** 提供可复算的数学研究能力。智能体按问题选择方法，区分探索结果与独立验证。
+- 长期委托应能跨会话和重启继续。等待时记住下一步和唤醒条件，成果返回后由负责人重新判断。复用已完成的工作，外部动作结果未知时先核对原件。
 
-- 每次领取、继续、恢复、交接任务以及开启新会话时，先同步最新 main 并重新读取根目录 AGENTS.md 本节及当前开发文档，再开始分析、编码或运维。不得以历史记忆或此前读过为理由跳过。
-- 遵循 KISS、DRY、YAGNI：直接修复真实业务缺口，在同一次任务中完成可自行解决的配置、依赖、代码、必要验证、提交、部署及联调；不要求用户反复发送“继续”。可按实际依赖组织实施顺序，但不得人为拆分交付。
-- 在已有授权范围内，优先使用实际配置、真实模型、真实数据和实际业务流程验证。只保留必要的构建、回归与隔离测试；模拟结果、测试数量、HTTP 成功或源码提交均不能替代业务完成。
-- 只有确实无法自行解决的外部条件才列为阻塞，例如登录失效、额度耗尽、外部服务不可用或尚未获得必要授权；说明具体原因并继续完成其他可执行工作。不为重复记录阻塞、额外确认或执行本铁律而新建台账、审批流程、检查服务或框架。
-- 保留现有必要的凭据保护、账户与市场隔离、交易权限、资金风控及事务完整性。按已有授权进行正常部署联调，不等于授权新增实盘权限、提交真实订单或绕过外部服务限制。用户明确限定为仅源码、只读或不部署的任务，仍按该任务范围执行。
-- 本节覆盖所有与八条铁律冲突的旧研发、测试、交付条款；既有机器人设计、产品范围和真实资金安全要求继续有效。其他文档仅引用此处，不复制建立第二套准则。
+## 投资交易业务重新设计和实现
 
+- 每个真实资金池由一个投资智能体负责组合判断。AI 在授权范围内决定研究什么、是否投资、目标敞口、退出和复审条件。即使策略库为空，也能主动研究并形成有证据的判断。
+- 行情、因子、信号和策略供 AI 按需使用。不强制先匹配策略、按固定岗位逐级决策或每个时间窗口都调用模型。保留必要的数据采集、条件唤醒和独立保护。
+- 程序负责事实、计算、独立风控、执行和对账。超出约束交回 AI 重议。模型不可用时保留未决状态，不代替 AI 决定或扩大风险。已有持仓保护和对账独立运行。
+- 保留账户与市场隔离、交易授权、资金限制、精度、订单幂等和真实回执。一个资金池只保留一个有效交易写入方。观察模式零下单，生活偏好不授予交易权限。
 
-## P0 Telegram-first 产品交互方向
+## 产品交互
 
-用户明确后续主要使用 Telegram 操作 OpenMausBot。新增和整改日常 Agent 功能时，优先打通 Telegram 自然语言交互、任务指挥、协作、状态、通知和成果交付，Web 保留完整会话、专业业务工作台及配置管理。两端复用同一 Agent、会话、执行与记忆；不因 Telegram 新建独立执行系统，不取消现有 Web 功能或必要权限。仅在接口接入时查阅 [Telegram 接入开发计划](docs/TELEGRAM_INTEGRATION_DEVELOPMENT_PLAN.md) 的协议与验收事实；原生接入尚未完成前不得宣称可用。
+- Telegram 优先处理日常交办、追问、纠正和通知。Web 提供专业操作、配置和完整记录。两端共享同一事项，能追查当时输入、证据、AI 判断、风控、执行结果和下一步。
+- 从用户目标重新设计。不得参考旧项目、旧原型、截图、配色、菜单、头像或布局决定新产品。新命名只用 OpenMausBot 和自然业务名称。历史标识仅用于迁移和读取原始记录。
 
-## P0 产品方向与设计依据
+## 模型推理与 CLI 任务执行相互独立
 
-- OpenMausBot 是 AI 原生的个人投资管理与生活管理系统，个人自用，简单易用。以用户最新要求、[当前开发文档](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md) 和用户明确确认的交互决定为准。原型处于评审期时，仅供用户体验和反馈，不能自行认定已批准。
-- 从用户的长期委托、具体问题和期望结果重新设计。禁止参考旧项目、上游界面、旧原型、截图、配色、菜单、角色造型、头像母版或布局来决定新产品。不得机械延续岗位分工、定时决策链、页面数量或开发顺序。不得给旧界面换名换肤后当成新方案。
-- 对外只用 OpenMausBot 和自然业务名称。新文档、页面、提示、导航、接口及模块不得沿用历史项目品牌或其缩写。现存内部标识仅用于技术迁移，随对应业务切换退出，保留用户历史记录及原始证据。
-- AI 对受托范围内的研究、投资判断、风险配置意图、行动计划和复审负责。程序提供事实、计算、独立风险限制、执行与回执。模型缺席时不得伪造 AI 决定或扩大风险。持仓保护、对账保持独立。
-- 允许重新实现业务。仅按需核查当前仓库的接口、数据、授权和运行事实。历史台账、旧设计规范和旧任务说明不再约束产品、智能体或交互设计，包含经其他文件间接引入的约束。未经用户要求，不回改既有个性化设置。
+- **GPT 和 Grok 的推理请求**通过 sub2api 等第三方服务商提供的 API 发送。对话、规划、分析、投资决策、复盘和后台推理沿用用户为智能体选择的模型与推理强度，临时覆盖仅限指定会话。推理不依赖 CLI 的安装、登录或可用性。
+- **Codex CLI 和 Grok Build CLI** 按需执行明确交办的任务。执行工具、执行模型和推理强度按独立的 CLI 配置选择，运行中的任务保留启动时的配置记录。
+- **两边独立配置和路由**，分别管理凭据、会话和额度。不得根据对话模型或服务商自动指定 CLI，也不得用 CLI 配置决定智能体的推理模型。业务代码不硬编码模型，一方不可用时不得静默切换到另一方。
+- 智能体与 CLI 只通过任务交接协作。智能体提供任务说明、必要输入和成果要求，CLI 返回执行结果与回执。
 
-## P0 个人项目工程约定
+## P0 项目开发铁律
 
-- 保持简单可读，复用已经验证且仍然适合的技术能力。按业务需要重组或替换，不建立两套长期并行的交易写入方、审批系统或重复校验。
-- 保留账户与市场隔离、凭据保护、必要的资金风险限制、精度、订单幂等、减仓保护与真实回执核对。资金、成本、成交和证据缺失必须如实展示。不引入逐单人工审批。
-- 提交前核对实际差异和用户路径，在当前开发文档记录交付范围、取代的机制、复用的能力和验证边界。分清原型、已实现、已部署、已取得真实结果。文档和交互原型任务止于评审交付，不启动生产流程。
-
-## P0 mandatory Agent model and native CLI execution rule
-
-Follow [Agent Native CLI Execution Design V1.2](docs/AGENT_NATIVE_CLI_EXECUTION_DESIGN.md), especially §0 and §5, for all Agent model, professional task and CLI execution work. The user's model/effort selection in the Agent conversation is the persistent Agent default; explicit temporary thread overrides stay local. Background tasks inherit that default. CLI execution tiers are separately user-configurable only in the final “CLI 能力配置” section of the global Settings > AI page (AiPage in src/components/settings/pages/PlacePages.tsx), using the full actual model/effort catalog of each engine, not a fixed whitelist. Do not add a settings sidebar entry or duplicate these controls in quant system settings. OpenAI defaults to Codex, Gemini to AGY, Grok to task-type routing with AGY as default. Reuse L0/L1 before full CLI sessions. No duplicated professional model binding, fixed model IDs, hardcoded effort list or single-version gate in business logic. Preserve existing runtime safety boundaries and task snapshots. The CLI design document is the sole CLI-01～38 task ledger; do not apply its product layout or historical role assignments to new designs.
-
-## Personal integration development baseline
-
-Bot 项目后续统一在 Home 服务器开展源码研究、开发、构建、测试和部署；OpenMausBot 工作目录为 `/agent/OpenMausBot`。不再将其他云 Box 作为默认开发环境。GitHub `origin/main` 仍为源码同步基准。
-
-唯一开发仓库为 [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot)，基准是 `origin/main`。开始工作前同步并核实当前分支。
-
-For necessary regression tests, use the existing fixtures in
-[`docs/verification/README.md`](docs/verification/README.md). Under the development
-iron laws above, prioritize actual authorized deployment and business integration.
-Keep destructive or synthetic mutations isolated; do not treat fixture success as
-real business acceptance.
-
-通用可用性与可访问性见 [`DESIGN.md`](DESIGN.md)。新产品按本文件的设计依据独立评审。
-
-## Comments
-
-Write a comment only for what the code cannot say:
-
-- a license or attribution notice;
-- a fact forced by something outside this code (a vendor, CLI, OS, browser,
-  Electron or protocol behaviour), with its version when it has one;
-- the doc comment of a public contract: the wire types in `shared/`, the
-  driver interface, the preload bridge, `config.json` fields people edit;
-- a link to an upstream issue;
-- a security invariant or a known open risk.
-
-Do not narrate what the next line does, restate a name, record history ("used
-to", "no longer", PR or issue numbers, plan or slice names: git has it), point
-at other files, draw banners or leave commented-out code. When our own code
-needs a paragraph to explain a surprise, change the code instead: a better
-name, a type, an extracted function, one shared helper. A rule ("never X",
-"must match Y") belongs in a type, a test or a lint rule. Never suppress a lint
-rule that guards correctness; fix the code.
-
-子目录规则只能补充本文件，不能覆盖上述 P0 要求或重新引入已取消的产品约束。
+1. 以 [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot) 的 `origin/main` 为基准，在 Home 服务器 `/agent/OpenMausBot` 开发和验收。开工前核对并同步最新源码，阅读本文件和相关开发文档，保留用户的改动。
+2. 在授权范围内直接解决问题，按完整业务交付。遇到外部阻塞说明原因，继续其余可做的工作。
+3. 按需复用已验证的技术能力。业务切换后移除被替代的逻辑，保留历史记录、原始证据和用户设置。
+4. 保持代码简单可读。注释说明必要的业务原因、外部约束与风险，变更历史留在 Git。
+5. 复用必要的权限和凭据保护，不引入复杂审批、逐单确认、重复校验或过度防御性代码。
+6. 验证范围与改动相符。完整功能接通后在家庭服务器集中验证真实业务，不反复模拟或重复调用模型。
+7. 按用户授权提交、推送、部署和联调。文档、原型和只读审查不启动生产流程。部署授权不包含修改生产数据库、扩大交易权限或真实下单。
+8. 交付时核对实际差异，说明用户可见的结果与未验证项。区分原型、已实现、已部署和已取得真实业务回执。

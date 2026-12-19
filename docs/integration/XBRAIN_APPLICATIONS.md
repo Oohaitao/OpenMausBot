@@ -1,3 +1,5 @@
+> **历史参考**　这里保留旧集成关系。个人助手只有 OpenMausBot 一个运行宿主，旧项目不参与新任务编排。 当前开发以[统一重构开发文档](../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # X-Brain 应用目录集成
 
 共享目录提供 `GET /api/integrations/xbrain/applications` 和 `GET /api/integrations/xbrain/applications/framing?id=...&origin=...`。两者使用相同的只读专用 Bearer。配置 `OMB_XBRAIN_CATALOG_GRANT_FILE` 指向仅服务可读的 JSON 文件，字段为 `token`、`sessionId` 和 `botIds`。从现有会话中选择可读取这些 Bot 的客户端会话。目录同时约束于该会话当前的可见性、有效期和 Bot allowlist。

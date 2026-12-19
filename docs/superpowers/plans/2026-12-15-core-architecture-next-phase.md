@@ -1,3 +1,5 @@
+> **历史参考**　旧任务、强制措辞和部署状态仅供历史核查。 当前开发以[统一重构开发文档](../../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # OpenMausBot 下一阶段架构开发完善计划
 
 > 2026-12-15 · 待实施 · 供开发者与执行智能体按依赖执行。沿用[上一阶段开发计划](2026-12-15-core-architecture-implementation.md)与[核心架构整改清单](../../CORE_ARCHITECTURE_REMEDIATION_PLAN.md)。本文安排工作，完成状态与生产证据只写回原清单。N01–N09 是本文工作顺序，不增加原 58 项统计。

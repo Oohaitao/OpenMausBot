@@ -1,3 +1,5 @@
+> **历史参考**　旧任务、强制措辞和部署状态仅供历史核查。 当前开发以[统一重构开发文档](../../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # OpenMausBot 个人生活与交易助手 · 系统架构调整开发计划
 
 > 2026-12-15 · 供开发者与执行智能体使用。可按下列依赖顺序实施，使用 Superpowers 时选用 `superpowers:executing-plans`。下文的操作清单用于指导开发，进度与验收证据统一写回[核心架构整改清单](../../CORE_ARCHITECTURE_REMEDIATION_PLAN.md)。

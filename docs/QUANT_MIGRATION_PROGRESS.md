@@ -1,3 +1,5 @@
+> **历史参考**　旧任务、强制措辞和部署状态仅供历史核查。 当前开发以[统一重构开发文档](AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # OpenMausBot 原生量化模块融合开发进度
 
 > OpenMausBot 源码开发记录。

@@ -1,3 +1,5 @@
+> **历史参考**　旧任务、强制措辞和部署状态仅供历史核查。 当前开发以[统一重构开发文档](../../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # quant-trading-math | wbohui123-sys/blueprint 融合开发计划书
 
 > **OpenMausBot 是个人使用的生活交易助手，简单易用是唯一设计原则。**

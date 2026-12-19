@@ -1,3 +1,5 @@
+> 本次重构按 [AGENTS.md](AGENTS.md) 和 [统一重构开发文档](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md) 独立设计。下文关于旧界面的布局、视觉、角色和交互约定仅用于原有界面的维护。新界面保留通用可用性和无障碍要求。
+
 # OpenMausBot design rules
 
 These are the rules for how OpenMausBot looks, reads and behaves. They cover

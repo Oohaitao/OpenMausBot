@@ -1,3 +1,5 @@
+> **历史参考**　旧任务、强制措辞和部署状态仅供历史核查。 当前开发以[统一重构开发文档](AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # OpenMausBot S09 Antigravity 统一记忆线开发进度
 
 > 对应任务书：[docs/QUANT_MIGRATION_PARALLEL_TASKS.md](./QUANT_MIGRATION_PARALLEL_TASKS.md) 第 9.1 节与第 9.3 节。

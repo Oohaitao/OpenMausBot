@@ -1,6 +1,27 @@
-<div align="center">
-
 # OpenMausBot
+
+**个人自用的 AI 原生投资与生活助手。简单易用是唯一的产品原则。**
+
+用户交代一次目标，智能体自主安排研究、跟进变化并交回结果。Telegram 用于日常交办与纠正，Web 用于查看原始证据、管理委托和核对回执。
+
+### 开发从这里开始
+
+1. 阅读 [AGENTS.md](AGENTS.md) 和 [统一重构开发文档](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)。本仓库的开发基准是 [Oohaitao/OpenMausBot 的 main 分支](https://github.com/Oohaitao/OpenMausBot)。
+2. 先看[原生能力审查](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s02)、[架构分工](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s04)和[旧代码退出条件](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s20)，再按[实施清单](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s22)及[集中验收](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s23)推进。旧任务书和历史部署记录只用于查证。
+3. [查看交互原型](docs/design/openmausbot-investment.html)或[阅读试用说明](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s18)。原型仍待评审，示例没有接入账户或生产调度。
+
+| 已确定的方向 | 开发时注意 |
+|---|---|
+| 保留 OpenMausBot 运行宿主，重写投资交易业务 | 生活、工作、学习共用长期委托和任务接续。投资负责人可在策略目录为空时主动研究，独立风控与保护继续运行 |
+| [模型推理](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s06)与 [CLI 执行](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s07)独立 | GPT、Grok 通过第三方 API 推理。Codex CLI 和 Grok Build CLI 仅承担单独委派的工作，路由改造待实施 |
+| [GBrain 专用 GPU 与新记忆](docs/AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md#s08) | 历史记忆已清空。不要自动回填旧记录。Blueprint 提供分工与复用方法，quant-trading-math 提供可复算的数学研究能力 |
+
+以下保留上游宿主的安装和技术资料。功能描述、默认驱动和发行版本不代表本仓库的改造要求或实际交付状态。
+
+<details>
+<summary>展开上游宿主说明及安装参考</summary>
+
+<div align="center">
 
 **The open-source Grok Bot alternative: your own team of AI bots, in a chat app.**
 
@@ -544,6 +565,8 @@ server**. The short path for each install method (npx, Docker, a service) is
 at the top of [docs/self-hosting.md](docs/self-hosting.md); a server from
 scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
+</details>
+
 ## License
 
 [Apache License 2.0](LICENSE) © 2026 Milind Soni and OpenMausBot contributors,
@@ -564,7 +587,3 @@ used under the MIT License; its license and our changes are in
 OpenMausBot is an independent, open-source project inspired by Grok Bot. It is
 not affiliated with, endorsed by, or associated with xAI; "Grok" is a trademark
 of its respective owner.
-
-## Personal integration development baseline
-
-For Alpha-X / X-Brain / GBrain integration, the sole development repository is [Oohaitao/OpenMausBot](https://github.com/Oohaitao/OpenMausBot), branch `main`. Fetch the latest fork `origin/main` before implementation; use `milind-soni/OpenMausBot` only as `upstream` for synchronization and official release references. See [integration development baseline](docs/integration/DEVELOPMENT_BASELINE.md). Do not mistake the upstream-sync anchor for the deployed version or a permanent version pin.

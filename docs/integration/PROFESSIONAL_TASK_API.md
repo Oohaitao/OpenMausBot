@@ -1,3 +1,5 @@
+> **历史参考**　此处仅描述既有调用协议。推理服务和 CLI 执行独立，旧岗位绑定不约束重构。 当前开发以[统一重构开发文档](../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)为准。
+
 # Professional task API v1
 
 Development repository: Oohaitao/OpenMausBot main. The normal Bot API remains unchanged. Alpha-X uses the professional endpoint for one independent structured inference turn and executes any returned typed business action itself; no business tools or trading permissions are granted to the Bot API caller.
