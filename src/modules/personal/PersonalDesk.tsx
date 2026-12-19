@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChartCandlestick, Settings2 } from "lucide-react";
-import type { Desk, Mandate, MarketContext } from "../../../shared/agency";
+import type { Desk, Mandate, MarketContext, Summary } from "../../../shared/agency";
 import { get, Sheet } from "./common";
 import { Defaults, Edit } from "./Edit";
 import { Details } from "./Details";
@@ -14,7 +14,7 @@ export function PersonalDesk() {
   const [route,setRoute]=useState(location.hash.slice(1)||"home");
   const [desk,show]=useState<Desk>(),[m,display]=useState<Mandate>();
   const [error,fail]=useState(""),[busy,setBusy]=useState(false);
-  const [draft,prepare]=useState<{goal:string;domain:"investment";market:MarketContext}|undefined>();
+  const [draft,prepare]=useState<{goal:string;domain:"investment";market:MarketContext;existing?:Summary}|undefined>();
   const [sheet,open]=useState<"create"|"edit"|"once"|"settings">();
   const [refresh,update]=useState(0);
   const [key,view]=route.split("/");
@@ -52,7 +52,10 @@ export function PersonalDesk() {
     } catch(e){fail(e instanceof Error?e.message:"未能提交，请稍后再试");}
     finally {setBusy(false);}
   }
-  function create(goal:string,market:MarketContext) {prepare({goal,market,domain:"investment"});open("create");}
+  function create(goal:string,market:MarketContext,existing?:Summary) {
+    prepare({goal,market,domain:"investment",existing});
+    open(existing?"once":"create");
+  }
   const act=(data:Record<string,unknown>)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version,...data});
   const errorBox=error && <div className="om-alert" role="alert">{error}<button onClick={()=>{fail("");update(n=>n+1);}}>重新读取</button></div>;
   return <div className="om-desk tx" lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
@@ -65,7 +68,7 @@ export function PersonalDesk() {
   <main id="desk-content" tabIndex={-1}>{!sheet && errorBox}
     {!desk && !error && <p role="status">读取账户目录…</p>}
     {desk && (home?<Trading desk={desk} create={create}/>:journal?<Journal route={route} desk={desk}/>:lab?<Laboratory route={route}/>:
-      record?<Details key={record.id} m={record} desk={desk} viewId={view} busy={busy} edit={once=>open(once?"once":"edit")} act={act}/>:null)}
+      record?<Details key={record.id} m={record} desk={desk} viewId={view} busy={busy} edit={once=>{prepare(undefined);open(once?"once":"edit");}} act={act}/>:null)}
     <footer>OpenMausBot　·　个人投资系统　 /　时间 UTC+8　 /　投资观察不下单</footer>
   </main>
   {sheet && desk && <Sheet title={{settings:"投资设置",create:"设置研究范围",edit:"修订委托",once:"仅本次复核"}[sheet]} close={()=>{open(undefined);fail("");}}>
@@ -75,6 +78,11 @@ export function PersonalDesk() {
         if(sheet==="create"){
           const result=await send<{id:string}>("mandates",data);
           if(result)location.hash=result.id;
+        } else if(sheet==="once" && draft?.existing) {
+          const target=draft.existing;
+          const result=await send("mandates/"+target.id+"/action",{action:"ask",text:data.text,
+            context:data.profile.market,view:target.latest?.id,version:target.current.version,override:data.override});
+          if(result)location.hash=target.id;
         } else await act(sheet==="once"?{action:"ask",text:data.text,context:data.profile.market,view,override:data.override}:
           {action:"revise",text:data.text,profile:data.profile,override:data.override});
       }}/>}

@@ -16,7 +16,7 @@
 .om-desk p {color:var(--muted);white-space:pre-wrap;line-height:1.8;margin-block:6px}
 .om-desk strong {font-weight:600}
 .om-desk small,.om-desk time {color:var(--muted);font-size:13px;line-height:1.55}
-.om-desk svg:not(.om-scene,.om-series svg) {display:inline-block;flex-shrink:0;width:18px;height:18px;vertical-align:-4px;stroke-width:1.8}
+.om-desk svg:not(.om-scene,.om-series svg,.tx-chart) {display:inline-block;flex-shrink:0;width:18px;height:18px;vertical-align:-4px;stroke-width:1.8}
 .om-desk :is(small,h3)>svg {margin-right:8px}
 .om-desk a {text-decoration:none;color:var(--pine)}
 .om-desk a:not([class]):hover {text-decoration:underline;text-underline-offset:4px}

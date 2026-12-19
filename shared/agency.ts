@@ -170,7 +170,7 @@ export type Mandate = {
   delivery?: { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
 };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
-  { current: Change; latest?: Report; active?: Work; questions: number; tasks: number };
+  { current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
 export type Bar = { t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Observation = {
   id: string; as_of: number; fetched_at: number; scope: MarketContext;

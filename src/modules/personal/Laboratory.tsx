@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Search } from "lucide-react";
-import type { Study } from "../../../shared/agency";
+import type { Outcome, Study } from "../../../shared/agency";
 import { get, kind, Pages, Raw, Sheet, stamp, state } from "./common";
-import { Research } from "./Evidence";
+import { OutcomeDetails, Research } from "./Evidence";
 
+const filters:Record<string,string[]>={
+  values:["OBSERVED_DATABASE_WRITE","RECONSTRUCTED_CLOSED_BAR"],
+  definitions:["ACTIVE","INACTIVE"],signals:["ACTIVE","INACTIVE","DELETED"],
+  studies:["reviewed","exploratory"],methods:["reviewed","exploratory"],
+  questions:["pending","done"],outcomes:["MARKET_ONLY","INCOMPLETE"],
+};
 const names:Record<string,string>={
   values:"因子历史值",definitions:"因子定义",signals:"信号定义",triggers:"触发记录",
   studies:"研究实验",reviews:"独立复核",methods:"研究方法版本",outcomes:"到期复盘",questions:"研究与复盘问题",
@@ -18,12 +24,17 @@ function Detail({type,item}:{type:string;item:Row}) {
     {study?<Research study={item.detail as unknown as Study} id={item.mandate!}/>:<>
       <h3>{item.title}</h3><p>{[item.exchange,item.symbol,item.period,item.at && stamp(item.at*1000)].filter(Boolean).join(" · ")}</p>
       {item.available_at && <p>{state(item.status)} · {stamp(item.available_at*1000)} 起可见</p>}
-      <Raw value={item.detail} title="原始数据与来源"/>
+      {type==="outcomes"?<OutcomeDetails value={item.detail as unknown as Outcome}/>:<>
+        {item.value!=null && <p>因子值 · {item.value}</p>}
+        {type==="questions" && <p>{String(item.detail?.disposition??"等待负责人处理")}</p>}
+        {type==="values" && item.exchange && item.symbol && item.period && <p><a href={"#home?"+new URLSearchParams({venue:item.exchange,symbol:item.symbol,period:item.period})}>查看相同市场与周期的当前行情 <ArrowUpRight/></a></p>}
+        <Raw value={item.detail} title="原始数据与来源"/>
+      </>}
     </>}
     {item.mandate && <a href={"#"+item.mandate+(item.view?"/"+item.view:"")}>查看对应投资判断与输入 <ArrowUpRight/></a>}
   </>;
 }
-const empty={q:"",symbol:"",market:"",status:"",start:"",end:""};
+const empty={q:"",symbol:"",market:"",period:"",status:"",start:"",end:""};
 export function Laboratory({route}:{route:string}) {
   const params=new URLSearchParams(route.split("?")[1]);
   const type=params.get("kind")||"values",page=Math.max(1,Number(params.get("page"))||1),selected=params.get("row");
@@ -52,7 +63,11 @@ export function Laboratory({route}:{route:string}) {
     open(undefined);
     if(!selected)return;
     let live=true;
-    void get<Result>(records.has(type)?"records":"lab",{kind:type,row:selected}).then(r=>{if(live)open(r.items[0]);})
+    void get<Result>(records.has(type)?"records":"lab",{kind:type,row:selected}).then(r=>{
+      if(!live)return;
+      if(r.items.length)open(r.items[0]);
+      else setError("未找到这条记录的原件。");
+    })
       .catch(()=>{if(live)setError("原件暂时不可用。");});
     return ()=>{live=false;};
   },[type,selected]);
@@ -76,7 +91,10 @@ export function Laboratory({route}:{route:string}) {
       {type!=="definitions" && type!=="signals" && <label>标的<input name="symbol" defaultValue={saved.symbol} placeholder="如 BTC"/></label>}
       {!["definitions","questions","outcomes"].includes(type) && <label>市场<select name="market" defaultValue={saved.market}>
         <option value="">全部</option><option value="CRYPTO">加密资产</option><option value="US_EQUITY">美股相关</option></select></label>}
-      <label>状态<input name="status" defaultValue={saved.status} placeholder="如 reviewed"/></label>
+      {type==="values" && <label>周期<select name="period" defaultValue={saved.period}>
+        <option value="">全部周期</option>{["1m","3m","5m","15m","1h","4h","1d"].map(v=><option key={v}>{v}</option>)}</select></label>}
+      {filters[type] && <label>状态<select name="status" defaultValue={saved.status}>
+        <option value="">全部状态</option>{filters[type].map(v=><option key={v} value={v}>{type==="questions" && v==="pending"?"待处理":state(v)}</option>)}</select></label>}
       {type!=="definitions" && <><label>开始日期<input name="start" type="date" defaultValue={saved.start}/></label>
       <label>结束日期<input name="end" type="date" defaultValue={saved.end}/></label></>}
       <button className="om-primary" disabled={busy}><Search/>筛选</button>
@@ -89,9 +107,9 @@ export function Laboratory({route}:{route:string}) {
       {rows && rows.items.length>0 && <div className="om-records">
         <div className="om-columns"><span>记录</span><span>市场与标的</span><span>状态或结果</span><span>记录时间</span></div>
         {rows.items.map(r=><button className="om-result" id={"result-"+r.id} data-selected={focus===r.id||selected===r.id} key={r.id} onClick={()=>go({row:r.id})}>
-          <strong>{r.title || names[type]}<small>{r.status?state(r.status):r.id.slice(0,14)}</small></strong>
+          <strong>{r.title || names[type]}<small>{r.status && r.value!=null?state(r.status):r.id.slice(0,12)}</small></strong>
           <span>{[kind(r.market??""),r.exchange,r.symbol,r.period].filter(Boolean).join(" · ") || "—"}</span>
-          <span>{r.value==null?r.status?state(r.status):"—":Number(r.value.toPrecision(7))}</span>
+          <span>{r.value==null?type==="questions" && r.status==="pending"?"待处理":r.status?state(r.status):"—":Number(r.value.toPrecision(7))}</span>
           <time>{r.at?stamp(r.at*1000):"—"}</time><ArrowUpRight/></button>)}
       </div>}
       {rows && <Pages page={page} more={rows.hasMore} turn={n=>go({page:String(n),row:""})}/>}

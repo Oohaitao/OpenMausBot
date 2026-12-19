@@ -44,7 +44,7 @@ export function telegramFailure(error?: Message["tool"]) {
 }
 
 export function telegramThreadLink(account: Account, target: TelegramTarget) {
-  const url = new URL(account.web);
+  const url = new URL("/agents", account.web);
   url.searchParams.set("thread", target.threadId);
   url.searchParams.set("bot", target.agentId ?? target.roomId!);
   return url.href;
@@ -56,6 +56,7 @@ export function telegramOutbox(deps: {
   api(account: Account): TelegramApi | undefined;
   save(): void;
   valid(chat: Chat): boolean;
+  canTrade(account: Account, chat: Chat): boolean;
   userName(): string;
 }) {
   const { store, accounts, save } = deps;
@@ -322,6 +323,9 @@ export function telegramOutbox(deps: {
     writing.add(account);
     try {
       try {
+        if (row.recordRef?.startsWith("mandate/") && !deps.canTrade(account, chat)) {
+          throw new TelegramError("该会话已不可投递，请重新选择投资回执的接收位置。");
+        }
         const sender = senderApi(account, row, api);
         const snapshot = { ...row };
         row.status = "sending";

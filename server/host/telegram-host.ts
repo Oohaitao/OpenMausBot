@@ -3,7 +3,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { sameTelegramChat, type TelegramAction, type TelegramState, type TelegramStatus } from "../../shared/telegram.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
-import { telegramApi, TelegramError, telegramProblem, telegramToken, type TelegramApi, type TelegramUpdate } from "../telegram-api.ts";
+import { telegramApi, telegramCanSend, TelegramError, telegramProblem, telegramToken, type TelegramApi, type TelegramUpdate } from "../telegram-api.ts";
 import { telegramOutbox } from "../telegram-outbox.ts";
 import { telegramStore, type Account } from "../telegram-store.ts";
 import { telegramInbox, type TelegramTasks } from "./telegram-inbox.ts";
@@ -17,7 +17,8 @@ export function createTelegramHost(deps: TelegramTasks & {
 }) {
   const disk = telegramStore(deps.dataDir);
   const accounts: Account[] = [];
-  const running = new Map<Account, { abort: AbortController; api: TelegramApi; state: TelegramState; error?: string }>();
+  type Connection = { abort: AbortController; api: TelegramApi; state: TelegramState; error?: string; blocked: Set<number> };
+  const running = new Map<Account, Connection>();
   let storageError: string | undefined, started = false;
   try { accounts.push(...disk.load()); } catch {
     storageError = "无法读取 Telegram 连接。请检查服务数据目录中的加密文件和密钥。";
@@ -42,25 +43,31 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
   }
 
+  function valid(chat: Account["chats"][number]) {
+    const t = chat.target;
+    if (!t) return false;
+    if (t.roomId) {
+      const task = deps.store.groupTaskByThread(t.roomId, t.threadId);
+      return !!task && !task.archivedAt && !deps.store.group(t.roomId)?.dm;
+    }
+    const bot = t.agentId && deps.store.bot(t.agentId);
+    const task = bot && deps.store.taskByThread(bot.id, t.threadId);
+    return !!bot && !bot.hidden && !bot.movedTo && !bot.home && !!task && !task.archivedAt && !task.outside && !task.professionalTask;
+  }
+
+  function canTrade(account: Account, chat: Account["chats"][number]) {
+    if (!account.enabled || !account.ownerId || account.managedBy || running.get(account)?.blocked.has(chat.chatId)) return false;
+    return chat.group ? !!chat.trade || valid(chat) : chat.chatId === account.ownerId;
+  }
+
   const out = telegramOutbox({
-    store: deps.store, accounts, save, userName: deps.userName,
+    store: deps.store, accounts, save, userName: deps.userName, valid, canTrade,
     api(a) {
       const live = running.get(a);
       return live && (live.state === "online" || live.state === "retrying") ? live.api : undefined;
     },
-    valid(chat) {
-      const t = chat.target;
-      if (!t) return false;
-      if (t.roomId) {
-        const task = deps.store.groupTaskByThread(t.roomId, t.threadId);
-        return !!task && !task.archivedAt && !deps.store.group(t.roomId)?.dm;
-      }
-      const bot = t.agentId && deps.store.bot(t.agentId);
-      const task = bot && deps.store.taskByThread(bot.id, t.threadId);
-      return !!bot && !bot.hidden && !bot.movedTo && !bot.home && !!task && !task.archivedAt && !task.outside && !task.professionalTask;
-    },
   });
-  const inbox = telegramInbox(deps, accounts, out, save);
+  const inbox = telegramInbox(deps, accounts, out, save, canTrade);
 
   function pause(account: Account) {
     running.get(account)?.abort.abort();
@@ -91,7 +98,7 @@ export function createTelegramHost(deps: TelegramTasks & {
     if (!started || !account.enabled || running.has(account) || storageError || !deps.available()) return;
     const abort = new AbortController();
     const api = telegramApi(account.token, abort.signal, deps.request);
-    const live: { abort: AbortController; api: TelegramApi; state: TelegramState; error?: string } = { abort, api, state: "connecting" };
+    const live: Connection = { abort, api, state: "connecting", blocked: new Set() };
     running.set(account, live);
     let delay = 1000, verified = false;
     while (!abort.signal.aborted) {
@@ -100,6 +107,14 @@ export function createTelegramHost(deps: TelegramTasks & {
           const me = await api.verify();
           if (abort.signal.aborted) break;
           if (me.id !== account.id) throw new TelegramError("Bot 身份不匹配。", 401);
+          if (!account.managedBy) {
+            // 同一群所有话题共用一次成员检查，之后由 my_chat_member 实时更新。
+            const groups = new Set(account.chats.filter(chat => chat.group).map(chat => chat.chatId));
+            await Promise.all([...groups].map(async id => {
+              if (await api.canSend(id, me.id) === false) live.blocked.add(id);
+            }));
+            if (abort.signal.aborted) break;
+          }
           account.username = me.username;
           verified = true;
           live.state = "online";
@@ -120,10 +135,13 @@ export function createTelegramHost(deps: TelegramTasks & {
               const owner = account.chats.find(c => !c.group && c.chatId === account.ownerId);
               if (owner) out.note(account, owner, "managed-" + update.update_id, "成员账号连接失败。" + telegramProblem(error));
             }
-          } else if (update.my_chat_member && account.managedBy) {
+          } else if (update.my_chat_member) {
             const { chat, new_chat_member: member } = update.my_chat_member;
-            const joined = ["member", "administrator", "creator"].includes(member.status) || member.is_member;
-            if (chat.id < 0) {
+            const joined = telegramCanSend(member);
+            if (!account.managedBy) {
+              if (joined) live.blocked.delete(chat.id);
+              else live.blocked.add(chat.id);
+            } else if (chat.id < 0) {
               account.memberChats = (account.memberChats ?? []).filter(id => id !== chat.id);
               if (joined) account.memberChats.push(chat.id);
             }
@@ -277,16 +295,17 @@ export function createTelegramHost(deps: TelegramTasks & {
       a.chats.some(c => c.notify && c.target?.threadId === threadId));
   }
   function channels(): Topic[] {
-    return accounts.filter(a=>a.enabled && a.ownerId && !a.managedBy).flatMap(a=>
-      a.chats.filter(c=>c.trade || (!c.group && c.chatId===a.ownerId))
+    return accounts.flatMap(a=>
+      a.chats.filter(c=>canTrade(a,c))
         .map(c=>({account:a.id,chat:c.chatId,topic:c.topicId,title:c.title})));
   }
   function mandateNotice(topic:Topic,key:string,ref:string,line?:string) {
     const a=accounts.find(item=>item.id===topic.account && item.enabled && item.ownerId);
     const chat=a?.chats.find(c=>c.chatId===topic.chat && c.topicId===topic.topic);
-    if(!a || !chat)return;
+    if(!a || !chat)return line ? {status:"failed"} : undefined;
     let delivery=a.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
     if(!delivery && line) {
+      if(!canTrade(a,chat))return {status:"failed"};
       const link=new URL("/trade",a.web);
       link.hash=ref;
       delivery=out.note(a,chat,key,line,link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);

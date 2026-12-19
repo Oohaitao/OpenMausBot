@@ -195,10 +195,10 @@ export function SidebarFooterNav({
       />
       <NavRow
         id="mandates"
-        label="个人工作台"
+        label="交易概览"
         iconsOnly={iconsOnly || toolbar}
         icon={(active) => <NotebookTabs size={iconSize} className={tone(active)} aria-hidden="true" />}
-        onClick={() => location.assign("/")}
+        onClick={() => location.assign("/trade")}
       />
       {hasTeam && (
         <NavRow

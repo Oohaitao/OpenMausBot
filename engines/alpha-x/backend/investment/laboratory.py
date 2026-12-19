@@ -52,6 +52,9 @@ def laboratory(owner, query):
     if query.kind == "values":
         table, title, venue = "factor_values r", "r.factor_name", "r.exchange"
         market, stamp, order = "'CRYPTO'", _CLOSED, "r.id DESC"
+        if query.period:
+            conditions.append("r.period=:period")
+            params["period"] = query.period
         conditions.extend([f"{_CLOSED} <= :cutoff",
                            f"(({_ONLINE} AND {_OBSERVED} <= :cutoff) OR ({_REPLAY} AND {_RECONSTRUCTED} <= :cutoff))"])
         online = f"({_ONLINE} AND {_OBSERVED} <= :cutoff)"

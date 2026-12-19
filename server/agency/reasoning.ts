@@ -54,8 +54,13 @@ export function validWake(next: Condition, observation?: Observation) {
 export function factsForAgent(o: Observation) {
   const refs: Record<string, unknown> = {};
   // Expose balances and market coverage, not exchange order identifiers.
-  const { orders, ...balance } = o.portfolio;
-  refs.capital = { ...balance, outstanding:orders?.length, observed:o.as_of };
+  const { orders, accounts, ...balance } = o.portfolio;
+  const pending = orders?.map(item => {
+    const {venue_symbol, side, position_side, quantity, order_type, price, trigger_price,
+      price_kind, reduce_only, close_position, observed_at} = item as Record<string,unknown>;
+    return {venue_symbol,side,position_side,quantity,order_type,price,trigger_price,price_kind,reduce_only,close_position,observed_at};
+  });
+  refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
   for (const [index, item] of o.instruments.entries()) {
     const {product, data, ...meta} = item;
     refs["product"+index] = {product, ...meta};
@@ -113,7 +118,7 @@ use 可为 adopt、reject、cite。next.kind 为 time(带 at)、input(等本人�
 
 export const investmentGuide = `
 投资采用观察模式。你决定研究方向、资产、目标敞口和是否行动。策略和因子是可选证据。账户事实以 capital 为准。不能给出交易指令。
-当前 available 只是目录，shown 才是提供给你的内容。先确认资金与产品类型，区分合约、现货及股票。币种不可自行等同。需要更多时用 {"kind":"read","refs":["0.book"],"reason":"用途"}。
+当前 available 只是目录，shown 才是提供给你的内容。先确认资金与产品类型，区分合约、现货及股票。币种不可自行等同。pending 是在途挂单，不算成交；双向持仓不能按净额推断已平仓。需要更多时用 {"kind":"read","refs":["0.book"],"reason":"用途"}。
 K 线收盘时间直接引用 closedUTC，不能凭数字猜测时间。引用历史收益优先用研究工具核对。经验仅是参考材料，明确说明采纳、拒绝或不适用的理由。\n可提出自主研究 {"kind":"study","question":"可验证的问题","product":"完整产品 id","method":"drift","horizon":1,"review":true}。drift 比较持有收益，momentum 顺上一段方向，reversal 做相反方向，horizon 为正整数根。必要时 review=true 由看不到原观点的独立复核者评议。留出期和复核意见不等于独立未来证据。资金费结算缺失不能宣称净盈利。
 若有目标，请先测算 {"kind":"measure","targets":[{"product":"完整产品 id","weight":0.05,"stop":价格,"max_risk":0.005,"exit":"退出条件"}],"expiresAt":"未来时间"}，weight 是有符号目标净值比例，0 为退出，缺失不是零。
 报告 action 选择 propose(明确目标并附同格式 targets 和 expiresAt)、hold(维持)、wait(主动等待)、unresolved(材料不足)。必须说明反证、取舍和复审条件，引用真实 refs 或返回任务 id，不用文件名、产品名或自己发明的标签。若风控退回，按冲突重议，不能静默截仓。

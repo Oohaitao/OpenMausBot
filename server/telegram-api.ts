@@ -14,11 +14,18 @@ const message = z.object({
 export type TelegramMessage = z.infer<typeof message>;
 export type TelegramButtons = ({ text: string; callback_data: string } | { text: string; url: string })[][];
 const callback = z.object({ id: z.string(), from: person, data: z.string(), message });
+const membership = z.object({
+  status: z.enum(["creator", "administrator", "member", "restricted", "left", "kicked"]),
+  is_member: z.boolean().optional(), can_send_messages: z.boolean().optional(),
+});
+export function telegramCanSend(member: z.infer<typeof membership>) {
+  return member.status !== "left" && member.status !== "kicked" && member.is_member !== false && member.can_send_messages !== false;
+}
 const update = z.object({
   managed_bot: z.object({ user: person, bot: person }).optional().catch(undefined),
   my_chat_member: z.object({
     chat: z.object({ id: z.number().int() }),
-    new_chat_member: z.object({ status: z.string(), is_member: z.boolean().optional() }),
+    new_chat_member: membership,
   }).optional().catch(undefined),
   update_id: z.number().int(),
   callback_query: callback.optional().catch(undefined),
@@ -98,6 +105,15 @@ export function telegramApi(token: string, signal: AbortSignal, request = fetch)
         throw new TelegramError("已有 webhook，未修改原配置。解除冲突后再连接。", 409);
       }
       return bot;
+    },
+    async canSend(chatId: number, botId: number) {
+      try {
+        const member = await call("getChatMember", { chat_id: chatId, user_id: botId }, 5000);
+        return telegramCanSend(membership.parse(member));
+      } catch (error) {
+        // 被踢出群时 Bot API 可能只返回 403。超时和限流不代表已经离群。
+        return error instanceof TelegramError && error.code === 403 ? false : undefined;
+      }
     },
     async managedToken(userId: number) {
       return telegramToken.parse(await call("getManagedBotToken", { user_id: userId }));

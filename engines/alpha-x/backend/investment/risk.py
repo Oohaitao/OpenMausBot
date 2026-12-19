@@ -6,6 +6,20 @@ from services.trading_plans.portfolio_risk import available_entry_margin, check_
 from services.trading_risk_policy import RiskLimits, runtime_policy
 
 
+def _position_legs(account, product):
+    long = short = D(0)
+    for row in account["positions"]:
+        if row.get("venue", account["venue"]) != product["venue"] or row["venue_symbol"] != product["symbol"]:
+            continue
+        amount = D(row["quantity"])
+        side = row.get("position_side")
+        if side == "SHORT" or (side != "LONG" and amount < 0):
+            short += abs(amount)
+        else:
+            long += abs(amount)
+    return long, short
+
+
 def assess(snapshot, request):
     now = int(time())
     account = snapshot["portfolio"]
@@ -23,6 +37,13 @@ def assess(snapshot, request):
         blockers.append("POSITION_PROTECTION_UNVERIFIED")
     if account.get("orders"):
         blockers.append("PENDING_ORDERS_NEED_RECONCILIATION")
+    if account["status"] == "AVAILABLE" and (account.get("positions") is None or account.get("orders") is None):
+        blockers.append("EXPOSURE_READ_INCOMPLETE")
+    # No cash verdict or headroom estimate without a complete, current balance.
+    capital_known = account["status"] == "AVAILABLE" and "CAPITAL_STALE" not in blockers and all(
+        account.get("venue_reported_" + field) is not None for field in ("equity", "available", "margin"))
+    if not capital_known and account["status"] == "AVAILABLE" and "CAPITAL_STALE" not in blockers:
+        blockers.append("CAPITAL_INCOMPLETE")
     equity = D(account.get("venue_reported_equity") or "0")
     available = D(account.get("venue_reported_available") or "0")
     margin = D(account.get("venue_reported_margin") or "0")
@@ -32,22 +53,28 @@ def assess(snapshot, request):
         entry_limit=equity * D(str(limits.margin_per_entry)), total_ratio=limits.margin_total)
     if equity <= 0 and account["status"] not in ("MISSING", "UNAVAILABLE"):
         blockers.append("EQUITY_UNAVAILABLE")
-    if cash < 0:
+    if capital_known and cash < 0:
         blockers.append("CASH_RESERVE_DEFICIT")
     report = dict(mode="OBSERVATION", snapshot_id=snapshot["id"], at=now, pool=account["pool"],
         actual_status=account["status"], actual_equity_usd=account.get("venue_reported_equity"),
         available_usd=account.get("venue_reported_available"), initial_margin_usd=account.get("venue_reported_margin"),
-        reserve_usd=str(reserve) if equity>0 else None, headroom_usd=str(room) if equity>0 else None,
+        reserve_usd=str(reserve) if equity>0 else None, headroom_usd=str(room) if capital_known and equity>0 else None,
         reserve_fraction=request.reserve, reserve_min_usd=request.reserve_usd,
-        cash_shortfall_usd=str(max(D(0), -cash)) if equity>0 else None,
+        cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
-        execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers)
+        execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None)
     if not request.targets:
         report["status"] = "NO_INTENT"
         return report
     if request.expires_at is None:
         blockers.append("INTENT_EXPIRY_REQUIRED")
     products = {x["product"]["id"]: x for x in snapshot["instruments"]}
+    cost_rate = None
+    if scope.get("feeBps") is None or scope.get("slippageBps") is None:
+        blockers.append("COSTS_INCOMPLETE")
+    else:
+        cost_rate = (D(str(scope["feeBps"])) + D(str(scope["slippageBps"]))) / 10000
     reservations = []
     used = set()
     for target in request.targets:
@@ -59,10 +86,25 @@ def assess(snapshot, request):
         bars = item["data"].get("bars", [])
         fx = item["fx"]
         result = dict(product=target.product, weight=target.weight, stop_price=target.stop,
-                      max_risk_fraction=target.max_risk, exit=target.exit, quantity_delta=None)
+                      max_risk_fraction=target.max_risk, exit=target.exit, quantity_delta=None,
+                      actual_quantity=None, long_quantity=None, short_quantity=None, gross_quantity=None,
+                      trade_side=None, turnover_usd=None, estimated_trade_cost_usd=None,
+                      stress_up_20_usd=None, stress_down_20_usd=None, incremental_margin_usd=None)
         report["adjustments"].append(result)
         if product["venue"] != account.get("venue"):
             blockers.append("DIFFERENT_VENUE")
+            continue
+        if not capital_known or account.get("positions") is None:
+            continue
+        long, short = _position_legs(account, product)
+        held = long - short
+        result.update(actual_quantity=str(held), long_quantity=str(long), short_quantity=str(short),
+                      gross_quantity=str(long + short))
+        if long and short:
+            blockers.append("HEDGE_LEGS_NEED_RECONCILIATION")
+        outstanding = account.get("orders") is None or "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" in blockers or any(
+            row.get("venue", account["venue"]) == product["venue"] and row["venue_symbol"] == product["symbol"]
+            for row in account["orders"])
         if not bars or not 0 <= now - bars[-1]["close_at"] <= scope["interval"] + 120:
             blockers.append("PRICE_MISSING_OR_STALE")
             continue
@@ -80,30 +122,37 @@ def assess(snapshot, request):
         unit = multiplier*rate
         notional = equity * D(str(target.weight))
         size = notional / (price*unit)
-        held = sum((D(p["quantity"]) for p in account.get("positions", []) if p["venue_symbol"] == product["symbol"]), D(0))
-        # The read endpoint has absolute remaining order sizes, not signed confirmed deltas.
-        # Never subtract an unknown reservation twice.
-        outstanding = any(o["venue_symbol"] == product["symbol"] for o in account.get("orders", []))
-        delta = None if outstanding else size-held
+        proposed_margin = abs(notional)/policy.leverage_cap
         result.update(price=str(price), quote=product["currency"], estimate_quantity=str(size),
-                      quantity_delta=str(delta) if delta is not None else None, actual_quantity=str(held),
-                      notional_usd=str(notional), stress_down_20_usd=str(-notional*D(".2")))
+                      notional_usd=str(notional), estimated_margin_usd=str(proposed_margin),
+                      stress_down_20_usd=str(-notional*D(".2")), stress_up_20_usd=str(notional*D(".2")))
+        # An open order is not a fill. A net target cannot specify how to unwind two opposite legs.
+        if outstanding or (long and short):
+            continue
+        delta = size - held
+        turnover = abs(delta * price * unit)
+        # Never credit a future margin release. On a reversal, reserve the whole new leg.
+        added = abs(size) if size * held < 0 else max(D(0), abs(size) - abs(held))
+        incremental = added * price * unit / policy.leverage_cap
+        result.update(quantity_delta=str(delta), trade_side="BUY" if delta > 0 else "SELL" if delta < 0 else "NONE",
+                      turnover_usd=str(turnover), incremental_margin_usd=str(incremental),
+                      estimated_trade_cost_usd=str(turnover * cost_rate) if cost_rate is not None else None)
         if target.weight != 0 and (not target.stop or target.max_risk is None or not target.exit.strip()):
             blockers.append("LOSS_BOUND_OR_EXIT_MISSING")
             continue
         stop = D(str(target.stop or price))
         loss = abs(price-stop)*unit*abs(size)
-        proposed_margin = abs(notional)/policy.leverage_cap
         if size and ((price-stop)*size <= 0 or abs(price-stop)/price < D(str(limits.stop_min))):
             blockers.append("STOP_DIRECTION_OR_DISTANCE_INVALID")
         if loss > min(equity * D(str(target.max_risk or 0)), proposed_margin * D(str(limits.stop_risk))):
             blockers.append("AI_OR_ACCOUNT_LOSS_LIMIT")
-        if proposed_margin > room:
+        if incremental > room:
             blockers.append("ENTRY_MARGIN_LIMIT")
-        result.update(stress_at_stop_usd=str(loss), estimated_margin_usd=str(proposed_margin))
+        result.update(stress_at_stop_usd=str(loss))
         reservations.append(dict(symbol=product["symbol"], quantity=size, reference_price=price*unit,
-                                 stop_loss=stop*unit, margin=proposed_margin))
-    if reservations:
+                                 stop_loss=stop*unit, margin=incremental))
+    if len(reservations) == len(request.targets):
+        report["limits_scope"] = "TARGETS_ONLY"
         total = sum(r["margin"] for r in reservations)
         if total > cash:
             blockers.append("CASH_RESERVE_CONFLICT")
@@ -112,13 +161,11 @@ def assess(snapshot, request):
                                             reservations=reservations[:-1], proposed=reservations[-1])
         except ValueError as error:
             blockers.append(str(error))
-    if scope.get("feeBps") is None or scope.get("slippageBps") is None:
-        blockers.append("COSTS_INCOMPLETE")
-    elif len(reservations) == len(request.targets):
-        expense = sum(abs(r["quantity"]*r["reference_price"]) for r in reservations) * D(str(
-            scope["feeBps"]+scope["slippageBps"])) / 10000
+    if all(row["estimated_trade_cost_usd"] is not None for row in report["adjustments"]):
+        expense = sum(D(row["estimated_trade_cost_usd"]) for row in report["adjustments"])
+        report["estimated_trade_cost_usd"] = str(expense)
         report["estimated_entry_cost_usd"] = str(expense)
-        if expense + sum(r["margin"] for r in reservations) > cash:
+        if expense + sum(D(row["incremental_margin_usd"]) for row in report["adjustments"]) > cash:
             blockers.append("CASH_AFTER_COSTS")
     report["blockers"] = list(dict.fromkeys(blockers))
     report["status"] = "RECONSIDER" if blockers else "OBSERVATION_WITHIN_LIMITS"

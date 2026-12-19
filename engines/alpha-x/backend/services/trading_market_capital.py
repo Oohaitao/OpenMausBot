@@ -50,11 +50,18 @@ def native_position(venue,symbol,quantity,mark,observed_at,*,dex=None):
             'mark_price':None if mark is None else str(decimal(mark)),'observed_at':observed_at}
 
 
-def native_order(venue,symbol,order_id,quantity,price,reduce_only,*,dex=None,price_kind='LIMIT',order_scope='REGULAR'):
+def native_order(venue,symbol,order_id,quantity,price,reduce_only,*,dex=None,price_kind='LIMIT',order_scope='REGULAR',
+                 side=None,position_side=None,order_type=None,trigger_price=None,close_position=None):
+    close=close_position in (True,'true') if close_position is not None else None
+    # A close-all trigger has no fixed quantity. Zero is also a venue sentinel for an unset price.
+    limit=decimal(price) if price not in (None,'') else None
+    trigger=decimal(trigger_price) if trigger_price not in (None,'') else None
     return {'venue':venue,'venue_symbol':symbol,'dex':dex,'order_id':str(order_id),
-            'quantity':str(decimal(quantity)) if quantity is not None else None,
-            'price':str(decimal(price)) if price is not None else None,
-            'reduce_only':reduce_only is True,'price_kind':price_kind,'order_scope':order_scope,'observed_at':int(time())}
+            'quantity':None if close else optional_decimal(quantity),
+            'price':str(limit) if limit and limit>0 else None,
+            'trigger_price':str(trigger) if trigger and trigger>0 else None,
+            'side':side,'position_side':position_side,'order_type':order_type,'close_position':close,
+            'reduce_only':reduce_only in (True,'true'),'price_kind':price_kind,'order_scope':order_scope,'observed_at':int(time())}
 
 
 def optional_decimal(value):
@@ -235,6 +242,17 @@ def observed_physical_capital(identities,now):
             'coverage_complete':False,'available_usd':None,'orders_authorized':False}
 
 
+def _um_pnl_by_currency(positions):
+    totals={}
+    for position in positions:
+        currency=position['pnl_currency']
+        pnl=position['venue_reported_unrealized_pnl']
+        if currency is None or pnl is None:
+            return None
+        totals[currency]=totals.get(currency,decimal(0))+decimal(pnl)
+    return {currency:str(value) for currency,value in totals.items()} or None
+
+
 def observe_binance(wallet):
     get=_binance_reader(wallet,synchronize=True)
     account=get(BINANCE_PORTFOLIO_URL+'/papi/v1/account')
@@ -250,18 +268,24 @@ def observe_binance(wallet):
                               'venue_reported_notional':optional_decimal(row.get('notional')),
                               'venue_reported_unrealized_pnl':optional_decimal(row.get('unRealizedProfit')),
                               'venue_reported_margin':optional_decimal(row.get('initialMargin')),
-                              'pnl_currency':'USDT' if row['symbol'].endswith('USDT') else None})
+                              'pnl_currency':next((c for c in ('USDT','USDC') if row['symbol'].endswith(c)),None)})
     orders=[]
     for row in get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/openOrders'):
         remaining=max(decimal(0),decimal(row['origQty'])-decimal(row.get('executedQty','0')))
         orders.append(native_order('binance',row['symbol'],row['orderId'],remaining,row.get('price'),row.get('reduceOnly'),
+            side=row.get('side'),position_side=row.get('positionSide'),order_type=row.get('type'),
+            trigger_price=row.get('stopPrice'),close_position=row.get('closePosition'),
             price_kind='LIMIT' if row.get('type')=='LIMIT' else 'OTHER'))
     errors=[]
     try:
         reply=get(BINANCE_PORTFOLIO_URL+'/papi/v1/um/algo/openAlgoOrders')
         for row in reply['orders'] if isinstance(reply,dict) else reply:
             orders.append(native_order('binance',row['symbol'],row['algoId'],row.get('quantity'),
-                                       row.get('price') or row.get('triggerPrice'),row.get('reduceOnly'),
+                                       row.get('price'),row.get('reduceOnly'),
+                                       side=row.get('side'),position_side=row.get('positionSide'),
+                                       order_type=row.get('orderType') or row.get('type'),
+                                       trigger_price=row.get('triggerPrice') or row.get('stopPrice'),
+                                       close_position=row.get('closePosition'),
                                        price_kind='CONDITIONAL',order_scope='ALGO'))
     except (RequestException,ValueError,KeyError,TypeError):
         errors.append('BINANCE_UM_ALGO_ORDERS_UNAVAILABLE')
@@ -270,6 +294,7 @@ def observe_binance(wallet):
     return {'balance_scope':'BINANCE_PORTFOLIO_MARGIN_ACCOUNT',
             **balance,
             'positions':positions,'orders':orders,'position_scope':'BINANCE_UM',
+            'um_unrealized_pnl_by_currency':_um_pnl_by_currency(positions),
             'coverage_complete':False,'blockers':['SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED',*errors]}
 
 

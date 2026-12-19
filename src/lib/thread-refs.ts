@@ -130,6 +130,7 @@ export function threadWebRefUrl(ref: { botId: string; threadId: string }, base: 
   try {
     const url = new URL(base);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+    if (url.pathname === "/") url.pathname = "/agents";
     url.search = "";
     url.hash = "";
     url.searchParams.set("thread", ref.threadId);

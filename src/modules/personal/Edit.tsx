@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
-import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source } from "../../../shared/agency";
+import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
 import { sources } from "../../../shared/agency";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, kind, labels } from "./common";
@@ -69,14 +69,14 @@ function Context({data,update,locked}:{data:MarketContext;update:(c:MarketContex
   </fieldset>;
 }
 
-export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain;market?:MarketContext};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
+export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain;market?:MarketContext;existing?:Summary};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
   save:(data:{profile:Profile;domain:Domain;override?:ModelSelection;text:string})=>Promise<void>}) {
-  const prev=m?.revisions.at(-1)?.profile;
+  const prev=m?.revisions.at(-1)?.profile??draft?.existing?.current.profile;
   const [domain]=useState<Domain>(m?.domain??draft?.domain??"life");
   const [profile,set]=useState<Profile>(prev??{agent:desk.defaults?.agent??desk.agents[0]?.id,goal:draft?.goal??"",constraints:"",timezone:"Asia/Singapore",memory:false});
-  const [text,note]=useState("");
+  const [text,note]=useState(once?draft?.goal??"":"");
   const [override,select]=useState<ModelSelection>();
-  const [market,update]=useState<MarketContext>(prev?.market??draft?.market??{pool:"",products:[],interval:3600,lookback:120,include:[...sources],required:["bars"]});
+  const [market,update]=useState<MarketContext>(draft?.market??prev?.market??{pool:"",products:[],interval:3600,lookback:120,include:[...sources],required:["bars"]});
   const patch=(v:Partial<Profile>)=>set({...profile,...v});
   const agent=desk.agents.find(a=>a.id===profile.agent);
   const personal=(profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined) ?? agent?.model;
@@ -87,6 +87,8 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
     void save({profile:{...profile,market:domain==="investment"?market:undefined,sharedWith:domain==="life"?profile.sharedWith:undefined,
       reserve:household?profile.reserve:undefined,reserveUsd:household?profile.reserveUsd:undefined},domain,override,text});
   }}>
+    {once && <><label>这次想核实什么<textarea required rows={3} value={text} onChange={e=>note(e.target.value)}/></label>
+      <p>仅本次复核使用下面的品种、周期和数据范围。后续观察沿用原委托，费用和资金约束仍可追溯。</p></>}
     {!once && <>
       <label>希望完成什么<textarea required rows={3} autoFocus value={profile.goal} onChange={e=>patch({goal:e.target.value})}
         placeholder={domain==="investment"?"写下目标、关心的问题或需要复核的风险":"用平时说话的方式交代就好"}/></label>
@@ -98,7 +100,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
       empty={personal?"沿用 "+personal.model:"请选择 API 模型"}/>
     {!personal && !override && <p>该负责人尚未选择推理 API。可指定本次模型，或在个人设置选择长期使用的服务。</p>}
     </details>
-    {domain==="investment" && <Context data={market} update={update} locked={!!m}/>}
+    {domain==="investment" && <Context data={market} update={update} locked={!!m || !!draft?.existing}/>}
     {!once && <>
       <label>约束和期望的成果<textarea rows={2} value={profile.constraints} onChange={e=>patch({constraints:e.target.value})}/></label>
       {domain==="life" && <label>把预留要求告知<select value={profile.sharedWith??""} onChange={e=>patch({sharedWith:e.target.value||undefined})}>
@@ -116,13 +118,15 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         <p>以下时间均为新加坡时间。</p>
         {([["due","最迟检查"],["until","委托结束"],["quietUntil","普通提醒延至"]] as const).map(([k,label])=>
           <label key={k}>{label}<input type="datetime-local" value={localDate(profile[k])} onChange={e=>patch({[k]:parseDate(e.target.value)})}/></label>)}
-        <label>接收简报<select value={index} onChange={e=>patch({delivery:desk.channels[Number(e.target.value)]})}>
-          <option value={-1}>仅 Web 查看</option>{desk.channels.map((c,i)=><option key={i} value={i}>{c.title} · {String(c.chat).slice(-4)}</option>)}</select></label>
+        {profile.delivery && index<0 && <p role="alert">原 Telegram 目标当前不可用。请选择其他会话，或切换为仅 Web 查看。</p>}
+        <label>接收简报<select value={profile.delivery && index<0?-2:index} onChange={e=>patch({delivery:desk.channels[Number(e.target.value)]})}>
+          {profile.delivery && index<0 && <option value={-2} disabled>原会话不可用</option>}
+          <option value={-1}>仅 Web 查看</option>{desk.channels.map((c,i)=><option key={i} value={i}>{c.chat>0?"大总管私聊":c.title}</option>)}</select></label>
         <label className="om-check"><input type="checkbox" checked={profile.memory} onChange={e=>patch({memory:e.target.checked})}/>
           使用已核对的 GBrain 经验</label>
       </details>
     </>}
-    {m && <label>{once?"这次想核实什么":"修订原因"}<textarea required={once} rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
+    {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
     <button className="om-primary" disabled={busy || (!override && !personal) || (domain==="investment" && !market.products.length)}>
       <Check/>{busy?"正在保存…":once?"按本次范围复核":m?"保存新版本并重议":"交给负责人"}</button>
   </form>;

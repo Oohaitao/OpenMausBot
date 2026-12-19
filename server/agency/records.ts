@@ -12,6 +12,7 @@ const query=z.object({
 type Entry={
   id:string;at:number;mandate:string;view?:string;title:string;status:string;symbol:string;
   detail:object; market?:string; reviewer?:string; risk?:string; claim?:string; pool?:string;
+  version?:number; orders?:number; issues?:number; outcome?:string; next?:string;
 };
 const codes=(keys:string[])=>keys.map(key=>key.split("/").at(-1)).join(" · ");
 
@@ -25,7 +26,7 @@ export function searchInvestments(list:Mandate[],input:unknown) {
     if(m.domain!=="investment")continue;
     const mandate=m.id,scope=current(m).profile.market!;
     if(filter.kind==="decisions" || filter.kind==="outcomes") {
-      for(const v of m.views){
+      for(const [index,v] of m.views.entries()){
         const work=m.work.find(w=>w.id===v.work);
         const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
         const original=work?.context ?? profile?.market;
@@ -33,7 +34,8 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
           title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),pool:original?.pool,
           status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":v.action,
-          risk:v.risk?.status,detail:filter.kind==="outcomes"?v.outcome!:v});
+          version:index+1,risk:v.risk?.status,orders:v.risk?.orders_sent,issues:v.risk?.blockers.length,
+          outcome:v.outcome?.status,next:v.next.reason,detail:filter.kind==="outcomes"?v.outcome!:v});
       }
     }else if(filter.kind==="questions"){
       for(const q of m.questions) {

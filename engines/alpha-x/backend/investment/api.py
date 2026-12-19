@@ -63,6 +63,7 @@ class Search(BaseModel):
     row: str = ""
     symbol: str = ""
     market: str = ""
+    period: str = ""
     status: str = ""
     q: str = ""
     start: int | None = None

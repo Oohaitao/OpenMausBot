@@ -105,8 +105,11 @@ export function newLedger(dataDir: string) {
   }
   const all = () => [...entries.values()].sort((a,b) => b.updated-a.updated);
   function summary(m: Mandate): Summary {
+    const view=latest(m);
+    const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
+      m.revisions.find(c=>c.version===view.revision)?.profile.market);
     return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
-      current: current(m), active: m.work.findLast(unresolved), latest: latest(m),
+      current: current(m), active: m.work.findLast(unresolved), latest:view, latestScope,
       tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
   }
   return { all, save, summary, artifact, read, get: (key: string) => entries.get(key) };

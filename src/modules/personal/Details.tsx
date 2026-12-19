@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowLeft, Clock3, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import type { Desk, Mandate, Report, Work } from "../../../shared/agency";
 import { domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
-import { MarketEvidence, Receipts, Research, useName } from "./Evidence";
+import { MarketEvidence, OutcomeDetails, Receipts, Research, useName } from "./Evidence";
 
 type Change = (data:Record<string,unknown>)=>Promise<unknown>;
 export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewId?:string;busy:boolean;edit:(once:boolean)=>void;act:Change}) {
@@ -61,7 +61,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
         {v.risk && <div className="om-band"><strong>{state(v.risk.status)} · 提交 {v.risk.orders_sent} 笔</strong>
           <button onClick={()=>select("evidence")}>看行情与核算</button></div>}
         <h4>下一步</h4><p>{v.next.reason} {v.next.at && stamp(v.next.at)}</p>
-        {v.outcome && <Raw title={"到期复盘 · "+state(v.outcome.status)} value={v.outcome}/>}
+        {v.outcome && <OutcomeDetails value={v.outcome}/>}
         <Raw value={v} title="此版观点与完整引用"/>
         <details><summary>此版输入与输出</summary><Receipts m={m} rows={m.receipts.filter(r=>r.work===v.work || children.some(c=>c.id===r.work))}/></details>
       </section>:<div className="om-paper"><h3>尚未收到负责人结论</h3><p>可以先查看已取得的工具结果和进度。</p>
@@ -86,7 +86,8 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
           <p>{p.market?p.market.products.map(k=>decodeURIComponent(k.split("/").at(-1)!)).join("、"):"独立个人事项"}</p>
           {p.reserve!=null && <p>最低现金比例 · {Number((p.reserve*100).toFixed(4))}%</p>}
           {p.reserveUsd!=null && <p>预留 · {p.reserveUsd} USD</p>}
-          <p>{p.delivery?.title || "仅 Web 查看"}</p>
+          <p>{!p.delivery?"仅 Web 查看":desk.channels.some(c=>c.chat===p.delivery!.chat && c.topic===p.delivery!.topic && c.account===p.delivery!.account)?
+            p.delivery.chat>0?"大总管私聊":p.delivery.title:"Telegram 目标不可用，请在修订委托中更换。"}</p>
           {p.quietUntil && <p>普通提醒延至 {stamp(p.quietUntil)}</p>}
           <Raw value={revision} title="查看完整范围"/></div>
       </aside></div>}

@@ -3,7 +3,7 @@ import { ArrowUpRight, Search } from "lucide-react";
 import type { Desk, Report } from "../../../shared/agency";
 import { get, PageList, Pages, stamp, state, subject, verdicts } from "./common";
 
-type Decision={id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario";risk?:string};
+type Decision={id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario";risk?:string;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
 type Results={items:Decision[];total:number;hasMore:boolean};
 const actions={...verdicts,scenario:"现金情景"};
 
@@ -45,8 +45,13 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
         <h3>判断时间线 · {rows.total} 版</h3>
         {!rows.items.length && <p>没有符合条件的判断。收到新结论后，可在这里逐版查看当时的输入、研究、取舍、风控和回执。</p>}
         {rows.items.map(r=><a className="om-mini" key={r.id} href={"#"+r.mandate+"/"+r.id}>
-          <small>{stamp(r.at*1000)} · {r.symbol} · {actions[r.status]} · 风控 {state(r.risk)}</small>
+          <small>{stamp(r.at*1000)} · {r.symbol} · 第 {r.version} 版 · {actions[r.status]}</small>
           <strong>{subject(r.title)} <ArrowUpRight/></strong><p>{r.claim}</p>
+          <div className="tx-stat"><small>风控 · {state(r.risk)}</small>
+            {!!r.issues && <small data-alert>待核实 {r.issues} 项</small>}
+            <small>已提交订单 {r.orders??"未知"}</small>
+            {r.outcome && <small>复盘 · {state(r.outcome)}</small>}</div>
+          {r.next && <p>下一步 · {r.next}</p>}
         </a>)}
         {(rows.hasMore || page>1) && <Pages page={page} more={rows.hasMore} turn={p=>{params.set("page",String(p));go(params);}}/>}
       </>}

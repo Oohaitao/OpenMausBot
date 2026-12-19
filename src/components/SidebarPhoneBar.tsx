@@ -49,8 +49,8 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
       onSelect: () => dispatch({ type: "showPublishedApps" }),
     },
     {
-      key: "mandates", label: "个人工作台", icon: <NotebookTabs size={18} aria-hidden="true" />,
-      active: false, onSelect: () => location.assign("/"),
+      key: "mandates", label: "交易概览", icon: <NotebookTabs size={18} aria-hidden="true" />,
+      active: false, onSelect: () => location.assign("/trade"),
     },
     {
       key: "apps",

@@ -43,6 +43,10 @@ const PAGES_WITHOUT_THE_APP = new Set(["/home", "/pair", "/desktop-viewer", "/lo
 // A chunk the server no longer serves (a redeploy mid-session) reloads the tab instead of leaving it on the error page.
 startStaleChunkGuard();
 const loadApp = () => import("./App").catch((error: unknown) => ({ default: (): never => { throw error; } }));
+// 旧版分享链接使用根路径，先保留原参数交给智能体会话接续。
+if (location.pathname === "/" && new URLSearchParams(location.search).has("thread")) {
+  history.replaceState(history.state, "", "/agents" + location.search + location.hash);
+}
 const mandatePage = ["/", "/trade"].includes(location.pathname.replace(/\/$/, "") || "/");
 const withTheApp = !mandatePage && !PAGES_WITHOUT_THE_APP.has(location.pathname);
 // Asked before the app's scripts, so it isn't queued behind them on a browser's few connections per server.

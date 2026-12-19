@@ -41,18 +41,28 @@ function tradeLinks(web:string,ref?:string):TelegramButtons|undefined {
   return [[{text:"行情与资金",url:link.href},{text:"决策记录",url:link.href+"#records"},{text:"研究室",url:link.href+"#lab"}]];
 }
 
-function help(group: boolean) {
+function decisionList(web: string, q: string, buttons: TelegramButtons) {
+  const link = new URL("/trade", web);
+  link.hash = q ? "records?" + new URLSearchParams({ q }) : "records";
+  const line = q ? "决策记录 · 搜索「" + q + "」" : "决策记录 · 逐版查看当时的行情、资金、判断、风控与回执。";
+  if (link.protocol !== "https:") return line + "\n" + link.href;
+  buttons.push([{ text: "查看决策记录", url: link.href }]);
+  return line;
+}
+
+function help(group: boolean, investment: boolean) {
   return ["直接发消息、图片或文件，回复消息可接着聊。",
-    group ? "回复来信可纠正或补充。" : "/trade 交易观察 · /cases 本会话投资委托 · 回复判断可追问或修订",
+    ...(investment ? ["/trade 交易观察 · /cases 本会话投资委托 · 回复判断可追问或修订",
+      "/records 决策记录 · /records BTC 按品种、结论或编号搜索"] : ["回复来信可纠正或补充。"]),
     "/status 进度 · /stop 停止 · /retry 重试 · /notify 通知",
-    "/records BTC 交易记录，可加日期和时间（UTC+8）",
     "/redeliver 补发上次投递失败的结果",
     "/threads 接续会话 · /new 新会话 · /unlink 解绑",
     "/model 当前模型 · /models 选择模型 · /once 仅当前会话",
     group ? "/agents 话题目录 · 在团队话题用 @成员 指定助手" : "/agents 选择助手 · 回复编辑后的文字发 /apply 重跑"].join("\n");
 }
 
-export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: ReturnType<typeof telegramOutbox>, save: () => void) {
+export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: ReturnType<typeof telegramOutbox>,
+  save: () => void, canTrade: (account: Account, chat: Chat) => boolean) {
   const { store } = deps;
   function targets(): TelegramStatus["targets"] {
     return [
@@ -147,7 +157,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     }
   }
 
-  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons, recordRef?: string) {
+  async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons) {
     const target = chat.target!;
     const { agentId, roomId, threadId } = target;
     const entry = targets().find(t => t.id === (agentId ?? roomId))!;
@@ -159,21 +169,9 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const label = title === entry.name ? entry.name : entry.name + " · " + title;
       return [label, state].join("\n");
     };
-    if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group);
-    if (cmd === "records") {
-      const result = await deps.workspace?.(target, chat.group, args.join(" "), recordRef);
-      if (!result) return "请在已绑定的交易团队、交易助手或总管私聊中查询。";
-      if (result.href) {
-        const link = new URL(result.href, account.web);
-        buttons.push([{ text: "查看交易记录", url: link.href }]);
-        if (link.hash.includes("trade_id=")) {
-          const row = [{ text: "当时行情", url: link.href.replace("view=output","view=input") }];
-          if (!link.hash.includes("market=US_EQUITY")) row.push({ text: "市场上下文", url: link.href.replace("view=output","view=profile") });
-          buttons.push(row);
-        }
-      }
-      return result.text;
-    }
+    if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group, canTrade(account, chat));
+    if (cmd === "records") return canTrade(account, chat)
+      ? decisionList(account.web, args.join(" "), buttons) : "请在主 Bot 私聊或已绑定的群里查看决策记录。";
     if (cmd === "status" || cmd === "redeliver") {
       const results = account.deliveries.filter(row => deliveredTo(chat, row) && (row.kind === "text" || row.kind === "file"));
       const failed = results.filter(row => row.status === "failed");
@@ -334,7 +332,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       if (!agentId) return "请在助手的独立话题或私聊中选择模型。";
       return deps.model(agentId, threadId, cmd, args);
     }
-    return help(chat.group);
+    return help(chat.group, canTrade(account, chat));
   }
 
   async function receive(account: Account, api: TelegramApi, update: TelegramUpdate) {
@@ -390,50 +388,51 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     const sendId = "tg_" + fingerprint([addr.chatId, addr.topicId, message.message_id, group ? "room" : account.id].join(":"));
     const say = (line: string, buttons?: TelegramButtons) => out.note(account, chat!, "update-" + update.update_id, line, buttons);
     const sender = { name: "Telegram · " + message.from.first_name };
-    // 私聊保留大总管，只有明确的投资命令或交易回执接续进入交易系统。
-    const investmentCommand=cmd && ["trade","cases","case","mandates","follow","records"].includes(cmd);
-    const trade=!account.managedBy && (group ? chat.trade : investmentCommand || (chat.trade && !chat.target));
-    if(trade && (query || update.edited_message || (!text && !message.document)))return;
+    // 已绑定的普通群和私聊仅接管明确的投资命令及投资回执，其他消息仍由原助手处理。
+    const investmentCommand = text === "我的委托" || (cmd && ["trade", "cases", "case", "mandate", "mandates", "follow", "records"].includes(cmd));
+    if (investmentCommand && memberBot) return;
+    // 话题根消息只用于导航，真正的投资回执同时匹配会话、话题和消息编号。
+    const reply = message.reply_to_message;
+    const replyId = reply?.message_id === chat.topicId || reply?.forum_topic_created ? undefined : reply?.message_id;
+    const receipt = replyId && account.deliveries.findLast(d => d.telegramId === replyId && sameTelegramChat(d, addr));
+    const mandateRef = receipt && receipt.recordRef?.startsWith("mandate/") ? receipt.recordRef.slice(8) : undefined;
+    const trade = !memberBot && !account.managedBy && ((chat.trade && !chat.target) || investmentCommand || mandateRef);
+    if (trade && (!canTrade(account, chat) || query || update.edited_message || (!text && !message.document))) return;
     const release = deps.claim();
     try {
-      if (deps.mandate && !update.edited_message && !query) {
-        // Telegram 话题根消息属于导航，不能误作对旧判断的引用。
-        const reply=message.reply_to_message;
-        const quoted=reply?.message_id===chat.topicId || reply?.forum_topic_created ? undefined : reply?.message_id;
-        const original=quoted && account.deliveries.findLast(d=>d.telegramId===quoted && sameTelegramChat(d,addr));
-        const reference=original && original.recordRef?.startsWith("mandate/") ? original.recordRef.slice(8) : undefined;
-        let line=text.replace(/^@\w+\s+/,"");
-        if(trade) {
-          if(cmd==="trade" || cmd==="ask")line=text.slice(match![0].length).trim();
-          if(cmd==="records" || cmd==="start" || cmd==="help" || cmd==="agents" || (!line && !quoted)){
-            say("交易观察 · 不下单\n发送「/trade 研究 BTCUSDT 的风险」或直接说明目标。\n/cases 查看本话题委托。回复原判断可追问、修订或暂停。",tradeLinks(account.web));
+      if (trade) {
+        let line = text.replace(/^@\w+\s+/, "");
+        if (cmd === "trade" || cmd === "ask") line = text.slice(match![0].length).trim();
+        if (cmd === "records") {
+          const buttons: TelegramButtons = [];
+          const body = decisionList(account.web, text.slice(match![0].length).trim(), buttons);
+          say(body, buttons.length ? buttons : undefined);
+          return;
+        }
+        if (cmd === "start" || cmd === "help" || cmd === "agents" || (!line && !replyId)) {
+          say("交易观察 · 不下单\n发送「/trade 研究 BTCUSDT 的风险」。\n/cases 查看本会话委托，/records BTC 搜索决策记录。回复原判断可追问、修订或暂停。", tradeLinks(account.web));
+          return;
+        }
+        if (!mandateRef && !/^\/|^我的委托$/.test(line)) line = "投资 " + line;
+        let file: Incoming["file"];
+        if (message.document) {
+          const name = message.document.file_name ?? "附件";
+          if (!/\.(?:txt|md|csv|tsv|json|log)$/i.test(name)) {
+            say("请补交可直接阅读的文本、Markdown、CSV 或 JSON 文件。");
             return;
           }
-          if(!quoted && !/^\/|^我的委托$/.test(line))line="投资 "+line;
+          const source = await telegramInput(api, message, line);
+          if (source.path) file = { name, body: await readFile(source.path, "utf8"), original: source.path };
         }
-        const personalChannel=trade || (!account.managedBy && !chat.target && !group && !cmd);
-        if (personalChannel || reference || quoted || /^(?:\/(?:case|cases|mandate|mandates|follow)\b|我的委托|委托|请委托|交办|帮我跟进|请跟进|(?:生活|工作|投资|学习)(?:委托|任务|研究|安排)?[\s，,:：])/.test(line)) {
-          let file: Incoming["file"];
-          if((personalChannel || reference || /^\/(?:case|follow)\b/.test(line)) && message.document) {
-            const name=message.document.file_name ?? "附件";
-            if (!/\.(?:txt|md|csv|tsv|json|log)$/i.test(name)) {
-              say("请补交可直接阅读的文本、Markdown、CSV 或 JSON 文件。");return;
-            }
-            const source=await telegramInput(api,message,line);
-            if(source.path)file={name,body:await readFile(source.path,"utf8"),original:source.path};
-          }
-          const result=await deps.mandate({event:sendId,reference,quoted,text:line,file,
-            channel:{account:account.id,chat:chat.chatId,topic:chat.topicId,title:chat.title}});
-          if(result) {
-            const notice=say(result.text,trade || reference || result.reference ? tradeLinks(account.web,result.reference):undefined);
-            if(notice && result.reference)notice.recordRef="mandate/"+result.reference;
-            save();
-            return;
-          }
+        const result = await deps.mandate?.({event: sendId, reference: mandateRef, quoted: replyId, text: line, file,
+          channel: {account: account.id, chat: chat.chatId, topic: chat.topicId, title: chat.title}});
+        if (result) {
+          const notice = say(result.text, tradeLinks(account.web, result.reference));
+          if (notice && result.reference) notice.recordRef = "mandate/" + result.reference;
+          save();
+          return;
         }
-      }
-      if(trade){
-        say("请用 /cases 选择委托，或用 /trade 加研究目标。",tradeLinks(account.web));
+        say("请用 /cases 选择委托，或用 /trade 加研究目标。", tradeLinks(account.web));
         return;
       }
       if (!chat.target) {
@@ -475,21 +474,19 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           "编辑不会重跑任务。如需更正最近一条文字请求，请在任务结束后回复该消息并发送 /apply。");
         return;
       }
-      let recordRef: string | undefined;
-      if (!cmd && !original && !message.caption && /^(?:(?:这次|当时|刚才)?(?:两个|两位)?智能体(?:分别)?看了什么|上次更新是什么时候|(?:这次)?(?:输入|输出|一共)?用了多少\s*Tokens?)[？?。]?$/i.test(text)) {
+      if (!cmd && !original && !message.caption && canTrade(account, chat) && /^(?:(?:这次|当时|刚才)?(?:两个|两位)?智能体(?:分别)?看了什么|上次更新是什么时候|(?:这次)?(?:输入|输出|一共)?用了多少\s*Tokens?)[？?。]?$/i.test(text)) {
         const replyId = message.reply_to_message?.message_id;
         const prior = rows.findLast(row => replyId ? row.telegramId === replyId : row.kind !== "progress");
-        if (prior?.recordRef && prior.status === "sent") {
-          recordRef = prior.recordRef;
+        if (prior?.recordRef?.startsWith("mandate/") && prior.status === "sent") {
+          text = "/records " + prior.recordRef.split("/")[1];
           cmd = "records";
         }
       }
       if (!cmd && !original && !message.caption && !message.reply_to_message) {
         const query = text.match(/^(?:刚才|刚刚|今天|昨天|最近)?\s*([a-z0-9][a-z0-9:._/-]{0,47})\s*(?:今天|昨天|刚刚|刚才|最近)?\s*(?:为什么|为何|怎么)(?:没|没有)(?:开仓|买入|下单|行动|交易)[？?。]?$/i);
-        if (query) {
+        if (query && canTrade(account, chat)) {
           cmd = "records";
-          const when = text.includes("今天") ? " 今天" : text.includes("昨天") ? " 昨天" : /刚才|刚刚/.test(text) ? " 刚才" : "";
-          text = "/records " + query[1] + when;
+          text = "/records " + query[1];
         }
         if (/^(?:(?:今天|现在|目前)?有?哪些任务(?:卡住|阻塞|失败)了?|今天(?:只告诉我|有)?(?:哪些|什么)?需要(?:我)?处理的事(?:情)?)[？?。]?$/.test(text)) cmd = "status";
       }
@@ -501,19 +498,14 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         if (account.lastCommand === update.update_id) return;
         const args = text.split(/\s+/).slice(1);
         const buttons: TelegramButtons = [];
-        const response = await command(account, chat, message, cmd, args, sender, sendId, buttons, recordRef);
+        const response = await command(account, chat, message, cmd, args, sender, sendId, buttons);
         if (!account.chats.includes(chat) || (["records", "status"].includes(cmd) && chat.target !== target)) return;
         account.lastCommand = update.update_id;
         if (!buttons.length && chat.target) {
           buttons.push(...menu(chat));
           buttons.push([{ text: "打开 Web 原会话", url: telegramThreadLink(account, chat.target) }]);
         }
-        const notice = say(response, buttons.length ? buttons : undefined);
-        const link = buttons[0]?.[0];
-        if (notice && cmd === "records" && link && "url" in link) {
-          const hash = new URL(link.url).hash;
-          if (hash.includes("trade_id=")) notice.recordRef = hash;
-        }
+        say(response, buttons.length ? buttons : undefined);
         return;
       }
       if (original) {
