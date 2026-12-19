@@ -30,7 +30,7 @@ it("executes exactly one direct request per professional task and persists actua
       return response.json() as Promise<any>;
     };
     const cliExecution = emptyCliExecutionConfig();
-    cliExecution.grokTasks.frontend = "codex";
+    cliExecution.defaultEngine = "codex";
     cliExecution.escalation = false;
     expect((await api("PUT", "/api/config", { cliExecution })).cliExecution).toEqual(cliExecution);
     expect((await api("GET", "/api/config")).cliExecution).toEqual(cliExecution);

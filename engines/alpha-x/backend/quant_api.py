@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from investment.api import router as investment_router
 from pydantic import BaseModel, ConfigDict, Field
 
 from quant_memory_routes import router as quant_memory_router
@@ -297,6 +298,7 @@ async def lifespan(app):
 app = FastAPI(lifespan=lifespan,docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(require_bot)])
 app.include_router(news_signal_router)
 app.include_router(trading_router)
+app.include_router(investment_router)
 app.include_router(quant_memory_router)
 
 

@@ -21,7 +21,6 @@ export const executionIntentSchema = z.strictObject({
 });
 export type ExecutionIntent = z.infer<typeof executionIntentSchema>;
 export type ExecutionLevel = "L0" | "L1" | "L2" | "L3";
-type ProviderFamily = "openai" | "gemini" | "grok" | "other";
 type Engine = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "models" | "modelsUnconfirmed" | "modelsUnreadable" | "adapter">;
 export type ExecutionPlan = {
   level: ExecutionLevel;
@@ -48,29 +47,6 @@ export function executionDifficulty(intent: ExecutionIntent): CliDifficulty {
   return "normal";
 }
 
-function familyOf(value: string | undefined): ProviderFamily {
-  const name = value?.toLowerCase().trim() ?? "";
-  if (["openai", "gpt"].includes(name)) return "openai";
-  if (["google", "google-ai", "googleai", "gemini", "vertex", "vertex-ai"].includes(name)) return "gemini";
-  if (["xai", "x-ai", "grok"].includes(name)) return "grok";
-  return "other";
-}
-
-export function executionProvider(selection: ModelSelection, instance: Engine | null | undefined): ProviderFamily {
-  const option = instance?.models.options.find(m => m.id === selection.model);
-  if (option?.provider && familyOf(option.provider) !== "other") return familyOf(option.provider);
-  // OpenAI-compatible is a transport, not a provider. Recognize the selected model's explicit family namespace.
-  const qualified = selection.model.toLowerCase();
-  const family = qualified.includes("/") ? familyOf(qualified.split("/")[0]) : "other";
-  if (family !== "other") return family;
-  if (/^grok(?:[-.]|$)/.test(qualified)) return "grok";
-  if (/^gemini(?:[-.]|$)/.test(qualified)) return "gemini";
-  if (/^gpt(?:[-.]|$)/.test(qualified)) return "openai";
-  if ((instance?.driverKind === "grokAgent" || instance?.driverKind === "grokBuild")) return "grok";
-  // AGY also offers Claude: a CLI account alone does not prove a selected model is Gemini.
-  return "other";
-}
-
 type RouterDeps = {
   config: CliExecutionConfig;
   instance(id: string): Engine | null | undefined;
@@ -79,10 +55,6 @@ type RouterDeps = {
   /** Check the actual existing capability/validation record, never a model's claim of validation. */
   verifiedCapability?(capability: NonNullable<ExecutionIntent["capability"]>): boolean;
 };
-
-function alternateEngines(engine: CliEngine): CliEngine[] {
-  return (engine === "codex" ? ["agy", "grokBuild"] : engine === "agy" ? ["codex", "grokBuild"] : ["agy", "codex"]) as CliEngine[];
-}
 
 function cliUnavailable(engine: CliEngine, selection: ModelSelection | null, deps: RouterDeps): string | undefined {
   if (!selection) return "cli_tier_not_configured";
@@ -107,53 +79,22 @@ export function resolveExecutionPlan(agentSelection: ModelSelection, intent: Exe
     return { ...base, level: "L1", reason: "resolve_operational_blocker", blocked: intent.failure };
   }
   const reusable = intent.capability && deps.verifiedCapability?.(intent.capability) === true ? intent.capability : undefined;
-  const code = intent.needsCode || intent.novelMethod || intent.failure === "code_defect" || intent.failure === "method_insufficient";
+  const code = intent.needsCode === true || intent.engine !== undefined;
   if (!code && !intent.independentReview && reusable?.inputsComplete && !intent.needsJudgment && !reusable.needsJudgment) {
     return { ...base, level: "L0", reason: "verified_capability_reuse", capability: { name: reusable.name, version: reusable.version } };
   }
-  if (!code && !intent.independentReview) {
+  if (!code) {
     return { ...base, level: "L1", reason: reusable ? "select_capability_parameters" : "agent_judgment", selection: structuredClone(agentSelection),
       ...(reusable ? { capability: { name: reusable.name, version: reusable.version } } : {}) };
   }
   const level = intent.independentReview ? "L3" : "L2";
-  const family = executionProvider(agentSelection, deps.instance(agentSelection.instanceId));
-  const grokTier = deps.config.engines.grokBuild?.[difficulty];
-  const preferred = intent.engine ?? (family === "openai" ? "codex" : family === "gemini" ? "agy" :
-    family === "grok" ? (grokTier ? "grokBuild" : (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault) : deps.config.otherDefault ?? undefined);
-  if (!preferred) return { ...base, level, reason: "explicit_cli_required_for_provider", blocked: "cli_provider_unmapped" };
-  const reason = intent.independentReview ? "independent_review" : "code_or_method_required";
-  const allowFallback = !intent.engine && deps.config.fallback;
-  const first = deps.config.engines[preferred]?.[difficulty] ?? null;
-  const problem = cliUnavailable(preferred, first, deps);
-  if (!problem && first) return { ...base, level, reason, preferredEngine: preferred, engine: preferred, allowFallback, selection: structuredClone(first) };
-  const legacyGrokFallback = preferred === "grokBuild" && family === "grok" ? (intent.taskType && deps.config.grokTasks[intent.taskType]) || deps.config.grokDefault : undefined;
-  const alternatives = alternateEngines(preferred);
-  if (legacyGrokFallback && alternatives.includes(legacyGrokFallback)) alternatives.sort((a,b) => Number(b === legacyGrokFallback) - Number(a === legacyGrokFallback));
-  if (allowFallback) for (const alternate of alternatives) {
-    const backup = deps.config.engines[alternate]?.[difficulty];
-    if (backup && !cliUnavailable(alternate, backup, deps)) return { ...base, level, reason: problem ?? reason, preferredEngine: preferred, engine: alternate, fallbackFrom: preferred, allowFallback: false, ...(first ? { fallbackSelection: structuredClone(first) } : {}), selection: structuredClone(backup) };
-  }
-  return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
-}
-
-export function continueCliExecution(previous: ExecutionPlan, selected: ModelSelection, deps: RouterDeps): ExecutionPlan | undefined {
-  const instance = deps.instance(selected.instanceId);
-  const engine = instance && cliEngineForDriver(instance.driverKind);
-  if (previous.level !== "L2" || !engine || cliUnavailable(engine, selected, deps)) return undefined;
-  return { level: previous.level, difficulty: previous.difficulty, agentSelection: previous.agentSelection,
-    reason: "thread_model_handoff", engine, selection: structuredClone(selected), allowFallback: false };
-}
-
-/** A driver-proven unsent ordinary CLI task can use its configured backup once.
- * The caller retains the same thread, workspace, request and coordination callback. */
-export function resolveStartupFallback(previous: ExecutionPlan, deps: RouterDeps): ExecutionPlan | undefined {
-  if (previous.level !== "L2" || !previous.engine || !previous.selection || previous.fallbackFrom ||
-      previous.allowFallback !== true || !deps.config.fallback) return undefined;
-  for (const engine of alternateEngines(previous.engine)) {
-    const selection = deps.config.engines[engine]?.[previous.difficulty];
-    if (selection && !cliUnavailable(engine, selection, deps)) return { ...previous, engine, selection: structuredClone(selection), reason: "confirmed_unsent_cli_fallback", fallbackFrom: previous.engine, fallbackSelection: structuredClone(previous.selection), allowFallback: false };
-  }
-  return undefined;
+  const preferred = intent.engine ?? deps.config.defaultEngine;
+  if (!preferred) return { ...base, level, reason: "explicit_cli_required", blocked: "cli_engine_not_selected" };
+  const reason = intent.independentReview ? "independent_review" : "explicit_execution";
+  const selected = deps.config.engines[preferred]?.[difficulty] ?? null;
+  const problem = cliUnavailable(preferred, selected, deps);
+  if (problem || !selected) return { ...base, level, reason, preferredEngine: preferred, blocked: problem ?? "cli_tier_not_configured" };
+  return { ...base, level, reason, preferredEngine: preferred, engine: preferred, selection: structuredClone(selected) };
 }
 
 /** Correct a confirmed source defect using the prior attempt's identity.
@@ -164,24 +105,21 @@ export function resolveResearchRevision(previous: ExecutionPlan, previousTask: s
     difficulty: previous.difficulty, reason: "research_source_revision", revisionOf: previousTask,
     escalationUsed: previous.escalationUsed === true, preferredEngine: engine };
   if (!engine || !previous.selection) return { ...base, blocked: "cli_previous_selection_unavailable" };
-  const alternates = deps.config.fallback ? alternateEngines(engine) : [];
   const sameSelection = (selection: ModelSelection) => selection.instanceId === previous.selection!.instanceId &&
     selection.model === previous.selection!.model && selection.effort === previous.selection!.effort && selection.variant === previous.selection!.variant;
-  const select = (candidate: CliEngine, difficulty: CliDifficulty, upgrade: boolean): ExecutionPlan | undefined => {
-    const selection = deps.config.engines[candidate]?.[difficulty];
-    if (!selection || cliUnavailable(candidate, selection, deps) || (upgrade && sameSelection(selection))) return undefined;
-    return { ...base, difficulty, engine: candidate, selection: structuredClone(selection),
-      ...(candidate !== engine ? { fallbackFrom: engine } : {}),
+  const select = (difficulty: CliDifficulty, upgrade: boolean): ExecutionPlan | undefined => {
+    const selection = deps.config.engines[engine]?.[difficulty];
+    if (!selection || cliUnavailable(engine, selection, deps) || (upgrade && sameSelection(selection))) return undefined;
+    return { ...base, difficulty, engine, selection: structuredClone(selection),
       ...(upgrade ? { reason: "confirmed_source_defect_escalation", escalatedFrom: previous.difficulty, escalationUsed: true } : {}) };
   };
   if (deps.config.escalation && !base.escalationUsed) {
     for (const difficulty of CLI_DIFFICULTIES.slice(CLI_DIFFICULTIES.indexOf(previous.difficulty) + 1)) {
-      const next = select(engine, difficulty, true) ?? alternates.map(candidate => select(candidate, difficulty, true)).find(Boolean);
+      const next = select(difficulty, true);
       if (next) return next;
     }
   }
-  return select(engine, previous.difficulty, false) ??
-    alternates.map(candidate => select(candidate, previous.difficulty, false)).find(Boolean) ??
+  return select(previous.difficulty, false) ??
     { ...base, blocked: cliUnavailable(engine, deps.config.engines[engine]?.[previous.difficulty] ?? null, deps) ?? "cli_revision_resource_unavailable" };
 }
 

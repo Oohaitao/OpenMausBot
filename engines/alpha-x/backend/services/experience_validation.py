@@ -234,7 +234,8 @@ class ExperienceValidationService:
         return dict(row)
 
     def stage_publish(self, connection, account_id, task_id):
-        from services.quant_memory import _permission
+        from services.quant_memory import _permission, _epoch
+        from services.memory_epoch import MEMORY_SINCE
         task=self.get(connection,account_id,task_id,lock=True)
         engine=connection.execute(text('SELECT engine_type FROM accounts WHERE id=:account'),{'account':account_id}).scalar_one()
         if engine!='CONFIG_DRIVEN':
@@ -263,6 +264,9 @@ class ExperienceValidationService:
                 'frozen_rule_hash':task['frozen_rule_hash'],'dataset_digest':task['dataset_digest'],'result_digest':task['result_digest'],
                 'train_start':iso(result['train']['start']),'train_end':iso(result['train']['end']),
                 'oos_start':iso(result['oos']['start']),'oos_end':iso(result['oos']['end'])}}
+        if (_epoch(task.get('verified_at')) or 0) < MEMORY_SINCE:
+            raise ValueError('validation_before_memory_reset')
+        payload['memory_epoch'] = MEMORY_SINCE
         key=f'{account_id}:{task_id}:validated_pattern'
         args={'id':str(uuid5(NAMESPACE_URL,key)),'account':account_id,'key':key,'payload':canonical_json(payload)}
         connection.execute(text("""

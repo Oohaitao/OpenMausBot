@@ -1,3 +1,4 @@
+import type { Topic } from "../../shared/agency.ts";
 import { setTimeout as wait } from "node:timers/promises";
 import { sameTelegramChat, type TelegramAction, type TelegramState, type TelegramStatus } from "../../shared/telegram.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -275,5 +276,24 @@ export function createTelegramHost(deps: TelegramTasks & {
     return deps.available() && accounts.some(a => a.enabled && a.ownerId &&
       a.chats.some(c => c.notify && c.target?.threadId === threadId));
   }
-  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify };
+  function channels(): Topic[] {
+    return accounts.filter(a=>a.enabled && a.ownerId && !a.managedBy).flatMap(a=>
+      a.chats.map(c=>({account:a.id,chat:c.chatId,topic:c.topicId,title:c.title})));
+  }
+  function mandateNotice(topic:Topic,key:string,ref:string,line?:string) {
+    const a=accounts.find(item=>item.id===topic.account && item.enabled && item.ownerId);
+    const chat=a?.chats.find(c=>c.chatId===topic.chat && c.topicId===topic.topic);
+    if(!a || !chat)return;
+    let delivery=a.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
+    if(!delivery && line) {
+      const link=new URL(a.web);
+      link.searchParams.set("mandates","1");
+      link.hash=ref;
+      delivery=out.note(a,chat,key,line,link.protocol==="https:"?[[{text:"查看判断与依据",url:link.href}]]:undefined);
+      if(delivery)delivery.recordRef="mandate/"+ref;
+      save();
+    }
+    return delivery && {status:delivery.status,message:delivery.telegramId};
+  }
+  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify, channels, mandateNotice };
 }

@@ -1,4 +1,4 @@
-import { AppWindow, ChartCandlestick, FolderOpen, FolderTree, Globe, Puzzle, Rocket, Sparkles, UsersRound, Zap } from "lucide-react";
+import { NotebookTabs, AppWindow, ChartCandlestick, FolderOpen, FolderTree, Globe, Puzzle, Rocket, Sparkles, UsersRound, Zap } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { useAppTriggers } from "@/lib/app-triggers";
@@ -192,6 +192,13 @@ export function SidebarFooterNav({
         active={activeView === "published-apps"}
         icon={(active) => <Rocket size={iconSize} className={tone(active)} />}
         onClick={() => dispatch({ type: "showPublishedApps" })}
+      />
+      <NavRow
+        id="mandates"
+        label="我的委托"
+        iconsOnly={iconsOnly || toolbar}
+        icon={(active) => <NotebookTabs size={iconSize} className={tone(active)} aria-hidden="true" />}
+        onClick={() => location.assign("/?mandates=1")}
       />
       <NavRow
         id="quant"

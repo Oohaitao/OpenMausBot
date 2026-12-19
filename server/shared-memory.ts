@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { textTokens } from "./drivers/chat-context-room.ts";
@@ -398,10 +399,20 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         }
       });
     },
-    async remember(input: z.infer<typeof memoryWrite>): Promise<SharedMemoryReceipt> {
+    async rememberPrivate(input: z.infer<typeof memoryWrite>): Promise<SharedMemoryReceipt> {
+      // Private facts require an entity anchor. A stable request ID also survives an interrupted first write.
+      const hash = createHash("sha256").update("entity:"+input.entity).digest("hex");
+      const requestId = [hash.slice(0,8),hash.slice(8,12),"5"+hash.slice(13,16),"8"+hash.slice(17,20),hash.slice(20,32)].join("-");
+      const page = record.parse(await call("put_page", { slug: input.entity, request_id: requestId,
+        content: "---\ntype: entity\ntitle: OpenMausBot\n---\n\n# OpenMausBot\n", content_origin: "inferred", wait_ms: 30000 }));
+      if (page.state !== "committed") throw new Error("gbrain_entity_unconfirmed");
+      return this.remember(input,true);
+    },
+    async remember(input: z.infer<typeof memoryWrite>, privateFact = false): Promise<SharedMemoryReceipt> {
       const args: Record<string, unknown> = {
         request_id: input.requestId, entity: input.entity, fact: input.fact, provenance: input.provenance,
-        infer_entity: false, kind: "belief", content_origin: "user_said",
+        infer_entity: false, kind: "belief", content_origin: privateFact ? "inferred" : "user_said",
+        ...(privateFact ? {visibility: "private"} : {}),
       };
       if (input.replaces) args.replaces = input.replaces;
       const response = record.parse(await call("remember", args));

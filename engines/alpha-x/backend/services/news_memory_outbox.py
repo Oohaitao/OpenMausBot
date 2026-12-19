@@ -9,6 +9,7 @@ from sqlalchemy import text
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json
 from services.gbrain_client import MemoryRateLimited, MemoryUnavailable, call_memory_tool, committed_fact_receipt
+from services.memory_epoch import MEMORY_SINCE
 from services.news_collection import write_engine
 from services.news_publication import owns_ecosystem_dispatch
 
@@ -25,10 +26,10 @@ def deliver_macro_memory():
             JOIN macro_digest_versions d ON d.id = o.payload ->> 'digest_id' AND d.owner_id = o.owner_id
             JOIN ecosystem_agent_jobs j ON j.id = d.news_agent_run_id AND j.owner_id = o.owner_id
                 AND j.account_id = o.account_id AND j.state = 'COMPLETED'
-            WHERE o.state = 'PENDING' AND o.next_attempt_at <= :now AND o.payload ->> 'type' = 'macro_digest'
+            WHERE d.available_at >= :since AND o.state = 'PENDING' AND o.next_attempt_at <= :now AND o.payload ->> 'type' = 'macro_digest'
                 AND j.agent_key = 'news' AND j.idempotency_key LIKE 'openmausbot:news:%'
             ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
-        '''), {'now': now}).mappings().one_or_none()
+        '''), {'now': now, 'since': MEMORY_SINCE}).mappings().one_or_none()
         if row is None:
             return
         state, due = 'PENDING', now + min(3600, 15 * 2 ** min(row['attempts'] + 1, 8))
@@ -42,7 +43,7 @@ def deliver_macro_memory():
                 'provenance': row['fact_key'], 'fact': canonical_json(row['payload']),
                 'request_id': str(uuid5(NAMESPACE_URL, key)),
             })
-            receipt = {**committed_fact_receipt(result), 'entity': entity, 'producer': 'OpenMausBot'}
+            receipt = {**committed_fact_receipt(result), 'entity': entity, 'producer': 'OpenMausBot', 'memory_epoch': MEMORY_SINCE}
             state = 'DELIVERED'
         except MemoryRateLimited as error:
             connection.execute(text("""

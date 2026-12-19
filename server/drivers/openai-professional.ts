@@ -1,5 +1,5 @@
 // A single provider request, with no tools, session history, retries or model
-// fallback. Only an operator-bound professional task can select this path.
+// fallback. Professional tasks and mandate steps share the same configured API.
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -12,10 +12,10 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
       ...effort,
       model: input.model, stream: false, [input.outputTokenParameter]: input.outputReserveTokens,
       messages: [
-        { role: "system", content: "Return only JSON matching the supplied response schema. Return typed business actions as data; do not execute tools." },
+        { role: "system", content: input.actionStep ? "Return exactly one JSON object. Describe the requested action, never execute it." : "Return only JSON matching the supplied response schema. Return typed business actions as data; do not execute tools." },
         ...input.messages,
       ],
-      response_format: { type: "json_schema", json_schema: { name: "professional_result", schema: input.responseSchema, strict: true } },
+      response_format: input.actionStep ? undefined : { type: "json_schema", json_schema: { name: "professional_result", schema: input.responseSchema, strict: true } },
     };
     const remaining = Math.min(timeoutMs, (input.timing?.deadlineAt ?? Infinity) - Date.now());
     if (remaining <= 0) return { text: "", error: "professional_deadline_exceeded" };
@@ -34,6 +34,7 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
         errorDetail: "HTTP " + response.status + (typeof message === "string" ? " · " + message.slice(0, 280) : "") };
     }
     const body = await response.json() as {
+      id?: string;
       model?: unknown;
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; prompt_tokens_details?: { cached_tokens?: unknown } };
       choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown; tool_calls?: unknown[]; function_call?: unknown } }>;
@@ -41,6 +42,7 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
     const usage = body?.usage;
     const choice = body?.choices?.[0];
     const result: ProfessionalInferenceResult = {
+      requestId: response.headers.get("x-request-id") ?? body.id,
       text: typeof choice?.message?.content === "string" ? choice.message.content : "",
       actualModel: typeof body?.model === "string" && body.model.trim() ? body.model : undefined,
       finishReason: typeof choice?.finish_reason === "string" ? choice.finish_reason : undefined,
@@ -53,7 +55,7 @@ export function openAIProfessionalInference(apiUrl: string, apiKey: string, time
     else if (result.actualModel !== input.model) result.error = "professional_provider_model_mismatch";
     else if (choice?.message?.tool_calls?.length || choice?.message?.function_call) result.error = "professional_provider_tool_call";
     else if (result.finishReason !== "stop") result.error = "professional_provider_incomplete";
-    else if (!result.usage) result.error = "professional_provider_usage_unreported";
+    else if (!result.usage && !input.actionStep) result.error = "professional_provider_usage_unreported";
     else if (!result.text.trim()) result.error = "professional_provider_empty_result";
     return result;
   };

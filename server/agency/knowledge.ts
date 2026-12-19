@@ -1,0 +1,80 @@
+import { createHash } from "node:crypto";
+import type { Knowledge, Mandate, Report } from "../../shared/agency.ts";
+import type { createSharedMemory } from "../shared-memory.ts";
+import { memoryEpoch, memoryStartMs } from "../memory-epoch.ts";
+import { current, id, receipt, type Ledger } from "./ledger.ts";
+
+type Memory = ReturnType<typeof createSharedMemory>;
+export function knowledgeBase(ledger: Ledger, client: Memory) {
+  const state = () => !client.configured ? "unavailable" : client.writable ? "ready" : "read_only";
+  // Only an account-scoped identifier or the personal subject leaves the ledger.
+  function entity(m: Mandate) {
+    const scope = current(m).profile.market?.pool ?? m.id;
+    return "openmausbot-" + createHash("sha256").update(memoryEpoch+":"+m.domain+":"+scope).digest("hex").slice(0,28);
+  }
+  const visible = (m: Mandate, k: Knowledge) => k.epoch === memoryEpoch && k.at >= memoryStartMs &&
+    k.entity === entity(m) && k.state === "committed" && !k.withdrawn && !!k.remote;
+
+  async function recall(m: Mandate, query: string) {
+    const items: { ref: string; text: string; source: string; at: number; remote: string }[] = [];
+    if (!current(m).profile.memory) return { status: "disabled", items };
+    if (!client.configured) return { status: "unavailable", items };
+    const candidates = ledger.all().filter(other => other.owner === m.owner && other.domain === m.domain)
+      .flatMap(other => other.knowledge.filter(k => visible(m,k)));
+    if (!candidates.length) return { status: "empty", items };
+    try {
+      const found = await client.search(query, entity(m), 2400);
+      for (const hit of found.items) {
+        const k = candidates.find(candidate => candidate.remote === hit.id);
+        if (k && visible(m,k) && hit.visibility === "private" && hit.text === k.text) {
+          items.push({ ref: k.id, text: k.text, at: k.at, source: k.source, remote: k.remote! });
+        }
+      }
+      return { status: found.degraded ? "degraded" : items.length ? "recalled" : "no_visible_match", items };
+    } catch { return { status: "unavailable", items }; }
+  }
+
+  async function withdraw(m: Mandate, k: Knowledge, reason: string) {
+    if (k.epoch !== memoryEpoch || k.at < memoryStartMs || !k.remote) throw new Error("该记忆仅供历史查询");
+    if (k.state === "withdrawn") return;
+    k.withdrawn ??= Date.now();
+    k.reason = reason;
+    k.withdrawalRequest ??= id();
+    k.state = "withdrawal_pending";
+    ledger.save(m);
+    const result = await client.forget({ id: k.remote, requestId: k.withdrawalRequest, reason });
+    k.state = "withdrawn";
+    const work = m.work.find(w => w.id === m.views.find(v => v.id === k.view)?.work)!;
+    receipt(m,work,{kind:"memory",action:"撤回",status:result.state,ref:k.id,result:ledger.artifact(result)});
+    ledger.save(m);
+  }
+
+  async function publish(m: Mandate, v: Report, text: string, replacing?: Knowledge) {
+    if (!current(m).profile.memory || state() !== "ready") throw new Error("未启用记忆写入");
+    if (v.at < memoryStartMs || v.withdrawn || (replacing && !visible(m,replacing))) throw new Error("原始来源已失效");
+    const old = m.knowledge.find(k => k.view===v.id && !k.withdrawn && k.text === text);
+    if (old?.state === "committed") return old;
+    const k: Knowledge = old ?? { id:id(), request:id(), epoch:memoryEpoch, at:v.at, view:v.id, text,
+      source:"mandate/"+m.id+"/view/"+v.id+"/revision/"+v.revision, entity:entity(m), state:"pending", replaces:replacing?.id };
+    if (!old) m.knowledge.push(k);
+    const w = m.work.find(row => row.id === v.work)!;
+    ledger.save(m);
+    try {
+      const result = await client.rememberPrivate({requestId:k.request,entity:k.entity,fact:k.text,provenance:k.source});
+      k.remote = result.id;
+      k.state = "committed";
+      v.knowledge = k.id;
+      receipt(m,w,{kind:"memory",action:"存入私有经验",status:result.status,ref:k.id,result:ledger.artifact(result)});
+    } catch (error) {
+      k.state = "unconfirmed";
+      receipt(m,w,{kind:"memory",action:"存入私有经验",status:k.state,ref:k.id});
+      ledger.save(m);
+      throw error;
+    }
+    ledger.save(m);
+    if (replacing && replacing.remote !== k.remote) await withdraw(m,replacing,"已由新修订取代");
+    return k;
+  }
+  return { recall, publish, withdraw, state };
+}
+export type KnowledgeBase = ReturnType<typeof knowledgeBase>;

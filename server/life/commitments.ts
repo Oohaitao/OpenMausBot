@@ -1,0 +1,28 @@
+import type { Mandate, Profile, Report } from "../../shared/agency.ts";
+import { current } from "../agency/ledger.ts";
+
+export function householdReserve(m: Mandate, entries: Mandate[], at: number) {
+  const constraints = entries.filter(other => other.status==="active" && other.owner===m.owner &&
+    (other.id===m.id || (other.domain==="life" && current(other).profile.sharedWith===m.id)))
+    .map(other=>current(other)).filter(({profile:p})=>(!p.until || p.until>at) && (!p.reserveUntil || p.reserveUntil>at));
+  // Each instruction is a minimum for this same pool, not another withdrawal.
+  return {
+    reserve: Math.max(0,...constraints.map(c=>c.profile.reserve ?? 0)),
+    reserve_usd: Math.max(0,...constraints.map(c=>c.profile.reserveUsd ?? 0)),
+  };
+}
+export function noticeTime(p: Profile, view: Report) {
+  return Math.max(view.at, p.quietUntil ?? 0);
+}
+export function digest(m: Mandate, v: Report, group: boolean) {
+  const what = {investment:"投资观察",life:"生活安排",work:"工作进展",learning:"学习反馈"}[m.domain];
+  const number = m.views.findIndex(x=>x.id===v.id)+1;
+  const first = what+" · "+m.id.slice(0,8)+" · 第 "+number+" 版";
+  const actual = v.risk ? "只读观察，未提交订单。"+(v.risk.status==="RECONSIDER"?"风险核算已退回。":"") : "";
+  // A group only receives the public result. Detailed inputs and balances stay in the Web record.
+  const lines = [first, group && m.domain!=="investment" ? "新的交付内容已保存，请打开原件查看。" : v.claim.slice(0,500),
+    !group && v.change ? v.change.slice(0,350) : "", actual,
+    !group || m.domain==="investment" ? "下一步 · "+v.next.reason.slice(0,220) : "",
+    "回复这条消息即可补充资料或质疑本次判断。"];
+  return lines.filter(Boolean).join("\n");
+}

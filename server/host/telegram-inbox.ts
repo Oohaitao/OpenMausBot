@@ -2,6 +2,8 @@ import { sameTelegramChat, telegramChatLink, telegramThreadTitle, type TelegramT
 import { resolveMentions } from "../../shared/room-mentions.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
 import { withoutAttachmentTags } from "../bot-api.ts";
+import { readFile } from "node:fs/promises";
+import type { Incoming } from "../agency/index.ts";
 import { deleteAttachment } from "../attachments.ts";
 import { queuedChannelMessage } from "../channel-queue.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
@@ -18,6 +20,7 @@ import type { Account, Delivery } from "../telegram-store.ts";
 type Chat = Account["chats"][number];
 export interface TelegramTasks {
   store: Store;
+  mandate?(input:Incoming):Promise<{text:string;reference?:string}|undefined>;
   claim(): () => void;
   workspace?(target: TelegramTarget, group: boolean, symbol?: string, recordRef?: string): Promise<{ text: string; href?: string; risk?: boolean } | undefined>;
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
@@ -30,6 +33,7 @@ export interface TelegramTasks {
 
 function help(group: boolean) {
   return ["直接发消息、图片或文件，回复消息可接着聊。",
+    "/cases 我的委托 · 委托 生活、工作、学习或投资 + 目标 · 回复来信可纠正或补充",
     "/status 进度 · /stop 停止 · /retry 重试 · /notify 通知",
     "/records BTC 交易记录，可加日期和时间（UTC+8）",
     "/redeliver 补发上次投递失败的结果",
@@ -378,6 +382,31 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     const sender = { name: "Telegram · " + message.from.first_name };
     const release = deps.claim();
     try {
+      if (deps.mandate && !update.edited_message && !query) {
+        const quoted=message.reply_to_message?.message_id;
+        const original=quoted && account.deliveries.findLast(d=>d.telegramId===quoted && sameTelegramChat(d,addr));
+        const reference=original && original.recordRef?.startsWith("mandate/") ? original.recordRef.slice(8) : undefined;
+        const line=text.replace(/^@\w+\s+/,"");
+        if (reference || quoted || /^(?:\/(?:case|cases|mandate|mandates|follow)\b|我的委托|委托|请委托|交办|帮我跟进|请跟进|(?:生活|工作|投资|学习)(?:委托|任务|研究|安排)?[\s，,:：])/.test(line)) {
+          let file: Incoming["file"];
+          if((reference || /^\/(?:case|follow)\b/.test(line)) && message.document) {
+            const name=message.document.file_name ?? "附件";
+            if (!/\.(?:txt|md|csv|tsv|json|log)$/i.test(name)) {
+              say("请补交可直接阅读的文本、Markdown、CSV 或 JSON 文件。");return;
+            }
+            const source=await telegramInput(api,message,line);
+            if(source.path)file={name,body:await readFile(source.path,"utf8"),original:source.path};
+          }
+          const result=await deps.mandate({event:sendId,reference,quoted,text:line,file,
+            channel:{account:account.id,chat:chat.chatId,topic:chat.topicId,title:chat.title}});
+          if(result) {
+            const notice=say(result.text);
+            if(notice && result.reference)notice.recordRef="mandate/"+result.reference;
+            save();
+            return;
+          }
+        }
+      }
       if (!chat.target) {
         if (group) {
           if (cmd === "start" || match?.[2]) say("已识别话题。首次共享请在 Web 设置 → Telegram 选择助手或房间。");

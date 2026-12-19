@@ -55,11 +55,6 @@ class PoolSelection(ThesisUpdate):
     compared_strategy_version_ids: list[str]
 
 
-class PoolBatchComparison(ThesisUpdate):
-    compared_strategy_version_ids: list[str]
-    ranked_strategy_version_ids: list[str]
-
-
 class PlanDecision(WithMemoryUse):
     strategy_version_id: str
     plan_action: Literal['PROPOSE_ENTRY', 'ADD_POSITION', 'REDUCE_POSITION', 'KEEP_POSITION',

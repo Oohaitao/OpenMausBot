@@ -1,0 +1,112 @@
+import { randomUUID, createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { disciplines, sources, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
+import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import { writeFileAtomic } from "../atomic.ts";
+
+export const id = () => randomUUID();
+export const selection = z.object({
+  instanceId: z.string().min(1), model: z.string().min(1), effort: z.enum(EFFORT_LEVELS).optional(), variant: z.string().optional(),
+});
+const timestamp = z.number().int().positive();
+export const market = z.object({
+  pool: z.string().min(1), products: z.array(z.string()).min(1).transform(a => [...new Set(a)]),
+  interval: z.union([z.literal(60), z.literal(180), z.literal(300), z.literal(900), z.literal(3600), z.literal(14400), z.literal(86400)]),
+  lookback: z.number().int().min(1).max(2000), include: z.array(z.enum(sources)),
+  required: z.array(z.enum(sources)), feeBps: z.number().nonnegative().nullish(), slippageBps: z.number().nonnegative().nullish(),
+}).refine(v => v.required.every(k => v.include.includes(k)), "必看项需要在允许范围内");
+export const profileSchema = z.object({
+  goal: z.string().trim().min(1), agent: z.string().min(1), constraints: z.string().default(""),
+  timezone: z.string().default("Asia/Singapore"), due: timestamp.optional(), until: timestamp.optional(),
+  quietUntil: timestamp.optional(), reserve: z.number().min(0).max(1).optional(),
+  reserveUsd: z.number().nonnegative().optional(), reserveUntil: timestamp.optional(),
+  sharedWith: z.uuid().optional(), market: market.optional(), memory: z.boolean().default(false),
+  delivery: z.object({account: z.number(), chat: z.number(), topic: z.number().optional(), title: z.string()}).optional(),
+});
+export const creation = z.object({
+  domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), override: selection.optional(),
+}).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池和产品");
+export const current = (m: Mandate) => m.revisions.at(-1)!;
+export const latest = (m: Mandate) => m.views.at(-1);
+export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
+
+export function receipt(m: Mandate, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {
+  const item: Receipt = { ...row, id: id(), at: Date.now(), work: w.id };
+  m.receipts.push(item);
+  return item;
+}
+
+export function enqueue(m: Mandate, event: string, task: string, options: Partial<Work> = {}) {
+  const old = m.work.find(w => w.event === event);
+  if (old) return old;
+  if (m.status !== "active") throw new Error("委托已暂停或结束");
+  const w: Work = { id: id(), at: Date.now(), revision: current(m).version, event, task, state: "ready", ...options };
+  m.work.push(w);
+  receipt(m, w, { kind: "event", action: task, status: "accepted", ref: event });
+  return w;
+}
+
+export function cancelActive(m: Mandate) {
+  for (const w of m.work.filter(unresolved)) {
+    if (w.state !== "unknown") { w.state = "cancelled"; w.finished = Date.now(); }
+  }
+  if (m.delivery?.state === "scheduled") m.delivery.state = "cancelled";
+}
+
+export function revise(m: Mandate, profile: Profile, reason: string, now: number) {
+  cancelActive(m);
+  m.revisions.push({ version: current(m).version + 1, at: now, profile, reason });
+}
+
+export function question(m: Mandate, w: Work, text: string, view?: string) {
+  const q = { id: id(), event: w.event, text, at: Date.now(), view };
+  m.questions.push(q);
+  w.question = q.id;
+  return q;
+}
+
+export function attach(m: Mandate, w: Work, name: string, body: string, original?: string) {
+  const file: Attachment = { id: id(), at: Date.now(), name, body,
+    sha256: createHash("sha256").update(body).digest("hex"), original };
+  const existing = m.attachments.find(a => a.sha256 === file.sha256 && a.name === file.name);
+  if (!existing) m.attachments.push(file);
+  (w.attached ??= []).push(existing?.id ?? file.id);
+}
+
+export function newLedger(dataDir: string) {
+  const root = join(dataDir, "mandates");
+  const objects = join(root, "objects");
+  const entries = new Map<string, Mandate>();
+  mkdirSync(objects, { recursive: true });
+  for (const name of readdirSync(root)) {
+    if (!name.endsWith(".json")) continue;
+    const m: Mandate = JSON.parse(readFileSync(join(root, name), "utf8"));
+    entries.set(m.id, m);
+  }
+  function save(m: Mandate) {
+    m.updated = Date.now();
+    writeFileAtomic(join(root, m.id+".json"), JSON.stringify(m), { mode: 0o600 });
+    entries.set(m.id, m);
+  }
+  function artifact(value: unknown) {
+    const json = JSON.stringify(value);
+    const key = createHash("sha256").update(json).digest("hex");
+    const path = join(objects, key);
+    if (!existsSync(path)) writeFileAtomic(path, json, { mode: 0o600 });
+    return key;
+  }
+  function read<T>(key: string): T {
+    if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("原件编号无效");
+    return JSON.parse(readFileSync(join(objects,key), "utf8")) as T;
+  }
+  const all = () => [...entries.values()].sort((a,b) => b.updated-a.updated);
+  function summary(m: Mandate): Summary {
+    return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
+      current: current(m), active: m.work.findLast(unresolved), latest: latest(m),
+      tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
+  }
+  return { all, save, summary, artifact, read, get: (key: string) => entries.get(key) };
+}
+export type Ledger = ReturnType<typeof newLedger>;

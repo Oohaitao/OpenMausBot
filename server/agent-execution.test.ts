@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
-import { continueCliExecution, deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, resolveStartupFallback, verifiedWorkflowCapability } from "./agent-execution.ts";
+import { deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, verifiedWorkflowCapability } from "./agent-execution.ts";
 import { createRunHistory } from "./skill-burger/history.ts";
 import { saveWorkflowSkill, replaceWorkflowSkill } from "./skill-burger/store.ts";
 import { createExecutors } from "./skill-burger/executors.ts";
@@ -17,6 +17,8 @@ const gpt = { instanceId: "compatible", model: "gpt-fixture" };
 const gemini = { instanceId: "compatible", model: "gemini-fixture" };
 const fixture = () => {
   const config = emptyCliExecutionConfig();
+  config.defaultEngine = "codex";
+  config.escalation = true;
   for (const tier of ["normal", "medium", "complex"] as const) {
     config.engines.codex[tier] = { ...codex, effort: tier === "normal" ? "low" : tier === "medium" ? "medium" : "high" };
     config.engines.agy[tier] = agy;
@@ -33,17 +35,6 @@ const fixture = () => {
   return { config, instances, snapshots, instance: (id: string) => instances.get(id), snapshot: (id: string) => snapshots.get(id) };
 };
 
-it("continues a CLI task on an available explicit thread selection without rewriting the startup snapshot", () => {
-  const deps = fixture();
-  const original = resolveExecutionPlan(gpt, { needsCode: true, difficulty: "complex" }, deps);
-  const next = continueCliExecution(original, agy, deps)!;
-  expect(next).toMatchObject({ engine: "agy", selection: agy, allowFallback: false });
-  expect(continueCliExecution(next, codex, deps)).toMatchObject({ engine: "codex", selection: codex });
-  deps.snapshots.delete("agy");
-  expect(continueCliExecution(original, agy, deps)).toBeUndefined();
-  expect(original).toMatchObject({ engine: "codex", selection: codex });
-});
-
 it("routes independently of difficulty, prioritizing a verified reusable capability and preserving L1 selection", () => {
   const deps = fixture();
   const capability = { name: "factor-research", version: "revision", inputsComplete: true };
@@ -55,43 +46,21 @@ it("routes independently of difficulty, prioritizing a verified reusable capabil
   expect(resolveExecutionPlan(grok, { failure: "missing_data", needsCode: true }, deps)).toMatchObject({ blocked: "missing_data" });
 });
 
-it("uses configured models and difficulty tiers, and only Grok uses task-type affinity", () => {
+it("uses the explicit execution tool independently of the reasoning provider", () => {
   const deps = fixture();
-  expect(resolveExecutionPlan(grok, { needsCode: true, taskType: "python", scope: "multiple_files" }, deps)).toMatchObject({ level: "L2", engine: "codex", difficulty: "medium", selection: { ...codex, effort: "medium" } });
-  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "agy", selection: agy });
-  expect(resolveExecutionPlan(gpt, { needsCode: true, taskType: "frontend" }, deps)).toMatchObject({ engine: "codex", selection: { ...codex, effort: "low" } });
-  expect(resolveExecutionPlan(gemini, { novelMethod: true, taskType: "python" }, deps)).toMatchObject({ engine: "agy", difficulty: "complex", selection: agy });
-  expect(resolveExecutionPlan(gpt, { independentReview: true }, deps)).toMatchObject({ level: "L3", difficulty: "complex", selection: codex });
-  deps.config.engines.codex.medium = { ...codex, effort: "high" };
-  expect(resolveExecutionPlan(gpt, { needsCode: true, scope: "multiple_files" }, deps).selection).toEqual(codex);
-});
-
-it("does not infer a provider from the OpenAI-compatible protocol; fallback uses the other configured selection", () => {
-  const deps = fixture();
-  expect(resolveExecutionPlan({ ...grok, model: "unknown" }, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_provider_unmapped" });
-  deps.config.otherDefault = "agy";
-  expect(resolveExecutionPlan({ ...grok, model: "unknown" }, { needsCode: true }, deps)).toMatchObject({engine:"agy",selection:agy});
-  deps.snapshots.set("codex", { state: "unavailable", authenticated: false });
-  expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ engine: "agy", fallbackFrom: "codex", selection: agy });
-  expect(resolveExecutionPlan(gpt, { needsCode: true, engine: "codex" }, deps)).toMatchObject({ blocked: "cli_account_unavailable" });
-  deps.config.fallback = false;
-  expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_account_unavailable" });
-});
-
-it("honors an explicit Grok Build tier even when unavailable and records configured fallback", () => {
-  const deps = fixture();
-  const native = { instanceId: "grokBuild", model: "grok-4.7" };
-  deps.config.engines.grokBuild.normal = native;
-  deps.instances.set(native.instanceId, { instanceId: native.instanceId, driverKind: "grokAgent", enabled: true, models: { default: native.model, options: [{ id: native.model, label: native.model }] } } as ProviderInstance);
-  deps.snapshots.set(native.instanceId, { state: "available", authenticated: true });
-  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "grokBuild", selection: native });
-  deps.snapshots.set(native.instanceId, { state: "available", authenticated: false });
-  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "agy", preferredEngine: "grokBuild", fallbackFrom: "grokBuild" });
-  expect(resolveExecutionPlan(grok, { needsCode: true, taskType: "python" }, deps)).toMatchObject({ engine: "codex", preferredEngine: "grokBuild", fallbackFrom: "grokBuild" });
-  deps.config.fallback = false;
-  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ preferredEngine: "grokBuild", blocked: "cli_account_unavailable" });
-  deps.config.engines.grokBuild.normal = null;
-  expect(resolveExecutionPlan(grok, { needsCode: true }, deps)).toMatchObject({ engine: "agy" });
+  for (const chat of [gpt, grok, gemini]) {
+    expect(resolveExecutionPlan(chat, { needsCode: true, taskType: "python", scope: "multiple_files" }, deps))
+      .toMatchObject({ engine: "codex", selection: { ...codex, effort: "medium" } });
+    expect(resolveExecutionPlan(chat, { independentReview: true }, deps)).toMatchObject({ level: "L1", selection: chat });
+    expect(resolveExecutionPlan(chat, { engine: "agy" }, deps)).toMatchObject({ engine: "agy", selection: agy });
+  }
+  const snapshot = resolveExecutionPlan(grok, { needsCode: true }, deps);
+  deps.config.defaultEngine = null;
+  expect(resolveExecutionPlan(gpt, { needsCode: true }, deps)).toMatchObject({ blocked: "cli_engine_not_selected" });
+  expect(snapshot.engine).toBe("codex");
+  deps.snapshots.delete("codex");
+  expect(resolveExecutionPlan(gpt, { engine: "codex" }, deps)).toMatchObject({ blocked: "cli_status_unknown" });
+  expect(resolveExecutionPlan(gpt, {}, deps).selection).toEqual(gpt);
 });
 
 it("reuses a real workflow revision only after its exact version ran successfully", async () => {
@@ -140,8 +109,6 @@ it("upgrades a confirmed revision once, preserves identity, and uses only config
   expect(again).toMatchObject({difficulty:"medium",escalationUsed:true,selection:{...codex,effort:"medium"}});
   expect(again.escalatedFrom).toBeUndefined();
   deps.snapshots.set("codex",{state:"unavailable",authenticated:false});
-  expect(resolveResearchRevision(revision,"second",deps)).toMatchObject({engine:"agy",fallbackFrom:"codex",difficulty:"medium",selection:agy,agentSelection:gpt});
-  deps.config.fallback=false;
   expect(resolveResearchRevision(revision,"second",deps)).toMatchObject({blocked:"cli_account_unavailable"});
   deps.snapshots.set("codex",{state:"available",authenticated:true});
   deps.config.escalation=false;
@@ -154,24 +121,4 @@ it("does not call a workflow deterministic when its actual runner hands a judgem
   expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,check:true}]})).toBe(false);
   expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,where:"yourComputer"}]})).toBe(false);
   expect(deterministicWorkflow({...workflow,steps:[{...workflow.steps[0]!,check:{says:"Exists",rule:{op:"exists"}}}]})).toBe(true);
-});
-
-it("uses only one configured backup for a proven-unsent ordinary native task", () => {
-  const deps=fixture();
-  const original=resolveExecutionPlan(gpt,{needsCode:true,difficulty:"medium"},deps);
-  const backup=resolveStartupFallback(original,deps);
-  expect(backup).toMatchObject({engine:"agy",difficulty:"medium",selection:agy,agentSelection:gpt,
-    fallbackFrom:"codex",fallbackSelection:original.selection,allowFallback:false});
-  expect(resolveStartupFallback(backup!,deps)).toBeUndefined();
-  expect(resolveStartupFallback(resolveExecutionPlan(gpt,{engine:"codex",needsCode:true},deps),deps)).toBeUndefined();
-  deps.snapshots.set("agy",{state:"unavailable",authenticated:false});
-  expect(resolveStartupFallback(original,deps)).toBeUndefined();
-  deps.config.fallback=false;
-  expect(resolveStartupFallback(original,deps)).toBeUndefined();
-});
-
-it("uses the configured alternative when the selected account has a known model limit",()=>{
-  const deps=fixture();
-  expect(resolveExecutionPlan(gpt,{needsCode:true},{...deps,unavailable:selection=>
-    selection.instanceId==="codex"?"cli_usage_limit":undefined})).toMatchObject({engine:"agy",fallbackFrom:"codex"});
 });

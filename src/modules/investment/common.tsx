@@ -1,0 +1,45 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, ChevronDown, FileText, X } from "lucide-react";
+import { api } from "../../state/api";
+import type { Domain, Source, Report } from "../../../shared/agency";
+
+export function get<T>(path: string, data?: object) {
+  return api<T>("/api/agency/"+path, data ? {method:"POST",body:JSON.stringify(data)} : undefined);
+}
+export const domains:Record<Domain,string>={investment:"投资",life:"生活",work:"工作",learning:"学习"};
+export const labels:Record<Source,string>={bars:"价格与成交",derivatives:"衍生品",book:"盘口",factors:"因子",signals:"信号",strategies:"策略",news:"新闻"};
+export const verdicts:Record<Report["action"],string>={hold:"维持",wait:"主动等待",propose:"提出目标",deliver:"交付成果",learn:"学习反馈",unresolved:"证据不足"};
+export const states:Record<string,string>={ready:"待处理",running:"正在处理",blocked:"需要处理",waiting:"等待条件",done:"已交付",cancelled:"已取消",unknown:"回执未知",active:"跟进中",closed:"已结束",paused:"已暂停",pending:"待投递",sent:"已送达 Telegram",scheduled:"等待投递",failed:"投递失败",sending:"投递中",unavailable:"不可用",read_only:"只读",committed:"已确认",withdrawn:"已撤回",unconfirmed:"未确认",withdrawal_pending:"待确认撤回",empty:"暂无记录",disabled:"未启用",recalled:"已召回",no_visible_match:"无可见匹配",AVAILABLE:"可用",STALE:"数据过期",MISSING:"缺少绑定",INCOMPLETE:"材料不全",UNAVAILABLE:"暂不可读",RESTRICTED:"受限",NO_INTENT:"没有调仓意图",RECONSIDER:"退回重议",OBSERVATION_WITHIN_LIMITS:"观察测算通过",MARKET_ONLY:"已观察，未成交"};
+export const state=(s?:string)=>s?states[s]??s:"尚未收到";
+export const stamp=(t?:number)=>t?new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"Asia/Singapore"}).format(t):"未指定";
+export const kind=(key:string)=>({CRYPTO:"加密资产",US_EQUITY:"美股相关",COMMON:"通用",PERPETUAL:"永续合约",TOKENIZED_EQUITY:"代币化股票",EQUITY:"股票"} as Record<string,string>)[key]??key;
+export const percent=(v:unknown)=>typeof v==="number"?(100*v).toFixed(2)+"%":"无数据";
+export function Pages({page,more,turn}:{page:number;more:boolean;turn:(page:number)=>void}) {
+  return <div className="om-pages"><button type="button" disabled={page<=1} onClick={()=>turn(page-1)}><ArrowLeft/>上一页</button>
+    <span aria-live="polite">第 {page} 页</span><button type="button" disabled={!more} onClick={()=>turn(page+1)}>下一页<ArrowRight/></button></div>;
+}
+export function PageList<T>({items,size=6,render}:{items:T[];size?:number;render:(item:T,index:number)=>ReactNode}) {
+  const [current,set]=useState(1);
+  const page=Math.min(current,Math.max(1,Math.ceil(items.length/size)));
+  return <>{items.slice((page-1)*size,page*size).map((a,i)=>render(a,(page-1)*size+i))}
+    {items.length>size && <Pages page={page} more={page*size<items.length} turn={set}/>}</>;
+}
+export function Raw({value,title="查看原始字段"}:{value:unknown;title?:string}) {
+  const [open,set]=useState(false);
+  return <details className="om-raw" onToggle={e=>set(e.currentTarget.open)}><summary><FileText/>{title}<ChevronDown/></summary>
+    {open && <pre tabIndex={0}>{JSON.stringify(value,null,2)}</pre>}</details>;
+}
+export function Artifact({mandate,hash,title}:{mandate:string;hash:string;title:string}) {
+  const [value,set]=useState<unknown>();
+  return <details className="om-raw" onToggle={e=>{
+    if(e.currentTarget.open && !value)void get("mandates/"+mandate+"/artifacts/"+hash).then(set).catch(()=>set("原件当前不可用"));
+  }}><summary><FileText/>{title}<ChevronDown/></summary>
+    {value!==undefined && <pre tabIndex={0}>{JSON.stringify(value,null,2)}</pre>}</details>;
+}
+export function Sheet({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
+  const [node,set]=useState<HTMLDialogElement|null>(null);
+  useEffect(()=>{if(!node)return;node.showModal();return ()=>node.close();},[node]);
+  return <dialog className="om-sheet" ref={set} onCancel={close} aria-label={title}>
+    <div className="om-sheet-title"><h2>{title}</h2><button type="button" aria-label="关闭" onClick={close}><X/></button></div>
+    {children}</dialog>;
+}

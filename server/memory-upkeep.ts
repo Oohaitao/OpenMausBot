@@ -1,3 +1,4 @@
+import { memoryEpoch, memoryStartMs } from "./memory-epoch.ts";
 import { createHash } from "node:crypto";
 import type { DurableMemoryLayer, SharedMemoryDocumentReceipt } from "../shared/shared-memory.ts";
 import { redactSecretsInText } from "./redact.ts";
@@ -549,9 +550,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       });
       const taskKnowledge:NonNullable<CaptureReport["taskKnowledge"]>=[];
       const pendingKnowledge: NonNullable<UpkeepState["bots"][string]["pendingKnowledge"]> = [];
-      if (share && deps.publishTask && !cancelled(started) && deps.mayPublishTask?.(id,threadId)) {
+      if (share && deps.publishTask && conversation.turns.every(turn => (turn.sourceAt ?? 0) >= memoryStartMs) && !cancelled(started) && deps.mayPublishTask?.(id,threadId)) {
         const published={...loaded().bots[id]?.publishedKnowledge};
-        const key=(value:string)=>threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
+        const key=(value:string)=>memoryEpoch+":"+threadId+":"+createHash("sha256").update(factIdentity(value)).digest("hex");
         for(const candidate of saved) {
           if(!candidate.publication || candidate.until || candidate.aboutUser || redactSecretsInText(candidate.text)!==candidate.text)continue;
           // Explicit native publication already covers this turn; still keep its task-local notes.
@@ -564,7 +565,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
           const previous=candidate.supersedes?published[key(candidate.supersedes)]:undefined;
           const evidenceRefs=[...new Set(["task:"+threadId,...refs,...(previous?[previous]:[])])];
           const content="# Task knowledge\n\n"+candidate.text+"\n\nSource: "+(refs.length?"previously read engineering knowledge; no new independent proof is implied.":"owner/task-reported evidence; scope limited to the cited task.")+(previous?"\nSupersedes the prior shared record "+previous+". Retain its original evidence as history.":candidate.supersedes?"\nThis updates an earlier note from the same task.":"");
-          const hex=createHash("sha256").update(JSON.stringify([threadId,layer,content,evidenceRefs])).digest("hex");
+          const hex=createHash("sha256").update(JSON.stringify([memoryEpoch,threadId,layer,content,evidenceRefs])).digest("hex");
           const requestId=hex.slice(0,8)+"-"+hex.slice(8,12)+"-5"+hex.slice(13,16)+"-8"+hex.slice(17,20)+"-"+hex.slice(20,32);
           if(cancelled(started)||!deps.mayPublishTask?.(id,threadId))break;
           try {
@@ -997,6 +998,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
         if(pending?.length && deps.publicationReceipt){
           const remaining:typeof pending=[];
           for(const item of pending){
+            if (!item.knowledgeKey?.startsWith(memoryEpoch+":")) { remaining.push(item); continue; }
             try{
               const receipt=await deps.publicationReceipt(item.requestId,item.layer);
               const last=loaded().bots[bot.id]?.lastCapture;
@@ -1072,7 +1074,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
             if (!upkeepEnabled(deps.bot(saved.botId))) continue;
             for (const turnId of saved.turnIds) {
               const turn = deps.restoreTurn(saved.botId, saved.threadId, turnId);
-              if (turn && (turn.person.trim() || turn.bot.trim())) buffer.add(saved.botId, saved.threadId, { ...turn, turnId });
+              if (turn && (turn.sourceAt ?? 0) >= memoryStartMs && (turn.person.trim() || turn.bot.trim())) buffer.add(saved.botId, saved.threadId, { ...turn, turnId });
             }
           }
         } catch (error) {

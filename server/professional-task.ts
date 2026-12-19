@@ -189,6 +189,8 @@ export type ProfessionalTiming = {
 };
 
 export interface ProfessionalInferenceInput {
+  /** One step of an open-ended mandate. Tools are dispatched by the host. */
+  actionStep?: boolean;
   timing?: ProfessionalTiming;
   model: string;
   messages: ProfessionalRequest["messages"];
@@ -199,6 +201,7 @@ export interface ProfessionalInferenceInput {
 }
 
 export interface ProfessionalInferenceResult {
+  requestId?: string;
   text: string;
   limit?: "engine" | "model";
   limitResetsAt?: number;

@@ -5,6 +5,7 @@ import re
 import time
 from datetime import datetime, timezone
 from functools import cache
+from services.memory_epoch import MEMORY_SINCE, MEMORY_START, HISTORICAL_MEMORY
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import HTTPException
@@ -372,7 +373,7 @@ def recall_linked_evidence(records, question, *, limit=16):
     """
     entities = {}
     for row in records:
-        if row.gbrain_id:
+        if row.gbrain_id and row.created_at >= MEMORY_SINCE:
             entities.setdefault(row.entity,set()).add(str(row.gbrain_id))
     if not entities:
         return {}, 'LOCAL_PROOF_ONLY', 'NOT_QUERIED'
@@ -469,13 +470,13 @@ def _evidence_rows(connection, params, versions=None):
                 AND reflection.event_type='REFLECTION_COMPLETED' AND reflection.symbol=memory.symbol
             WHERE memory.account_id = :account AND memory.engine_type = 'FACTOR_DRIVEN'
                 AND memory.scope = 'ACCOUNT_PRIVATE' AND memory.symbol = :symbol AND memory.market_source = :source
-                AND memory.created_at <= :as_of AND (memory.revoked_at IS NULL OR memory.revoked_at > :as_of)
+                AND memory.created_at BETWEEN :memory_since AND :as_of AND (memory.revoked_at IS NULL OR memory.revoked_at > :as_of)
                 AND (memory.expires_at IS NULL OR memory.expires_at > :as_of)
                 AND memory.entity=:entity AND memory.evidence_ref <> :exclude
                 AND (:research OR memory.strategy_version_id=ANY(:versions)
                      OR (memory.strategy_version_id IS NULL AND (outcome.id IS NOT NULL OR job.id IS NOT NULL)))
             ORDER BY memory.created_at DESC, memory.id
-        '''), dict(params, research=versions is None, versions=list(versions or ()),
+        '''), dict(params, memory_since=MEMORY_SINCE, research=versions is None, versions=list(versions or ()),
                       entity=_adaptive_entity(params['account']))).mappings().all()
 
 def evidence_context(row):
@@ -581,15 +582,15 @@ def recall_equity_memory(owner_id, account_id, role, instrument_id, *, as_of, tr
             WHERE m.account_id = :account AND m.entity = ANY(:entities) AND m.scope = 'ACCOUNT_PRIVATE'
                 AND m.payload->>'instrument_id' = :instrument AND m.payload->>'market_type' = 'US_EQUITY'
                 AND m.payload->>'role' = ANY(:roles) AND (j.id IS NOT NULL OR e.id IS NOT NULL OR cycle.run_id IS NOT NULL)
-                AND m.created_at <= :asof AND (m.revoked_at IS NULL OR m.revoked_at > :asof)
+                AND m.created_at BETWEEN :memory_since AND :asof AND (m.revoked_at IS NULL OR m.revoked_at > :asof)
                 AND (m.expires_at IS NULL OR m.expires_at > :asof)
             ORDER BY m.created_at DESC, m.id
-        """), args).mappings().all()
+        """), dict(args, memory_since=MEMORY_SINCE)).mappings().all()
         macro = connection.execute(text("""
             SELECT id, available_at, facts FROM macro_digest_versions
-            WHERE owner_id = :owner AND available_at <= :asof
+            WHERE owner_id = :owner AND available_at BETWEEN :memory_since AND :asof
             ORDER BY available_at DESC, id DESC LIMIT 1
-        """), args).mappings().one_or_none()
+        """), dict(args, memory_since=MEMORY_SINCE)).mappings().one_or_none()
     if macro:
         empty['shared_macro'] = [{'digest_id': macro.id, **fact} for fact in macro.facts
                                  if fact.get('symbols') == ['_MACRO']
@@ -911,6 +912,8 @@ def read_legacy_memory_mappings(owner_id, account_id, *, connection=None, limit=
 
 def history_memory_classification(row, now):
     """History classification is evidence metadata, not a trading eligibility decision."""
+    if row.created_at < MEMORY_SINCE:
+        return None, 'BEFORE_MEMORY_RESET'
     if row.revoked_at is not None:
         return None, 'REVOKED'
     if row.expires_at is not None and row.expires_at <= now:
@@ -1084,6 +1087,8 @@ def publish_research_memory(owner_id, account_id, job_id, *, market_type="CRYPTO
         '''), params).mappings().one_or_none()
         if row is None or row.state not in RESEARCH_STATES or row.finished_at is None:
             return {'status': 'UNAVAILABLE', 'reason': 'RESEARCH_NOT_MATURE'}
+        if (_epoch(row.finished_at) or 0) < MEMORY_SINCE:
+            return HISTORICAL_MEMORY
         result, request = row.result or {}, row.request or {}
         if market == 'CRYPTO' and row.state == 'COMPLETED' and (evidence := crypto_holdout_memory(result, request)):
             supported = evidence['outcome'] == 'SUPPORTED'
@@ -1292,6 +1297,8 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
         if row is None or row.report.get('interpretation') not in (
                 'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT', 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'):
             return {'status': 'UNAVAILABLE', 'reason': 'OUTCOME_PROOF_MISSING'}
+        if row.cutoff < MEMORY_SINCE or row.reflected_at < MEMORY_SINCE:
+            return HISTORICAL_MEMORY
         if row.source_type == 'SHADOW_CYCLE_COMPLETED':
             from services.trading_plans.cycle_evidence import reviewable_cycle
             if not reviewable_cycle(row.decision or {}, row.report):
@@ -1354,6 +1361,8 @@ def publish_reflection_memory(owner_id, account_id, episode_id):
         '''), params).mappings().one_or_none()
         if row is None:
             return {'status': 'UNAVAILABLE', 'reason': 'REFLECTION_PROOF_MISSING'}
+        if (_epoch(row.closed_at) or 0) < MEMORY_SINCE:
+            return HISTORICAL_MEMORY
         payload = candidate_payload(row, str(episode_id))
         if payload is None:
             return {'status': 'UNAVAILABLE', 'reason': 'REFLECTION_CANDIDATE_INELIGIBLE'}
@@ -1404,7 +1413,7 @@ def _stage_memory(connection, owner_id, account_id, evidence_ref, memory_type, o
                 timezone('UTC', now()), timezone('UTC', now()), timezone('UTC', now()))
             ON CONFLICT (idempotency_key) DO NOTHING
     '''), {'id': receipt_id, 'account': account_id, 'key': identity,
-           'payload': canonical_json({'adaptive_memory_id': record['id'], 'source_id': SOURCE,
+           'payload': canonical_json({'adaptive_memory_id': record['id'], 'source_id': SOURCE, 'memory_epoch': MEMORY_SINCE,
                                       'owner_id': owner_id, 'producer': 'OpenMausBot'})})
     return {'status': 'QUEUED', 'memory_id': record['id'], 'receipt_id': receipt_id}
 
@@ -1448,13 +1457,13 @@ def recover_equity_reflection_memory():
             JOIN users u ON u.id=a.user_id AND u.is_active='true'
             JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key='reflection'
                 AND c.enabled AND c.memory_write_enabled
-            WHERE e.event_type='REFLECTION_COMPLETED' AND e.event_key LIKE 'equity-shadow-reflection:%'
+            WHERE e.available_at >= :memory_since AND e.event_type='REFLECTION_COMPLETED' AND e.event_key LIKE 'equity-shadow-reflection:%'
                 AND e.target_type='plan' AND e.payload->>'plan_revision'=CAST(p.revision AS text)
                 AND p.payload->>'funding_status' IN ('COMPLETE','NOT_APPLICABLE')
                 AND NOT EXISTS (SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=e.account_id
                                AND m.evidence_ref='equity-reflection:' || e.id)
             ORDER BY e.available_at,e.id
-        """)).mappings()
+        """), {"memory_since": MEMORY_SINCE}).mappings()
         for row in rows:
             event = row['reflection_event']
             report = current_equity_reflection_report(row, event)
@@ -1537,12 +1546,13 @@ def _deliver_classic_pending(connection):
         FROM pending_memory_receipts p JOIN accounts a ON a.id=p.account_id
         JOIN users u ON u.id=a.user_id
         WHERE p.operation IN ('remember_trade_lesson','remember_pattern') AND p.status IN ('pending','delivering')
+          AND p.payload->>'memory_epoch' = :epoch
           AND p.next_attempt_at<=timezone('UTC',now()) AND p.attempts<p.max_attempts
           AND a.engine_type='CONFIG_DRIVEN' AND NOT a.is_deleted AND u.is_active='true'
           AND EXISTS(SELECT 1 FROM account_agent_configs c WHERE c.account_id=a.id AND c.agent_key='reflection'
               AND c.enabled AND c.memory_write_enabled)
         ORDER BY p.next_attempt_at,p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED
-    """)).mappings().one_or_none()
+    """), {"epoch": str(MEMORY_SINCE)}).mappings().one_or_none()
     if item is None:
         return False
     payload=item.payload
@@ -1783,6 +1793,10 @@ def _deliver_revoked_memory(connection, *, account_id=None):
         JOIN accounts a ON a.id = p.account_id
         JOIN users u ON u.id = a.user_id
         WHERE p.operation = 'adaptive_forget' AND p.status = 'pending'
+          AND (m.created_at >= {MEMORY_SINCE} OR EXISTS (
+              SELECT 1 FROM pending_memory_receipts original
+              WHERE original.id=p.payload->>'classic_receipt_id' AND original.account_id=p.account_id
+                AND original.payload->>'memory_epoch'='{MEMORY_SINCE}'))
           AND p.payload ->> 'producer' = 'OpenMausBot' AND p.payload ->> 'source_id' = 'default'
           AND p.attempts < p.max_attempts AND p.next_attempt_at <= timezone('UTC', now())
           AND NOT a.is_deleted AND u.is_active = 'true' {where_account}
@@ -1911,7 +1925,7 @@ def _deliver_retired_index_withdrawal(connection, *, account_id=None):
             ON m.id = p.payload ->> 'adaptive_memory_id' AND m.account_id = p.account_id
         JOIN accounts a ON a.id = p.account_id
         JOIN users u ON u.id = a.user_id
-        WHERE p.operation = 'adaptive_index_forget' AND p.status = 'pending'
+        WHERE p.operation = 'adaptive_index_forget' AND p.status = 'pending' AND m.created_at >= {MEMORY_SINCE}
           AND p.payload ->> 'producer' = 'OpenMausBot'
           AND p.payload ->> 'index_source' = :source
           AND p.attempts < p.max_attempts AND p.next_attempt_at <= timezone('UTC', now())
@@ -1974,6 +1988,7 @@ def _deliver_ecosystem_forget(connection, *, account_id=None):
         JOIN accounts a ON a.id = o.account_id AND a.user_id = o.owner_id
         JOIN users u ON u.id = a.user_id
         WHERE o.state = 'DELETION_PENDING' AND o.next_attempt_at <= :now
+          AND o.receipt->>'memory_epoch'='{MEMORY_SINCE}'
           AND COALESCE(o.receipt ->> 'memory_id', '') <> ''
           AND NOT a.is_deleted AND u.is_active = 'true' {where_account}
         ORDER BY o.next_attempt_at, o.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED
@@ -2473,10 +2488,11 @@ def deliver_pending_memory():
             JOIN accounts AS account ON account.id = memory.account_id
             JOIN users AS owner ON owner.id = account.user_id
             WHERE receipt.operation = 'adaptive_remember' AND receipt.status = 'pending'
+                AND memory.created_at >= :since AND receipt.payload->>'memory_epoch' = :epoch
                 AND receipt.payload ->> 'source_id' = 'default' AND receipt.payload ->> 'producer' = 'OpenMausBot'
                 AND receipt.next_attempt_at <= timezone('UTC', now())
             ORDER BY receipt.next_attempt_at, receipt.id LIMIT 1 FOR UPDATE OF receipt, memory SKIP LOCKED
-        ''')).mappings().one_or_none()
+        '''), {'since': MEMORY_SINCE, 'epoch': str(MEMORY_SINCE)}).mappings().one_or_none()
         if item is None:
             return _deliver_classic_pending(connection)
         status, error = 'succeeded', None
@@ -2541,7 +2557,7 @@ def recover_cycle_memory():
             JOIN account_agent_configs c ON c.account_id=a.id AND c.agent_key=r.agent_key
                  AND c.enabled AND c.memory_write_enabled
             WHERE r.status='completed' AND r.agent_key IN ('analysis','decision')
-              AND r.finished_at BETWEEN timezone('UTC',now()) - interval '7 days' AND timezone('UTC',now())
+              AND r.finished_at >= :since AND r.finished_at BETWEEN timezone('UTC',now()) - interval '7 days' AND timezone('UTC',now())
               AND r.prompt_metadata->>'memory_write_enabled'='true'
               AND r.prompt_metadata->'memory_candidate'->>'execution_mode' IN ('LIVE','SHADOW')
               AND r.prompt_metadata->'memory_candidate'->>'source' IS NOT NULL
@@ -2549,7 +2565,7 @@ def recover_cycle_memory():
               AND NOT EXISTS (SELECT 1 FROM adaptive_memory_records m
                  WHERE m.account_id=r.account_id AND m.evidence_ref='cycle:'||r.run_id)
             ORDER BY r.finished_at DESC LIMIT 12
-        """)).mappings().all()
+        """), {"since": MEMORY_START}).mappings().all()
         for row in rows:
             candidate = row.candidate
             if (candidate.get('role') != row.agent_key or candidate.get('market_type') != row.market_type
@@ -2571,7 +2587,7 @@ def recover_research_memory():
         return False
     now = int(time.time())
     # Use the existing 30-day training-memory lifetime for recovery of recent completed jobs.
-    since = datetime.fromtimestamp(now - 2592000, timezone.utc).isoformat()
+    since = datetime.fromtimestamp(max(now - 2592000, MEMORY_SINCE), timezone.utc).isoformat()
     with read_engine().connect() as connection:
         rows = connection.execute(text("""
             SELECT j.id, j.owner_id, j.account_id, a.market_type, j.finished_at
@@ -2623,7 +2639,7 @@ def recover_reflection_memory():
                 AND r.agent_key='reflection' AND r.status='succeeded'
             JOIN account_agent_configs c ON c.account_id=e.account_id AND c.agent_key='reflection'
                 AND c.enabled AND c.memory_write_enabled
-            WHERE e.status='completed' AND e.reflection->>'memory_candidate'='true'
+            WHERE e.closed_at >= :since AND e.status='completed' AND e.reflection->>'memory_candidate'='true'
               AND NOT a.is_deleted AND u.is_active='true'
               AND r.prompt_metadata->>'engine_type'='CONFIG_DRIVEN'
               AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=e.account_id
@@ -2631,7 +2647,7 @@ def recover_reflection_memory():
               AND NOT EXISTS(SELECT 1 FROM pending_memory_receipts p WHERE p.account_id=e.account_id
                              AND p.idempotency_key=e.account_id||':'||e.trade_id||':'||r.run_id||':'||'remember_trade_lesson')
             ORDER BY e.closed_at,e.id LIMIT 20
-        """)).mappings().all()
+        """), {"since": MEMORY_START}).mappings().all()
     for record in records:
         result=publish_reflection_memory(record['owner'],record['account_id'],record['id'])
         if result.get('status')=='QUEUED':
@@ -2654,7 +2670,7 @@ def recover_outcome_memory():
               AND e.payload::jsonb=o.report::jsonb
             LEFT JOIN adaptive_trading_plans plan ON e.event_type='OUTCOME_MATURED' AND plan.id=o.target_id AND plan.account_id=o.account_id
             LEFT JOIN adaptive_engine_events origin ON e.event_type='COUNTERFACTUAL_OUTCOME_MATURED' AND origin.id=o.target_id AND origin.account_id=o.account_id
-            WHERE o.state='MATURED' AND o.cutoff<=:now AND o.report->>'evidence_origin'='SHADOW'
+            WHERE o.state='MATURED' AND o.cutoff BETWEEN :since AND :now AND o.report->>'evidence_origin'='SHADOW'
               AND EXISTS (SELECT 1 FROM adaptive_engine_events r WHERE r.event_key='outcome-reflection:'||o.id
                   AND r.owner_id=a.user_id AND r.account_id=o.account_id AND r.event_type='REFLECTION_COMPLETED'
                   AND r.payload->'reflection'->>'lesson' IS NOT NULL AND r.available_at BETWEEN :now - 2592000 AND :now
@@ -2663,7 +2679,7 @@ def recover_outcome_memory():
                         AND origin.payload->>'status'='WAIT' AND r.payload->>'review_group' IS NOT NULL)))
               AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=o.account_id AND m.evidence_ref='outcome:'||o.id)
             ORDER BY o.cutoff DESC,o.id LIMIT 20
-        """),{'now':int(time.time())}).mappings().all()
+        """),{'now':int(time.time()), 'since': MEMORY_SINCE}).mappings().all()
     for row in rows:
         if publish_outcome_memory(row['owner'],row['account_id'],row['id']).get('status')=='QUEUED':
             return True

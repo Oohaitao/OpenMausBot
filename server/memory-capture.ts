@@ -46,6 +46,7 @@ export interface RoomLine {
 }
 
 export interface CaptureTurn {
+  sourceAt?: number;
   person: string;
   bot: string;
   /** Another person's facts may be kept, but never offered for the owner's About me. */

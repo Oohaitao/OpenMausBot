@@ -507,13 +507,14 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { continueCliExecution, resolveStartupFallback, resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
-import { normalizeCliExecutionConfig } from "../shared/agent-cli-config.ts";
+import { resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
+import { executionOnly, normalizeCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
 import { agentsToolBridged } from "./drivers/agents-bridge.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
-import { createQuantRoutes, createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
+import { agency } from "./agency/index.ts";
+import { requestQuantEngine, quantAccountForIdentity, createQuantRoutes, createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
 import { createSharedMemory } from "./shared-memory.ts";
 import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
@@ -5267,6 +5268,7 @@ function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
     ...(execution.succeeded+execution.failed ? {execution} : {}),
     ...(longTermSources.length?{longTermSources}:{}),
     ...(sharedDocumentSubmitted?{sharedDocumentSubmitted}:{}),
+    sourceAt: asked.at,
     person: extractTurnImages(asked.text ?? "").text,
     bot: path[replyAt]!.text ?? "",
     owner: !asked.sender,
@@ -7650,16 +7652,11 @@ async function beginTurn(
   }
   const executionTask = store.taskByThread(botId, threadId);
   const professional = executionTask?.professionalTask?.state === "running" ? executionTask.professionalTask : undefined;
-  let planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
+  const planned = !executionTask?.professionalTask || professional ? executionTask?.nativeExecution : undefined;
   const lockedExecution = Boolean(planned || professional);
   if (planned) {
     // Planned execution uses the stored selection, not ordinary chat model healing or quota failover.
     const selected = executionTask?.modelSelection ?? profile.modelSelection;
-    if (!sameModelSelection(selected, planned.selection) && executionTask && !professional && !executionTask.botApi &&
-      !opts?.unattended && !opts?.automationSource && executionTask.lastInstanceId &&
-      coordinator.inThread(threadId).some(row => row.status === "completed" && row.botId === botId)) {
-      planned = continueCliExecution(planned, selected, executionRouterDeps(profile)) ?? planned;
-    }
     if (!sameModelSelection(selected, planned.selection) || threadModelGivingWay(botId, threadId))
       throw Object.assign(new Error("The planned execution model changed or is unavailable. Create a new execution plan."), { status: 409, code: "execution_selection_changed" });
   } else if (professional) {
@@ -7708,6 +7705,9 @@ async function beginTurn(
   if (!instance) {
     if (removedComputerInstanceIds(cfg.instances).has(turnSelection.instanceId)) void retryComputerEngineMove();
     throw noAiNotice.refusal(threadId, opts?.sender, turnSelection.instanceId) ?? Object.assign(new Error(`provider instance "${turnSelection.instanceId}" is unavailable — pick another model in settings`), { status: 409 });
+  }
+  if (!planned?.engine && executionOnly(instance.driverKind)) {
+    throw Object.assign(new Error("当前选中的是执行工具。请为对话选择已配置的 GPT 或 Grok API。"), { status: 409, code: "inference_api_required" });
   }
   const policyRefusal = policyModelRefusal(instance) ?? teamConnections.tierModelRefusal(threadId, opts?.sender?.id, { driverKind: instance.driverKind, name: engineName(instance.instanceId) }, turnSelection.model) ?? undefined;
   if (policyRefusal) throw Object.assign(new Error(policyRefusal), { status: 409, code: "managed_policy" });
@@ -8530,9 +8530,7 @@ async function beginTurn(
         replay.transcript.length ? "replay" : "new" });
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
-      const startupRecovery = lockedExecution
-        ? Boolean(planned && !professional && !guestConfined && !linkLimited && resolveStartupFallback(planned, executionRouterDeps(liveBot ?? bot)))
-        : (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
+      const startupRecovery = !lockedExecution && (opts?.automaticRecoveryIndex ?? 0) < startupBackups(liveBot ?? bot, cfg.automaticRecovery).length; const posted = unreadThreadPosts(store.activePath(threadId)); // post_to_thread messages left here since its last run
       const held = lockedExecution ? limitTakeover.holdOn({ instanceId, model }) : runsOnOwnSubscription(instanceId) ? null : limitTakeover.heldAtStart(bot, { instanceId, model }, startupRecovery); // a limit or a sign-out already known: straight to an AI that can carry on, with the reset only when one was named
       if (held) throw held.scope === "signed-out" ? Object.assign(new TurnAuthenticationRefusedError(`signed-out-${randomUUID()}`, `${engineName(instanceId)} is signed out.`, true), userErrorFields(userError("serverError.engine.signedOut", { name: engineName(instanceId) }))) : new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, held.resetsAt, held.scope, true); perf.noteSetup(threadId, setup.done());
       burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
@@ -8667,11 +8665,9 @@ async function beginTurn(
       let message = e instanceof Error ? e.message : String(e);
       const current = store.projectBotForTask(bot.id, threadId), takeoverScope = e instanceof TurnUsageLimitRefusedError ? e.scope : e instanceof TurnAuthenticationRefusedError ? "signed-out" as const : undefined;
       const weighed = !lockedExecution && takeoverScope && current && quotaSwitchEnabled() ? limitTakeover.weighBackups(bot.id, current.modelSelection, takeoverScope, approvalModeFor(current)) : null; if (weighed && takeoverScope && current) limitTakeover.passedOver(current, current.modelSelection, takeoverScope, weighed.skipped);
-      const nativeBackup = mayRecover && planned && !professional && current && !guestConfined && !linkLimited
-        ? resolveStartupFallback(planned, executionRouterDeps(current)) : undefined;
-      const backups = nativeBackup?.selection ? [nativeBackup.selection] :
-        lockedExecution ? [] : weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
-      const candidates = Array.from(backups.entries()).filter(([index, candidate]) => index >= (nativeBackup ? 0 : opts?.automaticRecoveryIndex ?? 0) &&
+      const backups = lockedExecution ? [] : weighed ? weighed.backups : current ? startupBackups(current, cfg.automaticRecovery) : [];
+      const candidates = Array.from(backups.entries()).filter(([index, candidate]) => index >= (opts?.automaticRecoveryIndex ?? 0) &&
+        !executionOnly(registry.get(candidate.instanceId)?.driverKind ?? "") &&
         registry.get(candidate.instanceId)?.enabled && (e instanceof TurnUsageLimitRefusedError ? (candidate.instanceId === instanceId ? e.scope !== "engine" : limitBackupAllowed(instance, registry.get(candidate.instanceId)!, instanceConfigs(cfg)[candidate.instanceId], instanceConfigs(cfg)[instanceId]))
           : !(e instanceof TurnAuthenticationRefusedError) || candidate.instanceId !== instanceId) &&
         (candidate.instanceId !== instanceId || candidate.model !== model));
@@ -8695,10 +8691,8 @@ async function beginTurn(
             assertWithinBudget(cfg, DATA_DIR);
             store.switchTaskModel(bot.id, threadId, checked.selection, false, false, {
               ...hostedModels?.resetTask(current.modelSelection, checked.selection), rewound: true,
-              ...(nativeBackup ? { nativeExecution: nativeBackup } : {}),
             });
-            if (nativeBackup) store.patchTask(bot.id, threadId, { modelSelection: nativeBackup.selection });
-            const rows = takeoverScope && !nativeBackup ? limitTakeover.carriedOn(current, threadId, current.modelSelection, checked.selection, { scope: takeoverScope, ...(e instanceof TurnUsageLimitRefusedError && e.resetsAt ? { resetsAt: e.resetsAt } : {}) })
+            const rows = takeoverScope ? limitTakeover.carriedOn(current, threadId, current.modelSelection, checked.selection, { scope: takeoverScope, ...(e instanceof TurnUsageLimitRefusedError && e.resetsAt ? { resetsAt: e.resetsAt } : {}) })
               : [{ name: `recovery: Automatic recovery: ${instance.displayName || instance.driverKind} could not start. Trying ${target.displayName || target.driverKind} · ${checked.selection.model} once in this thread.`, ok: true }]; for (const tool of rows) { const row = store.appendMessage(threadId, { role: "bot", kind: "activity", tool }); if (takeoverScope === "signed-out" && "setup" in tool && tool.setup) void signInResume.noticed({ instanceId: current.modelSelection.instanceId, threadId, messageId: row.id, at: row.at }); }
             if (opts?.coordination || opts?.onSettled) {
               directCoordinationSettlers.delete(dispatchClaimId);
@@ -9626,12 +9620,12 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
   },
   canDirect: (selection, mode) => {
     const instance = registry.get(selection.instanceId);
-    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && instance.professionalExecutionMode === mode && !policyModelRefusal(instance)
+    return checkedModelSelection(selection, undefined, true).ok && !!instance?.professionalInference && !executionOnly(instance.driverKind) && instance.professionalExecutionMode === mode && !policyModelRefusal(instance)
       && (selection.variant === undefined || instance.models.options.find(model => model.id === selection.model)?.variants?.some(variant => variant.id === selection.variant) === true);
   },
   runDirect: async (botId, threadId, selection, input) => {
     const bot = store.bot(botId), instance = registry.get(selection.instanceId);
-    if (!bot || bot.home || !instance?.professionalInference || policyModelRefusal(instance) || botHolds.held(botId)) {
+    if (!bot || bot.home || !instance?.professionalInference || executionOnly(instance.driverKind) || policyModelRefusal(instance) || botHolds.held(botId)) {
       return { text: "", error: "professional_model_unavailable" };
     }
     assertWithinBudget(cfg, DATA_DIR);
@@ -9656,7 +9650,7 @@ const webhookRequests = new WebhookRequestService({ store, webhooks, botName: (b
   checkSelection: selection => {
     const checked = checkedModelSelection(selection, undefined, true);
     const instance = registry.get(selection.instanceId);
-    return checked.ok && !!instance && instance.adapter.capabilities.guestTurns === "confined" && !policyModelRefusal(instance)
+    return checked.ok && !!instance && !executionOnly(instance.driverKind) && instance.adapter.capabilities.guestTurns === "confined" && !policyModelRefusal(instance)
       && (selection.variant === undefined || instance.models.options.find(model => model.id === selection.model)?.variants?.some(variant => variant.id === selection.variant) === true);
   },
 }, actsAsOwner: { available: botApiAsOwnerAvailable, refusal: (auth) => !botApiAsOwnerAvailable() ? "A key can act as the owner only on a server one person uses (no members and at most one admin, named by address), not on a team's Cloud or a shared or hosted workspace." : (sharedWorkspaceFullAccessEnabled() ? auth.scopes.includes("admin") : ownHome.owner(auth) || (CLOUD_PERSONAL && cloudOwnerSession(auth)) || (auth.kind === "loopback" && auth.trust !== "service" && auth.scopes.includes("admin") && !CLOUD_HOME)) ? null : "Only this server's owner can let a key act as them." }, startTurn, threadBusy, canStart: canAdmitDirectTurn, canConfine: (botId) => registry.get(store.bot(botId)?.modelSelection.instanceId ?? "")?.adapter.capabilities.guestTurns === "confined", discard: (botId, threadId) => { store.deleteTask(botId, threadId); }, included: () => !cloudPlanTier.starter(), opened: (threadId) => { if (CLOUD_OWNER_KEY) threadStarters.set(threadId, CLOUD_OWNER_KEY); }, hooksBaseUrl: () => webhookIngressStatus().baseUrl, manageRefusal: (auth, botId) => auth.scopes.includes("admin") || (CLOUD_TEAM && levelOf(auth, botId) === "edit") ? null : refusalFor(store.bot(botId)?.name ?? "this bot", "edit").error, claimRequest: () => { cloudPower?.arrived("/hooks", {}); moveFreeze.assertTurns(); return workspaceMaintenance.request(); }, record: (auth, row) => appendAdminAction(DATA_DIR, { ...row, actor: decisionActorFor(auth) }) });
@@ -9838,7 +9832,7 @@ async function runClaimedGroupMemberTurn(
     onDispatchError?.(`${bot.name}'s provider account is being updated — try again shortly`);
     return true;
   }
-  const roomPolicyRefusal = instance ? policyModelRefusal(instance) : undefined;
+  const roomPolicyRefusal = instance && executionOnly(instance.driverKind) ? "请先为智能体选择对话 API，CLI 仅执行明确委派的任务。" : instance ? policyModelRefusal(instance) : undefined;
   if (!groupSpeakers.has(threadId)) { guestDrivenTurns.delete(threadId); linkLimits.begin(threadId, false, undefined); }
   const roomGuestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(orchestration?.roomHandoffId), roomLinkSays = linkLimits.says(orchestration?.roomHandoffId, operation?.farSide), roomLinkLimited = Boolean(roomLinkSays);
   const roomGuestRefusal = roomGuestConfined && instance?.adapter.capabilities.guestTurns !== "confined" ? guestEngineRefusal(threadId) : roomLinkSays && instance?.adapter.capabilities.guestTurns !== "confined" ? roomLinkSays.engineRefusal : undefined;
@@ -12457,7 +12451,38 @@ function executionRouterDeps(bot: BotRecord) {
 function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
   return resolveExecutionPlan(bot.modelSelection, intent, executionRouterDeps(bot));
 }
+const personal = agency(DATA_DIR, {
+  available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
+  agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>{
+    const instance=registry.get(b.modelSelection.instanceId);
+    return {id:b.id,name:b.name,model:instance?.driverKind==="openai-compat" && instance.professionalInference ? b.modelSelection:undefined};
+  }),
+  models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
+    .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !/image|audio|embedding/i.test(o.id))
+      .map(o=>({instanceId:i.instanceId,model:o.id}))),
+  channels: () => telegram?.channels() ?? [],
+  notify: (channel,key,ref,line)=>telegram?.mandateNotice(channel,key,ref,line),
+  async infer(agent,selection,input) {
+    const bot=store.bot(agent), instance=registry.get(selection.instanceId);
+    if (!bot || botHolds.held(agent) || !instance?.enabled || instance.driverKind!=="openai-compat" ||
+        !instance.professionalInference || !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked) ||
+        policyModelRefusal(instance)) return {text:"",error:"inference_api_unavailable"};
+    assertWithinBudget(cfg,DATA_DIR);
+    const result=await instance.professionalInference(input);
+    if(result.usage)bookTurnUsage({botId:agent,botName:bot.name,threadId:bot.threadId,instanceId:selection.instanceId,
+      driverKind:instance.driverKind,model:result.actualModel ?? selection.model,...result.usage,costUsd:null,trigger:{kind:"owner"}});
+    return result;
+  },
+  async tool<T>(owner:number,name:string,data?:object) {
+    const result=await requestQuantEngine(process.env,"/investment/"+name,{},owner,undefined,data);
+    if(result.status!==200)throw new Error("投资工具未返回结果 · "+name+" · "+result.status);
+    return result.body as T;
+  },
+},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
+  ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
+ROUTES.push(personal.route);
 telegram = createTelegramHost({
+  mandate:personal.incoming,
   dataDir: DATA_DIR, store, room: roomMessages, send: acceptDirectSend,
   available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
   owner: auth => ownerOrAdmin(auth) && auth.scopes.includes("admin"),
@@ -15312,6 +15337,7 @@ server.listen(PORT, listenHost(server), async () => {
   limitClock.start(); burst.recover(); handoffStatus.changed();
   for (const bot of store.bots) botApi.recoverProfessionalTasks(bot.id);
   moveFreeze.hold(() => telegram?.start(), () => telegram?.stop());
+  moveFreeze.hold(() => personal.start(), () => personal.stop());
   moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });
 
@@ -15359,6 +15385,7 @@ const gracefulShutdown = createGracefulShutdown({
     () => {
       followupsReady = false;
       companyShutdown = true;
+      personal.stop();
       telegram?.stop();
       // Before any provider is torn down, so what the teardown fails stays cut for the next start.
       coordinator.close(); botLink.close(); checkpointSeeds.stop(); checkpoints.stopCollections();

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CLI_ENGINES, CLI_DIFFICULTIES, CLI_TASK_TYPES, cliEngineForDriver, normalizeCliExecutionConfig, type CliExecutionConfig, type CliEngine, type CliDifficulty } from "../../shared/agent-cli-config";
+import { CLI_ENGINES, CLI_DIFFICULTIES, cliEngineForDriver, normalizeCliExecutionConfig, type CliExecutionConfig, type CliEngine, type CliDifficulty } from "../../shared/agent-cli-config";
 import { offeredEffortLevels, type ModelSelection } from "../../shared/wire";
 import { api, type ConfigStatus } from "@/state/store";
 import { sameFields, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -9,7 +9,6 @@ import { effortLabel } from "./ModelPicker";
 
 const names = { codex: "Codex CLI", agy: "Antigravity CLI", grokBuild: "Grok Build" };
 const tiers = { normal: "普通任务", medium: "中等任务", complex: "复杂任务" };
-const tasks = { quantitative_research: "量化研究", python: "Python", backend: "后端开发", database: "数据库", operations: "系统运维", frontend: "前端开发", visual_design: "视觉设计", independent_review: "独立审查", reproduction: "实验复现" };
 
 export function CliExecutionSettings() {
   const state = useStoreSelector(s => ({ instances: s.instances, config: s.config }), sameFields);
@@ -37,7 +36,7 @@ export function CliExecutionSettings() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "刷新失败"); }
     finally { setBusy(false); }
   };
-  return <SettingsGroup label="CLI 能力配置" description="完整 CLI 自主执行的全局资源。Agent 自身模型仍在对话中选择。" block="cli-capability">
+  return <SettingsGroup label="CLI 能力配置" description="只用于明确交办的执行任务。对话、规划与投资判断使用智能体单独选择的 API。" block="cli-capability">
     {CLI_ENGINES.map(engine => {
       const instances = state.instances.filter(i => cliEngineForDriver(i.driverKind) === engine);
       const choices = instances.flatMap(instance => instance.models.options.filter(m => !m.orgBlocked && !m.needsCliUpdate && !instance.policy && !instance.modelsUnconfirmed && !instance.modelsUnreadable && instance.snapshot.state === "available" && instance.snapshot.authenticated !== false)
@@ -88,34 +87,15 @@ export function CliExecutionSettings() {
       </SettingsRows>;
     })}
     <SettingsRows>
-      <SettingRow title="模型亲和" subtitle="OpenAI → Codex；Gemini → AGY；Grok 优先可用的 Grok Build">{null}</SettingRow>
-      <SettingRow title="Grok 备用 CLI">
-        <Select size="sm" value={value.grokDefault} disabled={busy} onChange={e => change({ ...value, grokDefault: e.target.value as CliEngine })}>
+      <SettingRow title="默认执行工具" subtitle="任务可单独指定。工具不可用时保留任务，等待你处理。">
+        <Select aria-label="默认执行工具" size="sm" value={value.defaultEngine ?? ""} disabled={busy}
+          onChange={event => change({ ...value, defaultEngine: (event.target.value as CliEngine) || null })}>
+          <option value="">每次由任务指定</option>
           {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
         </Select>
       </SettingRow>
-      <SettingRow title="其他供应商默认 CLI" subtitle="未配置时由任务明确指定引擎">
-        <Select size="sm" value={value.otherDefault ?? ""} disabled={busy} onChange={e => change({ ...value, otherDefault: CLI_ENGINES.includes(e.target.value as CliEngine) ? e.target.value as CliEngine : null })}>
-          <option value="">未配置</option>
-          {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
-        </Select>
-      </SettingRow>
-      <details className="px-4 py-3 text-[13px] text-ink">
-        <summary className="cursor-pointer">Grok 任务类型路由</summary>
-        {CLI_TASK_TYPES.map(task => <SettingRow key={task} title={tasks[task]}>
-          <Select size="sm" value={value.grokTasks[task] ?? ""} disabled={busy} onChange={e => {
-            const grokTasks = { ...value.grokTasks };
-            if (CLI_ENGINES.includes(e.target.value as CliEngine)) grokTasks[task] = e.target.value as CliEngine; else delete grokTasks[task];
-            change({ ...value, grokTasks });
-          }}>
-            <option value="">使用默认</option>
-            {CLI_ENGINES.map(e => <option key={e} value={e}>{names[e]}</option>)}
-          </Select>
-        </SettingRow>)}
-      </details>
-      <SettingRow title="允许备用 CLI"><Switch checked={value.fallback} disabled={busy} onClick={() => change({ ...value, fallback: !value.fallback })} /></SettingRow>
-      <SettingRow title="允许按难度升级"><Switch checked={value.escalation} disabled={busy} onClick={() => change({ ...value, escalation: !value.escalation })} /></SettingRow>
-      <SettingRow title="执行状态" subtitle="配置入口已接入；完整 CLI 自主执行链路仍待联调。">
+      <SettingRow title="允许同一工具按难度升级"><Switch checked={value.escalation} disabled={busy} onClick={() => change({ ...value, escalation: !value.escalation })} /></SettingRow>
+      <SettingRow title="保存执行配置" subtitle="已开始的任务继续使用启动时的配置。">
         <button type="button" disabled={busy || !draft || !state.config} onClick={() => void save()} className="rounded-md bg-accent px-3 py-1.5 text-[13px] text-white disabled:opacity-40">{busy ? "处理中" : "保存配置"}</button>
       </SettingRow>
       {message && <p role="status" className="px-4 py-2 text-[12px] text-ink-secondary">{message}</p>}

@@ -8,29 +8,29 @@ export type CliDifficulty = typeof CLI_DIFFICULTIES[number];
 export type CliTaskType = typeof CLI_TASK_TYPES[number];
 export type CliExecutionConfig = {
   engines: Record<CliEngine, Record<CliDifficulty, ModelSelection | null>>;
-  grokDefault: CliEngine;
-  otherDefault?: CliEngine | null;
-  grokTasks: Partial<Record<CliTaskType, CliEngine>>;
-  fallback: boolean;
+  defaultEngine?: CliEngine | null;
   escalation: boolean;
 };
 
 export function emptyCliExecutionConfig(): CliExecutionConfig {
   return {
     engines: { codex: { normal: null, medium: null, complex: null }, agy: { normal: null, medium: null, complex: null }, grokBuild: { normal: null, medium: null, complex: null } },
-    grokDefault: "agy",
-    grokTasks: { quantitative_research: "codex", python: "codex", backend: "codex", database: "codex", operations: "codex",
-      frontend: "agy", visual_design: "agy", independent_review: "agy", reproduction: "agy" },
-    fallback: true, escalation: true,
+    defaultEngine: null, escalation: false,
   };
 }
 
-/** Preserve old saved settings and supply the newly introduced engine. */
+/** Preserve execution tiers. Old per-provider defaults never imply a global choice. */
 export function normalizeCliExecutionConfig(saved?: CliExecutionConfig): CliExecutionConfig {
   const defaults = emptyCliExecutionConfig();
-  return saved ? { ...saved, engines: { ...defaults.engines, ...saved.engines } } : defaults;
+  return saved ? { defaultEngine: saved.defaultEngine ?? null, escalation: saved.escalation, engines: { ...defaults.engines, ...saved.engines } } : defaults;
 }
 
 export function cliEngineForDriver(driver: string): CliEngine | undefined {
   return driver === "codex" ? "codex" : driver === "antigravityAgent" ? "agy" : (driver === "grokBuild" || driver === "grokAgent") ? "grokBuild" : undefined;
+}
+
+/** A saved execution account cannot answer a new GPT or Grok conversation. */
+export function executionOnly(driver: string): boolean {
+  const engine = cliEngineForDriver(driver);
+  return engine === "codex" || engine === "grokBuild";
 }

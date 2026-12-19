@@ -65,7 +65,7 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch(JSON.parse(JSON.stringify({ cliExecution }))).cliExecution).toEqual(cliExecution);
     expect(parseStoredConfig(JSON.parse(JSON.stringify({ cliExecution }))).cliExecution).toEqual(cliExecution);
     expect(reloaded({ cliExecution })).toEqual([]);
-    expect(cliExecution.grokDefault).toBe("agy");
+    expect(cliExecution.defaultEngine).toBeNull();
     cliExecution.engines.agy.complex = { ...cliExecution.engines.agy.complex, effort: "low" };
     expect(() => parseConfigPatch(JSON.parse(JSON.stringify({ cliExecution })))).toThrow();
   });
