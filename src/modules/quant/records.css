@@ -167,7 +167,7 @@
 .qr-lab-filter input {width:100%; flex:1;}
 .qr-lab-tabs { display:flex; gap:4px;flex-wrap:wrap;flex-shrink:0; }
 .qr-lab-tabs select {display:none;}
-.qr-lab-list .qr-more[open] {max-height:none;overflow:visible;}
+.qr-lab-list .qr-more[open], .qr-profile .qr-more[open] {max-height:none;overflow:visible;}
 .qr-lab-detail pre {max-width:100%;overflow:auto;}
 @container (max-width:880px) {
   .qr-lab {display:block;}
