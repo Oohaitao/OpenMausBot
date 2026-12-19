@@ -979,7 +979,7 @@ _event_retry_at = {}
 def mature_shadow_once():
     if not owns_ecosystem_dispatch():
         return False
-    now=int(time.time())//60*60
+    now=int(time.time())
     for identifier, retry_at in list(_event_retry_at.items()):
         if retry_at <= now:
             del _event_retry_at[identifier]
@@ -1028,12 +1028,16 @@ def mature_shadow_once():
                                             target['symbol'],start,end,datetime.fromtimestamp(now,timezone.utc))
             except (ValueError,ClickHouseError):
                 if target['kind'] == 'event':
-                    _event_retry_at[target['id']] = now + 900
+                    # The collector normally publishes the last closed minute a few seconds after the boundary.
+                    _event_retry_at[target['id']] = now + (15 if now - cutoff < 60 else 900)
                 continue
+            now = int(time.time())
             event=target['kind']=='event'
             report={'price_change':bars[-1]['close']/bars[0]['open']-1,
                 'interpretation':'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT' if event else 'OBSERVED_MARKET_MOVE_NOT_EXECUTABLE_PROFIT',
-                'evidence_origin':'SHADOW','market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars)}
+                'evidence_origin':'SHADOW','market_source':source,'window_start':start,'window_end':end,'sample_count':len(bars),
+                'symbol':target['symbol'],'strategy_version_id':target['origin_strategy_version_id'],
+                'unit':'return_ratio','fetched_at':now}
             if event:
                 if target['event_type'] == 'SHADOW_CYCLE_COMPLETED':
                     with read_engine().connect() as connection:
@@ -1041,13 +1045,13 @@ def mature_shadow_once():
                                                         target['symbol'], target['available_at'], payload, 'SHADOW')
                     report['capital_status'] = payload.get('capital_status')
                     report['assessment'] = classify_cycle(payload)
-                report.update(event_type=target['event_type'],event_id=target['id'],symbol=target['symbol'],
+                report.update(event_type=target['event_type'],event_id=target['id'],
                               decision_status=payload.get('status'),candidates=payload.get('candidates',[]),
                               reason=payload.get('reason'),pool_hash=payload.get('pool_hash'),
                               outcome_kind='RISK_OR_ADMISSION' if payload.get('status')=='BLOCKED' else 'COUNTERFACTUAL',
-                              unit='return_ratio',fetched_at=now,realized_pnl=None,execution_cost=None)
+                              realized_pnl=None,execution_cost=None)
             else:
-                report.update(plan_id=target['id'],strategy_version_id=target['origin_strategy_version_id'])
+                report.update(plan_id=target['id'])
             identifier=str(uuid5(NAMESPACE_URL,f"openmausbot:shadow-outcome:{target['id']}:{horizon}"))
             args={'id':identifier,'account':target['account_id'],'owner':target['owner'],'target':target['id'],
                 'symbol':target['symbol'],'cutoff':cutoff,'horizon':horizon,'now':now,'report':canonical_json(report),
@@ -1067,7 +1071,6 @@ def mature_shadow_once():
                         ON CONFLICT(event_key) DO NOTHING
                     """),{**args,'event':str(uuid4()),'key':'outcome-matured:'+identifier})
             if inserted:
-                publish_outcome_memory(target['owner'],target['account_id'],identifier)
                 return True
     return False
 

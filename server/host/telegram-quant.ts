@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { cycleSummary, screeningSummary, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { cycleSummary, reviewSummary, screeningSummary, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -76,6 +76,7 @@ export async function tradingAttention(markets: Set<QuantMarketType>) {
 
 type RecordDetail = {
   record: TradingRecordRow;
+  outcomes?: Record<string, unknown>[];
   attempts: Array<{
     role: "analysis" | "decision"; status: string; started_at: number; finished_at?: number;
     envelope: {market_asof?: number};
@@ -91,12 +92,18 @@ function screeningText(row:TradingRecordRow) {
   return [screeningSummary(row), shown && "缺少 " + shown + (missing.length > 6 ? " 等，详见原记录。" : "。")].filter(Boolean).join("\n");
 }
 
-function recordInputs({record, attempts}: RecordDetail) {
+function recordInputs({record, attempts, outcomes}: RecordDetail) {
   const lines = [[record.symbol, record.source, sessionTime(record.at * 1000) + "（UTC+8）"].filter(Boolean).join(" · ")];
   const cycle = cycleSummary(record);
   if (cycle) lines.push(cycle);
   if (record.venue_capital?.observed_at) lines.push("只读余额时点 " + sessionTime(record.venue_capital.observed_at * 1000) +
     "（UTC+8），内部观察使用计划账本。");
+  if (record.review_due && record.terminal_id) {
+    const outcome = outcomes?.find(item => item.target_id === record.terminal_id && item.horizon_seconds === 86400);
+    lines.push(outcome ? "24 小时观察 · " + reviewSummary(outcome) :
+      record.review_due * 1000 > Date.now() ? "24 小时观察将于 " + sessionTime(record.review_due * 1000) + " 到期（UTC+8）。" :
+        "24 小时观察已到期，尚未取得完整结果。");
+  }
   if (!attempts.length) {
     if (record.screening) lines.push(screeningText(record));
     lines.push("这个时段没有可唯一关联的角色请求，无法还原用量。");

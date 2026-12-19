@@ -57,6 +57,7 @@ def _market(connection,account,symbol,source,*,freeze_evidence=None,preview=Fals
     minutes=repository.aggregate_range(symbol,'1m',end-minute_count*60,end)
     data=build_factual_market(repository,symbol,cutoff,config,asset[0] if asset else {},
                               {'1m':minutes},samples)
+    data['captured_at'] = time.time()
     market={'snapshot_id':str(uuid4()),'symbol':symbol,'market_source':source,'environment':'mainnet',
             'market_context':data,'data_quality':_quality(data,quote),
             'realtime':{'price':quote['trade']['price'] if quote['trade'] else None,

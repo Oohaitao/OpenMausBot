@@ -164,7 +164,11 @@ def build_factual_market(repository, symbol, cutoff, config, asset, available_kl
     # Missing historical context limits confidence, not the ability to analyse
     # available facts. Execution still uses the independent deterministic gate.
     allowed=price is not None
-    return {'schema_version':'market_context_v1','symbol':symbol,'market_source':getattr(repository,'source','hyperliquid'),
+    source = getattr(repository, 'source', 'hyperliquid')
+    product = {'instrument_type': 'PERPETUAL', 'venue_symbol': symbol + 'USDT', 'quote_currency': 'USDT',
+               'units': {'volume': symbol, 'price': 'USDT', 'spread_bps': 'bp', 'sample_age_ms': 'ms',
+                         'funding': 'ratio', 'return_pct': 'ratio', 'range_pct': 'ratio'}} if source == 'binance' else {}
+    return {'schema_version':'market_context_v1','symbol':symbol,'market_source':source,**product,
         'cutoff_timestamp':cutoff.isoformat(),'generated_at':datetime.now(timezone.utc).isoformat(),
         'market':{'price':price,'mark':mark if number(mark,True) else None,
             'oracle':oracle if number(oracle,True) else None,

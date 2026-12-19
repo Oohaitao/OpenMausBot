@@ -666,14 +666,18 @@ def _detail(conn,owner,account,market,row):
                o.report->>'sample_count' AS sample_count, o.report->'fetched_at' AS fetched_at,
                o.report->>'unit' AS unit,o.report->'window_start' AS window_start,o.report->'window_end' AS window_end,
                o.report->>'reason' AS observation_reason,o.report->>'outcome_kind' AS outcome_kind,
-               r.event_type AS review_status,r.occurred_at AS reviewed_at,r.payload->>'reason' AS reason,
+               r.event_type AS review_status,r.available_at AS reviewed_at,r.payload->>'reason' AS reason,
+               o.report #>> '{assessment,kind}' AS assessment_kind,
+               EXISTS(SELECT 1 FROM adaptive_memory_records m
+                      WHERE m.account_id=o.account_id AND m.evidence_ref='outcome:'||o.id
+                        AND m.gbrain_id IS NOT NULL AND m.revoked_at IS NULL) AS memory_delivered,
                r.payload->>'representative_id' AS representative_id,
                r.payload #>> '{reflection,lesson}' AS lesson,
                r.payload #> '{reflection,counter_evidence}' AS counter_evidence,
                r.payload->>'verification_status' AS verification_status
         FROM adaptive_outcome_evaluations o
         LEFT JOIN LATERAL (
-            SELECT event_type,occurred_at,payload FROM adaptive_engine_events
+            SELECT event_type,available_at,payload FROM adaptive_engine_events
             WHERE account_id=o.account_id AND owner_id=:owner AND target_type='outcome' AND target_id=o.id
               AND event_type IN ('REFLECTION_COMPLETED','REFLECTION_UNAVAILABLE')
             ORDER BY occurred_at DESC,id DESC LIMIT 1

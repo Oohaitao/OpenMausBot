@@ -23,6 +23,27 @@ class ReflectionLearningTest(TestCase):
         self.assertEqual(report['candidates'][0]['factors'], [{'value':7}])
         self.assertEqual(review['price_change'], 0)
 
+    def test_versioned_observation_needs_the_actual_review_before_the_knowledge_cutoff(self):
+        from services.evidence_hash import digest
+        from services.quant_memory import _proof, research_memory_layer
+
+        class Evidence(dict):
+            __getattr__ = dict.__getitem__
+
+        report = dict(event_id='e', strategy_version_id='v', symbol='BTC', market_source='binance', window_end=120)
+        lesson = dict(evidence_origin='SHADOW', lesson='Wait for the next closed bar')
+        payload = dict(target_id='e', observation_kind='SHADOW_STRATEGY', finding=lesson['lesson'],
+                       outcome_hash=digest(report), reflection_hash=digest(lesson))
+        row = Evidence(payload=payload, content_hash=digest(payload), verification_status='PROVISIONAL',
+                       strategy_version_id='v', symbol='BTC', market_source='binance', outcome_report=report,
+                       outcome_cutoff=120, reflected_at=130, created_at=131, outcome_reflection={
+                           'outcome_hash': digest(report), 'reflection': lesson, 'verification_status':'PROVISIONAL'})
+        self.assertTrue(_proof(row, 140, 131))
+        self.assertEqual(research_memory_layer(row), 'MEDIUM_TERM')
+        self.assertFalse(_proof(row, 140, 129))
+        row['strategy_version_id'] = 'another'
+        self.assertFalse(_proof(row, 140, 131))
+
     def test_no_eligible_selection_does_not_spend_budget_and_existing_positions_stay_scoped(self):
         from services.research_role_replay import compare, validate_choice
         frame = {'ready_ids': [], 'pool_hash': 'p', 'has_position': False}

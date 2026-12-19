@@ -489,6 +489,20 @@ export function cycleSummary(row: TradingRecordRow) {
   ].filter(Boolean).join(" · ");
 }
 
+export function reviewSummary(outcome: Record<string, unknown>) {
+  if (outcome.reason === "NO_MARKET_JUDGMENT") {
+    if (outcome.assessment_kind === "CAPITAL_GAP") return "当时缺少资金快照，已跳过模型评分。";
+    if (outcome.assessment_kind === "RISK_REJECTED") return "入场未通过风控，已跳过模型评分。";
+    return "没有可评分的市场判断，已跳过模型复盘。";
+  }
+  if (outcome.reason === "PROFESSIONAL_USAGE_LIMIT") return "模型额度不足，复盘未完成。";
+  if (outcome.review_status === "REFLECTION_COMPLETED") {
+    if (outcome.representative_id) return "与同类等待共用复盘";
+    return outcome.memory_delivered ? "复盘完成，GBrain 已接收" : "复盘完成";
+  }
+  return outcome.review_status === "REFLECTION_UNAVAILABLE" ? "未能复盘 · " + String(outcome.reason ?? "原因未记录") : "尚无复盘回执";
+}
+
 export function screeningSummary(row: TradingRecordRow) {
   const pool = row.screening;
   if (!pool) return "";

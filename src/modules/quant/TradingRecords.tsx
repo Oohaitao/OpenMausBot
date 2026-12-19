@@ -1,6 +1,6 @@
 import { ResearchEvidence } from "./ResearchEvidence";
 import type { QuantStrategyResearchDetail } from "../../../shared/quant-strategy";
-import { cycleSummary, screeningSummary, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
+import { cycleSummary, reviewSummary, screeningSummary, tradingRecordLabels as labels, type TradingRecordRow as Row } from "../../../shared/quant-trading";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, RotateCw, Settings2 } from "lucide-react";
 import type { QuantAccount, QuantMarketType } from "../../../shared/quant-market";
@@ -486,10 +486,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
           <strong>{Number(o.horizon_seconds)/3600} 小时 · {formatQuantState(String(o.state))}</strong>
           <p>观察截止 {o.window_end?clock(Number(o.window_end)):"未记录"} · 取得结果 {o.fetched_at?clock(Number(o.fetched_at)):"未记录"}</p>
           <p>样本 {String(o.sample_count??"未知")} · 行情变化 {o.price_change!=null&&o.unit==="return_ratio"?(100*Number(o.price_change)).toFixed(3)+"%":"缺数值或单位"}</p>
-          <p>{o.reason==="NO_MARKET_JUDGMENT"?"没有可评分的市场判断，已跳过模型复盘。":
-            o.reason==="PROFESSIONAL_USAGE_LIMIT"?"模型额度不足，复盘未完成。":
-            o.review_status==="REFLECTION_COMPLETED"?(o.representative_id?"与同类等待共用复盘":"已复盘"):
-            o.review_status==="REFLECTION_UNAVAILABLE"?"未能复盘 · "+String(o.reason??"原因未记录"):"没有对应复盘记录"}</p>
+          <p>{reviewSummary(o)}{o.reviewed_at ? " · " + clock(Number(o.reviewed_at)) : ""}</p>
           {o.observation_reason!=null && <p>当时依据 · {String(o.observation_reason)}</p>}
           {o.lesson!=null && <p>复盘结论 · {String(o.lesson)}</p>}
           <EvidenceFields title="评价依据、复盘与反证" data={o}/>

@@ -238,15 +238,18 @@ def _proof(row, as_of, cutoff):
                 and type(payload.get('market_asof')) is int and finished is not None
                 and payload['market_asof'] <= finished <= min(as_of, cutoff) and row.created_at <= cutoff
                 and payload.get('limitation') == 'NOT_INDEPENDENT_VALIDATION')
-    if payload.get('observation_kind') == 'NO_SELECTION':
+    if payload.get('observation_kind') in ('NO_SELECTION', 'SHADOW_STRATEGY'):
         report = row.get('outcome_report') or {}
         receipt = row.get('outcome_reflection') or {}
         reflection = receipt.get('reflection') or {}
-        return (row.verification_status == 'PROVISIONAL' and row.strategy_version_id is None
-                and row.get('outcome_cutoff') is not None and row.outcome_cutoff <= cutoff
-                and row.get('reflected_at') is not None and row.outcome_cutoff <= row.reflected_at <= as_of
+        return (row.verification_status == 'PROVISIONAL' and receipt.get('verification_status') == 'PROVISIONAL'
+                and bool(row.strategy_version_id) == (payload['observation_kind'] == 'SHADOW_STRATEGY')
+                and report.get('strategy_version_id') == row.strategy_version_id
+                and row.get('outcome_cutoff') is not None and row.get('reflected_at') is not None
+                and row.outcome_cutoff <= row.reflected_at <= row.created_at <= min(as_of, cutoff)
                 and report.get('market_source') == row.market_source and report.get('symbol') == row.symbol
-                and report.get('event_id') == payload.get('target_id') and report.get('window_end') == row.outcome_cutoff
+                and (report.get('event_id') or report.get('plan_id')) == payload.get('target_id')
+                and report.get('window_end') == row.outcome_cutoff // 60 * 60
                 and receipt.get('outcome_hash') == payload.get('outcome_hash') == digest(report)
                 and reflection.get('evidence_origin') == 'SHADOW' and reflection.get('lesson') == payload.get('finding')
                 and digest(reflection) == payload.get('reflection_hash'))
@@ -483,6 +486,8 @@ def evidence_context(row):
             'scope': row.get('scope'), 'available_at': max(row.created_at, row.verified_at or 0),
             'counter_evidence': [str(value)[:180] for value in (row.payload.get('counter_evidence') or [])[:3]],
             'review_condition': (row.payload.get('proposed_research') or row.payload.get('invalidation') or '')[:300],
+            **({'usage': 'MARKET_OBSERVATION_ONLY', 'independent': False, 'window': row.payload.get('window'),
+                'limitation': row.payload.get('limitation')} if row.evidence_ref.startswith('outcome:') else {}),
             **({'usage': 'RESEARCH_HYPOTHESIS_ONLY', 'independent': False, 'role': row.payload.get('role'),
                 'source_decision': row.payload.get('memory_usage', [])} if row.evidence_ref.startswith('cycle:') else {})}
 
@@ -912,7 +917,7 @@ def history_memory_classification(row, now):
         return None, 'EXPIRED'
     if row.created_at > now:
         return None, 'NOT_YET_AVAILABLE'
-    if row.research_state or row.evaluation_state or (row.payload or {}).get('observation_kind') in ('NO_SELECTION', 'ROLE_HYPOTHESIS'):
+    if row.research_state or row.evaluation_state or (row.payload or {}).get('observation_kind') in ('NO_SELECTION', 'SHADOW_STRATEGY', 'ROLE_HYPOTHESIS'):
         if row.memory_type in MEMORY_TYPES and _proof(row, now, now):
             return research_memory_layer(row), 'CURRENT'
         return None, 'EVIDENCE_UNCONFIRMED'
@@ -1291,36 +1296,36 @@ def publish_outcome_memory(owner_id, account_id, outcome_id):
             from services.trading_plans.cycle_evidence import reviewable_cycle
             if not reviewable_cycle(row.decision or {}, row.report):
                 return {'status': 'UNAVAILABLE', 'reason': 'NO_MARKET_JUDGMENT'}
-        payload = {'finding': '成熟影子任务的市场观察，仅供研究复盘。', 'outcome_id': str(outcome_id),
-                   'target_id': row.target_id, 'matured_at': row.cutoff, 'horizon_seconds': row.horizon_seconds,
-                   'interpretation': row.report['interpretation'], 'outcome_hash': digest(row.report),
-                   'scope': 'ACCOUNT_PRIVATE'}
-        if row.version_id is None:
-            receipt, decision = row.receipt or {}, row.decision or {}
-            reflection = receipt.get('reflection') or {}
-            if not (row.source_type == 'SHADOW_CYCLE_COMPLETED'
-                    and decision.get('reason') in ('NO_SELECTION', 'NO_READY_OPPORTUNITY') and decision.get('status') == 'WAIT'
-                    and row.report.get('event_id') == row.target_id and row.report.get('symbol') == row.symbol
-                    and row.report.get('window_end') == row.cutoff and row.report.get('market_source') == row.market_source
-                    and row.report.get('interpretation') == 'COUNTERFACTUAL_MARKET_MOVE_NOT_EXECUTABLE_PROFIT'
-                    and receipt.get('verification_status') == 'PROVISIONAL'
-                    and receipt.get('outcome_hash') == payload['outcome_hash']
-                    and reflection.get('evidence_origin') == 'SHADOW' and reflection.get('lesson')):
-                return {'status': 'UNAVAILABLE', 'reason': 'OBSERVATION_PROOF_MISSING'}
-            payload.update(finding=reflection['lesson'], observation_kind='NO_SELECTION',
-                           reflection_hash=digest(reflection), available_at=row.reflected_at,
-                           review_group=receipt.get('review_group'),
-                           counter_evidence=reflection.get('counter_evidence', []),
-                           proposed_research=reflection.get('proposed_research'),
-                           fingerprint=decision.get('market_fingerprint'), pool_hash=decision.get('pool_hash'),
-                           market_type='CRYPTO', timeframe=decision.get('matching_timeframe') or receipt.get('review_timeframe'),
-                           candidate_counts=decision.get('candidate_counts') or receipt.get('candidate_counts'),
-                           window=[row.report.get('window_start'), row.cutoff], unit='return_ratio',
-                           limitation='NO_FILL_NOT_EXECUTABLE_PROFIT', memory_layer='MEDIUM_TERM')
-            return _stage_memory(connection, owner_id, account_id, 'outcome:' + str(outcome_id),
-                                 'factor_regime_insight', 'SHADOW', row.symbol, row.market_source, payload, ttl=2592000)
+        receipt, decision = row.receipt or {}, row.decision or {}
+        reflection = receipt.get('reflection') or {}
+        outcome_hash = digest(row.report)
+        if not (receipt.get('verification_status') == 'PROVISIONAL'
+                and receipt.get('outcome_hash') == outcome_hash
+                and reflection.get('evidence_origin') == 'SHADOW' and reflection.get('lesson')
+                and row.report.get('strategy_version_id') == row.version_id
+                and row.report.get('symbol') == row.symbol and row.report.get('market_source') == row.market_source
+                and (row.report.get('event_id') or row.report.get('plan_id')) == row.target_id
+                and row.report.get('window_end') == row.cutoff // 60 * 60):
+            return {'status': 'UNAVAILABLE', 'reason': 'OBSERVATION_PROOF_MISSING'}
+        if row.version_id is None and not (row.source_type == 'SHADOW_CYCLE_COMPLETED'
+                and decision.get('reason') in ('NO_SELECTION', 'NO_READY_OPPORTUNITY')
+                and decision.get('status') == 'WAIT'):
+            return {'status': 'UNAVAILABLE', 'reason': 'OBSERVATION_PROOF_MISSING'}
+        payload = dict(finding=reflection['lesson'], outcome_id=str(outcome_id), target_id=row.target_id,
+                       observation_kind='SHADOW_STRATEGY' if row.version_id else 'NO_SELECTION',
+                       matured_at=row.cutoff, horizon_seconds=row.horizon_seconds, outcome_hash=outcome_hash,
+                       interpretation=row.report['interpretation'], scope='ACCOUNT_PRIVATE',
+                       reflection_hash=digest(reflection), available_at=row.reflected_at, review_group=receipt.get('review_group'),
+                       counter_evidence=reflection.get('counter_evidence', []), proposed_research=reflection.get('proposed_research'),
+                       fingerprint=decision.get('market_fingerprint'), pool_hash=decision.get('pool_hash'),
+                       market_type='CRYPTO', timeframe=decision.get('matching_timeframe') or receipt.get('review_timeframe'),
+                       candidate_counts=decision.get('candidate_counts') or receipt.get('candidate_counts'),
+                       window=[row.report.get('window_start'), row.report['window_end']], unit='return_ratio',
+                       limitation='MARKET_MOVEMENT_NOT_EXECUTABLE_PROFIT' if row.version_id else 'NO_FILL_NOT_EXECUTABLE_PROFIT',
+                       memory_layer='MEDIUM_TERM')
         return _stage_memory(connection, owner_id, account_id, 'outcome:' + str(outcome_id),
-                             'strategy_lifecycle_lesson', 'SHADOW', row.symbol, row.market_source, payload,
+                             'strategy_lifecycle_lesson' if row.version_id else 'factor_regime_insight',
+                             'SHADOW', row.symbol, row.market_source, payload, ttl=2592000,
                              strategy_version_id=row.version_id)
 
 
@@ -2650,17 +2655,12 @@ def recover_outcome_memory():
             LEFT JOIN adaptive_trading_plans plan ON e.event_type='OUTCOME_MATURED' AND plan.id=o.target_id AND plan.account_id=o.account_id
             LEFT JOIN adaptive_engine_events origin ON e.event_type='COUNTERFACTUAL_OUTCOME_MATURED' AND origin.id=o.target_id AND origin.account_id=o.account_id
             WHERE o.state='MATURED' AND o.cutoff<=:now AND o.report->>'evidence_origin'='SHADOW'
-              AND NOT EXISTS (SELECT 1 FROM adaptive_engine_events r
-                WHERE r.event_key='outcome-reflection:'||o.id AND r.account_id=o.account_id
-                  AND r.event_type='REFLECTION_UNAVAILABLE' AND r.payload->>'reason'='NO_MARKET_JUDGMENT')
-              AND (COALESCE(plan.origin_strategy_version_id,origin.payload->>'selected_version_id') IS NOT NULL
-                   OR (origin.event_type='SHADOW_CYCLE_COMPLETED' AND origin.payload->>'reason' IN ('NO_SELECTION','NO_READY_OPPORTUNITY')
-                       AND origin.payload->>'status'='WAIT' AND EXISTS (
-                       SELECT 1 FROM adaptive_engine_events r WHERE r.event_key='outcome-reflection:'||o.id
-                         AND r.owner_id=a.user_id AND r.account_id=o.account_id AND r.event_type='REFLECTION_COMPLETED'
-                         AND r.payload->'reflection'->>'lesson' IS NOT NULL
-                       AND r.payload->>'review_group' IS NOT NULL
-                       AND r.available_at BETWEEN :now - 2592000 AND :now)))
+              AND EXISTS (SELECT 1 FROM adaptive_engine_events r WHERE r.event_key='outcome-reflection:'||o.id
+                  AND r.owner_id=a.user_id AND r.account_id=o.account_id AND r.event_type='REFLECTION_COMPLETED'
+                  AND r.payload->'reflection'->>'lesson' IS NOT NULL AND r.available_at BETWEEN :now - 2592000 AND :now
+                  AND (o.report->>'strategy_version_id'=COALESCE(plan.origin_strategy_version_id,origin.payload->>'selected_version_id')
+                    OR (origin.event_type='SHADOW_CYCLE_COMPLETED' AND origin.payload->>'reason' IN ('NO_SELECTION','NO_READY_OPPORTUNITY')
+                        AND origin.payload->>'status'='WAIT' AND r.payload->>'review_group' IS NOT NULL)))
               AND NOT EXISTS(SELECT 1 FROM adaptive_memory_records m WHERE m.account_id=o.account_id AND m.evidence_ref='outcome:'||o.id)
             ORDER BY o.cutoff DESC,o.id LIMIT 20
         """),{'now':int(time.time())}).mappings().all()

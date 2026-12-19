@@ -157,6 +157,11 @@ def _match(owner, account, source, symbol, *, lease=None):
         scores = [score_strategy(version, strategy, snapshot, values.min_score) for version, strategy in candidates]
         scores.sort(key=lambda row: (-row['score'], row['strategy_version_id']))
         best = next((row for row in scores if row['eligible']), None)
+        # The matching tick can precede the first factor publication after an hourly close.
+        if lease and best and now - end < min(30, values.max_wait_seconds) and any(
+                item['reason'] in ('MISSING_REQUIRED_FACTOR', 'FACTOR_NOT_AVAILABLE')
+                and end % TIMEFRAMES[item['period']] == 0 for item in snapshot['missing']):
+            best = None
         pending = bool(not best and candidates and snapshot['missing'] and now - end < values.max_wait_seconds)
         state = 'PENDING' if pending else 'MATCHED' if best else 'NO_ELIGIBLE_STRATEGY'
         current = connection.execute(text('''

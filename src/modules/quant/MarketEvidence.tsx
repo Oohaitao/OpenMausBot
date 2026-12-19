@@ -13,6 +13,10 @@ export type MarketInput = {
   output?:Fields; receipt:{omitted_stale_liquidation?:boolean}; envelope:Fields; snapshot:string;
 };
 const names:Record<string,string> = {
+  venue_symbol:"交易所标的",instrument_type:"产品类型",quote_currency:"报价币",received_at:"接收时间",currency:"币种",
+  equity:"权益",available:"可用金额",initial_margin:"初始保证金",used_for_sizing:"用于计算仓位",orders_authorized:"下单授权",
+  matching_timeframe:"匹配周期",bar_closed_at:"匹配窗口闭合",selected_version_id:"匹配版本",factor_snapshot_id:"因子快照",
+  risk_check:"独立风控检查",reviewed_at:"复盘回执时间",memory_delivered:"GBrain 已接收",assessment_kind:"判断分类",
   signal_timeframe:"信号周期",signal_closed_at:"信号闭合",signal_valid_until:"有效期至",eligibility:"满足准入",readiness:"已就绪",
   price:"参考价",mark_price:"标记价",mark:"标记价",oracle:"预言机价",oracle_price:"预言机价",funding_rate:"资金费率",
   funding:"资金费率",funding_rate_change_24h:"24h 费率变化",basis_bps:"基差 (bp)",open_interest:"未平仓量",
@@ -173,8 +177,12 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
       {" · "}配置 {selection.hash?.slice(0,10)??"未记录"}{selection.revision!=null && " · 版本 "+(selection.account_revision??selection.revision)}
       {" · "}{selectionSource(selection.source)}</p>
     <p className="qr-muted">来源 {String(market.market_source??"未记录")} · 生成 {display("generated_at",market.generated_at)}
-      {" · "}获取 {display("captured_at",market.fetched_at??market.ingested_at??market.captured_at??market.received_at)}
-      {" · "}产品 {String(market.instrument_type??"未记录")} · 报价币 {String(market.quote_currency??"未记录")}</p>
+      {" · "}{market.captured_at!=null ? "本机快照 "+display("captured_at",market.captured_at) :
+        "获取 "+display("captured_at",market.fetched_at??market.ingested_at??market.received_at)}
+      {" · "}产品 {market.instrument_type==="PERPETUAL"?"永续合约":String(market.instrument_type??"未记录")}
+      {market.venue_symbol ? " · "+String(market.venue_symbol) : ""} · 报价币 {String(market.quote_currency??"未记录")}</p>
+    {missing?.includes("events") && (market.data_quality as {warnings?:string[]})?.warnings?.includes("normalized_events_unavailable")
+      && <p className="qr-muted">已选市场事件，标准化事件源未提供数据。新闻摘要单独配置。</p>}
     {peer && <p>{attempt.snapshot!==compare?.snapshot?"两次请求来自不同快照。":selection.hash && selection.hash===peer.selection.hash?"两位智能体使用同一快照，配置摘要相同。":"同一快照，按两次实际请求核对字段。"}
       {roleLabel(peer.role)}收到 {Object.entries(peer.counts).map(([tf,n])=>tf+" × "+n).join("，")||"未记录周期"}</p>}
     {snapshot.stale && <p className="qr-warn">清算已过期 · 已过 {elapsed==null?"未知":Math.floor(elapsed).toLocaleString()} 秒 · 有效期 {freshness?.threshold_seconds??"未知"} 秒。
