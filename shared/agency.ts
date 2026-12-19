@@ -120,6 +120,7 @@ export type Work = {
   problem?: string;
   question?: string;
   finished?: number;
+  savedReport?: string;
   context?: MarketContext;
   override?: ModelSelection;
   reviewer?: ModelSelection;

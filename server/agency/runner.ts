@@ -18,7 +18,10 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     const p = current(m).profile;
     const agent = host.agents().find(a=>a.id===p.agent);
     if (!agent) throw new Error("请选择当前可用的负责人");
-    const selection = review && w.reviewer ? w.reviewer : w.override ?? agent.model;
+    const saved = host.defaults();
+    // A one-off choice ends with this work and its children. Wakes use current settings.
+    const selected = w.override ?? agent.model ?? (saved?.agent===agent.id ? saved.model : undefined);
+    const selection = review ? w.reviewer ?? saved?.reviewer ?? selected : selected;
     if (!selection) throw new Error("需要为负责人选择推理 API，执行工具不提供推理");
     return { agent, selection };
   }
@@ -199,6 +202,28 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     ledger.save(m);
   }
 
+  // Validate the exact material shown on this turn, even after a restart.
+  function reportSources(m:Mandate,w:Work) {
+    const r=m.receipts.findLast(item=>item.kind==="model" && item.work===w.id);
+    if (!r?.result || !r.input || r.status!=="received" || w.savedReport && w.savedReport!==r.id)
+      throw new Error("未找到完整的原始答复");
+    const request=ledger.read<{messages:{content:string}[]}>(r.input);
+    const packet=JSON.parse(request.messages.at(-1)!.content) as {
+      shown:Record<string,unknown>; pending:{id:string}[]; results:{id?:string;ref:string}[];
+      prior?:{id:string}; cited?:{id:string}
+    };
+    const known=new Set(Object.keys(packet.shown));
+    for (const q of packet.pending) known.add(q.id);
+    for (const output of packet.results) {
+      known.add(output.ref);
+      if (output.id) known.add(output.id);
+    }
+    if (packet.prior) known.add(packet.prior.id);
+    if (packet.cited) known.add(packet.cited.id);
+    for (const k of m.knowledge) if (k.withdrawn) known.delete(k.id);
+    return {known, result:r.result};
+  }
+
   async function step(m: Mandate,w: Work) {
     if (w.revision!==current(m).version) {w.state="cancelled"; ledger.save(m);return;}
     w.state="running";delete w.problem;ledger.save(m);
@@ -216,6 +241,13 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
           recordReview(m,ledger,obs);
           ledger.save(m);
         } else obs=ledger.read<Observation>(w.snapshot);
+      }
+      if (w.savedReport) {
+        const {known,result}=reportSources(m,w);
+        const action=parseAction(ledger.read<{text:string}>(result).text);
+        if(action.kind!=="report")throw new Error("本次回执不是负责人判断");
+        delete w.savedReport;
+        return await finish(m,w,action,obs,known);
       }
       const refs=obs?factsForAgent(obs):{};
       const read=obs?briefing(obs,refs,w.expanded ?? []):{available:[],shown:{} as Record<string,unknown>};
@@ -235,10 +267,12 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
         receipt(m,w,{kind:"tool",action:action.reason,status:"read",ref:refsToShow.join(",")});
         w.state="ready"; ledger.save(m); return;
       }
-      if (action.kind!=="report") return delegate(m,w,action,read.shown);
-      const known=new Set([...Object.keys(read.shown),...returned.map(out=>out.ref),
-        ...ctx.pending.map(q=>q.id),...m.views.filter(v=>v.id===ctx.prior?.id || v.id===w.original).map(v=>v.id)]);
-      await finish(m,w,action,obs,known);
+      if (action.kind!=="report") {
+        const shown={...read.shown};
+        for(const result of returned)shown[result.ref]=result;
+        return delegate(m,w,action,shown);
+      }
+      await finish(m,w,action,obs,reportSources(m,w).known);
     } catch (error) {
       if (ready(m,w)) {
         w.state="blocked";w.problem=shortError(error);

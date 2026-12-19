@@ -17,13 +17,14 @@ export const market = z.object({
   lookback: z.number().int().min(1).max(2000), include: z.array(z.enum(sources)),
   required: z.array(z.enum(sources)), feeBps: z.number().nonnegative().nullish(), slippageBps: z.number().nonnegative().nullish(),
 }).refine(v => v.required.every(k => v.include.includes(k)), "必看项需要在允许范围内");
+export const topic = z.object({account:z.number(),chat:z.number(),topic:z.number().optional(),title:z.string()});
 export const profileSchema = z.object({
   goal: z.string().trim().min(1), agent: z.string().min(1), constraints: z.string().default(""),
   timezone: z.string().default("Asia/Singapore"), due: timestamp.optional(), until: timestamp.optional(),
   quietUntil: timestamp.optional(), reserve: z.number().min(0).max(1).optional(),
   reserveUsd: z.number().nonnegative().optional(), reserveUntil: timestamp.optional(),
   sharedWith: z.uuid().optional(), market: market.optional(), memory: z.boolean().default(false),
-  delivery: z.object({account: z.number(), chat: z.number(), topic: z.number().optional(), title: z.string()}).optional(),
+  delivery: topic.optional(),
 });
 export const creation = z.object({
   domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), override: selection.optional(),

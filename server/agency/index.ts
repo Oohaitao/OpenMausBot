@@ -10,7 +10,7 @@ import type { createSharedMemory } from "../shared-memory.ts";
 import type { Host } from "./host.ts";
 import { knowledgeBase } from "./knowledge.ts";
 import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger,
-  profileSchema, question, receipt, revise, selection } from "./ledger.ts";
+  profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
 import { runner } from "./runner.ts";
 import { digest } from "../life/commitments.ts";
 
@@ -20,6 +20,7 @@ export type Incoming = {
 };
 const defaultsSchema=z.object({agent:z.string(),model:selection.optional(),reviewer:selection.optional()});
 const command=z.object({event:z.string().min(1),action:z.enum(["ask","revise","pause","resume","close","retry","recall","publish","withdraw","correct","notify"]),
+  replay:z.string().optional(),channel:topic.optional(),
   version:z.number().int().optional(),text:z.string().default(""),view:z.string().optional(),work:z.string().optional(),knowledge:z.string().optional(),
   profile:profileSchema.optional(),context:market.optional(),override:selection.optional(),reviewer:selection.optional(),
   file:z.object({name:z.string().min(1),body:z.string().min(1)}).optional()});
@@ -113,10 +114,13 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     }
     if(m.status==="closed")throw new Error("委托已结束，记录只读");
     if(cmd.action==="notify") {
-      if(!view || !profile.delivery)throw new Error("请先选择收件会话和结果");
+      const channel=host.channels().find(c=>sameTopic(cmd.channel??profile.delivery,c));
+      if(!view || !channel)throw new Error("请先选择收件会话和结果");
+      if(m.delivery && ["scheduled","pending","sending"].includes(m.delivery.state))
+        throw new Error("已有投递正在进行，请先核对回执");
       if(m.receipts.some(r=>r.kind==="message" && r.ref===view.id && r.status!=="failed"))
         throw new Error("已提交投递，请核对原始回执");
-      m.delivery={id:"mandate-"+view.id,view:view.id,channel:profile.delivery,at:Date.now(),state:"scheduled"};
+      m.delivery={id:"mandate-"+view.id,view:view.id,channel,at:Date.now(),state:"scheduled"};
       ledger.save(m);runtime.deliver(m);
       return {id:m.id,delivery:m.delivery};
     }
@@ -137,6 +141,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(cmd.action==="retry") {
       const w=m.work.find(w=>w.id===cmd.work && w.state==="blocked" && w.revision===current(m).version);
       if(!w)throw new Error("未找到需要续做的工作");
+      if(cmd.replay){
+        const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
+        if(w.stage || last?.id!==cmd.replay || last.status!=="received" || !last.result || !last.input)
+          throw new Error("请核对原始回执后选择续做方式");
+        w.savedReport=last.id;
+      } else delete w.savedReport;
       if(cmd.override) {validateSelection(cmd.override);w.override=cmd.override;}
       w.state="ready";delete w.problem;
       receipt(m,w,{kind:"event",action:"本人要求续做",status:"accepted",ref:cmd.event});
@@ -163,7 +173,8 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   }
 
   async function incoming({channel,event,text,reference,quoted,file}:Incoming) {
-    const refs=list().filter(m=>sameTopic(current(m).profile.delivery,channel));
+    const refs=list().filter(m=>sameTopic(current(m).profile.delivery,channel) ||
+      m.receipts.some(r=>r.kind==="message" && r.status==="sent" && sameTopic(r.channel,channel)));
     const match=(reference ?? "").split("/");
     const byReply=quoted && refs.find(m=>m.receipts.some(r=>r.message===quoted && sameTopic(r.channel,channel)));
     const key=text.match(/^\/(?:case|follow)(?:@\w+)?\s+([a-f\d-]{8,36})\s*/i)?.[1];
