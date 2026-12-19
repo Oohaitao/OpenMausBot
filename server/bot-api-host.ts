@@ -449,10 +449,12 @@ export function createBotApiHost(deps: BotApiHostDeps) {
           const native = mode === "direct" || mode === "native";
           const available = native ? deps.professional!.canDirect?.(selection, mode)
             : deps.professional!.checkSelection(selection);
-          const limited = native && available && await deps.professional!.usageLimit?.(selection);
+          const limited = native && available && await deps.professional!.usageLimit?.(selection)
+            .catch(() => "unknown" as const);
           return {
             ...model, available: available === true && !limited,
-            ...(limited ? { error: "professional_usage_limit", ...(limited.resetsAt ? { reset_at: limited.resetsAt } : {}) } : {}),
+            ...(limited === "unknown" ? { error: "professional_usage_unconfirmed" }
+              : limited ? { error: "professional_usage_limit", ...(limited.resetsAt ? { reset_at: limited.resetsAt } : {}) } : {}),
             provider_native_schema_requested: native,
             provider_output_limit_requested: model.execution_mode === "direct",
             provider_model_identity_required: model.execution_mode === "direct",

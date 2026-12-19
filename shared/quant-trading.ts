@@ -471,10 +471,11 @@ export type TradingRecordRow = {
   screening?:{total:number; ready:number; as_of?:number; counts:Record<string,number>; missing:string[]; capital_status?:string};
 };
 
-export type CycleUsageLimit = {role: "analysis" | "decision"; model: string; reset_at?: number | null};
+export type CycleUsageLimit = {role: "analysis" | "decision"; model?: string; reset_at?: number | null; unconfirmed?: boolean};
 export function cycleLimitLabel(limit?: CycleUsageLimit | null) {
   if (!limit) return "";
   const role = limit.role === "analysis" ? "分析" : "决策";
+  if (limit.unconfirmed) return role + "模型状态暂未核实，观察周期等待复查";
   const reset = limit.reset_at && limit.reset_at * 1000 > Date.now() ? "，预计 " +
     new Date(limit.reset_at * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Singapore", hour12: false }) +
     "（UTC+8）重置" : "，等待额度恢复";

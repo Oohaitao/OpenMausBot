@@ -13,13 +13,19 @@ import type { SendTurnInput } from "../contracts.ts";
 export function geminiLimitReset(output: string, now = Date.now()): number | undefined {
   const groups = JSON.parse(output).command?.data?.groups ?? [];
   let reset = 0;
+  let measured = false;
   for (const group of groups) {
     for (const bucket of group.buckets ?? []) {
-      if (bucket.disabled || bucket.remaining_fraction !== 0 || !["gemini-weekly", "gemini-5h"].includes(bucket.id)) continue;
+      if (bucket.disabled || !["gemini-weekly", "gemini-5h"].includes(bucket.id)) continue;
+      if (typeof bucket.remaining_fraction !== "number") continue;
+      measured = true;
+      if (bucket.remaining_fraction > 0) continue;
       const at = Date.parse(bucket.reset_time);
-      if (at > now && at > reset) reset = at;
+      if (!(at > now)) throw new Error("Gemini quota reset unconfirmed");
+      reset = Math.max(reset, at);
     }
   }
+  if (!measured) throw new Error("Gemini quota unconfirmed");
   return reset || undefined;
 }
 

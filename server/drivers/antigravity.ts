@@ -463,7 +463,7 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       if (runtime.harnessPath !== null) return;
       const output = await new Promise<string>((resolve, reject) =>
         execCli(runtime.executablePath, ["usage", "--json"],
-          { cwd: profile.directory, env: profile.environment, timeout: 8_000, maxBuffer: 128 * 1024 },
+          { cwd: profile.directory, env: profile.environment, timeout: 20_000, maxBuffer: 128 * 1024 },
           (error, stdout) => error ? reject(error) : resolve(stdout)));
       return geminiLimitReset(output);
     }
@@ -472,10 +472,11 @@ export const AntigravityDriver: ProviderDriver<AcpConfig> = {
       const now = Date.now();
       // Both capability tiers use the same profile. Share the read, never a prompt.
       if (!usage || usage.until <= now) {
-        const read = readGeminiLimit().catch(() => undefined);
-        usage = { read, until: now + 10 * 60_000 };
+        const read = readGeminiLimit();
+        // A failed read is unknown until the next check, never a positive quota reading.
+        usage = { read, until: now + 60_000 };
         const reset = await read;
-        if (reset && usage?.read === read) usage.until = reset;
+        if (usage?.read === read) usage.until = reset ?? now + 10 * 60_000;
         return reset;
       }
       return usage.read;

@@ -63,16 +63,17 @@ def cycle_usage_limit():
             url, token = binding(role)
             try:
                 response = session.get(url, params={'capabilities': '1'}, headers={'Authorization': 'Bearer ' + token},
-                                       allow_redirects=False, timeout=(3, 12))
+                                       allow_redirects=False, timeout=(3, 25))
                 response.raise_for_status()
                 result = response.json()
             except RequestException:
-                # Transport failure is not evidence of exhausted quota.
-                continue
+                return {'role': role, 'unconfirmed': True}
             model = result.get('complex') or {}
-            if (result.get('protocol') == PROTOCOL and result.get('role') == role
-                    and result.get('market_type', 'CRYPTO') == 'CRYPTO'
-                    and model.get('error') == 'professional_usage_limit'):
+            if (result.get('protocol') != PROTOCOL or result.get('role') != role
+                    or result.get('market_type', 'CRYPTO') != 'CRYPTO'
+                    or model.get('error') == 'professional_usage_unconfirmed'):
+                return {'role': role, 'unconfirmed': True}
+            if model.get('error') == 'professional_usage_limit':
                 reset = model.get('reset_at')
                 return {'role': role, 'model': model.get('model'),
                         'reset_at': (reset + 999) // 1000 if reset else None}

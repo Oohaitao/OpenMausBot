@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { answerProfessionalQuestion, antigravityProfessionalArgs, antigravityProfessionalSettings, runAntigravityProfessional } from "./antigravity-professional.ts";
+import { answerProfessionalQuestion, antigravityProfessionalArgs, antigravityProfessionalSettings, geminiLimitReset, runAntigravityProfessional } from "./antigravity-professional.ts";
 import type { ProfessionalInferenceInput } from "../professional-task.ts";
 import type { spawnCli, killCliTree } from "../procs.ts";
 
@@ -38,6 +38,16 @@ async function run(events: unknown[], code=0, diagnostic?: string) {
 }
 
 describe("Antigravity experimental native inference",()=>{
+  it("distinguishes exhausted, usable and unconfirmed Gemini quota without a turn", () => {
+    const read = (fraction?: number) => geminiLimitReset(JSON.stringify({command:{data:{groups:[{buckets:[
+      {id:"gemini-weekly", remaining_fraction:fraction, reset_time:"2030-01-01T00:00:00Z"},
+      {id:"gemini-5h", disabled:true, remaining_fraction:0},
+      {id:"shared-weekly", remaining_fraction:0},
+    ]}]}}}), 1);
+    expect(read(0)).toBe(Date.parse("2030-01-01T00:00:00Z"));
+    expect(read(0.2)).toBeUndefined();
+    expect(() => read()).toThrow("Gemini quota unconfirmed");
+  });
   it("continues a confined text question from the transcript alone without reopening a native session", async () => {
     const turn = { threadId: "follow", model: request.model, variant: "low", guestConfined: true,
       professionalQuestion: "UTC?", text: "private host annotation", system: "owner profile",
