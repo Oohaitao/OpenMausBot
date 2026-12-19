@@ -482,6 +482,8 @@ export function cycleLimitLabel(limit?: CycleUsageLimit | null) {
 }
 
 export function selectionIssue(row: TradingRecordRow) {
+  if (row.reason === "ANALYSIS_EVIDENCE_REFERENCE_NOT_FROZEN" || row.reason === "LIVE_ANALYSIS_EVIDENCE_INVALID")
+    return "分析引用了本轮快照以外的证据，未进入决策。";
   if (row.reason === "POOL_COMPARISON_SCOPE_INVALID") return "分析包含未就绪或重复的策略，未进入决策。";
   if (row.reason === "POOL_COMPARISON_INCOMPLETE") return "分析没有比较全部就绪策略，未进入决策。";
   if (row.reason === "POOL_SELECTION_OUTSIDE_ELIGIBLE_SCOPE") return "分析所选策略不在本轮已比较的就绪范围内，未进入决策。";

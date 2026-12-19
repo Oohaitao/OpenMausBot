@@ -10,8 +10,12 @@ class ReflectionLearningTest(TestCase):
         for schema in (PoolSelection, SelectionTurn):
             self.assertEqual(response_schema(schema, {'entry_candidate_pool': {'ready_ids': []}}),
                              schema.model_json_schema())
-            spec = response_schema(schema, {'entry_candidate_pool': {'ready_ids': ready}})
+            refs = ['snapshot', 'factor-1', *ready]
+            spec = response_schema(schema, {'entry_candidate_pool': {'ready_ids': ready},
+                                            'allowed_evidence_refs': refs, 'memory': {'items': []}})
             choice = spec if schema is PoolSelection else spec['$defs']['PoolSelection']
+            self.assertEqual(choice['properties']['supporting_evidence']['items']['enum'], refs)
+            self.assertEqual(choice['properties']['memory_usage']['maxItems'], 0)
             compared = choice['properties']['compared_strategy_version_ids']
             self.assertEqual(compared['items']['enum'], ready)
             self.assertEqual((compared['minItems'], compared['maxItems']), (2, 2))

@@ -11,7 +11,7 @@ from services.research_budget import deadline
 from services.quant_memory import _permission
 from services.trading_settings import trading_write_engine
 from .cycle_guard import remaining_deadline
-from .decision_contract import PoolSelection, SelectionTurn
+from .decision_contract import PlanDecision, PoolSelection, SelectionTurn, ThesisUpdate
 
 
 def analyze_pool(owner, account, envelope, facts, market, result, token_budget):
@@ -36,12 +36,31 @@ def analyze_pool(owner, account, envelope, facts, market, result, token_budget):
 
 def response_schema(schema, facts):
     spec = schema.model_json_schema()
-    if schema in (PoolSelection, SelectionTurn):
-        ready = (facts.get('entry_candidate_pool') or {}).get('ready_ids')
-        if not ready:
-            return spec
-        choice = spec if schema is PoolSelection else spec['$defs']['PoolSelection']
-        fields = choice['properties']
+    if schema not in (PoolSelection, SelectionTurn, ThesisUpdate, PlanDecision):
+        return spec
+    # Use the same frozen identifiers as the post-inference checks. Evidence
+    # identifiers and memory references have different scopes.
+    fields = (spec['$defs']['PoolSelection'] if schema is SelectionTurn else spec)['properties']
+    memory_ids = [item['memory_id'] for item in facts.get('memory', {}).get('items', [])]
+    if memory_ids:
+        spec['$defs']['MemoryUse']['properties']['memory_id']['enum'] = memory_ids
+    elif 'memory' in facts:
+        fields['memory_usage']['maxItems'] = 0
+    if schema is PlanDecision:
+        fields['strategy_version_id']['enum'] = [facts['strategy_version_id']]
+        fields['plan_action']['enum'] = facts['allowed_actions']
+        intent = spec['$defs']['TradeIntentOutput']['properties']
+        for key in ('snapshot_id', 'symbol'):
+            intent[key]['enum'] = [facts[key]]
+        if memory_ids:
+            intent['memory_refs']['items']['enum'] = memory_ids
+        else:
+            intent['memory_refs']['maxItems'] = 0
+        return spec
+    if facts.get('allowed_evidence_refs'):
+        fields['supporting_evidence']['items']['enum'] = facts['allowed_evidence_refs']
+    ready = (facts.get('entry_candidate_pool') or {}).get('ready_ids')
+    if ready and schema in (PoolSelection, SelectionTurn):
         compared = fields['compared_strategy_version_ids']
         compared.update(minItems=len(ready), maxItems=len(ready))
         compared['items']['enum'] = ready
@@ -112,7 +131,8 @@ def recorded_agent(owner,account,role,envelope,facts,schema,*,token_budget,turn_
             + ('Compare only entry_candidate_pool.ready_ids. Return exactly those IDs once each in '
                'compared_strategy_version_ids, even when selecting none. Exclude all non-ready candidates. '
                'Select the strongest supported ready strategy or null if none is justified. '
-               'Use exact allowed_evidence_refs for supporting_evidence. The matching rank is advisory. '
+               'Only copy identifiers from allowed_evidence_refs into supporting_evidence. Put the explanation '
+               'in summary. Do not invent IDs or use field paths or descriptions as IDs. The matching rank is advisory. '
                if schema in (PoolSelection, SelectionTurn) else '')
             + ('Respect allowed_actions. For new exposure use only market entry with an explicit stop. ' if role=='decision' else '')
             + ('Only propose a new observation if you can identify counter-evidence and invalidation.'
