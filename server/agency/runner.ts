@@ -187,11 +187,11 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       throw new Error("个人事项没有投资授权");
     }
     m.views.push(view);
-    for (const q of m.questions.filter(q=>!q.disposition && known.has(q.id))) {
+    for (const q of m.questions.filter(q=>!q.disposition && known.has(q.id) && (!w.scenario || q.id===w.question))) {
       q.disposition=decision.disposition || decision.change || decision.claim;
       q.answer=view.id;
     }
-    if (decision.followup) m.questions.push({id:id(),event:"followup:"+view.id,at:view.at,text:decision.followup,view:view.id});
+    if (decision.followup && !w.scenario) m.questions.push({id:id(),event:"followup:"+view.id,at:view.at,text:decision.followup,view:view.id});
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
     const p=current(m).profile;
@@ -200,7 +200,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
         {original:view.id,override:w.override,reviewer:w.reviewer,context:w.context,scenario:w.scenario});
       question(m,retry,retry.task,view.id);
     } else {
-      if (view.next.kind!=="none" && !w.scenario && !w.revisit) {
+      if (view.next.kind!=="none" && !w.scenario && (!w.revisit || view.next.kind==="input")) {
         const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id});
         if (view.next.kind==="input") next.task="等待补充 · "+next.task;
       }
@@ -332,11 +332,13 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
 
   async function tick(m:Mandate) {
     const now=Date.now(), p=current(m).profile;
-    if (m.status!=="active" || !host.available()) return;
+    if (!host.available()) return;
+    if(m.delivery && ["pending","sending"].includes(m.delivery.state))deliver(m);
+    if (m.status!=="active") return;
     if (p.until && p.until<=now) {
       cancelActive(m); m.status="closed";ledger.save(m);changedReserve(m,p.sharedWith);return;
     }
-    deliver(m);
+    if(m.delivery?.state==="scheduled")deliver(m);
     if (active.has(m.id)) return;
     if (p.reserveUntil && p.reserveUntil<=now && !(m.work.some(w=>w.event==="reserve-expired:"+current(m).version))) {
       const next=enqueue(m,"reserve-expired:"+current(m).version,"现金预留期限结束，请复核剩余约束");

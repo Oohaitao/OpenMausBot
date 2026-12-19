@@ -43,12 +43,17 @@ def tick(token_budget):
                               WHERE m.account_id=a.id AND m.enabled IS TRUE)
             ORDER BY a.id
         """)).mappings().all()
+    # Handover is explicit and durable. Pausing or closing a personal mandate
+    # must never re-enable the retired per-window decision cycle.
+    handed_off = set(os.getenv('OPENMAUSBOT_MANDATE_ACCOUNTS', '').split(','))
+    migrated = [row['id'] for row in accounts if str(row['id']) in handed_off]
+    accounts = [row for row in accounts if row['id'] not in migrated]
     # A paused model must not claim a window or replay it on recovery. Independent
     # risk reconciliation and position protection have their own worker and lease.
     if any(row['values'].get('auto_match') for row in accounts):
         limit = _minute_limit(int(time.time()) // 60)
         if limit:
-            return {'accounts': len(accounts), 'processed': 0, 'failures': 0, 'usage_limit': limit}
+            return {'accounts': len(accounts), 'processed': 0, 'failures': 0, 'usage_limit': limit, 'handed_off': migrated}
     processed = failures = 0
     namespace = os.getenv('ADAPTIVE_NAMESPACE', 'alpha:adaptive')
     for row in accounts:
@@ -74,7 +79,7 @@ def tick(token_budget):
         except (ValueError,KeyError,SQLAlchemyError,ClickHouseError,RedisError,OSError) as error:
             failures += 1
             log.warning('Shadow cycle unavailable account %s (%s)',row['id'],type(error).__name__)
-    return {'accounts':len(accounts),'processed':processed,'failures':failures}
+    return {'accounts':len(accounts),'processed':processed,'failures':failures,'handed_off':migrated}
 
 
 def tick_live(token_budget):

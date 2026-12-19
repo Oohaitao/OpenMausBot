@@ -3,6 +3,7 @@ import type { Knowledge, Mandate, Report } from "../../shared/agency.ts";
 import type { createSharedMemory } from "../shared-memory.ts";
 import { memoryEpoch, memoryStartMs } from "../memory-epoch.ts";
 import { current, id, receipt, type Ledger } from "./ledger.ts";
+import { expirePrivateFact } from "./private-facts.ts";
 
 type Memory = ReturnType<typeof createSharedMemory>;
 // Remote GBrain quotes inferred facts for the model. Only accept a complete
@@ -46,12 +47,17 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
   async function withdraw(m: Mandate, k: Knowledge, reason: string) {
     if (k.epoch !== memoryEpoch || k.at < memoryStartMs || !k.remote) throw new Error("该记忆仅供历史查询");
     if (k.state === "withdrawn") return;
+    if(k.state!=="withdrawal_pending") {
+      const found=await client.search(k.entity,k.entity,12000);
+      if(!found.items.some(hit=>hit.id===k.remote && hit.visibility==="private" && matchesFact(k,hit.text)))
+        throw new Error("无法核对远端私有原件，请先刷新召回结果");
+    }
     k.withdrawn ??= Date.now();
-    k.reason = reason;
+    k.reason ??= reason;
     k.withdrawalRequest ??= id();
     k.state = "withdrawal_pending";
     ledger.save(m);
-    const result = await client.forget({ id: k.remote, requestId: k.withdrawalRequest, reason });
+    const result = await expirePrivateFact(client,{ id: k.remote, requestId: k.withdrawalRequest, reason:k.reason });
     k.state = "withdrawn";
     const work = m.work.find(w => w.id === m.views.find(v => v.id === k.view)?.work)!;
     receipt(m,work,{kind:"memory",action:"撤回",status:result.state,ref:k.id,result:ledger.artifact(result)});
@@ -85,7 +91,9 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
       throw error;
     }
     ledger.save(m);
-    if (replacing && replacing.remote !== k.remote) await withdraw(m,replacing,"已由新修订取代");
+    if (replacing && replacing.remote !== k.remote) {
+      if(replacing.state!=="withdrawn")await withdraw(m,replacing,"已由新修订取代");
+    }
     return k;
   }
   return { recall, publish, withdraw, state };

@@ -15,7 +15,7 @@ def assess(snapshot, request):
     blockers = list(account.get("blockers", []))
     if account["status"] != "AVAILABLE":
         blockers.append("CAPITAL_" + account["status"])
-    if not 0 <= now - (account.get("balance_observed_at") or 0) <= 120:
+    if account.get("balance_observed_at") and not 0 <= now - account["balance_observed_at"] <= 120:
         blockers.append("CAPITAL_STALE")
     if request.expires_at is not None and request.expires_at <= now:
         blockers.append("INTENT_EXPIRED")
@@ -30,7 +30,7 @@ def assess(snapshot, request):
     cash = available-reserve
     room = available_entry_margin(equity=equity, cash=cash, margin_used=margin,
         entry_limit=equity * D(str(limits.margin_per_entry)), total_ratio=limits.margin_total)
-    if equity <= 0:
+    if equity <= 0 and account["status"] not in ("MISSING", "UNAVAILABLE"):
         blockers.append("EQUITY_UNAVAILABLE")
     if cash < 0:
         blockers.append("CASH_RESERVE_DEFICIT")
@@ -38,6 +38,8 @@ def assess(snapshot, request):
         actual_status=account["status"], actual_equity_usd=account.get("venue_reported_equity"),
         available_usd=account.get("venue_reported_available"), initial_margin_usd=account.get("venue_reported_margin"),
         reserve_usd=str(reserve) if equity>0 else None, headroom_usd=str(room) if equity>0 else None,
+        reserve_fraction=request.reserve, reserve_min_usd=request.reserve_usd,
+        cash_shortfall_usd=str(max(D(0), -cash)) if equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers)
     if not request.targets:
@@ -64,7 +66,7 @@ def assess(snapshot, request):
         if not bars or not 0 <= now - bars[-1]["close_at"] <= scope["interval"] + 120:
             blockers.append("PRICE_MISSING_OR_STALE")
             continue
-        if not fx.get("quote_to_usd") or not 0 <= now - fx["observed_at"] <= 120:
+        if not fx.get("quote_to_usd") or not fx.get("observed_at") or not 0 <= now - fx["observed_at"] <= 120:
             blockers.append("FX_MISSING_OR_STALE")
             continue
         if equity <= 0:

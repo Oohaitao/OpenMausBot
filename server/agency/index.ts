@@ -97,6 +97,9 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(cmd.action==="publish" || cmd.action==="correct" || cmd.action==="withdraw") {
       if(!view)throw new Error("缺少原观点");
       const entry=m.knowledge.find(k=>k.id===cmd.knowledge && k.view===view.id);
+      if(cmd.action==="withdraw" && entry?.state==="withdrawn")return {id:m.id,knowledge:entry.id};
+      if(cmd.action==="correct" && entry && m.knowledge.some(k=>k.replaces===entry.id && k.state==="committed" && k.text===cmd.text.trim()))
+        return {id:m.id,knowledge:view.knowledge};
       if(cmd.action!=="publish" && !entry)throw new Error("未找到原记忆");
       if(cmd.action==="withdraw") {
         await knowledge.withdraw(m,entry!,cmd.text||"本人撤回");
@@ -164,7 +167,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(!cmd.profile)throw new Error("请填写修订内容");
       validate(cmd.profile,m);
       revise(m,cmd.profile,cmd.text||"本人修订",Date.now());
-    } else {
+    } else if(!cmd.scenario) {
       for(const w of m.work) if(w.state==="waiting" && w.wake)w.state="cancelled";
     }
     const w=enqueue(m,cmd.event,cmd.text || cmd.file?.name || "根据当前委托继续核查",

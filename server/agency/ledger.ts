@@ -30,7 +30,7 @@ export const creation = z.object({
   domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), override: selection.optional(),
 }).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池和产品");
 export const current = (m: Mandate) => m.revisions.at(-1)!;
-export const latest = (m: Mandate) => m.views.at(-1);
+export const latest = (m: Mandate) => m.views.findLast(v=>!v.scenario);
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
 
 export function receipt(m: Mandate, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {
@@ -84,6 +84,7 @@ export function newLedger(dataDir: string) {
   for (const name of readdirSync(root)) {
     if (!name.endsWith(".json")) continue;
     const m: Mandate = JSON.parse(readFileSync(join(root, name), "utf8"));
+    for(const k of m.knowledge)if(k.state==="pending")k.state="unconfirmed";
     entries.set(m.id, m);
   }
   function save(m: Mandate) {
