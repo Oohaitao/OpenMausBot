@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { answerProfessionalQuestion, antigravityProfessionalArgs, antigravityProfessionalSettings, runAntigravityProfessional } from "./antigravity-professional.ts";
 import type { ProfessionalInferenceInput } from "../professional-task.ts";
 import type { spawnCli, killCliTree } from "../procs.ts";
@@ -13,11 +13,12 @@ const request: ProfessionalInferenceInput = {
 const init={event:"init",init:{model:request.model,permission_mode:"strict"}};
 const result={event:"result",result:{status:"SUCCESS",num_turns:1,structured_output:{ok:true},usage:{input_tokens:20,output_tokens:10,total_tokens:30}}};
 
-async function run(events: unknown[], code=0) {
+async function run(events: unknown[], code=0, diagnostic?: string) {
   let cwd="", prompt="", argv: string[]=[];
   const kill=vi.fn(async()=>true);
   const spawn=vi.fn((_cli:string,args:string[],options:any)=>{
     argv=args;cwd=options.cwd;
+    if (diagnostic) writeFileSync(args[args.indexOf("--log-file")+1]!, diagnostic);
     expect(JSON.parse(readFileSync(args[args.indexOf("--settings")+1],"utf8"))).toEqual(antigravityProfessionalSettings());
     expect(JSON.parse(readFileSync(args[args.indexOf("--json-schema")+1],"utf8"))).toEqual(request.responseSchema);
     const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),stdin:new PassThrough()});
@@ -86,6 +87,17 @@ describe("Antigravity experimental native inference",()=>{
     expect(other.errorDetail).toContain("未知");
     expect(JSON.stringify([tool,other])).not.toMatch(/secret_command|private_content/);
     expect([tool.text,other.text]).toEqual(["",""]);
+  });
+  it("recognizes a CLI quota failure without accepting a tool step or exposing the log",async()=>{
+    const log = "E1219 03:27:53.919367 1 errorreport.go:271] RESOURCE_EXHAUSTED (code 429): private. Resets in 29h2m50s.";
+    const now = Date.now();
+    const reply = await run([init,{event:"step_update",step_update:{step_type:"unknown"}}],1,log);
+    expect(reply).toMatchObject({text:"",error:"professional_usage_limit",limit:"model"});
+    expect(reply.limitResetsAt).toBeGreaterThanOrEqual(now + 104570000);
+    expect(reply.limitResetsAt).toBeLessThanOrEqual(Date.now() + 104570000);
+    expect(JSON.stringify(reply)).not.toContain("private");
+    const tool = await run([init,{event:"step_update",step_update:{step_type:"tool_call"}}],1,log);
+    expect(tool.error).toBe("professional_native_tool_or_unknown_step");
   });
   it("accepts an actual 1.5.20 two-turn tool-free structured receipt",async()=>{
     const response=await run([init,...["user_input","agent_response","agent_response","agent_response","user_input","agent_response","finish"].map(step_type=>({event:"step_update",step_update:{step_type}})),

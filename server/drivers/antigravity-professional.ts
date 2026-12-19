@@ -1,9 +1,10 @@
 // One headless turn through the native CLI. Tool-deny rules are passed as
 // session-only settings; a reported tool/subagent step invalidates the result.
 // This is opt-in until the installed version's permission enforcement is tested.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { antigravityHarnessFailure } from "./antigravity-turn-outcome.ts";
 import type { spawnCli, killCliTree } from "../procs.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 import type { SendTurnInput } from "../contracts.ts";
@@ -65,7 +66,12 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
     writeFileSync(schemaFile,JSON.stringify(input.request.responseSchema),{mode:0o600});
     writeFileSync(settingsFile,JSON.stringify(antigravityProfessionalSettings()),{mode:0o600});
     const argv=antigravityProfessionalArgs(input.request.model,schemaFile,settingsFile,input.request.reasoningEffort);
-    return await new Promise<ProfessionalInferenceResult>((resolve)=>{
+    // The print stream can report a quota refusal as an unnamed step. Only
+    // consult this invocation's CLI diagnostic, never a previous task's log.
+    const logFile = join(cwd, "cli.log");
+    argv.push("--log-file", logFile);
+    let toolRequested = false;
+    const reply = await new Promise<ProfessionalInferenceResult>((resolve)=>{
       const { timing } = input.request;
       const timeout = Math.min(input.timeoutMs ?? 125000, (timing?.deadlineAt ?? Infinity) - Date.now());
       if (timeout <= 0) return resolve({ text: "", error: "professional_deadline_exceeded" });
@@ -108,11 +114,13 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
             invalid??="professional_native_tool_or_unknown_step";
             // Step payloads may carry prompts, command arguments or an entire upstream response.
             // Expose only a fixed reason. An unfamiliar event still invalidates this turn.
-            if (step?.subagent_info || step?.step_type === "subagent")
+            if (step?.subagent_info || step?.step_type === "subagent") {
+              toolRequested = true;
               stepFailure = "结构化推理出现子任务请求，已停止。";
-            else if (step?.tool_name || step?.tool_info || step?.step_type === "tool_call")
+            } else if (step?.tool_name || step?.tool_info || step?.step_type === "tool_call") {
+              toolRequested = true;
               stepFailure = "结构化推理出现工具请求，已停止。";
-            else if (step?.step_type === "error" || step?.step_type === "failure")
+            } else if (step?.step_type === "error" || step?.step_type === "failure")
               stepFailure = "上游在结构化结果返回前报告执行失败。";
             else stepFailure = "模型返回未知步骤，无法核验结构化结果。";
           }
@@ -157,5 +165,19 @@ export async function runAntigravityProfessional(input: NativeInput): Promise<Pr
       child.stdin.on("error",()=>{});
       child.stdin.end(JSON.stringify({event:"user",message:{content:"Return one schema-conforming JSON object based only on the supplied facts. Do not browse, read files, use tools or delegate. Represent business actions as data. Leave unsupported optional facts null or empty where the schema permits.\n"+JSON.stringify(input.request.messages)}})+"\n");
     });
+    if (reply.error === "professional_native_execution_failed" ||
+        (reply.error === "professional_native_tool_or_unknown_step" && !toolRequested)) {
+      let log = "";
+      try { log = readFileSync(logFile, "utf8"); } catch { /* Keep the stream failure without a diagnostic. */ }
+      for (const line of log.split("\n")) {
+        if (!/^E\d{4}\s/.test(line)) continue;
+        const failure = antigravityHarnessFailure("Antigravity", line);
+        if (failure?.acpUsageLimit) {
+          return { ...reply, text: "", error: "professional_usage_limit", errorDetail: undefined,
+            limit: "model", limitResetsAt: failure.facts.limitResetsAt };
+        }
+      }
+    }
+    return reply;
   }finally{try{rmSync(cwd,{recursive:true,force:true,maxRetries:5,retryDelay:100});}catch{}}
 }

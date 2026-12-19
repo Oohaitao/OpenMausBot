@@ -14,16 +14,19 @@ export function taskIssues(name: string, records: ProfessionalTaskRecord[], now 
   const failed = today.filter(r => r.state === "failed");
   const late = failed.filter(r => r.error === "professional_deadline_exceeded").length;
   const running = records.filter(r => r.state === "running").length;
-  if (!failed.length && !running) return "";
   const quota = failed.filter(r => r.error === "professional_usage_limit");
+  // A provider reset can span midnight. Keep its original estimate separate from today's count.
+  const lastSuccess = Math.max(0, ...records.map(r => r.state === "completed" ? r.timing?.finishedAt ?? 0 : 0));
+  const reset = Math.max(0, ...records.map(r => r.error === "professional_usage_limit" &&
+    (r.timing?.finishedAt ?? r.timing?.receivedAt ?? 0) >= lastSuccess ? r.timing?.limitResetsAt ?? 0 : 0));
+  if (!failed.length && !running && reset <= now) return "";
   const unconfirmed = failed.filter(r => r.error === "professional_execution_unconfirmed");
-  const reset = Math.max(0, ...quota.map(r => r.timing?.limitResetsAt ?? 0));
   const lastFailure = Math.max(...failed.map(item => item.timing?.finishedAt ?? item.timing?.reconciledAt ?? 0));
   return [name, running && running + " 项执行或待确认", failed.length && "今日失败 " + failed.length,
-    quota.length && "其中额度不足 " + quota.length, reset > now && "预计 " + sessionTime(reset) + " 恢复",
+    quota.length && "其中额度不足 " + quota.length, reset > now && "额度回执预计 " + sessionTime(reset) + " 恢复",
     late && "已过截止时间 " + late + "，不再采用",
     unconfirmed.length && "结果未确认 " + unconfirmed.length + "，未重发",
-    failed.length > 0 && today.some(r => r.state === "completed" && (r.timing?.finishedAt ?? 0) > lastFailure) && "后续已有成功记录",
+    failed.length > 0 && lastSuccess > lastFailure && "后续已有成功记录",
   ].filter(Boolean).join(" · ");
 }
 
@@ -81,7 +84,7 @@ type RecordDetail = {
     role: "analysis" | "decision"; status: string; started_at: number; finished_at?: number;
     envelope: {market_asof?: number};
     market: {timeframes?: Record<string, {candles?: unknown[]; data?: unknown[]}>};
-    receipt: {usage?: {input_tokens?:number; output_tokens?:number; cached_input_tokens?:number}};
+    receipt: {timing?:{limitResetsAt?:number}; usage?: {input_tokens?:number; output_tokens?:number; cached_input_tokens?:number}};
   }>;
 };
 
@@ -117,6 +120,8 @@ function recordInputs({record, attempts, outcomes}: RecordDetail) {
       item.status === "completed" ? "已完成" : item.status === "failed" ? "调用失败" : "结果未确认",
       asof && "行情截止 " + sessionTime(asof * (asof < 1e12 ? 1000 : 1)),
     ].filter(Boolean).join(" · "));
+    const reset = item.receipt.timing?.limitResetsAt;
+    if (reset) lines.push("当时模型额度不足，预计 " + sessionTime(reset) + "（UTC+8）恢复。过期机会不补跑。");
     lines.push(frames.length ? "收到 K 线 " + frames.join("，") : "未记录分周期 K 线。");
     lines.push("Token 输入 " + (usage?.input_tokens ?? "未计量") + "，输出 " + (usage?.output_tokens ?? "未计量") +
       (usage?.cached_input_tokens != null ? "，其中缓存输入 " + usage.cached_input_tokens : ""));

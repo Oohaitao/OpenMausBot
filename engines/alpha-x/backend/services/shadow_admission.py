@@ -111,7 +111,10 @@ def record_observation(connection,owner,account,*,observed_at,continuous,expecte
         result=evaluate_shadow_gate(observation,version_plans,policy,scope['initial_capital'],
                                     max_drawdown=max_drawdown,as_of=observed_at)
         all_blockers=sorted(set(blockers+result['shadow_gate_blockers']))
-        state='SHADOW_PROBATION' if all_blockers else 'LIVE_ELIGIBLE'
+        # A waived observation period does not promote an observation-only approval.
+        state = 'SHADOW_PROBATION' if all_blockers else admission['state']
+        if policy.shadow_required and not all_blockers:
+            state = 'LIVE_ELIGIBLE'
         evidence={**observation,**{key:value for key,value in result.items() if key!='state'},
                   'shadow_gate_blockers':all_blockers,'evaluation_id':proof['evaluation_id'],
                   'approval_review_id':proof['review_id'],'risk_policy_version':risk_hash,
@@ -189,7 +192,8 @@ def sync_revalidation(owner,account):
             state=current['state']
             if stale or active or current['version_state']!='APPROVED' or not status['approval_current']:
                 state='SHADOW_PROBATION'
-            elif status['approval_current'] and status['evaluation_id']==current['evaluation_id']:
+            elif (scope['execution_mode'] == 'LIVE' and scope['enabled'] is True
+                  and status['evaluation_id'] == current['evaluation_id']):
                 proof=approved_evidence(connection,owner,account,version['id'])
                 if not proof['blockers'] and (proof['report'] or {}).get('risk_policy_version')==risk_version:
                     if not _policy(connection,account).shadow_required:

@@ -424,7 +424,13 @@ export function professionalTitle(request: ProfessionalRequest): string {
 /** Chat shows a short business projection. The verified JSON remains available through the original receipt. */
 export function professionalSummary(record: ProfessionalTaskRecord): string {
   const name = taskNames[record.role];
-  if (record.error === "professional_usage_limit") return name + "未完成 · 模型额度已用尽，恢复后仅处理新任务。";
+  if (record.error === "professional_usage_limit") {
+    const reset = record.timing?.limitResetsAt;
+    const expected = reset ? "，预计 " + new Date(reset).toLocaleString("zh-CN", {
+      timeZone: "Asia/Singapore", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+    }) + "（UTC+8）恢复" : "";
+    return name + "未完成 · 模型额度已用尽" + expected + "。只处理新任务，不补跑本次判断。";
+  }
   if (record.error === "professional_execution_unconfirmed") return name + "结果未确认 · 执行已中断，未重新派发。";
   if (record.error === "professional_native_route_timeout") return name + "未完成 · 模型服务路由连接超时，未取得判断。";
   if (record.error === "professional_deadline_exceeded") return name + "未完成 · 已超过本轮截止时间，不采用迟到结果。";

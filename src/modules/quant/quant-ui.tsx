@@ -268,6 +268,7 @@ export function formatQuantState(value: string | null | undefined): string {
     if (states[upper]) return states[upper];
   }
   if (upper === "SHADOW_VALIDATED" || upper === "SHADOW_GATE_PASSED") return qtr("Validated", "验证通过", "驗證通過");
+  if (upper === "MATURED") return qtr("Observation complete", "观察已结束", "觀察已結束");
   if (upper === "SHADOW_PROBATION") return qtr("Validating", "验证观察中", "驗證觀察中");
   if (upper === "SHADOW_CYCLE_COMPLETED") return qtr("Cycle Completed", "周期评估完成", "週期評估完成");
   if (upper === "SHADOW" || upper === "SHADOW_ONLY" || upper === "NATIVE_SHADOW") return qtr("Observation", "内部观察", "內部觀察");
