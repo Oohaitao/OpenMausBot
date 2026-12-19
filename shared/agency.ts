@@ -122,6 +122,7 @@ export type Work = {
   problem?: string;
   question?: string;
   finished?: number;
+  replyTo?:Topic;
   savedReport?: string;
   revisit?: boolean;
   scenario?: { reserve: number };

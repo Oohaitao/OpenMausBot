@@ -197,14 +197,16 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     const p=current(m).profile;
     if (rejected(view.risk) && !w.event.startsWith("risk:")) {
       const retry=enqueue(m,"risk:"+view.id,"独立核算退回，请重新评估目标或明确等待条件。"+view.risk!.blockers.join("、"),
-        {original:view.id,override:w.override,reviewer:w.reviewer,context:w.context,scenario:w.scenario});
+        {original:view.id,override:w.override,reviewer:w.reviewer,context:w.context,scenario:w.scenario,replyTo:w.replyTo});
       question(m,retry,retry.task,view.id);
     } else {
       if (view.next.kind!=="none" && !w.scenario && (!w.revisit || view.next.kind==="input")) {
         const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id});
         if (view.next.kind==="input") next.task="等待补充 · "+next.task;
       }
-      if (p.delivery && !w.scenario && !w.revisit) m.delivery={view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel:p.delivery};
+      const channel=w.replyTo ?? p.delivery;
+      if (channel && !w.scenario && !w.revisit)
+        m.delivery={view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel};
     }
     ledger.save(m);
   }

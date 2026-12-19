@@ -185,3 +185,40 @@
   .om-desk .om-item h3{font-size:20px}
   .om-desk main>h1{font-size:25px;margin-bottom:2px}
 }
+
+.om-desk .om-compose{background:var(--paper);padding:14px;border-radius:18px;gap:4px;width:min(100%,545px);box-shadow:0 12px 36px #0a291e20}
+.om-desk .om-compose textarea{padding:5px 8px 6px;background:transparent;border:0;font-size:16px;min-height:54px;resize:vertical;max-height:240px}
+.om-compose>div,.om-portfolios{display:flex;gap:14px;flex-wrap:wrap}
+.om-compose>div{justify-content:space-between}
+.om-desk .om-compose button{color:var(--ink);background:none;border-radius:14px;padding-inline:14px}
+.om-desk .om-compose button[type=submit]{background:var(--pine);color:var(--paper)}
+.om-desk .om-compose button[type=submit]:hover:not(:disabled){background:#0b4031}
+.om-recent{margin:24px 0 15px}
+.om-recent h2{font-size:23px}
+.om-portfolios{margin-top:22px}
+.om-portfolios a{flex:1 1 280px;min-width:0;margin-bottom:0}
+.om-portfolios h3{display:flex;justify-content:space-between;align-items:center;margin:8px 0}
+.om-portfolios a:hover,.om-result[data-selected=true]{box-shadow:inset 0 0 0 2px #748969}
+.om-desk button.om-example{text-align:left;margin:5px}
+.om-desk .om-item .om-title:last-child small,.om-agenda a.om-mini p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.om-mast nav{gap:3px}
+.om-mast nav a{padding:9px 12px;white-space:nowrap}
+@media(max-width:950px){
+  .om-mast>div{gap:7px;flex-wrap:wrap}
+  .om-mast nav a{padding-inline:8px}
+  .om-desk .om-brand{font-size:20px}
+}
+@media(max-width:780px){
+  .om-mast>div{padding-top:12px}
+  .om-mast nav{order:4;flex-basis:100%;margin:0;justify-content:space-between}
+  .om-mast nav a{font-size:14px;padding-inline:8px}
+  .om-desk .om-brand{margin-right:auto}
+  .om-banner .om-scene{top:0;right:-10%;width:76%;height:60%;opacity:.7}
+  .om-banner>div{max-width:80%}
+  .om-banner{padding:23px 16px 16px}
+  .om-banner h1{font-size:clamp(24px,6.4vw,33px)}
+  .om-banner p{font-size:14px}
+  .om-desk .om-compose{padding:9px}
+  .om-desk .om-compose button{padding-inline:10px}
+}
+@media(max-width:375px){.om-mast nav a{padding-inline:5px}}

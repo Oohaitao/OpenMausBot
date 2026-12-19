@@ -1,4 +1,4 @@
-import { NotebookTabs, ChartCandlestick, FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
+import { NotebookTabs, FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
 
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { t } from "@/lib/i18n";
@@ -49,15 +49,8 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
       onSelect: () => dispatch({ type: "showPublishedApps" }),
     },
     {
-      key: "mandates", label: "我的委托", icon: <NotebookTabs size={18} aria-hidden="true" />,
-      active: false, onSelect: () => location.assign("/?mandates=1"),
-    },
-    {
-      key: "quant",
-      label: t("quant.title"),
-      icon: <ChartCandlestick size={18} aria-hidden="true" />,
-      active: activeView === "quant",
-      onSelect: () => dispatch({ type: "showQuant" }),
+      key: "mandates", label: "个人工作台", icon: <NotebookTabs size={18} aria-hidden="true" />,
+      active: false, onSelect: () => location.assign("/"),
     },
     {
       key: "apps",

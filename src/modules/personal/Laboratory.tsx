@@ -39,20 +39,25 @@ const empty={q:"",symbol:"",market:"",status:"",start:"",end:""};
 export function Laboratory({route}:{route:string}) {
   const params=new URLSearchParams(route.split("?")[1]);
   const type=params.get("kind")||"jobs",page=Math.max(1,Number(params.get("page"))||1),selected=params.get("row");
-  const [rows,load]=useState<Result>(),[error,setError]=useState(""),[detail,open]=useState<Row>();
+  const [pageData,load]=useState<{key:string;data:Result}>(),[error,setError]=useState(""),[detail,open]=useState<Row>();
   const [busy,pending]=useState(false);
   function go(change:Record<string,string>) {
+    params.delete("focus");
     for(const [k,v] of Object.entries(change))if(v)params.set(k,v);else params.delete(k);
-    location.hash="lab?"+params.toString();
+    const hash="lab?"+params.toString();
+    if(!change.row)document.querySelector(".om-desk")?.scrollTo(0,0);
+    if(change.row)history.replaceState(null,"","#lab?"+new URLSearchParams({...Object.fromEntries(params),row:"",focus:change.row}).toString());
+    if(change.row){history.pushState({labReturn:true},"","#"+hash);window.dispatchEvent(new Event("hashchange"));}else location.hash=hash;
   }
   const saved=Object.fromEntries(Object.keys(empty).map(k=>[k,params.get(k)??""]));
   const key=JSON.stringify({kind:type,page,...saved});
+  const rows=pageData?.key===key?pageData.data:undefined;
   useEffect(()=>{
     let live=true;pending(true);setError("");load(undefined);
     void get<Result>("lab",{...JSON.parse(key),size:16,
       start:saved.start?Date.parse(saved.start+"T00:00:00+08:00")/1000:undefined,
       end:saved.end?Date.parse(saved.end+"T00:00:00+08:00")/1000+86400:undefined,
-    }).then(r=>{if(live)load(r);}).catch(()=>{if(live)setError("暂时无法读取这一页，请检查研究服务。");}).finally(()=>{if(live)pending(false);});
+    }).then(r=>{if(live)load({key,data:r});}).catch(()=>{if(live)setError("暂时无法读取这一页，请检查研究服务。");}).finally(()=>{if(live)pending(false);});
     return ()=>{live=false;};
   },[key]);
   useEffect(()=>{
@@ -63,6 +68,13 @@ export function Laboratory({route}:{route:string}) {
       .catch(()=>{if(live)setError("原件暂时不可用。");});
     return ()=>{live=false;};
   },[type,selected]);
+  const focus=params.get("focus");
+  useEffect(()=>{
+    if(!rows||!focus||selected)return;
+    const link=document.getElementById("result-"+focus);
+    link?.focus({preventScroll:true});
+    link?.scrollIntoView({block:"nearest"});
+  },[focus,selected,rows]);
   return <section className="om-lab">
     <div className="om-title"><div><p className="om-kicker">研究与验证</p><h1>{names[type]??"研究室"}</h1></div>
       <label>查看内容<select value={type} onChange={e=>go({...empty,kind:e.target.value,row:"",page:"1"})}>
@@ -87,7 +99,7 @@ export function Laboratory({route}:{route:string}) {
       {rows && !rows.items.length && <p className="om-quiet">当前范围没有记录。可以调整筛选或查看其他研究内容。</p>}
       {rows && rows.items.length>0 && <div className="om-records">
         <div className="om-columns"><span>记录</span><span>市场与标的</span><span>状态或结果</span><span>记录时间</span></div>
-        {rows.items.map(r=><button className="om-result" key={r.id} onClick={()=>go({row:r.id})}>
+        {rows.items.map(r=><button className="om-result" id={"result-"+r.id} data-selected={focus===r.id||selected===r.id} key={r.id} onClick={()=>go({row:r.id})}>
           <strong>{r.title || names[type]}<small>{r.id.slice(0,14)}</small></strong>
           <span>{[kind(r.market??""),r.symbol].filter(Boolean).join(" · ") || "—"}</span>
           <span>{r.value==null?r.status||"—":Number(r.value.toPrecision(7))}</span>
@@ -95,7 +107,7 @@ export function Laboratory({route}:{route:string}) {
       </div>}
       {rows && <Pages page={page} more={rows.hasMore} turn={n=>go({page:String(n),row:""})}/>}
     </div>
-    {detail && <Sheet title={names[type]} close={()=>{params.delete("row");history.replaceState(null,"","#lab?"+params.toString());window.dispatchEvent(new Event("hashchange"));}}>
+    {detail && <Sheet title={names[type]} close={()=>{if(history.state?.labReturn)history.back();else {params.set("focus",detail.id);params.delete("row");history.replaceState(null,"","#lab?"+params.toString());window.dispatchEvent(new Event("hashchange"));}}}>
       <Detail type={type} item={detail}/></Sheet>}
   </section>;
 }

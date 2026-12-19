@@ -387,9 +387,11 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         const original=quoted && account.deliveries.findLast(d=>d.telegramId===quoted && sameTelegramChat(d,addr));
         const reference=original && original.recordRef?.startsWith("mandate/") ? original.recordRef.slice(8) : undefined;
         const line=text.replace(/^@\w+\s+/,"");
-        if (reference || quoted || /^(?:\/(?:case|cases|mandate|mandates|follow)\b|我的委托|委托|请委托|交办|帮我跟进|请跟进|(?:生活|工作|投资|学习)(?:委托|任务|研究|安排)?[\s，,:：])/.test(line)) {
+        const personalChannel=!account.managedBy && !chat.target && !cmd &&
+          (!group || account.deliveries.some(row=>row.recordRef?.startsWith("mandate/") && sameTelegramChat(row,addr)));
+        if (personalChannel || reference || quoted || /^(?:\/(?:case|cases|mandate|mandates|follow)\b|我的委托|委托|请委托|交办|帮我跟进|请跟进|(?:生活|工作|投资|学习)(?:委托|任务|研究|安排)?[\s，,:：])/.test(line)) {
           let file: Incoming["file"];
-          if((reference || /^\/(?:case|follow)\b/.test(line)) && message.document) {
+          if((personalChannel || reference || /^\/(?:case|follow)\b/.test(line)) && message.document) {
             const name=message.document.file_name ?? "附件";
             if (!/\.(?:txt|md|csv|tsv|json|log)$/i.test(name)) {
               say("请补交可直接阅读的文本、Markdown、CSV 或 JSON 文件。");return;

@@ -43,7 +43,10 @@ const PAGES_WITHOUT_THE_APP = new Set(["/home", "/pair", "/desktop-viewer", "/lo
 // A chunk the server no longer serves (a redeploy mid-session) reloads the tab instead of leaving it on the error page.
 startStaleChunkGuard();
 const loadApp = () => import("./App").catch((error: unknown) => ({ default: (): never => { throw error; } }));
-const mandatePage = location.pathname === "/" && new URLSearchParams(location.search).has("mandates");
+const query = new URLSearchParams(location.search);
+const personalLink = /^#(?:home|investment|life|work|learning|activity|knowledge|lab(?:\?|$)|[a-f0-9-]{36}(?:\/|$))/.test(location.hash);
+const mandatePage = location.pathname === "/" && (query.has("mandates") ||
+  (query.size===0 && (!location.hash || personalLink)));
 const withTheApp = !mandatePage && !PAGES_WITHOUT_THE_APP.has(location.pathname);
 // Asked before the app's scripts, so it isn't queued behind them on a browser's few connections per server.
 if (withTheApp) startFirstSnapshot();
@@ -108,8 +111,8 @@ async function chooseRoot(): Promise<React.ReactNode> {
     return <LocalAppWindow id={query.get("id") ?? ""} revision={rev && /^\d{1,6}$/.test(rev) ? Number(rev) : undefined}
       embedOrigin={location.pathname.endsWith("/embed") ? webOrigin(query.get("parentOrigin")) ?? undefined : undefined} />;
   }
-  if (mandatePage) {
-    const { PersonalDesk } = await import("./modules/investment/PersonalDesk");
+  if (mandatePage && (session.kind==="loopback" || session.kind==="session" && session.scopes.includes("admin"))) {
+    const { PersonalDesk } = await import("./modules/personal/PersonalDesk");
     return <PersonalDesk />;
   }
   const { default: App } = await (appPage ?? loadApp());

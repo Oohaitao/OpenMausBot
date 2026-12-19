@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Catalog, Domain, Mandate, MarketContext, Profile, Topic } from "../../shared/agency.ts";
+import type { Catalog, Domain, Mandate, Profile, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
@@ -11,6 +11,7 @@ import type { Host } from "./host.ts";
 import { knowledgeBase } from "./knowledge.ts";
 import { attach, cancelActive, creation, current, enqueue, id, latest, market, newLedger,
   profileSchema, question, receipt, revise, selection, topic } from "./ledger.ts";
+import { request, understand, type StartReceipt } from "./intake.ts";
 import { runner } from "./runner.ts";
 import { digest } from "../life/commitments.ts";
 
@@ -69,7 +70,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     validateSelection(explicit);validateSelection(reviewer);
     return {override:explicit,reviewer:reviewer ?? saved?.reviewer};
   }
-  function create(input:unknown) {
+  function create(input:unknown,trace?:StartReceipt,file?:Incoming["file"]) {
     const {profile,domain,event,override}=creation.parse(input);
     const old=list().find(m=>m.work[0]?.event===event);
     if(old)return {id:old.id,version:current(old).version};
@@ -80,12 +81,14 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       revisions:[{version:1,at:now,profile,reason:"首次交办"}],work:[],views:[],questions:[],studies:[],
       receipts:[],attachments:[],knowledge:[]};
     const w=enqueue(m,event,profile.goal,picks(profile,override));
+    if(trace)receipt(m,w,trace);
+    if(file)attach(m,w,file.name,file.body,file.original);
     question(m,w,profile.goal);
     const result=launch(m);
     runtime.changedReserve(m,profile.sharedWith);
     return result;
   }
-  async function change(m:Mandate,input:unknown,original?:string) {
+  async function change(m:Mandate,input:unknown,original?:string,replyTo?:Topic,trace?:StartReceipt) {
     const cmd=command.parse(input);
     const previous=m.work.find(w=>w.event===cmd.event) ??
       (cmd.action==="retry" && m.receipts.find(r=>r.ref===cmd.event && r.action==="本人要求续做"));
@@ -141,6 +144,16 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       validate(profile,m);
       if(m.status!=="paused")throw new Error("这项委托仍在进行");
       m.status="active";
+      const last=latest(m);
+      // Restoring an input wait is a state change, not a reason to buy a new opinion.
+      if(last?.next.kind==="input" && !last.next.deadline && !cmd.file && !cmd.text &&
+          !last.uses.some(item=>m.knowledge.some(k=>k.id===item.ref && k.withdrawn))) {
+        const w=enqueue(m,cmd.event,last.next.reason,{state:"waiting",wake:last.next,original:last.id});
+        receipt(m,w,{kind:"event",action:"恢复等待，保留已有判断",status:"recorded",ref:last.id});
+        ledger.save(m);
+        runtime.changedReserve(m,profile.sharedWith);
+        return {id:m.id,status:m.status};
+      }
     }
     if(m.status!=="active")throw new Error("委托已暂停");
     if(cmd.action==="retry") {
@@ -171,9 +184,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       for(const w of m.work) if(w.state==="waiting" && w.wake)w.state="cancelled";
     }
     const w=enqueue(m,cmd.event,cmd.text || cmd.file?.name || "根据当前委托继续核查",
-      {...options,context:cmd.context,original:view?.id,scenario:cmd.scenario,
+      {...options,context:cmd.context,original:view?.id,scenario:cmd.scenario,replyTo,
         ...(cmd.revisit && view?{revisit:true,snapshot:view.snapshot,
           expanded:m.work.find(t=>t.id===view.work)?.expanded}:{} )});
+    if(trace)receipt(m,w,trace);
     if(cmd.file)attach(m,w,cmd.file.name,cmd.file.body,original);
     question(m,w,w.task,view?.id);
     const result=launch(m);
@@ -183,6 +197,26 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return {...result,work:w.id};
   }
 
+  const starting=new Map<string,Promise<{id:string}>>();
+  function submit(data:unknown,channel?:Topic,file?:Incoming["file"]) {
+    const input=request.parse(data);
+    const known=list().find(m=>m.work.some(w=>w.event===input.event));
+    if(known)return Promise.resolve({id:known.id});
+    const pending=starting.get(input.event);
+    if(pending)return pending;
+    const job=(async()=>{
+      const {profile,domain,trace,existing,context}=await understand(host,ledger,input,()=>tool<Catalog>("catalog"),list(),channel);
+      if(existing) {
+        await change(existing,{action:"ask",event:input.event,text:input.text,view:latest(existing)?.id,context,file},
+          file?.original,channel,trace);
+        return {id:existing.id};
+      }
+      return create({event:input.event,domain,profile},trace,file);
+    })().finally(()=>starting.delete(input.event));
+    starting.set(input.event,job);
+    return job;
+  }
+
   async function incoming({channel,event,text,reference,quoted,file}:Incoming) {
     const refs=list().filter(m=>sameTopic(current(m).profile.delivery,channel) ||
       m.receipts.some(r=>r.kind==="message" && r.status==="sent" && sameTopic(r.channel,channel)));
@@ -190,32 +224,19 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const byReply=quoted && refs.find(m=>m.receipts.some(r=>r.message===quoted && sameTopic(r.channel,channel)));
     const key=text.match(/^\/(?:case|follow)(?:@\w+)?\s+([a-f\d-]{8,36})\s*/i)?.[1];
     const candidates=refs.filter(m=>m.id.startsWith(key || match[0] || "-"));
-    let m=byReply || (candidates.length===1 ? candidates[0] : undefined);
+    const m=byReply || (candidates.length===1 ? candidates[0] : undefined);
     const listText=()=>refs.slice(0,10).map(m=>m.id.slice(0,8)+" · "+current(m).profile.goal.slice(0,32)).join("\n");
     if (/^\/(?:cases|mandates)(?:@\w+)?$|^我的委托$/i.test(text)) return {text:listText() || "这里暂无委托。发送「委托 学习 目标」或「委托 工作 目标」即可开始。"};
     if (!m && (reference || key)) return {text:"找不到原记录，请从下列委托选择。\n"+listText()};
     if (!m) {
       const request=text.match(/^(?:\/(?:case|mandate)(?:@\w+)?\s+|(?:请)?(?:委托|交办|帮我跟进|请跟进)[\s，,：:]*)?(生活|学习|工作|投资)(?:委托|安排|任务|研究)?[\s，,：:]+(.+)$/s);
-      if(!request) return;
-      const domain=({生活:"life",学习:"learning",工作:"work",投资:"investment"} as Record<string,Domain>)[request[1]];
-      const goal=request[2].trim();
-      const d=defaults();
-      if(!d)return {text:"请先在 Web 选择默认负责人和推理服务。"};
-      let context: MarketContext|undefined;
-      if(domain==="investment") {
-        const catalog=await tool<Catalog>("catalog");
-        const symbol=goal.match(/\b[A-Za-z][A-Za-z0-9]{1,18}\b/)?.[0].toUpperCase();
-        const products=catalog.products.filter(item=>item.symbol===symbol || item.symbol===symbol+"USDT" || item.symbol.endsWith(":"+symbol));
-        const product=products.length===1?products[0]:products.find(p=>goal.toLowerCase().includes(p.venue.toLowerCase()));
-        const choices=catalog.pools.filter(p=>product && p.markets.includes(product.market) && (!p.bound || p.venue===product.venue));
-        if(!product || choices.length!==1)return {text:"请指定标的与交易场所，或在 Web 选择产品和资金池。"};
-        m=refs.find(x=>current(x).profile.market?.pool===choices[0].id && x.status==="active");
-        if(!m)context={pool:choices[0].id, products:[product.id],interval:3600,lookback:120,
-          include:["bars","book","derivatives","factors","news","signals","strategies"],required:["bars"]};
-      }
-      if(!m) {
-        const result=create({event,domain,profile:{agent:d.agent,goal,delivery:channel,market:context}});
+      if(!request && (!text || text.startsWith("/") || quoted))return;
+      const domain=request?({生活:"life",学习:"learning",工作:"work",投资:"investment"} as Record<string,Domain>)[request[1]]:undefined;
+      try {
+        const result=await submit({event,domain,text:request?.[2]?.trim()??text},channel,file);
         return {text:"已接手 · "+result.id.slice(0,8)+"。回复本条可补充资料。",reference:result.id};
+      } catch(e) {
+        return {text:e instanceof Error && /^[一-龥]/.test(e.message)?e.message:"暂时未能接手，请补充目标或在 Web 选择具体范围。"};
       }
     }
     const selected=match[1] || (quoted && m.receipts.find(r=>r.message===quoted && sameTopic(r.channel,channel))?.ref) || undefined;
@@ -231,7 +252,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       /^(继续|恢复委托)$/.test(line) && m.status==="paused"?"resume":update || /^修订[：:\s]/.test(line)?"revise":"ask";
     const profile=action!=="revise"?undefined:update ? {...p,...(/[%％]/.test(update[2])?
       {reserve:Number(update[1])/100}:{reserveUsd:Number(update[1])})}:{...p,constraints:line.replace(/^修订[：:\s]+/,"")};
-    await change(m,{event,action,text:line,view:selected,version:current(m).version,profile,file},file?.original);
+    await change(m,{event,action,text:line,view:selected,version:current(m).version,profile,file},file?.original,channel);
     return {text:(action==="pause"?"已暂停":action==="close"?"已结束":action==="revise"?"已修订，正在复核":"已接续原事项")+" · "+m.id.slice(0,8),reference:link};
   }
 
@@ -240,6 +261,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(!allowed(auth))return json(res,403,{error:"请使用本人的助手会话"});
     const [, , ,kind,key,sub,ref]=path.split("/");
     try {
+      if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
       if(kind==="home" && method==="GET")return json(res,200,desk());
       if(kind==="catalog" && method==="GET")return json(res,200,await tool("catalog"));
       if(kind==="lab" && method==="POST")return json(res,200,await tool("lab",z.record(z.string(),z.unknown()).parse(await readBody(req))));

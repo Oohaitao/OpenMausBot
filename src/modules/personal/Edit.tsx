@@ -69,11 +69,11 @@ function Context({data,update,locked}:{data:MarketContext;update:(c:MarketContex
   </fieldset>;
 }
 
-export function Edit({desk,m,once,save,busy}:{desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
+export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
   save:(data:{profile:Profile;domain:Domain;override?:ModelSelection;text:string})=>Promise<void>}) {
   const prev=m?.revisions.at(-1)?.profile;
-  const [domain,choose]=useState<Domain>(m?.domain??"investment");
-  const [profile,set]=useState<Profile>(prev??{agent:desk.defaults?.agent??desk.agents[0]?.id,goal:"",constraints:"",timezone:"Asia/Singapore",memory:false});
+  const [domain,choose]=useState<Domain>(m?.domain??draft?.domain??"life");
+  const [profile,set]=useState<Profile>(prev??{agent:desk.defaults?.agent??desk.agents[0]?.id,goal:draft?.goal??"",constraints:"",timezone:"Asia/Singapore",memory:false});
   const [text,note]=useState("");
   const [override,select]=useState<ModelSelection>();
   const [market,update]=useState<MarketContext>(prev?.market??{pool:"",products:[],interval:3600,lookback:120,include:[...sources],required:["bars"]});
@@ -91,12 +91,14 @@ export function Edit({desk,m,once,save,busy}:{desk:Desk;m?:Mandate;once?:boolean
       {!m && <div className="om-switch">{disciplines.map(d=><button type="button" key={d} aria-pressed={domain===d} onClick={()=>choose(d)}>{domains[d]}</button>)}</div>}
       <label>希望完成什么<textarea required rows={3} autoFocus value={profile.goal} onChange={e=>patch({goal:e.target.value})}
         placeholder={domain==="investment"?"写下目标、关心的问题或需要复核的风险":"用平时说话的方式交代就好"}/></label>
-      <label>负责人<select value={profile.agent} onChange={e=>patch({agent:e.target.value})}>
-        {desk.agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+      <details><summary>负责人 · {profile.agent===desk.defaults?.agent?"个人助手":agent?.name}</summary><label>由谁跟进<select value={profile.agent} onChange={e=>patch({agent:e.target.value})}>
+        {desk.agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label></details>
     </>}
+    <details open={!personal}><summary>本次推理 · {override?.model??personal?.model??"请选择服务"}</summary>
     <Model label="仅本次推理" value={override} set={select} items={desk.models}
       empty={personal?"沿用 "+personal.model:"请选择 API 模型"}/>
     {!personal && !override && <p>该负责人尚未选择推理 API。可指定本次模型，或在个人设置选择长期使用的服务。</p>}
+    </details>
     {domain==="investment" && <Context data={market} update={update} locked={!!m}/>}
     {!once && <>
       <label>约束和期望的成果<textarea rows={2} value={profile.constraints} onChange={e=>patch({constraints:e.target.value})}/></label>

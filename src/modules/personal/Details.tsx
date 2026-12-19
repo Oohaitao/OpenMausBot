@@ -11,9 +11,10 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
   const [problem,error]=useState("");
   const [revisit,historical]=useState(false), [reserve,minimum]=useState("");
   const revision=m.revisions.at(-1)!,p=revision.profile;
-  const v=viewId?m.views.find(x=>x.id===viewId):m.views.at(-1);
+  const live=m.views.findLast(x=>!x.scenario);
+  const v=viewId?m.views.find(x=>x.id===viewId):live;
   const row=m.work.findLast(x=>x.state==="running" || x.state==="blocked" || x.state==="ready")??m.work.findLast(x=>x.state==="waiting");
-  const history=!!v && m.views.at(-1)?.id!==v.id;
+  const history=!!v && live?.id!==v.id;
   const children=m.work.filter(w=>w.parent===v?.work && !!w.parent);
   const tabs:Record<string,string>={report:"当前记录",...(v?.snapshot?{evidence:"当时输入"}:{}),work:"工作与研究",log:"全过程回执",memory:"经验",versions:"历史版本"};
   async function submit() {
@@ -38,10 +39,11 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
     <details><summary>查看完整委托与约束</summary><p>{p.goal}</p>{p.constraints && <p>{p.constraints}</p>}</details>
     <div className="om-badges"><span>{state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
       {m.domain==="investment" && <span>只读观察</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
-      {m.delivery && <span>Telegram · {state(m.delivery.state)}</span>}</div>
+      {m.delivery?.view===v?.id && m.delivery && <span>Telegram · {m.delivery.state==="sent"?"已送达":state(m.delivery.state)}</span>}</div>
     {row && m.status==="active" && row.state!=="waiting" && <Progress work={row} act={act} busy={busy} m={m}/>}
     <div className="om-switch om-tabs">{Object.entries(tabs).map(([k,t])=>
       <button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{t}</button>)}</div>
+    {!viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id} onClick={()=>select("report")}>查看最近一次测算</a></p>}
     {viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
     {v && history && <p className="om-alert">正在查看历史判断 · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
     {tab==="report" && <div className="om-split">
@@ -80,7 +82,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
           {p.market && <button type="button" onClick={()=>edit(true)}>只调整本次市场上下文</button>}
         </form>}
         <div className="om-paper"><h3>当前约定</h3>
-          <p>{desk.agents.find(a=>a.id===p.agent)?.name??"原负责人"} · {m.receipts.findLast(r=>r.model && r.work===v?.work)?.actualModel??"等待推理回执"}</p>
+          <p>{desk.defaults?.agent===p.agent?"个人助手":desk.agents.find(a=>a.id===p.agent)?.name??"原负责人"} · {m.receipts.findLast(r=>r.model && r.work===v?.work)?.actualModel??"等待推理回执"}</p>
           <p>{p.market?p.market.products.map(k=>decodeURIComponent(k.split("/").at(-1)!)).join("、"):"独立个人事项"}</p>
           {p.reserve!=null && <p>最低现金比例 · {Number((p.reserve*100).toFixed(4))}%</p>}
           {p.reserveUsd!=null && <p>预留 · {p.reserveUsd} USD</p>}
