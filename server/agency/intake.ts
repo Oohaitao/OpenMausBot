@@ -71,8 +71,9 @@ export async function understand(host:Host,ledger:Ledger,input:z.infer<typeof re
   if(existing){
     if(existing.status==="paused")throw new Error("这项投资委托已暂停，请在原记录恢复后继续。");
     const scope=current(existing).profile.market!;
-    const extra=selected.some(key=>!scope.products.includes(key));
-    return {domain:info.domain,profile,trace,existing,context:extra?{...scope,products:selected}:undefined};
+    const products=[...new Set(selected)];
+    const same=products.length===scope.products.length && products.every(key=>scope.products.includes(key));
+    return {domain:info.domain,profile,trace,existing,context:same?undefined:{...scope,products}};
   }
   profile.market={pool,products:selected,interval:3600,lookback:120,include:[...sources],required:["bars"]};
   return {domain:info.domain,profile,trace};

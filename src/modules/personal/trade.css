@@ -58,7 +58,7 @@
 .tx .tx-balance{padding:12px 14px}.tx-metrics{gap:8px}.tx .tx-books{margin-block:6px}
 .tx .tx-balance small{font-size:12px}.tx .tx-balance .om-raw summary{padding-block:6px}
 .om-desk .tx-picker :is(input,select){flex:1 1 45%;width:auto;font-size:16px}
-.tx .tx-tape svg.tx-chart{height:182px}.tx-chart text{font-size:16px}
+.tx .tx-tape svg.tx-chart{height:182px}.tx-chart text{font-size:18px}
 .tx-picker button{font-size:12px;padding-inline:8px}
 .tx-head h1{font-size:22px}.tx-head small{font-size:11px}
 .tx-tabs{gap:4px}.tx-tabs button,.tx-tape .tx-tabs button{font-size:13px;padding:6px}

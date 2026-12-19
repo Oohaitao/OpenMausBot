@@ -51,13 +51,13 @@ function Candles({bars,interval}:{bars:Bar[];interval:number}){
   return <>
     <div className="tx-ohlc"><span>{moment(b.t)}</span><span>开 {num(b.o)}</span><span>高 {num(b.h)}</span><span>低 {num(b.l)}</span><span>收 {num(b.c)}</span><span>量 {num(b.v)}</span>
       {delta!==undefined && <span className={delta>=0?"tx-up":"tx-down"}>{delta>=0?"+":""}{delta.toFixed(2)}%</span>}</div>
-    <svg className="tx-chart" viewBox="0 0 790 260" preserveAspectRatio="none" role="img" aria-label={"已收盘行情和成交量，最低 "+num(low)+"，最高 "+num(high)}
+    <svg className="tx-chart" viewBox="0 0 810 260" preserveAspectRatio="none" role="img" aria-label={"已收盘行情和成交量，最低 "+num(low)+"，最高 "+num(high)}
       onPointerMove={e=>{
-        const rect=e.currentTarget.getBoundingClientRect(),px=(e.clientX-rect.left)*790/rect.width;
+        const rect=e.currentTarget.getBoundingClientRect(),px=(e.clientX-rect.left)*810/rect.width;
         point(bars.reduce((idx,k,n)=>Math.abs(x(k)-px)<Math.abs(x(bars[idx])-px)?n:idx,0));
       }} onPointerLeave={()=>point(undefined)}>
       {[18,62,106,150,196,248].map(h=><path key={h} d={"M0 "+h+"h700"} stroke="#344553" strokeDasharray="3 4"/>)}
-      {[0,.25,.5,.75,1].map(f=><text x="787" y={22+178*f} textAnchor="end" key={f}>
+      {[0,.25,.5,.75,1].map(f=><text x="805" y={22+178*f} textAnchor="end" key={f}>
         {num(Number((high-(high-low)*f).toPrecision(7)))}</text>)}
       {bars.map(k=><g key={k.t} color={k.c>=k.o?"#4ed6b4":"#ff8a78"}>
         <line x1={x(k)} x2={x(k)} y1={y(k.h)} y2={y(k.l)} stroke="currentColor" strokeWidth="1.2"/>
@@ -135,7 +135,7 @@ function Market({pool,product,refresh,active,create,initialPeriod}:{pool:Pool;pr
   const book=item?.data.book?.[0] as Record<string,unknown>|undefined;
   const metrics=item?.data.derivatives?.[0] as Record<string,unknown>|undefined;
   const factors=(item?.data.factors??[]) as {factor_name:string;value:number;period:string;unit:string;available_at:number}[];
-  const signals=(item?.data.signals??[]) as {signal_name:string;t:number;trigger_value:number}[];
+  const signals=(item?.data.signals??[]) as {signal_name:string;t:number;trigger_value:unknown}[];
   const news=(item?.data.news??[]) as {title:string;t:number;source_domain:string}[];
   const goal="研究 "+product.venue+" "+product.symbol+" 的风险与机会，给出反证、失效条件和复核时间。";
   const prior=active?.current.profile.market;

@@ -3,9 +3,9 @@ import { ArrowUpRight, Search } from "lucide-react";
 import type { Desk, Report } from "../../../shared/agency";
 import { get, PageList, Pages, stamp, state, subject, verdicts } from "./common";
 
-type Decision={id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario";risk?:string;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
+type Decision={id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
 type Results={items:Decision[];total:number;hasMore:boolean};
-const actions={...verdicts,scenario:"现金情景"};
+const actions={...verdicts,scenario:"现金情景",revisit:"历史复核"};
 
 export function Journal({route,desk}:{route:string;desk:Desk}){
   const params=new URLSearchParams(route.split("?")[1]);

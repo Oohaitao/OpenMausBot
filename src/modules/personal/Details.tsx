@@ -11,7 +11,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
   const [problem,error]=useState("");
   const [revisit,historical]=useState(false), [reserve,minimum]=useState("");
   const revision=m.revisions.at(-1)!,p=revision.profile;
-  const live=m.views.findLast(x=>!x.scenario);
+  const live=m.views.findLast(x=>!x.scenario && !m.work.find(w=>w.id===x.work)?.revisit);
   const v=viewId?m.views.find(x=>x.id===viewId):live;
   const row=m.work.findLast(x=>x.state==="running" || x.state==="blocked" || x.state==="ready")??m.work.findLast(x=>x.state==="waiting");
   const history=!!v && live?.id!==v.id;
@@ -44,6 +44,7 @@ export function Details({m,viewId,busy,edit,act,desk}:{desk:Desk;m:Mandate;viewI
     <div className="om-switch om-tabs">{Object.entries(tabs).map(([k,t])=>
       <button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{t}</button>)}</div>
     {!viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id} onClick={()=>select("report")}>查看最近一次测算</a></p>}
+    {!viewId && m.work.find(w=>w.id===m.views.at(-1)?.work)?.revisit && <p className="om-mini">已在原始行情上完成历史复核。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id} onClick={()=>select("report")}>查看复核结论</a></p>}
     {viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
     {v && history && <p className="om-alert">正在查看历史判断 · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
     {tab==="report" && <div className="om-split">
@@ -121,7 +122,7 @@ function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:Change;busy:boole
     <strong>{w.problem||w.wake?.reason||w.task}</strong>
     {w.wake?.at && <p>计划检查 · {stamp(w.wake.at)}</p>}
     {w.state==="blocked" && <div className="om-actions">
-      {!w.stage && last?.status==="received" && <button disabled={busy} onClick={()=>void act({action:"retry",work:w.id,replay:last.id})}>使用原答复续做</button>}
+      {last?.status==="received" && <button disabled={busy} onClick={()=>void act({action:"retry",work:w.id,replay:last.id})}>{w.stage?"使用原复核结果续做":"使用原答复续做"}</button>}
       <button disabled={busy} onClick={()=>void act({action:"retry",work:w.id})}>重新请求缺少的结果</button>
     </div>}
     <Raw value={w} title="工作来源和交接"/></div>;

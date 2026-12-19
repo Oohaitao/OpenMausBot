@@ -12547,9 +12547,14 @@ telegram = createTelegramHost({
   async model(botId, threadId, command, args) {
     const bot = requestedTaskBot(botId, threadId);
     const show = (s: ModelSelection) => [s.instanceId + "/" + s.model, s.variant ?? s.effort].filter(Boolean).join(" ");
-    if (!args.length && command !== "models") return "当前会话 " + show(bot.modelSelection) + "\n助手默认 " +
-      show(store.bot(botId)!.modelSelection) + "\n/models 查看可用模型。";
-    const choices = (await describeInstances()).filter(engine => engine.snapshot.state === "available" && engine.snapshot.authenticated !== false)
+    if (!args.length && command !== "models") {
+      const conversation = (s: ModelSelection) => executionOnly(registry.get(s.instanceId)?.driverKind ?? "")
+        ? "尚未选择对话模型，CLI 仅用于执行任务" : show(s);
+      return "当前会话 " + conversation(bot.modelSelection) + "\n助手默认 " + conversation(store.bot(botId)!.modelSelection)
+        + "\n/models 查看可用模型。";
+    }
+    const choices = (await describeInstances())
+      .filter(engine => !executionOnly(engine.driverKind) && engine.snapshot.state === "available" && engine.snapshot.authenticated !== false)
       .flatMap(engine => engine.models.options.map(option => ({
         instanceId: engine.instanceId, model: option.id,
         variants: option.variants?.map(v => v.id) ?? [],

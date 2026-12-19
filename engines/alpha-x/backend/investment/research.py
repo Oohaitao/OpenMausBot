@@ -67,6 +67,8 @@ def study(snapshot, request):
         return pairs
     train, holdout = sample(bars[:split]), sample(bars[split:])
     missing = []
+    if not train and not holdout:
+        missing.append("NO_CONTIGUOUS_SAMPLE")
     if costs is None:
         missing.append("FEE_OR_SLIPPAGE_UNKNOWN")
     if item["product"]["kind"] == "PERPETUAL":

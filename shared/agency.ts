@@ -123,6 +123,7 @@ export type Work = {
   dependency?: string;
   wake?: Condition;
   wakeScope?: MarketContext;
+  wakeAfter?: number;
   snapshot?: string;
   problem?: string;
   question?: string;

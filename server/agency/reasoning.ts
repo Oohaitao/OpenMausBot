@@ -36,9 +36,17 @@ const actions = z.discriminatedUnion("kind", [
   z.object({ kind:z.literal("review"), finding:z.string(), counter:z.string(), unknowns:z.string() }),
 ]);
 export type Action = z.infer<typeof actions>;
-export function parseAction(answer: string): Action {
+const reviewText = z.union([z.string(), z.array(z.string()).transform(lines => lines.join("\n"))])
+  .pipe(z.string().trim().min(1));
+const reviewResult = z.object({
+  kind:z.enum(["review","复核","独立复核"]).optional(),
+  finding:reviewText, counter:reviewText, unknowns:reviewText,
+}).transform(({finding,counter,unknowns})=>({kind:"review" as const,finding,counter,unknowns}));
+
+export function parseAction(answer: string, review=false): Action {
   const parsed = JSON.parse(answer.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,""));
-  const action = actions.safeParse(parsed);
+  // A dedicated review already has a fixed role. Never infer an owner's action from this shape.
+  const action = review ? reviewResult.safeParse(parsed) : actions.safeParse(parsed);
   if (!action.success) throw new Error("答复缺少有效字段 " + action.error.issues.map(i=>i.path.join(".")).join(", "));
   return action.data;
 }
@@ -63,7 +71,13 @@ export function factsForAgent(o: Observation) {
   refs.capital = { ...balance, accountCount:accounts.length, outstanding:pending?.length, pending, observed:o.as_of };
   for (const [index, item] of o.instruments.entries()) {
     const {product, data, ...meta} = item;
-    refs["product"+index] = {product, ...meta};
+    const closed=data.bars?.length??0, split=Math.floor(closed*.7);
+    // Each independent period needs a starting close. These are upper bounds before gaps and flat signals.
+    const steps=Math.max(0,Math.min(split,closed-split)-1);
+    const research=closed?{unit:"bars",training:split,holdout:closed-split,
+      maxHorizonForBoth:{drift:steps,momentum:Math.floor(steps/2),reversal:Math.floor(steps/2)},
+      maxHorizonForTenEach:{drift:Math.floor(steps/10),momentum:Math.floor(steps/20),reversal:Math.floor(steps/20)}}:undefined;
+    refs["product"+index] = {product, ...meta, research};
     for (const key of o.scope.include) {
       const rows = data[key] ?? [];
       if (rows.length) refs[index+"."+key] = rows;
@@ -119,7 +133,7 @@ use 可为 adopt、reject、cite。next.kind 为 time(带 at)、input(等本人�
 export const investmentGuide = `
 投资采用观察模式。你决定研究方向、资产、目标敞口和是否行动。策略和因子是可选证据。账户事实以 capital 为准。不能给出交易指令。
 当前 available 只是目录，shown 才是提供给你的内容。先确认资金与产品类型，区分合约、现货及股票。币种不可自行等同。pending 是在途挂单，不算成交；双向持仓不能按净额推断已平仓。需要更多时用 {"kind":"read","refs":["0.book"],"reason":"用途"}。
-K 线收盘时间直接引用 closedUTC，不能凭数字猜测时间。引用历史收益优先用研究工具核对。经验仅是参考材料，明确说明采纳、拒绝或不适用的理由。\n可提出自主研究 {"kind":"study","question":"可验证的问题","product":"完整产品 id","method":"drift","horizon":1,"review":true}。drift 比较持有收益，momentum 顺上一段方向，reversal 做相反方向，horizon 为正整数根。必要时 review=true 由看不到原观点的独立复核者评议。留出期和复核意见不等于独立未来证据。资金费结算缺失不能宣称净盈利。
+K 线收盘时间直接引用 closedUTC，不能凭数字猜测时间。引用历史收益优先用研究工具核对。经验仅是参考材料，明确说明采纳、拒绝或不适用的理由。\n可提出自主研究 {"kind":"study","question":"可验证的问题","product":"完整产品 id","method":"drift","horizon":1,"review":true}。drift 比较持有收益，momentum 顺上一段方向，reversal 做相反方向，horizon 单位是 K 线根数，1 表示持有一根。productN.research 给出分段容量，maxHorizonForBoth 是两段均有样本的理论上限，maxHorizonForTenEach 是两段各有十组的上限。优先选择有足够样本且能回答问题的周期，注意行情缺口。若本人指定的周期过长，直接说明样本缺口，不修改问题。必要时 review=true 由看不到原观点的独立复核者评议。留出期和复核意见不等于独立未来证据。资金费结算缺失不能宣称净盈利。
 若有目标，请先测算 {"kind":"measure","targets":[{"product":"完整产品 id","weight":0.05,"stop":价格,"max_risk":0.005,"exit":"退出条件"}],"expiresAt":"未来时间"}，weight 是有符号目标净值比例，0 为退出，缺失不是零。
 报告 action 选择 propose(明确目标并附同格式 targets 和 expiresAt)、hold(维持)、wait(主动等待)、unresolved(材料不足)。必须说明反证、取舍和复审条件，引用真实 refs 或返回任务 id，不用文件名、产品名或自己发明的标签。若风控退回，按冲突重议，不能静默截仓。
 可用 next.kind=bar(下一根完整线)、price(指定 product、price、direction=above/below) 或明确时间。followup 可提出下一项复盘问题，finding 可提供脱敏的待验证经验。不要输出余额、订单号或个人资料。`;

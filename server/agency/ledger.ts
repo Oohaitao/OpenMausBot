@@ -30,7 +30,7 @@ export const creation = z.object({
   domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), override: selection.optional(),
 }).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池和产品");
 export const current = (m: Mandate) => m.revisions.at(-1)!;
-export const latest = (m: Mandate) => m.views.findLast(v=>!v.scenario);
+export const latest = (m: Mandate) => m.views.findLast(v=>!v.scenario && !m.work.find(w=>w.id===v.work)?.revisit);
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
 
 export function receipt(m: Mandate, w: Work, row: Omit<Receipt,"id"|"at"|"work">) {

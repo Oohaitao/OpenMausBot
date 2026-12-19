@@ -293,19 +293,33 @@ def snapshot(owner, settings, *, market_only=False):
 
 
 def changed(owner, settings, after, threshold=None):
-    # Inspect just the selected market, without fetching balances or invoking an agent.
+    # A delayed probe may span several closes. Only inspect the part still observable
+    # in the original window, without fetching balances or invoking an agent.
+    now = int(time())
+    width = settings.interval
+    count = min(settings.lookback, now // width - after // width)
+    if count <= 0 or "bars" not in settings.include:
+        return False
+    keys = settings.products
+    if threshold is not None:
+        if threshold["product"] not in keys:
+            return False
+        keys = [threshold["product"]]
     with read_engine().connect() as conn:
-        if not any(p["id"] == settings.pool for p in pools(conn, owner)):
+        group = next((p for p in pools(conn, owner) if p["id"] == settings.pool), None)
+        if not group:
             return False
         items = products(conn)
-    now = int(time())
-    for key in settings.products:
-        if key not in items:
+    for key in keys:
+        # Catalog ids include the venue. Never look up a namesake on another exchange.
+        product = items.get(key)
+        if not product or product["market"] not in group["markets"]:
             continue
-        bars = market_data(items[key], settings.interval, 1, now, {"bars"})["bars"]
-        if bars and bars[-1]["close_at"] > after:
-            if not threshold or (threshold["product"] == key and (
-                    bars[-1]["c"] >= threshold["price"] if threshold["direction"] == "above"
-                    else bars[-1]["c"] <= threshold["price"])):
+        for bar in market_data(product, width, count, now, {"bars"})["bars"]:
+            close = bar["c"]
+            if bar["close_at"] <= after or close is None or not isfinite(close) or close <= 0:
+                continue
+            if threshold is None or (close >= threshold["price"] if threshold["direction"] == "above"
+                                     else close <= threshold["price"]):
                 return True
     return False

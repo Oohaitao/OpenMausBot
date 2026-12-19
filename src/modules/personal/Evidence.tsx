@@ -128,6 +128,7 @@ export function Research({study:s,id}:{study:Study;id:string}) {
       <strong>{percent(sample.raw_mean)}</strong><small>平均变动 · 扣单次往返费用及滑点后 {percent(sample.after_fee_slippage)}</small></div>)}</div>
     <p>{s.interval/60} 分钟线 · 持有 {s.horizon_bars} 根 · 单边费用 {s.fee_bps_per_side??"未知"} 基点 · 滑点 {s.slippage_bps_per_side??"未知"} 基点</p>
     {s.unknowns.map(k=><p key={k} className="om-alert">{({
+      NO_CONTIGUOUS_SAMPLE:"所选持有期没有可用的连续样本，未提交模型复核。",
       FEE_OR_SLIPPAGE_UNKNOWN:"手续费或滑点缺失，不能估算净收益。",
       FUNDING_SETTLEMENT_NOT_INCLUDED:"未计入资金费结算，结果仅供历史比较。",
       INCOMPLETE_WINDOW:"样本不全，跨缺口的时段未计入。",

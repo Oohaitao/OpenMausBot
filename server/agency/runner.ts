@@ -7,7 +7,9 @@ import { recordReview } from "./outcome.ts";
 import { briefing, factsForAgent, instructions, investmentGuide, lifeGuide, parseAction, validWake, workContext, type Action, type Judgment } from "./reasoning.ts";
 
 const shortError = (e: unknown) => e instanceof Error && !(e instanceof SyntaxError) ? e.message.slice(0,240) : "模型返回了不可识别的结果";
-const reviewGuide = "只按所附材料独立核查。不要推测原观点。寻找反例，区分样本内、留出期和未来验证，指出缺项。只返回 JSON 对象，字段为 kind=review、finding、counter、unknowns，均为中文字符串。";
+const reviewGuide = `只按所附材料进行一次独立核查，不推测原观点。区分探索期、留出期和未来验证。
+严格使用以下 JSON 格式，kind 固定为英文 review。其余三项分别用简短中文给出实际结论，每项最多三句。
+{"kind":"review","finding":"可核实的发现","counter":"反例或相反证据","unknowns":"缺项和结论边界"}`;
 const ready = (m: Mandate, w: Work) => m.status==="active" && current(m).version===w.revision && w.state==="running";
 const rejected = (risk?: Risk) => risk?.status === "RECONSIDER";
 
@@ -27,6 +29,13 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
   }
 
   async function infer(m: Mandate, w: Work, guide: string, input: object, review=false) {
+    if (review && w.savedReport) {
+      const source=m.receipts.find(r=>r.id===w.savedReport && r.work===w.id && r.kind==="model" && r.status==="received");
+      if (!source?.result || !source.model)throw new Error("未找到复核原件");
+      const action=parseAction(ledger.read<{text:string}>(source.result).text,true);
+      delete w.savedReport;
+      return {action,selection:source.model};
+    }
     const { agent, selection } = choose(m,w,review);
     const request = { model:selection.model, actionStep:true, responseSchema:{}, outputReserveTokens:4000,
       outputTokenParameter:"max_completion_tokens" as const, reasoningEffort:selection.effort ?? selection.variant,
@@ -42,7 +51,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
     ledger.save(m);
     if (!ready(m,w)) throw new Error("委托已更新");
     if (result.error) throw new Error(result.error);
-    return { action:parseAction(result.text), selection };
+    return { action:parseAction(result.text,review), selection };
   }
 
   async function tool<T>(m: Mandate,w: Work,name: string,args: object) {
@@ -95,7 +104,11 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
         q.study=study.id;
         ledger.save(m);
       }
-      if (params.review && !study.review) {
+      const noSamples=study.training.n===0 && study.holdout.n===0;
+      if (params.review && noSamples) {
+        receipt(m,w,{kind:"event",action:"本次没有连续样本，跳过模型复核，交回负责人说明缺口",status:"recorded"});
+      }
+      if (params.review && !noSamples && !study.review) {
         const {holdout_ranges: ignored, ...research}=study;
         const {action,selection}=await infer(m,w,reviewGuide,{research},true);
         if (action.kind!=="review") throw new Error("复核原件缺失");
@@ -187,11 +200,11 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       throw new Error("个人事项没有投资授权");
     }
     m.views.push(view);
-    for (const q of m.questions.filter(q=>!q.disposition && known.has(q.id) && (!w.scenario || q.id===w.question))) {
+    for (const q of m.questions.filter(q=>!q.disposition && known.has(q.id) && (!(w.scenario || w.revisit) || q.id===w.question))) {
       q.disposition=decision.disposition || decision.change || decision.claim;
       q.answer=view.id;
     }
-    if (decision.followup && !w.scenario) m.questions.push({id:id(),event:"followup:"+view.id,at:view.at,text:decision.followup,view:view.id});
+    if (decision.followup && !w.scenario && !w.revisit) m.questions.push({id:id(),event:"followup:"+view.id,at:view.at,text:decision.followup,view:view.id});
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
     const p=current(m).profile;
@@ -200,8 +213,8 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
         {original:view.id,override:w.override,reviewer:w.reviewer,context:w.context,scenario:w.scenario,replyTo:w.replyTo});
       question(m,retry,retry.task,view.id);
     } else {
-      if (view.next.kind!=="none" && !w.scenario && (!w.revisit || view.next.kind==="input")) {
-        const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id,wakeScope:w.context});
+      if (view.next.kind!=="none" && !w.scenario && !w.revisit) {
+        const next=enqueue(m,"follow:"+view.id,view.next.reason,{state:"waiting",wake:view.next,original:view.id,wakeScope:w.context,wakeAfter:view.at});
         if (view.next.kind==="input") next.task="等待补充 · "+next.task;
       }
       const channel=w.replyTo ?? p.delivery;
@@ -244,10 +257,32 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       let obs: Observation | undefined;
       if (context) {
         if (!w.snapshot) {
+          // A one-off chart selection expires after its judgment. Grade the trigger with
+          // its own closes, then use the standing mandate for the next portfolio decision.
+          const prior=w.wakeScope;
+          const covered=prior && context.interval===prior.interval && context.include.includes("bars") &&
+            context.lookback>=prior.lookback && prior.products.every(key=>context.products.includes(key));
+          if (prior?.include.includes("bars") && !covered) {
+            const quotes=await tool<Observation>(m,w,"market",{...prior,include:["bars"],required:["bars"]});
+            if (!ready(m,w))return;
+            recordReview(m,ledger,quotes);
+            ledger.save(m);
+          }
           obs=await tool<Observation>(m,w,"snapshot",context);
           if (!ready(m,w)) return;
-          w.snapshot=ledger.artifact(obs);
           recordReview(m,ledger,obs);
+          const automatic=w.wake || w.event.startsWith("due:") || w.event.startsWith("reserve-expired:");
+          if (automatic && context.required.includes("bars") && !obs.instruments.some(i=>i.data.bars?.length)) {
+            // Do not pay for another opinion on an empty market. The next close will wake this work.
+            w.state="waiting";
+            w.wake={kind:"bar",reason:"必看行情为空，等待下一根完整收盘后继续"};
+            w.wakeAfter=Date.now();
+            delete w.wakeScope;
+            receipt(m,w,{kind:"event",action:w.wake.reason,status:"waiting"});
+            ledger.save(m);
+            return;
+          }
+          w.snapshot=ledger.artifact(obs);
           ledger.save(m);
         } else obs=ledger.read<Observation>(w.snapshot);
       }
@@ -348,8 +383,10 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       ledger.save(m);changedReserve(m,p.sharedWith);
     }
     if (p.due && p.due<=now && !m.work.some(w=>w.event==="due:"+current(m).version) && latest(m)?.next.kind!=="none") {
+      const planned=m.work.findLast(w=>w.wake && w.state==="waiting");
       for(const w of m.work) if (w.wake && w.state==="waiting") w.state="cancelled";
-      enqueue(m,"due:"+current(m).version,"承诺已经到期，核对交付情况与缺口");
+      enqueue(m,"due:"+current(m).version,"承诺已经到期，核对交付情况与缺口",
+        {original:planned?.original,wakeScope:planned?.wakeScope});
       ledger.save(m);
     }
     for (const w of m.work) {
@@ -357,7 +394,7 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       const c=w.wake,scope=w.wakeScope??p.market;
       let triggered=(c.kind==="time" && !!c.at && c.at<=now) || (!!c.deadline && c.deadline<=now);
       if (!triggered && (c.kind==="bar" || c.kind==="price") && scope && m.owner && (probes.get(w.id)??0)<=now) {
-        const after=Math.floor(w.at/1000);
+        const after=Math.floor((w.wakeAfter??w.at)/1000);
         if (Math.floor(now/1000/scope.interval)<=Math.floor(after/scope.interval)) continue;
         probes.set(w.id,now+30_000);
         try {
@@ -383,7 +420,11 @@ export function runner(ledger: Ledger, host: Host, memory: KnowledgeBase) {
       for (const w of m.work.filter(w=>w.state==="running" && !active.has(m.id))) {
         const pending=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
         // Never bill a second model call silently. Completed tools and files remain in the original work.
-        if (pending && !w.artifact) {
+        if (w.stage && pending?.status==="received" && pending.result && pending.input && !w.artifact) {
+          // A complete independent opinion can be attached without asking the provider again.
+          w.savedReport=pending.id;
+          w.state="ready";
+        } else if (pending && !w.artifact) {
           w.state="blocked"; w.problem="推理在交接时中断，已保留请求与成果，请核对后续做";
         } else w.state="ready";
         ledger.save(m);

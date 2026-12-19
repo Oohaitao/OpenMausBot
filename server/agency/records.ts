@@ -33,7 +33,7 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         if(filter.kind==="outcomes" && !v.outcome)continue;
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
           title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),pool:original?.pool,
-          status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":v.action,
+          status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":work?.revisit?"revisit":v.action,
           version:index+1,risk:v.risk?.status,orders:v.risk?.orders_sent,issues:v.risk?.blockers.length,
           outcome:v.outcome?.status,next:v.next.reason,detail:filter.kind==="outcomes"?v.outcome!:v});
       }

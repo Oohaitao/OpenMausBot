@@ -162,7 +162,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(!w)throw new Error("未找到需要续做的工作");
       if(cmd.replay){
         const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
-        if(w.stage || last?.id!==cmd.replay || last.status!=="received" || !last.result || !last.input)
+        if(w.stage==="measure" || last?.id!==cmd.replay || last.status!=="received" || !last.result || !last.input)
           throw new Error("请核对原始回执后选择续做方式");
         w.savedReport=last.id;
       } else delete w.savedReport;
@@ -181,13 +181,13 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(!cmd.profile)throw new Error("请填写修订内容");
       validate(cmd.profile,m);
       revise(m,cmd.profile,cmd.text||"本人修订",Date.now());
-    } else if(!cmd.scenario) {
+    } else if(!cmd.scenario && !cmd.revisit) {
       for(const w of m.work) if(w.state==="waiting" && w.wake)w.state="cancelled";
     }
     const w=enqueue(m,cmd.event,cmd.text || cmd.file?.name || "根据当前委托继续核查",
       {...options,context:cmd.context,original:view?.id,scenario:cmd.scenario,replyTo,
         ...(cmd.revisit && view?{revisit:true,snapshot:view.snapshot,
-          expanded:m.work.find(t=>t.id===view.work)?.expanded}:{} )});
+          context:m.work.find(t=>t.id===view.work)?.context,expanded:m.work.find(t=>t.id===view.work)?.expanded}:{} )});
     if(trace)receipt(m,w,trace);
     if(cmd.file)attach(m,w,cmd.file.name,cmd.file.body,original);
     question(m,w,w.task,view?.id);

@@ -73,11 +73,11 @@ export function Laboratory({route}:{route:string}) {
   },[type,selected]);
   const focus=params.get("focus");
   useEffect(()=>{
-    if(!rows||!focus||selected)return;
+    if(!rows||!focus||selected||detail)return;
     const link=document.getElementById("result-"+focus);
     link?.focus({preventScroll:true});
     link?.scrollIntoView({block:"nearest"});
-  },[focus,selected,rows]);
+  },[focus,selected,rows,detail]);
   return <section className="om-lab">
     <div className="om-title"><div><p className="om-kicker">研究与验证</p><h1>{names[type]??"研究室"}</h1></div>
       <label>查看内容<select value={type} onChange={e=>go({...empty,kind:e.target.value,row:"",page:"1"})}>
@@ -91,7 +91,7 @@ export function Laboratory({route}:{route:string}) {
       {type!=="definitions" && type!=="signals" && <label>标的<input name="symbol" defaultValue={saved.symbol} placeholder="如 BTC"/></label>}
       {!["definitions","questions","outcomes"].includes(type) && <label>市场<select name="market" defaultValue={saved.market}>
         <option value="">全部</option><option value="CRYPTO">加密资产</option><option value="US_EQUITY">美股相关</option></select></label>}
-      {type==="values" && <label>周期<select name="period" defaultValue={saved.period}>
+      {type==="values" && <label>周期<select name="period" aria-label="周期" defaultValue={saved.period}>
         <option value="">全部周期</option>{["1m","3m","5m","15m","1h","4h","1d"].map(v=><option key={v}>{v}</option>)}</select></label>}
       {filters[type] && <label>状态<select name="status" defaultValue={saved.status}>
         <option value="">全部状态</option>{filters[type].map(v=><option key={v} value={v}>{type==="questions" && v==="pending"?"待处理":state(v)}</option>)}</select></label>}
