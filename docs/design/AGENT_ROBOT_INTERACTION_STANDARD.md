@@ -1,3 +1,5 @@
+> **历史归档，已停止作为开发依据。** 本文仅保留历史记录。下文所有强制性表述、命名、设计及台账要求均已退出新产品的开发规则。请使用[当前开发文档](../AI_NATIVE_PERSONAL_INVESTMENT_AND_LIFE.md)。
+
 # 智能体机器人交互与体验设计强制准则
 
 > **P0 · MUST FOLLOW · ALPHA-X / TRADING INTELLIGENCE · 01**
