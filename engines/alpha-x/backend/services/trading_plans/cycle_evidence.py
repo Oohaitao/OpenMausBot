@@ -176,7 +176,9 @@ def classify_cycle(cycle, report=None):
         kind = 'RISK_REJECTED'
     elif failure.endswith('_INTERRUPTED') or status == 'ERROR':
         kind = 'INTERRUPTED'
-    elif reason == 'NO_READY_OPPORTUNITY':
+    elif reason == 'NO_READY_OPPORTUNITY' or (
+            reason == 'NO_SELECTION' and cycle.get('pool_event_id')
+            and cycle.get('ready_ids') == [] and not cycle.get('agent_run_ids')):
         kind = 'DATA_GAP' if counts.get('DATA_GAP') else 'NO_CANDIDATE'
     elif reason == 'NO_ELIGIBLE_STRATEGY':
         kind = 'NO_CANDIDATE'

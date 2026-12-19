@@ -380,6 +380,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
         </select>
       </div>
       {attempt.error && <p className="qr-warn">{failure(attempt.error)} · {attempt.error}</p>}
+      {receipt.prepared_only && <p className="qr-muted">仅找到调用前保存的请求，无法确认模型是否收到。</p>}
       {tab!=="output"?<>
         <MarketEvidence key={attempt.id} attempt={attempt} onEdit={market==="CRYPTO"?openEditor:undefined} autoEdit={dialog}
           compare={attempt.role==="analysis"?decision:analysis}/>
@@ -401,7 +402,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
           <EvidenceFields data={attempt.input.entry_candidate_pool} title="候选池原始记录"/>
           <EvidenceFields data={attempt.input.signal} title="信号"/>
           <EvidenceFields data={attempt.input.candidate} title="候选动作"/>
-          <EvidenceFields data={attempt.input.memory} title="本次提供的记忆"/>
+          <EvidenceFields data={attempt.input.memory} title="请求中的记忆"/>
           <EvidenceFields data={attempt.envelope} title="快照、配置和截止时间"/>
           <EvidenceFields data={attempt.input} title="展开本次完整业务输入"/>
         </EvidenceSection>

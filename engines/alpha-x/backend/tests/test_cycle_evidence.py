@@ -69,6 +69,10 @@ class CycleEvidenceTest(TestCase):
     def test_distinct_missing_data_and_selection(self):
         empty = {'status': 'WAIT', 'reason': 'NO_READY_OPPORTUNITY', 'candidate_counts': {'DATA_GAP': 1}}
         self.assertEqual(classify_cycle(empty)['kind'], 'DATA_GAP')
+        legacy = {**empty, 'reason': 'NO_SELECTION', 'pool_event_id': 'p', 'ready_ids': []}
+        self.assertEqual(classify_cycle(legacy), {'kind': 'DATA_GAP', 'judgment': False})
+        self.assertEqual(classify_cycle({**legacy, 'candidate_counts': {'CONDITION_WAIT': 1}})['kind'], 'NO_CANDIDATE')
+        self.assertEqual(classify_cycle({**legacy, 'agent_run_ids': ['analysis']})['kind'], 'NO_SELECTION')
         self.assertEqual(classify_cycle({'status':'WAIT', 'reason':'NO_SELECTION'})['kind'], 'NO_SELECTION')
         self.assertEqual(classify_cycle({'reason':'NO_ELIGIBLE_STRATEGY'})['kind'], 'NO_CANDIDATE')
         self.assertEqual(classify_cycle({'reason':'STRATEGY_MATCH_UNAVAILABLE'})['kind'], 'DATA_GAP')

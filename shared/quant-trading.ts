@@ -501,7 +501,9 @@ export function reviewSummary(outcome: Record<string, unknown>) {
   if (outcome.reason === "PROFESSIONAL_USAGE_LIMIT") return "模型额度不足，复盘未完成";
   if (outcome.review_status === "REFLECTION_COMPLETED") {
     if (outcome.representative_id) return "与同类等待共用复盘";
-    return outcome.memory_delivered ? "复盘完成，GBrain 已接收" : "复盘完成";
+    const result = outcome.assessment_kind === "DATA_GAP" ? "已复盘数据缺口" :
+      outcome.assessment_kind === "NO_CANDIDATE" ? "已复盘候选筛选" : "复盘完成";
+    return outcome.memory_delivered ? result + "，GBrain 已接收" : result;
   }
   return outcome.review_status === "REFLECTION_UNAVAILABLE" ? "未能复盘 · " + String(outcome.reason ?? "原因未记录") : "尚无复盘回执";
 }

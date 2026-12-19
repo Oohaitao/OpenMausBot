@@ -104,7 +104,12 @@ def _index(conn, owner, account, market, start, end):
             SELECT run_id,agent_key,snapshot_id,status,started_at,error_code,
                 CASE WHEN prompt_metadata->'request_facts' IS NOT NULL THEN prompt_metadata->'request_facts'
                      WHEN (prompt_metadata #>> '{provider_requests,0,payload,messages,1,content}') IS JSON OBJECT
-                     THEN CAST(prompt_metadata #>> '{provider_requests,0,payload,messages,1,content}' AS json)->'context' END AS facts,
+                     THEN CAST(prompt_metadata #>> '{provider_requests,0,payload,messages,1,content}' AS json)->'context'
+                     WHEN status='failed' AND prompt_metadata->>'execution_mode'='SHADOW'
+                          AND prompt_metadata #> '{provider_requests,0}' IS NULL
+                          AND prompt_metadata #>> '{request_messages,1,role}'='user'
+                          AND (prompt_metadata #>> '{request_messages,1,content}') IS JSON OBJECT
+                     THEN CAST(prompt_metadata #>> '{request_messages,1,content}' AS json)->'context' END AS facts,
                 prompt_metadata->>'cycle_id' AS native_id,prompt_metadata->'cycle_envelope' AS native_envelope,
                 coalesce(prompt_metadata #>> '{result,plan_action}',prompt_metadata #>> '{result,action}') AS action,
                 prompt_metadata #>> '{provider_requests,0,error_code}' AS request_error
@@ -405,11 +410,12 @@ def _selection(source):
     return result
 
 
-def _facts(meta):
+def _facts(meta, *, prepared=False):
     if 'request_facts' in meta:
         return meta['request_facts']
     req = (meta.get('provider_requests') or [{}])[0]
-    for message in (req.get('payload') or {}).get('messages',[]):
+    messages = meta.get('request_messages') if prepared else (req.get('payload') or {}).get('messages')
+    for message in messages or []:
         if message.get('role')!='user':
             continue
         try:
@@ -450,7 +456,9 @@ def _attempt(run, output):
     meta = run.prompt_metadata or {}
     request = (meta.get('provider_requests') or [{}])[0]
     receipt = meta.get('professional_receipt') or request.get('receipt') or {}
-    facts = _facts(meta)
+    prepared = (run.status == 'failed' and meta.get('execution_mode') == 'SHADOW'
+                and 'request_facts' not in meta and not meta.get('provider_requests') and bool(meta.get('request_messages')))
+    facts = _facts(meta, prepared=prepared)
     source = facts.get('market') or {}
     data = source.get('market_context') or source
     if 'market_context' in source:
@@ -481,7 +489,7 @@ def _attempt(run, output):
                 error=receipt.get('error_code') or receipt.get('error') or request.get('error_code') or run.error_code,
                 origin='native' if 'request_facts' in meta else 'legacy',
                 receipt={**_pick(receipt,'state selected_model routed_model actual_model execution_mode usage_scope timing provider_turn_count omitted_stale_liquidation'),
-                         'task_id':task,'usage':usage,'sent':request.get('sent')},
+                         'task_id':task,'usage':usage,'sent':request.get('sent'),'prepared_only':prepared},
                 selection=_selection(source),market=data,
                 envelope=_pick(env,'cycle_id market_asof configuration_revision deadline execution_exchange pool_hash snapshot_id position_revision strategy_evidence'),
                 input=_pick(facts,'symbol instrument_id position_management_context factor_snapshot_id previous_thesis prior_plan plan account_risk_constraints entry_candidate_pool allowed_evidence_refs cycle_envelope portfolio venue_capital strategy_match risk_check strategy_version_id strategy factor_evidence factor_snapshot_ids position memory analysis entry_allowed allowed_actions entry_types entry_margin_limit cost_basis capital_status risk_state market_reference signal candidate evidence_round_remaining evidence_requests evidence_responses previous_run_id supplement_summary'),

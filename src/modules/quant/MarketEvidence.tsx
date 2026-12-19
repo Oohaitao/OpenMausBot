@@ -10,7 +10,7 @@ type Market = Fields & {
 };
 export type MarketInput = {
   role:ProfileSnapshot["role"]; selection:ProfileSnapshot["selection"]; market:Market; input:Fields;
-  output?:Fields; receipt:{omitted_stale_liquidation?:boolean}; envelope:Fields; snapshot:string;
+  output?:Fields; receipt:{omitted_stale_liquidation?:boolean;prepared_only?:boolean}; envelope:Fields; snapshot:string;
 };
 const names:Record<string,string> = {
   venue_symbol:"交易所标的",instrument_type:"产品类型",quote_currency:"报价币",received_at:"接收时间",currency:"币种",
@@ -170,7 +170,7 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
   const elapsed=freshness?.age_seconds;
   return <section className="qr-section">
     <div className="qr-head">
-      <h3>{roleLabel(role)}实际输入</h3>
+      <h3>{roleLabel(role)}{attempt.receipt.prepared_only?"预备输入":"请求输入"}</h3>
       {onEdit && <button className="qr-link" onClick={()=>onEdit(snapshot)}>对照与调整市场上下文</button>}
     </div>
     <p className="qr-muted">行情截止 {display("market_asof",attempt.envelope.market_asof??market.cutoff_timestamp??market.as_of)}
@@ -183,8 +183,8 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
       {market.venue_symbol ? " · "+String(market.venue_symbol) : ""} · 报价币 {String(market.quote_currency??"未记录")}</p>
     {missing?.includes("events") && (market.data_quality as {warnings?:string[]})?.warnings?.includes("normalized_events_unavailable")
       && <p className="qr-muted">已选市场事件，标准化事件源未提供数据。新闻摘要单独配置。</p>}
-    {peer && <p>{attempt.snapshot!==compare?.snapshot?"两次请求来自不同快照。":selection.hash && selection.hash===peer.selection.hash?"两位智能体使用同一快照，配置摘要相同。":"同一快照，按两次实际请求核对字段。"}
-      {roleLabel(peer.role)}收到 {Object.entries(peer.counts).map(([tf,n])=>tf+" × "+n).join("，")||"未记录周期"}</p>}
+    {peer && <p>{attempt.snapshot!==compare?.snapshot?"两次请求来自不同快照。":selection.hash && selection.hash===peer.selection.hash?"两份请求的快照和配置摘要相同。":"两份请求使用同一快照，可核对各自字段。"}
+      {roleLabel(peer.role)}请求包含 {Object.entries(peer.counts).map(([tf,n])=>tf+" × "+n).join("，")||"未记录周期"}</p>}
     {snapshot.stale && <p className="qr-warn">清算已过期 · 已过 {elapsed==null?"未知":Math.floor(elapsed).toLocaleString()} 秒 · 有效期 {freshness?.threshold_seconds??"未知"} 秒。
       {attempt.receipt.omitted_stale_liquidation?"发送给模型前已移除数值。":market.liquidation?.available===false?"本次没有提供数值。":"历史请求带有过期值，不可用作当前依据。"}</p>}
     <div className="qr-facts qr-quotes">{Object.entries(market.market??{}).map(([k,v])=><div key={k}>{names[k]??k}<strong>{display(k,v)}</strong></div>)}</div>

@@ -23,6 +23,7 @@ from sqlalchemy import text
 from database.connection import strategy_write_engine,read_engine
 from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json, digest
+from services.entry_candidate_service import with_wait_evidence
 from services.news_publication import owns_ecosystem_dispatch
 from services.professional_quant import run_professional
 from services.quant_memory import publish_outcome_memory, publish_reflection_memory, same_wait_window
@@ -199,7 +200,7 @@ def reflection_input(report):
     if not report.get('candidates'):
         return report
     fields = ('strategy_version_id', 'direction', 'signal_timeframe', 'signal_closed_at', 'groups',
-              'eligibility_reasons', 'readiness_reasons', 'reject_reasons', 'score', 'factor_evidence_hash')
+              'eligibility_reasons', 'readiness_reasons', 'reject_reasons', 'score', 'factor_evidence_hash', 'missing')
     return {**report, 'candidates': [{key: item[key] for key in fields if key in item}
                                     for item in report['candidates']]}
 
@@ -263,7 +264,6 @@ def run_reflection_once():
                 """), {**record, 'payload': canonical_json({'reason': 'NO_MARKET_JUDGMENT',
                     'assessment': classify_cycle(outcome['payload'], outcome['report'])})})
                 return True
-            from services.entry_candidate_service import with_wait_evidence
             outcome = dict(outcome)
             outcome['payload'] = with_wait_evidence(connection, owner, account, outcome['symbol'],
                                                     outcome['cycle_at'], outcome['payload'])
@@ -1043,6 +1043,11 @@ def mature_shadow_once():
                     with read_engine().connect() as connection:
                         payload = with_decision_capital(connection, target['owner'], target['account_id'],
                                                         target['symbol'], target['available_at'], payload, 'SHADOW')
+                        payload = with_wait_evidence(connection, target['owner'], target['account_id'],
+                                                     target['symbol'], target['available_at'], payload)
+                    if payload.get('pool_event_id'):
+                        report['pool_event_id'] = payload['pool_event_id']
+                        payload = reflection_input(payload)
                     report['capital_status'] = payload.get('capital_status')
                     report['assessment'] = classify_cycle(payload)
                 report.update(event_type=target['event_type'],event_id=target['id'],

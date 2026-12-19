@@ -84,7 +84,7 @@ type RecordDetail = {
     role: "analysis" | "decision"; status: string; started_at: number; finished_at?: number;
     envelope: {market_asof?: number};
     market: {timeframes?: Record<string, {candles?: unknown[]; data?: unknown[]}>};
-    receipt: {timing?:{limitResetsAt?:number}; usage?: {input_tokens?:number; output_tokens?:number; cached_input_tokens?:number}};
+    receipt: {prepared_only?:boolean; timing?:{limitResetsAt?:number}; usage?: {input_tokens?:number; output_tokens?:number; cached_input_tokens?:number}};
   }>;
 };
 
@@ -122,7 +122,9 @@ function recordInputs({record, attempts, outcomes}: RecordDetail) {
     ].filter(Boolean).join(" · "));
     const reset = item.receipt.timing?.limitResetsAt;
     if (reset) lines.push("当时模型额度不足，预计 " + sessionTime(reset) + "（UTC+8）恢复。过期机会不补跑。");
-    lines.push(frames.length ? "收到 K 线 " + frames.join("，") : "未记录分周期 K 线。");
+    if (item.receipt.prepared_only) lines.push("仅找到调用前保存的请求，无法确认模型是否收到。");
+    const prefix = item.status === "completed" ? "收到 K 线 " : "请求中的 K 线 ";
+    lines.push(frames.length ? prefix + frames.join("，") : "未记录分周期 K 线。");
     lines.push("Token 输入 " + (usage?.input_tokens ?? "未计量") + "，输出 " + (usage?.output_tokens ?? "未计量") +
       (usage?.cached_input_tokens != null ? "，其中缓存输入 " + usage.cached_input_tokens : ""));
   }
