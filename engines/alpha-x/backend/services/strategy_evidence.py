@@ -1,5 +1,7 @@
 """Read existing, account-scoped strategy, approval and matching records."""
 
+import os
+
 from sqlalchemy import text
 
 from database.connection import read_engine
@@ -18,6 +20,10 @@ def strategy_evidence(owner, account, source=None, symbol=None, *, version_id=No
                   review_limit=review_limit, review_offset=review_offset)
     with read_engine().connect().execution_options(isolation_level='REPEATABLE READ') as connection:
         require_owned_account(account, owner, connection=connection)
+        settings = connection.execute(text('''
+            SELECT s.values, a.execution_mode FROM adaptive_account_settings s
+            JOIN accounts a ON a.id=s.account_id WHERE s.account_id=:account AND a.user_id=:owner
+        '''), params).mappings().one_or_none()
         seat_records = connection.execute(text('''
             SELECT seat.id, seat.topic_key, seat.revision, seat.updated_at, seat.strategy_version_id,
                 version.definition, version.definition_hash, version.version, version.state AS version_state,
@@ -98,6 +104,10 @@ def strategy_evidence(owner, account, source=None, symbol=None, *, version_id=No
             ORDER BY occurred_at DESC,reference LIMIT 1
         '''),params).mappings().first() if version_id else None
         return {
+            'match_scope': {'market_source': settings['values'].get('market_source'),
+                'symbols': settings['values'].get('symbols', []),
+                'native': settings['execution_mode'] == 'SHADOW' and os.getenv('QUANT_MATCHING_DISPATCH_OWNER') == 'openmausbot'
+            } if settings else None,
             'last_decision':dict(decision) if decision else None,
             'totals':{'matches':matches[0].match_count if matches else 0,
                       'active':active[0].active_count if active else 0,

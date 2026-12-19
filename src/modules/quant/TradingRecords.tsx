@@ -38,6 +38,7 @@ type CandidateFactors = {
   missing?:EvidenceList<FactorKey & {reason?:string}>;
 };
 type Candidate = CandidateDefinition & CandidateFactors & {
+  score?:number; oos_ref?:string|null;
   strategy_version_id:string; signal_timeframe?:string; eligibility_reasons?:string[];readiness_reasons?:string[];
   eligibility?:boolean; readiness?:boolean; definition?:CandidateDefinition; factor_evidence?:CandidateFactors;
 };
@@ -260,6 +261,7 @@ function CandidateInputs({pool,versionLink,fold=false}:{pool?:Pool;versionLink:s
     const ready=item.eligibility && item.readiness;
     return <div key={item.strategy_version_id} className="qr-conclusion">
       <p><b>{definition.name??"候选 "+(i+1)}</b></p>
+      {item.score!=null && <p>匹配分 {item.score.toFixed(2)} · {item.oos_ref?"有独立样本外支持":"未获样本外加分"}</p>}
       <p>{reasons.length ? reasons.map(formatQuantState).join(" · ") : ready ? "通过候选筛选" : "未记录筛选原因"}</p>
       {definition.factor_requirements?.map((rule,j)=><p key={j}>
         {rule.required===false?"可选":"要求"} · {rule.period} {rule.name} {factorCondition(rule)}

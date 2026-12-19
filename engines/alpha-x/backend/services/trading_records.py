@@ -235,6 +235,9 @@ def _summary(row, risks, pools):
     if terminal and terminal.event_type == 'SHADOW_CYCLE_COMPLETED':
         row['review_due'] = (terminal.available_at + 59) // 60 * 60 + 86400
         row.update(_pick(payload, 'strategy_match risk_check'))
+        counts = payload.get('candidate_counts') or {}
+        if 'OOS_SUPPORTED' in counts:
+            row['validation'] = {'ready': len(payload['ready_ids']), 'oos_supported': counts['OOS_SUPPORTED']}
         if payload.get('venue_capital'):
             row['venue_capital'] = _pick(payload['venue_capital'], 'venue scope status observed_at received_at currency')
     if payload.get('risk'):

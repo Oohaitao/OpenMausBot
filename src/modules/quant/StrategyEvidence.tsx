@@ -2,7 +2,6 @@ import { useRecordPage } from "./record-navigation";
 import { HistoryPane } from "./ResearchRows";
 import { useState, type ReactNode } from "react";
 import type { QuantAccount } from "../../../shared/quant-market";
-import { QUANT_SOURCES, type QuantSource } from "../../../shared/quant-market";
 import { intlLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { api, ApiError } from "@/state/api";
@@ -15,11 +14,25 @@ import { quantHref } from "./location";
 import { tradingReferenceHref } from "../../../shared/quant-trading";
 import { formatQuantState, qtr, QuantPagination } from "./quant-ui";
 
+type MatchScope = { market_source: string; symbols: string[]; native: boolean };
+type MatchCandidate = {
+  strategy_version_id:string; name?:string; definition?:{name?:string}; score?:number;
+  eligible?:boolean; readiness?:boolean; eligibility?:boolean; oos_ref?:string|null;
+  reject_reasons?:string[]; eligibility_reasons?:string[]; readiness_reasons?:string[];
+  points?:{regime:number; factors:number; oos:number};
+};
+type MatchResult = {
+  state?:string; reason?:string; min_score?:number; candidates?:MatchCandidate[]; selected_version_id?:string;
+  ready_ids?:string[]; bar_closed_at?:number; market_asof?:number; matching_timeframe?:string; preview?:boolean;
+};
+
 interface Evidence {
+  match_scope?:MatchScope;
   last_decision?:{reference:string;occurred_at:number};
   totals: { reviews:number; matches:number; active:number };
   seats: Array<{ topic_key: string; topic_name: string; seat: {
     id: string;
+    strategy_version_id: string;
     version: number | null;
     version_state: string | null;
     admission_state: string | null;
@@ -55,7 +68,12 @@ export function StrategyEvidence({ revision, versionId, account, pool = false }:
   const data = evidence?.data;
   const selected = data?.reviews.find(item=>item.id===reviews.id)??data?.reviews[0];
 
+  const matchControls = account && data && (data.match_scope?.symbols?.length ?
+    <MatchControls key={[account.id, data.match_scope.market_source, ...data.match_scope.symbols].join("/")}
+      account={account.id} scope={data.match_scope} onPublished={() => setRefresh(value => value + 1)}/> :
+    <p className="text-sm text-ink-secondary">请先在交易设置中选择行情来源和交易标的。</p>);
   if (pool) return <div className="space-y-4">
+    {matchControls}
     {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
     {!evidence && <p role="status">{t("factor.loading")}</p>}
     {data && <>
@@ -79,7 +97,7 @@ export function StrategyEvidence({ revision, versionId, account, pool = false }:
         {data.matches.map((match) => <li key={match.id} className="space-y-1 p-3">
           <p translate="no">{match.symbol} · {match.market_source} · {match.matching_timeframe} · {formatQuantState(match.state)}</p>
           <p className="text-ink-secondary">{dates.format(match.bar_closed_at * 1000)}</p>
-          <p className="break-all text-xs text-ink-secondary" translate="no">{data.seats.find(row => row.seat?.id === match.selected_version_id)?.seat?.definition?.name ?? match.selected_version_id ?? qtr("No selection", "未选择策略")}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{data.seats.find(row => row.seat?.strategy_version_id === match.selected_version_id)?.seat?.definition?.name ?? match.selected_version_id ?? qtr("No selection", "未选择策略")}</p>
           <details><summary className="cursor-pointer">{t("strategy.evidence")}</summary>
             <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(match, null, 2)}</pre>
           </details>
@@ -90,7 +108,7 @@ export function StrategyEvidence({ revision, versionId, account, pool = false }:
         {data.active.map((item) => <li key={item.id} className="space-y-1 p-3">
           <p translate="no">{item.symbol} · {item.market_source}</p>
           <p className="text-ink-secondary">{dates.format(item.activated_at * 1000)}</p>
-          <p className="break-all text-xs text-ink-secondary" translate="no">{item.strategy_version_id ?? "—"}</p>
+          <p className="break-all text-xs text-ink-secondary" translate="no">{data.seats.find(row => row.seat?.strategy_version_id === item.strategy_version_id)?.seat?.definition?.name ?? item.strategy_version_id ?? "—"}</p>
         </li>)}
       </EvidenceList>
     </>}
@@ -113,8 +131,7 @@ export function StrategyEvidence({ revision, versionId, account, pool = false }:
     </details>}
     {account && versionId && <ReviewControls key={account.id + ":" + versionId} account={account.id}
       version={versionId} onSubmitted={() => setRefresh((value) => value + 1)} />}
-    {account && <MatchControls key={account.id} account={account.id}
-      onPublished={() => setRefresh((value) => value + 1)} />}
+    {matchControls}
     {account && !evidence && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
     {!account && <p className="text-sm text-ink-secondary">{t("strategy.evidenceEmpty")}</p>}
     {data && <>
@@ -199,75 +216,77 @@ function RevisionControl({ account, review }: { account: number; review: string 
   </div>;
 }
 
-function MatchControls({ account, onPublished }: { account: number; onPublished: () => void }) {
-  const [source, setSource] = useState<QuantSource>("binance");
-  const [symbol, setSymbol] = useState("");
-  const [result, setResult] = useState<{ state: string; reason?: string }>();
+function MatchControls({ account, scope, onPublished }: { account: number; scope: MatchScope; onPublished: () => void }) {
+  const [symbol, setSymbol] = useState(scope.symbols[0]!);
+  const [result, setResult] = useState<MatchResult>();
+  const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [pool, setPool] = useState<unknown>(null);
-  const normalized = symbol.trim().toUpperCase();
-  const control = "min-h-11 rounded-lg border border-hairline bg-card px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
-
-  async function match(publish: boolean) {
+  const source = scope.market_source;
+  const control = "min-h-10 rounded-lg border border-hairline bg-control px-3 text-sm hover:bg-raised disabled:opacity-50";
+  async function inspect(action: "match-preview" | "entry-pool" | "match") {
     setBusy(true);
     setResult(undefined);
-    const query = new URLSearchParams({ account_id: String(account), source, symbol: normalized });
+    setPage(0);
+    const query = new URLSearchParams({ account_id: String(account), source, symbol });
     try {
-      const reply = await api<{ state: string; reason?: string }>(publish
-        ? "/api/quant/strategy/match" : "/api/quant/strategy/match-preview?" + query,
-      publish ? { method: "POST", body: JSON.stringify({ account_id: account, source, symbol: normalized }) } : {});
+      const reply = await api<MatchResult>("/api/quant/strategy/" + action + (action === "match" ? "" : "?" + query),
+        action === "match" ? {method:"POST",body:JSON.stringify({account_id:account, source, symbol})} : {});
       setResult(reply);
-      if (publish && !reply.reason) onPublished();
-    } catch {
-      setResult({ state: "UNAVAILABLE", reason: t("quant.unavailable") });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function inspectPool() {
-    setBusy(true);
-    setPool(null);
-    try {
-      setPool(await api("/api/quant/strategy/entry-pool?" + new URLSearchParams({
-        account_id: String(account), source, symbol: normalized
-      })));
+      if (action === "match" && !reply.reason) onPublished();
     } catch (error) {
-      setPool({ reason: error instanceof ApiError ? error.message : t("quant.unavailable") });
+      setResult({reason:error instanceof ApiError ? error.message : t("quant.unavailable")});
     } finally { setBusy(false); }
   }
-
-  const ready = /^[A-Z0-9]{1,20}$/.test(normalized) && !busy;
-  return <form className="space-y-3 rounded-lg border border-hairline p-3"
-    onSubmit={(event) => { event.preventDefault(); if (ready) void match(false); }}>
-    <div className="flex flex-wrap items-end gap-2">
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.matchSource")}
-        <select className={control} value={source} disabled={busy} onChange={(event) => {
-          const venue = QUANT_SOURCES.find((item) => item === event.target.value);
-          if (venue) setSource(venue);
-          setResult(undefined); setPool(null);
-        }}>
-          {QUANT_SOURCES.map((item) => <option value={item} key={item}>{item}</option>)}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-xs text-ink-secondary">{t("strategy.matchSymbol")}
-        <input className={control + " w-36"} value={symbol} maxLength={20} disabled={busy}
-          onChange={(event) => { setSymbol(event.target.value); setResult(undefined); setPool(null); }} />
-      </label>
-      <button type="button" className={control} disabled={!ready} onClick={() => void inspectPool()}>
-        {t("strategy.entryPoolPreview")}</button>
-      <button type="submit" className={control} disabled={!ready}>{t("strategy.previewMatch")}</button>
-      <button type="button" className={control} disabled={!ready || !result || Boolean(result.reason)}
-        onClick={() => void match(true)}>{t("strategy.publishMatch")}</button>
+  const rows = result?.candidates ?? [];
+  const ready = rows.filter(row => row.eligible ?? (row.eligibility && row.readiness));
+  const pool = !!result?.ready_ids;
+  const at = result?.bar_closed_at ?? result?.market_asof;
+  const size = 5;
+  return <section className="min-w-0 space-y-3 rounded-lg border border-hairline p-3" aria-label="策略匹配">
+    <div className="flex flex-wrap items-center gap-2">
+      <strong className="mr-1 text-sm">{source}</strong>
+      <select className={control} value={symbol} disabled={busy} aria-label={t("strategy.matchSymbol")}
+        onChange={event=>{setSymbol(event.target.value);setResult(undefined);}}>
+        {scope.symbols.map(s=><option key={s}>{s}</option>)}
+      </select>
+      <button type="button" className={control} disabled={busy} onClick={()=>void inspect("match-preview")}>{t("strategy.previewMatch")}</button>
+      <button type="button" className={control} disabled={busy} onClick={()=>void inspect("entry-pool")}>{t("strategy.entryPoolPreview")}</button>
+      {scope.native && <button type="button" className={control} disabled={busy || !result?.preview || !!result.reason}
+        onClick={()=>void inspect("match")}>{t("strategy.publishMatch")}</button>}
     </div>
-    {result && <div role="status">
-      {result.reason ? <p className="text-sm text-danger">{result.reason}</p> :
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(result, null, 2)}</pre>}
-    </div>}
-    {pool !== null && <details open><summary className="cursor-pointer">{t("strategy.entryPoolPreview")}</summary>
-      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(pool,null,2)}</pre>
-    </details>}
-  </form>;
+    {!scope.native && <p className="text-xs text-ink-secondary">当前仅可预览，本机未接管观察账户匹配。</p>}
+    {busy && <p role="status">{t("factor.loading")}</p>}
+    {result?.reason ? <p role="alert" className="text-sm text-danger">{formatQuantState(result.reason)}</p> : result && <>
+      <div role="status" className="space-y-1 text-sm">
+        <p className="font-medium">{pool?"入场候选池":result.preview?"匹配预览":"匹配记录"} · {result.matching_timeframe}
+          {at && " · "+(pool?"筛选于 ":"闭合于 ")+new Date(at*1000).toLocaleString(undefined,{hour12:false})}</p>
+        <p>{result.state && formatQuantState(result.state)+" · "}{pool?"就绪":"符合"} {ready.length} / {rows.length}
+          {result.min_score!=null && " · 最低分 "+result.min_score.toFixed(2)}
+          {ready.length>0 && " · 独立样本外支持 "+ready.filter(row=>row.oos_ref).length+" 个"}</p>
+      </div>
+      <ul className="divide-y divide-hairline text-sm">
+        {rows.slice(page*size,(page+1)*size).map(row=>{
+          const reasons = row.reject_reasons ?? [...(row.eligibility_reasons??[]), ...(row.readiness_reasons??[])];
+          const selected = row.strategy_version_id===result.selected_version_id;
+          const parts = row.points;
+          return <li key={row.strategy_version_id} className="space-y-1 py-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <strong className="min-w-0 [overflow-wrap:anywhere]">{row.name??row.definition?.name??row.strategy_version_id}</strong>
+              <span className="shrink-0 tabular-nums">{selected?(result.preview?"预选":"已选"):ready.includes(row)?(pool?"就绪":"符合"):"未通过"}
+                {row.score!=null && " · "+row.score.toFixed(2)}</span>
+            </div>
+            {parts && <p className="text-xs tabular-nums text-ink-secondary">行情适配 {parts.regime.toFixed(2)}
+              {" · 因子 "+parts.factors.toFixed(2)+" · 独立样本外 "+parts.oos.toFixed(2)}</p>}
+            {!!reasons.length && <p className="text-xs text-ink-secondary">{reasons.map(formatQuantState).join(" · ")}</p>}
+          </li>;
+        })}
+      </ul>
+      {rows.length>size && <QuantPagination page={page} pageSize={size} total={rows.length} onPageChange={setPage}/>}
+      <details><summary className="cursor-pointer text-xs text-ink-secondary">原始依据与因子快照</summary>
+        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(result,null,2)}</pre>
+      </details>
+    </>}
+  </section>;
 }
 
 function ReviewControls({ account, version, onSubmitted }: { account: number; version: string; onSubmitted: () => void }) {

@@ -467,6 +467,7 @@ export type TradingRecordRow = {
   venue_capital?:{venue:string;status:string;scope:string;currency?:string;observed_at?:number;received_at?:number};
   risk_check?:{ready:boolean;completed_at?:number;policy_hash?:string};
   review_due?:number;
+  validation?:{ready:number;oos_supported:number};
   screening?:{total:number; ready:number; as_of?:number; counts:Record<string,number>; missing:string[]; capital_status?:string};
 };
 
@@ -484,6 +485,8 @@ export function cycleSummary(row: TradingRecordRow) {
   return [
     match ? match.matching_timeframe + " " + (matchLabels[match.state] ?? match.state)
       : match === null && "未取得本轮匹配",
+    row.validation && row.validation.ready > 0 &&
+      "就绪 " + row.validation.ready + " 个，独立样本外支持 " + row.validation.oos_supported + " 个",
     funds && "交易所资金" + (fundsLabels[funds.status] ?? "未核实"),
     risk && (risk.ready ? "独立风控就绪" : "独立风控未就绪"),
   ].filter(Boolean).join(" · ");

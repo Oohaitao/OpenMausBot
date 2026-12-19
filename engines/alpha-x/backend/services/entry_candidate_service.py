@@ -10,27 +10,12 @@ from services.account_scope import require_owned_account
 from services.evidence_hash import canonical_json,digest
 from services.factor_reads import factor_catalog,lock_factor_catalog
 from services.factor_snapshot import collect_evidence
-from services.strategy_match_preview import score_strategy
+from services.strategy_match_preview import MATCH_POLICY, evaluation_sample, score_strategy
 from services.trading_approval import approved_evidence
 from services.trading_risk_policy import configured_limits
 from services.strategy_schema import MatchSettings,StrategyDSL,TIMEFRAMES,registered_names
 
-READINESS_REASONS={'MISSING_REQUIRED_FACTOR','FACTOR_CONDITION_FAILED','REGIME_NOT_ALLOWED'}
-
-
-def _evaluation_sample(report):
-    """Keep only the already published out-of-sample evidence with the candidate."""
-    proof = report.get('validation_independence') or {}
-    segment = (report.get('segments') or {}).get('oos') or {}
-    metrics = segment.get('metrics') or {}
-    costs = (segment.get('capital_ledger') or {}).get('cost_availability') or {}
-    independent = (report.get('out_of_sample') is True and proof.get('independent') is True
-                   and proof.get('selection_consumed') is False)
-    return {'independent': independent, 'window': (report.get('windows') or {}).get('oos'),
-            'dataset_hash': report.get('dataset_hash'), 'cost_model_hash': report.get('cost_model_hash'),
-            'cost_parameters_hash': proof.get('cost_parameters_hash'), 'funding': report.get('funding_status'),
-            'costs_available': all(costs.get(k) is True for k in ('fee_available','slippage_available','funding_available')),
-            'trade_count': metrics.get('trade_count'), 'net_return': metrics.get('net_return')}
+READINESS_REASONS={'MISSING_REQUIRED_FACTOR','FACTOR_CONDITION_FAILED','REGIME_NOT_ALLOWED','BELOW_MATCH_THRESHOLD'}
 
 
 def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,execution_mode="SHADOW"):
@@ -57,6 +42,7 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,e
     limits=configured_limits(connection,account,venue,config['max_leverage'])
     risk_hash=digest(limits.model_dump())
     timeframe=settings.symbol_overrides.get(symbol,settings.default_timeframe)
+    minimum = settings.min_score if execution_mode == 'SHADOW' else 0
     lock_factor_catalog(connection)
     versions=connection.execute(text("""
         SELECT v.id,v.definition,v.definition_hash,v.state,v.approved_at,v.evaluation_id,
@@ -93,7 +79,8 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,e
                 snapshots[key]=collect_evidence(connection,{**args,'owner_id':owner,'bar_end':bucket,
                     'observed_at':at},requirements)
             facts=snapshots[key]
-            scored=score_strategy(version,dsl,facts,0)
+            sample = evaluation_sample(version['report'] or {})
+            scored = score_strategy(version, dsl, facts, minimum, source=source, symbol=symbol, as_of=at, sample=sample)
             eligibility=set(scored['reject_reasons'])-READINESS_REASONS
             readiness=set(scored['reject_reasons']) & READINESS_REASONS
             if timeframe not in dsl.compatible_matching_timeframes:
@@ -125,7 +112,8 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,e
             candidates.append({'strategy_version_id':version['id'],'definition_hash':version['definition_hash'],
                 'definition':definition,'evaluation_id':version['evaluation_id'],
                 'holding_policy':(version['report'] or {}).get('holding_policy'),
-                'evaluation_sample':_evaluation_sample(version['report'] or {}),
+                'evaluation_sample':sample,
+                'score':scored['score'], 'points':scored['points'], 'oos_ref':scored['oos_ref'],
                 'factor_evidence':facts,'factor_evidence_hash':digest(facts),
                 'signal_id':signal_id,'signal_closed_at':bucket,'signal_timeframe':period,
                 'signal_valid_until':bucket+width,'eligibility':not eligibility,'readiness':not readiness,
@@ -134,6 +122,7 @@ def build_entry_pool(connection,owner,account,symbol,source,*,observed_at=None,e
         registered_names.reset(token)
     result={'account_id':account,'symbol':symbol,'market_source':source,'execution_mode':execution_mode,
         'matching_timeframe':timeframe,'configuration_revision':str(config['revision']),
+        'policy_version':MATCH_POLICY,'min_score':minimum,
         'candidates':candidates,'total_count':len(candidates),
         'ready_ids':[c['strategy_version_id'] for c in candidates if c['eligibility'] and c['readiness']]}
     identity=digest(result)
@@ -193,7 +182,7 @@ def pool_diagnostics(pool):
         groups = set()
         if missing or 'MISSING_REQUIRED_FACTOR' in readiness:
             groups.add('DATA_GAP')
-        if readiness & {'FACTOR_CONDITION_FAILED', 'REGIME_NOT_ALLOWED'}:
+        if readiness & {'FACTOR_CONDITION_FAILED', 'REGIME_NOT_ALLOWED', 'BELOW_MATCH_THRESHOLD'}:
             groups.add('CONDITION_WAIT')
         if readiness - READINESS_REASONS:
             groups.add('SIGNAL_WAIT')
@@ -201,10 +190,13 @@ def pool_diagnostics(pool):
             groups.add('ADMISSION_OR_RISK')
         if item['strategy_version_id'] in pool['ready_ids']:
             groups.add('READY')
+            if item.get('oos_ref'):
+                groups.add('OOS_SUPPORTED')
         for group in groups:
             counts[group] = counts.get(group, 0) + 1
         summary = {key: item.get(key) for key in (
             'strategy_version_id', 'definition_hash', 'evaluation_id', 'signal_id', 'signal_timeframe', 'signal_closed_at', 'signal_valid_until',
+            'score', 'points', 'oos_ref',
             'factor_evidence_hash', 'eligibility', 'readiness', 'eligibility_reasons', 'readiness_reasons')}
         definition = item.get('definition') or {}
         summary.update(name=definition.get('name'), direction=definition.get('direction'),
@@ -213,6 +205,8 @@ def pool_diagnostics(pool):
                            'name', 'period', 'value', 'unit', 'source_bar_closed_at', 'available_at', 'factor_value_id',
                            'definition_hash')} for fact in evidence.get('factors', [])])
         candidates.append(summary)
+    if pool.get('policy_version') == MATCH_POLICY:
+        counts.setdefault('OOS_SUPPORTED', 0)
     return {**{key: pool.get(key) for key in ('pool_hash', 'ready_ids', 'matching_timeframe',
             'configuration_revision', 'market_asof')}, 'candidates': candidates, 'candidate_counts': counts}
 

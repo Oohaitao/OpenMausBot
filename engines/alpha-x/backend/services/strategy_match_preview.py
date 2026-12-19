@@ -14,18 +14,46 @@ from services.canonical_market.realtime_cache import market_redis
 from services.evidence_hash import canonical_json, digest
 from services.factor_reads import factor_catalog, lock_factor_catalog
 from services.factor_snapshot import collect_evidence
+from services.quant_memory import independent_research_report
 from services.research_regime import classify_regime
 from services.strategy_schema import MatchSettings, StrategyDSL, TIMEFRAMES, registered_names, satisfied
 
 
-def score_strategy(version, strategy, snapshot, minimum):
+MATCH_POLICY = 'deterministic_v2'
+
+
+def evaluation_sample(report):
+    """Keep only the already published out-of-sample evidence with the candidate."""
+    proof = report.get('validation_independence') or {}
+    segment = (report.get('segments') or {}).get('oos') or {}
+    metrics = segment.get('metrics') or {}
+    costs = (segment.get('capital_ledger') or {}).get('cost_availability') or {}
+    return {'independent': independent_research_report(report), 'window': (report.get('windows') or {}).get('oos'),
+            'evidence_kind': report.get('evidence_kind'), 'cost_basis': report.get('cost_basis'),
+            'dataset_hash': report.get('dataset_hash'), 'cost_model_hash': report.get('cost_model_hash'),
+            'cost_parameters_hash': proof.get('cost_parameters_hash'), 'funding': report.get('funding_status'),
+            'costs_available': all(costs.get(k) is True for k in ('fee_available','slippage_available','funding_available')),
+            'trade_count': metrics.get('trade_count'), 'net_return': metrics.get('net_return')}
+
+
+def score_strategy(version, strategy, snapshot, minimum, *, source, symbol, as_of, sample=None):
     reasons = []
     if digest(version['definition']) != version['definition_hash']:
         reasons.append('IMMUTABLE_STRATEGY_HASH_MISMATCH')
     if version['state'] != 'APPROVED' or not version['approved_at']:
         reasons.append('STRATEGY_NOT_APPROVED')
-    if version['evaluation_state'] != 'SUPPORTED' or version['strategy_hash'] != version['definition_hash']:
-        reasons.append('NO_VALID_OOS_PROOF')
+    supported = version['evaluation_state'] == 'SUPPORTED' and version['strategy_hash'] == version['definition_hash']
+    if not supported:
+        reasons.append('NO_VALID_STRATEGY_EVALUATION')
+    # 同窗研究可以进入观察，但不能获得独立样本外验证的加分。
+    report = version.get('report') or {}
+    sample = sample or evaluation_sample(report)
+    window = sample['window'] or []
+    oos = (supported and sample['independent'] and report.get('symbol') == symbol
+           and report.get('market_source') == source and len(window) == 2
+           and all(type(t) is int for t in window) and 0 < window[0] < window[1] <= as_of
+           and sample['costs_available'] and (sample['trade_count'] or 0) > 0
+           and (sample['net_return'] or 0) > 0)
     factors = {(row['name'], row['period']): row for row in snapshot['factors']}
     groups = {}
     for rule in strategy.factor_requirements:
@@ -39,13 +67,16 @@ def score_strategy(version, strategy, snapshot, minimum):
         reasons.append('REGIME_NOT_ALLOWED')
     confirmation = sum(sum(hits) / len(hits) for hits in groups.values()) / max(1, len(groups))
     components = {'regime_fit': float(regime in strategy.regime_allow), 'factor_confirmation': confirmation,
-                  'strategy_oos_support': float('NO_VALID_OOS_PROOF' not in reasons)}
-    score = .4 * components['regime_fit'] + .4 * confirmation + .2 * components['strategy_oos_support']
-    if score < minimum:
+                  'strategy_oos_support': float(oos)}
+    points = {'regime': .4 * components['regime_fit'], 'factors': .4 * confirmation,
+              'oos': .2 * components['strategy_oos_support']}
+    score = sum(points.values())
+    if score < minimum and not reasons:
         reasons.append('BELOW_MATCH_THRESHOLD')
     return {'strategy_version_id': version['id'], 'name': strategy.name, 'family': strategy.family,
-            'eligible': not reasons, 'score': round(score, 4), 'score_components': components,
-            'reject_reasons': sorted(set(reasons)), 'regime': regime, 'oos_ref': version['evaluation_id']}
+            'eligible': not reasons, 'score': round(score, 4), 'score_components': components, 'points': points,
+            'reject_reasons': sorted(set(reasons)), 'regime': regime,
+            'evaluation_ref': version['evaluation_id'], 'oos_ref': version['evaluation_id'] if oos else None}
 
 
 def match_preview(owner, account, source, symbol):
@@ -78,7 +109,7 @@ def current_match(connection, account, source, symbol, settings, revision, at):
     timeframe = settings.symbol_overrides.get(symbol, settings.default_timeframe)
     width = TIMEFRAMES[timeframe]
     row = connection.execute(text("""
-        SELECT id, state, matching_timeframe, bar_closed_at, available_at, selected_version_id, factor_snapshot_id
+        SELECT id, state, policy_version, matching_timeframe, bar_closed_at, available_at, selected_version_id, factor_snapshot_id
         FROM adaptive_strategy_match_runs WHERE account_id=:account AND market_source=:source AND symbol=:symbol
           AND matching_timeframe=:timeframe AND bar_closed_at=:end AND settings_revision=:revision
           AND available_at<=:at
@@ -117,18 +148,20 @@ def _match(owner, account, source, symbol, *, lease=None):
             raise ValueError('CONFIGURATION_NOT_EFFECTIVE_FOR_BUCKET')
         identity = {**args, 'timeframe': timeframe, 'end': end, 'revision': settings['revision'], 'now': now}
         old = connection.execute(text('''
-            SELECT id,state,selected_version_id,factor_snapshot_id,available_at,candidates
+            SELECT id,state,policy_version,selected_version_id,factor_snapshot_id,available_at,candidates
             FROM adaptive_strategy_match_runs WHERE account_id=:account AND symbol=:symbol AND market_source=:source
               AND matching_timeframe=:timeframe AND bar_closed_at=:end AND settings_revision=:revision
             FOR UPDATE
         '''), identity).mappings().one_or_none() if lease else None
         if old and old['state'] != 'PENDING':
             return {**dict(old), 'matching_timeframe': timeframe, 'bar_closed_at': end,
+                    'account_id': account, 'symbol': symbol, 'market_source': source, 'min_score': values.min_score,
                     'preview': False, 'orders_submitted': 0, 'reused': True}
         lock_factor_catalog(connection)
         versions = connection.execute(text('''
             SELECT version.id,version.definition,version.definition_hash,version.state,version.approved_at,version.version,
-                version.evaluation_id,evaluation.state AS evaluation_state,evaluation.strategy_hash
+                version.evaluation_id,evaluation.state AS evaluation_state,evaluation.strategy_hash,
+                CASE WHEN evaluation.report->>'out_of_sample'='true' THEN evaluation.report END AS report
             FROM adaptive_strategy_pool_seats AS seat
             JOIN adaptive_strategy_versions AS version ON version.id=seat.strategy_version_id AND version.owner_id=seat.owner_id
             LEFT JOIN adaptive_strategy_validation_runs AS evaluation ON evaluation.id=version.evaluation_id
@@ -154,7 +187,8 @@ def _match(owner, account, source, symbol, *, lease=None):
         requirements = sorted({(rule.name, rule.period) for _, strategy in candidates for rule in strategy.factor_requirements})
         snapshot = collect_evidence(connection, {'owner_id': owner, 'source': source, 'symbol': symbol,
             'bar_end': end, 'observed_at': now}, requirements)
-        scores = [score_strategy(version, strategy, snapshot, values.min_score) for version, strategy in candidates]
+        scores = [score_strategy(version, strategy, snapshot, values.min_score, source=source, symbol=symbol, as_of=now)
+                  for version, strategy in candidates]
         scores.sort(key=lambda row: (-row['score'], row['strategy_version_id']))
         best = next((row for row in scores if row['eligible']), None)
         # The matching tick can precede the first factor publication after an hourly close.
@@ -176,6 +210,7 @@ def _match(owner, account, source, symbol, *, lease=None):
         result = {'state': state, 'account_id': account, 'symbol': symbol, 'market_source': source,
                 'settings_revision': settings['revision'], 'matching_timeframe': timeframe, 'bar_closed_at': end,
                 'available_at': now, 'selected_version_id': best['strategy_version_id'] if best else None,
+                'policy_version': MATCH_POLICY, 'min_score': values.min_score,
                 'candidates': scores + rejected, 'factor_evidence': snapshot, 'preview': lease is None, 'orders_submitted': 0}
         if lease:
             result.update(_persist(connection, identity, result, candidates, old, current))
@@ -194,7 +229,7 @@ def _persist(connection, identity, result, candidates, old, current):
              'state': state, 'market_source': identity['source'], 'bar_closed_at': identity['end'], 'orders_submitted': 0}
     if os.getenv('QUANT_SHADOW_DISPATCH_OWNER') == 'openmausbot':
         proof['review_scope'] = 'CYCLE_INPUT'
-    data = {**identity, 'id': match_id, 'snapshot': snapshot, 'selected': selected, 'state': state,
+    data = {**identity, 'policy': MATCH_POLICY, 'id': match_id, 'snapshot': snapshot, 'selected': selected, 'state': state,
             'hash': digest(evidence), 'evidence': canonical_json(evidence),
             'pool': digest(sorted((row['id'], row['definition_hash']) for row, _ in candidates)),
             'candidates': canonical_json(result['candidates']), 'event': 'STRATEGY_MATCH_' + state,
@@ -214,7 +249,7 @@ def _persist(connection, identity, result, candidates, old, current):
             INSERT INTO adaptive_strategy_match_runs (id,account_id,symbol,market_source,matching_timeframe,
                bar_closed_at,settings_revision,policy_version,pool_digest,factor_snapshot_id,
                selected_version_id,state,candidates,available_at)
-            VALUES (:id,:account,:symbol,:source,:timeframe,:end,:revision,'deterministic_v1',:pool,
+            VALUES (:id,:account,:symbol,:source,:timeframe,:end,:revision,:policy,:pool,
                :snapshot,:selected,:state,CAST(:candidates AS json),:now)
         '''), data)
     connection.execute(text('''
