@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
+import { canRun } from "../../shared/agency.ts";
 import type { Discovery, Holding, Intelligence, Mandate, Observation, ResearchSkill, Risk, Study, Work } from "../../shared/agency.ts";
 import { householdReserve } from "../life/commitments.ts";
 import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, id, receipt, type Ledger } from "./ledger.ts";
+import { AnswerIssue, checkRefs } from "./correction.ts";
 import { recordUsage, triggerOf } from "./efficiency.ts";
 import type { Job } from "./reasoning.ts";
 
-export const ready=(m:Mandate,w:Work)=>m.status==="active" && w.state==="running" && current(m).version===w.revision;
+export const ready=(m:Mandate,w:Work)=>canRun(m,w) && w.state==="running" && current(m).version===w.revision;
 export const fingerprint=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
 export const shortError=(e:unknown)=>e instanceof Error && !(e instanceof SyntaxError) && /[一-龥]|^professional_/.test(e.message)
   ?e.message.slice(0,240):"未能核对这次结果，请查看原件";
@@ -64,13 +66,14 @@ export function researchJobs(ledger:Ledger,host:Host) {
   async function assess(m:Mandate,w:Work,targets:Holding[],expiresAt?:number) {
     const parent=w.parent?m.work.find(a=>a.id===w.parent)!:w;
     const key=riskInput(parent,targets);
-    const settings={...funds(m,parent),targets,expires_at:expiresAt && Math.floor(expiresAt/1000)};
+    const settings={...funds(m,parent),targets,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
+      expires_at:expiresAt && Math.floor(expiresAt/1000)};
     const input=ledger.artifact({...settings,snapshot:key});
     const prior=m.receipts.findLast(r=>r.action==="risk" && r.input===input && r.status==="returned" &&
       (r.work===parent.id || m.work.some(a=>a.id===r.work && a.parent===parent.id && a.state==="done")));
     if(prior?.result){
       const value=ledger.read<Risk>(prior.result);
-      if(value.version==="portfolio/2" && value.valid_until && value.valid_until*1000>Date.now()){
+      if(value.version==="portfolio/3" && value.valid_until && value.valid_until*1000>Date.now()){
         receipt(m,w,{kind:"tool",action:"risk",status:"reused",input,result:prior.result,ref:prior.work});
         return value;
       }
@@ -91,10 +94,10 @@ export function researchJobs(ledger:Ledger,host:Host) {
       const task="question" in job?job.question:job.kind==="evidence"?job.purpose:
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
       const refs="refs" in job?job.refs:[];
-      if(refs.some(k=>!Object.hasOwn(shown,k)))throw new Error("交接资料需要引用实际已提供的证据");
+      checkRefs(refs,new Set(Object.keys(shown)));
       let source=job.kind!=="intelligence" && "source" in job && job.source?m.work.find(a=>a.parent===parent.id && a.id===job.source &&
         a.stage==="evidence" && a.state==="done")?.artifact:parent.snapshot;
-      if(!source)throw new Error("请使用已交付的补查工作编号");
+      if(!source)throw new AnswerIssue("reference","请使用已交付的补查工作编号");
       if("sourceMode" in job && job.sourceMode==="later"){
         const later=ledger.read<Observation>(source).later_evidence;
         if(!job.source || !later || parent.revisit)throw new Error("原时点没有这份后到材料，请选择已完成的补查");
@@ -118,9 +121,8 @@ export function researchJobs(ledger:Ledger,host:Host) {
     }
     parent.dependencies=[...ids];
 
-    if(!ids.size && m.receipts.filter(r=>r.work===parent.id && r.status==="reused" && r.ref &&
-      readyJobs.some(item=>m.work.find(a=>a.event===item.event)?.id===r.ref)).length>readyJobs.length)
-      throw new Error("未增加新信息，已停止重复请求同一工作");
+    if(!ids.size)
+      throw new AnswerIssue("repeat","这项工作已有回执。请使用 results 中的原件或改查缺项，勿重复请求");
     parent.state=ids.size?"waiting":"ready";
     ledger.save(m);
   }
@@ -133,7 +135,7 @@ export function researchJobs(ledger:Ledger,host:Host) {
     if(!pending){parent.state="ready";delete parent.dependencies;delete parent.dependency;}
   }
   async function native(m:Mandate,w:Work,parent:Work,job:Extract<Job,{kind:"delegate"|"cli"}>) {
-    if(!host.native || parent.once || parent.revisit || parent.scenario)throw new Error("本次范围未启用外部交接");
+    if(!host.native || parent.revisit || parent.scenario)throw new Error("本次范围未启用外部交接");
     const agent=current(m).profile.agent;
     const executor=job.kind==="cli"?agent:job.agent;
     if(job.kind==="delegate" && (agent===executor || !host.agents().some(a=>a.id===executor && a.model)))
@@ -167,8 +169,7 @@ export function researchJobs(ledger:Ledger,host:Host) {
 
   async function calculation(m:Mandate,w:Work,parent:Work,job:Extract<Job,{kind:"study"|"program"|"skill"}>) {
     const observation=ledger.read<Observation>(w.snapshot!);
-    if(parent.once && !observation.instruments.some(i=>i.data.bars?.length &&
-        (job.kind!=="study" || i.product.id===job.product)))
+    if(job.kind==="study" && !observation.instruments.some(i=>i.data.bars?.length && i.product.id===job.product))
       throw new Error("本次观察没有已采集的历史样本，略过此项实验");
     if(job.kind==="study") {
       if(!observation.scope.products.includes(job.product) || !observation.scope.include.includes("bars"))
@@ -189,23 +190,42 @@ export function researchJobs(ledger:Ledger,host:Host) {
     const prior=job.kind==="skill"?registry.find(({skill:s})=>s.name===job.name && s.version===job.version && s.status==="available"):undefined;
     const code=job.kind==="program"?job.code:prior?.skill.code;
     if(!code)throw new Error("此版本尚无成功样本或已停用，请重新取得可复算方法");
-    const format=JSON.stringify([observation.scope.interval,observation.scope.include.slice().sort(),
+    const inputs=job.kind==="program"?job.saveAs?.inputs:prior?.skill.inputs;
+    const format=inputs?undefined:JSON.stringify([observation.scope.interval,observation.scope.include.slice().sort(),
       observation.instruments.map(i=>[i.product.market,i.product.kind,i.product.currency])]);
-    if(prior && prior.skill.format!==format)throw new Error("技能的市场、周期或字段与成功样本不同，需先适配");
-    const result=await tool<{status:string;error?:string;code_hash:string;dataset_hash:string;runtime?:object;result?:object;nonfinite_values?:number}>(m,w,"program",{code,question:job.question},w.snapshot);
+    if(job.product && inputs?.inputMode!=="single")throw new Error("只有声明 single 的技能可单选产品");
+    if(prior) {
+      if(inputs ? !prior.skill.signature : prior.skill.format!==format)throw new Error("技能与成功样本的输入结构不同，需先适配");
+      if(createHash("sha256").update(code).digest("hex")!==prior.skill.source)throw new Error("技能源码与原成功版本不一致");
+    }
+    const result=await tool<{status:string;error?:string;code_hash:string;dataset_hash:string;runtime?:object;
+      result?:object;nonfinite_values?:number;signature?:Record<string,unknown>;products?:string[];version:string}>(
+      m,w,"program",{code,question:job.question,inputs,product:job.product,expected:prior?.skill.signature},w.snapshot);
     w.artifact=ledger.artifact(result);
     if(!ready(m,w))return;
+    if(result.products)w.context={...observation.scope,products:result.products};
+    // 不兼容的本次输入不代表已验证的方法失效。
+    if(result.error?.startsWith("SKILL_") || result.error==="NO_VISIBLE_MARKET_INPUT") {
+      const errors:Record<string,string>={SKILL_PRODUCT_SELECTION_REQUIRED:"请明确选择单一产品，组合研究需保留原顺序",
+        SKILL_MISSING_FIELD:"样本缺少声明字段",SKILL_UNKNOWN_FIELD:"请使用支持的公开行情字段",
+        SKILL_BARS_NOT_DECLARED:"请声明需要的 bars 字段",SKILL_TOO_FEW_BARS:"完整样本不足",
+        SKILL_MISSING_UNIT:"缺少字段单位",SKILL_INCOMPATIBLE_INPUT:"周期、合约、单位或组合与原技能不匹配"};
+      throw new Error(errors[result.error]??"没有可用的市场样本");
+    }
     const fields=Object.keys(result.result??{}).sort();
     const signature=result.runtime?fingerprint(result.runtime):undefined;
-    const matches=(!prior?.skill.outputFields || JSON.stringify(prior.skill.outputFields)===JSON.stringify(fields)) &&
+    const matches=(!inputs || !!result.signature) && (!prior || result.code_hash===prior.skill.source &&
+      (!prior.skill.dependsOn || result.version===prior.skill.dependsOn)) &&
+      (!prior?.skill.outputFields || JSON.stringify(prior.skill.outputFields)===JSON.stringify(fields)) &&
       (!prior?.skill.runtime || signature===prior.skill.runtime);
     const ok=result.status==="COMPLETED" && fields.length>0 && matches && !result.nonfinite_values;
     const method=job.kind==="program"?job.saveAs:job;
-    if(method && !parent.once && !parent.revisit && !parent.scenario) {
+    const learn=current(m).profile.memory && !parent.revisit && !parent.scenario;
+    if(method && learn) {
       host.recordSkill?.({agent:current(m).profile.agent,work:w.id,start:w.at,hash:result.code_hash,input:result.dataset_hash,
         name:method.name+"@"+method.version,error:ok?undefined:result.error??"输出口径或运行环境需要重新核对"});
     }
-    if(prior && !parent.once && !parent.revisit && !parent.scenario) {
+    if(prior && !parent.revisit && !parent.scenario) {
       if(ok)prior.skill.usage++;
       else if(result.status!=="UNAVAILABLE"){
         prior.skill.status="suspended";prior.skill.lastFailure=result.error??"输出口径或运行环境变化，需要新版本";
@@ -218,14 +238,16 @@ export function researchJobs(ledger:Ledger,host:Host) {
       return;
     }
     if(!ok)throw new Error("研究未产出可复用的结果 · "+(result.error??prior?.skill.lastFailure??result.status));
-    if(job.kind!=="program" || !job.saveAs || parent.revisit || parent.scenario || parent.once)return;
+    if(job.kind!=="program" || !job.saveAs || !learn)return;
     const {name,version,applies}=job.saveAs;
-    if(registry.some(({skill})=>skill.name===name && skill.version===version)){
+    // 同批并行研究可能已经交回一个版本，保存前按最新目录判断。
+    const currentSkills=skills(m);
+    if(currentSkills.some(({skill})=>skill.name===name && skill.version===version)){
       receipt(m,w,{kind:"event",action:"保留已有版本，同名新脚本需另取版本号",status:"unchanged"});return;
     }
     const skill:ResearchSkill={name,version,question:job.question,source:result.code_hash,status:"available",work:w.id,usage:0,
-      at:Date.now(),params:{applies},outputFields:fields,runtime:signature,code,format,sample:w.artifact,dependsOn:"program/1"};
-    for(const row of registry)if(row.skill.name===name && row.skill.status==="available"){
+      at:Date.now(),params:{applies},outputFields:fields,runtime:signature,code,format,inputs,signature:result.signature,sample:w.artifact,dependsOn:result.version};
+    for(const row of currentSkills)if(row.skill.name===name && row.skill.status==="available"){
       row.skill.status="superseded";
       if(row.owner!==m)ledger.save(row.owner);
     }

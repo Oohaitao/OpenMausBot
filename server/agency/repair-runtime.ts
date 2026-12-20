@@ -6,31 +6,33 @@ import { z } from "zod";
 import type { Catalog, Mandate, Observation, Work } from "../../shared/agency.ts";
 import type { RepairChange } from "../../shared/telegram.ts";
 import type { Host } from "./host.ts";
-import { current } from "./ledger.ts";
+import { current, type Ledger } from "./ledger.ts";
+import { checkComponent, gbrainRelease, isComponent } from "./component-recovery.ts";
 
 export const repairServices = [
-  "openmausbot.service", "openmausbot-quant-api.service", "openmausbot-quant-worker@market.service",
+  "gbrain", "openmausbot.service", "openmausbot-quant-api.service", "openmausbot-quant-worker@market.service",
   "openmausbot-quant-worker@news.service", "openmausbot-quant-worker@factor.service", "openmausbot-quant-worker@signal.service",
 ] as const;
 const systemctl = promisify(execFile);
 const gitVersion = z.string().regex(/^[0-9a-f]{40}$/i);
 
 // Home 的 API 与采集 worker 共用安装目录，API 有自己的发布标记。开发仓库的 HEAD 不能代替运行版本。
-export async function runningRelease(service:string,baseline=false) {
+export async function runningRelease(service:string,baseline=false,source?:string) {
   const name=z.enum(repairServices).parse(service);
+  if(name==="gbrain")return gbrainRelease(baseline);
   const {stdout}=await systemctl("systemctl",["show",name,"-p","MainPID","-p","WorkingDirectory","-p","ActiveState"],{timeout:5000});
   const fields=Object.fromEntries(stdout.trim().split("\n").map(line=>line.split("=")));
   const pid=Number(fields.MainPID);
   if(!baseline && (fields.ActiveState!=="active" || !pid))throw new Error("原服务未运行");
   const location=await realpath(pid?"/proc/"+pid+"/cwd":fields.WorkingDirectory);
   if(location!==await realpath(fields.WorkingDirectory))throw new Error("服务运行目录与发布位置不一致");
-  const marker=name==="openmausbot-quant-api.service"?".deployed-api-git-sha":".deployed-git-sha";
+  const marker=source==="web"?".deployed-web-git-sha":name==="openmausbot-quant-api.service"?".deployed-api-git-sha":".deployed-git-sha";
   const version=gitVersion.parse((await readFile(join(location,marker),"utf8")).trim());
   return {pid,location,version};
 }
 
 const report=z.object({
-  change:z.string(), target:gitVersion, restored:z.boolean(),
+  change:z.string(), target:z.union([gitVersion,z.string().regex(/^[0-9a-f]{64}$/i)]), restored:z.boolean(),
   evidence:z.string().trim().min(1).max(900), remaining:z.string().max(500),
 });
 
@@ -52,10 +54,11 @@ export async function interruptedReport(c:RepairChange,live:{pid:number;location
 }
 
 // 只读回查原委托范围的事实。运行中的进程和研发答复不能代替业务恢复证据。
-export async function readRecovery(host:Host,m:Mandate,w:Work,change:RepairChange) {
+export async function readRecovery(host:Host,m:Mandate,w:Work,change:RepairChange,ledger:Ledger) {
   const scope=w.context??current(m).profile.market;
-  if(!scope || !m.owner)throw new Error("原委托缺少可核实的资金池");
   const {source,product,field}=change.check;
+  if(isComponent(source))return checkComponent(host,m,w,change,ledger,source);
+  if(!scope || !m.owner)throw new Error("原委托缺少可核实的资金池");
   const since=Math.floor(change.task!.submitted/1000);
   if(source==="capital"){
     const balance=await host.tool<Observation["portfolio"]>(m.owner,"balance",{pool:scope.pool});

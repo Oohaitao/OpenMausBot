@@ -100,6 +100,13 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
     }
     return k;
   }
-  return { recall, publish, withdraw, state, key, visibleRef };
+  async function checkMemory(m:Mandate) {
+    if(!client.configured || !current(m).profile.memory)return {ok:false,summary:"个人记忆未连接或已关闭",reading:{configured:client.configured}};
+    const result=await client.search(entity(m),entity(m),2400);
+    const ok=!result.degraded;
+    return {ok,summary:ok?"GBrain 当前资金池只读召回正常":"GBrain 召回降级",
+      reading:{source:result.source,count:result.items.length,degraded:!!result.degraded}};
+  }
+  return { recall, publish, withdraw, state, key, visibleRef, checkMemory };
 }
 export type KnowledgeBase = ReturnType<typeof knowledgeBase>;

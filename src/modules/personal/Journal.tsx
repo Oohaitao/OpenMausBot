@@ -4,7 +4,7 @@ import type { Desk, Report } from "../../../shared/agency";
 import { dateFilters, get, kind, MarketFilters, PageList, Pages, periodText, stamp, state, subject, verdicts } from "./common";
 import { hitDetail, triggerDetail } from "./Evidence";
 
-type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
+type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;riskText?:string;warnings?:number;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
 type Results={items:Decision[];total:number;hasMore:boolean};
 const actions={...verdicts,scenario:"现金情景",revisit:"按原行情重新核实"};
 
@@ -67,7 +67,8 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
           href={"#"+r.mandate+"/"+r.id+"?from="+encodeURIComponent(from(r.id))}>
           <small>{[stamp(r.at*1000),r.market?.split(",").map(kind).join("、"),r.exchange,r.symbol,periodText(r.period)].filter(Boolean).join(" · ")} · 第 {r.version} 版 · {actions[r.status]}</small>
           <strong>{subject(r.title)} <ArrowUpRight/></strong><p>{r.claim}</p>
-          <div className="tx-stat"><small>风控 · {state(r.risk)}</small>
+          <div className="tx-stat"><small>风控 · {r.riskText??state(r.risk)}</small>
+            {!!r.warnings && <small>覆盖提示 {r.warnings} 项</small>}
             {!!r.issues && <small data-alert>待核实 {r.issues} 项</small>}
             <small>已提交订单 {r.orders??"未知"}</small>
             {r.outcome && <small>复盘 · {state(r.outcome)}</small>}</div>

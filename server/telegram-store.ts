@@ -19,6 +19,7 @@ export interface Delivery {
   kind: "text" | "file" | "remove" | "inbound" | "progress" | "notice";
   status: "pending" | "sending" | "sent" | "failed" | "unknown";
   telegramId?: number;
+  sentAt?: number;
   sentBy?: number;
   error?: string;
   nextAt?: number;

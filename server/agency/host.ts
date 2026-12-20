@@ -17,6 +17,9 @@ export type NativeOutput = {
   usageStatus?:"complete"|"partial"|"unavailable";
 };
 export interface Host {
+  checkExecution?(agent:string,source:"inference"|"cli",since:number,selection?:ModelSelection,engine?:"codex"|"grokBuild",difficulty?:NativeRequest["difficulty"]):
+    Promise<{ok:boolean;summary:string;reading:object}>;
+  checkMemory?(m:import("../../shared/agency.ts").Mandate):Promise<{ok:boolean;summary:string;reading:object}>;
   repairHost?(): import("./repair.ts").RepairHost | undefined;
   recordSkill?(run:{agent:string;work:string;name:string;hash:string;input:string;start:number;error?:string}):void;
   native?(request:NativeRequest, prior?:NativeJob):Promise<NativeOutput>;

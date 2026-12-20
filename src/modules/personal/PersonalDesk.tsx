@@ -99,13 +99,15 @@ export function PersonalDesk() {
         if(sheet==="create"){
           const result=await send<{id:string}>("mandates",data);
           if(result)location.hash=result.id;
-        } else if(sheet==="once" && draft?.existing) {
-          const target=draft.existing;
-          const result=await send("mandates/"+target.id+"/action",{action:"ask",text:data.text,
-            context:draft.evidenceProducts?undefined:data.profile.market,evidenceProducts:draft.evidenceProducts,view:target.latest?.id,version:target.current.version,override:data.override});
-          if(result)location.hash=target.id;
-        } else await act(sheet==="once"?{action:"ask",text:data.text,context:data.profile.market,view,override:data.override}:
-          {action:"revise",text:data.text,profile:data.profile,override:data.override});
+        } else if(sheet==="once") {
+          const target=draft?.existing??record;
+          if(!target)return;
+          const result=await send<{work:string}>("mandates/"+target.id+"/action",{action:"ask",once:true,text:data.text,
+            assessmentScope:data.profile.assessmentScope,
+            context:draft?.evidenceProducts?undefined:data.profile.market,evidenceProducts:draft?.evidenceProducts,
+            view:draft?.existing?.latest?.id??view,override:data.override});
+          if(result)location.hash=target.id+"?tab=work&work="+result.work;
+        } else await act({action:"revise",text:data.text,profile:data.profile,override:data.override});
       }}/>}
   </Sheet>}</div>;
 }

@@ -7,7 +7,7 @@ import { current, type Ledger } from "./ledger.ts";
 import type { Receipt } from "../../shared/agency.ts";
 
 export const request = z.object({
-  event:z.string().min(1), text:z.string().trim().min(1), domain:z.enum(disciplines).optional(),
+  event:z.string().min(1), text:z.string().trim().min(1), domain:z.enum(disciplines).optional(), once:z.boolean().optional(),
 });
 const intent = z.object({
   domain:z.enum(disciplines), symbols:z.array(z.string()).default([]), venue:z.string().optional(),
@@ -165,7 +165,6 @@ function resolveScope({symbols,venue,interval}:{symbols:string[];venue?:string;i
   if(!pool)throw new Error("请选择具体的投资范围。");
   existing??=open.find(m=>current(m).profile.market!.pool===pool);
   if(existing){
-    if(existing.status==="paused")throw new Error("这项投资委托已暂停，请在原记录恢复后继续。");
     const scope=current(existing).profile.market!;
     const same=!selected.size || selected.size===scope.products.length && scope.products.every(id=>selected.has(id));
     if(same && (!interval || interval===scope.interval))return {existing};

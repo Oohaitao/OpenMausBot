@@ -25,7 +25,7 @@ function Collaborators({desk}:{desk:Desk}) {
   const available=team.filter(a=>a.model).length;
   return <details>
     <summary>按需协作 · {available} / {team.length} 人可委派</summary>
-    <p>投资负责人可以独立判断。长期跟踪时可按需交办，单次观察不会自动派发任务。</p>
+    <p>单次观察与持续跟踪都可按需协作或使用 CLI。单次观察只回答当次问题，不新增监控。</p>
     {team.map(a=><div key={a.id} className="tx-line tx-costs">
       <a href={a.thread?"/agents?"+new URLSearchParams({thread:a.thread,bot:a.id}):"/agents"}
         target="_blank" rel="noopener noreferrer">{a.name}</a>
@@ -89,12 +89,13 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
         const p=catalog?.products.find(item=>item.id===id);
         return <button type="button" key={id} onClick={()=>patch({products:data.products.filter(s=>s!==id)})}>{p?productName(p):id}<X/></button>;
       })}</div>
-      {once && <>
-        <label>本次限定产品 · {choices.length} 项可选<input type="search" value={search} placeholder="输入标的或交易场所" onChange={e=>find(e.target.value)}/></label>
+      <details open={once || data.products.length>0}>
+        <summary>{once?"本次限定产品":"指定跟踪产品"} · {choices.length} 项可选</summary>
+        <label>搜索产品<input type="search" value={search} placeholder="输入标的或交易场所" onChange={e=>find(e.target.value)}/></label>
         <div className="om-options"><PageList key={search} items={choices} size={4}
           render={p=><button type="button" key={p.id} onClick={()=>patch({products:[...data.products,p.id]})}>
             <Plus/>{productName(p)}</button>}/></div>
-      </>}
+      </details>
     </>}
     <div className="om-grid"><label>周期<select value={data.interval} onChange={e=>patch({interval:Number(e.target.value)})}>
       {[60,180,300,900,3600,14400,86400].map(s=><option key={s} value={s}>{s<3600?s/60+" 分钟":s/3600+" 小时"}</option>)}</select></label>
@@ -110,20 +111,29 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
 }
 
 export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?:Domain;market?:MarketContext;existing?:Summary;evidenceProducts?:string[];evidenceTitle?:string};desk:Desk;m?:Mandate;once?:boolean;busy:boolean;
-  save:(data:{profile:Profile;domain:Domain;override?:ModelSelection;text:string})=>Promise<void>}) {
+  save:(data:{profile:Profile;domain:Domain;once:boolean;override?:ModelSelection;text:string})=>Promise<void>}) {
   const prev=m?.revisions.at(-1)?.profile??draft?.existing?.current.profile;
   const evidence=draft?.evidenceProducts?.length;
   const [profile,set]=useState<Profile>(prev??{agent:investmentAgent(desk),goal:draft?.goal??"",constraints:"",timezone:"Asia/Singapore",memory:true});
+  const [single,setSingle]=useState(!!once);
   const [text,note]=useState(once?draft?.goal??"":"");
   const [override,select]=useState<ModelSelection>();
   const [market,update]=useState<MarketContext>(draft?.market??prev?.market??newScope(""));
   const patch=(v:Partial<Profile>)=>set({...profile,...v});
   const agent=desk.agents.find(a=>a.id===profile.agent);
+  const assessment=<>
+        <label>风险核算范围<select value={profile.assessmentScope??"ACCOUNT"}
+          onChange={e=>patch({assessmentScope:e.target.value as Profile["assessmentScope"]})}>
+          <option value="ACCOUNT">全账户（默认）</option>
+          <option value="BINANCE_UM">仅测算币安 U 本位合约</option>
+        </select></label>
+        {profile.assessmentScope==="BINANCE_UM" && <small>仅供局部观察。现货及币本位风险不计为零，涉及全账户总敞口时请选择全账户。</small>}
+  </>;
   const personal=(profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined) ?? agent?.model;
   const index=desk.channels.findIndex(c=>c.account===profile.delivery?.account && c.chat===profile.delivery.chat && c.topic===profile.delivery.topic);
   return <form onSubmit={e=>{
     e.preventDefault();
-    void save({profile:{...profile,goal:profile.goal.trim(),market},domain:"investment",override,text:text.trim()});
+    void save({profile:{...profile,goal:profile.goal.trim(),market,due:single?undefined:profile.due},domain:"investment",once:single,override,text:text.trim()});
   }}>
     {desk.settingsError && <p role="alert">交易配置暂不可读。{desk.settingsError}</p>}
     {once?<><label>{evidence?"与当前课题有什么关联？":"这次想核实什么？"}<textarea required autoFocus rows={3} value={text} onChange={e=>note(e.target.value)}/></label>
@@ -131,16 +141,22 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         "只调整本次的品种、周期和数据范围，后续观察沿用原委托。"}</p></>:
       <label>你的投资目标<textarea required rows={3} autoFocus value={profile.goal} onChange={e=>patch({goal:e.target.value})}
         placeholder="写下想达成的目标、关心的问题或需要核实的风险"/></label>}
+    {once && !evidence && assessment}
+    {!m && !once && <label>观察方式<select value={single?"once":"ongoing"} onChange={e=>setSingle(e.target.value==="once")}>
+      <option value="ongoing">持续跟踪</option><option value="once">单次观察</option>
+    </select></label>}
+    {single && <small>可按需使用 CLI、协作者与研究技能。完成后不会新增监控或改变原有跟踪。</small>}
     <details open={!personal}><summary>{agent?.name??"未配置投资负责人"} · {override?.model??personal?.model??"请选择推理 API"}</summary>
       <Model label="仅本次使用的推理 API" value={override} set={select} items={desk.models}
         empty={personal?"沿用 "+personal.model:"请选择 API 模型"}/>
       {!personal && !override && <p>尚未选择推理 API。可指定本次模型，或在交易配置中选择。</p>}
     </details>
-    {!evidence && <details open={!!once || !market.pool}><summary>资金池、市场上下文与成本</summary>
-      <Context ids={desk.defaults?.tradeList??[]} data={market} update={update} locked={!!m || !!draft?.existing} once={!!once}/>
+    {!evidence && <details open={single || !market.pool}><summary>资金池、市场上下文与成本</summary>
+      <Context ids={desk.defaults?.tradeList??[]} data={market} update={update} locked={!!m || !!draft?.existing} once={single}/>
     </details>}
     {!once && <>
       <details open={!!profile.reserve || !!profile.reserveUsd || !!profile.constraints}><summary>现金底线和其他约束<Chevron/></summary>
+        {assessment}
         <label>其他约束<textarea rows={2} value={profile.constraints} onChange={e=>patch({constraints:e.target.value})}/></label>
         <div className="om-grid"><label>占权益比例 · %<input type="number" min={0} max={100} step="any"
           value={profile.reserve==null?"":Number((profile.reserve*100).toFixed(6))}
@@ -151,19 +167,19 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         <p>两个下限同时填写时取高值。只调整约束，不授权卖出。</p></details>
       <details><summary>时间、通知和记忆<Chevron/></summary>
         <p>以下时间均为新加坡时间。</p>
-        {([["due","最迟检查"],["until","委托结束"],["quietUntil","普通提醒延至"]] as const).map(([k,label])=>
+        {([["due","最迟检查"],["until","委托结束"],["quietUntil","普通提醒延至"]] as const).filter(([k])=>!single || k!=="due").map(([k,label])=>
           <label key={k}>{label}<input type="datetime-local" value={localDate(profile[k])} onChange={e=>patch({[k]:parseDate(e.target.value)})}/></label>)}
         {profile.delivery && index<0 && <p role="alert">原 Telegram 目标当前不可用。请选择其他会话，或切换为仅 Web 查看。</p>}
         <label>接收简报<select value={profile.delivery && index<0?-2:index} onChange={e=>patch({delivery:desk.channels[Number(e.target.value)]})}>
           {profile.delivery && index<0 && <option value={-2} disabled>原会话不可用</option>}
           <option value={-1}>仅 Web 查看</option>{desk.channels.map((c,i)=><option key={i} value={i}>{c.chat>0?"Telegram 私聊":c.title}</option>)}</select></label>
         <label className="om-check"><input type="checkbox" checked={profile.memory} onChange={e=>patch({memory:e.target.checked})}/>
-          使用已核对的 GBrain 经验</label>
+          使用 GBrain 经验，保存新经验和研究技能</label>
       </details>
     </>}
     {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
     <button className="om-primary" disabled={busy || !!desk.settingsError || !profile.agent || !market.pool || (!override && !personal) || !(once?text:profile.goal).trim()}>
-      <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?"保存新版本并重新判断":"交给负责人"}</button>
+      <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?"保存新版本并重新判断":single?"开始单次观察":"交给负责人"}</button>
   </form>;
 }
 function Chevron(){return <span aria-hidden="true">＋</span>;}

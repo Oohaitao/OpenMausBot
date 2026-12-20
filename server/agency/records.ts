@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Mandate } from "../../shared/agency.ts";
+import { riskLabel, type Mandate } from "../../shared/agency.ts";
 import { current } from "./ledger.ts";
 
 const query=z.object({
@@ -12,7 +12,7 @@ const query=z.object({
 
 type Entry={
   id:string;at:number;mandate:string;work?:string;view?:string;title:string;status:string;symbol:string;
-  detail:object; exchange?:string; period?:number; market?:string; reviewer?:string; risk?:string; claim?:string; pool?:string;
+  detail:object; exchange?:string; period?:number; market?:string; reviewer?:string; risk?:string; riskText?:string; warnings?:number; claim?:string; pool?:string;
   version?:number;once?:boolean;orders?:number; issues?:number; outcome?:string; next?:string;
 };
 function scopeInfo(context?:Mandate["work"][number]["context"]){
@@ -39,7 +39,7 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         const view=m.views.find(v=>v.work===w.parent);
         const input=w.inputs;
         const source=typeof input?.source==="string"?m.work.find(a=>a.id===input.source):undefined;
-        const selected=source?.inputs?.products;
+        const selected=w.context?.products??source?.inputs?.products;
         const products=Array.isArray(selected)?selected.filter((p):p is string=>typeof p==="string"):context?.products??[];
         const skill=w.stage==="skill"?list.flatMap(a=>(a.skills??[]).filter(s=>s.name===input?.name && s.version===input?.version &&
           current(a).profile.market?.pool===scope.pool).map(s=>({mandate:a.id,work:s.work,source:s.source})))[0]:undefined;
@@ -65,7 +65,8 @@ export function searchInvestments(list:Mandate[],input:unknown) {
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
           title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),...scopeInfo(original),pool:original?.pool,
           status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":work?.revisit?"revisit":v.action,
-          version:index+1,once:work?.once,risk:v.risk?.status,orders:v.risk?.orders_sent,issues:v.risk?.blockers.length,
+          version:index+1,once:work?.once,risk:v.risk?.status,riskText:v.risk && riskLabel(v.risk),orders:v.risk?.orders_sent,
+          issues:v.risk && v.risk.blockers.length-(v.risk.warnings?.length??0),warnings:v.risk?.warnings?.length,
           outcome:v.outcome?.status,next:v.next.reason,detail:filter.kind==="outcomes"?v.outcome!:v});
       }
     }else if(filter.kind==="questions"){

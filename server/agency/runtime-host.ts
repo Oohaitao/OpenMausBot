@@ -2,7 +2,7 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { createTelegramHost } from "../host/telegram-host.ts";
 import type { createSkillBurgerRuns } from "../skill-burger/runs.ts";
 import type { BotRecord } from "../store.ts";
-import type { UsageRow } from "../usage-ledger.ts";
+import { readUsage, type UsageRow } from "../usage-ledger.ts";
 import { resolveExecutionPlan, type ExecutionIntent } from "../agent-execution.ts";
 import { requestQuantEngine } from "../routes/quant.ts";
 import type { Host } from "./host.ts";
@@ -42,6 +42,22 @@ export function investmentRuntime(deps:Runtime) {
       const tiers=difficulty?[difficulty]:["normal","medium","complex"] as const;
       return (["codex","grokBuild"] as const).filter(engine=>tiers.some(level=>
         planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty:level}).engine===engine));
+    },
+    async checkExecution(agent,source,since,selection,engine,difficulty) {
+      const bot=store.bot(agent);
+      const plan=source==="cli" && bot?planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty}):undefined;
+      const pick=selection??(source==="cli"?plan?.selection:bot?.modelSelection);
+      const instance=pick && registry.get(pick.instanceId);
+      const status=await instance?.snapshot();
+      const configured=source==="cli"?plan?.engine && !plan.blocked && plan.selection?.instanceId===pick?.instanceId &&
+        plan.selection?.model===pick?.model:bot && pick && investmentApi(bot,pick);
+      const available=!!configured && status?.state==="available" && status.authenticated!==false;
+      // 只认原实例、原模型在修复后真实完成的调用，不为验收购买推理或派发任务。
+      const proof=available && pick?readUsage(deps.dataDir,{from:new Date(since),to:new Date()}).findLast(row=>
+        row.instanceId===pick.instanceId && row.model===pick.model && row.outcome?.status==="ok" &&
+        Date.parse(row.startedAt??row.at)>=since && (source==="cli"?row.driverKind!=="openai-compat":row.driverKind==="openai-compat")):undefined;
+      return {ok:!!proof,summary:!available?"原执行配置或连接尚未恢复":proof?"原实例和模型已有成功回执":"原配置已就绪，等待真实成功回执",
+        reading:{source,engine,instance:pick?.instanceId,model:pick?.model,available,turn:proof?.turnId,at:proof?.at}};
     },
     recordSkill(run) {
       const bot=store.bot(run.agent);

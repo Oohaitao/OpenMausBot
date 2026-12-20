@@ -1,5 +1,7 @@
 import type { Mandate, Observation, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
+import { componentServices } from "./component-recovery.ts";
+import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
@@ -63,12 +65,14 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     for(const item of w.recall.items)if(memory.visibleRef(m,item.ref))shown[item.ref]=item;
     const results=outputs(m,w,available,shown);
     const context=workContext(m,w);
-    const independent=!!obs && !w.once && !w.revisit && !w.scenario;
+    const independent=!!obs && !w.revisit && !w.scenario;
     const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.model).map(({id,name})=>({id,name})):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
     const skills=obs?jobs.skills(m).filter(({skill:s})=>s.status==="available").map(({skill:s})=>({
-      name:s.name,version:s.version,question:s.question,applies:s.params?.applies,format:s.format,
+      name:s.name,version:s.version,question:s.question,applies:s.params?.applies,inputs:s.inputs,signature:s.signature,format:s.format,
     })):[];
+    if(independent && (w.recall.status==="unavailable" || w.recall.status==="degraded"))
+      shown.memory={status:w.recall.status,configured:memory.state()!=="unavailable"};
     if(w.scanEvents?.length)shown.trigger=w.scanEvents;
     if(obs?.collection)shown.collection={source:obs.collection.source,status:obs.collection.status,enabled:obs.collection.enabled,
       symbols:obs.collection.selected_symbols,as_of:obs.collection.as_of,coverage:obs.collection.coverage};
@@ -81,11 +85,15 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     }
     const tools=obs?researchTools.filter(fn=>fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
       fn.name==="skill"?skills.length:fn.name==="intelligence"?obs.scope.include.includes("news"):true):undefined;
+    const correcting=w.correction;
+    const original=correcting && m.receipts.find(r=>r.id===correcting.original && r.work===w.id);
     const packet={...context,results,available,shown,memory:w.recall.status,
+      correction:correcting && {...correcting,previous:original?.result && JSON.stringify(ledger.read(original.result)).slice(0,1600),
+        instruction:"仅修正上述错误。核对本次实际可见的证据、未决问题和已有成果，不得重复交办。"},
       efficiency:obs?efficiencyAdvice(m,w):undefined,
       readPreviously:w.expanded, ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
-        researchMode:w.researchMode,capabilities:{collaborators,cli,skills,repair:independent && !!host.repairHost?.()}}};
+        researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}}};
     return {packet,tools};
   }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
@@ -104,9 +112,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
     const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(packet.shown),results:bytes(packet.results),
       mandate:bytes({...packet,shown:undefined,results:undefined})};
-    const r=receipt(m,w,{kind:"model",action:"负责人判断",status:"requested",source:"api",trigger:triggerOf(w),sections,
+    const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt+"/2":"负责人判断",
+      ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
       model:structuredClone(selection),input:ledger.artifact(request)});
     delete w.activeRead;
+    delete w.correction;
     ledger.save(m);
     let result;
     try {
@@ -152,10 +162,9 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");
     if(action.kind==="plan") {
       const hash=fingerprint(action);
-      if(last?.ref===hash)throw new Error("计划没有新增信息，已保留现有工作");
-      receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:hash,result:row.result});
+      if(last?.ref===hash)throw new AnswerIssue("repeat","计划没有新增信息，请处理未决问题或给出判断");
     }
-    return {action,shown,available:packet.available,allowRepair:packet.capabilities?.repair};
+    return {action,shown,available:packet.available,allowRepair:packet.capabilities?.repair,answer:row.result};
   }
   return {ask,recover};
 }

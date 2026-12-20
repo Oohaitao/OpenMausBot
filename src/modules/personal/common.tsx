@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, FileText, X } from "lucide-react";
+import { riskLabels } from "../../../shared/agency";
 import { api } from "../../state/api";
 import type { Domain, Mandate, Source, Report } from "../../../shared/agency";
 
@@ -29,7 +30,7 @@ export const verdicts:Record<Report["action"],string>={hold:"维持",wait:"主�
 export const states:Record<string,string>={
   COMPLETED:"已完成",PARTIAL:"部分可用",rejected:"已拒绝",available:"可用",suspended:"暂停使用",superseded:"已替换",investigating:"查证中",answered:"已解答",merged:"已合并",abandoned:"已停止",approved:"已批准",deferred:"已暂缓",restored:"已恢复",expired:"已过期",
   reused:"已复用",unresolved:"证据不足",complete:"已完整报告",partial:"仅部分用量",discovery:"自主选题",list:"交易名单",specific:"本次指定",
-  OBSERVED_DATABASE_WRITE:"当时在线",RECONSTRUCTED_CLOSED_BAR:"历史重建",DELETED:"已删除",ACTIVE:"使用中",INACTIVE:"未使用",TRIGGERED:"已触发",reviewed:"已独立复核",exploratory:"探索中",received:"已收到",returned:"已返回",accepted:"已接手",requested:"已请求",recorded:"已保存",triggered:"条件满足",read:"已查阅",ready:"待处理",running:"正在处理",blocked:"需要处理",waiting:"等待条件",done:"已交付",cancelled:"已取消",unknown:"回执未知",active:"跟进中",closed:"已结束",paused:"已暂停",pending:"待处理",sent:"已送达 Telegram",scheduled:"等待投递",failed:"失败",sending:"投递中",unavailable:"不可用",read_only:"只读",committed:"已确认",withdrawn:"已撤回",unconfirmed:"未确认",withdrawal_pending:"待确认撤回",empty:"暂无记录",disabled:"未启用",recalled:"已召回",no_visible_match:"无可见匹配",AVAILABLE:"可用",STALE:"数据过期",MISSING:"缺少绑定",INCOMPLETE:"材料不全",UNAVAILABLE:"暂不可读",RESTRICTED:"受限",NO_INTENT:"没有调仓意图",RECONSIDER:"退回重议",OBSERVATION_WITHIN_LIMITS:"观察测算通过",MARKET_ONLY:"已观察，未成交"};
+  OBSERVED_DATABASE_WRITE:"当时在线",RECONSTRUCTED_CLOSED_BAR:"历史重建",DELETED:"已删除",ACTIVE:"使用中",INACTIVE:"未使用",TRIGGERED:"已触发",reviewed:"已独立复核",exploratory:"探索中",received:"已收到",returned:"已返回",accepted:"已接手",requested:"已请求",recorded:"已保存",triggered:"条件满足",read:"已查阅",ready:"待处理",running:"正在处理",correcting:"自动自纠",blocked:"需要处理",waiting:"等待条件",done:"已交付",cancelled:"已取消",unknown:"回执未知",active:"跟进中",closed:"已结束",paused:"已暂停",pending:"待处理",sent:"已送达 Telegram",scheduled:"等待投递",failed:"失败",sending:"投递中",unavailable:"不可用",read_only:"只读",committed:"已确认",withdrawn:"已撤回",unconfirmed:"未确认",withdrawal_pending:"待确认撤回",empty:"暂无记录",disabled:"未启用",recalled:"已召回",no_visible_match:"无可见匹配",AVAILABLE:"可用",STALE:"数据过期",MISSING:"缺少绑定",INCOMPLETE:"材料不全",UNAVAILABLE:"暂不可读",RESTRICTED:"受限",...riskLabels,MARKET_ONLY:"已观察，未成交"};
 export const state=(s?:string)=>s?states[s]??s:"尚未收到";
 export const stamp=(t?:number)=>t?new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"Asia/Singapore"}).format(t):"未指定";
 export const kind=(key:string)=>({CRYPTO:"加密资产",US_EQUITY:"美股相关",COMMON:"通用",PERPETUAL:"永续合约",TOKENIZED_EQUITY:"代币化股票",EQUITY:"股票"} as Record<string,string>)[key]??key;

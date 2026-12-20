@@ -438,14 +438,15 @@ def snapshot(owner, settings, *, market_only=False):
         public = public_market(candidates, settings.include) if not market_only else ({}, {}, [])
         at = int(time())
         discovery = None
-        if not keys and not market_only:
-            # An initial evidence page does not define the investment universe.
+        if not market_only and (not keys or settings.target_products is not None):
+            # 固定标的也记录异动基线。持仓保护仍可读名单外产品，不用巡查页替换本人选定的目标。
             start = max(at // settings.interval * settings.interval - settings.lookback * settings.interval,
                         at - max(settings.interval, 86400))
             discovery = scan(conn, catalog_items, group, settings, start, at, portfolio=portfolio, public=public)
-            keys = list(discovery["reasons"])
+            if not keys:
+                keys = list(discovery["reasons"])
         items = [_instrument(conn, catalog_items[key], settings, at, quote=public[0].get(key)) for key in keys]
-        if discovery is None and "news" in settings.include:
+        if (discovery is None or settings.products) and "news" in settings.include:
             try:
                 with conn.begin_nested():
                     news_at = latest_news(conn, dict(utc=datetime.fromtimestamp(at, timezone.utc).replace(tzinfo=None)))

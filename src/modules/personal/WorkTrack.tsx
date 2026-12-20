@@ -1,3 +1,4 @@
+import { canRun } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { Clock3 } from "lucide-react";
 import type { Efficiency, EfficiencyWindow, Mandate, Work } from "../../../shared/agency";
@@ -67,7 +68,7 @@ export function Repair({change:r}:{change:RepairChange}) {
     <strong>{r.service} · {r.decision?.action==="reject"?"已拒绝，未部署":r.status==="pending"?"等待批准":r.status==="unknown"?"操作或回执待核实":state(r.status)}</strong>
     <p>{r.problem}</p><p>影响 · {r.impact}</p><p>拟改范围 · {r.scope}　中断 · {r.interruption}</p>
     {r.request && <p>请求 · {state(r.request.status)} {r.request.message && " #"+r.request.message}</p>}
-    {r.decision && <p>{({approve:"批准",defer:"暂缓",reject:"已拒绝",details:"查看详情"})[r.decision.action]} · {stamp(r.decision.at)}</p>}
+    {r.decision && <p>{r.decision.via==="web"?"Web":"Telegram"} · {({approve:"批准",defer:"暂缓",reject:"已拒绝",details:"查看详情"})[r.decision.action]} · {stamp(r.decision.at)}</p>}
     {r.task && <a href={thread(r.task.agent,r.task.thread)}>查看对应研发任务</a>}
     {r.issue && <p role="alert">{r.issue}</p>}
     {(r.before || r.live || r.result) && <p>变更前 {r.before?.version??r.result?.previous??"未知"} · 目标 {r.result?.target??"未知"} · 运行中 {r.live?.version??r.result?.running??"待核实"}</p>}
@@ -94,7 +95,7 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
   const openParent=!w.parent || (parent && parent.revision===w.revision &&
     ["waiting","ready","blocked"].includes(parent.state) && !parent.dependency && !parent.repair && parent.stage!=="repair");
   const uncertain=w.native?.status==="unknown" || receipts.some(r=>r.status==="unknown" && (r.kind==="model" || r.kind==="tool"));
-  const retry=w.state==="blocked" && m.status==="active" && w.revision===m.revisions.at(-1)?.version &&
+  const retry=w.state==="blocked" && canRun(m,w) && w.revision===m.revisions.at(-1)?.version &&
     openParent && !report && !w.repair && w.stage!=="repair" && !uncertain &&
     !w.native;
   const children=m.work.filter(c=>c.parent===w.id);
@@ -107,6 +108,7 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
     <div className="tx-stat">
       <small>委托第 {w.revision} 版</small>
       {w.once && <small>单次观察</small>}
+      {receipts.some(r=>r.status==="correcting") && <small>自动纠正 {receipts.filter(r=>r.status==="correcting").length} / 2 次</small>}
       {w.trigger && <small>{triggers[w.trigger]??w.trigger}</small>}
       {w.researchMode && <small>{state(w.researchMode)}</small>}
       {w.tradeListRevision!=null && <small>名单第 {w.tradeListRevision} 版</small>}
@@ -120,6 +122,14 @@ export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Reco
     </details>}
     {w.native && <a href={thread(w.native.botId,w.native.threadId)}>{w.native.engine?"CLI 任务":"智能体任务"} · {w.native.selection.model} · {state(w.native.status)}</a>}
     {w.repair && <Repair change={w.repair}/>}
+    {w.repair && ["pending","deferred"].includes(w.repair.status) && m.status!=="closed" && <div>
+      <p>大总管请示 · 同意仅覆盖上述范围的修复、验证、部署、必要重启与失败恢复。与 Telegram 共用同一决定。</p>
+      <div className="om-actions">
+        {(["approve","defer","reject"] as const).map(decision=>
+          <button key={decision} disabled={busy || decision==="defer" && w.repair?.status==="deferred"}
+            onClick={()=>void act({action:"repair",work:w.repair!.id,decision})}>
+            {{approve:"同意修复并部署",defer:"暂缓",reject:"拒绝"}[decision]}</button>)}
+      </div></div>}
     <div className="om-actions">
       {w.stage && ["program","skill","intelligence"].includes(w.stage) && <a href={"#lab?kind="+w.stage+"&row="+w.id}>研究室 · 查看{task}</a>}
       {w.parent && <a href={workLink(w.parent)}>上级工作</a>}

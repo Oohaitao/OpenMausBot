@@ -19,6 +19,11 @@ export type RepairReply = {
   answer?: string;
   at: number;
 };
+export type WebDecision = Pick<RepairReply,"id"|"event"|"at"|"owner"> & {
+  via:"web"; action:"approve"|"defer"|"reject"; channel?:never; message?:never;
+};
+export const componentChecks = ["inference","cli","memory","python","telegram","web","workflow"] as const;
+export type ComponentCheck = typeof componentChecks[number];
 export type RepairTask = {agent:string;thread:string;chief:string;sendId:string;submitted:number};
 export type RepairChange = {
   id: string;
@@ -27,11 +32,11 @@ export type RepairChange = {
   scope: string;
   interruption: string;
   service: string;
-  check: {source: "capital" | "catalog" | import("./agency.ts").Source; product?: string; field?: string};
+  check: {source: "capital" | "catalog" | ComponentCheck | import("./agency.ts").Source; product?: string; field?: string};
   refs: string[];
   status: "pending" | "deferred" | "approved" | "running" | "unknown" | "restored" | "failed" | "expired";
   request?: RepairNotice;
-  decision?: RepairReply;
+  decision?: RepairReply | WebDecision;
   task?: RepairTask;
   before?: {location:string;version:string;pid:number};
   live?: {location:string;version:string;pid:number};

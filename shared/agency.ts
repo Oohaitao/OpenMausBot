@@ -27,6 +27,7 @@ export type Profile = {
   due?: number;
   until?: number;
   quietUntil?: number;
+  assessmentScope?: "ACCOUNT" | "BINANCE_UM";
   reserve?: number;
   reserveUsd?: number;
   reserveUntil?: number;
@@ -57,8 +58,16 @@ export type Condition = {
   product?: string;
 };
 export type Outcome = { assessedAt: number; baseline: string; findings: Record<string, unknown>[]; status: string };
+export const riskLabels = {
+  NO_INTENT:"无调仓意图", RECONSIDER:"触及硬性风控，需重议",
+  INSUFFICIENT_DATA:"关键数据不足，暂无法核算",
+  OBSERVATION_WITH_WARNINGS:"U 本位观察测算通过，其他敞口未核实",
+  OBSERVATION_WITHIN_LIMITS:"观察测算通过",
+} as const;
 export type Risk = {
-  status: "NO_INTENT" | "RECONSIDER" | "OBSERVATION_WITHIN_LIMITS";
+  status: keyof typeof riskLabels;
+  warnings?: string[];
+  assessment_scope?: "ACCOUNT" | "BINANCE_UM";
   blockers: string[];
   conflicts?: string[]; missing?: string[]; version?:string; valid_until?:number|null;
   adjustments: Record<string, unknown>[];
@@ -70,6 +79,11 @@ export type Risk = {
   actual_equity_usd?: string;
   headroom_usd?: string;
 };
+export function riskLabel(risk:Risk) {
+  if(risk.status==="RECONSIDER" && risk.version!=="portfolio/3" && !risk.conflicts?.length)
+    return "历史核算退回，未确认硬性冲突";
+  return riskLabels[risk.status];
+}
 export type Report = {
   id: string;
   previous?: string;
@@ -158,7 +172,11 @@ export type Intelligence = {
   id:string; query:string; as_of:number; fetched_at:number; total:number; next_offset:number|null;
   items:Bulletin[]; sources:unknown[]; gaps:string[]; affected?:{work:string;view?:string;from:string;to:string}[];
 };
+export type SkillInput = {
+  inputMode:"single"|"basket"; requiredFields:string[]; minimumBars:number; intervalMode:"independent"|"fixed";
+};
 export type ResearchSkill = {
+  inputs?: SkillInput; signature?: Record<string,unknown>;
   name:string; version:string; question:string; work:string; source:string;
   status:"available"|"suspended"|"superseded"; at:number; usage:number; lastFailure?:string;
   params?:Record<string,unknown>; outputFields?:string[]; runtime?:string; code?:string; sample?:string; format?:string; dependsOn?:string;
@@ -185,6 +203,7 @@ export type Work = {
   anchors?: string[];
   trigger?: string;
   requestScope?:MarketContext;
+  assessmentScope?:Profile["assessmentScope"];
   scanEvents?:DiscoveryEvent[];
   targetMarkets?:string[];
   activeRead?:string[];
@@ -206,6 +225,7 @@ export type Work = {
   finished?: number;
   replyTo?:Topic;
   savedReport?: string;
+  correction?: {attempt:number; kind:string; reason:string; read:string[]; original:string};
   revisit?: boolean;
   scenario?: { reserve: number };
   context?: MarketContext;
@@ -241,6 +261,19 @@ export type Knowledge = {
   withdrawn?: number; reason?: string; withdrawalRequest?: string;
 };
 export type Attachment = { id: string; at: number; name: string; body: string; sha256: string; original?: string };
+export function isOneOffQuestion(w?:Partial<Work>) {
+  return !!w?.once && w.trigger==="ask";
+}
+export function canRun(m:Mandate,w:Partial<Work>) {
+  return m.status==="active" || m.status==="paused" && isOneOffQuestion(w.parent?m.work.find(a=>a.id===w.parent):w);
+}
+export function currentDecision(m:Mandate) {
+  return m.views.findLast(v=>{
+    const work=m.work.find(w=>w.id===v.work);
+    return !v.scenario && !work?.revisit && !isOneOffQuestion(work);
+  });
+}
+export type Delivery = { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
 export type Mandate = {
   id: string; owner?: number; domain: Domain; created: number; updated: number;
   status: "active" | "paused" | "closed"; revisions: Change[];
@@ -251,7 +284,8 @@ export type Mandate = {
     portfolio?:PortfolioState;observed?:string[];retryAfter?:number};
   work: Work[]; views: Report[]; questions: Question[]; studies: Study[];
   receipts: Receipt[]; knowledge: Knowledge[]; attachments: Attachment[];
-  delivery?: { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
+  delivery?: Delivery;
+  pendingDeliveries?: Delivery[];
 };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
   { onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };

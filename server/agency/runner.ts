@@ -1,3 +1,4 @@
+import { canRun, type Delivery } from "../../shared/agency.ts";
 import type { Mandate, MarketHit, Observation, Report, Work } from "../../shared/agency.ts";
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
@@ -7,7 +8,8 @@ import type { Judgment } from "./reasoning.ts";
 import type { Repairs } from "./repair.ts";
 import { prepareMonitors, preparePlan, stopBranch } from "./planning.ts";
 import { packets } from "./packet.ts";
-import { ready, researchJobs, shortError } from "./research-jobs.ts";
+import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
+import { AnswerIssue, checkRefs, queueCorrection } from "./correction.ts";
 import { observationService } from "./observation.ts";
 
 export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs) {
@@ -19,35 +21,28 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
-    if(decision.uses.some(item=>!known.has(item.ref)))throw new Error("答复引用了未提供的证据");
+    checkRefs(decision.uses.map(item=>item.ref),known);
     // A one-off observation can conclude "wait" without subscribing the owner.
     if(!w.once && !w.revisit && !w.scenario && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
-      throw new Error("等待时需要下次核查条件");
+      throw new AnswerIssue("format","等待时需要下次核查条件");
     const applyPlan=preparePlan(m,w,decision,known,obs);
-    const watch=prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)));
+    const watch=w.once || w.revisit || w.scenario ? undefined : prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)));
     const view:Report={
       id:id(),previous:latest(m)?.id,reviewed:w.original,scenario:w.scenario,work:w.id,revision:w.revision,at:Date.now(),snapshot:w.snapshot,
       claim:decision.claim,counter:decision.counter,change:decision.change,invalidation:decision.invalidation,
       uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,
     };
     if(obs) {
-      if(["deliver","learn"].includes(action))throw new Error("等待明确的投资判断");
-      if(!decision.uses.length && action!=="unresolved")throw new Error("缺少可追溯的投资依据");
+      if(["deliver","learn"].includes(action))throw new AnswerIssue("format","等待明确的投资判断");
+      if(!decision.uses.length && action!=="unresolved")throw new AnswerIssue("format","缺少可追溯的投资依据");
       if(action==="propose"){
         if(w.revisit)throw new Error("历史样本仅供复看，请用最新事实单独评估敞口");
-        if(!decision.targets.length || !decision.expiresAt)throw new Error("需给出具体目标和意图有效期");
+        if(!decision.targets.length || !decision.expiresAt)throw new AnswerIssue("format","需给出具体目标和意图有效期");
         view.intent={id:id(),pool:obs.scope.pool,targets:decision.targets,expiresAt:decision.expiresAt,
           accounts:obs.portfolio.accounts.map(a=>a.id)};
       }
       view.risk=await jobs.assess(m,w,view.intent?.targets??[],view.intent?.expiresAt);
       if(!ready(m,w))return;
-      const missing=[...new Set(obs.instruments.flatMap(i=>i.missing.filter(k=>obs.scope.required.includes(k))))];
-      if(missing.length) {
-        const reason="REQUIRED_MISSING:"+missing.join(",");
-        view.risk.blockers.push(reason);
-        (view.risk.missing??=[]).push(reason);
-        if(view.intent)view.risk.status="RECONSIDER";
-      }
     } else if(decision.targets.length || ["propose","hold"].includes(action))throw new Error("个人事项没有投资授权");
     const p=current(m).profile;
     const previous=m.views.find(v=>v.id===w.original);
@@ -58,26 +53,27 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     receipt(m,w,{kind:"event",action:"保存判断",status:"recorded",ref:view.id,result:w.artifact});
     if(!w.scenario && !w.revisit) {
       if(w.once) {
-        // A one-off observation leaves a readable report, not an unrequested subscription.
-        m.status="paused";
+        // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
+        if(w.trigger!=="ask")m.status="paused";
       } else if(newConflict && !w.event.startsWith("risk:")) {
         const retry=enqueue(m,"risk:"+view.id,"核算出现新的硬性约束冲突，请重议目标或决定等待。"+view.risk!.conflicts!.join("、"),
           {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk"});
         question(m,retry,retry.task,view.id);
-      } else watch(view.id,view.at);
-      const channel=w.replyTo??p.delivery;
+      } else watch?.(view.id,view.at);
+      const channel=w.replyTo??(w.once && w.trigger==="ask"?undefined:p.delivery);
       if(channel && (w.once || w.replyTo || decision.notify!==false) && (w.once || !(newConflict && !w.event.startsWith("risk:"))))
-        m.delivery={view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel};
+        schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
     }
     ledger.save(m);
-    if(view.finding && obs && !w.once && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
-      view.uses.length && view.action!=="unresolved" && !view.risk?.conflicts?.length)
+    if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
+      view.uses.length && view.action!=="unresolved" && view.risk?.status!=="INSUFFICIENT_DATA" && !view.risk?.conflicts?.length)
       await memory.publish(m,view,view.finding).catch(()=>undefined);
   }
 
   async function step(m:Mandate,w:Work) {
     if(w.revision!==current(m).version){stopBranch(m,w,"委托已修订");ledger.save(m);return;}
     w.state="running";delete w.problem;ledger.save(m);
+    let directory:string[]=[];
     try {
       if(w.stage)return await jobs.run(m,w);
       const obs=await observations.obtain(m,w);
@@ -87,27 +83,43 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       }
       if(!w.savedReport)await packet.ask(m,w,obs);
       if(!ready(m,w))return;
-      const {action,shown,available,allowRepair}=packet.recover(m,w);
+      const {action,shown,available,allowRepair,answer}=packet.recover(m,w);
+      directory=available;
       const known=new Set(Object.keys(shown));
+      const report=w.savedReport;
       delete w.savedReport;
       if(action.kind==="read") {
         const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="tool");
         const refs=[...new Set(action.refs.filter(k=>available.includes(k)))];
-        if(last?.status==="read" && last.ref===refs.join(","))throw new Error("原件已展开，未重复请求相同材料");
-        if(!refs.length)throw new Error("没有新的可用原件，已保留查询");
+        if(last?.status==="read" && last.ref===refs.join(","))throw new AnswerIssue("repeat","原件已展开，请使用已读取的证据作答或调查新问题",refs);
+        if(!refs.length)throw new AnswerIssue("reference","请从 available 选择可用原件");
         w.expanded=[...new Set([...(w.expanded??[]),...refs])];w.activeRead=refs;
         receipt(m,w,{kind:"tool",action:action.reason,status:"read",ref:refs.join(",")});
         w.state="ready";
-      } else if(action.kind==="report")await finish(m,w,action,obs,known);
-      else if(action.kind==="repair") {
-        if(!allowRepair || action.refs.some(ref=>!known.has(ref)))throw new Error("本次范围或依据不足以发起正式修复");
+      } else if(action.kind==="report"){
+        w.savedReport=report;
+        await finish(m,w,action,obs,known);
+        delete w.savedReport;
+      } else if(action.kind==="repair") {
+        if(!allowRepair)throw new Error("本次范围不支持正式修复");
+        checkRefs(action.refs,known);
         repair.request(m,w,action);
       } else if(action.kind==="plan") {
         preparePlan(m,w,action,known,obs)();
+        receipt(m,w,{kind:"event",action:"计划变更",status:"recorded",ref:fingerprint(action),result:answer});
         w.state="ready";
       } else jobs.handoff(m,w,action.kind==="parallel"?action.jobs:[action],shown);
     } catch(error) {
       if(ready(m,w)) {
+        if(error instanceof AnswerIssue && queueCorrection(m,w,error,directory,ledger))return;
+        const message=error instanceof Error?error.message:"";
+        const provider=/^professional_provider_http_50[023]$/.test(message);
+        const failedRead=message.match(/投资工具未返回结果 · (snapshot|risk|catalog) · 502$/);
+        if(!w.stage && (provider || failedRead)) {
+          const problem=provider?"原推理 API 返回服务错误 · "+message:"投资读取接口未完成 · "+failedRead![1];
+          const failure=receipt(m,w,{kind:"event",action:problem,status:"service_error",ref:m.receipts.findLast(r=>r.work===w.id)?.id});
+          if(repair.serviceFailure(m,w,provider?"inference":"workflow",failure.id,problem))return;
+        }
         w.state="blocked";w.problem=shortError(error);
         receipt(m,w,{kind:"event",action:w.problem,status:"blocked"});
       }
@@ -121,13 +133,13 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if(active.has(m.id) || !timer || !host.available())return;
     active.add(m.id);
     try {
-      while(m.status==="active" && timer && host.available()) {
-        const children=m.work.filter(a=>a.state==="ready" && a.stage && a.stage!=="repair");
+      while(m.status!=="closed" && timer && host.available()) {
+        const children=m.work.filter(a=>a.state==="ready" && canRun(m,a) && a.stage && a.stage!=="repair");
         if(children.length) {
           await Promise.all(children.map(w=>step(m,w)));
           continue;
         }
-        const w=m.work.find(a=>a.state==="ready" && !a.stage);
+        const w=m.work.find(a=>a.state==="ready" && canRun(m,a) && !a.stage);
         if(!w)break;
         await step(m,w);
       }
@@ -135,9 +147,25 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     deliver(m);
   }
 
+  const sending=(d:Delivery)=>["scheduled","pending","sending"].includes(d.state);
+  function schedule(m:Mandate,d:Delivery) {
+    if(m.delivery && sending(m.delivery))(m.pendingDeliveries??=[]).push(m.delivery);
+    m.delivery=d;
+  }
   function deliver(m:Mandate) {
-    const d=m.delivery;
-    if (!d || d.at>Date.now() || !["scheduled","pending","sending"].includes(d.state) || !host.available()) return;
+    if(!host.available())return;
+    if(m.delivery)send(m,m.delivery);
+    if(m.pendingDeliveries?.length) {
+      for(const d of m.pendingDeliveries)send(m,d);
+      const remaining=m.pendingDeliveries.filter(sending);
+      if(remaining.length!==m.pendingDeliveries.length) {
+        m.pendingDeliveries=remaining;
+        ledger.save(m);
+      }
+    }
+  }
+  function send(m:Mandate,d:Delivery) {
+    if (d.at>Date.now() || !sending(d)) return;
     const v=m.views.find(v=>v.id===d.view)!;
     const w=m.work.find(row=>row.id===v.work)!;
     const reference=m.id+"/"+v.id;
@@ -145,7 +173,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const status=result?.status ?? "unknown";
     if (status===d.state) return;
     d.state=status; d.message=result?.message;
-    receipt(m,w,{kind:"message",action:"Telegram",status,ref:v.id,channel:d.channel,message:d.message});
+    const row=receipt(m,w,{kind:"message",action:"Telegram",status,ref:v.id,channel:d.channel,message:d.message});
+    if(status==="failed" && host.channels().some(t=>t.account===d.channel.account && t.chat===d.channel.chat && t.topic===d.channel.topic))
+      repair.serviceFailure(m,w,"telegram",row.id,"绑定会话的投资回执投递失败");
     ledger.save(m);
   }
 
@@ -166,10 +196,22 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   async function tick(m:Mandate) {
     const now=Date.now(), p=current(m).profile;
     if (!host.available()) return;
-    if(m.delivery && ["scheduled","pending","sending"].includes(m.delivery.state))deliver(m);
-    if (m.status!=="active") return;
+    if(m.delivery && sending(m.delivery) || m.pendingDeliveries?.length)deliver(m);
+    if (m.status==="closed") return;
     if (p.until && p.until<=now) {
-      cancelActive(m); m.status="closed";ledger.save(m);changedReserve(m,p.sharedWith);return;
+      if(m.status==="active") {
+        cancelActive(m);m.status="closed";ledger.save(m);changedReserve(m,p.sharedWith);
+      }
+      return;
+    }
+    // 暂停期间仅处理本人明确发起的这一次提问和它的子任务，不启动原委托。
+    const once=m.work.some(w=>w.once && w.trigger!=="ask" && !["done","cancelled"].includes(w.state));
+    if(m.status==="paused" || once) {
+      if(active.has(m.id))return;
+      for(const w of m.work)if(w.stage!=="repair" && w.state==="waiting" && w.native && canRun(m,w) &&
+        ["accepted","running"].includes(w.native.status))w.state="ready";
+      if(m.work.some(w=>w.state==="ready" && canRun(m,w)))await pump(m);
+      return;
     }
     if (active.has(m.id)) return;
     if (p.reserveUntil && p.reserveUntil<=now && !(m.work.some(w=>w.event==="reserve-expired:"+current(m).version))) {

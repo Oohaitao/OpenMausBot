@@ -1,3 +1,4 @@
+import { riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
 import type { Bar, Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
@@ -5,7 +6,7 @@ import { get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./com
 import { listedProducts } from "../../../shared/investment-scope";
 import { MyUniverse, poolName, productName, searchText, TopicList } from "./Universe";
 import { newScope } from "./Edit";
-import { triggerDetail } from "./Evidence";
+import { RiskReasons, triggerDetail } from "./Evidence";
 import "./trade.css";
 
 type Balance=Observation["portfolio"];
@@ -154,7 +155,7 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
         </>}
         <div className="tx-ask">
           <small>图表仅供查看，切换品种和周期不改变委托。</small>
-          {active?.status==="active" && prior && <button type="button"
+          {active && active.status!=="closed" && prior && <button type="button"
             onClick={()=>create("",allowed?{...prior,products:scope.products,interval}:prior,active,allowed?undefined:product)}>
             {allowed?"只问这次 · ":"名单外补查 · "}{product.symbol}<ArrowUpRight/></button>}
         </div>
@@ -193,13 +194,14 @@ function Mission({pool,active,blocked,create,start,busy,desk}:Controls & {pool:P
     <div className="tx-line"><h3>我的投资目标</h3><small>{poolName(pool)}</small></div>
     {active?<><p>{active.current.profile.goal}</p>
       <div className="tx-line"><small>{active.onceCompleted?"单次观察已完成":state(active.status)} · 委托第 {active.current.version} 版 · {stamp(active.current.at)}</small>
+        <button type="button" disabled={busy || blocked} onClick={()=>create("",active.current.profile.market!,active)}>单次提问</button>
         <a href={"#"+active.id+(active.status==="active"?"?edit=1":"")}>{active.status==="active"?"修订目标和约束":active.onceCompleted?"查看结果或手动继续":"查看暂停原因与恢复"} <ArrowUpRight/></a></div></>:
       <form onSubmit={e=>{e.preventDefault();if(model)start(goal.trim(),scope);else create(goal,scope);}}>
         <textarea aria-label="我的投资目标" value={goal} rows={2} required onChange={e=>write(e.target.value)}
           placeholder="希望负责人关注什么？只需说明你的投资目标，具体课题由 AI 跟进。"/>
         <div className="tx-line"><small>{lead?.name??"未配置投资负责人"} · {model?.model??"提交前需选择推理 API"} · 只读观察</small>
           <div className="om-actions">
-            <button type="button" disabled={blocked || busy} onClick={()=>create(goal,scope)}>设置约束与提醒</button>
+            <button type="button" disabled={blocked || busy} onClick={()=>create(goal,scope)}>观察方式与约束</button>
             <button className="om-primary" disabled={busy || blocked || !goal.trim() || !lead}>{busy?"提交中…":model?"开始跟踪":"选择模型"}<ArrowUpRight/></button>
           </div></div>
       </form>}
@@ -232,8 +234,8 @@ function Focus({active}:{active?:Summary}){
     </section>
     <section className="tx-card"><h3>风险与执行</h3>
       <p>{latest?.intent?"已有目标敞口，未发单。":"暂无调仓目标。"}</p>
-      {latest?.risk && <><p>独立核算 · {state(latest.risk.status)} · {latest.risk.orders_sent} 笔订单</p>
-        {latest.risk.blockers.map(b=><p key={b}>{b}</p>)}<Raw value={latest.risk} title="独立风控核算"/></>}
+      {latest?.risk && <><p>独立核算 · {riskLabel(latest.risk)} · {latest.risk.orders_sent} 笔订单</p>
+        <RiskReasons risk={latest.risk}/><Raw value={latest.risk} title="独立风控核算"/></>}
       <a href="#lab">因子数据与信号 <ArrowUpRight/></a>
     </section>
   </aside>;

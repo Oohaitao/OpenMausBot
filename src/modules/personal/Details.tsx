@@ -1,5 +1,7 @@
+import { riskLabel } from "../../../shared/agency";
 import { useState } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
+import { currentDecision } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
 import { detailHref, domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
@@ -25,9 +27,10 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const [evidence,choose]=useState<Product[]>([]);
   const [revisit,historical]=useState(false), [reserve,minimum]=useState("");
   const revision=m.revisions.at(-1)!,p=revision.profile;
-  const live=m.views.findLast(x=>!x.scenario && !m.work.find(w=>w.id===x.work)?.revisit);
+  const live=currentDecision(m);
   const onceCompleted=m.status==="paused" && m.work.some(w=>w.id===live?.work && w.once && w.state==="done");
   const v=viewId?m.views.find(x=>x.id===viewId):live;
+  const waitingRepair=m.work.find(w=>w.repair?.status==="pending");
   const row=m.work.findLast(x=>x.state==="running" || x.state==="blocked" || x.state==="ready")??m.work.findLast(x=>x.state==="waiting");
   const history=!!v && (live?.id!==v.id || v.revision!==revision.version);
   const original=v?m.revisions.find(c=>c.version===v.revision):revision;
@@ -51,7 +54,8 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   }
   return <>
     <div className="om-toolbar"><a href={listUrl}><ArrowLeft/>决策记录</a>
-      <div>{m.status==="active" && <button type="button" onClick={()=>edit(false)}><SlidersHorizontal/>修订委托</button>}
+      <div>{m.status!=="closed" && p.market && <button type="button" disabled={busy} onClick={()=>edit(true)}>单次提问</button>}
+        {m.status==="active" && <button type="button" onClick={()=>edit(false)}><SlidersHorizontal/>修订委托</button>}
         {m.status!=="closed" && <button disabled={busy} onClick={()=>void act({action:m.status==="paused"?"resume":"pause"})}>{onceCompleted?"继续跟踪":m.status==="paused"?"恢复":"暂停"}</button>}
         {m.status!=="closed" && <button className={confirm?"om-warn":""} disabled={busy}
           onClick={()=>confirm?void act({action:"close"}):ask(true)}>{confirm?"确认结束":"结束"}</button>}</div>
@@ -62,6 +66,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     <div className="om-badges"><span>{state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
       {m.domain==="investment" && <span>只读观察</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
       {m.delivery?.view===v?.id && m.delivery && <span>Telegram · {m.delivery.state==="sent"?"已送达":state(m.delivery.state)}</span>}</div>
+    {waitingRepair && <a className="om-alert" href={"#"+m.id+"?tab=work&work="+waitingRepair.id}>大总管请示 · {waitingRepair.repair?.problem}　查看并决定</a>}
     {onceCompleted && <p className="om-mini">单次观察已完成，委托已暂停。后续建议未启动。点击「继续跟踪」后，负责人会根据当前委托继续只读观察。</p>}
     {row && !history && tab==="report" && m.status==="active" && row.state!=="waiting" && <a className="om-mini" href={"#"+m.id+"?tab=work&work="+row.id}>{state(row.state)} · {row.problem||row.task}　查看工作</a>}
     <div className="om-switch om-tabs">{Object.entries(tabs).map(([k,t])=>
@@ -69,7 +74,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
     {!viewId && m.views.at(-1)?.scenario && <p className="om-mini">已保存独立的现金情景。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看最近一次测算</a></p>}
     {!viewId && m.work.find(w=>w.id===m.views.at(-1)?.work)?.revisit && <p className="om-mini">已按原始行情重新核实。 <a href={"#"+m.id+"/"+m.views.at(-1)?.id}>查看核实结果</a></p>}
     {viewId && !v && <p role="alert">未找到这版判断。请在历史版本中重新选择。</p>}
-    {v && history && <p className="om-alert">正在查看历史判断 · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
+    {v && history && <p className="om-alert">{m.work.find(w=>w.id===v.work)?.once?"单次观察结果":"正在查看历史判断"} · {stamp(v.at)} <a href={"#"+m.id}>查看最新版</a></p>}
     {params.has("topic") && !topic && <p role="alert">该课题已不可用。请在 AI 课题中重新选择。</p>}
     {tab==="report" && <div className="om-split">
       <div>{v?<section className="om-paper om-letter">
@@ -82,7 +87,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         {v.counter && <><h4>相反证据与缺口</h4><p>{v.counter}</p></>}
         {v.invalidation && <><h4>什么时候需要改判</h4><p>{v.invalidation}</p></>}
         {!!v.uses.length && <><h4>实际取舍</h4>{v.uses.map((u,i)=><p key={i}><b>{useName[u.use]} · {evidenceName(m,u.ref)}</b>　{u.reason}</p>)}</>}
-        {v.risk && <div className="om-band"><strong>{state(v.risk.status)} · 提交 {v.risk.orders_sent} 笔</strong>
+        {v.risk && <div className="om-band"><strong>{riskLabel(v.risk)} · 提交 {v.risk.orders_sent} 笔</strong>
           <button onClick={()=>select("evidence")}>看行情与核算</button></div>}
         {v.outcome && <OutcomeDetails value={v.outcome}/>}
         <Raw value={v} title="此版观点与完整引用"/>
@@ -110,6 +115,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
         <div className="om-paper"><h3>当前约定</h3>
           <p>{owner?.name??"原负责人"} · {configured?.model??"未设置默认推理模型"}</p>
           <p>{p.market?p.market.products.map(k=>decodeURIComponent(k.split("/").at(-1)!)).join("、")||"跟随交易配置（名单留空时自主选题）":"未记录资金池"}</p>
+          {p.market && <p>默认核算 · {p.assessmentScope==="BINANCE_UM"?"仅币安 U 本位合约":"全账户"}</p>}
           {p.reserve!=null && <p>最低现金比例 · {Number((p.reserve*100).toFixed(4))}%</p>}
           {p.reserveUsd!=null && <p>预留 · {p.reserveUsd} USD</p>}
           <p>{!p.delivery?"仅 Web 查看":desk.channels.some(c=>c.chat===p.delivery!.chat && c.topic===p.delivery!.topic && c.account===p.delivery!.account)?

@@ -1,3 +1,4 @@
+import { riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { sources } from "../../../shared/agency";
@@ -26,7 +27,7 @@ function providedRows(value:unknown) {
   return 1;
 }
 
-const ownerRequest=(r:Receipt)=>r.kind==="model" && (r.action==="投资负责人" || r.action==="负责人判断");
+const ownerRequest=(r:Receipt)=>r.kind==="model" && (r.action==="投资负责人" || r.action==="负责人判断" || r.action.startsWith("负责人自纠 "));
 const modelName=(r:Receipt)=>r.actualModel || r.model?.model;
 const toolName:Record<string,string>={intelligence:"查询公开情报",program:"执行研究脚本",evidence:"补查关联证据",discover:"检索市场线索",snapshot:"读取资金与行情",market:"补查行情",study:"研究测算",risk:"风控核算"};
 
@@ -125,7 +126,6 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
   const advisors=children.filter(w=>w.stage==="delegate" || w.stage==="cli");
   const researchJobs=children.filter(w=>w.stage==="program" || w.stage==="skill" || w.stage==="intelligence");
   const risk=rows.filter(r=>r.kind==="tool" && r.action==="risk" && r.status==="returned");
-  const gaps=[...new Set(v.risk?.blockers.map(reasonFor))];
   const retry=m.work.find(w=>w.event==="risk:"+v.id);
   const trigger=({time:"定时检查",bar:"收盘后检查",price:"价格触发",condition:"指标触发",input:"等待补充",none:"本次结束"})[v.next.kind];
   const check=triggerDetail(v.next,scope?.interval);
@@ -153,7 +153,7 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
       return <p key={w.id}><a href={detailHref(m.id,v.id,"work",w.id)}>{w.stage==="cli"?"CLI 研发":"专项查证"} · {w.task}</a>
         {" · "}{reply && modelName(reply)} {reply?state(reply.status):"尚无模型回执"}</p>;
     })}
-    {gaps.length>0 && <p className="om-alert">待核实 · {gaps.join("、")}</p>}
+    {v.risk && <RiskReasons risk={v.risk}/>}
     {retry?<p><b>风控退回</b> · 重新评估目标和等待条件 · {state(retry.state)}</p>:
       <p><b>{work?.once?"本次建议，未启动":"下一步"} · {trigger}</b>　{v.next.reason}{check && <><br/>{check}</>}</p>}
     <details><summary>按时间查看本次 {rows.length} 条回执</summary>
@@ -178,7 +178,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
       <div className="om-numbers">
         <div><span>实账户读取</span><strong>{state(p.status)}</strong></div>
         <div><span>仓位 / 在途</span><strong>{p.positions?.length??"—"} / {p.orders?.length??"—"}</strong></div>
-        <div><span>风险结论</span><strong>{state(risk?.status)}</strong></div>
+        <div><span>风险结论</span><strong>{risk?riskLabel(risk):"尚未核算"}</strong></div>
         <div><span>提交订单</span><strong>{risk?.orders_sent??"—"}</strong></div>
       </div>
       {p.balance_observed_at!=null && <p>资金读数 {factTime(Number(p.balance_observed_at))} · 核算 {factTime(risk?.at)}
@@ -201,7 +201,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
             <Raw value={event} title="来源、关联标的与时间"/></div>}/></details>}
         {obs.discovery.gaps.map(note=><p className="om-alert" key={note}>{note}</p>)}
       </>}
-      {risk?.blockers.map(k=><p className="om-alert" key={k}>{reasonFor(k)}</p>)}
+      {risk && <RiskReasons risk={risk}/>}
       {!!risk?.adjustments.length && <>
         <h4>调仓测算 · 仅限本次目标，未提交订单</h4>
         {risk.adjustments.map((a,i)=><div className="tx-costs" key={i}>
@@ -339,6 +339,14 @@ export function LaterEvidence({value:o}:{value:Observation}){
 }
 const sourceTitle=(s:Source,ref:string)=>labels[s]+"原件 · "+ref;
 export const useName={adopt:"采纳",reject:"拒绝",cite:"引用"};
+export function RiskReasons({risk}:{risk:NonNullable<Report["risk"]>}) {
+  return <>{risk.assessment_scope && <p>核算范围 · {risk.assessment_scope==="BINANCE_UM"?"仅币安 U 本位合约":"全账户"}</p>}
+    {risk.blockers.map(code=>{
+    const warning=risk.warnings?.includes(code);
+    const label=warning?"覆盖提示":risk.conflicts?.includes(code)?"硬性冲突":risk.missing?.includes(code)?"核算缺口":"核算说明";
+    return <p className={warning?undefined:"om-alert"} key={code}>{label} · {reasonFor(code)}</p>;
+  })}</>;
+}
 function reasonFor(key:string) {
   if(key.startsWith("REQUIRED_MISSING:"))return "缺少必看数据 · "+key.slice(17).split(",").map(k=>labels[k as Source]??k).join("、");
   return riskReason[key]??key;
@@ -349,6 +357,9 @@ const riskReason:Record<string,string>={
   HEDGE_LEGS_NEED_RECONCILIATION:"同时存在多头与空头，需要分开核对，不能用净额推算调仓。",
   DIFFERENT_VENUE:"标的与当前资金池的交易场所不同，仅供研究。",BINANCE_UM_ALGO_ORDERS_UNAVAILABLE:"没有取得条件单，无法确认在途敞口。",
   PRICE_MISSING_OR_STALE:"有效价格缺失或过期。",FX_MISSING_OR_STALE:"缺少当前可用的美元换算价。",PRODUCT_TERMS_UNCONFIRMED:"合约条款或单位尚未核实。",
+  ACCOUNT_GROSS_EXPOSURE_LIMIT:"总敞口超过账户上限。",ACCOUNT_MARGIN_LIMIT:"保证金占用超过账户上限。",
+  ACCOUNT_STOP_RISK_LIMIT:"止损风险合计超过账户上限。",ACCOUNT_SYMBOL_CONCENTRATION_LIMIT:"单一标的敞口超过账户上限。",
+  TARGET_OUTSIDE_OWNER_LIST:"目标超出本人指定范围，只允许降低已有敞口。",
   ENTRY_MARGIN_LIMIT:"本次新增保证金超过可用额度。",CASH_AFTER_COSTS:"计入交易成本后将动用预留资金。",INTENT_EXPIRED:"本次意图已过有效期。",
   LOSS_BOUND_OR_EXIT_MISSING:"没有给出可核对的止损、风险上限或退出条件。",STOP_DIRECTION_OR_DISTANCE_INVALID:"止损方向或距离不符合约束。",AI_OR_ACCOUNT_LOSS_LIMIT:"预估止损损失超过上限。",
   NO_SUPPORTED_READ_CONNECTION:"该资金池尚无可核实的实账户读数。",CAPITAL_MISSING:"缺少账户资金，不能据此估算可用额度。",

@@ -8,7 +8,7 @@ from .facts import catalog, changed, snapshot, capital, pools, discover, evidenc
 from database.connection import read_engine
 from .laboratory import laboratory
 from .intelligence import Intelligence, public_reports
-from .program import run_program
+from .program import run_program, runner_probe
 from .research import study
 from .risk import assess
 
@@ -118,7 +118,17 @@ class Study(BaseModel):
         return self
 
 
+class SkillInput(BaseModel):
+    inputMode: Literal["single", "basket"]
+    requiredFields: list[str] = Field(min_length=1)
+    minimumBars: int = Field(default=0, ge=0, le=2000)
+    intervalMode: Literal["fixed", "independent"] = "fixed"
+
+
 class Program(BaseModel):
+    inputs: SkillInput | None = None
+    product: str | None = None
+    expected: dict | None = None
     snapshot: dict
     question: str = Field(min_length=1)
     code: str = Field(min_length=1, max_length=30000)
@@ -134,6 +144,7 @@ class Target(BaseModel):
 
 class Assessment(BaseModel):
     snapshot: dict
+    assessment_scope: Literal['ACCOUNT', 'BINANCE_UM'] = 'ACCOUNT'
     reserve: float = Field(default=0, ge=0, le=1)
     reserve_usd: float = Field(default=0, ge=0)
     targets: list[Target] = []
@@ -220,9 +231,15 @@ def compute(request: Study):
         raise HTTPException(422, str(error)) from error
 
 
+@router.get("/program-check")
+def check_program(x_quant_user_id: Owner):
+    return runner_probe()
+
+
 @router.post("/program")
 def compute_program(x_quant_user_id: Owner, request: Program):
-    return run_program(request.snapshot, request.code, request.question)
+    return run_program(request.snapshot, request.code, request.question, product=request.product,
+                       inputs=request.inputs.model_dump() if request.inputs else None, expected=request.expected)
 
 
 @router.post("/risk")

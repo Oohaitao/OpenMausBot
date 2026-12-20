@@ -67,7 +67,10 @@ function Detail({type,item}:{type:string;item:Row}) {
           {skill.code && <details><summary>查看版本脚本</summary><pre tabIndex={0}>{skill.code}</pre></details>}
           {skill.sample && item.mandate && <Artifact mandate={item.mandate} hash={skill.sample} title="首次成功样本"/>}
           {skill.dependsOn && <p>依赖 · {skill.dependsOn}</p>}
-          {skill.format && <p>输入要求 · {skill.format}</p>}
+          {skill.inputs && <p>输入要求 · {skill.inputs.inputMode==="single"?"单产品，可逐一运行":"固定组合和顺序"} · {skill.inputs.intervalMode==="fixed"?"原周期":"可跨周期"}
+            {skill.inputs.minimumBars?" · 至少 "+skill.inputs.minimumBars+" 根":""} · {skill.inputs.requiredFields.join("、")}</p>}
+          {skill.signature && <Raw value={skill.signature} title="成功样本的合约与单位"/>}
+          {skill.format && <p>原版输入要求 · {skill.format}</p>}
           {!!skill.outputFields?.length && <p>输出字段 · {skill.outputFields.join("、")}</p>}
           {skill.runtime && <p>运行环境指纹 · {skill.runtime}</p>}
           {skill.lastFailure && <p role="alert">最近故障 · {skill.lastFailure}</p>}</>}

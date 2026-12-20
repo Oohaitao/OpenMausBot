@@ -14,6 +14,11 @@ _CONFLICTS = {
 }
 
 
+def _um_contract(product):
+    return (product.get("venue") == "binance" and product.get("kind") == "PERPETUAL"
+            and product.get("settlement") in {"USDT", "USDC"})
+
+
 def _position_legs(account, product):
     long = short = D(0)
     for row in account["positions"]:
@@ -35,6 +40,15 @@ def assess(snapshot, request):
     limits = RiskLimits.model_validate(account["limits"])
     policy = runtime_policy(limits, limits.max_leverage)
     blockers = list(account.get("blockers", []))
+    required = set(scope.get("required", []))
+    absent = sorted({s for i in snapshot["instruments"] for s in i.get("missing", []) if s in required})
+    if absent:
+        blockers.append("REQUIRED_MISSING:" + ",".join(absent))
+    products = {x["product"]["id"]: x for x in snapshot["instruments"]}
+    # 只在本人明确选择局部测算、资金和全部目标均对应 U 本位时区分覆盖警告。
+    local = (getattr(request, "assessment_scope", "ACCOUNT") == "BINANCE_UM" and account.get("venue") == "binance"
+             and account.get("position_scope") == "BINANCE_UM" and bool(request.targets)
+             and all(_um_contract(products.get(t.product, {}).get("product", {})) for t in request.targets))
     if account["status"] != "AVAILABLE":
         blockers.append("CAPITAL_" + account["status"])
     balance_at = account.get("balance_observed_at")
@@ -75,26 +89,38 @@ def assess(snapshot, request):
         cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
-        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/2",
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/3",
+        assessment_scope="BINANCE_UM" if local else "ACCOUNT",
         valid_until=None, expires_at=request.expires_at)
     deadlines = [balance_at + 120] if capital_known else []
     if request.expires_at:
         deadlines.append(request.expires_at - 1)
 
-    def finish(status):
-        report["status"] = status
-        report["blockers"] = list(dict.fromkeys(blockers))
-        report["conflicts"] = [code for code in report["blockers"] if code in _CONFLICTS]
-        report["missing"] = [code for code in report["blockers"] if code not in _CONFLICTS]
-        if capital_known and (not request.targets or request.expires_at and not report["missing"]):
+    def finish():
+        # 原始缺口完整保留。局部覆盖警告不能替代账户、价格、成本等必需事实。
+        reasons = report["blockers"] = list(dict.fromkeys(blockers))
+        conflicts = report["conflicts"] = [code for code in reasons if code in _CONFLICTS]
+        warnings = report["warnings"] = [code for code in reasons if local and
+                                         code == "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"]
+        missing = report["missing"] = [code for code in reasons if code not in conflicts and code not in warnings]
+        if not request.targets:
+            report["status"] = "NO_INTENT"
+        elif conflicts:
+            report["status"] = "RECONSIDER"
+        elif missing:
+            report["status"] = "INSUFFICIENT_DATA"
+        elif warnings:
+            report["status"] = "OBSERVATION_WITH_WARNINGS"
+        else:
+            report["status"] = "OBSERVATION_WITHIN_LIMITS"
+        if capital_known and (not request.targets or request.expires_at and not missing):
             report["valid_until"] = min(deadlines)
         return report
 
     if not request.targets:
-        return finish("NO_INTENT")
+        return finish()
     if request.expires_at is None:
         blockers.append("INTENT_EXPIRY_REQUIRED")
-    products = {x["product"]["id"]: x for x in snapshot["instruments"]}
     cost_rate = None
     if scope.get("feeBps") is not None and scope.get("slippageBps") is not None:
         cost_rate = (D(str(scope["feeBps"])) + D(str(scope["slippageBps"]))) / 10000
@@ -205,4 +231,4 @@ def assess(snapshot, request):
         if expense + sum(D(row["incremental_margin_usd"]) for row in report["adjustments"]) > cash:
             blockers.append("CASH_AFTER_COSTS")
     report["precision"] = "ESTIMATE_ONLY"
-    return finish("RECONSIDER" if blockers else "OBSERVATION_WITHIN_LIMITS")
+    return finish()

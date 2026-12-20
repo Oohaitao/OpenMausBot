@@ -16,7 +16,8 @@ class PythonCodeError(ValueError):
             'next_action': 'Execute a module-level script assigning result. Do not use top-level return/break/continue; put reusable logic inside a function.'}
 
 
-def check_code(code):
+def check_code(code, *, extra_imports=()):
+    allowed = ALLOWED_IMPORTS.union(extra_imports)
     try:
         tree = ast.parse(code)
         # ast.parse alone accepts return/break outside a function/loop.
@@ -25,9 +26,9 @@ def check_code(code):
         raise PythonCodeError(exc) from None
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            if any(n.name.split('.')[0] not in ALLOWED_IMPORTS for n in node.names):
+            if any(n.name.split('.')[0] not in allowed for n in node.names):
                 raise ValueError('PYTHON_CODE_POLICY_REJECTED')
-        if isinstance(node, ast.ImportFrom) and (node.level or (node.module or '').split('.')[0] not in ALLOWED_IMPORTS):
+        if isinstance(node, ast.ImportFrom) and (node.level or (node.module or '').split('.')[0] not in allowed):
             raise ValueError('PYTHON_CODE_POLICY_REJECTED')
         if isinstance(node, ast.Name) and (node.id in FORBIDDEN or node.id.startswith('__')):
             raise ValueError('PYTHON_CODE_POLICY_REJECTED')

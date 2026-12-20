@@ -78,7 +78,9 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs) {
     const obs=await jobs.tool<Observation>(m,w,"snapshot",{...selected.context,follow:[...new Set(follows)]});
     if(!ready(m,w))return;
     w.context=obs.scope;w.snapshot=ledger.artifact(obs);
-    if(!m.scan && obs.discovery && !w.once && !w.scenario) {
+    const market=current(m).profile.market;
+    if(!m.scan && obs.discovery && !w.once && !w.scenario && !w.revisit && context.interval===market?.interval &&
+      context.products.length===market.products.length && context.products.every(k=>market.products.includes(k))) {
       m.scan={at:obs.as_of*1000,revision:selected.revision,seen:obs.discovery.events.map(e=>e.id),
         ...observedState(obs.discovery),summary:"首次观察 · "+coverage(obs.discovery)};
     }
@@ -147,12 +149,15 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs) {
   // stand-alone inference loop. One event batch can wake at most one owner.
   async function scan(m:Mandate,now:number) {
     const profile=current(m).profile,context=profile.market;
-    if(!context || !m.owner || m.status!=="active" || !latest(m) || context.products.length ||
-       m.work.some(w=>!w.stage && (w.state==="running" || (w.state==="ready" && !w.wake) || w.once && w.state==="blocked" ||
-         w.state==="waiting" && !!w.dependencies?.length)))return;
+    if(!context || !m.owner || m.status!=="active" || !latest(m) ||
+       m.work.some(w=>!w.stage && (w.state==="running" || (w.state==="ready" && !w.wake) || w.once && w.trigger!=="ask" && w.state==="blocked" ||
+         w.state==="waiting" && (!!w.dependency || !!w.dependencies?.length))))return;
     const last=m.scan?.at??latest(m)!.at;
     const seconds=Math.max(300,context.interval);
-    if(now<last+seconds*1000 || (m.scan?.retryAfter??0)>now)return;
+    // 同一根收盘线同时满足主动巡查和已登记的观察条件时，共用一次负责人判断。
+    const wake=m.work.find(w=>w.state==="ready" && !w.stage && w.wake);
+    const samePeriod=wake?.hit && wake.wakeScope?.interval===context.interval && wake.hit.close_at*1000>last;
+    if((!samePeriod && now<last+seconds*1000) || (m.scan?.retryAfter??0)>now)return;
     const version=current(m).version;
     const prior=m.scan;
     try {
@@ -167,7 +172,7 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs) {
       if(fresh.length){
         const event="scan:"+fingerprint([version,selected.revision,fresh.map(e=>e.id).sort()]);
         if(!m.work.some(w=>w.event===event)){
-          const existing=m.work.find(w=>w.state==="ready" && !w.stage && w.wake);
+          const existing=wake?.state==="ready"?wake:undefined;
           const w=existing??enqueue(m,event,"新事实已到，请判断是否值得调查或影响了已有判断。无实质变化可安静等待。",
             {trigger:"scan",original:latest(m)?.id});
           w.scanEvents=fresh;

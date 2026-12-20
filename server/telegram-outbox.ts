@@ -335,7 +335,7 @@ export function telegramOutbox(deps: {
         row.status = row.version === snapshot.version ? "sent" : "pending";
         row.error = undefined;
         row.nextAt = undefined;
-        if (row.status === "sent") { delete row.note; delete row.buttons; }
+        if (row.status === "sent") { row.sentAt = Date.now(); delete row.note; delete row.buttons; }
         account.deliveredAt = Date.now();
       } catch (error) {
         if (error instanceof TelegramError && error.retryMs) {

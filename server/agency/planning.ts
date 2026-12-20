@@ -1,6 +1,7 @@
 import type { Condition, Mandate, MarketContext, Observation, Question, ResearchTopic, Work } from "../../shared/agency.ts";
 import { assetKey } from "../../shared/investment-scope.ts";
 import { enqueue, id, receipt } from "./ledger.ts";
+import { AnswerIssue, checkRefs } from "./correction.ts";
 import { validWake, type Action, type Judgment } from "./reasoning.ts";
 
 type Plan=Extract<Action,{kind:"plan"|"report"}>;
@@ -24,23 +25,21 @@ export function rememberTopic(m:Mandate,t:ResearchTopic) {
 // implicitly answered just because the model saw it in the same context.
 export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation) {
   const changes=new Map<string,Question>(), additions:Question[]=[], topics:ResearchTopic[]=[];
-  const historical=w.scenario || w.revisit;
-  const check=(refs:string[])=>{
-    if(refs.some(ref=>!known.has(ref)))throw new Error("计划引用的证据尚未调取");
-  };
+  const historical=w.scenario || w.revisit || w.once;
   for(const row of plan.changes) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
-    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new Error("请只更新本次可见的未决问题");
-    check(row.refs);
-    if(row.state==="merged" && (!row.into || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
-        || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new Error("合并目标不明确");
+    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","请只更新本次可见的未决问题");
+    checkRefs(row.refs,known);
+    if(row.state==="merged" && (historical || !row.into || !known.has(row.into) || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
+        || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new AnswerIssue("plan","合并目标不明确");
     const closed=["answered","abandoned","merged"].includes(row.state);
     changes.set(q.id,{...q,state:row.state,reason:row.reason,refs:row.refs,mergedInto:row.state==="merged"?row.into:undefined,
       disposition:closed?row.reason:undefined});
   }
-  if(plan.kind==="report" && plan.disposition && w.question && !changes.has(w.question)) {
+  if(plan.kind==="report" && (plan.disposition || w.once) && w.question && !changes.has(w.question)) {
     const q=m.questions.find(item=>item.id===w.question && !item.disposition);
-    if(q)changes.set(q.id,{...q,state:"answered",disposition:plan.disposition,reason:plan.disposition});
+    const reason=plan.disposition??"本次观察已交付，未新增监控";
+    if(q)changes.set(q.id,{...q,state:"answered",disposition:reason,reason});
   }
   if(!historical) {
     const texts=plan.kind==="plan"?plan.questions:plan.followup?[plan.followup]:[];
@@ -49,7 +48,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
     for(const item of plan.topics) {
       const asset=item.asset.trim().toUpperCase();
       const old=m.topics?.find(t=>item.id?t.id===item.id:t.asset===asset && t.question===item.question);
-      if(item.id && !old)throw new Error("找不到原课题");
+      if(item.id && !old)throw new AnswerIssue("plan","找不到原课题");
       const restricted=w.tradeList?.length && !w.tradeList.includes(asset);
       const specific=w.requestScope?.products;
       const outside=!w.targetMarkets?.includes(asset.split("/")[0]) ||
@@ -57,7 +56,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       if(!/^(CRYPTO|US_EQUITY)\/.+/.test(asset) || (!old && (restricted || outside)) ||
         (restricted || outside) && !["paused","closed"].includes(item.status))throw new Error("新增研究课题超出本人指定范围");
       if(old && old.asset!==asset)throw new Error("修改研究对象请单独立项");
-      check(item.refs);
+      checkRefs(item.refs,known);
       const now=Date.now();
       topics.push({...old,...item,id:old?.id??id(),asset,created:old?.created??now,updated:now,work:w.id,source:w.trigger??w.event});
     }
@@ -87,7 +86,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   function scopeFor(c:Condition) {
     const source=c.product && obs && !obs.scope.products.includes(c.product)?
       supplements.find(s=>s.origin===obs.id && s.as_of===obs.as_of && s.scope.products.includes(c.product!)):obs;
-    if(!validWake(c,source))throw new Error("请修订监控的产品、数据来源或时间");
+    if(!validWake(c,source))throw new AnswerIssue("plan","请修订监控的产品、数据来源或时间");
     if(!source)return;
     const allowed=source.instruments.filter(({product:p})=>
       (!w.targetMarkets || w.targetMarkets.includes(p.market)) &&
@@ -99,11 +98,11 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   }
   for(const row of plan.monitors) {
     const prior=m.work.find(a=>a.id===row.id && a.state==="waiting" && a.wake);
-    if(row.id && !prior)throw new Error("原监控已变化");
-    if(!row.cancel && !row.condition)throw new Error("请说明新的监控条件");
+    if(row.id && !prior)throw new AnswerIssue("plan","原监控已变化");
+    if(!row.cancel && !row.condition)throw new AnswerIssue("plan","请说明新的监控条件");
     const condition=row.cancel?undefined:row.condition;
     const topic=row.topic??prior?.topic??w.topic;
-    if(condition && topic && !m.topics?.some(t=>t.id===topic))throw new Error("请关联已建立的课题");
+    if(condition && topic && !m.topics?.some(t=>t.id===topic))throw new AnswerIssue("plan","请关联已建立的课题");
     watches.push({id:prior?.id,topic,condition,scope:condition && scopeFor(condition)});
   }
   if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});
