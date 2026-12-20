@@ -56,7 +56,7 @@ export function investmentRuntime(deps:Runtime) {
     repairHost:()=>deps.telegram()?.repairHost,
     available:deps.available,
     agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>
-      ({id:b.id,name:b.name,model:investmentApi(b)?b.modelSelection:undefined})),
+      ({id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,model:investmentApi(b)?b.modelSelection:undefined})),
     models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
       .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !/image|audio|embedding/i.test(o.id))
         .map(o=>({instanceId:i.instanceId,model:o.id}))),

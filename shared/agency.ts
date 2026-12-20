@@ -278,7 +278,7 @@ export type Observation = {
       added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
     data: Partial<Record<Exclude<Source, "bars">, unknown[]>> & { bars?: Bar[] }; error?: string; fx: unknown; units: unknown }[];
 };
-export type AgentChoice = { id: string; name: string; model?: ModelSelection };
+export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string };
 export type InvestmentDefaults = { agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
 export type EfficiencyWindow = {
   works:number; results:number; perResult:number|null; failures:number; withEvidence:number;
@@ -292,4 +292,4 @@ export type Efficiency = {
   groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
   opportunities:string[];
 };
-export type Desk = { settingsError?:string; agents: AgentChoice[]; models: ModelSelection[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };
+export type Desk = { settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: ModelSelection[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };

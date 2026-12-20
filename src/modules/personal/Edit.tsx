@@ -19,6 +19,22 @@ export function Model({items,value,set,label,empty}:{items:ModelSelection[];valu
   return <label>{label}<select value={idx} onChange={e=>set(items[Number(e.currentTarget.value)])}><option value={-1}>{empty}</option>
     {items.map((x,i)=><option key={i} value={i}>{x.model}</option>)}</select></label>;
 }
+function Collaborators({desk}:{desk:Desk}) {
+  const team=desk.collaborators;
+  if(!team?.length)return null;
+  const available=team.filter(a=>a.model).length;
+  return <details>
+    <summary>按需协作 · {available} / {team.length} 人可委派</summary>
+    <p>投资负责人可以独立判断。长期跟踪时可按需交办，单次观察不会自动派发任务。</p>
+    {team.map(a=><div key={a.id} className="tx-line tx-costs">
+      <a href={a.thread?"/agents?"+new URLSearchParams({thread:a.thread,bot:a.id}):"/agents"}
+        target="_blank" rel="noopener noreferrer">{a.name}</a>
+      <small>{a.model?.model??a.selectedModel??"未配置模型"} · {a.model?"可委派":"暂无可用的推理 API"}</small>
+    </div>)}
+    {available<team.length && <small>点击名字可打开原会话，核对模型选择或暂停状态。保存交易配置不会改动协作者。</small>}
+  </details>;
+}
+
 export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object)=>Promise<void>}) {
   const [original]=useState(desk.defaults);
   const [agent,setAgent]=useState(investmentAgent(desk));
@@ -36,7 +52,8 @@ export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object
       {!agent && <option value="">未配置投资负责人</option>}
       {desk.agents.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
     <Model items={desk.models} value={model} set={setModel} label="负责人推理 API" empty="沿用负责人选择"/>
-    <p>负责人按需查证、研究和作出判断。模型设置只影响推理，开发任务独立使用 CLI。</p>
+    <p>模型设置只影响推理，开发任务独立使用 CLI。</p>
+    <Collaborators desk={desk}/>
     <button className="om-primary" disabled={!agent || busy}><Check/>{busy?"正在保存…":"保存交易配置"}</button>
     {desk.mandates.some(m=>m.status==="active") && <details><summary>各委托的现金底线、费用与提醒</summary>
       {desk.mandates.filter(m=>m.status==="active").map(m=><a className="om-mini" key={m.id} href={"#"+m.id+"?edit=1"}>{m.current.profile.goal}</a>)}

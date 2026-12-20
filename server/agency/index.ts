@@ -118,7 +118,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
   const investments=()=>list().filter(m=>m.domain==="investment");
   const desk=(trading=false)=>{
     const saved=defaults();
-    return {agents:host.agents().filter(a=>!trading || (saved?saved.agent===a.id:a.name==="投资负责人")),models:host.models(),
+    const team=host.agents();
+    const agents=trading?team.filter(a=>saved?saved.agent===a.id:a.name==="投资负责人"):team;
+    const collaborators=trading?team.filter(a=>!agents.includes(a)):undefined;
+    return {agents,collaborators,models:host.models(),
       channels:host.channels(),defaults:saved,settingsError:settingsProblem,
     memory:knowledge.state(),mandates:(trading?investments():list()).map(ledger.summary)};
   };
