@@ -21,7 +21,7 @@ function withEntry(entry: number): Record<string, unknown> {
  * a press that leaves the steps as they were gets its entry back. Forward onto an entry the app has already stepped back
  * from is not a step: the app stays where it is and the entry is taken away again.
  */
-export function usePhoneBack(enabled: boolean, steps: number, back: () => void): void {
+export function usePhoneBack(enabled: boolean, steps: number, back: () => void) {
   // A reload keeps the entries added before it, with the page on one of them; count from that one.
   const [start] = useState(() => entryOf(window.history.state) ?? 0);
   const added = useRef(start);
@@ -68,4 +68,12 @@ export function usePhoneBack(enabled: boolean, steps: number, back: () => void):
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [stepBack]);
+  // A real page reached from the drawer takes its entry. Resizing or reloading
+  // must not pop the new page when the phone-only steps are cleared.
+  return useStableCallback((path: string) => {
+    if (added.current > 0) {
+      window.history.replaceState(withEntry(0), "", path);
+      added.current = 0;
+    } else window.history.pushState(window.history.state, "", path);
+  });
 }

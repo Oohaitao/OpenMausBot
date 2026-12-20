@@ -11,8 +11,8 @@ let above = 0;
 const back = vi.fn();
 
 function Shell({ enabled, steps }: { enabled: boolean; steps: number }) {
-  usePhoneBack(enabled, steps, back);
-  return null;
+  const openPage = usePhoneBack(enabled, steps, back);
+  return h("button", { onClick: () => openPage("/trade") });
 }
 
 /** Two open steps that close one at a time, as the app's panel and list do. */
@@ -106,6 +106,15 @@ it("takes every entry away when the window grows past the phone layout", async (
   expect(above).toBe(0);
   await pop();
   expect(back).not.toHaveBeenCalled();
+});
+
+it("keeps a real page opened from the phone drawer when the window widens", async () => {
+  await show(true, 1);
+  await act(async () => container.querySelector("button")!.click());
+  await show(false, 0);
+  expect(window.history.replaceState).toHaveBeenLastCalledWith({ ombPhoneBack: 0 }, "", "/trade");
+  expect(above).toBe(1);
+  expect(window.history.go).not.toHaveBeenCalled();
 });
 
 it("does not count Forward onto an entry it stepped back from as a back press", async () => {

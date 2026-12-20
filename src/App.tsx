@@ -201,18 +201,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(config?.team));
-  // 交易页内部的 hash 由 PersonalDesk 管理，只同步进出交易系统的路径。
-  useLayoutEffect(() => {
-    const trading = activeView === "trading";
-    if (trading !== isTradingPath()) {
-      history.pushState(history.state, "", trading ? "/trade" : "/");
-    }
-    const navigate = () => {
-      if (trading !== isTradingPath()) dispatch({ type: trading ? "showChat" : "showTrading" });
-    };
-    window.addEventListener("popstate", navigate);
-    return () => window.removeEventListener("popstate", navigate);
-  }, [activeView, dispatch]);
   useQuantLocation(activeView, dispatch);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
@@ -265,8 +253,10 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const sidebarDensity = useSidebarDensity();
   const calendarFocus = activeView === "routines" && routinesFocus.view === "calendar";
   const preview = activeView === "chat" && (appPreview !== null || filePreview !== null);
-  const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: drawerBackSteps };
-  usePhoneBack(phoneLayout, phoneBackSteps(backPlace), () => {
+  // 交易页有真实路径，手机只为打开的侧栏保留临时返回步骤。
+  const trading = activeView === "trading";
+  const backPlace = { calendar: calendarFocus, drawerOpen, panelOpen, preview, appsPage: pluginsOpen, drawerSteps: trading ? Number(drawerOpen) : drawerBackSteps };
+  const openPage = usePhoneBack(phoneLayout, phoneBackSteps(backPlace), () => {
     const step = phoneBackStep(backPlace);
     if (step === "calendar") return dispatch({ type: "showRoutines", view: "list", botId: routinesFocus.botId });
     if (step === "apps-page") dispatch({ type: "togglePlugins", open: false });
@@ -279,6 +269,15 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     closeAppPreview();
     closeFilePreview();
   });
+  // 交易页内部的 hash 由 PersonalDesk 管理，只同步进出交易系统的路径。
+  useLayoutEffect(() => {
+    if (trading !== isTradingPath()) openPage(trading ? "/trade" : "/");
+    const navigate = () => {
+      if (trading !== isTradingPath()) dispatch({ type: trading ? "showChat" : "showTrading" });
+    };
+    window.addEventListener("popstate", navigate);
+    return () => window.removeEventListener("popstate", navigate);
+  }, [trading, dispatch, openPage]);
   // A 320 panel leaves room for the open sidebar from 1040 up; a wider one from 1280. Narrower, the sidebar folds.
   const collapseSidebar = sidebarFoldsForPanel(sidePanels, { wide: sidebarAndPanelFit, narrow: sidebarAndNarrowPanelFit });
   // Open beside a panel below 1280, the sidebar keeps to 280 so the chat keeps its 440; Simple's bot panel never moves it.
