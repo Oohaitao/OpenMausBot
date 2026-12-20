@@ -2,7 +2,7 @@ import { groupDisplayName } from "@/lib/group-name";
 import { OrganizationIdentity } from "./OrganizationIdentity";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
 import { createPortal } from "react-dom";
-import { Archive, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Network, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
+import { Archive, ChartCandlestick, Check, ChevronRight, ClipboardCopy, Crown, FolderInput, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Network, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
 import { botPendingQueued, botRoutineRuns, sameBotRowProps, sidebarState } from "./sidebar-state"; import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
 import { api, formatTime, visibleMessages, currentTaskBot, botOpensTo, openBot, openThread, type Action, type AppState, type Bot, type BotProject, type Group, type InstanceInfo, type Message } from "@/state/store";
 import { approvalModeFor } from "../../shared/approval-mode";
@@ -963,6 +963,7 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
   const simple = !advanced && density !== "icons";
   const simpleDesk = simple && !phone;
   const rail = !advanced && density === "icons";
+  const tradeIconOnly = !phone && density === "icons";
   const sidePanelOpen = state.computerOpen || state.inspectorOpen || besidePanel;
   const sizing = useSidebarWidth({ simple: !advanced, sidePanelOpen, sidebarRef });
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1300,6 +1301,18 @@ export const Sidebar = memo(function Sidebar({ open, onClose, collapseToIcons = 
       )}
 
       {tiles && <SidebarTileGrid primary={primary} pinned={pinnedBots} row={botRow} dispatch={dispatch} pinnable={!remoteClient} corner={corner} />}
+      <a
+        href="/trade"
+        data-sidebar-nav="mandates"
+        title={tradeIconOnly ? "交易概览" : undefined}
+        className={cn(
+          "mb-1 flex h-11 shrink-0 items-center rounded-xl text-sm font-medium text-ink hover:bg-ink/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus",
+          tradeIconOnly ? "mx-auto w-11 justify-center" : "mx-3 gap-2.5 px-3",
+        )}
+      >
+        <ChartCandlestick size={18} aria-hidden="true" />
+        <span className={tradeIconOnly ? "sr-only" : undefined}>交易概览</span>
+      </a>
       </GlassBar>
 
       {!collapseToIcons && !phone && <SidebarResizeHandle sizing={sizing} sidebarRef={sidebarRef} avatars={density === "icons"} avatarsWidth={rail ? 92 : 80}

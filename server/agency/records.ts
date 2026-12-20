@@ -3,17 +3,23 @@ import type { Mandate } from "../../shared/agency.ts";
 import { current } from "./ledger.ts";
 
 const query=z.object({
-  kind:z.enum(["decisions","studies","reviews","outcomes","questions","methods"]),
+  kind:z.enum(["decisions","studies","reviews","outcomes","questions","methods","skills","repairs","program","skill","intelligence"]),
   page:z.number().int().positive().default(1),size:z.number().int().min(1).max(50).default(12),
+  exchange:z.string().default(""),period:z.coerce.number().nonnegative().optional(),
   q:z.string().default(""),symbol:z.string().default(""),market:z.string().default(""),
   status:z.string().default(""),start:z.number().optional(),end:z.number().optional(),row:z.string().default("")
 });
 
 type Entry={
-  id:string;at:number;mandate:string;view?:string;title:string;status:string;symbol:string;
-  detail:object; market?:string; reviewer?:string; risk?:string; claim?:string; pool?:string;
-  version?:number; orders?:number; issues?:number; outcome?:string; next?:string;
+  id:string;at:number;mandate:string;work?:string;view?:string;title:string;status:string;symbol:string;
+  detail:object; exchange?:string; period?:number; market?:string; reviewer?:string; risk?:string; claim?:string; pool?:string;
+  version?:number;once?:boolean;orders?:number; issues?:number; outcome?:string; next?:string;
 };
+function scopeInfo(context?:Mandate["work"][number]["context"]){
+  const ids=context?.products??[];
+  const parts=(i:number)=>[...new Set(ids.map(id=>id.split("/")[i]))].join(",");
+  return {exchange:parts(1),market:parts(0),period:context?.interval};
+}
 const codes=(keys:string[])=>keys.map(key=>key.split("/").at(-1)).join(" · ");
 
 // The journal indexes the original version of the mandate. Changing the current
@@ -25,38 +31,64 @@ export function searchInvestments(list:Mandate[],input:unknown) {
   for(const m of list){
     if(m.domain!=="investment")continue;
     const mandate=m.id,scope=current(m).profile.market!;
-    if(filter.kind==="decisions" || filter.kind==="outcomes") {
+    if(filter.kind==="program" || filter.kind==="skill" || filter.kind==="intelligence"){
+      for(const w of m.work) {
+        if(w.stage!==filter.kind)continue;
+        const parent=m.work.find(a=>a.id===w.parent);
+        const context=w.context??parent?.context??m.revisions.find(c=>c.version===w.revision)?.profile.market;
+        const view=m.views.find(v=>v.work===w.parent);
+        const input=w.inputs;
+        const source=typeof input?.source==="string"?m.work.find(a=>a.id===input.source):undefined;
+        const selected=source?.inputs?.products;
+        const products=Array.isArray(selected)?selected.filter((p):p is string=>typeof p==="string"):context?.products??[];
+        const skill=w.stage==="skill"?list.flatMap(a=>(a.skills??[]).filter(s=>s.name===input?.name && s.version===input?.version &&
+          current(a).profile.market?.pool===scope.pool).map(s=>({mandate:a.id,work:s.work,source:s.source})))[0]:undefined;
+        const title=w.stage==="skill"?[input?.name,input?.version,w.task].filter(Boolean).join(" · "):w.task;
+        entries.push({id:w.id,work:w.id,at:w.at,mandate,view:view?.id,title,status:w.state,symbol:codes(products),
+          ...scopeInfo(context?{...context,products}:undefined),pool:context?.pool,claim:[input?.query,skill?.source,w.problem].filter(Boolean).join(" "),
+          detail:{parent:w.parent,revision:w.revision,tradeListRevision:w.tradeListRevision,artifact:w.artifact,
+            input,snapshot:w.snapshot,finished:w.finished,problem:w.problem,skill,
+            question:m.questions.find(q=>q.id===w.question)?.text,uses:view?.uses.filter(u=>u.ref===w.id)}});
+      }
+    }else if(filter.kind==="skills"){
+      for(const s of m.skills??[])entries.push({id:s.work,work:s.work,at:s.at,mandate,title:s.name+" · "+s.version,status:s.status,
+        symbol:"",claim:[s.question,s.source,s.version].join(" "),pool:scope.pool,detail:s});
+    }else if(filter.kind==="repairs"){
+      for(const w of m.work.filter(w=>w.repair))entries.push({id:w.id,work:w.id,at:w.at,mandate,title:w.task,status:w.repair!.decision?.action==="reject"?"rejected":w.repair!.status,
+        symbol:codes(w.context?.products??[]),pool:scope.pool,detail:w.repair!});
+    }else if(filter.kind==="decisions" || filter.kind==="outcomes") {
       for(const [index,v] of m.views.entries()){
         const work=m.work.find(w=>w.id===v.work);
         const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
         const original=work?.context ?? profile?.market;
         if(filter.kind==="outcomes" && !v.outcome)continue;
         entries.push({id:v.id,at:filter.kind==="outcomes"?v.outcome!.assessedAt:v.at,mandate,view:v.id,
-          title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),pool:original?.pool,
+          title:profile?.goal??"投资判断",claim:v.claim,symbol:codes(original?.products??[]),...scopeInfo(original),pool:original?.pool,
           status:filter.kind==="outcomes"?v.outcome!.status:v.scenario?"scenario":work?.revisit?"revisit":v.action,
-          version:index+1,risk:v.risk?.status,orders:v.risk?.orders_sent,issues:v.risk?.blockers.length,
+          version:index+1,once:work?.once,risk:v.risk?.status,orders:v.risk?.orders_sent,issues:v.risk?.blockers.length,
           outcome:v.outcome?.status,next:v.next.reason,detail:filter.kind==="outcomes"?v.outcome!:v});
       }
     }else if(filter.kind==="questions"){
       for(const q of m.questions) {
         const w=m.work.find(w=>w.question===q.id || w.event===q.event);
         const context=w?.context??m.revisions.find(c=>c.version===w?.revision)?.profile.market;
-        entries.push({id:q.id,at:q.at,mandate,view:q.answer??q.view,title:q.text,status:q.disposition?"done":"pending",
-          symbol:codes(context?.products??[]),detail:q});
+        entries.push({id:q.id,at:q.at,mandate,work:w?.id,view:q.answer??q.view,title:q.text,status:q.state??(q.disposition?"done":"pending"),
+          symbol:codes(context?.products??[]),...scopeInfo(context),detail:q});
       }
     }else{
       for(const s of m.studies) {
         if(filter.kind==="reviews" && !s.review)continue;
         const v=m.views.find(v=>v.work===s.parent);
-        entries.push({id:s.id,at:s.at,mandate,view:v?.id,title:filter.kind==="methods"?s.method+" · "+s.method_version:s.question,
-          status:s.review?"reviewed":"exploratory",symbol:s.product.symbol,market:s.product.market,
+        entries.push({id:s.id,work:s.work,at:s.at,mandate,view:v?.id,title:filter.kind==="methods"?s.method+" · "+s.method_version:s.question,
+          status:s.review?"reviewed":"exploratory",symbol:s.product.symbol,market:s.product.market,exchange:s.product.venue,period:s.interval,
           reviewer:s.reviewer?.model,detail:s,pool:scope.pool});
       }
     }
   }
   const matches=entries.filter(r=>
     (!filter.row || r.id===filter.row) &&
-    (!filter.status || r.status===filter.status) && (!filter.market || r.market===filter.market) &&
+    (!filter.status || r.status===filter.status) && (!filter.market || r.market?.split(",").includes(filter.market)) &&
+    (!filter.exchange || r.exchange?.split(",").includes(filter.exchange)) && (!filter.period || r.period===filter.period) &&
     (!filter.start || r.at>=filter.start*1000) && (!filter.end || r.at<filter.end*1000) &&
     contains(r.symbol,filter.symbol) && contains([r.title,r.symbol,r.claim,r.id,r.mandate].join(" "),filter.q))
     .sort((a,b)=>b.at-a.at||b.id.localeCompare(a.id));

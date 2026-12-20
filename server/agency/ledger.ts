@@ -12,7 +12,7 @@ export const selection = z.object({
 });
 const timestamp = z.number().int().positive();
 export const market = z.object({
-  pool: z.string().min(1), products: z.array(z.string()).min(1).transform(a => [...new Set(a)]),
+  pool: z.string().min(1), products: z.array(z.string().min(1)).transform(a => [...new Set(a)]),
   interval: z.union([z.literal(60), z.literal(180), z.literal(300), z.literal(900), z.literal(3600), z.literal(14400), z.literal(86400)]),
   lookback: z.number().int().min(1).max(2000), include: z.array(z.enum(sources)),
   required: z.array(z.enum(sources)), feeBps: z.number().nonnegative().nullish(), slippageBps: z.number().nonnegative().nullish(),
@@ -23,12 +23,12 @@ export const profileSchema = z.object({
   timezone: z.string().default("Asia/Singapore"), due: timestamp.optional(), until: timestamp.optional(),
   quietUntil: timestamp.optional(), reserve: z.number().min(0).max(1).optional(),
   reserveUsd: z.number().nonnegative().optional(), reserveUntil: timestamp.optional(),
-  sharedWith: z.uuid().optional(), market: market.optional(), memory: z.boolean().default(false),
+  sharedWith: z.uuid().optional(), market: market.optional(), memory: z.boolean().default(true),
   delivery: topic.optional(),
 });
 export const creation = z.object({
-  domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), override: selection.optional(),
-}).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池和产品");
+  domain: z.enum(disciplines), profile: profileSchema, event: z.string().min(1), once:z.boolean().optional(), override: selection.optional(),
+}).refine(input => Boolean(input.profile.market) === (input.domain === "investment"), "投资委托必须指定资金池");
 export const current = (m: Mandate) => m.revisions.at(-1)!;
 export const latest = (m: Mandate) => m.views.findLast(v=>!v.scenario && !m.work.find(w=>w.id===v.work)?.revisit);
 export const unresolved = (w: Work) => !["done","cancelled"].includes(w.state);
@@ -109,7 +109,8 @@ export function newLedger(dataDir: string) {
     const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
       m.revisions.find(c=>c.version===view.revision)?.profile.market);
     return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
-      current: current(m), active: m.work.findLast(unresolved), latest:view, latestScope,
+      onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
+      topics:m.topics, scan:m.scan, current: current(m), active: m.work.findLast(unresolved), latest:view, latestScope,
       tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };
   }
   return { all, save, summary, artifact, read, get: (key: string) => entries.get(key) };

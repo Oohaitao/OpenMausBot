@@ -1,10 +1,11 @@
 import type { Topic } from "../../shared/agency.ts";
+import type { RepairHost } from "../agency/repair.ts";
 import { setTimeout as wait } from "node:timers/promises";
 import { sameTelegramChat, type TelegramAction, type TelegramState, type TelegramStatus } from "../../shared/telegram.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
 import { telegramApi, telegramCanSend, TelegramError, telegramProblem, telegramToken, type TelegramApi, type TelegramUpdate } from "../telegram-api.ts";
-import { telegramOutbox } from "../telegram-outbox.ts";
+import { telegramOutbox, telegramThreadLink } from "../telegram-outbox.ts";
 import { telegramStore, type Account } from "../telegram-store.ts";
 import { telegramInbox, type TelegramTasks } from "./telegram-inbox.ts";
 
@@ -31,7 +32,8 @@ export function createTelegramHost(deps: TelegramTasks & {
         // 已确认的旧回执仅用于引用。重启补投从各会话最后观察的时间继续。
         if (account.deliveries.length > 1200) {
           const recent = account.deliveries.slice(-1000);
-          account.deliveries = [...account.deliveries.slice(0, -1000).filter(row => row.status !== "sent"), ...recent];
+          account.deliveries = [...account.deliveries.slice(0, -1000).filter(row =>
+            row.status !== "sent" || row.recordRef?.startsWith("repair/")), ...recent];
         }
       }
       if (accounts.length) disk.save(accounts);
@@ -314,5 +316,44 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
     return delivery && {status:delivery.status,message:delivery.telegramId};
   }
-  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify, channels, mandateNotice };
+  const repairHost: RepairHost = {
+    team() {
+      const active=deps.store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home);
+      const chief=active.filter(b=>b.chiefOfStaff);
+      const engineers=active.filter(b=>b.name==="研发运维工程师" || b.name==="研发运维智能体");
+      return {chief:chief.length===1?chief[0].id:undefined,engineer:engineers.length===1?engineers[0].id:undefined};
+    },
+    notice(change,kind,mandate,text) {
+      // 只有大总管与本人的私聊承载正式变更。切换聊天对象不会把批准按钮带到另一个账号或群。
+      const {chief}=repairHost.team();
+      const bound=change.request?.channel;
+      const a=accounts.find(item=>item.enabled && item.ownerId && !item.managedBy && item.agentId===chief &&
+        (!bound || item.id===bound.account && item.ownerId===change.request?.owner));
+      const chat=a?.chats.find(c=>!c.group && c.chatId===a.ownerId && !c.topicId);
+      if(!a || !chat || storageError)return;
+      const key="repair-"+kind+"-"+change.id;
+      let row=a.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
+      if(!row && text) {
+        const details=new URL("/trade",a.web);
+        details.hash=mandate;
+        const buttons:import("../telegram-api.ts").TelegramButtons=[];
+        if(kind==="request"){
+          const callback=(label:string,action:string)=>({text:label,callback_data:"repair:"+change.id+":"+action});
+          buttons.push([callback("修复并部署","approve"),callback("暂缓","defer"),callback("查看详情","details")]);
+        }else if(details.protocol==="https:"){
+          const task=change.task;
+          buttons.push([{text:"查看原工作",url:details.href},...(task?.thread?[{text:"查看研发任务",
+            url:telegramThreadLink(a,{agentId:task.agent,threadId:task.thread})}]:[])]);
+        }
+        row=out.note(a,chat,key,text,buttons.length?buttons:undefined);
+        if(row){
+          row.recordRef=kind==="request"?"repair/"+change.id:"repair-result/"+change.id;
+          row.threadId="";
+          save();
+        }
+      }
+      return row && {status:row.status,owner:a.ownerId,channel:{account:a.id,chat:chat.chatId,title:chat.title},message:row.telegramId};
+    },
+  };
+  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify, channels, mandateNotice, repairHost };
 }

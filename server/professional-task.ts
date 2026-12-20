@@ -191,6 +191,8 @@ export type ProfessionalTiming = {
 export interface ProfessionalInferenceInput {
   /** One step of an open-ended mandate. Tools are dispatched by the host. */
   actionStep?: boolean;
+  /** Functions offered by this mandate, independent of CLI and the chat tool set. */
+  tools?: { name: string; description: string; parameters: Record<string, unknown> }[];
   timing?: ProfessionalTiming;
   model: string;
   messages: ProfessionalRequest["messages"];
@@ -202,12 +204,13 @@ export interface ProfessionalInferenceInput {
 
 export interface ProfessionalInferenceResult {
   requestId?: string;
+  toolCalls?: { id: string; name: string; arguments: string }[];
   text: string;
   limit?: "engine" | "model";
   limitResetsAt?: number;
   actualModel?: string;
   finishReason?: string;
-  usage?: { input: number; output: number; cachedInput?: number };
+  usage?: { input: number; output: number; cachedInput?: number; reasoning?:number };
   usageScope?: "provider_reported_request" | "provider_reported_terminal_turn";
   providerTurnCount?: number;
   error?: string;

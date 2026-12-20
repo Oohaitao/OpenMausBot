@@ -80,7 +80,8 @@ def laboratory(owner, query):
     if query.row:
         params["row"] = int(query.row)
         conditions.append("r.id=:row")
-    for field, expression in [("market", market), ("status", status), ("symbol", symbol), ("q", title)]:
+    for field, expression in [("market", market), ("status", status), ("symbol", symbol), ("q", title),
+                              ("exchange", f"replace({venue}, 'equity:', '')")]:
         value = getattr(query, field).strip()
         if value:
             conditions.append(f"({expression}) ILIKE :{field}")

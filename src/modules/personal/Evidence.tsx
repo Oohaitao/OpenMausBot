@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { Mandate, Observation, Outcome, Receipt, Report, Source, Study } from "../../../shared/agency";
+import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { sources } from "../../../shared/agency";
-import { Artifact, get, kind, labels, PageList, percent, Raw, stamp, state } from "./common";
+import { Artifact, detailHref, get, kind, labels, PageList, percent, Raw, stamp, state } from "./common";
 
 const amount=(value:unknown)=>value==null?"未核实":Number(value).toLocaleString("zh-CN",{maximumFractionDigits:8});
 const direction:Record<string,string>={BUY:"拟买入",SELL:"拟卖出",NONE:"维持现状"};
@@ -26,27 +26,152 @@ function providedRows(value:unknown) {
   return 1;
 }
 
-export function MarketEvidence({m,v}:{m:Mandate;v:Report}) {
-  const [obs,set]=useState<Observation>(),[provided,show]=useState<Map<string,number>>(),[failed,fail]=useState(false);
+const ownerRequest=(r:Receipt)=>r.kind==="model" && (r.action==="投资负责人" || r.action==="负责人判断");
+const modelName=(r:Receipt)=>r.actualModel || r.model?.model;
+const toolName:Record<string,string>={intelligence:"查询公开情报",program:"执行研究脚本",evidence:"补查关联证据",discover:"检索市场线索",snapshot:"读取资金与行情",market:"补查行情",study:"研究测算",risk:"风控核算"};
+
+// 读取这一版实际交给负责人的材料，跨次补查只取同一原件最多提供的行数。
+export function useProvided(m:Mandate,v?:Report) {
+  const [packet,set]=useState<{view:string;counts?:Map<string,number>}>();
+  const inputs=[...new Set(m.receipts.filter(r=>r.work===v?.work && ownerRequest(r) && r.status==="received")
+    .flatMap(r=>r.input?[r.input]:[]))].join(",");
+  const view=v?.id;
+  useEffect(()=>{
+    if(!view || !inputs)return;
+    let live=true;
+    void Promise.all(inputs.split(",").map(async id=>{
+      const request=await get<{messages:{content:string}[]}>("mandates/"+m.id+"/artifacts/"+id);
+      const packet=JSON.parse(request.messages.at(-1)!.content) as {shown:Record<string,unknown>;results?:{ref:string}[]};
+      return [...Object.entries(packet.shown),...(packet.results??[]).map(row=>[row.ref,row] as const)];
+    })).then(items=>{
+      if(!live)return;
+      const counts=new Map<string,number>();
+      for(const [ref,value] of items.flat())counts.set(ref,Math.max(counts.get(ref)??0,providedRows(value)));
+      set({view,counts});
+    }).catch(()=>{if(live)set({view});});
+    return ()=>{live=false;};
+  },[m.id,view,inputs]);
+  if(!inputs)return null;
+  return packet?.view===view?packet?.counts??null:undefined;
+}
+
+function materialName(m:Mandate,ref:string) {
+  if(ref==="capital")return "资金与持仓状态";
+  if(ref==="collection")return "采集设置与数据覆盖";
+  if(ref==="discovery")return "自主发现与覆盖范围";
+  if(ref==="trigger")return "触发线索";
+  const child=m.work.find(w=>w.id===ref);
+  if(child)return child.task;
+  if(/^product\d+$/.test(ref))return "产品与数据覆盖";
+  const source=ref.match(/^\d+\.(\w+)$/)?.[1] as Source|undefined;
+  if(source && labels[source])return labels[source];
+  const file=m.attachments.find(f=>f.id===ref);
+  if(file)return "附件 "+file.name;
+  if(m.knowledge.some(k=>k.id===ref))return "GBrain 经验";
+  return ref.slice(0,12);
+}
+
+export function evidenceName(m:Mandate,ref:string) {
+  const job=m.work.find(w=>w.id===ref);
+  if(job?.stage==="delegate")return "专项查证 · "+job.task;
+  if(job?.stage==="intelligence" || job?.stage==="program" || job?.stage==="skill" || job?.stage==="evidence")return job.task;
+  if(job?.stage==="measure")return "调仓测算";
+  const study=m.studies.find(s=>s.id===ref || s.work===ref);
+  if(study)return "研究 · "+study.question;
+  const name=materialName(m,ref);
+  return /^\d+\./.test(ref)?name+" · "+ref:name;
+}
+
+const metricNames:Record<string,string>={
+  funding_pct:"资金费率",oi_change_pct:"未平仓量变化",return_pct:"涨跌幅",range_pct:"振幅",volume_ratio:"量比",distance_sma_pct:"偏离均线幅度",volatility_pct:"波动率",close:"收盘价",
+};
+const operators:Record<string,string>={gt:">",gte:"≥",lt:"<",lte:"≤"};
+function metricValue(metric:string,n:number) {
+  return String(n)+(metric.endsWith("_pct")?"%":metric==="volume_ratio"?" 倍":"");
+}
+export function triggerDetail(c:Condition,interval?:number) {
+  const product=c.product?.split("/").at(-1);
+  const rule=c.rule;
+  const details=c.kind==="condition" && rule ? [
+    product,interval && interval/60+" 分钟线",
+    [rule,...(c.and??[])].map(r=>r.window+" 根 "+(metricNames[r.metric]??r.metric)+" "+(operators[r.operator]??r.operator)+" "+metricValue(r.metric,r.threshold)).join(" 且 "),
+  ]:c.kind==="price" && c.price!=null?[product,(c.direction==="above"?"≥ ":"≤ ")+c.price]:[];
+  return [...details,c.at && stamp(c.at),c.deadline && "最迟 "+stamp(c.deadline)].filter(Boolean).join(" · ");
+}
+export function hitDetail(w:Work) {
+  if(!w.hit)return;
+  const metric=w.wake?.rule?.metric??"close";
+  return [w.hit.product.split("/").at(-1),(metricNames[metric]??metric)+" "+metricValue(metric,w.hit.observed),
+    "收盘 "+stamp(w.hit.close_at*1000),"数据可见 "+stamp(w.hit.available_at*1000)].join(" · ");
+}
+
+export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;provided:ReturnType<typeof useProvided>}) {
+  const work=m.work.find(w=>w.id===v.work);
+  const children=m.work.filter(w=>w.parent===v.work);
+  const jobs=new Set([v.work,...children.map(w=>w.id)]);
+  const rows=m.receipts.filter(r=>jobs.has(r.work));
+  const calls=rows.filter(r=>r.kind==="model");
+  const received=calls.filter(r=>r.status==="received");
+  const models=new Set(received.map(modelName).filter(Boolean));
+  const owner=received.findLast(r=>r.work===v.work && ownerRequest(r));
+  const profile=m.revisions.find(c=>c.version===v.revision)?.profile;
+  const principal=desk.agents.find(a=>a.id===profile?.agent)?.name??"当时的投资负责人";
+  const scope=work?.context??profile?.market;
+  const materials=provided && [...new Set([...provided.keys()].map(ref=>materialName(m,ref)))];
+  const studies=m.studies.filter(s=>s.parent===v.work);
+  const research=rows.filter(r=>r.kind==="tool" && r.action==="study");
+  const consultations=calls.filter(r=>r.action==="专项咨询");
+  const historic=calls.filter(r=>r.action==="独立复核");
+  const advisors=children.filter(w=>w.stage==="delegate" || w.stage==="cli");
+  const researchJobs=children.filter(w=>w.stage==="program" || w.stage==="skill" || w.stage==="intelligence");
+  const risk=rows.filter(r=>r.kind==="tool" && r.action==="risk" && r.status==="returned");
+  const gaps=[...new Set(v.risk?.blockers.map(reasonFor))];
+  const retry=m.work.find(w=>w.event==="risk:"+v.id);
+  const trigger=({time:"定时检查",bar:"收盘后检查",price:"价格触发",condition:"指标触发",input:"等待补充",none:"本次结束"})[v.next.kind];
+  const check=triggerDetail(v.next,scope?.interval);
+  return <section className="om-mini">
+    <h3>本次如何完成</h3>
+    <p><b>{principal}</b>{owner?" · "+(modelName(owner)??"未记录模型名"):" · 缺少负责人模型回执"}
+      {scope && " · 资金池 "+scope.pool.slice(0,8)}</p>
+    <div className="tx-stat">
+      <small>{models.size?models.size+" 个模型":"模型未确认"} · {calls.length} 次请求</small>
+      {!!research.length && <small>研究 {research.length} 次</small>}
+      {!!consultations.length && <small>历史咨询 {consultations.length} 次</small>}
+      {historic.length>0 && <small>历史复核 {historic.length} 次</small>}
+      {risk.length>0 && <small>风控核算 {risk.length} 次</small>}
+    </div>
+    <p><a href={detailHref(m.id,v.id,"work",v.work)}>追踪当时的工作和用量</a>
+      {work?.researchMode && " · "+state(work.researchMode)}{work?.tradeListRevision!=null && " · 名单第 "+work.tradeListRevision+" 版"}</p>
+    <p>提供给负责人 · {materials?.join("、") || (provided===undefined?"正在读取当时输入…":provided===null?"缺少输入原件":"未列出材料")}</p>
+    {work?.hit && <p>本次触发 · {hitDetail(work)}</p>}
+    {work?.revisit && <p>沿用原行情，未重新取价。</p>}
+    {studies.map(s=><p key={s.id}><a href={"#lab?kind=studies&row="+s.id}>研究 · {s.question}</a></p>)}
+    {researchJobs.map(w=><p key={w.id}><a href={"#lab?kind="+w.stage+"&row="+w.id}>
+      {w.stage==="program"?"研究脚本":w.stage==="skill"?"技能复用":"公开情报"} · {w.task}</a> · {state(w.state)}</p>)}
+    {advisors.map(w=>{
+      const reply=calls.findLast(r=>r.work===w.id);
+      return <p key={w.id}><a href={detailHref(m.id,v.id,"work",w.id)}>{w.stage==="cli"?"CLI 研发":"专项查证"} · {w.task}</a>
+        {" · "}{reply && modelName(reply)} {reply?state(reply.status):"尚无模型回执"}</p>;
+    })}
+    {gaps.length>0 && <p className="om-alert">待核实 · {gaps.join("、")}</p>}
+    {retry?<p><b>风控退回</b> · 重新评估目标和等待条件 · {state(retry.state)}</p>:
+      <p><b>{work?.once?"本次建议，未启动":"下一步"} · {trigger}</b>　{v.next.reason}{check && <><br/>{check}</>}</p>}
+    <details><summary>按时间查看本次 {rows.length} 条回执</summary>
+      <Receipts m={m} rows={rows} chronological/></details>
+  </section>;
+}
+
+export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:ReturnType<typeof useProvided>}) {
+  const [obs,set]=useState<Observation>(),[failed,fail]=useState(false);
   useEffect(()=>{
     let live=true;
-    const path="mandates/"+m.id+"/artifacts/";
-    const ids=m.receipts.filter(r=>r.work===v.work && r.kind==="model" && r.input && r.status==="received").map(r=>r.input);
-    void get<Observation>(path+v.snapshot).then(x=>{if(live)set(x);}).catch(()=>{if(live)fail(true);});
-    void Promise.all(ids.map(async id=>{
-      const packet=await get<{messages:{content:string}[]}>(path+id);
-      return Object.entries(JSON.parse(packet.messages.at(-1)!.content).shown??{});
-    })).then(items=>{
-      if(!live || !items.length)return;
-      const counts=new Map<string,number>();
-      // Later turns can expand the same frozen sample. Do not count a repeated bar twice.
-      for(const [ref,value] of items.flat())counts.set(ref,Math.max(counts.get(ref)??0,providedRows(value)));
-      show(counts);
-    }).catch(()=>{if(live)show(undefined);});
+    void get<Observation>("mandates/"+m.id+"/artifacts/"+v.snapshot).then(x=>{if(live)set(x);}).catch(()=>{if(live)fail(true);});
     return ()=>{live=false;};
-  },[m.id,v.work,v.snapshot]);
+  },[m.id,v.snapshot]);
   if(!obs)return <p role="status">{failed?"原件暂不可用，不使用最新行情替代。":"正在读取当时的行情…"}</p>;
   const p=obs.portfolio, risk=v.risk;
+  const w=m.work.find(item=>item.id===v.work);
+  const extras=[...new Set([...(w?.evidence??[]),...m.work.filter(item=>item.parent===v.work).flatMap(item=>item.evidence??[])])];
   return <>
     <section className="om-paper">
       <h3>资金与独立核算</h3>
@@ -56,7 +181,24 @@ export function MarketEvidence({m,v}:{m:Mandate;v:Report}) {
         <div><span>风险结论</span><strong>{state(risk?.status)}</strong></div>
         <div><span>提交订单</span><strong>{risk?.orders_sent??"—"}</strong></div>
       </div>
-      <p>记录于 {stamp(obs.as_of*1000)} · 资金池 {obs.scope.pool.slice(0,8)} · 余额和持仓仅在原件中展开</p>
+      <p>行情截止 {stamp(obs.as_of*1000)} · 采集 {stamp(obs.fetched_at*1000)} · 资金池 {obs.scope.pool.slice(0,8)} · 余额和持仓仅在原件中展开</p>
+      {obs.discovery && <>
+        <p>自主选题 · 目录 {obs.discovery.eligible} 项，本期完整收盘 {obs.discovery.observed} 项。</p>
+        {obs.discovery.coverage?.public && <p>Binance 公开报价 {obs.discovery.coverage.public.observed} / {obs.discovery.coverage.public.eligible} 项 · 24 小时行情和标记价格独立列出，不计作历史收盘样本。</p>}
+        {!!obs.discovery.quotes?.length && <details><summary>当时调取的第一批公开报价 · {obs.discovery.quotes.length} 项</summary>
+          <PageList items={obs.discovery.quotes} size={5} render={q=><div key={q.product} className="om-mini">
+            <strong>{q.venue} · {q.symbol} · {kind(q.kind)}</strong>
+            {q.ticker && <p>最新价 {amount(q.ticker.last_price)} {q.currency} · 24 小时 {amount(q.ticker.change_pct_24h)}% · 取得于 {stamp(q.ticker.available_at*1000)}</p>}
+            {q.premium && <p>标记价 {amount(q.premium.mark_price)} {q.currency} · 指示资金费率 {percent(q.premium.funding_rate)} · 取得于 {stamp(q.premium.available_at*1000)}</p>}
+            <Raw value={q} title="场所、单位和原始时间"/></div>}/></details>}
+        {obs.discovery.coverage && <p>覆盖 {percent(obs.discovery.coverage.ratio)} · 线索 {obs.discovery.coverage.event_total} 条</p>}
+        {!!obs.discovery.events?.length && <details><summary>当时可见的信号和情报</summary>
+          <PageList items={obs.discovery.events} render={event=><div className="om-mini" key={event.id}>
+            <strong>{event.title}</strong><p>{event.source} · 事件 {stamp(event.at*1000)} · 可见 {stamp(event.available_at*1000)}</p>
+            {event.observed!=null && <p>{event.metric} · {event.observed} {event.unit}</p>}
+            <Raw value={event} title="来源、关联标的与时间"/></div>}/></details>}
+        {obs.discovery.gaps.map(note=><p className="om-alert" key={note}>{note}</p>)}
+      </>}
       {risk?.blockers.map(k=><p className="om-alert" key={k}>{reasonFor(k)}</p>)}
       {!!risk?.adjustments.length && <>
         <h4>调仓测算 · 仅限本次目标，未提交订单</h4>
@@ -71,11 +213,18 @@ export function MarketEvidence({m,v}:{m:Mandate;v:Report}) {
       {v.intent && v.intent.targets.map(t=><p key={t.product}>{t.product} · 目标 {percent(t.weight)} · {t.exit}</p>)}
       <Raw value={p} title="余额、持仓及在途原件"/><Raw value={risk} title="测算、约束与处理结果"/>
     </section>
-    {obs.instruments.map(({product:b,data,gaps,closed,requested,missing,units,fx},i)=>{
+    {obs.collection && <CollectionEvidence value={obs.collection}/>}
+    {obs.later_evidence && <LaterEvidence value={obs.later_evidence}/>}
+    {!!extras.length && <section className="om-paper"><h3>关联补查 · {extras.length} 份</h3>
+      <p>仅作为本次判断的证据，不改变交易名单和资金范围。</p>
+      <PageList items={extras} size={4} render={hash=><Supplement key={hash} m={m} hash={hash} asOf={obs.as_of}/>}/>
+    </section>}
+    <PageList items={obs.instruments} size={4} render={({product:b,data,gaps,closed,requested,missing,units,fx},i)=>{
       const bars=data.bars??[],prices=bars.map(k=>k.c),lo=Math.min(...prices),hi=Math.max(...prices);
       const line=prices.map((v,j)=>[j/(prices.length-1)*600,104-(v-lo)/(hi-lo||1)*94].join(",")).join(" ");
       return <section key={b.id} className="om-paper">
         <p className="om-kicker">{kind(b.market)} · {b.venue} · {kind(b.kind)}</p>
+        {obs.discovery?.reasons[b.id] && <p>初始线索 · {obs.discovery.reasons[b.id].join("、")}</p>}
         <h3>{b.symbol} <small>{obs.scope.interval/60} 分钟 · {closed}/{requested} 根 · 内部缺口 {gaps}</small></h3>
         {prices.length>1 && <figure className="om-series">
           <figcaption>收盘价 · {prices.at(-1)} {b.currency} <span>区间 {lo} – {hi}</span></figcaption>
@@ -85,7 +234,7 @@ export function MarketEvidence({m,v}:{m:Mandate;v:Report}) {
           <figcaption>{stamp(bars[0].close_at*1000)}<span>{stamp(bars.at(-1)!.close_at*1000)}</span></figcaption>
         </figure>}
         <div className="om-source-list">
-          {sources.map(s=>{
+          {sources.filter(s=>s!=="strategies" || data[s]?.length).map(s=>{
             const ref=i+"."+s,seen=provided?.has(ref),usage=v.uses.find(u=>u.ref===ref);
             const policy=!obs.scope.include.includes(s)?"排除":obs.scope.required.includes(s)?"必看":"允许";
             return <div key={s}><strong>{labels[s]}</strong><span>{policy}</span>
@@ -97,9 +246,94 @@ export function MarketEvidence({m,v}:{m:Mandate;v:Report}) {
           })}
         </div><Raw value={{product:b,fx,units,scope:obs.scope}} title="产品、单位与换算来源"/>
       </section>;
-    })}
+    }}/>
     <Artifact mandate={m.id} hash={v.snapshot!} title="完整冻结快照"/>
   </>;
+}
+function Supplement({m,hash,asOf}:{m:Mandate;hash:string;asOf:number}) {
+  const [obs,set]=useState<Observation>(),[failed,fail]=useState(false);
+  useEffect(()=>{
+    let live=true;
+    void get<Observation>("mandates/"+m.id+"/artifacts/"+hash).then(data=>{if(live)set(data);}).catch(()=>{if(live)fail(true);});
+    return ()=>{live=false;};
+  },[hash,m.id]);
+  if(!obs)return <p role="status">{failed?"未能读取关联证据。":"正在读取关联证据…"}</p>;
+  return <div className="tx-costs">
+    <h4>原截止时点的资料</h4>
+    <p>截止 {factTime(obs.as_of)} · 采集 {factTime(obs.fetched_at)} · {obs.scope.interval/60} 分钟线</p>
+    {Object.entries(obs.unavailable??{}).map(([key,reason])=><p className="om-alert" key={key}>{key} · {reason}</p>)}
+    {obs.as_of!==asOf && <p className="om-alert">补查与原始快照的截止时间不一致，需要核对。</p>}
+    <PageList items={obs.instruments} render={item=><div className="om-mini" key={item.product.id}>
+      <strong>{item.product.symbol} · {kind(item.product.market)} · {item.product.venue} · {kind(item.product.kind)} · {item.product.currency}</strong>
+      <p>{item.closed} / {item.requested} 根 · 内部缺口 {item.gaps}</p>
+      {!!item.missing.length && <p>缺少 {item.missing.map(s=>labels[s]).join("、")}</p>}
+      {item.error && <p role="alert">{item.error}</p>}
+      <Raw value={item} title="关联行情、来源与单位"/></div>}/>
+    {obs.later_evidence && <LaterEvidence value={obs.later_evidence}/>}
+    <Raw value={obs} title="完整补查原件（含分列的晚到资料）"/>
+  </div>;
+}
+const factClock=new Intl.DateTimeFormat("zh-CN",{timeZone:"Asia/Singapore",year:"numeric",month:"2-digit",day:"2-digit",
+  hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+const factTime=(t?:number|null)=>t==null?"未记录":factClock.format(t*1000);
+const collectionState=(status:string)=>({
+  completed:"已完成",complete:"完整",running:"进行中",pending:"待处理",partial:"部分完成",
+  failed:"失败",cancelled:"已取消",succeeded:"已完成",queued:"排队中",
+} as Record<string,string>)[status.toLowerCase()]??status;
+
+function CollectionEvidence({value:c}:{value:Collection}){
+  const setting=c.enabled==null?"采集开关未知":c.enabled?"已开启采集":"未开启采集";
+  return <section className="om-paper">
+    <div className="tx-line"><h3>当时的采集与回填</h3><a href="#collection">查看当前采集管理</a></div>
+    <p>{c.source} · {kind(c.market)} · 读取于 {factTime(c.as_of)}</p>
+    {c.status==="UNAVAILABLE"?<p className="om-alert">当时未能读取采集设置和回填任务。下方行情覆盖按快照列出。</p>:<>
+      <p>{setting} · 保留 {c.retention_days??"未知"} 天 · 已选 {c.selected_symbols.length} 项</p>
+      {!!c.selected_symbols.length && <details><summary>当时采集的品种</summary>
+        <PageList items={c.selected_symbols} size={10} render={symbol=><span key={symbol}>{symbol}　</span>}/></details>}
+    </>}
+    {!!c.coverage.length && <details><summary>本次行情覆盖 · {c.coverage.length} 项</summary>
+      <PageList items={c.coverage} size={5} render={item=><div key={item.product} className="om-mini">
+        <strong>{item.venue_symbol} · {item.selected==null?"选择状态未知":item.selected?"已选采集":"未选采集"}</strong>
+        <p>{item.closed==null?"未请求 K 线":item.closed+" / "+item.requested+" 根 · 缺少 "+(item.missing??"未知")+" 根"}</p>
+        <small>最后收盘 {factTime(item.last_close)} · 最新可见 {factTime(item.available_at)}</small>
+      </div>}/>
+    </details>}
+    {c.status==="AVAILABLE" && <details><summary>当时返回的历史回填任务 · {c.backfill_tasks.length} 项</summary>
+      {!c.backfill_tasks.length && <p>此份快照没有返回历史回填任务。</p>}
+      <PageList items={c.backfill_tasks} size={4} render={task=><div className="om-mini" key={task.id}>
+        <strong>#{task.id} · {collectionState(task.status)}{task.progress!=null && " · "+task.progress+"%"}</strong>
+        <p>{task.symbols.join("、")}</p>
+        {task.start!=null && <p>{factTime(task.start)} 至 {factTime(task.end)}（不含终点）</p>}
+        <small>创建 {factTime(task.created_at)} · 更新 {factTime(task.updated_at)}</small>
+        <PageList items={task.results} size={4} render={r=><p key={r.symbol}>{r.symbol} · {collectionState(r.status)}
+          {" · "}{r.kline_count??"未知"} 根 · 缺失 {r.missing_minutes??"未知"} 分钟</p>}/>
+      </div>}/>
+    </details>}
+    <Raw value={c} title="采集配置、覆盖与任务记录"/>
+  </section>;
+}
+
+export function LaterEvidence({value:o}:{value:Observation}){
+  return <section className="tx-costs">
+    <h4>晚到行情 · 独立研究样本</h4>
+    <p className="om-alert">原判断截止 {factTime(o.original_as_of)}。以下样本包含其后入库的行情，只供后续研究，不补入原判断。</p>
+    <p>新截止 {factTime(o.as_of)} · 提取 {factTime(o.fetched_at)} · {o.scope.interval/60} 分钟线</p>
+    <PageList items={o.instruments} size={4} render={item=>{
+      const info=item.backfill;
+      const late=(item.data.bars??[]).filter(b=>o.original_as_of!=null && b.available_at>o.original_as_of);
+      return <div className="om-mini" key={item.product.id}>
+        <strong>{item.product.venue} · {item.product.symbol} · {kind(item.product.kind)} · {item.product.currency}</strong>
+        {info && <><p>{collectionState(info.status)} · 新增 {info.added} 根 · 仍缺 {info.missing} 根</p>
+          <p>行情区间 {factTime(info.start)} 至 {factTime(info.end_exclusive)}（不含终点）</p>
+          <small>来源 {info.source} · 此批最后入库 {factTime(info.fetched_at)}</small></>}
+        {!!late.length && <details><summary>逐根查看晚到时间 · {late.length} 根</summary>
+          <PageList items={late} size={6} render={bar=><p key={bar.t}>收盘 {factTime(bar.close_at)} · {bar.c} {item.product.currency}
+            <br/>首次可见 {factTime(bar.available_at)}</p>}/>
+        </details>}
+      </div>;
+    }}/>
+    <Raw value={o} title="晚到行情原件与原始快照编号"/>
+  </section>;
 }
 const sourceTitle=(s:Source,ref:string)=>labels[s]+"原件 · "+ref;
 export const useName={adopt:"采纳",reject:"拒绝",cite:"引用"};
@@ -121,28 +355,38 @@ const riskReason:Record<string,string>={
   CASH_RESERVE_DEFICIT:"当前可用资金不足以覆盖现金预留。",CASH_RESERVE_CONFLICT:"拟议目标将占用已预留的资金。",
   CAPITAL_UNAVAILABLE:"未取得可用的资金回执。",EQUITY_UNAVAILABLE:"账户净值尚未确认。",
 };
-export function Research({study:s,id}:{study:Study;id:string}) {
-  return <article className="om-paper"><p className="om-kicker">{s.product.symbol} · {s.method} · {s.method_version}</p>
+export function Research({study:s,id}:{study:Study & {experiment?:Record<string,unknown>};id:string}) {
+  const x=s.experiment;
+  return <article className="om-paper"><p className="om-kicker">{s.product.venue} · {kind(s.product.kind)} · {s.product.symbol} · {s.method} · {s.method_version}</p>
     <h3>{s.question}</h3><p>{stamp(s.at)} · 同期尝试 {s.attempts} 次 · {s.overlapping?"样本重叠":"未发现前次样本重叠"}</p>
+    {x?.metric!=null && <p>检验条件 · {String(x.window)} 根 {metricNames[String(x.metric)]??String(x.metric)} {operators[String(x.operator)]??String(x.operator)} {metricValue(String(x.metric),Number(x.threshold))} · {x.direction==="short"?"做空":x.direction==="long"?"做多":"方向未注明"}</p>}
     <div className="om-numbers">{[s.training,s.holdout].map((sample,i)=><div key={i}><span>{i?"留出期":"探索期"} · {String(sample.n)} 组</span>
-      <strong>{percent(sample.raw_mean)}</strong><small>平均变动 · 扣单次往返费用及滑点后 {percent(sample.after_fee_slippage)}</small></div>)}</div>
+      <strong>{percent(sample.raw_mean)}</strong><small>平均变动 · 扣单次往返费用及滑点后 {percent(sample.after_fee_slippage)}</small>
+      {sample.evaluated!=null && <p>检查 {String(sample.evaluated)} · 命中 {String(sample.matched??"—")} · 数据不足 {String(sample.unavailable??"—")} · 跳过重叠 {String(sample.overlap_skipped??"—")} · 未到期 {String(sample.unsettled??"—")}</p>}</div>)}</div>
     <p>{s.interval/60} 分钟线 · 持有 {s.horizon_bars} 根 · 单边费用 {s.fee_bps_per_side??"未知"} 基点 · 滑点 {s.slippage_bps_per_side??"未知"} 基点</p>
     {s.unknowns.map(k=><p key={k} className="om-alert">{({
-      NO_CONTIGUOUS_SAMPLE:"所选持有期没有可用的连续样本，未提交模型复核。",
+      NO_CONTIGUOUS_SAMPLE:"所选持有期没有可用的连续样本。",
       FEE_OR_SLIPPAGE_UNKNOWN:"手续费或滑点缺失，不能估算净收益。",
       FUNDING_SETTLEMENT_NOT_INCLUDED:"未计入资金费结算，结果仅供历史比较。",
       INCOMPLETE_WINDOW:"样本不全，跨缺口的时段未计入。",
       SHORT_HOLDOUT:"留出期少于 10 组，证据不足。"
     } as Record<string,string>)[k]??k}</p>)}
-    <p>按时间先后划分探索期和留出期。独立复核不等于未来样本验证。</p>
-    {s.review && <Artifact mandate={id} hash={s.review} title="独立复核原件"/>}
+    <p>探索期和留出期均来自历史样本。未来表现需等新的行情验证。</p>
+    {s.experiment && <Raw value={s.experiment} title="本次实验的设计与检验结果"/>}
+    {s.review && <Artifact mandate={id} hash={s.review} title="历史复核原件"/>}
     <Raw value={s} title="方法版本、样本和未知项"/></article>;
 }
-export function Receipts({m,rows}:{m:Mandate;rows:Receipt[]}) {
-  return <PageList items={[...rows].reverse()} render={r=><article className="om-mini" key={r.id}>
+export function Receipts({m,rows,chronological=false}:{m:Mandate;rows:Receipt[];chronological?:boolean}) {
+  return <PageList items={chronological?rows:[...rows].reverse()} render={r=><article className="om-mini" key={r.id}>
     <small>{stamp(r.at)} · {state(r.status)}</small>
-    <strong>{r.action}</strong>
-    {r.model && <p>{r.actualModel??r.model.model} · 输入 {r.usage?.input??"未知"} / 输出 {r.usage?.output??"未知"} tokens</p>}
+    <strong>{r.kind==="tool"?toolName[r.action]??r.action:r.action}</strong>
+    {r.status==="triggered" && m.work.find(w=>w.id===r.work && w.hit) &&
+      <p>{hitDetail(m.work.find(w=>w.id===r.work)!)}</p>}
+    {r.kind==="model" && <>
+      <p>{r.source?.toUpperCase()} {modelName(r)??"模型未确认"} · {r.trigger} {r.elapsedMs!=null && (r.elapsedMs/1000).toFixed(1)+" 秒"}</p>
+      <p>{r.usageStatus==="unavailable" || !r.usage?"用量未知":(r.usageStatus==="partial"?"部分用量 · ":"")+"输入 "+r.usage.input+" / 输出 "+r.usage.output+" / 缓存 "+(r.usage.cachedInput??"未知")+" token"}</p>
+      {r.sections && <Raw value={r.sections} title="输入各部分大小"/>}
+    </>}
     {r.input && <Artifact mandate={m.id} hash={r.input} title="实际输入"/>}
     {r.result && <Artifact mandate={m.id} hash={r.result} title="原始返回"/>}
     <Raw value={r} title="回执与关联编号"/></article>}/>;

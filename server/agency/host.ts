@@ -1,14 +1,33 @@
-import type { AgentChoice, Topic } from "../../shared/agency.ts";
+import type { AgentChoice, InvestmentDefaults, Topic, NativeJob, Receipt } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 
+export type Attribution = {
+  mandate?:string; work?:string; question?:string; event:string; trigger:string; receipt:string; thread?:string;
+  parent?:string; source?:"api"|"cli";
+  sections?:Record<string,number>;
+};
+export type NativeRequest = {
+  id:string; agent:string; executor:string; kind:"cli"|"delegate"; text:string; title:string;
+  attribution?:Attribution;
+  difficulty?:"normal"|"medium"|"complex"; engine?:"codex"|"grokBuild"; data?:object;
+};
+export type NativeOutput = {
+  job:NativeJob; text?:string; artifacts?:{name:string;body:string}[]; usage?:Receipt["usage"]; error?:string;
+  usageStatus?:"complete"|"partial"|"unavailable";
+};
 export interface Host {
+  repairHost?(): import("./repair.ts").RepairHost | undefined;
+  recordSkill?(run:{agent:string;work:string;name:string;hash:string;input:string;start:number;error?:string}):void;
+  native?(request:NativeRequest, prior?:NativeJob):Promise<NativeOutput>;
+  cli?(agent?:string,difficulty?:NativeRequest["difficulty"]):string[];
+  settingsError?():string|undefined;
   available(): boolean;
   agents(): AgentChoice[];
   models(): ModelSelection[];
   channels(): Topic[];
-  defaults(): { agent: string; model?: ModelSelection; reviewer?: ModelSelection } | undefined;
-  infer(agent: string, model: ModelSelection, input: ProfessionalInferenceInput): Promise<ProfessionalInferenceResult>;
+  defaults(): InvestmentDefaults | undefined;
+  infer(agent: string, model: ModelSelection, input: ProfessionalInferenceInput, attribution?:Attribution): Promise<ProfessionalInferenceResult>;
   tool<T>(owner: number, name: string, data?: object): Promise<T>;
   notify(topic: Topic, key: string, reference: string, text?: string): { status: string; message?: number } | undefined;
 }

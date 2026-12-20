@@ -22,6 +22,7 @@ export type UsageTrigger =
   | { kind: "helper"; botId?: string; job?: string; email?: string };
 
 export interface UsageRow {
+  investment?: import("./agency/host.ts").Attribution;
   at: string;
   botId: string;
   botName: string;

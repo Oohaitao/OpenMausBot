@@ -25,12 +25,16 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
   const visible = (m: Mandate, k: Knowledge) => k.epoch === memoryEpoch && k.at >= memoryStartMs &&
     k.entity === entity(m) && k.state === "committed" && !k.withdrawn && !!k.remote;
 
+  const candidatesFor=(m:Mandate)=>ledger.all().filter(other=>other.owner===m.owner && other.domain===m.domain)
+    .flatMap(other=>other.knowledge.filter(k=>visible(m,k)));
+  const visibleRef=(m:Mandate,ref:string)=>candidatesFor(m).some(k=>k.id===ref);
+  const key=(m:Mandate)=>JSON.stringify([state(),memoryEpoch,current(m).version,current(m).profile.memory,
+    candidatesFor(m).map(k=>k.id).sort()]);
   async function recall(m: Mandate, query: string) {
     const items: { ref: string; text: string; source: string; at: number; remote: string }[] = [];
     if (!current(m).profile.memory) return { status: "disabled", items };
     if (!client.configured) return { status: "unavailable", items };
-    const candidates = ledger.all().filter(other => other.owner === m.owner && other.domain === m.domain)
-      .flatMap(other => other.knowledge.filter(k => visible(m,k)));
+    const candidates=candidatesFor(m);
     if (!candidates.length) return { status: "empty", items };
     try {
       const found = await client.search(query, entity(m), 2400);
@@ -96,6 +100,6 @@ export function knowledgeBase(ledger: Ledger, client: Memory) {
     }
     return k;
   }
-  return { recall, publish, withdraw, state };
+  return { recall, publish, withdraw, state, key, visibleRef };
 }
 export type KnowledgeBase = ReturnType<typeof knowledgeBase>;

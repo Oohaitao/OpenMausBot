@@ -507,6 +507,7 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
+import { nativeExecution, nativeAttribution, withAttribution } from "./agency/native.ts";
 import { resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { executionOnly, normalizeCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
@@ -6888,6 +6889,7 @@ bus.subscribe((event: RuntimeEvent) => {
           context: { tokens: lastContext?.tokens, window: lastContext?.window ?? modelContextWindow(contextModel) },
         });
         const settledTask = store.taskByThread(bot.id, event.threadId);
+        const investment = nativeAttribution(settledTask?.nativeExecution);
         const selection = settledTask?.modelSelection ?? bot.modelSelection;
         // A provider that omitted a context measurement must not reuse a stale reading from another model or a pre-compaction session.
         const measuredSelection = directTurnBots.get(event.threadId)?.modelSelection ?? selection;
@@ -6902,6 +6904,7 @@ bus.subscribe((event: RuntimeEvent) => {
           instanceId: selection.instanceId,
           driverKind: registry.get(selection.instanceId)?.driverKind ?? "unknown",
           model: routedModel ?? selection.model,
+          ...(investment ? { investment, usageStatus: tokens ? "complete" as const : "unavailable" as const } : {}),
           input: tokens?.input ?? 0,
           output: tokens?.output ?? 0,
           ...(typeof tokens?.cachedInput === "number" ? { cachedInput: tokens.cachedInput } : {}),
@@ -12451,26 +12454,64 @@ function executionRouterDeps(bot: BotRecord) {
 function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
   return resolveExecutionPlan(bot.modelSelection, intent, executionRouterDeps(bot));
 }
+function planInvestmentExecution(bot:BotRecord,intent:ExecutionIntent) {
+  // CLI 必须以本次宿主探测为准，重启前缓存的状态仅供展示。
+  return resolveExecutionPlan(bot.modelSelection,intent,{...executionRouterDeps(bot),snapshot:id=>registry.lastSnapshot(id)});
+}
+function investmentApi(bot:BotRecord,selection=bot.modelSelection) {
+  const instance=registry.get(selection.instanceId);
+  if(botHolds.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
+    !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !/image|audio|embedding/i.test(o.id)) ||
+    policyModelRefusal(instance) || limitTakeover.holdOn(selection) || !checkedModelSelection(selection,undefined,true).ok)return false;
+  const state=registry.lastSnapshot(instance.instanceId);
+  return !state || state.state==="available" && state.authenticated!==false;
+}
 const personal = agency(DATA_DIR, {
+  native: nativeExecution({store,dataDir:DATA_DIR,send:acceptDirectSend,plan:planInvestmentExecution,workspace:ensureTaskWorkspace,
+    api:investmentApi,busy:(bot,thread)=>threadBusy(bot,thread) || directRootPending(thread)}),
+  cli:(agent,difficulty)=> {
+    const bot=agent?store.bot(agent):store.bots.find(b=>!b.hidden && !b.movedTo && !b.home);
+    if(!bot)return [];
+    const tiers=difficulty?[difficulty]:["normal","medium","complex"] as const;
+    return (["codex","grokBuild"] as const).filter(engine=>tiers.some(level=>
+      planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty:level}).engine===engine));
+  },
+  recordSkill(run) {
+    const bot=store.bot(run.agent);
+    if(!bot)return;
+    const label="复算研究样本",step="program";
+    skillBurgerRuns.history.record({name:"investment/"+run.name,sha256:run.hash,botId:bot.id,threadId:bot.threadId,
+      args:{dataset:run.input},inputFields:["dataset"],startedAt:run.start},
+      {protocolVersion:1,run:run.work,ok:!run.error,status:run.error?undefined:"ok",
+        steps:[{id:step,label,state:run.error?"failed":"done"}],
+        ...(run.error?{error:{type:"step_failed" as const,step,message:run.error}}:{})});
+  },
+  repairHost:()=>telegram?.repairHost,
   available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
-  agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>{
-    const instance=registry.get(b.modelSelection.instanceId);
-    return {id:b.id,name:b.name,model:instance?.driverKind==="openai-compat" && instance.professionalInference ? b.modelSelection:undefined};
-  }),
+  agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>
+    ({id:b.id,name:b.name,model:investmentApi(b)?b.modelSelection:undefined})),
   models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
     .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !/image|audio|embedding/i.test(o.id))
       .map(o=>({instanceId:i.instanceId,model:o.id}))),
   channels: () => telegram?.channels() ?? [],
   notify: (channel,key,ref,line)=>telegram?.mandateNotice(channel,key,ref,line),
-  async infer(agent,selection,input) {
+  async infer(agent,selection,input,work) {
     const bot=store.bot(agent), instance=registry.get(selection.instanceId);
-    if (!bot || botHolds.held(agent) || !instance?.enabled || instance.driverKind!=="openai-compat" ||
-        !instance.professionalInference || !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked) ||
-        policyModelRefusal(instance)) return {text:"",error:"inference_api_unavailable"};
+    if (!bot || !instance?.professionalInference || !investmentApi(bot,selection))
+      return {text:"",error:"inference_api_unavailable"};
     assertWithinBudget(cfg,DATA_DIR);
-    const result=await instance.professionalInference(input);
-    if(result.usage)bookTurnUsage({botId:agent,botName:bot.name,threadId:bot.threadId,instanceId:selection.instanceId,
-      driverKind:instance.driverKind,model:result.actualModel ?? selection.model,...result.usage,costUsd:null,trigger:{kind:"owner"}});
+    const start=Date.now();
+    const result=await instance.professionalInference(input).catch(()=>({text:"",error:"inference_api_unavailable"} as import("./professional-task.ts").ProfessionalInferenceResult));
+    const metrics=work?.sections;
+    const usage=result.usage;
+    bookTurnUsage({botId:agent,botName:bot.name,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,
+      driverKind:instance.driverKind,model:result.actualModel ?? selection.model,input:usage?.input??0,output:usage?.output??0,
+      cachedInput:usage?.cachedInput,reasoning:usage?.reasoning,costUsd:null,usageStatus:usage?"complete":"unavailable",
+      turnId:work?.receipt,investment:work && {...work,source:"api"},startedAt:new Date(start).toISOString(),endedAt:new Date().toISOString(),
+      outcome:result.error?{status:"error",reason:result.error}:{status:"ok"},
+      ...(metrics?{promptBytes:{stable:(metrics.guide??0)+(metrics.tools??0),volatile:(metrics.mandate??0)+(metrics.facts??0)+(metrics.results??0),recall:metrics.recall,quantToolResponses:metrics.results,sections:metrics}}:{}),
+      trigger:work?.trigger==="owner" || work?.trigger==="ask" || work?.trigger==="intake"?{kind:"owner"}:
+        {kind:"bot",botId:agent}},!!usage,bot.threadId,{});
     return result;
   },
   async tool<T>(owner:number,name:string,data?:object) {
@@ -12482,7 +12523,7 @@ const personal = agency(DATA_DIR, {
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
 ROUTES.push(personal.route);
 telegram = createTelegramHost({
-  mandate:personal.incoming,
+  mandate:personal.incoming,repair:personal.repair,
   dataDir: DATA_DIR, store, room: roomMessages, send: acceptDirectSend,
   available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
   owner: auth => ownerOrAdmin(auth) && auth.scopes.includes("admin"),
@@ -14275,7 +14316,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               target.threadId = task.threadId;
               if (!continued) createdThread = task.threadId;
               if (!continued && call.ownThread?.execution?.selection) store.patchTask(recipient.id, task.threadId, {
-                modelSelection: call.ownThread.execution.selection, nativeExecution: call.ownThread.execution,
+                modelSelection: call.ownThread.execution.selection, nativeExecution: withAttribution(call.ownThread.execution,
+                  nativeAttribution(store.taskByThread(internalSender.id,address.threadId)?.nativeExecution),task.threadId),
               });
               delegatedLevel.apply(internalSender, internalCapability.threadId, internalCapability.roomHandoffId ?? generation, recipient, target.threadId, !continued); if (lends && !levelWithin(approvalModeForTurn(store.projectBotForTask(recipient.id, target.threadId) ?? recipient, true, target.threadId), approvalModeForTurn(store.projectBotForTask(internalSender.id, address.threadId) ?? internalSender, internalCapability.depth > 0, address.threadId))) { lends = false; handedInUnproven(target.threadId); }
             }
@@ -14622,12 +14664,16 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         const intent = body.executionIntent === undefined ? undefined : executionIntentSchema.safeParse(body.executionIntent);
         if (intent && (!intent.success || body.modelSelection !== undefined || target.id !== from.id || owner.group))
           return json(res, 400, { error: "execution_intent requires a valid intent in your own direct conversation, without model_selection" });
-        const execution = intent?.success ? planAgentExecution(from, intent.data) : undefined;
+        const parentPlan=store.taskByThread(from.id,fromThreadId)?.nativeExecution;
+        const planForThread=nativeAttribution(parentPlan)?planInvestmentExecution:planAgentExecution;
+        const execution = intent?.success ? planForThread(from, intent.data) : undefined;
         if (execution?.blocked) return json(res, 409, { error: execution.blocked, execution });
         if (execution && execution.level !== "L2") return json(res, 200, { execution, action:
           execution.level === "L0" ? "run_workflow" : execution.level === "L3" ? "coordinate_bots" : "continue_inference" });
-        if (execution && store.taskByThread(from.id, fromThreadId)?.nativeExecution)
+        if (execution && parentPlan && (parentPlan.engine || !nativeAttribution(parentPlan)))
           return json(res, 409, { error: "Finish this CLI task in its own thread; return the result to its parent." });
+        if (execution && nativeAttribution(parentPlan) && execution.engine!=="codex" && execution.engine!=="grokBuild")
+          return json(res, 409, {error:"投资委派只使用已配置的 Codex 或 Grok Build 执行任务。"});
         const selectedModel = execution?.selection ?? body.modelSelection;
         const picked = selectedModel === undefined ? null : checkedModelSelection(selectedModel, undefined, true, !execution); const refused = !picked ? null : target.id !== from.id ? "model_selection is only for threads on yourself" : !picked.ok ? picked.error : ownThreads.refusal(picked.selection, from); if (refused) return json(res, 400, { error: refused });
         if (target.id === from.id) { const selfRefused = selfThreadRefusal({ handoff: Boolean(internalCapability.roomHandoffId), requestLine: store.activePath(fromThreadId).findLast((line) => line.role === "user" && line.kind === "text") }); if (selfRefused) return json(res, 409, { error: selfRefused });

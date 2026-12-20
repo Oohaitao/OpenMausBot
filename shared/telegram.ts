@@ -1,5 +1,48 @@
 export type TelegramState = "off" | "connecting" | "online" | "retrying" | "conflict" | "error";
 
+// 正式变更随发现问题的工作保存。送达、本人答复、研发任务和业务读数各有独立原件。
+export type RepairNotice = {
+  status: string;
+  channel?: import("./agency.ts").Topic;
+  owner?: number;
+  message?: number;
+};
+export type RepairReply = {
+  id: string;
+  action: "approve" | "defer" | "reject" | "details";
+  channel: import("./agency.ts").Topic;
+  owner: number;
+  message: number;
+  event: string;
+  via: "button" | "reply";
+  replyMessage?: number;
+  answer?: string;
+  at: number;
+};
+export type RepairTask = {agent:string;thread:string;chief:string;sendId:string;submitted:number};
+export type RepairChange = {
+  id: string;
+  problem: string;
+  impact: string;
+  scope: string;
+  interruption: string;
+  service: string;
+  check: {source: "capital" | "catalog" | import("./agency.ts").Source; product?: string; field?: string};
+  refs: string[];
+  status: "pending" | "deferred" | "approved" | "running" | "unknown" | "restored" | "failed" | "expired";
+  request?: RepairNotice;
+  decision?: RepairReply;
+  task?: RepairTask;
+  before?: {location:string;version:string;pid:number};
+  live?: {location:string;version:string;pid:number};
+  result?: {previous:string;target:string;running:string;restored:boolean;evidence:string;remaining:string};
+  reading?: string;
+  recheckAt?: number;
+  notification?: RepairNotice;
+  issue?: string;
+  resumed?: string;
+};
+
 export interface TelegramTarget {
   agentId?: string;
   roomId?: string;

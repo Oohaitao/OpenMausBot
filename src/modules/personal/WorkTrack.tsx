@@ -1,0 +1,123 @@
+import { useEffect, useState } from "react";
+import { Clock3 } from "lucide-react";
+import type { Efficiency, Mandate, Work } from "../../../shared/agency";
+import type { RepairChange } from "../../../shared/telegram";
+import { Artifact, detailHref, get, PageList, Raw, reportForWork, stamp, state } from "./common";
+import { hitDetail, Receipts, triggerDetail } from "./Evidence";
+import { assetName } from "./Universe";
+
+const tasks:Record<NonNullable<Work["stage"]>,string>={
+  delegate:"专项查证",review:"历史复核",research:"研究测算",measure:"风控核算",skill:"技能复用",
+  intelligence:"公开情报",program:"研究脚本",cli:"CLI 研发任务",evidence:"补查关联证据",discover:"发现线索",repair:"故障处理",
+};
+const triggers:Record<string,string>={...tasks,owner:"用户交办",intake:"用户输入",ask:"追问",revise:"修订",risk:"风控退回",scan:"市场扫描",
+  reserve:"现金预留",due:"到期",telegram:"Telegram",revisit:"原件重查",time:"定时",price:"价格",condition:"条件",bar:"收盘"};
+const unit=(n?:number|null)=>n==null?"未知":n.toLocaleString("zh-CN");
+const thread=(agent:string,id:string)=>"/agents?"+new URLSearchParams({thread:id,bot:agent});
+const usage=(r:Pick<Efficiency,"requests"|"reported"|"input"|"output"|"cached">)=>
+  r.requests && !r.reported && !r.input && !r.output?"用量未知":"已报输入 "+unit(r.input)+" / 输出 "+unit(r.output)+" / 缓存 "+unit(r.cached);
+
+export function EfficiencySummary({updated}:{updated:number}) {
+  const [data,load]=useState<Efficiency>(),[failed,fail]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    void get<Efficiency>("efficiency").then(v=>{if(active){load(v);fail(false);}}).catch(()=>{if(active)fail(true);});
+    return ()=>{active=false;};
+  },[updated]);
+  if(failed)return <p role="alert">暂时无法取得投资用量。</p>;
+  if(!data)return <p role="status">正在读取投资用量…</p>;
+  return <section className="om-paper">
+    <div className="tx-line"><h3>全部投资委托 · 模型用量</h3><small>单位为 token，缓存单列</small></div>
+    <div className="tx-stat">
+      <small>请求 {unit(data.requests)} 次 · 完整报告 {unit(data.reported)} 次</small>
+      <small>{usage(data)}</small><small>失败 {data.failures} · 重试 {data.retries} · 复用 {data.reused}</small>
+    </div>
+    <p>完成 {data.completed} 项 · 每项平均 {unit(data.perResult)} · 单项工作中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</p>
+    {data.opportunities.map(s=><p key={s}>{s}</p>)}
+    {!!data.groups.length && <details><summary>按 API、CLI、模型与触发原因查看</summary>
+      <PageList items={data.groups} render={g=><div className="om-mini" key={[g.source,g.model,g.trigger].join("/")}>
+        <strong>{g.source.toUpperCase()} · {g.model} · {triggers[g.trigger]??g.trigger}</strong>
+        <small>调用 {g.requests} 次 · 完整报告 {g.reported} 次</small><p>{usage(g)}</p></div>}/>
+    </details>}
+  </section>;
+}
+
+export function Repair({change:r}:{change:RepairChange}) {
+  return <section className="tx-costs">
+    <strong>{r.service} · {r.decision?.action==="reject"?"已拒绝，未部署":r.status==="pending"?"等待批准":r.status==="unknown"?"操作或回执待核实":state(r.status)}</strong>
+    <p>{r.problem}</p><p>影响 · {r.impact}</p><p>拟改范围 · {r.scope}　中断 · {r.interruption}</p>
+    {r.request && <p>请求 · {state(r.request.status)} {r.request.message && " #"+r.request.message}</p>}
+    {r.decision && <p>{({approve:"批准",defer:"暂缓",reject:"已拒绝",details:"查看详情"})[r.decision.action]} · {stamp(r.decision.at)}</p>}
+    {r.task && <a href={thread(r.task.agent,r.task.thread)}>查看对应研发任务</a>}
+    {r.issue && <p role="alert">{r.issue}</p>}
+    {(r.before || r.live || r.result) && <p>变更前 {r.before?.version??r.result?.previous??"未知"} · 目标 {r.result?.target??"未知"} · 运行中 {r.live?.version??r.result?.running??"待核实"}</p>}
+    {r.live && <p>当前进程 · {r.live.pid} · {r.live.location}</p>}
+    {r.reading && <p>业务回查 · {r.reading}</p>}
+    {r.recheckAt && <p>下次检查 · {stamp(r.recheckAt)}</p>}
+    {r.result && <>
+      <p>恢复核实 · {r.result.evidence}</p>{r.result.remaining && <p>待办 · {r.result.remaining}</p>}</>}
+    {r.notification && <p>结果通知 · {state(r.notification.status)}</p>}
+    {!!r.refs.length && <p>相关证据 · {r.refs.join("、")}</p>}
+  </section>;
+}
+
+export function Progress({m,work:w,act,busy}:{m:Mandate;work:Work;act:(data:Record<string,unknown>)=>Promise<unknown>;busy:boolean}) {
+  const receipts=m.receipts.filter(r=>r.work===w.id);
+  const calls=receipts.filter(r=>r.kind==="model");
+  const last=calls.at(-1);
+  const profile=m.revisions.find(c=>c.version===w.revision)?.profile;
+  const check=w.wake && triggerDetail(w.wake,w.wakeScope?.interval??profile?.market?.interval);
+  const task=w.stage?tasks[w.stage]:"投资负责人";
+  const workLink=(id:string)=>detailHref(m.id,reportForWork(m,id)?.id,"work",id);
+  const report=reportForWork(m,w.id);
+  const parent=w.parent?m.work.find(row=>row.id===w.parent):undefined;
+  const openParent=!w.parent || (parent && parent.revision===w.revision &&
+    ["waiting","ready","blocked"].includes(parent.state) && !parent.dependency && !parent.repair && parent.stage!=="repair");
+  const uncertain=w.native?.status==="unknown" || receipts.some(r=>r.status==="unknown" && (r.kind==="model" || r.kind==="tool"));
+  const retry=w.state==="blocked" && m.status==="active" && w.revision===m.revisions.at(-1)?.version &&
+    openParent && !report && !w.repair && w.stage!=="repair" && !uncertain &&
+    !w.native;
+  const children=m.work.filter(c=>c.parent===w.id);
+  const topic=m.topics?.find(t=>t.id===w.topic);
+  return <div className="om-mini">
+    <small><Clock3/>{task} · {state(w.state)} · {stamp(w.at)}{w.finished?" → "+stamp(w.finished):""}</small>
+    <strong>{w.task}</strong>
+    {w.problem && <p role="alert">{w.problem}</p>}
+    {topic && <p>课题 · {topic.question}</p>}
+    <div className="tx-stat">
+      <small>委托第 {w.revision} 版</small>
+      {w.once && <small>单次观察</small>}
+      {w.trigger && <small>{triggers[w.trigger]??w.trigger}</small>}
+      {w.researchMode && <small>{state(w.researchMode)}</small>}
+      {w.tradeListRevision!=null && <small>名单第 {w.tradeListRevision} 版</small>}
+    </div>
+    {w.anchors?.map(id=>m.questions.find(q=>q.id===id)).map(q=>q && <p key={q.id}>回复原问题 · {q.text}</p>)}
+    {!!w.tradeList?.length && <p>当时名单 · {w.tradeList.map(assetName).join("、")}</p>}
+    {w.wake && <p>等待条件 · {w.wake.reason}{check && " · "+check}</p>}
+    {w.hit && <p>已触发 · {hitDetail(w)}</p>}
+    {w.recall && <details><summary>GBrain · {state(w.recall.status)} · {w.recall.items.length} 条</summary>
+      <PageList items={w.recall.items} render={k=><div className="om-mini" key={k.ref}><small>{k.source} · {stamp(k.at)}</small><p>{k.text}</p></div>}/>
+    </details>}
+    {w.native && <a href={thread(w.native.botId,w.native.threadId)}>{w.native.engine?"CLI 任务":"智能体任务"} · {w.native.selection.model} · {state(w.native.status)}</a>}
+    {w.repair && <Repair change={w.repair}/>}
+    <div className="om-actions">
+      {w.stage && ["program","skill","intelligence"].includes(w.stage) && <a href={"#lab?kind="+w.stage+"&row="+w.id}>研究室 · 查看{task}</a>}
+      {w.parent && <a href={workLink(w.parent)}>上级工作</a>}
+      {children.map(c=><a key={c.id} href={workLink(c.id)}>{c.stage?tasks[c.stage]:"下级工作"} · {state(c.state)}</a>)}
+      {w.repair?.resumed && <a href={workLink(w.repair.resumed)}>恢复后的工作</a>}
+      {report && <a href={detailHref(m.id,report.id)}>对应判断</a>}
+      {report?.snapshot && <a href={detailHref(m.id,report.id,"evidence",w.id)}>当时输入</a>}
+    </div>
+    {retry && <div className="om-actions">
+      {last?.status==="received" && last.input && last.result && !w.stage &&
+        <button disabled={busy} onClick={()=>void act({action:"retry",work:w.id,replay:last.id})}>使用原答复续做</button>}
+      <button disabled={busy} onClick={()=>void act({action:"retry",work:w.id})}>重新请求缺少的结果</button>
+    </div>}
+    {!!receipts.length && <details><summary>{receipts.length} 条回执 · 模型回执 {calls.length} 条 · 查看输入、输出与用量</summary>
+      <Receipts m={m} rows={receipts} chronological/></details>}
+    {w.artifact && <Artifact mandate={m.id} hash={w.artifact} title={task+" · 成果原件"}/>}
+    {w.snapshot && <Artifact mandate={m.id} hash={w.snapshot} title={w.inputs?.sourceMode==="later"?"晚到样本 · 仅用于后续研究":"当时资金与行情"}/>}
+    {w.evidence?.map((hash,i)=><Artifact key={hash} mandate={m.id} hash={hash} title={"关联证据 "+(i+1)}/>)}
+    <Raw value={{work:w,profile}} title="工作来源、当时委托与交接"/>
+  </div>;
+}

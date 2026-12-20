@@ -7,6 +7,7 @@ export type Source = typeof sources[number];
 export type MarketContext = {
   pool: string;
   products: string[];
+  target_products?: string[];
   interval: number;
   lookback: number;
   include: Source[];
@@ -14,9 +15,9 @@ export type MarketContext = {
   feeBps?: number | null;
   slippageBps?: number | null;
 };
-export type Product = { id: string; market: string; kind: string; venue: string; symbol: string; currency: string };
+export type Product = { id: string; market: string; kind: string; venue: string; symbol: string; currency: string; base?: string | null; underlying?: string };
 export type Pool = { id: string; markets: string[]; bound: boolean; venue?: string; accounts: { id: number; market: string; mode: string }[] };
-export type Catalog = { pools: Pool[]; products: Product[] };
+export type Catalog = { pools: Pool[]; products: Product[]; collection_products?: string[] | null };
 export type Topic = { account: number; chat: number; topic?: number; title: string };
 export type Profile = {
   goal: string;
@@ -37,8 +38,17 @@ export type Profile = {
 export type Change = { version: number; at: number; reason: string; profile: Profile };
 export type EvidenceUse = { ref: string; use: "adopt" | "reject" | "cite"; reason: string };
 export type Holding = { product: string; weight: number; stop: number | null; max_risk: number | null; exit: string };
+export type MarketRule = {
+  metric: "return_pct" | "range_pct" | "volume_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
+  window: number;
+  operator: "gt" | "gte" | "lt" | "lte";
+  threshold: number;
+};
+export type MarketHit = { product: string; close_at: number; available_at: number; observed: number };
 export type Condition = {
-  kind: "time" | "bar" | "price" | "input" | "none";
+  kind: "time" | "bar" | "price" | "condition" | "input" | "none";
+  rule?: MarketRule;
+  and?: MarketRule[];
   reason: string;
   at?: number;
   deadline?: number;
@@ -50,6 +60,7 @@ export type Outcome = { assessedAt: number; baseline: string; findings: Record<s
 export type Risk = {
   status: "NO_INTENT" | "RECONSIDER" | "OBSERVATION_WITHIN_LIMITS";
   blockers: string[];
+  conflicts?: string[]; missing?: string[]; version?:string; valid_until?:number|null;
   adjustments: Record<string, unknown>[];
   orders_sent: number;
   snapshot_id: string;
@@ -81,9 +92,36 @@ export type Report = {
   knowledge?: string;
   learning?: {exercise:string; feedback:string; issue:string};
   finding?: string;
+  notify?: boolean;
   withdrawn?: number;
 };
-export type Question = { id: string; at: number; event: string; text: string; view?: string; disposition?: string; study?: string; answer?: string };
+export type ResearchTopic = {
+  id:string; asset:string; question:string; reason:string; priority?:string; condition?:string;
+  status:"active"|"waiting"|"paused"|"closed"; updated:number; refs:string[]; work:string;
+  hypothesis?:string; counter?:string; created?:number; source?:string;
+};
+export type DiscoveryEvent = {
+  id:string; kind:"signal"|"market"|"news"|"portfolio"|"coverage"; product?:string; products:string[]; at:number; available_at:number;
+  source:string; title:string; url?:string; observed?:number; unit?:string; metric?:string; ref?:string;
+};
+export type PublicQuote = {
+  product:string;venue:string;symbol:string;market:string;kind:string;currency:string;
+  ticker?:{t:number;available_at:number;last_price:number;change_pct_24h:number;quote_volume_24h:number};
+  premium?:{t:number;available_at:number;mark_price:number;index_price:number;funding_rate:number;next_funding_at:number};
+};
+export type PortfolioState = {
+  status:string;available:boolean;scope:string|null;observed_at:number|null;
+  positions:string|null;orders:string|null;products:string[];position_products:string[];order_products:string[];
+};
+export type Discovery = {
+  portfolio_state?:PortfolioState|null;observed_products?:string[];observed_available?:boolean;
+  quotes?:PublicQuote[];
+  eligible:number; observed:number; interval:number; reasons:Record<string,string[]>; gaps:string[];
+  changed:boolean; as_of:number; universe:Product[]; events:DiscoveryEvent[];
+  coverage:{sampled?:number;latest_news_at?:number;public?:{eligible:number;observed:number;tickers:number;premiums:number;available_at?:number};after:number;through:number;ratio:number|null;by_market:Record<string,{eligible:number;observed:number}>;
+    universe_total:number;event_total:number}; total:number; next_offset:number|null;
+};
+export type Question = { state?:"investigating"|"waiting"|"answered"|"merged"|"abandoned"; mergedInto?:string; reason?:string; refs?:string[]; id: string; at: number; event: string; text: string; view?: string; disposition?: string; study?: string; answer?: string };
 export type Study = {
   id: string;
   questionId: string;
@@ -94,6 +132,7 @@ export type Study = {
   product: Product;
   method: string;
   method_version: string;
+  experiment?: Record<string,unknown>;
   horizon_bars: number;
   interval: number;
   fee_bps_per_side: number|null;
@@ -110,9 +149,28 @@ export type Study = {
   review?: string;
   reviewer?: ModelSelection;
 };
+export type Bulletin = {
+  id:string; story_id:string; title:string; summary:string; source_domain:string; source_url:string; feed:string;
+  published_at?:number; first_seen_at:number; available_at:number; fetched_at:number;
+  duplicate_of?:string; supersedes?:string; correction?:boolean; correction_of?:string;
+};
+export type Intelligence = {
+  id:string; query:string; as_of:number; fetched_at:number; total:number; next_offset:number|null;
+  items:Bulletin[]; sources:unknown[]; gaps:string[]; affected?:{work:string;view?:string;from:string;to:string}[];
+};
+export type ResearchSkill = {
+  name:string; version:string; question:string; work:string; source:string;
+  status:"available"|"suspended"|"superseded"; at:number; usage:number; lastFailure?:string;
+  params?:Record<string,unknown>; outputFields?:string[]; runtime?:string; code?:string; sample?:string; format?:string; dependsOn?:string;
+};
+export type NativeJob = {
+  threadId:string; botId:string; taskId:string; selection:ModelSelection; engine?:string; runId?:string;
+  status:"accepted"|"running"|"done"|"failed"|"unknown"; outputs?:string[]; startedAt:number;
+};
 export type Work = {
   id: string;
   parent?: string;
+  once?: boolean;
   event: string;
   at: number;
   revision: number;
@@ -122,8 +180,26 @@ export type Work = {
   artifact?: string;
   dependency?: string;
   wake?: Condition;
+  repair?: import("./telegram.ts").RepairChange;
+  topic?: string;
+  anchors?: string[];
+  trigger?: string;
+  requestScope?:MarketContext;
+  scanEvents?:DiscoveryEvent[];
+  targetMarkets?:string[];
+  activeRead?:string[];
+  tradeListRevision?: number;
+  tradeList?: string[];
+  evidence?: string[];
+  evidenceProducts?: string[];
+  native?: NativeJob;
+  dependencies?: string[];
+  recall?: {key:string; status:string; items:{ref:string;text:string;source:string;at:number;remote:string}[]};
+  researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
   wakeAfter?: number;
+  hit?: MarketHit;
+  consultation?: { finding: string; counter: string; unknowns: string };
   snapshot?: string;
   problem?: string;
   question?: string;
@@ -136,7 +212,7 @@ export type Work = {
   override?: ModelSelection;
   reviewer?: ModelSelection;
   attached?: string[];
-  stage?: "research" | "review" | "measure" | "delegate";
+  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "intelligence";
   expanded?: string[];
   inputs?: Record<string, unknown>;
 };
@@ -150,7 +226,9 @@ export type Receipt = {
   ref?: string;
   model?: ModelSelection;
   actualModel?: string;
-  usage?: { input: number; output: number; cachedInput?: number };
+  usage?: { input: number; output: number; cachedInput?: number; reasoning?:number; cacheWrite?:number };
+  usageStatus?: string;
+  trigger?:string; elapsedMs?:number; source?:"api"|"cli"; sections?:Record<string,number>;
   request?: string;
   input?: string;
   result?: string;
@@ -166,18 +244,46 @@ export type Attachment = { id: string; at: number; name: string; body: string; s
 export type Mandate = {
   id: string; owner?: number; domain: Domain; created: number; updated: number;
   status: "active" | "paused" | "closed"; revisions: Change[];
+  topics?:ResearchTopic[];
+  topicHistory?:ResearchTopic[];
+  skills?:ResearchSkill[];
+  scan?:{at:number;seen:string[];revision:number;error?:string;lastEvent?:number;summary?:string;
+    portfolio?:PortfolioState;observed?:string[];retryAfter?:number};
   work: Work[]; views: Report[]; questions: Question[]; studies: Study[];
   receipts: Receipt[]; knowledge: Knowledge[]; attachments: Attachment[];
   delivery?: { view: string; state: string; id: string; at: number; channel: Topic; message?: number };
 };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
-  { current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
+  { onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
 export type Bar = { t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
+export type Collection = {
+  source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";
+  selected_symbols:string[];retention_days:number|null;
+  backfill_tasks:{id:number;status:string;progress:number;symbols:string[];start?:number;end?:number;
+    created_at?:number;updated_at?:number;results:{symbol:string;kline_count:number;missing_minutes:number;status:string}[]}[];
+  coverage:{product:string;symbol:string;venue_symbol:string;selected:boolean|null;requested:number;
+    closed:number|null;missing:number|null;last_close:number|null;available_at:number|null}[];
+};
 export type Observation = {
+  collection?:Collection|null;
+  later_evidence?:Observation|null;
+  original_as_of?:number;
+  origin?:string;
+  unavailable?:Record<string,string>;
   id: string; as_of: number; fetched_at: number; scope: MarketContext;
+  discovery?: Discovery | null;
   portfolio: { status: string; accounts: {id: number}[]; blockers: string[]; positions?: unknown[]; orders?: unknown[] } & Record<string, unknown>;
-  instruments: {product: Product; closed: number; requested: number; gaps: number; missing: Source[];
+  instruments: {product: Product; quote?:PublicQuote;
+    backfill?:{source:string;venue:string;symbol:string;interval:number;start:number;end_exclusive:number;
+      added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
     data: Partial<Record<Exclude<Source, "bars">, unknown[]>> & { bars?: Bar[] }; error?: string; fx: unknown; units: unknown }[];
 };
 export type AgentChoice = { id: string; name: string; model?: ModelSelection };
-export type Desk = { agents: AgentChoice[]; models: ModelSelection[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: {agent: string; model?: ModelSelection; reviewer?: ModelSelection} };
+export type InvestmentDefaults = { agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
+export type Efficiency = {
+  requests:number; reported:number; input:number; output:number; cached:number|null; failures:number; completed:number;
+  median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;
+  groups:{source:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
+  opportunities:string[];
+};
+export type Desk = { settingsError?:string; agents: AgentChoice[]; models: ModelSelection[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };

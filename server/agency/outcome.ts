@@ -7,11 +7,11 @@ function observed(b:Bar, cutoff:number, width:number) {
 }
 
 /** A change in a quoted price can test a claim. It is never an account return. */
-export function mature(ledger:Ledger, v:Report, next:Observation):Outcome|undefined {
+export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:number):Outcome|undefined {
   if (!v.snapshot || v.scenario || v.withdrawn || (v.outcome && v.outcome.status!=="INCOMPLETE")) return;
   const c=v.next, now=next.as_of, width=next.scope.interval;
   // Wake times are milliseconds. Market evidence uses UTC seconds.
-  const due=Math.min(c.kind==="time" ? c.at??Infinity : Infinity, c.deadline??Infinity)/1000;
+  const due=Math.min(c.kind==="time" ? c.at??Infinity : Infinity, c.deadline??Infinity, c.kind==="condition" && matchedAt?matchedAt*1000:Infinity)/1000;
   if (now<due && c.kind!=="bar" && c.kind!=="price") return;
   const prior=ledger.read<Observation>(v.snapshot);
   if (prior.scope.pool!==next.scope.pool || prior.scope.interval!==width || !prior.scope.include.includes("bars")) return;
@@ -56,7 +56,9 @@ export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) 
   const replays=new Set(m.work.filter(w=>w.revisit).map(w=>w.id));
   for (const v of m.views) {
     if (replays.has(v.work)) continue;
-    const outcome=mature(ledger,v,observation);
+    const matchedAt=m.work.find(w=>w.original===v.id && w.hit && w.wake?.kind==="condition" &&
+      JSON.stringify(w.wake)===JSON.stringify(v.next))?.hit?.close_at;
+    const outcome=mature(ledger,v,observation,matchedAt);
     if (!outcome) continue;
     v.outcome=outcome;
     // A delayed candle may complete a later snapshot. Ask once, only with a complete window.

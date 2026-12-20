@@ -4,6 +4,7 @@ import type { ResolvedSender } from "../../shared/wire.ts";
 import { withoutAttachmentTags } from "../bot-api.ts";
 import { readFile } from "node:fs/promises";
 import type { Incoming } from "../agency/index.ts";
+import type { Repairs } from "../agency/repair.ts";
 import { deleteAttachment } from "../attachments.ts";
 import { queuedChannelMessage } from "../channel-queue.ts";
 import type { DirectSendInput, DirectSendReceipt } from "../direct-send.ts";
@@ -20,7 +21,8 @@ import type { Account, Delivery } from "../telegram-store.ts";
 type Chat = Account["chats"][number];
 export interface TelegramTasks {
   store: Store;
-  mandate?(input:Incoming):Promise<{text:string;reference?:string}|undefined>;
+  repair?: Pick<Repairs,"receive">;
+  mandate?(input:Incoming):Promise<{text:string;reference?:string;chart?:string}|undefined>;
   claim(): () => void;
   workspace?(target: TelegramTarget, group: boolean, symbol?: string, recordRef?: string): Promise<{ text: string; href?: string; risk?: boolean } | undefined>;
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
@@ -36,15 +38,14 @@ function tradeLinks(web:string,ref?:string):TelegramButtons|undefined {
   if(link.protocol!=="https:")return;
   if(ref){
     link.hash=ref;
-    return [[{text:"查看本次记录",url:link.href}]];
+    return [[{text:ref.startsWith("home?")?"查看同一行情图":"查看本次记录",url:link.href}]];
   }
   return [[{text:"行情与资金",url:link.href},{text:"决策记录",url:link.href+"#records"},{text:"研究室",url:link.href+"#lab"}]];
 }
 
-function decisionList(web: string, q: string, buttons: TelegramButtons) {
+function decisionList(web: string, q: string, buttons: TelegramButtons, line: string) {
   const link = new URL("/trade", web);
   link.hash = q ? "records?" + new URLSearchParams({ q }) : "records";
-  const line = q ? "决策记录 · 搜索「" + q + "」" : "决策记录 · 逐版查看当时的行情、资金、判断、风控与回执。";
   if (link.protocol !== "https:") return line + "\n" + link.href;
   buttons.push([{ text: "查看决策记录", url: link.href }]);
   return line;
@@ -52,8 +53,9 @@ function decisionList(web: string, q: string, buttons: TelegramButtons) {
 
 function help(group: boolean, investment: boolean) {
   return ["直接发消息、图片或文件，回复消息可接着聊。",
-    ...(investment ? ["/trade 交易观察 · /cases 本会话投资委托 · 回复判断可追问或修订",
-      "/records 决策记录 · /records BTC 按品种、结论或编号搜索"] : ["回复来信可纠正或补充。"]),
+    ...(investment ? ["/trade BTCUSDT 1h 只查行情 · /trade 研究 BTCUSDT 的风险 交给投资负责人",
+      "/cases 本会话委托 · 回复判断可追问或修订",
+      "/records BTC 查看本会话最近 3 条判断，可按品种、结论或编号搜索"] : ["回复来信可纠正或补充。"]),
     "/status 进度 · /stop 停止 · /retry 重试 · /notify 通知",
     "/redeliver 补发上次投递失败的结果",
     "/threads 接续会话 · /new 新会话 · /unlink 解绑",
@@ -101,7 +103,8 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       chat.entryId = account.deliveries.find(r => sameTelegramChat(chat, r) && r.kind === "notice" && r.telegramId)?.telegramId;
     }
     if (!target || target.threadId !== chat.target?.threadId) {
-      account.deliveries = account.deliveries.filter(row => !sameTelegramChat(chat, row));
+      account.deliveries = account.deliveries.filter(row => !sameTelegramChat(chat, row) ||
+        row.recordRef?.startsWith("repair/") || row.recordRef?.startsWith("repair-result/"));
       chat.since = Date.now();
       delete chat.latestAt;
     }
@@ -157,6 +160,15 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     }
   }
 
+  async function records(account: Account, chat: Chat, sendId: string, q: string, buttons: TelegramButtons) {
+    if (!canTrade(account, chat)) return "请在主 Bot 私聊或已绑定的群里查看决策记录。";
+    const result = await deps.mandate?.({
+      event: sendId, text: "/records " + q,
+      channel: { account: account.id, chat: chat.chatId, topic: chat.topicId, title: chat.title },
+    });
+    return decisionList(account.web, q, buttons, result?.text ?? "当前无法读取投资判断，请在 Web 查看。");
+  }
+
   async function command(account: Account, chat: Chat, message: TelegramMessage, cmd: string, args: string[], sender: ResolvedSender, sendId: string, buttons: TelegramButtons) {
     const target = chat.target!;
     const { agentId, roomId, threadId } = target;
@@ -170,10 +182,10 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       return [label, state].join("\n");
     };
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group, canTrade(account, chat));
-    if (cmd === "records") return canTrade(account, chat)
-      ? decisionList(account.web, args.join(" "), buttons) : "请在主 Bot 私聊或已绑定的群里查看决策记录。";
+    if (cmd === "records") return records(account, chat, sendId, args.join(" "), buttons);
     if (cmd === "status" || cmd === "redeliver") {
-      const results = account.deliveries.filter(row => deliveredTo(chat, row) && (row.kind === "text" || row.kind === "file"));
+      const results = account.deliveries.filter(row => deliveredTo(chat, row) && (row.kind === "text" || row.kind === "file") ||
+        !chat.group && sameTelegramChat(chat,row) && (row.recordRef?.startsWith("repair/") || row.recordRef?.startsWith("repair-result/")));
       const failed = results.filter(row => row.status === "failed");
       const unknown = results.filter(row => row.status === "unknown").length;
       if (cmd === "redeliver") {
@@ -343,6 +355,34 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     const group = message.chat.type !== "private";
     // 群中只有主 Bot 接收指令，成员 Bot 负责自己的私聊和团队内发言。
     if (group && account.managedBy) return;
+    // 请示与投资引用互不通用。同意要落在大总管原消息上，编辑消息和失效按钮不得触发新任务。
+    const original=query?.message??message.reply_to_message;
+    const repairRow=original && account.deliveries.findLast(row=>row.recordRef?.startsWith("repair/") &&
+      row.telegramId===original.message_id && row.chatId===message.chat.id && !row.topicId && row.status==="sent");
+    if(query?.data.startsWith("repair:") || repairRow) {
+      const chat=account.chats.find(c=>!c.group && c.chatId===message.chat.id && !c.topicId);
+      const id=repairRow?.recordRef?.slice(7);
+      const line=message.text?.trim();
+      const choice=query?query.data.split(":")[2]:line==="修复" || line==="同意" || line==="修复并部署"?"approve":
+        line==="暂缓"?"defer":line==="拒绝"?"reject":"details";
+      if(!deps.repair || !chat || !id || !original || account.managedBy || !account.enabled || update.edited_message ||
+        !store.bot(account.agentId)?.chiefOfStaff ||
+        message.from.id!==account.ownerId || message.chat.id!==account.ownerId || original.from?.id!==account.id ||
+        query && query.data!=="repair:"+id+":"+choice ||
+        (choice!=="approve" && choice!=="defer" && choice!=="details" && choice!=="reject")){
+        if(query)await api.answer(query.id,"请示已失效，请核对原消息。").catch(()=>{});
+        return;
+      }
+      const release=deps.claim();
+      try {
+        const response=deps.repair.receive({id,action:choice,owner:message.from.id,message:original.message_id,
+          via:query?"button":"reply",replyMessage:query?undefined:message.message_id,answer:query?choice:line,
+          channel:{account:account.id,chat:chat.chatId,title:chat.title},event:"tg-repair:"+account.id+":"+update.update_id,at:Date.now()});
+        if(query)await api.answer(query.id,choice==="details"?undefined:response.slice(0,180)).catch(()=>{});
+        if(!query || choice==="details")out.note(account,chat,"repair-answer-"+update.update_id,response);
+      } finally { release(); }
+      return;
+    }
     if (query) {
       const chat = account.chats.find(c => c.chatId === message.chat.id &&
         c.topicId === (message.is_topic_message ? message.message_thread_id : undefined));
@@ -405,12 +445,12 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         if (cmd === "trade" || cmd === "ask") line = text.slice(match![0].length).trim();
         if (cmd === "records") {
           const buttons: TelegramButtons = [];
-          const body = decisionList(account.web, text.slice(match![0].length).trim(), buttons);
+          const body = await records(account, chat, sendId, text.slice(match![0].length).trim(), buttons);
           say(body, buttons.length ? buttons : undefined);
           return;
         }
         if (cmd === "start" || cmd === "help" || cmd === "agents" || (!line && !replyId)) {
-          say("交易观察 · 不下单\n发送「/trade 研究 BTCUSDT 的风险」。\n/cases 查看本会话委托，/records BTC 搜索决策记录。回复原判断可追问、修订或暂停。", tradeLinks(account.web));
+          say("交易观察 · 不下单\n/trade BTCUSDT 1h 直接看行情，不调用 AI\n/trade 研究 BTCUSDT 的风险 交给投资负责人\n/cases 查看本会话委托\n/records BTC 查最近三条判断\n回复原判断可追问、修订或暂停。", tradeLinks(account.web));
           return;
         }
         if (!mandateRef && !/^\/|^我的委托$/.test(line)) line = "投资 " + line;
@@ -427,7 +467,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
         const result = await deps.mandate?.({event: sendId, reference: mandateRef, quoted: replyId, text: line, file,
           channel: {account: account.id, chat: chat.chatId, topic: chat.topicId, title: chat.title}});
         if (result) {
-          const notice = say(result.text, tradeLinks(account.web, result.reference));
+          const notice = say(result.text, tradeLinks(account.web, result.chart ?? result.reference));
           if (notice && result.reference) notice.recordRef = "mandate/" + result.reference;
           save();
           return;

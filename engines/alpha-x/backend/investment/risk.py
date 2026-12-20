@@ -6,6 +6,14 @@ from services.trading_plans.portfolio_risk import available_entry_margin, check_
 from services.trading_risk_policy import RiskLimits, runtime_policy
 
 
+_CONFLICTS = {
+    "CASH_RESERVE_DEFICIT", "CASH_RESERVE_CONFLICT", "CASH_AFTER_COSTS", "ENTRY_MARGIN_LIMIT",
+    "ACCOUNT_GROSS_EXPOSURE_LIMIT", "ACCOUNT_MARGIN_LIMIT", "ACCOUNT_STOP_RISK_LIMIT",
+    "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "AI_OR_ACCOUNT_LOSS_LIMIT", "STOP_DIRECTION_OR_DISTANCE_INVALID",
+    "DIFFERENT_VENUE", "TARGET_OUTSIDE_OWNER_LIST",
+}
+
+
 def _position_legs(account, product):
     long = short = D(0)
     for row in account["positions"]:
@@ -29,7 +37,10 @@ def assess(snapshot, request):
     blockers = list(account.get("blockers", []))
     if account["status"] != "AVAILABLE":
         blockers.append("CAPITAL_" + account["status"])
-    if account.get("balance_observed_at") and not 0 <= now - account["balance_observed_at"] <= 120:
+    balance_at = account.get("balance_observed_at")
+    if account["status"] == "AVAILABLE" and not balance_at:
+        blockers.append("CAPITAL_INCOMPLETE")
+    if balance_at and not 0 <= now - balance_at <= 120:
         blockers.append("CAPITAL_STALE")
     if request.expires_at is not None and request.expires_at <= now:
         blockers.append("INTENT_EXPIRED")
@@ -40,9 +51,9 @@ def assess(snapshot, request):
     if account["status"] == "AVAILABLE" and (account.get("positions") is None or account.get("orders") is None):
         blockers.append("EXPOSURE_READ_INCOMPLETE")
     # No cash verdict or headroom estimate without a complete, current balance.
-    capital_known = account["status"] == "AVAILABLE" and "CAPITAL_STALE" not in blockers and all(
+    capital_known = account["status"] == "AVAILABLE" and balance_at and "CAPITAL_STALE" not in blockers and all(
         account.get("venue_reported_" + field) is not None for field in ("equity", "available", "margin"))
-    if not capital_known and account["status"] == "AVAILABLE" and "CAPITAL_STALE" not in blockers:
+    if not capital_known and balance_at and account["status"] == "AVAILABLE" and "CAPITAL_STALE" not in blockers:
         blockers.append("CAPITAL_INCOMPLETE")
     equity = D(account.get("venue_reported_equity") or "0")
     available = D(account.get("venue_reported_available") or "0")
@@ -58,22 +69,34 @@ def assess(snapshot, request):
     report = dict(mode="OBSERVATION", snapshot_id=snapshot["id"], at=now, pool=account["pool"],
         actual_status=account["status"], actual_equity_usd=account.get("venue_reported_equity"),
         available_usd=account.get("venue_reported_available"), initial_margin_usd=account.get("venue_reported_margin"),
-        reserve_usd=str(reserve) if equity>0 else None, headroom_usd=str(room) if capital_known and equity>0 else None,
+        reserve_usd=str(reserve) if capital_known and equity>0 else None,
+        headroom_usd=str(room) if capital_known and equity>0 else None,
         reserve_fraction=request.reserve, reserve_min_usd=request.reserve_usd,
         cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
-        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None)
-    if not request.targets:
-        report["status"] = "NO_INTENT"
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/2",
+        valid_until=None, expires_at=request.expires_at)
+    deadlines = [balance_at + 120] if capital_known else []
+    if request.expires_at:
+        deadlines.append(request.expires_at - 1)
+
+    def finish(status):
+        report["status"] = status
+        report["blockers"] = list(dict.fromkeys(blockers))
+        report["conflicts"] = [code for code in report["blockers"] if code in _CONFLICTS]
+        report["missing"] = [code for code in report["blockers"] if code not in _CONFLICTS]
+        if capital_known and (not request.targets or request.expires_at and not report["missing"]):
+            report["valid_until"] = min(deadlines)
         return report
+
+    if not request.targets:
+        return finish("NO_INTENT")
     if request.expires_at is None:
         blockers.append("INTENT_EXPIRY_REQUIRED")
     products = {x["product"]["id"]: x for x in snapshot["instruments"]}
     cost_rate = None
-    if scope.get("feeBps") is None or scope.get("slippageBps") is None:
-        blockers.append("COSTS_INCOMPLETE")
-    else:
+    if scope.get("feeBps") is not None and scope.get("slippageBps") is not None:
         cost_rate = (D(str(scope["feeBps"])) + D(str(scope["slippageBps"]))) / 10000
     reservations = []
     used = set()
@@ -89,7 +112,8 @@ def assess(snapshot, request):
                       max_risk_fraction=target.max_risk, exit=target.exit, quantity_delta=None,
                       actual_quantity=None, long_quantity=None, short_quantity=None, gross_quantity=None,
                       trade_side=None, turnover_usd=None, estimated_trade_cost_usd=None,
-                      stress_up_20_usd=None, stress_down_20_usd=None, incremental_margin_usd=None)
+                      stress_up_20_usd=None, stress_down_20_usd=None, incremental_margin_usd=None,
+                      holding_cost_usd=None, holding_cost_basis="FUNDING_SETTLEMENT_UNVERIFIED")
         report["adjustments"].append(result)
         if product["venue"] != account.get("venue"):
             blockers.append("DIFFERENT_VENUE")
@@ -105,14 +129,18 @@ def assess(snapshot, request):
         outstanding = account.get("orders") is None or "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" in blockers or any(
             row.get("venue", account["venue"]) == product["venue"] and row["venue_symbol"] == product["symbol"]
             for row in account["orders"])
-        if not bars or not 0 <= now - bars[-1]["close_at"] <= scope["interval"] + 120:
+        if (not bars or bars[-1].get("available_at") is None
+                or not bars[-1]["close_at"] <= bars[-1]["available_at"] <= snapshot["as_of"]
+                or not 0 <= now - bars[-1]["close_at"] <= scope["interval"] + 120):
             blockers.append("PRICE_MISSING_OR_STALE")
             continue
-        if not fx.get("quote_to_usd") or not fx.get("observed_at") or not 0 <= now - fx["observed_at"] <= 120:
+        if (not fx.get("quote_to_usd") or not fx.get("observed_at") or fx["observed_at"] > snapshot["as_of"]
+                or not 0 <= now - fx["observed_at"] <= 120):
             blockers.append("FX_MISSING_OR_STALE")
             continue
         if equity <= 0:
             continue
+        deadlines.extend((bars[-1]["close_at"] + scope["interval"] + 120, fx["observed_at"] + 120))
         price = D(str(bars[-1]["c"]))
         rate = D(str(fx["quote_to_usd"]))
         multiplier = D(str(product.get("multiplier") or 0))
@@ -122,6 +150,12 @@ def assess(snapshot, request):
         unit = multiplier*rate
         notional = equity * D(str(target.weight))
         size = notional / (price*unit)
+        if scope.get("target_products") is not None and target.product not in scope["target_products"]:
+            # A removed asset may still be reduced or closed, never enlarged or reversed.
+            if size * held < 0 or abs(size) > abs(held):
+                blockers.append("TARGET_OUTSIDE_OWNER_LIST")
+        if size == 0:
+            result.update(holding_cost_usd="0", holding_cost_basis="NO_TARGET_EXPOSURE")
         proposed_margin = abs(notional)/policy.leverage_cap
         result.update(price=str(price), quote=product["currency"], estimate_quantity=str(size),
                       notional_usd=str(notional), estimated_margin_usd=str(proposed_margin),
@@ -134,9 +168,12 @@ def assess(snapshot, request):
         # Never credit a future margin release. On a reversal, reserve the whole new leg.
         added = abs(size) if size * held < 0 else max(D(0), abs(size) - abs(held))
         incremental = added * price * unit / policy.leverage_cap
+        if turnover and cost_rate is None:
+            blockers.append("COSTS_INCOMPLETE")
+        cost = D(0) if not turnover else turnover * cost_rate if cost_rate is not None else None
         result.update(quantity_delta=str(delta), trade_side="BUY" if delta > 0 else "SELL" if delta < 0 else "NONE",
                       turnover_usd=str(turnover), incremental_margin_usd=str(incremental),
-                      estimated_trade_cost_usd=str(turnover * cost_rate) if cost_rate is not None else None)
+                      estimated_trade_cost_usd=str(cost) if cost is not None else None)
         if target.weight != 0 and (not target.stop or target.max_risk is None or not target.exit.strip()):
             blockers.append("LOSS_BOUND_OR_EXIT_MISSING")
             continue
@@ -167,7 +204,5 @@ def assess(snapshot, request):
         report["estimated_entry_cost_usd"] = str(expense)
         if expense + sum(D(row["incremental_margin_usd"]) for row in report["adjustments"]) > cash:
             blockers.append("CASH_AFTER_COSTS")
-    report["blockers"] = list(dict.fromkeys(blockers))
-    report["status"] = "RECONSIDER" if blockers else "OBSERVATION_WITHIN_LIMITS"
     report["precision"] = "ESTIMATE_ONLY"
-    return report
+    return finish("RECONSIDER" if blockers else "OBSERVATION_WITHIN_LIMITS")

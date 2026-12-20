@@ -1,0 +1,307 @@
+import { createHash } from "node:crypto";
+import type { Discovery, Holding, Intelligence, Mandate, Observation, ResearchSkill, Risk, Study, Work } from "../../shared/agency.ts";
+import { householdReserve } from "../life/commitments.ts";
+import type { Host, NativeRequest } from "./host.ts";
+import { current, enqueue, id, receipt, type Ledger } from "./ledger.ts";
+import { recordUsage, triggerOf } from "./efficiency.ts";
+import type { Job } from "./reasoning.ts";
+
+export const ready=(m:Mandate,w:Work)=>m.status==="active" && w.state==="running" && current(m).version===w.revision;
+export const fingerprint=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+export const shortError=(e:unknown)=>e instanceof Error && !(e instanceof SyntaxError) && /[一-龥]|^professional_/.test(e.message)
+  ?e.message.slice(0,240):"未能核对这次结果，请查看原件";
+
+export function researchJobs(ledger:Ledger,host:Host) {
+  function funds(m:Mandate,w:Work) {
+    const minimum=householdReserve(m,ledger.all(),Date.now());
+    if(w.scenario)minimum.reserve=Math.max(minimum.reserve,w.scenario.reserve);
+    return minimum;
+  }
+  async function tool<T>(m:Mandate,w:Work,name:string,args:object,snapshot?:string) {
+    if(!m.owner || m.domain!=="investment")throw new Error("需要已绑定的投资账户");
+    const input=ledger.artifact({...args,...(snapshot?{snapshot}:{})});
+    const completed=m.receipts.findLast(r=>r.work===w.id && r.kind==="tool" && r.action===name && r.input===input && r.status==="returned");
+    if(completed?.result && w.stage && name!=="risk" &&
+      (name!=="program" || ledger.read<{status:string}>(completed.result).status==="COMPLETED")){
+      receipt(m,w,{kind:"tool",action:name,status:"reused",input,result:completed.result});
+      return ledger.read<T>(completed.result);
+    }
+    const row=receipt(m,w,{kind:"tool",action:name,status:"requested",input});
+    ledger.save(m);
+    try {
+      const result=await host.tool<T>(m.owner,name,snapshot?{...args,snapshot:ledger.read(snapshot)}:args);
+      row.result=ledger.artifact(result);row.status="returned";
+      return result;
+    } catch(e) {
+      row.status="unavailable";
+      throw new Error("投资工具未能交付 · "+name+" · "+shortError(e));
+    } finally {
+      row.elapsedMs=Date.now()-row.at;ledger.save(m);
+    }
+  }
+
+  // A supplement is evidence only. A new exposure always uses the owner's
+  // original pool and verified account snapshot, never a synthetic balance.
+  function riskInput(w:Work,targets:Holding[]) {
+    const initial=ledger.read<Observation>(w.snapshot!);
+    const missing=targets.filter(t=>!initial.scope.products.includes(t.product));
+    if(!missing.length)return w.snapshot!;
+    const instruments=[...initial.instruments];
+    for(const t of missing){
+      const supplement=w.evidence?.map(hash=>ledger.read<Observation & {origin?:string}>(hash))
+        .find(o=>o.origin===initial.id && o.as_of===initial.as_of && o.scope.interval===initial.scope.interval &&
+          o.instruments.some(i=>i.product.id===t.product));
+      const item=supplement?.instruments.find(i=>i.product.id===t.product);
+      if(!item || !w.targetMarkets?.includes(item.product.market) ||
+        w.requestScope?.products.length && !w.requestScope.products.includes(t.product))
+        throw new Error("目标缺少本资金池同周期、同截止时间的可核对证据");
+      instruments.push(item);
+    }
+    const composite={...initial,instruments,base_snapshot:initial.id,evidence:w.evidence,
+      scope:{...initial.scope,products:instruments.map(i=>i.product.id)}};
+    return ledger.artifact({...composite,id:fingerprint(composite)});
+  }
+  async function assess(m:Mandate,w:Work,targets:Holding[],expiresAt?:number) {
+    const parent=w.parent?m.work.find(a=>a.id===w.parent)!:w;
+    const key=riskInput(parent,targets);
+    const settings={...funds(m,parent),targets,expires_at:expiresAt && Math.floor(expiresAt/1000)};
+    const input=ledger.artifact({...settings,snapshot:key});
+    const prior=m.receipts.findLast(r=>r.action==="risk" && r.input===input && r.status==="returned" &&
+      (r.work===parent.id || m.work.some(a=>a.id===r.work && a.parent===parent.id && a.state==="done")));
+    if(prior?.result){
+      const value=ledger.read<Risk>(prior.result);
+      if(value.version==="portfolio/2" && value.valid_until && value.valid_until*1000>Date.now()){
+        receipt(m,w,{kind:"tool",action:"risk",status:"reused",input,result:prior.result,ref:prior.work});
+        return value;
+      }
+    }
+    if(key!==parent.snapshot)receipt(m,w,{kind:"tool",action:"合并同一时点的目标证据",status:"read",result:key});
+    return tool<Risk>(m,w,"risk",settings,key);
+  }
+
+  function skills(m:Mandate) {
+    const pool=current(m).profile.market?.pool;
+    return ledger.all().filter(a=>a.owner===m.owner && a.domain===m.domain && current(a).profile.market?.pool===pool)
+      .flatMap(a=>(a.skills??[]).map(skill=>({skill,owner:a})));
+  }
+  function handoff(m:Mandate,parent:Work,jobs:Job[],shown:Record<string,unknown>) {
+    if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
+    const readyJobs=jobs.map(job=>{
+      const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
+      const task="question" in job?job.question:job.kind==="evidence"?job.purpose:
+        job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
+      const refs="refs" in job?job.refs:[];
+      if(refs.some(k=>!Object.hasOwn(shown,k)))throw new Error("交接资料需要引用实际已提供的证据");
+      let source=job.kind!=="intelligence" && "source" in job && job.source?m.work.find(a=>a.parent===parent.id && a.id===job.source &&
+        a.stage==="evidence" && a.state==="done")?.artifact:parent.snapshot;
+      if(!source)throw new Error("请使用已交付的补查工作编号");
+      if("sourceMode" in job && job.sourceMode==="later"){
+        const later=ledger.read<Observation>(source).later_evidence;
+        if(!job.source || !later || parent.revisit)throw new Error("原时点没有这份后到材料，请选择已完成的补查");
+        source=ledger.artifact(later);
+      }
+      const inputs={...job,...(refs.length?{evidence:Object.fromEntries(refs.map(k=>[k,shown[k]]))}:{})};
+      const event="job:"+parent.id+":"+fingerprint({job,source});
+      return {stage,task,inputs,event,source};
+    });
+    const ids=new Set<string>();
+    for(const item of readyJobs){
+      const old=m.work.find(a=>a.event===item.event);
+      if(old) {
+        if(!["done","blocked","cancelled","unknown"].includes(old.state))ids.add(old.id);
+        else receipt(m,parent,{kind:"tool",action:"这项工作已有回执，请使用原件或补查缺项",status:"reused",ref:old.id,result:old.artifact});
+        continue;
+      }
+      const child=enqueue(m,item.event,item.task,{parent:parent.id,stage:item.stage,inputs:item.inputs,snapshot:item.source,
+        trigger:item.stage,question:parent.question,topic:parent.topic,tradeListRevision:parent.tradeListRevision});
+      ids.add(child.id);
+    }
+    parent.dependencies=[...ids];
+
+    if(!ids.size && m.receipts.filter(r=>r.work===parent.id && r.status==="reused" && r.ref &&
+      readyJobs.some(item=>m.work.find(a=>a.event===item.event)?.id===r.ref)).length>readyJobs.length)
+      throw new Error("未增加新信息，已停止重复请求同一工作");
+    parent.state=ids.size?"waiting":"ready";
+    ledger.save(m);
+  }
+  function settle(m:Mandate,w:Work) {
+    const parent=m.work.find(row=>row.id===w.parent);
+    if(!parent || parent.state!=="waiting" || !(parent.dependencies?.includes(w.id) || parent.dependency===w.id))return;
+    receipt(m,parent,{kind:"event",action:w.problem??"收到工作成果",status:w.state==="done"?"received":w.state,ref:w.id,result:w.artifact});
+    const pending=(parent.dependencies??[parent.dependency]).some(key=>m.work.some(a=>a.id===key &&
+      ["waiting","ready","running"].includes(a.state)));
+    if(!pending){parent.state="ready";delete parent.dependencies;delete parent.dependency;}
+  }
+  async function native(m:Mandate,w:Work,parent:Work,job:Extract<Job,{kind:"delegate"|"cli"}>) {
+    if(!host.native || parent.once || parent.revisit || parent.scenario)throw new Error("本次范围未启用外部交接");
+    const agent=current(m).profile.agent;
+    const executor=job.kind==="cli"?agent:job.agent;
+    if(job.kind==="delegate" && (agent===executor || !host.agents().some(a=>a.id===executor && a.model)))
+      throw new Error("该协作者没有可用的独立推理 API，保留原有选择");
+    const r=m.receipts.find(a=>a.work===w.id && a.kind==="model")??
+      receipt(m,w,{kind:"model",action:w.task,status:"requested",source:job.kind==="cli"?"cli":"api",
+        trigger:triggerOf(w),input:ledger.artifact(w.inputs)});
+    const req:NativeRequest={id:w.id,agent,executor,kind:job.kind,title:w.task.slice(0,100),text:w.task+"\n交付要求："+job.criteria,
+      data:w.inputs?.evidence as object|undefined,attribution:{mandate:m.id,work:w.id,parent:w.parent,
+        question:w.question,event:w.event,trigger:triggerOf(w),receipt:r.id},
+      ...(job.kind==="cli"?{difficulty:job.difficulty,engine:job.engine}:{})};
+    ledger.save(m);
+    let output;
+    try { output=await host.native(req,w.native); }
+    catch(e){r.status="unavailable";r.usageStatus="unavailable";throw e;}
+    w.native=output.job;
+    const {status,selection,runId}=output.job;
+    r.request=runId??output.job.taskId;r.model=selection;
+    if(status==="accepted" || status==="running"){
+      if(ready(m,w))w.state="waiting";
+      return;
+    }
+    recordUsage(r,output.usage,r.at);
+    if(output.usageStatus)r.usageStatus=output.usageStatus;
+    r.status=status==="done"?"received":status;
+    w.artifact=r.result=ledger.artifact(output);
+    if(!ready(m,w))return;
+    if(status==="unknown"){w.state="unknown";w.problem=output.error;return;}
+    if(status==="failed")throw new Error(output.error??"交办未完成，原件已保留");
+  }
+
+  async function calculation(m:Mandate,w:Work,parent:Work,job:Extract<Job,{kind:"study"|"program"|"skill"}>) {
+    const observation=ledger.read<Observation>(w.snapshot!);
+    if(parent.once && !observation.instruments.some(i=>i.data.bars?.length &&
+        (job.kind!=="study" || i.product.id===job.product)))
+      throw new Error("本次观察没有已采集的历史样本，略过此项实验");
+    if(job.kind==="study") {
+      if(!observation.scope.products.includes(job.product) || !observation.scope.include.includes("bars"))
+        throw new Error("请先按原始时点补查该产品行情");
+      const result=await tool<Study>(m,w,"study",job,w.snapshot);
+      if(!ready(m,w))return;
+      const prior=ledger.all().filter(a=>a.owner===m.owner).flatMap(a=>a.studies)
+        .filter(s=>s.work!==w.id && s.product.id===result.product.id && s.sample_bounds && result.sample_bounds &&
+          s.sample_bounds[0]<result.sample_bounds[1] && result.sample_bounds[0]<s.sample_bounds[1]);
+      const study={...result,id:id(),questionId:w.question??parent.id,at:Date.now(),work:w.id,parent:parent.id,
+        attempts:prior.length+1,overlapping:prior.length>0};
+      const q=m.questions.find(row=>row.id===w.question);
+      if(q)q.study=study.id;
+      m.studies.push(study);w.artifact=ledger.artifact(study);
+      return;
+    }
+    const registry=skills(m);
+    const prior=job.kind==="skill"?registry.find(({skill:s})=>s.name===job.name && s.version===job.version && s.status==="available"):undefined;
+    const code=job.kind==="program"?job.code:prior?.skill.code;
+    if(!code)throw new Error("此版本尚无成功样本或已停用，请重新取得可复算方法");
+    const format=JSON.stringify([observation.scope.interval,observation.scope.include.slice().sort(),
+      observation.instruments.map(i=>[i.product.market,i.product.kind,i.product.currency])]);
+    if(prior && prior.skill.format!==format)throw new Error("技能的市场、周期或字段与成功样本不同，需先适配");
+    const result=await tool<{status:string;error?:string;code_hash:string;dataset_hash:string;runtime?:object;result?:object;nonfinite_values?:number}>(m,w,"program",{code,question:job.question},w.snapshot);
+    w.artifact=ledger.artifact(result);
+    if(!ready(m,w))return;
+    const fields=Object.keys(result.result??{}).sort();
+    const signature=result.runtime?fingerprint(result.runtime):undefined;
+    const matches=(!prior?.skill.outputFields || JSON.stringify(prior.skill.outputFields)===JSON.stringify(fields)) &&
+      (!prior?.skill.runtime || signature===prior.skill.runtime);
+    const ok=result.status==="COMPLETED" && fields.length>0 && matches && !result.nonfinite_values;
+    const method=job.kind==="program"?job.saveAs:job;
+    if(method && !parent.once && !parent.revisit && !parent.scenario) {
+      host.recordSkill?.({agent:current(m).profile.agent,work:w.id,start:w.at,hash:result.code_hash,input:result.dataset_hash,
+        name:method.name+"@"+method.version,error:ok?undefined:result.error??"输出口径或运行环境需要重新核对"});
+    }
+    if(prior && !parent.once && !parent.revisit && !parent.scenario) {
+      if(ok)prior.skill.usage++;
+      else if(result.status!=="UNAVAILABLE"){
+        prior.skill.status="suspended";prior.skill.lastFailure=result.error??"输出口径或运行环境变化，需要新版本";
+      }
+      receipt(m,w,{kind:"tool",action:prior.skill.name,status:ok?"reused":result.status,ref:prior.skill.work,result:w.artifact});
+      if(prior.owner!==m)ledger.save(prior.owner);
+    }
+    if(!ok && !prior && result.status==="COMPLETED") {
+      receipt(m,w,{kind:"event",action:"存有缺失或非有限结果，本次仅供探索，不登记为可复用技能",status:"recorded"});
+      return;
+    }
+    if(!ok)throw new Error("研究未产出可复用的结果 · "+(result.error??prior?.skill.lastFailure??result.status));
+    if(job.kind!=="program" || !job.saveAs || parent.revisit || parent.scenario || parent.once)return;
+    const {name,version,applies}=job.saveAs;
+    if(registry.some(({skill})=>skill.name===name && skill.version===version)){
+      receipt(m,w,{kind:"event",action:"保留已有版本，同名新脚本需另取版本号",status:"unchanged"});return;
+    }
+    const skill:ResearchSkill={name,version,question:job.question,source:result.code_hash,status:"available",work:w.id,usage:0,
+      at:Date.now(),params:{applies},outputFields:fields,runtime:signature,code,format,sample:w.artifact,dependsOn:"program/1"};
+    for(const row of registry)if(row.skill.name===name && row.skill.status==="available"){
+      row.skill.status="superseded";
+      if(row.owner!==m)ledger.save(row.owner);
+    }
+    (m.skills??=[]).push(skill);
+    receipt(m,w,{kind:"event",action:"保存已运行的方法 · "+name,status:"recorded",ref:version,result:w.artifact});
+  }
+
+  async function intelligence(m:Mandate,w:Work,parent:Work,job:Extract<Job,{kind:"intelligence"}>){
+    const scope=ledger.read<Observation>(w.snapshot!);
+    if(!scope.scope.include.includes("news"))throw new Error("委托未选择新闻来源");
+    const prior=m.work.filter(a=>a.stage==="intelligence" && a.artifact && a.state==="done");
+    const page=job.source?prior.find(a=>a.parent===parent.id && a.id===job.source && a.inputs?.query===job.query):undefined;
+    if(job.source && !page)throw new Error("原情报批次未找到，不能用当前资料翻旧页");
+    const cutoff=page?ledger.read<Intelligence>(page.artifact!).as_of:parent.revisit?scope.as_of:undefined;
+    const report=await tool<Intelligence>(m,w,"intelligence",{query:job.query,offset:job.offset,as_of:cutoff});
+    const affected:NonNullable<Intelligence["affected"]>=[];
+    // Compare only versions actually seen by this mandate. A restarted RSS
+    // reader may have forgotten earlier sightings; the immutable ledger has not.
+    const history=prior.map(a=>({work:a,report:ledger.read<Intelligence>(a.artifact!)}));
+    const versions=history.flatMap(item=>item.report.items);
+    for(const item of report.items){
+      const matches=versions.filter(p=>p.story_id===item.story_id && p.first_seen_at<=report.as_of);
+      const same=matches.filter(p=>p.id===item.id);
+      if(same.length){
+        item.first_seen_at=Math.min(item.first_seen_at,...same.map(p=>p.first_seen_at));
+        item.available_at=Math.max(item.first_seen_at,item.published_at??0);
+      }
+      const earlier=matches.filter(p=>p.id!==item.id && p.available_at<item.available_at)
+        .sort((a,b)=>b.available_at-a.available_at)[0];
+      if(earlier){
+        item.supersedes??=earlier.id;
+        if(item.correction)item.correction_of??=earlier.id;
+      }
+    }
+    for(const {work:a,report:old} of history) {
+      for(const item of report.items) {
+        const previous=old.items.find(p=>p.id!==item.id && (p.story_id===item.story_id ||
+          p.id===item.correction_of || p.id===item.supersedes) && p.available_at<=item.available_at);
+        if(!previous)continue;
+        const view=m.views.find(v=>v.work===a.parent && v.uses.some(u=>u.ref===a.id));
+        affected.push({work:a.id,view:view?.id,from:previous.id,to:item.id});
+      }
+    }
+    w.artifact=ledger.artifact({...report,source_batch:report.id,id:fingerprint([report,affected]),affected,market_cutoff:scope.as_of,
+      later:report.items.filter(i=>i.available_at>scope.as_of).map(i=>i.id)});
+    if(!ready(m,w))return;
+    for(const link of affected)if(link.view && !parent.once && !parent.revisit && !parent.scenario){
+      const event="correction:"+link.view+":"+link.to;
+      if(!m.questions.some(q=>q.event===event))m.questions.push({event,id:id(),view:link.view,state:"investigating",
+        text:"原引用报道已更新，请核实它是否改变原判断。新情报工作 "+w.id,at:Date.now()});
+    }
+  }
+
+  async function run(m:Mandate,w:Work) {
+    const parent=m.work.find(row=>row.id===w.parent);
+    if(!parent || parent.state!=="waiting"){w.state="cancelled";return;}
+    const job=w.inputs as Job;
+    if(!job?.kind)throw new Error("原工作缺少可接续的工具参数，已保留原件");
+    if(job.kind==="delegate" || job.kind==="cli")await native(m,w,parent,job);
+    else if(job.kind==="intelligence")await intelligence(m,w,parent,job);
+    else if(job.kind==="measure")w.artifact=ledger.artifact(await assess(m,w,job.targets,job.expiresAt));
+    else if(job.kind==="study" || job.kind==="skill" || job.kind==="program")await calculation(m,w,parent,job);
+    else {
+      const obs=ledger.read<Observation>(w.snapshot!);
+      if(job.kind==="evidence"){
+        const evidence=await tool<Observation>(m,w,"evidence",{...job,as_of:obs.as_of},w.snapshot);
+        if(evidence.as_of!==obs.as_of)throw new Error("补查截止时点不一致，未用于判断");
+        w.artifact=ledger.artifact(evidence);
+        if(ready(m,w) && parent.state==="waiting" && !parent.evidence?.includes(w.artifact))(parent.evidence??=[]).push(w.artifact);
+      } else {
+        const after=obs.discovery?.coverage.after??Math.max(0,obs.as_of-obs.scope.interval*obs.scope.lookback);
+        w.artifact=ledger.artifact(await tool<Discovery>(m,w,"discover",{context:obs.scope,as_of:obs.as_of,after,query:job.query,offset:job.offset}));
+      }
+    }
+    if(ready(m,w)) {w.state="done";w.finished=Date.now();}
+  }
+  return {tool,funds,assess,handoff,settle,run,skills};
+}
+export type Jobs=ReturnType<typeof researchJobs>;

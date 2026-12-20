@@ -1,0 +1,123 @@
+import type { Condition, Mandate, MarketContext, Observation, Question, ResearchTopic, Work } from "../../shared/agency.ts";
+import { assetKey } from "../../shared/investment-scope.ts";
+import { enqueue, id, receipt } from "./ledger.ts";
+import { validWake, type Action, type Judgment } from "./reasoning.ts";
+
+type Plan=Extract<Action,{kind:"plan"|"report"}>;
+export const activeWork=(w:Work)=>!["cancelled","done","unknown"].includes(w.state);
+export function stopBranch(m:Mandate,w:Work,reason:string) {
+  if(!activeWork(w) || w.stage==="repair")return;
+  w.state="cancelled"; w.finished=Date.now();
+  receipt(m,w,{kind:"event",action:reason,status:"cancelled"});
+  for(const child of m.work.filter(c=>c.parent===w.id))stopBranch(m,child,reason);
+}
+
+export function rememberTopic(m:Mandate,t:ResearchTopic) {
+  const list=m.topics??=[];
+  const prior=list.findIndex(a=>a.id===t.id);
+  if(prior<0)list.push(t);
+  else list[prior]=t;
+  (m.topicHistory??=[]).push({...t});
+}
+
+// Validate the whole change set first. An unrelated pending question is never
+// implicitly answered just because the model saw it in the same context.
+export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation) {
+  const changes=new Map<string,Question>(), additions:Question[]=[], topics:ResearchTopic[]=[];
+  const historical=w.scenario || w.revisit;
+  const check=(refs:string[])=>{
+    if(refs.some(ref=>!known.has(ref)))throw new Error("计划引用的证据尚未调取");
+  };
+  for(const row of plan.changes) {
+    const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
+    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new Error("请只更新本次可见的未决问题");
+    check(row.refs);
+    if(row.state==="merged" && (!row.into || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
+        || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new Error("合并目标不明确");
+    const closed=["answered","abandoned","merged"].includes(row.state);
+    changes.set(q.id,{...q,state:row.state,reason:row.reason,refs:row.refs,mergedInto:row.state==="merged"?row.into:undefined,
+      disposition:closed?row.reason:undefined});
+  }
+  if(plan.kind==="report" && plan.disposition && w.question && !changes.has(w.question)) {
+    const q=m.questions.find(item=>item.id===w.question && !item.disposition);
+    if(q)changes.set(q.id,{...q,state:"answered",disposition:plan.disposition,reason:plan.disposition});
+  }
+  if(!historical) {
+    const texts=plan.kind==="plan"?plan.questions:plan.followup?[plan.followup]:[];
+    for(const text of texts)if(![...m.questions,...additions].some(q=>!q.disposition && q.text.trim()===text.trim()))
+      additions.push({id:id(),event:"plan:"+w.id,at:Date.now(),text,state:"investigating"});
+    for(const item of plan.topics) {
+      const asset=item.asset.trim().toUpperCase();
+      const old=m.topics?.find(t=>item.id?t.id===item.id:t.asset===asset && t.question===item.question);
+      if(item.id && !old)throw new Error("找不到原课题");
+      const restricted=w.tradeList?.length && !w.tradeList.includes(asset);
+      const specific=w.requestScope?.products;
+      const outside=!w.targetMarkets?.includes(asset.split("/")[0]) ||
+        (specific?.length && !obs?.instruments.some(i=>specific.includes(i.product.id) && assetKey(i.product)===asset));
+      if(!/^(CRYPTO|US_EQUITY)\/.+/.test(asset) || (!old && (restricted || outside)) ||
+        (restricted || outside) && !["paused","closed"].includes(item.status))throw new Error("新增研究课题超出本人指定范围");
+      if(old && old.asset!==asset)throw new Error("修改研究对象请单独立项");
+      check(item.refs);
+      const now=Date.now();
+      topics.push({...old,...item,id:old?.id??id(),asset,created:old?.created??now,updated:now,work:w.id,source:w.trigger??w.event});
+    }
+  }
+  return (view?:string)=>{
+    for(const [key,q] of changes) {
+      if(q.disposition) {
+        q.answer=q.state==="answered"?view:undefined;
+        for(const row of m.work)if(row!==w && row.question===key)stopBranch(m,row,q.reason!);
+      }
+      Object.assign(m.questions.find(x=>x.id===key)!,q);
+    }
+    for(const q of additions)m.questions.push({...q,view});
+    for(const topic of topics) {
+      rememberTopic(m,topic);
+      if(["paused","closed"].includes(topic.status))
+        for(const row of m.work)if(row!==w && row.topic===topic.id)stopBranch(m,row,topic.reason);
+    }
+    if(changes.size || topics.length || additions.length)
+      receipt(m,w,{kind:"event",action:plan.kind==="plan"?plan.reason:"按问题更新进度与关注范围",
+        status:"recorded",ref:view});
+  };
+}
+
+export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,supplements:Observation[]=[]) {
+  const watches:{id?:string;topic?:string;condition?:Condition;scope?:MarketContext}[]=[];
+  function scopeFor(c:Condition) {
+    const source=c.product && obs && !obs.scope.products.includes(c.product)?
+      supplements.find(s=>s.origin===obs.id && s.as_of===obs.as_of && s.scope.products.includes(c.product!)):obs;
+    if(!validWake(c,source))throw new Error("请修订监控的产品、数据来源或时间");
+    if(!source)return;
+    const allowed=source.instruments.filter(({product:p})=>
+      (!w.targetMarkets || w.targetMarkets.includes(p.market)) &&
+      (!w.tradeList?.length || w.tradeList.includes(assetKey(p))) &&
+      (!w.requestScope?.products.length || w.requestScope.products.includes(p.id))).map(i=>i.product.id);
+    if(c.product && !allowed.includes(c.product) || c.kind==="bar" && !allowed.length)
+      throw new Error("监控产品超出委托范围，相关证据仅用于本次查证");
+    return {...source.scope,products:c.product?[c.product]:allowed};
+  }
+  for(const row of plan.monitors) {
+    const prior=m.work.find(a=>a.id===row.id && a.state==="waiting" && a.wake);
+    if(row.id && !prior)throw new Error("原监控已变化");
+    if(!row.cancel && !row.condition)throw new Error("请说明新的监控条件");
+    const condition=row.cancel?undefined:row.condition;
+    const topic=row.topic??prior?.topic??w.topic;
+    if(condition && topic && !m.topics?.some(t=>t.id===topic))throw new Error("请关联已建立的课题");
+    watches.push({id:prior?.id,topic,condition,scope:condition && scopeFor(condition)});
+  }
+  if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});
+  return (view:string,at:number)=>{
+    for(const [index,item] of watches.entries()) {
+      if(item.id)stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");
+      const c=item.condition;
+      if(!c || c.kind==="none")continue;
+      if(item.topic && m.topics?.some(t=>t.id===item.topic && ["paused","closed"].includes(t.status)))continue;
+      if(m.work.some(a=>a.state==="waiting" && a.topic===item.topic && a.wake && JSON.stringify(a.wake)===JSON.stringify(c) &&
+         JSON.stringify(a.wakeScope)===JSON.stringify(item.scope)))continue;
+      const watch=enqueue(m,"follow:"+view+":"+index,(c.kind==="input"?"等待补充 · ":"")+c.reason,
+        {state:"waiting",wake:c,original:view,wakeScope:item.scope,wakeAfter:at,topic:item.topic,tradeListRevision:w.tradeListRevision});
+      receipt(m,watch,{kind:"event",action:c.reason,status:"waiting",ref:view});
+    }
+  };
+}

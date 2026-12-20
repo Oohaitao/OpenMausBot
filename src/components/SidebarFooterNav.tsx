@@ -1,4 +1,4 @@
-import { NotebookTabs, AppWindow, FolderOpen, FolderTree, Globe, Puzzle, Rocket, Sparkles, UsersRound, Zap } from "lucide-react";
+import { AppWindow, FolderOpen, FolderTree, Globe, Puzzle, Rocket, Sparkles, UsersRound, Zap } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 
 import { useAppTriggers } from "@/lib/app-triggers";
@@ -192,13 +192,6 @@ export function SidebarFooterNav({
         active={activeView === "published-apps"}
         icon={(active) => <Rocket size={iconSize} className={tone(active)} />}
         onClick={() => dispatch({ type: "showPublishedApps" })}
-      />
-      <NavRow
-        id="mandates"
-        label="交易概览"
-        iconsOnly={iconsOnly || toolbar}
-        icon={(active) => <NotebookTabs size={iconSize} className={tone(active)} aria-hidden="true" />}
-        onClick={() => location.assign("/trade")}
       />
       {hasTeam && (
         <NavRow
