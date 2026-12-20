@@ -181,9 +181,11 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
         <div><span>风险结论</span><strong>{state(risk?.status)}</strong></div>
         <div><span>提交订单</span><strong>{risk?.orders_sent??"—"}</strong></div>
       </div>
+      {p.balance_observed_at!=null && <p>资金读数 {factTime(Number(p.balance_observed_at))} · 核算 {factTime(risk?.at)}
+        {risk?.blockers.includes("CAPITAL_STALE") && " · 核算时超过 120 秒，保留原读数，不推算可用额度。"}</p>}
       <p>行情截止 {stamp(obs.as_of*1000)} · 采集 {stamp(obs.fetched_at*1000)} · 资金池 {obs.scope.pool.slice(0,8)} · 余额和持仓仅在原件中展开</p>
       {obs.discovery && <>
-        <p>自主选题 · 目录 {obs.discovery.eligible} 项，本期完整收盘 {obs.discovery.observed} 项。</p>
+        <p>{w?.tradeList?.length?"按本人名单":"自主选题"} · 目录 {obs.discovery.eligible} 项，本期完整收盘 {obs.discovery.observed} 项。</p>
         {obs.discovery.coverage?.public && <p>Binance 公开报价 {obs.discovery.coverage.public.observed} / {obs.discovery.coverage.public.eligible} 项 · 24 小时行情和标记价格独立列出，不计作历史收盘样本。</p>}
         {!!obs.discovery.quotes?.length && <details><summary>当时调取的第一批公开报价 · {obs.discovery.quotes.length} 项</summary>
           <PageList items={obs.discovery.quotes} size={5} render={q=><div key={q.product} className="om-mini">
@@ -194,8 +196,8 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
         {obs.discovery.coverage && <p>覆盖 {percent(obs.discovery.coverage.ratio)} · 线索 {obs.discovery.coverage.event_total} 条</p>}
         {!!obs.discovery.events?.length && <details><summary>当时可见的信号和情报</summary>
           <PageList items={obs.discovery.events} render={event=><div className="om-mini" key={event.id}>
-            <strong>{event.title}</strong><p>{event.source} · 事件 {stamp(event.at*1000)} · 可见 {stamp(event.available_at*1000)}</p>
-            {event.observed!=null && <p>{event.metric} · {event.observed} {event.unit}</p>}
+            <strong>{event.title}</strong><p>{event.products.map(key=>key.split("/").at(-1)).join("、")} · {event.source} · 事件 {stamp(event.at*1000)} · 可见 {stamp(event.available_at*1000)}</p>
+            {event.observed!=null && <p>{event.metric==="volume_ratio"?"成交量与上期之比":event.metric==="open_close_pct"?"本期涨跌幅":event.metric} · {amount(event.observed)} {event.unit}</p>}
             <Raw value={event} title="来源、关联标的与时间"/></div>}/></details>}
         {obs.discovery.gaps.map(note=><p className="om-alert" key={note}>{note}</p>)}
       </>}
@@ -385,7 +387,11 @@ export function Receipts({m,rows,chronological=false}:{m:Mandate;rows:Receipt[];
     {r.kind==="model" && <>
       <p>{r.source?.toUpperCase()} {modelName(r)??"模型未确认"} · {r.trigger} {r.elapsedMs!=null && (r.elapsedMs/1000).toFixed(1)+" 秒"}</p>
       <p>{r.usageStatus==="unavailable" || !r.usage?"用量未知":(r.usageStatus==="partial"?"部分用量 · ":"")+"输入 "+r.usage.input+" / 输出 "+r.usage.output+" / 缓存 "+(r.usage.cachedInput??"未知")+" token"}</p>
-      {r.sections && <Raw value={r.sections} title="输入各部分大小"/>}
+      {r.usage && <small>推理 {r.usage.reasoning??"未知"} · 缓存写入 {r.usage.cacheWrite??"未知"} · 明细不重复累加</small>}
+      {r.sections && <details><summary>输入各部分大小 · 字节</summary>
+        {Object.entries(r.sections).map(([k,n])=><p key={k}>{({guide:"任务说明",tools:"按需工具",mandate:"委托与问题",facts:"事实与证据",results:"工作成果",recall:"经验"} as Record<string,string>)[k]??k}　{n.toLocaleString("zh-CN")}</p>)}
+        <small>这些数字用于定位重复内容，不能直接折算成 token 或费用。</small>
+      </details>}
     </>}
     {r.input && <Artifact mandate={m.id} hash={r.input} title="实际输入"/>}
     {r.result && <Artifact mandate={m.id} hash={r.result} title="原始返回"/>}

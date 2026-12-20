@@ -507,7 +507,8 @@ import { CONTROL_ACT_WITHIN_MS, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_
 import { computerFreeAfterText, computerParkedRefusal, computerParkedText, computerPersonAwayText, computerStoppedWaitingText, computerWaitingText, type ComputerHolder } from "./computer-wait.ts"; import { createComputerGateAnswers } from "./host/computer-gate-answers.ts";
 import { modelContextWindow } from "./model-context-window.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { nativeExecution, nativeAttribution, withAttribution } from "./agency/native.ts";
+import { investmentRuntime } from "./agency/runtime-host.ts";
+import { nativeAttribution, withAttribution } from "./agency/native.ts";
 import { resolveResearchRevision, executionIntentSchema, resolveExecutionPlan, verifiedWorkflowCapability, type ExecutionIntent } from "./agent-execution.ts";
 import { executionOnly, normalizeCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import { PROFESSIONAL_ROLES, readProfessionalBindings, resolveProfessionalBinding, type ProfessionalBindings } from "./professional-task.ts";
@@ -515,7 +516,7 @@ import { agentsToolBridged } from "./drivers/agents-bridge.ts";
 import { quantRoleContext } from "./quant-role-context.ts";
 import { PROFESSIONAL_VISUAL_ROLES, robotVisualRole } from "../packages/phone-protocol/src/robot-visual.ts";
 import { agency } from "./agency/index.ts";
-import { requestQuantEngine, quantAccountForIdentity, createQuantRoutes, createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
+import { quantAccountForIdentity, createQuantRoutes, createQuantFactorToolRoute, createQuantMarketToolRoute, createQuantWorkbenchToolRoute, quantEngineConnection } from "./routes/quant.ts";
 import { createSharedMemory } from "./shared-memory.ts";
 import { createGBrainMemoryToolRoute } from "./routes/gbrain-memory-tool.ts";
 import { createQuantMemoryToolRoute } from "./routes/quant-memory-tool.ts";
@@ -12454,72 +12455,15 @@ function executionRouterDeps(bot: BotRecord) {
 function planAgentExecution(bot: BotRecord, intent: ExecutionIntent) {
   return resolveExecutionPlan(bot.modelSelection, intent, executionRouterDeps(bot));
 }
-function planInvestmentExecution(bot:BotRecord,intent:ExecutionIntent) {
-  // CLI 必须以本次宿主探测为准，重启前缓存的状态仅供展示。
-  return resolveExecutionPlan(bot.modelSelection,intent,{...executionRouterDeps(bot),snapshot:id=>registry.lastSnapshot(id)});
-}
-function investmentApi(bot:BotRecord,selection=bot.modelSelection) {
-  const instance=registry.get(selection.instanceId);
-  if(botHolds.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
-    !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !/image|audio|embedding/i.test(o.id)) ||
-    policyModelRefusal(instance) || limitTakeover.holdOn(selection) || !checkedModelSelection(selection,undefined,true).ok)return false;
-  const state=registry.lastSnapshot(instance.instanceId);
-  return !state || state.state==="available" && state.authenticated!==false;
-}
-const personal = agency(DATA_DIR, {
-  native: nativeExecution({store,dataDir:DATA_DIR,send:acceptDirectSend,plan:planInvestmentExecution,workspace:ensureTaskWorkspace,
-    api:investmentApi,busy:(bot,thread)=>threadBusy(bot,thread) || directRootPending(thread)}),
-  cli:(agent,difficulty)=> {
-    const bot=agent?store.bot(agent):store.bots.find(b=>!b.hidden && !b.movedTo && !b.home);
-    if(!bot)return [];
-    const tiers=difficulty?[difficulty]:["normal","medium","complex"] as const;
-    return (["codex","grokBuild"] as const).filter(engine=>tiers.some(level=>
-      planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty:level}).engine===engine));
-  },
-  recordSkill(run) {
-    const bot=store.bot(run.agent);
-    if(!bot)return;
-    const label="复算研究样本",step="program";
-    skillBurgerRuns.history.record({name:"investment/"+run.name,sha256:run.hash,botId:bot.id,threadId:bot.threadId,
-      args:{dataset:run.input},inputFields:["dataset"],startedAt:run.start},
-      {protocolVersion:1,run:run.work,ok:!run.error,status:run.error?undefined:"ok",
-        steps:[{id:step,label,state:run.error?"failed":"done"}],
-        ...(run.error?{error:{type:"step_failed" as const,step,message:run.error}}:{})});
-  },
-  repairHost:()=>telegram?.repairHost,
-  available: () => !CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
-  agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>
-    ({id:b.id,name:b.name,model:investmentApi(b)?b.modelSelection:undefined})),
-  models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
-    .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !/image|audio|embedding/i.test(o.id))
-      .map(o=>({instanceId:i.instanceId,model:o.id}))),
-  channels: () => telegram?.channels() ?? [],
-  notify: (channel,key,ref,line)=>telegram?.mandateNotice(channel,key,ref,line),
-  async infer(agent,selection,input,work) {
-    const bot=store.bot(agent), instance=registry.get(selection.instanceId);
-    if (!bot || !instance?.professionalInference || !investmentApi(bot,selection))
-      return {text:"",error:"inference_api_unavailable"};
-    assertWithinBudget(cfg,DATA_DIR);
-    const start=Date.now();
-    const result=await instance.professionalInference(input).catch(()=>({text:"",error:"inference_api_unavailable"} as import("./professional-task.ts").ProfessionalInferenceResult));
-    const metrics=work?.sections;
-    const usage=result.usage;
-    bookTurnUsage({botId:agent,botName:bot.name,threadId:work?.thread??bot.threadId,instanceId:selection.instanceId,
-      driverKind:instance.driverKind,model:result.actualModel ?? selection.model,input:usage?.input??0,output:usage?.output??0,
-      cachedInput:usage?.cachedInput,reasoning:usage?.reasoning,costUsd:null,usageStatus:usage?"complete":"unavailable",
-      turnId:work?.receipt,investment:work && {...work,source:"api"},startedAt:new Date(start).toISOString(),endedAt:new Date().toISOString(),
-      outcome:result.error?{status:"error",reason:result.error}:{status:"ok"},
-      ...(metrics?{promptBytes:{stable:(metrics.guide??0)+(metrics.tools??0),volatile:(metrics.mandate??0)+(metrics.facts??0)+(metrics.results??0),recall:metrics.recall,quantToolResponses:metrics.results,sections:metrics}}:{}),
-      trigger:work?.trigger==="owner" || work?.trigger==="ask" || work?.trigger==="intake"?{kind:"owner"}:
-        {kind:"bot",botId:agent}},!!usage,bot.threadId,{});
-    return result;
-  },
-  async tool<T>(owner:number,name:string,data?:object) {
-    const result=await requestQuantEngine(process.env,"/investment/"+name,{},owner,undefined,data);
-    if(result.status!==200)throw new Error("投资工具未返回结果 · "+name+" · "+result.status);
-    return result.body as T;
-  },
-},sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
+const {host:investmentHost,planInvestmentExecution}=investmentRuntime({
+  store,registry,executionRouterDeps,history:skillBurgerRuns.history,dataDir:DATA_DIR,
+  send:acceptDirectSend,workspace:ensureTaskWorkspace,telegram:()=>telegram,
+  held:id=>botHolds.held(id),busy:(bot,thread)=>threadBusy(bot,thread) || directRootPending(thread),
+  available:()=>!CLOUD_HOME && !HOSTED_WORKSPACE && !moveFreeze.frozen() && !companyShutdown,
+  checkBudget:()=>assertWithinBudget(cfg,DATA_DIR),
+  bookUsage:(row,reported,thread)=>bookTurnUsage(row,reported,thread,{}),
+});
+const personal = agency(DATA_DIR,investmentHost,sharedTaskMemory,auth=>ownerOrAdmin(auth) && auth.scopes.includes("admin"),
   ()=>quantAccountForIdentity("local",process.env.QUANT_ENGINE_ACCOUNT_BINDINGS));
 ROUTES.push(personal.route);
 telegram = createTelegramHost({

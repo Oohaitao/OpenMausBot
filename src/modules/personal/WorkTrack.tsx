@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Clock3 } from "lucide-react";
-import type { Efficiency, Mandate, Work } from "../../../shared/agency";
+import type { Efficiency, EfficiencyWindow, Mandate, Work } from "../../../shared/agency";
 import type { RepairChange } from "../../../shared/telegram";
 import { Artifact, detailHref, get, PageList, Raw, reportForWork, stamp, state } from "./common";
 import { hitDetail, Receipts, triggerDetail } from "./Evidence";
@@ -17,6 +17,14 @@ const thread=(agent:string,id:string)=>"/agents?"+new URLSearchParams({thread:id
 const usage=(r:Pick<Efficiency,"requests"|"reported"|"input"|"output"|"cached">)=>
   r.requests && !r.reported && !r.input && !r.output?"用量未知":"已报输入 "+unit(r.input)+" / 输出 "+unit(r.output)+" / 缓存 "+unit(r.cached);
 
+function PeriodUse({name,period:p}:{name:string;period:EfficiencyWindow}) {
+  return <div className="tx-costs">
+    <strong>{name} · {p.works} 项工作 · 有效成果 {p.results} 项</strong>
+    <p>{stamp(p.since)}{p.until!==p.since?" 至 "+stamp(p.until):""} · 每项成果 {p.perResult==null?"暂不可算":unit(p.perResult)+" token"}</p>
+    <small>有依据 {p.withEvidence} · 说明反证或缺口 {p.counterexamples} · 完成只读核算 {p.risks} · 到期有数据 {p.reviewed} · 受阻或未确认 {p.failures}</small>
+  </div>;
+}
+
 export function EfficiencySummary({updated}:{updated:number}) {
   const [data,load]=useState<Efficiency>(),[failed,fail]=useState(false);
   useEffect(()=>{
@@ -30,14 +38,26 @@ export function EfficiencySummary({updated}:{updated:number}) {
     <div className="tx-line"><h3>全部投资委托 · 模型用量</h3><small>单位为 token，缓存单列</small></div>
     <div className="tx-stat">
       <small>请求 {unit(data.requests)} 次 · 完整报告 {unit(data.reported)} 次</small>
-      <small>{usage(data)}</small><small>失败 {data.failures} · 重试 {data.retries} · 复用 {data.reused}</small>
+      <small>{usage(data)}</small><small>调用失败 {data.failures} · 原件复用 {data.reused} 次</small>
+      {!!data.retries && <small>续做 {data.retries} 次 · 沿用原答复完成 {data.replays} 次 · 重新请求模型 {data.resumeCalls} 次</small>}
     </div>
     <p>完成 {data.completed} 项 · 每项平均 {unit(data.perResult)} · 单项工作中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</p>
     {data.opportunities.map(s=><p key={s}>{s}</p>)}
+    {!!data.comparisons.length && <details><summary>同类工作的用量与质量对照</summary>
+      <p>按资金池、触发原因、取材范围、样本规模和模型配置分组。前后各取相同数量的工作，每段最多 10 项。字段完整不代表判断正确。</p>
+      <PageList items={data.comparisons} size={4} render={row=><article key={row.example.work} className="om-mini">
+        <strong>{triggers[row.trigger]??row.trigger} · {state(row.mode)} · {row.model}</strong>
+        <small>资金池 {row.pool.slice(0,8)} · {row.products} 项产品 · {row.interval/60} 分钟线</small>
+        {row.prior && <PeriodUse name="前期" period={row.prior}/>}
+        <PeriodUse name="最近" period={row.current}/>
+        {!row.prior && <p>等待下一项同类工作。</p>}
+        <a href={detailHref(row.example.mandate,row.example.view,"work",row.example.work)}>核对最近一项工作及回执</a>
+      </article>}/>
+    </details>}
     {!!data.groups.length && <details><summary>按 API、CLI、模型与触发原因查看</summary>
-      <PageList items={data.groups} render={g=><div className="om-mini" key={[g.source,g.model,g.trigger].join("/")}>
+      <PageList items={data.groups} render={g=><div className="om-mini" key={[g.source,g.instance,g.model,g.trigger].join("/")}>
         <strong>{g.source.toUpperCase()} · {g.model} · {triggers[g.trigger]??g.trigger}</strong>
-        <small>调用 {g.requests} 次 · 完整报告 {g.reported} 次</small><p>{usage(g)}</p></div>}/>
+        <small>{g.instance && "实例 "+g.instance+" · "}调用 {g.requests} 次 · 完整报告 {g.reported} 次</small><p>{usage(g)}</p></div>}/>
     </details>}
   </section>;
 }

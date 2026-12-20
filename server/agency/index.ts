@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
-import type { Catalog, Domain, Mandate, Profile, Report, Topic, Observation } from "../../shared/agency.ts";
+import type { Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
@@ -18,6 +18,7 @@ import { efficiency } from "./efficiency.ts";
 import { createRepairs } from "./repair.ts";
 import { searchInvestments } from "./records.ts";
 import { telegramQuote } from "./telegram-quote.ts";
+import { historicalEvidence } from "./telegram-evidence.ts";
 import { digest } from "../life/commitments.ts";
 
 export type Incoming = {
@@ -57,11 +58,12 @@ function decisionBrief(m: Mandate, v: Report, symbol: string) {
   const mode=v.scenario?"现金情景":work?.revisit?"原件复查":
     work?.researchMode==="list"?"按本人名单":work?.researchMode==="discovery"?"自主选题":work?.researchMode==="specific"?"本次指定":"";
   const venues=[...new Set(context?.products.map(id=>id.split("/")[1]).filter(Boolean))].join("、");
+  const products=symbol || context?.products.map(id=>id.split("/").at(-1)).join("、");
   const code=m.id.slice(0,8)+"/"+(m.views.indexOf(v)+1);
   const labels:Record<string,string>={bars:"行情",news:"新闻",derivatives:"衍生品",signals:"信号",factors:"因子",book:"盘口",capital:"资金"};
   const references=[...new Set(v.uses.filter(u=>u.use!=="reject").map(u=>labels[u.ref.split(".").at(-1)!]??"其他资料"))];
   return [
-    [decisionClock.format(v.at),symbol.slice(0,100)||"品种未记录",venues,context && context.interval/60+" 分钟"].filter(Boolean).join(" · "),
+    [decisionClock.format(v.at),products?.slice(0,100)||"品种未记录",venues,context && context.interval/60+" 分钟"].filter(Boolean).join(" · "),
     [mode,"委托第 "+v.revision+" 版",work?.tradeListRevision!=null && "名单第 "+work.tradeListRevision+" 版"].filter(Boolean).join(" · "),
     action+" · "+next+" · 风控 "+risk,
     references.length?"依据 · "+references.join("、"):"",
@@ -260,7 +262,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       } else delete w.savedReport;
       if(cmd.override)w.override=cmd.override;
       w.state="ready";delete w.problem;
-      receipt(m,w,{kind:"event",action:"本人要求续做",status:"accepted",ref:cmd.event});
+      receipt(m,w,{kind:"event",action:"本人要求续做",status:"accepted",ref:cmd.event,
+        ...(cmd.replay?{input:ledger.artifact({replay:cmd.replay})}:{})});
+      if(cmd.replay)receipt(m,w,{kind:"tool",action:"沿用原答复",status:"reused",ref:cmd.replay,
+        result:m.receipts.find(r=>r.id===cmd.replay)?.result});
       return launch(m);
     }
     if((cmd.scenario || cmd.revisit) && (cmd.action!=="ask" || !view?.snapshot || !profile.market))
@@ -363,6 +368,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const topicId=key?null:params.get("topic");
     const topic=topicId?m?.topics?.find(t=>t.id===topicId):undefined;
     if(topicId && !topic)return {text:"对应课题已变化，请发送 /trade 课题 重新查看。"};
+    if(m && !file && !topic) {
+      const evidence=historicalEvidence(simple,m,v,ledger.read,decisionClock);
+      if(evidence)return {text:[v && decisionBrief(m,v,""),evidence].filter(Boolean).join("\n").slice(0,3700),
+        reference:link,chart:v?link+"?tab=evidence":undefined};
+    }
     const topics=simple.match(/^(?:查看|查询|当前|AI\s*正在研究|正在研究)?(?:研究)?(?:课题|研究方向|研究名单)(?:\s+(.+))?$|^(?:AI\s*)?(?:正在研究什么|在研究什么|为什么(?:没(?:有)?)?研究)(?:\s*(.+))?$/i);
     if(!file && topics){
       const term=(topics[1]??topics[2]??"").trim().toUpperCase();
@@ -386,26 +396,6 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(m && key && v && !line && !file) {
       const row=searchInvestments([m],{kind:"decisions",row:v.id}).items[0];
       return {text:decisionBrief(m,v,row?.symbol??""),reference:link};
-    }
-    if(m && !file && /^(?:原件|依据|为什么|证据|当时行情|当时输入|市场上下文|数据来源|哪些数据缺失|缺了哪些数据)$/.test(simple)){
-      if(!v)return {text:"这项工作还没有判断原件。",reference:link};
-      const w=m.work.find(row=>row.id===v.work);
-      const lines=[decisionBrief(m,v,""),v.change.slice(0,190),v.counter && "反证或缺口 · "+v.counter.slice(0,150)];
-      for(const [i,hash] of [v.snapshot,...w?.evidence??[]].entries()){
-        if(!hash)continue;
-        try{
-          const obs=ledger.read<Observation>(hash);
-          lines.push((i?"关联补查":"冻结输入")+" · 截止 "+decisionClock.format(obs.as_of*1000)+" UTC+8");
-          for(const item of obs.instruments.slice(0,6)){
-            const p=item.product;
-            lines.push([p.venue,p.symbol,p.kind,p.currency,item.closed+"/"+item.requested+" 根",
-              item.missing.length?"缺失 "+item.missing.join("、"):"",item.gaps?"缺口 "+item.gaps:""].filter(Boolean).join(" · "));
-          }
-          if(obs.instruments.length>6)lines.push("其余 "+(obs.instruments.length-6)+" 项见 Web 当时输入。");
-        }catch{lines.push("当时原件不可读，未用今天行情代替。");}
-      }
-      for(const u of v.uses.slice(0,6))lines.push(({adopt:"采纳",reject:"拒绝",cite:"引用"})[u.use]+" "+u.ref+" · "+u.reason.slice(0,100));
-      return {text:lines.filter(Boolean).join("\n").slice(0,3700),reference:link,chart:link+"?tab=evidence"};
     }
     if(m && !file && (!line || /^(进度|状态|查看|\/status)$/.test(simple))){
       if(v && (!original || question?.answer===v.id))return {text:digest(m,v,channel.chat<0),reference:link};

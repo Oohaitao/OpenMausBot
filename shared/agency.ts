@@ -280,10 +280,16 @@ export type Observation = {
 };
 export type AgentChoice = { id: string; name: string; model?: ModelSelection };
 export type InvestmentDefaults = { agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
+export type EfficiencyWindow = {
+  works:number; results:number; perResult:number|null; failures:number; withEvidence:number;
+  counterexamples:number; risks:number; reviewed:number; since:number; until:number;
+};
 export type Efficiency = {
   requests:number; reported:number; input:number; output:number; cached:number|null; failures:number; completed:number;
-  median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;
-  groups:{source:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
+  median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;
+  comparisons:{pool:string;trigger:string;mode:string;model:string;interval:number;products:number;
+    current:EfficiencyWindow;prior?:EfficiencyWindow;example:{mandate:string;work:string;view?:string}}[];
+  groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
   opportunities:string[];
 };
 export type Desk = { settingsError?:string; agents: AgentChoice[]; models: ModelSelection[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };

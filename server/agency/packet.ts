@@ -1,6 +1,6 @@
 import type { Mandate, Observation, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
-import { recordUsage, triggerOf } from "./efficiency.ts";
+import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
 import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
@@ -82,6 +82,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const tools=obs?researchTools.filter(fn=>fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
       fn.name==="skill"?skills.length:fn.name==="intelligence"?obs.scope.include.includes("news"):true):undefined;
     const packet={...context,results,available,shown,memory:w.recall.status,
+      efficiency:obs?efficiencyAdvice(m,w):undefined,
       readPreviously:w.expanded, ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,repair:independent && !!host.repairHost?.()}}};

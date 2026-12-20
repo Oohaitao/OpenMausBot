@@ -450,7 +450,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           return;
         }
         if (cmd === "start" || cmd === "help" || cmd === "agents" || (!line && !replyId)) {
-          say("交易观察 · 不下单\n/trade BTCUSDT 1h 直接看行情，不调用 AI\n/trade 研究 BTCUSDT 的风险 交给投资负责人\n/cases 查看本会话委托\n/records BTC 查最近三条判断\n回复原判断可追问、修订或暂停。", tradeLinks(account.web));
+          say("交易观察 · 不下单\n/trade BTCUSDT 1h 直接看行情，不调用 AI\n/trade 研究 BTCUSDT 的风险 交给投资负责人\n/cases 查看本会话委托\n/records BTC 查最近三条判断\n回复原判断问「为什么研究它」「当时名单」「当时输入」，直接查原件。也可追问、修订或暂停。", tradeLinks(account.web));
           return;
         }
         if (!mandateRef && !/^\/|^我的委托$/.test(line)) line = "投资 " + line;

@@ -119,9 +119,10 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs) {
         stopBranch(m,w,reason);continue;
       }
       if(!ids.length)continue;
-      const prior=w.snapshot??m.views.find(v=>v.id===w.original)?.snapshot;
+      const view=m.views.find(v=>v.id===w.original);
+      const prior=w.snapshot??view?.snapshot;
       const original=prior?ledger.read<Observation>(prior):undefined;
-      const owner=m.work.find(row=>row.id===m.views.find(v=>v.id===w.original)?.work);
+      const owner=m.work.find(row=>row.id===view?.work);
       const products=[...(original?.instruments??[]),...(w.evidence??owner?.evidence??[])
         .flatMap(hash=>ledger.read<Observation>(hash).instruments)];
       const allowed=(key:string)=>products.some(i=>i.product.id===key && ids.includes(assetKey(i.product)));
