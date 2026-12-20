@@ -291,7 +291,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       save(c);
     }
     if(!c.before)return issue(link,"unknown","未找到变更前版本，先核对原任务");
-    // 终态原件可直接复用。等候下一次业务读数期间不重新执行任务。
+    // 终态原件可直接复用。等待恢复核验期间不重新执行任务。
     const previous=c.recheckAt && w.native?.status==="done" && m.receipts.findLast(r=>r.work===w.id && r.request===w.native!.taskId &&
       r.action==="研发运维任务" && r.status==="done")?.result;
     const reference=m.receipts.find(r=>r.work===w.id && r.action==="交办研发运维工程师")?.input;
@@ -339,7 +339,9 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
       c.result=result;
       return finish(link,false,live.version===c.before.version?"旧版本仍在运行，原缺口待处理。":"尚未核实恢复至原可用版本。");
     }
-    if(live.version!==report.target || live.location!==c.before.location || c.check.source!=="web" && live.version!==c.before.version && live.pid===c.before.pid){
+    const readiness=["inference","cli","telegram"].includes(c.check.source);
+    const needsRestart=readiness || (c.check.source!=="web" && live.version!==c.before.version);
+    if(live.version!==report.target || live.location!==c.before.location || (needsRestart && live.pid===c.before.pid)){
       c.result=result;
       return issue(link,"unknown","实际进程与目标发布版本尚未一致，未重复部署");
     }
@@ -351,7 +353,7 @@ export function createRepairs(ledger:Ledger,host:Host,pump:(m:Mandate)=>void) {
     if(!data.ok && !c.recheckAt){
       const period=["bars","factors"].includes(c.check.source)?w.context!.interval*1000:60_000;
       c.recheckAt=(Math.floor(Date.now()/period)+1)*period+30_000;
-      return issue(link,"unknown","已核实版本，等待真实业务回执 · "+data.summary);
+      return issue(link,"unknown",(readiness?"已核实版本，等待组件就绪 · ":"已核实版本，等待真实业务回执 · ")+data.summary);
     }
     delete c.recheckAt;
     finish(link,data.ok,data.ok?undefined:"未能证实业务恢复 · "+data.summary);

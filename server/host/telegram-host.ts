@@ -323,15 +323,15 @@ export function createTelegramHost(deps: TelegramTasks & {
       const engineers=active.filter(b=>b.name==="研发运维工程师" || b.name==="研发运维智能体");
       return {chief:chief.length===1?chief[0].id:undefined,engineer:engineers.length===1?engineers[0].id:undefined};
     },
-    checkDelivery(since,topic) {
+    checkDelivery(_since,topic) {
       const {chief}=repairHost.team();
       const a=accounts.find(item=>item.enabled && item.ownerId && (topic?item.id===topic.account:!item.managedBy && item.agentId===chief));
       const chat=a?.chats.find(c=>topic?c.chatId===topic.chat && c.topicId===topic.topic:!c.group && c.chatId===a.ownerId && !c.topicId);
-      const online=!!a && !!chat && running.get(a)?.state==="online" && !storageError;
-      const proof=online && a?.deliveries.findLast(row=>sameTelegramChat(row,chat!) && row.status==="sent" &&
-        row.telegramId && (row.sentAt??0)>=since && ["text","file","notice"].includes(row.kind));
-      return {ok:!!proof,summary:!online?"原 Telegram 会话未连接":proof?"原会话已有真实投递回执":"原会话已连接，等待新投递回执",
-        reading:{online,message:proof?proof.telegramId:undefined,at:proof?proof.sentAt:undefined}};
+      const online=!!a && running.get(a)?.state==="online";
+      const target=!!a && !!chat && canTrade(a,chat);
+      const ok=online && target && !storageError;
+      return {ok,summary:ok?"原 Telegram 账号在线，目标会话可投递":"原 Telegram 连接、会话或存储尚未恢复",
+        reading:{online,target,storage:!storageError}};
     },
     notice(change,kind,mandate,text) {
       // 只有大总管与本人的私聊承载正式变更。切换聊天对象不会把批准按钮带到另一个账号或群。

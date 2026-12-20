@@ -73,7 +73,7 @@ export function researchJobs(ledger:Ledger,host:Host) {
       (r.work===parent.id || m.work.some(a=>a.id===r.work && a.parent===parent.id && a.state==="done")));
     if(prior?.result){
       const value=ledger.read<Risk>(prior.result);
-      if(value.version==="portfolio/3" && value.valid_until && value.valid_until*1000>Date.now()){
+      if(value.version==="portfolio/4" && value.valid_until && value.valid_until*1000>Date.now()){
         receipt(m,w,{kind:"tool",action:"risk",status:"reused",input,result:prior.result,ref:prior.work});
         return value;
       }
@@ -191,11 +191,14 @@ export function researchJobs(ledger:Ledger,host:Host) {
     const code=job.kind==="program"?job.code:prior?.skill.code;
     if(!code)throw new Error("此版本尚无成功样本或已停用，请重新取得可复算方法");
     const inputs=job.kind==="program"?job.saveAs?.inputs:prior?.skill.inputs;
-    const format=inputs?undefined:JSON.stringify([observation.scope.interval,observation.scope.include.slice().sort(),
-      observation.instruments.map(i=>[i.product.market,i.product.kind,i.product.currency])]);
+    if(job.kind==="program" && job.saveAs && !inputs)throw new AnswerIssue("format","保存技能必须声明 saveAs.inputs");
     if(job.product && inputs?.inputMode!=="single")throw new Error("只有声明 single 的技能可单选产品");
     if(prior) {
-      if(inputs ? !prior.skill.signature : prior.skill.format!==format)throw new Error("技能与成功样本的输入结构不同，需先适配");
+      // 仅未声明依赖的旧版本沿用原始整包格式。
+      const compatible=inputs?!!prior.skill.signature:prior.skill.format===JSON.stringify([
+        observation.scope.interval,observation.scope.include.slice().sort(),
+        observation.instruments.map(i=>[i.product.market,i.product.kind,i.product.currency])]);
+      if(!compatible)throw new Error("技能与成功样本的输入结构不同，需先适配");
       if(createHash("sha256").update(code).digest("hex")!==prior.skill.source)throw new Error("技能源码与原成功版本不一致");
     }
     const result=await tool<{status:string;error?:string;code_hash:string;dataset_hash:string;runtime?:object;
@@ -246,7 +249,7 @@ export function researchJobs(ledger:Ledger,host:Host) {
       receipt(m,w,{kind:"event",action:"保留已有版本，同名新脚本需另取版本号",status:"unchanged"});return;
     }
     const skill:ResearchSkill={name,version,question:job.question,source:result.code_hash,status:"available",work:w.id,usage:0,
-      at:Date.now(),params:{applies},outputFields:fields,runtime:signature,code,format,inputs,signature:result.signature,sample:w.artifact,dependsOn:result.version};
+      at:Date.now(),params:{applies},outputFields:fields,runtime:signature,code,inputs,signature:result.signature,sample:w.artifact,dependsOn:result.version};
     for(const row of currentSkills)if(row.skill.name===name && row.skill.status==="available"){
       row.skill.status="superseded";
       if(row.owner!==m)ledger.save(row.owner);

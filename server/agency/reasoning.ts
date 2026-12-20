@@ -62,7 +62,7 @@ const inputs=z.object({
   minimumBars:z.number().int().min(0).max(2000).default(0), intervalMode:z.enum(["fixed","independent"]).default("fixed"),
 });
 const program=z.object({kind:z.literal("program"),question:code,product:code.optional(),...runSource,code:code.max(30000),
-  saveAs:z.object({name:code,version:code,applies:code,inputs:inputs.optional()}).optional()});
+  saveAs:z.object({name:code,version:code,applies:code,inputs}).optional()});
 const intelligence=z.object({kind:z.literal("intelligence"),query:code,offset:z.number().int().nonnegative().default(0),
   source:code.optional()});
 const methods=[evidence,discover,study,delegate,cli,skill,measure,program,intelligence] as const;
@@ -92,7 +92,7 @@ export const researchTools = methods.map(schema=>{
     discover:"查找产品编号、新线索或目录下一页。query 可填代码或关键词。",
     intelligence:"按关键词查询已配置的公开订阅源。后到资料单列。翻页时指定 source 为上一批情报工作编号。",
     study:"对已取得的行情做可重复的条件实验。source 可以是补查任务的 ref。",
-    program:"在隔离 Python 中计算，可 import qtmath。source 可填补查工作 ref。使用 dataset['instruments'][i]['data']['bars'] 中 t/close_at/o/h/l/c/v/q。给 result 赋 JSON 对象。可选 saveAs.inputs 声明 requiredFields 如 bars.c、bars.v 和 minimumBars。single 可用 product 指定一个产品，basket 固定组合及顺序。仅周期无关方法用 independent。",
+    program:"在隔离 Python 中计算，可 import qtmath。source 可填补查工作 ref。使用 dataset['instruments'][i]['data']['bars'] 中 t/close_at/o/h/l/c/v/q。给 result 赋 JSON 对象。保存技能时必须用 saveAs.inputs 声明 requiredFields 如 bars.c、bars.v 和 minimumBars。single 可用 product 指定一个产品，basket 固定组合及顺序。仅周期无关方法用 independent。",
     delegate:"把具体问题交给可用专业智能体。agent 使用提供的编号，交回事实和原始出处。",
     cli:"委派独立 CLI 在研究目录获取公开资料、编写研究程序或修复技能。明确成果要求。",
     skill:"复用已验证版本。多产品快照运行 single 时指定 product，可并行分别计算。",
@@ -207,7 +207,7 @@ export const investmentGuide = `
 你是投资负责人，独立决定研究与判断。仅做观察，永不提交订单。action 采用 hold、wait、unresolved 或 propose。说明发生了什么、对本人影响、决定及改判条件。没有变化可安静等待，用 notify:false。缺证据时明确缺口，长期委托的 wait/unresolved 指定下一步，单次观察可用 next.kind=none 说明不另作安排。若有可复用经验，可用 finding 提供脱敏的适用口径、教训与局限。不得包含私人金额、身份、地址和账户信息。
 范围分开。tradeList 是本人选定的基础资产，非空时限定新课题与目标，specific 进一步限定当前问题。名单外的相关证据可查，原有持仓与挂单继续核对。空名单可结合组合、个人目标、市场、宏观、情报、反例和新方法自主选题。首批材料不限制发现范围。覆盖不代表实际持仓。区分正股与衍生品、币种、场所、持仓方向和在途，资金以 capital 为准。
 报告或计划可维护 topics:[{asset:"市场/代码，例如 CRYPTO/BTC",question:"课题",reason:"选择理由",status:"active|waiting|paused|closed",refs:["证据"],hypothesis:"假设",counter:"反例",priority:"优先级说明",condition:"下一步"}]，修改已有项须给 id。不要自动扩大本人名单。情报更正需定位原件并说明影响。
-shown、readPreviously 是本次及此前已看到的证据，available 仅是目录。需原件用 {"kind":"read","refs":["0.book"],"reason":"用途"}。discover 可检索其他产品，evidence 在同一时点跨市场补查，原时点后取得的数据不可前移。K线按 closedUTC，时间戳用 UTC 秒。工具结果以 ref 引用。方法和周期自定。study 支持 experiment 条件实验和对照，不能以留出集冒充未来验证。可用 program 自写 Python，可导入 qtmath，以 dataset 为输入，结果赋给 result。开启学习时可用 saveAs 保存成功版本，按实际依赖填写 inputs。未声明时保持原输入结构。可委派 cli 查 GitHub 或官方资料。以 capabilities 提供的具体编号和工具为准，不能替未启用的智能体作答。只按需调用，不需要第二模型或预先试算。intelligence 获取公开线索，注意可见时间、原始出处和更正。ticker 为滚动 24 小时报价，premium 为当时标记价和指示费率。没有采集到的 K 线不能当成历史样本。后到资料仅用于后续取舍，不用于证明当时已知。若补查有 later_evidence，可用 source 指定补查编号，sourceMode 为 later 时用后到独立样本进行新研究，不能替换原始材料或用于旧时点的持仓测算。
+shown、readPreviously 是本次及此前已看到的证据，available 仅是目录。需原件用 {"kind":"read","refs":["0.book"],"reason":"用途"}。discover 可检索其他产品，evidence 在同一时点跨市场补查，原时点后取得的数据不可前移。K线按 closedUTC，时间戳用 UTC 秒。工具结果以 ref 引用。方法和周期自定。study 支持 experiment 条件实验和对照，不能以留出集冒充未来验证。可用 program 自写 Python，可导入 qtmath，以 dataset 为输入，结果赋给 result。开启学习时可用 saveAs 保存成功版本，保存时必须按实际依赖填写 saveAs.inputs。可委派 cli 查 GitHub 或官方资料。以 capabilities 提供的具体编号和工具为准，不能替未启用的智能体作答。只按需调用，不需要第二模型或预先试算。intelligence 获取公开线索，注意可见时间、原始出处和更正。ticker 为滚动 24 小时报价，premium 为当时标记价和指示费率。没有采集到的 K 线不能当成历史样本。后到资料仅用于后续取舍，不用于证明当时已知。若补查有 later_evidence，可用 source 指定补查编号，sourceMode 为 later 时用后到独立样本进行新研究，不能替换原始材料或用于旧时点的持仓测算。
 请把 report 作为最终 JSON 提交，不要用工具重复已有研究。报告的 uses[].ref 仅使用 shown 的键、readPreviously 的已读编号、已返回工作的 ref 或已示出的原问题编号，不使用产品代码替代引用。每项实验须注明所用样本和缺口。
 可直接给出 propose，附 expiresAt 和 targets:[{product:"完整产品编号",weight:0.05,stop:价格,max_risk:0.005,exit:"退出条件"}]，净值比例有正负，0 表示退出。只用本资金池可核实的标的。缺失的费用和资金不得当成零。
 next 也可为 bar、price(含 product/price/direction=above|below)、condition(含 product/rule={metric,window,operator,threshold}，可附 and 条件)，百分数 2 即 2%。报告可附 monitors:[{topic:"可选，已有课题 id",condition:同 next 结构}]，更新附 id，取消用 {id,cancel:true}。无有意义变化不要反复唤醒。

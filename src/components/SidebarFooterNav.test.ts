@@ -59,8 +59,15 @@ describe("sidebar footer places", () => {
     expect(html).not.toContain('data-sidebar-nav="apps"');
   });
 
-  it("leaves no places in Simple mode's sidebar while Files is off: Automations and Team map are in the bottom bar", () => {
-    expect(render("comfortable").html).toBe("");
+  it.each([false, true])("opens Trading under Tools and marks it current (advanced: %s)", (advanced) => {
+    fixture.advanced = advanced;
+    const { html, nodes } = render("comfortable");
+    expect(html).toContain(">交易系统</span>");
+    const trading = nodes.find(node => node.props.id === "trading")!;
+    (trading.props.onClick as () => void)();
+    expect(fixture.dispatch).toHaveBeenLastCalledWith({ type: "showTrading" });
+    fixture.state.activeView = "trading";
+    expect(render("comfortable").html).toMatch(/data-sidebar-nav="trading"[^>]*aria-current="page"/);
   });
 
   it.each([false, true])("puts Automations on the avatars-only density ahead of Apps, with Team map (advanced: %s)", (advanced) => {
@@ -71,9 +78,9 @@ describe("sidebar footer places", () => {
     expect(html.indexOf('data-sidebar-nav="automations"')).toBeLessThan(html.indexOf('data-sidebar-nav="apps"'));
   });
 
-  it("keeps only Apps on Simple mode's rail: Automations and Team map are in its account menu", () => {
+  it("keeps Trading on Simple mode's rail alongside the separate Connect Apps button", () => {
     const html = renderToStaticMarkup(createElement(() => SidebarFooterNav({ density: "icons", rail: true })));
-    expect(html).toContain('aria-label="Apps" title="Apps"');
+    expect(html).toContain('aria-label="交易系统" title="交易系统"');
     expect(html).toContain('data-tour="tools"');
     expect(html).not.toContain('data-sidebar-nav="automations"');
     expect(html).not.toContain('data-sidebar-nav="team-map"');
@@ -91,7 +98,7 @@ describe("sidebar footer places", () => {
   it("adds a row per pinned web panel after Team map, in Advanced mode only", () => {
     fixture.panels = [{ id: "panel-1", name: "Fleet board", url: "http://127.0.0.1:7841/" }];
     fixture.state = { ...fixture.state, activeView: "web-panel", webPanelId: "panel-1" };
-    expect(render("comfortable").html).toBe("");
+    expect(render("comfortable").html).not.toContain("Fleet board");
     fixture.advanced = true;
     const { html, nodes: tree } = render("comfortable");
     expect(html.indexOf('data-sidebar-nav="web-panel-panel-1"')).toBeGreaterThan(html.indexOf('data-sidebar-nav="team-map"'));
@@ -223,11 +230,11 @@ describe("Tools header", () => {
     expect(html).not.toContain(">Tools<");
   });
 
-  it("draws no Tools header in the avatars-only density or in Simple mode", () => {
+  it("shows the Tools header in Simple mode but not in the icons column", () => {
     fixture.advanced = true;
     expect(render("icons").html).not.toContain(">Tools<");
     fixture.advanced = false;
-    expect(render("comfortable").html).not.toContain(">Tools<");
+    expect(render("comfortable").html).toContain(">Tools<");
   });
 
   it("keeps the guided tour's tools anchor on the header and rows together", () => {
@@ -270,7 +277,7 @@ describe("toolbar tools layout", () => {
   it("toolbar renders the places as icon buttons with labels", () => {
     fixture.advanced = true;
     const { html } = render("comfortable", { toolsLayout: "toolbar" });
-    expect(html).toContain('class="flex flex-row gap-1"');
+    expect(html).toContain('class="flex flex-row flex-wrap gap-1"');
     expect(html).not.toContain("flex-col");
     for (const label of ["Automations", "Team map"]) {
       expect(html).toContain(`aria-label="${label}" title="${label}"`);
@@ -304,11 +311,13 @@ describe("toolbar tools layout", () => {
     expect(render("comfortable", { toolsLayout: "toolbar" }).html).not.toContain('data-testid="routines-attention"');
   });
 
-  it("toolbar applies to Advanced mode's four places; Simple mode keeps them in the bottom bar instead", () => {
+  it("toolbar includes Trading in Advanced mode; Simple mode keeps only its labelled row", () => {
     fixture.advanced = true;
-    expect(render("comfortable", { toolsLayout: "toolbar" }).html.match(/data-sidebar-nav="/g)).toHaveLength(4);
+    expect(render("comfortable", { toolsLayout: "toolbar" }).html.match(/data-sidebar-nav="/g)).toHaveLength(5);
     fixture.advanced = false;
-    expect(render("comfortable", { toolsLayout: "toolbar" }).html).toBe("");
+    const simple = render("comfortable", { toolsLayout: "toolbar" }).html;
+    expect(simple).toContain(">交易系统</span>");
+    expect(simple.match(/data-sidebar-nav="/g)).toHaveLength(1);
   });
 
   it("icons density ignores the tools layout", () => {

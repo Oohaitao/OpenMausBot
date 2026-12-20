@@ -5,6 +5,7 @@ import { t } from "@/lib/i18n";
 
 import { SidebarConnectApps } from "./SidebarConnectApps";
 import { SidebarPlaceStatus, useSimplePlace } from "./SidebarFooter";
+import { SidebarFooterNav } from "./SidebarFooterNav";
 import { SidebarInboxButton } from "./SidebarInboxRow";
 import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
 import { SIMPLE_TOP_BUTTON } from "./SidebarSimpleTop";
@@ -35,6 +36,7 @@ export function SimpleRailFooter({ owner = null, archived }: {
   const account = useSimpleAccount(place, owner, archived);
   return (
     <div data-sidebar-rail-footer="" className="relative flex flex-col items-center gap-2 px-2 pb-4 pt-2">
+      <SidebarFooterNav density="icons" rail />
       <SidebarConnectApps circle />
       <UpdateIndicator />
       <SidebarProfileMenu iconOnly rail simple={account} />

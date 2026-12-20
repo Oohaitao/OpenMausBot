@@ -12,8 +12,12 @@ import { Journal } from "./Journal";
 
 const CollectionWorkspace=lazy(()=>import("../quant/CollectionWorkspace").then(m=>({default:m.CollectionWorkspace})));
 
-export function PersonalDesk() {
-  useEffect(()=>{ document.title="交易 · OpenMausBot"; },[]);
+export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
+  useEffect(()=>{
+    const previous=document.title;
+    document.title="交易系统 · OpenMausBot";
+    return ()=>{ document.title=previous; };
+  },[]);
   const [route,setRoute]=useState(location.hash.slice(1)||"home");
   const [desk,show]=useState<Desk>(),[m,display]=useState<Mandate>();
   const [error,fail]=useState(""),[busy,setBusy]=useState(false);
@@ -72,12 +76,12 @@ export function PersonalDesk() {
   }
   const act=(data:Record<string,unknown>)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version,...data});
   const errorBox=error && <div className="om-alert" role="alert">{error}<button onClick={()=>{fail("");update(n=>n+1);}}>重新读取</button></div>;
-  return <div className="om-desk tx" lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
-    <a href="/trade" className="om-brand"><ChartCandlestick/>OpenMausBot</a>
+  return <div className="om-desk tx" data-embedded={embedded || undefined} lang="zh-CN"><button className="om-skip" onClick={()=>document.getElementById("desk-content")?.focus()}>跳到主要内容</button><header className="om-mast"><div>
+    {!embedded && <a href="/trade" className="om-brand"><ChartCandlestick/>OpenMausBot</a>}
     <nav aria-label="交易"><a href="#home" aria-current={home?"page":undefined}>交易概览</a>
       <a href="#records" aria-current={journal||record?"page":undefined}>决策记录</a>
       <a href="#lab" aria-current={lab?"page":undefined}>研究室</a>
-      <a href="#collection" aria-current={collection?"page":undefined}>数据采集</a><a href="/agents">智能体</a></nav>
+      <a href="#collection" aria-current={collection?"page":undefined}>数据采集</a>{!embedded && <a href="/agents">智能体</a>}</nav>
     <button type="button" aria-label="交易配置" title="交易配置" className="tx-settings" onClick={()=>open("settings")}><Settings2/><span>交易配置</span></button>
   </div></header>
   <main id="desk-content" tabIndex={-1}>{!sheet && errorBox}

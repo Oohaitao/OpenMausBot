@@ -47,8 +47,7 @@ const loadApp = () => import("./App").catch((error: unknown) => ({ default: (): 
 if (location.pathname === "/" && new URLSearchParams(location.search).has("thread")) {
   history.replaceState(history.state, "", "/agents" + location.search + location.hash);
 }
-const mandatePage = ["/", "/trade"].includes(location.pathname.replace(/\/$/, "") || "/");
-const withTheApp = !mandatePage && !PAGES_WITHOUT_THE_APP.has(location.pathname);
+const withTheApp = !PAGES_WITHOUT_THE_APP.has(location.pathname);
 // Asked before the app's scripts, so it isn't queued behind them on a browser's few connections per server.
 if (withTheApp) startFirstSnapshot();
 const appPage = withTheApp ? loadApp() : null;
@@ -111,10 +110,6 @@ async function chooseRoot(): Promise<React.ReactNode> {
     const rev = query.get("rev");
     return <LocalAppWindow id={query.get("id") ?? ""} revision={rev && /^\d{1,6}$/.test(rev) ? Number(rev) : undefined}
       embedOrigin={location.pathname.endsWith("/embed") ? webOrigin(query.get("parentOrigin")) ?? undefined : undefined} />;
-  }
-  if (mandatePage && (session.kind==="loopback" || session.kind==="session" && session.scopes.includes("admin"))) {
-    const { PersonalDesk } = await import("./modules/personal/PersonalDesk");
-    return <PersonalDesk />;
   }
   const { default: App } = await (appPage ?? loadApp());
   void loadTheme();

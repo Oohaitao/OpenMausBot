@@ -14,24 +14,6 @@ import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-se
 import { SidebarSectionHeader } from "./SidebarSectionHeader";
 import { UpdateIndicator } from "./UpdateIndicator";
 
-
-export function SidebarTradeLink({ iconsOnly }: { iconsOnly: boolean }) {
-  return (
-    <a
-      href="/trade"
-      data-sidebar-nav="mandates"
-      title={iconsOnly ? "交易概览" : undefined}
-      className={cn(
-        "mb-1 flex h-11 shrink-0 items-center rounded-xl text-sm font-medium text-ink hover:bg-ink/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus",
-        iconsOnly ? "mx-auto w-11 justify-center" : "mx-3 gap-2.5 px-3",
-      )}
-    >
-      <ChartCandlestick size={18} aria-hidden="true" />
-      <span className={iconsOnly ? "sr-only" : undefined}>交易概览</span>
-    </a>
-  );
-}
-
 function NavRow({
   id,
   label,
@@ -165,7 +147,15 @@ export function SidebarFooterNav({
     icon={(active) => <FolderOpen size={iconSize} className={tone(active)} />}
     onClick={() => dispatch({ type: "showFiles" })}
   />;
-  if (!advanced && !iconsOnly) return null;
+  const tradingRow = <NavRow
+    id="trading"
+    label="交易系统"
+    iconsOnly={iconsOnly || toolbar}
+    rail={rail}
+    active={activeView === "trading"}
+    icon={(active) => <ChartCandlestick size={iconSize} className={tone(active)} aria-hidden="true" />}
+    onClick={() => dispatch({ type: "showTrading" })}
+  />;
   const appsRow = iconsOnly && <NavRow
     id="apps"
     label={t("sidebar.nav.apps")}
@@ -176,11 +166,12 @@ export function SidebarFooterNav({
     icon={(active) => <Puzzle size={iconSize} className={tone(active)} />}
     onClick={() => dispatch({ type: "togglePlugins", open: true })}
   />;
-  if (rail) return <nav data-tour="tools" aria-label={t("sidebar.tools")} className="flex flex-col items-center gap-0.5">{appsRow}</nav>;
+  if (rail) return <nav data-tour="tools" aria-label={t("sidebar.tools")} className="flex flex-col items-center gap-0.5">{tradingRow}</nav>;
 
-  const rows = (
+  const rows = !advanced && !iconsOnly ? tradingRow : (
     <>
       {automationsRow}
+      {tradingRow}
       <NavRow
         id="skills"
         label={t("sidebar.nav.skills")}
@@ -243,12 +234,12 @@ export function SidebarFooterNav({
       <SidebarSectionHeader
         name={t("sidebar.tools")}
         collapsed={collapsed}
-        alert={collapsed && automationsNeedYou}
+        alert={advanced && collapsed && automationsNeedYou}
         onToggle={onToggleCollapsed}
         reorderable={false}
         dragging={false}
       />
-      {!collapsed && <nav aria-label={t("sidebar.tools")} className={toolbar ? "flex flex-row gap-1" : "flex flex-col gap-0.5"}>{rows}</nav>}
+      {!collapsed && <nav aria-label={t("sidebar.tools")} className={toolbar ? "flex flex-row flex-wrap gap-1" : "flex flex-col gap-0.5"}>{rows}</nav>}
     </div>
   );
 }

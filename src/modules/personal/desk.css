@@ -2,7 +2,8 @@
   --ink:#263d35; --pine:#195443; --muted:#596b60; --warm:#f2efe5; --paper:#fffcf4;
   --leaf:#d9e4d4; --sand:#e7e4d8; --coral:#a7482f;
   --heading:"Iowan Old Style","STSong","Songti SC","Noto Serif CJK SC",serif;
-  position:fixed; inset:0; overflow:auto; color:var(--ink); background:var(--warm); color-scheme:light;
+  position:relative; flex:1; min-width:0; height:100%; overflow:auto;
+  color:var(--ink); background:var(--warm); color-scheme:light;
   font:15px/1.7 "Inter","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere; scrollbar-gutter:stable;
 }
@@ -38,6 +39,11 @@
 .om-mast nav a {padding:9px 16px;border-radius:25px;font-size:15px;font-weight:600}
 .om-mast nav a[aria-current] {background:var(--leaf)}
 .om-mast button {border-radius:50%;width:42px}
+.om-desk[data-embedded] .om-mast nav {margin-left:0;margin-right:auto}
+.om-desk[data-embedded] .om-mast>div {flex-wrap:wrap}
+@media(max-width:780px) {
+  .om-desk[data-embedded] .tx-settings {margin-left:auto}
+}
 .om-desk .om-back {padding-inline:12px;background:none}
 .om-desk main {padding-block:14px 40px}
 .om-banner {position:relative;display:flex;align-items:flex-start;justify-content:center;gap:18px;flex-direction:column;

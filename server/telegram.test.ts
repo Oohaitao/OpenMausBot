@@ -96,8 +96,14 @@ it("keeps one thread after replay, ignores strangers and retries a delivery with
     expect(accepted).toBe(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("reply");
+    const channel = host.channels()[0]!;
+    const since = Date.now();
+    // No delivery has succeeded. Recovery only needs the original online destination.
+    expect(host.repairHost.checkDelivery!(since, channel).ok).toBe(true);
+    expect(host.repairHost.checkDelivery!(since, { ...channel, chat: 98 }).ok).toBe(false);
     expect(readFileSync(join(home, "telegram.json.enc")).includes(token)).toBe(false);
     host.stop();
+    expect(host.repairHost.checkDelivery!(since, channel).ok).toBe(false);
     expect(telegramStore(home).load()[0]!.offset).toBe(4);
     host.start();
     await vi.waitFor(() => expect(offsets.at(-1)).toBe(4));

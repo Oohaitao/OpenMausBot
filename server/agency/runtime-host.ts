@@ -2,7 +2,7 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { createTelegramHost } from "../host/telegram-host.ts";
 import type { createSkillBurgerRuns } from "../skill-burger/runs.ts";
 import type { BotRecord } from "../store.ts";
-import { readUsage, type UsageRow } from "../usage-ledger.ts";
+import type { UsageRow } from "../usage-ledger.ts";
 import { resolveExecutionPlan, type ExecutionIntent } from "../agent-execution.ts";
 import { requestQuantEngine } from "../routes/quant.ts";
 import type { Host } from "./host.ts";
@@ -26,12 +26,11 @@ export function investmentRuntime(deps:Runtime) {
     // CLI 必须以本次宿主探测为准，重启前缓存的状态仅供展示。
     return resolveExecutionPlan(bot.modelSelection,intent,{...executionRouterDeps(bot),snapshot:id=>registry.lastSnapshot(id)});
   }
-  function investmentApi(bot:BotRecord,selection=bot.modelSelection) {
+  function investmentApi(bot:BotRecord,selection=bot.modelSelection,state=registry.lastSnapshot(selection.instanceId)) {
     const instance=registry.get(selection.instanceId);
     if(deps.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
       !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !/image|audio|embedding/i.test(o.id)) ||
       executionRouterDeps(bot).unavailable?.(selection))return false;
-    const state=registry.lastSnapshot(instance.instanceId);
     return !state || state.state==="available" && state.authenticated!==false;
   }
   const host:Omit<Host,"defaults">={
@@ -43,21 +42,24 @@ export function investmentRuntime(deps:Runtime) {
       return (["codex","grokBuild"] as const).filter(engine=>tiers.some(level=>
         planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty:level}).engine===engine));
     },
-    async checkExecution(agent,source,since,selection,engine,difficulty) {
+    async checkExecution(agent,source,_since,selection,engine,difficulty="normal") {
       const bot=store.bot(agent);
-      const plan=source==="cli" && bot?planInvestmentExecution(bot,{needsCode:true,taskType:"quantitative_research",engine,difficulty}):undefined;
-      const pick=selection??(source==="cli"?plan?.selection:bot?.modelSelection);
-      const instance=pick && registry.get(pick.instanceId);
-      const status=await instance?.snapshot();
-      const configured=source==="cli"?plan?.engine && !plan.blocked && plan.selection?.instanceId===pick?.instanceId &&
-        plan.selection?.model===pick?.model:bot && pick && investmentApi(bot,pick);
-      const available=!!configured && status?.state==="available" && status.authenticated!==false;
-      // 只认原实例、原模型在修复后真实完成的调用，不为验收购买推理或派发任务。
-      const proof=available && pick?readUsage(deps.dataDir,{from:new Date(since),to:new Date()}).findLast(row=>
-        row.instanceId===pick.instanceId && row.model===pick.model && row.outcome?.status==="ok" &&
-        Date.parse(row.startedAt??row.at)>=since && (source==="cli"?row.driverKind!=="openai-compat":row.driverKind==="openai-compat")):undefined;
-      return {ok:!!proof,summary:!available?"原执行配置或连接尚未恢复":proof?"原实例和模型已有成功回执":"原配置已就绪，等待真实成功回执",
-        reading:{source,engine,instance:pick?.instanceId,model:pick?.model,available,turn:proof?.turnId,at:proof?.at}};
+      const router=bot && executionRouterDeps(bot);
+      const pick=selection??(source==="cli" ? engine && router?.config.engines[engine]?.[difficulty] : bot?.modelSelection);
+      const status=pick && await registry.get(pick.instanceId)?.snapshot();
+      // 原工作正在等待修复，用本次探活核对原路由，不依赖旧缓存或新增业务调用。
+      let available=false;
+      if(bot && router && pick && status?.state==="available" && status.authenticated===true) {
+        if(source==="inference")available=investmentApi(bot,pick,status);
+        else if(engine) {
+          const plan=resolveExecutionPlan(bot.modelSelection,{needsCode:true,taskType:"quantitative_research",engine,difficulty},
+            {...router,snapshot:id=>id===pick.instanceId?status:undefined});
+          available=plan.engine===engine && !plan.blocked && plan.selection?.instanceId===pick.instanceId &&
+            plan.selection.model===pick.model && plan.selection.effort===pick.effort && plan.selection.variant===pick.variant;
+        }
+      }
+      return {ok:available,summary:available?"原实例和模型配置已就绪，认证有效":"原执行配置或连接尚未恢复",
+        reading:{source,engine,instance:pick?.instanceId,model:pick?.model,available,authenticated:status?.authenticated}};
     },
     recordSkill(run) {
       const bot=store.bot(run.agent);

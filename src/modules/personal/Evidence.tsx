@@ -363,8 +363,8 @@ const riskReason:Record<string,string>={
   ENTRY_MARGIN_LIMIT:"本次新增保证金超过可用额度。",CASH_AFTER_COSTS:"计入交易成本后将动用预留资金。",INTENT_EXPIRED:"本次意图已过有效期。",
   LOSS_BOUND_OR_EXIT_MISSING:"没有给出可核对的止损、风险上限或退出条件。",STOP_DIRECTION_OR_DISTANCE_INVALID:"止损方向或距离不符合约束。",AI_OR_ACCOUNT_LOSS_LIMIT:"预估止损损失超过上限。",
   NO_SUPPORTED_READ_CONNECTION:"该资金池尚无可核实的实账户读数。",CAPITAL_MISSING:"缺少账户资金，不能据此估算可用额度。",
-  CAPITAL_STALE:"余额已过有效期，无法确认当前可用资金。",COSTS_INCOMPLETE:"手续费或滑点未核实。",SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED:"现货和币本位敞口未核对，不能认定整个组合的风险。",
-  PENDING_ORDERS_NEED_RECONCILIATION:"仍有在途委托需要对账。",POSITION_PROTECTION_UNVERIFIED:"现有仓位的保护情况还未核实。",
+  CAPITAL_STALE:"余额已过有效期，无法确认当前可用资金。",COSTS_INCOMPLETE:"手续费或滑点未核实，本次未计入调仓成本。",SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED:"现货和币本位敞口未核对，不能认定整个组合的风险。",
+  PENDING_ORDERS_NEED_RECONCILIATION:"挂单尚未对账，仅按已成交持仓估算。",POSITION_PROTECTION_UNVERIFIED:"现有仓位的保护情况还未核实。",
   CASH_RESERVE_DEFICIT:"当前可用资金不足以覆盖现金预留。",CASH_RESERVE_CONFLICT:"拟议目标将占用已预留的资金。",
   CAPITAL_UNAVAILABLE:"未取得可用的资金回执。",EQUITY_UNAVAILABLE:"账户净值尚未确认。",
 };

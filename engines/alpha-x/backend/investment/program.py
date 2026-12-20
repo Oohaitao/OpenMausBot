@@ -1,5 +1,6 @@
 """A disposable calculation over a public projection of an investment observation."""
 import ast
+from copy import deepcopy
 import importlib.metadata
 import json
 import os
@@ -87,9 +88,9 @@ def skill_dataset(dataset, inputs, product=None):
     for item in items:
         # A pair keeps both identities and their order. A single-product method can move
         # to a different symbol with the same market, contract and measurement units.
-        identity = _select(item["product"], ("market", "kind", "venue", "currency", "settlement", "multiplier"))
+        identity = _select(item["product"], ("market", "kind", "currency", "settlement", "multiplier"))
         if not single:
-            identity["id"] = item["product"]["id"]
+            identity.update(_select(item["product"], ("id", "venue")))
         unit_keys = {"time"}
         selected = {}
         for source, names in fields.items():
@@ -220,6 +221,11 @@ def run_program(snapshot, code, question, *, product=None, inputs=None, expected
         if inputs:
             signature = skill_dataset(data, inputs, product)
             report["signature"] = signature
+            if expected is not None and inputs["inputMode"] == "single":
+                # Older single-product signatures included the venue. Keep the stored sample intact.
+                expected = deepcopy(expected)
+                for item in expected.get("instruments", []):
+                    item["product"].pop("venue", None)
             if expected is not None and signature != expected:
                 raise ValueError("SKILL_INCOMPATIBLE_INPUT")
         report["products"] = [item["product"]["id"] for item in data["instruments"]]

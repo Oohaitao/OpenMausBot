@@ -61,7 +61,7 @@ export type Outcome = { assessedAt: number; baseline: string; findings: Record<s
 export const riskLabels = {
   NO_INTENT:"无调仓意图", RECONSIDER:"触及硬性风控，需重议",
   INSUFFICIENT_DATA:"关键数据不足，暂无法核算",
-  OBSERVATION_WITH_WARNINGS:"U 本位观察测算通过，其他敞口未核实",
+  OBSERVATION_WITH_WARNINGS:"观察测算通过，存在未覆盖项",
   OBSERVATION_WITHIN_LIMITS:"观察测算通过",
 } as const;
 export type Risk = {
@@ -80,7 +80,7 @@ export type Risk = {
   headroom_usd?: string;
 };
 export function riskLabel(risk:Risk) {
-  if(risk.status==="RECONSIDER" && risk.version!=="portfolio/3" && !risk.conflicts?.length)
+  if(risk.status==="RECONSIDER" && risk.version!=="portfolio/3" && risk.version!=="portfolio/4" && !risk.conflicts?.length)
     return "历史核算退回，未确认硬性冲突";
   return riskLabels[risk.status];
 }

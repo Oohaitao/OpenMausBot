@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, Loader2, Menu } from "lucide-react";
-import { CLOUD_LINK_SETTINGS, openBot, StoreProvider } from "@/state/store";
+import { CLOUD_LINK_SETTINGS, isTradingPath, openBot, StoreProvider } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { nextShortcutBot, shortcutBots, shownBotIds } from "@/lib/sidebar-shortcut-order";
@@ -31,7 +31,7 @@ import { anySidePanel, botPanelFloats, panelsMovingSidebar, sidebarFoldsForPanel
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
   ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InboxPanel, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
-  PluginsPanel, preloadScreens, PublishedAppsPage, ProjectMonitoringPage, QuantPage, SharedMemoryPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
+  lazyScreen, PluginsPanel, preloadScreens, PublishedAppsPage, ProjectMonitoringPage, QuantPage, SharedMemoryPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
 import {
   CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, RoomFeedView, TeamWelcome, WebPanelPage,
@@ -106,6 +106,8 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
 import { replaceUrl } from "@/lib/replace-url";
 import { api } from "@/state/api";
+
+const PersonalDesk = lazyScreen("PersonalDesk", async () => (await import("@/modules/personal/PersonalDesk")).PersonalDesk);
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const store = useStoreRef();
@@ -199,6 +201,18 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(config?.team));
+  // 交易页内部的 hash 由 PersonalDesk 管理，只同步进出交易系统的路径。
+  useLayoutEffect(() => {
+    const trading = activeView === "trading";
+    if (trading !== isTradingPath()) {
+      history.pushState(history.state, "", trading ? "/trade" : "/");
+    }
+    const navigate = () => {
+      if (trading !== isTradingPath()) dispatch({ type: trading ? "showChat" : "showTrading" });
+    };
+    window.addEventListener("popstate", navigate);
+    return () => window.removeEventListener("popstate", navigate);
+  }, [activeView, dispatch]);
   useQuantLocation(activeView, dispatch);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
@@ -483,7 +497,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onClick={openDrawer}
         className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
       >
-        {activeView === "quant" ? <Menu size={18} aria-hidden="true" /> :
+        {activeView === "quant" || activeView === "trading" ? <Menu size={18} aria-hidden="true" /> :
           <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />}
       </button>}
       {drawerOpen && !calendarFocus && (
@@ -521,6 +535,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <SkillsFinderPage initialBotId={skillsFocusBotId} />
       ) : activeView === "published-apps" ? (
         <PublishedAppsPage />
+      ) : activeView === "trading" ? (
+        <PersonalDesk embedded />
       ) : activeView === "quant" ? (
         <QuantPage />
       ) : activeView === "project-monitoring" ? (

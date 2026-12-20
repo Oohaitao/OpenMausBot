@@ -66,7 +66,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     }
     ledger.save(m);
     if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
-      view.uses.length && view.action!=="unresolved" && view.risk?.status!=="INSUFFICIENT_DATA" && !view.risk?.conflicts?.length)
+      view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
+      ["NO_INTENT","OBSERVATION_WITHIN_LIMITS","OBSERVATION_WITH_WARNINGS"].includes(view.risk.status))
       await memory.publish(m,view,view.finding).catch(()=>undefined);
   }
 

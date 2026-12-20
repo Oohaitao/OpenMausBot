@@ -1,4 +1,4 @@
-import { FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
+import { ChartCandlestick, FolderOpen, Hamburger, LayoutGrid, Puzzle, Rocket, Search, UsersRound, X, Zap } from "lucide-react";
 
 import { useCloudFilesReady } from "@/lib/cloud-files";
 import { t } from "@/lib/i18n";
@@ -19,6 +19,13 @@ export function SidebarPhoneBar({ query, onQuery }: { query: string; onQuery: (q
   const filesReady = useCloudFilesReady();
   const skillBurger = useFeature("skillBurger");
   const items: SidebarMenuItem[] = [
+    {
+      key: "trading",
+      label: "交易系统",
+      icon: <ChartCandlestick size={18} aria-hidden="true" />,
+      active: activeView === "trading",
+      onSelect: () => dispatch({ type: "showTrading" }),
+    },
     {
       key: "automations",
       label: t("sidebar.nav.automations"),

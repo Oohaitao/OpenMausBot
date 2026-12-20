@@ -14,6 +14,12 @@ _CONFLICTS = {
 }
 
 
+_OBSERVATION_WARNINGS = {
+    "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED", "POSITION_PROTECTION_UNVERIFIED",
+    "PENDING_ORDERS_NEED_RECONCILIATION", "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE", "COSTS_INCOMPLETE",
+}
+
+
 def _um_contract(product):
     return (product.get("venue") == "binance" and product.get("kind") == "PERPETUAL"
             and product.get("settlement") in {"USDT", "USDC"})
@@ -45,7 +51,7 @@ def assess(snapshot, request):
     if absent:
         blockers.append("REQUIRED_MISSING:" + ",".join(absent))
     products = {x["product"]["id"]: x for x in snapshot["instruments"]}
-    # 只在本人明确选择局部测算、资金和全部目标均对应 U 本位时区分覆盖警告。
+    # 核算范围仍由本人选择，警告不扩大资金覆盖范围。
     local = (getattr(request, "assessment_scope", "ACCOUNT") == "BINANCE_UM" and account.get("venue") == "binance"
              and account.get("position_scope") == "BINANCE_UM" and bool(request.targets)
              and all(_um_contract(products.get(t.product, {}).get("product", {})) for t in request.targets))
@@ -89,7 +95,7 @@ def assess(snapshot, request):
         cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
-        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/3",
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/4",
         assessment_scope="BINANCE_UM" if local else "ACCOUNT",
         valid_until=None, expires_at=request.expires_at)
     deadlines = [balance_at + 120] if capital_known else []
@@ -97,11 +103,10 @@ def assess(snapshot, request):
         deadlines.append(request.expires_at - 1)
 
     def finish():
-        # 原始缺口完整保留。局部覆盖警告不能替代账户、价格、成本等必需事实。
+        # 仅观察测算允许保留未覆盖项，原始缺口和未知成本仍如实展示。
         reasons = report["blockers"] = list(dict.fromkeys(blockers))
         conflicts = report["conflicts"] = [code for code in reasons if code in _CONFLICTS]
-        warnings = report["warnings"] = [code for code in reasons if local and
-                                         code == "SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"]
+        warnings = report["warnings"] = [code for code in reasons if code in _OBSERVATION_WARNINGS]
         missing = report["missing"] = [code for code in reasons if code not in conflicts and code not in warnings]
         if not request.targets:
             report["status"] = "NO_INTENT"
@@ -152,9 +157,6 @@ def assess(snapshot, request):
                       gross_quantity=str(long + short))
         if long and short:
             blockers.append("HEDGE_LEGS_NEED_RECONCILIATION")
-        outstanding = account.get("orders") is None or "BINANCE_UM_ALGO_ORDERS_UNAVAILABLE" in blockers or any(
-            row.get("venue", account["venue"]) == product["venue"] and row["venue_symbol"] == product["symbol"]
-            for row in account["orders"])
         if (not bars or bars[-1].get("available_at") is None
                 or not bars[-1]["close_at"] <= bars[-1]["available_at"] <= snapshot["as_of"]
                 or not 0 <= now - bars[-1]["close_at"] <= scope["interval"] + 120):
@@ -186,8 +188,8 @@ def assess(snapshot, request):
         result.update(price=str(price), quote=product["currency"], estimate_quantity=str(size),
                       notional_usd=str(notional), estimated_margin_usd=str(proposed_margin),
                       stress_down_20_usd=str(-notional*D(".2")), stress_up_20_usd=str(notional*D(".2")))
-        # An open order is not a fill. A net target cannot specify how to unwind two opposite legs.
-        if outstanding or (long and short):
+        # 按已成交持仓估算，不假设挂单已成交。仍须核对目标的止损和保证金。
+        if account.get("orders") is None or (long and short):
             continue
         delta = size - held
         turnover = abs(delta * price * unit)

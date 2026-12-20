@@ -47,13 +47,14 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
       additions.push({id:id(),event:"plan:"+w.id,at:Date.now(),text,state:"investigating"});
     for(const item of plan.topics) {
       const asset=item.asset.trim().toUpperCase();
+      if(!/^(CRYPTO|US_EQUITY)\/[^/\s]+$/.test(asset))throw new AnswerIssue("format","课题 asset 请用市场/基础资产，如 CRYPTO/BTC 或 US_EQUITY/NVDA");
       const old=m.topics?.find(t=>item.id?t.id===item.id:t.asset===asset && t.question===item.question);
       if(item.id && !old)throw new AnswerIssue("plan","找不到原课题");
       const restricted=w.tradeList?.length && !w.tradeList.includes(asset);
       const specific=w.requestScope?.products;
       const outside=!w.targetMarkets?.includes(asset.split("/")[0]) ||
         (specific?.length && !obs?.instruments.some(i=>specific.includes(i.product.id) && assetKey(i.product)===asset));
-      if(!/^(CRYPTO|US_EQUITY)\/.+/.test(asset) || (!old && (restricted || outside)) ||
+      if((!old && (restricted || outside)) ||
         (restricted || outside) && !["paused","closed"].includes(item.status))throw new Error("新增研究课题超出本人指定范围");
       if(old && old.asset!==asset)throw new Error("修改研究对象请单独立项");
       checkRefs(item.refs,known);
