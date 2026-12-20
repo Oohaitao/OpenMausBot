@@ -20,7 +20,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
     if(decision.uses.some(item=>!known.has(item.ref)))throw new Error("答复引用了未提供的证据");
-    if(decision.next.kind==="none" && ["wait","unresolved"].includes(action))throw new Error("等待时需要下次核查条件");
+    // A one-off observation can conclude "wait" without subscribing the owner.
+    if(!w.once && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
+      throw new Error("等待时需要下次核查条件");
     const applyPlan=preparePlan(m,w,decision,known,obs);
     const watch=prepareMonitors(m,w,decision,obs,(w.evidence??[]).map(hash=>ledger.read<Observation>(hash)));
     const view:Report={
