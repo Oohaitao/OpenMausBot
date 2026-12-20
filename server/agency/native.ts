@@ -14,7 +14,7 @@ type Dependencies = {
   dataDir:string;
   send:(input:DirectSendInput)=>Promise<DirectSendReceipt>;
   plan:(bot:BotRecord,intent:ExecutionIntent)=>ExecutionPlan;
-  api:(bot:BotRecord)=>boolean;
+  delegatePlan:(bot:BotRecord)=>ExecutionPlan|undefined;
   workspace:(botId:string,threadId:string)=>string;
   busy:(bot:string,thread:string)=>boolean;
 };
@@ -101,9 +101,9 @@ export function nativeExecution(deps:Dependencies) {
       const owner=store.bot(request.agent);
       if(!owner || bot.hidden || bot.home || bot.movedTo)throw new Error("未找到可用的受托智能体");
       const cli=request.kind==="cli";
-      if(!cli && !deps.api(bot))throw new Error(bot.name+" 未配置可用的推理 API，未使用 CLI 或其他模型代替");
-      const plan=deps.plan(bot,cli?{needsCode:true,taskType:"quantitative_research",
-        engine:request.engine,difficulty:request.difficulty}:{needsJudgment:true});
+      const plan=cli?deps.plan(bot,{needsCode:true,taskType:"quantitative_research",
+        engine:request.engine,difficulty:request.difficulty}):deps.delegatePlan(bot);
+      if(!plan)throw new Error(bot.name+" 当前无法接收委派，请核对暂停状态与原会话模型");
       if(plan.blocked || !plan.selection || (cli && plan.engine!=="codex" && plan.engine!=="grokBuild"))
         throw new Error("所选研究 CLI 当前不可用 · "+(plan.blocked??"请指定已配置的 Codex 或 Grok Build"));
       const created=store.createTask(bot.id,request.title,false,undefined,

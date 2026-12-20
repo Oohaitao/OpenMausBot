@@ -1,0 +1,217 @@
+"""Run on Home with a temporary journal and a venue incapable of external requests."""
+import tempfile
+import time
+import unittest
+from contextlib import closing, ExitStack
+from decimal import Decimal as D
+from unittest.mock import MagicMock, patch
+
+from investment import execution as ex
+from investment.api import Dispatch
+from investment.authorization import Control, controls, outstanding
+from investment.live_ledger import Journal, database, now_ms
+from services.trading_engines.binance_trading_client import BinanceTradingClient
+from services.trading_risk_policy import RiskLimits
+
+
+class Venue:
+    _round_price = BinanceTradingClient._round_price
+
+    def __init__(self):
+        self.sent, self.protection, self.lookups = [], [], []
+        self.failure = None
+
+    def _get_precision(self, symbol):
+        return dict(step_size=D(".001"), min_qty=D(".001"), tick_size=D(".01"), min_notional=D(5))
+
+    def get_mark_price(self, symbol):
+        return 100
+
+    def submit_ioc(self, symbol, params):
+        self.sent.append(params)
+        if self.failure in ("timeout", "unknown"):
+            raise TimeoutError()
+        return dict(raw_response=self.order(params))
+
+    def order(self, params):
+        return dict(orderId=len(self.sent), clientOrderId=params["newClientOrderId"], side=params["side"],
+                    symbol=params["symbol"], status="FILLED", avgPrice="100",
+                    executedQty="0.3" if self.failure == "partial" else params["quantity"])
+
+    def get_order(self, symbol, client_order_id):
+        self.lookups.append(client_order_id)
+        if self.failure == "unknown":
+            raise TimeoutError()
+        return self.order(self.sent[-1])
+
+    def place_stop_order(self, symbol, side, quantity, stop_price, client_algo_id):
+        if self.failure == "stop":
+            raise TimeoutError()
+        self.protection.append(dict(symbol=symbol, side=side, quantity=str(quantity), triggerPrice=str(stop_price),
+                                    clientAlgoId=client_algo_id, algoId=42, algoStatus="NEW",
+                                    reduceOnly=True, orderType="STOP_MARKET"))
+
+    def get_open_algo_orders(self, symbol):
+        return [o for o in self.protection if o["symbol"] == symbol]
+
+    def _request(self, method, endpoint, args, signed):
+        assert method == "GET"
+        if endpoint.endswith("userTrades"):
+            p = self.sent[int(args["orderId"])-1]
+            return [dict(id=88, orderId=args["orderId"], symbol=args["symbol"], price="100", realizedPnl="0",
+                         qty=self.order(p)["executedQty"], commissionAsset="USDT", commission=".04")]
+        raise AssertionError(endpoint)
+
+
+class LiveExecution(unittest.TestCase):
+    def setUp(self):
+        ctx = ExitStack()
+        self.addCleanup(ctx.close)
+        ctx.enter_context(patch.dict("os.environ", INVESTMENT_STATE_DIR=ctx.enter_context(tempfile.TemporaryDirectory())))
+        self.db = ctx.enter_context(closing(database()))
+        self.j = Journal(self.db, 11, "pool")
+        self.venue = Venue()
+        self.limits = dict(perOrder=200, perDay=250, orders=3, leverage=3)
+        now = int(time.time()) - 1
+        account = dict(pool="pool", status="AVAILABLE", venue="binance", position_scope="BINANCE_UM",
+                       balance_observed_at=now, venue_reported_equity="1000", venue_reported_available="850",
+                       venue_reported_margin="10", positions=[], orders=[],
+                       blockers=["SPOT_AND_COIN_M_EXPOSURE_NOT_RECONCILED"],
+                       limits=RiskLimits(max_leverage=3, position_portion_tolerance=.1).model_dump())
+        catalog = {s:dict(id=s, symbol=s, market="CRYPTO", venue="binance", kind="PERPETUAL",
+                          settlement="USDT", currency="USDT", multiplier=1) for s in ["BTCUSDT", "ETHUSDT"]}
+        items = [dict(product=p, data=dict(bars=[dict(close_at=now, available_at=now, c=100)]),
+                      fx=dict(quote_to_usd=1, observed_at=now)) for p in catalog.values()]
+        observation = dict(id="test", as_of=now, portfolio=account, instruments=items,
+                           scope=dict(pool="pool", interval=900, products=list(catalog)))
+        self.req = Dispatch(mode="formal", work="work", mandate="mandate", started=now_ms(), revision=1,
+                            targets=[dict(product="BTCUSDT", weight=.1, stop=96, max_risk=.02, exit="跌破")],
+                            expires_at=now+60, snapshot=observation)
+        self.account = self.req.snapshot["portfolio"]
+        for name, value in dict(read_engine=MagicMock(), _group=dict(id="pool", venue="binance", bound=True),
+                                binding=({}, "binding"), capital=self.account, products=catalog, client_for=self.venue,
+                                account_limits=account["limits"], venue_terms=(3, D(".0004"))).items():
+            ctx.enter_context(patch.object(ex, name, return_value=value))
+
+    def enable(self):
+        with self.j.locked():
+            self.j.change(True, self.limits, "binding")
+        self.req.started = now_ms()
+        self.req.revision = self.j.grant()["revision"]
+
+    def run_order(self):
+        return ex.execute(11, self.req)
+
+    def test_closed_stale_grant_pause_and_unbound(self):
+        self.assertEqual(self.run_order()["status"], "OBSERVATION")
+        self.enable()
+        controls(11, Control(action="pause"))
+        self.assertEqual(self.run_order()["status"], "OBSERVATION")
+        self.assertEqual(self.venue.sent, [])
+        with self.assertRaises(ValueError):
+            from investment.authorization import binding
+            binding(None, 11, {"bound":False})
+
+    def test_risk_and_quota_reject_without_clipping(self):
+        self.enable()
+        for field, value, reason in (("stop", None, "LOSS_BOUND_OR_EXIT_MISSING"),
+                                      ("stop", 105, "STOP_DIRECTION_OR_DISTANCE_INVALID"),
+                                      ("take_profit", 90, "TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID"),
+                                      ("weight", .5, "ENTRY_MARGIN_LIMIT")):
+            with self.subTest(field=field):
+                with patch.object(self.req.targets[0], field, value):
+                    self.assertEqual(self.run_order()["reason"], reason)
+        self.req.reserve = .84
+        self.assertEqual(self.run_order()["status"], "REJECTED")
+        self.req.reserve = 0
+        for key, code in (("perOrder","SINGLE_NOTIONAL_LIMIT"),("perDay","DAILY_NOTIONAL_LIMIT")):
+            with patch.dict(self.limits, {key:90}):
+                self.enable()
+                self.assertEqual(self.run_order()["reason"], code)
+        self.assertFalse(self.venue.sent)
+
+    def test_close_first_exactly_once_with_fees_and_stop(self):
+        self.enable()
+        self.account["positions"] = [dict(venue_symbol="ETHUSDT", quantity="1", position_side="BOTH", mark_price=100)]
+        self.req.targets.append(self.req.targets[0].model_copy(update=dict(product="ETHUSDT", weight=0, stop=None)))
+        result = self.run_order()
+        self.assertEqual(result["status"], "EXECUTED", result)
+        self.assertEqual(self.run_order(), result)
+        self.assertEqual([p["symbol"] for p in self.venue.sent], ["ETHUSDT", "BTCUSDT"])
+        self.assertEqual(result["orders"][1]["fees"], {"USDT":"0.04"})
+        self.assertEqual(result["orders"][1]["stopOrder"], "42")
+        self.assertEqual(self.j.usage()["count"], 2)
+        self.req.work = "next"
+        self.assertEqual(self.run_order()["reason"], "DAILY_NOTIONAL_LIMIT")
+        self.limits.update(perDay=1000, orders=2)
+        self.enable()
+        self.assertEqual(self.run_order()["reason"], "DAILY_ORDER_LIMIT")
+        with patch("investment.live_ledger.business_day", return_value="2099-01-01"):
+            self.assertEqual(self.j.usage()["count"], 0)
+        self.assertEqual(len(self.venue.sent), 2)
+
+    def test_partial_protected_and_timeout_queried_by_original_id(self):
+        self.enable()
+        self.venue.failure = "partial"
+        self.assertEqual(self.run_order()["status"], "PARTIAL")
+        self.assertEqual(self.venue.protection[0]["quantity"], "0.3")
+        self.venue.failure = "timeout"
+        self.req.work = "other"
+        self.req.targets[0].product = "ETHUSDT"
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        self.assertEqual(self.venue.lookups, [self.venue.sent[-1]["newClientOrderId"]])
+        self.assertEqual(len(self.venue.sent), 2)
+
+    def test_stop_failure_or_unknown_pauses_and_alerts(self):
+        for fault in ("stop","unknown"):
+            with self.subTest(fault=fault):
+                self.enable()
+                self.venue.failure = fault
+                self.req.work = fault
+                result = self.run_order()
+                self.assertEqual(result["status"], "TRIPPED", result)
+                self.assertFalse(self.j.grant()["enabled"])
+                self.assertEqual(outstanding(11, [])[-1]["result"]["status"], "TRIPPED")
+                self.assertEqual(self.run_order(), result)
+                with self.j.locked():
+                    self.j.mark(result["orders"][0], "CLOSED")
+        self.assertEqual(len(self.venue.sent), 2)
+
+    def test_lost_protection_stays_paused_until_verified_and_reauthorized(self):
+        self.enable()
+        self.assertEqual(self.run_order()["status"], "EXECUTED")
+        stops = self.venue.protection
+        self.venue.protection = []
+        ex.reconcile(11)
+        ex.reconcile(11)
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTION_UNKNOWN")
+        self.assertEqual(sum(n["result"]["status"] == "TRIPPED" for n in outstanding(11, [])), 1)
+        self.venue.protection = stops
+        ex.reconcile(11)
+        self.assertEqual(self.j.entries("work")[0]["state"], "PROTECTED")
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(len(self.venue.sent), 1)
+
+    def test_remaining_budgets_and_freshness_checked_before_submission(self):
+        self.enable()
+        with patch.object(ex, "venue_terms", return_value=(5, D(".0004"))):
+            self.assertEqual(self.run_order()["reason"], "VENUE_LEVERAGE_LIMIT")
+        with patch.dict(self.account, balance_observed_at=int(time.time())-121):
+            self.assertEqual(self.run_order()["reason"], "CAPITAL_STALE")
+        with patch.dict(self.req.snapshot["instruments"][0]["fx"], observed_at=int(time.time())-121):
+            self.assertEqual(self.run_order()["reason"], "FX_MISSING_OR_STALE")
+        with patch.object(self.req.targets[0], "weight", .001):
+            self.assertEqual(self.run_order()["reason"], "VENUE_LOT_OR_NOTIONAL_LIMIT")
+        self.assertFalse(self.venue.sent)
+
+    def test_crash_never_resends(self):
+        self.enable()
+        plan = dict(client="x", symbol="BTCUSDT", amount="100")
+        with self.j.locked():
+            self.j.reserve("work","mandate",[plan])
+            self.j.mark(plan,"SENDING")
+        ex.after_restart(self.db,11)
+        self.assertEqual(self.run_order()["status"], "TRIPPED")
+        self.assertFalse(self.j.grant()["enabled"])
+        self.assertEqual(self.venue.sent, [])

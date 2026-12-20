@@ -2,16 +2,13 @@ import { useEffect, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
-  CheckCircle2,
   Database,
   Landmark,
-  Lock,
   Plus,
   RefreshCw,
   Server,
   Settings,
   Shield,
-  SlidersHorizontal,
   X,
 } from "lucide-react";
 import type { QuantAccount } from "../../../shared/quant-market";
@@ -29,28 +26,23 @@ import { useStoreDispatch } from "@/state/store-select";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useQuantQuery } from "./query";
 import {
-  QUANT_THEMES,
-  quantHref,
   readSettingsSection,
-  useQuantTheme,
   type SettingsSection,
 } from "./location";
-import { ConnectionEditor, LiveMandateEditor } from "./TradingWorkspaces";
+import { ConnectionEditor } from "./TradingWorkspaces";
+import { PoolAccess, useLive } from "../personal/LiveControls";
 import { MarketProfileDialog } from "./MarketProfilePanel";
 import {
   QuantPagination,
-  QuantThemeAppearanceCard,
-  QuantThemeQuickButton,
   formatQuantState,
   qtr,
-  quantThemeLabel,
 } from "./quant-ui";
 
 const CONNECTIONS_LISTS = ["items"] as const;
 const ACCOUNTS_LISTS = ["accounts"] as const;
 const CAPITAL_LISTS = ["identities"] as const;
 const MARKET_RISK_LISTS = ["accounts", "shared_collateral"] as const;
-const RISK_LISTS = ["admissions", "events", "journals", "bindings", "review_snapshots"] as const;
+const RISK_LISTS = ["events", "journals", "bindings", "review_snapshots"] as const;
 const NO_LISTS = [] as const;
 const CONTROL =
   "min-h-8 rounded-lg border border-hairline bg-control px-2.5 text-xs text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
@@ -70,6 +62,8 @@ type ServicesHealth = {
   workers?: Array<{ id: string; status: string; observedAt?: number }>;
 };
 
+const currentWorkers = (data?:ServicesHealth|null) => (data?.workers??[]).filter(w=>
+  ["worker","newsWorker","factorWorker","signalWorker","memoryWorker"].includes(w.id));
 type ConnectionFields = Record<string, string | number | boolean>;
 type ServiceConnections = {
   config: Record<string, ConnectionFields>;
@@ -120,67 +114,6 @@ function fmtBytes(bytes?: number | null): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
   return `${(bytes / 1024).toFixed(0)} KiB`;
-}
-
-function RiskSliderRow({
-  label,
-  value,
-  min,
-  max,
-  step,
-  unit,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  disabled?: boolean;
-  onChange: (next: number) => void;
-}) {
-  const clamped = Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
-  const pct = max > min ? ((clamped - min) / (max - min)) * 100 : 0;
-  return (
-    <div className="grid grid-cols-[minmax(0,118px)_1fr_78px] items-center gap-2.5 text-xs">
-      <span className="truncate text-ink-secondary" title={label}>
-        {label}
-      </span>
-      <input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={clamped}
-        disabled={disabled}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="qx-slider w-full disabled:opacity-50"
-        style={{
-          background: `linear-gradient(90deg, #0088ff 0%, #18d2ff ${pct}%, rgba(25,52,82,0.85) ${pct}%)`,
-        }}
-      />
-      <div className="flex items-center justify-end gap-1 rounded-md border border-hairline bg-control px-2 py-1 font-mono text-xs text-ink tabular-nums">
-        <input
-          type="number"
-          aria-label={`${label} (${unit})`}
-          min={min}
-          max={max}
-          step={step}
-          value={Number.isFinite(value) ? value : min}
-          disabled={disabled}
-          onChange={(e) => {
-            const parsed = Number(e.target.value);
-            if (Number.isFinite(parsed)) onChange(parsed);
-          }}
-          className="w-11 bg-transparent text-end text-xs text-ink outline-none"
-        />
-        <span className="text-[10px] text-ink-tertiary">{unit}</span>
-      </div>
-    </div>
-  );
 }
 
 function ToggleSwitch({
@@ -431,10 +364,11 @@ function ConnectionBindModal({
 /** Unified Crypto + US Equity System Settings (3 clean tabs: Exchanges / Risk / Runtime). */
 export function QuantSettingsWorkspace() {
   const dispatch = useStoreDispatch();
-  const { theme, setTheme } = useQuantTheme();
+  const live = useLive();
   const [section, setSection] = useState<SettingsSection>(readSettingsSection);
   const [revision, setRevision] = useState(0);
-  const [selectedAccountId, setSelectedAccountId] = useState("");
+  useEffect(()=>{live.refresh();},[revision,live.refresh]);
+  const [selectedAccountId, setSelectedAccountId] = useState(()=>new URLSearchParams(location.hash.split("?")[1]).get("account_id")??"");
   const [profileAccount, setProfileAccount] = useState<QuantAccount>();
   const [selectedConnKey, setSelectedConnKey] = useState("");
   const [connPage, setConnPage] = useState(0);
@@ -444,7 +378,7 @@ export function QuantSettingsWorkspace() {
 
   const [globalScope, setGlobalScope] = useState(true);
   const [baseDraft, setBaseDraft] = useState<Record<string, number> | null>(null);
-  const [selectedAuditTab, setAuditTab] = useState<"admissions" | "journals" | "events" | "identities">("admissions");
+  const [selectedAuditTab, setAuditTab] = useState<"journals" | "events" | "identities">("journals");
   const [auditPage, setAuditPage] = useState(0);
   const [auditPageSize, setAuditPageSize] = useState(10);
   const [exposurePage, setExposurePage] = useState(0);
@@ -478,8 +412,7 @@ export function QuantSettingsWorkspace() {
 
   function chooseSection(next: SettingsSection) {
     setSection(next);
-    const href = quantHref("settings", undefined, "CRYPTO", next === "exchanges" ? undefined : next);
-    if (location.hash !== href) history.replaceState(history.state, "", href);
+    location.hash = "settings?section=" + next;
   }
 
   function resetDrafts() {
@@ -554,9 +487,6 @@ export function QuantSettingsWorkspace() {
   const riskQuery = activeIsEquity ? equityRiskQuery : cryptoRiskQuery;
   const currentRisk = riskQuery?.error ? undefined : riskQuery?.data;
   const serverLimits = currentRisk?.limits;
-  const mandateLabel = !activeAccount ? t("quant.unavailable") : !currentRisk
-    ? (riskQuery?.error ? qtr("Unknown", "未核实") : t("quant.loading"))
-    : currentRisk.mandate?.enabled ? qtr("Authorized", "已授权") : qtr("Not authorized", "未授权");
 
   const percent = (ratio: number | undefined) => Number(((ratio ?? 0) * 100).toPrecision(12));
   const effBase = {
@@ -581,7 +511,6 @@ export function QuantSettingsWorkspace() {
       for (const [key,value] of Object.entries(baseDraft ?? {})) {
         limits[key] = key === "max_leverage" ? value : Number((value / 100).toPrecision(12));
       }
-      if (activeIsEquity) delete limits.position_portion_tolerance;
       if (limits.margin_per_entry > limits.margin_total) {
         setRiskError(t("trading.marginBudgetError"));
         return;
@@ -631,7 +560,8 @@ export function QuantSettingsWorkspace() {
       });
       const latency_ms = Math.max(1, Math.round(performance.now() - t0));
       setProbes((prev) => ({ ...prev, [connId]: { ...res, latency_ms } }));
-      if (res.probe_status === "failed" || res.probe_error) {
+      const failed=res.probe_status==="failed" || !!res.probe_error;
+      if (failed) {
         setActionError(
           qtr(
             `Exchange probe failed: ${res.probe_error ?? "Verify API key permissions, IP whitelist, or network reachability."}`,
@@ -646,6 +576,7 @@ export function QuantSettingsWorkspace() {
           ),
         );
       }
+      return !failed;
     } catch (failure) {
       if (failure instanceof ApiError && (failure.status === 502 || failure.status === 504)) {
         setActionError(
@@ -657,6 +588,7 @@ export function QuantSettingsWorkspace() {
       } else {
         setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
       }
+      return false;
     } finally {
       setProbingId(null);
     }
@@ -667,22 +599,20 @@ export function QuantSettingsWorkspace() {
     setHealthNotice("");
     setActionError("");
     try {
-      const services = await api<ServicesHealth>("/api/quant/settings/services").catch(() => null);
-      const activeConns = (connectionsQuery?.data?.items ?? []).filter((c) => c.is_active).slice(0, 2);
-      for (const conn of activeConns) {
-        await probeConnection(conn.id);
-      }
-      const okSvc = services?.services?.filter((s) => /^(ok|up|healthy|active|connected|available)$/i.test(s.status)).length ?? 0;
-      const totalSvc = services?.services?.length ?? 0;
-      const totalWkr = services?.workers?.length ?? 0;
-      setHealthNotice(
-        totalSvc > 0
-          ? qtr(
-              `Health check complete: ${okSvc}/${totalSvc} services, ${totalWkr} workers, ${activeConns.length} venues probed.`,
-              `全链路健康检查完成：核心服务 ${okSvc}/${totalSvc}、Worker ${totalWkr} 个、交易所探针 ${activeConns.length} 项。`,
-            )
-          : qtr("Health check refreshed.", "全链路状态已刷新。"),
-      );
+      const [services,brain]=await Promise.all([
+        api<ServicesHealth>("/api/quant/settings/services"),
+        api<{complete:boolean;writeEnabled:boolean}>("/api/shared-memory/capabilities").catch(()=>null),
+      ]);
+      const activeConns=(connectionsQuery?.data?.items??[]).filter(c=>c.is_active);
+      let okVenues=0;
+      for(const conn of activeConns)if(await probeConnection(conn.id))okVenues++;
+      const healthy=(x:{status:string})=>/^(ok|up|healthy|active|running|connected|available)$/i.test(x.status);
+      const workers=currentWorkers(services);
+      const stores=services.services??[];
+      const memory=brain?.complete?(brain.writeEnabled?"读写正常":"只读"):"未确认";
+      const venues=connectionsQuery?.data?okVenues+"/"+activeConns.length:"未确认";
+      setHealthNotice("全链路健康检查 · 数据服务 "+stores.filter(healthy).length+"/"+stores.length+
+        " · 采集与记忆进程 "+workers.filter(healthy).length+"/"+workers.length+" · GBrain "+memory+" · 交易所 "+venues);
       setRevision((r) => r + 1);
     } catch (failure) {
       setActionError(failure instanceof ApiError ? failure.message : t("quant.unavailable"));
@@ -801,7 +731,7 @@ export function QuantSettingsWorkspace() {
 
   // Runtime summary items
   const servicesList = servicesQuery?.data?.services ?? [];
-  const workersList = servicesQuery?.data?.workers ?? [];
+  const workersList = currentWorkers(servicesQuery?.data);
   const pgSvc = servicesList.find((s) => /postgres/i.test(s.id));
   const chSvc = servicesList.find((s) => /clickhouse/i.test(s.id));
   const redisSvc = servicesList.find((s) => /redis/i.test(s.id));
@@ -842,13 +772,16 @@ export function QuantSettingsWorkspace() {
 
   // Tab 2 bottom audit rows
   const auditTab = activeIsEquity ? "identities" : selectedAuditTab;
-  const admissions = cryptoRiskQuery?.data?.admissions ?? [];
-  const journals = cryptoRiskQuery?.data?.journals ?? [];
-  const events = cryptoRiskQuery?.data?.events ?? [];
+  const pool = live.items?.find(p=>p.accounts.includes(activeAccount?.id??-1));
+  const audit=useQuantQuery<{
+    journals:{id:string;symbol:string;state:string;stop_loss:string|null;take_profit:null;updated_at:number;
+      protection_status:string|null;ledger_status:string|null}[];
+    events:{id:string;symbol:string;event_type:string;occurred_at:number;reason:string;error_code?:string}[];
+  }>(section==="risk" && pool && !activeIsEquity?"/api/agency/live-audit/"+pool.pool:null,revision,NO_LISTS,30_000);
+  const journals = [...audit?.data?.journals??[],...cryptoRiskQuery?.data?.journals??[]];
+  const events = [...audit?.data?.events??[],...cryptoRiskQuery?.data?.events??[]];
   const auditTotal =
-    auditTab === "admissions"
-      ? admissions.length
-      : auditTab === "journals"
+    auditTab === "journals"
         ? journals.length
         : auditTab === "events"
           ? events.length
@@ -863,7 +796,6 @@ export function QuantSettingsWorkspace() {
 
   return (
     <section className="qx-page qx-page-fit !gap-2.5">
-      {/* Unified Header matching proto_02_settings_tab1_exchanges.png */}
       <header className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-accent-border/55 bg-raised text-accent-text shadow-[0_0_14px_rgba(19,186,255,0.2)]">
@@ -876,12 +808,6 @@ export function QuantSettingsWorkspace() {
                 {qtr("Shared Crypto + US Equity", "加密 / 美股共用一套")}
               </span>
             </div>
-            <p className="truncate text-[11px] text-ink-secondary">
-              {qtr(
-                "Unified exchange connections, risk boundaries & infrastructure (Research Config lives in Factor Strategy Lab); AI models reuse OpenMausBot global settings.",
-                "统一管理交易所接入、风控边界与基础设施连接（研究配置已归位至「因子策略实验室」）；AI 模型与登录复用 OpenMausBot 全局设置。",
-              )}
-            </p>
           </div>
         </div>
 
@@ -894,7 +820,6 @@ export function QuantSettingsWorkspace() {
             {qtr("OpenMausBot Global Models", "OpenMausBot 全局模型设置")}
             <ArrowUpRight size={13} aria-hidden="true" />
           </button>
-          <QuantThemeQuickButton compact />
           <button
             type="button"
             disabled={healthBusy}
@@ -930,17 +855,12 @@ export function QuantSettingsWorkspace() {
               onClick={() => chooseSection(id)}
               className={`relative flex min-h-10 items-center justify-center gap-2 rounded-xl border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-focus sm:text-sm ${
                 active
-                  ? "border-accent bg-raised/90 text-accent-text shadow-[0_0_16px_rgba(19,186,255,0.22)]"
+                  ? "border-accent bg-raised text-accent-text"
                   : "border-hairline bg-card text-ink-secondary hover:bg-raised hover:text-ink"
               }`}
             >
               <Icon size={14} aria-hidden="true" />
               <span>{label}</span>
-              {active && (
-                <span className="absolute -top-2 right-2.5 rounded-full bg-accent px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-slate-950">
-                  ACTIVE
-                </span>
-              )}
             </button>
           );
         })}
@@ -1105,7 +1025,7 @@ export function QuantSettingsWorkspace() {
             {/* Unified Accounts & Live Execution Gate Table */}
             <section className="qx-card flex min-h-0 flex-1 flex-col overflow-hidden max-lg:min-h-56">
               <div className="shrink-0 flex items-center justify-between border-b border-hairline px-3.5 py-2">
-                <h3 className="text-sm font-semibold text-ink">{qtr("Accounts & Live Execution Gate", "账户与实盘执行门禁")}</h3>
+                <h3 className="text-sm font-semibold text-ink">{qtr("Accounts & Live Trading", "账户与实盘权限")}</h3>
                 <span className="text-xs text-ink-tertiary tabular-nums">
                   {qtr(`${allAccounts.length} accounts (Crypto + US Equity)`, `共 ${allAccounts.length} 个账户（加密 + 美股统一管控）`)}
                 </span>
@@ -1160,7 +1080,7 @@ export function QuantSettingsWorkspace() {
                             </td>
                             <td className="px-3 py-2">
                               <button type="button" className="min-h-8 text-xs font-medium text-accent-text hover:underline">
-                                {isSelected ? mandateLabel : qtr("Select to view", "选中查看")}
+                                {live.items?.find(p=>p.accounts.includes(acc.id))?.enabled?"实盘已开启":live.items?"观察模式":"读取中…"}
                               </button>
                             </td>
                             <td className="px-3 py-2">
@@ -1216,165 +1136,9 @@ export function QuantSettingsWorkspace() {
             </section>
           </div>
 
-          {/* Right Column: Risk Sliders + Appearance & Infrastructure Summary */}
-          <aside className="flex min-h-0 min-w-0 flex-col gap-2.5 overflow-hidden">
-            <section className="qx-card flex min-h-0 flex-1 flex-col overflow-hidden p-3.5">
-              <div className="shrink-0 flex items-start justify-between gap-2 border-b border-hairline pb-2.5">
-                <div className="min-w-0">
-                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                    <SlidersHorizontal size={14} className="text-accent-text" aria-hidden="true" />
-                    {qtr("Risk Parameters Configuration", "风险参数配置")}
-                  </h3>
-                  <p className="mt-0.5 truncate text-[11px] text-ink-tertiary">
-                    {qtr("Account-level hard risk boundaries verified before every execution.", "账户级硬性风控边界，所有交易执行前强制校验。")}
-                  </p>
-                </div>
-                {activeAccount && (
-                  <span className="shrink-0 rounded-md border border-accent-border/45 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
-                    {activeAccount.name}
-                  </span>
-                )}
-              </div>
-
-              <div className="min-h-0 flex-1 space-y-3.5 overflow-auto py-3">
-                {!serverLimits ? <p className="text-xs text-ink-secondary">{!activeAccount || riskQuery?.error ? t("quant.unavailable") : t("quant.loading")}</p> : <>
-                <RiskSliderRow
-                  label={qtr("Max Single Trade Risk", "单笔最大风险比例")}
-                  value={effBase.stop_risk}
-                  min={0.1}
-                  max={40}
-                  step={0.1}
-                  unit="%"
-                  disabled={!activeAccount || savingRisk}
-                  onChange={value => setBaseDraft({ ...baseDraft, stop_risk: value })}
-                />
-                <RiskSliderRow
-                  label={qtr("Entry Margin Limit", "单次开仓保证金")}
-                  value={effBase.margin_per_entry}
-                  min={1}
-                  max={100}
-                  step={0.5}
-                  unit="%"
-                  disabled={!activeAccount || savingRisk}
-                  onChange={value => setBaseDraft({ ...baseDraft, margin_per_entry: value })}
-                />
-                <RiskSliderRow
-                  label={qtr("Max Account Leverage", "最大账户杠杆上限")}
-                  value={effBase.max_leverage}
-                  min={1}
-                  max={100}
-                  step={1}
-                  unit="x"
-                  disabled={!activeAccount || savingRisk}
-                  onChange={value => setBaseDraft({ ...baseDraft, max_leverage: value })}
-                />
-                <RiskSliderRow
-                  label={qtr("Total margin cap", "总保证金上限")}
-                  value={effBase.margin_total}
-                  min={1}
-                  max={100}
-                  step={1}
-                  unit="%"
-                  disabled={!activeAccount || savingRisk}
-                  onChange={value => setBaseDraft({ ...baseDraft, margin_total: value })}
-                />
-
-                <div className="rounded-lg border border-hairline bg-control/70 px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
-                      {qtr("Live mandate", "实盘授权")}
-                      <Lock size={12} className="text-warning" aria-hidden="true" />
-                    </span>
-                    <button type="button" className="min-h-8 text-xs font-medium text-accent-text hover:underline"
-                      onClick={() => chooseSection("risk")}>
-                      {mandateLabel} · {qtr("View risk settings", "查看风险参数")}
-                    </button>
-                  </div>
-                  <p className="mt-1 text-[11px] text-ink-secondary">
-                    {activeIsEquity ? qtr("US equity live dispatch is unavailable.", "美股暂不支持实盘派发。")
-                      : cryptoRiskQuery?.data?.live_dispatch_enabled === false ? qtr("Server live dispatch is off.", "服务器未启用实盘派发。")
-                      : qtr("Orders also require strategy approval and risk checks.", "下单还需通过策略准入和风控。")}
-                  </p>
-                </div>
-                </>}
-
-                {riskNotice && (
-                  <p role="status" className="inline-flex items-center gap-1.5 text-xs text-success">
-                    <CheckCircle2 size={13} aria-hidden="true" />
-                    {riskNotice}
-                  </p>
-                )}
-                {riskError && <p role="alert" className="text-xs text-danger">{riskError}</p>}
-              </div>
-
-              <div className="shrink-0 pt-1">
-                <button
-                  type="button"
-                  disabled={!serverLimits || !baseDraft || savingRisk}
-                  onClick={() => void saveRiskLimits()}
-                  className="min-h-9 w-full rounded-lg border border-accent bg-accent/15 px-3 text-xs font-semibold text-accent-text shadow-[0_0_12px_rgba(19,186,255,0.16)] transition hover:bg-accent/25 disabled:opacity-50"
-                >
-                  {savingRisk ? qtr("Applying…", "正在保存…") : qtr("Apply Risk Parameters", "应用风险参数")}
-                </button>
-              </div>
-            </section>
-
-            {/* Right Bottom Card: 外观主题与基础设施摘要 (NO Research Config here!) */}
-            <section className="qx-card shrink-0 space-y-2 p-3.5">
-              <div className="flex items-center justify-between border-b border-hairline pb-2">
-                <h3 className="text-sm font-semibold text-ink">{qtr("Appearance & Infrastructure Summary", "外观主题与基础设施摘要")}</h3>
-                <button type="button" onClick={() => chooseSection("runtime")} className="text-xs text-accent-text hover:underline">
-                  {qtr("Details →", "详细配置 →")}
-                </button>
-              </div>
-              <dl className="divide-y divide-hairline text-xs">
-                <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">{qtr("Quant Background", "量化模块背景色")}</dt>
-                  <dd className="flex flex-wrap gap-1">
-                    {QUANT_THEMES.map((item) => (
-                      <button
-                        key={item}
-                        type="button"
-                        onClick={() => setTheme(item)}
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
-                          theme === item
-                            ? "border-accent bg-raised text-accent-text"
-                            : "border-hairline bg-control text-ink-secondary hover:text-ink"
-                        }`}
-                      >
-                        {quantThemeLabel(item)}
-                      </button>
-                    ))}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">PostgreSQL / ClickHouse</dt>
-                  <dd>
-                    <span className="rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
-                      {pgSvc?.status && chSvc?.status ? `${pgSvc.status} · ${chSvc.status}` : qtr("Online", "在线")}
-                    </span>
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">{qtr("GBrain Auto Memory", "GBrain 记忆自动沉淀")}</dt>
-                  <dd>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        gbrainEnabled
-                          ? "border border-success/40 bg-success/15 text-success"
-                          : "border border-hairline bg-control text-ink-secondary"
-                      }`}
-                    >
-                      {gbrainEnabled ? qtr("Enabled", "已开启") : qtr("Standby", "按环境配置")}
-                    </span>
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-2 py-1.5">
-                  <dt className="text-ink-secondary">{qtr("AI Models & Auth", "AI 模型与登录体系")}</dt>
-                  <dd className="truncate font-medium text-ink">{qtr("OpenMausBot Global", "复用 OpenMausBot 全局设置")}</dd>
-                </div>
-              </dl>
-            </section>
+          <aside className="qx-card p-3">
+            <div className="tx-line"><h3>当前账户</h3><strong>{activeAccount?.name??"请选择账户"}</strong></div>
+            <PoolAccess account={activeAccount?.id} probeOnly/>
           </aside>
         </div>
       )}
@@ -1424,7 +1188,7 @@ export function QuantSettingsWorkspace() {
           </div>
 
           {riskNotice && <p role="status" className="shrink-0 text-xs text-success">{riskNotice}</p>}
-          {riskError && <p role="alert" className="shrink-0 text-xs text-danger">{riskError}</p>}
+          {(riskError || audit?.error) && <p role="alert" className="shrink-0 text-xs text-danger">{riskError||audit?.error}</p>}
 
           {/* Upper 2-Column Risk Forms + Read-Only Cross-Market Monitor */}
           <div className="grid shrink-0 gap-2.5 lg:grid-cols-[1.15fr_1fr]">
@@ -1465,7 +1229,7 @@ export function QuantSettingsWorkspace() {
                         min={min}
                         max={max}
                         step={step}
-                        disabled={!serverLimits || savingRisk || (activeIsEquity && key === "position_portion_tolerance")}
+                        disabled={!serverLimits || savingRisk}
                         value={serverLimits ? effBase[key] : ""}
                         onChange={(e) => {
                           const v = Number(e.target.value);
@@ -1479,20 +1243,7 @@ export function QuantSettingsWorkspace() {
                 ))}
               </div>
 
-              {activeAccount && currentRisk?.engine_type === "FACTOR_DRIVEN" && (
-                <details key={activeAccount.id} open={currentRisk.mandate?.enabled === true} className="border-t border-hairline pt-2.5">
-                  <summary className="cursor-pointer py-1 text-xs font-medium text-accent-text">
-                    {qtr("Live mandate", "实盘授权")} · {mandateLabel}
-                    {activeIsEquity ? qtr(" · US equity live dispatch unavailable", " · 美股暂不支持实盘派发")
-                      : cryptoRiskQuery?.data?.live_dispatch_enabled === false ? qtr(" · Server dispatch off", " · 服务器未启用实盘派发") : ""}
-                  </summary>
-                  <LiveMandateEditor key={currentRisk.mandate?.revision ?? 0} accountId={activeAccount.id}
-                    data={currentRisk} equity={activeIsEquity} onSaved={() => {
-                      setRiskNotice(t("quant.settingsSaved"));
-                      setRevision(r => r + 1);
-                    }} />
-                </details>
-              )}
+              <PoolAccess account={activeAccount?.id}/>
             </div>
 
             {/* Right: Cross-Market Exposure & Shared Collateral Monitor (Read-Only) */}
@@ -1523,11 +1274,9 @@ export function QuantSettingsWorkspace() {
                   </strong>
                 </div>
                 <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                  <span className="block text-[10px] text-ink-tertiary">{qtr("Risk Heartbeat / Manual", "风控心跳 / 人工单")}</span>
+                  <span className="block text-[10px] text-ink-tertiary">{qtr("Effective leverage cap", "当前资金池有效杠杆上限")}</span>
                   <strong className="mt-0.5 block text-xs font-semibold text-ink">
-                    {cryptoRiskQuery?.data?.heartbeat
-                      ? `${cryptoRiskQuery.data.heartbeat.reported_ready ? qtr("Ready", "正常") : qtr("Pending", "待就绪")} ${Math.round(cryptoRiskQuery.data.heartbeat.age_seconds)}s · ${qtr("Observe Only", "仅观察")}`
-                      : qtr("No verified heartbeat · observe only", "心跳未确认 · 人工单仅观察")}
+                    {pool ? pool.risk.max_leverage+"× · "+(pool.enabled?"实盘已开启":"观察模式") : live.error??"读取中…"}
                   </strong>
                 </div>
               </div>
@@ -1598,7 +1347,6 @@ export function QuantSettingsWorkspace() {
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    ["admissions", `${qtr("Strategy Admissions", "策略准入评估")} (${admissions.length})`],
                     ["journals", `${qtr("Protection & Order Audit", "持仓保护与订单审计")} (${journals.length})`],
                     ["events", `${qtr("Risk Events", "风控事件记录")} (${events.length})`],
                     ["identities", `${qtr("Physical Capital Identities", "物理资金身份核验")} (${capitalIdentities.length})`],
@@ -1622,52 +1370,12 @@ export function QuantSettingsWorkspace() {
                 ))}
               </div>
               {activeAccount && <a className="text-xs text-accent-text hover:underline"
-                href={quantHref("trader", activeAccount.id, activeAccount.market_type, "records")}>
+                href="#records">
                 {qtr("Account trading records", "查看当前账户交易记录")}
               </a>}
             </div>
 
             <div className="min-h-0 flex-1 overflow-auto">
-              {auditTab === "admissions" && (
-                <table className="w-full text-start text-xs tabular-nums">
-                  <thead className="sticky top-0 bg-panel text-ink-secondary">
-                    <tr>
-                      <th className="px-3 py-2 text-start">{qtr("Strategy", "策略名称")}</th>
-                      <th className="px-3 py-2 text-start">{qtr("Gate Status", "准入状态")}</th>
-                      <th className="px-3 py-2 text-end">{qtr("Observed", "验证观察时长")}</th>
-                      <th className="px-3 py-2 text-end">{qtr("Closed Trades", "闭环笔数")}</th>
-                      <th className="px-3 py-2 text-start">{qtr("Notes / Blockers", "核验说明")}</th>
-                      <th className="px-3 py-2 text-end">{qtr("Updated", "最近观测")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-hairline">
-                    {admissions.length > 0 ? (
-                      admissions.slice(safeAuditPage * auditPageSize, (safeAuditPage + 1) * auditPageSize).map((item) => (
-                        <tr key={item.id}>
-                          <td className="px-3 py-1.5 font-medium text-ink">{item.strategy_name}</td>
-                          <td className="px-3 py-1.5">
-                            <span className="rounded-full border border-accent-border/45 bg-raised px-2 py-0.5 text-[10px] font-medium text-accent-text">
-                              {formatQuantState(item.state)}
-                            </span>
-                          </td>
-                          <td className="px-3 py-1.5 text-end font-mono text-ink">
-                            {item.observed_seconds != null ? `${(item.observed_seconds / 3600).toFixed(1)} h` : "—"}
-                          </td>
-                          <td className="px-3 py-1.5 text-end font-mono text-ink">{item.closed_trades ?? "—"}</td>
-                          <td className="max-w-xs truncate px-3 py-1.5 text-ink-secondary">
-                            {item.reason || item.shadow_blockers?.join(", ") || "—"}
-                          </td>
-                          <td className="px-3 py-1.5 text-end font-mono text-ink-tertiary">{item.updated_at}</td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={6} className="p-6 text-center text-ink-tertiary">{qtr("No strategy admission records.", "暂无策略准入评估记录。")}</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              )}
 
               {auditTab === "journals" && (
                 <table className="w-full text-start text-xs tabular-nums">
@@ -1676,8 +1384,8 @@ export function QuantSettingsWorkspace() {
                       <th className="px-3 py-2 text-start">{qtr("Symbol", "标的")}</th>
                       <th className="px-3 py-2 text-start">{qtr("State", "状态")}</th>
                       <th className="px-3 py-2 text-start">{qtr("SL / TP", "止损 / 止盈")}</th>
-                      <th className="px-3 py-2 text-start">{qtr("Protection", "保护状态")}</th>
-                      <th className="px-3 py-2 text-start">{qtr("Ledger", "账本状态")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Protection / Stop ID", "保护状态 / 止损单号")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Ledger / Order ID", "账本状态 / 订单号")}</th>
                       <th className="px-3 py-2 text-end">{qtr("Updated", "更新时间")}</th>
                     </tr>
                   </thead>
@@ -1690,7 +1398,7 @@ export function QuantSettingsWorkspace() {
                           <td className="px-3 py-1.5 font-mono text-ink">{j.stop_loss ?? "—"} / {j.take_profit ?? "—"}</td>
                           <td className="px-3 py-1.5 text-ink-secondary">{j.protection_status ?? "—"}</td>
                           <td className="px-3 py-1.5 text-ink-secondary">{j.ledger_status ?? "—"}</td>
-                          <td className="px-3 py-1.5 text-end font-mono text-ink-tertiary">{j.updated_at}</td>
+                          <td className="px-3 py-1.5 text-end font-mono text-ink-tertiary">{typeof j.updated_at==="number"?new Date(j.updated_at).toLocaleString(intlLocale()):j.updated_at}</td>
                         </tr>
                       ))
                     ) : (
@@ -1796,7 +1504,6 @@ export function QuantSettingsWorkspace() {
         </div>
       )}
 
-      {/* TAB 3: 运行连接与存储 (Dedicated Infrastructure + Workers + 3-Preset Theme Switcher; ZERO Research Config) */}
       {section === "runtime" && (
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-hidden">
           {/* 4 Infrastructure Health KPI Cards */}
@@ -1804,21 +1511,21 @@ export function QuantSettingsWorkspace() {
             <div className="qx-card px-3.5 py-2.5">
               <span className="block text-[11px] text-ink-tertiary">{qtr("PostgreSQL Primary", "PostgreSQL 主库")}</span>
               <strong className="mt-1 block text-sm font-bold text-success sm:text-base">
-                ● {pgSvc ? `${pgSvc.status}${pgSvc.version ? ` · ${pgSvc.version}` : ""}` : qtr("Online", "在线")}
+                ● {pgSvc ? `${pgSvc.status}${pgSvc.version ? ` · ${pgSvc.version}` : ""}` : qtr("Unverified", "未核实")}
               </strong>
               <span className="mt-0.5 block font-mono text-[11px] text-ink-tertiary">{fmtBytes(pgSvc?.bytes)}</span>
             </div>
             <div className="qx-card px-3.5 py-2.5">
               <span className="block text-[11px] text-ink-tertiary">{qtr("ClickHouse Market DB", "ClickHouse 行情库")}</span>
               <strong className="mt-1 block text-sm font-bold text-success sm:text-base">
-                ● {chSvc ? `${chSvc.status}${chSvc.version ? ` · ${chSvc.version}` : ""}` : qtr("Online", "在线")}
+                ● {chSvc ? `${chSvc.status}${chSvc.version ? ` · ${chSvc.version}` : ""}` : qtr("Unverified", "未核实")}
               </strong>
               <span className="mt-0.5 block font-mono text-[11px] text-ink-tertiary">{fmtBytes(chSvc?.bytes)}</span>
             </div>
             <div className="qx-card px-3.5 py-2.5">
               <span className="block text-[11px] text-ink-tertiary">{qtr("Redis Cache & Stream", "Redis 缓存与事件流")}</span>
               <strong className="mt-1 block text-sm font-bold text-success sm:text-base">
-                ● {redisSvc ? `${redisSvc.status}${redisSvc.version ? ` · ${redisSvc.version}` : ""}` : qtr("Online", "在线")}
+                ● {redisSvc ? `${redisSvc.status}${redisSvc.version ? ` · ${redisSvc.version}` : ""}` : qtr("Unverified", "未核实")}
               </strong>
               <span className="mt-0.5 block font-mono text-[11px] text-ink-tertiary">{fmtBytes(redisSvc?.bytes)}</span>
             </div>
@@ -2001,7 +1708,6 @@ export function QuantSettingsWorkspace() {
               </div>
             </section>
 
-            {/* Right: Core Workers + Quant Theme Switcher + OpenMausBot Global Reuse */}
             <aside className="flex min-h-0 flex-col gap-2.5 overflow-auto pe-0.5">
               <section className="qx-card shrink-0 space-y-2 p-3.5">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
@@ -2009,18 +1715,10 @@ export function QuantSettingsWorkspace() {
                   {qtr("Core Worker Daemon Heartbeats", "核心 Worker 守护进程心跳")}
                 </h3>
                 <div className="space-y-1.5 text-xs">
-                  {Object.entries({QUANT_MATCHING_DISPATCH_OWNER:"策略匹配",QUANT_SHADOW_DISPATCH_OWNER:"观察周期",
-                    QUANT_SHADOW_RISK_DISPATCH_OWNER:"独立风控",QUANT_LIVE_EXECUTION_OWNER:"实盘执行",
-                    QUANT_LIVE_RISK_OBSERVATION_OWNER:"实盘风险观测"}).map(([key,name])=>{
-                      const owner=runtimeQuery?.data?.owners?.[key];
-                      return <p key={key} className="flex justify-between gap-2"><span>{name}</span>
-                        <span>{owner==="openmausbot"?"配置由本机负责":owner==="external"?"配置由外部负责":owner?"本机未接管":"归属未知"}</span></p>;
-                    })}
-                  <p className="py-1 text-ink-secondary">心跳只说明进程上报过状态。实际判断和回执请到交易中心查看。</p>
                   {workersList.length > 0 ? (
                     workersList.map((w) => (
                       <div key={w.id} className="flex items-center justify-between rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                        <span className="truncate font-medium text-ink">{w.id}</span>
+                        <span className="truncate font-medium text-ink">{({worker:"行情采集",newsWorker:"新闻采集",factorWorker:"因子计算",signalWorker:"信号采集",memoryWorker:"记忆投递"} as Record<string,string>)[w.id]??w.id}</span>
                         <span className={`shrink-0 font-mono text-[11px] ${/^(ok|up|running|active|healthy|available)$/i.test(w.status) ? "text-success" : "text-ink-secondary"}`}>
                           ● {({available:"有心跳",unknown:"未见心跳",unavailable:"报告异常",notConfigured:"未配置"} as Record<string,string>)[w.status]??w.status}
                           {w.observedAt ? ` · ${new Date(w.observedAt * 1000).toLocaleTimeString(intlLocale())}` : ""}
@@ -2033,17 +1731,6 @@ export function QuantSettingsWorkspace() {
                 </div>
               </section>
 
-              <QuantThemeAppearanceCard />
-
-              <section className="qx-card shrink-0 space-y-1.5 p-3.5 text-xs text-ink-secondary">
-                <h3 className="text-sm font-semibold text-ink">{qtr("OpenMausBot Shared Platform Reuse", "OpenMausBot 平台能力复用说明")}</h3>
-                <p className="leading-relaxed">
-                  {qtr(
-                    "LLM providers, API master keys, agent personas, and user authentication are centrally managed by OpenMausBot global settings and automatically inherited by all quant agents.",
-                    "AI 模型接入、API 主密钥、智能体身份与登录认证全部直接复用 OpenMausBot 全局设置，不在量化交易模块内重复维护第二套账号或模型页面。",
-                  )}
-                </p>
-              </section>
             </aside>
           </div>
         </div>

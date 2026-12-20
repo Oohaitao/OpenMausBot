@@ -1,0 +1,139 @@
+"""Personal live controls. Only the host can submit a formal mandate for execution."""
+import json
+from contextlib import closing
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from database.connection import read_engine
+from services.evidence_hash import digest
+from services.trading_engines.binance_trading_client import BinanceTradingClient
+from services.trading_venue_positions import existing_cipher
+from .facts import _group, account_limits, bound_wallet, pools
+from .live_ledger import Journal, database
+
+
+class Limits(BaseModel, extra="forbid", allow_inf_nan=False):
+    perOrder: float = Field(gt=0)
+    perDay: float = Field(gt=0)
+    orders: int = Field(gt=0)
+    leverage: int = Field(gt=0, le=100)
+
+
+class Control(BaseModel, extra="forbid"):
+    action: Literal["list", "probe", "save", "pause", "audit"]
+    pool: str | None = None
+    limits: Limits | None = None
+    enabled: bool = False
+    confirmed: bool = False
+    revision: int | None = None
+
+
+def no_writes(**kwargs):
+    raise ValueError("READ_ONLY")
+
+
+def binding(conn, owner, group):
+    if not group["bound"] or group["venue"] != "binance":
+        raise ValueError("POOL_NOT_BOUND")
+    wallet = bound_wallet(conn, owner, group)
+    version = digest([owner, group["id"], [a["id"] for a in group["accounts"]], wallet])
+    return wallet, version
+
+
+def client_for(group, wallet, guard=no_writes):
+    cipher = existing_cipher()
+    return BinanceTradingClient(
+        cipher.decrypt(wallet["api_key_encrypted"].encode()).decode(),
+        cipher.decrypt(wallet["secret_key_encrypted"].encode()).decode(),
+        account_id=group["accounts"][0]["id"], guard=guard, wallet=wallet,
+        capital_identity=group["id"], timeout=8)
+
+
+def permission(group, wallet):
+    try:
+        result = client_for(group, wallet).validate_portfolio_margin_access()
+        config = result["um_account_config"]
+        return dict(canTrade=config.get("canTrade") is True and result["permissions"].get(
+            "enablePortfolioMarginTrading") is True, oneWay=config.get("dualSidePosition") in (False, "false"))
+    except Exception:
+        # 不向浏览器返回交易所签名请求、密钥或账户载荷。
+        return dict(canTrade=False, oneWay=False, error="合约交易权限未通过，请检查连接权限或网络")
+
+
+def controls(owner, request):
+    with closing(database()) as db:
+        if request.action == "pause":
+            # 紧急暂停不依赖交易所、推理服务或账户目录可用。
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                rows = db.execute("SELECT pool FROM grants WHERE owner=? AND enabled=1", (owner,)).fetchall()
+                paused = [r["pool"] for r in rows if not request.pool or request.pool == r["pool"]]
+                for pool in paused:
+                    Journal(db, owner, pool).pause("本人暂停")
+            return dict(paused=paused)
+        with read_engine().connect() as conn:
+            if request.action == "list":
+                items = []
+                for g in pools(conn, owner):
+                    j = Journal(db, owner, g["id"])
+                    supported = g["bound"] and g["venue"] == "binance"
+                    grant = j.grant()
+                    if grant["enabled"] and (not supported or grant["binding"] != binding(conn, owner, g)[1]):
+                        with j.locked():
+                            if j.grant()["revision"] == grant["revision"]:
+                                j.pause("资金绑定已变更，请重新授权")
+                    items.append(dict(**j.public(), supported=supported, accounts=[a["id"] for a in g["accounts"]],
+                                      risk=account_limits(conn, g, j.grant())))
+                return dict(items=items)
+            group = _group(conn, owner, request.pool)
+            if request.action == "audit":
+                rows = db.execute("""SELECT client, state, updated, detail FROM orders
+                    WHERE owner=? AND pool=? AND state!='SKIPPED' ORDER BY updated DESC""", (owner, group["id"]))
+                journals = []
+                for row in rows:
+                    p = json.loads(row["detail"])
+                    journals.append(dict(id=row["client"], symbol=p["symbol"], state=row["state"],
+                                         stop_loss=p.get("stop"), take_profit=None, updated_at=row["updated"],
+                                         protection_status=p.get("stopOrder"), ledger_status=p.get("order")))
+                return dict(journals=journals)
+            wallet, version = binding(conn, owner, group)
+            if request.action == "probe":
+                return permission(group, wallet)
+            if not request.limits:
+                return dict(error="请填写全部正数限额")
+            if request.enabled:
+                if not request.confirmed:
+                    return dict(error="开启实盘需本人再次确认")
+                result = permission(group, wallet)
+                if not result["canTrade"]:
+                    return dict(error="未确认当前密钥具备合约交易权限，未开启实盘")
+                if not result["oneWay"]:
+                    return dict(error="请先确认币安合约账户使用单向持仓模式")
+            j = Journal(db, owner, request.pool)
+            with j.locked():
+                if j.grant()["revision"] != request.revision:
+                    return dict(error="实盘授权已变化，请刷新后重新确认")
+                if request.enabled and db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
+                        AND state IN ('UNKNOWN','SENDING','PROTECTING','UNPROTECTED','PROTECTION_UNKNOWN','FILLED','RESERVED')""", j.key).fetchone():
+                    return dict(error="存在未确认订单或未完成保护，请先在交易所核对")
+                j.change(request.enabled, request.limits.model_dump(), version)
+                return j.public()
+
+
+def current_risk(owner, snapshot):
+    # 行情和资金保留原时点，硬风控始终按当下有效设置计算。
+    pool = snapshot["scope"]["pool"]
+    with closing(database()) as db, read_engine().connect() as conn:
+        group = _group(conn, owner, pool)
+        grant = Journal(db, owner, pool).grant()
+        limits = account_limits(conn, group, grant)
+    return dict(snapshot, portfolio=dict(snapshot["portfolio"], limits=limits)), grant
+
+
+def outstanding(owner, acknowledged):
+    with closing(database()) as db, db:
+        db.executemany("UPDATE notices SET delivered=1 WHERE owner=? AND id=?", [(owner, i) for i in acknowledged])
+        rows = db.execute("SELECT * FROM notices WHERE owner=? AND delivered=0 ORDER BY id LIMIT 50", (owner,))
+        return [dict(id=r["id"], pool=r["pool"], mandate=r["mandate"], work=r["work"], at=r["at"],
+                     result=json.loads(r["body"])) for r in rows]

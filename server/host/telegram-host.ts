@@ -316,6 +316,22 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
     return delivery && {status:delivery.status,message:delivery.telegramId};
   }
+  function liveNotice(key:string,mandate:string,text:string) {
+    const {chief}=repairHost.team();
+    const account=accounts.find(a=>chief && !a.managedBy && a.enabled && a.ownerId && a.agentId===chief);
+    const chat=account?.chats.find(c=>!c.group && !c.topicId && c.chatId===account.ownerId);
+    if(!account || !chat || storageError)return;
+    let row=account.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
+    if(!row){
+      const link=new URL("/trade",account.web);
+      link.hash=mandate;
+      const buttons:import("../telegram-api.ts").TelegramButtons=[[{text:"暂停实盘",callback_data:"live:pause"}]];
+      if(link.protocol==="https:")buttons.push([{text:"查看账本",url:link.href}]);
+      row=out.note(account,chat,key,text,buttons);
+      if(row){row.recordRef="live/"+mandate;row.threadId="";save();}
+    }
+    return row && {status:row.status,message:row.telegramId};
+  }
   const repairHost: RepairHost = {
     team() {
       const active=deps.store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home);
@@ -365,5 +381,5 @@ export function createTelegramHost(deps: TelegramTasks & {
       return row && {status:row.status,owner:a.ownerId,channel:{account:a.id,chat:chat.chatId,title:chat.title},message:row.telegramId};
     },
   };
-  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify, channels, mandateNotice, repairHost };
+  return { start, stop, route, scrub, subscribed, runtime: out.runtime, notify: out.notify, channels, mandateNotice, liveNotice, repairHost };
 }

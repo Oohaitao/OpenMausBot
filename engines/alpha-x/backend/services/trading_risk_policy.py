@@ -29,16 +29,12 @@ class RiskLimits(BaseModel):
 def configured_limits(connection, account_id, source, account_leverage):
     stored = row(connection, 'SELECT value FROM system_configs WHERE key = :key',
                  {'key': f'agent_risk.{account_id}'})
-    defaults = {'max_leverage': 10 if source == 'binance' else account_leverage or 3}
+    defaults = {'max_leverage': account_leverage or (10 if source == 'binance' else 3)}
     if source == 'binance':
         defaults.update(entry_deviation=.003, stop_min=.0045)
     if stored:
-        saved = json.loads(stored['value'])
-        saved.pop('max_leverage', None)
-        defaults.update(saved)
-        defaults['max_leverage'] = account_leverage or defaults['max_leverage']
-    if account_leverage:
-        defaults['max_leverage'] = min(defaults['max_leverage'], account_leverage)
+        # Older rows omit max_leverage and inherit the account value until the owner saves.
+        defaults.update(json.loads(stored['value']))
     return RiskLimits.model_validate(defaults)
 
 

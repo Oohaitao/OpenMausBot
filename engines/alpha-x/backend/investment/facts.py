@@ -1,4 +1,4 @@
-"""Owner-scoped observations. No execution client, strategy selection or writes."""
+"""Owner-scoped market and account observations for the investment lead."""
 import json
 from datetime import datetime, timezone
 from math import isfinite
@@ -30,7 +30,7 @@ def pools(connection, owner):
     # A shared connection is charged once. Never infer shared capital from
     # currency or a similar display name. Unbound ledgers are research-only.
     rows = connection.execute(text("""
-        SELECT a.id, a.market_type, a.execution_mode, a.default_leverage, a.ledger_currency,
+        SELECT a.id, a.market_type, a.execution_mode, a.max_leverage, a.ledger_currency,
                e.id AS connection_id, e.exchange, b.canonical_identity_digest
         FROM accounts a JOIN users u ON u.id=a.user_id
         LEFT JOIN trader_exchange_bindings t ON t.account_id=a.id AND t.role='execution'
@@ -41,14 +41,23 @@ def pools(connection, owner):
         WHERE a.user_id=:owner AND NOT a.is_deleted AND a.is_active='true' AND u.is_active='true'
         ORDER BY a.id, e.id
     """), {"owner": owner}).mappings().all()
+    # Verification must not orphan an existing mandate or reset its daily allowance.
+    # Merge aliases of one physical account into the earliest connection's pool.
+    aliases = {}
+    for row in rows:
+        if row.canonical_identity_digest and row.connection_id is not None:
+            aliases.setdefault(row.canonical_identity_digest, set()).add(row.connection_id)
+    primary = {item: min(ids) for ids in aliases.values() for item in ids}
     groups = {}
     for row in rows:
-        key = (row.canonical_identity_digest or row.connection_id or f"ledger-{row.id}")
+        key = primary.get(row.connection_id, row.connection_id) or f"ledger-{row.id}"
         pool_id = digest([owner, row.exchange, key])[:20]
         group = groups.setdefault(pool_id, dict(id=pool_id, venue=row.exchange,
             bound=row.connection_id is not None, accounts=[], markets=[]))
+        if any(a["id"] == row.id for a in group["accounts"]):
+            continue
         group["accounts"].append(dict(id=row.id, market=row.market_type, mode=row.execution_mode,
-            leverage=row.default_leverage, currency=row.ledger_currency))
+            leverage=row.max_leverage, currency=row.ledger_currency))
         if row.market_type not in group["markets"]:
             group["markets"].append(row.market_type)
     return list(groups.values())
@@ -106,26 +115,50 @@ def catalog(owner):
         return {"pools": groups, "products": instruments, "collection_products": selected}
 
 
-def capital(connection, owner, group):
+def account_limits(connection, group, grant=None):
     accounts = group["accounts"]
     limits = [configured_limits(connection, a["id"], group["venue"], a["leverage"]).model_dump()
               for a in accounts]
     minimums = {"stop_min", "take_profit_min"}
     policy = {key: (max if key in minimums else min)(item[key] for item in limits) for key in limits[0]}
-    base = dict(pool=group["id"], accounts=accounts, limits=policy, orders_authorized=False,
-                venue=group["venue"], available_net_of_margin=True)
-    if not group["bound"] or group["venue"] != "binance":
-        return dict(base, status="MISSING", blockers=["NO_SUPPORTED_READ_CONNECTION"])
+    if grant and grant["enabled"]:
+        policy["max_leverage"] = min(policy["max_leverage"], grant["limits"]["leverage"])
+    return policy
+
+
+def bound_wallet(connection, owner, group):
+    accounts = group["accounts"]
     credentials = connection.execute(text("""
         SELECT e.credential_encrypted FROM trader_exchange_bindings b
         JOIN exchange_connections e ON e.id=b.connection_id
         WHERE b.account_id=:id AND b.role='execution' AND e.user_id=:owner
         AND e.environment='mainnet' AND e.exchange='binance' AND e.is_active
     """), {"id": accounts[0]["id"], "owner": owner}).scalar_one_or_none()
+    data = json.loads(credentials)
+    return {"api_key_encrypted": data["api_key"], "secret_key_encrypted": data["secret_key"]}
+
+
+def capital(connection, owner, group, grant=None):
+    allowance = None
+    if grant is None:
+        from contextlib import closing
+        from .live_ledger import database, Journal
+        with closing(database()) as db:
+            journal = Journal(db, owner, group["id"])
+            grant = journal.grant()
+            if grant["enabled"]:
+                usage = journal.usage()
+                limits = grant["limits"]
+                allowance = dict(day=usage["day"], per_order_usd=limits["perOrder"],
+                                 remaining_usd=max(0, limits["perDay"]-float(usage["used"])),
+                                 remaining_orders=max(0, limits["orders"]-usage["count"]))
+    policy = account_limits(connection, group, grant)
+    base = dict(pool=group["id"], accounts=group["accounts"], limits=policy, live_allowance=allowance, orders_authorized=False,
+                venue=group["venue"], available_net_of_margin=True)
+    if not group["bound"] or group["venue"] != "binance":
+        return dict(base, status="MISSING", blockers=["NO_SUPPORTED_READ_CONNECTION"])
     try:
-        data = json.loads(credentials)
-        observation = observe_binance({"api_key_encrypted": data["api_key"],
-                                       "secret_key_encrypted": data["secret_key"]})
+        observation = observe_binance(bound_wallet(connection, owner, group))
     except (RequestException, InvalidToken, ValueError, KeyError, TypeError, OSError):
         return dict(base, status="UNAVAILABLE", blockers=["CAPITAL_READ_FAILED"])
     status = "AVAILABLE"

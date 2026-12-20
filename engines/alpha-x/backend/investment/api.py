@@ -11,6 +11,9 @@ from .intelligence import Intelligence, public_reports
 from .program import run_program, runner_probe
 from .research import study
 from .risk import assess
+from .memory import PoolMemory, pool_memory
+from .authorization import Control, controls, current_risk, outstanding
+from .execution import execute, reconcile
 
 router = APIRouter(prefix="/investment")
 Owner = Annotated[int, Header(gt=0)]
@@ -137,7 +140,8 @@ class Program(BaseModel):
 class Target(BaseModel):
     product: str
     weight: float
-    stop: float | None = None
+    stop: float | None = Field(default=None, gt=0)
+    take_profit: float | None = Field(default=None, gt=0)
     max_risk: float | None = Field(default=None, ge=0, le=1)
     exit: str
 
@@ -149,6 +153,43 @@ class Assessment(BaseModel):
     reserve_usd: float = Field(default=0, ge=0)
     targets: list[Target] = []
     expires_at: int | None = None
+
+
+class Dispatch(Assessment, extra="forbid"):
+    mode: Literal["formal"]
+    mandate: str = Field(min_length=1)
+    work: str = Field(min_length=1)
+    started: int = Field(gt=0)
+    revision: int = Field(gt=0)
+
+
+class Notices(BaseModel):
+    acknowledge: list[int] = []
+
+
+@router.post("/memory")
+def memory(x_quant_user_id: Owner, request: PoolMemory):
+    return pool_memory(x_quant_user_id, request)
+
+
+@router.post("/live")
+def control(x_quant_user_id: Owner, request: Control):
+    try:
+        return controls(x_quant_user_id, request)
+    except (TypeError, ValueError, KeyError):
+        return dict(error="资金池未绑定可用的交易所连接")
+
+
+@router.post("/execute")
+def execution(x_quant_user_id: Owner, request: Dispatch):
+    return execute(x_quant_user_id, request)
+
+
+@router.post("/live-events")
+def live_events(x_quant_user_id: Owner, request: Notices):
+    if not request.acknowledge:
+        reconcile(x_quant_user_id)
+    return outstanding(x_quant_user_id, request.acknowledge)
 
 
 class Search(BaseModel):
@@ -243,11 +284,15 @@ def compute_program(x_quant_user_id: Owner, request: Program):
 
 
 @router.post("/risk")
-def feasibility(request: Assessment):
+def feasibility(x_quant_user_id: Owner, request: Assessment):
     if not request.snapshot.get("portfolio") or request.snapshot.get("origin"):
         raise HTTPException(422, "EVIDENCE_HAS_NO_ACCOUNT")
     try:
-        return assess(request.snapshot, request)
+        snapshot_now, grant = current_risk(x_quant_user_id, request.snapshot)
+        result = assess(snapshot_now, request)
+        if grant["enabled"]:
+            result["authorization"] = dict(revision=grant["revision"], updated=grant["updated"])
+        return result
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 

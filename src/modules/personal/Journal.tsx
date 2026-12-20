@@ -1,8 +1,36 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Search } from "lucide-react";
-import type { Desk, Report } from "../../../shared/agency";
-import { dateFilters, get, kind, MarketFilters, PageList, Pages, periodText, stamp, state, subject, verdicts } from "./common";
-import { hitDetail, triggerDetail } from "./Evidence";
+import type { Desk, Report, Mandate } from "../../../shared/agency";
+import { dateFilters, get, kind, MarketFilters, PageList, Pages, Sheet, periodText, stamp, state, subject, verdicts } from "./common";
+import { hitDetail, triggerDetail, MarketEvidence, useProvided } from "./Evidence";
+
+import { ExecutionRows } from "./LiveControls";
+
+function Preview({row,from,close}:{row:Decision;from:string;close:()=>void}){
+  const [data,set]=useState<Mandate>(),[error,fail]=useState(false);
+  useEffect(()=>{
+    let valid=true;
+    void get<Mandate>("mandates/"+row.mandate).then(m=>{if(valid)set(m);}).catch(()=>{if(valid)fail(true);});
+    return ()=>{valid=false;};
+  },[row.mandate]);
+  const v=data?.views.find(x=>x.id===row.id);
+  return <Sheet title={"判断详情 · 第 "+row.version+" 版"} close={close}>
+    <div className="tx-line"><strong>{row.symbol} · {actions[row.status]}</strong><small>{stamp(row.at*1000)}</small></div>
+    <p>{row.claim}</p>
+    <a href={"#"+row.mandate+"/"+row.id+"?from="+encodeURIComponent(from)}>完整判断、研究与记忆 <ArrowUpRight/></a>
+    {data && v?<PreviewEvidence m={data} v={v}/>:<p>{error?"读取原件失败":"正在加载判断与证据…"}</p>}
+  </Sheet>;
+}
+function PreviewEvidence({m,v}:{m:Mandate;v:Report}){
+  const provided=useProvided(m,v);
+  return <>
+    <h3>取舍与失效条件</h3>
+    <p>{v.change}</p><p>{v.counter}</p><p>{v.invalidation}</p>
+    {v.execution && <ExecutionRows result={v.execution}/>}
+    <h3>下一步</h3><p>{v.next.reason}</p>
+    {v.snapshot && <MarketEvidence m={m} v={v} provided={provided}/>}
+  </>;
+}
 
 type Decision={once?:boolean;exchange?:string;market?:string;period?:number;id:string;mandate:string;at:number;title:string;symbol:string;claim:string;status:Report["action"]|"scenario"|"revisit";risk?:string;riskText?:string;warnings?:number;version:number;orders?:number;issues?:number;outcome?:string;next?:string};
 type Results={items:Decision[];total:number;hasMore:boolean};
@@ -19,21 +47,30 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
     period:saved.period?Number(saved.period):undefined,exchange:saved.exchange,market:saved.market,...dateFilters(saved),page});
   const rows=result?.query===query?result.rows:undefined;
   const focus=params.get("focus");
+  const selected=rows?.items.find(r=>r.id===saved.row);
+  function inspect(id?:string){
+    const next=new URLSearchParams(params);
+    if(id){next.set("focus",id);next.set("row",id);}else next.delete("row");
+    history.replaceState(history.state,"","#records?"+next);
+    window.dispatchEvent(new Event("hashchange"));
+  }
   useEffect(()=>{
-    if(!rows || !focus)return;
+    if(!rows || !focus || selected)return;
     const entry=document.getElementById("decision-"+focus);
     entry?.focus({preventScroll:true});entry?.scrollIntoView({block:"nearest"});
-  },[focus,query,!!rows]);
+  },[focus,query,!!rows,selected?.id]);
   useEffect(()=>{
     let alive=true;fail(false);
     void get<Results>("records",JSON.parse(query)).then(r=>{if(alive){set({query,rows:r});fail(false);}}).catch(()=>{if(alive)fail(true);});
     return ()=>{alive=false;};
   },[query,version]);
   function go(next:URLSearchParams){next.delete("focus");location.hash="records?"+next.toString();document.querySelector(".om-desk")?.scrollTo(0,0);}
-  function from(id:string){return "records?"+new URLSearchParams({...saved,focus:id});}
+  function from(id:string){return "records?"+new URLSearchParams({...saved,row:"",focus:id});}
   return <>
-    <div className="tx-line tx-head"><h1>决策记录</h1><a href="#home">选择资金池与产品 <ArrowUpRight/></a></div>
-    {!!active.length && <section className="tx-card"><h3>正在跟进</h3>
+    <div className="tx-line tx-head"><h1>决策记录</h1>
+      <div className="tx-tabs">{[["","全部"],["propose","调仓提案"],["wait","等待"],["hold","维持"],["unresolved","待核实"],["scenario","现金情景"]].map(([key,label])=>
+        <button key={key} aria-pressed={(saved.status??"")===key} onClick={()=>{params.set("status",key);params.delete("page");go(params);}}>{label}</button>)}</div><a href="#home">选择资金池与产品 <ArrowUpRight/></a></div>
+    {!!active.length && <details className="tx-card"><summary>正在跟进 · {active.length}</summary>
       <PageList items={active} render={m=><a className="om-mini" href={"#"+m.id} key={m.id}>
         <small>{stamp(m.updated)} · {state(m.status==="paused"?"paused":m.active?.state)}</small>
         <strong>{subject(m.current.profile.goal)}</strong>
@@ -41,7 +78,7 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
           {m.active?.problem||m.active?.wake?.reason||m.active?.task}</span>
         {m.active?.wake?.kind==="condition" && <p>{triggerDetail(m.active.wake,m.active.wakeScope?.interval??m.current.profile.market?.interval)}</p>}
         {m.active?.hit && <p>已触发 · {hitDetail(m.active)}</p>}
-      </a>}/></section>}
+      </a>}/></details>}
     <form key={query} className="om-filter" onSubmit={e=>{
       e.preventDefault();
       const filters=new URLSearchParams();
@@ -62,18 +99,18 @@ export function Journal({route,desk}:{route:string;desk:Desk}){
       {error?<p role="alert">未能读取判断记录。</p>:!rows?<p role="status">正在读取…</p>:<>
         <h3>判断时间线 · {rows.total} 版</h3>
         {!rows.items.length && <p>没有符合条件的判断。有新判断后，可逐版查看负责人用过的资料、风控结果和下一步。</p>}
-        {rows.items.map(r=><a className="om-mini" key={r.id} id={"decision-"+r.id} data-selected={focus===r.id}
-          onClick={e=>{if(!e.ctrlKey && !e.metaKey)history.replaceState(null,"","#"+from(r.id));}}
-          href={"#"+r.mandate+"/"+r.id+"?from="+encodeURIComponent(from(r.id))}>
-          <small>{[stamp(r.at*1000),r.market?.split(",").map(kind).join("、"),r.exchange,r.symbol,periodText(r.period)].filter(Boolean).join(" · ")} · 第 {r.version} 版 · {actions[r.status]}</small>
-          <strong>{subject(r.title)} <ArrowUpRight/></strong><p>{r.claim}</p>
-          <div className="tx-stat"><small>风控 · {r.riskText??state(r.risk)}</small>
-            {!!r.warnings && <small>覆盖提示 {r.warnings} 项</small>}
-            {!!r.issues && <small data-alert>待核实 {r.issues} 项</small>}
-            <small>已提交订单 {r.orders??"未知"}</small>
-            {r.outcome && <small>复盘 · {state(r.outcome)}</small>}</div>
-          {r.next && <p>{r.once?"单次观察建议，未启动":"下一步"} · {r.next}</p>}
-        </a>)}
+        <div className="om-records tx-journal">
+          <div className="om-columns"><span>时间 / 版本</span><span>市场与标的</span><span>判断</span><span>负责人结论</span><span>风控与执行</span></div>
+          {rows.items.map(r=><button type="button" key={r.id} className="om-result" id={"decision-"+r.id} data-selected={focus===r.id}
+            onClick={()=>inspect(r.id)}>
+            <time>{stamp(r.at*1000)}<small>第 {r.version} 版</small></time>
+            <span>{r.symbol||"全市场"}<small>{[r.market?.split(",").map(kind).join("、"),r.exchange,periodText(r.period)].filter(Boolean).join(" · ")}</small></span>
+            <strong>{actions[r.status]}{r.once && <small>单次</small>}</strong>
+            <span className="tx-clip">{r.claim}</span>
+            <span>{r.riskText??state(r.risk)}<small>{r.orders??0} 笔 · {r.warnings??0} 项提示 · {r.issues??0} 项待核实</small></span><ArrowUpRight/>
+          </button>)}
+        </div>
+        {selected && <Preview row={selected} from={from(selected.id)} close={()=>inspect()}/>}
         {(rows.hasMore || page>1) && <Pages page={page} more={rows.hasMore} turn={p=>{params.set("page",String(p));go(params);}}/>}
       </>}
     </section>

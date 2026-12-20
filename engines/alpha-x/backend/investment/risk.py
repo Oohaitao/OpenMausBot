@@ -10,7 +10,8 @@ _CONFLICTS = {
     "CASH_RESERVE_DEFICIT", "CASH_RESERVE_CONFLICT", "CASH_AFTER_COSTS", "ENTRY_MARGIN_LIMIT",
     "ACCOUNT_GROSS_EXPOSURE_LIMIT", "ACCOUNT_MARGIN_LIMIT", "ACCOUNT_STOP_RISK_LIMIT",
     "ACCOUNT_SYMBOL_CONCENTRATION_LIMIT", "AI_OR_ACCOUNT_LOSS_LIMIT", "STOP_DIRECTION_OR_DISTANCE_INVALID",
-    "DIFFERENT_VENUE", "TARGET_OUTSIDE_OWNER_LIST",
+    "DIFFERENT_VENUE", "TARGET_OUTSIDE_OWNER_LIST", "LOSS_BOUND_OR_EXIT_MISSING",
+    "TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID",
 }
 
 
@@ -95,7 +96,7 @@ def assess(snapshot, request):
         cash_shortfall_usd=str(max(D(0), -cash)) if capital_known and equity>0 else None,
         available_net_of_margin=True, adjustments=[], orders_sent=0, orders_authorized=False,
         execution="NO_SUBMISSION", actual_fill=None, realized_pnl=None, blockers=blockers,
-        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/4",
+        estimated_trade_cost_usd=None, estimated_entry_cost_usd=None, version="portfolio/5", risk_parameters=limits.model_dump(),
         assessment_scope="BINANCE_UM" if local else "ACCOUNT",
         valid_until=None, expires_at=request.expires_at)
     deadlines = [balance_at + 120] if capital_known else []
@@ -139,7 +140,7 @@ def assess(snapshot, request):
         product = item["product"]
         bars = item["data"].get("bars", [])
         fx = item["fx"]
-        result = dict(product=target.product, weight=target.weight, stop_price=target.stop,
+        result = dict(product=target.product, weight=target.weight, stop_price=target.stop, take_profit=getattr(target, "take_profit", None),
                       max_risk_fraction=target.max_risk, exit=target.exit, quantity_delta=None,
                       actual_quantity=None, long_quantity=None, short_quantity=None, gross_quantity=None,
                       trade_side=None, turnover_usd=None, estimated_trade_cost_usd=None,
@@ -202,14 +203,19 @@ def assess(snapshot, request):
         result.update(quantity_delta=str(delta), trade_side="BUY" if delta > 0 else "SELL" if delta < 0 else "NONE",
                       turnover_usd=str(turnover), incremental_margin_usd=str(incremental),
                       estimated_trade_cost_usd=str(cost) if cost is not None else None)
-        if target.weight != 0 and (not target.stop or target.max_risk is None or not target.exit.strip()):
+        if added and (not target.stop or target.max_risk is None or not target.exit.strip()):
             blockers.append("LOSS_BOUND_OR_EXIT_MISSING")
             continue
         stop = D(str(target.stop or price))
         loss = abs(price-stop)*unit*abs(size)
-        if size and ((price-stop)*size <= 0 or abs(price-stop)/price < D(str(limits.stop_min))):
+        if size and target.stop and ((price-stop)*size <= 0 or abs(price-stop)/price < D(str(limits.stop_min))):
             blockers.append("STOP_DIRECTION_OR_DISTANCE_INVALID")
-        if loss > min(equity * D(str(target.max_risk or 0)), proposed_margin * D(str(limits.stop_risk))):
+        if size and getattr(target, "take_profit", None) is not None:
+            take = D(str(target.take_profit))
+            if (take-price)*size <= 0 or abs(take-price)/price < D(str(limits.take_profit_min)):
+                blockers.append("TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID")
+        if loss > min(equity * D(str(target.max_risk if target.max_risk is not None else 1)),
+                      proposed_margin * D(str(limits.stop_risk))):
             blockers.append("AI_OR_ACCOUNT_LOSS_LIMIT")
         if incremental > room:
             blockers.append("ENTRY_MARGIN_LIMIT")

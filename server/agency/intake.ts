@@ -22,7 +22,7 @@ const guide = `你负责理解个人委托，返回一个 JSON 对象。domain �
 const date = (value?:string|null) => value && /(Z|[+-]\d\d:\d\d)$/.test(value) && Date.parse(value)>Date.now()?Date.parse(value):undefined;
 
 const inputs=sources.filter(s=>s!=="strategies");
-const market=(pool:string,interval=3600):MarketContext=>({pool,products:[],interval,lookback:120,include:inputs,required:[]});
+const market=(pool:string,interval=900):MarketContext=>({pool,products:[],interval,lookback:120,include:inputs,required:[]});
 
 // 只读取用户写明的范围，目标原文和判断留给投资智能体。
 function investmentScope(goal:string, products:Catalog["products"]) {
@@ -208,5 +208,5 @@ export async function understand(host:Host,ledger:Ledger,input:z.infer<typeof re
   if(!context)throw new Error("请确认资金池。");
   // 首次点名只缩小首项工作的输入，后续研究重新读取本人名单。
   profile.market=market(context.pool);
-  return {domain:info.domain,profile,trace,context:context.products.length || context.interval!==3600?context:undefined,evidenceProducts};
+  return {domain:info.domain,profile,trace,context:context.products.length || context.interval!==900?context:undefined,evidenceProducts};
 }

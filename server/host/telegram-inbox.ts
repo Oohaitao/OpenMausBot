@@ -182,6 +182,9 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
       const label = title === entry.name ? entry.name : entry.name + " · " + title;
       return [label, state].join("\n");
     };
+    if(["start","help","status"].includes(cmd) && !chat.group && account.agentId && !account.managedBy &&
+      store.bot(account.agentId)?.chiefOfStaff && chat.chatId===account.ownerId)
+      buttons.push([{text:"暂停实盘",callback_data:"live:pause"}]);
     if (cmd === "start" || cmd === "help") return current() + "\n" + help(chat.group, canTrade(account, chat));
     if (cmd === "records") return records(account, chat, sendId, args.join(" "), buttons);
     if (cmd === "status" || cmd === "redeliver") {
@@ -356,6 +359,19 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
     const group = message.chat.type !== "private";
     // 群中只有主 Bot 接收指令，成员 Bot 负责自己的私聊和团队内发言。
     if (group && account.managedBy) return;
+    if(query?.data==="live:pause" || !query && /^(?:暂停实盘|\/pause_live(?:@\w+)?|\/trade\s+暂停实盘)$/i.test(message.text?.trim()??"")) {
+      if(group || !account.enabled || account.managedBy || !account.agentId || !store.bot(account.agentId)?.chiefOfStaff ||
+        message.from.id!==account.ownerId || message.chat.id!==account.ownerId || update.edited_message ||
+        query && query.message.from?.id!==account.id)return;
+      const chat=account.chats.find(c=>!c.group && !c.topicId && c.chatId===message.chat.id);
+      if(!chat)return;
+      const result=await deps.mandate?.({event:"tg-live:"+update.update_id,pauseLive:true,text:"暂停实盘",
+        channel:{account:account.id,chat:chat.chatId,title:chat.title}}).catch(()=>undefined);
+      const answer=result?.text??"暂停未确认，请立即在网页核对";
+      if(query)await api.answer(query.id,answer).catch(()=>{});
+      out.note(account,chat,"live-pause-"+update.update_id,answer);
+      return;
+    }
     // 请示与投资引用互不通用。同意要落在大总管原消息上，编辑消息和失效按钮不得触发新任务。
     const original=query?.message??message.reply_to_message;
     const repairRow=original && account.deliveries.findLast(row=>row.recordRef?.startsWith("repair/") &&
@@ -451,7 +467,7 @@ export function telegramInbox(deps: TelegramTasks, accounts: Account[], out: Ret
           return;
         }
         if (cmd === "start" || cmd === "help" || cmd === "agents" || (!line && !replyId)) {
-          say("交易观察 · 不下单\n/trade BTCUSDT 1h 直接看行情，不调用 AI\n/trade 研究 BTCUSDT 的风险 交给投资负责人\n/trade 单次观察：核实 BTC 的风险 只问一次\n/cases 查看本会话委托\n/records BTC 查最近三条判断\n回复原判断问「为什么研究它」「当时名单」「当时输入」，直接查原件。也可追问、修订或暂停。", tradeLinks(account.web));
+          say("主机器人本人私聊可发送「暂停实盘」\n/trade BTCUSDT 1h 直接看行情，不调用 AI\n/trade 研究 BTCUSDT 的风险 交给投资负责人\n/trade 单次观察：核实 BTC 的风险 只问一次\n/cases 查看本会话委托\n/records BTC 查最近三条判断\n回复原判断问「为什么研究它」「当时名单」「当时输入」，直接查原件。也可追问、修订或暂停。", tradeLinks(account.web));
           return;
         }
         if (!mandateRef && !/^\/|^我的委托$/.test(line)) line = "投资 " + line;

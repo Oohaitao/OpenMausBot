@@ -31,7 +31,7 @@ import { anySidePanel, botPanelFloats, panelsMovingSidebar, sidebarFoldsForPanel
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import {
   ActivityPanel, AnnouncementsPage, BotSettingsDialog, CloudAddDialog, ComputerPanel, FilesView, InboxPanel, InspectorPanel, KeyboardShortcutsModal, LocalVmWorkspace,
-  lazyScreen, PluginsPanel, preloadScreens, PublishedAppsPage, ProjectMonitoringPage, QuantPage, SharedMemoryPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
+  lazyScreen, PluginsPanel, preloadScreens, PublishedAppsPage, ProjectMonitoringPage, SharedMemoryPage, RemoteAgentSettingsPanel, SkillBurgersPage, SkillsFinderPage, RemoteDesktopPanel, RoomPanel, SettingsModal, TeamFilesPage, TeamMapPage, TriggersPage,
 } from "@/components/lazy-screens";
 import {
   CloudEngineSignIn, CloudIntent, CloudWelcome, ForkPanel, GroupView, MemberApps, NoEngines, RoomFeedView, TeamWelcome, WebPanelPage,
@@ -201,7 +201,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
     dispatch(phonePairingSettingsAction());
   }, [dispatch]);
   useConnectLink(dispatch, Boolean(config?.team));
-  useQuantLocation(activeView, dispatch);
+  useQuantLocation(dispatch);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
@@ -496,7 +496,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         onClick={openDrawer}
         className="absolute left-3 top-3 z-30 rounded-md p-1.5 text-ink-secondary hover:bg-raised hover:text-ink max-md:flex max-md:size-9 max-md:items-center max-md:justify-center max-md:rounded-full max-md:border max-md:border-hairline max-md:bg-card max-md:p-0 max-md:text-ink md:hidden"
       >
-        {activeView === "quant" || activeView === "trading" ? <Menu size={18} aria-hidden="true" /> :
+        {activeView === "trading" ? <Menu size={18} aria-hidden="true" /> :
           <ChevronLeft size={20} aria-hidden="true" className="hidden max-md:block" />}
       </button>}
       {drawerOpen && !calendarFocus && (
@@ -536,8 +536,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <PublishedAppsPage />
       ) : activeView === "trading" ? (
         <PersonalDesk embedded />
-      ) : activeView === "quant" ? (
-        <QuantPage />
       ) : activeView === "project-monitoring" ? (
         <ProjectMonitoringPage />
       ) : activeView === "shared-memory" ? (

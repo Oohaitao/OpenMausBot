@@ -7,7 +7,7 @@ import type { Host } from "./host.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
 import { current, receipt, type Ledger } from "./ledger.ts";
 import { fingerprint, ready, type Jobs } from "./research-jobs.ts";
-import { briefing, factsForAgent, instructions, investmentGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
+import { briefing, factsForAgent, instructions, investmentGuide, styleGuide, lifeGuide, modelAction, researchTools, workContext } from "./reasoning.ts";
 
 type Fields=Record<string,unknown>;
 function digestResult(value:Fields) {
@@ -66,7 +66,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const results=outputs(m,w,available,shown);
     const context=workContext(m,w);
     const independent=!!obs && !w.revisit && !w.scenario;
-    const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.model).map(({id,name})=>({id,name})):[];
+    const collaborators=independent?host.agents().filter(a=>a.id!==p.agent && a.canDelegate).map(({id,name})=>({id,name})):[];
     const cli=independent?host.cli?.(p.agent)??[]:[];
     const skills=obs?jobs.skills(m).filter(({skill:s})=>s.status==="available").map(({skill:s})=>({
       name:s.name,version:s.version,question:s.question,applies:s.params?.applies,inputs:s.inputs,signature:s.signature,format:s.format,
@@ -105,7 +105,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const selection=w.override ?? (saved?.agent===agent.id?saved.model:undefined) ?? agent.model;
     if(!selection)throw new Error("请为负责人配置推理 API，执行工具不提供推理");
     w.override??=structuredClone(selection);
-    const guide=instructions+(obs?investmentGuide:lifeGuide);
+    const style=p.style??saved?.style??"aggressive";
+    const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide);
     const request={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,
       outputTokenParameter:"max_completion_tokens" as const,reasoningEffort:selection.effort??selection.variant,
       messages:[{role:"system" as const,content:guide},{role:"user" as const,content:JSON.stringify(packet)}]};

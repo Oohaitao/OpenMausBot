@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowRight,
@@ -34,6 +34,7 @@ import type {
   QuantPageResult,
 } from "../../../shared/quant-news-signals";
 import type { QuantAccount, QuantInstrumentCatalog } from "../../../shared/quant-market";
+import type { AgentChoice } from "../../../shared/agency";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
@@ -45,6 +46,8 @@ const MACRO = ["items", "factors"] as const;
 const ACCOUNTS = ["accounts"] as const;
 const INSTRUMENTS = ["instruments"] as const;
 const NO_LISTS = [] as const;
+const ROLES = ["roles"] as const;
+type Roster = { roles: { role: string; instances: { bot_id: string }[] }[] };
 const CONTROL =
   "min-h-7 rounded-md border border-hairline bg-control px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-60";
 
@@ -74,6 +77,7 @@ function macroJobStatus(job: MacroJob, tr: Translate) {
 
 type TimelineCardItem = {
   id: string;
+  at?: number;
   severity: "HIGH" | "MEDIUM" | "LOW" | "";
   category: string;
   title: string;
@@ -219,7 +223,6 @@ function ScheduleStrategyPanel({
   const [enabled, setEnabled] = useState<boolean>(schedule?.enabled ?? false);
   const [domains, setDomains] = useState<string[]>(schedule?.source_domains ?? []);
   const [domainInput, setDomainInput] = useState("");
-  const [eventTrigger, setEventTrigger] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
@@ -292,11 +295,10 @@ function ScheduleStrategyPanel({
               type="button"
               onClick={() => {
                 setIntervalHours(12);
-                setEventTrigger(false);
                 if (equity) applyEqDays(7);
               }}
               className={`min-h-7 rounded-md border text-[11px] font-medium transition ${
-                !eventTrigger && intervalHours === 12
+                intervalHours === 12
                   ? "qx-pill-active"
                   : "border-hairline bg-control text-ink-secondary hover:text-ink"
               }`}
@@ -307,11 +309,10 @@ function ScheduleStrategyPanel({
               type="button"
               onClick={() => {
                 setIntervalHours(24);
-                setEventTrigger(false);
                 if (equity) applyEqDays(30);
               }}
               className={`min-h-7 rounded-md border text-[11px] font-medium transition ${
-                !eventTrigger && intervalHours === 24
+                intervalHours === 24
                   ? "qx-pill-active"
                   : "border-hairline bg-control text-ink-secondary hover:text-ink"
               }`}
@@ -320,19 +321,19 @@ function ScheduleStrategyPanel({
             </button>
             <button
               type="button"
+              aria-label={tr("6h scan", "6 小时扫描", "6 小時掃描")}
               onClick={() => {
-                setEventTrigger(true);
                 setIntervalHours(6);
                 if (equity) applyEqDays(90);
               }}
               className={`inline-flex min-h-7 items-center justify-center gap-0.5 rounded-md border px-1 text-[11px] font-medium transition ${
-                eventTrigger
+                intervalHours === 6
                   ? "qx-pill-active"
                   : "border-hairline bg-control text-ink-secondary hover:text-ink"
               }`}
             >
               <Zap size={10} aria-hidden="true" />
-              <span className="truncate">{tr("6h scan", "6 小时扫描", "6 小時掃描")}</span>
+              6h
             </button>
           </div>
         </div>
@@ -340,7 +341,7 @@ function ScheduleStrategyPanel({
         {/* Source Channels 2x2 Grid matching prototype */}
         <div className="space-y-1">
           <span className="block text-[11px] text-ink-secondary">{tr("Data Sources", "数据源", "資料來源")}</span>
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+          <div className="macro-sources grid grid-cols-2 gap-1.5 text-[11px]">
             {([
                   tr("Global Macro News", "全球宏观新闻"),
                   tr("Crypto Industry", "加密行业"),
@@ -375,6 +376,7 @@ function ScheduleStrategyPanel({
             <input
               type="text"
               value={domainInput}
+              aria-label={tr("Source domain", "来源域名")}
               onChange={(e) => setDomainInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -438,6 +440,7 @@ function ScheduleStrategyPanel({
           <button
             type="button"
             role="switch"
+            aria-label={tr("Auto scheduled scan", "自动定时扫描与补查")}
             aria-checked={enabled}
             onClick={() => setEnabled((v) => !v)}
             className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
@@ -518,8 +521,10 @@ function ScheduleStrategyPanel({
   );
 }
 
-export function MacroWorkspace() {
+export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
   const marketScope = useQuantMarket();
+  const timeline = useRef<HTMLElement>(null);
+  const factorTable = useRef<HTMLElement>(null);
 
   const [instrumentId, setInstrumentId] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -548,12 +553,13 @@ export function MacroWorkspace() {
   const [eqStartDate, setEqStartDate] = useState(() => new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
   const [eqEndDate, setEqEndDate] = useState(() => new Date().toISOString().slice(0, 10));
 
-  const locale = intlLocale();
+  const locale = team ? "zh-CN" : intlLocale();
   const language = locale.toLowerCase();
   const tr: Translate = (en, zh, tw) =>
     language.startsWith("zh") ? (language.includes("tw") || language.includes("hant") ? (tw ?? zh) : zh) : en;
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" });
-  const shortTime = new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const timeZone = team ? "Asia/Singapore" : undefined;
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", timeZone });
+  const shortTime = new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone });
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 4 });
 
   const normalizedSymbol = symbol.trim().toUpperCase();
@@ -609,9 +615,13 @@ export function MacroWorkspace() {
   );
 
   // Shared Macro News Agent APIs (available for both CRYPTO and US_EQUITY accounts)
+  // 摘要由现有 news 专业任务执行。按绑定的智能体 ID 展示其当前选择，不使用投资负责人的覆盖模型。
+  const roster = useQuantQuery<Roster>(team ? "/api/quant/professional-roles?market_type=CRYPTO" : null, revision, ROLES);
+  const newsBots = roster?.data?.roles.find(role => role.role === "news")?.instances;
+  const reporter = newsBots?.length === 1 ? team?.find(agent => agent.id === newsBots[0].bot_id) : undefined;
   const feed = useQuantQuery<QuantPageResult<QuantNewsArticle>>(validSymbol ? "/api/quant/news/articles?" + newsQuery : null, revision, ARTICLES);
-  const macro = useQuantQuery<QuantMacroRead>("/api/quant/news/macro?limit=20", revision, MACRO);
   const jobs = useQuantQuery<{ items: MacroJob[] }>("/api/quant/news/macro-jobs", revision, ARTICLES, 10_000);
+  const macro = useQuantQuery<QuantMacroRead>("/api/quant/news/macro?limit=20", revision, MACRO, team ? 60_000 : false);
   const schedule = useQuantQuery<{ schedule: QuantMacroSchedule | null }>("/api/quant/news/macro-schedule", revision, NO_LISTS, 60_000);
   const marketCtx = useQuantQuery<QuantNewsMarketContext>(
     normalizedSymbol && validSymbol
@@ -700,11 +710,12 @@ export function MacroWorkspace() {
     const ts = firstFact?.available_at ?? activeDigest?.available_at;
     return {
       id: `digest-ev-${idx}`,
+      at: ts,
       severity: normalizeSeverity(displayText(ev.severity)),
       category: displayText(ev.category) || "MACRO",
       title: displayText(ev.title) || tr("Macro Event", "宏观事件", "宏觀事件"),
       summary: displayText(ev.summary),
-      sourceCount: sourceIds.length || 1,
+      sourceCount: sourceIds.length,
       timeText: ts ? shortTime.format(ts * 1000) : "—",
       sourceIds,
     };
@@ -713,6 +724,7 @@ export function MacroWorkspace() {
   const equityTimelineCards: TimelineCardItem[] = [
     ...eqSecItems.map((item, idx) => ({
       id: `eq-sec-${idx}`,
+      at: Date.parse(displayText(item.filing_date)) / 1000,
       severity: (displayText(item.form).includes("8-K") || displayText(item.form).includes("10-K") ? "HIGH" : "MEDIUM") as TimelineCardItem["severity"],
       category: displayText(item.form) || "SEC",
       title: `${displayText(item.form) || "SEC"} · ${displayText(item.title) || displayText(item.accession_number) || eqInstrument?.venue_symbol || "Filing"}`,
@@ -723,6 +735,7 @@ export function MacroWorkspace() {
     })),
     ...eqCorpItems.map((item, idx) => ({
       id: `eq-corp-${idx}`,
+      at: Date.parse(displayText(item.ex_date) || displayText(item.effective_date)) / 1000,
       severity: "MEDIUM" as const,
       category: displayText(item.action_type) || "CORP",
       title: `${displayText(item.action_type) || tr("Corporate Action", "公司行为", "公司行為")} · ${eqInstrument?.venue_symbol ?? ""}`,
@@ -737,6 +750,10 @@ export function MacroWorkspace() {
   const allTimelineCards = equityTimelineCards;
   const filteredTimelineCards = allTimelineCards.filter((card) => {
     if (timelineFilter === "major") return card.severity === "HIGH" || card.severity === "MEDIUM";
+    if (timelineFilter === "12h" || timelineFilter === "24h") {
+      const age = Date.now() / 1000 - (card.at ?? 0);
+      return age >= 0 && age <= (timelineFilter === "12h" ? 12 : 24) * 3600;
+    }
     return true;
   });
 
@@ -786,7 +803,7 @@ export function MacroWorkspace() {
   const jobItems = jobs?.data?.items ?? [];
 
   const newsCount = activeDigest?.facts.length ?? feed?.data?.items.length ?? 0;
-  const highEventCount = allTimelineCards.filter((c) => c.severity === "HIGH").length;
+  const majorEventCount = allTimelineCards.filter((c) => c.severity === "HIGH" || c.severity === "MEDIUM").length;
   const factsCount = activeDigest?.facts.length ?? 0;
   const factorCount = factorRows.length;
   const domainsCount = domainRows.length;
@@ -822,14 +839,16 @@ export function MacroWorkspace() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold tracking-tight text-ink sm:text-base">
-                Macro News Agent · {tr("Macro Intelligence Center", "宏观情报中心", "宏觀情報中心")}
+                {team ? "宏观新闻情报" : tr("Macro News Agent · Macro Intelligence Center", "Macro News Agent · 宏观情报中心", "Macro News Agent · 宏觀情報中心")}
               </h2>
               <span className="rounded-md border border-accent-border/40 bg-raised px-1.5 py-0.5 text-[10px] font-medium text-accent-text">
-                {tr("Shared intelligence", "双市场共享情报")}
+                {team ? reporter ? `${reporter.name} · ${reporter.selectedModel ?? "未配置模型"}` :
+                  !roster ? "正在读取情报负责人…" : "无法确认新闻任务绑定" : tr("Shared intelligence", "双市场共享情报")}
               </span>
             </div>
             <p className="truncate text-[11px] text-ink-secondary">
-              {tr("One scan and digest for Crypto and US Equity, with market-specific impact analysis.", "统一采集、统一分析、统一情报记忆，分别评估加密与美股市场影响。")}
+              {team ? "加密与美股共享宏观情报，分析模型跟随情报负责人的会话设置。" :
+                tr("One scan and digest for Crypto and US Equity, with market-specific impact analysis.", "统一采集、统一分析、统一情报记忆，分别评估加密与美股市场影响。")}
             </p>
           </div>
         </div>
@@ -844,19 +863,22 @@ export function MacroWorkspace() {
             {tr("Refresh", "刷新", "重新整理")}
           </button>
           <a
-            href={quantHref("strategy", undefined, marketScope)}
+            href={team ? "#lab" : quantHref("strategy", undefined, marketScope)}
             className={`${CONTROL} inline-flex items-center gap-1 hover:bg-raised`}
           >
             <Play size={11} aria-hidden="true" />
-            {tr("Autonomous Research", "进入自主研究", "進入自主研究")}
+            {team ? "研究室" : tr("Autonomous Research", "进入自主研究", "進入自主研究")}
           </a>
-          <a
+          {team ? reporter?.thread && <a
+            href={"/agents?" + new URLSearchParams({ thread: reporter.thread, bot: reporter.id })}
+            target="_blank" rel="noopener noreferrer" className={CONTROL + " inline-flex items-center gap-1"}
+          >查看负责人会话<ArrowRight size={12} aria-hidden="true" /></a> : <a
             href={quantHref("strategy", undefined, marketScope)}
             className="qx-pill-active inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium"
           >
             <Plus size={12} aria-hidden="true" />
             {tr("New Research", "新建研究", "新建研究")}
-          </a>
+          </a>}
         </div>
       </header>
 
@@ -872,7 +894,7 @@ export function MacroWorkspace() {
       )}
 
       {/* TIER 1: Upper 3-Column Command Workspace (Schedule | Timeline + 5-Pillar Summary & 6-Step Pipeline | 6 Right KPI Cards) */}
-      <div className="grid min-h-0 flex-[1.75] gap-2 lg:grid-cols-[clamp(230px,18.5cqw,310px)_minmax(0,1fr)_clamp(200px,15.5cqw,275px)]">
+      <div className="macro-work grid min-h-0 flex-[1.75] gap-2 lg:grid-cols-[clamp(230px,18.5cqw,310px)_minmax(0,1fr)_clamp(200px,15.5cqw,275px)]">
         {/* Left Column: 调度与策略 */}
         <ScheduleStrategyPanel
           key={String(schedule?.data?.schedule?.revision ?? 0)}
@@ -907,7 +929,7 @@ export function MacroWorkspace() {
         {/* Center Column: Horizontal Event Timeline Cards + 5-Pillar Structured Macro Summary + 6-Step Pipeline */}
         <div className="flex min-h-0 min-w-0 flex-col gap-2">
           {/* Card 1: 宏观事件时间线 (Horizontal Card Strip) */}
-          <section className="qx-card shrink-0 overflow-hidden">
+          <section ref={timeline} className="qx-card shrink-0 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3 py-1.5">
               <div className="flex items-center gap-2">
                 <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink sm:text-sm">
@@ -934,8 +956,12 @@ export function MacroWorkspace() {
                     onClick={() => {
                       setTimelineFilter(key);
                       setTimelinePage(0);
-                      if (key === "24h" || key === "12h") setHours(key === "12h" ? "12" : "24");
+                      if (key === "24h" || key === "12h") {
+                        setHours(key === "12h" ? "12" : "24");
+                        setNewsPage(0);
+                      }
                     }}
+                    aria-pressed={timelineFilter === key}
                     className={`rounded-md border px-2 py-0.5 font-medium transition ${
                       timelineFilter === key
                         ? "qx-pill-active"
@@ -980,7 +1006,7 @@ export function MacroWorkspace() {
 
             <div className="p-2">
               {visibleTimelineCards.length > 0 ? (
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-6">
+                <div className="macro-events grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-6">
                   {visibleTimelineCards.map((card) => {
                     const meta = severityMeta(card.severity, tr);
                     return (
@@ -1013,10 +1039,22 @@ export function MacroWorkspace() {
                     );
                   })}
                 </div>
+              ) : team && !activeDigest && timelineFilter !== "major" && feed?.data?.items.length ? (
+                <div className="tx-headlines">
+                  <small>已采集的报道 · 等待情报负责人分析</small>
+                  {feed.data.items.slice(0, 3).map(article => {
+                    const link = urlForArticle(article.source_url);
+                    return <div key={article.id}>
+                      <small>{article.source_domain}{article.published_at && " · " + shortTime.format(new Date(article.published_at))}</small>
+                      {link ? <a href={link} target="_blank" rel="noopener noreferrer">{article.title}</a> : article.title}
+                    </div>;
+                  })}
+                </div>
               ) : (
                 <div className="flex h-20 items-center justify-center rounded-lg border border-dashed border-hairline bg-control/40 px-3 text-xs text-ink-tertiary">
                   {!macro
                     ? t("factor.loading")
+                    : team ? "当前筛选范围内暂无已发布的宏观事件。"
                     : tr(
                         "No macro events in the current digest yet. Click Run Analysis Now to generate structured timeline cards.",
                         "当前尚无已发布宏观事件，点击左侧「立即分析」或采集公告后将横向展示时间线事件卡片。",
@@ -1049,7 +1087,7 @@ export function MacroWorkspace() {
             </div>
 
             {/* 5 Color-Coded Vertical Pillar Cards */}
-            <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-auto p-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="macro-dimensions grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-auto p-2.5 sm:grid-cols-2 lg:grid-cols-5">
               {/* 1. Green: 宏观定调 */}
               <div className="flex min-h-24 flex-col overflow-hidden rounded-lg border border-emerald-500/35 bg-emerald-500/5 p-2.5">
                 <h4 className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-success">
@@ -1133,7 +1171,7 @@ export function MacroWorkspace() {
                     : tr("Awaiting next run", "等待下一次扫描入库", "等待下一次掃描入庫")}
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+              <div className="macro-steps grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                 {[
                   {
                     icon: Search,
@@ -1206,7 +1244,7 @@ export function MacroWorkspace() {
               action: () => setModal({ kind: "digest" }),
             },
             {
-              label: tr("Scanned News Count", "本轮扫描新闻数", "本輪掃描新聞數"),
+              label: team ? (activeDigest ? "摘要引用报道" : "本页采集报道") : tr("Scanned News Count", "本轮扫描新闻数", "本輪掃描新聞數"),
               value: `${newsCount} ${tr("items", "条", "條")}`,
               sub: `${tr("Covering", "覆盖来源", "覆蓋來源")} ${domainsCount} ${tr("domains", "个域名", "個網域")}`,
               tone: "text-ink",
@@ -1214,12 +1252,13 @@ export function MacroWorkspace() {
             },
             {
               label: tr("Major Events", "重大事件", "重大事件"),
-              value: `${highEventCount} ${tr("events", "个", "個")}`,
+              value: `${majorEventCount} ${tr("events", "个", "個")}`,
               sub: `${allTimelineCards.length} ${tr("total timeline events", "条时间线事件", "條時間線事件")}`,
-              tone: highEventCount > 0 ? "text-warning" : "text-ink",
+              tone: majorEventCount > 0 ? "text-warning" : "text-ink",
               action: () => {
                 setTimelineFilter("major");
                 setTimelinePage(0);
+                timeline.current?.scrollIntoView({ block: "start" });
               },
             },
             {
@@ -1234,7 +1273,7 @@ export function MacroWorkspace() {
               value: `${factorCount} ${tr("factors", "个")}`,
               sub: tr("Shared macro factors", "双市场共享宏观因子"),
               tone: "text-ink",
-              action: () => setModal({ kind: "news" }),
+              action: () => factorTable.current?.scrollIntoView({ block: "center" }),
             },
             {
               label: tr("GBrain Write Status", "GBrain 写入状态"),
@@ -1259,7 +1298,7 @@ export function MacroWorkspace() {
       </div>
 
       {/* TIER 2: Middle-Bottom 3-Column Table Row (摘要历史版本 | 来源与可信度 | Autonomous Quant Researcher 因子集) */}
-      <div className="grid min-h-0 flex-[0.9] gap-2 lg:grid-cols-3">
+      <div className="macro-tables grid min-h-0 flex-[0.9] gap-2 lg:grid-cols-3">
         {/* Table 1: 摘要历史版本 */}
         <section className="qx-card flex min-h-0 flex-col overflow-hidden">
           <div className="shrink-0 flex items-center justify-between border-b border-hairline px-3 py-1.5">
@@ -1396,14 +1435,14 @@ export function MacroWorkspace() {
         </section>
 
         {/* Table 3: 供 Autonomous Quant Researcher 使用的因子集 */}
-        <section className="qx-card flex min-h-0 flex-col overflow-hidden">
+        <section ref={factorTable} className="qx-card flex min-h-0 flex-col overflow-hidden">
           <div className="shrink-0 flex items-center justify-between border-b border-hairline px-3 py-1.5">
             <h3 className="flex items-center gap-1.5 truncate text-xs font-semibold text-ink">
               <Code2 size={13} className="shrink-0 text-accent-text" aria-hidden="true" />
-              <span className="truncate">{tr("Factors for Autonomous Quant Researcher", "供 Autonomous Quant Researcher 使用的因子集", "供 Autonomous Quant Researcher 使用的因子集")}</span>
+              <span className="truncate">{team ? "宏观因子" : tr("Factors for Autonomous Quant Researcher", "供 Autonomous Quant Researcher 使用的因子集", "供 Autonomous Quant Researcher 使用的因子集")}</span>
             </h3>
             <a
-              href={quantHref("factors", undefined, marketScope)}
+              href={team ? "#lab" : quantHref("factors", undefined, marketScope)}
               className="shrink-0 rounded border border-hairline bg-control px-2 py-0.5 text-[10px] text-ink-secondary hover:bg-raised hover:text-ink"
             >
               {tr("Factor Details", "查看因子详情", "檢視因子詳情")}
@@ -1550,6 +1589,8 @@ export function MacroWorkspace() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="macro-detail-title"
+          onKeyDown={(event) => { if (event.key === "Escape") setModal(null); }}
           onClick={() => setModal(null)}
         >
           <div
@@ -1557,7 +1598,7 @@ export function MacroWorkspace() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="shrink-0 flex items-center justify-between border-b border-hairline px-4 py-3">
-              <h3 className="text-sm font-semibold text-ink">
+              <h3 id="macro-detail-title" className="text-sm font-semibold text-ink">
                 {modal.kind === "digest"
                   ? `${tr("Full Structured Macro Digest", "完整结构化宏观摘要", "完整結構化宏觀摘要")} · ${activeDigestVersion}`
                   : modal.kind === "news"
@@ -1570,6 +1611,7 @@ export function MacroWorkspace() {
               </h3>
               <button
                 type="button"
+                autoFocus
                 onClick={() => setModal(null)}
                 aria-label={tr("Close", "关闭", "關閉")}
                 className="grid size-7 place-items-center rounded-md border border-hairline bg-control text-ink-secondary hover:bg-raised hover:text-ink"
@@ -1674,6 +1716,7 @@ export function MacroWorkspace() {
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       className={`${CONTROL} w-28`}
+                      aria-label={tr("Symbol", "筛选标的")}
                       placeholder={tr("Symbol (BTC)", "筛选标的", "篩選標的")}
                       value={symbol}
                       onChange={(e) => {

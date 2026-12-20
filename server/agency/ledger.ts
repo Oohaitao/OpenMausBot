@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, currentDecision, disciplines, sources, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
+import { canRun, currentDecision, disciplines, sources, styles, type Attachment, type Mandate, type Profile, type Receipt, type Summary, type Work } from "../../shared/agency.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
@@ -20,6 +20,7 @@ export const market = z.object({
 export const topic = z.object({account:z.number(),chat:z.number(),topic:z.number().optional(),title:z.string()});
 export const profileSchema = z.object({
   goal: z.string().trim().min(1), agent: z.string().min(1), constraints: z.string().default(""),
+  style:z.enum(styles).optional(),
   assessmentScope:z.enum(["ACCOUNT","BINANCE_UM"]).optional(),
   timezone: z.string().default("Asia/Singapore"), due: timestamp.optional(), until: timestamp.optional(),
   quietUntil: timestamp.optional(), reserve: z.number().min(0).max(1).optional(),
@@ -113,6 +114,7 @@ export function newLedger(dataDir: string) {
     const latestScope=view && (m.work.find(w=>w.id===view.work)?.context ??
       m.revisions.find(c=>c.version===view.revision)?.profile.market);
     return { id: m.id, domain: m.domain, status: m.status, created: m.created, updated: m.updated,
+      pendingRepairs:m.work.filter(w=>w.repair?.status==="pending").map(w=>({id:w.id,problem:w.repair!.problem})),
       onceCompleted:m.status==="paused" && m.work.some(w=>w.once && w.state==="done" && w.id===view?.work),
       topics:m.topics, scan:m.scan, current: current(m), active: m.work.findLast(unresolved), latest:view, latestScope,
       tasks: m.work.length, questions: m.questions.filter(q=>!q.disposition).length };

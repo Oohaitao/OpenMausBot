@@ -20,7 +20,7 @@ export function digest(m: Mandate, v: Report, group: boolean) {
   const what = {investment:"投资观察",life:"生活安排",work:"工作进展",learning:"学习反馈"}[m.domain];
   const number = m.views.findIndex(x=>x.id===v.id)+1;
   const first = what+" · "+m.id.slice(0,8)+" · 第 "+number+" 版";
-  const actual = v.risk ? "只读观察，未提交订单。"+riskLabel(v.risk)+"。" : "";
+  const actual = v.risk ? (v.execution?"执行 · "+v.execution.status+"。":"观察 · ")+riskLabel(v.risk)+"。" : "";
   // A group only receives the public result. Detailed inputs and balances stay in the Web record.
   const once=m.work.find(w=>w.id===v.work)?.once;
   const lines = [first, group && m.domain!=="investment" ? "新的交付内容已保存，请打开原件查看。" : v.claim.slice(0,500),

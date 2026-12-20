@@ -1,18 +1,19 @@
-import { riskLabel } from "../../../shared/agency";
+import { riskLabel,styleNames } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
-import type { Bar, Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
+import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
 import { get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { listedProducts } from "../../../shared/investment-scope";
 import { MyUniverse, poolName, productName, searchText, TopicList } from "./Universe";
 import { newScope } from "./Edit";
 import { RiskReasons, triggerDetail } from "./Evidence";
+import {Allowance,executionLabels,useLive} from "./LiveControls";
 import "./trade.css";
 
 type Balance=Observation["portfolio"];
 type Quote=Pick<Observation,"as_of"|"instruments">;
 type Draft=(goal:string,market:MarketContext,existing?:Summary,evidence?:Product)=>void;
-type Controls={desk:Desk;create:Draft;configure:()=>void;start:(goal:string,market:MarketContext)=>void;busy:boolean};
+type Controls={desk:Desk;change:(id:string,version:number,action:"pause"|"resume")=>void;create:Draft;configure:()=>void;start:(goal:string,market:MarketContext)=>void;busy:boolean};
 const decimals=new Intl.NumberFormat("en-US",{maximumFractionDigits:8});
 function num(x:unknown,usd=false){
   if(x==null || x==="" || !Number.isFinite(Number(x)))return "—";
@@ -39,42 +40,6 @@ function useRead<T>(path:string,body?:object,refresh=0,period=0) {
     return ()=>{active=false;clearInterval(timer);};
   },[key,path,refresh,period]);
   return result.key===key?result:{};
-}
-
-function Candles({bars,interval}:{bars:Bar[];interval:number}){
-  const [cursor,point]=useState<number>();
-  const last=bars.length-1;
-  if(last<0)return <p className="tx-empty">所选时段没有完整的已收盘 K 线。可切换周期或其他产品。</p>;
-  const i=Math.min(cursor??last,last), b=bars[i];
-  const low=Math.min(...bars.map(b=>b.l)),high=Math.max(...bars.map(b=>b.h));
-  const topVolume=Math.max(1,...bars.map(b=>b.v));
-  const slots=(bars[last].t-bars[0].t)/interval+1;
-  const step=700/Math.max(1,slots);
-  const body=Math.min(18,step*.66);
-  const delta=b.o>0?(b.c/b.o-1)*100:undefined;
-  const x=(b:Bar)=>step*((b.t-bars[0].t)/interval+0.5);
-  const y=(v:number)=>18+(high-v)/(high-low||1)*178;
-  return <>
-    <div className="tx-ohlc"><span>开盘 {moment(b.t)}</span><span>可见 {moment(b.available_at)}</span><span>开 {num(b.o)}</span><span>高 {num(b.h)}</span><span>低 {num(b.l)}</span><span>收 {num(b.c)}</span><span>量 {num(b.v)}</span>
-      {delta!==undefined && <span className={delta>=0?"tx-up":"tx-down"}>{delta>=0?"+":""}{delta.toFixed(2)}%</span>}</div>
-    <svg className="tx-chart" viewBox="0 0 810 260" preserveAspectRatio="none" role="img" aria-label={"已收盘行情和成交量，最低 "+num(low)+"，最高 "+num(high)}
-      onPointerMove={e=>{
-        const rect=e.currentTarget.getBoundingClientRect(),px=(e.clientX-rect.left)*810/rect.width;
-        point(bars.reduce((idx,k,n)=>Math.abs(x(k)-px)<Math.abs(x(bars[idx])-px)?n:idx,0));
-      }} onPointerLeave={()=>point(undefined)}>
-      {[18,62,106,150,196,248].map(h=><path key={h} d={"M0 "+h+"h700"} stroke="#344553" strokeDasharray="3 4"/>)}
-      {[0,.25,.5,.75,1].map(f=><text x="805" y={22+178*f} textAnchor="end" key={f}>
-        {num(Number((high-(high-low)*f).toPrecision(7)))}</text>)}
-      {bars.map(k=><g key={k.t} color={k.c>=k.o?"#4ed6b4":"#ff8a78"}>
-        <line x1={x(k)} x2={x(k)} y1={y(k.h)} y2={y(k.l)} stroke="currentColor" strokeWidth="1.2"/>
-        <rect x={x(k)-body/2} y={Math.min(y(k.c),y(k.o))} width={body} height={Math.max(1,Math.abs(y(k.c)-y(k.o)))} fill="currentColor"/>
-        <rect x={x(k)-body/2} y={248-38*k.v/topVolume} width={body} height={38*k.v/topVolume} fill="currentColor" opacity=".55"/>
-      </g>)}
-      <line x1={x(b)} x2={x(b)} y1="0" y2="250" stroke="#fff" opacity=".65" strokeDasharray="3 4"/>
-    </svg>
-    <div className="tx-range"><span>{moment(bars[0].t)}</span><span>低 {num(low)}　高 {num(high)}</span><span>{moment(bars[last].close_at)}</span></div>
-    <input type="range" min="0" max={last} aria-label="逐根查看开高低收和成交量" value={i} onChange={e=>point(Number(e.target.value))}/>
-  </>;
 }
 
 const sides:Record<string,string>={LONG:"多头",SHORT:"空头",BOTH:"单向",BUY:"买入",SELL:"卖出"};
@@ -133,7 +98,7 @@ function signalEvidence(raw:unknown):string {
 }
 
 function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allowed:boolean;pool:Pool;product:Product;refresh:number;active?:Summary;create:Draft;initialPeriod?:number}){
-  const [interval,change]=useState(initialPeriod??3600);
+  const [interval,change]=useState(initialPeriod??active?.current.profile.market?.interval??900);
   const scope:MarketContext={pool:pool.id,products:[product.id],interval,lookback:96,include:["bars","book","derivatives","news","factors","signals"],required:["bars"]};
   const {value,error}=useRead<Quote>("market",scope,refresh,60000);
   const item=value?.instruments[0],bars=item?.data.bars??[],last=bars.at(-1);
@@ -151,10 +116,12 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
           <div className="tx-tabs">{intervals.map(([s,name])=><button key={s} aria-pressed={interval===s} onClick={()=>change(s)}>{name}</button>)}</div></div>
         {error?<p role="alert">行情读取失败，点击刷新重试。</p>:!item?<p role="status">读取已收盘行情…</p>:<>
           <small>{last?"最近收盘 "+moment(last.close_at)+" · 可见 "+moment(last.available_at):"没有收盘价"} · {item.closed}/{item.requested} 根 · 窗口缺 {item.requested-item.closed} 根 · 内部缺口 {item.gaps} {old?" · 非最新行情":""}</small>
-          {item.error?<p>行情服务暂不可用。</p>:<Candles key={interval} bars={bars} interval={interval}/>}
+          {item.error && <p>行情服务暂不可用。</p>}
         </>}
         <div className="tx-ask">
-          <small>图表仅供查看，切换品种和周期不改变委托。</small>
+          {["binance","hyperliquid"].includes(product.venue) && <a target="_blank" rel="noopener noreferrer"
+            href={product.venue==="binance"?"https://www.binance.com/zh-CN/futures/"+encodeURIComponent(product.symbol):
+              "https://app.hyperliquid.xyz/trade/"+encodeURIComponent(product.symbol)}>交易所看盘 <ArrowUpRight/></a>}
           {active && active.status!=="closed" && prior && <button type="button"
             onClick={()=>create("",allowed?{...prior,products:scope.products,interval}:prior,active,allowed?undefined:product)}>
             {allowed?"只问这次 · ":"名单外补查 · "}{product.symbol}<ArrowUpRight/></button>}
@@ -177,9 +144,9 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
         <details className="tx-more"><summary>触发信号 · {signals.length} 条</summary>
           {signals.length?<PageList items={signals} render={(s,i)=><p key={i}>{s.signal_name} · {signalEvidence(s.trigger_value)} · {moment(s.t)}</p>}/>:<p>该区间内没有可核实的触发记录。</p>}
         </details>
-        <h4>相关报道 · {news.length}</h4>
+        <details><summary>相关报道 · {news.length}</summary>
         <PageList items={news} render={(n,i)=><div className="om-mini" key={i}>{n.title}<small>{n.source_domain} · {moment(n.t)}</small></div>}/>
-        {!news.length && <p>暂未匹配到相关新闻。</p>}
+        {!news.length && <p>暂未匹配到相关新闻。</p>}</details>
         <Raw value={item} title="查看逐根行情、来源和缺失项"/>
       </section>}
   </>;
@@ -195,11 +162,11 @@ function Mission({pool,active,blocked,create,start,busy,desk}:Controls & {pool:P
     {active?<><p>{active.current.profile.goal}</p>
       <div className="tx-line"><small>{active.onceCompleted?"单次观察已完成":state(active.status)} · 委托第 {active.current.version} 版 · {stamp(active.current.at)}</small>
         <button type="button" disabled={busy || blocked} onClick={()=>create("",active.current.profile.market!,active)}>单次提问</button>
-        <a href={"#"+active.id+(active.status==="active"?"?edit=1":"")}>{active.status==="active"?"修订目标和约束":active.onceCompleted?"查看结果或手动继续":"查看暂停原因与恢复"} <ArrowUpRight/></a></div></>:
+        <a href={"#"+active.id+"?edit=1"}>调整目标与约束 <ArrowUpRight/></a></div></>:
       <form onSubmit={e=>{e.preventDefault();if(model)start(goal.trim(),scope);else create(goal,scope);}}>
         <textarea aria-label="我的投资目标" value={goal} rows={2} required onChange={e=>write(e.target.value)}
           placeholder="希望负责人关注什么？只需说明你的投资目标，具体课题由 AI 跟进。"/>
-        <div className="tx-line"><small>{lead?.name??"未配置投资负责人"} · {model?.model??"提交前需选择推理 API"} · 只读观察</small>
+        <div className="tx-line"><small>{lead?.name??"未配置投资负责人"} · {model?.model??"提交前需选择推理 API"}</small>
           <div className="om-actions">
             <button type="button" disabled={blocked || busy} onClick={()=>create(goal,scope)}>观察方式与约束</button>
             <button className="om-primary" disabled={busy || blocked || !goal.trim() || !lead}>{busy?"提交中…":model?"开始跟踪":"选择模型"}<ArrowUpRight/></button>
@@ -230,19 +197,38 @@ function Focus({active}:{active?:Summary}){
     <section className="tx-card">
       <div className="tx-line"><h3>{active?.status==="paused"?"暂停时的研究课题":"AI 正在研究"}</h3>{active && <a href={"#"+active.id+"?tab=topics"}>全部课题</a>}</div>
       {topics.length && active?<TopicList topics={topics} mandate={active.id} readOnly={active.status!=="active"}/>:<p>暂无进行中的课题。</p>}
-      {active?.scan && <small>市场扫描 · {stamp(active.scan.at)}　{active.scan.error||active.scan.summary}</small>}
-    </section>
-    <section className="tx-card"><h3>风险与执行</h3>
-      <p>{latest?.intent?"已有目标敞口，未发单。":"暂无调仓目标。"}</p>
-      {latest?.risk && <><p>独立核算 · {riskLabel(latest.risk)} · {latest.risk.orders_sent} 笔订单</p>
-        <RiskReasons risk={latest.risk}/><Raw value={latest.risk} title="独立风控核算"/></>}
-      <a href="#lab">因子数据与信号 <ArrowUpRight/></a>
     </section>
   </aside>;
 }
 
+function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
+  const {items,error}=useLive();
+  const item=items?.find(p=>p.pool===pool.id);
+  const v=active?.latest;
+  const limits=item?.risk;
+  const p=active?.current.profile;
+  return <section className="tx-card tx-risk">
+    <div className="tx-line"><h3>硬性风控</h3><a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>设置参数 <ArrowUpRight/></a></div>
+    {limits && <dl className="tx-limits">
+      <dt>杠杆上限</dt><dd>{limits.max_leverage} 倍</dd>
+      <dt>单笔 / 总保证金</dt><dd>{num(limits.margin_per_entry!*100)}% / {num(limits.margin_total!*100)}%</dd>
+      <dt>单笔风险上限</dt><dd>保证金的 {num(limits.stop_risk!*100)}%</dd>
+      <dt>最低现金</dt><dd>{p?.reserveUntil && p.reserveUntil<Date.now()?"已到期":num((p?.reserve??0)*100)+"% · "+usdReserve(p?.reserveUsd)}</dd>
+    </dl>}
+    {v?.risk && <><h4>最近核算 · {stamp(v.at)}</h4><p>{riskLabel(v.risk)} · {v.risk.orders_sent} 笔</p>
+      <RiskReasons risk={v.risk}/><Raw value={v.risk} title="独立风控核算"/></>}
+    {v?.execution && <a href={"#"+active?.id+"/"+v.id+"?tab=work"}>{executionLabels[v.execution.status]} · 查看执行回执</a>}
+    <h4>实盘与额度</h4>
+    {item?<Allowance item={item}/>:<p>{error??"读取中…"}</p>}
+    <h4>巡查状态</h4>
+    <p>{active?.scan?stamp(active.scan.at)+" · "+(active.scan.error||active.scan.summary):"尚无巡查记录"}</p>
+  </section>;
+}
+function usdReserve(v?:number){return num(v??0,true)+" USD";}
+
 function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog:Catalog;pool:Pool;rows:Summary[];refresh:number}){
   const {desk,configure,create}=controls;
+  const live=useLive();
   const ids=desk.defaults?.tradeList??[];
   const products=catalog.products.filter(p=>pool.markets.includes(p.market));
   const params=new URLSearchParams(location.hash.split("?")[1]);
@@ -254,15 +240,26 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const product=products.find(p=>p.id===id)??listed.find(collecting)??listed[0]??products.find(collecting)??products[0];
   const hits=products.filter(p=>searchText(p).includes(search.toUpperCase().trim()));
   const active=rows.find(m=>m.current.profile.market?.pool===pool.id && m.status!=="closed");
+  const info=live.items?.find(p=>p.pool===pool.id);
+  const market=active?.current.profile.market??newScope(pool.id);
+  const blocked=!!desk.settingsError || (!!ids.length && !listed.length);
   return <>
-    {pool.bound?<Account pool={pool} refresh={refresh}/>:<p className="tx-card">未绑定资金 · 仅研究行情，不提供余额和持仓。美股相关衍生品与股票本身分开识别。</p>}
-    <div className="tx-overview">
-      <Mission {...controls} pool={pool} active={active} blocked={!!desk.settingsError || (!!ids.length && !listed.length)}/>
-      <MyUniverse desk={desk} pool={pool} catalog={catalog} configure={configure}/>
-    </div>
-    <div className="tx-columns"><div className="tx-quotes"><h3>独立看图</h3>
+    <section className="tx-status" data-active={active?.status==="active"}>
+      <div><strong>{!active?"待启动":active.status==="paused"?"已暂停":active.active?.state==="blocked"?"巡查受阻":"持续巡查中"}</strong>
+        <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
+      {info?<Allowance item={info}/>:<span>{live.error??"确认实盘状态…"}</span>}
+      <div className="om-actions">{active?<button disabled={controls.busy} className={active.status==="paused"?"om-primary":""}
+        onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>
+        {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
+        onClick={()=>create("",market)}>开始跟踪</button>}
+        <a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>风控与授权 <ArrowUpRight/></a></div>
+    </section>
+    <div className="tx-columns">
+    <div className="tx-side">
+      {pool.bound?<Account pool={pool} refresh={refresh}/>:<p className="tx-card">未绑定真实资金 · 仅研究行情</p>}
+      <div className="tx-card tx-quotes"><div className="tx-line"><h3>市场快照</h3><small>独立切换不改变委托</small></div>
     {requested && !initial && <p className="om-alert">此市场没有匹配到 {venue} · {requested}，以下为当前可选品种。</p>}
-    {!!listed.length && <details className="tx-scope"><summary>从名单快速看图 · {listed.length} 项产品</summary>
+    {!!listed.length && <details className="tx-scope"><summary>从名单切换 · {listed.length} 项产品</summary>
       <div className="tx-tabs"><PageList size={5} items={listed} render={p=><button type="button" key={p.id} aria-pressed={p.id===product?.id}
         onClick={()=>{select(p.id);find("");}}>{productName(p)}</button>}/></div>
     </details>}
@@ -273,9 +270,12 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
         {hits.map(p=><option value={p.id} key={p.id}>{productName(p)}{collecting(p)?" · 已配置采集":""}</option>)}
       </select>
       {hits.slice(0,3).map(p=><button key={p.id} aria-pressed={product.id===p.id} onClick={()=>{select(p.id);find("");}}>{p.symbol}</button>)}
-      {!hits.length && <small>未匹配，保留当前图表</small>}
+      {!hits.length && <small>未匹配，保留当前品种</small>}
     </div><Market key={product.id} product={product} allowed={!ids.length || listed.some(p=>p.id===product.id)} initialPeriod={period && initial===product?periods[period]:undefined} pool={pool} active={desk.settingsError?undefined:active} refresh={refresh} create={create}/></>:<p>当前市场暂无可读取的品种。</p>}
-    </div><Focus active={active}/></div>
+    </div></div>
+    <div className="tx-side"><Focus active={active}/><Mission {...controls} pool={pool} active={active} blocked={blocked}/></div>
+    <div className="tx-side"><RiskPanel active={active} pool={pool}/><MyUniverse desk={desk} pool={pool} catalog={catalog} configure={configure}/></div>
+    </div>
   </>;
 }
 
@@ -291,12 +291,10 @@ export function Trading(controls:Controls){
     ??catalog?.pools.find(p=>p.bound)??catalog?.pools[0];
   const rows=desk.mandates.filter(m=>m.domain==="investment");
   return <>
-    <div className="tx-line tx-head"><h1>交易概览</h1><small>观察模式 · 无下单权限</small>
+    <div className="tx-line tx-head"><h1>交易概览</h1><div className="tx-tabs">{catalog?.pools.map(p=><button key={p.id} aria-pressed={pool?.id===p.id} onClick={()=>choose(p.id)}>{poolName(p)}</button>)}</div>
       <a href="#collection">采集管理 <ArrowUpRight/></a>
       <button onClick={()=>reload(n=>n+1)}><RefreshCw/>刷新</button></div>
     {error?<p role="alert">账户目录暂不可读，请刷新重试。</p>:!catalog?<p role="status">读取账户和产品目录…</p>:!pool?<p>尚无可用账户，请检查账户连接。</p>:<>
-      <div className="tx-tabs">{catalog.pools.map(p=><button key={p.id} aria-pressed={pool.id===p.id} onClick={()=>choose(p.id)}>
-        {poolName(p)}</button>)}</div>
       <Instruments {...controls} key={pool.id} catalog={catalog} pool={pool} rows={rows} refresh={refresh}/>
     </>}
     <section className="tx-card"><div className="tx-line"><h3>资金池委托</h3><a href="#records">查看全部判断版本 <ArrowUpRight/></a></div>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
-import { sources } from "../../../shared/agency";
+import { sources,styles,styleNames,type InvestmentStyle } from "../../../shared/agency";
 import { listedProducts } from "../../../shared/investment-scope";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, labels, PageList } from "./common";
@@ -9,27 +9,27 @@ import { get, labels, PageList } from "./common";
 import { poolName, productName, TradeList } from "./Universe";
 
 const investmentAgent=(desk:Desk)=>desk.defaults?.agent??desk.agents.find(a=>a.name==="投资负责人")?.id??"";
-export const newScope=(pool:string):MarketContext=>({pool,products:[],interval:3600,lookback:120,include:sources.filter(s=>s!=="strategies"),required:[]});
+export const newScope=(pool:string):MarketContext=>({pool,products:[],interval:900,lookback:120,include:sources.filter(s=>s!=="strategies"),required:[]});
 const localDate=(value?:number)=>value?new Date(value+8*3600000).toISOString().slice(0,16):"";
 const parseDate=(v:string)=>v?Date.parse(v+":00+08:00"):undefined;
 const format=(v?:number|null)=>v==null?"":v;
 const number=(v:string)=>v===""?undefined:Number(v);
-export function Model({items,value,set,label,empty}:{items:ModelSelection[];value?:ModelSelection;set:(v?:ModelSelection)=>void;label:string;empty:string}) {
+export function Model({items,value,set,label,empty}:{items:Desk["models"];value?:ModelSelection;set:(v?:ModelSelection)=>void;label:string;empty:string}) {
   const idx=value?items.findIndex(i=>i.instanceId===value.instanceId && i.model===value.model):-1;
   return <label>{label}<select value={idx} onChange={e=>set(items[Number(e.currentTarget.value)])}><option value={-1}>{empty}</option>
-    {items.map((x,i)=><option key={i} value={i}>{x.model}</option>)}</select></label>;
+    {items.map((x,i)=><option key={i} value={i}>{x.provider && x.provider+" · "}{x.model}</option>)}</select></label>;
 }
 function Collaborators({desk}:{desk:Desk}) {
   const team=desk.collaborators;
   if(!team?.length)return null;
-  const available=team.filter(a=>a.model).length;
+  const available=team.filter(a=>a.canDelegate).length;
   return <details>
     <summary>按需协作 · {available} / {team.length} 人可委派</summary>
     <p>单次观察与持续跟踪都可按需协作或使用 CLI。单次观察只回答当次问题，不新增监控。</p>
     {team.map(a=><div key={a.id} className="tx-line tx-costs">
       <a href={a.thread?"/agents?"+new URLSearchParams({thread:a.thread,bot:a.id}):"/agents"}
         target="_blank" rel="noopener noreferrer">{a.name}</a>
-      <small>{a.model?.model??a.selectedModel??"未配置模型"} · {a.model?"可委派":"暂无可用的推理 API"}</small>
+      <small>{a.selectedModel??"未配置模型"} · {a.canDelegate?"可委派":"当前无法委派"}</small>
     </div>)}
     {available<team.length && <small>点击名字可打开原会话，核对模型选择或暂停状态。保存交易配置不会改动协作者。</small>}
   </details>;
@@ -38,26 +38,30 @@ function Collaborators({desk}:{desk:Desk}) {
 export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object)=>Promise<void>}) {
   const [original]=useState(desk.defaults);
   const [agent,setAgent]=useState(investmentAgent(desk));
+  const [style,setStyle]=useState<InvestmentStyle>(original?.style??"aggressive");
   const [model,setModel]=useState(original?.model);
   const [tradeList,setList]=useState(original?.tradeList??[]);
   const tradeListRevision=original?.tradeListRevision??0;
   const changed=JSON.stringify(tradeList)!==JSON.stringify(original?.tradeList??[]);
+  const owner=desk.agents.find(a=>a.id===agent);
+  const needsApi=!model && !owner?.model;
   if(desk.settingsError)return <p role="alert">交易配置读取失败，暂不修改。{desk.settingsError}</p>;
   return <form onSubmit={e=>{
     e.preventDefault();
-    void save({agent,model,tradeListRevision,...(changed?{tradeList}:{})});
+    void save({agent,model,style,tradeListRevision,...(changed?{tradeList}:{})});
   }}>
+    <label>默认投资风格<select value={style} onChange={e=>setStyle(e.target.value as InvestmentStyle)}>
+      {styles.map(s=><option key={s} value={s}>{styleNames[s]}</option>)}</select></label>
     <TradeList ids={tradeList} change={setList}/>
     <label>投资负责人<select required value={agent} onChange={e=>setAgent(e.target.value)}>
       {!agent && <option value="">未配置投资负责人</option>}
       {desk.agents.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
     <Model items={desk.models} value={model} set={setModel} label="负责人推理 API" empty="沿用负责人选择"/>
-    <p>模型设置只影响推理，开发任务独立使用 CLI。</p>
+    {needsApi?<p role="alert">负责人当前选择的 {owner?.selectedModel??"模型"} 暂不能用于投资推理，请选择上方可用的推理 API。</p>:
+      <p>推理使用 {model?.model??owner?.model?.model}，开发任务独立使用 CLI。</p>}
     <Collaborators desk={desk}/>
-    <button className="om-primary" disabled={!agent || busy}><Check/>{busy?"正在保存…":"保存交易配置"}</button>
-    {desk.mandates.some(m=>m.status==="active") && <details><summary>各委托的现金底线、费用与提醒</summary>
-      {desk.mandates.filter(m=>m.status==="active").map(m=><a className="om-mini" key={m.id} href={"#"+m.id+"?edit=1"}>{m.current.profile.goal}</a>)}
-      <small>点击进入委托修订，未保存的配置不会生效。</small></details>}
+    <button className="om-primary" disabled={!agent || busy || needsApi}><Check/>{busy?"正在保存…":"保存交易配置"}</button>
+
   </form>;
 }
 
@@ -141,6 +145,9 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         "只调整本次的品种、周期和数据范围，后续观察沿用原委托。"}</p></>:
       <label>你的投资目标<textarea required rows={3} autoFocus value={profile.goal} onChange={e=>patch({goal:e.target.value})}
         placeholder="写下想达成的目标、关心的问题或需要核实的风险"/></label>}
+    {!once && <label>委托投资风格<select value={profile.style??""} onChange={e=>patch({style:e.target.value as InvestmentStyle||undefined})}>
+      <option value="">沿用交易配置 · {styleNames[desk.defaults?.style??"aggressive"]}</option>
+      {styles.map(s=><option key={s} value={s}>{styleNames[s]}</option>)}</select></label>}
     {once && !evidence && assessment}
     {!m && !once && <label>观察方式<select value={single?"once":"ongoing"} onChange={e=>setSingle(e.target.value==="once")}>
       <option value="ongoing">持续跟踪</option><option value="once">单次观察</option>
@@ -151,7 +158,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         empty={personal?"沿用 "+personal.model:"请选择 API 模型"}/>
       {!personal && !override && <p>尚未选择推理 API。可指定本次模型，或在交易配置中选择。</p>}
     </details>
-    {!evidence && <details open={single || !market.pool}><summary>资金池、市场上下文与成本</summary>
+    {!evidence && <details open><summary>资金池、市场上下文与成本</summary>
       <Context ids={desk.defaults?.tradeList??[]} data={market} update={update} locked={!!m || !!draft?.existing} once={single}/>
     </details>}
     {!once && <>
@@ -179,7 +186,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
     </>}
     {m && !once && <label>修订原因<textarea rows={2} value={text} onChange={e=>note(e.target.value)}/></label>}
     <button className="om-primary" disabled={busy || !!desk.settingsError || !profile.agent || !market.pool || (!override && !personal) || !(once?text:profile.goal).trim()}>
-      <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?"保存新版本并重新判断":single?"开始单次观察":"交给负责人"}</button>
+      <Check/>{busy?"正在保存…":once?evidence?"按原截止补查":"仅核实这次问题":m?m.status==="paused"?"保存并保持暂停":"保存新版本并重新判断":single?"开始单次观察":"交给负责人"}</button>
   </form>;
 }
 function Chevron(){return <span aria-hidden="true">＋</span>;}

@@ -1,4 +1,4 @@
-import { riskLabel } from "../../../shared/agency";
+import { executionReasons, riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
 import { sources } from "../../../shared/agency";
@@ -203,7 +203,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
       </>}
       {risk && <RiskReasons risk={risk}/>}
       {!!risk?.adjustments.length && <>
-        <h4>调仓测算 · 仅限本次目标，未提交订单</h4>
+        <h4>调仓目标与独立测算</h4>
         {risk.adjustments.map((a,i)=><div className="tx-costs" key={i}>
           <strong>{String(a.product).split("/").at(-1)} · {direction[String(a.trade_side)]??"差额待核对"}</strong>
           <p>现有多头 {amount(a.long_quantity)} · 空头 {amount(a.short_quantity)} · 总敞口数量 {amount(a.gross_quantity)}</p>
@@ -349,7 +349,7 @@ export function RiskReasons({risk}:{risk:NonNullable<Report["risk"]>}) {
 }
 function reasonFor(key:string) {
   if(key.startsWith("REQUIRED_MISSING:"))return "缺少必看数据 · "+key.slice(17).split(",").map(k=>labels[k as Source]??k).join("、");
-  return riskReason[key]??key;
+  return riskReason[key]??executionReasons[key]??key;
 }
 const riskReason:Record<string,string>={
   CAPITAL_READ_FAILED:"未能读取交易所账户，请检查连接。",CAPITAL_INCOMPLETE:"资金字段不全，不能核算剩余额度。",

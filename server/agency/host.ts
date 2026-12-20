@@ -1,4 +1,4 @@
-import type { AgentChoice, InvestmentDefaults, Topic, NativeJob, Receipt } from "../../shared/agency.ts";
+import type { AgentChoice, InferenceChoice, InvestmentDefaults, Topic, NativeJob, Receipt } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import type { ProfessionalInferenceInput, ProfessionalInferenceResult } from "../professional-task.ts";
 
@@ -27,10 +27,11 @@ export interface Host {
   settingsError?():string|undefined;
   available(): boolean;
   agents(): AgentChoice[];
-  models(): ModelSelection[];
+  models(): InferenceChoice[];
   channels(): Topic[];
   defaults(): InvestmentDefaults | undefined;
   infer(agent: string, model: ModelSelection, input: ProfessionalInferenceInput, attribution?:Attribution): Promise<ProfessionalInferenceResult>;
   tool<T>(owner: number, name: string, data?: object): Promise<T>;
+  liveNotice?(key:string, mandate:string, text:string): {status:string; message?:number}|undefined;
   notify(topic: Topic, key: string, reference: string, text?: string): { status: string; message?: number } | undefined;
 }

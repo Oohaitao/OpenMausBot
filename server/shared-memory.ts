@@ -166,9 +166,10 @@ function unwrapTool(value: unknown, pendingWrite = false): unknown {
     const answer = record.safeParse(value);
     if (!answer.success) return value;
     if (answer.data.isError === true) {
+      const part = Array.isArray(answer.data.content) ? answer.data.content.find(item=>record.safeParse(item).success && (item as Record<string,unknown>).type==="text") : undefined;
+      const detail = record.safeParse(answer.data.structuredContent ?? (part && typeof part.text==="string" && part.text.trim().startsWith("{") ? JSON.parse(part.text) : null));
+      if (detail.success && detail.data.code==="page_not_found")throw new Error("gbrain_page_not_found");
       if (pendingWrite) {
-        const part = Array.isArray(answer.data.content) ? answer.data.content.find(item=>record.safeParse(item).success && (item as Record<string,unknown>).type==="text") : undefined;
-        const detail = record.safeParse(answer.data.structuredContent ?? (part && typeof part.text==="string" ? JSON.parse(part.text) : null));
         if (detail.success && (detail.data.code==="write_pending"||detail.data.error==="write_pending"||detail.data.write_error==="write_pending")) {
           const receipt=record.safeParse(detail.data.write_request);
           if(receipt.success)return receipt.data;
@@ -202,6 +203,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
   const config = gbrainConfig(env);
   let cached: { token: string; expiresAt: number } | undefined;
   let authorizing: Promise<string> | undefined;
+  const anchors=new Set<string>();
 
   function authorize(settings: GBrainConfig): Promise<string> {
     if (cached && cached.expiresAt - Date.now() > 30_000) return Promise.resolve(cached.token);
@@ -400,19 +402,32 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       });
     },
     async rememberPrivate(input: z.infer<typeof memoryWrite>): Promise<SharedMemoryReceipt> {
-      // Private facts require an entity anchor. A stable request ID also survives an interrupted first write.
-      const hash = createHash("sha256").update("entity:"+input.entity).digest("hex");
-      const requestId = [hash.slice(0,8),hash.slice(8,12),"5"+hash.slice(13,16),"8"+hash.slice(17,20),hash.slice(20,32)].join("-");
-      const page = record.parse(await call("put_page", { slug: input.entity, request_id: requestId,
-        content: "---\ntype: entity\ntitle: OpenMausBot\n---\n\n# OpenMausBot\n", content_origin: "inferred", wait_ms: 30000 }));
-      if (page.state !== "committed") throw new Error("gbrain_entity_unconfirmed");
-      return this.remember(input,true);
+      return this.rememberAnchored(input,true);
     },
-    async remember(input: z.infer<typeof memoryWrite>, privateFact = false): Promise<SharedMemoryReceipt> {
+    async rememberAnchored(input: z.infer<typeof memoryWrite>, privateFact:boolean):Promise<SharedMemoryReceipt> {
+      // A pre-existing page can contain evidence. Never replace it to attach a new fact.
+      if(!anchors.has(input.entity)){
+        try {
+          const current=record.parse(await call("get_page",{slug:input.entity}));
+          const page=pageRef(record.parse(current.page??current));
+          if(page.slug!==input.entity)throw new Error("gbrain_entity_unconfirmed");
+        } catch(error) {
+          if(!(error instanceof Error) || error.message!=="gbrain_page_not_found")throw error;
+          const hash = createHash("sha256").update("entity:"+input.entity).digest("hex");
+          const requestId = [hash.slice(0,8),hash.slice(8,12),"5"+hash.slice(13,16),"8"+hash.slice(17,20),hash.slice(20,32)].join("-");
+          const page = record.parse(await call("put_page", { slug: input.entity, request_id: requestId,
+            content: "---\ntype: entity\ntitle: OpenMausBot\n---\n\n# OpenMausBot\n", content_origin: "inferred", wait_ms: 30000 }));
+          if (page.state !== "committed") throw new Error("gbrain_entity_unconfirmed");
+        }
+        anchors.add(input.entity);
+      }
+      return this.remember(input,privateFact,true);
+    },
+    async remember(input: z.infer<typeof memoryWrite>, privateFact = false, inferred = false): Promise<SharedMemoryReceipt> {
       const args: Record<string, unknown> = {
         request_id: input.requestId, entity: input.entity, fact: input.fact, provenance: input.provenance,
-        infer_entity: false, kind: "belief", content_origin: privateFact ? "inferred" : "user_said",
-        ...(privateFact ? {visibility: "private"} : {}),
+        infer_entity: false, kind: "belief", content_origin: privateFact || inferred ? "inferred" : "user_said",
+        ...(privateFact ? {visibility: "private"} : inferred ? {visibility:"world"} : {}),
       };
       if (input.replaces) args.replaces = input.replaces;
       const response = record.parse(await call("remember", args));

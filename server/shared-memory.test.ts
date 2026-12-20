@@ -31,6 +31,16 @@ function fixture(reply: (name: string, args: Record<string, unknown>) => unknown
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("GBrain native long memory contract", () => {
+  it("attaches investment facts to existing anchors without rewriting evidence",async()=>{
+    const entity="openmausbot/memory/long-term/investment-1797686135";
+    const {memory,calls}=fixture((name)=>({structuredContent:name==="get_page"?
+      {slug:entity,source_id:"default",type:"entity"}:{id:12,state:"committed",status:"inserted"}}));
+    const input={requestId,entity,fact:"方法",provenance:"sample"};
+    await memory.rememberAnchored(input,false);
+    await memory.rememberAnchored({...input,requestId:crypto.randomUUID(),fact:"第二条"},false);
+    expect(calls.map(c=>c.name)).toEqual(["get_page","remember","remember"]);
+    expect(calls[1].args.visibility).toBe("world");
+  });
   it("keeps an entity lookup to its current facts, without spending the budget on global document matches", async () => {
     const { memory, calls } = fixture(() => ({ structuredContent: {
       facts: [

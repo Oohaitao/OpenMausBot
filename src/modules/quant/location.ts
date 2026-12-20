@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { QUANT_MARKET_TYPES, QUANT_PERIODS, QUANT_SOURCES, type QuantMarketType, type QuantPeriod, type QuantSource } from "../../../shared/quant-market";
-import type { Action, AppState } from "@/state/store";
+import type { Action } from "@/state/store";
 
 export const DEFAULT_QUANT_MARKET: QuantMarketType = "CRYPTO";
 const MARKET_STORAGE_PREFIX = "quant.market.";
@@ -274,27 +274,34 @@ export function saveMarketFilters(_filters: ReturnType<typeof readMarketFilters>
   // Independent market page removed in V1.7; keep helper as no-op for backward compatibility.
 }
 
-export function useQuantLocation(view: AppState["activeView"], dispatch: (action: Action) => void): void {
-  const wasQuant = useRef(false);
+// 旧书签、历史 Telegram 回执与量化组件的链接统一进入内嵌交易系统。
+export function tradingDestination(hash:string, path:string) {
+  const match=/^#quant(?:\/([^?]*))?(?:\?(.*))?$/.exec(hash);
+  const legacy=/^\/quant(?:\/([^/?]*))?\/?$/.exec(path);
+  if(!match && !legacy)return;
+  const page=match?.[1]??legacy?.[1]??"trader";
+  const query=new URLSearchParams(match?.[2]??(legacy?location.search:""));
+  const aliases:Record<string,string>={settings:"settings",risk:"settings",exchanges:"settings",macro:"macro",
+    collection:"collection",diagnostics:"settings",strategy:"lab",signals:"lab",factors:"lab",attribution:"lab"};
+  let target=aliases[page]??"home";
+  if(page==="risk" || page==="exchanges")query.set("section",page);
+  if(page==="diagnostics")query.set("section","runtime");
+  if(target==="lab")query.set("kind",page==="strategy"?"studies":page==="signals"?"signals":page==="attribution"?"outcomes":"values");
+  if(query.get("section")==="records")target="records";
+  return "/trade#"+target+(query.size?"?"+query.toString():"");
+}
 
-  useEffect(() => {
-    const openFromAddress = () => {
-      if (locationPage()) {
-        if (!wasQuant.current) dispatch({ type: "showQuant" });
-      } else if (wasQuant.current) dispatch({ type: "showChat" });
+export function useQuantLocation(dispatch:(action:Action)=>void) {
+  useEffect(()=>{
+    const redirect=()=>{
+      const link=tradingDestination(location.hash,location.pathname);
+      if(!link)return;
+      history.replaceState(history.state,"",link);
+      dispatch({type:"showTrading"});
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
     };
-    openFromAddress();
-    window.addEventListener("hashchange", openFromAddress);
-    return () => window.removeEventListener("hashchange", openFromAddress);
-  }, [dispatch]);
-
-  useEffect(() => {
-    const open = view === "quant";
-    if (open && !locationPage()) {
-      history.pushState(history.state, "", quantHref(DEFAULT_QUANT_PAGE));
-    } else if (!open && wasQuant.current && locationPage()) {
-      history.replaceState(history.state, "", location.pathname + location.search);
-    }
-    wasQuant.current = open;
-  }, [view]);
+    redirect();
+    window.addEventListener("hashchange",redirect);
+    return ()=>window.removeEventListener("hashchange",redirect);
+  },[dispatch]);
 }

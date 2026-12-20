@@ -165,18 +165,6 @@ const traderSettings = z.object({
   symbol_overrides:z.record(z.string().regex(/^[A-Z0-9]{1,20}$/),traderPeriod).optional(),
 }).strict();
 
-const liveMandate = z.object({
-  account_id: signalId, expected_revision: z.number().int().nonnegative(), exchange: source,
-  enabled: z.boolean(), authorization: z.enum(["AUTO_LIVE","SHADOW_ONLY"]),
-  limits: z.object({
-    symbols: z.array(z.string().regex(/^[A-Z0-9]{1,20}$/)).max(20).optional(),
-    max_trade_risk: z.number().positive().max(.05), max_daily_loss: z.number().positive().max(.2),
-    max_drawdown: z.number().positive().max(.5), max_slippage: z.number().positive().max(.02),
-    max_positions: z.number().int().min(1).max(20), max_orders_per_hour: z.number().int().min(1).max(100),
-    max_consecutive_losses: z.number().int().min(1).max(20), cooldown_seconds: z.number().int().min(0).max(86400),
-  }).strict(),
-}).strict();
-
 const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; account?: true }> = {
   "/api/quant/settings/connections/probe": {upstream:"/settings/connections/probe",body:z.object({
     service:z.enum(["postgresql","clickhouse","redis","gbrain"]),
@@ -185,7 +173,6 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
   "/api/quant/settings/connections": {upstream:"/settings/connections",body:z.object({
     config:z.record(z.string(),z.record(z.string(),z.union([z.string().max(2048),z.number().int(),z.boolean()])))
   }).strict()},
-  "/api/quant/trading/live-mandate": { upstream: "/trading/live-mandate", body: liveMandate, account: true },
   "/api/quant/trading/protection-change": { upstream: "/trading/protection-change", account:true,
     body:z.object({account_id:signalId,root_id:z.uuid(),request_id:z.uuid(),
       expected_revision:z.number().int().nonnegative(),
@@ -511,7 +498,7 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/factors/expression-functions": { upstream: "/factors/expression-functions", query: emptyQuery },
 };
 
-function accountOwner(auth: RequestAuth, raw: string | undefined): number | undefined {
+export function accountOwner(auth: RequestAuth, raw: string | undefined): number | undefined {
   return quantAccountForIdentity(auth.kind === "loopback" ? "local" : auth.session.email, raw);
 }
 
@@ -551,7 +538,8 @@ export async function requestQuantEngine(env: NodeJS.ProcessEnv, path: string, q
   const headers = new Headers({ Authorization: `Bearer ${connection.token}` });
   if (owner !== undefined) headers.set("X-Quant-User-Id", String(owner));
   if (body) headers.set("Content-Type", "application/json");
-  const timeout = AbortSignal.timeout(path.startsWith("/memory/") && path.endsWith("recall") ? 180_000 : 35_000);
+  const timeout = AbortSignal.timeout(path === "/investment/memory" || path === "/investment/execute" || path === "/investment/live-events" ||
+    path.startsWith("/memory/") && path.endsWith("recall") ? 180_000 : 35_000);
   let status = 502;
   try {
     const response = await fetch(endpoint, {

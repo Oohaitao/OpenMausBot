@@ -22,6 +22,10 @@ const names:Record<string,string>={
   program:"研究脚本",skill:"技能复用",intelligence:"公开情报",
   studies:"研究实验",skills:"技能版本",repairs:"故障处理",reviews:"历史复核",methods:"研究方法版本",outcomes:"到期复盘",questions:"研究与复盘问题",
 };
+const groups:Record<string,string[]>={
+  自主研究:["studies","program","intelligence","methods"],技能库:["skills","skill"],
+  复盘与问题:["outcomes","questions","reviews"],因子与信号:["values","definitions","signals","triggers"],故障处理:["repairs"],
+};
 const records=new Set([...researchJobs,"studies","reviews","methods","outcomes","questions","skills","repairs"]);
 type Row={work?:string;reviewer?:string;exchange?:string;period?:string|number;available_at?:number;id:string;title?:string;symbol?:string;market?:string;status?:string;at?:number;value?:number;detail?:Record<string,unknown>;mandate?:string;view?:string};
 type Result={total?:number;items:Row[];page:number;hasMore:boolean};
@@ -88,7 +92,8 @@ function Detail({type,item}:{type:string;item:Row}) {
 const empty={exchange:"",q:"",symbol:"",market:"",period:"",status:"",start:"",end:""};
 export function Laboratory({route}:{route:string}) {
   const params=new URLSearchParams(route.split("?")[1]);
-  const type=params.get("kind")||"values",page=Math.max(1,Number(params.get("page"))||1),selected=params.get("row");
+  const type=params.get("kind")||"studies",page=Math.max(1,Number(params.get("page"))||1),selected=params.get("row");
+  const group=Object.keys(groups).find(k=>groups[k].includes(type))??"自主研究";
   const [pageData,load]=useState<{key:string;data:Result}>(),[error,setError]=useState(""),[detail,open]=useState<Row>();
   const [busy,pending]=useState(false);
   function go(change:Record<string,string>) {
@@ -129,11 +134,12 @@ export function Laboratory({route}:{route:string}) {
     link?.scrollIntoView({block:"nearest"});
   },[focus,selected,rows,detail]);
   return <section className="om-lab">
-    <div className="om-title"><div><p className="om-kicker">研究与验证</p><h1>{names[type]??"研究室"}</h1></div>
-      <label>查看内容<select value={type} onChange={e=>go({...empty,kind:e.target.value,row:"",page:"1"})}>
-        {Object.entries(names).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select></label>
+    <div className="tx-line tx-head"><h1>研究室</h1>
+      <div className="tx-tabs" aria-label="研究分组">{Object.entries(groups).map(([k,children])=>
+        <button key={k} aria-pressed={group===k} onClick={()=>go({...empty,kind:children[0],page:"1",row:""})}>{k}</button>)}</div>
     </div>
-    <div className="tx-tabs">{["values","studies","program","skill","intelligence","outcomes","questions","skills","repairs"].map(k=><button key={k} aria-pressed={type===k} onClick={()=>go({...empty,kind:k,page:"1",row:""})}>{names[k]}</button>)}</div>
+    <div className="tx-tabs tx-subnav" aria-label="数据集">{groups[group].map(k=><button key={k} aria-pressed={type===k}
+      onClick={()=>go({...empty,kind:k,page:"1",row:""})}>{names[k]}</button>)}</div>
     <form key={key} className="om-filter" onSubmit={e=>{
       e.preventDefault();go({...Object.fromEntries(new FormData(e.currentTarget)) as Record<string,string>,page:"1",row:""});
     }}>
@@ -163,7 +169,7 @@ export function Laboratory({route}:{route:string}) {
       {rows?.total!=null && <small>共 {rows.total} 条记录</small>}
       {rows && (page>1 || rows.hasMore) && <Pages page={page} more={rows.hasMore} turn={n=>go({page:String(n),row:""})}/>}
     </div>
-    {detail && <Sheet title={names[type]} close={()=>{if(history.state?.labReturn)history.back();else {params.set("focus",detail.id);params.delete("row");history.replaceState(null,"","#lab?"+params.toString());window.dispatchEvent(new Event("hashchange"));}}}>
-      <Detail type={type} item={detail}/></Sheet>}
+    {selected && <Sheet title={names[type]} close={()=>{if(history.state?.labReturn)history.back();else {params.set("focus",selected);params.delete("row");history.replaceState(null,"","#lab?"+params.toString());window.dispatchEvent(new Event("hashchange"));}}}>
+      {detail?<Detail type={type} item={detail}/>:<p>{error||"正在读取原件…"}</p>}</Sheet>}
   </section>;
 }

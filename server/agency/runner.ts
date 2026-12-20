@@ -10,18 +10,24 @@ import { prepareMonitors, preparePlan, stopBranch } from "./planning.ts";
 import { packets } from "./packet.ts";
 import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, queueCorrection } from "./correction.ts";
+import { executeProposal, formalWork, liveReceipts } from "./live.ts";
 import { observationService } from "./observation.ts";
 
 export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs) {
   const active=new Set<string>(),checking=new Set<string>(),probes=new Map<string,number>();
   const jobs=researchJobs(ledger,host);
   const packet=packets(ledger,host,memory,jobs);
+  const checkLive=liveReceipts(ledger,host,memory);
   const observations=observationService(ledger,host,jobs);
   let timer:NodeJS.Timeout|undefined;
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
     checkRefs(decision.uses.map(item=>item.ref),known);
+    for(const item of w.recall?.items??[]){
+      if(memory.visibleRef(m,item.ref) && !decision.uses.some(u=>u.ref===item.ref && u.use!=="cite" && u.reason.trim()))
+        throw new AnswerIssue("reference","请逐条说明对记忆的采纳或拒绝及理由",[item.ref]);
+    }
     // A one-off observation can conclude "wait" without subscribing the owner.
     if(!w.once && !w.revisit && !w.scenario && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
       throw new AnswerIssue("format","等待时需要下次核查条件");
@@ -43,10 +49,22 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       }
       view.risk=await jobs.assess(m,w,view.intent?.targets??[],view.intent?.expiresAt);
       if(!ready(m,w))return;
+      if(view.intent)await executeProposal(m,w,view,obs,jobs,host,ledger);
+      if(view.execution?.status==="REJECTED" && !view.risk.conflicts?.length && !view.risk.missing?.length){
+        const reason=view.execution.reason??"LIVE_REJECTED";
+        view.risk={...view.risk,status:"RECONSIDER",conflicts:[...view.risk.conflicts??[],reason],
+          blockers:[...view.risk.blockers,reason]};
+      }
+      if(!ready(m,w)){
+        if(view.execution){m.views.push(view);ledger.save(m);}
+        return;
+      }
     } else if(decision.targets.length || ["propose","hold"].includes(action))throw new Error("个人事项没有投资授权");
     const p=current(m).profile;
     const previous=m.views.find(v=>v.id===w.original);
-    const newConflict=view.intent && view.risk?.conflicts?.some(k=>!previous?.risk?.conflicts?.includes(k));
+    const reasons=[...view.risk?.conflicts??[],...(view.execution?.status==="REJECTED"?view.risk?.missing??[]:[])];
+    const newConflict=view.intent && reasons.some(k=>!previous?.risk?.conflicts?.includes(k) && !previous?.risk?.missing?.includes(k));
+    const formal=formalWork(m,w);
     applyPlan(view.id);
     m.views.push(view);
     w.state="done";w.finished=Date.now();w.artifact=ledger.artifact(view);
@@ -56,8 +74,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         // 长期委托的一次追问不接管主线，也不取消原先的唤醒。
         if(w.trigger!=="ask")m.status="paused";
       } else if(newConflict && !w.event.startsWith("risk:")) {
-        const retry=enqueue(m,"risk:"+view.id,"核算出现新的硬性约束冲突，请重议目标或决定等待。"+view.risk!.conflicts!.join("、"),
-          {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk"});
+        const retry=enqueue(m,"risk:"+view.id,"提案未通过，请核对最新资金与行情，重议目标或决定等待。"+reasons.join("、"),
+          {original:view.id,override:w.override,context:w.requestScope,replyTo:w.replyTo,trigger:"risk",observationOnly:!formal});
         question(m,retry,retry.task,view.id);
       } else watch?.(view.id,view.at);
       const channel=w.replyTo??(w.once && w.trigger==="ask"?undefined:p.delivery);
@@ -65,6 +83,9 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
         schedule(m,{view:view.id,state:"scheduled",id:"mandate-"+view.id,at:noticeTime(p,view),channel});
     }
     ledger.save(m);
+    if(view.execution)void checkLive().catch(()=>{});
+    if(obs && p.memory && !w.revisit && !w.scenario && memory.state()==="ready")
+      await memory.learn(m,view,obs).catch(()=>undefined);
     if(view.finding && obs && !w.revisit && !w.scenario && p.memory && memory.state()==="ready" &&
       view.uses.length && view.action!=="unresolved" && view.risk && !view.risk.conflicts?.length &&
       ["NO_INTENT","OBSERVATION_WITHIN_LIMITS","OBSERVATION_WITH_WARNINGS"].includes(view.risk.status))
@@ -267,6 +288,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     if (timer) return;
     const sweep=()=>{
       repair.tick();
+      void checkLive().catch(()=>console.warn("实盘回执核对暂未完成"));
       for(const m of ledger.all()) {
         if(checking.has(m.id))continue;
         checking.add(m.id);

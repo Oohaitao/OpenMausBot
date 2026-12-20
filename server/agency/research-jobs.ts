@@ -68,16 +68,7 @@ export function researchJobs(ledger:Ledger,host:Host) {
     const key=riskInput(parent,targets);
     const settings={...funds(m,parent),targets,assessment_scope:parent.assessmentScope??current(m).profile.assessmentScope??"ACCOUNT",
       expires_at:expiresAt && Math.floor(expiresAt/1000)};
-    const input=ledger.artifact({...settings,snapshot:key});
-    const prior=m.receipts.findLast(r=>r.action==="risk" && r.input===input && r.status==="returned" &&
-      (r.work===parent.id || m.work.some(a=>a.id===r.work && a.parent===parent.id && a.state==="done")));
-    if(prior?.result){
-      const value=ledger.read<Risk>(prior.result);
-      if(value.version==="portfolio/4" && value.valid_until && value.valid_until*1000>Date.now()){
-        receipt(m,w,{kind:"tool",action:"risk",status:"reused",input,result:prior.result,ref:prior.work});
-        return value;
-      }
-    }
+    // 账户边界和授权可随时变更。保留历史回执，每次正式判断按现值核算。
     if(key!==parent.snapshot)receipt(m,w,{kind:"tool",action:"合并同一时点的目标证据",status:"read",result:key});
     return tool<Risk>(m,w,"risk",settings,key);
   }
@@ -138,8 +129,8 @@ export function researchJobs(ledger:Ledger,host:Host) {
     if(!host.native || parent.revisit || parent.scenario)throw new Error("本次范围未启用外部交接");
     const agent=current(m).profile.agent;
     const executor=job.kind==="cli"?agent:job.agent;
-    if(job.kind==="delegate" && (agent===executor || !host.agents().some(a=>a.id===executor && a.model)))
-      throw new Error("该协作者没有可用的独立推理 API，保留原有选择");
+    if(job.kind==="delegate" && (agent===executor || (!w.native && !host.agents().some(a=>a.id===executor && a.canDelegate))))
+      throw new Error("该协作者当前无法接收委派，请核对暂停状态与原会话模型");
     const r=m.receipts.find(a=>a.work===w.id && a.kind==="model")??
       receipt(m,w,{kind:"model",action:w.task,status:"requested",source:job.kind==="cli"?"cli":"api",
         trigger:triggerOf(w),input:ledger.artifact(w.inputs)});
@@ -327,6 +318,6 @@ export function researchJobs(ledger:Ledger,host:Host) {
     }
     if(ready(m,w)) {w.state="done";w.finished=Date.now();}
   }
-  return {tool,funds,assess,handoff,settle,run,skills};
+  return {tool,funds,assess,riskInput,handoff,settle,run,skills};
 }
 export type Jobs=ReturnType<typeof researchJobs>;

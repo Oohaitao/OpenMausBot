@@ -19,7 +19,11 @@ export type Product = { id: string; market: string; kind: string; venue: string;
 export type Pool = { id: string; markets: string[]; bound: boolean; venue?: string; accounts: { id: number; market: string; mode: string }[] };
 export type Catalog = { pools: Pool[]; products: Product[]; collection_products?: string[] | null };
 export type Topic = { account: number; chat: number; topic?: number; title: string };
+export const styles = ["steady","balanced","aggressive"] as const;
+export type InvestmentStyle = typeof styles[number];
+export const styleNames = {steady:"稳健", balanced:"平衡", aggressive:"激进"} as const;
 export type Profile = {
+  style?: InvestmentStyle;
   goal: string;
   agent: string;
   constraints: string;
@@ -38,7 +42,7 @@ export type Profile = {
 };
 export type Change = { version: number; at: number; reason: string; profile: Profile };
 export type EvidenceUse = { ref: string; use: "adopt" | "reject" | "cite"; reason: string };
-export type Holding = { product: string; weight: number; stop: number | null; max_risk: number | null; exit: string };
+export type Holding = { product: string; weight: number; stop: number | null; take_profit?: number | null; max_risk: number | null; exit: string };
 export type MarketRule = {
   metric: "return_pct" | "range_pct" | "volume_ratio" | "distance_sma_pct" | "volatility_pct" | "close" | "funding_pct" | "oi_change_pct";
   window: number;
@@ -64,7 +68,29 @@ export const riskLabels = {
   OBSERVATION_WITH_WARNINGS:"观察测算通过，存在未覆盖项",
   OBSERVATION_WITHIN_LIMITS:"观察测算通过",
 } as const;
+export type LiveLimits = {perOrder:number; perDay:number; orders:number; leverage:number};
+export type LivePool = {pool:string; accounts:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
+  limits:Partial<LiveLimits>; risk:Record<string,number>; day:string; count:number; used:string};
+export const executionReasons:Record<string,string>={
+  SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
+  VENUE_LEVERAGE_LIMIT:"交易所当前杠杆高于授权上限或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
+  POSITION_PORTION_TOLERANCE:"按交易所精度取整后超出仓位比例容差",ENTRY_DEVIATION_LIMIT:"实时价格偏离超过上限",
+  TAKE_PROFIT_DIRECTION_OR_DISTANCE_INVALID:"止盈价方向或距离不符合约束",INTENT_OR_SNAPSHOT_STALE:"提案或资金行情快照已过期",
+  PROTECTION_READ_FAILED:"无法取得条件单",PENDING_OPEN_ORDER:"仍有开仓挂单待核对",OTHER_EXPOSURE_UNCONFIRMED:"其他持仓保护或敞口未确认",
+  ORDER_UNKNOWN:"主单状态未确认",PROTECTION_UNCONFIRMED:"未确认剩余持仓的止损保护",STOP_QUERY_UNKNOWN:"无法确认保护单状态",
+  PRIOR_ORDER_UNCONFIRMED:"上一笔订单或保护单还未核实",DISPATCH_UNKNOWN:"派单结果未知，已请求暂停",
+  PAUSE_UNCONFIRMED:"暂停结果未知，请立即核对交易所",INTERRUPTED_RECONCILIATION:"派单期间服务中断，正在按原订单号核对",
+  GRANT_CHANGED:"实盘授权已变化",RISK_OR_BINDING_CHANGED:"风控或资金绑定已变化",POSITION_CHANGED:"实际持仓已变化",
+  VENUE_CHECK_UNAVAILABLE:"交易所核验未完成",IOC_NOT_FULLY_FILLED:"限价单未全部成交，剩余部分已停止",
+};
+export type Fill = {order:string; quantity:string; average:string; fees?:Record<string,string>; realized?:string};
+export type LiveOrder = Partial<Fill> & {client:string; symbol:string; side?:string; reduce:boolean; state:string;
+  stopOrder?:string; stopSide?:string; stop?:string; stopFill?:Fill; protection_only?:boolean; requested?:string; reference?:string; amount:string; feePending?:boolean};
+export type Execution = {status:"OBSERVATION"|"REJECTED"|"EXECUTED"|"PARTIAL"|"TRIPPED"|"PENDING"|"STOPPED"|"RECONCILED";
+  orders:LiveOrder[]; reason?:string; pool?:string};
 export type Risk = {
+  risk_parameters?:Record<string,number>;
+  authorization?:{revision:number; updated:number};
   status: keyof typeof riskLabels;
   warnings?: string[];
   assessment_scope?: "ACCOUNT" | "BINANCE_UM";
@@ -80,6 +106,7 @@ export type Risk = {
   headroom_usd?: string;
 };
 export function riskLabel(risk:Risk) {
+  if(risk.orders_sent>0 && risk.status.startsWith("OBSERVATION_"))return risk.warnings?.length?"派单前风控通过，含提示":"派单前风控通过";
   if(risk.status==="RECONSIDER" && risk.version!=="portfolio/3" && risk.version!=="portfolio/4" && !risk.conflicts?.length)
     return "历史核算退回，未确认硬性冲突";
   return riskLabels[risk.status];
@@ -102,6 +129,8 @@ export type Report = {
   snapshot?: string;
   intent?: { id: string; pool: string; expiresAt: number; targets: Holding[]; accounts: number[] };
   risk?: Risk;
+  execution?: Execution;
+  executions?: {at:number; event:number; result:Execution; reviewPending?:boolean}[];
   outcome?: Outcome;
   knowledge?: string;
   learning?: {exercise:string; feedback:string; issue:string};
@@ -202,6 +231,7 @@ export type Work = {
   topic?: string;
   anchors?: string[];
   trigger?: string;
+  observationOnly?:boolean;
   requestScope?:MarketContext;
   assessmentScope?:Profile["assessmentScope"];
   scanEvents?:DiscoveryEvent[];
@@ -213,7 +243,7 @@ export type Work = {
   evidenceProducts?: string[];
   native?: NativeJob;
   dependencies?: string[];
-  recall?: {key:string; status:string; items:{ref:string;text:string;source:string;at:number;remote:string}[]};
+  recall?: {key:string; status:string; items:{ref:string;text:string;source:string;at:number;remote:string;layer?:MemoryLayer;domain?:MemoryEvidence["domain"]}[]};
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
   wakeAfter?: number;
@@ -255,7 +285,11 @@ export type Receipt = {
   channel?: Topic;
   message?: number;
 };
+export type MemoryLayer = import("./shared-memory.ts").DurableMemoryLayer;
+export type MemoryEvidence = {layer:MemoryLayer; domain:"shared"|"account"; sources:string[];
+  method?:string; window?:number[]; market?:string; interval?:number; boundary?:string; parents?:string[]; work?:string};
 export type Knowledge = {
+  evidence?:MemoryEvidence; children?:string[]; links?:Record<string,string>;
   id: string; epoch: number; at: number; view: string; text: string; entity: string;
   source: string; request: string; remote?: string; state: string; replaces?: string;
   withdrawn?: number; reason?: string; withdrawalRequest?: string;
@@ -288,7 +322,7 @@ export type Mandate = {
   pendingDeliveries?: Delivery[];
 };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
-  { onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
+  { pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
 export type Bar = { t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Collection = {
   source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";
@@ -312,8 +346,9 @@ export type Observation = {
       added:number;missing:number;fetched_at:number;status:"COMPLETE"|"PARTIAL"}; closed: number; requested: number; gaps: number; missing: Source[];
     data: Partial<Record<Exclude<Source, "bars">, unknown[]>> & { bars?: Bar[] }; error?: string; fx: unknown; units: unknown }[];
 };
-export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string };
-export type InvestmentDefaults = { agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
+export type AgentChoice = { id: string; name: string; model?: ModelSelection; thread?: string; selectedModel?: string; canDelegate: boolean };
+export type InferenceChoice = ModelSelection & { provider?: string };
+export type InvestmentDefaults = { style?: InvestmentStyle; agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
 export type EfficiencyWindow = {
   works:number; results:number; perResult:number|null; failures:number; withEvidence:number;
   counterexamples:number; risks:number; reviewed:number; since:number; until:number;
@@ -326,4 +361,4 @@ export type Efficiency = {
   groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
   opportunities:string[];
 };
-export type Desk = { settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: ModelSelection[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };
+export type Desk = { settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: InferenceChoice[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };

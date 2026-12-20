@@ -1,7 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import type { Mandate, Work } from "../shared/agency.ts";
+import { investmentRuntime } from "./agency/runtime-host.ts";
+import { researchJobs } from "./agency/research-jobs.ts";
 import { emptyCliExecutionConfig } from "../shared/agent-cli-config.ts";
 import type { ProviderInstance, ProviderSnapshot } from "./contracts.ts";
 import { deterministicWorkflow, resolveExecutionPlan, resolveResearchRevision, verifiedWorkflowCapability } from "./agent-execution.ts";
@@ -34,6 +37,56 @@ const fixture = () => {
   ]);
   return { config, instances, snapshots, instance: (id: string) => instances.get(id), snapshot: (id: string) => snapshots.get(id) };
 };
+
+it("keeps investment API selection separate from delegation through the assistant's own session", async () => {
+  const deps = fixture();
+  const remote = deps.instances.get("compatible")!;
+  const infer = vi.fn(async () => ({ text: "ok" }));
+  remote.professionalInference = infer;
+  const excluded = ["image", "audio", "embedding", "realtime", "tts", "transcribe", "moderation", "codex-auto-review"];
+  remote.models.options.push(...excluded.map(id => ({ id, label: id })));
+  const bots = [gpt, agy, codex, grok].map((modelSelection, i) => ({ id: String(i), name: String(i), modelSelection }));
+  const send = vi.fn();
+  const task = { threadId: "thread", createdAt: Date.now() };
+  const store = {
+    bots, bot: (id: string) => bots.find(b => b.id === id),
+    createTask: () => task, taskByThread: () => task,
+    patchTask: (_bot: string, _thread: string, patch: object) => Object.assign(task, patch),
+    messagesFor: () => [{ id: "source", sendId: "investment:news", role: "user", kind: "text" }],
+    activeLeaf: () => "source",
+  };
+  const { host } = investmentRuntime({
+    store, send, workspace: () => "", busy: () => true, held: (id: string) => id === "3",
+    registry: { get: deps.instance, instances: () => [...deps.instances.values()], lastSnapshot: deps.snapshot },
+    executionRouterDeps: () => deps, checkBudget: vi.fn(), bookUsage: vi.fn(),
+  } as unknown as Parameters<typeof investmentRuntime>[0]);
+  expect(host.models().map(m => m.model)).toEqual([grok.model, gpt.model, gemini.model]);
+  const [owner, news, code, paused] = host.agents();
+  expect(owner.model).toEqual(gpt);
+  expect(news.model).toBeUndefined();
+  expect([news.canDelegate, code.canDelegate, paused.canDelegate]).toEqual([true, false, false]);
+  const input = { model: gpt.model, messages: [], responseSchema: {}, outputReserveTokens: 50, outputTokenParameter: "max_tokens" as const };
+  expect(await host.infer(owner.id, owner.model!, input)).toMatchObject({ text: "ok" });
+  expect((await host.infer(owner.id, { ...gpt, model: "audio" }, { ...input, model: "audio" })).error).toBe("inference_api_unavailable");
+  const jobs = researchJobs({ save: vi.fn(), artifact: () => "reference" } as unknown as Parameters<typeof researchJobs>[0],
+    { ...host, defaults: () => undefined });
+  const at = Date.now();
+  const parent: Work = { id: "parent", event: "owner", state: "waiting", task: "Research", revision: 1, at };
+  const work: Work = { id: "news", event: "delegate", stage: "delegate", state: "running", at, revision: 1,
+    task: "Check source", parent: parent.id, inputs: { kind: "delegate", agent: news.id, criteria: "Cite evidence" } };
+  const mandate: Mandate = { id: "fixture", status: "active", domain: "investment", created: at, updated: at,
+    revisions: [{ version: 1, at, reason: "test", profile: { agent: owner.id, goal: parent.task, constraints: "", timezone: "UTC", memory: false } }],
+    work: [parent, work], receipts: [], questions: [], studies: [], views: [], knowledge: [], attachments: [] };
+  await jobs.run(mandate, work);
+  expect(work.native).toMatchObject({ selection: agy, status: "running" });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ botId: news.id, threadId: task.threadId }));
+  deps.snapshots.set("agy", { state: "available", authenticated: false });
+  expect(host.agents()[1].canDelegate).toBe(false);
+  await expect(host.native!({ kind: "delegate", id: "next", agent: owner.id, executor: news.id, title: "next", text: "next" }))
+    .rejects.toThrow("无法接收委派");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(infer).toHaveBeenCalledTimes(1);
+});
 
 it("routes independently of difficulty, prioritizing a verified reusable capability and preserving L1 selection", () => {
   const deps = fixture();

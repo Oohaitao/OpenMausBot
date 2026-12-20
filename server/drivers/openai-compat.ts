@@ -268,7 +268,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
             : [{ id: config.model, label: config.model, custom: true }, ...seeded.options],
         }
       : seeded;
-    const openRouter = Boolean(apiKey) && !config.managedModels && isOpenRouterOrigin(config.url);
+    const openRouterOrigin = isOpenRouterOrigin(config.url);
+    const openRouter = Boolean(apiKey) && !config.managedModels && openRouterOrigin;
     const gemini = isGeminiOrigin(config.url);
     const freeTier = () => openRouter ? openRouterFreeTier(apiKey, config.url) : Promise.resolve(null);
 
@@ -278,7 +279,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const reasoningFor = (model: string) => reasoningChoices({
       model, catalog, metadata: reasoningMetadata, configured: config.reasoningEfforts,
       manual: config.catalog !== "openai" && !isOllamaServer(config),
-      wire: isOpenRouterOrigin(config.url) ? "nested" : "flat",
+      wire: openRouterOrigin ? "nested" : "flat",
     });
     const fact = (model: string) => facts.get(model) ?? facts.get(`${model}:latest`);
     let ollama: { at: number; status: Promise<OllamaStatus> } | null = null;
@@ -499,9 +500,8 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       },
     });
     const instance = openRouter && loading ? withOpenRouterTurns(runtime, loading) : runtime;
-    // A fixed, explicitly configured endpoint only. Do not silently
-    // switch local served models or use the ordinary agent tool loop.
-    if (apiKey && config.managedModels && config.catalog !== "ollama" && !isOllamaServer(config) && !openRouter) {
+    // Remote gateways can publish their catalog through /models or a configured list.
+    if (apiKey && config.catalog !== "ollama" && config.catalog !== "lmstudio" && !isOllamaServer(config) && !openRouterOrigin) {
       instance.professionalExecutionMode = "direct";
       instance.professionalInference = openAIProfessionalInference(config.url, apiKey, config.replyWaitMinutes ? config.replyWaitMinutes * 60_000 : idleTimeoutMs(), apiEffort);
     }

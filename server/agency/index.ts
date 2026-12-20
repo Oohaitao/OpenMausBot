@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, isOneOffQuestion, riskLabel } from "../../shared/agency.ts";
+import { canRun, isOneOffQuestion, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { PASS, type RouteHandler } from "../routes/pass.ts";
+import { accountOwner } from "../routes/quant.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { createSharedMemory } from "../shared-memory.ts";
 import type { Host } from "./host.ts";
@@ -23,10 +24,10 @@ import { historicalEvidence } from "./telegram-evidence.ts";
 import { digest } from "../life/commitments.ts";
 
 export type Incoming = {
-  channel: Topic; event: string; text: string; reference?: string; quoted?: number;
+  channel: Topic; event: string; text: string; pauseLive?:boolean; reference?: string; quoted?: number;
   file?: {name: string; body: string; original?:string};
 };
-const defaultsSchema=z.object({agent:z.string(),model:selection.optional(),tradeListRevision:z.number().int().nonnegative().optional(),
+const defaultsSchema=z.object({style:z.enum(styles).optional(),agent:z.string(),model:selection.optional(),tradeListRevision:z.number().int().nonnegative().optional(),
   tradeList:z.array(z.string().min(1)).transform(ids=>[...new Set(ids)]).optional()});
 const command=z.object({event:z.string().min(1),decision:z.enum(["approve","defer","reject"]).optional(),action:z.enum(["repair","ask","revise","pause","resume","close","retry","recall","publish","withdraw","correct","notify"]),
   once:z.boolean().optional(), assessmentScope:profileSchema.shape.assessmentScope, replay:z.string().optional(),channel:topic.optional(),revisit:z.boolean().optional(),
@@ -108,7 +109,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return lastKnown;
   }
   const host: Host={...api, defaults,settingsError:()=>settingsProblem};
-  const knowledge=knowledgeBase(ledger,client);
+  const knowledge=knowledgeBase(ledger,client,host);
   host.checkMemory=knowledge.checkMemory;
   const repair=createRepairs(ledger,host,(m:Mandate):void=>{void runtime.pump(m);});
   const runtime=runner(ledger,host,knowledge,repair);
@@ -249,6 +250,14 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         return {id:m.id,status:m.status};
       }
     }
+    if(cmd.action==="revise" && m.status==="paused" && cmd.profile){
+      await checkScope(cmd.profile.market);
+      if(m.status!=="paused" || cmd.version!==current(m).version)throw new Error("委托状态已变化，请刷新");
+      validate(cmd.profile,m);
+      revise(m,cmd.profile,cmd.text||"暂停期间修订",Date.now());
+      ledger.save(m);
+      return {id:m.id,status:m.status,version:current(m).version};
+    }
     const single=cmd.action==="ask" && cmd.once && m.domain==="investment";
     if(m.status!=="active" && !single && cmd.action!=="retry")throw new Error("委托已暂停，可选择单次观察或恢复跟踪");
     if(single && profile.until && profile.until<=Date.now())throw new Error("委托已到期，请先更新委托");
@@ -335,7 +344,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     return job;
   }
 
-  async function incoming({channel,event,text,reference,quoted,file}:Incoming) {
+  async function incoming({channel,event,text,reference,quoted,file,pauseLive}:Incoming) {
+    if(pauseLive && channel.chat>0){
+      const result=await tool<{paused:string[]}>("live",{action:"pause"});
+      return {text:"全部资金池实盘已暂停 · 本次关闭 "+result.paused.length+" 个。现有仓位和保护单保留。"};
+    }
     const sentHere=(r:Mandate["receipts"][number])=>r.kind==="message" && r.status==="sent" && sameTopic(r.channel,channel);
     const refs=investments().filter(m=>sameTopic(current(m).profile.delivery,channel) ||
       m.work.some(w=>sameTopic(w.replyTo,channel)) || m.receipts.some(sentHere));
@@ -364,7 +377,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(listProblem)return {text:"暂时读不到已保存的交易名单。新课题暂缓，未放开范围。"};
       return {text:"交易名单 · 第 "+(saved?.tradeListRevision??0)+" 版\n"+
         (ids.length?ids.map(id=>id.replace("CRYPTO/","加密资产 ").replace("US_EQUITY/","美股 ")).join("、")+
-          "\n可补查名单外证据，存量持仓和挂单仍需核对。":"名单留空，由投资负责人自主选题。")+"\n只读观察 · 查看课题可发 /trade 课题"};
+          "\n可补查名单外证据，存量持仓和挂单仍需核对。":"名单留空，由投资负责人自主选题。")+"\n查看课题可发 /trade 课题"};
     }
     if((key || reference || quoted) && !m)return {text:"本会话找不到原记录，请重新选择。\n"+listText()};
     const workId=key?null:params.get("work");
@@ -433,7 +446,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         const result=await submit({event,domain:single?"investment":domain,text:goal,once:!!single},channel,file);
         const entry=ledger.get(result.id);
         const work=entry?.work.find(w=>w.event===event);
-        return {text:"已接手 · "+result.id.slice(0,8)+"。回复本条可补充原问题。只读观察，不下单。",
+        return {text:"已接手 · "+result.id.slice(0,8)+"。回复本条可补充原问题。",
           reference:entry && work?workLink(entry,work.id):result.id};
       }
       const p=current(m).profile;
@@ -459,12 +472,44 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(!allowed(auth))return json(res,403,{error:"请使用本人的助手会话"});
     res.setHeader("Cache-Control","no-store");
     const [, , ,kind,key,sub,ref]=path.split("/");
+    if(kind==="live" || kind==="live-audit"){
+      const binding=accountOwner(auth,process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
+      if(!binding || binding!==owner())return json(res,403,{error:"请使用已绑定交易账户的本人邮箱登录"});
+    }
     try {
       if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
       if(kind==="efficiency" && method==="GET")return json(res,200,efficiency(investments()));
       if(kind==="trading" && method==="GET")return json(res,200,desk(true));
       if(kind==="records" && method==="POST")return json(res,200,searchInvestments(investments(),await readBody(req)));
       if(kind==="home" && method==="GET")return json(res,200,desk());
+      if(kind==="live-audit" && method==="GET" && key){
+        const result=await tool<{journals:unknown[];error?:string}>("live",{action:"audit",pool:key});
+        if(result.error)return json(res,409,result);
+        const events=investments().filter(m=>current(m).profile.market?.pool===key).flatMap(m=>
+          m.views.flatMap(v=>{
+            const reason=v.execution?.reason || [...v.risk?.conflicts??[],...v.risk?.missing??[]].join("、");
+            const entries=reason && v.intent?[{id:v.id,symbol:v.intent.targets.map(t=>t.product.split("/").pop()).join("、"),
+              event_type:v.execution?.status??v.risk!.status,occurred_at:v.at/1000,reason}]:[];
+            for(const e of v.executions??[])if(e.result.status==="STOPPED" || e.result.status==="TRIPPED" && e.result.reason!==reason)
+              entries.push({id:"event-"+e.event,symbol:e.result.orders.map(o=>o.symbol).join("、"),event_type:e.result.status,
+                occurred_at:e.at/1000,reason:e.result.reason??"止损已成交"});
+            return entries;
+          })).sort((a,b)=>b.occurred_at-a.occurred_at);
+        return json(res,200,{...result,events});
+      }
+      if(kind==="live" && method==="POST"){
+        const input=z.object({action:z.enum(["list","save","pause","probe"]),pool:z.string().min(1).optional(),
+          revision:z.number().int().nonnegative().optional(),enabled:z.boolean().optional(),confirmed:z.boolean().optional(),
+          limits:z.object({perOrder:z.number().positive(),perDay:z.number().positive(),orders:z.number().positive().int(),
+            leverage:z.number().int().min(1).max(100)}).optional()}).strict().parse(await readBody(req));
+        if(input.action==="save" && input.enabled && (!input.confirmed || !input.pool || !input.limits))
+          throw new Error("开启实盘请填写全部限额并再次确认");
+        const result=await tool<{error?:string}>("live",input);
+        if(!result.error && input.action==="save" && input.enabled && input.pool)
+          host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"settings?section=risk",
+            "资金池 "+input.pool.slice(0,8)+" 已开启实盘。可随时暂停全部资金池，现有保护单保留。");
+        return json(res,result.error?409:200,result);
+      }
       if(kind==="balance" && method==="POST")
         return json(res,200,await tool("balance",z.object({pool:z.string().min(1)}).parse(await readBody(req))));
       if(kind==="market" && method==="POST"){

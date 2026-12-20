@@ -1,11 +1,12 @@
 import { riskLabel } from "../../../shared/agency";
-import { useState } from "react";
+import { useState,useEffect } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
 import { currentDecision } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
 import { detailHref, domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
 
+import { ExecutionRows, executionLabels } from "./LiveControls";
 import { EvidencePicker, TopicList } from "./Universe";
 import { EfficiencySummary, Progress } from "./WorkTrack";
 
@@ -38,8 +39,14 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const provided=useProvided(m,v);
   const owner=desk.agents.find(a=>a.id===p.agent);
   const configured=(desk.defaults?.agent===p.agent?desk.defaults.model:undefined)??owner?.model;
-  const tabs:Record<string,string>={report:"投资判断",...(v?.snapshot?{evidence:"当时输入"}:{}),topics:"AI 课题",work:"工作与用量",log:"全过程回执",memory:"经验",versions:"历史版本"};
-  const tab=tabs[params.get("tab")??""]?params.get("tab")!:"report";
+  const tabs:Record<string,string>={report:"判断与证据",work:"研究与执行",versions:"版本与记忆"};
+  const target=params.get("tab")??"report";
+  const tab=["work","log","topics"].includes(target)?"work":["memory","versions"].includes(target)?"versions":"report";
+  const [raw,toggleRaw]=useState(false);
+  useEffect(()=>{
+    const anchor=document.getElementById("tx-"+target);
+    anchor?.scrollIntoView({block:"start"});
+  },[route,target]);
   async function submit() {
     error("");
     if(file && file.size>1_500_000){error("请提供 1.5 MB 以内的文本材料。");return;}
@@ -52,22 +59,23 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
       set("");choose([]);upload(undefined);select("work");
     }
   }
-  return <>
+  return <div className="tx-detail" data-raw={raw}>
     <div className="om-toolbar"><a href={listUrl}><ArrowLeft/>决策记录</a>
       <div>{m.status!=="closed" && p.market && <button type="button" disabled={busy} onClick={()=>edit(true)}>单次提问</button>}
-        {m.status==="active" && <button type="button" onClick={()=>edit(false)}><SlidersHorizontal/>修订委托</button>}
+        {m.status!=="closed" && <button type="button" onClick={()=>edit(false)}><SlidersHorizontal/>修订委托</button>}
         {m.status!=="closed" && <button disabled={busy} onClick={()=>void act({action:m.status==="paused"?"resume":"pause"})}>{onceCompleted?"继续跟踪":m.status==="paused"?"恢复":"暂停"}</button>}
         {m.status!=="closed" && <button className={confirm?"om-warn":""} disabled={busy}
-          onClick={()=>confirm?void act({action:"close"}):ask(true)}>{confirm?"确认结束":"结束"}</button>}</div>
+          onClick={()=>confirm?void act({action:"close"}):ask(true)}>{confirm?"确认结束":"结束"}</button>}
+        <button type="button" aria-pressed={raw} onClick={()=>toggleRaw(!raw)}>原始 JSON</button></div>
     </div>
     <p className="om-kicker">{domains[m.domain]} · {m.id.slice(0,8)} · 委托第 {v?.revision??revision.version} 版</p>
     <h1>{original?subject(original.profile.goal):"原委托版本不可用"}</h1>
     {original && <details><summary>查看此版委托与约束</summary><p>{original.profile.goal}</p>{original.profile.constraints && <p>{original.profile.constraints}</p>}</details>}
     <div className="om-badges"><span>{state(m.status)}</span><span>更新于 {stamp(m.updated)}</span>
-      {m.domain==="investment" && <span>只读观察</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
+      {m.domain==="investment" && <span>{v?.execution?executionLabels[v.execution.status]:"观察判断"}</span>}{p.due && <span>到期 {stamp(p.due)}</span>}
       {m.delivery?.view===v?.id && m.delivery && <span>Telegram · {m.delivery.state==="sent"?"已送达":state(m.delivery.state)}</span>}</div>
     {waitingRepair && <a className="om-alert" href={"#"+m.id+"?tab=work&work="+waitingRepair.id}>大总管请示 · {waitingRepair.repair?.problem}　查看并决定</a>}
-    {onceCompleted && <p className="om-mini">单次观察已完成，委托已暂停。后续建议未启动。点击「继续跟踪」后，负责人会根据当前委托继续只读观察。</p>}
+    {onceCompleted && <p className="om-mini">单次观察已完成，委托已暂停。后续建议未启动。点击「继续跟踪」后，负责人会根据当前委托继续跟踪。</p>}
     {row && !history && tab==="report" && m.status==="active" && row.state!=="waiting" && <a className="om-mini" href={"#"+m.id+"?tab=work&work="+row.id}>{state(row.state)} · {row.problem||row.task}　查看工作</a>}
     <div className="om-switch om-tabs">{Object.entries(tabs).map(([k,t])=>
       <button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{t}</button>)}</div>
@@ -123,15 +131,18 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
           {p.quietUntil && <p>普通提醒延至 {stamp(p.quietUntil)}</p>}
           <Raw value={revision} title="查看完整范围"/></div>
       </aside></div>}
-    {tab==="evidence" && v?.snapshot && <MarketEvidence key={v.id} m={m} v={v} provided={provided}/>}
+    {tab==="report" && v?.snapshot && <div id="tx-evidence"><MarketEvidence key={v.id} m={m} v={v} provided={provided}/></div>}
 
-    {tab==="topics" && <section className="om-paper"><h3>AI 课题与退出记录</h3>
+    {tab==="work" && <section id="tx-topics" className="om-paper"><h3>AI 课题与退出记录</h3>
       {m.scan && <p>上次发现 · {stamp(m.scan.at)}　{m.scan.error||m.scan.summary}</p>}
       {m.topics?.length?<TopicList topics={m.topics} mandate={m.id} readOnly={m.status!=="active"}/>:<p>暂无课题记录。</p>}
       {!!m.topicHistory?.length && <details><summary>查看课题变更历史</summary>
         <TopicList topics={m.topicHistory} mandate={m.id} readOnly/></details>}
     </section>}
     {tab==="work" && <>
+      {v?.execution && <div className="om-paper"><h3>实盘与成交保护</h3><ExecutionRows result={v.execution}/>
+        {v.executions?.filter(e=>e.result.status==="STOPPED" || e.result.status==="RECONCILED" || e.result.status!==v.execution?.status)
+          .map(e=><ExecutionRows key={e.event} result={e.result}/>)}</div>}
       {!selected && <EfficiencySummary updated={m.updated}/>}
       {selected && <a href={detailHref(m.id,v?.id,"work")}>查看全部工作与投资用量</a>}
       {!works.length && <p>未找到对应工作。</p>}
@@ -147,7 +158,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
           <Raw value={q} title="相关研究和问题编号"/></article>}/></section></div>
       <PageList items={m.studies.filter(s=>!selected || s.parent===selected || s.work===selected).reverse()}
         render={s=><Research key={s.id} study={s} id={m.id}/>}/></>}
-    {tab==="log" && <div className="om-paper">{selected && <a href={detailHref(m.id,v?.id,"log")}>查看委托全部回执</a>}
+    {tab==="work" && <div id="tx-log" className="om-paper"><h3>全过程回执</h3>{selected && <a href={detailHref(m.id,v?.id,"log")}>查看委托全部回执</a>}
       <Receipts m={m} rows={selected?m.receipts.filter(r=>r.work===selected):m.receipts}/></div>}
     {tab==="versions" && <div className="om-split"><div className="om-paper"><h3>历次判断</h3>
       <PageList items={[...m.views].reverse()} render={(item,i)=>
@@ -155,16 +166,32 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
           <small>第 {m.views.length-i} 版 · {stamp(item.at)}</small><strong>{item.claim}</strong></a>}/></div>
       <div className="om-paper"><h3>委托修订</h3><PageList items={[...m.revisions].reverse()} render={c=>
         <Raw key={c.version} value={c.profile} title={"第 "+c.version+" 版 · "+c.reason+" · "+stamp(c.at)}/>}/></div></div>}
-    {tab==="memory" && <Memory key={v?.id} m={m} view={v} act={act} busy={busy}/>}
-  </>;
+    {tab==="versions" && <Memory key={v?.id} m={m} view={v} act={act} busy={busy}/>}
+  </div>;
 }
 
+function memoryLink(source:string|undefined,id:string) {
+  const path=source?.match(/^mandate\/([0-9a-f-]{36})\/view\/([0-9a-f-]{36})\//);
+  return path?"#"+path[1]+"/"+path[2]+"?tab=memory&memory="+id:undefined;
+}
 function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolean}) {
   const [text,set]=useState(m.knowledge.find(x=>x.view===view?.id && !x.withdrawn)?.text??view?.finding??"");
   const [result,show]=useState<unknown>();
   const k=m.knowledge.find(x=>x.view===view?.id && !x.withdrawn && x.remote);
-  return <section className="om-paper">
-    <h3>来自新研究的经验</h3><p>只写入核对过的脱敏摘要。撤回后保留历史原件，停止在新任务中引用。</p>
+  const recalled=m.work.find(w=>w.id===view?.work)?.recall?.items??[];
+  const focus=new URLSearchParams(location.hash.split("?")[1]).get("memory");
+  const entries=[...m.knowledge].reverse().sort((a,b)=>Number(b.id===focus)-Number(a.id===focus));
+  const layers={MEDIUM_TERM:"中期",LONG_TERM:"长期",DISTANT_TERM:"远期"};
+  return <section id="tx-memory" className="om-paper">
+    <h3>记忆与证据</h3>
+    <p>短期 · 本次快照、脚本与工具回执仅保留在工作中。</p>
+    {view?.executions?.some(e=>e.reviewPending) && <p role="status">成交复盘等待写入账户私有记忆。</p>}
+    {recalled.map(item=><div key={item.ref} className="om-mini">
+      <small>{layers[item.layer??"MEDIUM_TERM"]} · {item.domain==="shared"?"共享":"账户私有"} · {stamp(item.at)}</small>
+      <p>{item.text}</p>
+      {memoryLink(item.source,item.ref) && <a href={memoryLink(item.source,item.ref)}>查看出处与撤回状态</a>}
+      {view?.uses.filter(u=>u.ref===item.ref).map(u=><strong key={u.ref}>{useName[u.use]} · {u.reason}</strong>)}
+    </div>)}
     {!m.revisions.at(-1)?.profile.memory?<p>这份委托未启用 GBrain。可以在修订委托里开启。</p>:<>
       {view && <label>本版经验<textarea value={text} onChange={e=>set(e.target.value)} rows={4}/></label>}
       <div className="om-actions">
@@ -173,8 +200,15 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
         <button disabled={busy} onClick={()=>void act({action:"recall",text}).then(show)}>查看召回</button>
       </div>
       {result!=null && <Raw value={result} title="本次召回原件"/>}</>}
-    <PageList items={[...m.knowledge].reverse()} render={a=><div key={a.id} className="om-mini">
-      <small>{state(a.state)} · {stamp(a.at)}</small><p>{a.text}</p>
+    <PageList key={focus} items={entries} render={a=><div key={a.id} className="om-mini">
+      <small>{layers[a.evidence?.layer??"MEDIUM_TERM"]} · {a.evidence?.domain==="shared"?"共享":"账户私有"} · {state(a.state)} · {stamp(a.at)}</small><p>{a.text}</p>
+      <a href={"#"+m.id+"/"+a.view}>查看原判断</a>
+      {a.evidence?.sources.map(s=><small key={s}>证据 · {s}</small>)}
+      {[...a.evidence?.parents??[],...a.children??[]].map(id=>{
+        const linked=m.knowledge.find(item=>item.id===id);
+        const href=memoryLink(linked?.source??a.links?.[id],id);
+        return href?<a key={id} href={href}>关联原文 · {id.slice(0,8)}</a>:<small key={id}>关联原文 · {id}</small>;
+      })}
       {a.remote && a.state!=="withdrawn" && <button disabled={busy} onClick={()=>void act({action:"withdraw",view:a.view,knowledge:a.id})}>撤回并重议</button>}
       <Raw value={a} title="来源与回执"/></div>}/>
   </section>;

@@ -3,12 +3,15 @@ import type { createTelegramHost } from "../host/telegram-host.ts";
 import type { createSkillBurgerRuns } from "../skill-burger/runs.ts";
 import type { BotRecord } from "../store.ts";
 import type { UsageRow } from "../usage-ledger.ts";
+import { executionOnly } from "../../shared/agent-cli-config.ts";
 import { resolveExecutionPlan, type ExecutionIntent } from "../agent-execution.ts";
 import { requestQuantEngine } from "../routes/quant.ts";
 import type { Host } from "./host.ts";
 import { nativeExecution } from "./native.ts";
 
-type Runtime = Omit<Parameters<typeof nativeExecution>[0],"api"|"plan"> & {
+const nonChatModel=/image|audio|embedding|realtime|tts|transcribe|moderation|codex-auto-review/i;
+
+type Runtime = Omit<Parameters<typeof nativeExecution>[0],"delegatePlan"|"plan"> & {
   registry:ProviderRegistry;
   available:()=>boolean;
   held:(id:string)=>boolean;
@@ -29,12 +32,25 @@ export function investmentRuntime(deps:Runtime) {
   function investmentApi(bot:BotRecord,selection=bot.modelSelection,state=registry.lastSnapshot(selection.instanceId)) {
     const instance=registry.get(selection.instanceId);
     if(deps.held(bot.id) || !instance?.enabled || instance.driverKind!=="openai-compat" || !instance.professionalInference ||
-      !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !/image|audio|embedding/i.test(o.id)) ||
+      !instance.models.options.some(o=>o.id===selection.model && !o.orgBlocked && !nonChatModel.test(o.id)) ||
       executionRouterDeps(bot).unavailable?.(selection))return false;
     return !state || state.state==="available" && state.authenticated!==false;
   }
+  // 协作者走自己的原生会话。目录与实际交办共用此判定，不要求具备投资推理接口。
+  function delegatePlan(bot:BotRecord) {
+    if(deps.held(bot.id))return;
+    const router=executionRouterDeps(bot);
+    const plan=resolveExecutionPlan(bot.modelSelection,{needsJudgment:true},router);
+    const pick=plan.selection;
+    if(!pick || plan.blocked || plan.engine)return;
+    const instance=registry.get(pick.instanceId), state=registry.lastSnapshot(pick.instanceId);
+    const option=instance?.models.options.find(o=>o.id===pick.model);
+    if(!instance?.enabled || executionOnly(instance.driverKind) || state?.state==="unavailable" || state?.authenticated===false ||
+      option?.orgBlocked || option?.needsCliUpdate || nonChatModel.test(pick.model) || router.unavailable?.(pick))return;
+    return plan;
+  }
   const host:Omit<Host,"defaults">={
-    native: nativeExecution({...deps,plan:planInvestmentExecution,api:investmentApi}),
+    native: nativeExecution({...deps,plan:planInvestmentExecution,delegatePlan}),
     cli:(agent,difficulty)=> {
       const bot=agent?store.bot(agent):store.bots.find(b=>!b.hidden && !b.movedTo && !b.home);
       if(!bot)return [];
@@ -74,11 +90,13 @@ export function investmentRuntime(deps:Runtime) {
     repairHost:()=>deps.telegram()?.repairHost,
     available:deps.available,
     agents: () => store.bots.filter(b=>!b.hidden && !b.movedTo && !b.home).map(b=>
-      ({id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,model:investmentApi(b)?b.modelSelection:undefined})),
+      ({id:b.id,name:b.name,thread:b.threadId,selectedModel:b.modelSelection.model,
+        model:investmentApi(b)?b.modelSelection:undefined,canDelegate:!!delegatePlan(b)})),
     models: () => registry.instances().filter(i=>i.enabled && i.driverKind==="openai-compat" && i.professionalInference)
-      .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !/image|audio|embedding/i.test(o.id))
-        .map(o=>({instanceId:i.instanceId,model:o.id}))),
+      .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !nonChatModel.test(o.id))
+        .map(o=>({instanceId:i.instanceId,model:o.id,provider:i.displayName}))),
     channels: () => deps.telegram()?.channels() ?? [],
+    liveNotice:(key,mandate,text)=>deps.telegram()?.liveNotice(key,mandate,text),
     notify: (channel,key,ref,line)=>deps.telegram()?.mandateNotice(channel,key,ref,line),
     async infer(agent,selection,input,work) {
       const bot=store.bot(agent), instance=registry.get(selection.instanceId);

@@ -67,6 +67,41 @@ describe("direct professional inference", () => {
       expect(await instance.professionalInference!(input)).toMatchObject({ actualModel: input.model });
     } finally { await instance.dispose(); }
   });
+  it("offers mandate functions on a remote gateway with a dynamic model catalog", async () => {
+    const model = "gpt-6.3-astra";
+    const tool = { name: "delegate", description: "Investigate", parameters: { type: "object" } };
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/models")) return Response.json({ data: [{ id: model }] });
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model, tools: [{ type: "function", function: tool }] });
+      return Response.json({ model, choices: [{ finish_reason: "tool_calls", message: {
+        tool_calls: [{ id: "one", function: { name: tool.name, arguments: "{}" } }],
+      } }] });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "openai-compat-test", displayName: "GPT · sub2api", enabled: true, environment: {},
+      config: OpenAICompatDriver.decodeConfig({ url: "https://fixture.invalid/v1", key: "fixture" }),
+    });
+    try {
+      await vi.waitFor(() => expect(instance.models.options.some(o => o.id === model)).toBe(true));
+      expect(instance.professionalExecutionMode).toBe("direct");
+      expect(await instance.professionalInference!({ ...input, model, actionStep: true, tools: [tool] }))
+        .toMatchObject({ actualModel: model, toolCalls: [{ id: "one", name: "delegate" }] });
+    } finally { await instance.dispose(); }
+  });
+  it.each([
+    { url: "https://openrouter.ai/api/v1" },
+    { url: "https://openrouter.ai/api/v1", managedModels: [input.model] },
+    { url: "http://127.0.0.1:1234/v1", catalog: "lmstudio" },
+    { url: "http://127.0.0.1:11434/v1", catalog: "ollama" },
+  ])("excludes local catalogs and OpenRouter from direct inference ($url)", async config => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [] })));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "excluded", displayName: "Fixture", enabled: true, environment: {},
+      config: OpenAICompatDriver.decodeConfig({ ...config, key: "fixture" }),
+    });
+    try { expect(instance.professionalInference).toBeUndefined(); } finally { await instance.dispose(); }
+  });
   it("does not invent missing token counts", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...reply, usage: { prompt_tokens: 60 } })));
     const out = await openAIProfessionalInference("https://fixture.invalid/v1", "fixture", 5000)(input);

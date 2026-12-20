@@ -1,0 +1,129 @@
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {expect,it,vi} from "vitest";
+import type {Knowledge,Mandate,MemoryEvidence,Report,Study,Work} from "../../shared/agency.ts";
+import {knowledgeBase} from "./knowledge.ts";
+import {independentStudy,synthesize} from "./learning.ts";
+import {executeProposal, formalWork, liveReceipts} from "./live.ts";
+import {newLedger} from "./ledger.ts";
+import {memoryEpoch,memoryStartMs} from "../memory-epoch.ts";
+import type {Host} from "./host.ts";
+
+const active=()=>({
+  id:"a",owner:1,domain:"investment",status:"active",work:[{id:"w",revision:1,state:"running"}],
+  views:[{id:"v",at:Math.max(Date.now(),memoryStartMs),work:"w",revision:1,uses:[]}],
+  receipts:[],knowledge:[],revisions:[{version:1,profile:{memory:true,market:{pool:"one"}}}],
+}) as unknown as Mandate;
+
+it("only an active current formal work item can reach dispatch",()=>{
+  const m=active(),w=m.work[0];
+  expect(formalWork(m,w)).toBe(true);
+  for(const change of [{once:true},{scenario:{reserve:.2}},{revisit:true},{parent:"other"},{trigger:"ask"},
+    {revision:0},{observationOnly:true,trigger:"risk"}]){
+    expect(formalWork(m,{...w,...change} as Work)).toBe(false);
+  }
+  m.status="paused";
+  expect(formalWork(m,w)).toBe(false);
+});
+
+it("rejects a live proposal with missing pricing without reaching the venue",async()=>{
+  const m=active(),tool=vi.fn();
+  const report={intent:{pool:"one"},risk:{authorization:{revision:1},missing:["FX_MISSING_OR_STALE"],
+    status:"INSUFFICIENT_DATA"}} as unknown as Report;
+  await executeProposal(m,m.work[0],report,{} as never,{} as never,{tool} as never,{} as never);
+  expect(report.execution).toEqual({status:"REJECTED",reason:"FX_MISSING_OR_STALE",orders:[]});
+  expect(tool).not.toHaveBeenCalled();
+});
+
+it("keeps a private stop review pending across a GBrain outage after delivery",async()=>{
+  const m=active();
+  const event={id:9,mandate:m.id,work:m.work[0].id,pool:"one",at:Date.now(),result:{status:"STOPPED",orders:[
+    {symbol:"BTCUSDT",stop:"100",stopSide:"SELL",stopFill:{order:"close",quantity:"1",average:"99",realized:"-1",fees:{USDT:".01"}}}]}};
+  const tool=vi.fn().mockResolvedValueOnce([event]).mockResolvedValue([]);
+  const publish=vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({state:"committed"});
+  const notice=vi.fn(()=>({status:"sent"}));
+  const poll=liveReceipts({all:()=>[m],get:()=>m,save:vi.fn(),artifact:()=>"key"} as never,
+    {available:()=>true,liveNotice:notice,tool} as never,{state:()=>"ready",publish} as never);
+  await poll();
+  expect(m.views[0].executions?.[0].reviewPending).toBe(true);
+  expect(tool).toHaveBeenCalledWith(1,"live-events",{acknowledge:[9]});
+  await poll();await poll();
+  expect(notice).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish).toHaveBeenLastCalledWith(m,m.views[0],expect.stringContaining("-100.00 bp"),undefined,
+    expect.objectContaining({domain:"account",layer:"MEDIUM_TERM",sources:["v","live-1-9"]}));
+  expect(m.views[0].executions?.[0].reviewPending).toBeUndefined();
+  tool.mockResolvedValueOnce([{...event,id:10}]);
+  await poll();
+  expect(publish).toHaveBeenCalledTimes(2);
+});
+
+it("requires an earlier fixed method and later untouched evidence, not just an in-sample split",()=>{
+  const at=memoryStartMs/1000;
+  const s={work:"check",parent:"task2",product:{id:"btc"},method:"drift",at:(at+30)*1000,unknowns:[],
+    training:{end:at+15},holdout:{n:11,after_fee_slippage:.01,psr:.96},holdout_ranges:[[at+20,at+30]],
+    sample_bounds:[at+10,at+30]} as unknown as Study;
+  const prior={...s,at:(at+10)*1000,work:"fixed",parent:"task1",sample_bounds:[at,at+10]};
+  expect(independentStudy(s,[])).toBeUndefined();
+  expect(independentStudy(s,[{...prior,sample_bounds:[at,at+25]}])).toBeUndefined();
+  expect(independentStudy(s,[prior])).toBe(prior);
+});
+
+it("shares verified methods, recalls whole facts under one budget and revokes both sides of a promotion",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-learning-"));
+  try{
+    const ledger=newLedger(root),m=active(),other=active();other.id="b";other.revisions[0].profile.market!.pool="two";
+    ledger.save(m);ledger.save(other);
+    const facts:{id:string;text:string;visibility:string;anchor:string}[]=[];
+    const shared={configured:true,writable:true,
+      rememberAnchored:async(input:{fact:string;entity:string})=>{
+        const id=String(facts.length+1);
+        facts.push({id,text:input.fact,visibility:"world",anchor:input.entity});return {id,status:"inserted"};
+      },
+      search:async(_q:string,entity:string)=>({items:facts.filter(f=>f.anchor===entity)}),
+      forget:vi.fn(async()=>({state:"committed"}))};
+    const host={tool:vi.fn(async(_owner:number,_name:string,data:{action:string})=>data.action==="remember"?
+      {status:"inserted",id:"private"}:{ids:["private"]})};
+    const kb=knowledgeBase(ledger,shared as never,host as unknown as Host);
+    const v=m.views[0];
+    await kb.publish(m,v,"账户复盘");
+    const proof:MemoryEvidence={domain:"shared",layer:"LONG_TERM",work:"1",window:[1,5],sources:["sample1"],
+      method:"check",market:"CRYPTO",interval:900,boundary:"过期后重测"};
+    const a=await kb.publish(m,v,"方法 A",undefined,proof);
+    const b=await kb.publish(m,v,"方法 B",undefined,{...proof,work:"2",window:[5,10]});
+    const copy=(e:Partial<MemoryEvidence>)=>({...b,evidence:{...b.evidence,...e}} as Knowledge);
+    expect(synthesize(copy({work:"1"}),[a])).toBeUndefined();
+    expect(synthesize({...b,remote:a.remote},[a])).toBeUndefined();
+    expect(synthesize(copy({window:[4,9]}),[a])).toBeUndefined();
+    const distant=synthesize(b,[a,b])!;
+    const d=await kb.publish(m,v,distant.text,undefined,distant.evidence);
+    await kb.publish(m,v,"过大".repeat(9000),undefined,{...proof,layer:"MEDIUM_TERM"});
+    expect(a.children).toContain(d.id);
+    expect(a.links?.[d.id]).toBe(d.source);
+    expect(d.links?.[a.id]).toBe(a.source);
+    const first=await kb.recall(m,"复盘");
+    expect(first.items.map(i=>i.layer)).toEqual(["DISTANT_TERM","LONG_TERM","LONG_TERM","MEDIUM_TERM"]);
+    expect(first.items.at(-1)?.text).toBe("账户复盘");
+    expect((await kb.recall(other,"方法")).items.map(x=>x.text)).not.toContain("账户复盘");
+    expect((await kb.recall(m,"方法")).items.length).toBe(4);
+    await kb.withdraw(m,a,"撤回");
+    expect(shared.forget).toHaveBeenCalledTimes(2);
+    expect(kb.visibleRef(m,a.id)).toBe(false);
+    expect(kb.visibleRef(m,d.id)).toBe(false);
+    b.epoch=memoryEpoch-1;
+    expect(kb.visibleRef(m,b.id)).toBe(false);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("sends emergency receipts only via the chief private delivery and waits for acknowledgment",async()=>{
+  const m=active(),notify=vi.fn(()=>({status:"sent"}));
+  const event={id:1,mandate:m.id,work:m.work[0].id,pool:"one",at:Date.now(),result:{status:"TRIPPED",orders:[]}};
+  const tool=vi.fn(async()=>[event]);
+  const poll=liveReceipts({all:()=>[m],get:()=>m,save:vi.fn(),artifact:()=>"key"} as never,
+    {available:()=>true,liveNotice:notify,tool} as never,{state:()=>"unavailable"} as never);
+  await poll();
+  expect(notify).toHaveBeenCalledWith("live-1-1",m.id,expect.stringContaining("紧急"));
+  expect(tool).toHaveBeenLastCalledWith(1,"live-events",{acknowledge:[1]});
+  expect((m.views[0] as Report).executions).toHaveLength(1);
+});
