@@ -13,7 +13,6 @@ import {
   Flame,
   Globe2,
   History,
-  Landmark,
   Layers,
   Play,
   Plus,
@@ -38,6 +37,7 @@ import type { AgentChoice } from "../../../shared/agency";
 import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
+import { MacroEventCards, type TimelineCardItem } from "./MacroEventCards";
 import { quantHref, useQuantMarket } from "./location";
 import { QuantPagination, formatQuantState } from "./quant-ui";
 
@@ -74,18 +74,6 @@ function macroJobStatus(job: MacroJob, tr: Translate) {
   }
   return formatQuantState(reason || (job.state === "COMPLETED" ? tr("Digest published", "摘要已发布", "摘要已發佈") : job.state));
 }
-
-type TimelineCardItem = {
-  id: string;
-  at?: number;
-  severity: "HIGH" | "MEDIUM" | "LOW" | "";
-  category: string;
-  title: string;
-  summary: string;
-  sourceCount: number;
-  timeText: string;
-  sourceIds: string[];
-};
 
 type DomainRow = {
   domain: string;
@@ -126,48 +114,6 @@ function normalizeSeverity(raw: string): "HIGH" | "MEDIUM" | "LOW" | "" {
   if (up.includes("MED") || up === "中") return "MEDIUM";
   if (up.includes("LOW") || up === "低") return "LOW";
   return "";
-}
-
-function severityMeta(sev: TimelineCardItem["severity"], tr: Translate) {
-  if (sev === "HIGH") {
-    return {
-      label: tr("High", "高", "高"),
-      dot: "bg-danger",
-      text: "text-danger",
-      border: "border-danger/35",
-    };
-  }
-  if (sev === "MEDIUM") {
-    return {
-      label: tr("Med", "中", "中"),
-      dot: "bg-warning",
-      text: "text-warning",
-      border: "border-warning/35",
-    };
-  }
-  return {
-    label: sev === "LOW" ? tr("Low", "低", "低") : tr("Info", "常规", "常規"),
-    dot: "bg-accent",
-    text: "text-accent-text",
-    border: "border-hairline",
-  };
-}
-
-function CategoryGlyph({ category }: { category: string }) {
-  const up = category.toUpperCase();
-  if (up.includes("CRYPTO") || up.includes("BTC") || up.includes("ETH")) {
-    return <Coins size={15} className="text-warning" aria-hidden="true" />;
-  }
-  if (up.includes("POLICY") || up.includes("FED") || up.includes("SEC") || up.includes("REG")) {
-    return <Landmark size={15} className="text-accent-text" aria-hidden="true" />;
-  }
-  if (up.includes("YIELD") || up.includes("RATE") || up.includes("MACRO") || up.includes("NASDAQ") || up.includes("EQUITY")) {
-    return <TrendingUp size={15} className="text-success" aria-hidden="true" />;
-  }
-  if (up.includes("RISK") || up.includes("GEO") || up.includes("WAR")) {
-    return <ShieldAlert size={15} className="text-danger" aria-hidden="true" />;
-  }
-  return <Globe2 size={15} className="text-accent-text" aria-hidden="true" />;
 }
 
 function domainKindLabel(domain: string, tr: Translate): string {
@@ -721,7 +667,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
     };
   });
 
-  const equityTimelineCards: TimelineCardItem[] = [
+  const allTimelineCards: TimelineCardItem[] = [
     ...eqSecItems.map((item, idx) => ({
       id: `eq-sec-${idx}`,
       at: Date.parse(displayText(item.filing_date)) / 1000,
@@ -747,7 +693,6 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
     ...digestTimelineCards,
   ];
 
-  const allTimelineCards = equityTimelineCards;
   const filteredTimelineCards = allTimelineCards.filter((card) => {
     if (timelineFilter === "major") return card.severity === "HIGH" || card.severity === "MEDIUM";
     if (timelineFilter === "12h" || timelineFilter === "24h") {
@@ -976,7 +921,8 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                     <button
                       type="button"
                       disabled={safeTimelinePage === 0}
-                      onClick={() => setTimelinePage((p) => Math.max(0, p - 1))}
+                      aria-label={tr("Previous events", "上一页事件")}
+                      onClick={() => setTimelinePage(safeTimelinePage - 1)}
                       className="rounded border border-hairline bg-control px-1.5 py-0.5 text-[10px] text-ink disabled:opacity-40"
                     >
                       ‹
@@ -987,7 +933,8 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
                     <button
                       type="button"
                       disabled={(safeTimelinePage + 1) * timelinePageSize >= filteredTimelineCards.length}
-                      onClick={() => setTimelinePage((p) => p + 1)}
+                      aria-label={tr("Next events", "下一页事件")}
+                      onClick={() => setTimelinePage(safeTimelinePage + 1)}
                       className="rounded border border-hairline bg-control px-1.5 py-0.5 text-[10px] text-ink disabled:opacity-40"
                     >
                       ›
@@ -1006,39 +953,7 @@ export function MacroWorkspace({ team }: { team?: AgentChoice[] } = {}) {
 
             <div className="p-2">
               {visibleTimelineCards.length > 0 ? (
-                <div className="macro-events grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-6">
-                  {visibleTimelineCards.map((card) => {
-                    const meta = severityMeta(card.severity, tr);
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => setModal({ kind: "event", event: card })}
-                        className={`flex h-24 flex-col justify-between rounded-lg border ${meta.border} bg-control/90 p-2 text-start transition hover:border-accent-border hover:bg-raised`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className={`inline-flex items-center gap-1 text-[10px] font-semibold ${meta.text}`}>
-                            <span className={`size-1.5 rounded-full ${meta.dot}`} />
-                            {meta.label}
-                          </span>
-                          <CategoryGlyph category={card.category} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="line-clamp-1 text-[11px] font-semibold text-ink">{card.title}</p>
-                          <p className="mt-0.5 line-clamp-2 text-[10px] leading-tight text-ink-secondary">
-                            {card.summary || card.category}
-                          </p>
-                        </div>
-                        <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-ink-tertiary">
-                          <span className="truncate">
-                            {card.sourceCount} {tr("src", "条新闻来源", "條新聞來源")}
-                          </span>
-                          <span className="shrink-0">{card.timeText}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                <MacroEventCards cards={visibleTimelineCards} tr={tr} onOpen={event => setModal({ kind: "event", event })} />
               ) : team && !activeDigest && timelineFilter !== "major" && feed?.data?.items.length ? (
                 <div className="tx-headlines">
                   <small>已采集的报道 · 等待情报负责人分析</small>
