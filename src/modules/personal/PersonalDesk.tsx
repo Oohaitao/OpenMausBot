@@ -76,7 +76,8 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
   async function start(goal:string,market:MarketContext) {
     const agent=desk?.defaults?.agent??desk?.agents.find(a=>a.name==="投资负责人")?.id;
     if(!agent)return;
-    const result=await send<{id:string}>("mandates",{domain:"investment",profile:{goal,agent,market,timezone:"Asia/Singapore",memory:true,constraints:""}});
+    const delivery=desk?.channels.find(c=>c.investmentAgent===agent);
+    const result=await send<{id:string}>("mandates",{domain:"investment",profile:{goal,agent,market,delivery,timezone:"Asia/Singapore",memory:true,constraints:""}});
     if(result)location.hash=result.id;
   }
   const act=(data:Record<string,unknown>)=>send("mandates/"+key+"/action",{version:record?.revisions.at(-1)?.version,...data});

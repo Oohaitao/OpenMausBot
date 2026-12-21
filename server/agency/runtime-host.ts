@@ -96,7 +96,7 @@ export function investmentRuntime(deps:Runtime) {
       .flatMap(i=>i.models.options.filter(o=>!o.orgBlocked && !nonChatModel.test(o.id))
         .map(o=>({instanceId:i.instanceId,model:o.id,provider:i.displayName}))),
     channels: () => deps.telegram()?.channels() ?? [],
-    liveNotice:(key,mandate,text)=>deps.telegram()?.liveNotice(key,mandate,text),
+    liveNotice:(key,mandate,text,agent)=>deps.telegram()?.liveNotice(key,mandate,text,agent),
     notify: (channel,key,ref,line)=>deps.telegram()?.mandateNotice(channel,key,ref,line),
     async infer(agent,selection,input,work) {
       const bot=store.bot(agent), instance=registry.get(selection.instanceId);

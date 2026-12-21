@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Mandate, Work } from "../../shared/agency.ts";
+import { investmentDestination, type Mandate, type Work } from "../../shared/agency.ts";
 import { componentChecks, type ComponentCheck, type RepairChange } from "../../shared/telegram.ts";
 import type { Host } from "./host.ts";
 import { current, type Ledger } from "./ledger.ts";
@@ -50,7 +50,7 @@ export async function checkComponent(host:Host,m:Mandate,w:Work,c:RepairChange,l
       return {ok,reading,summary:ok?"隔离 Python 已完成 qtmath 计算 · "+reading.version:"Python 隔离运行未恢复"};
     }
     case "memory": return host.checkMemory?.(m)??absent;
-    case "telegram": return host.repairHost?.()?.checkDelivery?.(since,parent.replyTo??profile.delivery)??absent;
+    case "telegram": return host.repairHost?.()?.checkDelivery?.(since,investmentDestination(host.channels(),profile.agent,parent.replyTo??profile.delivery))??absent;
     case "inference": return host.checkExecution?.(profile.agent,source,since,parent.override)??absent;
     case "cli": {
       const job=m.work.findLast(a=>a.parent===parent.id && a.stage==="cli" && c.refs.includes(a.id));

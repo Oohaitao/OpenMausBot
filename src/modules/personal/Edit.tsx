@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
-import { sources,styles,styleNames,type InvestmentStyle } from "../../../shared/agency";
+import { investmentDestination,sources,styles,styleNames,type InvestmentStyle } from "../../../shared/agency";
 import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, labels, PageList } from "./common";
@@ -125,7 +125,12 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
   save:(data:{profile:Profile;domain:Domain;once:boolean;override?:ModelSelection;text:string})=>Promise<void>}) {
   const prev=m?.revisions.at(-1)?.profile??draft?.existing?.current.profile;
   const evidence=draft?.evidenceProducts?.length;
-  const [profile,set]=useState<Profile>(prev??{agent:investmentAgent(desk),goal:draft?.goal??"",constraints:"",timezone:"Asia/Singapore",memory:true});
+  const owner=investmentAgent(desk);
+  const channels=desk.channels.filter(c=>investmentDestination(desk.channels,owner,c)===c);
+  const [profile,set]=useState<Profile>(()=>prev?{...prev,delivery:investmentDestination(desk.channels,prev.agent,prev.delivery)}:{
+    agent:owner,goal:draft?.goal??"",constraints:"",timezone:"Asia/Singapore",memory:true,
+    delivery:channels.find(c=>c.investmentAgent===owner),
+  });
   const [single,setSingle]=useState(!!once);
   const [text,note]=useState(once?draft?.goal??"":"");
   const [override,select]=useState<ModelSelection>();
@@ -141,7 +146,7 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         {profile.assessmentScope==="BINANCE_UM" && <small>仅供局部观察。现货及币本位风险不计为零，涉及全账户总敞口时请选择全账户。</small>}
   </>;
   const personal=(profile.agent===desk.defaults?.agent?desk.defaults?.model:undefined) ?? agent?.model;
-  const index=desk.channels.findIndex(c=>c.account===profile.delivery?.account && c.chat===profile.delivery.chat && c.topic===profile.delivery.topic);
+  const index=channels.findIndex(c=>c.account===profile.delivery?.account && c.chat===profile.delivery.chat && c.topic===profile.delivery.topic);
   return <form onSubmit={e=>{
     e.preventDefault();
     void save({profile:{...profile,goal:profile.goal.trim(),market,due:single?undefined:profile.due},domain:"investment",once:single,override,text:text.trim()});
@@ -184,9 +189,9 @@ export function Edit({desk,m,once,save,busy,draft}:{draft?:{goal?:string;domain?
         {([["due","最迟检查"],["until","委托结束"],["quietUntil","普通提醒延至"]] as const).filter(([k])=>!single || k!=="due").map(([k,label])=>
           <label key={k}>{label}<input type="datetime-local" value={localDate(profile[k])} onChange={e=>patch({[k]:parseDate(e.target.value)})}/></label>)}
         {profile.delivery && index<0 && <p role="alert">原 Telegram 目标当前不可用。请选择其他会话，或切换为仅 Web 查看。</p>}
-        <label>接收简报<select value={profile.delivery && index<0?-2:index} onChange={e=>patch({delivery:desk.channels[Number(e.target.value)]})}>
+        <label>接收简报<select value={profile.delivery && index<0?-2:index} onChange={e=>patch({delivery:channels[Number(e.target.value)]})}>
           {profile.delivery && index<0 && <option value={-2} disabled>原会话不可用</option>}
-          <option value={-1}>仅 Web 查看</option>{desk.channels.map((c,i)=><option key={i} value={i}>{c.chat>0?"Telegram 私聊":c.title}</option>)}</select></label>
+          <option value={-1}>仅 Web 查看</option>{channels.map((c,i)=><option key={i} value={i}>{c.title}</option>)}</select></label>
         <label className="om-check"><input type="checkbox" checked={profile.memory} onChange={e=>patch({memory:e.target.checked})}/>
           使用 GBrain 经验，保存新经验和研究技能</label>
       </details>

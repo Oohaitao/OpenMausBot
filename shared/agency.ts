@@ -18,7 +18,20 @@ export type MarketContext = {
 export type Product = { id: string; series?: string; multiplier?: number; market: string; kind: string; venue: string; symbol: string; currency: string; base?: string | null; underlying?: string };
 export type Pool = { id: string; markets: string[]; bound: boolean; venue?: string; accounts: { id: number; market: string; mode: string }[] };
 export type Catalog = { pools: Pool[]; products: Product[]; collection_products?: string[] | null };
-export type Topic = { account: number; chat: number; topic?: number; title: string };
+export type Topic = { account: number; chat: number; topic?: number; title: string; investmentAgent?:string; manager?:number };
+
+// Only the same owner's private manager chat can hand its investment briefings
+// to the dedicated bot. Keep web-only, groups, explicit topics and old receipts intact.
+export function investmentDestination(channels:Topic[],agent:string,destination?:Topic) {
+  if(!destination || destination.chat<=0 || destination.topic!=null)return destination;
+  return channels.find(c=>c.investmentAgent===agent && c.chat===destination.chat && c.topic==null &&
+    (c.account===destination.account || c.manager===destination.account))??destination;
+}
+export function investmentHistory(destination:Topic|undefined,channel:Topic) {
+  return !!destination && destination.chat===channel.chat && destination.topic===channel.topic &&
+    (destination.account===channel.account || channel.chat>0 && channel.topic==null &&
+      !!channel.investmentAgent && destination.account===channel.manager);
+}
 export const styles = ["steady","balanced","aggressive"] as const;
 export type InvestmentStyle = typeof styles[number];
 export const styleNames = {steady:"稳健", balanced:"平衡", aggressive:"激进"} as const;

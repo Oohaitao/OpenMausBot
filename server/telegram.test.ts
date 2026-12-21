@@ -24,6 +24,71 @@ it("recognizes a turn that failed before its first word, without retrying a fail
   expect(telegramRequest(path).failed).toBe(false);
 });
 
+it("binds the investment bot to its owner, receives direct follow-ups and keeps emergency alerts with the chief",async()=>{
+  const home=mkdtempSync(join(tmpdir(),"omb-investor-"));
+  vi.resetModules();
+  vi.stubEnv("HOME",home);vi.stubEnv("USERPROFILE",home);vi.stubEnv("OMB_DATA_DIR",home);
+  const {Store}=await import("./store.ts");
+  const {createTelegramHost}=await import("./host/telegram-host.ts");
+  const {telegramStore}=await import("./telegram-store.ts");
+  const {closeMessageDb}=await import("./message-db.ts");
+  const store=new Store(()=>({instanceId:"fixture",model:"local"}));
+  const create=(name:string)=>store.createBot({name},{seedMessages:false});
+  const chief=create("大总管"),investor=create("投资负责人"),other=create("情报负责人");
+  store.setChiefOfStaff(chief.id);
+  const owner=42,manager=1234500,member=manager+1;
+  const accounts=[chief,investor,other].map((bot,i)=>({
+    id:manager+i,agentId:bot.id,ownerId:owner,enabled:true,offset:0,since:0,username:"bot"+i,
+    managedBy:i?manager:undefined,web:"https://test.invalid",token:(manager+i)+":"+"a".repeat(35),
+    chats:i===1?[]:[{chatId:owner,title:"本人",group:false,since:0,target:{agentId:bot.id,threadId:bot.threadId}}],
+    deliveries:[],
+  }));
+  telegramStore(home).save(accounts);
+  const sent:{bot:number;text:string}[]=[];
+  const mandate=vi.fn(async(_input:import("./agency/index.ts").Incoming)=>({text:"已定位原件",reference:"m/v"}));
+  const send=vi.fn();
+  const inbound=(id:number,text:string,user=owner)=>({update_id:id,message:{message_id:id,text,date:Math.floor(Date.now()/1000),
+    from:{id:user,first_name:"User",is_bot:false},chat:{id:user,type:"private"}}});
+  let reply!:(r:Response)=>void;
+  const ok=(result:unknown)=>Response.json({ok:true,result});
+  const host=createTelegramHost({dataDir:home,store,available:()=>true,owner:()=>true,claim:()=>()=>{},userName:()=>"me",
+    busy:()=>false,stop:vi.fn(),model:vi.fn(),retry:vi.fn(),room:{send:vi.fn(),stop:vi.fn()},mandate,send,
+    async request(url,init){
+      const method=String(url).split("/").at(-1),a=accounts.find(c=>String(url).includes(c.token))!;
+      const body=JSON.parse(String(init?.body));
+      if(method==="getMe")return ok({id:a.id,username:a.username,first_name:"Test",is_bot:true});
+      if(method==="getWebhookInfo")return ok({url:""});
+      if(method==="getUpdates"){
+        if(a.id===member && !body.offset)return ok([inbound(1,"/start",77),inbound(2,"/start")]);
+        return new Promise<Response>((resolve,reject)=>{
+          if(a.id===member)reply=resolve;
+          init?.signal?.addEventListener("abort",()=>reject(new Error("stop")));
+        });
+      }
+      if(method!=="sendMessage" || body.chat_id!==owner)throw new Error("wrong endpoint");
+      sent.push({bot:a.id,text:body.text});
+      return ok({message_id:sent.length+20});
+    }});
+  try {
+    host.start();
+    await vi.waitFor(()=>expect(sent[0]).toEqual({bot:member,text:expect.stringContaining("我是投资负责人")}));
+    const target=host.channels().find(c=>c.investmentAgent===investor.id)!;
+    expect(target).toMatchObject({account:member,manager,chat:owner});
+    expect(host.channels().length).toBe(2);
+    expect(host.mandateNotice(target,"mandate-v","m/v","投资简报")?.status).toBe("pending");
+    await vi.waitFor(()=>expect(sent[1]).toMatchObject({bot:member,text:"投资简报"}),{timeout:3000});
+    const msg=inbound(3,"为什么");
+    reply(ok([{...msg,message:{...msg.message,reply_to_message:{message_id:22,text:"投资简报"}}},inbound(4,"交易名单")]));
+    await vi.waitFor(()=>expect(mandate).toHaveBeenCalledTimes(2));
+    expect(mandate.mock.calls[0][0]).toMatchObject({channel:target,reference:"m/v",text:"为什么"});
+    expect(mandate.mock.calls[1][0]).toMatchObject({channel:target,text:"投资 交易名单"});
+    expect(send).not.toHaveBeenCalled();
+    expect(host.liveNotice("live-normal","m","成交摘要",investor.id)?.channel).toEqual(target);
+    expect(host.liveNotice("live-emergency","m","熔断")?.channel?.account).toBe(manager);
+    await vi.waitFor(()=>expect(sent.some(r=>r.bot===manager && r.text==="熔断")).toBe(true));
+  } finally {host.stop();closeMessageDb();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true});}
+},10000);
+
 it("keeps one thread after replay, ignores strangers and retries a delivery without running the assistant again", async () => {
   const home = mkdtempSync(join(tmpdir(), "omb-telegram-"));
   vi.resetModules();

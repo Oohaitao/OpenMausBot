@@ -97,7 +97,8 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
       if(!m || m.owner!==owner || current(m).profile.market?.pool!==e.pool)continue;
       const w=m.work.find(x=>x.id===e.work), v=m.views.find(x=>x.work===e.work);
       const key="live-"+owner+"-"+e.id;
-      const notice=host.liveNotice?.(key,m.id,brief(e));
+      const emergency=e.result.status==="TRIPPED";
+      const notice=emergency?host.liveNotice?.(key,m.id,brief(e)):host.liveNotice?.(key,m.id,brief(e),current(m).profile.agent);
       if(!w || !v)continue;
       if(!v.executions?.some(x=>x.event===e.id)){
         const fillKey=(o:Execution["orders"][number])=>o.symbol+":"+(o.stopFill?.order??o.order);
@@ -109,7 +110,8 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
       }
       if(notice?.status==="sent"){
         if(!m.receipts.some(r=>r.kind==="message" && r.ref===key && r.status==="sent")){
-          receipt(m,w,{kind:"message",action:"大总管私聊交易简报",status:"sent",ref:key,message:notice.message});
+          receipt(m,w,{kind:"message",action:emergency?"大总管紧急告警":"投资成交与执行简报",
+            status:"sent",ref:key,message:notice.message,channel:notice.channel});
           ledger.save(m);
         }
         acknowledge.push(e.id);

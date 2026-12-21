@@ -57,8 +57,17 @@ export function createTelegramHost(deps: TelegramTasks & {
     return !!bot && !bot.hidden && !bot.movedTo && !bot.home && !!task && !task.archivedAt && !task.outside && !task.professionalTask;
   }
 
+  function investmentAccount(account:Account) {
+    if(!account.managedBy || !account.ownerId)return false;
+    const agent=deps.store.bot(account.agentId);
+    return !!agent && !agent.hidden && !agent.movedTo && !agent.home && agent.name==="投资负责人" &&
+      accounts.some(a=>a.id===account.managedBy && a.ownerId===account.ownerId && !a.managedBy && deps.store.bot(a.agentId)?.chiefOfStaff);
+  }
+
   function canTrade(account: Account, chat: Account["chats"][number]) {
-    if (!account.enabled || !account.ownerId || account.managedBy || running.get(account)?.blocked.has(chat.chatId)) return false;
+    if (!account.enabled || !account.ownerId || running.get(account)?.blocked.has(chat.chatId)) return false;
+    if(account.managedBy)return investmentAccount(account) && !chat.group && !chat.topicId && chat.chatId===account.ownerId &&
+      chat.target?.agentId===account.agentId;
     return chat.group ? !!chat.trade || valid(chat) : chat.chatId === account.ownerId;
   }
 
@@ -69,7 +78,7 @@ export function createTelegramHost(deps: TelegramTasks & {
       return live && (live.state === "online" || live.state === "retrying") ? live.api : undefined;
     },
   });
-  const inbox = telegramInbox(deps, accounts, out, save, canTrade);
+  const inbox = telegramInbox(deps, accounts, out, save, canTrade, channelOf);
 
   function pause(account: Account) {
     running.get(account)?.abort.abort();
@@ -296,10 +305,16 @@ export function createTelegramHost(deps: TelegramTasks & {
     return deps.available() && accounts.some(a => a.enabled && a.ownerId &&
       a.chats.some(c => c.notify && c.target?.threadId === threadId));
   }
+  function channelOf(a:Account,c:Account["chats"][number]):Topic {
+    const direct=!c.group && investmentAccount(a);
+    return {account:a.id,chat:c.chatId,topic:c.topicId,
+      title:c.group?c.title:(deps.store.bot(a.agentId)?.name??a.username)+" · Telegram 私聊",
+      ...(direct?{investmentAgent:a.agentId,manager:a.managedBy}:{})};
+  }
   function channels(): Topic[] {
     return accounts.flatMap(a=>
       a.chats.filter(c=>canTrade(a,c))
-        .map(c=>({account:a.id,chat:c.chatId,topic:c.topicId,title:c.title})));
+        .map(c=>channelOf(a,c)));
   }
   function mandateNotice(topic:Topic,key:string,ref:string,line?:string) {
     const a=accounts.find(item=>item.id===topic.account && item.enabled && item.ownerId);
@@ -316,21 +331,28 @@ export function createTelegramHost(deps: TelegramTasks & {
     }
     return delivery && {status:delivery.status,message:delivery.telegramId};
   }
-  function liveNotice(key:string,mandate:string,text:string) {
+  function liveNotice(key:string,mandate:string,text:string,agent?:string) {
     const {chief}=repairHost.team();
-    const account=accounts.find(a=>chief && !a.managedBy && a.enabled && a.ownerId && a.agentId===chief);
-    const chat=account?.chats.find(c=>!c.group && !c.topicId && c.chatId===account.ownerId);
+    const manager=accounts.find(a=>chief && !a.managedBy && a.enabled && a.ownerId && a.agentId===chief);
+    if(!manager)return;
+    const investor=agent && accounts.find(a=>a.managedBy===manager.id && a.agentId===agent &&
+      a.chats.some(c=>canTrade(a,c)));
+    // Keep an in-flight receipt on its first sender even if the owner connects another bot.
+    const prior=accounts.find(a=>a.ownerId===manager.ownerId && a.deliveries.some(row=>row.messageId===key && row.chatId===a.ownerId));
+    const account=prior || investor || manager;
+    const chat=account.chats.find(c=>!c.group && !c.topicId && c.chatId===account.ownerId);
     if(!account || !chat || storageError)return;
     let row=account.deliveries.findLast(d=>d.messageId===key && sameTelegramChat(d,chat));
     if(!row){
       const link=new URL("/trade",account.web);
       link.hash=mandate;
-      const buttons:import("../telegram-api.ts").TelegramButtons=[[{text:"暂停实盘",callback_data:"live:pause"}]];
+      const buttons:import("../telegram-api.ts").TelegramButtons=account===manager?
+        [[{text:"暂停实盘",callback_data:"live:pause"}]]:[[{text:"联系大总管暂停实盘",url:"https://t.me/"+manager.username}]];
       if(link.protocol==="https:")buttons.push([{text:"查看账本",url:link.href}]);
       row=out.note(account,chat,key,text,buttons);
       if(row){row.recordRef="live/"+mandate;row.threadId="";save();}
     }
-    return row && {status:row.status,message:row.telegramId};
+    return row && {status:row.status,message:row.telegramId,channel:channelOf(account,chat)};
   }
   const repairHost: RepairHost = {
     team() {

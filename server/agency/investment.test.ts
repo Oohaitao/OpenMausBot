@@ -16,6 +16,35 @@ const active=()=>({
   receipts:[],knowledge:[],revisions:[{version:1,profile:{memory:true,market:{pool:"one"}}}],
 }) as unknown as Mandate;
 
+it("routes scheduled private investment decisions once and pins the sender across subsequent receipt checks",async()=>{
+  const {runner}=await import("./runner.ts");
+  const {investmentDestination,investmentHistory}=await import("../../shared/agency.ts");
+  const m=active(),manager={account:1,chat:31,title:"大总管"};
+  const contact={account:2,chat:31,title:"投资负责人",investmentAgent:"investor",manager:1};
+  const p=m.revisions[0].profile;
+  p.agent="investor";p.delivery=manager;
+  m.views[0].claim="观察";m.views[0].next={kind:"none",reason:"待复核"};
+  m.delivery={view:"v",state:"scheduled",id:"mandate-v",at:0,channel:manager};
+  const notify=vi.fn<Host["notify"]>().mockReturnValueOnce({status:"pending"}).mockReturnValue({status:"sent",message:17});
+  const channels=vi.fn(()=>[manager,contact]);
+  const runtime=runner({save:vi.fn()} as never,{available:()=>true,notify,channels} as never,{} as never,{} as never);
+  runtime.deliver(m);
+  expect(notify.mock.calls[0]).toEqual([contact,"mandate-v","a/v",expect.stringContaining("投资观察")]);
+  channels.mockReturnValue([manager]);
+  runtime.deliver(m);runtime.deliver(m);
+  expect(notify.mock.calls[1]).toEqual([contact,"mandate-v","a/v",undefined]);
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(m.receipts.at(-1)).toMatchObject({status:"sent",message:17,channel:contact});
+  expect(p.delivery).toBe(manager);
+  expect(investmentHistory(manager,contact)).toBe(true);
+  expect(investmentHistory(contact,manager)).toBe(false);
+  expect(investmentDestination([contact],p.agent,undefined)).toBeUndefined();
+  for(const original of [{...manager,chat:-9,topic:7},{...manager,chat:99},{...manager,account:4}]) {
+    expect(investmentDestination([contact],p.agent,original)).toBe(original);
+    expect(investmentHistory(original,contact)).toBe(false);
+  }
+});
+
 it("only an active current formal work item can reach dispatch",()=>{
   const m=active(),w=m.work[0];
   expect(formalWork(m,w)).toBe(true);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assetKey } from "../../shared/investment-scope.ts";
-import { disciplines, sources, type Catalog, type Mandate, type MarketContext, type Topic } from "../../shared/agency.ts";
+import { disciplines, investmentHistory, sources, type Catalog, type Mandate, type MarketContext, type Topic } from "../../shared/agency.ts";
 import { normalize, periods, productCodes, symbolText, typoHint } from "./telegram-quote.ts";
 import type { Host } from "./host.ts";
 import { current, type Ledger } from "./ledger.ts";
@@ -64,7 +64,7 @@ function investmentScope(goal:string, products:Catalog["products"]) {
 }
 
 function inConversation(m:Mandate,channel:Topic) {
-  const same=(topic?:Topic)=>topic?.account===channel.account && topic.chat===channel.chat && topic.topic===channel.topic;
+  const same=(topic?:Topic)=>investmentHistory(topic,channel);
   return same(current(m).profile.delivery) || m.receipts.some(r=>r.kind==="message" && r.status==="sent" && same(r.channel));
 }
 

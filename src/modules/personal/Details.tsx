@@ -1,7 +1,7 @@
 import { riskLabel } from "../../../shared/agency";
 import { useState,useEffect } from "react";
 import { ArrowLeft, Paperclip, Send, SlidersHorizontal } from "lucide-react";
-import { currentDecision } from "../../../shared/agency";
+import { currentDecision, investmentDestination } from "../../../shared/agency";
 import type { Desk, Mandate, Product, Report } from "../../../shared/agency";
 import { detailHref, domains, PageList, Raw, stamp, state, subject, verdicts } from "./common";
 import { DecisionPath, evidenceName, MarketEvidence, OutcomeDetails, Receipts, Research, useName, useProvided } from "./Evidence";
@@ -38,6 +38,8 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
   const works=selected?m.work.filter(w=>w.id===selected):m.work.toReversed();
   const provided=useProvided(m,v);
   const owner=desk.agents.find(a=>a.id===p.agent);
+  const delivery=investmentDestination(desk.channels,p.agent,p.delivery);
+  const recipient=desk.channels.find(c=>delivery && c.account===delivery.account && c.chat===delivery.chat && c.topic===delivery.topic);
   const configured=(desk.defaults?.agent===p.agent?desk.defaults.model:undefined)??owner?.model;
   const tabs:Record<string,string>={report:"判断与证据",work:"研究与执行",versions:"版本与记忆"};
   const target=params.get("tab")??"report";
@@ -126,8 +128,7 @@ export function Details({m,viewId,busy,edit,act,desk,route}:{route:string;desk:D
           {p.market && <p>默认核算 · {p.assessmentScope==="BINANCE_UM"?"仅币安 U 本位合约":"全账户"}</p>}
           {p.reserve!=null && <p>最低现金比例 · {Number((p.reserve*100).toFixed(4))}%</p>}
           {p.reserveUsd!=null && <p>预留 · {p.reserveUsd} USD</p>}
-          <p>{!p.delivery?"仅 Web 查看":desk.channels.some(c=>c.chat===p.delivery!.chat && c.topic===p.delivery!.topic && c.account===p.delivery!.account)?
-            p.delivery.chat>0?"Telegram 私聊":p.delivery.title:"Telegram 目标不可用，请在修订委托中更换。"}</p>
+          <p>{!delivery?"仅 Web 查看":recipient?.title??"Telegram 目标不可用，请在修订委托中更换。"}</p>
           {p.quietUntil && <p>普通提醒延至 {stamp(p.quietUntil)}</p>}
           <Raw value={revision} title="查看完整范围"/></div>
       </aside></div>}

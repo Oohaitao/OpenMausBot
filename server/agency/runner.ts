@@ -1,4 +1,4 @@
-import { canRun, type Delivery } from "../../shared/agency.ts";
+import { canRun, investmentDestination, type Delivery } from "../../shared/agency.ts";
 import type { Mandate, MarketHit, Observation, Report, Work } from "../../shared/agency.ts";
 import { digest, householdReserve, noticeTime } from "../life/commitments.ts";
 import type { Host } from "./host.ts";
@@ -197,6 +197,10 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
     const v=m.views.find(v=>v.id===d.view)!;
     const w=m.work.find(row=>row.id===v.work)!;
     const reference=m.id+"/"+v.id;
+    // Resolve only before the first send. A pending delivery belongs to
+    // its original bot, including after a restart or a new binding.
+    if(d.state==="scheduled" && m.domain==="investment" && d.channel.chat>0)
+      d.channel=investmentDestination(host.channels(),current(m).profile.agent,d.channel)!;
     const result=host.notify(d.channel,d.id,reference,d.state==="scheduled"?digest(m,v,d.channel.chat<0):undefined);
     const status=result?.status ?? "unknown";
     if (status===d.state) return;

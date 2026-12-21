@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { canRun, isOneOffQuestion, riskLabel, styles } from "../../shared/agency.ts";
+import { canRun, investmentDestination, investmentHistory, isOneOffQuestion, riskLabel, styles } from "../../shared/agency.ts";
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Catalog, Domain, Mandate, Profile, Report, Topic } from "../../shared/agency.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
@@ -43,8 +43,8 @@ function visibleDecision(m: Mandate, v: Report, channel: Topic) {
   const work=m.work.find(w => w.id === v.work);
   const recipient = work?.replyTo ?? (isOneOffQuestion(work)?undefined:
     m.revisions.find(r => r.version === v.revision)?.profile.delivery);
-  return sameTopic(recipient, channel) || m.receipts.some(r => r.kind === "message" &&
-    r.ref === v.id && r.status === "sent" && sameTopic(r.channel, channel));
+  return investmentHistory(recipient, channel) || m.receipts.some(r => r.kind === "message" &&
+    r.ref === v.id && r.status === "sent" && investmentHistory(r.channel, channel));
 }
 
 const decisionClock = new Intl.DateTimeFormat("zh-CN", {
@@ -132,9 +132,17 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     const team=host.agents();
     const agents=trading?team.filter(a=>saved?saved.agent===a.id:a.name==="投资负责人"):team;
     const collaborators=trading?team.filter(a=>!agents.includes(a)):undefined;
+    const channels=host.channels();
+    const summaries=(trading?investments():list()).map(ledger.summary);
+    for(const row of summaries){
+      const p=row.current.profile;
+      if(row.domain!=="investment" || !p.delivery)continue;
+      const delivery=investmentDestination(channels,p.agent,p.delivery);
+      if(delivery!==p.delivery)row.current={...row.current,profile:{...p,delivery}};
+    }
     return {agents,collaborators,models:host.models(),
-      channels:host.channels(),defaults:saved,settingsError:settingsProblem,
-    memory:knowledge.state(),mandates:(trading?investments():list()).map(ledger.summary)};
+      channels,defaults:saved,settingsError:settingsProblem,
+      memory:knowledge.state(),mandates:summaries};
   };
   async function checkScope(scope?:Profile["market"]) {
     if (!scope) return;
@@ -362,8 +370,11 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       return {text:"全部资金池实盘已暂停 · 本次关闭 "+result.paused.length+" 个。现有仓位和保护单保留。"};
     }
     const sentHere=(r:Mandate["receipts"][number])=>r.kind==="message" && r.status==="sent" && sameTopic(r.channel,channel);
-    const refs=investments().filter(m=>sameTopic(current(m).profile.delivery,channel) ||
-      m.work.some(w=>sameTopic(w.replyTo,channel)) || m.receipts.some(sentHere));
+    // The owner's new investment bot can read the prior private history.
+    // Numeric message IDs remain strictly scoped to the actual sending bot.
+    const refs=investments().filter(m=>investmentHistory(current(m).profile.delivery,channel) ||
+      m.work.some(w=>investmentHistory(w.replyTo,channel)) || m.receipts.some(r=>r.kind==="message" &&
+        r.status==="sent" && investmentHistory(r.channel,channel)));
     const records=text.match(/^\/records(?:@\w+)?(?:\s+([\s\S]*))?$/i);
     if(records)return {text:recentDecisions(refs,channel,records[1]?.trim()??"")};
     const listText=()=>refs.slice(0,10).map(m=>"/case "+m.id.slice(0,8)+" · "+
@@ -422,7 +433,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       const rows=(m?[m]:refs).flatMap(entry=>(entry.topics??[]).filter(t=>{
         const w=entry.work.find(row=>row.id===t.work);
         const origin=w?.replyTo??entry.revisions.find(c=>c.version===w?.revision)?.profile.delivery;
-        return (sameTopic(origin,channel) || entry.views.some(x=>x.work===t.work && visibleDecision(entry,x,channel))) &&
+        return (investmentHistory(origin,channel) || entry.views.some(x=>x.work===t.work && visibleDecision(entry,x,channel))) &&
           (term?[t.asset,t.question,t.id].join(" ").toUpperCase().includes(term):t.status!=="closed" && entry.status!=="closed");
       }).map(t=>({entry,t}))).sort((a,b)=>b.t.updated-a.t.updated);
       if(!rows.length)return {text:"本会话没有匹配的课题。"+(listProblem?"交易名单暂不可读。":ids.length?"当前范围 · "+ids.join("、"):"当前由负责人自主选题。")};
