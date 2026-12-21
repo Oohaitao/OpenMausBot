@@ -66,14 +66,14 @@ def flow_summaries(connection,repository,symbols,cutoff):
     """),{'source':repository.source,'symbols':symbols,'start':start*1000,'end':cutoff*1000}).mappings().all()
     try:
         assets=repository.client.query("""
-            SELECT symbol,count(open_interest) AS oi_count,
+            SELECT symbol,count(open_interest) AS oi_count,uniqExact(source) AS source_count,
               argMin(open_interest,ts) AS first_oi,argMax(open_interest,ts) AS last_oi,
               argMax(funding_rate,ts) AS funding_rate
             FROM market_asset_metrics FINAL
-            WHERE source={source:String} AND symbol IN {symbols:Array(String)}
+            WHERE symbol IN {symbols:Array(String)}
               AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
             GROUP BY symbol
-        """,parameters={'source':repository.source,'symbols':symbols,'start':start,'end':cutoff}).named_results()
+        """,parameters={'symbols':symbols,'start':start,'end':cutoff}).named_results()
         metrics={row['symbol']:row for row in assets}
     except ClickHouseError:
         metrics={}
@@ -95,7 +95,7 @@ def flow_summaries(connection,repository,symbols,cutoff):
                         latest_trade_timestamp=row['latest_trade_timestamp']//1000)
         asset=metrics.get(symbol,{})
         first,last=asset.get('first_oi'),asset.get('last_oi')
-        if asset.get('oi_count',0)>=2 and finite(first) and first>0 and finite(last):
+        if asset.get('source_count',1)==1 and asset.get('oi_count',0)>=2 and finite(first) and first>0 and finite(last):
             item['open_interest_change_pct']=(last/first-1)*100
         if finite(asset.get('funding_rate')):
             item['funding_rate_pct']=asset['funding_rate']*100
@@ -158,8 +158,6 @@ def chart_workspace(symbol: str, period: str, source: str, end_time: int | None 
     window_start = cutoff - min(width * 501, 30 * 86400)
     rows = repository.read_1m(symbol, window_start, cutoff)
     bars = [bar for bar in aggregate_minutes(rows, period, cutoff) if bar['complete'] and bar['closed']][-500:]
-    for bar in bars:
-        bar['source'] = repository.source
     # Indicators are aligned to these exact complete bars, not an independently
     # filtered array. Warmup values are omitted by the chart renderer.
     names = ['EMA7', 'EMA25', 'EMA99', 'BOLL', 'RSI14', 'MACD', 'ATR14']
@@ -201,7 +199,7 @@ def chart_workspace(symbol: str, period: str, source: str, end_time: int | None 
         cvd.append({'time': ts, 'value': cumulative})
     # Independent database observations for the live dashboard; no model output
     # or frozen decision snapshot is used as a substitute for current metrics.
-    metrics = {'source': repository.source, 'as_of': observed_cutoff, 'cvd': None, 'openInterest': None, 'funding': None,
+    metrics = {'source': bars[-1].get('source',repository.source) if bars else None, 'as_of': observed_cutoff, 'cvd': None, 'openInterest': None, 'funding': None,
                'markPrice': None, 'oraclePrice': None,
                'taker_buy_notional': None, 'taker_sell_notional': None, 'orderbook': None, 'large_orders': None,
                'cvd_observed_at': None, 'asset_observed_at': None, 'cvd_history': [], 'oi_history': []}
@@ -217,18 +215,18 @@ def chart_workspace(symbol: str, period: str, source: str, end_time: int | None 
     current_flow = next((r for r in metrics['cvd_history'] if r['time']==current_bucket), None)
     if current_flow:
         scoped = buckets[current_bucket].values()
-        metrics.update(cvd=current_flow['value'], cvd_observed_at=current_bucket + width,
+        metrics.update(cvd_sources=sorted({row['source'] for row in scoped}), cvd=current_flow['value'], cvd_observed_at=current_bucket + width,
                        taker_buy_notional=sum(row['taker_buy_notional'] for row in scoped),
                        taker_sell_notional=sum(row['taker_sell_notional'] for row in scoped))
     try:
         assets = repository.recent_records('market_asset_metrics',symbol,observed_cutoff-900,observed_cutoff,limit=1000)
         assets = [r for r in assets if observed_cutoff-900 <= utc_seconds(r['ts']) < observed_cutoff]
         assets.sort(key=lambda row:utc_seconds(row['ts']))
-        metrics['oi_history'] = [{'time':utc_seconds(r['ts']),'value':r['open_interest']}
+        metrics['oi_history'] = [{'time':utc_seconds(r['ts']),'value':r['open_interest'],'source':r['source']}
                                  for r in assets if finite(r.get('open_interest'))][-16:]
         asset = assets[-1] if assets else None
         if asset and observed_cutoff-utc_seconds(asset['ts']) <= 300:
-            metrics.update(asset_observed_at=utc_seconds(asset['ts']),
+            metrics.update(asset_source=asset['source'],asset_observed_at=utc_seconds(asset['ts']),
                 openInterest=asset.get('open_interest') if finite(asset.get('open_interest')) else None,
                 funding=asset.get('funding_rate') if finite(asset.get('funding_rate')) else None,
                 markPrice=asset.get('mark_price') if finite(asset.get('mark_price')) else None,
@@ -242,7 +240,7 @@ def chart_workspace(symbol: str, period: str, source: str, end_time: int | None 
                      and utc_seconds(row['last_observed_at']) <= observed_cutoff), None)
         if book:
             metrics['orderbook'] = {
-                'observed_at': utc_seconds(book['last_observed_at']), 'sample_count': book['sample_count'],
+                'source':book['source'], 'observed_at': utc_seconds(book['last_observed_at']), 'sample_count': book['sample_count'],
                 **{key: book[key] if finite(book[key]) else None for key in
                    ('best_bid_avg', 'best_ask_avg', 'spread_avg', 'bid_depth_avg', 'ask_depth_avg', 'imbalance_avg')},
             }

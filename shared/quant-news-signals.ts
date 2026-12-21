@@ -71,7 +71,7 @@ export interface QuantSignalDefinition {
   description: string | null;
   trigger_condition: Record<string, unknown>;
   enabled: boolean;
-  exchange: QuantSignalVenue;
+  exchange: QuantSignalVenue | "crypto";
 }
 
 export interface QuantSignalPool {
@@ -79,14 +79,15 @@ export interface QuantSignalPool {
   pool_name: string;
   signal_ids: number[];
   symbols: string[];
-  logic: "AND" | "OR";
+  logic: "AND" | "OR" | "MOMENTUM";
   enabled: boolean;
-  exchange: QuantSignalVenue;
+  exchange: QuantSignalVenue | "crypto";
   source_type: string;
   source_config?: { addresses?: string[]; event_types?: string[] };
 }
 
 export interface QuantSignalCatalog {
+  primary_source?: QuantSignalVenue | null;
   writer?: "ready" | "read_only" | "unknown" | "unconfigured";
   signals: QuantSignalDefinition[];
   pools: QuantSignalPool[];
@@ -96,7 +97,7 @@ export interface QuantSignalCatalog {
 export interface QuantSignalEvent {
   id: number;
   symbol: string;
-  exchange: QuantSignalVenue | null;
+  exchange: QuantSignalVenue | "crypto" | null;
   signal_name: string | null;
   pool_name: string | null;
   trigger_value: Record<string, unknown> | null;
@@ -105,6 +106,7 @@ export interface QuantSignalEvent {
 }
 
 export interface QuantSignalState {
+  symbols?: string[];
   observed_at: number | null;
   states: Record<string, {
     signal_id?: number;

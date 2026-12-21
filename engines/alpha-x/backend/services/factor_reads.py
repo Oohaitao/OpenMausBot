@@ -68,7 +68,7 @@ def factor_observations(source, symbol, period, name, cutoff=None):
     width = interval_minutes(period) * 60
     with read_engine().connect() as conn:
         rows = conn.execute(text('''
-            SELECT name, timestamp,
+            SELECT DISTINCT ON (timestamp) name, timestamp, exchange AS source,
                 CASE WHEN observed_at <= :cutoff THEN value END AS value,
                 CASE WHEN reconstructed_at <= :cutoff THEN historical_value END AS historical_value,
                 CASE WHEN reconstructed_at <= :cutoff THEN availability_basis END AS availability_basis,
@@ -76,16 +76,16 @@ def factor_observations(source, symbol, period, name, cutoff=None):
                 CASE WHEN reconstructed_at <= :cutoff THEN reconstructed_at END AS historical_available_at,
                 LEAST(CASE WHEN value IS NOT NULL THEN observed_at END, reconstructed_at) AS available_at
             FROM (
-                SELECT factor_name AS name, timestamp, value, historical_value, availability_basis,
+                SELECT id, exchange, factor_name AS name, timestamp, value, historical_value, availability_basis,
                     CASE WHEN created_at IS NOT NULL THEN GREATEST(timestamp + :width,
                         CAST(FLOOR(EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC')) AS bigint)) END AS observed_at,
                     CASE WHEN historical_value IS NOT NULL AND available_at IS NOT NULL
                         THEN GREATEST(timestamp + :width, available_at) END AS reconstructed_at
                 FROM factor_values
-                WHERE exchange = :source AND symbol = :symbol AND period = :period AND factor_name = :name
+                WHERE exchange IN ('binance','hyperliquid') AND symbol= :symbol AND period = :period AND factor_name = :name
             ) AS history
             WHERE ((observed_at <= :cutoff AND value IS NOT NULL) OR reconstructed_at <= :cutoff)
-            ORDER BY timestamp DESC LIMIT 120
+            ORDER BY timestamp DESC, (observed_at <= :cutoff AND value IS NOT NULL) DESC NULLS LAST, observed_at DESC NULLS LAST, id DESC LIMIT 120
         '''), {'source': source, 'symbol': symbol, 'period': period, 'name': name,
                'width': width, 'cutoff': cutoff}).mappings().all()
     items = []
@@ -102,11 +102,11 @@ def factor_observations(source, symbol, period, name, cutoff=None):
 def factor_effectiveness(source, symbol, period, name, forward_period):
     with read_engine().connect() as conn:
         rows = conn.execute(text('''
-            SELECT calc_date, lookback_days, ic_mean, ic_std, icir, win_rate, decay_half_life, sample_count
+            SELECT DISTINCT ON (calc_date) calc_date, exchange AS source, lookback_days, ic_mean, ic_std, icir, win_rate, decay_half_life, sample_count
             FROM factor_effectiveness
-            WHERE exchange = :source AND symbol = :symbol AND period = :period
+            WHERE exchange IN ('binance','hyperliquid') AND symbol= :symbol AND period = :period
                 AND factor_name = :name AND forward_period = :forward_period
-            ORDER BY calc_date DESC LIMIT 60
+            ORDER BY calc_date DESC,created_at DESC,id DESC LIMIT 60
         '''), {'source': source, 'symbol': symbol, 'period': period, 'name': name,
                'forward_period': forward_period}).mappings().all()
     timeline = [{key: (None if isinstance(value, float) and not math.isfinite(value) else value)
@@ -121,8 +121,8 @@ def effectiveness_windows(source,symbol,period,name):
             SELECT DISTINCT ON (forward_period) forward_period,calc_date,ic_mean,ic_std,icir,
                 win_rate,decay_half_life,sample_count,lookback_days
             FROM factor_effectiveness
-            WHERE exchange=:source AND symbol=:symbol AND period=:period AND factor_name=:name
-            ORDER BY forward_period,calc_date DESC
+            WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period AND factor_name=:name
+            ORDER BY forward_period,calc_date DESC,created_at DESC,id DESC
         """),{'source':source,'symbol':symbol,'period':period,'name':name}).mappings().all()
     items=[{key:None if isinstance(value,float) and not math.isfinite(value) else value
             for key,value in row.items()} for row in rows]
@@ -133,14 +133,16 @@ def computation_status(owner):
     from services.canonical_market.realtime_cache import read_cache
     with read_engine().connect() as conn:
         values=conn.execute(text("""
-            SELECT exchange,period,count(*) AS records,count(value) AS online_records,
+            SELECT 'crypto' AS exchange,period,count(*) AS records,count(value) AS online_records,
                 count(historical_value) AS reconstructed_records,count(DISTINCT symbol) AS symbols,
                 max(timestamp) AS latest_bar,max(created_at) AS latest_write
-            FROM factor_values GROUP BY exchange,period ORDER BY exchange,period
+            FROM (SELECT DISTINCT ON (symbol,period,factor_name,timestamp) symbol,period,timestamp,value,historical_value,created_at
+                  FROM factor_values ORDER BY symbol,period,factor_name,timestamp,(value IS NOT NULL) DESC,created_at DESC,id DESC) v
+            GROUP BY period ORDER BY period
         """)).mappings().all()
         statistics=conn.execute(text("""
-            SELECT exchange,period,count(*) AS records,max(calc_date) AS latest_date
-            FROM factor_effectiveness GROUP BY exchange,period ORDER BY exchange,period
+            SELECT 'crypto' AS exchange,period,count(DISTINCT (symbol,factor_name,forward_period,calc_date)) AS records,max(calc_date) AS latest_date
+            FROM factor_effectiveness GROUP BY period ORDER BY period
         """)).mappings().all()
         catalog=factor_catalog(owner,connection=conn)
     heartbeat=read_cache('quant:worker:factor')
@@ -166,17 +168,17 @@ def top_factor_observations(connection,symbol,source,config,cutoff):
         WITH ranked AS (
             SELECT DISTINCT ON (factor_name) id,factor_name,factor_category,win_rate,ic_mean,icir,
                 sample_count,lookback_days,calc_date,created_at
-            FROM factor_effectiveness WHERE exchange=:source AND symbol=:symbol AND period=:period
+            FROM factor_effectiveness WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period
                 AND forward_period=:forward AND created_at<=to_timestamp(:cutoff) AT TIME ZONE 'UTC'
             ORDER BY factor_name,calc_date DESC,created_at DESC,id DESC
         )
         SELECT r.*,v.id AS factor_value_id,v.value,v.timestamp,v.created_at AS value_created_at
         FROM ranked r JOIN LATERAL (
             SELECT id,value,timestamp,created_at FROM factor_values
-            WHERE exchange=:source AND symbol=:symbol AND period=:period AND factor_name=r.factor_name
+            WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period AND factor_name=r.factor_name
               AND timestamp+:width<=:cutoff AND timestamp+:width>=:cutoff-2*:width
               AND created_at<=to_timestamp(:cutoff) AT TIME ZONE 'UTC' AND value IS NOT NULL
-            ORDER BY timestamp DESC LIMIT 1
+            ORDER BY timestamp DESC,created_at DESC,id DESC LIMIT 1
         ) v ON TRUE WHERE r.win_rate>=0 AND r.win_rate<=1
         ORDER BY r.win_rate DESC,r.sample_count DESC NULLS LAST,r.factor_name
     """),{'source':source,'symbol':symbol,'period':period,'forward':forward,'cutoff':cutoff,'width':width}).mappings()
@@ -202,18 +204,20 @@ def factor_overview(owner,source,symbol,period,forward):
               'cutoff':datetime.now(timezone.utc).date()-timedelta(days=7)}
         values=conn.execute(text("""
             SELECT DISTINCT ON (factor_name) factor_name,value,timestamp,created_at
-            FROM factor_values WHERE exchange=:source AND symbol=:symbol AND period=:period AND value IS NOT NULL
-            ORDER BY factor_name,timestamp DESC
+            FROM factor_values WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period AND value IS NOT NULL
+            ORDER BY factor_name,timestamp DESC,created_at DESC,id DESC
         """),args).mappings().all()
         stats=conn.execute(text("""
             WITH latest AS (
                 SELECT DISTINCT ON (factor_name) factor_name,ic_mean,icir,win_rate,decay_half_life,sample_count,calc_date
-                FROM factor_effectiveness WHERE exchange=:source AND symbol=:symbol AND period=:period AND forward_period=:forward
-                ORDER BY factor_name,calc_date DESC
+                FROM factor_effectiveness WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period AND forward_period=:forward
+                ORDER BY factor_name,calc_date DESC,created_at DESC,id DESC
             ), recent AS (
-                SELECT factor_name,avg(ic_mean) AS ic_7d FROM factor_effectiveness
-                WHERE exchange=:source AND symbol=:symbol AND period=:period AND forward_period=:forward AND calc_date>=:cutoff
-                GROUP BY factor_name
+                SELECT factor_name,avg(ic_mean) AS ic_7d FROM (
+                    SELECT DISTINCT ON (factor_name,calc_date) factor_name,ic_mean FROM factor_effectiveness
+                    WHERE symbol=:symbol AND period=:period AND forward_period=:forward AND calc_date>=:cutoff
+                    ORDER BY factor_name,calc_date,created_at DESC,id DESC
+                ) daily GROUP BY factor_name
             ) SELECT latest.*,recent.ic_7d FROM latest LEFT JOIN recent USING(factor_name)
         """),args).mappings().all()
     by_value={r['factor_name']:dict(r) for r in values}

@@ -63,6 +63,7 @@ export function cancelActive(m: Mandate) {
 export function revise(m: Mandate, profile: Profile, reason: string, now: number) {
   cancelActive(m);
   delete m.scan;
+  m.signalSince=now;
   m.revisions.push({ version: current(m).version + 1, at: now, profile, reason });
 }
 

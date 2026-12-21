@@ -581,12 +581,12 @@ def _public_crypto_reference(client, source, symbol, start, end):
     rows = client.query("""
         SELECT toUnixTimestamp(ts) AS timestamp, close, ts + INTERVAL 1 MINUTE AS observed_at,
                ingested_at AS received_at
-        FROM market_klines_1m
-        WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+        FROM market_klines_1m FINAL
+        WHERE symbol={symbol:String} AND is_closed=1
           AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
           AND ingested_at <= fromUnixTimestamp({end:Int64})
         ORDER BY ts, version DESC LIMIT 1 BY ts
-    """, parameters={'source': source, 'symbol': symbol, 'start': start, 'end': end}).named_results()
+    """, parameters={'symbol': symbol, 'start': start, 'end': end}).named_results()
     return [row for row in rows if _finite(row['close']) and row['close'] > 0]
 
 

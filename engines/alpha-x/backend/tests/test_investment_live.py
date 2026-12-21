@@ -112,6 +112,19 @@ class LiveExecution(unittest.TestCase):
             from investment.authorization import binding
             binding(None, 11, {"bound":False})
 
+    def test_shared_research_close_needs_current_execution_quote_on_a_different_venue(self):
+        from investment.risk import assess
+        snapshot=self.req.snapshot
+        item=snapshot["instruments"][0]
+        item["data"]["bars"][0].update(source="hyperliquid", c=99999)
+        self.assertIn("PRICE_MISSING_OR_STALE",assess(snapshot,self.req)["missing"])
+        at=snapshot["as_of"]
+        item["quote"]=dict(product="BTCUSDT",venue="binance",currency="USDT",source="BINANCE_USD_M",
+                           ticker=dict(t=at,available_at=at,last_price=100))
+        self.assertEqual(D(assess(snapshot,self.req)["adjustments"][0]["price"]),100)
+        item["quote"]["ticker"]["t"]-=121
+        self.assertIn("PRICE_MISSING_OR_STALE",assess(snapshot,self.req)["missing"])
+
     def test_risk_and_quota_reject_without_clipping(self):
         self.enable()
         for field, value, reason in (("stop", None, "LOSS_BOUND_OR_EXIT_MISSING"),

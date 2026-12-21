@@ -58,6 +58,8 @@ def market_regime(symbol, source, end_time=None, *, current_config=False):
     metrics = repository.recent_records('market_asset_metrics', symbol, cutoff - 3600, cutoff, limit=3600)
     before = [row for row in metrics if bucket - 180 <= observed_seconds(row['ts']) <= bucket]
     after = [row for row in metrics if bucket + width - 180 <= observed_seconds(row['ts']) <= bucket + width]
+    if len({r.get('source') for r in before + after}) > 1:
+        return {**incomplete, 'reason': 'Open interest switched venue across the observation window'}
     previous_oi = max(before, key=lambda row: observed_seconds(row['ts']), default={}).get('open_interest')
     current_oi = max(after, key=lambda row: observed_seconds(row['ts']), default={}).get('open_interest')
     if not (buy > 0 and sell > 0 and finite(previous_oi, positive=True) and finite(current_oi, nonnegative=True)):

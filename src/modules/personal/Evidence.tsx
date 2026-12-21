@@ -1,3 +1,4 @@
+import { SignalEvidence } from "./SignalEvidence";
 import { executionReasons, riskLabel } from "../../../shared/agency";
 import { useEffect, useState } from "react";
 import type { Collection, Condition, Desk, Mandate, Observation, Outcome, Receipt, Report, Source, Study, Work } from "../../../shared/agency";
@@ -144,6 +145,10 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
       {work?.researchMode && " · "+state(work.researchMode)}{work?.tradeListRevision!=null && " · 名单第 "+work.tradeListRevision+" 版"}</p>
     <p>提供给负责人 · {materials?.join("、") || (provided===undefined?"正在读取当时输入…":provided===null?"缺少输入原件":"未列出材料")}</p>
     {work?.hit && <p>本次触发 · {hitDetail(work)}</p>}
+    {work?.scanEvents?.map(e=>e.kind==="signal" && e.trigger_value && <div key={e.id}>
+      <strong>唤醒依据 · {e.symbol} · {e.title}</strong> · {stamp(e.available_at*1000)}
+      <SignalEvidence matches={e.trigger_value.signals_triggered} level={e.trigger_value.level} record={e.ref}/>
+    </div>)}
     {work?.revisit && <p>沿用原行情，未重新取价。</p>}
     {studies.map(s=><p key={s.id}><a href={"#lab?kind=studies&row="+s.id}>研究 · {s.question}</a></p>)}
     {researchJobs.map(w=><p key={w.id}><a href={"#lab?kind="+w.stage+"&row="+w.id}>
@@ -198,6 +203,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
           <PageList items={obs.discovery.events} render={event=><div className="om-mini" key={event.id}>
             <strong>{event.title}</strong><p>{event.products.map(key=>key.split("/").at(-1)).join("、")} · {event.source} · 事件 {stamp(event.at*1000)} · 可见 {stamp(event.available_at*1000)}</p>
             {event.observed!=null && <p>{event.metric==="volume_ratio"?"成交量与上期之比":event.metric==="open_close_pct"?"本期涨跌幅":event.metric} · {amount(event.observed)} {event.unit}</p>}
+            {event.trigger_value && <SignalEvidence matches={event.trigger_value.signals_triggered} level={event.trigger_value.level} record={event.ref}/>}
             <Raw value={event} title="来源、关联标的与时间"/></div>}/></details>}
         {obs.discovery.gaps.map(note=><p className="om-alert" key={note}>{note}</p>)}
       </>}
@@ -229,7 +235,7 @@ export function MarketEvidence({m,v,provided}:{m:Mandate;v:Report;provided:Retur
         {obs.discovery?.reasons[b.id] && <p>初始线索 · {obs.discovery.reasons[b.id].join("、")}</p>}
         <h3>{b.symbol} <small>{obs.scope.interval/60} 分钟 · {closed}/{requested} 根 · 内部缺口 {gaps}</small></h3>
         {prices.length>1 && <figure className="om-series">
-          <figcaption>收盘价 · {prices.at(-1)} {b.currency} <span>区间 {lo} – {hi}</span></figcaption>
+          <figcaption>收盘价 · {prices.at(-1)} {bars.at(-1)?.quote_unit??b.currency} · {bars.at(-1)?.sources?.join("、")||bars.at(-1)?.source||b.venue} <span>区间 {lo} – {hi}</span></figcaption>
           <svg viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label={b.symbol+" 历史收盘价，按有数据的样本排列"}>
             <polygon points={"0,110 "+line+" 600,110"} fill="currentColor" opacity=".10"/>
             <polyline points={line} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" strokeWidth="2"/></svg>
@@ -329,7 +335,7 @@ export function LaterEvidence({value:o}:{value:Observation}){
           <p>行情区间 {factTime(info.start)} 至 {factTime(info.end_exclusive)}（不含终点）</p>
           <small>来源 {info.source} · 此批最后入库 {factTime(info.fetched_at)}</small></>}
         {!!late.length && <details><summary>逐根查看晚到时间 · {late.length} 根</summary>
-          <PageList items={late} size={6} render={bar=><p key={bar.t}>收盘 {factTime(bar.close_at)} · {bar.c} {item.product.currency}
+          <PageList items={late} size={6} render={bar=><p key={bar.t}>收盘 {factTime(bar.close_at)} · {bar.c} {bar.quote_unit??item.product.currency} · {bar.source??item.product.venue}
             <br/>首次可见 {factTime(bar.available_at)}</p>}/>
         </details>}
       </div>;

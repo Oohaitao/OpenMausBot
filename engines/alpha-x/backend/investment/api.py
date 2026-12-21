@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from .facts import catalog, changed, snapshot, capital, pools, discover, evidence
+from .facts import catalog, changed, snapshot, capital, pools, discover, evidence, signal_events
 from database.connection import read_engine
 from .laboratory import laboratory
 from .intelligence import Intelligence, public_reports
@@ -50,6 +50,30 @@ class Discovery(BaseModel):
     query: str = ""
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=12, ge=1, le=50)
+
+
+class SignalWatchlist(BaseModel):
+    symbols: list[str]
+    revision: int = Field(ge=0)
+
+
+class SignalPoll(BaseModel):
+    pool: str
+    products: list[str]
+    trade_list: list[str]
+    cursor: int = Field(ge=0)
+    since: int = Field(ge=0)
+
+
+@router.post("/signal-universe")
+def signal_universe(x_quant_user_id: Owner, request: SignalWatchlist):
+    from services.signal_runtime import sync_trade_list
+    return sync_trade_list(request.symbols, request.revision)
+
+
+@router.post("/signal-events")
+def signal_poll(x_quant_user_id: Owner, request: SignalPoll):
+    return signal_events(x_quant_user_id, request)
 
 
 class Evidence(BaseModel):

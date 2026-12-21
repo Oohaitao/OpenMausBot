@@ -108,13 +108,13 @@ def _freeze(conn, owner, request):
     source = binding['exchange'] or 'hyperliquid'
     for pool_id in _decoded(binding['signal_pool_ids']) or []:
         pool = conn.execute(text("""SELECT id,pool_name,symbols,signal_ids,logic FROM signal_pools
-            WHERE id=:id AND exchange=:source AND is_deleted IS NOT TRUE
+            WHERE id=:id AND exchange='crypto' AND is_deleted IS NOT TRUE
               AND COALESCE(source_type,'market_signals')='market_signals'"""),{'id':pool_id,'source':source}).mappings().one_or_none()
         if not pool:
             raise ValueError('CLASSIC_MARKET_SIGNAL_POOL_UNAVAILABLE')
         ids = _decoded(pool['signal_ids']) or []
         members = conn.execute(text("""SELECT id,signal_name,trigger_condition FROM signal_definitions
-            WHERE id=ANY(:ids) AND exchange=:source AND is_deleted IS NOT TRUE ORDER BY id"""),
+            WHERE id=ANY(:ids) AND exchange='crypto' AND is_deleted IS NOT TRUE ORDER BY id"""),
                 {'ids':ids, 'source':source}).mappings().all()
         if not members or set(ids) != {m['id'] for m in members}:
             raise ValueError('CLASSIC_SIGNAL_DEFINITION_MISSING')

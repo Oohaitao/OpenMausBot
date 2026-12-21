@@ -279,14 +279,14 @@ def _attribution_tool(job,request,facts):
                 raise ValueError('SIGNAL_POOL_NOT_BOUND_TO_ACCOUNT')
             pool=row(connection,"""
                 SELECT id,pool_name,signal_ids,symbols,enabled,logic,source_type FROM signal_pools
-                WHERE id=:pool AND exchange=:source AND NOT is_deleted
+                WHERE id=:pool AND exchange='crypto' AND NOT is_deleted
             """,{**args,'pool':request.pool_id})
             if not pool:
                 return {'pool':None}
             ids=json.loads(pool['signal_ids'])
             return {'pool':pool,'signals':rows(connection,"""
                 SELECT id,signal_name,description,trigger_condition,enabled FROM signal_definitions
-                WHERE id=ANY(:ids) AND exchange=:source AND NOT is_deleted
+                WHERE id=ANY(:ids) AND exchange='crypto' AND NOT is_deleted
             """,{**args,'ids':ids})}
     raise ValueError('ATTRIBUTION_TOOL_UNSUPPORTED')
 
@@ -448,12 +448,12 @@ def save_draft(owner,request):
                 INSERT INTO signal_definitions(signal_name,description,trigger_condition,enabled,exchange)
                 VALUES(:name,:description,:condition,false,:source) RETURNING id
             """),{'name':item.name,'description':item.description,'condition':canonical_json(item.trigger_condition),
-                  'source':payload['source']}).scalar_one())
+                  'source':'crypto'}).scalar_one())
         pool=connection.execute(text("""
             INSERT INTO signal_pools(pool_name,signal_ids,symbols,enabled,logic,exchange,source_type,source_config)
             VALUES(:name,:ids,:symbols,false,:logic,:source,'market_signals','{}') RETURNING id
         """),{'name':draft.name,'ids':canonical_json(ids),'symbols':canonical_json([payload['symbol']]),
-              'logic':draft.logic,'source':payload['source']}).scalar_one()
+              'logic':draft.logic,'source':'crypto'}).scalar_one()
         result={'state':'SAVED','id':pool,'signal_ids':ids,'enabled':False}
         connection.execute(text("""
             INSERT INTO system_configs(key,value,description) VALUES(:key,:value,'Saved AI signal draft')

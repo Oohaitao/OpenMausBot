@@ -31,7 +31,6 @@ import {
 } from "./location";
 import { ConnectionEditor } from "./TradingWorkspaces";
 import { PoolAccess, useLive } from "../personal/LiveControls";
-import { MarketProfileDialog } from "./MarketProfilePanel";
 import {
   QuantPagination,
   formatQuantState,
@@ -369,7 +368,6 @@ export function QuantSettingsWorkspace() {
   const [revision, setRevision] = useState(0);
   useEffect(()=>{live.refresh();},[revision,live.refresh]);
   const [selectedAccountId, setSelectedAccountId] = useState(()=>new URLSearchParams(location.hash.split("?")[1]).get("account_id")??"");
-  const [profileAccount, setProfileAccount] = useState<QuantAccount>();
   const [selectedConnKey, setSelectedConnKey] = useState("");
   const [connPage, setConnPage] = useState(0);
   const [connPageSize, setConnPageSize] = useState(4);
@@ -1089,10 +1087,6 @@ export function QuantSettingsWorkspace() {
                               </span>
                             </td>
                             <td className="px-3 py-2 text-end">
-                              <button type="button" className="me-3 min-h-8 text-xs font-medium text-accent-text hover:underline"
-                                onClick={event => { event.stopPropagation(); setProfileAccount(acc); }}>
-                                {qtr("Market context", "市场上下文")}
-                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1736,7 +1730,6 @@ export function QuantSettingsWorkspace() {
         </div>
       )}
 
-      {profileAccount && <MarketProfileDialog account={profileAccount} onClose={()=>setProfileAccount(undefined)}/>}
       {/* Credentials & Account Binding Modal */}
       {modalTarget && (
         <ConnectionBindModal

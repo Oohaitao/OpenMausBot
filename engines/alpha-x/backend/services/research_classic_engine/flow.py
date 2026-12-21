@@ -61,7 +61,7 @@ def indicator_data(symbol, indicator, period, current_time_ms, repository):
     changes = []
     for (previous_ts, previous_rows), (current_ts, current_rows) in zip(series, series[1:]):
         a, b = previous_rows[-1], current_rows[-1]
-        if current_ts-previous_ts != width or not a.get('open_interest') or not b.get('open_interest'):
+        if a.get("source") != b.get("source") or current_ts-previous_ts != width or not a.get('open_interest') or not b.get('open_interest'):
             continue
         delta = float(b['open_interest'])-float(a['open_interest'])
         if indicator == 'OI_DELTA':

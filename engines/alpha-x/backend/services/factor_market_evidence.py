@@ -24,7 +24,7 @@ class HistoricalMarketEvidenceService:
             value=(buy-sell)/total if name=='CVD_RATIO' else buy/total
             points.append((at+width,value))
         return points,{'status':'AVAILABLE' if points else 'MISSING_FLOW_HISTORY','expected_buckets':len(bars),'missing_buckets':missing,
-            'coverage':(len(bars)-missing)/len(bars),'source':self.repository.source,'aggregation':'SUM_BASE_QUANTITIES',
+            'coverage':(len(bars)-missing)/len(bars),'sources':sorted({src for row in groups.values() for src in row.get('sources', [])}),'aggregation':'SUM_BASE_QUANTITIES',
             'cvd_origin':start,'cvd_definition':'BUCKET_DELTA_OVER_BUCKET_TOTAL_VOLUME' if name=='CVD_RATIO' else None}
 
 
@@ -36,20 +36,21 @@ class HistoricalMarketEvidenceService:
         records=self.repository.oi_boundary_records(symbol,boundaries)
         indexed={}
         for key in ('open_interest','funding_rate'):
-            points=sorted((utc_seconds(r['ts']),float(r[key])) for r in records if r.get(key) is not None)
+            points=sorted((utc_seconds(r['ts']),float(r[key]),r.get("source")) for r in records if r.get(key) is not None)
             indexed[key]=([p[0] for p in points],points)
         def at(boundary,key):
             times,points=indexed[key];i=bisect_right(times,boundary)-1
-            return points[i][1] if i>=0 and times[i]>=boundary-60 else None
+            return points[i][1:] if i>=0 and times[i]>=boundary-60 else None
         points=[]
         for bar in bars:
             start=int(bar['timestamp']);end=start+width
             if name=='FUNDING_RATE':
                 value=at(end,'funding_rate')
-                if value is not None:points.append((end,value*100))
+                if value is not None:points.append((end,value[0]*100))
             else:
                 begin,finish=at(start,'open_interest'),at(end,'open_interest')
-                if begin is not None and finish is not None and begin>0:points.append((end,(finish/begin-1)*100))
+                if begin and finish and begin[1] == finish[1] and begin[0] > 0:
+                    points.append((end, (finish[0] / begin[0] - 1) * 100))
         return points,{'status':'COMPLETE' if len(points)==len(bars) else 'OI_HISTORY_GAP','expected_buckets':len(bars),'actual_buckets':len(points),'snapshot_only':True}
 
     def depth_series(self,symbol,period,bars):

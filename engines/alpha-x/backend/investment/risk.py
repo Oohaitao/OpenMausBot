@@ -171,6 +171,19 @@ def assess(snapshot, request):
             continue
         deadlines.extend((bars[-1]["close_at"] + scope["interval"] + 120, fx["observed_at"] + 120))
         price = D(str(bars[-1]["c"]))
+        # A shared research bar cannot price an order on another venue.
+        if bars[-1].get("source", product["venue"]) != product["venue"]:
+            quote = item.get("quote") or {}
+            ticker = quote.get("ticker") or {}
+            if (quote.get("venue") != product["venue"] or quote.get("product") != target.product
+                    or quote.get("currency") != product["currency"] or not ticker.get("last_price")
+                    or not 0 < ticker.get("t", 0) <= ticker.get("available_at", 0) <= snapshot["as_of"]
+                    or not 0 <= now - ticker["t"] <= 120):
+                blockers.append("PRICE_MISSING_OR_STALE")
+                continue
+            price = D(str(ticker["last_price"]))
+            deadlines.append(ticker["t"] + 120)
+            result["price_source"] = quote["source"]
         rate = D(str(fx["quote_to_usd"]))
         multiplier = D(str(product.get("multiplier") or 0))
         if product["kind"] != "PERPETUAL" or min(rate, multiplier, price) <= 0:

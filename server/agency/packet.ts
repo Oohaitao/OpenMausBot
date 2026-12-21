@@ -80,7 +80,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
       const {coverage,gaps,events,universe,next_offset,reasons}=obs.discovery;
       const included=new Set(obs.instruments.filter(i=>i.quote).map(i=>i.product.id));
       const quotes=obs.discovery.quotes?.filter(q=>!included.has(q.product)).map(({product,ticker,premium})=>({product,ticker,premium}));
-      shown.discovery={coverage,gaps,events,reasons,next_offset,quotes,
+      const triggered=new Set(w.scanEvents?.map(e=>e.id));
+      shown.discovery={coverage,gaps,events:events.filter(e=>!triggered.has(e.id)),reasons,next_offset,quotes,
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
     }
     const tools=obs?researchTools.filter(fn=>fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:

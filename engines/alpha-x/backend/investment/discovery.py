@@ -22,14 +22,26 @@ def eligible_products(catalog, group, settings):
             if p["market"] in group["markets"] and (allowed is None or key in allowed)}
 
 
+def research_directory(eligible, venue):
+    """One discovery entry per crypto asset, retaining concrete IDs for orders and evidence."""
+    chosen = {}
+    for key, product in eligible.items():
+        identity = ("CRYPTO", product["series"], product.get("kind"), product.get("multiplier", 1)) \
+            if product["market"] == "CRYPTO" else ("US_EQUITY", key)
+        rank = (product["venue"] != venue, product["venue"] != "binance", key)
+        if identity not in chosen or rank < chosen[identity]:
+            chosen[identity] = rank
+    return {key: eligible[key] for _, _, key in chosen.values()}
+
+
 def _market(eligible, market, width, after, through, observed, sampled):
     # Use the last revision available at the cutoff for each equity minute.
     # Crypto FINAL can discard older revisions. Missing minutes stay missing.
     equity = market == "US_EQUITY"
     table = "equity_market.market_klines_1m" if equity else "market_klines_1m"
-    fields = "instrument_id" if equity else "source, symbol"
+    fields = "instrument_id" if equity else "symbol"
     received = "received_at" if equity else "ingested_at"
-    lookup = {(p["venue"], p["series"]): key for key, p in eligible.items() if p["market"] == market}
+    lookup = {p["series"]: key for key, p in eligible.items() if p["market"] == market}
     if not lookup:
         return []
     end = through // width * width
@@ -37,7 +49,7 @@ def _market(eligible, market, width, after, through, observed, sampled):
     # Always measure the latest closed interval for coverage, even between two closes.
     start = min(beginning, end - width)
     rows = get_clickhouse_client().query(f"""
-        SELECT {fields}, intDiv(toUnixTimestamp(ts),{{width:UInt32}})*{{width:UInt32}} AS bucket,
+        SELECT {fields}{"" if equity else ", argMax(source,ts)"}, intDiv(toUnixTimestamp(ts),{{width:UInt32}})*{{width:UInt32}} AS bucket,
                argMin(open,ts), argMax(close,ts), if(count(volume)=count(),sum(volume),NULL),
                max(intDiv(toUnixTimestamp64Milli({received})+999,1000))
         FROM (
@@ -54,7 +66,7 @@ def _market(eligible, market, width, after, through, observed, sampled):
     events, previous = [], {}
     sessions = defaultdict(list)
     for row in rows:
-        key = row[0] if equity else lookup.get(tuple(row[:2]))
+        key = row[0] if equity else lookup.get(row[0])
         if key not in eligible:
             continue
         opened, first, last, volume, received_at = row[-5:]
@@ -70,15 +82,15 @@ def _market(eligible, market, width, after, through, observed, sampled):
         if close <= after:
             continue
         product = eligible[key]
-        group = (close, product["venue"], product["kind"], product["currency"])
+        group = (close, product["venue"], product["kind"], product["currency"]) if equity else (close, row[1], product["kind"], None)
         available = max(close, received_at)
         sessions[group].append((key, 100 * (last - first) / first, available))
         if prior and prior[0] == opened and prior[1] and prior[1] > 0 and volume is not None:
             ratio = volume / prior[1]
             if isfinite(ratio) and ratio >= 3:
                 events.append(_move(product, close, max(available, prior[2]), width, "volume_ratio", ratio,
-                                    "倍", "成交量达到上一完整周期的三倍或以上"))
-    for (close, *_), values in sessions.items():
+                                    "倍", "成交量达到上一完整周期的三倍或以上", group[1]))
+    for (close, source, *_), values in sessions.items():
         if len(values) < 5:
             continue
         center = median(value for _, value, _ in values)
@@ -90,16 +102,16 @@ def _market(eligible, market, width, after, through, observed, sampled):
         for key, value, _ in values:
             if abs(value - center) > 3 * 1.4826 * mad:
                 event = _move(eligible[key], close, available, width, "open_close_pct", value, "%",
-                              "本期涨跌偏离同场所同类产品的分布")
+                              "本期涨跌偏离同类产品的分布", source)
                 event.update(median=center, mad=mad, peers=len(values))
                 events.append(event)
     return events
 
 
-def _move(product, close, available, width, metric, value, unit, title):
+def _move(product, close, available, width, metric, value, unit, title, source):
     key = product["id"]
     return dict(id=digest([key, width, close, metric, value]), kind="market", product=key, products=[key],
-                at=close, available_at=available, source=product["venue"], title=title,
+                at=close, available_at=available, source=source, title=title,
                 observed=value, unit=unit, metric=metric, interval=width)
 
 
@@ -177,32 +189,40 @@ def _news(conn, eligible, args, historical, open_scope):
     return list(clusters.values())
 
 
-def _signals(conn, eligible, args, through):
+def pool_rows(conn, start, through, cursor=0):
+    # Pool events are committed together with the cooldown state. A child hit never wakes an owner.
+    return conn.execute(text("""
+        SELECT l.id,l.symbol,l.trigger_value,p.exchange AS venue,p.pool_name AS title,
+               floor(extract(epoch FROM l.triggered_at))::bigint AS event_at
+        FROM signal_trigger_logs l JOIN signal_pools p ON p.id=l.pool_id
+        WHERE l.id>:cursor AND l.triggered_at>:start AND l.triggered_at<=:utc
+          AND p.source_type='market_signals' AND NOT p.is_deleted AND COALESCE(p.enabled,true)
+          AND COALESCE((l.trigger_value::jsonb->>'recorded_at')::bigint,0)<=extract(epoch FROM CAST(:utc AS timestamp))
+        ORDER BY l.id
+    """), dict(cursor=cursor, start=start, utc=through)).mappings().all()
+
+
+def pool_events(eligible, rows, through):
     lookup = defaultdict(list)
     for key, item in eligible.items():
         code = item["series"] if item["market"] == "CRYPTO" else item["symbol"].upper()
         lookup[signal_exchange(item["venue"], item["market"]), code].append(key)
-    rows = conn.execute(text("""
-        SELECT l.id,l.symbol,l.trigger_value,COALESCE(s.exchange,p.exchange) AS venue,
-               COALESCE(s.signal_name,p.pool_name) AS title,
-               floor(extract(epoch FROM l.triggered_at))::bigint AS event_at
-        FROM signal_trigger_logs l
-        LEFT JOIN signal_definitions s ON s.id=l.signal_id
-        LEFT JOIN signal_pools p ON p.id=l.pool_id
-        WHERE l.triggered_at>:start AND l.triggered_at<=:utc
-          AND COALESCE(p.source_type,'market_signals')='market_signals'
-    """), args).mappings()
     events = []
     for row in rows:
         keys = lookup.get((row["venue"], row["symbol"]))
-        if not keys:
+        raw = row["trigger_value"]
+        hit = json.loads(raw) if isinstance(raw, str) else raw
+        if not keys or not hit or hit.get("wake") is not True or hit.get("recorded_at", through) > through:
             continue
-        # triggered_at is market time. No receipt timestamp exists in this table.
         events.append(dict(id=digest(["signal", row["id"]]), ref=str(row["id"]), kind="signal",
-                           source=row["venue"], title=row["title"] or "信号触发", products=keys,
-                           at=row["event_at"], available_at=through, availability_basis="OBSERVED_ON_READ",
-                           trigger_value=row["trigger_value"]))
+                           source=hit["source"], title=hit.get("pool_name") or row["title"], products=keys,
+                           at=row["event_at"], available_at=hit.get("recorded_at", through),
+                           symbol=row["symbol"], trigger_value=hit))
     return events
+
+
+def _signals(conn, eligible, args, through):
+    return pool_events(eligible, pool_rows(conn, args["start"], args["utc"]), through)
 
 
 def _exposures(catalog, group, portfolio):
@@ -269,7 +289,8 @@ def _portfolio_state(portfolio, product_ids, through):
 
 def scan(conn, catalog, group, settings, after, through, *, public, portfolio=None, query="", offset=0, limit=12,
          historical=False):
-    eligible = eligible_products(catalog, group, settings)
+    allowed = eligible_products(catalog, group, settings)
+    eligible = research_directory(allowed, group.get("venue"))
     quotes, public_coverage, public_gaps = public
     gaps, events, reasons = list(public_gaps), [], {}
     width = settings.interval
@@ -279,7 +300,7 @@ def scan(conn, catalog, group, settings, after, through, *, public, portfolio=No
         gaps.append("更早的事件超出回看窗口")
     if not eligible:
         gaps.append("名单与资金池没有匹配产品" if settings.target_products is not None else "资金池没有可用产品")
-    if settings.target_products and set(settings.target_products) - eligible.keys():
+    if settings.target_products and set(settings.target_products) - allowed.keys():
         gaps.append("部分名单产品当前不可用")
     observed, sampled = set(), {}
     observed_available = bool(eligible) and "bars" in settings.include

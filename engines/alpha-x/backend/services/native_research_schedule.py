@@ -123,7 +123,7 @@ def _topic_requests(connection, row, values, current):
         raise ValueError('RESEARCH_PRESET_REQUIRED')
     latest = dict(connection.execute(text('''
         SELECT factor_name,MAX(timestamp) FROM (
-          SELECT factor_name,timestamp FROM factor_values WHERE exchange=:source
+          SELECT DISTINCT timestamp,factor_name,symbol,period FROM factor_values WHERE exchange IN ('binance','hyperliquid')
             AND symbol=ANY(:symbols) AND COALESCE(available_at,CAST(EXTRACT(EPOCH FROM created_at) AS bigint)) <= :now
             AND timestamp <= :now ORDER BY timestamp DESC LIMIT 2000
         ) AS recent GROUP BY factor_name

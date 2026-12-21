@@ -123,7 +123,7 @@
   .om-desk .om-tabs button{padding:6px 2px}
   .om-desk .om-paper{padding:10px}
   .om-desk :where(button){min-height:38px}
-  .om-desk .om-mast nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
+  .om-desk .om-mast nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
   .om-desk .om-mast nav a{padding-block:6px}
 }
 @container sheet (max-width:520px){.om-grid,.om-options,.om-split{grid-template-columns:minmax(0,1fr)}}

@@ -7,8 +7,10 @@ import { intlLocale, t } from "@/lib/i18n";
 import { api, ApiError } from "@/state/api";
 import { useQuantQuery } from "./query";
 import { EquityCandlesChart, MarketChart } from "./MarketChart";
-import { useQuantMarket } from "./location";
-import { AssistantReports } from "./AssistantReports";
+import { QuantMarketContext, QuantMarketControlContext, useQuantMarket } from "./location";
+import type { SignalMatch, Summary } from "../../../shared/agency";
+import { detailHref, get, state, subject } from "../personal/common";
+import { SignalEvidence } from "../personal/SignalEvidence";
 import { QuantMarketToggle, QuantPagination } from "./quant-ui";
 import type { QuantEquityInstrumentData, QuantMarketChart, QuantPeriod } from "../../../shared/quant-market";
 
@@ -22,15 +24,31 @@ const LABEL = "flex min-w-0 flex-col gap-1 text-xs text-ink-secondary";
 const SECTION = "qx-card space-y-2.5 p-3.5";
 type Language = (en: string, zh: string, tw: string) => string;
 type MutationResult = { state: string; reason?: string; id?: number };
-type ReplayResult = MutationResult & { total?: number; samples?: number; items?: Array<{time: number; matches: unknown[]}> };
+type ReplayResult = MutationResult & { total?: number; raw?:number; merged?:number; samples?: number; coverage?: Array<{signal_id:number;metric:string;period:string;samples:number;missing:number}>; items?: Array<{time:number;matches:SignalMatch[];level:number;reason:string}> };
 type SignalStatistics={items:Array<{day:string;count:number}>;total:number;confidence_samples:number;average_confidence:number|null};
-type SignalBindings={items:Array<{account_id:number;name:string;signal_pool_ids:number[];trigger_interval:number;price_threshold:number;enabled:string;scheduled_trigger_enabled:boolean}>};
+type WorkLink={ref:string;mandate:string;work:string;view?:string;state:string};
 type AnalysisResult = MutationResult & { sample_count?: number; statistics?: Record<string, number> };
 
-export function SignalWorkspace() {
+export function SignalWorkspace({route,mandates}:{route:string;mandates:Summary[]}) {
+  const params=new URLSearchParams(route.split("?")[1]);
+  const market=params.get("market")==="US_EQUITY"?"US_EQUITY":"CRYPTO";
+  return <QuantMarketContext.Provider value={market}>
+    <QuantMarketControlContext.Provider value={{market,setMarket:next=>{location.hash=next==="CRYPTO"?"signals":"signals?market="+next;}}}>
+      <SignalMonitor key={market} mandates={mandates}/>
+    </QuantMarketControlContext.Provider>
+  </QuantMarketContext.Provider>;
+}
+
+function triggerStatus(value:QuantSignalEvent["trigger_value"]){
+  if(value?.wake===true)return value.reason==="upgrade"?"强度升级 · 可唤醒":"命中 · 可唤醒";
+  if(value?.wake===false)return value.reason==="continuous"?"连续合并":"冷却合并";
+  return value?.signal_id?"单项命中":"记录";
+}
+
+function SignalMonitor({mandates}:{mandates:Summary[]}) {
   const market = useQuantMarket();
   const equity = market === "US_EQUITY";
-  const [venue, setVenue] = useState<QuantSignalVenue>(equity ? "binance" : "hyperliquid");
+  const [equityVenue, setVenue] = useState<QuantSignalVenue>("binance");
   const [symbol, setSymbol] = useState("");
   const [revision, refresh] = useState(0);
   const [page, setPage] = useState(0);
@@ -43,6 +61,7 @@ export function SignalWorkspace() {
   const normalized = symbol.trim().toUpperCase();
   const valid = normalized === "" || /^[A-Z0-9][A-Z0-9:._/-]{0,19}$/.test(normalized);
   const catalog = useQuantQuery<QuantSignalCatalog>(`/api/quant/signals/catalog?market_type=${market}`, revision, CATALOG);
+  const venue=equity?equityVenue:catalog?.data?.primary_source??"binance";
   const conditionLabels = {
     ACTIVE: tr("Met", "满足", "符合"),
     INACTIVE: tr("Idle", "未触发", "未觸發"),
@@ -57,7 +76,7 @@ export function SignalWorkspace() {
     valid ? "/api/quant/signals/history?" + historyQuery : null, revision, HISTORY, 15_000);
   const snapshot = useQuantQuery<QuantSignalState>(`/api/quant/signals/states?source=${venue}&market_type=${market}`, revision, STATES, 15_000);
   const wallet = useQuantQuery<{ state: string; last_event_at?: number | null }>(
-    !equity && venue === "hyperliquid" ? "/api/quant/signals/wallet-status" : null, revision, STATES, 15_000);
+    !equity ? "/api/quant/signals/wallet-status" : null, revision, STATES, 15_000);
   const walletStates: Record<string, string> = {
     connected: tr("Connected", "已连接", "已連線"),
     connecting: tr("Connecting…", "正在连接…", "正在連線…"),
@@ -71,12 +90,11 @@ export function SignalWorkspace() {
   const statsQuery=new URLSearchParams({market_type:market,source:venue,...(normalized?{symbol:normalized}:{}),
     ...(selectedStat[1]?{[selectedStat[0]==="pool"?"pool_id":"signal_id"]:selectedStat[1]}:{})});
   const stats=useQuantQuery<SignalStatistics>(valid?"/api/quant/signals/statistics?"+statsQuery:null,revision,HISTORY,60_000);
-  const bindings=useQuantQuery<SignalBindings>(equity ? null : "/api/quant/signals/account-bindings?source="+venue,revision,HISTORY);
-  const definitions = catalog?.data?.signals.filter((item) => item.exchange === venue) ?? [];
-  const pools = catalog?.data?.pools.filter((item) => item.exchange === venue) ?? [];
+  const definitions = catalog?.data?.signals.filter((item) => !equity || item.exchange === venue) ?? [];
+  const pools = catalog?.data?.pools.filter((item) => !equity || item.exchange === venue) ?? [];
 
   const [selectedPoolId, setSelectedPoolId] = useState<number>();
-  const [rightTab, setRightTab] = useState<"rules" | "stats" | "bindings">("rules");
+  const [rightTab, setRightTab] = useState<"rules" | "stats" | "watch">("rules");
   const [showConfig, setShowConfig] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState<number>();
 
@@ -101,8 +119,22 @@ export function SignalWorkspace() {
   const historyItems = history?.data?.items ?? [];
   const selectedEvent = historyItems.find((e) => e.id === selectedEventId) ?? historyItems[0];
 
-  return <section className="qx-page qx-page-fit">
-    {/* Prototype Top Context Strip matching v17_07_signal_system.png */}
+  const [links,setLinks]=useState<WorkLink[]>([]);
+  const [linkError,showLinkError]=useState(false);
+  useEffect(()=>{
+    const ids=(history?.data?.items??[]).filter(e=>e.trigger_value?.wake===true).map(e=>e.id);
+    if(!ids.length){setLinks([]);return;}
+    let active=true;
+    void get<WorkLink[]>("signal-links",{ids}).then(data=>{
+      if(active){setLinks(data);showLinkError(false);}
+    }).catch(()=>{if(active)showLinkError(true);});
+    return ()=>{active=false;};
+  },[history?.data,mandates]);
+  const watch=mandates.filter(m=>m.current.profile.market && !m.onceCompleted && !m.active?.once && m.status!=="closed");
+  const replaySymbol=normalized||activePool?.symbols[0]||snapshot?.data?.symbols?.[0]||"";
+  const matches=selectedEvent?.trigger_value?.signals_triggered;
+  const selectedLinks=links.filter(l=>l.ref===String(selectedEvent?.id));
+  return <section className="qx-page">
     <header className="qx-card shrink-0 flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
       <div className="flex min-w-0 items-center gap-2.5">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border/45 bg-raised text-accent-text">
@@ -130,7 +162,7 @@ export function SignalWorkspace() {
       <div className="flex flex-wrap items-center gap-2">
         <QuantMarketToggle compact />
         <button type="button" onClick={() => setShowConfig((v) => !v)} className="qx-pill-active min-h-8 rounded-lg border px-3 text-xs font-medium">
-          {showConfig ? tr("Back to Monitor", "返回信号监控", "返回信號監控") : `+ ${tr("Manage Signals & Pools", "新建信号 / 信号池", "新建信號 / 信號池")}`}
+          {showConfig ? tr("Back to Monitor", "返回信号监控", "返回信號監控") : tr("Manage Signals & Pools", "管理信号与信号池", "管理訊號與訊號池")}
         </button>
         <button type="button" className={CONTROL + " inline-flex items-center gap-1.5 hover:bg-raised"} onClick={() => refresh((value) => value + 1)}>
           <RefreshCw size={13} aria-hidden="true" />{tr("Refresh", "刷新", "重新整理")}
@@ -142,19 +174,17 @@ export function SignalWorkspace() {
     {catalog?.error && <p className="shrink-0 text-xs text-danger" role="alert">{catalog.error}</p>}
 
     {showConfig && catalog?.data ? (
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="min-w-0">
         <SignalConfiguration key={venue} tr={tr} venue={venue} definitions={definitions} pools={pools} changed={() => refresh((value) => value + 1)} />
       </div>
     ) : (
-    /* Prototype Exact 3-Column Dark Command Workspace */
-    <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[clamp(230px,18cqw,310px)_minmax(0,1fr)_clamp(300px,24cqw,420px)]">
-      {/* Left Column: Signal Pools List */}
+    <div className="signal-monitor">
       <aside className="qx-card flex min-h-0 flex-col overflow-hidden">
         <div className="shrink-0 flex items-center justify-between border-b border-hairline px-3.5 py-2.5">
           <h3 className="text-sm font-semibold text-ink">{tr("Signal Pools", "信号池列表", "信號池列表")} ({pools.length})</h3>
           <span className="text-xs text-ink-tertiary" translate="no">{venue}</span>
         </div>
-        <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2.5">
+        <div className="signal-pools space-y-2 py-2">
           {pools.length > 0 ? pools.map((pool) => {
             const active = activePool?.id === pool.id;
             return (
@@ -163,7 +193,7 @@ export function SignalWorkspace() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedPoolId(pool.id)}
-                className={`block w-full rounded-xl border p-2.5 text-start transition hover:bg-raised ${active ? "border-accent bg-raised shadow-[0_0_14px_rgba(19,186,255,0.2)]" : "border-hairline bg-control"}`}
+                className={`block w-full rounded-xl border p-2.5 text-start transition hover:bg-raised ${active ? "border-accent bg-raised" : "border-hairline bg-control"}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <strong className="truncate text-xs font-semibold text-ink sm:text-[13px]">{pool.pool_name}</strong>
@@ -172,9 +202,9 @@ export function SignalWorkspace() {
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-tertiary">
-                  <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 font-semibold text-accent-text">{pool.logic}</span>
+                  <span className="rounded border border-accent-border/40 bg-raised px-1.5 py-0.5 font-semibold text-accent-text">{pool.source_type==="wallet_tracking"?"钱包":logicNames[pool.logic]}</span>
                   <span>{pool.signal_ids.length} {tr("rules", "条规则", "條規則")}</span>
-                  <span className="truncate" translate="no">{pool.symbols.slice(0, 3).join("/") || "ALL"}</span>
+                  <span className="truncate" translate="no">{pool.symbols.slice(0, 3).join("/") || (equity?"已绑定产品":pool.source_type==="wallet_tracking"?"Hyperliquid":"采集 + 名单")}</span>
                 </div>
               </button>
             );
@@ -189,14 +219,13 @@ export function SignalWorkspace() {
         </div>
       </aside>
 
-      {/* Center Column: Live Signal Trigger Feed */}
       <section className="qx-card flex min-h-0 min-w-0 flex-col overflow-hidden">
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-ink">{tr("Live Signal Trigger Feed", "实时信号触发流", "即時信號觸發流")}</h3>
             <span className="text-xs text-ink-secondary">{monitorStatus}</span>
           </div>
-          {!equity && venue === "hyperliquid" && (
+          {!equity && (
             <span className="text-[11px] text-ink-tertiary">
               {tr("Wallet:", "钱包追踪:", "錢包追蹤:")} {wallet?.error ?? walletStates[wallet?.data?.state ?? "unknown"] ?? wallet?.data?.state}
             </span>
@@ -204,10 +233,10 @@ export function SignalWorkspace() {
         </div>
 
         <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-hairline bg-panel/40 px-3.5 py-2 text-xs">
-          <select aria-label={tr("Exchange", "交易所", "交易所")} className="min-h-8 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" value={venue}
+          {equity?<select aria-label={tr("Exchange", "交易所", "交易所")} className="min-h-8 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" value={venue}
             onChange={(event) => { setStatTarget(""); setVenue(event.target.value as QuantSignalVenue); if (equity) setSymbol(""); setPage(0); }}>
             <option value="hyperliquid">Hyperliquid</option><option value="binance">Binance</option>
-          </select>
+          </select>:<span>统一行情 · 当前采集 {venue}</span>}
           {equity ? (
             <select aria-label={tr("Symbol", "标的", "標的")} className="min-h-8 min-w-40 flex-1 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" value={symbol}
               onChange={(event) => { setSymbol(event.target.value); setPage(0); }}>
@@ -215,7 +244,7 @@ export function SignalWorkspace() {
               {Object.entries(baselines ?? {}).map(([key, item]) => <option key={key} value={key}>{item.venue_symbol}</option>)}
             </select>
           ) : (
-            <input className="min-h-8 min-w-40 flex-1 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" name="signalSymbol" autoComplete="off" maxLength={20} spellCheck={false}
+            <input className="min-h-8 min-w-40 flex-1 rounded-md border border-hairline bg-control px-2.5 text-xs text-ink" aria-label="筛选信号标的" name="signalSymbol" autoComplete="off" maxLength={20} spellCheck={false}
               placeholder={tr("Filter symbol (e.g. BTC)...", "筛选品种 (如 BTC)...", "篩選品種...")} value={symbol} aria-invalid={!valid}
               onChange={(event) => { setSymbol(event.target.value); setPage(0); }} />
           )}
@@ -223,14 +252,14 @@ export function SignalWorkspace() {
 
         {history?.error && <p role="alert" className="shrink-0 px-3.5 py-1.5 text-xs text-danger">{history.error}</p>}
 
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="overflow-x-auto">
           <table className="w-full text-start text-xs">
             <thead className="sticky top-0 z-10 bg-panel text-ink-secondary">
               <tr>
                 <th className="px-3 py-2 text-start">{tr("Time", "触发时间", "觸發時間")}</th>
                 <th className="px-3 py-2 text-start">{tr("Pool / Signal", "信号池 / 信号", "信號池 / 信號")}</th>
                 <th className="px-3 py-2 text-start">{tr("Symbol", "品种", "品種")}</th>
-                <th className="px-3 py-2 text-start">{tr("Regime", "市场状态", "市場狀態")}</th>
+                <th className="px-3 py-2 text-start">触发与判断</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-hairline">
@@ -243,11 +272,12 @@ export function SignalWorkspace() {
                       {item.triggered_at ? dates.format(new Date(item.triggered_at)) : "—"}
                     </td>
                     <td className="px-3 py-2 font-medium text-ink">
-                      {item.pool_name || item.signal_name || "—"}
+                      <button type="button" aria-pressed={isSel} onClick={()=>setSelectedEventId(item.id)}>{String(item.trigger_value?.pool_name??item.trigger_value?.signal_name??item.pool_name??item.signal_name??"—")}</button>
                       {item.pool_name && item.signal_name && <span className="block text-[11px] font-normal text-ink-tertiary">{item.signal_name}</span>}
                     </td>
                     <td className="px-3 py-2 font-mono text-accent-text" translate="no">{item.symbol}</td>
-                    <td className="max-w-44 truncate px-3 py-2 text-ink-secondary" translate="no">{typeof item.market_regime === "string" ? item.market_regime : item.market_regime ? JSON.stringify(item.market_regime) : "—"}</td>
+                    <td className="max-w-44 truncate px-3 py-2 text-ink-secondary" translate="no">{links.some(l=>l.ref===String(item.id)&&l.view)?"已有判断":
+                      links.some(l=>l.ref===String(item.id))?"已唤醒":triggerStatus(item.trigger_value)}</td>
                   </tr>
                 );
               }) : (
@@ -257,6 +287,15 @@ export function SignalWorkspace() {
           </table>
         </div>
 
+        {selectedEvent && <div className="border-t border-hairline py-2 text-xs">
+          <b>{selectedEvent.symbol} · {triggerStatus(selectedEvent.trigger_value)}</b>
+          {Array.isArray(matches)?<SignalEvidence matches={matches} record={String(selectedEvent.id)} level={Number(selectedEvent.trigger_value?.level??1)}/>:
+            selectedEvent.trigger_value?.metric?<SignalEvidence matches={[selectedEvent.trigger_value as unknown as SignalMatch]} record={String(selectedEvent.id)}/>:null}
+          {selectedLinks.map(l=><a className="block" key={l.work} href={detailHref(l.mandate,l.view,l.view?undefined:"work",l.work)}>
+            {l.view?"查看当次投资判断":"查看投资工作 · "+state(l.state)} →</a>)}
+          {selectedEvent.trigger_value?.wake===true && !selectedLinks.length &&
+            <p>{linkError?"工作记录暂时不可用":"尚无关联工作，按委托范围、状态和信号订阅决定是否唤醒。"}</p>}
+        </div>}
         {selectedEvent && (
           <details className="shrink-0 border-t border-hairline bg-control/60 px-3.5 py-1.5 text-xs">
             <summary className="cursor-pointer font-medium text-ink-secondary">{tr("Selected trigger payload", "查看选中触发明细", "檢視選中觸發明細")} · {selectedEvent.symbol}</summary>
@@ -278,7 +317,6 @@ export function SignalWorkspace() {
         />
       </section>
 
-      {/* Right Column: Selected Signal Pool Rules, Replay & Stats */}
       <aside className="qx-card flex min-h-0 flex-col gap-2.5 overflow-hidden p-3.5">
         <div className="shrink-0 flex items-center justify-between border-b border-hairline pb-2">
           <h3 className="truncate text-sm font-semibold text-ink">{activePool?.pool_name ?? tr("Pool Detail & Replay", "信号池详情与回放", "信號池詳情與回放")}</h3>
@@ -289,7 +327,7 @@ export function SignalWorkspace() {
           {([
             ["rules", tr("Rules & Replay", "规则与回放", "規則與回放")],
             ["stats", tr("7d Stats", "7日统计", "7日統計")],
-            ["bindings", tr("Bindings", "账户关联", "帳戶關聯")],
+            ["watch", "巡查状态"],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setRightTab(id)}
               className={`rounded-md py-1.5 font-medium transition ${rightTab === id ? "qx-pill-active" : "text-ink-secondary hover:bg-raised hover:text-ink"}`}>
@@ -298,19 +336,19 @@ export function SignalWorkspace() {
           ))}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto pe-0.5">
+        <div className="pe-0.5">
         {rightTab === "rules" && (
           <div className="space-y-2.5 text-xs">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-ink-secondary">
                 <span>{tr("Condition Rule Chain", "组合规则链路", "組合規則鏈路")}</span>
-                {activePool && <span className="font-mono text-accent-text">{tr("Logic", "逻辑", "邏輯")}: {activePool.logic}</span>}
+                {activePool && <span className="font-mono text-accent-text">{activePool.source_type==="wallet_tracking"?"钱包追踪":logicNames[activePool.logic]}</span>}
               </div>
               {activePoolSignals.length > 0 ? activePoolSignals.map((sig, idx) => (
                 <div key={sig.id} className="flex items-start gap-2 rounded-lg border border-hairline bg-control p-2">
                   <span className="grid size-5 shrink-0 place-items-center rounded-full border border-accent text-[11px] font-semibold text-accent-text">{idx + 1}</span>
                   <div className="min-w-0">
-                    <p className="font-semibold text-ink">{sig.signal_name}</p>
+                    <p className="font-semibold text-ink">{sig.signal_name}{!sig.enabled && " · 已停用"}</p>
                     {sig.description && <p className="mt-0.5 text-[11px] text-ink-secondary">{sig.description}</p>}
                   </div>
                 </div>
@@ -321,8 +359,8 @@ export function SignalWorkspace() {
               )}
             </div>
 
-            {catalog?.data && valid && normalized && (!equity || baseline) ? (
-              <SignalAnalysis key={venue + normalized} tr={tr} venue={venue} symbol={normalized}
+            {activePool?.source_type==="wallet_tracking"?<p>钱包事件保留独立来源，不参与合约行情回放。</p>:catalog?.data && valid && replaySymbol && (!equity || baseline) ? (
+              <SignalAnalysis key={[venue,replaySymbol,activePool?.id].join("/")} tr={tr} venue={venue} symbol={replaySymbol} poolId={activePool?.id}
                 instrumentId={baseline?.instrument_id}
                 definitions={definitions} pools={pools.filter((item) => item.source_type === "market_signals")} />
             ) : (
@@ -363,22 +401,20 @@ export function SignalWorkspace() {
                 <p className="text-[11px] text-ink-tertiary">{tr("UTC days. No forward return is estimated.", "按 UTC 日统计，不估算未来收益。", "按 UTC 日統計。")}</p>
               </>
             ) : <p className="py-6 text-center text-ink-tertiary">{t("factor.loading")}</p>}
-            {!equity && valid && normalized && <AssistantReports kind="signal" source={venue} symbol={normalized} onSaved={() => refresh((n) => n + 1)} />}
           </div>
         )}
 
-        {rightTab === "bindings" && (
+        {rightTab === "watch" && (
           <div className="space-y-2.5 text-xs">
-            {bindings?.error && <p className="text-danger">{bindings.error}</p>}
-            {bindings?.data?.items.length ? bindings.data.items.map((item) => (
-              <div key={item.account_id} className="rounded-lg border border-hairline bg-control p-2.5">
-                <strong className="text-ink">{item.name}</strong>
-                <p className="mt-1 text-ink-secondary">{item.signal_pool_ids.map((id) => pools.find((p) => p.id === id)?.pool_name ?? String(id)).join(" / ") || "—"}</p>
-                <p className="mt-1 text-[11px] text-ink-tertiary">{item.trigger_interval}s · {item.price_threshold} · {item.enabled === "true" ? tr("Enabled", "已启用", "已啟用") : tr("Disabled", "已停用", "已停用")}</p>
-              </div>
-            )) : <p className="py-4 text-center text-ink-tertiary">{tr("No account bindings yet.", "暂无账户绑定记录。", "暫無帳戶綁定記錄。")}</p>}
-
-            <details className="rounded-lg border border-hairline bg-control p-2.5">
+            <p>池级命中可提前唤醒持续委托。同池同标的冷却 15 分钟，连续命中合并，强度升级可提前提醒。</p>
+            <p>默认监测 · {snapshot?.data?.symbols?.join("、")||"暂无可监测标的"}</p>
+            {watch.length?watch.map(m=><div className="rounded-lg border border-hairline p-2" key={m.id}>
+              <a href={"#"+m.id}>{subject(m.current.profile.goal)}</a>
+              <p>{m.status==="paused"?"委托已暂停":m.current.profile.market?.include.includes("signals")?"范围内接收池级信号":"未订阅信号"}</p>
+              <p>{m.scan?.summary??"等待巡查"}</p>
+              {m.scan?.error && <p>{m.scan.error}</p>}
+            </div>):<p>暂无持续投资委托</p>}
+            <details open className="rounded-lg border border-hairline bg-control p-2.5">
               <summary className="cursor-pointer font-medium text-ink">{tr("Live Worker Conditions", "实时条件状态", "即時條件狀態")}</summary>
               {snapshot?.error && <p role="alert" className="mt-2 text-danger">{snapshot.error}</p>}
               {snapshot?.data && !snapshot.error && !Object.keys(snapshot.data.states).length &&
@@ -392,7 +428,7 @@ export function SignalWorkspace() {
                       <span className="min-w-0 break-words">{name ?? key} · {item.symbol}
                         {item.observed_at != null && <span className="block text-xs text-ink-secondary">{dates.format(item.observed_at * 1000)}</span>}
                       </span>
-                      <span className={status === "ACTIVE" ? "shrink-0 text-success" : "shrink-0 text-ink-secondary"}>{conditionLabels[status]}</span>
+                      <span className={status === "ACTIVE" ? "shrink-0 text-success" : "shrink-0 text-ink-secondary"}>{status==="UNKNOWN"?"待采集或窗口不足":conditionLabels[status]}</span>
                     </li>;
                   })}
               </ul>
@@ -406,6 +442,73 @@ export function SignalWorkspace() {
   </section>;
 }
 
+const logicNames={AND:"全部满足", OR:"任一命中", MOMENTUM:"价格与资金同向共振"};
+const periods=["1m","3m","5m","15m","30m","1h","2h","4h","8h","12h","1d"];
+const commonMetrics = {price_change:"价格变化 (%)",volatility:"振幅 (%)",macd:"MACD 动能",cvd:"主动成交额差",taker_ratio:"主动买卖比",taker_volume:"主动成交额"};
+const metrics:Record<string,string> = {
+  volume_breakout:"放量价格突破 (%)",taker_skew:"主动买入偏离 (百分点)",cvd_pulse:"CVD 脉冲 (倍)",
+  oi_delta_percent:"持仓量变化 (%)",funding_level:"资金费率 (基点)",range_spike:"振幅突增 (倍)",
+  order_imbalance:"盘口失衡 (-1 至 1)",depth_ratio:"深度比",oi_delta:"持仓量增减",funding:"资金费率变化",...commonMetrics
+};
+const macdEvents:Record<string,string>={golden_cross:"金叉",death_cross:"死叉",histogram_positive:"柱转正",histogram_negative:"柱转负",macd_above_zero:"上穿零轴",macd_below_zero:"下穿零轴"};
+const operators:Record<string,string>={abs_gt:"绝对值 >",abs_lt:"绝对值 <",gt:">",gte:"≥",lt:"<",lte:"≤",eq:"=",ne:"≠"};
+function initialCondition(metric:string,period="3m") {
+  const base={metric,time_window:period};
+  if(metric==="macd")return {...base,event_types:["golden_cross","death_cross"]};
+  if(metric==="taker_volume")return {...base,ratio_threshold:1.5,volume_threshold:0,direction:"any"};
+  const extra=metric==="volume_breakout"?{volume_ratio:1.8}:metric==="range_spike"?{min_range_pct:0.45}:{};
+  return {...base,operator:metric==="range_spike"?"gt":"abs_gt",threshold:"",...extra};
+}
+
+function RuleFields({raw,update,equity,busy}:{raw:string;update:(s:string)=>void;equity:boolean;busy:boolean}) {
+  let c:Record<string,unknown>={};
+  try{c=JSON.parse(raw)??{};}catch{/* Keep the advanced editor available while typing. */}
+  const metric=String(c.metric??""),period=String(c.time_window??"3m");
+  const options=equity?commonMetrics:metrics;
+  const write=(fields:object)=>update(JSON.stringify(fields,null,2));
+  const change=(key:string,value:unknown)=>write({...c,[key]:value});
+  const numeric=(key:string,label:string)=><label className={LABEL}>{label}
+    <input className={CONTROL} type="number" required step="any" value={String(c[key]??"")}
+      onChange={e=>change(key,e.target.value===""?"":e.target.valueAsNumber)}/>
+  </label>;
+  const selected=Array.isArray(c.event_types)?c.event_types:[];
+  return <>
+    <fieldset disabled={busy} className="grid grid-cols-2 gap-2">
+      <label className={LABEL}>指标
+        <select className={CONTROL} value={metric} onChange={e=>write(initialCondition(e.target.value,period))}>
+          {!(metric in options) && <option value={metric}>{metric||"自定义条件"}</option>}
+          {Object.entries(options).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select>
+      </label>
+      <label className={LABEL}>收盘窗口
+        <select className={CONTROL} value={period} onChange={e=>change("time_window",e.target.value)}>
+          {!periods.includes(period)&&<option value={period}>{period} 秒</option>}
+          {periods.map(p=><option key={p}>{p}</option>)}
+        </select>
+      </label>
+      {metric==="macd"?Object.entries(macdEvents).map(([k,v])=><label key={k} className="flex gap-2">
+        <input type="checkbox" checked={selected.includes(k)} onChange={e=>change("event_types",e.target.checked?[...selected,k]:selected.filter(item=>item!==k))}/>{v}
+      </label>):metric==="taker_volume"?<>
+        {numeric("ratio_threshold","买卖比阈值")}{numeric("volume_threshold","最低成交额")}
+        <label className={LABEL}>方向<select className={CONTROL} value={String(c.direction??"any")} onChange={e=>change("direction",e.target.value)}>
+          <option value="any">双向</option><option value="buy">主动买</option><option value="sell">主动卖</option>
+        </select></label>
+      </>:metric&&<>
+        <label className={LABEL}>比较方式<select className={CONTROL} value={String(c.operator??"")} onChange={e=>change("operator",e.target.value)}>
+          {!(String(c.operator) in operators)&&<option value={String(c.operator??"")}>{String(c.operator??"选择比较方式")}</option>}
+          {Object.entries(operators).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+        </select></label>
+        {numeric("threshold","触发阈值")}
+        {metric==="volume_breakout"&&numeric("volume_ratio","最低成交量倍数")}
+        {metric==="range_spike"&&numeric("min_range_pct","最低振幅 (%)")}
+      </>}
+    </fieldset>
+    <details><summary>高级条件 · JSON</summary>
+      <textarea aria-label="触发条件 JSON" className={CONTROL+" w-full py-2 font-mono"} rows={6} value={raw} spellCheck={false} disabled={busy} onChange={e=>update(e.target.value)}/>
+    </details>
+  </>;
+}
+
 function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
   tr: Language; venue: QuantSignalVenue; definitions: QuantSignalDefinition[]; pools: QuantSignalPool[];
   changed: () => void;
@@ -415,19 +518,20 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
   const [id, setId] = useState<number>();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [conditions, setConditions] = useState("");
+  const blank=()=>JSON.stringify(initialCondition(market==="CRYPTO"?"volume_breakout":"price_change"),null,2);
+  const [conditions, setConditions] = useState(blank);
   const [symbols, setSymbols] = useState("");
   const [addresses, setAddresses] = useState("");
   const [eventTypes, setEventTypes] = useState("");
   const [members, setMembers] = useState<number[]>([]);
-  const [logic, setLogic] = useState<"AND" | "OR">("OR");
+  const [logic, setLogic] = useState<QuantSignalPool["logic"]>("OR");
   const [enabled, setEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
   function clear(mode: "signal" | "pool" | "wallet") {
-    setKind(mode); setId(undefined); setName(""); setDescription(""); setConditions("");
+    setKind(mode); setId(undefined); setName(""); setDescription(""); setConditions(blank());
     setSymbols(""); setMembers([]); setLogic("OR"); setEnabled(true); setError(""); setStatus("");
     setAddresses(""); setEventTypes("");
   }
@@ -446,13 +550,25 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
     setEventTypes(item.source_config?.event_types?.join(", ") ?? "");
   }
 
-  async function mutate(path: string, body: object) {
+  function toggle(item:QuantSignalDefinition|QuantSignalPool){
+    const common={id:item.id,enabled:!item.enabled,exchange:venue};
+    if("signal_name" in item){
+      void mutate("definition",{...common,signal_name:item.signal_name,description:item.description,trigger_condition:item.trigger_condition},item);
+    }else{
+      void mutate("pool",{...common,pool_name:item.pool_name,source_type:item.source_type,signal_ids:item.signal_ids,
+        symbols:item.symbols,logic:item.logic,...(item.source_type==="wallet_tracking"?{exchange:"hyperliquid",source_config:item.source_config}:{})},item);
+    }
+  }
+
+  async function mutate(path: string, body: object, toggled?:QuantSignalDefinition|QuantSignalPool) {
     setBusy(true); setError(""); setStatus("");
     try {
       const result = await api<MutationResult>("/api/quant/signals/" + path, { method: "POST", body: JSON.stringify({ ...body, market_type: market }) });
       if (result.state === "UNAVAILABLE") setError(result.reason ?? t("quant.unavailable"));
       else {
-        if (result.state === "DELETED") clear(kind);
+        if(toggled){
+          if(id===toggled.id && (kind==="signal")===("signal_name" in toggled))setEnabled(!toggled.enabled);
+        }else if (result.state === "DELETED") clear(kind);
         else if (result.id !== undefined) setId(result.id);
         setStatus(result.state === "DELETED" ? tr("Deleted", "已删除", "已刪除") : tr("Saved", "已保存", "已儲存"));
         changed();
@@ -474,13 +590,13 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       void mutate("definition", { id, signal_name: name, description: description || null,
         trigger_condition: value, enabled, exchange: venue });
     } else if (kind === "wallet") {
-      void mutate("pool", { id, pool_name: name, signal_ids: [], symbols: [], logic, enabled, exchange: venue,
+      void mutate("pool", { id, pool_name: name, signal_ids: [], symbols: [], logic, enabled, exchange: "hyperliquid",
         source_type: "wallet_tracking",
         source_config: { addresses: addresses.split(/[\s,，]+/).filter(Boolean),
           event_types: eventTypes.split(/[\s,，]+/).filter(Boolean) },
       });
     } else {
-      void mutate("pool", { id, pool_name: name, signal_ids: members, symbols: symbols.split(",").map((x) => x.trim()).filter(Boolean),
+      void mutate("pool", { id, pool_name: name, signal_ids: members, symbols: symbols.split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean),
         logic, enabled, exchange: venue });
     }
   }
@@ -491,26 +607,29 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       <div className="flex flex-wrap gap-2">
         <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("signal")}>{tr("New signal", "新建信号", "新增訊號")}</button>
         <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("pool")}>{tr("New pool", "新建信号池", "新增訊號池")}</button>
-        {market === "CRYPTO" && venue === "hyperliquid" && <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("wallet")}>
+        {market === "CRYPTO" && <button type="button" className={CONTROL} disabled={busy} onClick={() => clear("wallet")}>
           {tr("New wallet pool", "新建钱包信号池", "新增錢包訊號池")}
         </button>}
       </div>
     </div>
+    <div className="signal-editor">
     <ul className="divide-y divide-hairline">
       {definitions.map((item) => <li className="flex items-center justify-between gap-3 py-2 text-sm" key={"signal-" + item.id}>
         <div className="min-w-0 break-words">
           <p>{item.signal_name}</p>
           <p className="text-xs text-ink-secondary">{item.enabled ? tr("Enabled", "已启用", "已啟用") : tr("Disabled", "已停用", "已停用")}</p>
         </div>
+        <button type="button" className={CONTROL} disabled={busy} onClick={()=>toggle(item)}>{item.enabled?"停用":"启用"}</button>
         <button type="button" className={CONTROL} disabled={busy} onClick={() => editSignal(item)}>{tr("Edit", "编辑", "編輯")}</button>
       </li>)}
       {pools.map((item) => <li className="flex items-center justify-between gap-3 py-2 text-sm" key={"pool-" + item.id}>
         <div className="min-w-0 break-words">
           <p>{item.pool_name}</p><p className="text-xs text-ink-secondary" translate="no">
-            {item.source_type === "market_signals" ? [item.logic, ...item.symbols].join(" · ")
+            {item.source_type === "market_signals" ? [logicNames[item.logic], ...item.symbols].join(" · ")
               : item.source_type === "wallet_tracking" ? tr("Wallet tracking", "钱包追踪", "錢包追蹤") : item.source_type}
           </p>
         </div>
+        <button type="button" className={CONTROL} disabled={busy} onClick={()=>toggle(item)}>{item.enabled?"停用":"启用"}</button>
         {(item.source_type === "market_signals" || item.source_type === "wallet_tracking") &&
           <button type="button" className={CONTROL} disabled={busy} onClick={() => editPool(item)}>
           {tr("Edit", "编辑", "編輯")}
@@ -526,10 +645,7 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
           <input className={CONTROL} name="description" maxLength={2000} value={description} disabled={busy}
             onChange={(event) => setDescription(event.target.value)} />
         </label>
-        <label className={LABEL}>{tr("Trigger condition (JSON)", "触发条件（JSON）", "觸發條件（JSON）")}
-          <textarea className={CONTROL + " py-2 font-mono"} name="conditions" rows={4} required value={conditions} spellCheck={false}
-            disabled={busy} onChange={(event) => setConditions(event.target.value)} />
-        </label>
+        <RuleFields raw={conditions} update={setConditions} equity={market==="US_EQUITY"} busy={busy}/>
       </> : kind === "wallet" ? <>
         <label className={LABEL}>{tr("Wallet addresses (comma-separated)", "钱包地址（逗号分隔）", "錢包地址（逗號分隔）")}
           <textarea className={CONTROL + " py-2 font-mono"} name="addresses" autoComplete="off" rows={2} required
@@ -541,14 +657,16 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
         </label>
       </> : <>
         <label className={LABEL}>{tr("Symbols (comma-separated)", "标的（逗号分隔）", "標的（逗號分隔）")}
-          <input className={CONTROL} name="symbols" value={symbols} disabled={busy} onChange={(event) => setSymbols(event.target.value)} />
+          <input className={CONTROL} name="symbols" placeholder={market==="CRYPTO"?"留空跟随已采集资产和本人名单":"留空跟随美股基准产品"} value={symbols} disabled={busy} onChange={(event) => setSymbols(event.target.value)} />
         </label>
         <label className={LABEL}>{tr("Pool logic", "组合逻辑", "組合邏輯")}
-          <select className={CONTROL} value={logic} disabled={busy} onChange={(event) => setLogic(event.target.value as "AND" | "OR")}>
+          <select className={CONTROL} value={logic} disabled={busy} onChange={(event) => setLogic(event.target.value as QuantSignalPool["logic"])}>
+            {market==="CRYPTO" && <option value="MOMENTUM">放量突破 + 同向主动资金</option>}
             <option value="OR">{tr("Any signal", "任一信号", "任一訊號")}</option>
             <option value="AND">{tr("All signals", "全部信号", "全部訊號")}</option>
           </select>
         </label>
+        {logic==="MOMENTUM"&&<p className="text-xs">放量突破与主动买卖倾斜或 CVD 脉冲须在同一闭盘时刻同向命中。MACD 仅辅助。</p>}
         <fieldset className="space-y-1" disabled={busy}>
           <legend className="text-xs text-ink-secondary">{tr("Member signals", "成员信号", "成員訊號")}</legend>
           {definitions.map((item) => <label key={item.id} className="flex min-h-10 items-center gap-2 text-sm">
@@ -575,18 +693,20 @@ function SignalConfiguration({ tr, venue, definitions, pools, changed }: {
       {status && <p role="status" className="text-sm">{status}</p>}
       {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
     </form>
+    </div>
   </section>;
 }
 
-function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId }: {
+function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId, poolId }: {
+  poolId?:number;
   tr: Language; venue: QuantSignalVenue; symbol: string; definitions: QuantSignalDefinition[]; pools: QuantSignalPool[];
   instrumentId?: string;
 }) {
   const market = useQuantMarket();
   const [metric, setMetric] = useState("cvd");
-  const [period, setPeriod] = useState("15m");
-  const [days, setDays] = useState("1");
-  const [target, setTarget] = useState("");
+  const [period, setPeriod] = useState("3m");
+  const [days, setDays] = useState("7");
+  const [target, setTarget] = useState(poolId?"pool:"+poolId:"");
   const [analysis, setAnalysis] = useState<AnalysisResult>();
   const [replay, setReplay] = useState<ReplayResult>();
   const [cursor,setCursor]=useState<number|null>(null);
@@ -636,15 +756,16 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId }:
   }
 
   return <section className={SECTION}>
-    <h3 className="font-semibold text-ink">{tr("Analysis and replay", "指标分析与回测", "指標分析與回測")}</h3>
+    <h3 className="font-semibold text-ink">{symbol} · 指标分析与闭盘回放</h3>
     <div className="flex flex-wrap items-end gap-3">
       <label className={LABEL}>{tr("Metric", "指标", "指標")}
-        <input name="metric" className={CONTROL} value={metric} maxLength={100} disabled={!!busy}
+        <input name="metric" list="signal-metrics" className={CONTROL} value={metric} maxLength={100} disabled={!!busy}
           onChange={(event) => { setMetric(event.target.value); setAnalysis(undefined); }} />
+        <datalist id="signal-metrics">{Object.entries(market==="CRYPTO"?metrics:commonMetrics).map(([k,v])=><option key={k} value={k}>{v}</option>)}</datalist>
       </label>
-      <label className={LABEL}>{tr("Period", "周期", "週期")}
+      <label className={LABEL}>分析周期
         <select className={CONTROL} value={period} disabled={!!busy} onChange={(event) => { setPeriod(event.target.value); setAnalysis(undefined); }}>
-          {["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d"].map((value) => <option key={value}>{value}</option>)}
+          {periods.map((value) => <option key={value}>{value}</option>)}
         </select>
       </label>
       <label className={LABEL}>{tr("Days", "天数", "天數")}
@@ -660,8 +781,9 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId }:
           {pools.map((item) => <option value={"pool:" + item.id} key={"pool:" + item.id}>{item.pool_name}</option>)}
         </select>
       </label>
-      <button type="button" className={CONTROL} disabled={!!busy || !target} onClick={() => void run("replay")}>{tr("Replay", "回测", "回測")}</button>
+      <button type="button" className={CONTROL} disabled={!!busy || !target} onClick={() => void run("replay")}>闭盘回放</button>
     </div>
+    <p className="text-xs text-ink-secondary">回放沿用所选规则的各自窗口，只计算历史命中，不触发投资工作。</p>
     {busy && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
     {(error || analysis?.reason || replay?.reason) && <p role="alert" className="text-sm text-danger">{error || analysis?.reason || replay?.reason}</p>}
     {analysis?.state === "NO_DATA" || replay?.state === "NO_DATA"
@@ -672,8 +794,13 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId }:
         <dt className="text-xs text-ink-secondary" translate="no">{name}</dt><dd className="tabular-nums">{number.format(value)}</dd>
       </div>)}
     </dl>}
+    {replay?.coverage && <div className="space-y-1 text-xs">
+      <p>有效窗口 {replay.samples} · 命中 {replay.raw} · 合并 {replay.merged} · 冷却后 {replay.total}</p>
+      {replay.coverage.map(row=><p key={row.signal_id}>
+        {metrics[row.metric]??row.metric} · {row.period} · 样本 {row.samples} · 缺 {row.missing}
+      </p>)}
+    </div>}
     {replay?.state === "AVAILABLE" && <div className="space-y-2 text-sm">
-      <p>{tr("Triggers", "触发次数", "觸發次數")} {number.format(replay.total ?? 0)}</p>
       {count>0&&<div className="flex flex-wrap items-center gap-2">
         <button type="button" className={CONTROL} onClick={()=>{if(playing){setPlaying(false);return;}if(cursor===null||cursor>=count-1)setCursor(0);setPlaying(true);}}>{playing?tr("Pause","暂停","暫停"):tr("Play","播放","播放")}</button>
         <button type="button" className={CONTROL} disabled={cursor===null||cursor===0} onClick={()=>{setPlaying(false);setCursor(Math.max(0,(cursor??0)-1));}}>‹</button>
@@ -697,9 +824,7 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId }:
       {count<(replay.total??0)&&<p className="text-xs text-ink-secondary">{tr("Playback is limited to the first 250 returned events.","回放限于前250条返回事件。","回放限於前250條返回事件。")}</p>}
       {replay.items?.slice(0,cursor===null?undefined:cursor+1).map((item) => <details key={item.time} open={cursor!==null&&item.time===replay.items?.[cursor]?.time||undefined}>
         <summary className="cursor-pointer">{time.format(item.time * 1000)}</summary>
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-raised p-3 text-xs">
-          {JSON.stringify(item.matches, null, 2)}
-        </pre>
+        <SignalEvidence matches={item.matches} level={item.level}/>
       </details>)}
     </div>}
   </section>;

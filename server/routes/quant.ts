@@ -122,7 +122,7 @@ const signalPool = z.object({
   ...signalMarket,
   id: signalId.optional(), pool_name: z.string().trim().min(1).max(100),
   signal_ids: z.array(signalId).max(50), symbols: z.array(symbol).max(50),
-  logic: z.enum(["AND", "OR"]), enabled: z.boolean(), exchange: source,
+  logic: z.enum(["AND", "OR", "MOMENTUM"]), enabled: z.boolean(), exchange: source,
   source_type: z.enum(["market_signals", "wallet_tracking"]).optional(),
   source_config: z.object({
     addresses: z.array(z.string().regex(/^0x[0-9A-Fa-f]{40}$/)).min(1).max(50),
@@ -179,22 +179,8 @@ const quantWrites: Record<string, { upstream: string; body: z.ZodType<object>; a
       action:z.enum(["MOVE_STOP","ADJUST_TAKE_PROFIT"]),price:z.number().positive()}).strict() },
   "/api/quant/trading/emergency-stop": { upstream: "/trading/emergency-stop",
     body: z.object({account_id: signalId}).strict(), account: true },
-  "/api/quant/trading/role-settings": { upstream:"/trading/role-settings",account:true,body:z.object({
-    account_id:signalId,market_type:marketType.optional(),role:z.enum(["analysis","decision","news","reflection","research","approval"]),
-    enabled:z.boolean(),timeout_seconds:z.number().int().min(1).max(3600),memory_read_enabled:z.boolean(),memory_write_enabled:z.boolean()}).strict() },
-  "/api/quant/trading/market-profile-import": {upstream:"/trading/market-profile-import",account:true,body:z.object({
-    account_id:signalId,role:z.enum(["analysis","decision"]),model_id:signalId.nullable(),expected_revision:z.number().int().nonnegative()}).strict()},
-  "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",account:true,body:z.object({
-    account_id:signalId,expected_revision:z.number().int().nonnegative(),
-    timeframes:z.record(z.string(),z.object({enabled:z.boolean(),kline_count:z.number().int().min(1).max(200)}).strict()),
-    data_points:z.array(z.string()).min(1).max(64),role:z.enum(["analysis","decision"]).optional(),
-    record_limits:z.record(z.string(),z.number().int()).optional(),evidence:z.object({enabled:z.boolean(),max_kline_count:z.number().int().min(1).max(100)}).strict().optional(),top_factors:z.object({period:z.enum(["3m","15m","1h","4h"]),forward_period:z.enum(["1h","4h","12h","24h"]),top_n:z.union([z.literal(3),z.literal(5),z.literal(10)])}).strict().optional()}).strict() },
   "/api/quant/trading/trader-rename": { upstream:"/trading/trader-rename",body:z.object({account_id:signalId,name:z.string().trim().min(1).max(100)}).strict(),account:true },
-  "/api/quant/trading/classic-settings": {upstream:"/trading/classic-settings",account:true,body:z.object({
-    account_id:signalId,price_threshold:z.number().positive().max(10),trigger_interval:z.number().int().min(30).max(86400),
-    scheduled_trigger_enabled:z.boolean(),signal_pool_ids:z.array(signalId).max(100),exchange:source}).strict()},
   "/api/quant/trading/dashboard-visibility": {upstream:"/trading/dashboard-visibility",account:true,body:z.object({account_id:signalId,show_on_dashboard:z.boolean()}).strict()},
-  "/api/quant/trading/cognition-preview": {upstream:"/trading/cognition-preview",account:true,body:z.object({account_id:signalId,role:z.enum(["analysis","decision"]),symbol:z.string().regex(/^[A-Z0-9]{1,20}$/),request_id:z.uuid()}).strict()},
   "/api/quant/trading/account-deletion-prepare": {upstream:"/trading/account-deletion-prepare",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/),request_id:z.uuid()}).strict()},
   "/api/quant/trading/account-deletion-confirm": {upstream:"/trading/account-deletion-confirm",account:true,body:z.object({account_id:signalId,expected_fingerprint:z.string().regex(/^[0-9a-f]{64}$/)}).strict()},
   "/api/quant/trading/account-deletion-retry": {upstream:"/trading/account-deletion-retry",account:true,body:z.object({cleanup_id:z.string().regex(/^data[.]deletion[.]cleanup[.][0-9a-f-]{36}$/)}).strict()},
@@ -337,8 +323,6 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
     start:numericQuery, end:numericQuery, filters:z.string().max(120).optional(), keyword:z.string().max(128).optional(),
     limit:numericQuery.optional(), offset:numericQuery.optional(), record_key:z.string().max(180).optional(), reference:z.string().max(180).optional(),
   }) },
-  "/api/quant/trading/market-profile-inputs": {upstream:"/trading/market-profile-inputs",query:strategyAccount,account:true},
-  "/api/quant/trading/market-profile": { upstream:"/trading/market-profile",query:strategyAccount.extend({role:z.enum(["analysis","decision"]).optional()}),account:true },
   "/api/quant/trading/account-deletion-receipts": {upstream:"/trading/account-deletion-receipts",query:z.object({}).strict(),account:true},
   "/api/quant/trading/account-deletion-dependencies": {upstream:"/trading/account-deletion-dependencies",query:strategyAccount,account:true},
   "/api/quant/trading/overview": { upstream:"/trading/overview",query:emptyQuery,account:true },
@@ -350,7 +334,6 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/trading/overview-stream": { upstream: "/trading/overview-stream", query: emptyQuery, account: true },
   "/api/quant/trading/legacy-bridge-history": {upstream:"/trading/legacy-bridge-history",query:strategyAccount.extend({offset:numericQuery.optional(),limit:z.string().regex(/^(?:[1-9]|[1-9]\d|100)$/).optional()}),account:true},
   "/api/quant/trading/cognition-previews": {upstream:"/trading/cognition-previews",account:true,query:strategyAccount.extend({job_id:z.uuid().optional()})},
-  "/api/quant/trading/role-settings": { upstream: "/trading/role-settings", query: strategyAccount.extend({market_type: marketType}), account: true },
   "/api/quant/trading/trader": { upstream: "/trading/trader", query: strategyAccount, account: true },
   "/api/quant/trading/market-capital": {upstream:"/trading/market-capital",query:strategyAccount.partial(),account:true},
   "/api/quant/trading/market-risk": {upstream:"/trading/market-risk",query:strategyAccount.partial().extend({market_type:marketType.optional()}),account:true},
@@ -477,7 +460,6 @@ const quantPaths: Record<string, { upstream: string; query: z.ZodType<Record<str
   "/api/quant/assistant/reports": {upstream:"/assistant/reports",account:true,query:strategyAccount.extend({kind:z.enum(["signal","attribution"])})},
   "/api/quant/assistant/legacy": {upstream:"/assistant/legacy",account:true,query:z.object({kind:z.enum(["signal","attribution"]),conversation:numericQuery.optional()}).strict()},
   "/api/quant/signals/statistics": {upstream:"/signals/statistics",query:z.object({...signalMarket,source,symbol:symbol.optional(),pool_id:numericQuery.optional(),signal_id:numericQuery.optional()}).strict()},
-  "/api/quant/signals/account-bindings": {upstream:"/signals/account-bindings",account:true,query:z.object({source}).strict()},
   "/api/quant/signals/states": { upstream: "/signals/states", query: collectionSource.extend(signalMarket) },
   "/api/quant/signals/wallet-status": { upstream: "/signals/wallet-status", query: emptyQuery },
   "/api/quant/memory/history": { upstream: "/memory/history", query: strategyAccount.extend({ memory_id: z.uuid().optional() }), account: true },
@@ -796,15 +778,6 @@ export function createQuantWorkbenchToolRoute(deps: QuantToolScope & {
     }
     if (deps.market === "US_EQUITY" && action !== "trading_records") {
       return json(res, 409, { error: "This action is unavailable for the US_EQUITY market." });
-    }
-    if (action === "cognition_submit") {
-      if(!deps.canSubmitCognition?.())return json(res,403,{error:"Only the Chief can delegate independent cognition previews."});
-      const route=quantWrites["/api/quant/trading/cognition-preview"]!;
-      const parsed=route.body.safeParse(input);
-      if(!parsed.success)return json(res,400,invalidQuery().body);
-      const reply=await requestQuantEngine(process.env,route.upstream,{},owner,deps.signal,parsed.data);
-      deps.active();
-      return json(res,reply.status,reply.body);
     }
     if (action === "task_links") {
       if (!emptyQuery.safeParse(input).success) return json(res,400,invalidQuery().body);

@@ -28,9 +28,9 @@ def _epoch(value):
     return int(value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp()) if value is not None else None
 
 
-def _configuration(source):
-    watch_key = f'{source}_selected_symbols'
-    retention_key = f'{source}_retention_days'
+def _configuration(source, primary):
+    watch_key = f'{primary}_selected_symbols'
+    retention_key = f'{primary}_retention_days'
     available_key = f'{source}_available_symbols'
     with read_engine().connect() as connection:
         rows = connection.execute(text('''
@@ -64,17 +64,18 @@ def _configuration(source):
 def _stream_summary(repository, key, table, condition, start, cutoff, now, watchlist):
     rows = repository.client.query(f'''
         SELECT symbol, intDiv(toUnixTimestamp(ts),86400) * 86400 AS day,
-            count() AS records, max(toUnixTimestamp(ts)) AS latest
+            count() AS records, argMax(source, ts) AS last_source, max(toUnixTimestamp(ts)) AS latest
         FROM {table} FINAL
-        WHERE source = {{source:String}} AND ({condition}) AND ts >= fromUnixTimestamp({{start:Int64}})
+        WHERE ({condition}) AND ts >= fromUnixTimestamp({{start:Int64}})
             AND ts < fromUnixTimestamp({{cutoff:Int64}})
         GROUP BY symbol, day ORDER BY symbol, day
-    ''', parameters={'source': repository.source, 'start': start, 'cutoff': cutoff}).named_results()
+    ''', parameters={'start': start, 'cutoff': cutoff}).named_results()
     symbols = {symbol: {'symbol': symbol, 'latest': None, 'records': 0, 'days': []} for symbol in watchlist}
     for row in rows:
         item = symbols.setdefault(row['symbol'], {'symbol': row['symbol'], 'latest': None, 'records': 0, 'days': []})
         item['records'] += row['records']
         item['latest'] = row['latest']
+        item['source'] = row.get('last_source')
         item['days'].append({'day': row['day'], 'records': row['records']})
     latest = max((item['latest'] for item in symbols.values() if item['latest'] is not None), default=None)
     return {'id': key, 'latest': latest, 'age_seconds': now - latest if latest is not None else None,
@@ -88,7 +89,7 @@ def collection_status(source=None, days=7):
     start = (cutoff - 1) // DAY * DAY - (days - 1) * DAY
     primary = get_primary_source()
     source = source or primary
-    watchlist, retention_days, available, tasks = _configuration(source)
+    watchlist, retention_days, available, tasks = _configuration(source, primary)
     repository = MarketDataRepository(source=source)
     streams = [_stream_summary(repository, key, table, condition, start, cutoff, now, watchlist)
                for key, table, condition in STREAMS]

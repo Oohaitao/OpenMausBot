@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { pointLabel, roleLabel, selectionSource, type ProfileSnapshot } from "./MarketProfilePanel";
 
 type Fields = Record<string,unknown>;
@@ -155,14 +155,13 @@ function summarize({role,market,selection}:MarketInput):ProfileSnapshot {
   return {role,selection,counts,stale,available};
 }
 
-export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:MarketInput;compare?:MarketInput;autoEdit:boolean;onEdit?:(s:ProfileSnapshot)=>void}) {
+export function MarketEvidence({attempt,compare}:{attempt:MarketInput;compare?:MarketInput}) {
   const {market,selection,role}=attempt;
   const snapshot=summarize(attempt);
   const peer=compare && summarize(compare);
   const freshness=market.liquidation?.freshness;
   const periods=Object.keys(snapshot.counts);
   const missing=selection.data_points?.filter(key=>!snapshot.available.includes(key));
-  useEffect(()=>{if(autoEdit && onEdit) onEdit(snapshot);},[autoEdit]);
   const pool=attempt.input.entry_candidate_pool as Fields|undefined;
   const factorSet=(attempt.input.factor_evidence??pool?.factor_evidence) as {factors?:Fields[]|FieldTable}|undefined;
   const factors=evidenceRows(factorSet?.factors);
@@ -171,7 +170,6 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
   return <section className="qr-section">
     <div className="qr-head">
       <h3>{roleLabel(role)}{attempt.receipt.prepared_only?"预备输入":"请求输入"}</h3>
-      {onEdit && <button className="qr-link" onClick={()=>onEdit(snapshot)}>对照与调整市场上下文</button>}
     </div>
     <p className="qr-muted">行情截止 {display("market_asof",attempt.envelope.market_asof??market.cutoff_timestamp??market.as_of)}
       {" · "}配置 {selection.hash?.slice(0,10)??"未记录"}{selection.revision!=null && " · 版本 "+(selection.account_revision??selection.revision)}
@@ -194,7 +192,7 @@ export function MarketEvidence({attempt,onEdit,autoEdit,compare}:{attempt:Market
     <EvidenceFields data={market.baseline} title="原始基准"/>
     <EvidenceFields data={attempt.input.cost_basis} title="当时成本与换算依据"/>
     {periods.map(period=><Bars key={period} frame={market.timeframes![period]} period={period}/>)}
-    {onEdit && <p className="qr-muted">{["1d","4h","1h","15m","3m","1m"].filter(tf=>!periods.includes(tf)).map(tf=>
+    {selection.timeframes && <p className="qr-muted">{["1d","4h","1h","15m","3m","1m"].filter(tf=>!periods.includes(tf)).map(tf=>
       tf+" "+(selection.timeframes?.[tf]?"已选，未取得":selection.timeframes?"未启用":"请求中未见")).join(" · ")}</p>}
     {selection.data_points && <details className="qr-evidence"><summary>当时选项 · {selection.data_points.length} 个数据点</summary>
       <p>{selection.data_points.map(pointLabel).join("、")}</p>

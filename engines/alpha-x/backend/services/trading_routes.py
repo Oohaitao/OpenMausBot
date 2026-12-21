@@ -6,7 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from services.strategy_schema import ExecutionTimeframe, MatchingTimeframe
-from services.trading_account_views import read_role_settings, attribution, classic_decision_evidence, connection_probe, connections, risk, trader, plan_evidence
+from services.trading_account_views import attribution, classic_decision_evidence, connection_probe, connections, risk, trader, plan_evidence
 from services.trading_connection_settings import (
     ConnectionLink, ConnectionRemove, ConnectionSettings, link_connection, remove_connection, save_connection,
 )
@@ -14,15 +14,14 @@ from services.trading_execution_identity import verify_identity
 from services.trading_engines.live_mandate import MandateWrite,save_mandate,emergency_stop
 from services.trading_engines.live_protection_management import UserProtectionChange,user_protection_change
 from services.trading_order_review import review_order
-from services.trading_plans.delegated_cognition import CognitionRequest,submit as submit_cognition,history as cognition_history
-from services.trading_plans.account_market_profile import read_profile,save_profile,import_model_profile
-from services.trading_records import trading_records,latest_inputs
+from services.trading_plans.delegated_cognition import history as cognition_history
+from services.trading_records import trading_records
 from services.trading_portfolio import account_positions, portfolio,portfolio_overview
 from services.trading_plan_settings import cancel_pending_entry
 from services.trading_risk_policy import RiskLimits, market_risk_overview
 from services.trading_risk_review import review_risk
 from services.trading_settings import read_risk_settings, save_risk_limits
-from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,save_role,save_classic_settings,account_deletion_dependencies,save_dashboard_visibility
+from services.trading_trader_settings import create_trader, save_trader_settings,rename_trader,account_deletion_dependencies,save_dashboard_visibility
 
 router = APIRouter(prefix='/trading')
 Source = Literal['hyperliquid', 'binance']
@@ -92,11 +91,6 @@ class OrderReview(BaseModel):
     model_config = ConfigDict(extra='forbid')
     account_id: int = Field(gt=0, le=2147483647)
     id: UUID
-
-
-@router.post('/cognition-preview')
-def cognition_preview(x_quant_user_id:OwnerId, request:CognitionRequest):
-    return submit_cognition(x_quant_user_id,request)
 
 
 @router.get('/cognition-previews')
@@ -268,48 +262,6 @@ def write_trader_name(x_quant_user_id:OwnerId,draft:TraderRename):
     return rename_trader(x_quant_user_id,draft.account_id,draft.name)
 
 
-class TraderRoleWrite(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    market_type:Literal['CRYPTO','US_EQUITY']='CRYPTO'
-    account_id:int=Field(gt=0,le=2147483647)
-    role:Literal['analysis','decision','news','reflection','research','approval']
-    enabled:bool
-    timeout_seconds:int=Field(ge=1,le=3600)
-    memory_read_enabled:bool
-    memory_write_enabled:bool
-
-
-class ProfilePeriod(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    enabled:bool
-    kline_count:int=Field(ge=1,le=200)
-
-
-class ProfileTopFactors(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    period:Literal['3m','15m','1h','4h']
-    forward_period:Literal['1h','4h','12h','24h']
-    top_n:Literal[3,5,10]
-
-
-class ProfileEvidence(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    enabled:bool
-    max_kline_count:int=Field(ge=1,le=100)
-
-
-class TraderProfileWrite(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    account_id:int=Field(gt=0,le=2147483647)
-    expected_revision:int=Field(ge=0)
-    timeframes:dict[str,ProfilePeriod]
-    data_points:list[str]=Field(min_length=1,max_length=64)
-    role:Literal['analysis','decision']|None=None
-    record_limits:dict[str,int]|None=None
-    top_factors:ProfileTopFactors|None=None
-    evidence:ProfileEvidence|None=None
-
-
 @router.get('/records')
 def read_trading_records(x_quant_user_id:OwnerId, account_id:AccountId, market_type:Literal['CRYPTO','US_EQUITY'],
                          start:Annotated[int,Query(gt=0)], end:Annotated[int,Query(gt=0)],
@@ -320,62 +272,10 @@ def read_trading_records(x_quant_user_id:OwnerId, account_id:AccountId, market_t
                            keyword=keyword,flags=filters.split(',') if filters else (),limit=limit,offset=offset,key=record_key,reference=reference)
 
 
-@router.get('/market-profile-inputs')
-def read_recent_inputs(x_quant_user_id:OwnerId,account_id:AccountId):
-    return latest_inputs(x_quant_user_id,account_id)
-
-
-@router.get('/market-profile')
-def read_market_profile(x_quant_user_id:OwnerId,account_id:AccountId,role:Literal["analysis","decision"]|None=None):
-    return read_profile(x_quant_user_id,account_id,role)
-
-
-@router.post('/market-profile')
-def write_market_profile(x_quant_user_id:OwnerId,draft:TraderProfileWrite):
-    return save_profile(x_quant_user_id,draft.account_id,draft.expected_revision,
-        {tf:values.model_dump() for tf,values in draft.timeframes.items()},draft.data_points,draft.role,draft.record_limits,
-        draft.top_factors.model_dump() if draft.top_factors else None,draft.evidence.model_dump() if draft.evidence else None)
-
-
-@router.get('/role-settings')
-def get_role_settings(x_quant_user_id:OwnerId, account_id:AccountId, market_type:Literal['CRYPTO','US_EQUITY']):
-    return read_role_settings(x_quant_user_id, account_id, market_type)
-
-
-@router.post('/role-settings')
-def write_role_settings(x_quant_user_id:OwnerId,draft:TraderRoleWrite):
-    return save_role(x_quant_user_id,draft)
-
-class ClassicSettingsWrite(BaseModel):
-    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
-    account_id:int=Field(gt=0,le=2147483647)
-    price_threshold:float=Field(gt=0,le=10)
-    trigger_interval:int=Field(ge=30,le=86400)
-    scheduled_trigger_enabled:bool
-    signal_pool_ids:list[Annotated[int,Field(gt=0)]]=Field(max_length=100)
-    exchange:Source
-
-
 @router.get('/overview')
 def read_portfolio_overview(x_quant_user_id:OwnerId):
     return portfolio_overview(x_quant_user_id)
 
-
-@router.post('/classic-settings')
-def write_classic_settings(x_quant_user_id:OwnerId,draft:ClassicSettingsWrite):
-    return save_classic_settings(x_quant_user_id,draft)
-
-class ImportModelProfile(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    account_id:int=Field(gt=0,le=2147483647)
-    role:Literal['analysis','decision']
-    model_id:int|None=Field(gt=0)
-    expected_revision:int=Field(ge=0)
-
-
-@router.post('/market-profile-import')
-def write_profile_import(x_quant_user_id:OwnerId,draft:ImportModelProfile):
-    return import_model_profile(x_quant_user_id,draft.account_id,draft.role,draft.model_id,draft.expected_revision)
 
 class DashboardVisibility(BaseModel):
     model_config = ConfigDict(extra='forbid')

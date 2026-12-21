@@ -104,8 +104,8 @@ def _values(definition, evidence, symbol, period, bars, width, indicators, conne
         if _FULL_SERIES_FUNCTIONS.intersection(dependencies):
             rows=connection.execute(text("""
                 SELECT timestamp,historical_value,value,available_at,created_at
-                FROM factor_values WHERE exchange=:exchange AND symbol=:symbol AND period=:period
-                  AND factor_name=:name AND timestamp>=:start AND timestamp<=:end
+                FROM factor_values WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period
+                  AND factor_name=:name AND timestamp>=:start AND timestamp<=:end ORDER BY timestamp,created_at,id
             """),{'exchange':evidence.repository.source,'symbol':symbol,'period':period,'name':definition['name'],
                   'start':bars[0]['timestamp'],'end':bars[-1]['timestamp']}).mappings().all()
             known={}

@@ -55,6 +55,24 @@
 .tx-toggle{cursor:pointer}
 .tx-collection{container:quantpage / inline-size;--qx-cyan:var(--pine);--qx-mint:var(--color-success);--qx-coral:var(--coral);
   --qx-violet:var(--pine);--qx-amber:var(--color-warning);--qx-card-shadow:none;min-width:0;width:100%}
+.tx-signals .signal-monitor{display:grid;grid-template-columns:minmax(185px,.75fr) minmax(350px,1.65fr) minmax(310px,1.1fr);gap:10px;align-items:start}
+.tx-signals .signal-editor{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+.tx-signals .signal-editor li>div:first-child{flex:1}
+.tx-signals :is(label,fieldset,select,input){min-width:0}
+.tx-signals .signal-monitor select{max-width:100%}
+.tx-signals .signal-monitor table th{white-space:nowrap}
+.tx .signal-evidence{border-inline-start:2px solid var(--pine);padding:5px 10px;margin:6px 0;overflow-wrap:anywhere;font-size:12px}
+.tx .signal-evidence li{padding:3px 0;line-height:1.55;color:var(--muted)}
+.tx .signal-evidence li b{color:var(--ink)}
+@container quantpage (max-width:940px){
+ .tx-signals .signal-monitor{grid-template-columns:minmax(0,1fr) minmax(280px,.85fr)}
+ .tx-signals .signal-monitor>aside:first-child{grid-column:1/-1}
+ .tx-signals .signal-pools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:6px}
+}
+@container quantpage (max-width:710px){
+ .tx-signals .signal-monitor,.tx-signals .signal-editor{grid-template-columns:minmax(0,1fr)}
+ .tx-signals .signal-editor form{grid-row:1}
+}
 .tx-collection .qx-page{display:flex;flex-direction:column;gap:10px;width:100%;height:auto;max-width:none;overflow:visible}
 .tx-collection .qx-page :is(header,section,aside,div){min-width:0}
 .tx-collection .qx-page header>div{max-width:100%}

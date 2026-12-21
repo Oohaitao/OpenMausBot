@@ -119,6 +119,13 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(!user)throw new Error("尚未连接投资账户");
     return host.tool<T>(user,name,data);
   };
+  function syncSignalList() {
+    const saved=defaults();
+    if(!owner() || settingsProblem || !saved)return;
+    const symbols=(saved.tradeList??[]).filter(id=>id.startsWith("CRYPTO/")).map(id=>id.slice(7));
+    void tool("signal-universe",{symbols,revision:saved.tradeListRevision??0})
+      .catch(()=>console.warn("信号系统暂未取得最新交易名单"));
+  }
   const investments=()=>list().filter(m=>m.domain==="investment");
   const desk=(trading=false)=>{
     const saved=defaults();
@@ -239,6 +246,7 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       validate(profile,m);
       if(m.status!=="paused")throw new Error("这项委托仍在进行");
       m.status="active";
+      m.signalSince=Date.now();
       const last=latest(m);
       // Restoring an input wait is a state change, not a reason to buy a new opinion.
       if(last?.next.kind==="input" && !last.next.deadline && !cmd.file && !cmd.text &&
@@ -480,6 +488,15 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       if(kind==="requests" && method==="POST")return json(res,201,await submit(await readBody(req)));
       if(kind==="efficiency" && method==="GET")return json(res,200,efficiency(investments()));
       if(kind==="trading" && method==="GET")return json(res,200,desk(true));
+      if(kind==="signal-links" && method==="POST"){
+        const {ids}=z.object({ids:z.array(z.number().int().positive()).max(50)}).parse(await readBody(req));
+        const wanted=new Set(ids.map(String));
+        const links=investments().flatMap(m=>m.work.flatMap(w=>
+          (w.scanEvents??[]).filter(e=>e.kind==="signal" && e.ref && wanted.has(e.ref)).map(e=>({
+            ref:e.ref,mandate:m.id,work:w.id,view:m.views.find(v=>v.work===w.id)?.id,state:w.state
+          }))));
+        return json(res,200,links);
+      }
       if(kind==="records" && method==="POST")return json(res,200,searchInvestments(investments(),await readBody(req)));
       if(kind==="home" && method==="GET")return json(res,200,desk());
       if(kind==="live-audit" && method==="GET" && key){
@@ -543,7 +560,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
         d.tradeListRevision=(old?.tradeListRevision??0)+(changed?1:0);
         writeFileAtomic(settings,JSON.stringify(d),{mode:0o600});
         lastKnown=d;
-        if(changed)for(const m of investments())runtime.scopeChanged(m,d);
+        if(changed){
+          syncSignalList();
+          for(const m of investments())runtime.scopeChanged(m,d);
+        }
         return json(res,200,d);
       }
       if(kind==="mandates" && !key && method==="POST")return json(res,201,await create(await readBody(req)));
@@ -564,5 +584,5 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       return json(res,409,{error});
     }
   };
-  return {route,incoming,repair,start:runtime.start,stop:runtime.stop};
+  return {route,incoming,repair,start(){syncSignalList(); runtime.start();},stop:runtime.stop};
 }

@@ -34,6 +34,16 @@ def collection_lock(source):
                 connection.execute(text('SELECT pg_advisory_unlock(:lock)'), lookup)
 
 
+@contextmanager
+def primary_writer(source):
+    # Share the switch lock only during the write, never during an exchange request.
+    with collection_write_engine().begin() as connection:
+        connection.execute(text('SELECT pg_advisory_xact_lock_shared(:lock)'), {'lock': BACKFILL_LOCK[source] + 10})
+        if (_config_value(connection, 'primary_market_source') or 'hyperliquid') != source:
+            raise ValueError('PRIMARY_MARKET_SOURCE_CHANGED')
+        yield
+
+
 def _encode(record):
     return json.dumps({'kind': BACKFILL_RECORD_KIND, **record}, separators=(',', ':'), allow_nan=False)
 
@@ -95,10 +105,12 @@ def save_collection_config(source, symbols, retention_days, make_primary):
             connection.execute(text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': lock + 10})
         available = _config_value(connection, f'{source}_available_symbols')
         known = {row['symbol'] for row in json.loads(available)} if available else set()
-        selected = set(configured_symbols(connection, source))
+        primary = _config_value(connection, 'primary_market_source') or 'hyperliquid'
+        if not make_primary and primary != source:
+            return {'state': 'UNAVAILABLE', 'reason': 'PRIMARY_MARKET_SOURCE_MISMATCH'}
+        selected = set(configured_symbols(connection, primary))
         if not make_primary and set(symbols) - (known | selected):
             return {'state': 'UNAVAILABLE', 'reason': 'COLLECTION_SYMBOLS_UNKNOWN'}
-        primary = _config_value(connection, 'primary_market_source') or 'hyperliquid'
         if make_primary and primary != source:
             for table in BACKFILL_TABLES.values():
                 active = connection.execute(text(
@@ -106,6 +118,9 @@ def save_collection_config(source, symbols, retention_days, make_primary):
                 )).scalar_one()
                 if active:
                     return {'state': 'UNAVAILABLE', 'reason': 'BACKFILL_IN_PROGRESS'}
+            # A switch changes the writer, not the assets or their retention period.
+            _set_config(connection, f'{source}_selected_symbols', json.dumps(configured_symbols(connection, primary)))
+            _set_config(connection, f'{source}_retention_days', _config_value(connection, f'{primary}_retention_days') or '365')
             _set_config(connection, 'primary_market_source', source)
         if not make_primary:
             _set_config(connection, f'{source}_selected_symbols', json.dumps(symbols))
@@ -124,7 +139,7 @@ def configured_symbols(connection, source):
 
 
 def collector_for(connection, source):
-    repo = MarketDataRepository(source=source)
+    repo = MarketDataRepository(source=source, write_guard=primary_writer)
     if source == 'binance':
         return BinanceMarketIngestion(repository=repo)
     raw = _config_value(connection, 'hyperliquid_available_symbols')
@@ -156,7 +171,7 @@ def _enqueue(source, record):
         # Serialize admissions inside the same venue, including concurrent HTTP retries.
         connection.execute(text('SELECT pg_advisory_xact_lock(:lock)'), {'lock': BACKFILL_LOCK[source] + 10})
         primary = _config_value(connection, 'primary_market_source') or 'hyperliquid'
-        if not retention and primary != source:
+        if primary != source:
             return {'state': 'UNAVAILABLE', 'reason': 'PRIMARY_MARKET_SOURCE_MISMATCH'}
         symbols = [] if retention else configured_symbols(connection, source)
         if not retention and not symbols:
@@ -229,13 +244,13 @@ def repair_closed_minutes(source, now):
             if get_primary_source() != source:
                 break
             try:
-                gaps = collector.repository.missing_ranges(symbol, end-depth*60, end)
+                gaps = collector.repository.missing_ranges(symbol, end-depth*60, end, include_flow=source == 'binance')
                 if not gaps:
                     continue
                 first, until = gaps[-1]
                 start = max(first, until-1000*60)
                 collector.backfill(symbol, start, until)
-                remaining = collector.repository.missing_ranges(symbol, start, until)
+                remaining = collector.repository.missing_ranges(symbol, start, until, include_flow=source == 'binance')
                 log.info('Minute repair source=%s symbol=%s start=%s end=%s fetched_at=%s missing=%d',
                          source, symbol, start, until, int(time.time()), sum((b-a)//60 for a,b in remaining))
             except EXPECTED_COLLECTOR_ERRORS as error:
@@ -271,12 +286,15 @@ def process_backfill(source, retention_only=False):
                 if source == 'binance' and receipt.get('operation') != 'recent':
                     result = collector.backfill_history(symbol, start, end, progress)
                 else:
-                    count = collector.backfill(symbol, start, end, progress)
-                    if isinstance(count, dict):
-                        count = count['kline_count']
-                    missing = sum((right - left) // 60 for left, right in collector.repository.missing_ranges(symbol, start, end))
-                    status = ('partial' if count else 'failed') if missing else 'completed'
-                    result = {'status': status, 'kline_count': count, 'missing_minutes': missing}
+                    count = flow = 0
+                    for left, right in collector.repository.missing_ranges(symbol, start, end, include_flow=source == 'binance'):
+                        added = collector.backfill(symbol, left, right, progress)
+                        count += added['kline_count'] if isinstance(added, dict) else added
+                        if isinstance(added, dict):
+                            flow += added['flow_count']
+                    missing = sum((right - left) // 60 for left, right in collector.repository.missing_ranges(symbol, start, end, include_flow=source == 'binance'))
+                    status = ('partial' if count or flow else 'failed') if missing else 'completed'
+                    result = {'status': status, 'kline_count': count, 'flow_count': flow, 'missing_minutes': missing}
             except EXPECTED_COLLECTOR_ERRORS as error:
                 log.warning('Market backfill failed source=%s job=%d symbol=%s error=%s', source, row.id, symbol, type(error).__name__)
                 result = {'status': 'failed', 'reason': type(error).__name__}
@@ -297,9 +315,8 @@ def cleanup_retained_history(source, job_id, receipt):
             continue
         try:
             repository.client.command(f'''
-                ALTER TABLE {table} DELETE WHERE source = %(source)s
-                    AND ts < fromUnixTimestamp(%(cutoff)s)
-            ''', parameters={'source': source, 'cutoff': receipt['end']}, settings={'mutations_sync': 1})
+                ALTER TABLE {table} DELETE WHERE ts < fromUnixTimestamp(%(cutoff)s)
+            ''', parameters={'cutoff': receipt['end']}, settings={'mutations_sync': 1})
         except ClickHouseError as error:
             log.warning('Collection retention cleanup failed source=%s table=%s error=%s', source, table, type(error).__name__)
             _update(source, job_id, {**receipt, 'cleaned_tables': completed, 'reason': type(error).__name__}, 'failed', len(completed) * 50)

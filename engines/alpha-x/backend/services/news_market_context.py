@@ -19,14 +19,14 @@ def load_market_context(symbol, source, hours):
     flow = repository.client.query('''
         SELECT intDiv(toUnixTimestamp(ts), 3600) * 3600 AS hour,
             sum(taker_buy_notional) AS taker_buy_notional, sum(taker_sell_notional) AS taker_sell_notional,
-            count() AS minutes
+            count() AS minutes, groupUniqArray(source) AS sources
         FROM market_flow_1m FINAL
-        WHERE source = {source:String} AND symbol = {symbol:String}
+        WHERE symbol = {symbol:String}
             AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
             AND isFinite(taker_buy_notional) AND isFinite(taker_sell_notional)
             AND taker_buy_notional >= 0 AND taker_sell_notional >= 0 AND modulo(toUnixTimestamp(ts), 60) = 0
         GROUP BY hour ORDER BY hour
-    ''', parameters={'source': source, 'symbol': symbol, 'start': start, 'end': end})
+    ''', parameters={'symbol': symbol, 'start': start, 'end': end})
     for row in flow.named_results():
         buckets[row['hour']] = {'hour': row['hour'], 'flow': dict(row), 'large_orders': None, 'news': []}
     with read_engine().connect() as connection:

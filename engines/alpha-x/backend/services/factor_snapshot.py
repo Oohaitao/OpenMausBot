@@ -36,8 +36,10 @@ def _market_factor(conn, repository, definitions, lookup, name, period, closed_w
     start = bar_end - width
     row = conn.execute(text('''
         SELECT id, value, created_at FROM factor_values
-        WHERE exchange = :source AND symbol = :symbol AND period = :period AND factor_name = :name
+        WHERE exchange IN ('binance','hyperliquid') AND symbol= :symbol AND period = :period AND factor_name = :name
             AND timestamp = :start
+        ORDER BY (value IS NOT NULL AND created_at<=to_timestamp(:observed_at) AT TIME ZONE 'UTC') DESC NULLS LAST,
+                 created_at DESC NULLS LAST, id DESC LIMIT 1
     '''), {**lookup, 'period': period, 'name': name, 'start': start}).mappings().one_or_none()
     if row is None or row.value is None or not math.isfinite(row.value):
         return None, 'MISSING_REQUIRED_FACTOR'

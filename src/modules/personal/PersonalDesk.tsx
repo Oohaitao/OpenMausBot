@@ -13,6 +13,7 @@ import { Journal } from "./Journal";
 
 const SettingsWorkspace=lazy(()=>import("../quant/QuantSettingsWorkspace").then(m=>({default:m.QuantSettingsWorkspace})));
 const CollectionWorkspace=lazy(()=>import("../quant/CollectionWorkspace").then(m=>({default:m.CollectionWorkspace})));
+const SignalWorkspace=lazy(()=>import("../quant/SignalWorkspace").then(m=>({default:m.SignalWorkspace})));
 const MacroWorkspace=lazy(()=>import("../quant/MacroWorkspace").then(m=>({default:m.MacroWorkspace})));
 
 export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
@@ -29,9 +30,9 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
   const [refresh,update]=useState(0);
   const [key,view]=route.split("?")[0].split("/");
   useEffect(()=>{document.querySelector(".om-desk")?.scrollTo(0,0);},[key,view]);
-  const settings=key==="settings",lab=key==="lab",journal=key==="records",collection=key==="collection",macro=key==="macro";
+  const settings=key==="settings",lab=key==="lab",journal=key==="records",collection=key==="collection",macro=key==="macro",signals=key==="signals";
   const mandate=/^[a-f0-9-]{36}$/.test(key);
-  const home=!settings && !lab && !journal && !collection && !macro && !mandate;
+  const home=!settings && !lab && !journal && !collection && !macro && !signals && !mandate;
   const record=m?.id===key?m:undefined;
   useEffect(()=>{
     const hash=()=>{setRoute(location.hash.slice(1)||"home");fail("");open(undefined);};
@@ -85,6 +86,7 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
     <nav aria-label="交易"><a href="#home" aria-current={home?"page":undefined}>交易概览</a>
       <a href="#records" aria-current={journal||record?"page":undefined}>决策记录</a>
       <a href="#lab" aria-current={lab?"page":undefined}>研究室</a>
+      <a href="#signals" aria-current={signals?"page":undefined}>信号系统</a>
       <a href="#macro" aria-current={macro?"page":undefined}>宏观情报</a>
       <a href="#collection" aria-current={collection?"page":undefined}>数据采集</a>
       <a href="#settings" aria-current={settings?"page":undefined}>系统设置</a>{!embedded && <a href="/agents">智能体</a>}</nav>
@@ -95,6 +97,9 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
     {!desk && !error && <p role="status">读取账户目录…</p>}
     {desk?.mandates.flatMap(entry=>entry.pendingRepairs?.map(r=><a key={r.id} className="tx-request" href={"#"+entry.id+"?tab=work&work="+r.id}>
       大总管待批自愈 · {r.problem}　查看并处理 →</a>)??[])}
+    {signals && <div className="tx-collection tx-signals">
+      <Suspense fallback={<p role="status">读取信号和实时监测…</p>}><SignalWorkspace route={route} mandates={desk?.mandates??[]}/></Suspense>
+    </div>}
     {settings && <div className="tx-collection tx-system">
       <Suspense fallback={<p role="status">读取系统设置…</p>}><SettingsWorkspace/></Suspense>
     </div>}

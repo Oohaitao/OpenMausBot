@@ -1,0 +1,65 @@
+import {expect,it,vi} from "vitest";
+import type {Mandate} from "../../shared/agency.ts";
+import {observationService} from "./observation.ts";
+import type {Ledger} from "./ledger.ts";
+import type {Host} from "./host.ts";
+import type {Jobs} from "./research-jobs.ts";
+
+const at=1_800_000_000_000;
+function setup(){
+  const market={pool:"one",products:["binance-btc"],interval:900,include:["bars","signals"]};
+  const m={id:"m",owner:1,status:"active",domain:"investment",questions:[],receipts:[],
+    revisions:[{version:1,at:at-60000,profile:{market}}],
+    views:[{id:"v",at,work:"w",revision:1}],work:[{id:"w",state:"done",revision:1}],
+    scan:{at,seen:[],revision:1}} as unknown as Mandate;
+  const events=[4,5].map(n=>({id:"log-"+n,ref:String(n),kind:"signal",products:market.products,
+    title:"pool-"+n,available_at:at/1000+5,trigger_value:{wake:true}}));
+  const tool=vi.fn(async(_:number,action:string)=>{
+    if(action==="signal-events")return {cursor:5,events,as_of:at/1000+10};
+    if(action==="catalog")return {products:[{id:"binance-btc",base:"BTC",symbol:"BTCUSDT",market:"CRYPTO"}],pools:[{id:"one",markets:["CRYPTO"]}]};
+    if(action==="discover")return {as_of:at/1000+900,events,coverage:{},gaps:[],eligible:1,observed:1};
+    throw new Error(action);
+  });
+  const ledger={save:vi.fn(),artifact:vi.fn(()=>"frozen")} as unknown as Ledger;
+  const host={tool,defaults:()=>({tradeList:["CRYPTO/BTC"],tradeListRevision:1})} as unknown as Host;
+  return {m,tool,events,ledger,scan:observationService(ledger,host,{} as Jobs).scan};
+}
+
+it("coalesces two pool hits before the regular close and persists the receipts and cursor together",async()=>{
+  const {m,tool,events,ledger,scan}=setup();
+  await scan(m,at+10000);
+  expect(tool).toHaveBeenCalledExactlyOnceWith(1,"signal-events",expect.objectContaining({cursor:0,trade_list:["CRYPTO/BTC"],products:["binance-btc"]}));
+  expect(m.work[1]).toMatchObject({state:"ready",trigger:"signal",original:"v",scanEvents:events});
+  expect(m.receipts.at(-1)).toMatchObject({action:"信号池唤醒",ref:"4,5",result:"frozen"});
+  expect(m.signalCursor).toBe(5);
+  expect(m.scan?.at).toBe(at);
+  expect(ledger.save).toHaveBeenCalledTimes(1);
+  m.work[1].state="done";
+  const restored=structuredClone(m);
+  await scan(restored,at+20000);
+  expect(restored.work).toHaveLength(2);
+  expect(tool).toHaveBeenLastCalledWith(1,"signal-events",expect.objectContaining({cursor:5}));
+});
+
+it("attaches signal evidence to an already due wake without scheduling a second judgment",async()=>{
+  const {m,scan,events}=setup();
+  m.work.push({...m.work[0],id:"due",wake:{kind:"time",at,reason:"到期"},state:"ready"});
+  await scan(m,at+900000);
+  expect(m.work).toHaveLength(2);
+  expect(m.work[1].scanEvents).toEqual(events);
+  expect(m.scan?.at).toBe(at+900000);
+});
+
+it("does not interrupt work or subscribe paused, one-off, excluded or closed mandates",async()=>{
+  for(const mode of ["paused","closed","once","running","excluded","merged"]){
+    const {m,tool,events,scan}=setup();
+    if(mode==="paused"||mode==="closed")m.status=mode;
+    if(mode==="once")m.work[0].once=true;
+    if(mode==="running")m.work[0].state="running";
+    if(mode==="excluded")m.revisions[0].profile.market!.include=["bars"];
+    if(mode==="merged")events.forEach(e=>e.trigger_value.wake=false);
+    await scan(m,at+10000);
+    if(mode!=="merged")expect(tool).not.toHaveBeenCalled();
+    expect(m.work).toHaveLength(1);
+  }
+});

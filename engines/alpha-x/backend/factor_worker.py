@@ -49,7 +49,7 @@ def tick(completed, now, periods):
         width = interval_minutes(period) * 60
         bar_end = now // width * width
         for symbol in symbols:
-            key = source, symbol, period
+            key = symbol, period
             if completed.get(key) == bar_end or completed.get(('retry', *key), 0) > now:
                 continue
             try:
@@ -95,7 +95,7 @@ def refresh_due_effectiveness(completed, now, periods):
     repository = MarketDataRepository(source=source)
     # Alpha-X uses a daily UTC 01:00 boundary rather than each chart interval.
     effective_day = (now - 3600) // 86400
-    if all(completed.get((source, symbol, period)) == effective_day for period in periods for symbol in symbols):
+    if all(completed.get((symbol, period)) == effective_day for period in periods for symbol in symbols):
         return
     # Real-time observations can run even if the separate daily statistics table is read-only.
     with factor_write_engine().connect() as connection:
@@ -106,7 +106,7 @@ def refresh_due_effectiveness(completed, now, periods):
     cutoff = effective_day * 86400
     for period in periods:
         for symbol in symbols:
-            key = source, symbol, period
+            key = symbol, period
             if completed.get(key) == effective_day:
                 continue
             try:

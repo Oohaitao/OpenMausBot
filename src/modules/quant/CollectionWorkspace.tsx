@@ -606,8 +606,8 @@ export function CollectionWorkspace() {
           <strong className="text-xs font-semibold text-ink sm:text-sm">{qtr("Mainnet Data Source", "主网数据源")}</strong>
           <p className="truncate text-[11px] text-ink-secondary">
             {qtr(
-              "Only a single exchange primary source is allowed; Crypto & US Equity share one canonical market feed.",
-              "仅允许单交易所主源采集，全系统共用唯一主行情来源（加密与美股统一基准）。",
+              "Switching the crypto feed keeps the same assets and history. Equities use separate instruments.",
+              "加密资产共用一条时间线。切换主源保留已选资产和历史，美股按产品独立采集。",
             )}
           </p>
         </div>
@@ -745,7 +745,7 @@ export function CollectionWorkspace() {
               </button>
               <button
                 type="button"
-                disabled={busy || isDirtyConfig || !(isEquity ? eqData : data)}
+                disabled={busy || isDirtyConfig || !(isEquity ? eqData : data && activeVenue === primaryVenue)}
                 onClick={() => setConfirmCleanup(true)}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-danger/50 bg-danger/10 px-2.5 text-xs font-medium text-danger transition hover:bg-danger/20 disabled:opacity-50"
               >
@@ -924,7 +924,8 @@ export function CollectionWorkspace() {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !(isEquity ? eqData : data)}
+                  disabled={busy || !(isEquity ? eqData : data && activeVenue === primaryVenue)}
+                  title={!isEquity && activeVenue!==primaryVenue?"在当前主源保存共用采集名单":undefined}
                   onClick={() => void saveActiveConfig(false)}
                   className={`inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium disabled:opacity-50 ${
                     isDirtyConfig ? "qx-pill-active" : "border-accent-border/45 bg-raised text-accent-text hover:bg-raised-hover"
@@ -1273,8 +1274,8 @@ export function CollectionWorkspace() {
         pending={busy}
         title={t("collection.cleanHistory")}
         body={qtr(
-          `Delete 1m K-line and flow records older than ${activeRetention} days for ${isEquity ? "US Equity" : SOURCES[activeVenue]}? This cannot be undone.`,
-          `清理${isEquity ? "美股" : SOURCES[activeVenue]}超过 ${activeRetention} 天的 1m K 线和资金流数据？删除后不可恢复。`,
+          `Delete 1m K-line and flow records older than ${activeRetention} days for ${isEquity ? "US Equity" : "all crypto feeds"}? This cannot be undone.`,
+          `清理${isEquity ? "美股" : "加密资产（所有来源）"}超过 ${activeRetention} 天的 1m K 线和资金流数据？删除后不可恢复。`,
         )}
         confirmLabel={t("collection.cleanHistory")}
         onCancel={() => {

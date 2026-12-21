@@ -37,7 +37,8 @@ class CanonicalMarketIngestion:
         return count
 
     def collect_recent(self, symbol):
-        return self.backfill(symbol, int(time.time()) // 60 * 60 - 180)
+        end = int(time.time()) // 60 * 60
+        return self.repair_gaps(symbol, end - 180, end)
 
     def repair_gaps(self, symbol, start_ts, end_ts):
         return sum(self.backfill(symbol, start, end) for start, end in self.repository.missing_ranges(symbol, start_ts, end_ts))
@@ -67,8 +68,13 @@ class BinanceMarketIngestion:
                                              start_time=start * 1000, end_time=until * 1000 - 1)
             rows = {c.timestamp: c for c in candles if c.interval == '1m' and c.exchange == 'binance'
                     and c.symbol == symbol and c.timestamp % 60 == 0 and start <= c.timestamp and c.timestamp + 60 <= until}
+            # If just one stream failed, leave the other stream's original minute and source intact.
+            bars_present = self.repository.present_minutes(symbol, start, until)
+            flow_present = self.repository.present_minutes(symbol, start, until, flow=True)
             flow = []
             for ts, candle in sorted(rows.items()):
+                if ts in flow_present:
+                    continue
                 fields = [candle.taker_buy_volume, candle.taker_sell_volume,
                           candle.taker_buy_notional, candle.taker_sell_notional]
                 if any(v is None or not math.isfinite(float(v)) or v < 0 for v in fields):
@@ -78,7 +84,7 @@ class BinanceMarketIngestion:
                     taker_buy_volume=buy, taker_sell_volume=sell, taker_buy_notional=buy_quote,
                     taker_sell_notional=sell_quote, cvd_delta=buy-sell,
                     buy_trade_count=None, sell_trade_count=None, version=time.time_ns()))
-            counts['kline_count'] += self.repository.write_klines(symbol, [asdict(c) for c in rows.values()], source='binance')
+            counts['kline_count'] += self.repository.write_klines(symbol, [asdict(c) for ts, c in rows.items() if ts not in bars_present], source='binance')
             counts['flow_count'] += self.repository.write_records('market_flow_1m', flow)
             start = until
             if on_progress:
@@ -129,12 +135,13 @@ class BinanceMarketIngestion:
                 on_progress((cursor-start)/(end-start),sum(counts.values()))
         if cursor < end:
             try:
-                result = self.backfill(symbol,cursor,end)
-                for key,value in result.items():
-                    counts[key] += value
+                for left, right in self.repository.missing_ranges(symbol, cursor, end, include_flow=True):
+                    result = self.backfill(symbol, left, right)
+                    for key,value in result.items():
+                        counts[key] += value
             except Exception as exc:
                 errors.append(dict(kind='current_day',error=type(exc).__name__))
-        missing = self.repository.missing_ranges(symbol,start,end)
+        missing = self.repository.missing_ranges(symbol,start,end,include_flow=True)
         status = ('partial' if sum(counts.values()) else 'failed') if errors or missing else 'completed'
         if on_progress:
             on_progress(1,sum(counts.values()))
@@ -142,7 +149,13 @@ class BinanceMarketIngestion:
                 'errors':errors}
 
     def collect_recent(self, symbol):
-        return self.backfill(symbol, int(time.time()) // 60 * 60 - 300)
+        end = int(time.time()) // 60 * 60
+        counts = dict(kline_count=0, flow_count=0)
+        for left, right in self.repository.missing_ranges(symbol, end - 300, end, include_flow=True):
+            added = self.backfill(symbol, left, right)
+            for key, value in added.items():
+                counts[key] += value
+        return counts
 
     def collect_metrics(self, symbol):
         """Public current derivatives sample, with the actual observation time."""

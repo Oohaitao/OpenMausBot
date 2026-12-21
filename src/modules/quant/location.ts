@@ -10,7 +10,6 @@ export const QUANT_THEMES = ["obsidian", "daylight", "slate"] as const;
 export type QuantTheme = typeof QUANT_THEMES[number];
 export const DEFAULT_QUANT_THEME: QuantTheme = "obsidian";
 
-/** V1.7 Section 0 locked 10 menus in exact owner-approved order. */
 export const QUANT_PAGES = [
   "trader",
   "macro",
@@ -18,7 +17,6 @@ export const QUANT_PAGES = [
   "factors",
   "diagnostics",
   "attribution",
-  "signals",
   "collection",
   "settings",
   "portfolio",
@@ -282,11 +280,11 @@ export function tradingDestination(hash:string, path:string) {
   const page=match?.[1]??legacy?.[1]??"trader";
   const query=new URLSearchParams(match?.[2]??(legacy?location.search:""));
   const aliases:Record<string,string>={settings:"settings",risk:"settings",exchanges:"settings",macro:"macro",
-    collection:"collection",diagnostics:"settings",strategy:"lab",signals:"lab",factors:"lab",attribution:"lab"};
+    collection:"collection",diagnostics:"settings",strategy:"lab",signals:"signals",factors:"lab",attribution:"lab"};
   let target=aliases[page]??"home";
   if(page==="risk" || page==="exchanges")query.set("section",page);
   if(page==="diagnostics")query.set("section","runtime");
-  if(target==="lab")query.set("kind",page==="strategy"?"studies":page==="signals"?"signals":page==="attribution"?"outcomes":"values");
+  if(target==="lab")query.set("kind",page==="strategy"?"studies":page==="attribution"?"outcomes":"values");
   if(query.get("section")==="records")target="records";
   return "/trade#"+target+(query.size?"?"+query.toString():"");
 }

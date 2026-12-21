@@ -12,7 +12,7 @@ from sqlalchemy.exc import ProgrammingError
 
 from database.connection import read_engine
 from services.account_scope import require_owned_account
-from services.canonical_market.source import equity_underlying_id, require_market_instrument
+from services.canonical_market.source import get_primary_source, equity_underlying_id, require_market_instrument
 from services.news.equity_corporate_actions import (
     CorporateActionsUnavailable, fetch_corporate_actions, read_corporate_actions, read_corporate_action_coverage,
     save_corporate_action_collection,
@@ -437,20 +437,22 @@ def macro_jobs(x_quant_user_id: Identity, account_id: Account | None = None):
 
 @router.get('/signals/catalog')
 def signal_catalog(market_type: MarketType = 'CRYPTO'):
-    exchanges = [signal_exchange(venue, market_type) for venue in ('binance', 'hyperliquid')]
+    exchanges = ["equity:binance", "equity:hyperliquid"] if market_type == "US_EQUITY" else ["crypto", "hyperliquid"]
     with read_engine().connect() as connection:
         definitions = connection.execute(text('''
             SELECT id, signal_name, description, trigger_condition, COALESCE(enabled, true) AS enabled,
                    exchange, updated_at
-            FROM signal_definitions WHERE NOT is_deleted AND exchange=ANY(:exchanges) ORDER BY id DESC
+            FROM signal_definitions WHERE NOT is_deleted AND exchange=ANY(:exchanges) AND exchange <> 'hyperliquid' ORDER BY id DESC
         '''), {'exchanges': exchanges}).mappings().all()
         pools = connection.execute(text('''
             SELECT id, pool_name, signal_ids, symbols, COALESCE(logic, 'OR') AS logic,
                    COALESCE(enabled, true) AS enabled, exchange, source_type, source_config
-            FROM signal_pools WHERE NOT is_deleted AND exchange=ANY(:exchanges) ORDER BY id DESC
+            FROM signal_pools WHERE NOT is_deleted AND exchange=ANY(:exchanges)
+                AND (exchange <> 'hyperliquid' OR source_type='wallet_tracking') ORDER BY id DESC
         '''), {'exchanges': exchanges}).mappings().all()
     return {
         'writer': signal_writer_status(),
+        'primary_source': get_primary_source() if market_type == 'CRYPTO' else None,
         'signals': [decode_row({**row, 'exchange': row.exchange.removeprefix('equity:')},
                                objects=('trigger_condition',), timestamps=('updated_at',)) for row in definitions],
         'pools': [decode_row({**row, 'exchange': row.exchange.removeprefix('equity:')},
@@ -480,7 +482,9 @@ def signal_history(symbol: Symbol | None = None, source: Venue | None = None,
     if symbol:
         filters.append('l.symbol = :symbol')
         values['symbol'] = symbol.upper()
-    if source:
+    if market_type == 'CRYPTO':
+        filters.append("(COALESCE(d.exchange, p.exchange)='crypto' OR p.source_type='wallet_tracking')")
+    elif source:
         filters.append('COALESCE(d.exchange, p.exchange) = :source')
         values['source'] = signal_exchange(source, market_type)
     if pool_id is not None:
@@ -519,7 +523,7 @@ def signal_statistics(source:Venue,symbol:Symbol|None=None,
             FROM signal_trigger_logs l
             LEFT JOIN signal_definitions d ON d.id=l.signal_id
             LEFT JOIN signal_pools p ON p.id=l.pool_id
-            WHERE COALESCE(d.exchange,p.exchange)=:source AND l.triggered_at>=:start AND l.triggered_at<=:end
+            WHERE (COALESCE(d.exchange,p.exchange)=:source OR (:source='crypto' AND p.source_type='wallet_tracking')) AND l.triggered_at>=:start AND l.triggered_at<=:end
               AND (CAST(:symbol AS text) IS NULL OR l.symbol=:symbol)
               AND (CAST(:pool AS integer) IS NULL OR l.pool_id=:pool)
               AND (CAST(:signal AS integer) IS NULL OR l.signal_id=:signal)
@@ -533,26 +537,6 @@ def signal_statistics(source:Venue,symbol:Symbol|None=None,
             'total':sum(r['count'] for r in records),'confidence_samples':count,
             'average_confidence':float(sum(r['confidence_sum'] or 0 for r in records)/count) if count else None,
             'average_forward_return':None,'source':'stored_trigger_logs','timezone':'UTC'}
-
-
-@router.get('/signals/account-bindings')
-def signal_account_bindings(x_quant_user_id:Identity,source:Venue):
-    with read_engine().connect() as connection:
-        rows=connection.execute(text('''
-            SELECT a.id AS account_id,a.name,c.signal_pool_id,c.signal_pool_ids,c.price_threshold,
-                   c.trigger_interval,c.scheduled_trigger_enabled,c.enabled
-            FROM accounts a JOIN account_strategy_configs c ON c.account_id=a.id
-            JOIN users u ON u.id=a.user_id
-            WHERE a.user_id=:owner AND NOT a.is_deleted AND u.is_active='true' AND c.exchange=:source
-            ORDER BY a.id
-        '''),{'owner':x_quant_user_id,'source':source}).mappings().all()
-    items=[]
-    for row in rows:
-        item=decode_row(row,arrays=('signal_pool_ids',))
-        if item['signal_pool_id'] is not None and item['signal_pool_id'] not in item['signal_pool_ids']:
-            item['signal_pool_ids'].append(item['signal_pool_id'])
-        items.append(item)
-    return {'items':items,'execution_owner':'Alpha-X Classic'}
 
 
 from services.assistant_reports import ReportRequest,DraftRequest,queue_report,report_history,legacy_history,preview_draft,save_draft

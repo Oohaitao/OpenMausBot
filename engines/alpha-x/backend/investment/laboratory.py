@@ -57,6 +57,14 @@ def laboratory(owner, query):
             params["period"] = query.period
         conditions.extend([f"{_CLOSED} <= :cutoff",
                            f"(({_ONLINE} AND {_OBSERVED} <= :cutoff) OR ({_REPLAY} AND {_RECONSTRUCTED} <= :cutoff))"])
+        if not query.row:
+            # Preserve the original row for a direct evidence link. Page only one visible version.
+            visible = f"(({_ONLINE} AND {_OBSERVED} <= :cutoff) OR ({_REPLAY} AND {_RECONSTRUCTED} <= :cutoff))"
+            conditions.append(f"""NOT EXISTS (
+                SELECT 1 FROM factor_values other
+                WHERE other.exchange=CASE r.exchange WHEN 'binance' THEN 'hyperliquid' ELSE 'binance' END
+                  AND (other.symbol,other.period,other.factor_name,other.timestamp)=(r.symbol,r.period,r.factor_name,r.timestamp)
+                  AND {visible.replace('r.', 'other.')} AND (COALESCE(other.created_at,'-infinity'),other.id)>(COALESCE(r.created_at,'-infinity'),r.id))""")
         online = f"({_ONLINE} AND {_OBSERVED} <= :cutoff)"
         status = f"CASE WHEN {online} THEN 'OBSERVED_DATABASE_WRITE' ELSE COALESCE(r.availability_basis,'RECONSTRUCTED_CLOSED_BAR') END"
         fields = f"""r.period, r.timestamp, CASE WHEN {online} THEN r.value ELSE r.historical_value END AS value,
@@ -69,7 +77,7 @@ def laboratory(owner, query):
         else:
             table = """signal_trigger_logs r LEFT JOIN signal_definitions s ON s.id=r.signal_id
                        LEFT JOIN signal_pools p ON p.id=r.pool_id"""
-            title, venue = "coalesce(s.signal_name,p.pool_name)", "coalesce(s.exchange,p.exchange)"
+            title, venue = "coalesce(r.trigger_value::jsonb->>'pool_name',r.trigger_value::jsonb->>'signal_name',s.signal_name,p.pool_name)", "coalesce(s.exchange,p.exchange)"
             event, status = "r.triggered_at", "'TRIGGERED'"
             conditions.append("coalesce(p.source_type,'market_signals')='market_signals'")
         market = f"CASE WHEN {venue} LIKE 'equity:%' THEN 'US_EQUITY' ELSE 'CRYPTO' END"

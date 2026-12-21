@@ -66,11 +66,13 @@ def configuration(connection, account, exchange, request):
 def _available_samples(connection, request, rule, definition, beginning):
     width = TIMEFRAMES[rule.period]
     rows = connection.execute(text('''
-        SELECT id, timestamp, created_at, value, historical_value, available_at, availability_basis
+        SELECT DISTINCT ON (timestamp) id, exchange, timestamp, created_at, value, historical_value, available_at, availability_basis
         FROM factor_values
-        WHERE exchange = :source AND symbol = :symbol AND period = :period AND factor_name = :name
+        WHERE exchange IN ('binance','hyperliquid') AND symbol= :symbol AND period = :period AND factor_name = :name
           AND timestamp >= :beginning AND timestamp < :end
-        ORDER BY timestamp, id
+        AND (value IS NOT NULL OR historical_value IS NOT NULL)
+        ORDER BY timestamp, CASE WHEN historical_value IS NOT NULL AND available_at IS NOT NULL
+            THEN available_at ELSE EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC') END, id DESC
     '''), {'source': request.market_source, 'symbol': request.symbol, 'period': rule.period, 'name': rule.name,
            'beginning': (beginning // width - 1) * width, 'end': request.end}).mappings()
     samples = []
@@ -89,7 +91,7 @@ def _available_samples(connection, request, rule, definition, beginning):
         ready = max(opened + width, int(available))
         if ready >= opened + 2 * width or ready > request.end:
             continue
-        proof = {'snapshot_id': row['id'], 'definition_hash': definition.get('definition_hash') or digest(definition),
+        proof = {'snapshot_id': row['id'], 'source': row.get('exchange'), 'definition_hash': definition.get('definition_hash') or digest(definition),
                  'candle_open_at': opened, 'candle_closed_at': opened + width, 'available_at': ready,
                  'recorded_at': recorded.isoformat() if recorded else None,
                  'availability_basis': (row['availability_basis'] or 'RECONSTRUCTED_CLOSED_BAR')

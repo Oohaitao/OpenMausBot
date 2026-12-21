@@ -38,7 +38,8 @@ def aggregate_minutes(rows, interval, end_time, include_forming=False):
                   "trade_count": sum(int(c.get("trade_count") or 0) for c in candles),
                   "actual_1m_count": actual, "expected_1m_count": minutes, "complete": complete, "closed": closed,
                   "actual_bar_count": actual, "expected_bar_count": minutes,
-                  "source": "hyperliquid", "interval": interval}
+                  "source": candles[-1].get("source"), "interval": interval,
+                  "sources": sorted({c["source"] for c in candles if c.get("source")})}
         if include_forming or (complete and closed):
             result.append(candle)
     return result

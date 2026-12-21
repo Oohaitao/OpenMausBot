@@ -77,9 +77,9 @@ def repair_day(symbol: str, day: date, *, repository=None, http=requests, apply=
         raise ValueError("BINANCE_ARCHIVE_RANGE_INVALID")
     existing = {int(r["timestamp"]): r for r in repo.read_1m(symbol, start, end)}
     flow_fields = ("taker_buy_volume","taker_sell_volume","taker_buy_notional","taker_sell_notional","cvd_delta")
-    existing_flow = {int(row[0]):dict(zip(flow_fields,row[1:])) for row in repo.client.query(
-        "SELECT toUnixTimestamp(ts),"+",".join(flow_fields)+" FROM market_flow_1m FINAL WHERE source='binance' "
-        "AND symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) "
+    existing_flow = {int(row[0]):dict(zip((*flow_fields,"source"),row[1:])) for row in repo.client.query(
+        "SELECT toUnixTimestamp(ts),"+",".join(flow_fields)+",source FROM market_flow_1m FINAL WHERE "
+        "symbol={symbol:String} AND ts>=fromUnixTimestamp({start:Int64}) "
         "AND ts<fromUnixTimestamp({end:Int64})",
         parameters={"symbol":symbol,"start":start,"end":end}).result_rows}
     expected_minutes = (end-start)//60
@@ -105,7 +105,7 @@ def repair_day(symbol: str, day: date, *, repository=None, http=requests, apply=
         row = existing.get(ts)
         expected = dict(open=c.open_price,high=c.high_price,low=c.low_price,close=c.close_price,
                         volume=c.volume,quote_volume=c.quote_volume,trade_count=c.trade_count)
-        kconflict = row is not None and differs(row, expected)
+        kconflict = row is not None and row.get("source","binance")=="binance" and differs(row, expected)
         if kconflict:
             conflicts.append({"table":"market_klines_1m","timestamp":ts,"old":row,"official":expected})
         if row is None or (kconflict and correct_conflicts):
@@ -115,7 +115,7 @@ def repair_day(symbol: str, day: date, *, repository=None, http=requests, apply=
         expected_flow=dict(taker_buy_volume=buy,taker_sell_volume=sell,taker_buy_notional=bq,
                            taker_sell_notional=sq,cvd_delta=buy-sell)
         prior = existing_flow.get(ts)
-        fconflict = prior is not None and differs(prior,expected_flow)
+        fconflict = prior is not None and prior.get("source","binance")=="binance" and differs(prior,expected_flow)
         if fconflict:
             conflicts.append({"table":"market_flow_1m","timestamp":ts,"old":prior,"official":expected_flow})
         if prior is None or (fconflict and correct_conflicts):
@@ -201,11 +201,13 @@ def repair_oi_day(symbol, day, *, repository=None, http=requests, apply=False, e
         raise ValueError("BINANCE_ARCHIVE_HTTP_NOT_OK")
     values,sha=decode_oi_day(symbol,day,data.content,proof.text)
     found=sorted(missing & values.keys())
-    # Preserve unrelated fields of any existing exact-time row.
-    prior={int(utc_seconds(r["ts"])):r for r in repo.client.query(
-        "SELECT ts,open_interest,funding_rate,mark_price,oracle_price FROM market_asset_metrics FINAL "
-        "WHERE source='binance' AND symbol={symbol:String} AND toUnixTimestamp64Milli(ts) IN {times:Array(Int64)}",
+    # Never replace a later observed sample in the same minute with an hourly archive point.
+    prior={int(utc_seconds(r["ts"]))//60*60:r for r in repo.client.query(
+        "SELECT ts,source,open_interest,funding_rate,mark_price,oracle_price FROM market_asset_metrics FINAL "
+        "WHERE symbol={symbol:String} AND toUnixTimestamp64Milli(toDateTime64(toStartOfMinute(ts),3)) IN {times:Array(Int64)}",
         parameters={"symbol":symbol,"times":[t*1000 for t in found]}).named_results()} if found else {}
+    found=[t for t in found if t not in prior or (
+        utc_seconds(prior[t]["ts"])==t and prior[t].get("source","binance")=="binance")]
     rows=[dict(source="binance",symbol=symbol,ts=datetime.fromtimestamp(t,timezone.utc),
                open_interest=values[t],**{k:prior.get(t,{}).get(k) for k in ("funding_rate","mark_price","oracle_price")},
                version=time.time_ns()) for t in found]

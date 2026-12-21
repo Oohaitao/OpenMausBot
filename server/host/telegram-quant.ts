@@ -1,6 +1,6 @@
 import type { QuantMarketType } from "../../shared/quant-market.ts";
 import type { Routine } from "../routines.ts";
-import { cycleLimitLabel, recentMatchLabel, type RecentMatch, type CycleUsageLimit, cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
+import { cycleSummary, reviewSummary, screeningSummary, selectionOutcome, tradingRecordHref, tradingRecordLabels, type TradingRecordRow, type QuantMarketRisk } from "../../shared/quant-trading.ts";
 import type { ProfessionalTaskRecord } from "../professional-task.ts";
 import { quantAccountForIdentity, readQuantEngine } from "../routes/quant.ts";
 
@@ -39,24 +39,6 @@ export function routineAttention(routines: Routine[], now = Date.now()) {
     r.nextRunAt != null && "原定 " + sessionTime(r.nextRunAt)].filter(Boolean).join(" · "));
 }
 
-async function dispatchIssue(owner:number, account:number) {
-  const reply = await readQuantEngine(process.env, "/trading/market-profile-inputs", {account_id:String(account)}, owner);
-  if (reply.status !== 200) return "调度状态未核实";
-  const {dispatch} = reply.body as {dispatch?:{mode:string;active?:boolean;usage_limit?:CycleUsageLimit|null;latest_match?:RecentMatch|null;pool_at?:number;cycle_heartbeat?:number;
-    completed_at?:number;factor_heartbeat?:number;factor_error?:boolean;matching_heartbeat?:number;matching_error?:boolean;risk_ready?:boolean}};
-  if (!dispatch?.active) return "";
-  const absent = [!dispatch.factor_heartbeat && "因子", !dispatch.matching_heartbeat && "匹配", !dispatch.cycle_heartbeat && "周期",
-    dispatch.mode === "SHADOW" && dispatch.risk_ready !== true && "独立风控"].filter(Boolean);
-  const issues = [absent.length && "未核实" + absent.join("、") + "心跳", dispatch.factor_error && "因子进程报错",
-    dispatch.matching_error && "匹配进程报错", cycleLimitLabel(dispatch.usage_limit)].filter(Boolean);
-  if (!issues.length) return "";
-  const last = dispatch.completed_at ? "最近完成 " + sessionTime(dispatch.completed_at * 1000) + "（UTC+8）" : "未见完成记录";
-  const time = (at:number) => sessionTime(at * 1000);
-  return ["自动匹配已设为开启，" + issues.join("，"), dispatch.latest_match && "最近匹配 " +
-    recentMatchLabel(dispatch.latest_match, time), dispatch.pool_at && "候选筛选行情时点 " + time(dispatch.pool_at), last]
-    .filter(Boolean).join("，");
-}
-
 export async function tradingAttention(markets: Set<QuantMarketType>) {
   const owner = quantAccountForIdentity("local", process.env.QUANT_ENGINE_ACCOUNT_BINDINGS);
   if (owner === undefined) return ["未关联交易账户，无法核对风险。"];
@@ -68,7 +50,6 @@ export async function tradingAttention(markets: Set<QuantMarketType>) {
   for (const account of accounts) {
     const market = account.market_type === "CRYPTO" ? "加密" : "美股";
     const issues = [
-      account.market_type === "CRYPTO" && await dispatchIssue(owner, account.account_id),
       account.protection_to_check && account.protection_to_check + " 项已知成交的保护待核",
       account.unresolved_intents && "委托意图待核 " + account.unresolved_intents + " 项，请先查原回执",
       account.unverified_collateral && "抵押关系未确认",

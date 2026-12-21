@@ -1,4 +1,4 @@
-"""Configuration and closed-history replay for Alpha-X market signals."""
+"""Configuration and closed-history replay for market signals."""
 import json
 import math
 import os
@@ -19,6 +19,8 @@ from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.source import MarketType, equity_baseline, equity_baseline_bindings, instrument_catalog
 from services.canonical_market.timeframe_aggregation_service import aggregate_minutes, interval_minutes
 from services.technical_indicators import calculate_indicators
+from services.signal_rules import (COOLDOWN, CRYPTO_METRICS, LOOKBACK, advance_pool, combine,
+                                   derivative_points, evidence, measure, relative_points)
 
 
 Venue = Literal['hyperliquid', 'binance']
@@ -46,8 +48,7 @@ EQUITY_METRICS = PRICE_METRICS | FLOW_METRICS
 
 
 def signal_exchange(venue, market_type):
-    # Legacy consumers match the bare exchange column. Equity rules stay out of those pools.
-    return 'equity:' + venue if market_type == 'US_EQUITY' else venue
+    return 'equity:' + venue if market_type == 'US_EQUITY' else 'crypto'
 
 
 def equity_signal_baselines():
@@ -85,7 +86,7 @@ class PoolWrite(BaseModel):
     pool_name: str = Field(min_length=1, max_length=100)
     signal_ids: list[int] = Field(max_length=50)
     symbols: list[str] = Field(max_length=50)
-    logic: Literal['AND', 'OR']
+    logic: Literal['AND', 'OR', 'MOMENTUM']
     enabled: bool
     exchange: Venue
     source_type: Literal['market_signals', 'wallet_tracking'] = 'market_signals'
@@ -139,10 +140,13 @@ def _condition(value):
         events = value.get('event_types')
         if not isinstance(events, list) or not events or any(not isinstance(event, str) or event not in MACD_EVENTS for event in events):
             _fail('SIGNAL_MACD_EVENTS_INVALID')
-    elif metric in FLOW_METRICS | ASSET_METRICS | BOOK_METRICS | PRICE_METRICS or metric.startswith('factor:'):
+    elif metric in FLOW_METRICS | ASSET_METRICS | BOOK_METRICS | PRICE_METRICS | CRYPTO_METRICS or metric.startswith('factor:'):
         operator = value.get('operator')
         if not isinstance(operator, str) or operator not in COMPARISONS or not _finite(value.get('threshold')):
             _fail('SIGNAL_THRESHOLD_INVALID')
+        for key in ("volume_ratio", "min_range_pct"):
+            if key in value and (not _finite(value[key]) or value[key] <= 0):
+                _fail('SIGNAL_THRESHOLD_INVALID')
         if metric.startswith('factor:') and not metric.removeprefix('factor:').strip():
             _fail('SIGNAL_FACTOR_NAME_REQUIRED')
     else:
@@ -223,6 +227,8 @@ def save_pool(values):
         _fail('SIGNAL_POOL_INVALID')
     ids = list(dict.fromkeys(values.signal_ids))
     source_config = {}
+    if values.logic == 'MOMENTUM' and (values.market_type != 'CRYPTO' or values.source_type != 'market_signals'):
+        _fail('SIGNAL_POOL_INVALID')
     if values.market_type == 'US_EQUITY':
         if values.source_type != 'market_signals':
             _fail('EQUITY_SIGNAL_POOL_TYPE_UNAVAILABLE')
@@ -236,7 +242,7 @@ def save_pool(values):
     elif not ids or values.source_config is not None:
         _fail('MARKET_SIGNAL_POOL_MEMBER_REQUIRED')
     params = {**values.model_dump(), 'pool_name': name, 'ids': ids, 'signal_ids': json.dumps(ids),
-              'exchange': signal_exchange(values.exchange, values.market_type),
+              'exchange': 'hyperliquid' if values.source_type == 'wallet_tracking' else signal_exchange(values.exchange, values.market_type),
               'symbols': json.dumps(symbols), 'source_config': json.dumps(source_config)}
     with write_engine().begin() as connection:
         _lock_catalog(connection)
@@ -272,18 +278,8 @@ def delete_record(values):
             '''), params).first()
             table = 'signal_definitions'
         else:
-            references = connection.execute(text('''
-                SELECT 1 FROM trader_trigger_config
-                WHERE signal_pool_id = :id OR CAST(COALESCE(NULLIF(signal_pool_ids, ''), '[]') AS jsonb)
-                    @> jsonb_build_array(CAST(:id AS integer))
-                UNION ALL
-                SELECT 1 FROM account_strategy_configs
-                WHERE CAST(COALESCE(NULLIF(signal_pool_ids, ''), '[]') AS jsonb) @> jsonb_build_array(CAST(:id AS integer))
-                UNION ALL
-                SELECT 1 FROM account_program_bindings WHERE is_deleted IS NOT TRUE AND
-                    CAST(COALESCE(NULLIF(signal_pool_ids, ''), '[]') AS jsonb) @> jsonb_build_array(CAST(:id AS integer))
-                LIMIT 1
-            '''), params).first()
+            # Retired trader bindings do not own these pools. Trigger logs keep their frozen evidence.
+            references = None
             table = 'signal_pools'
         if references:
             _fail('SIGNAL_RECORD_IN_USE')
@@ -305,15 +301,16 @@ def _buckets(repository, table, symbol, period, start, end, fields):
     query = '''
         SELECT intDiv(toUnixTimestamp(ts), {width:UInt64}) * {width:UInt64} + {width:UInt64} AS boundary,
                ''' + fields + ' FROM ' + table + ''' FINAL
-        WHERE source = {source:String} AND symbol = {symbol:String}
+        WHERE symbol = {symbol:String}
           AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64})
         GROUP BY boundary HAVING boundary <= {end:Int64} ORDER BY boundary
     '''
-    return repository.client.query(query, parameters={'width': width, 'source': repository.source, 'symbol': symbol,
+    return repository.client.query(query, parameters={'width': width, 'symbol': symbol,
                                                      'start': start, 'end': end}).result_rows
 
 
-def metric_series(metric, symbol, source, period, start, end, *, market_type='CRYPTO', baseline=None):
+def metric_series(metric, symbol, source, period, start, end, *, market_type='CRYPTO', baseline=None, provenance=None):
+    provenance = {} if provenance is None else provenance
     _bounds(start, end)
     metric = METRIC_ALIASES.get(metric, metric)
     if market_type == 'US_EQUITY':
@@ -325,27 +322,53 @@ def metric_series(metric, symbol, source, period, start, end, *, market_type='CR
         return equity_metric_series(metric, baseline['instrument_id'], period, start, end)
     if metric.startswith('factor:'):
         name = metric.removeprefix('factor:')
-        return _factor_series(name, symbol, source, period, start, end)
+        return _factor_series(name, symbol, period, start, end, provenance)
     repository = MarketDataRepository(source)
     width = interval_minutes(period) * 60
     query_start = start // width * width - width
-    if metric in FLOW_METRICS:
+    if metric in ("oi_delta_percent", "funding_level"):
+        points = derivative_points(repository, metric, symbol, width, start, end)
+    elif metric in ("taker_skew", "cvd_pulse"):
+        flows = repository.aggregate_flow_range(symbol, period, query_start - LOOKBACK * width, end)
+        rows = [r for r in flows if r["actual_count"] == r["valid_count"] == width // 60]
+        if metric == "cvd_pulse":
+            points = relative_points(metric, rows, width)
+        else:
+            points = []
+            for row in rows:
+                total = row["buy_volume"] + row["sell_volume"]
+                if total > 0:
+                    buy = 100 * row["buy_volume"] / total
+                    points.append((row["timestamp"] + width, dict(measure=buy - 50, unit="pp",
+                                   buy_pct=buy, sources=row["sources"])))
+    elif metric in FLOW_METRICS:
         rows = _buckets(repository, 'market_flow_1m', symbol, period, query_start, end,
-                        'sum(taker_buy_notional), sum(taker_sell_notional)')
-        points = _paired_series(metric, rows)
+                        'sum(taker_buy_notional), sum(taker_sell_notional), count(), groupUniqArray(source)')
+        complete = [(at, buy, sell) for at, buy, sell, n, _ in rows if n == width // 60]
+        provenance.update((at, "+".join(sorted(sources))) for at, _, _, _, sources in rows)
+        points = _paired_series(metric, complete)
     elif metric in BOOK_METRICS:
         rows = _buckets(repository, 'market_orderbook_1m', symbol, period, query_start, end,
-                        'argMax(bid_depth_avg, ts), argMax(ask_depth_avg, ts)')
-        points = _paired_series(metric, rows)
+                        'argMax(bid_depth_avg, ts), argMax(ask_depth_avg, ts), argMax(source, ts), '
+                        'max(toUnixTimestamp(last_observed_at))')
+        complete = [(at, bid, ask) for at, bid, ask, _, last in rows if at - 60 <= last < at]
+        provenance.update((at, venue) for at, _, _, venue, _ in rows)
+        points = _paired_series(metric, complete)
     elif metric in ASSET_METRICS:
         field = 'funding_rate' if metric in ('funding', 'funding_rate') else 'open_interest'
-        rows = _buckets(repository, 'market_asset_metrics', symbol, period, query_start, end, f'argMax({field}, ts)')
-        points = _asset_series(metric, rows, width)
-    elif metric in PRICE_METRICS:
-        warmup = (50 if metric == 'macd' else 1) * width
+        rows = _buckets(repository, 'market_asset_metrics', symbol, period, query_start, end,
+                        f'argMax({field}, ts), argMaxIf(source, ts, isNotNull({field})), '
+                        f'maxIf(toUnixTimestamp(ts), isNotNull({field}))')
+        complete = [(at, value) for at, value, _, last in rows if at - 60 <= last < at]
+        provenance.update((at, venue) for at, _, venue, _ in rows)
+        points = [(at, value) for at, value in _asset_series(metric, complete, width)
+                  if metric == "oi" or provenance[at] == provenance.get(at - width)]
+    elif metric in PRICE_METRICS or metric in ("volume_breakout", "range_spike"):
+        warmup = (200 if metric == 'macd' else LOOKBACK if metric in CRYPTO_METRICS else 1) * width
         bars = repository.aggregate_range(symbol, period, query_start - warmup, end)
         bars = [bar for bar in bars if bar.get('complete', True) and bar.get('closed', True)]
-        points = _price_series(metric, bars, width)
+        provenance.update((b["timestamp"] + width, "+".join(sorted(b.get("sources") or [source]))) for b in bars)
+        points = relative_points(metric, bars, width) if metric in CRYPTO_METRICS else _price_series(metric, bars, width)
     else:
         _fail('SIGNAL_METRIC_OR_PERIOD_INVALID')
     return [(at, value) for at, value in points
@@ -413,13 +436,28 @@ def _price_series(metric, bars, width):
         return [(bar['timestamp'] + width, (bar['close'] - previous['close']) / previous['close'] * 100)
                 for previous, bar in zip(bars, bars[1:]) if previous['close'] > 0
                 and bar['timestamp'] - previous['timestamp'] == width]
+    # A missing closed bar invalidates the EMA history. Ignore the initial 26+9 warmup.
+    points = []
+    left = 0
+    for right in range(1, len(bars)+1):
+        if right < len(bars) and bars[right]['timestamp']-bars[right-1]['timestamp'] == width:
+            continue
+        if right-left >= 34:
+            points.extend(_macd_series(bars[left:right], width))
+        left = right
+    return points
+
+
+def _macd_series(bars, width):
     raw = calculate_indicators(bars, ['MACD']).get('MACD') or {}
     lines = zip(raw.get('macd', []), raw.get('signal', []), raw.get('histogram', []))
     points = []
     previous_macd = None
     previous_histogram = None
     previous_at = None
-    for bar, (macd, signal, histogram) in zip(bars, lines):
+    for index, (bar, (macd, signal, histogram)) in enumerate(zip(bars, lines)):
+        if index < 33:
+            continue
         at = bar['timestamp'] + width
         if not all(_finite(number) for number in (macd, signal, histogram)):
             continue
@@ -438,27 +476,30 @@ def _price_series(metric, bars, width):
     return points
 
 
-def _factor_series(name, symbol, source, period, start, end):
+def _factor_series(name, symbol, period, start, end, provenance):
     # Replay reads previously recorded values and honors their publication time.
     width = interval_minutes(period) * 60
     with read_engine().connect() as connection:
         rows = connection.execute(text('''
-            SELECT timestamp + :width AS boundary,
+            SELECT DISTINCT ON (timestamp) timestamp + :width AS boundary, exchange,
                 CASE WHEN value IS NOT NULL AND EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC') <= timestamp + :width
                      THEN value WHEN historical_value IS NOT NULL AND available_at <= timestamp + :width
                      THEN historical_value END AS observation
-            FROM factor_values WHERE exchange = :source AND symbol = :symbol AND period = :period
+            FROM factor_values WHERE exchange IN ('binance','hyperliquid') AND symbol = :symbol AND period = :period
                 AND factor_name = :name AND timestamp >= :start - :width AND timestamp <= :end - :width
-            ORDER BY timestamp
-        '''), {'width': width, 'source': source, 'symbol': symbol, 'period': period,
+                AND ((value IS NOT NULL AND EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC') <= timestamp + :width)
+                     OR (historical_value IS NOT NULL AND available_at <= timestamp + :width))
+            ORDER BY timestamp, created_at DESC, id DESC
+        '''), {'width': width, 'symbol': symbol, 'period': period,
                'name': name, 'start': start, 'end': end}).all()
-    return [(at, float(value)) for at, value in rows if value is not None and math.isfinite(float(value))]
+    provenance.update((at,venue) for at,venue,_ in rows)
+    return [(at, float(value)) for at, _, value in rows if value is not None and math.isfinite(float(value))]
 
 
 def analyze(metric, symbol, source, period, start, end, market_type='CRYPTO'):
     metric=METRIC_ALIASES.get(metric,metric)
     points=metric_series(metric,symbol.upper(),source,period,start,end,market_type=market_type)
-    values=[value['total'] if metric=='taker_volume' else value['histogram'] if metric=='macd' else value for _,value in points]
+    values=[value['total'] if metric=='taker_volume' else value['histogram'] if metric=='macd' else measure(value) for _,value in points]
     if not values:
         return {'state':'NO_DATA','sample_count':0}
     def distribution(numbers):
@@ -489,7 +530,11 @@ def _met(condition, metric, value):
         direction, threshold = condition.get('direction', 'any'), condition.get('ratio_threshold', 1.5)
         return (direction in ('buy', 'any') and ratio >= threshold
                 or direction in ('sell', 'any') and ratio <= 1 / threshold)
-    return COMPARISONS[condition['operator']](value, condition['threshold'])
+    if metric == "volume_breakout" and value["volume_ratio"] < condition.get("volume_ratio", 1.5):
+        return False
+    if metric == "range_spike" and value["range_pct"] < condition.get("min_range_pct", 0.25):
+        return False
+    return COMPARISONS[condition['operator']](measure(value), condition['threshold'])
 
 
 def _replay_config(values):
@@ -510,12 +555,12 @@ def _replay_config(values):
         else:
             ids, logic = [values.signal_id], 'OR'
         records = connection.execute(text('''
-            SELECT id, trigger_condition, COALESCE(enabled, true) AS enabled FROM signal_definitions
+            SELECT id, signal_name, trigger_condition, COALESCE(enabled, true) AS enabled FROM signal_definitions
             WHERE id = ANY(:ids) AND NOT is_deleted AND exchange = :source
         '''), {'ids': ids, 'source': venue}).all()
     if not records or {row.id for row in records} != set(ids):
         _fail('SIGNAL_REPLAY_DEFINITION_MISSING')
-    selected = [(row.id, json.loads(row.trigger_condition)) for row in records if values.pool_id is None or row.enabled]
+    selected = [(row.id, dict(json.loads(row.trigger_condition), _name=row.signal_name)) for row in records if values.pool_id is None or row.enabled]
     if not selected:
         _fail('SIGNAL_REPLAY_NO_ENABLED_MEMBERS')
     return logic, selected
@@ -528,32 +573,48 @@ def replay(values):
 
 
 def replay_definitions(values, logic, definitions, *, limit=None):
-    timeline = {}
-    widths = {}
+    """Read only. Use exactly the same observations, combination and cooldown as the worker."""
+    timeline, coverage = {}, []
+    market = getattr(values, "market_type", "CRYPTO")
     for signal_id, condition in definitions:
         metric, period = _condition(condition)
         width = interval_minutes(period) * 60
-        widths[signal_id] = width
-        start = max(1, values.start - width, values.end - 30 * 86400)
-        for boundary, value in metric_series(metric, values.symbol.upper(), values.source, period, start, values.end,
-                                             market_type=getattr(values, 'market_type', 'CRYPTO')):
-            timeline.setdefault(boundary, {})[signal_id] = (metric, value, _met(condition, metric, value))
-    active = False
-    states = {}
-    triggers = []
+        start = max(1, values.start - max(width, COOLDOWN), values.end - 30 * 86400)
+        provenance = {}
+        rows = metric_series(metric, values.symbol.upper(), values.source, period, start, values.end,
+                             market_type=market, provenance=provenance)
+        valid = sum(at > values.start for at, _ in rows)
+        expected = values.end // width - values.start // width
+        coverage.append(dict(signal_id=signal_id, metric=metric, period=period, samples=valid,
+                             missing=max(0, expected-valid)))
+        for at, value in rows:
+            detail = evidence(condition, metric, period, at, value, provenance.get(at, values.source))
+            detail.update(signal_id=signal_id, signal_name=condition.get("_name"))
+            timeline.setdefault(at, {})[signal_id] = dict(observed_at=at, valid_until=at + width,
+                is_active=_met(condition, metric, value), evidence=detail)
+
+    states, previous, triggers = {}, {}, []
+    samples = raw = merged = 0
     for boundary, changed in sorted(timeline.items()):
-        for signal_id, (metric, value, matched) in changed.items():
-            states[signal_id] = (boundary + widths[signal_id], metric, value, matched)
-        matched = [{'signal_id': signal_id, 'metric': metric, 'value': value}
-                   for signal_id, (expiry, metric, value, met) in states.items() if expiry > boundary and met]
-        # Missing observations do not reset a live signal. Use the same edge on replay.
-        known = sum(expiry > boundary for expiry, *_ in states.values())
-        if known < len(definitions) and (logic == 'AND' or not matched):
+        states.update(changed)
+        known = [state for state in states.values() if state["valid_until"] > boundary]
+        current = combine(logic, known, len(definitions))
+        if not current:
             continue
-        current = len(matched) == len(definitions) if logic == 'AND' else bool(matched)
-        if boundary >= values.start and current and not active:
-            triggers.append({'time': boundary, 'matches': matched})
-        active = current
-    samples = sum(boundary >= values.start for boundary in timeline)
-    return {'state': 'AVAILABLE' if samples else 'NO_DATA', 'logic': logic,
-            'samples': samples, 'total': len(triggers), 'items': triggers[:limit]}
+        hit = advance_pool(previous, current)
+        previous = current
+        if boundary <= values.start:
+            continue
+        samples += 1
+        if not hit:
+            continue
+        raw += 1
+        item = current["evidence"]
+        if not item["wake"]:
+            merged += 1
+            continue
+        triggers.append(dict(time=current["observed_at"], matches=item["signals_triggered"],
+                             level=item["level"], reason=item["reason"]))
+    return dict(state="AVAILABLE" if samples else "NO_DATA", logic=logic, samples=samples,
+                raw=raw, merged=merged, total=len(triggers), items=triggers[:limit], coverage=coverage,
+                cooldown_seconds=COOLDOWN)

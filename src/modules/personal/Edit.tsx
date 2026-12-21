@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, Plus, X } from "lucide-react";
 import type { Catalog, Desk, Domain, Mandate, MarketContext, Profile, Source, Summary } from "../../../shared/agency";
 import { sources,styles,styleNames,type InvestmentStyle } from "../../../shared/agency";
-import { listedProducts } from "../../../shared/investment-scope";
+import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
 import type { ModelSelection } from "../../../shared/wire";
 import { get, labels, PageList } from "./common";
 
@@ -73,15 +73,16 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
   const patch=(v:Partial<MarketContext>)=>update({...data,...v});
   const pool=catalog?.pools.find(p=>p.id===data.pool);
   const available=catalog && pool && ids.length?listedProducts(catalog,pool,ids):catalog?.products??[];
-  const choices=available.filter(p=>pool?.markets.includes(p.market) &&
+  const matches=available.filter(p=>pool?.markets.includes(p.market) &&
     (p.symbol+" "+p.venue+" "+p.kind).toLowerCase().includes(search.toLowerCase()) && !data.products.includes(p.id))??[];
+  const choices=pool?marketDirectory(matches,pool):[];
   function inclusion(source:Source,how:string) {
     const include=data.include.filter(i=>i!==source), required=data.required.filter(i=>i!==source);
     if(how!=="no")include.push(source);
     if(how==="must")required.push(source);
     patch({include,required});
   }
-  return <fieldset><legend>市场上下文</legend>
+  return <fieldset><legend>资金与巡查范围</legend>
     {error && <p role="alert">{error}</p>}
     <label>资金池<select required value={data.pool} disabled={locked} onChange={e=>patch({pool:e.target.value,products:[]})}>
       <option value="">选择要观察的资金</option>{catalog?.pools.map(p=><option key={p.id} value={p.id}>{poolName(p)}</option>)}</select></label>
@@ -101,9 +102,11 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
             <Plus/>{productName(p)}</button>}/></div>
       </details>
     </>}
-    <div className="om-grid"><label>周期<select value={data.interval} onChange={e=>patch({interval:Number(e.target.value)})}>
+    <label>常规巡查周期<select value={data.interval} onChange={e=>patch({interval:Number(e.target.value)})}>
       {[60,180,300,900,3600,14400,86400].map(s=><option key={s} value={s}>{s<3600?s/60+" 分钟":s/3600+" 小时"}</option>)}</select></label>
-      <label>回看根数<input required type="number" min={1} max={2000} value={data.lookback||""} onChange={e=>patch({lookback:Number(e.target.value)})}/></label></div>
+    <details><summary>取数限制与成本 · 默认由负责人按需选用</summary>
+      <p>常规周期不限制研究窗口。信号池命中可提前唤醒，排除信号后停用这类唤醒。</p>
+      <label>初始回看根数<input required type="number" min={1} max={2000} value={data.lookback||""} onChange={e=>patch({lookback:Number(e.target.value)})}/></label>
     <div className="om-grid">{sources.filter(s=>s!=="strategies").map(s=><label key={s}>{labels[s]}<select value={data.required.includes(s)?"must":data.include.includes(s)?"ask":"no"}
       onChange={e=>inclusion(s,e.target.value)}><option value="ask">允许按需使用</option><option value="must">必须查看</option><option value="no">排除</option></select></label>)}</div>
     <div className="om-grid"><label>单边费率 · 基点<input type="number" min="0" step="any" value={format(data.feeBps)}
@@ -111,6 +114,7 @@ function Context({data,update,locked,ids,once}:{once:boolean;ids:string[];data:M
       <label>单边滑点 · 基点<input type="number" min="0" step="any" placeholder="未知" value={format(data.slippageBps)}
         onChange={e=>patch({slippageBps:number(e.target.value)})}/></label></div>
     <p>1 基点为 0.01%。缺少成本时不估算净收益。资金和必要风险事实始终核对。</p>
+    </details>
   </fieldset>;
 }
 

@@ -13,6 +13,18 @@ export function listedProducts(catalog: Catalog, pool: Pool, ids: string[]) {
   return catalog.products.filter(p => matchesPool(p,pool) && ids.includes(assetKey(p)));
 }
 
+// A directory row represents the underlying market. Execution and explicit product searches keep venue IDs.
+export function marketDirectory(products:Product[], pool:Pool) {
+  const chosen=new Map<string,Product>();
+  const priority=(p:Product)=>p.venue===pool.venue?2:p.venue==="binance"?1:0;
+  for(const p of products){
+    const key=p.market==="CRYPTO"?[p.market,p.series||assetCode(p),p.kind,p.multiplier??1].join("/"):p.id;
+    const current=chosen.get(key);
+    if(!current || priority(p)>priority(current))chosen.set(key,p);
+  }
+  return Array.from(chosen.values());
+}
+
 export function researchScope(catalog: Catalog, poolId: string, ids: string[], requested: string[]) {
   const pool = catalog.pools.find(p => p.id === poolId);
   if (!pool) throw new Error("未找到该资金池，请重新选择。");

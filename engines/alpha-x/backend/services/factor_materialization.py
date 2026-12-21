@@ -115,6 +115,7 @@ def calculate_history(exchange, symbol, period, names, start, end, custom_factor
         selected = [bar for bar in segment if start <= bar['timestamp']]
         if not selected:
             continue
+        sources = {bar["timestamp"]: bar.get("source") or exchange for bar in selected}
         indicators = calculate_indicators(segment, technical) if technical else {}
         for definition in definitions:
             check_budget()
@@ -136,7 +137,7 @@ def calculate_history(exchange, symbol, period, names, start, end, custom_factor
                           if i >= warmup]
             for at, value in points:
                 if start <= at and at + width <= end and value is not None and math.isfinite(float(value)):
-                    rows.append(dict(exchange=exchange, symbol=symbol, period=period, factor_name=definition['name'],
+                    rows.append(dict(exchange=sources[at], symbol=symbol, period=period, factor_name=definition['name'],
                                      factor_category=definition['category'], timestamp=at, value=None,
                                      historical_value=float(value), available_at=at + width, availability_basis=RECONSTRUCTED))
     return rows
@@ -148,6 +149,7 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
     if not segments or segments[-1][-1]['timestamp'] + width != bar_end:
         return [], [{'reason': 'missing_closed_bucket'}]
     bars = segments[-1]
+    source = bars[-1].get("source") or repository.source
     # Each formula has its own warmup. A long EMA must not block shorter complete inputs.
     ready = [d for d in FACTOR_REGISTRY if len(bars) >= warmup_bars(d)]
     indicators = calculate_indicators(bars, _indicator_keys(ready))
@@ -169,7 +171,7 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
             missing.append({'name':name, 'reason':'insufficient_closed_bars' if len(bars)<required
                             else 'source_or_history_unavailable', 'available_bars':len(bars), 'required_bars':required})
             continue
-        rows.append(dict(exchange=repository.source, symbol=symbol, period=period, factor_name=name,
+        rows.append(dict(exchange=source, symbol=symbol, period=period, factor_name=name,
                          factor_category=definition['category'], timestamp=bar_end - width, value=float(value)))
     frame = factor_expression_engine.prepare_frame(bars) if custom_factors else None
     for definition in custom_factors:
@@ -184,7 +186,7 @@ def calculate_latest(repository, symbol, period, bar_end, custom_factors=()):
         if last is None or not math.isfinite(float(last)):
             missing.append({'name': name, 'reason': 'expression_error' if failure else 'source_or_history_unavailable'})
             continue
-        rows.append(dict(exchange=repository.source, symbol=symbol, period=period, factor_name=name,
+        rows.append(dict(exchange=source, symbol=symbol, period=period, factor_name=name,
                          factor_category=definition['category'], timestamp=bar_end - width, value=float(last)))
     return rows, missing
 

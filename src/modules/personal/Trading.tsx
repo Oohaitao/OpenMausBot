@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, RefreshCw, ScanLine } from "lucide-react";
 import type { Catalog, Desk, MarketContext, Observation, Pool, Product, Summary } from "../../../shared/agency";
 import { get, kind, PageList, Raw, stamp, state, subject, verdicts } from "./common";
-import { listedProducts } from "../../../shared/investment-scope";
+import { listedProducts, marketDirectory } from "../../../shared/investment-scope";
 import { MyUniverse, poolName, productName, searchText, TopicList } from "./Universe";
 import { newScope } from "./Edit";
 import { RiskReasons, triggerDetail } from "./Evidence";
@@ -93,8 +93,10 @@ function signalEvidence(raw:unknown):string {
   }
   if(!raw || typeof raw!=="object")return num(raw);
   const e=raw as Record<string,unknown>;
-  if(Array.isArray(e.signals_triggered))return e.signals_triggered.map(signalEvidence).join(e.logic==="AND"?" 且 ":" 或 ");
-  return [e.metric,num(e.value),e.operator,e.threshold,e.time_window].filter(v=>v!=null).join(" ");
+  if(Array.isArray(e.signals_triggered))return e.signals_triggered.map(signalEvidence).join(e.logic==="MOMENTUM"?" · ":e.logic==="AND"?" 且 ":" 或 ");
+  const value=e.value && typeof e.value==="object"?e.value as Record<string,unknown>:undefined;
+  const display=Array.isArray(value?.events)?value.events.join(" / "):num(value?.measure??value?.ratio??e.value);
+  return [e.signal_name??e.metric,display,value?.unit,e.operator,e.threshold,e.time_window,e.source].filter(v=>v!=null).join(" ");
 }
 
 function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allowed:boolean;pool:Pool;product:Product;refresh:number;active?:Summary;create:Draft;initialPeriod?:number}){
@@ -112,10 +114,10 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
   return <>
       <section className="tx-tape tx-market">
         <div className="tx-line"><div><small>{product.venue} / {kind(product.kind)} · {product.currency}</small>
-          <h2>{product.symbol}　{num(last?.c)}</h2></div>
+          <h2>{product.symbol}　{num(last?.c)} {last?.quote_unit??product.currency}</h2></div>
           <div className="tx-tabs">{intervals.map(([s,name])=><button key={s} aria-pressed={interval===s} onClick={()=>change(s)}>{name}</button>)}</div></div>
         {error?<p role="alert">行情读取失败，点击刷新重试。</p>:!item?<p role="status">读取已收盘行情…</p>:<>
-          <small>{last?"最近收盘 "+moment(last.close_at)+" · 可见 "+moment(last.available_at):"没有收盘价"} · {item.closed}/{item.requested} 根 · 窗口缺 {item.requested-item.closed} 根 · 内部缺口 {item.gaps} {old?" · 非最新行情":""}</small>
+          <small>{last?"最近收盘 "+moment(last.close_at)+" · 行情 "+(last.sources?.join("、")||last.source||product.venue)+" · 可见 "+moment(last.available_at):"没有收盘价"} · {item.closed}/{item.requested} 根 · 窗口缺 {item.requested-item.closed} 根 · 内部缺口 {item.gaps} {old?" · 非最新行情":""}</small>
           {item.error && <p>行情服务暂不可用。</p>}
         </>}
         <div className="tx-ask">
@@ -134,8 +136,8 @@ function Market({pool,product,refresh,active,create,initialPeriod,allowed}:{allo
             浏览行情不会启动回填。</small>
           <a href="#collection">查看采集与历史回填 <ArrowUpRight/></a>
         </div>}
-        <p>买一 / 卖一均价　{num(book?.best_bid_avg)} / {num(book?.best_ask_avg)}　<small>{moment(book?.t)}</small></p>
-        <p>未平仓量　{num(metrics?.open_interest)}　资金费率　{metrics?.funding_rate==null?"—":num(Number(metrics.funding_rate)*100)+"%"}　<small>{moment(metrics?.t)}</small></p>
+        <p>买一 / 卖一均价　{num(book?.best_bid_avg)} / {num(book?.best_ask_avg)}　<small>{String(book?.source??"")} {moment(book?.t)}</small></p>
+        <p>未平仓量　{num(metrics?.open_interest)}　资金费率　{metrics?.funding_rate==null?"—":num(Number(metrics.funding_rate)*100)+"%"}　<small>{String(metrics?.source??"")} {moment(metrics?.t)}</small></p>
         <details className="tx-more"><summary>同周期因子 · {factors.length} 项</summary>
           {factors.length?<PageList items={factors} size={8} render={f=><div className="tx-line" key={f.factor_name}>
             <strong>{f.factor_name}</strong><span>{num(f.value)} {f.unit}</span><small>{f.period} · {moment(f.available_at)} 可见</small>
@@ -232,13 +234,16 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
   const ids=desk.defaults?.tradeList??[];
   const products=catalog.products.filter(p=>pool.markets.includes(p.market));
   const params=new URLSearchParams(location.hash.split("?")[1]);
-  const listed=listedProducts(catalog,pool,ids);
+  const directory=marketDirectory(products,pool);
+  const allowedProducts=listedProducts(catalog,pool,ids);
+  const listed=marketDirectory(allowedProducts,pool);
   const requested=params.get("symbol"), venue=params.get("venue"), period=params.get("period");
   const initial=requested?products.find(p=>p.venue===venue && (p.symbol===requested || p.venue==="binance" && p.symbol===requested+"USDT")):undefined;
   const [search,find]=useState(""),[id,select]=useState(initial?.id??"");
   const collecting=(p:Product)=>catalog.collection_products?.includes(p.id);
-  const product=products.find(p=>p.id===id)??listed.find(collecting)??listed[0]??products.find(collecting)??products[0];
-  const hits=products.filter(p=>searchText(p).includes(search.toUpperCase().trim()));
+  const product=products.find(p=>p.id===id)??listed.find(collecting)??listed[0]??directory.find(collecting)??directory[0];
+  const matches=products.filter(p=>searchText(p).includes(search.toUpperCase().trim()));
+  const hits=marketDirectory(matches,pool);
   const active=rows.find(m=>m.current.profile.market?.pool===pool.id && m.status!=="closed");
   const info=live.items?.find(p=>p.pool===pool.id);
   const market=active?.current.profile.market??newScope(pool.id);
@@ -259,19 +264,19 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
       {pool.bound?<Account pool={pool} refresh={refresh}/>:<p className="tx-card">未绑定真实资金 · 仅研究行情</p>}
       <div className="tx-card tx-quotes"><div className="tx-line"><h3>市场快照</h3><small>独立切换不改变委托</small></div>
     {requested && !initial && <p className="om-alert">此市场没有匹配到 {venue} · {requested}，以下为当前可选品种。</p>}
-    {!!listed.length && <details className="tx-scope"><summary>从名单切换 · {listed.length} 项产品</summary>
+    {!!listed.length && <details className="tx-scope"><summary>从名单切换 · {listed.length} 项标的</summary>
       <div className="tx-tabs"><PageList size={5} items={listed} render={p=><button type="button" key={p.id} aria-pressed={p.id===product?.id}
         onClick={()=>{select(p.id);find("");}}>{productName(p)}</button>}/></div>
     </details>}
     {product?<><div className="tx-picker">
-      <input aria-label="搜索交易品种" type="search" placeholder={"搜索 "+products.length+" 个品种"} value={search} onChange={e=>find(e.target.value)}/>
+      <input aria-label="搜索交易品种" type="search" placeholder={"搜索 "+directory.length+" 个标的或交易所"} value={search} onChange={e=>find(e.target.value)}/>
       <select aria-label="交易品种" value={product.id} onChange={e=>{select(e.target.value);find("");}}>
         {!hits.includes(product) && <option value={product.id}>{product.symbol} · 当前</option>}
         {hits.map(p=><option value={p.id} key={p.id}>{productName(p)}{collecting(p)?" · 已配置采集":""}</option>)}
       </select>
       {hits.slice(0,3).map(p=><button key={p.id} aria-pressed={product.id===p.id} onClick={()=>{select(p.id);find("");}}>{p.symbol}</button>)}
       {!hits.length && <small>未匹配，保留当前品种</small>}
-    </div><Market key={product.id} product={product} allowed={!ids.length || listed.some(p=>p.id===product.id)} initialPeriod={period && initial===product?periods[period]:undefined} pool={pool} active={desk.settingsError?undefined:active} refresh={refresh} create={create}/></>:<p>当前市场暂无可读取的品种。</p>}
+    </div><Market key={product.id} product={product} allowed={!ids.length || allowedProducts.some(p=>p.id===product.id)} initialPeriod={period && initial===product?periods[period]:undefined} pool={pool} active={desk.settingsError?undefined:active} refresh={refresh} create={create}/></>:<p>当前市场暂无可读取的品种。</p>}
     </div></div>
     <div className="tx-side"><Focus active={active}/><Mission {...controls} pool={pool} active={active} blocked={blocked}/></div>
     <div className="tx-side"><RiskPanel active={active} pool={pool}/><MyUniverse desk={desk} pool={pool} catalog={catalog} configure={configure}/></div>

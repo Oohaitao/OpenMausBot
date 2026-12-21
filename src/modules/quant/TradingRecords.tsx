@@ -8,7 +8,7 @@ import { useQuantQuery } from "./query";
 import { quantHref } from "./location";
 import { useQuantParams, useRecordPage } from "./record-navigation";
 import { QuantMarketToggle, QuantPagination, formatQuantState, qtr } from "./quant-ui";
-import { MarketProfileDialog, roleLabel, type ProfileSnapshot, type ProfileRole } from "./MarketProfilePanel";
+import { roleLabel, type ProfileRole } from "./MarketProfilePanel";
 import { MarketEvidence, EvidenceFields, evidenceRows, type MarketInput } from "./MarketEvidence";
 
 const accountsList = ["accounts"] as const;
@@ -118,7 +118,6 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
   const end = Number(params.get("end")) || start+86400;
   const span = end-start;
   const pager = useRecordPage("trade");
-  const [profile,showProfile] = useState<ProfileSnapshot|true>();
   const listRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const openLatest = !params.has("start") && !params.has("filters") && !params.has("reference") && !pager.id;
@@ -173,7 +172,6 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
       <button disabled={start+86400>now} onClick={()=>adjust(start+86400)} aria-label="后一天"><ChevronRight size={16}/></button>
       <button onClick={()=>{const value=Math.floor(Date.now()/1000);setNow(value);adjust(value-86400,86400);}}>最近 24 小时</button>
       <button onClick={()=>refresh(v=>v+1)} aria-label="刷新当前范围"><RotateCw size={14}/></button>
-      {market==="CRYPTO" && <button onClick={()=>showProfile(true)}><Settings2 size={15}/>市场上下文</button>}
     </div>
     <div className="qr-split" data-selected={!!pager.id || !!(params.has("reference") && rowId)}>
       <div className="qr-master" data-calls={flags.includes("unmatched")}>
@@ -233,10 +231,9 @@ function Timeline({account,market}:{account:QuantAccount; market:QuantMarketType
             <button disabled={index<0||index>=rows.length-1} onClick={()=>select(rows[index+1].key)}>下一条</button></div>
         </div>}
         {detail?.error?<p role="alert">{detail.error}</p>:detail?.data?<RecordDetail key={rowId} value={detail.data} market={market} account={account.id}
-          openProfile={showProfile} link={select}/>:<p role="status">{rowId?"正在读取当时的输入和回执…":"选择一条记录查看依据"}</p>}
+          link={select}/>:<p role="status">{rowId?"正在读取当时的输入和回执…":"选择一条记录查看依据"}</p>}
       </div>
     </div>
-    {profile && <MarketProfileDialog account={account} snapshot={profile===true?undefined:profile} onClose={()=>showProfile(undefined)}/>}
   </>;
 }
 
@@ -323,8 +320,8 @@ function ScreeningEvidence({detail, versionLink}:{detail:Detail; versionLink:str
   </EvidenceSection>;
 }
 
-function RecordDetail({value,openProfile,market,account,link}:{value:Detail;market:QuantMarketType;account:number;
-    openProfile:(snapshot:ProfileSnapshot)=>void;link:(key:string,at?:number)=>void}) {
+function RecordDetail({value,market,account,link}:{value:Detail;market:QuantMarketType;account:number;
+    link:(key:string,at?:number)=>void}) {
   const {record:row,attempts,events,orders,plan,research,outcomes} = value;
   const [params,update] = useQuantParams();
   const [index,choose] = useState(()=>{
@@ -347,11 +344,6 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
   const lastInput = decision?.input ?? analysis?.input;
   const state = row.mode==="LIVE"?"实盘路径":row.mode==="SHADOW"?"内部观察":"路径未记录";
   const sections = {input:"当时行情",output:"决策与用量",execution:"执行回执",review:"研究与复盘"};
-  const dialog = params.get("view")==="profile";
-  const openEditor = (snapshot:ProfileSnapshot) => {
-    if (dialog) update({view:"input"});
-    openProfile(snapshot);
-  };
   const lab = (section:string) => quantHref("strategy",account,market,section);
   return <div className="qr-content">
     <header>
@@ -384,7 +376,7 @@ function RecordDetail({value,openProfile,market,account,link}:{value:Detail;mark
       {attempt.error && <p className="qr-warn">{failure(attempt.error)} · {attempt.error}</p>}
       {receipt.prepared_only && <p className="qr-muted">仅找到调用前保存的请求，无法确认模型是否收到。</p>}
       {tab!=="output"?<>
-        <MarketEvidence key={attempt.id} attempt={attempt} onEdit={market==="CRYPTO"?openEditor:undefined} autoEdit={dialog}
+        <MarketEvidence key={attempt.id} attempt={attempt}
           compare={attempt.role==="analysis"?decision:analysis}/>
         <EvidenceSection title="资金、持仓与风险">
           <VenueCapital input={attempt.input}/>

@@ -15,7 +15,7 @@ export type MarketContext = {
   feeBps?: number | null;
   slippageBps?: number | null;
 };
-export type Product = { id: string; market: string; kind: string; venue: string; symbol: string; currency: string; base?: string | null; underlying?: string };
+export type Product = { id: string; series?: string; multiplier?: number; market: string; kind: string; venue: string; symbol: string; currency: string; base?: string | null; underlying?: string };
 export type Pool = { id: string; markets: string[]; bound: boolean; venue?: string; accounts: { id: number; market: string; mode: string }[] };
 export type Catalog = { pools: Pool[]; products: Product[]; collection_products?: string[] | null };
 export type Topic = { account: number; chat: number; topic?: number; title: string };
@@ -143,7 +143,16 @@ export type ResearchTopic = {
   status:"active"|"waiting"|"paused"|"closed"; updated:number; refs:string[]; work:string;
   hypothesis?:string; counter?:string; created?:number; source?:string;
 };
+export type SignalMatch = {
+  signal_id:number; signal_name?:string; metric:string; time_window:string; observed_at:number;
+  source:string; value:unknown; threshold?:number; operator?:string; volume_ratio?:number; min_range_pct?:number;
+};
+export type PoolHit = {
+  pool_id:number; pool_name:string; level:number; reason:string; wake:boolean; merged:number;
+  source:string; recorded_at:number; signals_triggered:SignalMatch[];
+};
 export type DiscoveryEvent = {
+  trigger_value?:PoolHit; symbol?:string;
   id:string; kind:"signal"|"market"|"news"|"portfolio"|"coverage"; product?:string; products:string[]; at:number; available_at:number;
   source:string; title:string; url?:string; observed?:number; unit?:string; metric?:string; ref?:string;
 };
@@ -314,6 +323,8 @@ export type Mandate = {
   topics?:ResearchTopic[];
   topicHistory?:ResearchTopic[];
   skills?:ResearchSkill[];
+  signalCursor?:number;
+  signalSince?:number;
   scan?:{at:number;seen:string[];revision:number;error?:string;lastEvent?:number;summary?:string;
     portfolio?:PortfolioState;observed?:string[];retryAfter?:number};
   work: Work[]; views: Report[]; questions: Question[]; studies: Study[];
@@ -323,7 +334,7 @@ export type Mandate = {
 };
 export type Summary = Pick<Mandate, "id" | "domain" | "created" | "updated" | "status"> &
   { pendingRepairs?:{id:string;problem:string}[]; onceCompleted?:boolean; topics?: ResearchTopic[]; scan?: Mandate["scan"]; current: Change; latest?: Report; latestScope?: MarketContext; active?: Work; questions: number; tasks: number };
-export type Bar = { t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
+export type Bar = { source?:string; sources?:string[]; quote_unit?:string; t: number; close_at: number; c: number; o: number; h: number; l: number; v: number; q: number; available_at: number; session: string };
 export type Collection = {
   source:string;market:string;as_of:number;enabled:boolean|null;status:"AVAILABLE"|"UNAVAILABLE";
   selected_symbols:string[];retention_days:number|null;

@@ -33,6 +33,8 @@ def _indicator(metric, rows):
         rate = rows[-1]["derivatives"].get("funding_rate")
         return rate * 100 if rate is not None else None
     if metric == "oi_change_pct":
+        if len({r["derivatives"].get("source") for r in rows if r.get("derivatives")}) > 1:
+            return None
         first = rows[0]["derivatives"].get("open_interest")
         last = rows[-1]["derivatives"].get("open_interest")
         if first is not None and first > 0 and last is not None and last >= 0:

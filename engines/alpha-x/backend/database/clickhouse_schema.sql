@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS market_klines_1m
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (source, symbol, ts);
+ORDER BY (symbol, ts);
 
 CREATE TABLE IF NOT EXISTS market_flow_1m
 (
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS market_flow_1m
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (source, symbol, ts);
+ORDER BY (symbol, ts);
 
 CREATE TABLE IF NOT EXISTS market_asset_metrics
 (
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS market_asset_metrics
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (source, symbol, ts);
+ORDER BY (symbol, toStartOfMinute(ts));
 
 CREATE TABLE IF NOT EXISTS market_orderbook_1m
 (
@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS market_orderbook_1m
 )
 ENGINE = ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(ts)
-ORDER BY (source, symbol, ts);
+ORDER BY (symbol, ts);
 
 CREATE TABLE IF NOT EXISTS market_news (
  news_id String, event_time DateTime64(3, 'UTC'), published_at DateTime64(3, 'UTC'),

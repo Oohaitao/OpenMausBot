@@ -1,4 +1,5 @@
-"""Read deduplicated observations from the existing Alpha-X ClickHouse tables."""
+"""One closed crypto timeline per asset. Source identifies the writer only."""
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import math
 import time
@@ -13,13 +14,14 @@ def utc_seconds(value):
     return value / 1000 if value > 100_000_000_000 else value
 
 class MarketDataRepository:
-    def __init__(self, source):
+    def __init__(self, source, *, write_guard=None):
         from .source import validate_source
         from database.clickhouse_connection import get_clickhouse_client
 
         self.source = validate_source(source)
         self.client = get_clickhouse_client()
         self.batch_size = 1000
+        self.write_guard = write_guard
 
     def write_klines(self, symbol, klines, period="1m", source=None, environment="mainnet", now=None):
         source = source or self.source
@@ -50,6 +52,12 @@ class MarketDataRepository:
         return len(rows)
 
     def _insert(self, table, rows, columns):
+        if not rows:
+            return
+        with self.write_guard(self.source) if self.write_guard else nullcontext():
+            self._insert_batches(table, rows, columns)
+
+    def _insert_batches(self, table, rows, columns):
         for offset in range(0, len(rows), self.batch_size):
             batch = rows[offset:offset + self.batch_size]
             import os
@@ -69,32 +77,38 @@ class MarketDataRepository:
 
     def read_1m(self, symbol, start_ts, end_ts):
         result = self.client.query("""SELECT toUnixTimestamp(ts) AS timestamp, open, high, low, close,
-            volume, quote_volume, trade_count, version FROM market_klines_1m FINAL
-            WHERE source = {source:String} AND symbol = {symbol:String} AND is_closed = 1
+            volume, quote_volume, trade_count, version, source FROM market_klines_1m FINAL
+            WHERE symbol = {symbol:String} AND is_closed = 1
             AND ts >= fromUnixTimestamp({start:Int64}) AND ts < fromUnixTimestamp({end:Int64}) ORDER BY ts""",
-            parameters={"source": self.source, "symbol": symbol, "start": int(start_ts), "end": int(end_ts)})
+            parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts)})
         return list(result.named_results())
 
     def list_symbols(self):
-        return [row['symbol'] for row in self.client.query("SELECT DISTINCT symbol FROM market_klines_1m FINAL WHERE source={source:String} ORDER BY symbol", parameters={"source": self.source}).named_results()]
+        return [row['symbol'] for row in self.client.query("SELECT DISTINCT symbol FROM market_klines_1m FINAL ORDER BY symbol").named_results()]
 
     def latest_closed_end(self, symbol, asof):
         """Use the last persisted closed candle, never an uncollected wall-clock bar."""
         rows = self.client.query("""SELECT maxOrNull(toUnixTimestamp(ts)) FROM market_klines_1m FINAL
-            WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+            WHERE symbol={symbol:String} AND is_closed=1
             AND toUnixTimestamp(ts)+60<={asof:Int64}""",
-            parameters={'source': self.source, 'symbol': symbol, 'asof': int(asof)}).result_rows
+            parameters={'symbol': symbol, 'asof': int(asof)}).result_rows
         return int(rows[0][0]) + 60 if rows and rows[0][0] is not None else None
 
-    def missing_ranges(self, symbol, start_ts, end_ts):
+    def present_minutes(self, symbol, start_ts, end_ts, *, flow=False):
+        table = "market_flow_1m" if flow else "market_klines_1m"
+        closed = "" if flow else "AND is_closed=1"
+        rows = self.client.query(f"""SELECT toUnixTimestamp(ts) FROM {table} FINAL
+            WHERE symbol={{symbol:String}} {closed}
+              AND ts>=fromUnixTimestamp({{start:Int64}}) AND ts<fromUnixTimestamp({{end:Int64}})""",
+            parameters={"symbol":symbol,"start":start_ts,"end":end_ts}).result_rows
+        return {int(row[0]) for row in rows}
+
+    def missing_ranges(self, symbol, start_ts, end_ts, *, include_flow=False):
         start_ts = (int(start_ts) + 59) // 60 * 60
         end_ts = min(int(end_ts), int(time.time()) // 60 * 60)
-        # Gap scans need only the timestamp column. Keep the same closed-minute filter as read_1m.
-        rows = self.client.query("""SELECT toUnixTimestamp(ts) FROM market_klines_1m FINAL
-            WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
-              AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})""",
-            parameters={"source":self.source,"symbol":symbol,"start":start_ts,"end":end_ts}).result_rows
-        present = {int(row[0]) for row in rows}
+        present = self.present_minutes(symbol, start_ts, end_ts)
+        if include_flow:
+            present &= self.present_minutes(symbol, start_ts, end_ts, flow=True)
         ranges, beginning = [], None
         for ts in range(start_ts, end_ts, 60):
             if ts not in present and beginning is None:
@@ -136,30 +150,30 @@ class MarketDataRepository:
             condition = "(has(symbols, {symbol:String}) OR has(symbols, '_MACRO') OR empty(symbols))"
             timestamp = "published_at"
         else:
-            condition = "source={source:String} AND symbol={symbol:String}"
+            condition = "symbol={symbol:String}"
             timestamp = "ts"
-        return list(self.client.query(f"SELECT * FROM {table} FINAL WHERE {condition} AND {timestamp}>=fromUnixTimestamp({{start:Int64}}) AND {timestamp}<fromUnixTimestamp({{end:Int64}}) ORDER BY {timestamp} DESC LIMIT {{limit:UInt32}}", parameters={"source": self.source, "symbol": symbol, "start": int(start_ts), "end": int(end_ts), "limit": limit}).named_results())
+        return list(self.client.query(f"SELECT * FROM {table} FINAL WHERE {condition} AND {timestamp}>=fromUnixTimestamp({{start:Int64}}) AND {timestamp}<fromUnixTimestamp({{end:Int64}}) ORDER BY {timestamp} DESC LIMIT {{limit:UInt32}}", parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts), "limit": limit}).named_results())
 
     def aggregate_flow_range(self, symbol, interval, start_ts, end_ts):
         """Aggregate base quantities, never averages of minute ratios or cumulative CVD."""
         from .timeframe_aggregation_service import interval_minutes
         seconds = interval_minutes(interval)*60
         return list(self.client.query("""SELECT intDiv(toUnixTimestamp(ts),{width:UInt64})*{width:UInt64} AS timestamp,
-            sum(taker_buy_volume) AS buy_volume, sum(taker_sell_volume) AS sell_volume,
+            groupUniqArray(source) AS sources, sum(taker_buy_volume) AS buy_volume, sum(taker_sell_volume) AS sell_volume,
             count() AS actual_count,
             countIf(isFinite(taker_buy_volume) AND isFinite(taker_sell_volume)
                 AND taker_buy_volume>=0 AND taker_sell_volume>=0 AND modulo(toUnixTimestamp(ts),60)=0) AS valid_count
-            FROM market_flow_1m FINAL WHERE source={source:String} AND symbol={symbol:String}
+            FROM market_flow_1m FINAL WHERE symbol={symbol:String}
             AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
             AND toUnixTimestamp(ts)+60<={end:Int64} GROUP BY timestamp ORDER BY timestamp""",
-            parameters={'source': self.source, 'symbol':symbol,'width':seconds,'start':int(start_ts),'end':int(end_ts)}).named_results())
+            parameters={'symbol':symbol,'width':seconds,'start':int(start_ts),'end':int(end_ts)}).named_results())
 
     def oi_boundary_records(self, symbol, boundaries, max_age_seconds=60):
         """Read only observations at/before requested boundaries; bounded to 60 seconds."""
         if not boundaries: return []
         age = min(60, max(0, int(max_age_seconds)))
         times = sorted({int(b) for b in boundaries})
-        params = {'source': self.source, 'symbol': symbol, 'age': age,
+        params = {'symbol': symbol, 'age': age,
                   'start': times[0] - age, 'end': times[-1]}
         step = times[1] - times[0] if len(times) > 1 else 0
         # Full histories exceed ClickHouse's HTTP field limit. On a regular grid,
@@ -171,8 +185,8 @@ class MarketDataRepository:
             params['boundaries'] = times
             boundary = """arrayExists(b -> toUnixTimestamp64Milli(ts)<=b*1000
                 AND toUnixTimestamp64Milli(ts)>=(b-{age:Int64})*1000, {boundaries:Array(Int64)})"""
-        sql = """SELECT ts, open_interest, funding_rate FROM market_asset_metrics FINAL
-            WHERE source={source:String} AND symbol={symbol:String}
+        sql = """SELECT ts, source, open_interest, funding_rate FROM market_asset_metrics FINAL
+            WHERE symbol={symbol:String}
               AND ts>=fromUnixTimestamp({start:Int64}) AND ts<=fromUnixTimestamp({end:Int64})
               AND """ + boundary + " ORDER BY ts"
         return list(self.client.query(sql, parameters=params).named_results())
@@ -184,19 +198,20 @@ class MarketDataRepository:
         end_ts = min(time.time(), utc_seconds(end_ts) if end_ts is not None else time.time())
         seconds = minutes * 60
         sql = """SELECT intDiv(toUnixTimestamp(ts), {seconds:UInt64}) * {seconds:UInt64} AS timestamp,
+            argMax(source, ts) AS last_source, groupUniqArray(source) AS sources,
             argMin(open, ts) AS open, max(high) AS high, min(low) AS low, argMax(close, ts) AS close,
             sum(volume) AS volume, sum(quote_volume) AS quote_volume, sum(trade_count) AS trade_count,
             count() AS actual_1m_count, {minutes:UInt64} AS expected_1m_count,
             count() AS actual_bar_count, {minutes:UInt64} AS expected_bar_count,
             count()={minutes:UInt64} AS complete, timestamp+{seconds:UInt64}<={end:Int64} AS closed
-            FROM market_klines_1m FINAL WHERE source={source:String} AND symbol={symbol:String} AND is_closed=1
+            FROM market_klines_1m FINAL WHERE symbol={symbol:String} AND is_closed=1
             AND ts>=fromUnixTimestamp({start:Int64}) AND ts<fromUnixTimestamp({end:Int64})
             AND modulo(toUnixTimestamp(ts),60)=0 AND toUnixTimestamp(ts)+60<={end:Int64}
             GROUP BY timestamp"""
         if not include_forming:
             sql += " HAVING actual_1m_count={minutes:UInt64} AND timestamp+{seconds:UInt64}<={end:Int64}"
         sql += " ORDER BY timestamp"
-        rows = self.client.query(sql, parameters={"source": self.source, "symbol": symbol, "start": int(start_ts), "end": int(end_ts), "seconds": seconds, "minutes": minutes}).named_results()
+        rows = self.client.query(sql, parameters={"symbol": symbol, "start": int(start_ts), "end": int(end_ts), "seconds": seconds, "minutes": minutes}).named_results()
         # ClickHouse comparisons arrive as UInt8; strict closed-evidence checks require booleans.
         return [{**row, **{key: bool(row[key]) for key in ('closed', 'complete') if key in row},
-                 'source': self.source, 'interval': interval} for row in rows]
+                 'source': row.get('last_source'), 'interval': interval} for row in rows]

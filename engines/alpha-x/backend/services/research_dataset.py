@@ -305,11 +305,13 @@ def _factor_rows(connection, request):
     for combo in request.factor_combinations:
         width = TIMEFRAMES[combo.period]
         source_rows = connection.execute(text("""
-            SELECT id,exchange,symbol,period,factor_name,factor_category,timestamp,
+            SELECT DISTINCT ON (factor_name,timestamp) id,exchange,symbol,period,factor_name,factor_category,timestamp,
                    value,historical_value,available_at,availability_basis,created_at
-            FROM factor_values WHERE exchange=:source AND symbol=:symbol AND period=:period
+            FROM factor_values WHERE exchange IN ('binance','hyperliquid') AND symbol=:symbol AND period=:period
               AND factor_name=ANY(:names) AND timestamp>=:start AND timestamp<:end
-            ORDER BY factor_name,timestamp,id
+            AND (value IS NOT NULL OR historical_value IS NOT NULL)
+            ORDER BY factor_name,timestamp, CASE WHEN historical_value IS NOT NULL AND available_at IS NOT NULL
+                THEN available_at ELSE EXTRACT(EPOCH FROM created_at AT TIME ZONE 'UTC') END, id DESC
         """), {'source': request.market_source, 'symbol': request.symbol, 'period': combo.period,
                'names': combo.factors, 'start': (request.start // width - 1) * width,
                'end': request.end}).mappings()

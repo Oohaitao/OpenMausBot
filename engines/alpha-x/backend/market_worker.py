@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.connection import read_engine
 from services.canonical_market.flow import watch_binance, watch_hyperliquid
 from services.canonical_market.realtime_cache import COLLECTION_WORKER_KEY, read_cache, write_cache
-from services.canonical_market.source import SOURCES, get_primary_source
+from services.canonical_market.source import get_primary_source
 from services.collection_jobs import (
     EXPECTED_COLLECTOR_ERRORS,
     collector_for,
@@ -48,9 +48,6 @@ def collect_recent(source, symbols, collector):
 
 
 def process_collection_jobs(source, repair=False):
-    for venue in SOURCES:
-        if venue != source:
-            process_backfill(venue, retention_only=True)
     process_backfill(source)
     if repair:
         repair_closed_minutes(source, int(time.time()))
@@ -150,6 +147,10 @@ def main():
                             stream_closed = stream is not None and stream.done()
                             if configuration != (source, symbols) or stream_closed:
                                 stream_stop.set()
+                                if stream is not None and not stream_closed:
+                                    # Finish the old subscription before starting another writer.
+                                    stopped.wait(1)
+                                    continue
                                 if stream_closed:
                                     try:
                                         stream.result()
