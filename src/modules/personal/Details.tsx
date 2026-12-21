@@ -178,7 +178,11 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
   const [text,set]=useState(m.knowledge.find(x=>x.view===view?.id && !x.withdrawn)?.text??view?.finding??"");
   const [result,show]=useState<unknown>();
   const k=m.knowledge.find(x=>x.view===view?.id && !x.withdrawn && x.remote);
-  const recalled=m.work.find(w=>w.id===view?.work)?.recall?.items??[];
+  const work=m.work.find(w=>w.id===view?.work);
+  const recall=work?.recall;
+  const recalled=recall?.items??[];
+  const calls=m.receipts.filter(r=>r.work===work?.id && r.kind==="model" && r.trigger!=="intake");
+  const pending=recall?.candidates?.filter(c=>c.status!=="read")??[];
   const focus=new URLSearchParams(location.hash.split("?")[1]).get("memory");
   const entries=[...m.knowledge].reverse().sort((a,b)=>Number(b.id===focus)-Number(a.id===focus));
   const layers={MEDIUM_TERM:"中期",LONG_TERM:"长期",DISTANT_TERM:"远期"};
@@ -186,12 +190,39 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
     <h3>记忆与证据</h3>
     <p>短期 · 本次快照、脚本与工具回执仅保留在工作中。</p>
     {view?.executions?.some(e=>e.reviewPending) && <p role="status">成交复盘等待写入账户私有记忆。</p>}
-    {recalled.map(item=><div key={item.ref} className="om-mini">
-      <small>{layers[item.layer??"MEDIUM_TERM"]} · {item.domain==="shared"?"共享":"账户私有"} · {stamp(item.at)}</small>
-      <p>{item.text}</p>
-      {memoryLink(item.source,item.ref) && <a href={memoryLink(item.source,item.ref)}>查看出处与撤回状态</a>}
-      {view?.uses.filter(u=>u.ref===item.ref).map(u=><strong key={u.ref}>{useName[u.use]} · {u.reason}</strong>)}
-    </div>)}
+    {recall && <div className="om-mini tx-memory-source">
+      <strong>检索 · {state(recall.status)}{recall.budget!=null && "　"+(recall.tokens??0).toLocaleString()+" / "+recall.budget.toLocaleString()+" Token"}</strong>
+      <small>已送入 {recalled.filter(i=>i.sent || view?.uses.some(u=>u.ref===i.ref)).length} 条 · 仅目录 {pending.length} 条 · 按编号读取原件单列</small>
+      {!!recall.calls?.length && <details><summary>查看检索、用量与未采用的材料</summary>
+        {recall.calls.map((r,n)=><div key={n}>
+          <p>{r.query}</p>
+          <small>{state(r.status)} · GBrain 返回 {r.remote??"未知"} · 内容估算 {r.estimated} · 计入预算 {r.charged} · 跳过 {r.dropped}</small>
+          {r.skipped?.map((reason,i)=><small key={i}>{reason}</small>)}
+        </div>)}
+        {pending.map(c=><p key={c.ref}>{c.title} · {state(c.status)} · {c.slug}</p>)}
+        {calls.map((r,n)=><small key={r.id}>第 {n+1} 次推理 · 记忆输入 {r.sections?.recall??"未知"} 字节 · 整次 API 输入 {r.usage?.input??"未知"} Token</small>)}
+      </details>}
+    </div>}
+    {recalled.map(item=>{
+      const use=view?.uses.find(u=>u.ref===item.ref);
+      const external=item.external;
+      const ignored=item.invalid==="ignored" || external && m.ignoredMemory?.some(row=>row.slug===(external.kind==="fact"?"fact/"+item.remote:external.slug));
+      const local=m.knowledge.find(k=>k.id===item.ref);
+      const status=ignored?"ignored":local?.withdrawn?local.state:item.invalid;
+      return <div key={item.ref} className="om-mini tx-memory-source">
+        <small>{layers[item.layer??"MEDIUM_TERM"]} · {item.domain==="shared"?"共享":"账户私有"} · 首次可见 {stamp(item.at)}
+          {item.original?" · 原文读取":""} · {item.sent || use?"已提供给负责人":"未确认送入"}{status && " · "+state(status)}</small>
+        {external && <><strong>{external.title}</strong><small>{external.slug} · 版本 {external.revision}</small>
+          <small>{external.kind==="fact"?"事实 #"+item.remote:external.chunks?.length?"命中段落 "+external.chunks.join("、"):
+            "原文字节 "+(external.start??0)+"–"+(external.end??"末尾")+(external.more?" · 后续内容未在此段展示":"")}
+            {external.provenance && " · "+external.provenance}</small></>}
+        {use?<strong>{useName[use.use]} · {use.reason}</strong>:<small>本版判断未使用</small>}
+        {external?<details><summary>查看当时提供的内容</summary><p>{item.text}</p></details>:<p>{item.text}</p>}
+        {memoryLink(item.source,item.ref) && <a href={memoryLink(item.source,item.ref)}>查看出处与撤回状态</a>}
+        {external && !ignored && <button type="button" disabled={busy} title="仅停止本人的投资业务采用，保留发布者原件"
+          onClick={()=>void act({action:"ignore",knowledge:item.ref})}>停止采用此资料</button>}
+      </div>;
+    })}
     {!m.revisions.at(-1)?.profile.memory?<p>这份委托未启用 GBrain。可以在修订委托里开启。</p>:<>
       {view && <label>本版经验<textarea value={text} onChange={e=>set(e.target.value)} rows={4}/></label>}
       <div className="om-actions">
@@ -203,6 +234,10 @@ function Memory({m,view,act,busy}:{m:Mandate;view?:Report;act:Change;busy:boolea
     <PageList key={focus} items={entries} render={a=><div key={a.id} className="om-mini">
       <small>{layers[a.evidence?.layer??"MEDIUM_TERM"]} · {a.evidence?.domain==="shared"?"共享":"账户私有"} · {state(a.state)} · {stamp(a.at)}</small><p>{a.text}</p>
       <a href={"#"+m.id+"/"+a.view}>查看原判断</a>
+      {a.evidence?.boundary && <p>失效边界 · {a.evidence.boundary}</p>}
+      {a.evidence?.window && <small>验证区间 · {a.evidence.window.map(t=>stamp(t*1000)).join(" 至 ")}</small>}
+      {a.evidence?.validation && <small>{a.evidence.validation.method} · 独立样本 {a.evidence.validation.sample} · 单侧检验 p = {a.evidence.validation.probability}</small>}
+      {a.evidence?.signals?.map(ref=><a key={ref} href={"#lab?kind=triggers&row="+ref}>触发原件 #{ref}</a>)}
       {a.evidence?.sources.map(s=><small key={s}>证据 · {s}</small>)}
       {[...a.evidence?.parents??[],...a.children??[]].map(id=>{
         const linked=m.knowledge.find(item=>item.id===id);

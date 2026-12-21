@@ -71,7 +71,6 @@ class LiveExecution(unittest.TestCase):
         self.db = ctx.enter_context(closing(database()))
         self.j = Journal(self.db, 11, "pool")
         self.venue = Venue()
-        self.limits = dict(perOrder=200, perDay=250, orders=3, leverage=3)
         now = int(time.time()) - 1
         account = dict(pool="pool", status="AVAILABLE", venue="binance", position_scope="BINANCE_UM",
                        balance_observed_at=now, venue_reported_equity="1000", venue_reported_available="850",
@@ -95,7 +94,7 @@ class LiveExecution(unittest.TestCase):
 
     def enable(self):
         with self.j.locked():
-            self.j.change(True, self.limits, "binding")
+            self.j.change(True, "binding")
         self.req.started = now_ms()
         self.req.revision = self.j.grant()["revision"]
 
@@ -125,7 +124,7 @@ class LiveExecution(unittest.TestCase):
         item["quote"]["ticker"]["t"]-=121
         self.assertIn("PRICE_MISSING_OR_STALE",assess(snapshot,self.req)["missing"])
 
-    def test_risk_and_quota_reject_without_clipping(self):
+    def test_account_risk_rejects_without_clipping(self):
         self.enable()
         for field, value, reason in (("stop", None, "LOSS_BOUND_OR_EXIT_MISSING"),
                                       ("stop", 105, "STOP_DIRECTION_OR_DISTANCE_INVALID"),
@@ -137,11 +136,36 @@ class LiveExecution(unittest.TestCase):
         self.req.reserve = .84
         self.assertEqual(self.run_order()["status"], "REJECTED")
         self.req.reserve = 0
-        for key, code in (("perOrder","SINGLE_NOTIONAL_LIMIT"),("perDay","DAILY_NOTIONAL_LIMIT")):
-            with patch.dict(self.limits, {key:90}):
-                self.enable()
-                self.assertEqual(self.run_order()["reason"], code)
         self.assertFalse(self.venue.sent)
+
+    def test_legacy_limits_are_history_only(self):
+        from investment.facts import account_limits
+        self.enable()
+        legacy = '{"perOrder":1,"perDay":1,"orders":1,"leverage":1}'
+        with self.db:
+            self.db.execute("UPDATE grants SET limits=?", (legacy,))
+        self.assertNotIn("limits", self.j.public())
+        group = dict(venue="binance", accounts=[dict(id=11, leverage=1)])
+        from investment import authorization as auth
+        with (patch("investment.facts.configured_limits") as read,
+              patch.object(auth, "read_engine"), patch.object(auth, "_group", return_value=group),
+              patch.object(ex, "_group", return_value=group),
+              patch.object(ex, "account_limits", side_effect=account_limits),
+              patch.object(ex, "venue_terms", return_value=(5, D(".0004")))):
+            for maximum in (3, 5):
+                read.return_value = RiskLimits(max_leverage=maximum, position_portion_tolerance=.1)
+                fresh, _ = auth.current_risk(11, self.req.snapshot)
+                report = ex.assess(fresh, self.req)
+                self.assertEqual(report["risk_parameters"]["max_leverage"], maximum)
+                self.account["limits"] = fresh["portfolio"]["limits"]
+                result = self.run_order()
+                if maximum == 3:
+                    self.assertEqual(result["reason"], "VENUE_LEVERAGE_LIMIT")
+                    self.assertFalse(self.venue.sent)
+                else:
+                    self.assertEqual(result["status"], "EXECUTED", result)
+        controls(11, Control(action="pause"))
+        self.assertEqual(self.db.execute("SELECT limits FROM grants").fetchone()[0], legacy)
 
     def test_close_first_exactly_once_with_fees_and_stop(self):
         self.enable()
@@ -154,11 +178,6 @@ class LiveExecution(unittest.TestCase):
         self.assertEqual(result["orders"][1]["fees"], {"USDT":"0.04"})
         self.assertEqual(result["orders"][1]["stopOrder"], "42")
         self.assertEqual(self.j.usage()["count"], 2)
-        self.req.work = "next"
-        self.assertEqual(self.run_order()["reason"], "DAILY_NOTIONAL_LIMIT")
-        self.limits.update(perDay=1000, orders=2)
-        self.enable()
-        self.assertEqual(self.run_order()["reason"], "DAILY_ORDER_LIMIT")
         with patch("investment.live_ledger.business_day", return_value="2099-01-01"):
             self.assertEqual(self.j.usage()["count"], 0)
         self.assertEqual(len(self.venue.sent), 2)
@@ -206,7 +225,7 @@ class LiveExecution(unittest.TestCase):
         self.assertFalse(self.j.grant()["enabled"])
         self.assertEqual(len(self.venue.sent), 1)
 
-    def test_remaining_budgets_and_freshness_checked_before_submission(self):
+    def test_account_leverage_and_freshness_checked_before_submission(self):
         self.enable()
         with patch.object(ex, "venue_terms", return_value=(5, D(".0004"))):
             self.assertEqual(self.run_order()["reason"], "VENUE_LEVERAGE_LIMIT")

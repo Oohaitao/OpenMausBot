@@ -117,9 +117,6 @@ export function PersonalDesk({embedded=false}:{embedded?:boolean}={}) {
   {sheet && desk && <Sheet title={{settings:"交易配置",create:"交代投资目标",edit:"修订投资目标与约束",once:draft?.evidenceProducts?"补充关联证据":"单次提问"}[sheet]} close={()=>{open(undefined);fail("");}}>
     {errorBox}
     {sheet==="settings"?<>
-      <div className="tx-line"><a href="#settings?section=risk">硬性风控与实盘授权</a><a href="#collection">行情采集与回填</a></div>
-      {desk.mandates.filter(t=>t.status!=="closed").map(t=><a className="om-mini" href={"#"+t.id+"?edit=1"} key={t.id}>
-        调整目标、周期和现金底线 → {t.current.profile.goal}</a>)}
       <Defaults desk={desk} busy={busy} save={async data=>{await send("defaults",data);}}/></>:
       <Edit desk={desk} draft={draft} m={record} once={sheet==="once"} busy={busy} save={async data=>{
         if(sheet==="create"){

@@ -6,6 +6,7 @@ import type { Host, NativeRequest } from "./host.ts";
 import { current, enqueue, id, receipt, type Ledger } from "./ledger.ts";
 import { AnswerIssue, checkRefs } from "./correction.ts";
 import { recordUsage, triggerOf } from "./efficiency.ts";
+import type { KnowledgeBase } from "./knowledge.ts";
 import type { Job } from "./reasoning.ts";
 
 export const ready=(m:Mandate,w:Work)=>canRun(m,w) && w.state==="running" && current(m).version===w.revision;
@@ -13,7 +14,7 @@ export const fingerprint=(v:unknown)=>createHash("sha256").update(JSON.stringify
 export const shortError=(e:unknown)=>e instanceof Error && !(e instanceof SyntaxError) && /[一-龥]|^professional_/.test(e.message)
   ?e.message.slice(0,240):"未能核对这次结果，请查看原件";
 
-export function researchJobs(ledger:Ledger,host:Host) {
+export function researchJobs(ledger:Ledger,host:Host,memory?:KnowledgeBase) {
   function funds(m:Mandate,w:Work) {
     const minimum=householdReserve(m,ledger.all(),Date.now());
     if(w.scenario)minimum.reserve=Math.max(minimum.reserve,w.scenario.reserve);
@@ -82,7 +83,11 @@ export function researchJobs(ledger:Ledger,host:Host) {
     if(!parent.snapshot)throw new Error("研究需要已冻结的投资输入");
     const readyJobs=jobs.map(job=>{
       const stage:Work["stage"]=job.kind==="study"?"research":job.kind;
-      const task="question" in job?job.question:job.kind==="evidence"?job.purpose:
+      if(job.kind==="memory_read" && !parent.recall?.candidates?.some(c=>c.ref===job.ref) &&
+        !parent.recall?.items.some(i=>i.ref===job.ref && i.external?.kind==="document" && !i.invalid))
+        throw new AnswerIssue("reference","请使用本工作记忆目录或原文的编号",[job.ref]);
+      const task=job.kind==="memory_search"?"补查记忆 "+job.query:job.kind==="memory_read"?"读取共享原文":
+        "question" in job?job.question:job.kind==="evidence"?job.purpose:
         job.kind==="discover"?"查找线索 "+job.query:job.kind==="intelligence"?"查询公开情报 "+job.query:"测算组合影响";
       const refs="refs" in job?job.refs:[];
       checkRefs(refs,new Set(Object.keys(shown)));
@@ -301,6 +306,10 @@ export function researchJobs(ledger:Ledger,host:Host) {
     const job=w.inputs as Job;
     if(!job?.kind)throw new Error("原工作缺少可接续的工具参数，已保留原件");
     if(job.kind==="delegate" || job.kind==="cli")await native(m,w,parent,job);
+    else if(job.kind==="memory_search" || job.kind==="memory_read") {
+      if(!memory)throw new Error("本次未启用专业记忆");
+      w.artifact=ledger.artifact(await memory.supplement(m,parent,job));
+    }
     else if(job.kind==="intelligence")await intelligence(m,w,parent,job);
     else if(job.kind==="measure")w.artifact=ledger.artifact(await assess(m,w,job.targets,job.expiresAt));
     else if(job.kind==="study" || job.kind==="skill" || job.kind==="program")await calculation(m,w,parent,job);

@@ -50,9 +50,11 @@ export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object
     e.preventDefault();
     void save({agent,model,style,tradeListRevision,...(changed?{tradeList}:{})});
   }}>
+    <TradeList ids={tradeList} saved={original?.tradeList??[]} change={setList}/>
+    <details className="tx-options" open={needsApi || !agent}>
+    <summary>投资偏好与负责人 · {styleNames[style]} · {owner?.name??"未配置"}</summary>
     <label>默认投资风格<select value={style} onChange={e=>setStyle(e.target.value as InvestmentStyle)}>
       {styles.map(s=><option key={s} value={s}>{styleNames[s]}</option>)}</select></label>
-    <TradeList ids={tradeList} change={setList}/>
     <label>投资负责人<select required value={agent} onChange={e=>setAgent(e.target.value)}>
       {!agent && <option value="">未配置投资负责人</option>}
       {desk.agents.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
@@ -60,6 +62,7 @@ export function Defaults({desk,busy,save}:{desk:Desk;busy:boolean;save:(v:object
     {needsApi?<p role="alert">负责人当前选择的 {owner?.selectedModel??"模型"} 暂不能用于投资推理，请选择上方可用的推理 API。</p>:
       <p>推理使用 {model?.model??owner?.model?.model}，开发任务独立使用 CLI。</p>}
     <Collaborators desk={desk}/>
+    </details>
     <button className="om-primary" disabled={!agent || busy || needsApi}><Check/>{busy?"正在保存…":"保存交易配置"}</button>
 
   </form>;

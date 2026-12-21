@@ -18,6 +18,9 @@ export interface SharedMemoryHit {
   kind?: "fact" | "document";
   memoryLayer?: DurableMemoryLayer;
   visibility?: "private" | "world";
+  entity?: string;
+  createdAt?: string;
+  relevance?: number;
   delivery?: unknown;
 }
 
@@ -32,6 +35,7 @@ export interface SharedMemorySearch {
   accessRelaxation?: string;
   budgetTokens?: number;
   budgetUsed?: number;
+  remoteUsed?: number;
   budgetBasis?: "TEXT_TOKENS_ESTIMATE";
   droppedCount?: number;
   degraded?: boolean;
@@ -40,7 +44,7 @@ export interface SharedMemorySearch {
 
 export interface SharedMemoryPage {
   source: "default";
-  page: SharedMemoryPageRef & { content: string; tags: string[]; nextCursor?: string; byteStart?: number; byteEnd?: number; totalBytes?: number };
+  page: SharedMemoryPageRef & { type?:string; visibility?:string; content: string; tags: string[]; nextCursor?: string; byteStart?: number; byteEnd?: number; totalBytes?: number };
 }
 
 export interface SharedMemoryDocumentReceipt {

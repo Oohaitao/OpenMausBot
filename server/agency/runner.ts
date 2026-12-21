@@ -11,23 +11,27 @@ import { packets } from "./packet.ts";
 import { fingerprint, ready, researchJobs, shortError } from "./research-jobs.ts";
 import { AnswerIssue, checkRefs, queueCorrection } from "./correction.ts";
 import { executeProposal, formalWork, liveReceipts } from "./live.ts";
+import { signalWindow } from "./outcome.ts";
 import { observationService } from "./observation.ts";
 
 export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repairs) {
   const active=new Set<string>(),checking=new Set<string>(),probes=new Map<string,number>();
-  const jobs=researchJobs(ledger,host);
+  const jobs=researchJobs(ledger,host,memory);
   const packet=packets(ledger,host,memory,jobs);
   const checkLive=liveReceipts(ledger,host,memory);
-  const observations=observationService(ledger,host,jobs);
+  const observations=observationService(ledger,host,jobs,memory);
   let timer:NodeJS.Timeout|undefined;
 
   async function finish(m:Mandate,w:Work,decision:Judgment,obs:Observation|undefined,known:Set<string>) {
     const action=decision.action;
     checkRefs(decision.uses.map(item=>item.ref),known);
     for(const item of w.recall?.items??[]){
-      if(memory.visibleRef(m,item.ref) && !decision.uses.some(u=>u.ref===item.ref && u.use!=="cite" && u.reason.trim()))
+      if(known.has(item.ref) && memory.visibleRef(m,item.ref,w) && !decision.uses.some(u=>u.ref===item.ref && u.use!=="cite" && u.reason.trim()))
         throw new AnswerIssue("reference","请逐条说明对记忆的采纳或拒绝及理由",[item.ref]);
     }
+    if(w.scanEvents?.some(e=>e.kind==="signal" && e.trigger_value?.wake) &&
+      !decision.uses.some(u=>u.ref==="trigger" && u.use!=="cite" && u.reason.trim()))
+      throw new AnswerIssue("reference","请在 uses 中对 trigger 明确采纳或拒绝，并说明触发窗口与反证",["trigger"]);
     // A one-off observation can conclude "wait" without subscribing the owner.
     if(!w.once && !w.revisit && !w.scenario && decision.next.kind==="none" && ["wait","unresolved"].includes(action))
       throw new AnswerIssue("format","等待时需要下次核查条件");
@@ -39,6 +43,7 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       uses:decision.uses,action,next:decision.next,learning:decision.learning,finding:decision.finding,notify:decision.notify,
     };
     if(obs) {
+      view.signalReview=signalWindow(w,view,obs);
       if(["deliver","learn"].includes(action))throw new AnswerIssue("format","等待明确的投资判断");
       if(!decision.uses.length && action!=="unresolved")throw new AnswerIssue("format","缺少可追溯的投资依据");
       if(action==="propose"){
@@ -105,7 +110,8 @@ export function runner(ledger:Ledger,host:Host,memory:KnowledgeBase,repair:Repai
       }
       if(!w.savedReport)await packet.ask(m,w,obs);
       if(!ready(m,w))return;
-      const {action,shown,available,allowRepair,answer}=packet.recover(m,w);
+      const {action,shown,available,allowRepair,answer}=await packet.recover(m,w);
+      if(!ready(m,w))return;
       directory=available;
       const known=new Set(Object.keys(shown));
       const report=w.savedReport;

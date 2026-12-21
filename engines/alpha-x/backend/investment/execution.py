@@ -328,7 +328,7 @@ def dispatch(j, grant, request):
         group = _group(conn, owner, pool)
         wallet, version = binding(conn, owner, group)
         require(grant["binding"] == version, "BINDING_CHANGED")
-        account = capital(conn, owner, group, grant)
+        account = capital(conn, owner, group)
         require(account.get("status") == "AVAILABLE", "CAPITAL_UNAVAILABLE")
         def positions(snapshot):
             return sorted((p["venue_symbol"], p.get("position_side") or "BOTH", dec(p["quantity"]))
@@ -355,7 +355,7 @@ def dispatch(j, grant, request):
         with read_engine().connect() as conn:
             group_now = _group(conn, owner, pool)
             require(binding(conn, owner, group_now)[1] == version and
-                    account_limits(conn, group_now, live) == account["limits"], "RISK_OR_BINDING_CHANGED")
+                    account_limits(conn, group_now) == account["limits"], "RISK_OR_BINDING_CHANGED")
 
     client = client_for(group, wallet, guard)
     plans = build_orders(j, request.work, fresh, report, client)
@@ -364,8 +364,6 @@ def dispatch(j, grant, request):
         pending = j.db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
             AND state IN ('RESERVED','SENDING','UNKNOWN','UNPROTECTED','PROTECTION_UNKNOWN','PROTECTING','FILLED') LIMIT 1""", j.key).fetchone()
         require(not pending, "PRIOR_ORDER_UNCONFIRMED")
-        excess = j.check_quota(plans, grant["limits"])
-        require(not excess, excess)
         j.reserve(request.work, request.mandate, plans)
     for plan in plans:
         if not send(j, client, plan, guard, gate):

@@ -68,9 +68,8 @@ export const riskLabels = {
   OBSERVATION_WITH_WARNINGS:"观察测算通过，存在未覆盖项",
   OBSERVATION_WITHIN_LIMITS:"观察测算通过",
 } as const;
-export type LiveLimits = {perOrder:number; perDay:number; orders:number; leverage:number};
 export type LivePool = {pool:string; accounts:number[]; enabled:boolean; supported:boolean; revision:number; updated:number; reason?:string;
-  limits:Partial<LiveLimits>; risk:Record<string,number>; day:string; count:number; used:string};
+  risk:Record<string,number>; day:string; count:number; used:string};
 export const executionReasons:Record<string,string>={
   SINGLE_NOTIONAL_LIMIT:"超过单笔名义金额上限",DAILY_NOTIONAL_LIMIT:"超过今日剩余名义额度",DAILY_ORDER_LIMIT:"超过今日剩余下单笔数",
   VENUE_LEVERAGE_LIMIT:"交易所当前杠杆高于授权上限或未核实",VENUE_LOT_OR_NOTIONAL_LIMIT:"数量或名义金额不符合交易所最小下单要求",
@@ -80,7 +79,7 @@ export const executionReasons:Record<string,string>={
   ORDER_UNKNOWN:"主单状态未确认",PROTECTION_UNCONFIRMED:"未确认剩余持仓的止损保护",STOP_QUERY_UNKNOWN:"无法确认保护单状态",
   PRIOR_ORDER_UNCONFIRMED:"上一笔订单或保护单还未核实",DISPATCH_UNKNOWN:"派单结果未知，已请求暂停",
   PAUSE_UNCONFIRMED:"暂停结果未知，请立即核对交易所",INTERRUPTED_RECONCILIATION:"派单期间服务中断，正在按原订单号核对",
-  GRANT_CHANGED:"实盘授权已变化",RISK_OR_BINDING_CHANGED:"风控或资金绑定已变化",POSITION_CHANGED:"实际持仓已变化",
+  GRANT_CHANGED:"实盘状态已变化",RISK_OR_BINDING_CHANGED:"风控或资金绑定已变化",POSITION_CHANGED:"实际持仓已变化",
   VENUE_CHECK_UNAVAILABLE:"交易所核验未完成",IOC_NOT_FULLY_FILLED:"限价单未全部成交，剩余部分已停止",
 };
 export type Fill = {order:string; quantity:string; average:string; fees?:Record<string,string>; realized?:string};
@@ -111,6 +110,12 @@ export function riskLabel(risk:Risk) {
     return "历史核算退回，未确认硬性冲突";
   return riskLabels[risk.status];
 }
+export type SignalReview = {
+  pool:string;interval:number;from:number;to:number;status:"pending"|"incomplete"|"observed";
+  rows:{event:string;trigger:string;poolId:number;product:string;direction?:number;change?:number;
+    source?:string;quote?:string;observedAt?:number;bar?:Bar}[];
+  evidence?:string;lesson?:string;lessonPending?:boolean;retryAt?:number;gap?:string;
+};
 export type Report = {
   id: string;
   previous?: string;
@@ -132,6 +137,7 @@ export type Report = {
   execution?: Execution;
   executions?: {at:number; event:number; result:Execution; reviewPending?:boolean}[];
   outcome?: Outcome;
+  signalReview?: SignalReview;
   knowledge?: string;
   learning?: {exercise:string; feedback:string; issue:string};
   finding?: string;
@@ -148,6 +154,7 @@ export type SignalMatch = {
   source:string; value:unknown; threshold?:number; operator?:string; volume_ratio?:number; min_range_pct?:number;
 };
 export type PoolHit = {
+  cooldown_seconds?:number;last_wake_at?:number;logic?:string;
   pool_id:number; pool_name:string; level:number; reason:string; wake:boolean; merged:number;
   source:string; recorded_at:number; signals_triggered:SignalMatch[];
 };
@@ -252,7 +259,8 @@ export type Work = {
   evidenceProducts?: string[];
   native?: NativeJob;
   dependencies?: string[];
-  recall?: {key:string; status:string; items:{ref:string;text:string;source:string;at:number;remote:string;layer?:MemoryLayer;domain?:MemoryEvidence["domain"]}[]};
+  recall?: WorkRecall;
+  memoryRecallBudget?: {epoch:number;used:number;ceiling:number};
   researchMode?: "list" | "discovery" | "specific";
   wakeScope?: MarketContext;
   wakeAfter?: number;
@@ -271,7 +279,7 @@ export type Work = {
   override?: ModelSelection;
   reviewer?: ModelSelection;
   attached?: string[];
-  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "intelligence";
+  stage?: "research" | "review" | "measure" | "delegate" | "skill" | "cli" | "evidence" | "discover" | "repair" | "program" | "intelligence" | "memory_search" | "memory_read";
   expanded?: string[];
   inputs?: Record<string, unknown>;
 };
@@ -295,8 +303,30 @@ export type Receipt = {
   message?: number;
 };
 export type MemoryLayer = import("./shared-memory.ts").DurableMemoryLayer;
+export type MemorySource = {
+  kind:"document"|"fact"; slug:string; revision:string; title:string; provenance?:string;
+  chunks?:number[]; start?:number; end?:number; total?:number; more?:boolean;
+};
+export type RecallItem = {
+  ref:string; text:string; source:string; at:number; remote:string; layer?:MemoryLayer; domain?:MemoryEvidence["domain"];
+  external?:MemorySource; original?:boolean; sent?:string; invalid?:"changed"|"unverified"|"ignored"|"withdrawn";
+};
+export type MemoryCandidate = {
+  ref:string; title:string; slug:string; layer:MemoryLayer; revision:string; at:number;
+  status:"available"|"read"|"changed"|"unverified"|"ignored"|"too_large";
+};
+export type RecallCall = {
+  query:string; status:string; reserved:number; charged:number; estimated:number; remote?:number;
+  dropped:number; skipped?:string[]; refs:string[];
+};
+export type WorkRecall = {
+  key:string; status:string; items:RecallItem[]; candidates?:MemoryCandidate[]; calls?:RecallCall[];
+  tokens?:number; budget?:number; cutoff?:number;
+};
 export type MemoryEvidence = {layer:MemoryLayer; domain:"shared"|"account"; sources:string[];
-  method?:string; window?:number[]; market?:string; interval?:number; boundary?:string; parents?:string[]; work?:string};
+  method?:string; window?:number[]; market?:string; interval?:number; boundary?:string; parents?:string[]; work?:string;
+  product?:string; costs?:{fees:Record<string,string>[];adverseBps:number[];benchmarkBps:number};
+  signals?:string[]; validation?:{method:string;sample:number;probability:number}};
 export type Knowledge = {
   evidence?:MemoryEvidence; children?:string[]; links?:Record<string,string>;
   id: string; epoch: number; at: number; view: string; text: string; entity: string;
@@ -323,6 +353,7 @@ export type Mandate = {
   topics?:ResearchTopic[];
   topicHistory?:ResearchTopic[];
   skills?:ResearchSkill[];
+  ignoredMemory?:{slug:string;at:number}[];
   signalCursor?:number;
   signalSince?:number;
   scan?:{at:number;seen:string[];revision:number;error?:string;lastEvent?:number;summary?:string;

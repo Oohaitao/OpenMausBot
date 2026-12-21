@@ -115,15 +115,12 @@ def catalog(owner):
         return {"pools": groups, "products": instruments, "collection_products": selected}
 
 
-def account_limits(connection, group, grant=None):
+def account_limits(connection, group):
     accounts = group["accounts"]
     limits = [configured_limits(connection, a["id"], group["venue"], a["leverage"]).model_dump()
               for a in accounts]
     minimums = {"stop_min", "take_profit_min"}
-    policy = {key: (max if key in minimums else min)(item[key] for item in limits) for key in limits[0]}
-    if grant and grant["enabled"]:
-        policy["max_leverage"] = min(policy["max_leverage"], grant["limits"]["leverage"])
-    return policy
+    return {key: (max if key in minimums else min)(item[key] for item in limits) for key in limits[0]}
 
 
 def bound_wallet(connection, owner, group):
@@ -138,22 +135,9 @@ def bound_wallet(connection, owner, group):
     return {"api_key_encrypted": data["api_key"], "secret_key_encrypted": data["secret_key"]}
 
 
-def capital(connection, owner, group, grant=None):
-    allowance = None
-    if grant is None:
-        from contextlib import closing
-        from .live_ledger import database, Journal
-        with closing(database()) as db:
-            journal = Journal(db, owner, group["id"])
-            grant = journal.grant()
-            if grant["enabled"]:
-                usage = journal.usage()
-                limits = grant["limits"]
-                allowance = dict(day=usage["day"], per_order_usd=limits["perOrder"],
-                                 remaining_usd=max(0, limits["perDay"]-float(usage["used"])),
-                                 remaining_orders=max(0, limits["orders"]-usage["count"]))
-    policy = account_limits(connection, group, grant)
-    base = dict(pool=group["id"], accounts=group["accounts"], limits=policy, live_allowance=allowance, orders_authorized=False,
+def capital(connection, owner, group):
+    policy = account_limits(connection, group)
+    base = dict(pool=group["id"], accounts=group["accounts"], limits=policy, orders_authorized=False,
                 venue=group["venue"], available_net_of_margin=True)
     if not group["bound"] or group["venue"] != "binance":
         return dict(base, status="MISSING", blockers=["NO_SUPPORTED_READ_CONNECTION"])

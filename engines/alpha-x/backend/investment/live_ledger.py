@@ -60,20 +60,22 @@ class Journal:
             yield
 
     def grant(self):
-        row = self.db.execute("SELECT * FROM grants WHERE owner=? AND pool=?", self.key).fetchone()
+        row = self.db.execute("SELECT enabled,revision,updated,binding,reason FROM grants WHERE owner=? AND pool=?", self.key).fetchone()
         if not row:
-            return dict(enabled=False, revision=0, updated=0, binding=None, limits={}, reason=None)
+            return dict(enabled=False, revision=0, updated=0, binding=None, reason=None)
         return dict(enabled=bool(row["enabled"]), revision=row["revision"], updated=row["updated"],
-                    binding=row["binding"], limits=json.loads(row["limits"]), reason=row["reason"])
+                    binding=row["binding"], reason=row["reason"])
 
-    def change(self, enabled, limits, binding, reason=None):
-        previous = self.grant()
-        self.db.execute("INSERT OR REPLACE INTO grants VALUES (?,?,?,?,?,?,?,?)",
-                        (*self.key, previous["revision"]+1, enabled, now_ms(), json.dumps(limits), binding, reason))
+    def change(self, enabled, binding, reason=None):
+        # Keep historical limits untouched. Only the account risk policy governs new decisions.
+        self.db.execute("""INSERT INTO grants(owner,pool,revision,enabled,updated,binding,reason)
+                           VALUES (?,?,1,?,?,?,?)
+                           ON CONFLICT(owner,pool) DO UPDATE SET revision=grants.revision+1,
+                           enabled=excluded.enabled,updated=excluded.updated,binding=excluded.binding,reason=excluded.reason""",
+                        (*self.key, enabled, now_ms(), binding, reason))
 
     def pause(self, reason):
-        g = self.grant()
-        self.change(False, g["limits"], g["binding"], reason)
+        self.change(False, self.grant()["binding"], reason)
 
     def usage(self):
         day = business_day()
@@ -85,16 +87,6 @@ class Journal:
         grant = self.grant()
         del grant["binding"]
         return dict(pool=self.pool, **grant, **self.usage())
-
-    def check_quota(self, plans, limits):
-        use = self.usage()
-        amounts = [D(p["amount"]) for p in plans if not p.get("protection_only")]
-        if any(v > D(str(limits["perOrder"])) for v in amounts):
-            return "SINGLE_NOTIONAL_LIMIT"
-        if amounts and D(use["used"]) + sum(amounts) > D(str(limits["perDay"])):
-            return "DAILY_NOTIONAL_LIMIT"
-        if amounts and use["count"] + len(amounts) > limits["orders"]:
-            return "DAILY_ORDER_LIMIT"
 
     def previous(self, work):
         row = self.db.execute("SELECT result FROM intents WHERE owner=? AND pool=? AND work=?",

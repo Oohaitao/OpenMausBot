@@ -83,6 +83,7 @@ export function liveReceipts(ledger:Ledger,host:Host,memory:KnowledgeBase) {
       const item=await memory.publish(m,v,"成交复盘 · "+summary+"。复核原判断的证伪线 · "+v.invalidation,
         undefined,{domain:"account",layer:"MEDIUM_TERM",work:v.work,sources:[v.id,key]}).catch(()=>undefined);
       if(!item)return;
+      if(v.snapshot)await memory.learnExecution(m,v,event.event);
       delete event.reviewPending;
       receipt(m,work,{kind:"memory",action:"成交复盘",ref:key,status:item.state});
       ledger.save(m);

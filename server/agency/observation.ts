@@ -2,7 +2,8 @@ import type { Catalog, Discovery, DiscoveryEvent, InvestmentDefaults, Mandate, M
 import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
-import { recordReview } from "./outcome.ts";
+import type { KnowledgeBase } from "./knowledge.ts";
+import { observeSignals, recordReview } from "./outcome.ts";
 import { activeWork, rememberTopic, stopBranch } from "./planning.ts";
 import { fingerprint, ready, shortError, type Jobs } from "./research-jobs.ts";
 
@@ -44,7 +45,40 @@ function changedFacts(d:Discovery,prev?:Mandate["scan"]){
   return events;
 }
 
-export function observationService(ledger:Ledger,host:Host,jobs:Jobs) {
+export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:KnowledgeBase) {
+  // A quiet market may never wake the model. Read only the due candles and
+  // finish the existing review without creating a new decision or subscription.
+  async function reviewSignals(m:Mandate,now:number) {
+    const profile=current(m).profile;
+    for(const v of m.views) {
+      const check=v.signalReview;
+      if(!check || v.withdrawn || check.pool!==profile.market?.pool || now<check.to*1000 ||
+        (check.retryAt??0)>now || check.status==="observed" && !check.lessonPending)continue;
+      if(check.status!=="observed") {
+        const products=[...new Set(check.rows.filter(r=>!r.bar).map(r=>r.product))];
+        const lookback=2+Math.floor((now/1000-check.to)/check.interval);
+        if(lookback>2000) {
+          if(!check.gap){check.status="incomplete";check.gap="原窗口已超出可核对范围";ledger.save(m);}
+          continue;
+        }
+        try {
+          const market=await host.tool<Observation>(m.owner!,"market",{pool:check.pool,products,
+            interval:check.interval,lookback,include:["bars"],required:["bars"]});
+          if(m.status!=="active" || current(m).profile!==profile)return;
+          observeSignals(m,ledger,market);
+        } catch {
+          check.status="incomplete";check.gap="原窗口行情读取失败，等待补齐";
+        }
+        if(check.status==="incomplete")check.retryAt=now+Math.min(check.interval,300)*1000;
+        ledger.save(m);
+      }
+      if(check.lessonPending && profile.memory && memory?.state()==="ready"){
+        try {await memory.learnSignal(m,v);delete check.lessonPending;delete check.retryAt;}
+        catch {check.retryAt=now+300_000;}
+        ledger.save(m);
+      }
+    }
+  }
   async function scope(m:Mandate,context:MarketContext) {
     const settings=host.defaults(),problem=host.settingsError?.();
     if(problem)throw new Error(problem);
@@ -156,6 +190,8 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs) {
       w.once && w.trigger!=="ask" && w.state==="blocked" ||
       w.state==="waiting" && (!!w.dependency || !!w.dependencies?.length)));
     if(busy())return;
+    await reviewSignals(m,now);
+    if(m.status!=="active" || current(m)!==revision || busy())return;
     const prior=m.scan,last=prior?.at??view.at;
     const seconds=Math.max(300,context.interval);
     const wake=m.work.find(w=>w.state==="ready" && !w.stage && w.wake);

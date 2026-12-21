@@ -30,7 +30,7 @@ import {
   type SettingsSection,
 } from "./location";
 import { ConnectionEditor } from "./TradingWorkspaces";
-import { PoolAccess, useLive } from "../personal/LiveControls";
+import { ProbeConnection, useLive } from "../personal/LiveControls";
 import {
   QuantPagination,
   formatQuantState,
@@ -1036,7 +1036,7 @@ export function QuantSettingsWorkspace() {
                       <th className="px-3 py-2 text-start">{qtr("Account Name", "账户名称")}</th>
                       <th className="px-3 py-2 text-start">{qtr("Exchange", "交易所")}</th>
                       <th className="px-3 py-2 text-start">{qtr("Market Scope", "市场范围")}</th>
-                      <th className="px-3 py-2 text-start">{qtr("Live mandate", "实盘授权")}</th>
+                      <th className="px-3 py-2 text-start">{qtr("Trading mode", "交易模式")}</th>
                       <th className="px-3 py-2 text-start">{qtr("Account status", "账户状态")}</th>
                       <th className="px-3 py-2 text-end">{qtr("Action", "操作")}</th>
                     </tr>
@@ -1077,9 +1077,9 @@ export function QuantSettingsWorkspace() {
                               </span>
                             </td>
                             <td className="px-3 py-2">
-                              <button type="button" className="min-h-8 text-xs font-medium text-accent-text hover:underline">
+                              <span className="text-xs font-medium text-ink">
                                 {live.items?.find(p=>p.accounts.includes(acc.id))?.enabled?"实盘已开启":live.items?"观察模式":"读取中…"}
-                              </button>
+                              </span>
                             </td>
                             <td className="px-3 py-2">
                               <span className={activeFlag ? "font-medium text-success" : "text-ink-tertiary"}>
@@ -1132,7 +1132,7 @@ export function QuantSettingsWorkspace() {
 
           <aside className="qx-card p-3">
             <div className="tx-line"><h3>当前账户</h3><strong>{activeAccount?.name??"请选择账户"}</strong></div>
-            <PoolAccess account={activeAccount?.id} probeOnly/>
+            <ProbeConnection key={activeAccount?.id} account={activeAccount?.id}/>
           </aside>
         </div>
       )}
@@ -1186,7 +1186,7 @@ export function QuantSettingsWorkspace() {
 
           {/* Upper 2-Column Risk Forms + Read-Only Cross-Market Monitor */}
           <div className="grid shrink-0 gap-2.5 lg:grid-cols-[1.15fr_1fr]">
-            {/* Left: Base Risk + Live Mandate */}
+            {/* Per-account risk limits */}
             <div className="qx-card flex flex-col gap-2.5 p-3">
               {/* Base Risk Limits */}
               <div className="flex items-center justify-between gap-2">
@@ -1236,8 +1236,6 @@ export function QuantSettingsWorkspace() {
                   </label>
                 ))}
               </div>
-
-              <PoolAccess account={activeAccount?.id}/>
             </div>
 
             {/* Right: Cross-Market Exposure & Shared Collateral Monitor (Read-Only) */}
@@ -1268,9 +1266,9 @@ export function QuantSettingsWorkspace() {
                   </strong>
                 </div>
                 <div className="rounded-lg border border-hairline bg-inset/70 px-3 py-2">
-                  <span className="block text-[10px] text-ink-tertiary">{qtr("Effective leverage cap", "当前资金池有效杠杆上限")}</span>
+                  <span className="block text-[10px] text-ink-tertiary">{qtr("Effective leverage cap", "账户有效杠杆上限")}</span>
                   <strong className="mt-0.5 block text-xs font-semibold text-ink">
-                    {pool ? pool.risk.max_leverage+"× · "+(pool.enabled?"实盘已开启":"观察模式") : live.error??"读取中…"}
+                    {pool ? pool.risk.max_leverage+"×"+(pool.accounts.length>1?" · 共用资金取各账户严格边界":"") : live.error??"读取中…"}
                   </strong>
                 </div>
               </div>

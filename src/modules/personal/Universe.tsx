@@ -32,7 +32,7 @@ function coverage(catalog:Catalog,id:string) {
   </details>;
 }
 
-export function TradeList({ids,change}:{ids:string[];change:(ids:string[])=>void}) {
+export function TradeList({ids,saved,change}:{ids:string[];saved:string[];change:(ids:string[])=>void}) {
   const [catalog,set]=useState<Catalog>();
   const [query,search]=useState("");
   const [failed,fail]=useState(false);
@@ -48,18 +48,29 @@ export function TradeList({ids,change}:{ids:string[];change:(ids:string[])=>void
     return [...rows.values()].sort((a,b)=>a.code.localeCompare(b.code));
   },[catalog]);
   const matches=assets.filter(a=>!ids.includes(a.id) && [a.code,a.name,markets[a.market]].join(" ").toUpperCase().includes(code));
+  const dirty=ids.length!==saved.length || ids.some(id=>!saved.includes(id));
   return <fieldset className="tx-list">
-    <legend>交易名单（可选）</legend>
-    <div className="tx-line">
-      <strong role="status">{ids.length?"已选 "+ids.length+" 项基础资产":"自主选题"}</strong>
-      {!!ids.length && <button type="button" onClick={()=>change([])}>清空名单</button>}
-    </div>
-    <p>{ids.length?"新课题和新增敞口只限已选资产。其他资产可以作为证据，已有持仓和挂单继续核对。":
-      "留空时，负责人结合你的目标、持仓、市场和情报自主选题，也可以等待。"}</p>
-    {!!ids.length && <div className="om-picks">{ids.map(id=>
-      <button key={id} type="button" aria-label={"移除 "+assetName(id)} onClick={()=>change(ids.filter(k=>k!==id))}>
-        {assetName(id)}<X aria-hidden="true"/></button>)}</div>}
-    <label>搜索代码或资产名称<input type="search" autoComplete="off" value={query} placeholder="例如 BTC、英伟达"
+    <legend>交易名单</legend>
+    <section className="tx-selected" aria-label="已选资产">
+      <div className="tx-line">
+        <strong role="status">{ids.length?"已选 "+ids.length+" 项":"自主选题"} · {dirty?"待保存":"已保存"}</strong>
+        {!!ids.length && <button type="button" onClick={()=>change([])}>清空名单</button>}
+      </div>
+      {Object.entries(markets).map(([market,label])=>{
+        const group=ids.filter(id=>id.startsWith(market+"/"));
+        return group.length?<div key={market} className="tx-holdings">
+          <small>{label}</small>
+          <div className="om-picks">{group.map(id=>
+            <button key={id} type="button" aria-label={"移除 "+assetName(id)} onClick={()=>change(ids.filter(k=>k!==id))}>
+              <b>{id.split("/")[1]}</b>{names[id] && <small>{names[id]}</small>}<X aria-hidden="true"/>
+            </button>)}</div>
+        </div>:null;
+      })}
+      <small>{ids.length?"新课题和新增敞口限于名单内资产，已有持仓与挂单仍会核对。":
+        "留空时，投资负责人根据市场、持仓与情报自主选择研究对象。"}</small>
+      {dirty && <small>当前生效 · {saved.map(assetName).join("、")||"自主选题"}</small>}
+    </section>
+    <label>搜索代码或资产名称<input type="search" name="trade-list-query" spellCheck={false} autoComplete="off" value={query} placeholder="例如 BTC、英伟达…"
       onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();}}/></label>
     {failed?<p role="alert">产品目录暂不可读。已选名单仍保留，重新打开配置可重试。</p>:
       !catalog?<p role="status">正在读取产品目录…</p>:<>
@@ -74,11 +85,10 @@ export function TradeList({ids,change}:{ids:string[];change:(ids:string[])=>void
         </div>;
       })}</div>
       {!matches.length && <p role="status">没有更多匹配的基础资产，请核对已选名单或搜索词。</p>}
-      {!!ids.length && <section className="tx-coverage"><h4>对应资金池与实际产品</h4>
+      {!!ids.length && <details className="tx-coverage"><summary>查看适用账户与实际产品</summary>
         <PageList items={ids} size={4} render={id=><div key={id}>{coverage(catalog,id)}</div>}/>
-      </section>}
+      </details>}
     </>}
-    <small>保存只更新研究范围，下一次工作生效。不会发起委托、授权交易或自动平仓。</small>
   </fieldset>;
 }
 

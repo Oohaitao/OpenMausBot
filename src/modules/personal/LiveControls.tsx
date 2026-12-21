@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Activity, CirclePause, ShieldCheck } from "lucide-react";
-import { executionReasons, type LiveLimits, type LivePool, type Execution } from "../../../shared/agency";
-import {get, stamp} from "./common";
+import { Activity, CirclePause } from "lucide-react";
+import { executionReasons, type LivePool, type Execution } from "../../../shared/agency";
+import {get} from "./common";
 
 type Controls={items?:LivePool[]; refresh:()=>void; error?:string};
 const Live=createContext<Controls>({refresh:()=>{}});
 export const useLive=()=>useContext(Live);
-export const usd=(v:number|string)=>Number(v).toLocaleString("zh-CN",{maximumFractionDigits:2})+" USD";
 export function LiveProvider({children}:{children:ReactNode}){
   const [items,set]=useState<LivePool[]>(),[error,fail]=useState<string>();
   const ticket=useRef(0);
@@ -40,69 +39,51 @@ export function PauseLive({pool}:{pool?:string}){
   return <div className="tx-stop">
     <button type="button" className="tx-pause" disabled={busy || active===false} onClick={()=>void pause()}
       title={pool?"立即暂停该资金池，保留保护单":"立即暂停全部资金池，保留保护单"}>
-      <CirclePause/>{busy?"暂停中…":pool?"暂停本池实盘":"暂停实盘"}</button>
+      <CirclePause aria-hidden="true"/>{busy?"暂停中…":pool?"暂停本池实盘":"暂停实盘"}</button>
     {message && !active && <small role="status">{message}</small>}
     {message.includes("未确认") && active && <small role="alert">{message}</small>}
   </div>;
 }
 
-export function Allowance({item}:{item:LivePool}){
-  const limit=item.limits.perDay;
-  return <div className="tx-allowance">
-    <strong>{item.enabled?"实盘已开启":"观察模式"}</strong>
-    {limit!=null && <><span>今日已用 {usd(item.used)} · 剩余 {usd(Math.max(0,limit-Number(item.used)))}</span>
-      <span>{item.count} / {item.limits.orders} 笔 · 单笔 ≤ {usd(item.limits.perOrder!)} · 新加坡自然日</span></>}
-    {item.reason && <small>{executionReasons[item.reason]??item.reason}</small>}
-  </div>;
-}
-
-function Access({item,probeOnly}:{item:LivePool;probeOnly:boolean}){
+export function LiveMode({item}:{item:LivePool}){
   const {refresh}=useLive();
-  const [data,change]=useState<Partial<LiveLimits>>(item.limits);
-  const [enabled,toggle]=useState(item.enabled),[busy,set]=useState(false);
-  const [message,show]=useState(""),[error,fail]=useState("");
-  async function send(probe:boolean){
-    fail("");show("");
-    if(!probe && enabled && !window.confirm("确认授权资金池 "+item.pool.slice(0,8)+" 自动实盘？\n"+
-      "仅持续委托，单笔 "+data.perOrder+" USD，每日 "+data.perDay+" USD / "+data.orders+" 笔，最高 "+data.leverage+" 倍。\n"+
-      "通过硬性风控后会向真实交易所派单。"))return;
-    set(true);
+  const [busy,setBusy]=useState(false),[error,fail]=useState("");
+  async function enable(){
+    const accounts=item.accounts.map(id=>"#"+id).join("、");
+    if(!window.confirm("为账户 "+accounts+" 所属资金开启实盘？\n仅持续委托可以按当前账户仓位与止损边界向交易所真实下单。"))return;
+    setBusy(true);fail("");
     try{
-      const result=await get<{canTrade?:boolean;oneWay?:boolean}>("live",probe?{action:"probe",pool:item.pool}:
-        {action:"save",pool:item.pool,limits:data,enabled,confirmed:enabled,revision:item.revision});
-      if(probe)show(result.canTrade?"合约交易权限已确认 · "+(result.oneWay?"单向持仓":"未确认单向持仓"):"未确认合约交易权限");
-      else {show("已保存");refresh();}
-    }catch(e){fail(e instanceof Error?e.message:"未能确认");}
-    finally{set(false);}
+      await get("live",{action:"save",pool:item.pool,enabled:true,confirmed:true,revision:item.revision});
+    }catch(e){fail(e instanceof Error?e.message:"未能确认实盘状态");}
+    finally{setBusy(false);refresh();}
   }
-  const fields=[["perOrder","单笔名义金额 · USD"],["perDay","每日名义金额 · USD"],["orders","每日下单笔数"],["leverage","最高杠杆 · 倍"]] as const;
-  return <div className="tx-live">
-    <div className="tx-line"><h3><ShieldCheck/>资金池实盘授权</h3><small>{item.pool.slice(0,8)}</small></div>
-    <Allowance item={item}/>
-    {!item.supported?<p>未绑定支持的真实资金连接，仅可观察。</p>:<>
-      <div className="tx-line"><button type="button" disabled={busy} onClick={()=>void send(true)}><Activity/>探测实盘交易权限</button>
-        {probeOnly?<a href="#settings?section=risk">设置风控与授权</a>:item.enabled && <PauseLive pool={item.pool}/>}</div>
-      {!probeOnly && <form onSubmit={e=>{e.preventDefault();void send(false);}}>
-        <div className="om-grid">{fields.map(([key,label])=><label key={key}>{label}
-          <input type="number" required min={key==="orders"||key==="leverage"?1:0.01} max={key==="leverage"?100:undefined}
-            step={key==="orders"||key==="leverage"?1:"any"} value={data[key]??""}
-            onChange={e=>change({...data,[key]:e.target.value?Number(e.target.value):undefined})}/></label>)}</div>
-        <small>仅币安单向 USDT 永续。按账户和授权上限的较小值核算，不改交易所杠杆。按派单名义金额预占额度，保护单不占调仓笔数。</small>
-        <div className="tx-line"><label className="tx-toggle"><input type="checkbox" checked={enabled}
-          onChange={e=>toggle(e.target.checked)}/>授权持续委托自动实盘</label>
-          <button type="submit" className="om-primary" disabled={busy}>{busy?"核对中…":enabled?"确认并保存实盘授权":"保存限额 · 观察模式"}</button></div>
-      </form>}
-    </>}
-    {item.updated>0 && <small>最近更新 {stamp(item.updated)} · 第 {item.revision} 版</small>}
-    {message && <p role="status">{message}</p>}{error && <p className="om-alert" role="alert">{error}</p>}
+  return <div className="tx-mode">
+    <strong>{item.enabled?"实盘已开启":"观察模式"}</strong>
+    {item.enabled?<PauseLive pool={item.pool}/>:item.supported?
+      <button type="button" disabled={busy} onClick={()=>void enable()}>{busy?"核对交易权限…":"开启实盘"}</button>:
+      <small>当前连接仅支持观察</small>}
+    {item.reason && <small>{executionReasons[item.reason]??item.reason}</small>}
+    {error && <small role="alert">{error}</small>}
   </div>;
 }
 
-export function PoolAccess({account,probeOnly=false}:{account?:number;probeOnly?:boolean}){
+export function ProbeConnection({account}:{account?:number}){
   const {items,error}=useLive();
-  const pool=items?.find(p=>p.accounts.includes(account!));
-  return pool?<Access key={pool.pool+":"+pool.revision} item={pool} probeOnly={probeOnly}/>:
-    <p role="status">{error??(!items?"读取资金池…":"请先绑定真实资金账户，当前仅可观察。")}</p>;
+  const item=items?.find(p=>account!=null && p.accounts.includes(account));
+  const [busy,setBusy]=useState(false),[message,show]=useState("");
+  if(!item?.supported)return <p role="status">{error??(!items?"读取连接…":"当前连接仅支持观察")}</p>;
+  async function probe(pool:string){
+    setBusy(true);show("");
+    try{
+      const result=await get<{canTrade:boolean;oneWay:boolean}>("live",{action:"probe",pool});
+      show(result.canTrade?"合约交易权限已确认 · "+(result.oneWay?"单向持仓":"未确认单向持仓"):"未确认合约交易权限");
+    }catch(e){show(e instanceof Error?e.message:"未能核对交易权限");}
+    finally{setBusy(false);}
+  }
+  return <div className="om-actions">
+    <button type="button" disabled={busy} onClick={()=>void probe(item.pool)}><Activity aria-hidden="true"/>{busy?"探测中…":"探测实盘交易权限"}</button>
+    <small role="status">{message}</small>
+  </div>;
 }
 
 export const executionLabels={OBSERVATION:"未获授权，观察",REJECTED:"已拒单",EXECUTED:"已成交",PARTIAL:"未全部成交",

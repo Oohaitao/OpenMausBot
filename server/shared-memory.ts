@@ -107,19 +107,24 @@ function pageRef(row: Record<string, unknown>): SharedMemoryPageRef {
 function hit(value: unknown, kind: "fact" | "document"): SharedMemoryHit | null {
   const row = record.parse(value);
   sameSource(row);
+  if (row.expired_at != null || row.superseded_by != null || row.deleted_at != null) return null;
   const content = [row.fact, row.chunk, row.chunk_text, row.snippet, row.content, row.text].find((field) => typeof field === "string");
   if (typeof content !== "string" || !content.trim()) return null;
   const slug = memorySlug.safeParse(row.slug ?? (kind === "fact" && typeof row.entity_slug==="string" && layerOf(row.entity_slug) ? row.entity_slug : undefined));
   const memoryLayer = layerOf(slug.success ? slug.data : null);
+  const factId = row.fact_id ?? row.id;
   return {
-    id: kind==="fact" ? text(row.fact_id ?? row.id) ?? (typeof row.id === "number" ? String(row.id) : null) : null,
+    id: kind==="fact" ? text(factId) ?? (typeof factId === "number" ? String(factId) : null) : null,
     slug: slug.success ? slug.data : null,
     title: text(row.title),
     text: content,
     provenance: text(row.provenance),
     kind,
     ...(memoryLayer ? {memoryLayer} : {}),
-    ...(kind === "fact" && (row.visibility === "private" || row.visibility === "world") ? {visibility:row.visibility} : {}),
+    ...(kind==="fact" && typeof row.entity_slug==="string" ? {entity:row.entity_slug} : {}),
+    ...(typeof row.created_at==="string" ? {createdAt:row.created_at} : {}),
+    ...(typeof row.relevance==="number" ? {relevance:row.relevance} : {}),
+    ...((row.visibility === "private" || row.visibility === "world") ? {visibility:row.visibility} : {}),
     ...(row.delivered!==undefined ? {delivery:row.delivered} : {}),
   };
 }
@@ -316,7 +321,7 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
           items.push(item);
           budgetUsed += size;
         }
-        return { source: SOURCE, items, budgetTokens, budgetUsed, droppedCount, budgetBasis: "TEXT_TOKENS_ESTIMATE",
+        return { source: SOURCE, items, budgetTokens, budgetUsed, remoteUsed:answer.budget_used, droppedCount, budgetBasis: "TEXT_TOKENS_ESTIMATE",
           degraded: Boolean(answer.facts_degraded) };
       }
       const items = [...answer.facts.map(value=>hit(value,"fact")), ...answer.results.map(value=>hit(value,"document"))].filter(item=>item!==null);
@@ -324,11 +329,27 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
         budgetUsed:answer.budget_used,droppedCount:answer.dropped_count,
         degraded:Boolean(answer.search_degraded||answer.facts_degraded),delivery:answer.delivery };
     },
-    async page(slug: string, cursor?: string): Promise<SharedMemoryPage> {
+    // Entity inventories are explicit identity checks, not semantic searches.
+    async activeWorldFact(entity:string,id:string) {
+      const value=record.parse(await call("recall",{entity,limit:100,include_meta:true}));
+      if(value.facts_degraded)throw new Error("gbrain_inventory_degraded");
+      const rows=z.array(record).parse(value.facts);
+      const row=rows.find(r=>r.entity_slug===entity && String(r.fact_id??r.id)===id && r.visibility==="world");
+      if(!row && rows.length===100)throw new Error("gbrain_inventory_incomplete");
+      return row?hit(row,"fact"):null;
+    },
+    // Home returns updated_at on list_pages and revision on get_page.
+    async pageMetadata(slug:string):Promise<SharedMemoryPageRef | undefined> {
+      const value=await call("list_pages",{slug_prefix:slug,limit:LIMIT,sort:"updated_desc"});
+      const rows=Array.isArray(value)?value:record.parse(value);
+      return z.array(record).parse(Array.isArray(rows)?rows:rows.pages??rows.items??rows.results)
+        .map(pageRef).find(p=>p.slug===slug);
+    },
+    async page(slug: string, cursor?: string, windowBytes?:{offset:number;length:number}): Promise<SharedMemoryPage> {
       // Native markdown windows work for small and large pages alike, and the
       // opaque GBrain cursor pins source/page/revision. No local text slicing.
       const answer = record.parse(await call("get_page", {slug,body:"window",view:"markdown",
-        ...(cursor?{cursor}:{bytes:{offset:0,length:40_000}}),max_bytes:40_000}));
+        ...(cursor?{cursor}:{bytes:windowBytes??{offset:0,length:40_000}}),max_bytes:windowBytes?.length??40_000}));
       const row = record.parse(answer.page ?? answer);
       const page = pageRef(row);
       const window = record.safeParse(row.window);
@@ -342,7 +363,9 @@ export function createSharedMemory(env: NodeJS.ProcessEnv = process.env) {
       const totalBytes=size.success?number(size.data.total_bytes):undefined;
       if ((nextCursor && nextCursor===cursor) || (byteEnd!==undefined && totalBytes!==undefined && byteEnd<totalBytes && !nextCursor))
         throw new Error("gbrain_page_incomplete");
-      return { source:SOURCE,page:{...page,content,tags,nextCursor,
+      const frontmatter=record.safeParse(row.frontmatter);
+      return { source:SOURCE,page:{...page,content,tags,nextCursor,type:text(row.type)??undefined,
+        visibility:text(row.visibility??(frontmatter.success?frontmatter.data.visibility:undefined))??undefined,
         byteStart:window.success?number(window.data.byte_start):undefined,
         byteEnd,
         totalBytes} };

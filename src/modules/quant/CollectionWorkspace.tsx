@@ -713,7 +713,7 @@ export function CollectionWorkspace() {
                 {runtime?.enabled ? <Pause size={12}/> : <Play size={12}/>}
                 {runtime?.enabled ? qtr("Pause automatic collection", "暂停采集") : qtr("Resume automatic collection", "恢复采集")}
               </button>
-              <div className="inline-flex shrink-0 items-center gap-1.5">
+              <div className="tx-backfill inline-flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={busy || !canCollect}
@@ -724,7 +724,7 @@ export function CollectionWorkspace() {
                   {qtr("Backfill History", "回填历史数据")}
                 </button>
                 <select
-                  aria-label={t("collection.backfillDays")}
+                  name="backfillDays" aria-label={t("collection.backfillDays")}
                   value={backfillDays}
                   disabled={busy}
                   onChange={(e) => setBackfillDays(Number(e.target.value))}

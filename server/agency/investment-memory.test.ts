@@ -1,0 +1,198 @@
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {expect,it,vi} from "vitest";
+import type {Mandate,Observation,RecallItem,Report,Work} from "../../shared/agency.ts";
+import {memoryStartMs} from "../memory-epoch.ts";
+import type {Host} from "./host.ts";
+import {newLedger} from "./ledger.ts";
+import {knowledgeBase} from "./knowledge.ts";
+import {runner} from "./runner.ts";
+import {observeSignals,signalWindow} from "./outcome.ts";
+import {executionLessons,synthesize} from "./learning.ts";
+
+const slug="openmausbot/memory/long-term/";
+const at=Date.now()-60000;
+const market={pool:"one",products:["BTC"],interval:900,include:["bars"],required:[]};
+const product={id:"BTC",market:"CRYPTO",symbol:"BTCUSDT",venue:"binance",kind:"PERPETUAL",currency:"USDT"};
+function fixture(root:string) {
+  const ledger=newLedger(root);
+  const obs={as_of:Math.floor(at/1000),scope:market,portfolio:{accounts:[]},instruments:[{product,data:{bars:[]}}]} as unknown as Observation;
+  const w={id:"work",task:"评估流动性",event:"ask",revision:1,at,state:"ready",snapshot:ledger.artifact(obs),once:true} as Work;
+  const m={id:"m",owner:1,domain:"investment",status:"active",work:[w],views:[],attachments:[],receipts:[],
+    questions:[],knowledge:[],studies:[],revisions:[{version:1,profile:{goal:"判断风险",agent:"i",memory:true,market}}]} as unknown as Mandate;
+  ledger.save(m);
+  return {ledger,m,w,obs};
+}
+
+it("uses only supplied windows in a real packet, excludes private and later sources, and rechecks a pinned revision",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-doc-"));
+  try {
+    const {ledger,m,w,obs}=fixture(root);
+    let revision="r1",running=false;
+    const docs=["news","macro","counter","future"].map(name=>({kind:"document",slug:slug+name,
+      text:"命中窗口 "+name,title:name,memoryLayer:"LONG_TERM",delivery:{revision:"r1",unit:"window",chunk_ids:[23]}}));
+    const client={configured:true,writable:true,forget:vi.fn(),
+      search:vi.fn(async()=>({budgetUsed:650,items:[...docs,{...docs[0],kind:"fact",id:"9",visibility:"private",text:"他人账户"}]})),
+      page:vi.fn(async(path:string,_cursor:unknown,bytes:{offset:number})=>({page:{slug:path,title:path.slice(slug.length),
+        memoryLayer:"LONG_TERM",revision,content:bytes.offset?"第二段":"第一段",byteStart:bytes.offset,byteEnd:bytes.offset+9,
+        totalBytes:18,nextCursor:bytes.offset?undefined:"opaque"}})),
+      pageMetadata:async(path:string)=>({slug:path,updatedAt:new Date(path.endsWith("future")?at+10000:at-10000).toISOString()})};
+    const kb=knowledgeBase(ledger,client as never);
+    const infer=vi.fn(async(_agent:string,_model:unknown,input:{messages:{content:string}[]})=>{
+      const packet=JSON.parse(input.messages.at(-1)!.content);
+      const items=(Object.values(packet.shown) as RecallItem[]).filter(i=>i.external);
+      const turn=infer.mock.calls.length;
+      const refs=turn===1?[packet.memory.candidates[0].ref]:items.map(i=>i.ref);
+      if(turn===2)return {text:"",toolCalls:[{name:"memory_read",arguments:JSON.stringify({ref:items[0].ref})}]};
+      if(turn===3)return {text:JSON.stringify({kind:"memory_read",ref:items.find(i=>i.original)!.ref,next:true})};
+      if(turn===4)refs.push(packet.memory.earlier[0].ref);
+      return {text:JSON.stringify({kind:"report",action:"wait",claim:"环境不符",next:{kind:"none",reason:"单次"},
+        uses:refs.map(ref=>({ref,use:"reject",reason:"流动性条件有别"}))})};
+    });
+    const tool=vi.fn(async()=>({status:"NO_INTENT",orders_sent:0,blockers:[]}));
+    const host={available:()=>running,defaults:()=>undefined,agents:()=>[{id:"i",model:{model:"fixture"}}],infer,tool};
+    const runtime=runner(ledger,host as unknown as Host,kb,{tick:()=>{}} as never);
+    runtime.start();running=true;
+    try {await runtime.pump(m);}finally{runtime.stop();}
+    expect(w.problem).toBeUndefined();
+    expect(w.state).toBe("done");
+    expect(m.receipts.filter(r=>r.status==="correcting")).toHaveLength(1);
+    expect(w.recall?.items.map(i=>i.text)).toEqual(["命中窗口 news","命中窗口 macro","第一段","第二段"]);
+    expect(m.views[0].uses.map(u=>u.ref).sort()).toEqual(w.recall!.items.map(i=>i.ref).sort());
+    expect(client.search).toHaveBeenCalledTimes(1);
+    expect(m.knowledge).toHaveLength(0);
+    const original=w.recall!.items[0];
+    expect(original.sent).toBeTruthy();
+    kb.ignore(m,original.ref);
+    expect(kb.visibleRef(m,original.ref,w)).toBe(false);
+    expect(client.forget).not.toHaveBeenCalled();
+    revision="r2";
+    await kb.verify(m,w);
+    expect(w.recall!.items[1].invalid).toBe("changed");
+    expect(original.text).toBe("命中窗口 news");
+    expect((await kb.prepare(m,{...w,recall:undefined,revisit:true},obs)).items).toHaveLength(0);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("rechecks unlayered world facts by identity and excludes private, future and pre-reset material",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-world-"));
+  try {
+    const {ledger,m,w,obs}=fixture(root);
+    const fact={kind:"fact",entity:"macro-source",id:"8",visibility:"world",text:"公开通胀口径更正",
+      createdAt:new Date(at-10000).toISOString()};
+    const activeWorldFact=vi.fn(async()=>fact as typeof fact|null);
+    const kb=knowledgeBase(ledger,{configured:true,activeWorldFact,search:async()=>({items:[fact,
+      {...fact,id:"9",visibility:"private"},{...fact,id:"10",createdAt:new Date(at+10000).toISOString()},
+      {...fact,id:"11",createdAt:new Date(memoryStartMs-1000).toISOString()}]})} as never);
+    const recall=await kb.prepare(m,w,obs);
+    expect(recall.items.map(i=>i.remote)).toEqual(["8"]);
+    expect(recall.status).toBe("recalled");
+    expect(recall.calls?.[0].skipped).toEqual(["2 条不在本次可见时间内"]);
+    const item=recall.items[0];
+    await kb.verify(m,w);
+    expect(activeWorldFact).toHaveBeenCalledWith(fact.entity,fact.id);
+    expect(kb.visibleRef(m,item.ref,w)).toBe(true);
+    activeWorldFact.mockResolvedValue(null);
+    await kb.verify(m,w);
+    expect(kb.visibleRef(m,item.ref,w)).toBe(false);
+    expect(item.invalid).toBe("withdrawn");
+    expect(item.text).toBe(fact.text);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("reserves one normal or complex budget across parallel research, corrections and restarts",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-budget-"));
+  try {
+    const {ledger,m,w,obs}=fixture(root);
+    const search=vi.fn(async(_q:string,_entity:string|undefined,n:number)=>({items:[],budgetUsed:Math.min(n,3300)}));
+    const kb=knowledgeBase(ledger,{configured:true,search} as never);
+    await kb.prepare(m,w,obs);
+    await Promise.all(["反例","跨市场"].map(query=>kb.supplement(m,w,{kind:"memory_search",query})));
+    expect(w.memoryRecallBudget?.used).toEqual(6700);
+    const restored=newLedger(root),next=restored.get("m")!,resumed=next.work[0];
+    const b=knowledgeBase(restored,{configured:true,search} as never);
+    await b.prepare(next,resumed,obs);
+    await b.supplement(next,resumed,{kind:"memory_search",query:"查时点"});
+    expect(resumed.memoryRecallBudget?.used).toEqual(7000);
+    expect(await b.supplement(next,resumed,{kind:"memory_search",query:"无余额"})).toMatchObject({status:"budget"});
+    await b.supplement(next,resumed,{kind:"memory_search",query:"复杂比较",complex:true});
+    expect(resumed.memoryRecallBudget).toMatchObject({used:9000,ceiling:9000});
+    expect(search.mock.calls.map(c=>c[2])).toEqual([3600,3600,100,300,2000]);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("learns a single sourced counterexample from merged triggers only after the frozen bar closes",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-signal-"));
+  try {
+    const {ledger,m,w,obs}=fixture(root);
+    w.once=false;
+    w.scanEvents=[11,12].map(n=>({kind:"signal",ref:String(n),id:"event"+n,available_at:obs.as_of,products:["BTC"],
+      trigger_value:{pool_id:n,wake:true,signals_triggered:[{metric:"volume_breakout",value:{measure:3}}]}})) as Work["scanEvents"];
+    const v={id:"decision",work:w.id,at,revision:1,action:"wait",uses:[{ref:"trigger",use:"reject",reason:"量价背离"}]} as Report;
+    m.views.push(v);
+    const check=v.signalReview=signalWindow(w,v,obs)!;
+    const bar={t:check.from,close_at:check.to,o:100,c:99,available_at:check.to,source:"binance"};
+    const quotes={...obs,as_of:check.to,instruments:[{product,data:{bars:[bar]}}]} as unknown as Observation;
+    observeSignals(m,ledger,{...quotes,as_of:check.to-1});
+    expect(check.status).toBe("pending");
+    observeSignals(m,ledger,{...quotes,instruments:[]});
+    expect(check.status).toBe("incomplete");
+    observeSignals(m,ledger,quotes);
+    expect(check.rows.map(x=>x.trigger)).toEqual(["11","12"]);
+    expect(check.rows[0].change).toBeCloseTo(-.01);
+    expect(v.execution).toBeUndefined();
+    const rememberAnchored=vi.fn(async()=>({id:"f",status:"inserted"}));
+    const kb=knowledgeBase(ledger,{configured:true,writable:true,rememberAnchored,
+      search:async(_q:string,anchor?:string)=>({items:anchor?[{id:"f",visibility:"world",text:m.knowledge[0].text}]:[]})} as never);
+    await kb.learnSignal(m,v);await kb.learnSignal(m,v);
+    expect(rememberAnchored).toHaveBeenCalledTimes(1);
+    expect(m.knowledge[0].evidence).toMatchObject({domain:"shared",layer:"MEDIUM_TERM",signals:["11","12"]});
+    expect((await kb.recall(m,"量价反例")).items[0].ref).toEqual(check.lesson);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
+it("promotes verified independent exit samples only within the account and invalidates the full chain",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-private-"));
+  try {
+    const {ledger,m,obs}=fixture(root);
+    const writes:string[]=[];
+    const host={tool:vi.fn(async(_owner:number,_name:string,input:{action:string;layer:string})=>{
+      writes.push(input.layer);return {id:String(writes.length),status:"inserted"};
+    })};
+    const kb=knowledgeBase(ledger,{configured:true,writable:true,forget:vi.fn(async()=>({state:"committed"}))} as never,host as unknown as Host);
+    for(let n=1;n<=12;n++) {
+      const ms=memoryStartMs+n*1800000;
+      const w={id:"w"+n,revision:1,at:ms} as Work;
+      m.work.push(w);
+      const v:Report={id:"v"+n,at:ms,work:w.id,revision:1,claim:"减仓",counter:"",change:"",invalidation:"",
+        action:"propose",uses:[],next:{kind:"none",reason:"成交复盘"},
+        intent:{id:"intent"+n,pool:"one",accounts:[7],expiresAt:ms+5000,
+          targets:[{product:"BTC",weight:0,stop:null,max_risk:null,exit:"退出"}]},
+        snapshot:ledger.artifact({...obs,as_of:Math.floor(ms/1000)}),
+        executions:[{event:n,at:ms+2000,result:{status:"EXECUTED",orders:[{symbol:"BTCUSDT",side:"SELL",order:String(n),
+          client:"order"+n,state:"FILLED",amount:"99",reduce:true,quantity:"1",reference:"100",average:"99",fees:{USDT:"0.1"}}]}}]};
+      m.views.push(v);
+      await kb.publish(m,v,"减仓复盘 "+n,undefined,{domain:"account",layer:"MEDIUM_TERM",sources:["live-1-"+n],work:w.id});
+      await kb.learnExecution(m,v,n);
+    }
+    const longs=m.knowledge.filter(k=>k.evidence?.layer==="LONG_TERM");
+    const distant=m.knowledge.find(k=>k.evidence?.layer==="DISTANT_TERM")!;
+    expect(writes.filter(l=>l==="LONG_TERM")).toHaveLength(2);
+    expect(writes.at(-1)).toBe("DISTANT_TERM");
+    expect(distant.evidence?.parents).toEqual(longs.map(k=>k.id));
+    expect(synthesize(longs[1],[{...longs[0],entity:"another"}])).toBeUndefined();
+    const last=m.views.at(-1)!;
+    const event=last.executions![0];
+    const received=event.at;
+    event.at=last.at-1;
+    expect(executionLessons(ledger,m,last,12,m.knowledge)).toHaveLength(0);
+    event.at=received;
+    last.executions![0].result.orders[0].order="11";
+    expect(executionLessons(ledger,m,last,12,m.knowledge)).toHaveLength(0);
+    const parent=m.knowledge[0];
+    parent.withdrawn=Date.now();parent.state="withdrawal_pending";
+    expect(kb.visibleRef(m,longs[0].id)).toBe(false);
+    expect(kb.visibleRef(m,distant.id)).toBe(false);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});

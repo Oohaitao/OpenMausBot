@@ -8,10 +8,10 @@ import { hitDetail, Receipts, triggerDetail } from "./Evidence";
 import { assetName } from "./Universe";
 
 const tasks:Record<NonNullable<Work["stage"]>,string>={
-  delegate:"专项查证",review:"历史复核",research:"研究测算",measure:"风控核算",skill:"技能复用",
+  memory_search:"补查记忆",memory_read:"读取共享原文",delegate:"专项查证",review:"历史复核",research:"研究测算",measure:"风控核算",skill:"技能复用",
   intelligence:"公开情报",program:"研究脚本",cli:"CLI 研发任务",evidence:"补查关联证据",discover:"发现线索",repair:"故障处理",
 };
-const triggers:Record<string,string>={...tasks,owner:"用户交办",intake:"用户输入",ask:"追问",revise:"修订",risk:"风控退回",scan:"市场扫描",
+const triggers:Record<string,string>={...tasks,signal:"信号池唤醒",owner:"用户交办",intake:"用户输入",ask:"追问",revise:"修订",risk:"风控退回",scan:"市场扫描",
   reserve:"现金预留",due:"到期",telegram:"Telegram",revisit:"原件重查",time:"定时",price:"价格",condition:"条件",bar:"收盘"};
 const unit=(n?:number|null)=>n==null?"未知":n.toLocaleString("zh-CN");
 const thread=(agent:string,id:string)=>"/agents?"+new URLSearchParams({thread:id,bot:agent});

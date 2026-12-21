@@ -1,5 +1,6 @@
-import type { Bar, Mandate, Observation, Outcome, Report } from "../../shared/agency.ts";
-import type { Ledger } from "./ledger.ts";
+import type { Bar, Mandate, Observation, Outcome, Report, SignalReview, Work } from "../../shared/agency.ts";
+import {receipt, type Ledger} from "./ledger.ts";
+import type {Lesson} from "./learning.ts";
 
 function observed(b:Bar, cutoff:number, width:number) {
   return b.close_at===b.t+width && b.close_at<=cutoff && b.available_at<=cutoff &&
@@ -52,7 +53,68 @@ export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:num
     findings,status:complete?"MARKET_ONLY":"INCOMPLETE"};
 }
 
+/** Freeze the first full period after the decision. No later wake condition
+ * or missing bar can move the endpoint to a more favourable candle. */
+export function signalWindow(w:Work,v:Report,obs:Observation):SignalReview|undefined {
+  if(w.once || w.revisit || w.scenario)return;
+  const rows:SignalReview["rows"]=[];
+  for(const event of w.scanEvents??[]) {
+    const hit=event.trigger_value;
+    if(event.kind!=="signal" || !hit?.wake || !event.ref || event.available_at>obs.as_of)continue;
+    const price=hit.signals_triggered.find(s=>s.metric==="volume_breakout");
+    const move=(price?.value as {measure?:number}|undefined)?.measure;
+    const direction=move && Number.isFinite(move)?Math.sign(move):undefined;
+    for(const product of event.products)
+      rows.push({event:event.id,trigger:event.ref,poolId:hit.pool_id,product,direction});
+  }
+  if(!rows.length)return;
+  const {pool,interval}=obs.scope;
+  const from=Math.ceil(Math.max(obs.as_of,v.at/1000)/interval)*interval;
+  return {pool,interval,from,to:from+interval,status:"pending",rows};
+}
+
+export function observeSignals(m:Mandate,ledger:Ledger,observation:Observation) {
+  for(const v of m.views) {
+    const check=v.signalReview;
+    if(!check || check.status==="observed" || v.withdrawn || check.pool!==observation.scope.pool ||
+      check.interval!==observation.scope.interval || observation.as_of<check.to)continue;
+    const w=m.work.find(x=>x.id===v.work);
+    if(!w || w.revisit || w.once || w.scenario)continue;
+    for(const row of check.rows) {
+      if(row.bar)continue;
+      const product=observation.instruments.find(i=>i.product.id===row.product);
+      const bar=product?.data.bars?.find(b=>b.t===check.from && observed(b,observation.as_of,check.interval));
+      if(!bar || !(bar.o>0))continue;
+      row.bar=bar;row.observedAt=observation.as_of;row.source=bar.sources?.join("+")||bar.source;
+      row.quote=bar.quote_unit??product?.product.currency;
+      row.change=bar.c/bar.o-1;
+    }
+    if(check.rows.some(r=>!r.bar)){
+      check.status="incomplete";check.gap="原窗口缺少可核实的完整收盘数据";continue;
+    }
+    check.status="observed";delete check.gap;delete check.retryAt;
+    check.evidence=ledger.artifact({from:check.from,to:check.to,rows:check.rows});
+    check.lessonPending=!!signalLesson(v) && !!m.revisions.at(-1)?.profile.memory;
+    receipt(m,w,{kind:"event",action:"信号到期复盘",status:"observed",ref:v.id,result:check.evidence});
+  }
+}
+
+export function signalLesson(v:Report):Lesson|undefined {
+  const check=v.signalReview;
+  if(!check || check.status!=="observed" || !check.evidence || v.withdrawn || v.scenario)return;
+  const reversal=check.rows.find(r=>r.direction && r.change!=null && r.direction*r.change<0);
+  if(!reversal)return;
+  const signals=[...new Set(check.rows.filter(r=>r.product===reversal.product).map(r=>r.trigger))];
+  const text=reversal.product+" · 放量"+(reversal.direction!>0?"向上":"向下")+"突破后，观察窗 "+
+    new Date(check.from*1000).toISOString()+" 起 "+check.interval+" 秒，开收变化 "+
+    (reversal.change!*100).toFixed(3)+"%。方向未延续，复用前核对量价与反例。单次市场现象，不代表成交收益。";
+  return {text,evidence:{domain:"shared",layer:"MEDIUM_TERM",work:v.work,signals,
+    product:reversal.product,interval:check.interval,window:[check.from,check.to],
+    sources:[...signals.map(ref=>"signal-"+ref),check.evidence,v.id]}};
+}
+
 export function recordReview(m:Mandate, ledger:Ledger, observation:Observation) {
+  observeSignals(m,ledger,observation);
   const replays=new Set(m.work.filter(w=>w.revisit).map(w=>w.id));
   for (const v of m.views) {
     if (replays.has(v.work)) continue;

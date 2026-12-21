@@ -29,7 +29,7 @@ export type Incoming = {
 };
 const defaultsSchema=z.object({style:z.enum(styles).optional(),agent:z.string(),model:selection.optional(),tradeListRevision:z.number().int().nonnegative().optional(),
   tradeList:z.array(z.string().min(1)).transform(ids=>[...new Set(ids)]).optional()});
-const command=z.object({event:z.string().min(1),decision:z.enum(["approve","defer","reject"]).optional(),action:z.enum(["repair","ask","revise","pause","resume","close","retry","recall","publish","withdraw","correct","notify"]),
+const command=z.object({event:z.string().min(1),decision:z.enum(["approve","defer","reject"]).optional(),action:z.enum(["repair","ask","revise","pause","resume","close","retry","recall","ignore","publish","withdraw","correct","notify"]),
   once:z.boolean().optional(), assessmentScope:profileSchema.shape.assessmentScope, replay:z.string().optional(),channel:topic.optional(),revisit:z.boolean().optional(),
   scenario:z.object({reserve:z.number().min(0).max(1)}).optional(),
   version:z.number().int().optional(),text:z.string().default(""),view:z.string().optional(),work:z.string().optional(),knowledge:z.string().optional(),
@@ -197,6 +197,10 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
     if(cmd.action==="repair"){
       if(!cmd.work || !cmd.decision)throw new Error("请指定原修复事项和处理方式");
       return {id:m.id,result:repair.webDecision(m,cmd.work,cmd.decision,cmd.event)};
+    }
+    if(cmd.action==="ignore"){
+      knowledge.ignore(m,cmd.knowledge??"");
+      return {id:m.id,knowledge:cmd.knowledge};
     }
     if(cmd.action==="recall")return knowledge.recall(m,cmd.text || profile.goal);
     if(cmd.action==="publish" || cmd.action==="correct" || cmd.action==="withdraw") {
@@ -516,14 +520,12 @@ export function agency(dataDir: string, api: Omit<Host,"defaults">, client: Retu
       }
       if(kind==="live" && method==="POST"){
         const input=z.object({action:z.enum(["list","save","pause","probe"]),pool:z.string().min(1).optional(),
-          revision:z.number().int().nonnegative().optional(),enabled:z.boolean().optional(),confirmed:z.boolean().optional(),
-          limits:z.object({perOrder:z.number().positive(),perDay:z.number().positive(),orders:z.number().positive().int(),
-            leverage:z.number().int().min(1).max(100)}).optional()}).strict().parse(await readBody(req));
-        if(input.action==="save" && input.enabled && (!input.confirmed || !input.pool || !input.limits))
-          throw new Error("开启实盘请填写全部限额并再次确认");
+          revision:z.number().int().nonnegative().optional(),enabled:z.boolean().optional(),confirmed:z.boolean().optional()}).strict().parse(await readBody(req));
+        if(input.action==="save" && input.enabled && (!input.confirmed || !input.pool || input.revision==null))
+          throw new Error("请核对当前账户并确认开启实盘");
         const result=await tool<{error?:string}>("live",input);
         if(!result.error && input.action==="save" && input.enabled && input.pool)
-          host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"settings?section=risk",
+          host.liveNotice?.("live-enable-"+input.pool+"-"+input.revision,"home",
             "资金池 "+input.pool.slice(0,8)+" 已开启实盘。可随时暂停全部资金池，现有保护单保留。");
         return json(res,result.error?409:200,result);
       }

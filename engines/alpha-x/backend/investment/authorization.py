@@ -3,7 +3,7 @@ import json
 from contextlib import closing
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from database.connection import read_engine
 from services.evidence_hash import digest
@@ -13,17 +13,9 @@ from .facts import _group, account_limits, bound_wallet, pools
 from .live_ledger import Journal, database
 
 
-class Limits(BaseModel, extra="forbid", allow_inf_nan=False):
-    perOrder: float = Field(gt=0)
-    perDay: float = Field(gt=0)
-    orders: int = Field(gt=0)
-    leverage: int = Field(gt=0, le=100)
-
-
 class Control(BaseModel, extra="forbid"):
     action: Literal["list", "probe", "save", "pause", "audit"]
     pool: str | None = None
-    limits: Limits | None = None
     enabled: bool = False
     confirmed: bool = False
     revision: int | None = None
@@ -82,9 +74,9 @@ def controls(owner, request):
                     if grant["enabled"] and (not supported or grant["binding"] != binding(conn, owner, g)[1]):
                         with j.locked():
                             if j.grant()["revision"] == grant["revision"]:
-                                j.pause("资金绑定已变更，请重新授权")
+                                j.pause("资金绑定已变更，请核对后重新开启")
                     items.append(dict(**j.public(), supported=supported, accounts=[a["id"] for a in g["accounts"]],
-                                      risk=account_limits(conn, g, j.grant())))
+                                      risk=account_limits(conn, g)))
                 return dict(items=items)
             group = _group(conn, owner, request.pool)
             if request.action == "audit":
@@ -100,8 +92,6 @@ def controls(owner, request):
             wallet, version = binding(conn, owner, group)
             if request.action == "probe":
                 return permission(group, wallet)
-            if not request.limits:
-                return dict(error="请填写全部正数限额")
             if request.enabled:
                 if not request.confirmed:
                     return dict(error="开启实盘需本人再次确认")
@@ -113,11 +103,11 @@ def controls(owner, request):
             j = Journal(db, owner, request.pool)
             with j.locked():
                 if j.grant()["revision"] != request.revision:
-                    return dict(error="实盘授权已变化，请刷新后重新确认")
+                    return dict(error="实盘状态已变化，请刷新后重新确认")
                 if request.enabled and db.execute("""SELECT 1 FROM orders WHERE owner=? AND pool=?
                         AND state IN ('UNKNOWN','SENDING','PROTECTING','UNPROTECTED','PROTECTION_UNKNOWN','FILLED','RESERVED')""", j.key).fetchone():
                     return dict(error="存在未确认订单或未完成保护，请先在交易所核对")
-                j.change(request.enabled, request.limits.model_dump(), version)
+                j.change(request.enabled, version)
                 return j.public()
 
 
@@ -127,7 +117,7 @@ def current_risk(owner, snapshot):
     with closing(database()) as db, read_engine().connect() as conn:
         group = _group(conn, owner, pool)
         grant = Journal(db, owner, pool).grant()
-        limits = account_limits(conn, group, grant)
+        limits = account_limits(conn, group)
     return dict(snapshot, portfolio=dict(snapshot["portfolio"], limits=limits)), grant
 
 

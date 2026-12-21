@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import type {Knowledge, Mandate, MemoryEvidence, Observation, Report, Study} from "../../shared/agency.ts";
 import {memoryStartMs} from "../memory-epoch.ts";
-import type {Ledger} from "./ledger.ts";
+import {current,type Ledger} from "./ledger.ts";
 
 export type Lesson={text:string; evidence:MemoryEvidence};
 const hash=(input:unknown)=>createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -27,14 +27,82 @@ export function independentStudy(s:Study,previous:Study[]) {
 
 export function synthesize(k:Knowledge,all:Knowledge[]):Lesson|undefined {
   const e=k.evidence;
+  if(k.state!=="committed" || k.withdrawn || !k.remote)return;
   if(!e?.method || e.layer!=="LONG_TERM" || !e.window || !e.work || !e.boundary || !e.market || !e.interval)return;
-  const candidate=all.find(a=>a.id!==k.id && a.remote!==k.remote && a.evidence?.layer==="LONG_TERM" && a.evidence.method===e.method &&
+  const sameScope=(a:Knowledge)=>a.state==="committed" && !a.withdrawn && !!a.remote && a.evidence?.domain===e.domain &&
+    (e.domain==="shared" || a.entity===k.entity && a.evidence.product===e.product);
+  const candidate=all.find(a=>sameScope(a) && a.id!==k.id && a.remote!==k.remote && a.evidence?.layer==="LONG_TERM" && a.evidence.method===e.method &&
     a.evidence.work && a.evidence.work!==e.work && a.evidence.window && distinct(a.evidence.window,e.window!) &&
     a.evidence.market===e.market && a.evidence.interval===e.interval && a.evidence.domain===e.domain);
-  if(!candidate || all.some(a=>a.evidence?.layer==="DISTANT_TERM" && a.evidence.method===e.method &&
+  if(!candidate || all.some(a=>sameScope(a) && a.evidence?.layer==="DISTANT_TERM" && a.evidence.method===e.method &&
     a.evidence.interval===e.interval && a.evidence.market===e.market && a.evidence.domain===e.domain))return;
   return {text:"跨任务复验成立 · "+k.text+"。仅在原市场和周期内作为优先参考，证据失效即停用。",
     evidence:{...e,layer:"DISTANT_TERM",parents:[candidate.id,k.id],sources:[candidate.source,k.source]}};
+}
+
+type Sample={from:number;to:number;work:string;event:number;order:string;slip:number;fees:Record<string,string>;
+  benchmark:number;product:string;market:string;interval:number;kind:string;side:string;key:string;parent:Knowledge};
+
+// Predetermine the sign test and non-overlapping groups. The first receipt
+// raises the question; all five later independent exits must confirm it.
+export function executionLessons(ledger:Ledger,m:Mandate,v:Report,event:number,visible:Knowledge[]):Lesson[] {
+  const groups=new Map<string,Sample[]>();
+  const pool=current(m).profile.market?.pool;
+  if(!pool || !eligible(m,v))return [];
+  for(const other of ledger.all()){
+    if(other.domain!=="investment" || other.owner!==m.owner)continue;
+    for(const view of other.views) {
+      if(!view.snapshot || !eligible(other,view) || view.intent?.pool!==pool || !view.executions?.length)continue;
+      const obs=ledger.read<Observation>(view.snapshot);
+      if(obs.scope.pool!==pool || obs.as_of*1000<memoryStartMs)continue;
+      const interval=obs.scope.interval,benchmark=obs.scope.slippageBps??0;
+      const from=Math.floor(obs.as_of/interval)*interval;
+      for(const notice of view.executions) {
+        const ref="live-"+m.owner+"-"+notice.event;
+        const parent=visible.find(k=>k.view===view.id && k.evidence?.domain==="account" && k.evidence.layer==="MEDIUM_TERM" &&
+          k.evidence.sources.includes(ref));
+        if(!parent || notice.event>event || notice.at<view.at)continue;
+        for(const o of notice.result.orders){
+          const fill=o.stopFill??o,side=o.stopFill?o.stopSide:o.side;
+          const price=Number(o.stopFill?o.stop:o.reference);
+          if((!o.stopFill && (!o.reduce || o.feePending)) || !fill.order || !fill.fees || !Object.keys(fill.fees).length ||
+            !(Number(fill.quantity)>0 && Number(fill.average)>0 && price>0) || (side!=="BUY" && side!=="SELL"))continue;
+          const products=obs.instruments.filter(i=>i.product.symbol===o.symbol && view.intent!.targets.some(t=>t.product===i.product.id));
+          if(products.length!==1)continue;
+          const {id:product,market}=products[0].product;
+          const slip=(Number(fill.average)/price-1)*(side==="BUY"?10000:-10000);
+          const kind=o.stopFill?"止损":"减仓";
+          const key=hash(["exit-slippage/sign-v1",product,interval,kind,side,benchmark]);
+          const rows=groups.get(key)??[];
+          rows.push({key,from,to:Math.max(from+1,Math.ceil(notice.at/1000)),event:notice.event,work:view.work,
+            product,market,interval,kind,side,benchmark,order:fill.order,slip,fees:fill.fees,parent});
+          groups.set(key,rows);
+        }
+      }
+    }
+  }
+  const results:Lesson[]=[];
+  for(const rows of groups.values()) {
+    const independent:Sample[]=[];
+    for(const row of rows.sort((a,b)=>a.event-b.event)) {
+      if(independent.some(r=>r.order===row.order || r.work===row.work || r.to>row.from))continue;
+      independent.push(row);
+    }
+    const last=independent.at(-1);
+    if(!last || last.event!==event || last.work!==v.work || independent.length%6)continue;
+    const batch=independent.slice(-6),holdout=batch.slice(1);
+    if(!batch.every(r=>Number.isFinite(r.slip) && r.slip>r.benchmark))continue;
+    const boundary="仅用于同产品同方向的退出成本评估。流动性、下单方式或滑点基准变化时重新检验。";
+    const costs={fees:holdout.map(r=>r.fees),adverseBps:holdout.map(r=>r.slip),benchmarkBps:last.benchmark};
+    const validation={method:"exit-slippage/sign-v1",sample:5,probability:1/32};
+    const text=last.product+" · "+last.interval+" 秒 · "+last.side+" "+last.kind+"。首次不利滑点后，随后五个独立窗口的滑点均超过 "+
+      last.benchmark+" bp，均值 "+(costs.adverseBps.reduce((a,b)=>a+b,0)/5).toFixed(2)+" bp。手续费按成交原件另计。"+
+      "截至 "+new Date(last.to*1000).toISOString()+"。"+boundary;
+    results.push({text,evidence:{domain:"account",layer:"LONG_TERM",method:last.key,work:v.work,market:last.market,
+      product:last.product,interval:last.interval,boundary,costs,validation,window:[holdout[0].from,last.to],
+      sources:batch.map(r=>"live-"+m.owner+"-"+r.event),parents:batch.map(r=>r.parent.id)}});
+  }
+  return results;
 }
 
 export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson[] {
@@ -85,11 +153,18 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
         market,interval:inputs.scope.interval,boundary,sources:[skill.work,prior[0].id,w.id],
         window:[Math.min(...bars.map(b=>b.t)),Math.max(...bars.map(b=>b.close_at))]}});
   }
+  const repeats=m.receipts.filter(r=>r.work===v.work && r.kind==="tool" && r.status==="reused" &&
+    r.result && m.work.some(w=>w.parent===v.work && w.id===r.ref && w.state==="done" && w.artifact===r.result));
+  if(repeats.length && m.receipts.some(r=>r.work===v.work && r.kind==="model" && r.action.startsWith("负责人自纠"))) {
+    result.push({text:"研究复盘 · "+interval+" 秒窗口内，重复请求了已有回执的研究并触发自纠。先核对原件，输入或问题变化时再补查。",
+      evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[v.id,...repeats.map(r=>r.id)]}});
+  }
   const previous=m.views.find(x=>x.id===v.previous);
-  if(previous?.outcome?.status==="MARKET_ONLY" && eligible(m,previous) &&
+  if(previous && (previous.outcome?.status==="MARKET_ONLY" || previous.signalReview?.status==="observed") && eligible(m,previous) &&
     v.uses.some(u=>u.ref===previous.id && u.use==="reject" && u.reason.trim())){
     result.push({text:"原假设被证伪 · "+previous.claim+"。反证 · "+v.uses.find(u=>u.ref===previous.id)!.reason,
-      evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[previous.id,v.id]}});
+      evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[previous.id,v.id],
+        signals:previous.signalReview?.rows.map(r=>r.trigger)}});
   }
   return result;
 }

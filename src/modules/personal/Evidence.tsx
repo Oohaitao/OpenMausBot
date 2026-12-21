@@ -69,7 +69,9 @@ function materialName(m:Mandate,ref:string) {
   if(source && labels[source])return labels[source];
   const file=m.attachments.find(f=>f.id===ref);
   if(file)return "附件 "+file.name;
-  if(m.knowledge.some(k=>k.id===ref))return "GBrain 经验";
+  const recalled=m.work.find(w=>w.recall?.items.some(i=>i.ref===ref))?.recall?.items.find(i=>i.ref===ref);
+  if(recalled?.external)return "共享原文 · "+recalled.external.title;
+  if(recalled || m.knowledge.some(k=>k.id===ref))return "GBrain 经验";
   return ref.slice(0,12);
 }
 
@@ -147,8 +149,21 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
     {work?.hit && <p>本次触发 · {hitDetail(work)}</p>}
     {work?.scanEvents?.map(e=>e.kind==="signal" && e.trigger_value && <div key={e.id}>
       <strong>唤醒依据 · {e.symbol} · {e.title}</strong> · {stamp(e.available_at*1000)}
+      <small> · 池 #{e.trigger_value.pool_id} · {e.trigger_value.reason==="upgrade"?"强度升级":"首次或冷却后命中"}
+        {e.trigger_value.cooldown_seconds!=null && " · 冷却 "+e.trigger_value.cooldown_seconds/60+" 分钟"} · 合并 {e.trigger_value.merged} 次</small>
       <SignalEvidence matches={e.trigger_value.signals_triggered} level={e.trigger_value.level} record={e.ref}/>
     </div>)}
+    {v.signalReview && <div className="tx-costs">
+      <strong>信号复盘 · {v.signalReview.status==="observed"?"已取得行情":v.signalReview.gap??"待观察"}</strong>
+      <small>{stamp(v.signalReview.from*1000)} 至 {stamp(v.signalReview.to*1000)} · 判断后的首个完整周期</small>
+      {v.signalReview.rows.map(r=><p key={r.event+r.product}>#{r.trigger} · {r.product} · {r.bar?
+        "开收变化 "+percent(r.change)+" · "+(r.source??"来源待核对")+" "+(r.quote??""):"等待原窗口行情"}
+        {r.direction && r.change!=null && r.direction*r.change<0?" · 突破未延续":""}</p>)}
+      <p>负责人 · {v.uses.find(u=>u.ref==="trigger")?.reason??"未记录处置理由"}</p>
+      <p>{v.execution?<a href={detailHref(m.id,v.id,"work")}>查看实际派单与交易所回执</a>:"本次无派单回执"} · 行情变化不计为账户收益</p>
+      {v.signalReview.lessonPending && <small>反例等待写入记忆</small>}
+      {v.signalReview.lesson && <a href={detailHref(m.id,v.id,"memory")+"&memory="+v.signalReview.lesson}>查看关联经验</a>}
+    </div>}
     {work?.revisit && <p>沿用原行情，未重新取价。</p>}
     {studies.map(s=><p key={s.id}><a href={"#lab?kind=studies&row="+s.id}>研究 · {s.question}</a></p>)}
     {researchJobs.map(w=><p key={w.id}><a href={"#lab?kind="+w.stage+"&row="+w.id}>

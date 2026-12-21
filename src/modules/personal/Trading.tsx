@@ -7,7 +7,7 @@ import { listedProducts, marketDirectory } from "../../../shared/investment-scop
 import { MyUniverse, poolName, productName, searchText, TopicList } from "./Universe";
 import { newScope } from "./Edit";
 import { RiskReasons, triggerDetail } from "./Evidence";
-import {Allowance,executionLabels,useLive} from "./LiveControls";
+import {LiveMode,executionLabels,useLive} from "./LiveControls";
 import "./trade.css";
 
 type Balance=Observation["portfolio"];
@@ -220,8 +220,8 @@ function RiskPanel({active,pool}:{active?:Summary;pool:Pool}){
     {v?.risk && <><h4>最近核算 · {stamp(v.at)}</h4><p>{riskLabel(v.risk)} · {v.risk.orders_sent} 笔</p>
       <RiskReasons risk={v.risk}/><Raw value={v.risk} title="独立风控核算"/></>}
     {v?.execution && <a href={"#"+active?.id+"/"+v.id+"?tab=work"}>{executionLabels[v.execution.status]} · 查看执行回执</a>}
-    <h4>实盘与额度</h4>
-    {item?<Allowance item={item}/>:<p>{error??"读取中…"}</p>}
+    {!item && <p>{error??"读取风控边界…"}</p>}
+    {item && <small>来自账户 {item.accounts.map(id=>"#"+id).join("、")}{item.accounts.length>1?" · 共用资金取各账户严格边界":""}</small>}
     <h4>巡查状态</h4>
     <p>{active?.scan?stamp(active.scan.at)+" · "+(active.scan.error||active.scan.summary):"尚无巡查记录"}</p>
   </section>;
@@ -252,12 +252,12 @@ function Instruments({catalog,pool,rows,refresh,...controls}:Controls & {catalog
     <section className="tx-status" data-active={active?.status==="active"}>
       <div><strong>{!active?"待启动":active.status==="paused"?"已暂停":active.active?.state==="blocked"?"巡查受阻":"持续巡查中"}</strong>
         <small>{styleNames[active?.current.profile.style??desk.defaults?.style??"aggressive"]} · {market.interval/60} 分钟 · {poolName(pool)}</small></div>
-      {info?<Allowance item={info}/>:<span>{live.error??"确认实盘状态…"}</span>}
+      {info?<LiveMode key={info.pool} item={info}/>:<span>{live.error??"确认实盘状态…"}</span>}
       <div className="om-actions">{active?<button disabled={controls.busy} className={active.status==="paused"?"om-primary":""}
         onClick={()=>controls.change(active.id,active.current.version,active.status==="paused"?"resume":"pause")}>
         {active.status==="paused"?"恢复跟踪":"暂停跟踪"}</button>:<button className="om-primary" disabled={blocked||controls.busy}
         onClick={()=>create("",market)}>开始跟踪</button>}
-        <a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>风控与授权 <ArrowUpRight/></a></div>
+        <a href={"#settings?section=risk&account_id="+pool.accounts[0]?.id}>账户边界 <ArrowUpRight/></a></div>
     </section>
     <div className="tx-columns">
     <div className="tx-side">

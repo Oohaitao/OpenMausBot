@@ -20,6 +20,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
   function outputs(m:Mandate,w:Work,available:string[],shown:Fields) {
     const results:Fields[]=[];
     for(const item of m.work) {
+      if(item.stage==="memory_search" || item.stage==="memory_read")continue;
       if(item.parent!==w.id || !["done","blocked","unknown"].includes(item.state))continue;
       const head={ref:item.id,kind:item.stage,task:item.task,status:item.state,problem:item.problem};
       if(!item.artifact){results.push(head);continue;}
@@ -52,17 +53,23 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const refs=obs?factsForAgent(obs):{};
     const {available,shown}=obs?briefing(obs,refs,w.activeRead??[]):{available:[] as string[],shown:{} as Fields};
     for(const file of m.attachments) {
+      if(w.revisit && file.at>(m.views.find(v=>v.id===w.original)?.at??0))continue;
       available.push(file.id);
       if(w.activeRead?.includes(file.id))shown[file.id]={name:file.name,body:file.body};
     }
-    const key=memory.key(m);
-    if(w.recall?.key!==key) {
-      const result=await memory.recall(m,p.goal+" "+w.task);
-      if(!ready(m,w))throw new Error("委托已变更");
-      w.recall={key,...result};
-      receipt(m,w,{kind:"memory",action:"查找适用经验",status:result.status,result:ledger.artifact(result)});
+    const recall=await memory.prepare(m,w,obs);
+    if(!ready(m,w))throw new Error("委托已变更");
+    const memories:Fields={};
+    const earlier:{ref:string;title:string;start?:number;end?:number;more?:boolean}[]=[];
+    for(const item of recall.items) {
+      if(!memory.visibleRef(m,item.ref,w))continue;
+      if(item.original && item.sent && item.external && !w.activeRead?.includes(item.ref)){
+        available.push(item.ref);
+        earlier.push({ref:item.ref,title:item.external.title,start:item.external.start,end:item.external.end,more:item.external.more});
+        continue;
+      }
+      memories[item.ref]={...item,sent:undefined};
     }
-    for(const item of w.recall.items)if(memory.visibleRef(m,item.ref))shown[item.ref]=item;
     const results=outputs(m,w,available,shown);
     const context=workContext(m,w);
     const independent=!!obs && !w.revisit && !w.scenario;
@@ -71,8 +78,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const skills=obs?jobs.skills(m).filter(({skill:s})=>s.status==="available").map(({skill:s})=>({
       name:s.name,version:s.version,question:s.question,applies:s.params?.applies,inputs:s.inputs,signature:s.signature,format:s.format,
     })):[];
-    if(independent && (w.recall.status==="unavailable" || w.recall.status==="degraded"))
-      shown.memory={status:w.recall.status,configured:memory.state()!=="unavailable"};
+    if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
+      shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
     if(w.scanEvents?.length)shown.trigger=w.scanEvents;
     if(obs?.collection)shown.collection={source:obs.collection.source,status:obs.collection.status,enabled:obs.collection.enabled,
       symbols:obs.collection.selected_symbols,as_of:obs.collection.as_of,coverage:obs.collection.coverage};
@@ -84,21 +91,27 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
       shown.discovery={coverage,gaps,events:events.filter(e=>!triggered.has(e.id)),reasons,next_offset,quotes,
         universe:universe.map(({id,base,market,venue,currency,kind})=>({id,base,market,venue,currency,kind}))};
     }
-    const tools=obs?researchTools.filter(fn=>fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
+    const tools=obs?researchTools.filter(fn=>fn.name.startsWith("memory_")?p.memory && memory.state()!=="unavailable":fn.name==="cli"?cli.length:fn.name==="delegate"?collaborators.length:
       fn.name==="skill"?skills.length:fn.name==="intelligence"?obs.scope.include.includes("news"):true):undefined;
     const correcting=w.correction;
     const original=correcting && m.receipts.find(r=>r.id===correcting.original && r.work===w.id);
-    const packet={...context,results,available,shown,memory:w.recall.status,
+    const lastSearch=recall.calls?.at(-1);
+    const packet={...context,results,available,shown:{...shown,...memories},memory:!p.memory?"disabled":{
+      status:recall.status,used:recall.tokens,ceiling:recall.budget,earlier,
+      candidates:recall.candidates?.filter(c=>c.status==="available" || c.status==="too_large"),
+      dropped:lastSearch?.dropped,excluded:recall.items.filter(i=>i.invalid).map(i=>({ref:i.ref,reason:i.invalid})),
+      lastRead:m.work.filter(a=>a.parent===w.id && a.stage==="memory_read").map(a=>a.artifact?ledger.read(a.artifact):a.problem),
+    },
       correction:correcting && {...correcting,previous:original?.result && JSON.stringify(ledger.read(original.result)).slice(0,1600),
         instruction:"仅修正上述错误。核对本次实际可见的证据、未决问题和已有成果，不得重复交办。"},
-      efficiency:obs?efficiencyAdvice(m,w):undefined,
+      efficiency:obs && !w.revisit?efficiencyAdvice(m,w):undefined,
       readPreviously:w.expanded, ...obs && {reserve:jobs.funds(m,w),scope:obs.scope,observedAt:obs.as_of,
         tradeList:w.tradeList,tradeListRevision:w.tradeListRevision,focusProducts:w.requestScope?.products,
         researchMode:w.researchMode,capabilities:{collaborators,cli,skills,learn:independent && p.memory,repair:independent,components:independent?componentServices:undefined}}};
-    return {packet,tools};
+    return {packet,tools,memories,facts:shown};
   }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
-    const {packet,tools}=await assemble(m,w,obs);
+    const {packet,tools,memories,facts}=await assemble(m,w,obs);
     if(!ready(m,w))throw new Error("委托已更新");
     const p=current(m).profile, agent=host.agents().find(a=>a.id===p.agent);
     if(!agent)throw new Error("请先选择当前可用的负责人");
@@ -112,8 +125,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
       outputTokenParameter:"max_completion_tokens" as const,reasoningEffort:selection.effort??selection.variant,
       messages:[{role:"system" as const,content:guide},{role:"user" as const,content:JSON.stringify(packet)}]};
     const bytes=(value:unknown)=>Buffer.byteLength(JSON.stringify(value??null));
-    const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(packet.shown),results:bytes(packet.results),
-      mandate:bytes({...packet,shown:undefined,results:undefined})};
+    const sections={guide:bytes(guide),tools:bytes(tools),facts:bytes(facts),results:bytes(packet.results),
+      recall:bytes({items:memories,memory:packet.memory}),mandate:bytes({...packet,shown:undefined,memory:undefined,results:undefined})};
     const r=receipt(m,w,{kind:"model",action:w.correction?"负责人自纠 "+w.correction.attempt+"/2":"负责人判断",
       ref:w.correction?.original,status:"requested",source:"api",trigger:triggerOf(w),sections,
       model:structuredClone(selection),input:ledger.artifact(request)});
@@ -131,13 +144,16 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     recordUsage(r,result.usage,r.at);
     Object.assign(r,{status:result.error??"received",request:result.requestId,actualModel:result.actualModel,
       result:ledger.artifact({text:result.text,toolCalls:result.toolCalls,finishReason:result.finishReason,error:result.error})});
-    if(ready(m,w) && !result.error)w.savedReport=r.id;
+    if(ready(m,w) && !result.error) {
+      w.savedReport=r.id;
+      for(const item of w.recall?.items??[])if(Object.hasOwn(memories,item.ref))item.sent??=r.id;
+    }
     ledger.save(m);
     if(!ready(m,w))throw new Error("委托已更新");
     if(result.error)throw new Error(result.error);
   }
   // The recorded user packet is the source of truth even on a restarted turn.
-  function recover(m:Mandate,w:Work) {
+  async function recover(m:Mandate,w:Work) {
     const row=m.receipts.findLast(r=>r.work===w.id && r.kind==="model");
     if(!row?.input || !row.result || row.id!==w.savedReport || row.status!=="received")throw new Error("无法核对原始答复");
     const request=ledger.read<{messages:{content:string}[]}>(row.input);
@@ -148,7 +164,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     const shown={...packet.shown};
     // A later tool call may use a reference actually read on a prior turn.
     // Only recover what was sent, never a catalogue entry or an unseen file.
-    const earlier=(w.expanded??[]).filter(ref=>!Object.hasOwn(shown,ref));
+    const earlier=[...w.expanded??[],...w.recall?.items.filter(i=>i.sent && i.original).map(i=>i.ref)??[]]
+      .filter(ref=>!Object.hasOwn(shown,ref));
     if(earlier.length)for(const prior of m.receipts){
       if(prior.work!==w.id || prior.kind!=="model" || prior.status!=="received" || !prior.input || prior.trigger==="intake")continue;
       const message=ledger.read<{messages:{content:string}[]}>(prior.input).messages.at(-1)!;
@@ -159,7 +176,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs) 
     for(const q of packet.pending)shown[q.id]=q;
     if(packet.prior)shown[packet.prior.id]=packet.prior;
     if(packet.cited)shown[packet.cited.id]=packet.cited;
-    for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref))delete shown[k.ref];
+    await memory.verify(m,w);
+    for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");
     if(action.kind==="plan") {

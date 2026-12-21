@@ -22,7 +22,7 @@ export function SignalEvidence({matches,record,level}:{matches:SignalMatch[];rec
     {record && <a href={"#lab?kind=triggers&row="+record}>触发原件 #{record}</a>}
     {level!=null && <strong>　强度 {level} 级</strong>}
     <ul>{matches.map(m=><li key={m.signal_id}>
-      <b>{m.signal_name??m.metric}</b> · {m.time_window} · {reading(m)}
+      <b>#{m.signal_id} {m.signal_name??m.metric}</b> · {m.time_window} · {reading(m)}
       <div>{m.source} · {stamp(m.observed_at*1000)}</div>
     </li>)}</ul>
   </div>;

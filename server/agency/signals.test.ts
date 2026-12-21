@@ -63,3 +63,16 @@ it("does not interrupt work or subscribe paused, one-off, excluded or closed man
     expect(m.work).toHaveLength(1);
   }
 });
+
+it("changing the user's list preserves the tracking state and never calls live controls",()=>{
+  const {m,ledger,tool}=setup();
+  const service=observationService(ledger,{tool} as unknown as Host,{} as Jobs);
+  for(const status of ["paused","active"] as const) {
+    m.status=status;
+    service.scopeChanged(m,{agent:"investor",tradeList:["CRYPTO/ETH"],tradeListRevision:2});
+    expect(m.status).toBe(status);
+    expect(m.work).toHaveLength(1);
+    expect(m.scan?.revision).toBe(2);
+  }
+  expect(tool).not.toHaveBeenCalled();
+});
