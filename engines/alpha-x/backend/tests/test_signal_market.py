@@ -39,6 +39,15 @@ class SignalMarketTests(unittest.TestCase):
         self.assertEqual(signal_exchange("binance","CRYPTO"),signal_exchange("hyperliquid","CRYPTO"))
         self.assertNotEqual(signal_exchange("binance","US_EQUITY"),signal_exchange("hyperliquid","US_EQUITY"))
 
+    def test_equity_writer_is_independent_of_crypto_source(self):
+        from services.canonical_market.equity_market import EquityRepository
+
+        with patch("services.canonical_market.equity_market.get_clickhouse_client") as client:
+            repo = EquityRepository()
+            self.assertEqual(repo.records("market_klines_1m", [{"close": 101}]), 1)
+            client.return_value.insert.assert_called_once_with(
+                "equity_market.market_klines_1m", [[101]], column_names=["close"])
+
     def test_switch_uses_existing_watermark_and_partial_flow_can_be_repaired(self):
         repo = object.__new__(MarketDataRepository)
         repo.present_minutes = MagicMock(side_effect=lambda s, a, b, flow=False: {60,180} if flow else {60,120,180})

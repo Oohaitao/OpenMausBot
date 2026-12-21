@@ -43,6 +43,7 @@ class EquityRepository(MarketDataRepository):
     def __init__(self):
         self.client = get_clickhouse_client()
         self.batch_size = 1000
+        self.write_guard = None  # Equity instruments are independent of the crypto primary source.
 
     def records(self, table, rows):
         if table not in TABLES:
