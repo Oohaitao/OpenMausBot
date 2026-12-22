@@ -10,8 +10,8 @@ import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
-from ipaddress import ip_address
-from socket import getaddrinfo
+from ipaddress import ip_address, ip_network
+from socket import gaierror, getaddrinfo
 from typing import List, Optional
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
@@ -23,6 +23,26 @@ from .base import NewsItem, NewsSourceAdapter
 logger = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = 15
+DEFAULT_FEEDS = (
+    'https://www.coindesk.com/arc/outboundfeeds/rss/',
+    'https://cointelegraph.com/rss',
+    'https://decrypt.co/feed',
+    'https://crypto.news/feed/',
+    'https://news.bitcoin.com/feed/',
+    'https://feeds.bbci.co.uk/news/business/rss.xml',
+    'https://rss.nytimes.com/services/xml/rss/nyt/Business.xml',
+    'https://www.cnbc.com/id/100003114/device/rss/rss.html',
+    'https://feeds.feedburner.com/TheHackersNews',
+    'https://www.wired.com/feed/tag/ai/latest/rss',
+)
+# Home 网关的双栈虚拟地址只适用于内置的 HTTPS 原址。自定义源仍须解析到公网。
+_GATEWAY_RANGES = (ip_network("198.18.0.0/15"), ip_network("2001:2::/48"))
+
+
+def _allowed_address(url, address):
+    ip = ip_address(address)
+    return ip.is_global or (url in DEFAULT_FEEDS and any(ip in network for network in _GATEWAY_RANGES))
+
 
 # Common RSS namespace prefixes
 NS_MEDIA = "http://search.yahoo.com/mrss/"
@@ -124,17 +144,20 @@ class RSSAdapter(NewsSourceAdapter):
             return failed("request")
 
         try:
+            # 两个既有订阅的正式地址带末尾斜线，不跟随任意重定向。
+            if url in ("https://crypto.news/feed", "https://news.bitcoin.com/feed"):
+                url += "/"
             endpoint = urlsplit(url)
             if endpoint.scheme not in ("http", "https") or not endpoint.hostname or endpoint.username or endpoint.password:
                 return failed("request")
             addresses = getaddrinfo(endpoint.hostname, endpoint.port)
-            if not addresses or any(not ip_address(item[4][0]).is_global for item in addresses):
-                return failed("request")
+            if not addresses or any(not _allowed_address(url, item[4][0]) for item in addresses):
+                return failed("dns")
             with requests.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=False, stream=True,
                               headers={"User-Agent": "OpenMausBot NewsCollector"}) as response:
                 if response.status_code != 200:
                     logger.warning("[RSS] HTTP %s", response.status_code)
-                    return failed("request")
+                    return failed("http")
                 body = bytearray()
                 for chunk in response.iter_content(65_536):
                     body.extend(chunk)
@@ -164,6 +187,8 @@ class RSSAdapter(NewsSourceAdapter):
             logger.info("[RSS] fetched %d articles", len(items))
             return items
 
+        except gaierror:
+            return failed("dns")
         except FeedIssue:
             raise
         except Exception as e:

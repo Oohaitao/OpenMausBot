@@ -5,7 +5,8 @@ import {repairOutcome} from "../host/repair-coordination.ts";
 import {createInferenceBreaker} from "./inference-breaker.ts";
 import {marketWakes} from "./market-wakes.ts";
 import {changedPremise,formalWork} from "./live.ts";
-import {prepareMonitors,preparePlan} from "./planning.ts";
+import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
+import {parseAction} from "./reasoning.ts";
 import {reviewRevisions} from "./outcome.ts";
 import {efficiency} from "./efficiency.ts";
 
@@ -56,6 +57,28 @@ it("links a new topic, its conditions and an independent research-only review on
   expect(review.question).toBeTruthy();
   expect(monitor).toMatchObject({topic:m.topics![0].id,question:review.question,state:"waiting"});
   expect(m.topicHistory).toHaveLength(1);
+});
+
+it("resolves only shown evidence and visible topic progress without granting access to unseen evidence or closure",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  m.topics=[{id:"t",asset:"CRYPTO/BTC",status:"active",question:"动量",updated:1,reason:"波动",work:"old",refs:[]}];
+  const progress=(state:string,ref="shown.trigger")=>{
+    const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"继续观察",
+      next:{kind:"input",reason:"确认量能"},uses:[{ref,use:"adopt",reason:"价格命中"}],
+      changes:[{question_id:"t",state,reason:"成交量变化",refs:[ref]}]}));
+    if(plan.kind!=="report")throw new Error("应解析为投资判断");
+    return plan;
+  };
+  const plan=progress("waiting");
+  normalizePlan(m,w,plan,{trigger:{}},m.topics);
+  expect(plan).toMatchObject({changes:[],uses:[{ref:"trigger"}],topics:[{id:"t",status:"waiting",refs:["trigger"]}]});
+  preparePlan(m,w,plan,new Set(["trigger"]),obs)("v");
+  expect(m.questions[0]).toMatchObject({id:m.topics[0].questionId,state:"waiting",refs:["trigger"]});
+  for(const invalid of [progress("answered"),progress("investigating","shown.0.book")]){
+    normalizePlan(m,w,invalid,{trigger:{}},m.topics);
+    expect(()=>preparePlan(m,w,invalid,new Set(["trigger"]),obs)).toThrow();
+  }
+  expect(m.questions[0].disposition).toBeUndefined();
 });
 
 it("batches compatible triggers, preserves unrelated questions and never releases a repair dependency",async()=>{

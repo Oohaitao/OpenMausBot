@@ -21,6 +21,37 @@ export function rememberTopic(m:Mandate,t:ResearchTopic) {
   (m.topicHistory??=[]).push({...t});
 }
 
+// 仅整理原答复中可唯一还原的写法。原始输入和模型回执照常留存。
+export function normalizePlan(m:Mandate,w:Work,plan:Plan,shown:Record<string,unknown>,visible:ResearchTopic[]=[]) {
+  const ref=(key:string)=>key.startsWith("shown.") && !Object.hasOwn(shown,key) &&
+    Object.hasOwn(shown,key.slice(6))?key.slice(6):key;
+  if(plan.kind==="report"){
+    for(const use of plan.uses)use.ref=ref(use.ref);
+    for(const item of plan.assessments??[]){item.ref=ref(item.ref);item.refs=item.refs.map(ref);}
+    for(const item of plan.retireSkills??[])item.refs=item.refs.map(ref);
+  }
+  for(const topic of plan.topics)topic.refs=topic.refs.map(ref);
+  plan.changes=plan.changes.filter(row=>{
+    row.refs=row.refs.map(ref);
+    // 课题编号只能表明该课题继续调查或等待，不能据此关闭、合并问题或恢复暂停的课题。
+    if(w.once || w.revisit || w.scenario || !["investigating","waiting"].includes(row.state) ||
+       m.questions.some(q=>q.id===row.question_id))return true;
+    const old=visible.find(t=>t.id===row.question_id && (t.status==="active" || t.status==="waiting"));
+    if(!old || !m.topics?.some(t=>t.id===old.id && t.updated===old.updated && t.status===old.status))return true;
+    const status=row.state==="waiting"?"waiting":"active";
+    const update=plan.topics.find(t=>t.id===old.id);
+    if(update){
+      if(update.status!==status)throw new AnswerIssue("plan","同一课题进度冲突，请在 topics 中给出一个状态");
+      update.refs=[...new Set([...update.refs,...row.refs])];
+      if(update.reason!==row.reason)update.reason+="。"+row.reason;
+    }else{
+      plan.topics.push({id:old.id,asset:old.asset,question:old.question,reason:row.reason,refs:row.refs,
+        status,reviewAt:undefined});
+    }
+    return false;
+  });
+}
+
 // Validate the whole change set first. An unrelated pending question is never
 // implicitly answered just because the model saw it in the same context.
 export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Observation) {
@@ -29,7 +60,7 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
   const historical=w.scenario || w.revisit || w.once;
   for(const row of plan.changes) {
     const q=m.questions.find(item=>item.id===row.question_id && !item.disposition);
-    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","请只更新本次可见的未决问题");
+    if(!q || !known.has(q.id) || (historical && q.id!==w.question))throw new AnswerIssue("plan","changes 只接受 pending.id。请将课题状态写入 topics，不能用课题编号关闭或合并问题");
     checkRefs(row.refs,known);
     if(row.state==="merged" && (historical || !row.into || !known.has(row.into) || row.into===q.id || !m.questions.some(item=>item.id===row.into && !item.disposition)
         || plan.changes.some(item=>item.question_id===row.into && item.state==="merged")))throw new AnswerIssue("plan","合并目标不明确");
@@ -90,6 +121,11 @@ export function preparePlan(m:Mandate,w:Work,plan:Plan,known:Set<string>,obs?:Ob
           state:topic.status==="waiting"?"waiting":"investigating"};
         m.questions.push(q);
         topic.questionId=q.id;
+      }
+      if(q && (topic.status==="active" || topic.status==="waiting") && !changes.has(q.id)){
+        q.state=topic.status==="waiting"?"waiting":"investigating";
+        q.reason=topic.reason;
+        q.refs=topic.refs;
       }
       if(q && topic.status==="closed"){
         q.state="abandoned";q.disposition=topic.reason;q.reason=topic.reason;

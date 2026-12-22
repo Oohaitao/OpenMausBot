@@ -14,21 +14,11 @@ from sqlalchemy import create_engine, text
 from database.clickhouse_connection import get_clickhouse_client
 from database.connection import read_engine, source_pool_options
 from services.news.registry import get_adapter
+from services.news.rss_adapter import DEFAULT_FEEDS
 
 
 logger = logging.getLogger(__name__)
-DEFAULT_FEEDS = (
-    'https://www.coindesk.com/arc/outboundfeeds/rss/',
-    'https://cointelegraph.com/rss',
-    'https://decrypt.co/feed',
-    'https://crypto.news/feed',
-    'https://news.bitcoin.com/feed',
-    'https://feeds.bbci.co.uk/news/business/rss.xml',
-    'https://rss.nytimes.com/services/xml/rss/nyt/Business.xml',
-    'https://www.cnbc.com/id/100003114/device/rss/rss.html',
-    'https://feeds.feedburner.com/TheHackersNews',
-    'https://www.wired.com/feed/tag/ai/latest/rss',
-)
+
 KEYWORDS = {
     'BTC': ('bitcoin', 'btc', 'satoshi', 'halving', 'lightning network'),
     'ETH': ('ethereum', 'eth', 'vitalik', 'erc-20', 'erc20', 'layer 2'),

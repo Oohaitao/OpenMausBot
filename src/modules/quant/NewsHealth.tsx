@@ -6,7 +6,7 @@ const stamp=new Intl.DateTimeFormat("zh-CN",{month:"2-digit",day:"2-digit",hour:
 const at=(value?:number)=>value?stamp.format(value*1000):"暂无记录";
 const states:Record<NewsHealth["state"],string>={current:"采集正常",stale:"超过 24 小时无入库",external:"外部采集",
   checking:"等待来源检查",disabled:"采集已关闭",degraded:"部分来源异常",unknown:"采集状态未知"};
-const reasons:Record<string,string>={request:"请求失败",parse:"解析失败",storage:"入库或同步失败"};
+const reasons:Record<string,string>={dns:"域名解析或地址校验失败",http:"来源未返回正常响应",request:"请求失败",parse:"解析失败",storage:"入库或同步失败"};
 
 export function NewsStatus({compact=false,revision=0}:{compact?:boolean;revision?:number}){
   const data=useQuantQuery<NewsHealth>("/api/quant/news/health",revision,sources,60000);

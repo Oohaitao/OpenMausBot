@@ -9,7 +9,8 @@ if str(BACKEND_DIR) not in sys.path:
 from services.news_publication import _dedupe_source_ids, _schema, _normalize_digest
 from services.news_memory_outbox import _macro_fact
 from investment.discovery import _macro_events
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+from services.news.rss_adapter import FeedIssue, RSSAdapter
 
 
 def _contains_key(node, target):
@@ -23,6 +24,26 @@ def _contains_key(node, target):
 
 
 class TestNewsPublicationSchema(unittest.TestCase):
+    def test_builtin_rss_supports_home_dual_stack_but_not_private_or_custom_targets(self):
+        def fetch(url, *addresses):
+            records = [(None, None, None, None, (ip, 443)) for ip in addresses]
+            with patch("services.news.rss_adapter.getaddrinfo", return_value=records):
+                return RSSAdapter().fetch([], {"url": url, "_report_errors": True})
+
+        with patch("services.news.rss_adapter.requests.get") as get:
+            response = get.return_value.__enter__.return_value
+            response.status_code = 200
+            response.iter_content.return_value = [b"<rss><channel></channel></rss>"]
+            url = "https://crypto.news/feed"
+            self.assertEqual(fetch(url, "198.18.0.22", "2001:2::67"), [])
+            self.assertEqual(get.call_args.args[0], url + "/")
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            for other, ip in [(url, "127.0.0.1"), (url, "169.254.169.254"),
+                              (url+"?other", "198.18.0.22"), ("https://198.18.0.22/", "198.18.0.22")]:
+                with self.assertRaisesRegex(FeedIssue, "dns"):
+                    fetch(other, ip)
+            get.assert_called_once()
+
     def test_macro_release_and_shared_lesson_are_bound_to_public_evidence(self):
         conn = MagicMock()
         row = dict(id="report", available_at=333, summary=dict(summary="通胀数据", source_ids=["7"]),

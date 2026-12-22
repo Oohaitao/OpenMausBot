@@ -1,6 +1,7 @@
-import type { Mandate, Observation, Work } from "../../shared/agency.ts";
+import type { Mandate, Observation, ResearchTopic, Work } from "../../shared/agency.ts";
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
+import { normalizePlan } from "./planning.ts";
 import { methodCandidates } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
@@ -163,6 +164,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
       shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
     if(w.scanEvents?.length)shown.trigger=w.scanEvents;
+    else if(w.hit)shown.trigger=w.hit;
     if(obs?.collection)shown.collection={source:obs.collection.source,status:obs.collection.status,enabled:obs.collection.enabled,
       symbols:obs.collection.selected_symbols,as_of:obs.collection.as_of,coverage:obs.collection.coverage};
     if(obs?.discovery) {
@@ -276,10 +278,12 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     if(!row?.input || !row.result || row.id!==w.savedReport || row.status!=="received")throw new Error("无法核对原始答复");
     const request=ledger.read<{messages:{content:string}[]}>(row.input);
     const packet=JSON.parse(request.messages.at(-1)!.content) as {
-      available:string[];shown:Fields;pending:{id:string}[];results:{ref:string;id?:string}[];
+      available:string[];shown:Fields;topics?:ResearchTopic[];triggered?:Work["hit"];pending:{id:string}[];results:{ref:string;id?:string}[];
       prior?:{id:string};cited?:{id:string};capabilities?:{repair:boolean}
     };
     const shown={...packet.shown};
+    // 升级前的普通行情命中展示在顶层 triggered，仍以当时发送的原件为准。
+    if(packet.triggered)shown.trigger??=packet.triggered;
     // A later tool call may use a reference actually read on a prior turn.
     // Only recover what was sent, never a catalogue entry or an unseen file.
     const earlier=[...w.expanded??[],...w.recall?.items.filter(i=>i.sent && i.original).map(i=>i.ref)??[]]
@@ -297,6 +301,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     await memory.verify(m,w);
     for(const k of w.recall?.items??[])if(!memory.visibleRef(m,k.ref,w))delete shown[k.ref];
     const action=modelAction(ledger.read<ProfessionalInferenceResult>(row.result));
+    if(action.kind==="report" || action.kind==="plan")normalizePlan(m,w,action,shown,packet.topics);
     const last=m.receipts.findLast(r=>r.work===w.id && r.kind==="event" && r.action==="计划变更");
     if(action.kind==="plan") {
       const hash=fingerprint(action);
