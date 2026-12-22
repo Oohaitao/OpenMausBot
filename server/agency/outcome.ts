@@ -1,4 +1,4 @@
-import type { Bar, Mandate, Observation, Outcome, Report, SignalReview, Work } from "../../shared/agency.ts";
+import type { Bar, Mandate, Observation, Outcome, PoolHit, Report, SignalComparison, SignalReview, Work } from "../../shared/agency.ts";
 import {receipt, type Ledger} from "./ledger.ts";
 import type {Lesson} from "./learning.ts";
 
@@ -53,6 +53,62 @@ export function mature(ledger:Ledger, v:Report, next:Observation, matchedAt?:num
     findings,status:complete?"MARKET_ONLY":"INCOMPLETE"};
 }
 
+function breakoutDirection(hit:PoolHit) {
+  const moves=hit.signals_triggered.flatMap(s=>{
+    const value=(s.value as {measure?:number}|null)?.measure;
+    return s.metric==="volume_breakout" && value && Number.isFinite(value)?[Math.sign(value)]:[];
+  });
+  return moves.every(sign=>sign===moves[0])?moves[0]:undefined;
+}
+
+// 只有同一委托、产品、规则版本、实际命中成员及市场环境才可对照。
+// 取判断后首个完整周期，各窗口只计一次，和订单收益分开。
+export function priorSignals(m:Mandate,w:Work,obs:Observation):SignalComparison[] {
+  const result:SignalComparison[]=[];
+  const members=(hit:PoolHit)=>hit.signals_triggered.map(s=>s.signal_id).sort((a,b)=>a-b).join(",");
+  for(const event of w.scanEvents??[]){
+    const hit=event.trigger_value;
+    if(event.kind!=="signal" || !event.ref || !hit?.wake || !hit.rule_version || event.available_at>obs.as_of)continue;
+    const direction=breakoutDirection(hit);
+    for(const product of event.products){
+      const comparison:SignalComparison={trigger:event.ref,product,adopted:0,rejected:0,joint:0,pending:0,missing:0,
+        repeated:0,observed:0,directional:0,continued:0,reversed:0};
+      const windows=new Set<number>();
+      for(const v of m.views){
+        const check=v.signalReview;
+        if(!check || v.withdrawn || v.scenario || v.at>obs.as_of*1000 || check.pool!==obs.scope.pool ||
+           check.interval!==obs.scope.interval)continue;
+        const prior=m.work.find(t=>t.id===v.work);
+        if(!prior || prior.once || prior.revisit)continue;
+        for(const row of check.rows){
+          if(row.product!==product || row.poolId!==hit.pool_id || row.trigger===event.ref || row.direction!==direction)continue;
+          const other=prior.scanEvents?.find(e=>e.id===row.event)?.trigger_value;
+          if(!other || other.rule_version!==hit.rule_version || other.source!==hit.source || other.regime!==hit.regime ||
+             other.regime_period!==hit.regime_period || members(other)!==members(hit))continue;
+          const vote=prior.scanEvents?.length===1?v.uses.find(u=>u.ref==="trigger")?.use:undefined;
+          if(vote==="adopt")comparison.adopted++;
+          else if(vote==="reject")comparison.rejected++;
+          else comparison.joint++;
+          if(check.to>obs.as_of){comparison.pending++;continue;}
+          if(!row.bar || row.change==null || !row.observedAt || row.observedAt>obs.as_of){comparison.missing++;continue;}
+          if(windows.has(check.from)){comparison.repeated++;continue;}
+          windows.add(check.from);
+          comparison.observed++;
+          if(!direction)continue;
+          comparison.directional++;
+          if(direction*row.change>0)comparison.continued++;
+          if(direction*row.change<0){
+            comparison.reversed++;
+            comparison.counterexample={view:v.id,trigger:row.trigger,from:check.from,to:check.to,change:row.change,source:row.source};
+          }
+        }
+      }
+      if(comparison.adopted+comparison.rejected+comparison.joint)result.push(comparison);
+    }
+  }
+  return result;
+}
+
 /** Freeze the first full period after the decision. No later wake condition
  * or missing bar can move the endpoint to a more favourable candle. */
 export function signalWindow(w:Work,v:Report,obs:Observation):SignalReview|undefined {
@@ -61,9 +117,7 @@ export function signalWindow(w:Work,v:Report,obs:Observation):SignalReview|undef
   for(const event of w.scanEvents??[]) {
     const hit=event.trigger_value;
     if(event.kind!=="signal" || !hit?.wake || !event.ref || event.available_at>obs.as_of)continue;
-    const price=hit.signals_triggered.find(s=>s.metric==="volume_breakout");
-    const move=(price?.value as {measure?:number}|undefined)?.measure;
-    const direction=move && Number.isFinite(move)?Math.sign(move):undefined;
+    const direction=breakoutDirection(hit);
     for(const product of event.products)
       rows.push({event:event.id,trigger:event.ref,poolId:hit.pool_id,product,direction});
   }
@@ -104,7 +158,7 @@ export function signalLesson(v:Report):Lesson|undefined {
   if(!check || check.status!=="observed" || !check.evidence || v.withdrawn || v.scenario)return;
   const reversal=check.rows.find(r=>r.direction && r.change!=null && r.direction*r.change<0);
   if(!reversal)return;
-  const signals=[...new Set(check.rows.filter(r=>r.product===reversal.product).map(r=>r.trigger))];
+  const signals=[...new Set(check.rows.filter(r=>r.product===reversal.product && r.direction===reversal.direction).map(r=>r.trigger))];
   const text=reversal.product+" · 放量"+(reversal.direction!>0?"向上":"向下")+"突破后，观察窗 "+
     new Date(check.from*1000).toISOString()+" 起 "+check.interval+" 秒，开收变化 "+
     (reversal.change!*100).toFixed(3)+"%。方向未延续，复用前核对量价与反例。单次市场现象，不代表成交收益。";

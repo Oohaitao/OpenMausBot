@@ -19,6 +19,7 @@ from services.canonical_market.repository import MarketDataRepository
 from services.canonical_market.source import MarketType, equity_baseline, equity_baseline_bindings, instrument_catalog
 from services.canonical_market.timeframe_aggregation_service import aggregate_minutes, interval_minutes
 from services.technical_indicators import calculate_indicators
+from services.evidence_hash import digest
 from services.signal_rules import (DEFAULT_COOLDOWN_SECONDS, CRYPTO_METRICS, LOOKBACK, advance_pool, combine,
                                    derivative_points, evidence, measure, relative_points)
 
@@ -538,6 +539,50 @@ def _met(condition, metric, value):
     if metric == "range_spike" and value["range_pct"] < condition.get("min_range_pct", 0.25):
         return False
     return COMPARISONS[condition['operator']](measure(value), condition['threshold'])
+
+
+def freeze_pool(hit, rules, known, previous):
+    """只随触发日志保留判定所需原件，日常轮询状态不复制规则和读数。"""
+    version = digest(["pool/1", hit["logic"], hit["cooldown_seconds"], rules])
+    before = {key: previous[key] for key in (
+        "last_trigger_at", "last_wake_at", "wake_level", "merged", "is_active", "valid_until"
+    ) if key in previous}
+    samples = [dict(signal_id=row["evidence"]["signal_id"], observed_at=row["observed_at"],
+                    source=row["evidence"]["source"], value=row["evidence"]["value"]) for row in known]
+    return dict(hit, rule_version=version, evaluation=dict(rules=rules, samples=samples, before=before))
+
+
+def verify_pool_hit(hit):
+    """按触发时成员、原始观测和冷却前态复算。旧记录缺件时不借用今天的规则。"""
+    original = hit.get("evaluation")
+    if not original:
+        return None
+    try:
+        rules = original["rules"]
+        seconds, logic = hit["cooldown_seconds"], hit["logic"]
+        if digest(["pool/1", logic, seconds, rules]) != hit["rule_version"]:
+            return False
+        known = []
+        for item in original["samples"]:
+            identifier, at, value = item["signal_id"], item["observed_at"], item["value"]
+            rule = rules[str(identifier)]
+            metric, period = _condition(rule)
+            detail = evidence(rule, metric, period, at, value, item["source"])
+            detail["signal_id"] = identifier
+            known.append(dict(observed_at=at, valid_until=at + interval_minutes(period) * 60,
+                              is_active=_met(rule, metric, value), evidence=detail))
+        result = combine(logic, known, len(rules))
+        if not result or not advance_pool(original["before"], result, seconds):
+            return False
+        replayed = result["evidence"]
+        keys = ("wake", "level", "reason", "last_wake_at", "merged", "source")
+
+        def matches(event):
+            return [(s["signal_id"], s["observed_at"], s["value"]) for s in event["signals_triggered"]]
+
+        return all(replayed[k] == hit[k] for k in keys) and matches(replayed) == matches(hit)
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
 
 
 def _replay_config(values):

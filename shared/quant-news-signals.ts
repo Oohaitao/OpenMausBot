@@ -111,6 +111,7 @@ export interface QuantSignalEvent {
   signal_name: string | null;
   pool_name: string | null;
   trigger_value: Record<string, unknown> | null;
+  replay_matches?: boolean | null;
   market_regime: Record<string, unknown> | string | null;
   triggered_at: string | null;
 }

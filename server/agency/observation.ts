@@ -3,7 +3,7 @@ import { assetKey, researchScope } from "../../shared/investment-scope.ts";
 import type { Host } from "./host.ts";
 import { current, enqueue, latest, question, receipt, type Ledger } from "./ledger.ts";
 import type { KnowledgeBase } from "./knowledge.ts";
-import { observeSignals, recordReview } from "./outcome.ts";
+import { observeSignals, priorSignals, recordReview } from "./outcome.ts";
 import { factorWindows } from "./reasoning.ts";
 import { activeWork, rememberTopic, stopBranch } from "./planning.ts";
 import { fingerprint, ready, shortError, type Jobs } from "./research-jobs.ts";
@@ -131,6 +131,10 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     }
     if(!ready(m,w))return;
     recordReview(m,ledger,obs);
+    if(w.scanEvents?.some(e=>e.kind==="signal") && !w.once && !w.revisit && !w.scenario){
+      const history=priorSignals(m,w,obs);
+      if(history.length)w.signalHistory=history;
+    }
     if(!w.once && w.wake && context.required.includes("bars") && !obs.instruments.some(i=>i.data.bars?.length)){
       w.state="waiting";
       w.wake={kind:"time",at:(Math.floor(Date.now()/1000/context.interval)+1)*context.interval*1000+60000,

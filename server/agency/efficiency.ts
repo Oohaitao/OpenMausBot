@@ -67,7 +67,7 @@ export function efficiency(list:Mandate[]):Efficiency {
   const seen=new Set<string>(), solved=new Set<string>();
   const samples:Sample[]=[];
   let replays=0,resumeCalls=0,judgments=0,progress=0,waits=0,unchanged=0,unresolved=0,failedWork=0;
-  let requests=0,reported=0,input=0,output=0,reused=0,retries=0,failures=0;
+  let requests=0,reported=0,cacheReports=0,input=0,output=0,reused=0,retries=0,failures=0;
   let cached:number|null=0;
   for(const m of list){
     const work=new Map(m.work.map(w=>[w.id,w]));
@@ -127,14 +127,16 @@ export function efficiency(list:Mandate[]):Efficiency {
       const source=row.source??"api", model=row.actualModel??row.model?.model??"unknown";
       const instance=row.model?.instanceId;
       const groupKey=[source,instance,model,trigger].join("/");
-      const group=groups.get(groupKey)??{source,instance,model,trigger,requests:0,reported:0,input:0,output:0,cached:0};
+      const group=groups.get(groupKey)??{source,instance,model,trigger,requests:0,reported:0,cacheReports:0,input:0,output:0,cached:0};
       groups.set(groupKey,group);
       group.requests++; requests++;
       if(!["received","requested","done"].includes(row.status))failures++;
       const root=w?.parent??row.work;
       if(resume.delete(row.work))resumeCalls++;
       const entries=calls.get(root)??[];entries.push(row);calls.set(root,entries);
-      if(row.usage?.cachedInput==null){cached=null;group.cached=null;}
+      if(row.usage?.cachedInput==null || row.usageStatus==="unavailable" || row.usageStatus==="partial"){
+        cached=null;group.cached=null;
+      }else{cacheReports++;group.cacheReports++;}
       if(!row.usage || row.usageStatus==="unavailable"){partial.add(root);continue;}
       const u=row.usage;
       if(u.cachedInput==null)partial.add(root);
@@ -153,8 +155,11 @@ export function efficiency(list:Mandate[]):Efficiency {
     }
   }
   const comparisons=compare(samples);
-  const complete=[...byWork].filter(([key])=>!partial.has(key)).map(([,sum])=>sum).sort((a,b)=>a-b);
+  // 只统计已经结束且每次调用均有缓存回执的工作。样本覆盖率与分位数同时展示。
+  const complete=samples.flatMap(s=>s.tokens==null?[]:[s.tokens]).sort((a,b)=>a-b);
   const percentile=(p:number)=>complete[Math.ceil(complete.length*p)-1]??null;
+  const mid=Math.floor(complete.length/2);
+  const median=complete.length?(complete[mid]+complete[Math.ceil(complete.length/2)-1])/2:null;
   const opportunities:string[]=[];
   if(!comparisons.some(row=>row.prior))opportunities.push("尚无足够的同类工作作比较，优化效果待观察");
   if(requests>reported || cached==null)opportunities.push("部分调用缺少完整用量或缓存回执，暂不推算节省比例");
@@ -164,9 +169,9 @@ export function efficiency(list:Mandate[]):Efficiency {
     opportunities.push("部分同类工作的每项成果用量超过前期两倍，请对照原件和研究质量检查变化");
   const net=requests && reported===requests && cached!=null?input-cached+output:null;
   if(unchanged)opportunities.push("出现相同证据结论下的重复等待，可核对反例、复审条件和遗漏机会");
-  return {requests,reported,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
+  return {requests,reported,cacheReports,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
     net,judgments,progress,waits,unchanged,unresolved,failedWork,perJudgment:judgments && net!=null?Math.round(net/judgments):null,
-    median:percentile(.5),p95:percentile(.95),perResult:solved.size && net!=null?
+    measuredWorks:complete.length,sampleWorks:samples.length,median,p95:percentile(.95),perResult:solved.size && net!=null?
       Math.round(net/solved.size):null,groups:[...groups.values()],opportunities};
 }
 

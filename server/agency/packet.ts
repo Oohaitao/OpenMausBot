@@ -168,6 +168,8 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     })):[];
     if(independent && (recall.status==="unavailable" || recall.status==="degraded"))
       shown.memory={status:recall.status,configured:memory.state()!=="unavailable"};
+    if(w.signalHistory?.length)shown.signalHistory={items:w.signalHistory,
+      note:"同规则版本、命中项、产品、方向和所记录的环境。环境未记录时不可推断相同市况。负责人采纳与拒绝按触发统计，joint 为共同评价或未单列。首个完整周期去重，directional 仅计有方向的放量突破，continued 同向、reversed 反向，平收为两者之外的方向样本。仅评价行情。"};
     if(w.scanEvents?.length){
       // 批量新闻保留每条事实、来源、时点与关联标的。原始网址和事件散列按需展开。
       const sources:{index:number;id:string;url?:string;related?:string[]}[]=[];

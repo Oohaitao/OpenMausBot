@@ -51,6 +51,8 @@ async function usageOf(dir:string,job:NativeJob,context?:Attribution):Promise<Pi
     if(r.cachedInput!=null)usage.cachedInput=(usage.cachedInput??0)+r.cachedInput;
     if(r.reasoning!=null)usage.reasoning=(usage.reasoning??0)+r.reasoning;
   }
+  // 任一调用缺少缓存回执时，不能把其他调用的缓存小计当作整项任务的缓存量。
+  if(known.some(r=>r.cachedInput==null))usage.cachedInput=undefined;
   return {usage,usageStatus:known.length===rows.length && known.every(r=>r.usageStatus!=="partial")?"complete":"partial"};
 }
 

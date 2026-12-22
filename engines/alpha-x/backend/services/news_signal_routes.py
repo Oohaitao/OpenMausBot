@@ -24,7 +24,7 @@ from services.news_market_context import load_market_context
 from services.news_publication import CLASSIFIER_NAMESPACE, DigestRequest, NAMESPACE, queue_digest
 from services.news_schedules import MacroScheduleWrite, read_macro_schedule, save_macro_schedule
 from services.signal_runtime import read_states
-from services.signal_workbench import DeleteSignalRecord, Period, PoolWrite, ReplayRequest, SignalWrite
+from services.signal_workbench import DeleteSignalRecord, Period, PoolWrite, ReplayRequest, SignalWrite, verify_pool_hit
 from services.signal_workbench import MarketType, analyze, delete_record, equity_signal_baselines, replay, save_pool, save_signal, signal_exchange, signal_writer_status
 from services.wallet_signal_runtime import wallet_status
 
@@ -505,6 +505,10 @@ def signal_history(symbol: Symbol | None = None, source: Venue | None = None,
             ORDER BY l.triggered_at DESC NULLS LAST, l.id DESC LIMIT :limit OFFSET :offset
         '''), values).mappings().all()
     items = [decode_row(row, objects=('trigger_value', 'market_regime'), timestamps=('triggered_at',)) for row in rows[:limit]]
+    for item in items:
+        trigger = item.get('trigger_value')
+        if isinstance(trigger, dict) and 'pool_id' in trigger:
+            item['replay_matches'] = verify_pool_hit(trigger)
     return {'items': items, 'offset': offset, 'has_more': len(rows) > limit}
 
 

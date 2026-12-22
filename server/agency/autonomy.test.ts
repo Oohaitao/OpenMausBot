@@ -44,6 +44,18 @@ it("retains the account grant but excludes read-only, one-off and historical wor
   expect(changedPremise(a,b,["BTC"])).toBe("CAPITAL_CHANGED");
 });
 
+it("keeps an existing watch without creating another job or an owner request when waiting for new facts",()=>{
+  const m=active(),w=m.work[0],obs=observed();
+  m.work.push({...w,id:"other",state:"waiting",wake:{kind:"bar",reason:"另一个课题"}});
+  const next={kind:"scan",reason:"新事实出现时核对资金方向"};
+  const plan=parseAction(JSON.stringify({kind:"report",action:"wait",claim:"暂时没有新事实",next}));
+  if(plan.kind!=="report")throw new Error("expected report");
+  prepareMonitors(m,w,plan,obs)("view",1);
+  expect(m.work).toHaveLength(2);
+  expect(m.work[1].state).toBe("waiting");
+  expect(()=>prepareMonitors(m,w,{...plan,next:{...plan.next,deadline:Date.now()+60000}},obs)).toThrow(/指定时点/);
+});
+
 it("links a new topic, its conditions and an independent research-only review on the first turn",()=>{
   const m=active(),w=m.work[0],obs=observed(),reviewAt=Date.now()+60000;
   const plan={kind:"report",changes:[],topics:[{key:"basis",asset:"CRYPTO/BTC",question:"价差会收敛吗",
@@ -207,5 +219,10 @@ it("counts waiting and unknown usage without fabricating a solved problem or sav
     state:"answered",reason:"已对照原始数据",refs:id==="unsubstantiated"?[]:["bars"]}));
   expect(efficiency([m])).toMatchObject({completed:1,waits:1,perResult:80});
   m.receipts.push({kind:"model",id:"2",work:"a",status:"unknown"} as never);
-  expect(efficiency([m])).toMatchObject({net:null,failures:1,perJudgment:null});
+  expect(efficiency([m])).toMatchObject({net:null,failures:1,perJudgment:null,median:null,measuredWorks:0,sampleWorks:1});
+  m.work.push({...m.work[0],id:"b"},{...m.work[0],id:"c"},{...m.work[0],id:"pending",state:"running"});
+  for(const [work,input,cachedInput] of [["b",25,0],["c",12,undefined],["pending",1,0]] as const){
+    m.receipts.push({kind:"model",id:work,work,status:"received",usage:{input,cachedInput,output:5}} as never);
+  }
+  expect(efficiency([m])).toMatchObject({net:null,reported:4,cacheReports:3,median:30,measuredWorks:1,sampleWorks:3});
 });

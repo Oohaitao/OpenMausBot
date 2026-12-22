@@ -8,7 +8,7 @@ import type {Host} from "./host.ts";
 import {newLedger} from "./ledger.ts";
 import {knowledgeBase} from "./knowledge.ts";
 import {runner} from "./runner.ts";
-import {observeSignals,signalWindow} from "./outcome.ts";
+import {observeSignals,priorSignals,signalWindow} from "./outcome.ts";
 import {executionLessons,synthesize} from "./learning.ts";
 
 const slug="openmausbot/memory/long-term/";
@@ -139,7 +139,7 @@ it("learns a single sourced counterexample from merged triggers only after the f
     const {ledger,m,w,obs}=fixture(root);
     w.once=false;
     w.scanEvents=[11,12].map(n=>({kind:"signal",ref:String(n),id:"event"+n,available_at:obs.as_of,products:["BTC"],
-      trigger_value:{pool_id:n,wake:true,signals_triggered:[{metric:"volume_breakout",value:{measure:3}}]}})) as Work["scanEvents"];
+      trigger_value:{pool_id:n,wake:true,rule_version:"v1",source:"binance",signals_triggered:[{signal_id:1,metric:"volume_breakout",value:{measure:3}}]}})) as Work["scanEvents"];
     const v={id:"decision",work:w.id,at,revision:1,action:"wait",uses:[{ref:"trigger",use:"reject",reason:"量价背离"}]} as Report;
     m.views.push(v);
     const check=v.signalReview=signalWindow(w,v,obs)!;
@@ -152,6 +152,13 @@ it("learns a single sourced counterexample from merged triggers only after the f
     observeSignals(m,ledger,quotes);
     expect(check.rows.map(x=>x.trigger)).toEqual(["11","12"]);
     expect(check.rows[0].change).toBeCloseTo(-.01);
+    const hit={...structuredClone(w.scanEvents![0]),id:"event13",ref:"13"};
+    const later={...w,id:"later",scanEvents:[hit]};
+    expect(priorSignals(m,later,{...quotes,as_of:check.to-1})[0]).toMatchObject({pending:1,observed:0});
+    expect(priorSignals(m,later,quotes)[0]).toMatchObject({joint:1,adopted:0,observed:1,directional:1,reversed:1,
+      counterexample:{trigger:"11",view:"decision"}});
+    hit.trigger_value!.rule_version="v2";
+    expect(priorSignals(m,later,quotes)).toEqual([]);
     expect(v.execution).toBeUndefined();
     const rememberAnchored=vi.fn(async()=>({id:"f",status:"inserted"}));
     const kb=knowledgeBase(ledger,{configured:true,writable:true,rememberAnchored,

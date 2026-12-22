@@ -10,7 +10,7 @@ from database.connection import read_engine
 from services.canonical_market.timeframe_aggregation_service import interval_minutes
 from services.market_regime import market_regime
 from services.signal_rules import advance_pool, combine, evidence
-from services.signal_workbench import _condition, _lock_catalog, _met, equity_signal_baselines, metric_series, signal_exchange, write_engine
+from services.signal_workbench import _condition, _lock_catalog, _met, equity_signal_baselines, freeze_pool, metric_series, signal_exchange, write_engine
 
 
 logger = logging.getLogger(__name__)
@@ -124,7 +124,7 @@ def _rules(connection, storage_venue):
 
 
 def detect_pass(venue, market_type='CRYPTO'):
-    observations, current = {}, {}
+    observations, current, conditions, pool_inputs = {}, {}, {}, {}
     storage_venue = signal_exchange(venue, market_type)
     previous_snapshot = _snapshot(venue, market_type)['states']
     with read_engine().connect() as connection:
@@ -145,6 +145,7 @@ def detect_pass(venue, market_type='CRYPTO'):
     now = int(time.time())
     for definition in definitions:
         condition = _catalog_json(definition.trigger_condition, dict, {})
+        conditions[definition.id] = condition
         symbols = default_symbols | {symbol for _, members, options in pool_map if definition.id in members for symbol in options}
         for symbol in sorted(symbols):
             key = f'signal:{definition.id}:{symbol}'
@@ -174,6 +175,7 @@ def detect_pass(venue, market_type='CRYPTO'):
             result = combine((pool.logic or "OR").upper(), known, len(enabled_members))
             if result:
                 result["evidence"].update(pool_id=pool.id, pool_name=pool.pool_name)
+                pool_inputs[key] = ({str(i): conditions[i] for i in sorted(enabled_members)}, known)
                 current[key].update(result)
     regimes = {}
     for state_key, record in current.items() if market_type == 'CRYPTO' else ():
@@ -208,7 +210,11 @@ def detect_pass(venue, market_type='CRYPTO'):
                 value['last_trigger_at'] = value['observed_at'] if emit else last
             if emit:
                 value["evidence"]["recorded_at"] = int(time.time())
-                _event(connection, value, value['observed_at'], regimes.get((value['symbol'], value['observed_at'])))
+                record = value
+                if state_key in pool_inputs:
+                    rules, known = pool_inputs[state_key]
+                    record = dict(value, evidence=freeze_pool(value["evidence"], rules, known, previous))
+                _event(connection, record, value['observed_at'], regimes.get((value['symbol'], value['observed_at'])))
             elif 'pool_id' in value and previous.get('last_trigger_at') == value['observed_at'] and value['is_active']:
                 for field in ("wake", "reason", "merged", "last_wake_at", "recorded_at"):
                     if field in previous.get("evidence", {}):

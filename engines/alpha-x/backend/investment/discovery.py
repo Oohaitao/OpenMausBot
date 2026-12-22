@@ -228,7 +228,8 @@ def _macro_events(conn, owner, eligible, start, through):
 def pool_rows(conn, start, through, cursor=0):
     # Pool events are committed together with the cooldown state. A child hit never wakes an owner.
     return conn.execute(text("""
-        SELECT l.id,l.symbol,l.trigger_value,p.exchange AS venue,p.pool_name AS title,
+        SELECT l.id,l.symbol,l.trigger_value,l.market_regime,
+               p.exchange AS venue,p.pool_name AS title,
                floor(extract(epoch FROM l.triggered_at))::bigint AS event_at
         FROM signal_trigger_logs l JOIN signal_pools p ON p.id=l.pool_id
         WHERE l.id>:cursor AND l.triggered_at>:start AND l.triggered_at<=:utc
@@ -250,6 +251,15 @@ def pool_events(eligible, rows, through):
         hit = json.loads(raw) if isinstance(raw, str) else raw
         if not keys or not hit or hit.get("wake") is not True or hit.get("recorded_at", through) > through:
             continue
+        hit = {key: value for key, value in hit.items() if key != "evaluation"}
+        regime = row.get("market_regime")
+        if isinstance(regime, str):
+            try:
+                regime = json.loads(regime)
+            except ValueError:
+                regime = None
+        if isinstance(regime, dict) and regime.get("status") == "available" and regime.get("cutoff") == row["event_at"]:
+            hit = dict(hit, regime=regime.get("regime"), regime_period=regime.get("timeframe"))
         events.append(dict(id=digest(["signal", row["id"]]), ref=str(row["id"]), kind="signal",
                            source=hit["source"], title=hit.get("pool_name") or row["title"], products=keys,
                            at=row["event_at"], available_at=hit.get("recorded_at", through),

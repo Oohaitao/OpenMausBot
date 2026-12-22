@@ -173,6 +173,7 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
   function scopeFor(c:Condition) {
     const source=c.product && obs && !obs.scope.products.includes(c.product)?
       supplements.find(s=>s.origin===obs.id && s.as_of===obs.as_of && s.scope.products.includes(c.product!)):obs;
+    if(c.kind==="scan")throw new AnswerIssue("plan","沿用巡查只需设 next.kind=scan，不用另建监控");
     if(!validWake(c,source))throw new AnswerIssue("plan","请修订监控的产品、数据来源或时间");
     if(!source)return;
     const allowed=source.instruments.filter(({product:p})=>
@@ -193,7 +194,12 @@ export function prepareMonitors(m:Mandate,w:Work,plan:Judgment,obs?:Observation,
       throw new AnswerIssue("plan","请关联已有课题 id 或本轮课题 key");
     watches.push({id:prior?.id,topic,condition,scope:condition && scopeFor(condition)});
   }
-  if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});
+  // 现有巡查只在新事实到达时唤醒。这里不额外排队，也不产生等本人补件的工作。
+  if(plan.next.kind==="scan"){
+    const {reason,at,deadline,price,rule,and,direction,product}=plan.next;
+    if(!obs || !reason.trim() || at || deadline || price || rule || and?.length || direction || product)
+      throw new AnswerIssue("plan","沿用投资巡查时仅填写 kind=scan 和 reason。指定时点或条件请另设监控");
+  }else if(plan.next.kind!=="none")watches.push({topic:w.topic,condition:plan.next,scope:scopeFor(plan.next)});
   return (view:string,at:number)=>{
     for(const [index,item] of watches.entries()) {
       if(item.id)stopBranch(m,m.work.find(a=>a.id===item.id)!,"负责人调整了关注条件");

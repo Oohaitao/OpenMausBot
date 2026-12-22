@@ -62,6 +62,9 @@ function materialName(m:Mandate,ref:string) {
   if(ref==="collection")return "采集设置与数据覆盖";
   if(ref==="discovery")return "自主发现与覆盖范围";
   if(ref==="trigger")return "触发线索";
+  if(ref==="signalHistory")return "同类信号和反例";
+  if(ref==="reviewResult")return "到期复盘";
+  if(/^\d+\.focus$/.test(ref))return "课题相关因子";
   const child=m.work.find(w=>w.id===ref);
   if(child)return child.task;
   if(/^product\d+$/.test(ref))return "产品与数据覆盖";
@@ -130,7 +133,7 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
   const researchJobs=children.filter(w=>w.stage==="program" || w.stage==="skill" || w.stage==="intelligence");
   const risk=rows.filter(r=>r.kind==="tool" && r.action==="risk" && r.status==="returned");
   const retry=m.work.find(w=>w.event==="risk:"+v.id);
-  const trigger=({time:"定时检查",bar:"收盘后检查",price:"价格触发",condition:"指标触发",input:"等待补充",none:"本次结束"})[v.next.kind];
+  const trigger=({time:"定时检查",bar:"收盘后检查",price:"价格触发",condition:"指标触发",scan:"沿用巡查，等待新事实",input:"等待本人补充",none:"本次结束"})[v.next.kind];
   const check=triggerDetail(v.next,scope?.interval);
   return <section className="om-mini">
     <h3>本次如何完成</h3>
@@ -151,6 +154,8 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
       <strong>唤醒依据 · {e.symbol} · {e.title}</strong> · {stamp(e.available_at*1000)}
       <small> · 池 #{e.trigger_value.pool_id} · {e.trigger_value.reason==="upgrade"?"强度升级":"首次或冷却后命中"}
         {e.trigger_value.cooldown_seconds!=null && " · 冷却 "+e.trigger_value.cooldown_seconds/60+" 分钟"} · 合并 {e.trigger_value.merged} 次</small>
+      {e.trigger_value.regime && <small> · 当时市场状态 {e.trigger_value.regime} {e.trigger_value.regime_period}</small>}
+      {!e.trigger_value.regime && <small> · 市场状态未记录</small>}
       <SignalEvidence matches={e.trigger_value.signals_triggered} level={e.trigger_value.level} record={e.ref}/>
     </div>)}
     {v.signalReview && <div className="tx-costs">
@@ -161,6 +166,14 @@ export function DecisionPath({m,v,desk,provided}:{m:Mandate;v:Report;desk:Desk;p
         {r.direction && r.change!=null && r.direction*r.change<0?" · 突破未延续":""}</p>)}
       <p>负责人 · {v.uses.find(u=>u.ref==="trigger")?.reason??"未记录处置理由"}</p>
       <p>{v.execution?<a href={detailHref(m.id,v.id,"work")}>查看实际派单与交易所回执</a>:"本次无派单回执"} · 行情变化不计为账户收益</p>
+      {work?.signalHistory?.map(row=><div key={row.trigger+row.product}>
+        <b>当时可比的历史触发 · #{row.trigger} · {row.product}</b>
+        <p>投资负责人采纳 {row.adopted} 次 · 拒绝 {row.rejected} 次 · 合并评价或未单列 {row.joint} 次</p>
+        <p>首个完整周期 {row.observed} 个 · 未到期 {row.pending} · 数据不足 {row.missing} · 重叠排除 {row.repeated}</p>
+        {row.directional>0?<p>有方向的放量突破 {row.directional} 个 · 延续 {row.continued} · 反向 {row.reversed} · 持平 {row.directional-row.continued-row.reversed}</p>:
+          <p>没有可评价突破方向的样本</p>}
+        {row.counterexample && <a href={detailHref(m.id,row.counterexample.view)}>核对反例 #{row.counterexample.trigger} · {percent(row.counterexample.change)}</a>}
+      </div>)}
       {v.signalReview.lessonPending && <small>反例等待写入记忆</small>}
       {v.signalReview.lesson && <a href={detailHref(m.id,v.id,"memory")+"&memory="+v.signalReview.lesson}>查看关联经验</a>}
     </div>}

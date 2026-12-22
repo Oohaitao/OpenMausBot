@@ -290,6 +290,11 @@ function SignalMonitor({mandates}:{mandates:Summary[]}) {
 
         {selectedEvent && <div className="border-t border-hairline py-2 text-xs">
           <b>{selectedEvent.symbol} · {triggerStatus(selectedEvent.trigger_value)}</b>
+          {selectedEvent.trigger_value?.pool_id!=null && <p className="text-ink-secondary">
+            {selectedEvent.replay_matches==null?"缺少完整原件，无法按触发时规则复算":
+              selectedEvent.replay_matches?"触发时规则、读数与冷却状态复算一致":"复算存在差异，请核对触发明细"}
+            {typeof selectedEvent.trigger_value.cooldown_seconds==="number" && " · 当时冷却 "+selectedEvent.trigger_value.cooldown_seconds/60+" 分钟"}
+          </p>}
           {Array.isArray(matches)?<SignalEvidence matches={matches} record={String(selectedEvent.id)} level={Number(selectedEvent.trigger_value?.level??1)}/>:
             selectedEvent.trigger_value?.metric?<SignalEvidence matches={[selectedEvent.trigger_value as unknown as SignalMatch]} record={String(selectedEvent.id)}/>:null}
           {selectedLinks.map(l=><a className="block" key={l.work} href={detailHref(l.mandate,l.view,l.view?undefined:"work",l.work)}>
@@ -791,7 +796,7 @@ function SignalAnalysis({ tr, venue, symbol, definitions, pools, instrumentId, p
       </label>
       <button type="button" className={CONTROL} disabled={!!busy || !target} onClick={() => void run("replay")}>闭盘回放</button>
     </div>
-    <p className="text-xs text-ink-secondary">回放沿用所选规则的各自窗口，只计算历史命中，不触发投资工作。</p>
+    <p className="text-xs text-ink-secondary">闭盘回放使用当前规则和历史行情，不唤醒投资负责人。原始触发可在记录中按当时规则核对。</p>
     {busy && <p role="status" className="text-sm text-ink-secondary">{t("factor.loading")}</p>}
     {(error || analysis?.reason || replay?.reason) && <p role="alert" className="text-sm text-danger">{error || analysis?.reason || replay?.reason}</p>}
     {analysis?.state === "NO_DATA" || replay?.state === "NO_DATA"

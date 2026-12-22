@@ -22,7 +22,7 @@ function PeriodUse({name,period:p}:{name:string;period:EfficiencyWindow}) {
   return <div className="tx-costs">
     <strong>{name} · 解决 {p.results} 项 · 进展 {p.progress} · 有条件等待 {p.waits} · 重复等待 {p.unchanged} · 每次判断 {unit(p.perJudgment)}</strong>
     <p>{stamp(p.since)}{p.until!==p.since?" 至 "+stamp(p.until):""} · 每项成果 {p.perResult==null?"暂不可算":unit(p.perResult)+" token"}</p>
-    <small>推理 {p.requests} 次 · 用量或缓存未知 {p.unknownUsage} 次 · 脚本 {p.scripts} 次 · 直接取数 {p.fields} 次 · 本人续做 {p.manualResumes} 次 · 首次推理到判断中位数 {p.elapsedMedianMs==null?"暂无":(p.elapsedMedianMs/1000).toFixed(1)+" 秒"}</small>
+    <small>{unit(p.works)} 项工作 · 判断 {unit(p.judgments)} 次 · 推理 {unit(p.requests)} 次 · 用量或缓存未知 {unit(p.unknownUsage)} 次 · 脚本 {p.scripts} 次 · 直接取数 {p.fields} 次 · 本人续做 {p.manualResumes} 次 · 首次推理到判断中位数 {p.elapsedMedianMs==null?"暂无":(p.elapsedMedianMs/1000).toFixed(1)+" 秒"}</small>
     <small>有依据 {p.withEvidence} · 说明反证或缺口 {p.counterexamples} · 完成只读核算 {p.risks} · 到期有数据 {p.reviewed} · 受阻或未确认 {p.failures}</small>
   </div>;
 }
@@ -39,12 +39,15 @@ export function EfficiencySummary({updated}:{updated:number}) {
   return <section className="om-paper">
     <div className="tx-line"><h3>全部投资委托 · 模型用量</h3><small>单位为 token，缓存单列</small></div>
     <div className="tx-stat">
-      <small>请求 {unit(data.requests)} 次 · 完整报告 {unit(data.reported)} 次</small>
+      <small>请求 {unit(data.requests)} 次 · 已报输入输出 {unit(data.reported)} 次 · 含缓存回执 {unit(data.cacheReports)} 次</small>
       <small>{usage(data)}</small><small>调用失败 {data.failures} · 原件复用 {data.reused} 次</small>
       {!!data.retries && <small>续做 {data.retries} 次 · 沿用原答复完成 {data.replays} 次 · 重新请求模型 {data.resumeCalls} 次</small>}
     </div>
     <p>解决 {data.completed} 个问题 · 研究进展 {data.progress} · 有条件等待 {data.waits} · 重复等待 {data.unchanged} · 未决 {data.unresolved} · 受阻或未知 {data.failedWork}</p>
-    <p>新增输入与输出 {unit(data.net)} · 每次判断 {unit(data.perJudgment)} · 每个已解决问题 {unit(data.perResult)} · 完整工作中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</p>
+    <p>新增输入与输出 {unit(data.net)} · 每次判断 {unit(data.perJudgment)} · 每个已解决问题 {unit(data.perResult)}</p>
+    <p>用量完整的工作 {unit(data.measuredWorks)} / {unit(data.sampleWorks)} 项
+      {data.measuredWorks>1?<span> · 中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</span>:
+        data.measuredWorks===1?<span> · 仅一项有完整数据，使用 {unit(data.median)} token</span>:" · 暂无可计算样本"}</p>
     {data.opportunities.map(s=><p key={s}>{s}</p>)}
     {!!data.comparisons.length && <details><summary>同类工作的用量与质量对照</summary>
       <p>按资金池、触发原因、取材范围、样本规模和模型配置分组。前后各取相同数量的工作，每段最多 10 项。字段完整不代表判断正确。</p>
@@ -60,7 +63,7 @@ export function EfficiencySummary({updated}:{updated:number}) {
     {!!data.groups.length && <details><summary>按 API、CLI、模型与触发原因查看</summary>
       <PageList items={data.groups} render={g=><div className="om-mini" key={[g.source,g.instance,g.model,g.trigger].join("/")}>
         <strong>{g.source.toUpperCase()} · {g.model} · {triggers[g.trigger]??g.trigger}</strong>
-        <small>{g.instance && "实例 "+g.instance+" · "}调用 {g.requests} 次 · 完整报告 {g.reported} 次</small><p>{usage(g)}</p></div>}/>
+        <small>{g.instance && "实例 "+g.instance+" · "}调用 {unit(g.requests)} 次 · 已报输入输出 {unit(g.reported)} 次 · 含缓存回执 {unit(g.cacheReports)} 次</small><p>{usage(g)}</p></div>}/>
     </details>}
   </section>;
 }

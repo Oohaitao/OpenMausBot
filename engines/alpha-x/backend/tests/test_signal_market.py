@@ -9,7 +9,7 @@ from services.canonical_market.ingestion import BinanceMarketIngestion, Canonica
 from services.canonical_market.repository import MarketDataRepository
 from services.signal_defaults import RULES
 from services.signal_rules import advance_pool, combine, derivative_points, relative_points
-from services.signal_workbench import replay_definitions, signal_exchange
+from services.signal_workbench import freeze_pool, replay_definitions, signal_exchange, verify_pool_hit
 
 
 def member(metric, value, at, sid=1, active=True):
@@ -83,6 +83,24 @@ class SignalMarketTests(unittest.TestCase):
             self.assertTrue(advance_pool(original, again, seconds))
             self.assertEqual(again["evidence"]["wake"], notify)
             self.assertEqual(again["evidence"]["cooldown_seconds"], seconds)
+
+    def test_frozen_trigger_replays_its_own_rules_and_pre_event_cooldown(self):
+        rules = {"1": RULES[0][2]}
+        previous = dict(last_wake_at=900, last_trigger_at=900, wake_level=1, is_active=False)
+        sample = member("volume_breakout", dict(measure=.8, volume_ratio=3), 1080)
+        sample["evidence"]["threshold"] = rules["1"]["threshold"]
+        for seconds, wake in ((60, True), (900, False)):
+            event = combine("OR", [sample], 1)
+            advance_pool(previous, event, seconds)
+            hit = json.loads(json.dumps(freeze_pool(event["evidence"], rules, [sample], previous)))
+            self.assertEqual(hit["wake"], wake)
+            self.assertTrue(verify_pool_hit(hit))
+            hit["wake"] = not wake
+            self.assertFalse(verify_pool_hit(hit))
+            hit["wake"] = wake
+            hit["evaluation"]["rules"]["1"]["threshold"] = .6
+            self.assertFalse(verify_pool_hit(hit))
+        self.assertIsNone(verify_pool_hit(event["evidence"]))
 
     def test_momentum_cooldown_and_strength_upgrade(self):
         def pulse(at, price, flow):

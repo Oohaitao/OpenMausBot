@@ -282,7 +282,9 @@ def references(conn, product, groups, as_of, seconds, start, *, historical=False
         args.update(venue=signal_exchange(product["venue"], product["market"]), at=as_of,
                     symbol=product["series"] if product["market"] == "CRYPTO" else product["symbol"].upper())
         evidence["signals"] = rows("""
-            SELECT l.id,l.signal_id,l.pool_id,l.trigger_value::jsonb AS trigger_value,extract(epoch FROM l.triggered_at)::bigint AS t,
+            SELECT l.id,l.signal_id,l.pool_id,
+                   CASE WHEN jsonb_typeof(l.trigger_value::jsonb)='object' THEN l.trigger_value::jsonb - 'evaluation'
+                        ELSE l.trigger_value::jsonb END AS trigger_value,extract(epoch FROM l.triggered_at)::bigint AS t,
                    COALESCE((l.trigger_value::jsonb->>'recorded_at')::bigint,:at) AS available_at,
                    CASE WHEN l.trigger_value::jsonb->>'recorded_at' IS NULL THEN 'OBSERVED_ON_READ'
                         ELSE 'SIGNAL_LOG' END AS availability_basis,

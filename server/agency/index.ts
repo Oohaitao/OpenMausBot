@@ -54,7 +54,7 @@ const decisionClock = new Intl.DateTimeFormat("zh-CN", {
 // 群和私聊都只展示结构化结论。模型原文、目标金额及订单标识留在本人登录后的 Web。
 function decisionBrief(m: Mandate, v: Report, symbol: string) {
   const action = {wait:"主动等待", hold:"维持现状", propose:"提出调仓目标", unresolved:"证据不足", deliver:"交付", learn:"复核"}[v.action];
-  const next = {bar:"收盘后复核", condition:"观察条件满足时", price:"价格触发时复核", time:"定时复核", input:"等待补充资料", none:"暂无后续安排"}[v.next.kind];
+  const next = {bar:"收盘后复核", condition:"观察条件满足时", price:"价格触发时复核", time:"定时复核", scan:"沿用巡查，等待新事实", input:"等待本人补充资料", none:"暂无后续安排"}[v.next.kind];
   const risk = v.risk ? riskLabel(v.risk) : "尚未核算";
   const work=m.work.find(w=>w.id===v.work);
   const context=work?.context??m.revisions.find(c=>c.version===v.revision)?.profile.market;

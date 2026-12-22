@@ -64,7 +64,7 @@ export type MarketRule = {
 };
 export type MarketHit = { product: string; close_at: number; available_at: number; observed: number; version?:string; evidence?:string; observations?:number[]; source?:string };
 export type Condition = {
-  kind: "time" | "bar" | "price" | "condition" | "input" | "none";
+  kind: "time" | "bar" | "price" | "condition" | "scan" | "input" | "none";
   rule?: MarketRule;
   and?: MarketRule[];
   reason: string;
@@ -126,6 +126,11 @@ export function riskLabel(risk:Risk) {
     return "历史核算退回，未确认硬性冲突";
   return riskLabels[risk.status];
 }
+export type SignalComparison = {
+  trigger:string;product:string;adopted:number;rejected:number;joint:number;pending:number;missing:number;
+  repeated:number;observed:number;directional:number;continued:number;reversed:number;
+  counterexample?:{view:string;trigger:string;from:number;to:number;source?:string;change:number};
+};
 export type SignalReview = {
   pool:string;interval:number;from:number;to:number;status:"pending"|"incomplete"|"observed";
   rows:{event:string;trigger:string;poolId:number;product:string;direction?:number;change?:number;
@@ -175,6 +180,7 @@ export type SignalMatch = {
 };
 export type PoolHit = {
   cooldown_seconds?:number;last_wake_at?:number;logic?:string;
+  rule_version?:string;regime?:string;regime_period?:string;
   pool_id:number; pool_name:string; level:number; reason:string; wake:boolean; merged:number;
   source:string; recorded_at:number; signals_triggered:SignalMatch[];
 };
@@ -274,6 +280,7 @@ export type Work = {
   requestScope?:MarketContext;
   assessmentScope?:Profile["assessmentScope"];
   scanEvents?:DiscoveryEvent[];
+  signalHistory?:SignalComparison[];
   targetMarkets?:string[];
   activeRead?:string[];
   tradeListRevision?: number;
@@ -477,12 +484,12 @@ export type EfficiencyWindow = {
   requests:number; unknownUsage:number; manualResumes:number; scripts:number; fields:number; elapsedMedianMs:number|null;
 };
 export type Efficiency = {
-  requests:number; reported:number; input:number; output:number; cached:number|null; failures:number; completed:number;
+  requests:number; reported:number; cacheReports:number; input:number; output:number; cached:number|null; failures:number; completed:number;
   net:number|null; judgments:number; progress:number; waits:number; unchanged:number; unresolved:number; failedWork:number; perJudgment:number|null;
-  median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;
+  measuredWorks:number; sampleWorks:number; median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;
   comparisons:{pool:string;trigger:string;mode:string;model:string;interval:number;products:number;
     current:EfficiencyWindow;prior?:EfficiencyWindow;example:{mandate:string;work:string;view?:string}}[];
-  groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;input:number;output:number;cached:number|null}[];
+  groups:{source:string;instance?:string;model:string;trigger:string;requests:number;reported:number;cacheReports:number;input:number;output:number;cached:number|null}[];
   opportunities:string[];
 };
 export type Desk = { hostRepairs?:import("./telegram.ts").RepairChange[]; settingsError?:string; agents: AgentChoice[]; collaborators?: AgentChoice[]; models: InferenceChoice[]; channels: Topic[]; mandates: Summary[]; memory: string; defaults?: InvestmentDefaults };
