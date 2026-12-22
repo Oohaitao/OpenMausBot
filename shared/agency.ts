@@ -491,14 +491,14 @@ export function liveReadOnlyConflicts(input: {
 export type InferenceChoice = ModelSelection & { provider?: string };
 export type InvestmentDefaults = { style?: InvestmentStyle; agent: string; model?: ModelSelection; tradeListRevision?: number; tradeList?: string[] };
 export type EfficiencyWindow = {
-  judgments:number; perJudgment:number|null; waits:number; progress:number; unchanged:number;
+  judgments:number; perJudgment:number|null; waits:number; progress:number; unchanged:number; inconclusive:number;
   works:number; results:number; perResult:number|null; failures:number; withEvidence:number;
   counterexamples:number; risks:number; reviewed:number; since:number; until:number;
   requests:number; unknownUsage:number; manualResumes:number; scripts:number; fields:number; elapsedMedianMs:number|null;
 };
 export type Efficiency = {
   requests:number; reported:number; cacheReports:number; input:number; output:number; cached:number|null; failures:number; completed:number;
-  net:number|null; judgments:number; progress:number; waits:number; unchanged:number; unresolved:number; failedWork:number; perJudgment:number|null;
+  net:number|null; judgments:number; progress:number; waits:number; unchanged:number; inconclusive:number; unresolved:number; failedWork:number; perJudgment:number|null;
   measuredWorks:number; sampleWorks:number; median:number|null; p95:number|null; perResult:number|null; reused:number; retries:number;replays:number;resumeCalls:number;
   comparisons:{pool:string;trigger:string;mode:string;model:string;interval:number;products:number;
     current:EfficiencyWindow;prior?:EfficiencyWindow;example:{mandate:string;work:string;view?:string}}[];

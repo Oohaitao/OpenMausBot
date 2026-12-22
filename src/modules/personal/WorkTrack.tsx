@@ -20,7 +20,7 @@ const usage=(r:Pick<Efficiency,"requests"|"reported"|"input"|"output"|"cached">)
 
 function PeriodUse({name,period:p}:{name:string;period:EfficiencyWindow}) {
   return <div className="tx-costs">
-    <strong>{name} · 解决 {p.results} 项 · 进展 {p.progress} · 有条件等待 {p.waits} · 重复等待 {p.unchanged} · 每次判断 {unit(p.perJudgment)}</strong>
+    <strong>{name} · 解决 {p.results} 项 · 进展 {p.progress} · 有条件等待 {p.waits} · 重复等待 {p.unchanged} · 暂无定论 {p.inconclusive} 次 · 每次判断 {unit(p.perJudgment)}</strong>
     <p>{stamp(p.since)}{p.until!==p.since?" 至 "+stamp(p.until):""} · 每项成果 {p.perResult==null?"暂不可算":unit(p.perResult)+" token"}</p>
     <small>{unit(p.works)} 项工作 · 判断 {unit(p.judgments)} 次 · 推理 {unit(p.requests)} 次 · 用量或缓存未知 {unit(p.unknownUsage)} 次 · 脚本 {p.scripts} 次 · 直接取数 {p.fields} 次 · 本人续做 {p.manualResumes} 次 · 首次推理到判断中位数 {p.elapsedMedianMs==null?"暂无":(p.elapsedMedianMs/1000).toFixed(1)+" 秒"}</small>
     <small>有依据 {p.withEvidence} · 说明反证或缺口 {p.counterexamples} · 完成只读核算 {p.risks} · 到期有数据 {p.reviewed} · 受阻或未确认 {p.failures}</small>
@@ -43,7 +43,7 @@ export function EfficiencySummary({updated}:{updated:number}) {
       <small>{usage(data)}</small><small>调用失败 {data.failures} · 原件复用 {data.reused} 次</small>
       {!!data.retries && <small>续做 {data.retries} 次 · 沿用原答复完成 {data.replays} 次 · 重新请求模型 {data.resumeCalls} 次</small>}
     </div>
-    <p>解决 {data.completed} 个问题 · 研究进展 {data.progress} · 有条件等待 {data.waits} · 重复等待 {data.unchanged} · 未决 {data.unresolved} · 受阻或未知 {data.failedWork}</p>
+    <p>解决 {data.completed} 个问题 · 研究进展 {data.progress} · 有条件等待 {data.waits} · 重复等待 {data.unchanged} · 暂无定论 {data.inconclusive} 次 · 未结问题 {data.unresolved} 个 · 受阻或未知 {data.failedWork}</p>
     <p>新增输入与输出 {unit(data.net)} · 每次判断 {unit(data.perJudgment)} · 每个已解决问题 {unit(data.perResult)}</p>
     <p>用量完整的工作 {unit(data.measuredWorks)} / {unit(data.sampleWorks)} 项
       {data.measuredWorks>1?<span> · 中位数 {unit(data.median)} · 95 分位 {unit(data.p95)}</span>:

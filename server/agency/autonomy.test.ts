@@ -272,6 +272,28 @@ it("compares waiting only with the same model, effort, data coverage and window"
   expect(efficiencyAdvice(m,w)).toBeUndefined();
 });
 
+it("keeps inconclusive judgments separate from topic edits and notices persistent gaps after a signal matures",()=>{
+  const m=active(),w=m.work[0],model={instanceId:"remote",model:"original"};
+  w.override=model;
+  for(let i=0;i<4;i++){
+    const id="work"+i;
+    m.work.push({...w,id,state:"done"});
+    m.views.push({id:"v"+i,work:id,at:i+1,action:i===0?"wait":"unresolved",uses:[{}],
+      next:{kind:"scan",reason:"待核对资金方向"}} as never);
+    m.receipts.push({work:id,kind:"model",at:i,id:"r"+i,action:"负责人判断",status:"received",source:"api",model});
+  }
+  m.topicHistory=m.views.map(v=>({work:v.work} as never));
+  expect(efficiency([m])).toMatchObject({inconclusive:3,waits:1,progress:0,completed:0,unresolved:0});
+  expect(efficiencyAdvice(m,w)).toBeUndefined();
+  m.views[1].signalReview={status:"observed"} as never;
+  const advice=efficiencyAdvice(m,w);
+  expect(advice?.note).toContain("持续等待或未决");
+  expect(advice?.current).toMatchObject({inconclusive:2,progress:0,results:0});
+  expect(advice?.prior.reviewed).toBe(1);
+  m.views[1].outcome={status:"MARKET_ONLY"} as never;
+  expect(efficiencyAdvice(m,w)?.prior.reviewed).toBe(1);
+});
+
 it("counts waiting and unknown usage without fabricating a solved problem or savings",()=>{
   const m=active();m.work[0].state="done";
   m.views.push({work:"a",action:"wait",uses:[{}],next:{kind:"bar",reason:"核对后续"}} as never);

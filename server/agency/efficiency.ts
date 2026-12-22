@@ -8,7 +8,7 @@ export function triggerOf(w:Work) {
   return ["due","risk","reserve","reserve-expired","scan","telegram","intake"].includes(source)?source:"owner";
 }
 
-type Outcome="solved"|"progress"|"wait"|"unchanged"|"unresolved";
+type Outcome="solved"|"progress"|"wait"|"unchanged"|"unresolved"|"other";
 type Sample={outcome?:Outcome;m:Mandate;w:Work;v?:Report;calls:Receipt[];results:number;tokens:number|null};
 function windowOf(rows:Sample[]):EfficiencyWindow{
   const results=rows.reduce((n,row)=>n+row.results,0);
@@ -25,13 +25,14 @@ function windowOf(rows:Sample[]):EfficiencyWindow{
     manualResumes:rows.reduce((n,s)=>n+s.m.receipts.filter(r=>r.work===s.w.id && r.action==="本人要求续做").length,0),
     scripts:stages.filter(t=>t.stage==="program").length,fields:stages.filter(t=>t.stage==="fields").length,
     elapsedMedianMs,judgments,perJudgment:measured && judgments?Math.round(rows.reduce((n,r)=>n+(r.tokens??0),0)/judgments):null,
-    waits:count("wait"),progress:count("progress"),unchanged:count("unchanged"),works:rows.length,results,perResult:measured && results?Math.round(
+    waits:count("wait"),progress:count("progress"),unchanged:count("unchanged"),inconclusive:count("unresolved"),
+    works:rows.length,results,perResult:measured && results?Math.round(
       rows.reduce((sum,row)=>sum+(row.tokens??0),0)/results):null,
     failures:rows.filter(row=>row.w.state==="blocked" || row.w.state==="unknown").length,
     withEvidence:rows.filter(row=>row.v?.uses.length).length,
     counterexamples:rows.filter(row=>row.v?.counter?.trim()).length,
     risks:rows.filter(row=>row.v?.risk?.orders_sent===0).length,
-    reviewed:rows.filter(row=>row.v?.outcome?.status==="MARKET_ONLY").length,
+    reviewed:rows.filter(row=>row.v?.outcome?.status==="MARKET_ONLY" || row.v?.signalReview?.status==="observed").length,
     since:rows[0].calls[0].at,until:rows.at(-1)!.calls[0].at};
 }
 
@@ -73,7 +74,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
   const byWork=new Map<string,number>(), partial=new Set<string>();
   const seen=new Set<string>(), solved=new Set<string>();
   const samples:Sample[]=[];
-  let replays=0,resumeCalls=0,judgments=0,progress=0,waits=0,unchanged=0,unresolved=0,failedWork=0;
+  let replays=0,resumeCalls=0,judgments=0,progress=0,waits=0,unchanged=0,inconclusive=0,unresolved=0,failedWork=0;
   let requests=0,reported=0,cacheReports=0,input=0,output=0,reused=0,retries=0,failures=0;
   let cached:number|null=0;
   for(const m of list){
@@ -89,7 +90,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
       const w=work.get(v.work);
       if(v.withdrawn || v.scenario || w?.revisit)continue;
       judgments++;
-      let outcome:Outcome="unresolved";
+      let outcome:Outcome="other";
       const before=solved.size;
       if(v.uses.length && v.action!=="unresolved"){
         for(const q of m.questions){
@@ -107,6 +108,9 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
         if(lastWait.get(key)===mark){unchanged++;outcome="unchanged";}
         else {waits++;outcome="wait";}
         lastWait.set(key,mark);
+      } else if(v.action==="unresolved"){
+        // 更新课题不等于解决证据缺口。未决判断按次数计，未结问题仍按原问题计。
+        inconclusive++;outcome="unresolved";
       } else if(resolved){
         outcome="solved";
       } else if(v.uses.length && (m.topicHistory?.some(t=>t.work===v.work) ||
@@ -177,7 +181,7 @@ export function efficiency(list:Mandate[],only?:string):Efficiency {
   const net=requests && reported===requests && cached!=null?input-cached+output:null;
   if(unchanged)opportunities.push("出现相同证据结论下的重复等待，可核对反例、复审条件和遗漏机会");
   return {requests,reported,cacheReports,input,output,cached,failures,reused,retries,replays,resumeCalls,comparisons,completed:solved.size,
-    net,judgments,progress,waits,unchanged,unresolved,failedWork,perJudgment:judgments && net!=null?Math.round(net/judgments):null,
+    net,judgments,progress,waits,unchanged,inconclusive,unresolved,failedWork,perJudgment:judgments && net!=null?Math.round(net/judgments):null,
     measuredWorks:complete.length,sampleWorks:samples.length,median,p95:percentile(.95),perResult:solved.size && net!=null?
       Math.round(net/solved.size):null,groups:[...groups.values()],opportunities};
 }
@@ -191,13 +195,16 @@ export function efficiencyAdvice(m:Mandate,w:Work){
   if(!cohort?.prior || cohort.prior.works<2)return;
   const {current:recent,prior}=cohort;
   // 多个窗口都在等待只提示调查，不把措辞不同的判断算作重复或失败。
-  const waiting=[prior,recent].every(p=>p.waits+p.unchanged===p.works) && prior.reviewed+recent.reviewed>0;
+  const waiting=[prior,recent].every(p=>p.waits+p.unchanged+p.inconclusive===p.works) && prior.reviewed+recent.reviewed>0;
   const repeated=recent.unchanged>0 || recent.scripts>=recent.works && prior.scripts>=prior.works ||
     !!(prior.perResult && recent.perResult && recent.perResult>prior.perResult*2);
   if(!waiting && !repeated)return;
-  return {current:recent,prior,work:cohort.example.work,
-    note:waiting?"前后两组同类工作都选择等待。可查到期复盘，区分本人约束、信息不足和方法偏差。只比较当时可行的选择与成本，不按事后涨跌评分。":
-      "同类工作存在重复等待、频繁脚本或单项用量变化。可查原件、反例与直接取数机会，自选方法，保留必要研究与风控。"};
+  let note="同类工作存在重复等待、频繁脚本或单项用量变化。可查原件、反例与直接取数机会，自选方法，保留必要研究与风控。";
+  if(waiting){
+    const trend=prior.inconclusive+recent.inconclusive>0?"持续等待或未决":"都选择等待";
+    note="前后两组同类判断"+trend+"。核对到期反例，区分本人约束、可补查的证据和方法偏差。只比较当时可行的选择与成本，不按事后涨跌评分。";
+  }
+  return {current:recent,prior,work:cohort.example.work,note};
 }
 
 export function recordUsage(r:Receipt,usage:Receipt["usage"],start:number) {
