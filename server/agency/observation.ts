@@ -8,6 +8,44 @@ import { factorWindows } from "./reasoning.ts";
 import { activeWork, rememberTopic, stopBranch } from "./planning.ts";
 import { fingerprint, ready, shortError, type Jobs } from "./research-jobs.ts";
 
+// 报告版本保留自己的 id。只有同一组已知来源、可见时间与影响对象相同时，才比较上次等级。
+export function macroSources(e:DiscoveryEvent) {
+  if(e.kind!=="news" || e.source!=="情报负责人" || !e.related?.length)return;
+  const sources=e.related.map(r=>[r.source,r.ref,r.published_at,r.available_at]).sort();
+  return fingerprint([sources,[...e.products].sort(),!!e.upcoming]);
+}
+
+export function freshEvents(m:Mandate,seen:Set<string>,events:DiscoveryEvent[]) {
+  const latest=new Map<string,DiscoveryEvent>();
+  const versions=new Set<string>();
+  const version=(e:DiscoveryEvent,key:string)=>JSON.stringify([e.ref,e.id,key]);
+  if(events.some(e=>e.source==="情报负责人")){
+    for(const w of m.work)for(const e of w.scanEvents??[]){
+      if(!seen.has(e.id))continue;
+      const key=macroSources(e);
+      if(!key)continue;
+      const last=latest.get(key);
+      if(!last || e.available_at>=last.available_at)latest.set(key,e);
+      versions.add(version(e,key));
+    }
+  }
+  const fresh:DiscoveryEvent[]=[];
+  for(const e of events){
+    const key=macroSources(e);
+    if(key){
+      // 盘中和例行巡查可能读到同一版。旧版不能倒退等级，新版允许修订或再次升级。
+      const id=version(e,key),last=latest.get(key);
+      if(versions.has(id) || last && e.available_at<last.available_at)continue;
+      versions.add(id);
+      latest.set(key,e);
+      if(last && e.severity===last.severity)continue;
+    }else if(seen.has(e.id))continue;
+    seen.add(e.id);
+    fresh.push(e);
+  }
+  return fresh;
+}
+
 function coverage(d:Discovery) {
   return "完整收盘 "+d.observed+" / "+d.eligible+
     (d.coverage.public?" · 公开行情 "+d.coverage.public.observed+" / "+d.coverage.public.eligible:"");
@@ -235,10 +273,9 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
     if(changed())return;
     const seen=new Set(prior?.seen??[]);
     const regular=result?[...changedFacts(result,prior),...result.events.filter(e=>e.kind!=="signal" && e.available_at<=result!.as_of)]:[];
-    const fresh=[...new Map([...updates,...regular].filter(e=>!seen.has(e.id)).map(e=>[e.id,e])).values()];
+    const fresh=freshEvents(m,seen,[...updates,...regular]);
     const signals=fresh.filter(e=>e.kind==="signal"), news=fresh.filter(e=>e.kind==="news");
     const macro=news.some(e=>e.source==="情报负责人");
-    for(const item of fresh)seen.add(item.id);
     m.signalCursor=cursor;
     const summary=result?coverage(result)+" · "+fresh.length+" 条新线索":problem?"巡查未取到完整资料":prior?.summary??"等待常规巡查";
     m.scan={...prior,...(result?observedState(result,prior):{}),macroAt,at:result?result.as_of*1000:last,
@@ -247,7 +284,8 @@ export function observationService(ledger:Ledger,host:Host,jobs:Jobs,memory?:Kno
       retryAfter:problem?now+Math.min(seconds,300)*1000:result?undefined:prior?.retryAfter,
       error:problem??(result?result.gaps.join("；")||undefined:prior?.error)};
     if(fresh.length){
-      const event="scan:"+fingerprint([revision.version,listVersion,fresh.map(e=>e.id).sort()]);
+      const ids=fresh.map(e=>e.source==="情报负责人"?e.id+":"+e.ref:e.id);
+      const event="scan:"+fingerprint([revision.version,listVersion,ids.sort()]);
       if(!m.work.some(w=>w.event===event)){
         // Keep unrelated or historical research from absorbing a current position or signal alert.
         const focused=wake?.wake?.product;

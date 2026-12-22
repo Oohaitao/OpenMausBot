@@ -2,6 +2,7 @@ import type { DiscoveryEvent, Mandate, Observation, ResearchTopic, Work } from "
 import type { ProfessionalInferenceResult } from "../professional-task.ts";
 import { componentServices } from "./component-recovery.ts";
 import { normalizePlan } from "./planning.ts";
+import { macroSources } from "./observation.ts";
 import { methodCandidates } from "./records.ts";
 import { AnswerIssue } from "./correction.ts";
 import { efficiencyAdvice, recordUsage, triggerOf } from "./efficiency.ts";
@@ -16,6 +17,8 @@ type Fields=Record<string,unknown>;
 
 // 只折叠已出判断的同版事件。浮点聚合末位可能抖动，原数值、来源和修订时点仍留在快照。
 function eventKey(e:DiscoveryEvent) {
+  const sources=macroSources(e);
+  if(sources)return sources+":"+e.severity;
   return e.kind==="market" && e.product && e.metric && e.observed!=null
     ? JSON.stringify([e.product,e.source,e.interval,e.at,e.available_at,e.metric,e.unit,e.observed.toPrecision(15)])
     : e.id;

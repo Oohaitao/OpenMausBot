@@ -1,6 +1,6 @@
 import {expect,it,vi} from "vitest";
 import type {Mandate} from "../../shared/agency.ts";
-import {observationService} from "./observation.ts";
+import {freshEvents,observationService} from "./observation.ts";
 import type {Ledger} from "./ledger.ts";
 import type {Host} from "./host.ts";
 import type {Jobs} from "./research-jobs.ts";
@@ -94,6 +94,26 @@ it("folds only a matching market close into a pending topic before freezing its 
     expect(m.work[1].scanEvents).toEqual(version==="same"?[event]:undefined);
     expect(m.work[1]).toMatchObject({hit,question:"q",topic:"t"});
   }
+});
+
+it("does not reawaken on a reworded digest but keeps new sources, revisions, severity and affected products",()=>{
+  const {m}=setup();
+  const source={source:"publisher",url:"https://example.org/1",ref:"1",available_at:100};
+  const event={source:"情报负责人",kind:"news" as const,id:"v1",ref:"report",products:["BTC"],
+    at:100,available_at:200,severity:"MEDIUM",title:"原文",related:[source]};
+  const rewrite={...event,id:"v2",ref:"new",available_at:300,title:"换一种表述"};
+  m.work[0].scanEvents=[event];
+  const higher={...rewrite,id:"v3",ref:"upgrade",available_at:400,severity:"HIGH"};
+  const lower={...event,ref:"downgrade",available_at:500};
+  const amended={...rewrite,id:event.id,related:[{...source,available_at:110}]};
+  const more={...rewrite,id:"v5",related:[source,{...source,ref:"2"}]};
+  const affected={...rewrite,id:"v6",products:["ETH"]};
+  const seen=new Set([event.id]);
+  expect(freshEvents(m,seen,[rewrite,higher,amended,more,affected,higher])).toEqual([higher,amended,more,affected]);
+  expect(freshEvents(m,new Set(),[rewrite])).toEqual([rewrite]);
+  expect(freshEvents(m,seen,[higher,lower,higher,event])).toEqual([higher,lower]);
+  m.work[0].scanEvents.push(higher);
+  expect(freshEvents(m,seen,[rewrite,higher,event])).toEqual([]);
 });
 
 it("keeps a current signal independent of a research-only topic review",async()=>{
