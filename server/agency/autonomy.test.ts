@@ -9,7 +9,7 @@ import {changedPremise,formalWork} from "./live.ts";
 import {normalizePlan,prepareMonitors,preparePlan} from "./planning.ts";
 import {factorWindows,focusEvidence,parseAction,workContext} from "./reasoning.ts";
 import {reviewRevisions} from "./outcome.ts";
-import {efficiency} from "./efficiency.ts";
+import {efficiency,efficiencyAdvice} from "./efficiency.ts";
 import {historicalEvidence} from "./telegram-evidence.ts";
 
 const grant={enabled:true,supported:true,revision:3,updated:1};
@@ -224,6 +224,26 @@ it("restores provider backoff, admits only one probe and separates business and 
   m.views.push({id:"v",work:"a"} as never);
   m.receipts.push({work:"a",kind:"message",ref:"v",status:"unknown"} as never);
   expect(repairOutcome(m,task,{} as never)).toMatchObject({state:"completed",delivery:"unknown"});
+});
+
+it("compares waiting only with the same model, effort, data coverage and window",()=>{
+  const m=active(),w=m.work[0],model={instanceId:"remote",model:"original",variant:"high"};
+  w.override=model;
+  for(let i=0;i<4;i++){
+    const id="work"+i;
+    m.work.push({...w,id,state:"done"});
+    m.views.push({id:"v"+i,work:id,at:i+1,action:"wait",claim:"本次证据 "+i,uses:[{}],
+      next:{kind:"scan",reason:"新证据"},outcome:i===0?{status:"MARKET_ONLY"}:undefined} as never);
+    m.receipts.push({work:id,kind:"model",at:i,id:"r"+i,action:"负责人判断",status:"received",source:"api",model});
+  }
+  expect(efficiencyAdvice(m,w)?.note).toContain("都选择等待");
+  expect(efficiency([m]).unchanged).toBe(0);
+  for(const override of [{...model,instanceId:"second"},{...model,model:"other"},{...model,variant:"low"}])
+    expect(efficiencyAdvice(m,{...w,override})).toBeUndefined();
+  expect(efficiencyAdvice(m,{...w,context:{...w.context!,lookback:24}})).toBeUndefined();
+  expect(efficiencyAdvice(m,{...w,context:{...w.context!,include:["bars","news"]}})).toBeUndefined();
+  m.receipts.at(-1)!.actualModel="different";
+  expect(efficiencyAdvice(m,w)).toBeUndefined();
 });
 
 it("counts waiting and unknown usage without fabricating a solved problem or savings",()=>{

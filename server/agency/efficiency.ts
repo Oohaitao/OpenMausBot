@@ -35,17 +35,24 @@ function windowOf(rows:Sample[]):EfficiencyWindow{
     since:rows[0].calls[0].at,until:rows.at(-1)!.calls[0].at};
 }
 
+// 自查与页面使用同一分组口径。模型实例相同，也不能混用不同模型和推理强度。
+function comparisonKey(w:Work,calls:Pick<Receipt,"source"|"model"|"actualModel">[]){
+  const scope=w.context!;
+  const models=new Set(calls.map(r=>JSON.stringify([r.source,r.model?.instanceId,r.actualModel??r.model?.model,
+    r.model?.effort??r.model?.variant])));
+  return JSON.stringify([scope.pool,triggerOf(w),!!w.once,w.researchMode,scope.interval,scope.lookback,
+    scope.products.toSorted(),scope.include.toSorted(),scope.required.toSorted(),[...models].sort()]);
+}
+
 // Match like work only. Count unsuccessful work as cost, and show quality
 // separately. No new inference, replay or extrapolation to fill a window.
-function compare(samples:Sample[]):Efficiency["comparisons"]{
+function compare(samples:Sample[],only?:string):Efficiency["comparisons"]{
   const groups=new Map<string,Sample[]>();
   for(const s of samples){
     const {w,calls}=s,scope=w.context;
     if(!scope || w.revisit || w.scenario || !calls.length)continue;
-    const models=new Set(calls.map(r=>JSON.stringify([r.source,r.model?.instanceId,r.actualModel??r.model?.model,
-      r.model?.effort??r.model?.variant])));
-    const key=JSON.stringify([scope.pool,triggerOf(w),w.once,w.researchMode,scope.interval,scope.lookback,
-      scope.products.toSorted(),scope.include.toSorted(),scope.required.toSorted(),[...models].sort()]);
+    const key=comparisonKey(w,calls);
+    if(only && key!==only)continue;
     const group=groups.get(key)??[];
     group.push(s);groups.set(key,group);
   }
@@ -61,7 +68,7 @@ function compare(samples:Sample[]):Efficiency["comparisons"]{
 }
 
 // Count receipt references once. Missing usage is observable, never an estimate of zero.
-export function efficiency(list:Mandate[]):Efficiency {
+export function efficiency(list:Mandate[],only?:string):Efficiency {
   const groups=new Map<string,Efficiency["groups"][number]>();
   const byWork=new Map<string,number>(), partial=new Set<string>();
   const seen=new Set<string>(), solved=new Set<string>();
@@ -154,7 +161,7 @@ export function efficiency(list:Mandate[]):Efficiency {
         tokens:partial.has(key)?null:byWork.get(key)??null});
     }
   }
-  const comparisons=compare(samples);
+  const comparisons=compare(samples,only);
   // 只统计已经结束且每次调用均有缓存回执的工作。样本覆盖率与分位数同时展示。
   const complete=samples.flatMap(s=>s.tokens==null?[]:[s.tokens]).sort((a,b)=>a-b);
   const percentile=(p:number)=>complete[Math.ceil(complete.length*p)-1]??null;
@@ -177,20 +184,20 @@ export function efficiency(list:Mandate[]):Efficiency {
 
 // Attach a concrete anomaly to the next normal turn, never wake a model for bookkeeping.
 export function efficiencyAdvice(m:Mandate,w:Work){
-  if(!w.context || w.once || w.scenario || w.revisit || m.views.length<4 ||
+  if(!w.context || !w.override || w.once || w.scenario || w.revisit || m.views.length<4 ||
     m.receipts.some(r=>r.kind==="model" && r.work===w.id && r.trigger!=="intake"))return;
-  const cohort=efficiency([m]).comparisons.find(row=>{
-    if(row.trigger!==triggerOf(w) || row.mode!==(w.researchMode??"unknown") || !row.prior || row.prior.works<2)return false;
-    const scope=m.work.find(a=>a.id===row.example.work)?.context;
-    if(!scope || scope.pool!==w.context!.pool || scope.interval!==w.context!.interval ||
-       JSON.stringify(scope.products.toSorted())!==JSON.stringify(w.context!.products.toSorted()))return false;
-    const {current:recent,prior}=row;
-    return recent.unchanged>0 || recent.scripts>=recent.works && prior.scripts>=prior.works ||
-      !!(prior.perResult && recent.perResult && recent.perResult>prior.perResult*2);
-  });
-  if(!cohort)return;
-  return {current:cohort.current,prior:cohort.prior,work:cohort.example.work,
-    note:"同类工作存在重复等待、频繁脚本或单项用量变化。可查原件、反例与直接取数机会，自选方法，保留必要研究与风控。"};
+  const key=comparisonKey(w,[{source:"api",model:w.override}]);
+  const [cohort]=efficiency([m],key).comparisons;
+  if(!cohort?.prior || cohort.prior.works<2)return;
+  const {current:recent,prior}=cohort;
+  // 多个窗口都在等待只提示调查，不把措辞不同的判断算作重复或失败。
+  const waiting=[prior,recent].every(p=>p.waits+p.unchanged===p.works) && prior.reviewed+recent.reviewed>0;
+  const repeated=recent.unchanged>0 || recent.scripts>=recent.works && prior.scripts>=prior.works ||
+    !!(prior.perResult && recent.perResult && recent.perResult>prior.perResult*2);
+  if(!waiting && !repeated)return;
+  return {current:recent,prior,work:cohort.example.work,
+    note:waiting?"前后两组同类工作都选择等待。可查到期复盘，区分本人约束、信息不足和方法偏差。只比较当时可行的选择与成本，不按事后涨跌评分。":
+      "同类工作存在重复等待、频繁脚本或单项用量变化。可查原件、反例与直接取数机会，自选方法，保留必要研究与风控。"};
 }
 
 export function recordUsage(r:Receipt,usage:Receipt["usage"],start:number) {

@@ -221,12 +221,11 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     },
       correction:correcting && {...correcting,previous:original?.result && JSON.stringify(ledger.read(original.result)).slice(0,1600),
         instruction:"仅修正上述错误。核对本次实际可见的证据、未决问题和已有成果，不得重复交办。"},
-      efficiency:obs && !w.revisit?efficiencyAdvice(m,w):undefined,
       results,available,readPreviously:w.expanded,now:new Date().toISOString()};
     return {packet,tools,memories,facts:shown};
   }
   async function ask(m:Mandate,w:Work,obs?:Observation) {
-    const {packet,tools,memories,facts}=await assemble(m,w,obs);
+    const {packet:context,tools,memories,facts}=await assemble(m,w,obs);
     if(!ready(m,w))throw new Error("委托已更新");
     const p=current(m).profile, agent=host.agents().find(a=>a.id===p.agent);
     if(!agent)throw new Error("请先选择当前可用的负责人");
@@ -249,6 +248,7 @@ export function packets(ledger:Ledger,host:Host,memory:KnowledgeBase,jobs:Jobs,b
     delete w.manualRetry;
     delete w.retryAfter;
     w.override??=structuredClone(selection);
+    const packet={...context,efficiency:obs?efficiencyAdvice(m,w):undefined};
     const style=p.style??saved?.style??"aggressive";
     const guide=instructions+(obs?investmentGuide+"\n本人投资风格 · "+styleGuide[style]:lifeGuide);
     const request={model:selection.model,actionStep:true,responseSchema:{},outputReserveTokens:6000,tools,

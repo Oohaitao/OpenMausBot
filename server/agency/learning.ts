@@ -161,13 +161,5 @@ export function learned(ledger:Ledger,m:Mandate,v:Report,obs:Observation):Lesson
     result.push({text:"研究复盘 · "+interval+" 秒窗口内，重复请求了已有回执的研究并触发自纠。先核对原件，输入或问题变化时再补查。",
       evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[v.id,...repeats.map(r=>r.id)]}});
   }
-  const previous=m.views.find(x=>x.id===v.previous);
-  if(previous && (previous.outcome?.status==="MARKET_ONLY" || previous.signalReview?.status==="observed") && eligible(m,previous) &&
-    v.assessments?.some(a=>a.result==="refuted" && (a.ref===previous.id || m.questions.find(q=>q.id===a.ref)?.view===previous.id)) &&
-    v.uses.some(u=>u.ref===previous.id && u.use==="reject" && u.reason.trim())){
-    result.push({text:"原假设被证伪 · "+previous.claim+"。反证 · "+v.uses.find(u=>u.ref===previous.id)!.reason,
-      evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,interval,sources:[previous.id,v.id],
-        signals:previous.signalReview?.rows.map(r=>r.trigger)}});
-  }
   return result;
 }

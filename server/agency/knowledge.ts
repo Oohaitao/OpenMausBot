@@ -129,13 +129,17 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
     for(const review of v.assessments??[]){
       const ref=m.questions.find(q=>q.id===review.ref)?.view??review.ref;
       const prior=m.views.find(a=>a.id===ref && !a.withdrawn);
-      if(!prior || prior.at>=v.at || prior.scenario)continue;
+      if(!prior?.snapshot || prior.at<memoryStartMs || prior.at>=v.at || prior.scenario ||
+        m.work.find(w=>w.id===prior.work)?.revisit)continue;
+      const original=ledger.read<Observation>(prior.snapshot);
+      if(original.scope.pool!==obs.scope.pool)continue;
       const evidence=ledger.artifact({view:prior.id,snapshot:prior.snapshot,outcome:prior.outcome,
         signal:prior.signalReview?.evidence,corrections:prior.corrections});
       // Multiple judgments about one result keep a single sample. The reports retain all opinions.
       for(const k of m.knowledge) {
         if(k.view!==prior.id && k.id!==prior.knowledge || k.withdrawn ||
-            k.evidence?.domain!=="account" || k.evidence.layer!=="MEDIUM_TERM")continue;
+            k.evidence?.domain!=="account" || k.evidence.layer!=="MEDIUM_TERM" ||
+            k.evidence.method?.startsWith("refuted:") || k.evidence.sources.some(s=>s.startsWith("live-")))continue;
         const observations=k.observations??=[];
         const row={view:v.id,result:review.result,reason:review.reason,evidence};
         const index=observations.findIndex(o=>o.evidence===evidence);
@@ -144,8 +148,18 @@ export function knowledgeBase(ledger: Ledger, client: Memory, host?:Host) {
         if(review.result==="refuted")k.reviewRequired=evidence;
       }
       const work=m.work.find(row=>row.id===v.work)!;
-      receipt(m,work,{kind:"memory",action:"核对原假设",ref:ref,status:review.result,result:evidence});
+      receipt(m,work,{kind:"memory",action:"核对原假设",ref,status:review.result,result:evidence});
       ledger.save(m);
+
+      // 采纳原判断作为对照，不等于认同它。沿复盘引用找原假设，按原判断归并一次证伪。
+      if(review.result!=="refuted" || capitalGap(prior) || capitalGap(v) ||
+        prior.outcome?.status!=="MARKET_ONLY" && prior.signalReview?.status!=="observed" ||
+        !review.refs.some(r=>r!==ref && r!==review.ref))continue;
+      const method="refuted:"+ref;
+      if(m.knowledge.some(k=>k.evidence?.method===method || k.id===prior.knowledge && k.withdrawn))continue;
+      await rememberLesson(m,v,{text:"原假设被证伪 · "+prior.claim+"。反证 · "+review.reason,
+        evidence:{domain:"account",layer:"MEDIUM_TERM",work:v.work,method,interval:original.scope.interval,
+          sources:[ref,v.id,evidence,...review.refs],signals:prior.signalReview?.rows.map(r=>r.trigger)}}).catch(()=>undefined);
     }
     for(const lesson of learned(ledger,m,v,obs))await rememberLesson(m,v,lesson).catch(()=>undefined);
   }

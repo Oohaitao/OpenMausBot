@@ -25,6 +25,39 @@ function fixture(root:string) {
   return {ledger,m,w,obs};
 }
 
+it("keeps a later refutation on the reviewed hypothesis without counting it twice or discarding actual fills",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"omb-assessment-"));
+  try {
+    const {ledger,m,w,obs}=fixture(root);
+    const tool=vi.fn(async()=>({id:"local",status:"inserted"}));
+    const kb=knowledgeBase(ledger,{configured:true,writable:true} as never,{tool} as unknown as Host);
+    const prior={id:"first",at,work:w.id,snapshot:w.snapshot,claim:"待验证假设",uses:[],
+      outcome:{status:"MARKET_ONLY",assessedAt:at+1}} as unknown as Report;
+    const review={ref:"due",result:"refuted" as const,refs:["0.focus"],reason:"新证据否定原假设"};
+    const v={id:"current",previous:"second",work:"next",at:at+3,snapshot:w.snapshot,
+      uses:[{ref:"due",use:"adopt",reason:"对照原假设"}],assessments:[review]} as unknown as Report;
+    m.work.push({...w,id:v.work,once:false});
+    m.views.push(prior,{...prior,id:"second",at:at+2},v);
+    m.questions.push({id:"due",event:"outcome:first",view:prior.id,text:"检查假设",at:at+1});
+    const hypothesis=await kb.publish(m,prior,"原假设");
+    const fill=await kb.publish(m,prior,"实际成交",undefined,{domain:"account",layer:"MEDIUM_TERM",sources:[prior.id,"live-1-1"]});
+    tool.mockClear();
+    await kb.learn(m,{...v,assessments:[{...review,result:"inconclusive"}]},obs);
+    await kb.learn(m,v,{...obs,scope:{...obs.scope,pool:"another"}});
+    expect(hypothesis.reviewRequired).toBeUndefined();
+    expect(tool).not.toHaveBeenCalled();
+    await kb.learn(m,v,obs);
+    await kb.learn(m,{...v,id:"later",assessments:[{...review,ref:prior.id}]},obs);
+    expect(hypothesis.reviewRequired).toBeTruthy();
+    expect(hypothesis.observations).toHaveLength(1);
+    expect(fill.reviewRequired).toBeUndefined();
+    expect(tool).toHaveBeenCalledOnce();
+    const fact=m.knowledge.at(-1)!;
+    expect(fact.evidence).toMatchObject({domain:"account",layer:"MEDIUM_TERM",sources:expect.arrayContaining([prior.id,v.id,"0.focus"])});
+    expect(fact.text).toContain(review.reason);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
 it("uses only supplied windows in a real packet, excludes private and later sources, and rechecks a pinned revision",async()=>{
   const root=mkdtempSync(join(tmpdir(),"omb-doc-"));
   try {
